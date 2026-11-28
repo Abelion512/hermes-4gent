@@ -125,7 +125,9 @@ function ProductDetail({
       // scroll-fade-y: clipped edges fade with scroll position, so a long
       // detail reads as scrollable even at rest (the global Apple-style
       // thumb only reveals on hover). Pad matches the body's p-4.
-      bodyClassName="grid auto-rows-max grid-cols-1 content-start gap-4 overflow-y-auto scroll-fade-y [--scroll-fade-pad:1rem] sm:grid-cols-2"
+      // The mask suppresses the ::-webkit-scrollbar thumb, so the standard
+      // scrollbar-width/color props (they paint through the mask) keep it visible.
+      bodyClassName="grid auto-rows-max grid-cols-1 content-start gap-4 overflow-y-auto scroll-fade-y [--scroll-fade-pad:1rem] [scrollbar-width:thin] [scrollbar-color:color-mix(in_srgb,var(--dt-scrollbar-thumb)_45%,transparent)_transparent] sm:grid-cols-2"
       className="max-h-[85vh] sm:max-w-3xl"
       onCloseAutoFocus={event => {
         event.preventDefault()

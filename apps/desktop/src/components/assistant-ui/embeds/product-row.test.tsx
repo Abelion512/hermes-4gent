@@ -68,6 +68,9 @@ describe('ProductRow', () => {
     // Long detail scrolls INSIDE the body (the shell is height-capped);
     // scroll-fade-y fades clipped edges so it reads as scrollable at rest.
     const body = dialog.querySelector('.scroll-fade-y')!
+    // standard scrollbar props must sit on the masked body or its thumb never paints
+    expect(body.className).toContain('[scrollbar-width:thin]')
+    expect(body.className).toContain('[scrollbar-color:')
 
     expect(body).toBeTruthy()
     expect(body.className).toContain('overflow-y-auto')
