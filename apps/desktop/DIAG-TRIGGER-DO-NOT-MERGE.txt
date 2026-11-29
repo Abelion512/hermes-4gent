@@ -1,0 +1,1 @@
+Diagnostic trigger file for PR 26. Exists only so the apps/desktop/** path filter fires. Never merge.
