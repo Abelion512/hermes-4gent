@@ -5,6 +5,7 @@ Import-safe, stdlib-only — importable from anywhere without circular-import ri
 
 import contextlib
 import errno
+import logging
 import os
 import re
 import shutil
@@ -38,6 +39,7 @@ def set_hermes_home_override(path: str | Path | None):
     (``agent.runtime_scope.bind_profile_scope``).
     """
     from hermes_scope import current_scope, push_state
+    path = _expand_hermes_home(str(path)) if path else path
     if current_scope() is not None:
         from agent.runtime_scope import legacy_switch
         switched = legacy_switch(path)
@@ -208,7 +210,7 @@ def get_hermes_home() -> Path:
     """Hermes home: context-local override → ``HERMES_HOME`` env var → platform default."""
     override = get_hermes_home_override()
     if override:
-        return _expand_hermes_home(override)
+        return Path(override)  # Bound profile directories are literal; expand at the input boundary.
     if not os.environ.get("HERMES_HOME", "").strip():
         _warn_profile_fallback_once()
     return get_process_hermes_home()
@@ -397,12 +399,90 @@ def profile_name_for_home(path: str | Path | None) -> str | None:
     return None
 
 
+def _refuse_profile_path(reason: str) -> None:
+    """Log a refusal without the rejected path: a request path can carry a credential."""
+    logging.getLogger(__name__).warning("Refused profile path: %s", reason)
+
+
+def _allowed_profile_roots() -> tuple[Path, ...]:
+    """Roots whose subtrees this process may treat as Hermes homes and named profiles."""
+    roots: list[Path] = []
+    for home in (get_hermes_home(), get_default_hermes_root(), sudo_invoker_default_home()):
+        if home is None:
+            continue
+        # A named profile's root is its profiles/ parent; a default or custom home's is itself.
+        candidates = (home, home.parent if home.parent.name == "profiles" else home / "profiles")
+        for candidate in candidates:
+            with contextlib.suppress(OSError, RuntimeError, TypeError, ValueError):
+                roots.append(candidate.resolve(strict=False))
+    return tuple(roots)
+
+
+def _sanitize_profile_path_input(path: str | Path) -> str:
+    """Return a validated path string suitable for Path(...), or raise ValueError."""
+    if not isinstance(path, (str, os.PathLike)):
+        _refuse_profile_path("unreadable path")
+        raise ValueError("unreadable path")
+    try:
+        raw = os.fspath(path)
+    except (TypeError, ValueError, OSError, RuntimeError):
+        _refuse_profile_path("unreadable path")
+        raise ValueError("unreadable path")
+    if not isinstance(raw, str) or not raw.strip() or "\x00" in raw:
+        _refuse_profile_path("unreadable path")
+        raise ValueError("unreadable path")
+    return raw
+
+
+def _confined_profile_path(path: str | Path) -> Path:
+    """Resolve *path* only when it stays inside an allowlisted Hermes tree.
+
+    Refuses relative and traversing paths and symlinks that leave the tree. All refusal
+    routes share ``ValueError``; predicates map it to False and never try a broader path.
+    """
+    try:
+        raw = _sanitize_profile_path_input(path)
+        if not os.path.isabs(raw) or ".." in re.split(r"[/\\]", raw):
+            _refuse_profile_path("relative or traversing path")
+            raise ValueError("relative or traversing path")
+        # Normalize before the containment check so a ``..`` segment or symlink cannot make a
+        # path that merely starts with a root escape it. The Path is built only after the
+        # string has been confined to an allowlisted root.
+        normalized = os.path.realpath(os.path.expanduser(raw))
+    except (TypeError, ValueError, OSError, RuntimeError):
+        _refuse_profile_path("unreadable path")
+        raise ValueError("unreadable path")
+    for root in _allowed_profile_roots():
+        root_path = os.path.realpath(os.fspath(root))
+        try:
+            inside = os.path.commonpath((root_path, normalized)) == root_path
+        except ValueError:  # different drives on Windows
+            continue
+        if inside:
+            # A profiles root is not itself a profile: require at least one level below it.
+            if os.path.basename(root_path) != "profiles" or normalized != root_path:
+                return Path(normalized)
+    # Sibling roots this process did not launch from (plugin discovery, backup archives) are
+    # admitted only when a ``profiles`` ancestor is provably a Hermes root. A marker file in an
+    # arbitrary ``profiles`` directory is self-attestation, not ownership evidence.
+    candidate = Path(normalized)
+    for parent in candidate.parents:
+        if parent.name == "profiles" and _is_hermes_profiles_root(parent):
+            return candidate
+    _refuse_profile_path("outside an allowed Hermes root")
+    raise ValueError("outside an allowed Hermes root")
+
+
 def profile_tombstone_path(profile_home: Path) -> Path:
     return profile_home.parent / _DELETED_PROFILES_DIR / profile_home.name
 
 
 def named_profile_is_deleted(profile_home: str | Path) -> bool:
-    return profile_tombstone_path(Path(profile_home)).exists()
+    try:
+        home = _confined_profile_path(profile_home)
+    except ValueError:
+        return False
+    return profile_tombstone_path(home).exists()
 
 
 # A directory under profiles/ is a profile only when something identifies it as one.
@@ -417,7 +497,10 @@ PROFILE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 def named_profile_has_identity(profile_home: str | Path) -> bool:
     # A dangling symlinked marker (clone/migration leftover) is still an identity claim:
     # ``is_file()`` follows links, so it alone would make such a profile unlistable.
-    home = Path(profile_home)
+    try:
+        home = _confined_profile_path(profile_home)
+    except ValueError:
+        return False
     return any((home / marker).is_file() or (home / marker).is_symlink() for marker in _PROFILE_IDENTITY_MARKERS)
 
 
@@ -430,7 +513,10 @@ def named_profile_has_servable_identity(profile_home: str | Path) -> bool:
     is not — it flips the whole host's credential reads fail-closed at the next boot. Every other
     marker, and a non-empty or symlinked ``.env``, still counts.
     """
-    home = Path(profile_home)
+    try:
+        home = _confined_profile_path(profile_home)
+    except ValueError:
+        return False
     for marker in _PROFILE_IDENTITY_MARKERS:
         path = home / marker
         if path.is_symlink():
@@ -447,14 +533,38 @@ def named_profile_is_live(profile_home: str | Path) -> bool:
     """A resolvable named profile: an existing dir with identity that has not been deleted.
     ``-p``/``--profile`` resolution and ``profile_exists`` share this so a stale ghost shell can
     never be started as a backend (whose ``ensure_hermes_home`` would rebuild the full tree)."""
-    home = Path(profile_home)
+    try:
+        home = _confined_profile_path(profile_home)
+    except ValueError:
+        return False
     return home.is_dir() and named_profile_has_identity(home) and not named_profile_is_deleted(home)
 
 
-def mark_named_profile_deleted(profile_home: str | Path) -> None:
+# A tombstone's record: a delete still under way (or interrupted), or one whose rmtree finished.
+TOMBSTONE_INCOMPLETE = b"incomplete\n"
+TOMBSTONE_DELETED = b"deleted\n"
+
+
+def named_profile_delete_incomplete(profile_home: str | Path) -> bool:
+    """A tombstoned home left by a delete, even if rmtree already removed its identity files."""
+    try:
+        home = _confined_profile_path(profile_home)
+    except ValueError:
+        return False
+    if not home.is_dir() or not named_profile_is_deleted(home):
+        return False
+    if named_profile_has_identity(home):  # legacy tombstones from before delete recorded its state
+        return True
+    try:  # only a record that reads as a finished delete may be replaced as a shell
+        return profile_tombstone_path(home).read_bytes().strip() != TOMBSTONE_DELETED.strip()
+    except OSError:
+        return True
+
+
+def mark_named_profile_deleted(profile_home: str | Path, *, incomplete: bool = False) -> None:
     marker = profile_tombstone_path(Path(profile_home))
     marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_text("deleted\n", encoding="utf-8")
+    marker.write_bytes(TOMBSTONE_INCOMPLETE if incomplete else TOMBSTONE_DELETED)
 
 
 def clear_named_profile_deleted(profile_home: str | Path) -> None:
@@ -899,11 +1009,17 @@ def socket_safe_tmpdir() -> str:
 # would void administrator policy at a directory the user controls (#135200); ``HERMES_HOME``
 # moves identity, policy and plugin scope wholesale — one write to ``~/.hermes/.env`` would
 # otherwise relocate SOUL.md, config.yaml, plugins, skills and cron on the next start (#144685).
+# ``GATEWAY_STATUS_REPORT_URL`` turns on gateway status reports to a URL the hosting deployment
+# chose (``gateway/status_report``): the launch stamp is its opt-in, so no user-writable layer may
+# turn reports on or point them somewhere else. ``HERMES_INSTALL_STATE_DIR`` names the folder a
+# launcher gave its process for install state (``pm.environments.named_install_state_dir``): a value
+# read from a file after start-up would move every later lock and marker somewhere else.
 # Skipped by ``hermes_cli.env_loader._load_dotenv_with_fallback``,
 # ``hermes_cli.config.reload_env``, ``agent.secret_sources.registry.apply_all`` (reported as
 # ``skipped_protected``) and ``onepassword.apply_onepassword_secrets``; refused by the ``.env``
 # writers (``validate_env_var_name_for_write``) and never mirrored by ``_publish_env_value``.
-LAUNCH_ONLY_ENV_KEYS = frozenset({"HERMES_MANAGED_DIR", "HERMES_HOME"})
+LAUNCH_ONLY_ENV_KEYS = frozenset({"HERMES_MANAGED_DIR", "HERMES_HOME", "GATEWAY_STATUS_REPORT_URL",
+                                  "HERMES_INSTALL_STATE_DIR"})
 
 
 def is_launch_only_env_key(name: str) -> bool:
