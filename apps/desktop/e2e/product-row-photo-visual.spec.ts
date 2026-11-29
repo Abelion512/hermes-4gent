@@ -358,3 +358,87 @@ test('product row with photos: card, detail, lightbox, swipe and focus on the Pa
     ).toBe(false)
   }
 })
+
+test('probe: detail dialog scroll behavior (wheel, keys, focused scroller)', async () => {
+  test.setTimeout(180_000)
+
+  const page = fixture!.page
+
+  await setWindow(480, 'dark')
+
+  const cards = page.locator('[data-slot="aui_product-card"]')
+
+  await expect(cards).toHaveCount(3, { timeout: 60_000 })
+
+  const detail = page.getByRole('dialog').filter({ hasText: 'Soldered RAM' })
+
+  await page.getByText('Laptop A', { exact: true }).first().click()
+  await expect(detail).toBeVisible()
+
+  const read = () =>
+    detail.evaluate(root => {
+      const els = [root, ...Array.from(root.querySelectorAll('*'))]
+      const sc = els.find(el => {
+        const cs = getComputedStyle(el)
+
+        return /(auto|scroll)/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 1
+      }) ?? null
+
+      const ae = document.activeElement
+
+      return {
+        active: ae ? `${ae.tagName} ${ae.getAttribute('aria-label') ?? ae.textContent?.trim().slice(0, 24) ?? ''}` : 'none',
+        gutter: sc ? sc.offsetWidth - sc.clientWidth : -1,
+        st: sc ? sc.scrollTop : -1
+      }
+    })
+
+  const info = await detail.evaluate(root => {
+    const els = [root, ...Array.from(root.querySelectorAll('*'))]
+    const sc = els.find(el => {
+      const cs = getComputedStyle(el)
+
+      return /(auto|scroll)/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 1
+    }) ?? null
+
+    return sc ? { ch: sc.clientHeight, cls: String(sc.className).slice(0, 120), sh: sc.scrollHeight } : null
+  })
+
+  console.log('[probe] scroller', JSON.stringify(info))
+  console.log('[probe] on-open', JSON.stringify(await read()))
+
+  await page.mouse.move(240, 450)
+  await page.mouse.wheel(0, 300)
+  await page.waitForTimeout(300)
+  console.log('[probe] after wheel', JSON.stringify(await read()))
+
+  for (const key of ['ArrowDown', 'PageDown', 'End', 'Home'] as const) {
+    await page.keyboard.press(key)
+    await page.waitForTimeout(200)
+    console.log(`[probe] after ${key}`, JSON.stringify(await read()))
+  }
+
+  // Candidate-fix simulation: a focusable scroll region takes keyboard scroll natively.
+  await detail.evaluate(root => {
+    const els = [root, ...Array.from(root.querySelectorAll('*'))]
+    const sc = els.find(el => {
+      const cs = getComputedStyle(el)
+
+      return /(auto|scroll)/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 1
+    }) ?? null
+
+    if (sc) {
+      sc.tabIndex = -1
+      sc.focus()
+    }
+  })
+
+  for (const key of ['ArrowDown', 'PageDown', 'End'] as const) {
+    await page.keyboard.press(key)
+    await page.waitForTimeout(200)
+    console.log(`[probe] focused-scroller ${key}`, JSON.stringify(await read()))
+  }
+
+  await page.keyboard.press('Escape')
+  await expect(detail).toBeHidden()
+})
