@@ -130,6 +130,24 @@ describe('ProductRow', () => {
     expect(hd).toContain('pr-8')
   })
 
+  it('does not autofocus the close button for a card without photos, so its tooltip stays hidden', () => {
+    render(<ProductRow listings={listings} />)
+    fireEvent.click(screen.getByText('Laptop B'))
+    const dialog = screen.getByRole('dialog')
+    const close = dialog.querySelector<HTMLElement>('[data-slot="dialog-close-button"]')
+
+    expect(close).not.toBeNull()
+    expect(dialog.ownerDocument.activeElement).not.toBe(close)
+  })
+
+  it('keeps Radix default focus inside the dialog when the card has photos', () => {
+    render(<ProductRow listings={listings} />)
+    fireEvent.click(screen.getByText('Laptop A'))
+    const dialog = screen.getByRole('dialog')
+
+    expect(dialog.contains(dialog.ownerDocument.activeElement)).toBe(true)
+  })
+
   it('renders model text as text, not markup', () => {
     const nasty = parseListings('[{"kind":"product","title":"<img src=x onerror=alert(1)>","note":"<b>hi</b>"}]')
     const { container } = render(<ProductRow listings={nasty} />)
