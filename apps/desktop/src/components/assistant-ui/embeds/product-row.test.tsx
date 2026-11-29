@@ -148,6 +148,23 @@ describe('ProductRow', () => {
     expect(dialog.contains(dialog.ownerDocument.activeElement)).toBe(true)
   })
 
+  it('lets a photo-less detail span the full dialog width, and a photo detail stays two-column', () => {
+    render(<ProductRow listings={listings} />)
+
+    fireEvent.click(screen.getByText('Laptop B'))
+    let column = within(screen.getByRole('dialog')).getByText('Second note.').closest('span[class*="flex-col"]')
+
+    expect(column?.className).toContain('sm:col-span-2')
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+    cleanup()
+
+    render(<ProductRow listings={listings} />)
+    fireEvent.click(screen.getByText('Laptop A'))
+    column = within(screen.getByRole('dialog')).getByText('Light and quiet.').closest('span[class*="flex-col"]')
+
+    expect(column?.className).not.toContain('sm:col-span-2')
+  })
+
   it('renders model text as text, not markup', () => {
     const nasty = parseListings('[{"kind":"product","title":"<img src=x onerror=alert(1)>","note":"<b>hi</b>"}]')
     const { container } = render(<ProductRow listings={nasty} />)
