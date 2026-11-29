@@ -549,6 +549,32 @@ test('detail dialog scroll: wheel and each key move the actual popup scroller, f
     false
   )
 
+  // One exchange fits this window without overflow (measured: thread max 0 at
+  // 480x900), so grow the conversation deterministically: a second long reply
+  // makes the thread taller than the viewport and paging keys have travel.
+  await composer.click()
+  await composer.type('scroll depth please')
+  await page.keyboard.press('Enter')
+  await expect(cards).toHaveCount(12, { timeout: 60_000 })
+  await page.waitForTimeout(500)
+
+  // Sending left focus in the composer (editable): move it onto the transcript
+  // so the global keybind owns paging keys again. Click the left content
+  // padding (x=12): inside the thread viewport, past the 6px window-resize
+  // strip at x=0-6, before the 24px content gutter ends - no card, button or
+  // composer under that point.
+  await threadViewport.click({ position: { x: 12, y: 150 } })
+
+  const ae2 = await page.evaluate(() => ({
+    tag: document.activeElement?.tagName ?? 'none',
+    editable:
+      document.activeElement instanceof HTMLElement &&
+      (document.activeElement.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName))
+  }))
+
+  console.log('[thread] focus-on-transcript', JSON.stringify(ae2))
+  expect(ae2.editable, 'transcript click must land focus outside editable targets').toBe(false)
+
   const threadState = () =>
     threadViewport.evaluate(el => ({ max: el.scrollHeight - el.clientHeight, st: el.scrollTop }))
 
