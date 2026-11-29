@@ -267,7 +267,7 @@ function ProductDetail({
         )}
   
         {listing.links.length > 0 && (
-          <span className={cn(META_CLASS, 'flex flex-wrap gap-x-3 gap-y-1 [--ref-color:var(--ui-text-secondary)]')}>
+          <span className={cn(META_CLASS, 'flex flex-wrap gap-x-3 gap-y-1 [&_.ref]:[--ref-color:var(--ui-text-secondary)]')}>
             {listing.links.map(link => (
               <Button asChild key={link.url} size="xs" variant="chip">
                 <ExternalLink href={link.url}>{link.label}</ExternalLink>

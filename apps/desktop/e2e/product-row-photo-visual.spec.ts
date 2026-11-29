@@ -20,10 +20,10 @@ import { expect, test } from './test'
 // Deterministic 320x240 PNGs (neutral gray laptop silhouette on a shelf,
 // distinct shade per image so thumbnail switching stays visible), generated offline.
 const PNGS: Record<string, string> = {
-  "a1.jpg": "iVBORw0KGgoAAAANSUhEUgAAAUAAAADwCAIAAAD+Tyo8AAACcElEQVR42u3cwQ2DMBBFQUAuekvY0nzeiigghzhIRobMlPDlJ0eAslfVBjzTYQIQMCBgQMAgYEDAgIABAYOAAQEDAgYBAwIGBAwIGAQMCBgQMCBgEDAgYEDAIGBAwICAAQGDgAEBAwIGBAwCBgQMCBgEDAgYEDAgYBAwIGBAwCBgQMCAgAEBg4ABAQMCBgQMAgYEDAgYBAwIGBAwIGAQMCBgQMCAgOENmglmiAgjfMpMI7iB1WsZBOyM2kfAOJ1WErBzaSuu8BBrFg9sROsGBgQMAgYEDAgYEDAIGBAwIGAQMCBgQMCAgEHAgIABAYOAAQEDAgYEDAIGBAwIGBAwCBgQMCBgEDAgYEDAgIBBwICAAQEDAgYBAwIGBAwCBgQMCBgQMAgYEDAgYEDAIGBAwIGBAwCBgQMCBgQMCAgEHAgIABAQNfNBNMEhFGwA38GJlpBFsJ2Lm0EgJ2Ou0jYJxRy6xsryorgBsYEDAgYBAwsDRfYo3yZdXNPLIe4Sm0dGXsJzQgYNcv9hcwCBgQMCBgQMC/8xrD/gIGpvAhxyjvM9y9Agb8hAYEDAIGBAwIGAQMCBgQMCBgEDCwktZ7twK4gQEBAwIGAQMCBgQMCBgEDAgYEDD8Kf9KCW5gQMCAgEHAgIABAQMCBgEDAgYEDAIGBAwIGBAwCBgQMCBgQMAgYEDAgIBBwICAAQEDAgYBAwIGBAwIGAQMCBgQMCAgEHAgIABAQMCBgQMAgYEDAgYEDAIGBAwIGBAwCBgQMCAgAEBg4ABAQMXnS+RQWmnS7t0AAAAAElFTkSuQmCC",
-  "a2.jpg": "iVBORw0KGgoAAAANSUhEUgAAAUAAAADwCAIAAAD+Tyo8AAACbUlEQVR42u3c0QmEMBBFUZUUPSVMZVOXBfhhFCJRzynhkUsWlV2ragHeaTMBCBgQMCBgEDAgYEDAgIBBwICAAQGDgAEBAwIGBAwCBgQMCBgQMAgYEDAgYBAwIGBAwICAQcCAgAEBAwIGAQMCBgQMAgYEDAgYEDAIGBAwIGAQMCBgQMCAgEHAgIABAQMCBgEDAgYEDAIGBAwIGBAwCBgQMCBgQMDwBc0EI0SEEY4y0whuYPVaBgE7o/YRME6nlQTsXNqKOzzEGsUDG9G6gQEBg4ABAQMCBgQMAgYEDAgYBAwIGBAwIGAQMCBgQMAgYEDAgIABAYOAAQEDAgYEDAIGBAwIGAQMCBgQMCBgEDAgYEDAgIBBwICAAQGDgAEBAwIGBAwCBgQMCBgQMAgYEDAgYEDAIGBAwIGBAwCBgQMCBgQMDAiWaCQSLCCLiBXyMzjWArATuXVkLATqd9BIwzapmZrVVlBXADAwIGBAwCBqbmS6xevqx6mEfWPTyFlq6M/YQGBOz6xf4CBgEDAgYEDAj4Oq8x7C9gYAgfcvTyPsPdK2DAT2hAwCBgQMCAgEHAgIABAQMCBgEDAgYBAwIGBAwCBgQMAgYEDAgYBAwIGBAwIGAQMCBgQMCAgEHAgIABAYOAAQEDAob/8q+U4AYGBAwIGAQMCBgQMCBgEDAgYEDAIGBAwICAAQGDgAEBAwIGBAwCBgQMCBgEDAgYBAwIGBAwIGAQMCBgQMCAgEHAgIABAYOAAQEDAgYBAwIGBAwCBgQMHDTDl4AQIuDImdqAAAAAElFTkSuQmCC",
-  "a3.jpg": "iVBORw0KGgoAAAANSUhEUgAAAUAAAADwCAIAAAD+Tyo8AAACcElEQVR42u3cwQ2DMBBFQUDues9bnUvYZigghzhIRobMlPDlJ0eAslfVBjzTYQIQMCBgQMAgYEDAgIABAYOAAQEDAgYBAwIGBAwIGAQMCBgQMCBgEDAgYEDAgYBAwIGBAwCBgQMCAgAEBg4ABAQMCBgQMAgYEDAgYBAwIGBAwIGAQMCBgQMCAgOENmglmiAgjfMpMI7iB1WsZBOyM2kfAOJ1WErBzaSuu8BBrFg9sROsGBgQMAgYEDAgYEDAIGBAwIGBAwCBgQMCAgEHAgIABAYOAAQEDAgYEDAIGBAwIGBAwCBgQMCBgQMAgYEDAgYEDAIGBAwIGBAwCBgQMCAgEHAgIABAQNfNBNMEhFGwA38GJlpBFsJ2Lm0EgJ2Ou0jYJxRy6xsryorgBsYEDAgYBAwsDRfYo3yZdXNPLIe4Sm0dGXsJzQgYNcv9hcwCBgQMCBgQMC/8xrD/gIGpvAhxyjvM9y9Agb8hAYEDAIGBAwIGAQMCBgQMCBgEDCwktZ7twK4gQEBAwIGAQMCBgQMCBgEDAgYEDD8Kf9KCW5gQMCAgEHAgIABAQMCBgQMAgYEDAgIBBwICAAQEDAgYBAwIGBAwIGAQMCBgQMAgYEDAgYBAwIGBAwIGAQMCBgQMCAgEHAgIABAQMCBgQMAgYEDAgYEDAIGBAwIGBAwCBgQMCBgQMCAgAEBg4ABAQMXnXcNQh22IC34AAAAAElFTkSuQmCC",
-  "b1.jpg": "iVBORw0KGgoAAAANSUhEUgAAAUAAAADwCAIAAAD+Tyo8AAACcElEQVR42u3cwQ2DMBBFQUCuegvY2nzYoigghzhIRobMlPDlJ0eAslfVBjzTYQIQMCBgQMAgYEDAgIABAYOAAQEDAgYBAwIGBAwIGAQMCBgQMCBgEDAgYEDAgYBAwIGBAwCBgQMCAgAEBg4ABAQMCBgQMAgYEDAgYBAwIGBAwCBgQMCAgOENmglmiAgjfMpMI7iB1WsZBOyM2kfAOJ1WErBzaSuu8BBrFg9sROsGBgQMAgYEDAgYEDAIGBAwIGBAwCBgQMCAgEHAgIABAYOAAQEDAgYEDAIGBAwIGBAwCBgQMCBgQMAgYEDAgYEDAIGBAwIGBAwCBgQMCAgEHAgIABAQNfNBNMEhFGwA38GJlpBFsJ2Lm0EgJ2Ou0jYJxRy6xsryorgBsYEDAgYBAwsDRfYo3yZdXNPLIe4Sm0dGXsJzQgYNcv9hcwCBgQMCBgQMCBgEDCwktZ7twK4gQEBAwIGAQMCBgQMCBgEDAgYEDD8Kf9KCW5gQMCAgEHAgIABAQMCBgQMAgYEDAgIBBwICAAQEDAgYBAwIGBAwIGAQMCBgQMAgYEDAgYBAwIGBAwIGAQMCBgQMCAgEHAgIABAQMCBgQMAgYEDAgYEDAIGBAwIGBAwCBgQMCAgAEBg4ABAQMXnY2oQQNwjgzJAAAAAElFTkSuQmCC"
+  "a1.jpg": "iVBORw0KGgoAAAANSUhEUgAAAUAAAADwCAIAAAD+Tyo8AAADKklEQVR4nO3bwW0DIQBFwThy3RwocStKDUscsS/MVMDl6dtoeV3X9QU0fe8+ALBOwBAmYAgTMIQJGMIEDGEChjABQ5iAIUzAECZgCBMwhAkYwgQMYQKGMAFDmIAhTMAQJmAIEzCECRjCBAxhAoYwAUOYgCFMwBAmYAgTMIQJGMIEDGEChjABQ5iAIUzAECZgCBMwhAkYwgQMYQKGMAFDmIAhTMAQJmAIEzCECRjCBAxhAoYwAUOYgCFMwBAmYAgTMIQJGMIEDGEChjABQ5iAIUzAECZgCHvvPsDTjTF2H+F0c87dR3guCwxhAoYwAUOYgCFMwBDmFvo2l6J/yrX/LRYYwizwIkPxcX7aLLDAEGaBf8VofISfM8ssMIQJGMIEDGEChjABQ5iAIUzAECZgCBMwhAkYwgQMYQKGMAFDmIAhTMAQJmAIEzCECRjCBAxhAoYwAUOYgCFMwBAmYAgTMIQJGMIEDGEChjABQ5iAIUzAECZgCBMwhAkYwgQMYQKGMAFDmIAhTMAQJmAIEzCECRjCBAxhAoYwAUOYgCFMwBAmYAgTMIQJGMIEDGEChjABQ5iAIUzAECZgCBMwhAkYwgQMYQKGMAFDmIAhTMAQJmAIEzCECRjCBAxhAoYwAUOYgCFMwBAmYAgTMIQJGMIEDGEChrD37gO0jTF2H4GjWWAIs8CL5py7jwAWGMos8G3+9/IcFhjCBAxhAoYwAUOYgCHsdV3X7jMAiywwhAkYwgQMYQKGMAFDmIAhTMAQdtxrJG+J/r2jnmpbYAgTMIQJGMIEDGEChjABQ5iAIcx7YAizwBB23JdYuxz4BdhRX0TtYoEhTMAQJmAIcwsNYRYYwgQMYQKGMAFDmIAhTMAQJmAIEzCECRjCBAxhAoYwAUOYgCFMwBAmYAgTMIQJGMIEDGEChjABQ5iAIUzAECZgCBMwhAkYwgQMYQKGMAFDmIAhTMAQJmAIEzCECRjCBAxhAoYwAUOYgCFMwBAmYAgTMIQJGMIEDGEChjABQ5iAIUzAECZgCBMwhAkYwgQMYQKGMAFDmIAhTMAQJmAIEzCECRjCBAxhAoYwAUPYDwF/IkEIvvb4AAAAAElFTkSuQmCC",
+  "a2.jpg": "iVBORw0KGgoAAAANSUhEUgAAAUAAAADwCAIAAAD+Tyo8AAADKklEQVR4nO3b0W0DIQAFwThygZRKGVdWajjiiNswUwE/q2ej43Vd1xfQ9L37AMA6AUOYgCFMwBAmYAgTMIQJGMIEDGEChjABQ5iAIUzAECZgCBMwhAkYwgQMYQKGMAFDmIAhTMAQJmAIEzCECRjCBAxhAoYwAUOYgCFMwBAmYAgTMIQJGMIEDGEChjABQ5iAIUzAECZgCBMwhAkYwgQMYQKGMAFDmIAhTMAQJmAIEzCECRjCBAxhAoYwAUOYgCFMwBAmYAgTMIQJGMIEDGEChjABQ5iAIey9+wBPN+fcfYTTjTF2H+G5LDCECRjCBAxhAoYwAUOYW+jbXIr+Kdf+t1hgCLPAiwzFx/lps8ACQ5gF/hWj8RF+ziyzwBAmYAgTMIQJGMIEDGEChjABQ5iAIUzAECZgCBMwhAkYwgQMYQKGMAFDmIAhTMAQJmAIEzCECRjCBAxhAoYwAUOYgCFMwBAmYAgTMIQJGMIEDGEChjABQ5iAIUzAECZgCBMwhAkYwgQMYQKGMAFDmIAhTMAQJmAIEzCECRjCBAxhAoYwAUOYgCFMwBAmYAgTMIQJGMIEDGEChjABQ5iAIUzAECZgCBMwhAkYwgQMYQKGMAFDmIAhTMAQJmAIEzCECRjCBAxhAoYwAUOYgCFMwBAmYAgTMIQJGMLeuw/QNufcfQSOZoEhzAIvGmPsPgJYYCizwLf538tzWGAIEzCECRjCBAxhAoaw13Vdu88ALLLAECZgCBMwhAkYwgQMYQKGMAFD2HGvkbwl+veOeqptgSFMwBAmYAgTMIQJGMIEDGEChjDvgSHMAkPYcV9i7XLgF2BHfRG1iwWGMAFDmIAhzC00hFlgCBMwhAkYwgQMYQKGMAFDmIAhTMAQJmAIEzCECRjCBAxhAoYwAUOYgCFMwBAmYAgTMIQJGMIEDGEChjABQ5iAIUzAECZgCBMwhAkYwgQMYQKGMAFDmIAhTMAQJmAIEzCECRjCBAxhAoYwAUOYgCFMwBAmYAgTMIQJGMIEDGEChjABQ5iAIUzAECZgCBMwhAkYwgQMYQKGMAFDmIAhTMAQJmAIEzCECRjCBAxhP9KNIl+UXHSqAAAAAElFTkSuQmCC",
+  "a3.jpg": "iVBORw0KGgoAAAANSUhEUgAAAUAAAADwCAIAAAD+Tyo8AAADKklEQVR4nO3b0W0DIQAFwThyyZRBiVdMajjiiNswUwE/q2ej43Vd1xfQ9L37AMA6AUOYgCFMwBAmYAgTMIQJGMIEDGEChjABQ5iAIUzAECZgCBMwhAkYwgQMYQKGMAFDmIAhTMAQJmAIEzCECRjCBAxhAoYwAUOYgCFMwBAmYAgTMIQJGMIEDGEChjABQ5iAIUzAECZgCBMwhAkYwgQMYQKGMAFDmIAhTMAQJmAIEzCECRjCBAxhAoYwAUOYgCFMwBAmYAgTMIQJGMIEDGEChjABQ5iAIey9+wBPN8bYfYTTzTl3H+G5LDCECRjCBAxhAoYwAUOYW+jbXIr+Kdf+t1hgCLPAiwzFx/lps8ACQ5gF/hWj8RF+ziyzwBAmYAgTMIQJGMIEDGEChjABQ5iAIUzAECZgCBMwhAkYwgQMYQKGMAFDmIAhTMAQJmAIEzCECRjCBAxhAoYwAUOYgCFMwBAmYAgTMIQJGMIEDGEChjABQ5iAIUzAECZgCBMwhAkYwgQMYQKGMAFDmIAhTMAQJmAIEzCECRjCBAxhAoYwAUOYgCFMwBAmYAgTMIQJGMIEDGEChjABQ5iAIUzAECZgCBMwhAkYwgQMYQKGMAFDmIAhTMAQJmAIEzCECRjCBAxhAoYwAUOYgCFMwBAmYAgTMIQJGMLeuw/QNsbYfQSOZoEhzAIvmnPuPgJYYCizwLf538tzWGAIEzCECRjCBAxhAoaw13Vdu88ALLLAECZgCBMwhAkYwgQMYQKGMAFD2HGvkbwl+veOeqptgSFMwBAmYAgTMIQJGMIEDGEChjDvgSHMAkPYcV9i7XLgF2BHfRG1iwWGMAFDmIAhzC00hFlgCBMwhAkYwgQMYQKGMAFDmIAhTMAQJmAIEzCECRjCBAxhAoYwAUOYgCFMwBAmYAgTMIQJGMIEDGEChjABQ5iAIUzAECZgCBMwhAkYwgQMYQKGMAFDmIAhTMAQJmAIEzCECRjCBAxhAoYwAUOYgCFMwBAmYAgTMIQJGMIEDGEChjABQ5iAIUzAECZgCBMwhAkYwgQMYQKGMAFDmIAhTMAQJmAIEzCECRjCBAxhPzIZIpsqQQYOAAAAAElFTkSuQmCC",
+  "b1.jpg": "iVBORw0KGgoAAAANSUhEUgAAAUAAAADwCAIAAAD+Tyo8AAADKklEQVR4nO3b0W0DIQAFwThyi1RJLddTajjiiNswUwE/q2ej43Vd1xfQ9L37AMA6AUOYgCFMwBAmYAgTMIQJGMIEDGEChjABQ5iAIUzAECZgCBMwhAkYwgQMYQKGMAFDmIAhTMAQJmAIEzCECRjCBAxhAoYwAUOYgCFMwBAmYAgTMIQJGMIEDGEChjABQ5iAIUzAECZgCBMwhAkYwgQMYQKGMAFDmIAhTMAQJmAIEzCECRjCBAxhAoYwAUOYgCFMwBAmYAgTMIQJGMIEDGEChjABQ5iAIey9+wBPN+fcfYTTjTF2H+G5LDCECRjCBAxhAoYwAUOYW+jbXIr+Kdf+t1hgCLPAiwzFx/lps8ACQ5gF/hWj8RF+ziyzwBAmYAgTMIQJGMIEDGEChjABQ5iAIUzAECZgCBMwhAkYwgQMYQKGMAFDmIAhTMAQJmAIEzCECRjCBAxhAoYwAUOYgCFMwBAmYAgTMIQJGMIEDGEChjABQ5iAIUzAECZgCBMwhAkYwgQMYQKGMAFDmIAhTMAQJmAIEzCECRjCBAxhAoYwAUOYgCFMwBAmYAgTMIQJGMIEDGEChjABQ5iAIUzAECZgCBMwhAkYwgQMYQKGMAFDmIAhTMAQJmAIEzCECRjCBAxhAoYwAUOYgCFMwBAmYAgTMIQJGMLeuw/QNufcfQSOZoEhzAIvGmPsPgJYYCizwLf538tzWGAIEzCECRjCBAxhAoaw13Vdu88ALLLAECZgCBMwhAkYwgQMYQKGMAFD2HGvkbwl+veOeqptgSFMwBAmYAgTMIQJGMIEDGEChjDvgSHMAkPYcV9i7XLgF2BHfRG1iwWGMAFDmIAhzC00hFlgCBMwhAkYwgQMYQKGMAFDmIAhTMAQJmAIEzCECRjCBAxhAoYwAUOYgCFMwBAmYAgTMIQJGMIEDGEChjABQ5iAIUzAECZgCBMwhAkYwgQMYQKGMAFDmIAhTMAQJmAIEzCECRjCBAxhAoYwAUOYgCFMwBAmYAgTMIQJGMIEDGEChjABQ5iAIUzAECZgCBMwhAkYwgQMYQKGMAFDmIAhTMAQJmAIEzCECRjCBAxhP+raIowcBQxoAAAAAElFTkSuQmCC"
 }
 
 const PRODUCTS = [
@@ -247,40 +247,15 @@ test('product row with photos: card, detail, lightbox, swipe and focus on the Pa
   await page.waitForTimeout(300)
   await capture('row-photo-narrow-scrolled')
 
-  // Keyboard focus reveal: Tab from the lightbox opener (card A's photo
-  // button) onto the card body button, so the ring is a real keyboard
-  // :focus-visible. The component scrolls the focused card fully into view;
-  // assert the settled geometry by polling, not a fixed sleep.
-  const readRing = () =>
+  // Keyboard focus reveal: walk Tab (bounded) until a card button gets a
+  // real keyboard :focus-visible ring. The global tab chain is app-shaped
+  // (composer, sidebar, header) and the app may move focus outside the row
+  // before this section, so the spec does not assume focus starts on the
+  // lightbox opener; it walks until the row is reached, then asserts the
+  // component reveals the focused card fully into view. The pre-Tab probe and
+  // the walk length are logged so a failure shows the observed focus path.
+  const sampleFocus = () =>
     page.evaluate(() => {
-      const btn = document.querySelector('[data-slot="aui_product-card"] button:focus-visible') as HTMLElement | null
-
-      if (!btn) {
-        return null
-      }
-
-      const cs = getComputedStyle(btn)
-      const r = btn.getBoundingClientRect()
-      const rowRect = (document.querySelector('[data-slot="aui_product-row"]') as HTMLElement).getBoundingClientRect()
-
-      return { boxShadow: cs.boxShadow, outline: cs.outlineStyle, left: r.left, right: r.right, rowLeft: rowRect.left, rowRight: rowRect.right }
-    })
-
-  await page.keyboard.press('Tab')
-
-  // Instrumented wait: sample the focus state so a failure prints WHERE focus
-  // landed and how far the row scrolled, not just "false".
-  type FocusSample = {
-    active: string
-    ring: Awaited<ReturnType<typeof readRing>>
-    scrollLeft: number
-  }
-
-  let last: FocusSample | null = null
-  let revealed = false
-
-  for (let i = 0; i < 25 && !revealed; i++) {
-    last = await page.evaluate(() => {
       const ae = document.activeElement as HTMLElement | null
       const scroller = document.querySelector('[data-slot="aui_product-row"]') as HTMLElement
       const btn = document.querySelector('[data-slot="aui_product-card"] button:focus-visible') as HTMLElement | null
@@ -296,42 +271,68 @@ test('product row with photos: card, detail, lightbox, swipe and focus on the Pa
         scrollLeft: scroller.scrollLeft
       }
     })
-    revealed = last.ring !== null && last.ring.left >= last.ring.rowLeft && last.ring.right <= last.ring.rowRight + 1
 
+  type FocusSample = Awaited<ReturnType<typeof sampleFocus>>
+
+  const preTab = await sampleFocus()
+
+  // Walk Tab (bounded) until the FIRST card's control has a real keyboard
+  // :focus-visible ring. Card A's controls are the row's first in tab order,
+  // so reaching one proves real keyboard row entry at the end-scrolled state.
+  // Every Tab's target is logged: an app-level focus steal (e.g. the composer
+  // regaining focus after the mock stream settles) shows up in the path
+  // instead of being absorbed by the walk.
+  const path: string[] = []
+  let last: FocusSample = preTab
+  let entered = false
+
+  for (let i = 0; i < 25 && !entered; i++) {
+    await page.keyboard.press('Tab')
+    last = await sampleFocus()
+    path.push(last.active)
+    entered = await page.evaluate(() => {
+      const firstCard = document.querySelector('[data-slot="aui_product-card"]')
+      return !!firstCard?.querySelector('button:focus-visible')
+    })
+  }
+
+  console.log('focus-walk', JSON.stringify({ preTab: preTab.active, tabs: path.length, entered, path }))
+  expect(entered, `row not keyboard-reachable within ${path.length} Tab(s) (pre-tab focus: ${preTab.active}): ${JSON.stringify(path)}`).toBe(true)
+
+  // Card A's control has the keyboard ring while the row is at the
+  // end-scrolled state; the component must scroll it fully back into view.
+  let revealed = false
+  for (let i = 0; i < 5 && !revealed; i++) {
+    last = await sampleFocus()
+    revealed = !!last.ring && last.ring.left >= last.ring.rowLeft && last.ring.right <= last.ring.rowRight + 1
     if (!revealed) {
       await page.waitForTimeout(200)
     }
   }
 
   console.log('focus-sample', JSON.stringify(last))
-  expect(revealed, `card did not reveal on focus: ${JSON.stringify(last)}`).toBe(true)
+  expect(revealed, `focused card A control not revealed at end-scrolled state: ${JSON.stringify(last)}`).toBe(true)
 
-  const ring = last!.ring!
+  const ring = last.ring!
 
   expect(ring.boxShadow === 'none' && ring.outline === 'none', 'focus ring not visible').toBe(false)
   await capture('row-photo-focus')
 
-  // Keyboard walk: every card control is Tab-reachable and stays fully
-  // revealed inside the row while focused (no clipped focus targets).
+  // Walk every remaining card control (A body, B photo, B body, C body): each
+  // must keep a visible ring fully inside the row while focused. Focus leaving
+  // the row mid-walk (an app-level steal) fails here with the observed target.
   for (let i = 0; i < 4; i++) {
     await page.keyboard.press('Tab')
-    await expect
-      .poll(
-        async () =>
-          page.evaluate(() => {
-            const btn = document.querySelector('[data-slot="aui_product-card"] button:focus-visible') as HTMLElement | null
+    const sample = await sampleFocus()
 
-            if (!btn) {
-              return true
-            }
-
-            const r = btn.getBoundingClientRect()
-            const rowRect = (document.querySelector('[data-slot="aui_product-row"]') as HTMLElement).getBoundingClientRect()
-
-            return r.left >= rowRect.left && r.right <= rowRect.right + 1
-          }),
-        { timeout: 5000 }
-      )
-      .toBe(true)
+    expect(sample.ring, `card control ${i + 2} not keyboard-focused (active: ${sample.active})`).not.toBeNull()
+    expect(
+      sample.ring!.left >= sample.ring!.rowLeft && sample.ring!.right <= sample.ring!.rowRight + 1,
+      `card control ${i + 2} clipped while focused: ${JSON.stringify(sample)}`
+    ).toBe(true)
+    expect(
+      sample.ring!.boxShadow === 'none' && sample.ring!.outline === 'none',
+      `card control ${i + 2} focus ring not visible`
+    ).toBe(false)
   }
 })
