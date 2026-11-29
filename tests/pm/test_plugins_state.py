@@ -17,6 +17,8 @@ def homes(tmp_path, monkeypatch):
     profile_home = tmp_path / "profiles" / "work"
     default_home.mkdir(parents=True)
     profile_home.mkdir(parents=True)
+    # A provable Hermes root (marker file) so the profiles/ guard admits the sibling profile.
+    (tmp_path / "config.yaml").write_text("{}\n", encoding="utf-8")
 
     import hermes_constants
 

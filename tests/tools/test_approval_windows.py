@@ -27,6 +27,22 @@ def _is_hardline(cmd: str) -> bool:
     return bool(res[0]) if isinstance(res, tuple) else bool(res)
 
 
+
+def _scales_linearly(run, small_n=500, large_n=2000, trials=3):
+    """Best-of-N timing at two input sizes. Linear is 4x; quadratic is 16x; the bound is 8x plus
+    50 ms of slack for timer noise on tiny inputs. Returns (small_s, large_s, within_bound)."""
+    import time as _time
+
+    times = {small_n: [], large_n: []}
+    for _ in range(trials):  # interleaved so a load spike hits both sizes alike
+        for n in (small_n, large_n):
+            start = _time.perf_counter()
+            run(n)
+            times[n].append(_time.perf_counter() - start)
+    small, large = min(times[small_n]), min(times[large_n])
+    return small, large, large <= small * (large_n / small_n) * 2 + 0.05
+
+
 class TestWindowsDestructiveTier:
     @pytest.mark.parametrize("cmd", [
         # PowerShell destructive delete, bare form (no powershell prefix)
@@ -219,16 +235,34 @@ class TestPowerShellPositionalScriptAndAbbreviatedSwitches:
         assert not _is_dangerous(cmd), cmd
 
 
-    @pytest.mark.parametrize("command", [
-        'echo "' + "wmic shadowcopy " * 2000 + 'list"; echo ok',
-        'echo "' + "ssh -x " * 2000 + 'cat"; echo ok',
-        "; ssh -x" * 3000,
-        "\n ssh -x" * 3000,
-    ])
-    def test_repeated_launcher_words_scan_in_linear_time(self, command):
-        start = time.perf_counter()
-        assert not _is_dangerous(command)
-        assert time.perf_counter() - start < 2, command[:30]
+    @pytest.mark.parametrize("build", [
+        lambda n: 'echo "' + "wmic shadowcopy " * n + 'list"; echo ok',
+        lambda n: 'echo "' + "ssh -x " * n + 'cat"; echo ok',
+        lambda n: "; ssh -x" * n,
+        lambda n: "\n ssh -x" * n,
+    ], ids=["wmic-quoted", "ssh-quoted", "ssh-semicolon", "ssh-newline"])
+    def test_repeated_launcher_words_scan_in_linear_time(self, build):
+        # Scaling check instead of one wall-clock limit: a loaded CI runner slows both
+        # sizes alike, a super-linear scan does not. 4x the input must cost well under
+        # the 16x a quadratic scan would, and a loose absolute ceiling still catches a hang.
+        small, large, ok = _scales_linearly(lambda n: _is_dangerous(build(n)))
+        assert not _is_dangerous(build(3000))  # untimed: original large-input coverage
+        assert ok, f"4x input took {large / small:.1f}x ({small:.3f}s -> {large:.3f}s)"
+        assert large < 30
+
+    def test_scaling_check_rejects_a_quadratic_scan(self):
+        def quadratic(n):
+            return sum(1 for _ in range(n * n * 30))
+
+        small, large, ok = _scales_linearly(quadratic, small_n=300, large_n=1200, trials=2)
+        assert not ok, (small, large)
+
+    def test_scaling_check_accepts_a_linear_scan(self):
+        def linear(n):
+            return sum(1 for _ in range(n * 10000))
+
+        small, large, ok = _scales_linearly(linear, small_n=300, large_n=1200, trials=2)
+        assert ok, (small, large)
 
 
 class TestDriveLetterRoots:
