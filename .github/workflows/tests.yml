@@ -44,7 +44,8 @@ jobs:
     # every slice agrees on the split without a planning job.
     name: Run tests (${{ matrix.slice }}/3)
     runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 'ubuntu-24.04' || 'blacksmith-32vcpu-ubuntu-2404' }}
-    timeout-minutes: 30
+    # Standard 4-vCPU runner on PR/push gets a 60 min budget; dispatch/release keep 30.
+    timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 60 || 30 }}
     strategy:
       fail-fast: false
       matrix:
@@ -121,7 +122,8 @@ jobs:
         env:
           HERMES_TEST_SLICE: ${{ matrix.slice }}/3
           HERMES_TEST_FORKSERVER: "1"
-          HERMES_TEST_WORKERS: 32
+          # 4 workers on the 4-vCPU PR/push runner (32 oversubscribed it 8x); 32 elsewhere.
+          HERMES_TEST_WORKERS: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 4 || 32 }}
           HERMES_TEST_FILE_TIMEOUT: 600
           # Ensure tests don't accidentally call real APIs
           OPENROUTER_API_KEY: ""
