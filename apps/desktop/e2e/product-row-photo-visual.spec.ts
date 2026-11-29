@@ -533,9 +533,21 @@ test('detail dialog scroll: wheel and each key move the actual popup scroller, f
     .toBe(false)
 
   // Focus outside any editable target so the global keybind owns the key, the
-  // way it does for a user reading the transcript: click plain viewport
-  // padding (no button, link, card or composer under this point).
-  await threadViewport.click({ position: { x: 4, y: 300 } })
+  // way it does for a keyboard user: Escape returns focus to the card button
+  // that opened the dialog (Radix focus restore), which is not editable. A
+  // physical click would also work, but the left window edge carries a resize
+  // strip that intercepts pointer events at narrow widths.
+  const ae = await page.evaluate(() => ({
+    tag: document.activeElement?.tagName ?? 'none',
+    editable:
+      document.activeElement instanceof HTMLElement &&
+      (document.activeElement.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName))
+  }))
+
+  console.log('[thread] focus-after-escape', JSON.stringify(ae))
+  expect(ae.editable, 'focus after Escape must sit outside editable targets for the keybind to own paging keys').toBe(
+    false
+  )
 
   const threadState = () =>
     threadViewport.evaluate(el => ({ max: el.scrollHeight - el.clientHeight, st: el.scrollTop }))
