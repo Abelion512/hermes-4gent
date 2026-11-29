@@ -20,7 +20,8 @@ jobs:
     # One larger runner installs one time. vitest, tsc and eslint each size
     # their own worker pool from the core count.
     runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 'ubuntu-24.04' || 'blacksmith-16vcpu-ubuntu-2404' }}
-    timeout-minutes: 30
+    # Standard 4-vCPU runner on PR/push gets a 60 min budget; dispatch/release keep 30.
+    timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 60 || 30 }}
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
         if: ${{ !(github.event_name == 'pull_request' || github.event_name == 'push') }}
