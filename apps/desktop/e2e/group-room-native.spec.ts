@@ -20,6 +20,7 @@ import { buildAppEnv, createSandbox, launchDesktop, type MockBackendFixture, wai
 import { allowErrorBanners, expect, test } from './test'
 
 type Page = MockBackendFixture['page']
+type Locator = ReturnType<Page['getByRole']>
 
 const SHOT_DIR = process.env.SHOT_DIR || path.join(os.tmpdir(), 'group-room-native')
 const NL = String.fromCharCode(10)
@@ -129,7 +130,8 @@ async function createAgent(page: Page, name: string, title: string): Promise<voi
   await expect(page.getByRole('button', { name: new RegExp(`^${title}\\b`) }).first()).toBeVisible({ timeout: 60_000 })
 }
 
-async function createRoom(page: Page, bots: [string, string][], roomName: string): Promise<void> {
+/** Build the bots, open New Group Chat, pick every bot and type the group name. Returns the open dialog. */
+async function fillGroupDialog(page: Page, bots: [string, string][], roomName: string): Promise<Locator> {
   await openBots(page)
 
   for (const [name, title] of bots) {
@@ -149,6 +151,13 @@ async function createRoom(page: Page, bots: [string, string][], roomName: string
   }
 
   await dialog.getByRole('textbox', { name: 'Group name' }).fill(roomName)
+
+  return dialog
+}
+
+async function createRoom(page: Page, bots: [string, string][], roomName: string): Promise<void> {
+  const dialog = await fillGroupDialog(page, bots, roomName)
+
   await dialog.getByRole('button', { name: `Create group (${bots.length})` }).click()
   await expect(dialog).toBeHidden({ timeout: 30_000 })
 }
@@ -409,25 +418,7 @@ test('gateway without a room driver: group creation is unavailable, never Deskto
   })
   const room = 'Programmer, Reviewer'
   const bots: [string, string][] = [['programmer', 'Programmer'], ['reviewer', 'Reviewer']]
-
-  await openBots(page)
-
-  for (const [name, title] of bots) {
-    await createAgent(page, name, title)
-  }
-
-  await page.waitForTimeout(3000)
-  await openBots(page)
-  await page.getByRole('button', { name: 'New bot or group chat' }).click()
-  await page.getByRole('menuitem', { name: 'New Group Chat' }).click()
-
-  const dialog = page.getByRole('dialog', { name: 'New Group Chat' })
-
-  for (const [, title] of bots) {
-    await dialog.getByText(title, { exact: true }).locator('xpath=ancestor::label').getByRole('checkbox').click()
-  }
-
-  await dialog.getByRole('textbox', { name: 'Group name' }).fill(room)
+  const dialog = await fillGroupDialog(page, bots, room)
   await expect(dialog.locator('[data-group-engine="unavailable"]')).toBeVisible({ timeout: 30_000 })
   await expect(dialog.getByRole('button', { name: `Create group (${bots.length})` })).toBeDisabled()
   probe('legacy-creation', { createDisabled: true, engine: 'unavailable' })
