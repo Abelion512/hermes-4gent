@@ -58,7 +58,7 @@ jobs:
 
       - name: Checkout code
         if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') }}
-        uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit }}
 
@@ -163,7 +163,7 @@ jobs:
 
       - name: Checkout code
         if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') }}
-        uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit }}
 
@@ -305,7 +305,7 @@ jobs:
             .github/actions/check-clean-worktree
       - name: Checkout code
         if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') }}
-        uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit }}
           # The clean-worktree step below loads its action from the checkout.
@@ -363,7 +363,7 @@ jobs:
 
       - name: Checkout code
         if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') }}
-        uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit }}
           # The upgrade start version is the newest release behind HEAD (tests/e2e/core/upgrade/_install_helpers.upgrade_base).
