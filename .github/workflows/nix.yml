@@ -69,9 +69,6 @@ jobs:
           ref: ${{ inputs.commit || github.sha }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && inputs.release != true }}
-        with:
-          # A stable run passes the claim commit. Every other event tests its own head SHA.
-          ref: ${{ inputs.commit || github.sha }}
 
       - name: Detect affected areas
         id: classify
@@ -92,8 +89,6 @@ jobs:
           ref: ${{ inputs.commit || github.sha }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && inputs.release != true }}
-        with:
-          ref: ${{ inputs.commit || github.sha }}
 
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
@@ -133,9 +128,6 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && inputs.release != true }}
-        with:
-          # A stable run passes the claim commit. Every other event tests its own head SHA.
-          ref: ${{ inputs.commit || github.sha }}
 
       - name: Install Nix
         uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
