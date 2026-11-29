@@ -1,6 +1,6 @@
 'use client'
 
-import { type FocusEvent, type RefObject, useEffect, useRef, useState } from 'react'
+import { type CSSProperties, type FocusEvent, type RefObject, useEffect, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle, preventCloseButtonAutoFocus } from '@/components/ui/dialog'
@@ -270,10 +270,19 @@ function ProductDetail({
         )}
   
         {listing.links.length > 0 && (
-          <span className={cn(META_CLASS, 'flex flex-wrap gap-x-3 gap-y-1 [&_.ref]:[--ref-color:var(--ui-text-secondary)]')}>
+          <span className={cn(META_CLASS, 'flex flex-wrap gap-x-3 gap-y-1')}>
             {listing.links.map(link => (
               <Button asChild key={link.url} size="xs" variant="chip">
-                <ExternalLink href={link.url}>{link.label}</ExternalLink>
+                {/* A store chip is a plain-text reference (rules §product-row):
+                 * the unlayered .ref fallback paints it --dt-primary and beats
+                 * any layered Tailwind override (same fight as codicon.css),
+                 * so the neutral tone goes inline, the one thing that wins. */}
+                <ExternalLink
+                  href={link.url}
+                  style={{ '--ref-color': 'var(--ui-text-secondary)' } as CSSProperties}
+                >
+                  {link.label}
+                </ExternalLink>
               </Button>
             ))}
           </span>

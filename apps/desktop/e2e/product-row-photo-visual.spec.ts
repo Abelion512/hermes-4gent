@@ -177,6 +177,21 @@ test('product row with photos: card, detail, lightbox, swipe and focus on the Pa
         })
 
         expect(dialogRight - priceRight, 'detail price floats mid-dialog').toBeLessThan(96)
+
+        // The store chip is a plain-text reference: its computed color IS the
+        // resolved --ui-text-secondary in this context, never the primary
+        // blue of the unlayered .ref fallback (inline --ref-color override).
+        const chipColors = await detail.getByRole('link', { name: 'Tokopedia' }).evaluate(el => {
+          const probe = document.createElement('span')
+          probe.style.color = 'var(--ui-text-secondary)'
+          el.parentElement!.appendChild(probe)
+          const secondary = getComputedStyle(probe).color
+          probe.remove()
+
+          return { chip: getComputedStyle(el).color, secondary }
+        })
+
+        expect(chipColors.chip, 'store chip uses the primary .ref blue').toBe(chipColors.secondary)
       }
 
       await capture(`detail-photo-${tag}`)
