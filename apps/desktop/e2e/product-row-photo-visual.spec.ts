@@ -323,7 +323,14 @@ test('product row with photos: card, detail, lightbox, swipe and focus on the Pa
   // the row mid-walk (an app-level steal) fails here with the observed target.
   for (let i = 0; i < 4; i++) {
     await page.keyboard.press('Tab')
-    const sample = await sampleFocus()
+    let sample = await sampleFocus()
+
+    // Short settle poll: the reveal scroll + snap re-assert must land before
+    // the geometry is judged.
+    for (let j = 0; j < 3 && (!sample.ring || sample.ring.left < sample.ring.rowLeft || sample.ring.right > sample.ring.rowRight + 1); j++) {
+      await page.waitForTimeout(150)
+      sample = await sampleFocus()
+    }
 
     expect(sample.ring, `card control ${i + 2} not keyboard-focused (active: ${sample.active})`).not.toBeNull()
     expect(

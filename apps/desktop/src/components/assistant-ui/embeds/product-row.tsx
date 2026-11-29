@@ -94,7 +94,10 @@ export function ProductRow({ listings }: { listings: Listing[] }) {
         className={cn(
           // -m-2/p-2 gives focus rings and the snap shadow room so the
           // overflow container never clips them; pr-8 keeps the timeline clear.
-          'my-(--paragraph-gap) -m-2 flex w-full snap-x snap-mandatory gap-3 overflow-x-auto p-2 pr-8 [scrollbar-width:none]',
+          // scroll-padding-left keeps snap-mandatory from resting the first
+          // card flush against the padding box: the start-side padding is not
+          // scrollable, so without it the card body ring (-m-1) clips there.
+          'my-(--paragraph-gap) -m-2 flex w-full snap-x snap-mandatory gap-3 overflow-x-auto p-2 pr-8 [scrollbar-width:none] [scroll-padding-left:8px]',
           moreRight && '[mask-image:linear-gradient(to_right,#000_calc(100%-2.5rem),transparent_100%)]'
         )}
         data-slot="aui_product-row"
