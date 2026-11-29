@@ -1070,6 +1070,16 @@ fix(security): prevent shell injection in sudo password piping
 test(tools): add unit tests for file_operations
 ```
 
+### Commit and push batching
+
+Every push to a PR branch reruns its CI, which costs runner minutes and waiting time. So:
+
+- Make one tested commit per logical change. Do not commit per file or per line edit; collect the related edits across files first.
+- Push in batches. Push when a stage is worth testing, not after each small edit, and do not start a run you cannot learn from.
+- A legitimate isolated fix may be its own commit. This is a habit, not a commit-count limit.
+- When the web editor would create one commit per file, use the "Upload files" page on a branch you can push to (many files, nested paths, one commit), or push from a clone. Check the result with `git fetch` and `git diff --stat`.
+- Do not rewrite history (rebase, squash, force-push) without the owner's approval. Merging `main` into the branch is fine.
+
 ---
 
 ## Reporting Issues
