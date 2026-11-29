@@ -585,7 +585,7 @@ const PAPER_DARK_COLORS: DesktopThemeColors = {
 export const paperTheme: DesktopTheme = {
   name: 'paper',
   label: 'Paper Gray',
-  description: 'Dimmed gray paper and terracotta, no near-white surfaces',
+  description: 'Dimmed gray paper with a terracotta light accent and a blue dark accent, no near-white surfaces',
   colors: PAPER_LIGHT_COLORS,
   // Declaring darkColors marks this a both-modes skin so paletteFor never
   // routes paper through synthLightColors(). Light mode paints the dimmed warm
@@ -607,7 +607,7 @@ export const paperWarmTheme: DesktopTheme = {
   ...paperTheme,
   name: 'paper-warm',
   label: 'Paper Warm',
-  description: 'Warm cream paper and terracotta, low-glare for long sessions',
+  description: 'Warm cream paper with a terracotta light accent and a blue dark accent, low-glare for long sessions',
   colors: PAPER_WARM_LIGHT_COLORS,
   customCSS: PAPER_WARM_CSS
 }
