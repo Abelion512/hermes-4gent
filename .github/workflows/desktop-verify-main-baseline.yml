@@ -6,7 +6,7 @@ on:
   pull_request:
     paths:
       - 'apps/desktop/**'
-      - '.github/workflows/desktop-verify-theme-diag.yml'
+      - '.github/workflows/desktop-verify-main-baseline.yml'
 
 permissions:
   contents: read
