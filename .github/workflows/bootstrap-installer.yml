@@ -40,7 +40,7 @@ jobs:
           # checkout can't (git: "shallow update not allowed").
           fetch-depth: 0
 
-      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') }}
         with:
           ref: ${{ inputs.commit }}
@@ -143,6 +143,8 @@ jobs:
         run: bash scripts/run_tests.sh tests/scripts/test_fresh_source_install.py -q -j 1
 
   windows:
+    # Non-Linux lane: skipped on automatic pull_request/push (Linux-first, owner decision); runs on workflow_dispatch/release callers unchanged.
+    if: ${{ !(github.event_name == 'pull_request' || github.event_name == 'push') }}
     name: install.ps1 protocol surface
     runs-on: blacksmith-2vcpu-windows-2025
     timeout-minutes: 10
