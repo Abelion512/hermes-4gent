@@ -551,19 +551,51 @@ test('detail dialog scroll: wheel and each key move the actual popup scroller, f
 
   // One exchange fits this window without overflow (measured: thread max 0 at
   // 480x900), so grow the conversation deterministically: a second long reply
-  // makes the thread taller than the viewport and paging keys have travel.
+  // makes the thread taller than the viewport and paging keys have travel. The
+  // page is shared with the earlier tests in this file (beforeAll fixture), so
+  // count cards relative to what is already on screen, never a magic total.
+  const cardsBefore = await cards.count()
+
   await composer.click()
   await composer.type('scroll depth please')
   await page.keyboard.press('Enter')
-  await expect(cards).toHaveCount(12, { timeout: 60_000 })
+  await expect(cards).toHaveCount(cardsBefore + 3, { timeout: 60_000 })
   await page.waitForTimeout(500)
 
   // Sending left focus in the composer (editable): move it onto the transcript
-  // so the global keybind owns paging keys again. Click the left content
-  // padding (x=12): inside the thread viewport, past the 6px window-resize
-  // strip at x=0-6, before the 24px content gutter ends - no card, button or
-  // composer under that point.
-  await threadViewport.click({ position: { x: 12, y: 150 } })
+  // so the global keybind owns paging keys again. Pick the point in-page: the
+  // first spot over the thread viewport whose top element is plain text or
+  // padding (no button, link, field, card row, or the 6px window-resize strips
+  // at the side edges), then click those exact pixels.
+  const safePoint = await threadViewport.evaluate(el => {
+    const r = el.getBoundingClientRect()
+
+    for (const [fx, fy] of [
+      [0.5, 0.12],
+      [0.5, 0.45],
+      [0.06, 0.5],
+      [0.5, 0.7],
+      [0.94, 0.3]
+    ] as const) {
+      const x = Math.round(r.left + r.width * fx)
+      const y = Math.round(r.top + r.height * fy)
+      const hit = document.elementFromPoint(x, y)
+
+      if (
+        hit &&
+        el.contains(hit) &&
+        !hit.closest('button,a,input,textarea,select,[contenteditable],[role="button"],[data-slot="aui_product-row"]')
+      ) {
+        return { tag: hit.tagName, x, y }
+      }
+    }
+
+    return null
+  })
+
+  console.log('[thread] safe-point', JSON.stringify(safePoint))
+  expect(safePoint, 'no non-interactive transcript point found over the thread viewport').not.toBeNull()
+  await page.mouse.click(safePoint!.x, safePoint!.y)
 
   const ae2 = await page.evaluate(() => ({
     tag: document.activeElement?.tagName ?? 'none',
