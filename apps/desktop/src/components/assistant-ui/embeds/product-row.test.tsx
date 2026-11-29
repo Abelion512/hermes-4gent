@@ -95,7 +95,15 @@ describe('ProductRow', () => {
     fireEvent.click(screen.getByText('Laptop A'))
 
     expect(screen.getByRole('button', { name: 'Open image 1/2' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: /2\/2$/ })).toBeTruthy()
+    // Thumbnails carry an action verb plus the item and position, not a bare ratio.
+    expect(screen.getByRole('button', { name: 'Open image: Laptop A 1/2' }).getAttribute('aria-pressed')).toBe('true')
+
+    const second = screen.getByRole('button', { name: 'Open image: Laptop A 2/2' })
+
+    expect(second.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(second)
+    expect(screen.getByRole('button', { name: 'Open image 2/2' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Open image: Laptop A 2/2' }).getAttribute('aria-pressed')).toBe('true')
   })
 
   it('drops a broken photo and falls through to the next one', () => {
