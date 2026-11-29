@@ -374,7 +374,10 @@ test('product row with photos: card, detail, lightbox, swipe and focus on the Pa
   }
 })
 
-test('detail dialog scroll: wheel and each key move the actual popup scroller, focus and chat stay put', async () => {
+test('detail dialog scroll: wheel and each key move the actual popup scroller, focus and chat stay put', async (
+  {},
+  testInfo
+) => {
   test.setTimeout(180_000)
 
   const page = fixture!.page
@@ -393,11 +396,23 @@ test('detail dialog scroll: wheel and each key move the actual popup scroller, f
 
   const detail = page.getByRole('dialog').filter({ hasText: 'Soldered RAM' })
 
+  // Mirrors OVERLAY_SURFACE in apps/desktop/src/lib/keybinds/combo.ts: any
+  // open portal overlay (dialog, alertdialog, menu, listbox, popper, full
+  // overlay view). The modal-closed half of this test asserts it clears.
+  const overlaySelector =
+    '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],[data-radix-popper-content-wrapper],[data-overlay-surface]'
+
+  const threadViewport = page.locator('[data-slot="aui_thread-viewport"]').first()
+
+  // Conversation position before the dialog opens: nothing the popup does may
+  // move it (measured on the thread's own scroll container, not document.body).
+  const threadBefore = await threadViewport.evaluate(el => el.scrollTop)
+
   await page.getByText('Laptop A', { exact: true }).last().click()
   await expect(detail).toBeVisible()
 
   const readState = () =>
-    detail.evaluate(root => {
+    detail.evaluate((root, overlaySel) => {
       const els = [root, ...Array.from(root.querySelectorAll('*'))]
       const sc = els.find(el => {
         const cs = getComputedStyle(el)
@@ -405,13 +420,17 @@ test('detail dialog scroll: wheel and each key move the actual popup scroller, f
         return /(auto|scroll)/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 1
       }) ?? null
 
+      const thread = document.querySelector('[data-slot="aui_thread-viewport"]')
+
       return {
         activeInDialog: document.activeElement ? root.contains(document.activeElement) : false,
         bodyScroll: (document.scrollingElement ?? document.documentElement).scrollTop,
         max: sc ? sc.scrollHeight - sc.clientHeight : -1,
-        st: sc ? sc.scrollTop : -1
+        overlayOpen: Boolean(document.querySelector(overlaySel)),
+        st: sc ? sc.scrollTop : -1,
+        threadScroll: thread ? thread.scrollTop : -1
       }
-    })
+    }, overlaySelector)
 
   const reset = (to: number) =>
     detail.evaluate((root, pos) => {
@@ -431,6 +450,12 @@ test('detail dialog scroll: wheel and each key move the actual popup scroller, f
 
   console.log('[scroll] initial', JSON.stringify(initial))
   expect(initial.max, 'dialog content must overflow for this test to mean anything').toBeGreaterThan(150)
+  expect(initial.overlayOpen, 'overlay predicate must see the open dialog').toBe(true)
+
+  const expectChatUntouched = (after: { bodyScroll: number; threadScroll: number }, label: string) => {
+    expect(after.threadScroll, `${label} must not move the conversation behind the modal`).toBe(threadBefore)
+    expect(after.bodyScroll, `${label}: chat behind the modal must not scroll`).toBe(initial.bodyScroll)
+  }
 
   // Wheel over the dialog: the popup scroller moves, the chat behind does not.
   await reset(0)
@@ -442,10 +467,10 @@ test('detail dialog scroll: wheel and each key move the actual popup scroller, f
 
   console.log('[scroll] wheel', JSON.stringify(afterWheel))
   expect(afterWheel.st, 'wheel must scroll the popup scroller').toBeGreaterThan(0)
-  expect(afterWheel.bodyScroll, 'chat behind the modal must not scroll').toBe(initial.bodyScroll)
+  expectChatUntouched(afterWheel, 'wheel')
 
-  // Each standard key independently: reset to 0, press once, expect movement.
-  for (const key of ['ArrowDown', 'PageDown', 'End'] as const) {
+  // Each downward key independently: reset to 0, press once, expect movement.
+  for (const key of ['ArrowDown', 'PageDown'] as const) {
     await reset(0)
     await page.keyboard.press(key)
     await page.waitForTimeout(200)
@@ -455,18 +480,38 @@ test('detail dialog scroll: wheel and each key move the actual popup scroller, f
     console.log(`[scroll] ${key}`, JSON.stringify(after))
     expect(after.st, `${key} must scroll the popup scroller from 0`).toBeGreaterThan(0)
     expect(after.activeInDialog, `${key} must not move focus out of the dialog`).toBe(true)
-    expect(after.bodyScroll, 'chat behind the modal must not scroll').toBe(initial.bodyScroll)
+    expectChatUntouched(after, key)
   }
 
-  // End lands at the bottom; Home and ArrowUp come back.
+  // Pixel proof: the popup sits visibly scrolled after PageDown.
+  await page.screenshot({ path: testInfo.outputPath('popup-after-pagedown.png') })
+
+  // End lands at the bottom.
   await reset(0)
   await page.keyboard.press('End')
   await page.waitForTimeout(200)
 
   const atEnd = await readState()
 
+  console.log('[scroll] End', JSON.stringify(atEnd))
   expect(atEnd.st, 'End must reach the bottom of the popup scroller').toBe(atEnd.max)
+  expectChatUntouched(atEnd, 'End')
 
+  // Each upward key independently: reset to the bottom, press once, expect movement up.
+  for (const key of ['ArrowUp', 'PageUp'] as const) {
+    await reset(atEnd.max)
+    await page.keyboard.press(key)
+    await page.waitForTimeout(200)
+
+    const after = await readState()
+
+    console.log(`[scroll] ${key}`, JSON.stringify(after))
+    expect(after.st, `${key} must scroll the popup scroller up from the bottom`).toBeLessThan(atEnd.max)
+    expect(after.activeInDialog, `${key} must not move focus out of the dialog`).toBe(true)
+    expectChatUntouched(after, key)
+  }
+
+  // Home returns to the top.
   await page.keyboard.press('Home')
   await page.waitForTimeout(200)
 
@@ -477,4 +522,49 @@ test('detail dialog scroll: wheel and each key move the actual popup scroller, f
 
   await page.keyboard.press('Escape')
   await expect(detail).toBeHidden()
+
+  // Modal closed: the overlay predicate must clear (the portal unmounts) and
+  // PageUp/PageDown must page the conversation again - no dead keys on the
+  // normal non-modal surface, and no global shortcut disabled.
+  await expect
+    .poll(() => page.evaluate(sel => Boolean(document.querySelector(sel)), overlaySelector), {
+      timeout: 10_000
+    })
+    .toBe(false)
+
+  // Focus outside any editable target so the global keybind owns the key, the
+  // way it does for a user reading the transcript: click plain viewport
+  // padding (no button, link, card or composer under this point).
+  await threadViewport.click({ position: { x: 4, y: 300 } })
+
+  const threadState = () =>
+    threadViewport.evaluate(el => ({ max: el.scrollHeight - el.clientHeight, st: el.scrollTop }))
+
+  const threadIdle = await threadState()
+
+  console.log('[thread] idle', JSON.stringify(threadIdle))
+  expect(threadIdle.max, 'conversation must overflow for paging keys to mean anything').toBeGreaterThan(150)
+
+  // Sticky follow pins the thread at the bottom after the reply, so PageUp
+  // first: PageDown below then has room to move.
+  await page.keyboard.press('PageUp')
+  await page.waitForTimeout(300)
+
+  const afterPageUp = await threadState()
+
+  console.log('[thread] PageUp', JSON.stringify(afterPageUp))
+  expect(afterPageUp.st, 'PageUp must page the conversation up when no overlay is open').toBeLessThan(threadIdle.st)
+
+  // Pixel proof: the conversation sits visibly paged up after PageUp.
+  await page.screenshot({ path: testInfo.outputPath('thread-after-pageup.png') })
+
+  await page.keyboard.press('PageDown')
+  await page.waitForTimeout(300)
+
+  const afterPageDown = await threadState()
+
+  console.log('[thread] PageDown', JSON.stringify(afterPageDown))
+  expect(afterPageDown.st, 'PageDown must page the conversation down when no overlay is open').toBeGreaterThan(
+    afterPageUp.st
+  )
 })
