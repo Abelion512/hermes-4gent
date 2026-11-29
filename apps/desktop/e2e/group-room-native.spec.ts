@@ -380,20 +380,18 @@ test('gateway-owned room: a failure in one thread stays while another thread wor
   fs.rmSync(sentinel, { force: true })
 })
 
-test('legacy Desktop-driven room: working and settled', async () => {
-  test.setTimeout(400_000)
+test('gateway without a room driver: group creation is unavailable, never Desktop-driven', async () => {
+  test.setTimeout(240_000)
   allowErrorBanners()
-  // group-turn-integrity's shape (no multiplex), plus the provider key: on trees where the
-  // gateway always owns rooms, members otherwise fail with "No API key for custom provider".
-  fixture = await setupKeyedBackend({
-    holdFirstCompletionContaining: 'LEGACY_42',
-    groupScripts: { 'review the retry patch': 'E2E_TOOL(programmer)[terminal:echo LEGACY_$((6*7))] E2E_SAY(programmer)[Patch is ready for review: retries now back off **exponentially**.]' }
-  }, false)
+  // Since 21cd0af57 ("make every new group chat run on a gateway") New Group Chat never falls
+  // back to a Desktop-driven room: a gateway too old to own rooms leaves Create group disabled
+  // and says so. Existing Desktop-driven rooms keep their history; gateway creation is covered
+  // by the gateway-owned room tests above.
+  fixture = await setupKeyedBackend({}, false)
   await waitForAppReady(fixture, 120_000)
   await sizeWindow()
   const page = fixture.page
-  // Current gateways own every this-device room; answer the capability probe the way a
-  // gateway without a room driver does so the Desktop-driven view opens (turns stay real).
+  // Answer the capability probe the way a gateway without a room driver does.
   await page.evaluate(() => {
     const original = WebSocket.prototype.send
 
@@ -410,26 +408,31 @@ test('legacy Desktop-driven room: working and settled', async () => {
     }
   })
   const room = 'Programmer, Reviewer'
-  const legacyLabel = `Message ${room}`
+  const bots: [string, string][] = [['programmer', 'Programmer'], ['reviewer', 'Reviewer']]
 
-  await createRoom(page, [['programmer', 'Programmer'], ['reviewer', 'Reviewer']], room)
-  // Trees whose gateway always answers groups.capabilities with a driver build a
-  // canonical room here even without multiplexing; record which one appeared.
-  const legacy = page.getByRole('textbox', { name: legacyLabel, exact: true }).filter({ visible: true })
-  const canonical = page.getByRole('textbox', { name: 'Group message', exact: true }).filter({ visible: true })
-  await expect(legacy.or(canonical).first()).toBeVisible({ timeout: 60_000 })
-  const roomKind = (await legacy.count()) ? 'legacy' : 'canonical'
-  const label = roomKind === 'legacy' ? legacyLabel : 'Group message'
-  probe('legacy-room-kind', { roomKind, label })
-  await sizeWindow()
+  await openBots(page)
 
-  await send(page, room, label, '@programmer can you review the retry patch before lunch?')
+  for (const [name, title] of bots) {
+    await createAgent(page, name, title)
+  }
 
-  const held = await expect.poll(() => fixture!.mock.heldCompletionCount(), { timeout: 90_000 }).toBe(1).then(() => true, () => false)
-  await page.waitForTimeout(5000)
-  await capture('06-legacy-working', label, { heldReached: held, roomKind })
+  await page.waitForTimeout(3000)
+  await openBots(page)
+  await page.getByRole('button', { name: 'New bot or group chat' }).click()
+  await page.getByRole('menuitem', { name: 'New Group Chat' }).click()
 
-  fixture.mock.releaseHeldStream()
-  const settled = await waitSettled(page, label)
-  await capture('05-legacy-settled', label, { settled, roomKind })
+  const dialog = page.getByRole('dialog', { name: 'New Group Chat' })
+
+  for (const [, title] of bots) {
+    await dialog.getByText(title, { exact: true }).locator('xpath=ancestor::label').getByRole('checkbox').click()
+  }
+
+  await dialog.getByRole('textbox', { name: 'Group name' }).fill(room)
+  await expect(dialog.locator('[data-group-engine="unavailable"]')).toBeVisible({ timeout: 30_000 })
+  await expect(dialog.getByRole('button', { name: `Create group (${bots.length})` })).toBeDisabled()
+  probe('legacy-creation', { createDisabled: true, engine: 'unavailable' })
+
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dialog).toBeHidden({ timeout: 30_000 })
+  await expect(page.getByRole('tab', { name: new RegExp(`^${room}`) })).toHaveCount(0)
 })
