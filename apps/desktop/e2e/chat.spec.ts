@@ -56,10 +56,13 @@ test.describe('chat interaction with mock backend', () => {
 
     await composer.click()
     await composer.type('please answer tersely')
-    // Since "running is not busy" (3bc52fb9df) the primary keeps the Send
-    // affordance mid-turn — steer is routed through the submit engine, not a
-    // separate labeled button. Queue remains the explicit secondary action.
-    await expect(primary).toHaveAttribute('aria-label', 'Send')
+    // Typed text mid-turn with no busy_input_mode configured (fixture default
+    // null) and no onboarding card waiting resolves to the interrupt action
+    // (busy-submit-state.ts), whose primary label is "Redirect the current run".
+    // It is no longer Stop (empty draft only) and not Send (card-waiting only).
+    // Queue stays the explicit secondary action.
+    await expect(primary).toHaveAttribute('aria-label', 'Redirect the current run')
+    await expect(primary).not.toHaveAttribute('aria-label', 'Stop')
     await expect(queue).toBeVisible()
     await page.screenshot({ path: testInfo.outputPath('busy-composer-steer.png') })
 
