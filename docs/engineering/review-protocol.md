@@ -70,8 +70,8 @@ mypy <changed_files>
 ```
 
 ### Step 4: Run Tests (RED and GREEN)
-- **RED:** Checkout base SHA at `/tmp/`, apply ONLY test-file changes, run tests. New tests must **fail**. <!-- no-tmp: ok — documents a deliberate scratch path for review worktrees -->
-- **GREEN:** Checkout PR head SHA at `/tmp/`, run tests. All tests must **pass**. <!-- no-tmp: ok — documents a deliberate scratch path for review worktrees -->
+- **RED:** Checkout base SHA under `$TMPDIR`, apply ONLY test-file changes, run tests. New tests must **fail**.
+- **GREEN:** Checkout PR head SHA under `$TMPDIR`, run tests. All tests must **pass**.
 
 ### Step 5: Record Findings
 Record findings in the Engineering Review Packet:
