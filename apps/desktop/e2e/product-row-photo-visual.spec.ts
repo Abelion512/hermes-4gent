@@ -53,10 +53,25 @@ const PRODUCTS = [
 
 const REPLY = ['Here are three options.', '', '```listing', JSON.stringify(PRODUCTS), '```'].join('\n')
 
+// Long-detail variant for the scroll probe: enough pros/facts/note text to
+// overflow the dialog body by far more than one viewport fraction.
+const LONG_PRODUCTS = [
+  {
+    ...PRODUCTS[0],
+    catches: ['Soldered RAM', 'No SD slot', 'Fan whine', 'Webcam 720p'],
+    facts: ['16 GB RAM', 'OLED', '1 TB SSD', 'Wi-Fi 7', 'Backlit keys', '2 year warranty', 'USB4', '99 Wh battery'],
+    note: 'Light and quiet. '.repeat(12).trim(),
+    pros: ['Long battery', 'Bright screen', 'Great keyboard', 'Silent fans', 'Fast wake', 'Solid hinge', 'Accurate color', 'Cool chassis', 'Quick charge', 'Low weight', 'Wide trackpad', 'Loud speakers']
+  },
+  PRODUCTS[1],
+  PRODUCTS[2]
+]
+const LONG_REPLY = ['Here are three options.', '', '```listing', JSON.stringify(LONG_PRODUCTS), '```'].join('\n')
+
 let fixture: MockBackendFixture | null = null
 
 test.beforeAll(async () => {
-  fixture = await setupMockBackend({ mockServer: { replyForPrompt: () => REPLY } })
+  fixture = await setupMockBackend({ mockServer: { replyForPrompt: prompt => (prompt.includes('scroll depth') ? LONG_REPLY : REPLY) } })
   await waitForAppReady(fixture, 120_000)
 
   // Boot the renderer on the Paper Gray skin: the pick is read from the legacy
@@ -359,23 +374,29 @@ test('product row with photos: card, detail, lightbox, swipe and focus on the Pa
   }
 })
 
-test('probe: detail dialog scroll behavior (wheel, keys, focused scroller)', async () => {
+test('detail dialog scroll: wheel and each key move the actual popup scroller, focus and chat stay put', async () => {
   test.setTimeout(180_000)
 
   const page = fixture!.page
 
   await setWindow(480, 'dark')
 
+  const composer = page.locator('[contenteditable="true"]').first()
+
+  await composer.click()
+  await composer.type('scroll depth please')
+  await page.keyboard.press('Enter')
+
   const cards = page.locator('[data-slot="aui_product-card"]')
 
-  await expect(cards).toHaveCount(3, { timeout: 60_000 })
+  await expect(cards).toHaveCount(6, { timeout: 60_000 })
 
   const detail = page.getByRole('dialog').filter({ hasText: 'Soldered RAM' })
 
-  await page.getByText('Laptop A', { exact: true }).first().click()
+  await page.getByText('Laptop A', { exact: true }).last().click()
   await expect(detail).toBeVisible()
 
-  const read = () =>
+  const readState = () =>
     detail.evaluate(root => {
       const els = [root, ...Array.from(root.querySelectorAll('*'))]
       const sc = els.find(el => {
@@ -384,60 +405,75 @@ test('probe: detail dialog scroll behavior (wheel, keys, focused scroller)', asy
         return /(auto|scroll)/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 1
       }) ?? null
 
-      const ae = document.activeElement
-
       return {
-        active: ae ? `${ae.tagName} ${ae.getAttribute('aria-label') ?? ae.textContent?.trim().slice(0, 24) ?? ''}` : 'none',
-        gutter: sc ? sc.offsetWidth - sc.clientWidth : -1,
+        activeInDialog: document.activeElement ? root.contains(document.activeElement) : false,
+        bodyScroll: (document.scrollingElement ?? document.documentElement).scrollTop,
+        max: sc ? sc.scrollHeight - sc.clientHeight : -1,
         st: sc ? sc.scrollTop : -1
       }
     })
 
-  const info = await detail.evaluate(root => {
-    const els = [root, ...Array.from(root.querySelectorAll('*'))]
-    const sc = els.find(el => {
-      const cs = getComputedStyle(el)
+  const reset = (to: number) =>
+    detail.evaluate((root, pos) => {
+      const els = [root, ...Array.from(root.querySelectorAll('*'))]
+      const sc = els.find(el => {
+        const cs = getComputedStyle(el)
 
-      return /(auto|scroll)/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 1
-    }) ?? null
+        return /(auto|scroll)/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 1
+      }) ?? null
 
-    return sc ? { ch: sc.clientHeight, cls: String(sc.className).slice(0, 120), sh: sc.scrollHeight } : null
-  })
+      if (sc) {
+        sc.scrollTop = pos
+      }
+    }, to)
 
-  console.log('[probe] scroller', JSON.stringify(info))
-  console.log('[probe] on-open', JSON.stringify(await read()))
+  const initial = await readState()
 
+  console.log('[scroll] initial', JSON.stringify(initial))
+  expect(initial.max, 'dialog content must overflow for this test to mean anything').toBeGreaterThan(150)
+
+  // Wheel over the dialog: the popup scroller moves, the chat behind does not.
+  await reset(0)
   await page.mouse.move(240, 450)
   await page.mouse.wheel(0, 300)
   await page.waitForTimeout(300)
-  console.log('[probe] after wheel', JSON.stringify(await read()))
 
-  for (const key of ['ArrowDown', 'PageDown', 'End', 'Home'] as const) {
-    await page.keyboard.press(key)
-    await page.waitForTimeout(200)
-    console.log(`[probe] after ${key}`, JSON.stringify(await read()))
-  }
+  const afterWheel = await readState()
 
-  // Candidate-fix simulation: a focusable scroll region takes keyboard scroll natively.
-  await detail.evaluate(root => {
-    const els = [root, ...Array.from(root.querySelectorAll('*'))]
-    const sc = els.find(el => {
-      const cs = getComputedStyle(el)
+  console.log('[scroll] wheel', JSON.stringify(afterWheel))
+  expect(afterWheel.st, 'wheel must scroll the popup scroller').toBeGreaterThan(0)
+  expect(afterWheel.bodyScroll, 'chat behind the modal must not scroll').toBe(initial.bodyScroll)
 
-      return /(auto|scroll)/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 1
-    }) ?? null
-
-    if (sc) {
-      sc.tabIndex = -1
-      sc.focus()
-    }
-  })
-
+  // Each standard key independently: reset to 0, press once, expect movement.
   for (const key of ['ArrowDown', 'PageDown', 'End'] as const) {
+    await reset(0)
     await page.keyboard.press(key)
     await page.waitForTimeout(200)
-    console.log(`[probe] focused-scroller ${key}`, JSON.stringify(await read()))
+
+    const after = await readState()
+
+    console.log(`[scroll] ${key}`, JSON.stringify(after))
+    expect(after.st, `${key} must scroll the popup scroller from 0`).toBeGreaterThan(0)
+    expect(after.activeInDialog, `${key} must not move focus out of the dialog`).toBe(true)
+    expect(after.bodyScroll, 'chat behind the modal must not scroll').toBe(initial.bodyScroll)
   }
+
+  // End lands at the bottom; Home and ArrowUp come back.
+  await reset(0)
+  await page.keyboard.press('End')
+  await page.waitForTimeout(200)
+
+  const atEnd = await readState()
+
+  expect(atEnd.st, 'End must reach the bottom of the popup scroller').toBe(atEnd.max)
+
+  await page.keyboard.press('Home')
+  await page.waitForTimeout(200)
+
+  const atHome = await readState()
+
+  console.log('[scroll] Home', JSON.stringify(atHome))
+  expect(atHome.st, 'Home must return the popup scroller to the top').toBe(0)
 
   await page.keyboard.press('Escape')
   await expect(detail).toBeHidden()
