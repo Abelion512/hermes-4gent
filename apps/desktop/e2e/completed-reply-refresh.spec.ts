@@ -86,11 +86,37 @@ test('a delayed history read cannot remove the latest completed reply', async ()
     }, stored)
 
     // An actual backend metadata write produces the production change tick.
+    // The backend fences session writes: a raw PATCH with no identity is a pre-fence
+    // client and must stay rejected. The app's own path reads the mutation snapshot
+    // and sends request_id + expected_revision/generation, so do the same here.
+    const legacyRejection = await page.evaluate(async sessionId => {
+      try {
+        await (window as any).hermesDesktop.api({
+          path: `/api/sessions/${sessionId}`,
+          method: 'PATCH',
+          body: { title: 'Unfenced legacy write' }
+        })
+
+        return ''
+      } catch (error) {
+        return String((error as Error)?.message ?? error)
+      }
+    }, stored)
+    expect(legacyRejection).toContain('client_upgrade_required')
+
     await page.evaluate(async sessionId => {
-      await (window as any).hermesDesktop.api({
+      const api = (window as any).hermesDesktop.api
+      const snapshot = await api({ path: `/api/sessions/${sessionId}/mutation-snapshot` })
+
+      await api({
         path: `/api/sessions/${sessionId}`,
         method: 'PATCH',
-        body: { title: 'Completed reply regression' }
+        body: {
+          title: 'Completed reply regression',
+          request_id: crypto.randomUUID(),
+          expected_revision: snapshot.runtime_revision,
+          expected_generation: snapshot.runtime_generation
+        }
       })
     }, stored)
     await expect
