@@ -1,6 +1,6 @@
-name: DIAGNOSTIC DO NOT MERGE - build-only dist artifact for PR 25 preview (standard runner)
+name: DIAGNOSTIC DO NOT MERGE - build-only Webapp (browser-hosted Desktop) artifact for PR 25 preview (standard runner)
 
-# Temporary. Builds the desktop renderer for the tested tree (PR 25 head merged into its base) and uploads dist.
+# Temporary. Builds the Webapp product (apps/desktop sources, browser-hosted renderer) for the tested tree and uploads dist-webapp with its receipt.
 # No tests, no secrets, no publish, no deploy, no cache saves. Standard GitHub-hosted runner only.
 on:
   pull_request:
@@ -15,8 +15,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-dist:
-    name: Build desktop renderer dist (no tests)
+  build-webapp:
+    name: Build Webapp renderer (no tests)
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -31,30 +31,28 @@ jobs:
           save-tools-cache: 'false'
           save-node-cache: 'false'
           save-python-cache: 'false'
-      - name: Install all workspaces
-        run: pnpm install --frozen-lockfile
       - name: Record the exact source built
         run: |
           echo "BUILD-SRC HEAD=$(git rev-parse HEAD)"
           echo "BUILD-SRC parents: $(git rev-list --parents -n1 HEAD)"
           echo "BUILD-SRC presets.ts sha256: $(sha256sum apps/desktop/src/themes/presets.ts)"
           echo "node: $(node -v)"; echo "pnpm: $(pnpm -v)"
-      - name: Build desktop renderer
+      - name: Build Webapp (build:webapp, private workspace install)
         working-directory: apps/desktop
         env:
           CI: 'true'
-        run: |
-          if [ -n "${HERMES_PYTHON:-}" ] && [ -x "$HERMES_PYTHON" ]; then export HERMES_DESKTOP_PYTHON="$HERMES_PYTHON"; fi
-          pnpm run build
-      - name: Size and contents of dist
+        run: pnpm run build:webapp
+      - name: Size, receipt and contents of dist-webapp
         working-directory: apps/desktop
         run: |
-          du -sh dist; echo "files: $(find dist -type f | wc -l)"
-          ls -l dist/assets | awk '{print $5, $9}' | sort -rn | head -12
-          grep -c 'terracotta light accent' dist/assets/*.js | grep -v ':0' || echo "no new-description string found in js"
+          du -sh dist-webapp; echo "files (incl hidden): $(find dist-webapp -type f | wc -l)"
+          ls -la dist-webapp | head -30
+          find dist-webapp -maxdepth 1 -name '.*' -type f -exec sh -c 'echo "RECEIPT $1"; sha256sum "$1"; head -c 1500 "$1"; echo' _ {} \;
+          grep -c 'terracotta light accent' dist-webapp/assets/*.js | grep -v ':0' || echo "no new-description string found in js"
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-dist-pr25-c0368e5
-          path: apps/desktop/dist
+          name: webapp-dist-pr25-c0368e5
+          path: apps/desktop/dist-webapp
+          include-hidden-files: true
           retention-days: 3
           if-no-files-found: error
