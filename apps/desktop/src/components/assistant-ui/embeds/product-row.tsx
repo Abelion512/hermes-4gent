@@ -147,7 +147,7 @@ function ProductDetail({
           <span className="flex flex-wrap gap-1.5">
             {live.map((src, i) => (
               <button
-                aria-label={`${listing.address} ${i + 1}/${live.length}`}
+                aria-label={`${t.desktop.openImage}: ${listing.address} ${i + 1}/${live.length}`}
                 aria-pressed={i === main}
                 className={cn(
                   'block size-16 cursor-pointer overflow-hidden rounded-2xl bg-muted/55',
