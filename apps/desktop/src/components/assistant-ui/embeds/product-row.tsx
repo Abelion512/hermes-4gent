@@ -1,6 +1,6 @@
 'use client'
 
-import { type RefObject, useEffect, useRef, useState } from 'react'
+import { type CSSProperties, type FocusEvent, type RefObject, useEffect, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle, preventCloseButtonAutoFocus } from '@/components/ui/dialog'
@@ -13,6 +13,35 @@ import { ListingLightbox } from './listing-lightbox'
 
 const TEXT_CLASS = 'text-[length:var(--conversation-text-font-size)]'
 const META_CLASS = 'text-[length:var(--conversation-tool-font-size)]'
+
+/**
+ * Keyboard reveal for the snap scroller: browsers do not reliably scroll a
+ * focused card into view inside a scroll-snap container (the scroller stays
+ * put and the ring clips at the edge), so the row scrolls itself. Horizontal
+ * only, by direct scrollLeft: the chat's vertical flow never moves on focus.
+ */
+function revealCardOnFocus(event: FocusEvent<HTMLElement>) {
+  const scroller = event.currentTarget.closest('[data-slot="aui_product-row"]')
+
+  if (!(scroller instanceof HTMLElement)) {
+    return
+  }
+
+  const pad = 8
+  const srect = scroller.getBoundingClientRect()
+  const erect = event.currentTarget.getBoundingClientRect()
+  let delta = 0
+
+  if (erect.left < srect.left + pad) {
+    delta = erect.left - srect.left - pad
+  } else if (erect.right > srect.right - pad) {
+    delta = erect.right - srect.right + pad
+  }
+
+  if (delta !== 0) {
+    scroller.scrollLeft += delta
+  }
+}
 
 /** One-line spec under the name: size first, then the first facts. */
 function productSpec(listing: Listing): string {
@@ -65,7 +94,10 @@ export function ProductRow({ listings }: { listings: Listing[] }) {
         className={cn(
           // -m-2/p-2 gives focus rings and the snap shadow room so the
           // overflow container never clips them; pr-8 keeps the timeline clear.
-          'my-(--paragraph-gap) -m-2 flex w-full snap-x snap-mandatory gap-3 overflow-x-auto p-2 pr-8 [scrollbar-width:none]',
+          // scroll-padding-left keeps snap-mandatory from resting the first
+          // card flush against the padding box: the start-side padding is not
+          // scrollable, so without it the card body ring (-m-1) clips there.
+          'my-(--paragraph-gap) -m-2 flex w-full snap-x snap-mandatory gap-3 overflow-x-auto p-2 pr-8 [scrollbar-width:none] [scroll-padding-left:8px]',
           moreRight && '[mask-image:linear-gradient(to_right,#000_calc(100%-2.5rem),transparent_100%)]'
         )}
         data-slot="aui_product-row"
@@ -102,8 +134,9 @@ function ProductCard({ listing, onOpen }: { listing: Listing; onOpen: (element: 
       {live.length > 0 && (
         <button
           aria-label={`${t.desktop.openImage}: ${listing.address}`}
-          className="block aspect-4/3 w-full cursor-zoom-in overflow-hidden rounded-2xl bg-muted/55 focus-visible:ring-[0.1875rem] focus-visible:ring-ring/50 focus-visible:outline-hidden"
+          className="block aspect-4/3 w-full cursor-zoom-in overflow-hidden rounded-2xl bg-muted/55 focus-visible:ring-[0.1875rem] focus-visible:ring-foreground/40 focus-visible:outline-hidden"
           onClick={() => setViewAt(0)}
+          onFocus={revealCardOnFocus}
           type="button"
         >
           <img
@@ -117,9 +150,16 @@ function ProductCard({ listing, onOpen }: { listing: Listing; onOpen: (element: 
         </button>
       )}
 
+      {live.length === 0 && (
+        // Empty-image area, not a fake photo: keeps photo-less card titles
+        // aligned with the cards that carry one.
+        <span aria-hidden="true" className="block aspect-4/3 w-full rounded-2xl bg-muted/55" />
+      )}
+
       <button
-        className="-m-1 block min-w-0 cursor-pointer rounded-xl p-1 text-left focus-visible:ring-[0.1875rem] focus-visible:ring-ring/50 focus-visible:outline-hidden"
+        className="-m-1 block min-w-0 cursor-pointer rounded-xl p-1 text-left focus-visible:ring-[0.1875rem] focus-visible:ring-foreground/40 focus-visible:outline-hidden"
         onClick={event => onOpen(event.currentTarget)}
+        onFocus={revealCardOnFocus}
         type="button"
       >
         <span className={cn(TEXT_CLASS, 'block truncate font-medium text-foreground')}>{listing.address}</span>
@@ -163,7 +203,7 @@ function ProductDetail({
       {live.length > 0 && (
         <button
           aria-label={`${t.desktop.openImage} ${main + 1}/${live.length}`}
-          className="block aspect-square w-full cursor-zoom-in overflow-hidden rounded-2xl bg-muted/55"
+          className="mt-7 block aspect-square w-full cursor-zoom-in overflow-hidden rounded-2xl bg-muted/55 sm:mt-0"
           onClick={() => setViewAt(main)}
           type="button"
         >
@@ -233,7 +273,16 @@ function ProductDetail({
           <span className={cn(META_CLASS, 'flex flex-wrap gap-x-3 gap-y-1')}>
             {listing.links.map(link => (
               <Button asChild key={link.url} size="xs" variant="chip">
-                <ExternalLink href={link.url}>{link.label}</ExternalLink>
+                {/* A store chip is a plain-text reference (rules §product-row):
+                 * the unlayered .ref fallback paints it --dt-primary and beats
+                 * any layered Tailwind override (same fight as codicon.css),
+                 * so the neutral tone goes inline, the one thing that wins. */}
+                <ExternalLink
+                  href={link.url}
+                  style={{ '--ref-color': 'var(--ui-text-secondary)' } as CSSProperties}
+                >
+                  {link.label}
+                </ExternalLink>
               </Button>
             ))}
           </span>
