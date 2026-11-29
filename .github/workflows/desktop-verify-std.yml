@@ -239,7 +239,7 @@ jobs:
           export HERMES_DESKTOP_PYTHON="$HERMES_PYTHON"
           echo "HERMES_DESKTOP_PYTHON=$HERMES_DESKTOP_PYTHON"
           pnpm run build
-          xvfb-run -a --server-args="-screen 0 1280x1024x24" pnpm exec playwright test e2e/completed-reply-refresh.spec.ts --reporter=list,json --retries=0 --workers=1
+          xvfb-run -a --server-args="-screen 0 1280x1024x24" pnpm exec playwright test e2e/completed-reply-refresh.spec.ts e2e/chat.spec.ts --grep "a delayed history read cannot remove the latest completed reply|offers stop, steer, and queue actions while busy" --reporter=list,json --retries=0 --workers=1
       - name: DIAGNOSTIC (temporary) upload failure error-context and screenshots only
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
