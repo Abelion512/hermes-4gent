@@ -1,0 +1,39 @@
+# TEMPORARY DIAGNOSTIC, DO NOT MERGE. Streams the apps/desktop `ui` vitest project alone
+# on the standard runner to find why it never finished inside run-workspace-checks.
+name: Diag UI hang (do not merge)
+on:
+  push:
+    branches: [ci/diag-ui-hang]
+permissions:
+  contents: read
+jobs:
+  ui:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up the locked JS build toolchain
+        id: node
+        uses: ./.github/actions/setup-pm
+        with:
+          toolchain: all
+          extras: '[]'
+          test-environment: 'true'
+      - uses: ./.github/actions/retry
+        with:
+          command: just js-install
+      - name: Resource snapshot every 60s (background)
+        run: |
+          nohup bash -c 'while true; do date -u +%T; free -m | sed -n 2p; ps -eo pid,pcpu,pmem,etime,args --sort=-pcpu | head -8 | cut -c1-150; echo; sleep 60; done' > "$RUNNER_TEMP/snap.log" 2>&1 &
+          echo started
+      - name: apps/desktop ui project alone, verbose, streamed
+        working-directory: apps/desktop
+        run: |
+          nproc; free -m | sed -n 2p
+          timeout 20m pnpm exec vitest run --project ui --reporter=verbose 2>&1 | tee "$RUNNER_TEMP/ui.log" | grep -E '^( ✓| ×| ❯|.*(FAIL|Test Files|Tests  |Duration|Timeout|timed out))' | tail -n 4000
+          echo "vitest exit: ${PIPESTATUS[0]}"
+      - name: Snapshots and last verbose lines (always)
+        if: always()
+        run: |
+          echo '--- snapshots'; tail -n 120 "$RUNNER_TEMP/snap.log" || true
+          echo '--- last 60 ui log lines'; tail -n 60 "$RUNNER_TEMP/ui.log" || true
