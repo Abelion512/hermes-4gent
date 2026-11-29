@@ -59,8 +59,6 @@ jobs:
       - name: Checkout code
         if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.commit }}
 
       - name: Install ripgrep (prebuilt binary)
         run: |
@@ -164,8 +162,6 @@ jobs:
       - name: Checkout code
         if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.commit }}
 
       - name: Set up locked Python, Node and test dependencies
         # toolchain: all puts PM's locked Node in the runner's PM store, not
@@ -307,7 +303,6 @@ jobs:
         if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.commit }}
           # The clean-worktree step below loads its action from the checkout.
           sparse-checkout: |
             tests/e2e/core/upgrade
@@ -365,7 +360,6 @@ jobs:
         if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.commit }}
           # The upgrade start version is the newest release behind HEAD (tests/e2e/core/upgrade/_install_helpers.upgrade_base).
           fetch-depth: 0
           fetch-tags: true
