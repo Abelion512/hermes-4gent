@@ -74,7 +74,21 @@ concurrency:
   cancel-in-progress: ${{ github.ref_type != 'tag' && inputs.commit == '' }}
 
 jobs:
+  os-lanes-policy:
+    # Keeps the reusable-workflow parent green and visible while the non-Linux lanes are off on
+    # automatic pull_request/push (Linux-first, owner decision). The gate requires this parent to
+    # succeed when it is selected; without a Linux job in here it would report skipped.
+    # workflow_dispatch/release callers still run every OS lane below, unchanged.
+    name: macOS/Windows lanes off on PR/push (Linux-first)
+    if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: echo "macOS/Windows lanes are not run on automatic PR/push. They run on workflow_dispatch and releases."
+
   os-tests:
+    # Non-Linux lane: skipped on automatic pull_request/push (Linux-first, owner decision); runs on workflow_dispatch/release callers unchanged.
+    if: ${{ !(github.event_name == 'pull_request' || github.event_name == 'push') }}
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: ${{ matrix.timeout || 30 }}
@@ -232,7 +246,7 @@ jobs:
     # interpreter selection, non-ASCII profile paths and tool ACLs, partial-clone fetch and
     # venv holders. Its own workflow so wine2e-install/** pushes can run it alone.
     name: Windows install + update E2E
-    if: inputs.e2e_upgrade
+    if: ${{ !(github.event_name == 'pull_request' || github.event_name == 'push') && inputs.e2e_upgrade }}
     uses: ./.github/workflows/windows-install-update-e2e.yml
     with:
       commit: ${{ inputs.commit }}
@@ -252,7 +266,7 @@ jobs:
     # Windows race that passes on retry is still a race. Tracked Windows bugs are strict
     # xfails (per-file KNOWN tables), so a fix turns this job red until the entry goes.
     name: Windows E2E (real processes)
-    if: inputs.e2e
+    if: ${{ !(github.event_name == 'pull_request' || github.event_name == 'push') && inputs.e2e }}
     # Seven files, six at a time, each spawning process trees; on the 4-vCPU image the
     # suite step took 153-171 s (job 4.7-5.6 min), on 32 cores 124 s (job 3.1 min). 8 cores
     # measured as fast as 32 (job 3.4 vs 3.45 min).
