@@ -1,0 +1,28 @@
+# .github/ - CI and workflow rules
+
+Area file for work under `.github/` (workflows, CODEOWNERS, labeler, dependabot).
+The root `AGENTS.md` hub is at its 12,100-char cap, so CI lessons live here; the loader
+picks this file up automatically when you work in this directory.
+
+## Lessons learned
+
+Verified during the 2026-11-30 Actions security hardening (PR #41) and the labeler/CI
+work around it. Add future retrospective findings here.
+
+- **Batch fixes into one push per PR.** Every push restarts the full CodeQL run
+  (~21 min on this fork's queue) plus the whole CI matrix. Collect all review fixes,
+  then push once.
+- **Take required check names from `GET /commits/<sha>/check-runs`, never from
+  review-bot suggestions.** Bot-proposed names like `OSV-Scanner / Scan lockfiles` or
+  `Tests / Run tests (1/3)` match no check run in this repo; the real names are
+  `Scan lockfiles / osv-scan`, `Python tests / Run tests (1/3)`, etc. A required name
+  that matches nothing makes the auto-merge gate unsatisfiable.
+- **Verify pinned action SHAs against the real tag commit.** A supplied pin labelled
+  `# v7.0.1` turned out to be an untagged main commit; `git/refs/tags/v7.0.1` gives the
+  true SHA. Pin to the tag's commit and keep the version comment honest.
+- **Re-fetch before quoting counts when rate-limited.** A 429 body once read as
+  "10 workflows without top-level permissions"; the real number was 3. A short fetch is
+  not a successful fetch - check the payload before drawing conclusions.
+- **CodeQL scope is not reduced.** Tests and evals stay scanned; never narrow paths or
+  drop languages to get a green run. Weakening a guard to pass CI is rejected even when
+  well-built.
