@@ -2000,6 +2000,22 @@ body.guest-pointer-lock :is(webview, iframe) {
     max-width: none;
     margin-inline: calc(8px - 1.5rem);
   }
+
+  /* The bleed only reaches the screen edge if the message wrappers stop
+     clipping it: their overflow-hidden guards against stray wide content, and
+     a message that embeds a preview is allowed to span the bleed. */
+  [data-slot='aui_assistant-message-root']:has(.hermes-inline-preview-frame),
+  [data-slot='aui_assistant-message-content']:has(.hermes-inline-preview-frame),
+  [data-slot='aui_assistant-message-content'] .aui-md.prose:has(.hermes-inline-preview-frame) {
+    overflow: visible;
+  }
+
+  /* The sticky-prompt clip is inset(clip 0 0) on the response group, which
+     also pins its sides to the element box and would cut the bleed off. The
+     polygon keeps the exact same top clip while letting the sides spill. */
+  [data-slot='aui_response-group']:has(.hermes-inline-preview-frame)[data-sticky-prompt-clip] {
+    clip-path: polygon(-100px var(--sticky-prompt-clip), calc(100% + 100px) var(--sticky-prompt-clip), calc(100% + 100px) 100%, -100px 100%);
+  }
 }
 
 [data-slot='aui_intro'] {
