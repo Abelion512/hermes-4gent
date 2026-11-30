@@ -253,18 +253,44 @@ def test_later_list_element_below_the_root_stays_approvable(cmd):
     assert detect_dangerous_command(cmd)[0], cmd
 
 
-@pytest.mark.parametrize("command", [
-    "Get-Date" + "\r" * 8000 + "; x",
-    "Get-Date" + " \r" * 4000 + "; x",
-    "Get-Date" + "\rri -r" * 14000 + "; x",
-    "Get-Date" + "\rri x" * 16000 + "; x",
-    "Get-Date" + "\rpwsh -a" * 1500 + "; x",
+def _scales_linearly(run, small_n, large_n, trials=3):
+    """Best-of-N timing at two input sizes. Linear grows with the size ratio; a quadratic scan grows
+    with its square. The bound is twice the ratio plus 50 ms of slack for timer noise."""
+    times = {small_n: [], large_n: []}
+    for _ in range(trials):  # interleaved so a load spike hits both sizes alike
+        for n in (small_n, large_n):
+            start = time.perf_counter()
+            run(n)
+            times[n].append(time.perf_counter() - start)
+    small, large = min(times[small_n]), min(times[large_n])
+    return small, large, large <= small * (large_n / small_n) * 2 + 0.05
+
+
+@pytest.mark.parametrize("build,large_n", [
+    (lambda n: "Get-Date" + "\r" * n + "; x", 8000),
+    (lambda n: "Get-Date" + " \r" * n + "; x", 4000),
+    (lambda n: "Get-Date" + "\rri -r" * n + "; x", 14000),
+    (lambda n: "Get-Date" + "\rri x" * n + "; x", 16000),
+    (lambda n: "Get-Date" + "\rpwsh -a" * n + "; x", 1500),
 ], ids=["cr", "space-cr", "cr-delete-verb", "cr-delete-operand", "cr-launcher"])
-def test_bare_cr_runs_scan_in_linear_time(command):
+def test_bare_cr_runs_scan_in_linear_time(build, large_n):
     # A bare CR starts a PowerShell statement; a run of them must not make each CR rescan the rest of the run.
-    start = time.perf_counter()
-    assert not detect_hardline_command(command)[0]
-    assert time.perf_counter() - start < 2
+    # Scaling check instead of one wall-clock limit: a loaded CI runner slows both sizes alike, a
+    # super-linear scan does not. A 4x input must cost well under the 16x a quadratic scan would.
+    assert not detect_hardline_command(build(large_n))[0]  # untimed: original large-input coverage
+    small, large, ok = _scales_linearly(lambda n: detect_hardline_command(build(n)), large_n // 4, large_n)
+    assert ok, f"4x input took {large / small:.1f}x ({small:.3f}s -> {large:.3f}s)"
+    assert large < 30
+
+
+def test_bare_cr_scaling_check_rejects_a_quadratic_scan():
+    small, large, ok = _scales_linearly(lambda n: sum(1 for _ in range(n * n * 30)), 300, 1200, trials=2)
+    assert not ok, (small, large)
+
+
+def test_bare_cr_scaling_check_accepts_a_linear_scan():
+    small, large, ok = _scales_linearly(lambda n: sum(1 for _ in range(n * 10000)), 300, 1200, trials=2)
+    assert ok, (small, large)
 
 
 @pytest.mark.parametrize("cmd", [
