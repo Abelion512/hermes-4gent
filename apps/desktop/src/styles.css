@@ -1987,6 +1987,21 @@ body.guest-pointer-lock :is(webview, iframe) {
   padding-inline: 1.5rem;
 }
 
+/* Inline preview frame: on wide viewports it caps at the transcript column's
+   MAX_FRAME_WIDTH (960px); on phones it bleeds past the 1.5rem thread padding
+   so the preview sits near edge-to-edge with a thin 8px safe margin. */
+.hermes-inline-preview-frame {
+  max-width: 960px;
+}
+
+@media (max-width: 640px) {
+  .hermes-inline-preview-frame {
+    width: auto;
+    max-width: none;
+    margin-inline: calc(8px - 1.5rem);
+  }
+}
+
 [data-slot='aui_intro'] {
   align-items: center;
   justify-content: center;
