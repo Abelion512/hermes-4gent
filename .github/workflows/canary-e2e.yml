@@ -35,8 +35,22 @@ jobs:
       - id: commit
         env:
           COMMIT: ${{ inputs.commit || github.sha }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::commit must be a full 40-hex SHA, got: $COMMIT"; exit 1; }
+          # The run executes in the dispatched ref's Actions-cache scope (main's, for a dispatch on
+          # main), and the commit's own scripts run there. So the commit must already be part of
+          # the dispatched ref's history: compare base=<ref tip> head=<commit> reports "behind" or
+          # "identical" exactly when the commit is an ancestor of the tip. To test any other
+          # commit, dispatch on a branch that contains it; its caches live in that branch's scope.
+          if [[ "$COMMIT" != "$GITHUB_SHA" ]]; then
+            STATUS=$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...$COMMIT" --jq .status) \
+              || { echo "::error::could not compare $COMMIT with the dispatched ref $GITHUB_REF_NAME ($GITHUB_SHA)"; exit 1; }
+            case "$STATUS" in
+              behind|identical) ;;
+              *) echo "::error::commit $COMMIT is not in the history of $GITHUB_REF_NAME ($GITHUB_SHA) (compare status: $STATUS). Dispatch on a branch that contains it."; exit 1 ;;
+            esac
+          fi
           echo "commit=$COMMIT" >> "$GITHUB_OUTPUT"
 
   ci:
