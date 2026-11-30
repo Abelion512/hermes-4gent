@@ -32,8 +32,32 @@ def dispatched(commit: str = "") -> dict:
             "inputs": {"commit": commit}}
 
 
-def resolved_commit(ctx: dict) -> str:
-    step = next(s for s in load("canary-e2e.yml")["jobs"]["resolve"]["steps"] if s.get("id") == "commit")
+def _gh_stub(compare: str | None) -> str:
+    """A `gh` that answers only the ancestry compare, like the runner's gh would.
+
+    None: gh must not be called (the commit is the tip). "error": the API call fails.
+    Anything else is the compare status the API would report for base=<tip> head=<commit>.
+    """
+    if compare is None:
+        return 'gh() { echo "gh must not be called" >&2; return 99; }\n'
+    if compare == "error":
+        return "gh() { return 1; }\n"
+    return (
+        'gh() {\n'
+        '  [[ "$1" == api && "$2" == "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...$COMMIT" '
+        '&& "$3" == --jq && "$4" == .status ]] || { echo "unexpected gh call: $*" >&2; return 98; }\n'
+        f'  echo {compare}\n'
+        '}\n'
+    )
+
+
+def resolved_commit(ctx: dict, compare: str | None = None) -> str:
+    """Replay the commit step with the runner's own GITHUB_* values and a stubbed `gh`."""
+    step = dict(next(s for s in load("canary-e2e.yml")["jobs"]["resolve"]["steps"] if s.get("id") == "commit"))
+    github = ctx["github"]
+    prefix = (f'export GITHUB_SHA={github["sha"]} GITHUB_REPOSITORY={github["repository"]} '
+              f'GITHUB_REF_NAME=main\n') + _gh_stub(compare)
+    step["run"] = prefix + step["run"]
     return workflow_steps.outputs(step, ctx)["commit"]
 
 
@@ -48,12 +72,12 @@ def test_canary_e2e_and_red_tracker_replay_are_manual_only():
     assert set(load("install-e2e-red.yml")["on"]) == {"workflow_dispatch"}
 
 
-@pytest.mark.parametrize(("ctx", "commit"), [
-    (dispatched(CANARY_COMMIT), CANARY_COMMIT),
-    (dispatched(), MAIN_TIP),
+@pytest.mark.parametrize(("ctx", "commit", "compare"), [
+    (dispatched(CANARY_COMMIT), CANARY_COMMIT, "behind"),
+    (dispatched(), MAIN_TIP, None),
 ])
-def test_the_commit_under_test_is_the_dispatched_commit_or_head(ctx, commit):
-    assert resolved_commit(ctx) == commit
+def test_the_commit_under_test_is_the_dispatched_commit_or_head(ctx, commit, compare):
+    assert resolved_commit(ctx, compare) == commit
     assert gha.render(load("canary-e2e.yml")["run-name"], ctx) == f"Canary E2E on {commit}"
     assert gha.render(load("canary-e2e.yml")["concurrency"]["group"], ctx) == f"canary-e2e-{RUN_ID}"
     assert load("canary-e2e.yml")["concurrency"]["cancel-in-progress"] == "false"
@@ -62,6 +86,23 @@ def test_the_commit_under_test_is_the_dispatched_commit_or_head(ctx, commit):
 def test_a_dispatched_commit_must_be_a_full_sha():
     with pytest.raises(AssertionError, match="full 40-hex SHA"):
         resolved_commit(dispatched("main"))
+
+
+@pytest.mark.parametrize("compare", ["behind", "identical"])
+def test_a_dispatched_commit_in_the_dispatched_refs_history_is_accepted(compare):
+    # Dispatched on main, the run uses main's cache scope: only main's own history may run there.
+    assert resolved_commit(dispatched(CANARY_COMMIT), compare) == CANARY_COMMIT
+
+
+@pytest.mark.parametrize(("compare", "message"), [
+    ("ahead", "not in the history"),
+    ("diverged", "not in the history"),
+    ("error", "could not compare"),
+])
+def test_a_dispatched_commit_outside_the_dispatched_refs_history_is_refused(compare, message):
+    # Fails closed, also when the API call itself fails, so an unverified commit never runs.
+    with pytest.raises(AssertionError, match=message):
+        resolved_commit(dispatched(CANARY_COMMIT), compare)
 
 
 def test_every_call_is_the_claims_call_on_the_dispatched_commit():
