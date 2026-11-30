@@ -44,8 +44,9 @@ jobs:
     # every slice agrees on the split without a planning job.
     name: Run tests (${{ matrix.slice }}/3)
     runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 'ubuntu-24.04' || 'blacksmith-32vcpu-ubuntu-2404' }}
-    # Standard 4-vCPU runner on PR/push gets a 60 min budget; dispatch/release keep 30.
-    timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 60 || 30 }}
+    # Standard 4-vCPU runner on PR/push gets a 75 min budget (shard 3 ran 59.6 min and was still
+    # progressing at 92%); dispatch/release keep 30 on the 32-vCPU runner.
+    timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 75 || 30 }}
     strategy:
       fail-fast: false
       matrix:
@@ -60,6 +61,8 @@ jobs:
       - name: Checkout code
         if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
 
       - name: Install ripgrep (prebuilt binary)
         run: |
@@ -164,6 +167,8 @@ jobs:
       - name: Checkout code
         if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
 
       - name: Set up locked Python, Node and test dependencies
         # toolchain: all puts PM's locked Node in the runner's PM store, not
@@ -305,6 +310,7 @@ jobs:
         if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit }}
           # The clean-worktree step below loads its action from the checkout.
           sparse-checkout: |
             tests/e2e/core/upgrade
@@ -362,6 +368,7 @@ jobs:
         if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.commit }}
           # The upgrade start version is the newest release behind HEAD (tests/e2e/core/upgrade/_install_helpers.upgrade_base).
           fetch-depth: 0
           fetch-tags: true

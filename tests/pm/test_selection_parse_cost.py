@@ -33,6 +33,8 @@ def parses(tmp_path, monkeypatch):
     monkeypatch.setattr(utils.files, "mtime_is_racy", lambda _ns: True)
 
     default_home = tmp_path / "default-home"
+    # profiles/<name> is only admitted under a provable Hermes root: a real one holds a config.yaml.
+    (tmp_path / "config.yaml").write_text("{}\n", encoding="utf-8")
     monkeypatch.setattr(hermes_constants, "get_default_hermes_root", lambda: default_home)
     monkeypatch.setattr(pstate, "_profiles_root", lambda: tmp_path / "profiles")
     seen: list[Path] = []

@@ -47,6 +47,8 @@ jobs:
           ref: ${{ inputs.commit }}
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit }}
         if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') }}
 
       # Tauri links against the system webkit2gtk on Linux, so the crate does

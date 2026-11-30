@@ -37,7 +37,9 @@ def _state_db(home: Path, *messages: dict) -> None:
 
 USE = {
     Evidence.ONBOARDING_DONE: lambda r: (r / "config.yaml").write_text("onboarding:\n  run: false\n", encoding="utf-8"),
+    # A profile is admitted only under a provable Hermes root, so the root carries a (template) config.yaml too.
     Evidence.NAMED_PROFILE: lambda r: ((r / "profiles" / "work").mkdir(parents=True),
+                                       (r / "config.yaml").write_text("{}\n", encoding="utf-8"),
                                        (r / "profiles" / "work" / "config.yaml").write_text("{}\n", encoding="utf-8")),
     Evidence.PROVIDER_CONFIG: lambda r: (r / "config.yaml").write_text("model:\n  provider: openrouter\n", encoding="utf-8"),
     Evidence.PROVIDER_KEY: lambda r: (r / ".env").write_text("OPENROUTER_API_KEY=sk-test\n", encoding="utf-8"),

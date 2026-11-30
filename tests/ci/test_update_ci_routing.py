@@ -182,8 +182,13 @@ def _run_workflow(rel: str, *, inputs: dict[str, Any], detect: dict[str, Any] | 
     return ran
 
 
-def _ci_run(lanes: dict[str, bool]) -> dict:
-    return _run_workflow(".github/workflows/ci.yaml", inputs={}, detect=_detect_outputs(lanes))
+def _ci_run(lanes: dict[str, bool], event_name: str = "workflow_dispatch") -> dict:
+    """Replay ci.yaml under one event: the detect outputs and every nested ``if`` see the same one.
+
+    The default is a manual dispatch, as ``_detect_outputs`` documents. Pull requests and pushes
+    skip the macOS/Windows lanes on purpose (Linux-first): that policy has its own test below."""
+    return _run_workflow(".github/workflows/ci.yaml", inputs={}, detect=_detect_outputs(lanes, event_name),
+                         event_name=event_name)
 
 
 def _reached(run: dict, *path: str) -> dict | None:
@@ -873,3 +878,247 @@ def test_run_tests_forwards_the_strict_switch():
     text = (_REPO / "scripts/run_tests.sh").read_text(encoding="utf-8-sig")
     allow = re.search(r"for _test_var in (.*?); do", text, re.DOTALL)
     assert allow and "HERMES_E2E_STRICT_ACCEPTANCE" in allow.group(1).split()
+
+
+# -- Linux-first policy: automatic pull_request/push runs skip the non-Linux lanes -----------
+
+_NON_LINUX_JOBS = (
+    ("tests-os", "os-tests"),
+    ("tests-os", "install-update-e2e"),
+    ("tests-os", "e2e-windows"),
+)
+
+
+@pytest.mark.parametrize("event_name", ["pull_request", "push"])
+def test_automatic_runs_skip_the_non_linux_lanes_but_keep_the_linux_gate(event_name):
+    """The owner chose Linux first for PR/push (macOS/Windows return when a Mac or Windows laptop does).
+    The skip is a deliberate, narrow exemption: every non-Linux job is off, the Linux suites and the
+    parent's policy job still run so ``tests-os`` reports success rather than skipped."""
+    lanes = {k: True for k in cc.classify([])}
+    run = _ci_run(lanes, event_name)
+    for path in _NON_LINUX_JOBS:
+        assert _reached(run, *path) is None, f"{event_name}: {'/'.join(path)} ran on an automatic event"
+    assert _reached(run, "tests-os", "os-lanes-policy") is not None, f"{event_name}: tests-os policy job missing"
+    assert _reached(run, "tests", "test") is not None, f"{event_name}: the Linux suite no longer runs"
+    policy = _reached(run, "tests-os", "os-lanes-policy")["body"]
+    assert "ubuntu" in policy["runs-on"], "the policy job must run on Linux"
+
+
+@pytest.mark.parametrize("event_name", ["workflow_dispatch"])
+def test_manual_dispatch_keeps_every_non_linux_lane(event_name):
+    """Only automatic events lose the lanes: a manual dispatch runs them unchanged (release callers are untouched workflows)."""
+    lanes = {k: True for k in cc.classify([])}
+    run = _ci_run(lanes, event_name)
+    for path in _NON_LINUX_JOBS:
+        assert _reached(run, *path) is not None, f"{event_name}: {'/'.join(path)} is unreachable"
+    assert _reached(run, "tests-os", "os-lanes-policy") is None, f"{event_name}: the policy placeholder ran"
+
+
+@pytest.mark.parametrize("event_name,windows_runs", [("pull_request", False), ("push", False), ("workflow_dispatch", True)])
+def test_bootstrap_installer_windows_job_follows_the_linux_first_policy(event_name, windows_runs):
+    """install.sh (Linux) always runs; the install.ps1 Windows job is off on automatic events only."""
+    jobs = _run_workflow(".github/workflows/bootstrap-installer.yml", inputs={}, event_name=event_name)
+    assert "posix" in jobs, f"{event_name}: the Linux install.sh lane no longer runs"
+    assert ("windows" in jobs) is windows_runs, f"{event_name}: windows lane {'missing' if windows_runs else 'ran'}"
+
+
+@pytest.mark.parametrize("event_name,minutes", [("pull_request", 75), ("push", 75), ("workflow_dispatch", 30)])
+def test_python_shard_timeout_budget_per_event(event_name, minutes):
+    """The standard PR/push runner needs 75 min for the slowest shard; dispatch/release keep 30."""
+    job = _yaml(".github/workflows/tests.yml")["jobs"]["test"]
+    ctx = {"github": {"event_name": event_name}, "inputs": {}}
+    assert int(gha.render(job["timeout-minutes"], ctx)) == minutes
+
+
+# -- Linux-first policy, exact contract ----------------------------------------------------
+# What ci.yaml reaches on an automatic event, per lane set on alone (plus none and all on).
+# Pull requests and pushes differ only where the ``frontend`` lint step is PR-only.
+_PR_REACHED_JOBS: dict[str, tuple[str, ...]] = {
+    "none": (
+        "all-checks-pass", "detect", "repo-guards", "repo-guards/guards",
+    ),
+    "all": (
+        "all-checks-pass", "bootstrap-installer", "bootstrap-installer/posix", "catalog-tests",
+        "catalog-tests/catalog-tests", "detect", "docs-site", "docs-site/docs-site-checks",
+        "js-tests", "js-tests/check", "lint", "lint/lint", "remote-backends",
+        "remote-backends/real-backends", "repo-guards", "repo-guards/guards", "rust-tests",
+        "rust-tests/bootstrap-installer", "tests", "tests-os", "tests-os/os-lanes-policy",
+        "tests/test",
+    ),
+    "python": (
+        "all-checks-pass", "detect", "lint", "lint/lint", "repo-guards", "repo-guards/guards",
+        "tests", "tests-os", "tests-os/os-lanes-policy", "tests/test",
+    ),
+    "python_prod": (
+        "all-checks-pass", "detect", "repo-guards", "repo-guards/guards",
+    ),
+    "docker_meta": (
+        "all-checks-pass", "detect", "repo-guards", "repo-guards/guards",
+    ),
+    "frontend": (
+        "all-checks-pass", "detect", "js-tests", "js-tests/check", "lint", "lint/lint",
+        "repo-guards", "repo-guards/guards",
+    ),
+    "site": (
+        "all-checks-pass", "detect", "docs-site", "docs-site/docs-site-checks", "repo-guards",
+        "repo-guards/guards",
+    ),
+    "scan": (
+        "all-checks-pass", "detect", "repo-guards", "repo-guards/guards",
+    ),
+    "deps": (
+        "all-checks-pass", "detect", "repo-guards", "repo-guards/guards",
+    ),
+    "uv_lock": (
+        "all-checks-pass", "detect", "repo-guards", "repo-guards/guards",
+    ),
+    "npm_lock": (
+        "all-checks-pass", "detect", "repo-guards", "repo-guards/guards",
+    ),
+    "bootstrap": (
+        "all-checks-pass", "bootstrap-installer", "bootstrap-installer/posix", "detect",
+        "repo-guards", "repo-guards/guards",
+    ),
+    "desktop_updater": (
+        "all-checks-pass", "detect", "repo-guards", "repo-guards/guards", "tests-os",
+        "tests-os/os-lanes-policy",
+    ),
+    "rust": (
+        "all-checks-pass", "detect", "repo-guards", "repo-guards/guards", "rust-tests",
+        "rust-tests/bootstrap-installer",
+    ),
+    "remote_backends": (
+        "all-checks-pass", "detect", "remote-backends", "remote-backends/real-backends",
+        "repo-guards", "repo-guards/guards",
+    ),
+    "catalog": (
+        "all-checks-pass", "catalog-tests", "catalog-tests/catalog-tests", "detect",
+        "repo-guards", "repo-guards/guards",
+    ),
+    "e2e": (
+        "all-checks-pass", "detect", "repo-guards", "repo-guards/guards",
+    ),
+    "e2e_upgrade": (
+        "all-checks-pass", "detect", "repo-guards", "repo-guards/guards",
+    ),
+    "e2e_desktop_core": (
+        "all-checks-pass", "detect", "repo-guards", "repo-guards/guards",
+    ),
+    "e2e_desktop_update": (
+        "all-checks-pass", "detect", "repo-guards", "repo-guards/guards",
+    ),
+    "docker": (
+        "all-checks-pass", "detect", "repo-guards", "repo-guards/guards",
+    ),
+    "nix": (
+        "all-checks-pass", "detect", "repo-guards", "repo-guards/guards",
+    ),
+}
+_PUSH_WITHOUT = {"frontend": ("lint/lint",)}
+
+
+def _flat(run: dict, prefix: tuple[str, ...] = ()) -> list[str]:
+    out = []
+    for name, entry in run.items():
+        out.append("/".join(prefix + (name,)))
+        if "jobs" in entry:
+            out += _flat(entry["jobs"], prefix + (name,))
+    return out
+
+
+@pytest.mark.parametrize("event_name", ["pull_request", "push"])
+@pytest.mark.parametrize("lane", ["none", "all", *[k for k in cc.classify([])]])
+def test_automatic_events_reach_exactly_the_linux_job_set(lane, event_name):
+    """Every job ci.yaml reaches on a PR or push, per lane, is pinned. Linux jobs (lint, tests, repo guards,
+    bootstrap posix, rust, catalog, docs, remote backends) must all stay; only the non-Linux jobs go, and the
+    policy placeholder replaces os-tests. A job quietly dropped (or added) by an edit fails here."""
+    lanes = {k: lane == "all" or k == lane for k in cc.classify([])}
+    expected = set(_PR_REACHED_JOBS[lane]) - (set(_PUSH_WITHOUT.get(lane, ())) if event_name == "push" else set())
+    assert set(_flat(_ci_run(lanes, event_name))) == expected
+
+
+_LINUX_FIRST_RUNNER_JOBS = (
+    ("bootstrap-installer.yml", "posix"),
+    ("catalog-tests.yml", "catalog-tests"),
+    ("ci.yaml", "detect"),
+    ("ci.yaml", "all-checks-pass"),
+    ("docker.yml", "mode"),
+    ("docs-site-checks.yml", "docs-site-checks"),
+    ("e2e-desktop-core.yml", "core"),
+    ("e2e-desktop-update.yml", "update"),
+    ("js-tests.yml", "check"),
+    ("lint.yml", "lint"),
+    ("nix.yml", "detect"),
+    ("nix.yml", "pnpm-deps-hash"),
+    ("nix.yml", "flake-check"),
+    ("remote-backends.yml", "real-backends"),
+    ("repo-guards.yml", "guards"),
+    ("rust-tests.yml", "bootstrap-installer"),
+    ("tests.yml", "test"),
+    ("tests.yml", "e2e"),
+    ("tests.yml", "e2e-upgrade-plan"),
+    ("tests.yml", "e2e-upgrade"),
+)
+
+
+_ALL_CHECKOUTS = ("useblacksmith/checkout", "actions/checkout")
+
+
+def _active_checkouts(job: dict, ctx: dict) -> list[str]:
+    return [step["uses"].split("@")[0] for step in job["steps"]
+            if str(step.get("uses", "")).startswith(tuple(f"{c}@" for c in _ALL_CHECKOUTS))
+            and (step.get("if") is None or gha.condition(step["if"], ctx))]
+
+
+def _policy_ctx(event_name: str) -> dict:
+    return {"github": {"event_name": event_name, "ref_type": "branch"},
+            "inputs": {"commit": "", "release-phase": "", "release": False},
+            "matrix": {"cell": "build-fail", "shard": "git", "slice": 1},
+            "steps": {"resolve": {"outputs": {"release": "false", "phase": "standalone"}}}}
+
+
+def test_linux_first_runner_jobs_are_exactly_the_documented_set():
+    found = sorted((p.name, name) for p in (_REPO / ".github/workflows").glob("*.y*ml")
+                   for name, job in (_yaml(f".github/workflows/{p.name}")["jobs"] or {}).items()
+                   if isinstance(job.get("runs-on"), str) and "event_name" in job["runs-on"])
+    assert found == sorted(_LINUX_FIRST_RUNNER_JOBS)
+
+
+@pytest.mark.parametrize("workflow,job", _LINUX_FIRST_RUNNER_JOBS)
+@pytest.mark.parametrize("event_name,runner,checkout", [
+    ("pull_request", "ubuntu-24.04", "actions/checkout"),
+    ("push", "ubuntu-24.04", "actions/checkout"),
+    ("workflow_dispatch", "blacksmith", "useblacksmith/checkout"),
+])
+def test_linux_first_runner_and_one_checkout_per_event(workflow, job, event_name, runner, checkout):
+    """PR/push run on the standard runner with the standard checkout; dispatch and release callers keep
+    Blacksmith and its checkout. Exactly one checkout runs, so the tree is never fetched twice or not at all."""
+    body = _yaml(f".github/workflows/{workflow}")["jobs"][job]
+    ctx = _policy_ctx(event_name)
+    rendered = str(gha.render(body["runs-on"], ctx))
+    assert rendered.startswith(runner) and (runner != "ubuntu-24.04" or rendered == runner), rendered
+    assert _active_checkouts(body, ctx) == [checkout]
+
+
+def test_docker_and_nix_keep_their_pr_and_release_behaviour():
+    """docker.yml/nix.yml run on their own pull_request/push triggers, not through ci.yaml. PR/push use the
+    standard runner; a release phase (docker) or release input (nix) keeps Blacksmith."""
+    docker_mode = _yaml(".github/workflows/docker.yml")["jobs"]["mode"]
+    for phase in ("test", "publish"):
+        ctx = {**_policy_ctx("pull_request"), "inputs": {"commit": "", "release-phase": phase}}
+        assert str(gha.render(docker_mode["runs-on"], ctx)).startswith("blacksmith")
+    for name in ("detect", "pnpm-deps-hash", "flake-check"):
+        job = _yaml(".github/workflows/nix.yml")["jobs"][name]
+        ctx = {**_policy_ctx("pull_request"), "inputs": {"commit": "", "release": True}}
+        assert str(gha.render(job["runs-on"], ctx)).startswith("blacksmith"), name
+    # The image build and the flake check still start on a PR when their detector says so.
+    build = _yaml(".github/workflows/docker.yml")["jobs"]["build"]
+    ctx = {"github": {"event_name": "pull_request", "repository": "NousResearch/hermes-agent"},
+           "needs": {"mode": {"result": "success", "outputs": {"release": "false", "build": "true", "phase": "standalone"}}},
+           "inputs": {}, "__status__": {"always": True, "success": True, "failure": False, "cancelled": False}}
+    assert gha.condition(build["if"], ctx)
+    flake = _yaml(".github/workflows/nix.yml")["jobs"]["flake-check"]
+    ctx = {"github": {"event_name": "pull_request"}, "inputs": {"release": False},
+           "needs": {"detect": {"outputs": {"nix": "true"}, "result": "success"}},
+           "__status__": {"always": True, "success": True, "failure": False, "cancelled": False}}
+    assert gha.condition(flake["if"], ctx)
