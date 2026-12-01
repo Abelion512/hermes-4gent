@@ -487,7 +487,7 @@ function InlineHtmlFrame({
   const height = measured ?? initialHeight ?? DEFAULT_HEIGHT
 
   return (
-    <span className="my-2 block w-full" style={{ maxWidth: MAX_FRAME_WIDTH }}>
+    <span className="hermes-inline-preview-frame my-2 block w-full">
       {framedDoc === null ? (
         <span
           className="block w-full animate-pulse rounded-md bg-[color-mix(in_srgb,currentColor_4%,transparent)]"

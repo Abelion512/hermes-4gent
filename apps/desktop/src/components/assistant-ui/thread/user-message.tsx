@@ -260,9 +260,10 @@ interface UserBubbleActionsProps {
   touch: boolean
 }
 
-/** Bottom-right cluster: when it was sent, then Stop or Restore. Its fill
- *  masks the last line's tail while shown. Touch has no hover, so Stop/Restore
- *  stay visible there and a cluster with neither is not rendered. */
+/** Bottom-right cluster: when it was sent, then Stop or Restore. On desktop
+ *  hover its fill masks the last line's tail while shown. Touch has no hover,
+ *  so Stop/Restore stay visible there as lighter 28px chips inside 44px hit
+ *  areas, and a cluster with neither is not rendered. */
 const UserBubbleActions: FC<UserBubbleActionsProps> = ({
   fullText,
   messageId,
@@ -282,10 +283,10 @@ const UserBubbleActions: FC<UserBubbleActionsProps> = ({
   return (
     <div
       className={cn(
-        'pointer-events-none absolute right-2 bottom-2 z-10 flex items-center gap-1 rounded-md bg-(--dt-user-bubble) pl-1 transition-opacity',
+        'pointer-events-none absolute right-2 bottom-2 z-10 flex items-center gap-1 pl-1 transition-opacity',
         touch
           ? 'opacity-100'
-          : 'opacity-0 group-hover/user-message:opacity-100 group-hover/user-message:transition-none group-focus-within/user-message:opacity-100'
+          : 'rounded-md bg-(--dt-user-bubble) opacity-0 group-hover/user-message:opacity-100 group-hover/user-message:transition-none group-focus-within/user-message:opacity-100'
       )}
     >
       {!touch && <MessageHoverTime className={cn(!showStop && !showRestore && 'pr-0.5')} />}
@@ -300,7 +301,13 @@ const UserBubbleActions: FC<UserBubbleActionsProps> = ({
           }}
           type="button"
         >
-          {StopGlyph}
+          {touch ? (
+            <span className="grid size-7 place-items-center rounded-full border border-foreground/15 bg-(--dt-user-bubble)/85 shadow-sm">
+              {StopGlyph}
+            </span>
+          ) : (
+            StopGlyph
+          )}
         </button>
       ) : showRestore ? (
         <Tip label={copy.restoreFromHere}>
@@ -322,7 +329,13 @@ const UserBubbleActions: FC<UserBubbleActionsProps> = ({
             }}
             type="button"
           >
-            <Codicon name="discard" size="0.875rem" />
+            {touch ? (
+              <span className="grid size-7 place-items-center rounded-full border border-foreground/15 bg-(--dt-user-bubble)/85 shadow-sm">
+                <Codicon name="discard" size="0.875rem" />
+              </span>
+            ) : (
+              <Codicon name="discard" size="0.875rem" />
+            )}
           </button>
         </Tip>
       ) : null}
