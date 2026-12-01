@@ -224,10 +224,17 @@ function listingEntries(code: string): unknown[] {
       : [data]
 }
 
-export function parseListings(code: string): Listing[] {
+/**
+ * The renderable cards plus the fence's total entry count, from ONE parse.
+ * `total` counts every entry in the fence (including ones past the display cap
+ * or dropped for having no address), so a card can say "23 / 25" instead of
+ * silently reading as if the agent found fewer.
+ */
+export function parseListingSet(code: string): { listings: Listing[]; total: number } {
+  const entries = listingEntries(code)
   const listings: Listing[] = []
 
-  for (const [index, entry] of listingEntries(code).slice(0, MAX_LISTINGS).entries()) {
+  for (const [index, entry] of entries.slice(0, MAX_LISTINGS).entries()) {
     const listing = normalizeListing(entry, index)
 
     if (listing) {
@@ -235,15 +242,11 @@ export function parseListings(code: string): Listing[] {
     }
   }
 
-  return listings
+  return { listings, total: entries.length }
 }
 
-/**
- * How many entries a fence holds past the display cap. Dropping them silently
- * reads as the agent having found only 24; the card says so instead.
- */
-export function listingOverflow(code: string): number {
-  return Math.max(0, listingEntries(code).length - MAX_LISTINGS)
+export function parseListings(code: string): Listing[] {
+  return parseListingSet(code).listings
 }
 
 /** The metadata line under the address: "3 bd · 2.5 ba · 2,136 sqft". */
