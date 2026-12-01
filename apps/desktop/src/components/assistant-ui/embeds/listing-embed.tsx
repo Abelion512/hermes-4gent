@@ -9,7 +9,7 @@ import { Tip } from '@/components/ui/tooltip'
 import { useImageDownload } from '@/hooks/use-image-download'
 import { useI18n } from '@/i18n'
 import { ExternalLink } from '@/lib/external-link'
-import { type Listing, parseListings, specLine } from '@/lib/listing-embed'
+import { type Listing, listingOverflow, parseListings, specLine } from '@/lib/listing-embed'
 import { cn } from '@/lib/utils'
 
 import type { RichFenceProps } from './types'
@@ -38,6 +38,7 @@ export default function ListingEmbed({ code, streaming }: RichFenceProps) {
   // Mid-stream the JSON is a prefix and JSON.parse fails, which would flash
   // the raw fence; hold the fallback until the turn settles.
   const listings = streaming ? [] : parseListings(code)
+  const hidden = streaming ? 0 : listingOverflow(code)
 
   if (listings.length === 0) {
     // Nothing valid parsed: the boundary's fallback (the plain code block) is
@@ -56,6 +57,14 @@ export default function ListingEmbed({ code, streaming }: RichFenceProps) {
       {listings.map(listing => (
         <ListingCard key={listing.id} listing={listing} />
       ))}
+      {hidden > 0 && (
+        <span
+          className={cn(META_CLASS, 'block text-center tabular-nums text-muted-foreground')}
+          data-slot="aui_listing-overflow"
+        >
+          {listings.length} / {listings.length + hidden}
+        </span>
+      )}
     </span>
   )
 }
