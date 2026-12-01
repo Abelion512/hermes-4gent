@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { parseListings } from './listing-embed'
+import { listingOverflow, parseListings } from './listing-embed'
 import { DIRECTIVE_BODY_MAX, segmentTranscriptDirectives } from './transcript-directives'
 
 const dir = (body: string) => segmentTranscriptDirectives(`::card{${body}}`)
@@ -10,6 +10,12 @@ describe('worst-case baseline: listing parser', () => {
     const mk = (n: number) => JSON.stringify(Array.from({ length: n }, (_, i) => ({ address: `A${i}` })))
     expect([0, 1, 24, 25, 100].map(n => parseListings(mk(n)).length)).toEqual([0, 1, 24, 24, 24])
   })
+  it('V1 entries past the 24 cap are counted, not silently lost', () => {
+    const mk = (n: number) => JSON.stringify(Array.from({ length: n }, (_, i) => ({ address: `A${i}` })))
+    expect([0, 1, 24, 25, 31, 100].map(n => listingOverflow(mk(n)))).toEqual([0, 0, 0, 1, 7, 76])
+    expect(listingOverflow('not json')).toBe(0)
+    expect(listingOverflow('{"address":"one"}')).toBe(0)
+  })
   it('V1 41 images capped at 40', () => {
     const images = Array.from({ length: 41 }, (_, i) => `https://x.test/${i}.jpg`)
     expect(parseListings(JSON.stringify({ address: 'a', images }))[0]?.images.length).toBe(40)
@@ -18,12 +24,14 @@ describe('worst-case baseline: listing parser', () => {
     for (const raw of ['', 'null', '[]', '{}', '[null]', '[{"address":"  "}]', '"str"', '42']) {
       expect(() => parseListings(raw)).not.toThrow()
     }
+
     expect(parseListings('{}').length).toBe(0)
   })
   it('D2 long text trimmed to 400, javascript: URL rejected', () => {
     const l = parseListings(
       JSON.stringify({ address: 'x'.repeat(5000), images: ['javascript:alert(1)'], links: ['data:text/html,x'] })
     )[0]
+
     expect(l?.address.length).toBe(400)
     expect(l?.images.length ?? 0).toBe(0)
   })
