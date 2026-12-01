@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { listingOverflow, parseListings } from './listing-embed'
+import { parseListings, parseListingSet } from './listing-embed'
 import { DIRECTIVE_BODY_MAX, segmentTranscriptDirectives } from './transcript-directives'
 
 const dir = (body: string) => segmentTranscriptDirectives(`::card{${body}}`)
@@ -12,9 +12,20 @@ describe('worst-case baseline: listing parser', () => {
   })
   it('V1 entries past the 24 cap are counted, not silently lost', () => {
     const mk = (n: number) => JSON.stringify(Array.from({ length: n }, (_, i) => ({ address: `A${i}` })))
-    expect([0, 1, 24, 25, 31, 100].map(n => listingOverflow(mk(n)))).toEqual([0, 0, 0, 1, 7, 76])
-    expect(listingOverflow('not json')).toBe(0)
-    expect(listingOverflow('{"address":"one"}')).toBe(0)
+
+    const t = (n: number) => {
+      const set = parseListingSet(mk(n))
+
+      return [set.listings.length, set.total]
+    }
+
+    expect([0, 1, 24, 25, 31, 100].map(t)).toEqual([[0, 0], [1, 1], [24, 24], [24, 25], [24, 31], [24, 100]])
+    expect(parseListingSet('not json')).toEqual({ listings: [], total: 0 })
+    expect(parseListingSet('{"address":"one"}').total).toBe(1)
+  })
+  it('V1 an entry without an address counts in the total but is not shown', () => {
+    const set = parseListingSet(JSON.stringify([{ address: 'A' }, { note: 'no address' }, { address: 'B' }]))
+    expect([set.listings.length, set.total]).toEqual([2, 3])
   })
   it('V1 41 images capped at 40', () => {
     const images = Array.from({ length: 41 }, (_, i) => `https://x.test/${i}.jpg`)
