@@ -208,7 +208,7 @@ function normalizeListing(raw: unknown, index: number): Listing | null {
  * empty array on anything unparseable so the caller can fall back to the
  * plain code block.
  */
-export function parseListings(code: string): Listing[] {
+function listingEntries(code: string): unknown[] {
   let data: unknown
 
   try {
@@ -217,15 +217,17 @@ export function parseListings(code: string): Listing[] {
     return []
   }
 
-  const entries = Array.isArray(data)
+  return Array.isArray(data)
     ? data
     : typeof data === 'object' && data !== null && Array.isArray((data as { listings?: unknown }).listings)
       ? (data as { listings: unknown[] }).listings
       : [data]
+}
 
+export function parseListings(code: string): Listing[] {
   const listings: Listing[] = []
 
-  for (const [index, entry] of entries.slice(0, MAX_LISTINGS).entries()) {
+  for (const [index, entry] of listingEntries(code).slice(0, MAX_LISTINGS).entries()) {
     const listing = normalizeListing(entry, index)
 
     if (listing) {
@@ -234,6 +236,14 @@ export function parseListings(code: string): Listing[] {
   }
 
   return listings
+}
+
+/**
+ * How many entries a fence holds past the display cap. Dropping them silently
+ * reads as the agent having found only 24; the card says so instead.
+ */
+export function listingOverflow(code: string): number {
+  return Math.max(0, listingEntries(code).length - MAX_LISTINGS)
 }
 
 /** The metadata line under the address: "3 bd · 2.5 ba · 2,136 sqft". */
