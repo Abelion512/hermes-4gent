@@ -1121,6 +1121,17 @@ def test_linux_first_runner_and_one_checkout_per_event(workflow, job, event_name
     assert _active_checkouts(body, ctx) == [checkout]
 
 
+def test_js_tests_pr_checkout_uses_event_sha_when_commit_is_empty():
+    body = _yaml(".github/workflows/js-tests.yml")["jobs"]["check"]
+    checkout = next(step for step in body["steps"]
+                    if step.get("uses", "").startswith("actions/checkout@")
+                    and "pull_request" in step.get("if", ""))
+    ref = checkout["with"]["ref"]
+    ctx = {**_policy_ctx("pull_request"), "github": {"event_name": "pull_request", "sha": "event-sha"}}
+    assert gha.render(ref, ctx) == "event-sha"
+    assert gha.render(ref, {**ctx, "inputs": {"commit": "requested-sha"}}) == "requested-sha"
+
+
 def test_docker_and_nix_keep_their_pr_and_release_behaviour():
     """docker.yml/nix.yml run on their own pull_request/push triggers, not through ci.yaml. PR/push use the
     standard runner; a release phase (docker) or release input (nix) keeps Blacksmith."""
