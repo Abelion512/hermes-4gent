@@ -286,7 +286,8 @@ def a2a_orchestrate(args: dict, **_: Any) -> str:
         return f"Error: no configured peers advertise capability '{capability}'."
     results: list[tuple[str, str]] = []
     with ThreadPoolExecutor(max_workers=min(len(matches), _ORCHESTRATE_MAX_WORKERS)) as pool:
-        futures = {pool.submit(_call_peer_sync, name, entry, message, context_id, metadata): name for name, entry in matches}
+        extra = (metadata,) if metadata else ()
+        futures = {pool.submit(_call_peer_sync, name, entry, message, context_id, *extra): name for name, entry in matches}
         for fut in as_completed(futures):
             name = futures[fut]
             try:
