@@ -1596,4 +1596,4 @@ class TestWSLAudioEnvironmentGate:
         # PIPEWIRE_REMOTE) yields the shared reachable-sound-server notice.
         assert any(
             "PulseAudio" in n and "WSL" in n for n in result["notices"]
-                    )
+        )
