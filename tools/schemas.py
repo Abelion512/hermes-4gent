@@ -363,6 +363,7 @@ def _compute_tool_definitions(enabled_toolsets: Optional[list[str]] = None, disa
     # configured share of the context window. Core tools are never deferred.
     # Must be the LAST step (after sanitization); idempotent if called twice.
     try:
+        # health: allow PLC0415 -- Tool Search loads connectors on the first tool list; a module-level import would load them at startup
         from tools.deferral import (
             _TOOL_SEARCH_LISTING_FORMS, _resolve_active_context_length, assemble_tool_defs, load_config as _load_ts_config)
         ts_cfg = _load_ts_config()

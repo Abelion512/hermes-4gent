@@ -562,6 +562,7 @@ export function useGatewayBoot({
       probe: () => probeGatewayLiveness(gateway)
     })
 
+    // health: allow CC -- reconnect has one bounded branch per trigger (wake, manual, backoff) and keeps the #93454 latch; splitting would change retry semantics
     const attemptReconnect = async (
       manual?: { profile: string; activationEpoch: number },
       source: ReconnectAttemptSource = 'backoff'
