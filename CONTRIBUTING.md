@@ -4,6 +4,39 @@ Thank you for contributing to Hermes Agent! This guide covers everything you nee
 
 ---
 
+## Contribution rubric
+
+The project's intent layer, for contributors and for the triage sweeper (which may only close on
+`implemented_on_main`, `cannot_reproduce` or `incoherent`; taste-based closes are a maintainer's
+call, and when in doubt a PR stays open). Long form with examples:
+`website/docs/developer-guide/contributing.md` § Contribution rubric.
+
+**Wanted:** real bug fixes (repro on `main`, the exact line, the whole class incl. sibling paths);
+reach at the edges (adapters, providers, models, UI features) wired into the existing setup UX;
+god-file → module refactors; extending before duplicating (3+ PRs in one category → an ABC +
+orchestrator); behaviour-contract tests; E2E with real imports against a temp `HERMES_HOME` for
+resolution, config, security and I/O changes; salvage by cherry-pick so authorship survives.
+
+**Rejected even when well-built:** hooks with no concrete consumer; new `HERMES_*` env vars for
+non-secret config (`.env` is secrets only, behaviour goes in `config.yaml`); a new core tool when
+terminal + file or a skill already does the job; `offset`/`limit` pagination on instructional tools;
+"fixes" that destroy the feature they secure; outbound telemetry without an opt-in gate;
+change-detector tests; plugins that touch core files; third-party products in the core tree (ship a
+standalone plugin repo).
+
+**Before you call it a bug,** verify the claim AND the intent (`git log -p -S "<symbol>"`): the
+isolation is often the design (profiles are islands on purpose), an absence can be load-bearing,
+and a fix that cannot point to the line where the bug manifests has an unverified premise.
+
+**Security:** `SECURITY.md` is the scope authority. A §3.1 finding goes private (GitHub Security
+Advisories or security@nousresearch.com), never into a public issue, PR, commit or comment; §3.2
+hardening is ordinary public work. Name the §2 boundary crossed, with a repro on `main`.
+
+**Footprint ladder** (take the highest rung that solves it): extend existing code → CLI command +
+skill → service-gated tool (`check_fn` answers reachability/opt-in, never per-session surface) →
+plugin → MCP server in the catalog → new core tool (fundamental, broadly useful, unreachable
+otherwise).
+
 ## Contribution Priorities
 
 We value contributions in this order:
@@ -69,7 +102,7 @@ If your skill is specialized, community-contributed, or niche, it's better suite
 
 ## Memory Providers: Ship as a Standalone Plugin
 
-**We are no longer accepting new memory providers into this repo.** The set of built-in providers under `plugins/memory/` (byterover, retaindb) is closed, and the former in-tree providers hindsight, honcho, supermemory, mem0, openviking and holographic now ship from the plugin catalog. If you want to add a new memory backend, publish it as a **standalone plugin repo** that users install into `~/.hermes/plugins/` (or via a pip entry point).
+**We are no longer accepting new memory providers into this repo.** `plugins/memory/` holds no providers any more (byterover and retaindb moved to the Hermes Labs plugins in November 2026), and the former in-tree providers hindsight, honcho, supermemory, mem0, openviking and holographic now ship from the plugin catalog. If you want to add a new memory backend, publish it as a **standalone plugin repo** that users install into `~/.hermes/plugins/` (or via a pip entry point).
 
 Standalone memory plugins:
 
@@ -79,7 +112,7 @@ Standalone memory plugins:
 - Can register their own CLI subcommands via `register_cli(subparser)` in a `cli.py` file
 - Get all the same lifecycle hooks and config plumbing as in-tree providers
 
-PRs that add a new directory under `plugins/memory/` will be closed with a pointer to publish the provider as its own repo. Existing in-tree providers stay; bug fixes to them are welcome.
+PRs that add a new directory under `plugins/memory/` will be closed with a pointer to publish the provider as its own repo.
 
 This isn't a quality bar — it's a coupling-and-maintenance decision. Memory providers are the most common plugin type and they shouldn't all live in this tree.
 
@@ -338,10 +371,10 @@ hermes-agent/
 │   ├── file_operations.py        # read_file, write_file, search, patch, etc.
 │   ├── web_tools.py              # web_search, web_extract (Parallel/Firecrawl + Gemini summarization)
 │   ├── vision_tools.py           # Image analysis via multimodal models
-│   ├── delegate_tool.py          # Subagent spawning and parallel task execution
+│   ├── delegate_task_tool.py     # The delegate_task tool (children are built and run in agent/subagents/)
 │   ├── code_execution_tool.py    # Sandboxed Python with RPC tool access (env allowlists in code_execution_env.py)
-│   ├── mcp_tool.py               # MCP client (facade + mcp_tool_*.py siblings: config, discovery, transport, ...)
-│   ├── browser_use_cli.py        # browser_exec (Python over CDP); sessions in browser_session*.py, launcher in browser_launcher.py
+│   ├── mcp/                      # MCP client (client.py + sibling modules: config, discovery, transport, ...)
+│   ├── browser_use_cli.py        # browser_exec (Python over CDP); sessions in browser/session*.py, launcher in browser/launcher.py
 │   ├── session_search_tool.py    # Search past conversations with FTS5 + anchored windows
 │   ├── cronjob_tools.py          # Scheduled task management
 │   ├── skill_tools.py            # Skill search, load, manage
@@ -425,7 +458,7 @@ User message → AIAgent._run_agent_loop()
 - **Error handling**: Catch specific exceptions. Log with `logger.warning()`/`logger.error()` — use `exc_info=True` for unexpected errors so stack traces appear in logs
 - **Error messages**: every user-facing error message names the actual cause and the remediation step — never the proximate symptom. A missing API key is "no OpenRouter API key configured — set `OPENROUTER_API_KEY`", never "payment/credit error"; a failed request logs the exception class and message (secret-redacted) rather than an empty reason; a timed-out long job reports the timeout and where the job went, not a fallback-routing noise string. If you know the cause, say it; if you don't, say what you do know plus what to check — never a placeholder that points somewhere else.
 - **Cross-platform**: Never assume Unix. See [Cross-Platform Compatibility](#cross-platform-compatibility)
-- **Code health ratchet**: `python scripts/check` runs every blocking lint check CI runs, with the same pinned tools. To run it automatically, `python scripts/check --install-hook pre-push` judges the tip of each branch you push, as CI judges the PR as a whole, not each intermediate commit (`--install-hook` alone runs it on every commit instead, judging what you staged; `--uninstall-hook` removes either; `--no-verify` skips once). The hook covers every worktree of your clone, judges each pushed tip with that tip's own checker, prefers the repo's `.venv`/`venv` Python (3.11+), and needs ruff 0.15.10 or `uv` on `PATH`; re-run `--install-hook` after pulling to refresh the hook script. Its code-health part gives every function and file its own cap: new functions stay at cyclomatic complexity ≤ 20, ≤ 300 lines and nesting ≤ 6, files at ≤ 2,000 lines, and code already over a target may only get smaller (a file already past 2,000 lines may not grow: offset the growth by turning `<stem>.py` into a `<stem>/` folder and moving an existing function into a topic module there, never a new flat `<stem>_<topic>.py`; a model tool in a folder registers from `tools/<stem>/tool.py`, the only file tool discovery imports there; new tests go in `tests/<area>/<stem>/test_<topic>.py`). Pattern rules (blind `except Exception`, missing timeouts, profile-scope hazards such as a hardcoded `~/.hermes` or a new `HERMES_*` env var) track each existing violation where it sits, so existing debt never blocks you, but a new instance does, even one that replaces an identical violation you removed. Moving code keeps its history: a function or module-level statement moved to another file keeps the cap and the existing violations it had, and so does a moved function you lightly edit, unless a function of that name already exists in the destination (the edited one is then judged against that function's cap). A function you both rename and edit is new code, and so is a copy that leaves the original in place. A file the checker cannot parse or measure fails. TypeScript complexity follows ESLint's `complexity` rule except where `scripts/code_health/ts_units.mjs` says otherwise. Each finding prints its fix; a genuine exception takes a `# health: allow <RULE> -- <why>` comment on the line (or on a comment-only line directly above it), which reviewers read; ruff's `# noqa` does not waive a ratchet finding, and a broad catch that logs must keep the traceback (`logger.exception` or `exc_info=True`). Heuristic rules print as warnings until a frozen replay of merged PRs shows they are precise enough to block. Rules and targets: `scripts/code_health/config.py`. Maintainers switch the whole ratchet with `ENFORCEMENT` there (`blocking`, `advisory` or `off`): it is always read from main (CI: the merge commit's first parent; local runs: `origin/main`), never from the branch under test, so a one-line commit to main reaches every open PR on its next CI run (a re-run reuses the old merge commit) and every local hook after a fetch, and a PR cannot relax its own check; one rule can be demoted with `blocking=False`.
+- **Code health ratchet**: `python scripts/check` runs every blocking lint check CI runs, with the same pinned tools. To run it automatically, `python scripts/check --install-hook pre-push` judges the tip of each branch you push, as CI judges the PR as a whole, not each intermediate commit (`--install-hook` alone runs it on every commit instead, judging what you staged; `--uninstall-hook` removes either; `--no-verify` skips once). The hook covers every worktree of your clone, judges each pushed tip with that tip's own checker, prefers the repo's `.venv`/`venv` Python (3.11+), and needs ruff 0.15.10 or `uv` on `PATH`; re-run `--install-hook` after pulling to refresh the hook script. Its code-health part gives every function and file its own cap: new functions stay at cyclomatic complexity ≤ 20, ≤ 300 lines and nesting ≤ 6, files at ≤ 2,000 lines, and code already over a target may only get smaller (a file already past 2,000 lines may not grow: offset the growth by turning `<stem>.py` into a `<stem>/` folder and moving an existing function into a topic module there, never a new flat `<stem>_<topic>.py` unless the area `AGENTS.md` prescribes one; a model tool in a folder registers from `tools/<stem>/tool.py`, the only file tool discovery imports there; new tests go in `tests/<area>/<stem>/test_<topic>.py`). Pattern rules (blind `except Exception`, missing timeouts, an import inside a function under `tools/`, profile-scope hazards such as a hardcoded `~/.hermes` or a new `HERMES_*` env var) track each existing violation where it sits, so existing debt never blocks you, but a new instance does, even one that replaces an identical violation you removed. Moving code keeps its history: a function or module-level statement moved to another file keeps the cap and the existing violations it had, and so does a moved function you lightly edit, unless a function of that name already exists in the destination (the edited one is then judged against that function's cap). A function you both rename and edit is new code, and so is a copy that leaves the original in place. A file the checker cannot parse or measure fails. TypeScript complexity follows ESLint's `complexity` rule except where `scripts/code_health/ts_units.mjs` says otherwise. Each finding prints its fix; a genuine exception takes a `# health: allow <RULE> -- <why>` comment on the line (or on a comment-only line directly above it), which reviewers read; ruff's `# noqa` does not waive a ratchet finding, and a broad catch that logs must keep the traceback (`logger.exception` or `exc_info=True`). Heuristic rules print as warnings until a frozen replay of merged PRs shows they are precise enough to block. Rules and targets: `scripts/code_health/config.py`. Maintainers switch the whole ratchet with `ENFORCEMENT` there (`blocking`, `advisory` or `off`): it is always read from main (CI: the merge commit's first parent; local runs: `origin/main`), never from the branch under test, so a one-line commit to main reaches every open PR on its next CI run (a re-run reuses the old merge commit) and every local hook after a fetch, and a PR cannot relax its own check; one rule can be demoted with `blocking=False`.
 
 ### Fail loud at integration boundaries
 
@@ -483,10 +516,10 @@ registry.register(
 )
 ```
 
-**Wire into a toolset (required):** Built-in tools are auto-discovered: any
-`tools/*.py` file that contains a top-level `registry.register(...)` call is
-imported by `discover_builtin_tools()` in `tools/registry.py` when `model_tools`
-loads. There is **no** manual import list in `model_tools.py` to maintain.
+**List the module and wire it into a toolset (both required):** Add the module
+name to `_TOOL_MODULES` in `tools/registry.py`. `discover_builtin_tools()` imports
+exactly that list when `model_tools` loads, and `just check` fails when a file
+with a top-level `registry.register(...)` call is missing from it.
 
 You must still add the tool name to the appropriate list in `toolsets.py`
 (for example `_HERMES_CORE_TOOLS` or a dedicated toolset); otherwise the tool
