@@ -1032,7 +1032,7 @@ def _smart_gate(spec: _GateSpec, command: str, description: str, pattern_key: st
     if verdict == "approve":
         _reset_denials(session_key)
         if logger.isEnabledFor(logging.DEBUG):
-            logger.debug(spec.smart_log.format(command=redact_approval_display(command[:60]), description=description, session_key=session_key))
+            logger.debug("Smart approval: auto-approved (description=%s, session=%s)", description, session_key)
         return {"approved": True, "message": None, "smart_approved": True, "description": description}, False
     if verdict != "deny":
         return None, False
