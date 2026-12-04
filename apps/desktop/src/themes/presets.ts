@@ -664,7 +664,8 @@ export const paperTheme: DesktopTheme = {
   // native Light / Dark / System mode control.
   darkColors: PAPER_DARK_COLORS,
   typography: {
-    fontSans: '"Avenir Next", "Segoe UI", system-ui, -apple-system, sans-serif, ' + EMOJI_FALLBACK,
+    fontSans:
+      `"Avenir Next", "Segoe UI", ${THAI_SANS_FALLBACK}, system-ui, -apple-system, sans-serif, ` + EMOJI_FALLBACK,
     fontMono: SYSTEM_MONO
   },
   // The design defaults paint chat bubbles, text inputs and elevated surfaces
