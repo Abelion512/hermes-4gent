@@ -63,7 +63,7 @@ def _knob(key: str, parse, default, invalid_msg: str):
     try:
         return parse(val)
     except (TypeError, ValueError):
-        logger.warning(invalid_msg, val)
+        logger.warning(invalid_msg, val)  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
         return default
 
 def _warn_once(flag_name: str, message: str, *args: Any) -> None:

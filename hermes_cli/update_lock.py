@@ -1426,7 +1426,7 @@ def call_relaunched(command: list[str]) -> int:
         job = new_kill_on_close_job(0x1000)  # JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK, as the launcher sets
     except OSError:
         job = None
-    with subprocess.Popen(command, creationflags=CREATE_SUSPENDED if job else 0) as proc:
+    with subprocess.Popen(command, creationflags=CREATE_SUSPENDED if job else 0) as proc:  # NOSONAR pythonsecurity:S8705 trusted relaunch command
         try:
             if job:
                 with suppress(OSError):  # a refusal leaves it unbound, as subprocess.call runs it

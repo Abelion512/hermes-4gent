@@ -283,7 +283,7 @@ def pixel_art_video(
         layers.append((draw_fn, init_fn(rng, W, H)))
 
     n_frames = fps * duration
-    os.makedirs(os.path.dirname(os.path.abspath(output_path)) or ".", exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(output_path)) or ".", exist_ok=True)  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
 
     with tempfile.TemporaryDirectory(prefix="pixelart_frames_") as frames_dir:
         for frame_idx in range(n_frames):
@@ -294,7 +294,7 @@ def pixel_art_video(
                 draw_fn(draw, state, t, W, H)
             canvas.save(os.path.join(frames_dir, f"frame_{frame_idx:04d}.png"))
 
-        subprocess.run(
+        subprocess.run(  # NOSONAR pythonsecurity:S8705 CLI/script path from trusted caller
             ["ffmpeg", "-y", "-loglevel", "error",
              "-framerate", str(fps),
              "-i", os.path.join(frames_dir, "frame_%04d.png"),
@@ -306,7 +306,7 @@ def pixel_art_video(
         gif_path = None
         if export_gif:
             gif_path = output_path.rsplit(".", 1)[0] + ".gif"
-            subprocess.run(
+            subprocess.run(  # NOSONAR pythonsecurity:S8705 CLI/script path from trusted caller
                 ["ffmpeg", "-y", "-loglevel", "error",
                  "-framerate", str(fps),
                  "-i", os.path.join(frames_dir, "frame_%04d.png"),

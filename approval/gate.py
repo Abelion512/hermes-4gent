@@ -1000,7 +1000,8 @@ def _smart_gate(spec: _GateSpec, command: str, description: str, pattern_key: st
     verdict = _smart_verdict(command, description, pattern_key, pattern_keys, session_key)
     if verdict == "approve":
         _reset_denials(session_key)
-        logger.debug(spec.smart_log.format(command=command[:60], description=description, session_key=session_key))
+        from agent.redact import redact_approval_display
+        logger.debug(spec.smart_log.format(command=redact_approval_display(command[:60], force=True), description=redact_approval_display(description, force=True), session_key=session_key))
         return {"approved": True, "message": None, "smart_approved": True, "description": description}, False
     if verdict != "deny":
         return None, False
@@ -1324,7 +1325,8 @@ def _user_deny_block(command: str) -> dict | None:
     deny_pattern = _match_user_deny_rule(command)
     if deny_pattern is None:
         return None
-    logger.warning("User deny rule %r blocked command: %s", deny_pattern, command[:200])
+    from agent.redact import redact_approval_display
+    logger.warning("User deny rule %r blocked command: %s", deny_pattern, redact_approval_display(command[:200], force=True))
     return _user_deny_block_result(deny_pattern)
 
 
@@ -1339,17 +1341,18 @@ def _floor_block(command: str, *, sudo_guard: bool = False) -> dict | None:
     from agent.runtime_self_protection import command_deletes_runtime
 
     is_hardline, hardline_desc = detect_hardline_command(command)
+    from agent.redact import redact_approval_display
     if is_hardline:
-        logger.warning("Hardline block: %s (command: %s)", hardline_desc, command[:200])
+        logger.warning("Hardline block: %s (command: %s)", hardline_desc, redact_approval_display(command[:200], force=True))
         return _hardline_block_result(hardline_desc, command)
     runtime_target = command_deletes_runtime(command)
     if runtime_target:
-        logger.warning("Runtime self-delete block: %s (command: %s)", runtime_target, command[:200])
+        logger.warning("Runtime self-delete block: %s (command: %s)", runtime_target, redact_approval_display(command[:200], force=True))
         return _hardline_block_result(f"recursive/any delete of {runtime_target}", command)
     if sudo_guard:
         is_sudo_guess, sudo_guess_desc = _check_sudo_stdin_guard(command)
         if is_sudo_guess:
-            logger.warning("Sudo stdin guard block: %s (command: %s)", sudo_guess_desc, command[:200])
+            logger.warning("Sudo stdin guard block: %s (command: %s)", sudo_guess_desc, redact_approval_display(command[:200], force=True))
             return _sudo_stdin_block_result(sudo_guess_desc)
     return _user_deny_block(command)
 

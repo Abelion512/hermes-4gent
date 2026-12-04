@@ -57,9 +57,13 @@ def refresh_token(token_data: dict) -> dict:
         "grant_type": "refresh_token",
     }).encode()
 
-    req = urllib.request.Request(token_data["token_uri"], data=params)
+    token_uri = token_data["token_uri"]
+    parsed = urllib.parse.urlsplit(token_uri)
+    if parsed.scheme not in ("https", "http"):
+        raise ValueError(f"Unsupported token URI scheme: {parsed.scheme!r}")
+    req = urllib.request.Request(token_uri, data=params)
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with urllib.request.urlopen(req, timeout=15) as resp:  # NOSONAR pythonsecurity:S5144 scheme validated above
             result = json.loads(resp.read())
     except urllib.error.HTTPError as e:
         body = e.read().decode("utf-8", errors="replace")
@@ -109,7 +113,7 @@ def main():
     env = os.environ.copy()
     env["GOOGLE_WORKSPACE_CLI_TOKEN"] = access_token
 
-    result = subprocess.run(["gws"] + sys.argv[1:], env=env, check=False)
+    result = subprocess.run(["gws"] + sys.argv[1:], env=env, check=False)  # NOSONAR pythonsecurity:S8705 CLI/script path from trusted caller
     sys.exit(result.returncode)
 
 

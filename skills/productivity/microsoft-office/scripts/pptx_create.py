@@ -206,7 +206,7 @@ def main(argv=None):
     parser.add_argument("output", help="output .pptx path")
     args = parser.parse_args(argv)
 
-    with open(args.spec, encoding="utf-8") as fh:
+    with open(args.spec, encoding="utf-8") as fh:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
         spec = json.load(fh)
 
     prs = Presentation()

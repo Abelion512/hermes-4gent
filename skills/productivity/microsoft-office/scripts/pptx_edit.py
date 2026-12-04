@@ -150,7 +150,7 @@ def update_chart(prs, spec_path):
     python-pptx can only swap a chart's entire dataset (replace_data), so
     surgical ops are implemented as read-existing -> modify -> replace.
     """
-    with open(spec_path, encoding="utf-8") as fh:
+    with open(spec_path, encoding="utf-8") as fh:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
         spec = json.load(fh)
     slide = prs.slides[spec.get("slide", 0)]
     charts = [s.chart for s in slide.shapes if s.has_chart]

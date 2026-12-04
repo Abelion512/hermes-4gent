@@ -208,8 +208,8 @@ def main() -> int:
     args = ap.parse_args()
 
     out = Path(args.output_dir)
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "snapshots").mkdir(exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
+    (out / "snapshots").mkdir(exist_ok=True)  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
 
     hp = build_hyperparameter_config_from_args(args)
     loop = EvolveProblemLoop(
@@ -228,7 +228,7 @@ def main() -> int:
 
     print("Evaluating initial organism...")
     for snap in loop.run(num_iterations=args.num_iterations):
-        (out / "snapshots" / f"iteration_{snap.iteration}.pkl").write_bytes(snap.snapshot)
+        (out / "snapshots" / f"iteration_{snap.iteration}.pkl").write_bytes(snap.snapshot)  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
         _, best = snap.best_organism_result
         print(f"iter={snap.iteration} pop={snap.population_size} best_score={best.score:.3f}")
 

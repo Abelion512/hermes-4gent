@@ -53,7 +53,7 @@ def _cache_dir() -> Path:
 
 def _download(dest: Path, force: bool = False) -> Path:
     """Download (or reuse cached) ICIJ bulk ZIP."""
-    dest.mkdir(parents=True, exist_ok=True)
+    dest.mkdir(parents=True, exist_ok=True)  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
     zip_path = dest / "full-oldb.zip"
     if zip_path.exists() and not force:
         # Re-check age: refetch if older than 30 days.
@@ -175,7 +175,7 @@ def fetch(
                 break
 
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
-    with open(out_path, "w", newline="", encoding="utf-8") as fh:
+    with open(out_path, "w", newline="", encoding="utf-8") as fh:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
         w = csv.DictWriter(fh, fieldnames=COLUMNS)
         w.writeheader()
         w.writerows(rows)

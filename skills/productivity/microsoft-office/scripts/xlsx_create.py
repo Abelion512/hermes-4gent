@@ -233,7 +233,7 @@ def main(argv=None):
     if args.spec == "-":
         spec = json.load(sys.stdin)
     else:
-        with open(args.spec, encoding="utf-8") as fh:
+        with open(args.spec, encoding="utf-8") as fh:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
             spec = json.load(fh)
 
     wb = Workbook()

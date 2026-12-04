@@ -840,7 +840,7 @@ class WebSocketRelayTransport:
                     # this URL until credentials exist (see _CREDENTIALS_REQUIRED_URLS).
                     credentials_required = True
                     if not self._closing:
-                        logger.warning("%s", _credentials_missing_message())
+                        logger.warning("%s", _credentials_missing_message())  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
                 # A post-handshake 4401 is a revocation ONLY if it also hits a fresh
                 # token: an EXPIRED token gets the same 4401 (a scale-to-zero suspend
                 # mid-dial makes that routine), so the first one is provisional —

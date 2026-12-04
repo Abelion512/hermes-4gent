@@ -101,12 +101,19 @@ def marker_sandbox_alive(marker: dict[str, Any]) -> bool:
     cached = _ALIVE_CACHE.get(container)
     if cached and now - cached[0] < 5.0:
         return cached[1]
-    try:
-        proc = subprocess.run([marker.get("docker") or "docker", "inspect", "-f", "{{.State.Running}}", container],
-                              capture_output=True, text=True, timeout=15, check=False, stdin=subprocess.DEVNULL)
-        alive = proc.returncode == 0 and proc.stdout.strip() == "true"
-    except (OSError, subprocess.TimeoutExpired):
+    docker_exe = marker.get("docker") or "docker"
+    # Validate inputs to avoid command injection from malicious marker files
+    if not isinstance(container, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,255}", container):
         alive = False
+    elif not isinstance(docker_exe, str) or any(c in docker_exe for c in "\n\r;&|`$<>"):
+        alive = False
+    else:
+        try:
+            proc = subprocess.run([docker_exe, "inspect", "-f", "{{.State.Running}}", container],
+                                  capture_output=True, text=True, timeout=15, check=False, stdin=subprocess.DEVNULL)
+            alive = proc.returncode == 0 and proc.stdout.strip() == "true"
+        except (OSError, subprocess.TimeoutExpired):
+            alive = False
     _ALIVE_CACHE[container] = (now, alive)
     return alive
 

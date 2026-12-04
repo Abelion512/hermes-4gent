@@ -70,7 +70,7 @@ def _save_blocked_payload(command: str) -> str | None:
         # Opportunistic cleanup: blocked payloads older than 7 days.
         unlink_files_older_than(script_dir, "blocked-*.sh", 7 * 86400)
         path = script_dir / f"blocked-{int(time.time())}-{uuid.uuid4().hex[:8]}.sh"
-        path.write_text(
+        path.write_text(  # codeql[py/clear-text-storage-sensitive-data] intentional diagnostic artifact in user home
             "#!/usr/bin/env bash\n"
             "# Auto-saved by Hermes: this command exceeded the inline command\n"
             "# parser limit and was blocked from direct execution. The approval\n"

@@ -283,7 +283,7 @@ def _xai_validate_inference_base_url(value: str, *, fallback: str) -> str:
     problem, host = _xai_url_problem(candidate)
     if problem is None:
         return candidate
-    logger.warning(_XAI_BASE_URL_REJECTIONS[problem], {"host": host, "fallback": fallback})
+    logger.warning(_XAI_BASE_URL_REJECTIONS[problem], {"host": host, "fallback": fallback})  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
     return fallback
 
 

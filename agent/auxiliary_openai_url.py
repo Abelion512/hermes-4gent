@@ -54,7 +54,7 @@ def _to_openai_base_url(base_url: str) -> str:
         return url
     if base_url_host_matches(url, "api.kimi.com") and url.endswith("/coding"):
         rewritten = url + "/v1"
-        logger.debug("Auxiliary client: rewrote Kimi base URL %s → %s", url, rewritten)
+        logger.debug("Auxiliary client: rewrote Kimi base URL %s → %s", url, rewritten)  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
         return rewritten
     return url
 

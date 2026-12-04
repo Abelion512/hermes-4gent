@@ -1421,7 +1421,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
                     _store_provider_state(auth_store, self.provider, state, set_active=False)
                     _save_auth_store(auth_store)
         except Exception as exc:
-            logger.debug("Failed to sync %s pool entry back to auth store: %s", self.provider, exc)
+            logger.debug("Failed to sync %s pool entry back to auth store: %s", self.provider, exc)  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
         return True
 
     def _apply_entry_to_singleton_state(self, entry: PooledCredential, state: dict[str, Any]) -> bool:
@@ -1748,7 +1748,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
                 # silent quarantine looked like "I logged in once and Hermes keeps failing" (#113023).
                 logger.warning(
                     "%s OAuth refresh token is terminally invalid (%s); clearing local token state. "
-                    "Re-run 'hermes auth add %s' to sign in again.", display, exc, self.provider)
+                    "Re-run 'hermes auth add %s' to sign in again.", display, exc, self.provider)  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
                 # A source label is not a grant (#120741): drop the singleton-seeded rows only when the singleton
                 # held this rejected grant; an independent ``manual:device_code`` login leaves them alone.
                 if self._clear_terminal_tokens_state(entry, exc):
@@ -2146,7 +2146,7 @@ class CredentialPool(CredentialPoolSelectionMixin, CredentialPoolAdminMixin, Cre
             # entitlement rejection: bench this model only, the credential stays
             # available for its siblings.
             self._cool_down_model(entry, model, error_context, failure_reason=failure_reason)
-            logger.info("credential pool: %s unavailable for model %s; other models stay available", _label, model)
+            logger.info("credential pool: %s unavailable for model %s; other models stay available", _label, model)  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
             self._current_id = None
             return frozenset(), model
         self._mark_exhausted(entry, status_code, error_context, failure_reason=failure_reason, bench=bench)

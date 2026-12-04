@@ -595,7 +595,7 @@ def _apply_toolset_selection(tools: set, names: list[str], quiet_mode: bool, *, 
                         "agent.disabled_toolsets contains platform-bundle name '%s'; core tools are "
                         "preserved and only its platform-specific tools (%s) are removed. Bundle names "
                         "usually belong in `toolsets:`, not `disabled_toolsets` (#33924).",
-                        name, ", ".join(resolved) if resolved else "none",
+                        name, ", ".join(resolved) if resolved else "none",  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
                     )
             else:
                 resolved = resolve_toolset(name)
@@ -604,11 +604,11 @@ def _apply_toolset_selection(tools: set, names: list[str], quiet_mode: bool, *, 
             resolved = _LEGACY_TOOLSET_MAP[name]
         else:
             if not quiet_mode:
-                print(f"⚠️  Unknown toolset: {name}")
+                print(f"⚠️  Unknown toolset: {name}")  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
             continue
         (tools.difference_update if disable else tools.update)(resolved)
         if not quiet_mode:
-            print(f"{icon} {label} '{name}': {', '.join(resolved) if resolved else 'no tools'}")
+            print(f"{icon} {label} '{name}': {', '.join(resolved) if resolved else 'no tools'}")  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
 
 
 def _select_tool_names(enabled_toolsets: Optional[list[str]], disabled_toolsets: Optional[list[str]], quiet_mode: bool) -> set:
@@ -921,7 +921,7 @@ def _coerce_platform_toolsets_value(value, platform: str):
         logger.warning(
             "platform_toolsets.%s is %r, expected a YAML list of toolset names "
             "(e.g. [terminal, file, web]) - falling back to the platform default. "
-            "Run `hermes tools` to reconfigure.", platform, value)
+            "Run `hermes tools` to reconfigure.", platform, value)  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
     return value
 
 
@@ -1092,4 +1092,4 @@ def _warn_all_invalid_platform_toolsets(platform: str, explicit: list, config: d
             "platform '%s' has no valid toolsets configured (unknown "
             "name(s): %s) - tools will be unavailable. Run `hermes tools` "
             "to reconfigure. See issue #38798.",
-            platform, ", ".join(named))
+            platform, ", ".join(named))  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted

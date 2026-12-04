@@ -193,7 +193,7 @@ def _recorded_launcher_pid() -> Optional[int]:
     return int(pid_s) if pid_s.isdigit() and born_s else None
 
 
-_X_LOCK_DIR = Path("/tmp")  # no-tmp: ok — X servers write .X<n>-lock here by protocol (tests point it at a scratch dir)
+_X_LOCK_DIR = Path("/tmp")  # NOSONAR python:S5443 X11 protocol path; tests override  # no-tmp: ok — X servers write .X<n>-lock here by protocol (tests point it at a scratch dir)
 _X_UNIX_TABLE = Path("/proc/net/unix")  # the kernel's list of bound Unix sockets (tests point it at a fixture)
 
 
@@ -213,7 +213,7 @@ def _x_socket_bound(num: int) -> bool:
     except OSError:
         return False
     # no-tmp: ok — detects the X server's display socket at the path the X11 protocol fixes
-    return any(line.split()[-1].lstrip("@") == f"/tmp/.X11-unix/X{num}" for line in lines if line.strip())
+    return any(line.split()[-1].lstrip("@") == f"/tmp/.X11-unix/X{num}" for line in lines if line.strip())  # NOSONAR python:S5443 X11 protocol path
 
 
 def _display_in_use(num: int) -> bool:
@@ -872,7 +872,7 @@ def _start_in_sandbox(wait_seconds: float) -> DesktopStatus:
         browser = (exe, dock_exec_line(exe, sandbox_host.browser_profile_dir(env), sandbox_bypass=True)) if exe else (None, None)
         published = sandbox_host.start(env, _profile_name(), geometry=geometry(), wait_seconds=max(wait_seconds, 20.0),
                                        browser_exec=browser[0], browser_exec_line=browser[1])
-    (sd / "env").write_text("".join(f"{k}={v}\n" for k, v in published.items()), encoding="utf-8")
+    (sd / "env").write_text("".join(f"{k}={v}\n" for k, v in published.items()), encoding="utf-8")  # codeql[py/clear-text-storage-sensitive-data] sandbox display env, not credentials
     touch_activity()
     return status()
 

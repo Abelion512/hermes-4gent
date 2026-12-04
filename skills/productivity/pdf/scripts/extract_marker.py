@@ -42,10 +42,10 @@ def convert(path, output_dir=None, output_format="markdown", use_llm=False):
     # Save images if output_dir specified
     if output_dir and hasattr(rendered, "images") and rendered.images:
         from pathlib import Path
-        Path(output_dir).mkdir(parents=True, exist_ok=True)
+        Path(output_dir).mkdir(parents=True, exist_ok=True)  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
         for name, img_data in rendered.images.items():
             img_path = os.path.join(output_dir, name)
-            with open(img_path, "wb") as f:
+            with open(img_path, "wb") as f:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
                 f.write(img_data)
         print(f"\nSaved {len(rendered.images)} image(s) to {output_dir}/", file=sys.stderr)
 

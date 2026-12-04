@@ -36,7 +36,7 @@ def uses_single_use_refresh_grants(provider: str) -> bool:
 
         return bool(getattr(get_provider_profile(provider), "single_use_refresh_token", False))
     except Exception:
-        logger.debug("Could not read provider profile for %s", provider, exc_info=True)
+        logger.debug("Could not read provider profile for %s", provider, exc_info=True)  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
         return False
 
 # Singleton credential files holding the same single-use grants outside ``auth.json``. Copying one

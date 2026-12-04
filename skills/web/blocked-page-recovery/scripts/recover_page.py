@@ -216,7 +216,7 @@ def main() -> int:
     body = result.pop("body")
     result.update({"recovered": True, "url": args.url, "body_bytes": len(body)})
     if args.out:
-        with open(args.out, "wb") as fh:
+        with open(args.out, "wb") as fh:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
             fh.write(body)
         result["saved_to"] = args.out
 

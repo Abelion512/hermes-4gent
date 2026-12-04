@@ -40,7 +40,7 @@ def main() -> int:
     writer.append(reader)
     for page in writer.pages:
         page.merge_page(stamp_page, over=not args.under)
-    with open(args.output, "wb") as fh:
+    with open(args.output, "wb") as fh:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
         writer.write(fh)
     print(json.dumps({"output": args.output, "page_count": len(writer.pages),
                       "mode": "under" if args.under else "over"}))

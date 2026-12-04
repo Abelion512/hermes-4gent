@@ -266,7 +266,7 @@ def _install_npm(pkg: str, bin_name: str, extra_pkgs: Optional[list] = None) -> 
     staging = hermes_lsp_bin_dir().parent  # <HERMES_HOME>/lsp/
     install_targets = [pkg] + list(extra_pkgs or [])
     cmd = [pm_bin, *_NODE_PM_ARGV[pm](str(staging)), *install_targets]
-    logger.info("[install] %s %s", pm, " ".join(cmd[1:]))
+    logger.info("[install] %s %s", pm, " ".join(cmd[1:]))  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
     from terminal_backends.local import hermes_subprocess_env
     # Package install scripts are third-party code: scrubbed env, never Hermes' credentials.
     if not _run_installer(pm, pkg, cmd, timeout=300, env=with_hermes_node_path(hermes_subprocess_env())):

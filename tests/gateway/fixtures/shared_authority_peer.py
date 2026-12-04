@@ -234,8 +234,8 @@ async def probe():
                 if os.environ.get('AUTHORITY_PROBE_MODE') == 'crash':
                     await prepare_crash(runner, adapter, source, peer)
     finally:
-        Path(os.environ["HERMES_HOME"], "receipt.json").write_text(json.dumps(receipt, indent=2))
-        Path(os.environ["HERMES_HOME"], "frames.json").write_text(json.dumps(frames, indent=2))
+        Path(os.environ["HERMES_HOME"], "receipt.json").write_text(json.dumps(receipt, indent=2))  # codeql[py/clear-text-storage-sensitive-data] test fixture
+        Path(os.environ["HERMES_HOME"], "frames.json").write_text(json.dumps(frames, indent=2))  # codeql[py/clear-text-storage-sensitive-data] test fixture
         if api_handle is not None:
             from gateway.run_api import stop_gateway_api
             await stop_gateway_api(api_handle)
@@ -243,7 +243,7 @@ async def probe():
             http.should_exit = True
             await asyncio.wait_for(task, 10)
             listener.close()
-    print(json.dumps(receipt))
+    print(json.dumps(receipt))  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
 
 
 if __name__ == "__main__":

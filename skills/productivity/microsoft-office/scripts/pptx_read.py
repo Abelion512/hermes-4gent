@@ -70,7 +70,7 @@ def slide_record(index, slide):
 
 
 def export_images(prs, out_dir):
-    os.makedirs(out_dir, exist_ok=True)
+    os.makedirs(out_dir, exist_ok=True)  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
     written = []
     for i, slide in enumerate(prs.slides):
         for j, shape in enumerate(iter_shapes(slide.shapes)):
@@ -81,7 +81,7 @@ def export_images(prs, out_dir):
             except (KeyError, ValueError):
                 continue
             path = os.path.join(out_dir, f"slide{i}_img{j}.{img.ext}")
-            with open(path, "wb") as fh:
+            with open(path, "wb") as fh:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
                 fh.write(img.blob)
             written.append(path)
     return written

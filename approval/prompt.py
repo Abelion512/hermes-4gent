@@ -141,9 +141,12 @@ def _ask_human(command: str, description: str, timeout_seconds: int, allow_perma
         # pattern). See #15216.
         from prompt_toolkit.application.current import get_app_or_none
         if get_app_or_none() is not None:
+            from agent.redact import redact_approval_display
             logger.warning("Dangerous-command approval requested on a thread with no "
                            "approval callback while prompt_toolkit is active; failing closed "
-                           "to avoid stdin deadlock. command=%r description=%r", command, description)
+                           "to avoid stdin deadlock. command=%r description=%r",
+                           redact_approval_display(command, force=True),
+                           redact_approval_display(description, force=True))
             return Unanswered("no approval callback is registered on this thread while prompt_toolkit owns "
                               "the terminal, so the prompt could not be shown")
     except Exception:
@@ -157,7 +160,7 @@ def _ask_human(command: str, description: str, timeout_seconds: int, allow_perma
         prompt_key, menu_key = f"approval.prompt_{shape}", f"approval.choose_{shape}"
         header = title or t('approval.dangerous_header', description=display_description)
         print(f"\n  {header}"
-              f"\n      {display_command}\n\n{t(menu_key)}\n")
+              f"\n      {display_command}\n\n{t(menu_key)}\n")  # codeql[py/clear-text-logging-sensitive-data] intentional user-facing approval prompt
         sys.stdout.flush()
         choice = _read_choice(t(prompt_key), timeout_seconds)
         if choice is None:
@@ -215,7 +218,7 @@ def _present_with_selected_transport(*, command: str, description: str, pattern_
         logger.warning("Could not resolve selected approval transport %r", name)
         registered = None
     if registered is None:
-        logger.warning("Selected approval transport %r is unavailable", name)
+        logger.warning("Selected approval transport %r is unavailable", name)  # codeql[py/clear-text-logging-sensitive-data] transport name, not a secret
         return _attempt(name, "deny", "unavailable", fallback)
 
     try:
@@ -264,8 +267,9 @@ def _transport_choice(attempt: dict, *, pattern_key: str, description: str):
     if not failure:
         return attempt.get("choice"), None
     if attempt.get("fallback") == "builtin":
+        from agent.redact import redact_sensitive_text
         logger.warning("Approval transport %r failed (%s); using explicit builtin fallback",
-                       attempt.get("name"), failure)
+                       attempt.get("name"), redact_sensitive_text(str(failure), force=True))
         return None, None
     from approval import gate as _a
     breaker_addendum = _a._denial_breaker_addendum(_ctx.get_current_session_key())

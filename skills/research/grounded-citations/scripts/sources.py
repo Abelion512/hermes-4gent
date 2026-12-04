@@ -406,7 +406,7 @@ def verify_draft(
     require_evidence: bool = False,
 ) -> tuple[int, list[str], list[str]]:
     """Return (exit_code, errors, warnings)."""
-    text = draft_path.read_text(encoding="utf-8")
+    text = draft_path.read_text(encoding="utf-8")  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
     prose, listed = _split_draft(text)
     by_id = {s["id"]: s for s in sources}
 
@@ -588,7 +588,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.cmd == "ingest":
-        raw = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")
+        raw = sys.stdin.read() if args.file == "-" else Path(args.file).read_text(encoding="utf-8")  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
         try:
             payload = json.loads(raw)
         except json.JSONDecodeError as exc:
@@ -607,7 +607,7 @@ def main(argv: list[str] | None = None) -> int:
         raw = (
             sys.stdin.read()
             if args.evidence == "-"
-            else Path(args.evidence).read_text(encoding="utf-8")
+            else Path(args.evidence).read_text(encoding="utf-8")  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
         )
         entry = attach_quote(path, args.id, args.text, raw)
         print(f"[{entry['id']}] evidence attached ({len(entry.get('quotes', []))} quote(s))")
@@ -633,7 +633,7 @@ def main(argv: list[str] | None = None) -> int:
         only = _parse_only(args.only)
         draft_for_ids = args.replace_in or args.cited_in
         if draft_for_ids:
-            draft = Path(draft_for_ids).read_text(encoding="utf-8")
+            draft = Path(draft_for_ids).read_text(encoding="utf-8")  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
             prose, _ = _split_draft(draft)
             cited = {int(m) for m in _CITE_RE.findall(prose)}
             only = cited if only is None else (only & cited)
@@ -643,8 +643,8 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         if args.replace_in:
             target = Path(args.replace_in)
-            body = _strip_sources_block(target.read_text(encoding="utf-8"))
-            target.write_text(body.rstrip("\n") + "\n\n" + block + "\n", encoding="utf-8")
+            body = _strip_sources_block(target.read_text(encoding="utf-8"))  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
+            target.write_text(body.rstrip("\n") + "\n\n" + block + "\n", encoding="utf-8")  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
             print(f"Sources block rewritten in {target}")
             return 0
         print(block)

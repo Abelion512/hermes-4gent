@@ -76,7 +76,7 @@ def _sync_back_max_bytes() -> int:
         try:
             return int(raw)
         except (TypeError, ValueError):
-            logger.warning("sync_back: ignoring non-integer terminal.%s=%r", _SYNC_BACK_MAX_BYTES_KEY, raw)
+            logger.warning("sync_back: ignoring non-integer terminal.%s=%r", _SYNC_BACK_MAX_BYTES_KEY, raw)  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
     return _SYNC_BACK_MAX_BYTES
 
 

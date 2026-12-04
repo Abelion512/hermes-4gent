@@ -664,7 +664,7 @@ def activate_dependencies(project_root: Path) -> None:
     # which cannot start the package's executables (see venv_command).
     if not (os.name == "nt" and _payload_manifest(project_root.resolve()) is not None):
         directories.append(venv_bin_dir(environment))
-    prefix = [str(path) for path in directories if path.is_dir()]
+    prefix = [str(path) for path in directories if path.is_dir()]  # NOSONAR pythonsecurity:S6549 environment path probing
     if prefix:
         remember_inherited_path()
         os.environ["PATH"] = os.pathsep.join([*prefix, os.environ.get("PATH", "")])

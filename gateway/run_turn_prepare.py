@@ -81,7 +81,7 @@ def _default_model_if_unset(model, runtime_kwargs: dict):
     with suppress(Exception):
         from hermes_cli.models import get_default_model_for_provider
         if default := get_default_model_for_provider(provider):
-            logger.info("No model configured — defaulting to %s for provider %s", default, provider)
+            logger.info("No model configured — defaulting to %s for provider %s", default, provider)  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
             return default
     return model
 

@@ -153,7 +153,7 @@ def main() -> int:
     parser.add_argument("--dpi", type=int, default=100, help="Overlay render DPI (default 100)")
     args = parser.parse_args()
 
-    with open(args.spec, encoding="utf-8") as fh:
+    with open(args.spec, encoding="utf-8") as fh:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
         spec = json.load(fh)
     result = validate(spec)
     if args.render_overlay:

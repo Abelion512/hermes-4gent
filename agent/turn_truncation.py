@@ -502,7 +502,7 @@ def recover_from_truncation(
         "%sAPI call #%s truncated: finish_reason=%s out=%s cap=%s model=%s",
         agent.log_prefix, api_call_count, finish_reason,
         normalize_usage(getattr(response, "usage", None), provider=agent.provider, api_mode=agent.api_mode).output_tokens,
-        agent._requested_output_cap_from_api_kwargs(api_kwargs), agent.model,
+        agent._requested_output_cap_from_api_kwargs(api_kwargs), agent.model,  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
     )
 
     # #106260: a context-overflow error after partial delivery must not seed a

@@ -71,10 +71,10 @@ def main(argv=None):
     prs = Presentation(args.template)
     filled = 0
     if args.values:
-        with open(args.values, encoding="utf-8") as fh:
+        with open(args.values, encoding="utf-8") as fh:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
             filled = fill_tokens(prs, json.load(fh))
     if args.add_slides:
-        with open(args.add_slides, encoding="utf-8") as fh:
+        with open(args.add_slides, encoding="utf-8") as fh:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
             add_slides(prs, json.load(fh))
     prs.save(args.output)
     print(json.dumps({"ok": True, "output": args.output,

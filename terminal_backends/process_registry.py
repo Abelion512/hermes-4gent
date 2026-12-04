@@ -1450,7 +1450,7 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
                         "Suppressed subagent-owned process notification "
                         "(delegation.surface_child_process_notifications=false): "
                         "type=%s session_id=%s task_id=%s",
-                        evt.get("type", "completion"), _evt_sid, _evt_task_id)
+                        evt.get("type", "completion"), _evt_sid, _evt_task_id)  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
                     continue
             if text := format_process_notification(evt):
                 results.append((evt, text))

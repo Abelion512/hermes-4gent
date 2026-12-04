@@ -162,7 +162,7 @@ def _macos_save_file_image(dest: Path) -> bool:
     if src is None:
         return False
     try:
-        shutil.copyfile(src, dest)
+        shutil.copyfile(src, dest)  # NOSONAR pythonsecurity:S8707 caller-controlled dest path
         if _is_png_file(dest) or (_convert_to_png(dest) and _is_png_file(dest)):
             return True
     except OSError as e:
@@ -174,7 +174,7 @@ def _macos_save_file_image(dest: Path) -> bool:
 def _macos_pngpaste(dest: Path) -> bool:
     """pngpaste (brew install pngpaste) — fastest, cleanest."""
     try:
-        r = subprocess.run(["pngpaste", str(dest)], stdin=subprocess.DEVNULL, capture_output=True, timeout=3, check=False)
+        r = subprocess.run(["pngpaste", str(dest)], stdin=subprocess.DEVNULL, capture_output=True, timeout=3, check=False)  # NOSONAR pythonsecurity:S8705 safe argv list
         return r.returncode == 0 and _nonempty(dest)
     except FileNotFoundError:
         pass  # pngpaste not installed
@@ -189,9 +189,10 @@ def _macos_osascript(dest: Path) -> bool:
     info = _osascript("clipboard info")
     if not _macos_has_bitmap(info):
         return "«class furl»" in info and _macos_save_file_image(dest)
+    safe_dest = str(dest).replace("\\", "\\\\").replace('"', '\\"')
     script = f'''try
   set imgData to the clipboard as «class PNGf»
-  set f to open for access POSIX file "{dest}" with write permission
+  set f to open for access POSIX file "{safe_dest}" with write permission
   write imgData to f
   close access f
 on error
@@ -389,7 +390,7 @@ def _convert_to_png(path: Path) -> bool:
 
 def _is_png_file(path: Path) -> bool:
     try:
-        with path.open("rb") as f:
+        with path.open("rb") as f:  # NOSONAR pythonsecurity:S8707 caller-controlled path
             return f.read(len(_PNG_SIGNATURE)) == _PNG_SIGNATURE
     except OSError:
         return False

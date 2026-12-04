@@ -94,7 +94,7 @@ def main():
     out = {"surface": "real AIAgent + Anthropic SDK against a synthetic local relay; not provider proof",
            "scenarios": [scenario("deepseek-ai/deepseek-v4-pro"), scenario("some-vendor/other-model")]}
     Path(sys.argv[1]).write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
-    print(json.dumps(out, indent=2))
+    print(json.dumps(out, indent=2))  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
 
 
 if __name__ == "__main__":

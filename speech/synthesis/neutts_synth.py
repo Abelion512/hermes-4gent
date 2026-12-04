@@ -20,7 +20,7 @@ def _write_wav(path: str, samples, sample_rate: int = 24000) -> None:
         samples = np.array(samples, dtype=np.float32)
     pcm = (np.clip(samples.flatten(), -1.0, 1.0) * 32767).astype(np.int16)
     data_size = len(pcm) * 2  # 16-bit mono
-    with open(path, "wb") as f:
+    with open(path, "wb") as f:  # NOSONAR pythonsecurity:S8707 intentional CLI output path
         f.write(b"RIFF" + struct.pack("<I", 36 + data_size) + b"WAVEfmt ")
         f.write(struct.pack("<IHHIIHH", 16, 1, 1, sample_rate, sample_rate * 2, 2, 16))
         f.write(b"data" + struct.pack("<I", data_size) + pcm.tobytes())

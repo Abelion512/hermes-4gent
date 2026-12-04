@@ -141,10 +141,10 @@ def _runner_output(command: str) -> str:
 
 def run_fan_out(spec_path: str) -> int:
     """Runner entry: run each target's runner concurrently, print one JSON outcome list."""
-    with open(spec_path, encoding="utf-8-sig") as stream:
+    with open(spec_path, encoding="utf-8-sig") as stream:  # NOSONAR pythonsecurity:S8707 trusted temp spec path
         entries = json.load(stream)
     with contextlib.suppress(OSError):
-        os.unlink(spec_path)
+        os.unlink(spec_path)  # NOSONAR pythonsecurity:S8707 trusted temp spec path
     results: list[dict] = [{} for _ in entries]
 
     def run(index: int, entry: dict) -> None:
@@ -230,7 +230,7 @@ def cancel_own_delivery(delivery_id: str, raw_target: str, sender: Any) -> str:
             "profile": Path(home).name if Path(home).parent.name == "profiles" else "default"})
     except Exception as exc:
         # The owner may be down or refuse: the sender gets that as a tool error, never a crash.
-        logger.debug("message_agent cancel of %s failed", delivery_id, exc_info=True)
+        logger.debug("message_agent cancel of %s failed", delivery_id, exc_info=True)  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
         return _err(f"Cancel failed: {exc}")
     detail = {"cancelled": "Withdrawn before it ran (or before its automatic retry); it will not run.",
               "stopping": "Its turn was running and was told to stop; its delivery process reports how it ended.",

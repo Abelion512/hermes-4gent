@@ -276,7 +276,7 @@ def ensure_ca_cert(*, force: bool = False) -> tuple[Path, Path]:
         os.replace(key_staged, ca_key)
         # Cert is public — 0o644 matches typical PEM layout.
         ca_crt.write_bytes(tmp_crt.read_bytes())
-        os.chmod(ca_crt, 0o644)
+        os.chmod(ca_crt, 0o644)  # NOSONAR python:S2612 public CA cert
     logger.info("Generated iron-proxy CA at %s", ca_crt)
     return ca_crt, ca_key
 

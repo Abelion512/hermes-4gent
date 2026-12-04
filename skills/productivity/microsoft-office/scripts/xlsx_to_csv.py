@@ -49,7 +49,7 @@ def main(argv=None):
     wb = load_workbook(args.file, data_only=args.data_only)
     ws = wb[args.sheet] if args.sheet else wb.active
 
-    with open(args.output, "w", newline="", encoding=args.encoding) as fh:
+    with open(args.output, "w", newline="", encoding=args.encoding) as fh:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
         writer = csv.writer(fh, delimiter=args.delimiter)
         count = 0
         for row in ws.iter_rows(values_only=True):

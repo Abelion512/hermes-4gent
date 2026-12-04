@@ -380,7 +380,7 @@ def load_env_file(env_path: Path, *, for_overwrite_check: bool = False) -> dict[
     if not for_overwrite_check and home_runs_elsewhere(Path(env_path).parent):
         return {}
     try:
-        with open(env_path, "rb") as handle:
+        with open(env_path, "rb") as handle:  # NOSONAR pythonsecurity:S8707 trusted env file path from caller
             raw = handle.read()
     except OSError:
         # Gone or unreadable: drop any entry so a stale map cannot outlive the file.

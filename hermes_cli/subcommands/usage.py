@@ -62,7 +62,7 @@ def cmd_usage(args: argparse.Namespace) -> int:
     snapshot = fetch_account_usage(provider, on_error=failures.append)
     if snapshot is None:
         # stdout stays empty on failure (documented); the one stderr line names the cause.
-        print(f"No account usage available for provider '{provider}': {_usage_failure(provider, failures)}.",
+        print(f"No account usage available for provider '{provider}': {_usage_failure(provider, failures)}.",  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
               file=sys.stderr)
         return 1
     if getattr(args, "json", False):

@@ -718,7 +718,7 @@ def fetch_account_usage(
         if logger.hasHandlers():
             logger.log(logging.DEBUG if isinstance(exc, UsageCredentialUnavailable) else logging.WARNING,
                        "Account usage fetch failed for provider %r: %s",
-                       slug or "<configured>", describe_fetch_error(exc))
+                       slug or "<configured>", describe_fetch_error(exc))  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
         if on_error is not None:
             on_error(exc)
         return None

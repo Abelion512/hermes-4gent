@@ -107,13 +107,13 @@ def styles_used(doc) -> list:
 
 
 def extract_images(path: str, outdir: str) -> list:
-    os.makedirs(outdir, exist_ok=True)
+    os.makedirs(outdir, exist_ok=True)  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
     written = []
     with zipfile.ZipFile(path) as zf:
         for name in zf.namelist():
             if name.startswith("word/media/"):
                 target = os.path.join(outdir, os.path.basename(name))
-                with open(target, "wb") as f:
+                with open(target, "wb") as f:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
                     f.write(zf.read(name))
                 written.append(target)
     return written

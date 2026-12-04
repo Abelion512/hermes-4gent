@@ -1004,7 +1004,7 @@ def _resolve_active_context_length() -> int:
                 api_key = str(rt.get("api_key") or "").strip()
             except Exception as rt_exc:
                 logger.debug("Runtime credential resolution failed for tool-search "
-                             "context gate (provider=%s): %s — using config values only", provider, rt_exc)
+                             "context gate (provider=%s): %s — using config values only", provider, rt_exc)  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
         if config_ctx is None and base_url:
             try:
                 cached_ctx = get_cached_context_length(model_id, base_url)

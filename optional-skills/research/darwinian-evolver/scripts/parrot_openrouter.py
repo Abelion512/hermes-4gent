@@ -176,7 +176,7 @@ def main() -> int:
     args = ap.parse_args()
 
     out = Path(args.output_dir)
-    out.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
 
     hp = build_hyperparameter_config_from_args(args)
     loop = EvolveProblemLoop(
@@ -196,14 +196,14 @@ def main() -> int:
     import json
     log_path = out / "results.jsonl"
     snap_dir = out / "snapshots"
-    snap_dir.mkdir(exist_ok=True)
+    snap_dir.mkdir(exist_ok=True)  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
     print("Evaluating initial organism...")
     for snap in loop.run(num_iterations=args.num_iterations):
         (snap_dir / f"iteration_{snap.iteration}.pkl").write_bytes(snap.snapshot)
         _, best_eval = snap.best_organism_result
         print(f"iter={snap.iteration} pop={snap.population_size} "
               f"best_score={best_eval.score:.3f}")
-        with log_path.open("a") as f:
+        with log_path.open("a") as f:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
             f.write(json.dumps({
                 "iteration": snap.iteration,
                 "best_score": best_eval.score,

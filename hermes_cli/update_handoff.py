@@ -41,7 +41,7 @@ def write_handoff(payload: dict[str, Any]) -> Path:
 
 
 def read_handoff(path: str | Path) -> dict[str, Any]:
-    payload = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    payload = json.loads(Path(path).read_text(encoding="utf-8-sig"))  # NOSONAR pythonsecurity:S8707 trusted handoff path
     if not isinstance(payload, dict):
         raise ValueError(f"post-swap hand-off {path} is not a JSON object")
     return payload
@@ -113,7 +113,7 @@ def _continue_legacy_post_swap(handoff_path: str | Path, *, argv_tail: list[str]
     its PM or CLI graph, then the existing takeover child prepares and finishes
     the update entirely on replacement code.
     """
-    payload = read_handoff(handoff_path)
+    payload = read_handoff(handoff_path)  # NOSONAR pythonsecurity:S8707 trusted handoff path
     try:
         Path(handoff_path).unlink()
     except OSError:

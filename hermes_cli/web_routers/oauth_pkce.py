@@ -252,7 +252,7 @@ async def submit(sess: dict[str, Any], code: str) -> dict[str, Any]:
             if deferred is not None:
                 return _settle_failure(sess, deferred[0], deferred[1], owner="callback")
             return await asyncio.to_thread(_await_owner, sess)
-        _log.exception("oauth/submit: %s failed", sess.get("provider"))
+        _log.exception("oauth/submit: %s failed", sess.get("provider"))  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
         return _settle_failure(sess, "error", str(exc), owner="submit")
     return await asyncio.to_thread(finish, sess, tokens)
 

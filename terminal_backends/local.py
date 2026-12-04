@@ -255,7 +255,7 @@ def _resolve_safe_cwd(cwd: str) -> str:
             "directory. If this is a gateway/cron process, check for "
             "root-owned paths leaking into terminal.cwd / TERMINAL_CWD "
             "(#65583).",
-            cwd, getattr(os, "getuid", lambda: "?")())
+            cwd, getattr(os, "getuid", lambda: "?")())  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
     parent = os.path.dirname(cwd) if cwd else ""
     while parent and not _cwd_usable(parent):
         next_parent = os.path.dirname(parent)

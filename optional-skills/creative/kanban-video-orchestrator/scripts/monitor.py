@@ -34,7 +34,7 @@ def kanban_list(tenant: str) -> list[dict]:
     """Returns parsed task rows. Falls back to plain stdout parsing if JSON
     output isn't supported by the installed hermes CLI."""
     try:
-        out = subprocess.run(
+        out = subprocess.run(  # NOSONAR pythonsecurity:S8705 CLI/script path from trusted caller
             ["hermes", "kanban", "list", "--tenant", tenant, "--json"],
             stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding='utf-8', errors='replace', check=False,
         )
@@ -43,7 +43,7 @@ def kanban_list(tenant: str) -> list[dict]:
     except (FileNotFoundError, json.JSONDecodeError):
         pass
     # Fallback: textual parse of `hermes kanban list`
-    out = subprocess.run(
+    out = subprocess.run(  # NOSONAR pythonsecurity:S8705 CLI/script path from trusted caller
         ["hermes", "kanban", "list", "--tenant", tenant],
         stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding='utf-8', errors='replace', check=False,
     )

@@ -210,10 +210,7 @@ on:
         default: false
 
 permissions:
-  contents: write
-  actions: read
-  packages: write
-  id-token: write
+  contents: read
 
 concurrency:
   # One dispatch: a disposable run's identity is its channel name, so a
@@ -433,6 +430,11 @@ jobs:
   # Cache permissions are literal job-token scopes, not checkout/save-step policy.
   # Share execution via anchors, and keep the original IDs as downstream gates.
   build-win32-x64-release:
+    permissions:
+      contents: write
+      actions: read
+      packages: write
+      id-token: write
     name: bundled win32-x64
     if: >-
       needs.validate.outputs.win32-x64 == 'true'
@@ -754,6 +756,11 @@ jobs:
           retention-days: 7
 
   build-win32-arm64-release:
+    permissions:
+      contents: write
+      actions: read
+      packages: write
+      id-token: write
     name: bundled win32-arm64
     if: >-
       needs.validate.outputs.win32-arm64 == 'true'
@@ -992,6 +999,11 @@ jobs:
   # arch-prefixed feed yml stages beside them and stable-release.yml's
   # publication pass merges releases/darwin/<channel>/<channel>-mac.yml.
   build-darwin-arm64-release:
+    permissions:
+      contents: write
+      actions: read
+      packages: write
+      id-token: write
     name: bundled darwin-arm64
     if: >-
       needs.validate.outputs.darwin-arm64 == 'true'
@@ -1433,6 +1445,11 @@ jobs:
   # written: the AppImage and electron-builder's feed yml stage to the tag
   # archive only.
   build-linux-x64:
+    permissions:
+      contents: write
+      actions: read
+      packages: write
+      id-token: write
     name: bundled linux-x64
     if: >-
       needs.validate.outputs.linux-x64 == 'true'
@@ -1624,6 +1641,11 @@ jobs:
             --name "$TARGET" --root apps/desktop/release "${args[@]}"
 
   build-linux-arm64:
+    permissions:
+      contents: write
+      actions: read
+      packages: write
+      id-token: write
     name: bundled linux-arm64
     if: >-
       needs.validate.outputs.linux-arm64 == 'true'
@@ -1654,6 +1676,11 @@ jobs:
     steps: *linux-steps
 
   stage-receipt-darwin-arm64:
+    permissions:
+      contents: write
+      actions: read
+      packages: write
+      id-token: write
     name: Stage the darwin-arm64 stable receipt
     # The receipt is staged at the end of the build join and before the smoke:
     # the install arm may start against bytes whose smoke has not run yet
@@ -1871,6 +1898,11 @@ jobs:
   # candidate calls) is skipped here, and its signed .msix is fetched from the
   # R2 handoff instead; the caller's `needs` already guarantees it was staged.
   assemble-win32-bundle:
+    permissions:
+      contents: write
+      actions: read
+      packages: write
+      id-token: write
     name: Assemble and stage the Windows universal bundle
     needs: [validate, build-win32-x64, build-win32-arm64]
     if: >-
@@ -2143,6 +2175,11 @@ jobs:
   # commit/channel claims run with cache-mode: read, no cache saves, and no access
   # to TERMUX_APT_GPG_KEY or TERMUX_APT_GPG_PASSPHRASE.
   termux-deb-release:
+    permissions:
+      contents: write
+      actions: read
+      packages: write
+      id-token: write
     name: Build + publish the termux .deb (aarch64)
     needs: [validate]
     if: >-
@@ -2309,6 +2346,11 @@ jobs:
             --name termux --root termux-build --include 'deb/*.deb' --include 'apt/**/*' --include 'metadata-*.json'
 
   publish-win32-updater:
+    permissions:
+      contents: write
+      actions: read
+      packages: write
+      id-token: write
     name: Publish the tested Windows canary bundle
     needs: [validate, assemble-win32-bundle, smoke-win32-arm64, smoke-win32-x64]
     if: >-
@@ -2391,6 +2433,11 @@ jobs:
   # publish in parallel by design (distinct feed files).
 
   publish-darwin-updater:
+    permissions:
+      contents: write
+      actions: read
+      packages: write
+      id-token: write
     name: Publish the macOS updater feed
     needs: [validate, build-darwin-arm64, smoke-darwin-arm64]
     if: >-
@@ -2542,6 +2589,11 @@ jobs:
           retention-days: 7
 
   builds-pending:
+    permissions:
+      contents: write
+      actions: read
+      packages: write
+      id-token: write
     name: Mark the builds table as in progress
     needs: validate
     # Pairs with builds-table: a pending page nothing finalizes must not be written.
@@ -2568,6 +2620,11 @@ jobs:
             --pending-run-url "$RUN_URL"
 
   builds-table:
+    permissions:
+      contents: write
+      actions: read
+      packages: write
+      id-token: write
     name: Render the release builds table
     needs:
       [
@@ -2724,6 +2781,11 @@ jobs:
       # tagless build_commit run (a repository whose default branch isn't main) has only its commit.
 
   stable-publish:
+    permissions:
+      contents: write
+      actions: read
+      packages: write
+      id-token: write
     name: Verify published candidate files
     needs: validate
     if: inputs.release-phase == 'publish'
@@ -2750,6 +2812,11 @@ jobs:
       - run: python -m scripts.bundles.release_artifacts publish --root verified
 
   stable-store:
+    permissions:
+      contents: write
+      actions: read
+      packages: write
+      id-token: write
     name: Submit the verified Store package
     # Runs beside stable-publish: it materializes and digest-checks its own Store candidate
     # from the admitted manifest and never reads stable-publish's output. It leaves an
@@ -2810,6 +2877,11 @@ jobs:
           { echo "## Microsoft Store: manual upload needed"; echo; echo "$msg"; } >> "$GITHUB_STEP_SUMMARY"
 
   stable-phase-result:
+    permissions:
+      contents: write
+      actions: read
+      packages: write
+      id-token: write
     name: Stable bundle phase completed
     if: always() && inputs.release-phase != ''
     needs:

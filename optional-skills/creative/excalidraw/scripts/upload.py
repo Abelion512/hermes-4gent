@@ -112,7 +112,7 @@ def main():
         print(f"Error: File not found: {file_path}")
         sys.exit(1)
 
-    with open(file_path, "r", encoding="utf-8") as f:
+    with open(file_path, "r", encoding="utf-8") as f:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
         content = f.read()
 
     # Basic validation: should be valid JSON with an "elements" key

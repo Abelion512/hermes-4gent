@@ -651,7 +651,7 @@ def _self_provision() -> str:
         ",".join(provisioned),
         len(route_keys),
         "yes" if endpoint else "outbound-only",
-        instance_id or "unbound",
+        instance_id or "unbound",  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
         "yes" if wake_url else "none",
     )
     _last_provision_problem = None

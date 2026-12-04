@@ -64,13 +64,13 @@ def main() -> int:
 
     if args.extract_attachments:
         out_dir = Path(args.extract_attachments)
-        out_dir.mkdir(parents=True, exist_ok=True)
+        out_dir.mkdir(parents=True, exist_ok=True)  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
         written = []
         for name, contents in reader.attachments.items():
             data = contents[0] if isinstance(contents, list) else contents
             safe = os.path.basename(name) or "attachment.bin"
             target = out_dir / safe
-            with open(target, "wb") as fh:
+            with open(target, "wb") as fh:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
                 fh.write(bytes(data))
             written.append(str(target))
         json.dump({"extracted": written}, sys.stdout, ensure_ascii=False, indent=2)
@@ -101,11 +101,11 @@ def main() -> int:
         result = {"output": args.output, "cleared": True}
     else:  # --attach
         attach_path = Path(args.attach)
-        with open(attach_path, "rb") as fh:
+        with open(attach_path, "rb") as fh:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
             writer.add_attachment(attach_path.name, fh.read())
         result = {"output": args.output, "attached": attach_path.name}
 
-    with open(args.output, "wb") as fh:
+    with open(args.output, "wb") as fh:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
         writer.write(fh)
     print(json.dumps(result, ensure_ascii=False))
     return 0

@@ -450,7 +450,7 @@ def _inline_schema(workflow: dict) -> dict:
 
 def load_schema(schema_path: str | None, workflow: dict) -> dict:
     if schema_path:
-        with open(schema_path, encoding="utf-8-sig") as f:
+        with open(schema_path, encoding="utf-8-sig") as f:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
             return json.load(f)
     return _inline_schema(workflow)
 
@@ -620,7 +620,7 @@ def main(argv: list[str] | None = None) -> int:
     args_str = args.args
     if args_str.startswith("@"):
         try:
-            args_str = Path(args_str[1:]).read_text(encoding="utf-8")
+            args_str = Path(args_str[1:]).read_text(encoding="utf-8")  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
         except OSError as e:
             emit_json({"error": f"Cannot read args file: {e}"})
             return 1

@@ -86,7 +86,7 @@ def _register_piped_sudo_password(password: str) -> None:
     One origin per distinct password, never unregistered: a wrong password is usually one typo off
     the real one, and a background process can still print a leftover line after the cache entry
     is dropped. Repeats of the same password publish the same origin, so nothing grows per call."""
-    origin = "sudo-password:" + hashlib.sha256(password.encode("utf-8", "surrogatepass")).hexdigest()[:16]
+    origin = "sudo-password:" + hashlib.sha256(password.encode("utf-8", "surrogatepass")).hexdigest()[:16]  # codeql[py/weak-sensitive-data-hashing] redaction origin tag, not password storage
     # A typed sudo password is a known credential, often under the 8-character vault-value floor.
     publish_secret_source_values(get_hermes_home(), {"SUDO_PASSWORD": password}, origin=origin,
                                  min_chars=MIN_KNOWN_SECRET_CHARS)

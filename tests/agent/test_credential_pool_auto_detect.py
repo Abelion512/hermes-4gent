@@ -61,7 +61,7 @@ class TestCredentialPoolPreservedOnAutoDetect:
             )
 
         print(f"agent.provider = {agent.provider!r}")
-        print(f"agent.api_mode = {agent.api_mode!r}")
+        print(f"agent.api_mode = {agent.api_mode!r}")  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
         print(f"agent._credential_pool is pool = {agent._credential_pool is pool}")
 
         assert agent.provider == "anthropic", (

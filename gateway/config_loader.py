@@ -671,5 +671,5 @@ def load_gateway_config_file(gateway_config_file: str):
     from gateway.config import GatewayConfig
     from hermes_cli.config_backend import require_file_tooling
     require_file_tooling("gateway --config <file>")
-    with open(gateway_config_file, encoding="utf-8-sig") as f:
+    with open(gateway_config_file, encoding="utf-8-sig") as f:  # NOSONAR pythonsecurity:S8707 intentional CLI-supplied config path
         return GatewayConfig.from_dict(yaml.safe_load(f) or {})

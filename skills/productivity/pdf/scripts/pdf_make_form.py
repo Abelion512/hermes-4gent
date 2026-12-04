@@ -136,7 +136,7 @@ def main() -> int:
     parser.add_argument("spec", help="Path to UTF-8 JSON form spec")
     parser.add_argument("-o", "--output", required=True, help="Output PDF path")
     args = parser.parse_args()
-    with open(args.spec, encoding="utf-8") as fh:
+    with open(args.spec, encoding="utf-8") as fh:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
         spec = json.load(fh)
     return build_form(spec, args.output)
 

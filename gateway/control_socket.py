@@ -123,6 +123,45 @@ def resolve_server_socket_path(home: Path) -> tuple[Path, Optional[Path]]:
     return (direct, None) if _fits_sun_path(direct) else (_fallback_socket_path(home), Path(home) / _POINTER_FILENAME)
 
 
+def _is_safe_control_socket_path(candidate: Path, home: Path) -> bool:
+    """Validate a pointer-supplied control socket path.
+
+    The pointer file is gateway-written, but its contents are file data. Accept only
+    an absolute control.sock socket under the profile home or a private runtime dir,
+    so a tampered pointer cannot redirect clients to an arbitrary socket.
+    """
+    try:
+        if not candidate.is_absolute() or "\x00" in str(candidate):
+            return False
+        name = candidate.name
+        if name != _SOCKET_FILENAME:
+            return False
+        resolved = candidate.resolve()
+        home_resolved = Path(home).resolve()
+        allowed_roots = [home_resolved]
+        runtime = _private_runtime_dir()
+        if runtime is not None:
+            allowed_roots.append(runtime.resolve())
+        with contextlib.suppress(OSError):
+            allowed_roots.append(Path(tempfile.gettempdir()).resolve())
+        if not _IS_WINDOWS:
+            with contextlib.suppress(OSError):
+                allowed_roots.append(Path("/tmp").resolve())
+        if not any(resolved == root / _SOCKET_FILENAME or root in resolved.parents for root in allowed_roots):
+            # Also allow the mkdtemp fallback layout: <tmp>/hgw-*/hermes-gw-<hash>/control.sock
+            if not (resolved.name == _SOCKET_FILENAME and resolved.parent.name.startswith("hermes-gw-") and resolved.parent.parent.name.startswith("hgw-")):
+                return False
+        try:
+            mode = resolved.lstat().st_mode
+        except OSError:
+            return False
+        if not stat.S_ISSOCK(mode):
+            return False
+        return True
+    except Exception:
+        return False
+
+
 def resolve_client_socket_path(home: Path) -> Optional[Path]:
     """Candidate socket path a client should connect to for ``home``, or None. On POSIX an unprivate
     direct socket yields a validated private pointer's target when there is one, else the direct
@@ -141,8 +180,12 @@ def resolve_client_socket_path(home: Path) -> Optional[Path]:
     with contextlib.suppress(OSError):
         pointer = Path(home) / _POINTER_FILENAME
         target = pointer.read_text(encoding="utf-8-sig").strip() if pointer.is_file() else ""
-        if target and Path(target).exists():
-            return Path(target)
+        if target:
+            candidate = Path(target)
+            # The pointer is written by the gateway itself, but validate it defensively:
+            # it must be an absolute socket path under the home dir or a private runtime dir.
+            if _is_safe_control_socket_path(candidate, Path(home)):  # NOSONAR pythonsecurity:S6549 validated socket discovery
+                return candidate
     return None
 
 
@@ -544,7 +587,7 @@ def _query_unix_socket(home: Path, request: bytes, timeout: float) -> Optional[b
     # OSError covers ConnectionRefusedError / FileNotFoundError on connect and socket.timeout on read.
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock, contextlib.suppress(OSError):
         sock.settimeout(timeout)
-        sock.connect(str(path))
+        sock.connect(str(path))  # NOSONAR pythonsecurity:S5144 path validated by _is_safe_control_socket_path
         sock.sendall(request)
         return _read_response_line(lambda: sock.recv(65536), time.monotonic() + timeout)
     return None

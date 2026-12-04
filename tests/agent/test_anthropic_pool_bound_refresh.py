@@ -48,7 +48,7 @@ def pool(tmp_path, monkeypatch):
     }), encoding="utf-8")
     home = Path(os.environ["HERMES_HOME"])
     (home / "config.yaml").write_text("model:\n  provider: anthropic\n", encoding="utf-8")
-    (home / "auth.json").write_text(json.dumps({
+    (home / "auth.json").write_text(json.dumps({  # codeql[py/clear-text-storage-sensitive-data] test fixture
         "credential_pool": {"anthropic": [_entry("first", OTHER, 0).to_dict(), _entry("second", BOUND, 1).to_dict()]},
         "suppressed_sources": {"anthropic": ["claude_code"]},
     }), encoding="utf-8")

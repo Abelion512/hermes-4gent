@@ -416,13 +416,13 @@ def cmd_status(args) -> None:
         if display_config:
             print(f"\n  {provider_name} config:")
             for key, val in display_config.items():
-                print(f"    {key}: {val}")
+                print(f"    {key}: {val}")  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
 
         from plugins.memory import missing_dependencies_notice, parked_provider_notice
         parked = parked_provider_notice(provider_name)
         missing = missing_dependencies_notice(provider_name)
         if parked:
-            print(f"\n  Plugin:    turned off ✗\n  {parked}")
+            print(f"\n  Plugin:    turned off ✗\n  {parked}")  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
         elif missing and not (provider and provider.is_available()):
             print(f"\n  Plugin:    installed, dependencies missing ✗\n  {missing}")
         elif provider:

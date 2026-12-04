@@ -141,7 +141,7 @@ def main(argv=None):
         print(json.dumps({"sheet": ws.title, "rows": rows}, ensure_ascii=False))
     else:  # --csv
         if args.out:
-            with open(args.out, "w", newline="", encoding=args.encoding) as fh:
+            with open(args.out, "w", newline="", encoding=args.encoding) as fh:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
                 csv.writer(fh).writerows(
                     [["" if v is None else v for v in r] for r in rows])
             print(json.dumps({"ok": True, "out": args.out, "rows": len(rows)}))

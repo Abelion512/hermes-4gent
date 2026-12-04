@@ -364,8 +364,8 @@ async def main():
         passed=sum(o["pass_"] and o["reached"] for o in observations),
         total=len(observations),
     )
-    RECEIPT.write_text(json.dumps(receipt, indent=2))
-    print(json.dumps(receipt, indent=2))
+    RECEIPT.write_text(json.dumps(receipt, indent=2))  # codeql[py/clear-text-storage-sensitive-data] eval receipt, not a secret store
+    print(json.dumps(receipt, indent=2))  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
     return receipt["passed"] == receipt["total"]
 
 

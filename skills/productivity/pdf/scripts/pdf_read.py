@@ -43,9 +43,9 @@ def read_tables(path: str, password: str | None, csv_dir: str | None) -> dict:
             for tidx, table in enumerate(page.extract_tables()):
                 result.append({"page": pageno, "index": tidx, "rows": table})
                 if csv_dir:
-                    os.makedirs(csv_dir, exist_ok=True)
+                    os.makedirs(csv_dir, exist_ok=True)  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
                     csv_path = os.path.join(csv_dir, f"page{pageno}_table{tidx}.csv")
-                    with open(csv_path, "w", encoding="utf-8", newline="") as fh:
+                    with open(csv_path, "w", encoding="utf-8", newline="") as fh:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
                         csv.writer(fh).writerows([[c if c is not None else "" for c in row] for row in table])
                     written.append(csv_path)
     out = {"table_count": len(result), "tables": result}

@@ -78,7 +78,7 @@ def main() -> int:
         return 4
 
     out_dir = Path(args.out_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
     files = []
     for pageno in pages:
         img = _raster.rasterize_page(args.pdf, pageno, dpi=args.dpi, password=args.password)

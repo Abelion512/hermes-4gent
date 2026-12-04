@@ -38,8 +38,11 @@ _WS_RE = re.compile(r"\s+")
 
 
 def fetch(url: str) -> tuple[bytes, str]:
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError(f"Unsupported URL scheme: {parsed.scheme!r}")
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "*/*"})
-    with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:
+    with urllib.request.urlopen(req, timeout=TIMEOUT) as resp:  # NOSONAR pythonsecurity:S8703 scheme validated above
         return resp.read(), resp.headers.get("Content-Type", "")
 
 

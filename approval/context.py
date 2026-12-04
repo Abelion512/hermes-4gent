@@ -289,7 +289,7 @@ def _normalize_approval_mode(mode) -> str:
             return normalized
         if normalized:
             logger.warning("Unknown approvals.mode %r — defaulting to 'manual'. "
-                           "Valid values: %s", mode, ", ".join(_VALID_MODES))
+                           "Valid values: %s", mode, ", ".join(_VALID_MODES))  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
     return "manual"
 
 

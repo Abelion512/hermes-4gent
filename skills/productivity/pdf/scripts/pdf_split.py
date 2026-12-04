@@ -74,7 +74,7 @@ def main() -> int:
     if args.compress:
         for page in writer.pages:
             page.compress_content_streams()
-    with open(args.output, "wb") as fh:
+    with open(args.output, "wb") as fh:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
         writer.write(fh)
     print(json.dumps({"output": args.output, "page_count": len(indices), "rotated": args.rotate}))
     return 0

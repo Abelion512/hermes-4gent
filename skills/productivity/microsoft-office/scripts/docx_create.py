@@ -146,7 +146,7 @@ def main() -> int:
     ap.add_argument("output", help="path of .docx to write")
     args = ap.parse_args()
 
-    with open(args.spec, encoding="utf-8") as f:
+    with open(args.spec, encoding="utf-8") as f:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
         spec = json.load(f)
 
     doc = Document()

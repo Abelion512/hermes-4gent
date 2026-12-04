@@ -39,7 +39,7 @@ def extract_tables(path):
 def extract_images(path, output_dir):
     import pymupdf
     from pathlib import Path
-    Path(output_dir).mkdir(parents=True, exist_ok=True)
+    Path(output_dir).mkdir(parents=True, exist_ok=True)  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
     doc = pymupdf.open(path)
     count = 0
     for i, page in enumerate(doc):

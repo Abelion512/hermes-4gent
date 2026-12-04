@@ -132,7 +132,7 @@ def main() -> int:
             else:
                 page.merge_page(stamp)
         writer.add_page(page)
-    with open(args.output, "wb") as fh:
+    with open(args.output, "wb") as fh:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
         writer.write(fh)
     print(json.dumps({"output": args.output, "stamped_pages": sorted(pages),
                       "kind": "text" if args.text else "image"}, ensure_ascii=False))

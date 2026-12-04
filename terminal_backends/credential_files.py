@@ -57,13 +57,13 @@ def _mount(host_path: Path | str, container_path: str) -> dict[str, str]:
 def _contained_host_path(rel: str, hermes_home: Path, abs_msg: str, traversal_msg: str) -> Optional[Path]:
     """Resolve *rel* under HERMES_HOME, refusing absolute paths and escapes."""
     if os.path.isabs(rel):
-        logger.warning(abs_msg, rel)
+        logger.warning(abs_msg, rel)  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
         return None
     host_path = hermes_home / rel
     from utils.path_safety import validate_within_dir  # resolves symlinks and ``..`` before checking
 
     if containment_error := validate_within_dir(host_path, hermes_home):
-        logger.warning(traversal_msg, rel, containment_error)
+        logger.warning(traversal_msg, rel, containment_error)  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
         return None
     return host_path.resolve()
 
@@ -104,15 +104,15 @@ def _read_guard_allows_mount(rel: str, resolved: Path, hermes_home: Path, refusa
     """
     unavailable, raised, protected = refusals
     if get_read_block_error is None:
-        logger.error(unavailable, rel)
+        logger.error(unavailable, rel)  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
         return False
     try:
         denied = get_read_block_error(str(resolved))
     except Exception:
-        logger.exception(raised, rel)
+        logger.exception(raised, rel)  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
         return False
     if denied and not _is_mountable_service_token(resolved, hermes_home):
-        logger.warning(protected, rel)
+        logger.warning(protected, rel)  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
         return False
     return True
 

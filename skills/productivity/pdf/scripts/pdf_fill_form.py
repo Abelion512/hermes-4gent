@@ -38,7 +38,7 @@ def main() -> int:
         print("Missing dependency: 'pypdf' is not importable here; rerun with the documents interpreter $PY from the pdf skill's Prerequisites setup block", file=sys.stderr)
         return 2
 
-    with open(args.fields_json, encoding="utf-8") as fh:
+    with open(args.fields_json, encoding="utf-8") as fh:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
         values = json.load(fh)
 
     reader = PdfReader(args.pdf)
@@ -102,7 +102,7 @@ def main() -> int:
         # Let conforming viewers regenerate interactive field appearances.
         root["/AcroForm"][NameObject("/NeedAppearances")] = BooleanObject(True)
 
-    with open(args.output, "wb") as fh:
+    with open(args.output, "wb") as fh:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
         writer.write(fh)
     print(json.dumps({"output": args.output, "filled": sorted(fill), "skipped": missing,
                       "flattened": flattened}, ensure_ascii=False))

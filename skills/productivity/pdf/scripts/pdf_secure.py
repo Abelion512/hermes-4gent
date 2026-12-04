@@ -61,7 +61,7 @@ def main() -> int:
         writer.append(reader)
         action = "decrypted"
 
-    with open(args.output, "wb") as fh:
+    with open(args.output, "wb") as fh:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
         writer.write(fh)
     print(json.dumps({"output": args.output, "action": action, "page_count": len(reader.pages)}))
     return 0

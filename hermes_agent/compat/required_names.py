@@ -187,7 +187,7 @@ REQUIRED_NAMES: dict[str, str] = {
     "tools.environments.base": "module",  # plugins: hermes_cli/data/plugin_api.json:147
     "tools.environments.local": "module",  # v0.21.6..v0.23.0: hermes_cli/update_cmd_posix_pause.py:527@v0.23.0
     # An agent process that outlives the update imports this lazily on its next terminal command.
-    "tools.environments.sudo_password_note": "module",  # v0.23.2..v0.23.5: tools/environments/base.py:902@v0.23.5
+    "tools.environments.sudo_password_note": "module",  # NOSONAR python:S2068 module name, not a credential  # v0.23.2..v0.23.5: tools/environments/base.py:902@v0.23.5
     "tools.file_tools_paths": "module",  # v0.21.6..v0.23.5: agent/display.py:684@v0.23.5
     # A TUI, CLI or ACP process that outlives the update and built no agent before it has these callers
     # loaded: it imports the first when it builds a system prompt, the second when it compresses.

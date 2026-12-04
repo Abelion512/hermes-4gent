@@ -40,7 +40,7 @@ def parse_date(raw: str) -> dt.date | None:
 
 
 def _read(path: str) -> list[dict[str, str]]:
-    with open(path, newline="", encoding="utf-8") as fh:
+    with open(path, newline="", encoding="utf-8") as fh:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
         return list(csv.DictReader(fh))
 
 
@@ -198,7 +198,7 @@ def analyze(
         "results": results,
     }
 
-    Path(out_path).write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    Path(out_path).write_text(json.dumps(payload, indent=2), encoding="utf-8")  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
     return payload
 
 

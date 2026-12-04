@@ -397,7 +397,7 @@ def _add_api_key_credential(args, provider: str, pool) -> PooledCredential:
         provider=provider, id=uuid.uuid4().hex[:6], label=label, auth_type=AUTH_TYPE_API_KEY,
         priority=0, source=SOURCE_MANUAL, access_token=token, base_url=_provider_base_url(provider))
     entry = pool.add_entry(entry)
-    print(f'Added {provider} credential #{len(pool.entries())}: "{label}"')
+    print(f'Added {provider} credential #{len(pool.entries())}: "{label}"')  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
     return entry
 
 
@@ -907,7 +907,7 @@ def _interactive_add() -> None:
 
     auth_type = "api_key"
     if provider in _OAUTH_CAPABLE_PROVIDERS:
-        print(f"\n{provider} supports both API keys and OAuth login.")
+        print(f"\n{provider} supports both API keys and OAuth login.")  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
         print("  1. API key (paste a key from the provider dashboard)")
         print("  2. OAuth login (authenticate via browser)")
         type_choice = _ask("Type [1/2]: ")
@@ -928,7 +928,7 @@ def _interactive_remove() -> None:
     provider = _pick_provider("Provider to remove credential from")
     pool = load_pool(provider)
     if not pool.has_credentials():
-        print(f"No credentials for {provider}.")
+        print(f"No credentials for {provider}.")  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
         return
     for i, e in enumerate(pool.entries(), 1):
         print(f"  #{i}  {e.label:25s} {e.auth_type:10s} {e.source}{_format_exhausted_status(e)} [id:{e.id}]")
@@ -973,7 +973,7 @@ def _interactive_strategy() -> None:
     pool_strategies[provider] = strategy
     cfg["credential_pool_strategies"] = pool_strategies
     save_config(cfg)
-    print(f"Set {provider} strategy to: {strategy}")
+    print(f"Set {provider} strategy to: {strategy}")  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
 
 
 def auth_upgrade_command(args) -> None:

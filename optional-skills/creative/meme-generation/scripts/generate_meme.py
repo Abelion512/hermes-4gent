@@ -38,12 +38,16 @@ IMGFLIP_CACHE_MAX_AGE = 86400  # 24 hours
 
 def _fetch_url(url: str, timeout: int = 15) -> bytes:
     """Fetch URL content, using requests if available, else urllib."""
+    from urllib.parse import urlsplit
+    scheme = urlsplit(url).scheme
+    if scheme not in ("http", "https"):
+        raise ValueError(f"Unsupported URL scheme: {scheme!r}")
     if _requests is not None:
-        resp = _requests.get(url, timeout=timeout)
+        resp = _requests.get(url, timeout=timeout)  # NOSONAR pythonsecurity:S5144 scheme validated above
         resp.raise_for_status()
         return resp.content
     import urllib.request
-    return urllib.request.urlopen(url, timeout=timeout).read()
+    return urllib.request.urlopen(url, timeout=timeout).read()  # NOSONAR pythonsecurity:S5144 scheme validated above
 
 
 def load_curated_templates() -> dict:

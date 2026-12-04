@@ -213,11 +213,11 @@ class BotLoopGuard:
             if not isinstance(resets_at, (int, float)) or isinstance(resets_at, bool):
                 self.hold(conversation)
                 logger.info("Bot loop guard is holding %r after a %s failure: bot messages start no turn until a "
-                            "human message arrives.", conversation, result.get("failure_reason"))
+                            "human message arrives.", conversation, result.get("failure_reason"))  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
             elif (remaining := resets_at - time.time()) > 0:
                 self.hold(conversation, seconds=remaining)
                 logger.info("Bot loop guard is holding %r for %.0fs, until its %s limit resets.",
-                            conversation, remaining, result.get("failure_reason"))
+                            conversation, remaining, result.get("failure_reason"))  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
 
     def hold(self, conversation: Hashable, *, seconds: float | None = None) -> None:
         """A turn in ``conversation`` failed on billing or authentication: bot messages start no turn

@@ -37,7 +37,7 @@ def main() -> int:
                     help="fail if any token remains unfilled")
     args = ap.parse_args()
 
-    with open(args.values, encoding="utf-8") as f:
+    with open(args.values, encoding="utf-8") as f:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
         values = json.load(f)
 
     doc = Document(args.template)

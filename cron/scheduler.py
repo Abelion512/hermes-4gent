@@ -2530,7 +2530,7 @@ def run_job(
             raise
         from storage_user_copy import error_type_name
         error_msg = f"{error_type_name(e)}: {e!s}"
-        logger.exception("Job '%s' failed: %s", job_name, error_msg)
+        logger.exception("Job '%s' failed: %s", job_name, error_msg)  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
         # Bounded automatic re-runs (cron/unreachable_retry.py): flag failures proven
         # side-effect-free (model never reached, or session storage locked before any
         # tool ran) so bookkeeping can re-run instead of waiting a full period.

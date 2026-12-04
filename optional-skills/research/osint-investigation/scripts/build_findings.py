@@ -38,7 +38,7 @@ SEVERITY_ORDER = {"HIGH": 0, "MEDIUM": 1, "LOW": 2}
 
 
 def _read_cross_links(path: str) -> list[dict[str, str]]:
-    with open(path, newline="", encoding="utf-8") as fh:
+    with open(path, newline="", encoding="utf-8") as fh:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
         return list(csv.DictReader(fh))
 
 
@@ -141,7 +141,7 @@ def build_findings(
 
     # 3. Timing-based findings.
     if timing_path and Path(timing_path).exists():
-        timing = json.loads(Path(timing_path).read_text(encoding="utf-8"))
+        timing = json.loads(Path(timing_path).read_text(encoding="utf-8"))  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
         for r in timing.get("results", []):
             if not r.get("significant"):
                 continue
@@ -190,7 +190,7 @@ def build_findings(
         },
         "findings": findings,
     }
-    Path(out_path).write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    Path(out_path).write_text(json.dumps(payload, indent=2), encoding="utf-8")  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
     return payload
 
 

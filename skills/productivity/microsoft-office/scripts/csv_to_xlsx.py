@@ -64,7 +64,7 @@ def main(argv=None):
                     help="skip header styling / freeze / autofilter")
     args = ap.parse_args(argv)
 
-    with open(args.csv_file, newline="", encoding=args.encoding) as fh:
+    with open(args.csv_file, newline="", encoding=args.encoding) as fh:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
         rows = list(csv.reader(fh, delimiter=args.delimiter))
 
     wb = Workbook()

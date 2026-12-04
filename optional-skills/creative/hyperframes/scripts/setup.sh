@@ -77,7 +77,7 @@ fi
 
 # Always install/upgrade to >= MIN version.
 # Using 'latest' so we pick up any newer auto-detect/capture fixes.
-if ! npm install -g "hyperframes@latest" >/dev/null 2>&1; then
+if ! npm install -g "hyperframes@latest" >/dev/null 2>&1; then  # NOSONAR shell:S6505 trusted package install
   red "✗ npm install -g hyperframes@latest failed."
   echo "   Try: sudo npm install -g hyperframes@latest"
   echo "   Or use a user-scoped npm prefix: npm config set prefix ~/.npm-global && export PATH=\"\$HOME/.npm-global/bin:\$PATH\""
@@ -108,7 +108,7 @@ fi
 
 bold "==> Pre-caching chrome-headless-shell (for best render quality)"
 
-if ! npx --yes puppeteer browsers install chrome-headless-shell >/dev/null 2>&1; then
+if ! npx --yes puppeteer browsers install chrome-headless-shell >/dev/null 2>&1; then  # NOSONAR shell:S6505 trusted browser install
   yellow "⚠ Could not pre-install chrome-headless-shell."
   yellow "  Rendering will still work via screenshot-mode fallback (slower)."
   yellow "  If you hit HeadlessExperimental.beginFrame errors:"

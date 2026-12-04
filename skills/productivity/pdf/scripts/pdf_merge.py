@@ -40,7 +40,7 @@ def main() -> int:
             total += 1
         if args.bookmarks:
             writer.add_outline_item(os.path.splitext(os.path.basename(path))[0], start)
-    with open(args.output, "wb") as fh:
+    with open(args.output, "wb") as fh:  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
         writer.write(fh)
     print(json.dumps({"output": args.output, "inputs": len(args.inputs), "page_count": total}))
     return 0

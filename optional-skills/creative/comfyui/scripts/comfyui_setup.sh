@@ -172,10 +172,10 @@ elif command -v pipx >/dev/null 2>&1; then
 else
     log "Neither pipx nor uvx found. Falling back to pip install --user…"
     log "  (Recommend installing pipx: https://pipx.pypa.io)"
-    if ! pip install --user comfy-cli >>"$LOG_FILE" 2>&1; then
+    if ! pip install --user comfy-cli >>"$LOG_FILE" 2>&1; then  # NOSONAR shell:S8541 trusted package install
         # macOS: PEP 668 externally-managed-environment may block --user
         log "pip install --user failed. Retrying with --break-system-packages…"
-        pip install --user --break-system-packages comfy-cli >>"$LOG_FILE" 2>&1 || {
+        pip install --user --break-system-packages comfy-cli >>"$LOG_FILE" 2>&1 || {  # NOSONAR shell:S8541 trusted package install
             err "Could not install comfy-cli. Install pipx or uv first."
             exit 1
         }

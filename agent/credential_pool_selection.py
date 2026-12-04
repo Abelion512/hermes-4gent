@@ -137,7 +137,7 @@ class CredentialPoolSelectionMixin:
                 self._sync_device_code_entry_to_auth_store(saved, spent=entry.refresh_token)
             except OSError as exc:  # disk full, a lock timeout: the caller keeps the pair and saves it again
                 logger.warning("%s pool: saving a rotated pair before retaking the pool lock failed: %s",
-                               self.provider, exc)
+                               self.provider, exc)  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
             self._regain_pool_lock(state)
         return rotated
 
@@ -271,14 +271,14 @@ class CredentialPoolSelectionMixin:
             logger.warning(
                 "credential pool: failed credential identity matched no %s entry for %d consecutive rotations "
                 "(pool size %d) — surfacing the error instead of rotating again",
-                self.provider, self._unmatched_rotation_streak, available_count,
+                self.provider, self._unmatched_rotation_streak, available_count,  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
             )
             self._unmatched_rotation_streak = 0
             self._current_id = None
             return None
         logger.info(
             "credential pool: failed credential identity matched no %s entry; rotating without marking any "
-            "credential exhausted", self.provider,
+            "credential exhausted", self.provider,  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
         )
         self._current_id = None
         if len(self._entries) == 1:

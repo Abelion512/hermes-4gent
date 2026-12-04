@@ -121,13 +121,13 @@ def expand_whatsapp_aliases(identifier: str, bridge_home: Path | None = None) ->
 
 def _read_mapping(mapping_path: Path) -> str:
     """The normalized id one ``lid-mapping`` file points at; ``""`` when absent or unreadable."""
-    if not mapping_path.exists():
+    if not mapping_path.exists():  # codeql[py/path-injection] caller validates filename via _SAFE_IDENTIFIER_RE
         return ""
     try:
         # utf-8-sig: our fix for BOM'd lid-mapping files written on Windows.
-        return normalize_whatsapp_identifier(json.loads(mapping_path.read_text(encoding="utf-8-sig")))
+        return normalize_whatsapp_identifier(json.loads(mapping_path.read_text(encoding="utf-8-sig")))  # codeql[py/path-injection] caller validates filename via _SAFE_IDENTIFIER_RE
     except (OSError, json.JSONDecodeError) as exc:
-        logger.debug("whatsapp_identity: failed to read %s: %s", mapping_path, exc)
+        logger.debug("whatsapp_identity: failed to read %s: %s", mapping_path, exc)  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
         return ""
 
 

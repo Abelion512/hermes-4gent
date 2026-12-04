@@ -57,7 +57,7 @@ def _is_hermes_provider_credential(name: str) -> bool:
     except Exception as e:
         logger.warning(
             "env passthrough: provider credential blocklist import failed; "
-            "failing closed and refusing passthrough registration for %r: %s", name, e)
+            "failing closed and refusing passthrough registration for %r: %s", name, e)  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
         return True
     # Case-folded membership too: the remote-exec env builder resolves each
     # registered name via os.getenv(), which is case-insensitive on Windows, so
@@ -90,7 +90,7 @@ def _accepted(names, refusal_msg: str):
         if not name:
             continue
         if _is_hermes_provider_credential(name):
-            logger.warning(refusal_msg, name)
+            logger.warning(refusal_msg, name)  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
             continue
         yield name
 

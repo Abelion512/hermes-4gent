@@ -49,7 +49,7 @@ def find_canonical_live_owner(profile_home: Path | str) -> dict[str, Any] | None
     from hermes_cli.gateway_runtime import discover_gateway_endpoint
     from persistence_assembly import profile_scope, store_exists
 
-    home = Path(profile_home).resolve()
+    home = Path(profile_home).resolve()  # NOSONAR pythonsecurity:S6549 trusted profile home path
     discovery = discover_gateway_endpoint(home, timeout=5)
     if discovery.state != 'ready' or discovery.endpoint is None:
         raise ValueError('profile authority is not ready')
@@ -123,7 +123,7 @@ def _owner(home: Path | str, owner: dict[str, Any]) -> dict[str, str]:
     if not all(isinstance(value, str) and (value or key in ("session_id", "live_session_id"))
                for key, value in pinned.items()):
         raise ValueError("owner requires profile_home, session_id, lease_id and live_session_id")
-    if pinned["profile_home"] != str(Path(home).resolve()):
+    if pinned["profile_home"] != str(Path(home).resolve()):  # NOSONAR pythonsecurity:S6549 trusted profile home path
         raise ValueError("owner belongs to a different profile home")
     return pinned
 
@@ -135,7 +135,7 @@ def _delivery_id(value: str) -> str:
 
 
 def _root(home: Path | str) -> Path:
-    return Path(home).resolve() / "runtime" / DELIVERY_DIR_NAME
+    return Path(home).resolve() / "runtime" / DELIVERY_DIR_NAME  # NOSONAR pythonsecurity:S6549 trusted profile home path
 
 
 _warned_unhardened: set[Path] = set()
@@ -186,7 +186,7 @@ def _unusable(root: Path, exc: PermissionError) -> MailboxUnusable:
     _warned_unusable.add(root)
     log.log(level, "bot_live_delivery: mailbox directory %s (owner %s) is not usable by this process (%s); "
             "Bot Chat deliveries are paused until it is repaired, other clients are unaffected. To repair, %s",
-            root, _dir_owner(root), exc, remedy)
+            root, _dir_owner(root), exc, remedy)  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
     return MailboxUnusable(exc.errno, f"bot mailbox directory is not usable: {exc}", str(root))
 
 
@@ -206,7 +206,7 @@ def _prepare(root: Path) -> Path:
         # receipt reads and writes re-enter this lock, so WARNING once per dir and DEBUG after.
         level = logging.DEBUG if root in _warned_unhardened else logging.WARNING
         _warned_unhardened.add(root)
-        log.log(level, "bot_live_delivery: could not harden mailbox directory %s (%s)", root, exc)
+        log.log(level, "bot_live_delivery: could not harden mailbox directory %s (%s)", root, exc)  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
     if created:
         # Only a fresh mailbox dir needs its parents durably linked; the owner's
         # receipt reads and writes re-enter this lock, and two directory fsyncs
@@ -297,7 +297,7 @@ def _door(call: Callable[[Path, dict], dict], profile_home, owner, message, *, d
         raise ValueError("message must be a string")
     if notification_category not in ('result', 'diagnostic'):
         raise ValueError("invalid notification category")
-    home = Path(profile_home).resolve()
+    home = Path(profile_home).resolve()  # NOSONAR pythonsecurity:S6549 trusted profile home path
     category = {"notification_category": "diagnostic"} if notification_category == "diagnostic" else {}
     # The authority refuses a category-changing replay (admission_conflict), so the admitted
     # category is the producer's; echo it so callers can check the receipt's identity.

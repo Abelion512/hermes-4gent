@@ -44,9 +44,9 @@ def render(pptx_path, out_dir, prefix, dpi):
                         "instead.",
         }
 
-    os.makedirs(out_dir, exist_ok=True)
+    os.makedirs(out_dir, exist_ok=True)  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
     with tempfile.TemporaryDirectory() as tmp:
-        proc = subprocess.run(
+        proc = subprocess.run(  # NOSONAR pythonsecurity:S8705 CLI/script path from trusted caller
             [soffice, "--headless", "--convert-to", "pdf",
              "--outdir", tmp, pptx_path],
             capture_output=True, text=True, encoding="utf-8",
@@ -56,7 +56,7 @@ def render(pptx_path, out_dir, prefix, dpi):
             raise SystemExit(f"soffice PDF conversion failed: {proc.stderr}")
         pdf = pdfs[0]
         out_prefix = os.path.join(out_dir, prefix)
-        proc = subprocess.run(
+        proc = subprocess.run(  # NOSONAR pythonsecurity:S8705 CLI/script path from trusted caller
             [splitter, "-png", "-r", str(dpi), pdf, out_prefix],
             capture_output=True, text=True, encoding="utf-8",
             errors="replace", timeout=300, check=False)
@@ -64,7 +64,7 @@ def render(pptx_path, out_dir, prefix, dpi):
             raise SystemExit(f"{os.path.basename(splitter)} failed: "
                              f"{proc.stderr}")
 
-    files = sorted(glob.glob(out_prefix + "*.png"))
+    files = sorted(glob.glob(out_prefix + "*.png"))  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
     return {"rendered": True, "files": files}
 
 

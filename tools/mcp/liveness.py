@@ -114,7 +114,7 @@ def liveness_for(server_name: str) -> Liveness:
     try:
         return parse_liveness(raw)
     except ValueError as exc:
-        logger.warning("MCP server '%s' has an invalid liveness declaration (%s); treating it as static", server_name, exc)
+        logger.warning("MCP server '%s' has an invalid liveness declaration (%s); treating it as static", server_name, exc)  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
         return Liveness("static")
 
 

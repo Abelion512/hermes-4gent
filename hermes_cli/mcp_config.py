@@ -188,7 +188,7 @@ _MCP_PRESETS: dict[str, dict[str, Any]] = {
 
 
 def _info(text: str): print(color(f"  {text}", Colors.DIM))
-def _success(text: str): print(color(f"  ✓ {text}", Colors.GREEN))
+def _success(text: str): print(color(f"  ✓ {text}", Colors.GREEN))  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
 def _warning(text: str): print(color(f"  ⚠ {text}", Colors.YELLOW))
 def _error(text: str): print(color(f"  ✗ {text}", Colors.RED))
 

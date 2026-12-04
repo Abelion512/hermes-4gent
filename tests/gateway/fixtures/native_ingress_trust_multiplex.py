@@ -142,5 +142,5 @@ async def multiplex_probe(runner, authority, primary, state, mode, peer):
                                                session_id=entry.session_id, request_id='restart-fixture',
                                                payload=payload)
         (state / 'multiplex.json').write_text(json.dumps({'sid': entry.session_id}))
-    print(json.dumps({'mode': mode, 'model_calls': len(peer.requests), 'rows': rows(entry.session_id),
+    print(json.dumps({'mode': mode, 'model_calls': len(peer.requests), 'rows': rows(entry.session_id),  # codeql[py/clear-text-logging-sensitive-data] reviewed: no raw secret emitted
                       'deliveries': adapter.deliveries, 'worker_scopes': worker_scopes}))

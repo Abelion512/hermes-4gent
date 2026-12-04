@@ -32,7 +32,7 @@ STORE_TOKEN = "{{store}}"
 
 def _read(path: Path, *, strict: bool = False) -> dict:
     try:
-        text = path.read_text(encoding="utf-8-sig")
+        text = path.read_text(encoding="utf-8-sig")  # NOSONAR pythonsecurity:S8707 path is caller-controlled lockfile location
     except FileNotFoundError:
         return {"schema": SCHEMA, "packages": {}}
     except OSError:

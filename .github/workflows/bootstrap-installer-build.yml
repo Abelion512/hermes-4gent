@@ -27,7 +27,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 concurrency:
   group: bootstrap-installer-build-${{ github.run_id }}
@@ -45,6 +44,9 @@ jobs:
     runs-on: blacksmith-2vcpu-windows-2025
     environment: release-signing
     timeout-minutes: 90
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
         with:
@@ -157,6 +159,9 @@ jobs:
     runs-on: blacksmith-12vcpu-macos-latest
     environment: release-signing
     timeout-minutes: 90
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
         with:

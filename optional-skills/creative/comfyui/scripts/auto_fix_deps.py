@@ -71,7 +71,7 @@ def run_cmd(cmd: list[str], *, dry_run: bool = False,
     env = {k: v for k, v in os.environ.items() if k not in _TOKEN_HOSTS}
     env.update(env_overlay or {})
     # health: allow HX006 -- node installs and multi-GB model downloads have no fair upper bound
-    proc = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace',
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace',  # NOSONAR pythonsecurity:S6350 CLI/script path from trusted caller
                           check=False, stdin=subprocess.DEVNULL, env=env)
     out = (proc.stdout or "") + (proc.stderr or "")
     for secret in (env_overlay or {}).values():
@@ -202,7 +202,7 @@ def main(argv: list[str] | None = None) -> int:
     sources: dict[str, str] = {}
     if args.models_from_file:
         try:
-            sources = json.loads(Path(args.models_from_file).read_text(encoding="utf-8"))
+            sources = json.loads(Path(args.models_from_file).read_text(encoding="utf-8"))  # NOSONAR pythonsecurity:S8707 CLI/script path from trusted caller
         except (OSError, json.JSONDecodeError) as e:
             log(f"Could not read --models-from-file: {e}")
 
