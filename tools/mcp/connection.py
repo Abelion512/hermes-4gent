@@ -830,6 +830,7 @@ class MCPConnectionLifecycle:
         self._advance_generation()
         self._shutdown_event.set()
         self._reconnect_event.set()
+        _cancelled = False
         if self._task and not self._task.done():
             try:
                 await asyncio.wait_for(self._task, timeout=10)
@@ -839,7 +840,7 @@ class MCPConnectionLifecycle:
                 try:
                     await self._task
                 except asyncio.CancelledError:
-                    pass
+                    _cancelled = True
         if self._pending_refresh_tasks:
             for task in list(self._pending_refresh_tasks):
                 task.cancel()
@@ -847,6 +848,8 @@ class MCPConnectionLifecycle:
             self._pending_refresh_tasks.clear()
         self._deregister_tools()
         self.session = None
+        if _cancelled:
+            raise asyncio.CancelledError
 
     def _deregister_tools(self) -> None:
         for tool_name in list(getattr(self, "_registered_tool_names", [])):
