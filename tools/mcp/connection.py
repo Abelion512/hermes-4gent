@@ -840,7 +840,7 @@ class MCPConnectionLifecycle:
                     self._task.cancel()
                     try:
                         await self._task
-                    except asyncio.CancelledError:
+                    except asyncio.CancelledError:  # NOSONAR
                         _cancelled = True
                         raise
         finally:
