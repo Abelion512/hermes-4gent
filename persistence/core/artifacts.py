@@ -38,30 +38,71 @@ class SessionArtifacts:
 
     transcript_dir: Path
 
+    @staticmethod
+    def _safe_sid(sid: str) -> bool:
+        # A session id must name a single file in the transcript dir: no path
+        # separators, no traversal components, no absolute/empty value. Anything
+        # else could point outside the transcript dir and must never be followed.
+        if not isinstance(sid, str) or not sid or sid in (".", ".."):
+            return False
+        if sid.startswith("/") or sid.startswith("\\"):
+            return False
+        if "/" in sid or "\\" in sid:
+            return False
+        parts = Path(sid).parts
+        if any(part in ("", ".", "..") for part in parts):
+            return False
+        if len(parts) != 1:
+            return False
+        return True
+
     def _fixed_paths(self, sid: str) -> list[Path]:
-        return [self.transcript_dir / f"{sid}{suffix}" for suffix in TRANSCRIPT_SUFFIXES] + [
+        if not self._safe_sid(sid):
+            return []
+        paths = [self.transcript_dir / f"{sid}{suffix}" for suffix in TRANSCRIPT_SUFFIXES] + [
             self.transcript_dir / f"session_{sid}.json"]
+        # Defensive: never return a path that escapes the transcript dir.
+        root = self.transcript_dir.resolve()
+        result = []
+        for p in paths:
+            try:
+                p.resolve().relative_to(root)
+            except (ValueError, OSError):
+                continue
+            result.append(p)
+        return result
 
     def _request_dumps(self, ids: frozenset[str]) -> list[Path]:
         """Existing request dumps of any id in *ids*, from ONE directory listing: a bulk prune of
         a thousand sessions used to rescan the transcript directory once per session."""
+        safe_ids = frozenset(i for i in ids if self._safe_sid(i))
+        if not safe_ids:
+            return []
         try:
             names = os.listdir(self.transcript_dir)
         except OSError:
             return []
-        return sorted(self.transcript_dir / name for name in names if _is_dump_of(name, ids))
+        return sorted(self.transcript_dir / name for name in names if _is_dump_of(name, safe_ids))
 
     def paths_for(self, session_id: SessionId) -> tuple[Path, ...]:
         """Existing request dumps plus the three transcript and snapshot paths whether or not they exist."""
         sid = str(session_id)
+        if not self._safe_sid(sid):
+            return ()
         return tuple(self._fixed_paths(sid) + self._request_dumps(frozenset((sid,))))
 
     def remove_for(self, session_ids: Iterable[SessionId]) -> None:
-        """Unlink every artifact of every id, best-effort: missing files and ``OSError`` are ignored."""
-        ids = frozenset(str(sid) for sid in session_ids)
+        """Unlink every artifact of every id, best-effort: missing files and ``OSError`` are ignored.
+        Traversal-shaped ids are ignored so a delete can never reach outside the transcript dir."""
+        ids = frozenset(str(sid) for sid in session_ids if self._safe_sid(str(sid)))
         if not ids:
             return
+        root = self.transcript_dir.resolve()
         for path in [p for sid in sorted(ids) for p in self._fixed_paths(sid)] + self._request_dumps(ids):
+            try:
+                path.resolve().relative_to(root)
+            except (ValueError, OSError):
+                continue
             try:
                 path.unlink(missing_ok=True)
             except OSError:
