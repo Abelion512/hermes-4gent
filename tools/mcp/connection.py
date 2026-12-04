@@ -831,23 +831,26 @@ class MCPConnectionLifecycle:
         self._shutdown_event.set()
         self._reconnect_event.set()
         _cancelled = False
-        if self._task and not self._task.done():
-            try:
-                await asyncio.wait_for(self._task, timeout=10)
-            except TimeoutError:
-                logger.warning("MCP server '%s' shutdown timed out, cancelling task", self.name)
-                self._task.cancel()
+        try:
+            if self._task and not self._task.done():
                 try:
-                    await self._task
-                except asyncio.CancelledError:
-                    _cancelled = True
-        if self._pending_refresh_tasks:
-            for task in list(self._pending_refresh_tasks):
-                task.cancel()
-            await asyncio.gather(*self._pending_refresh_tasks, return_exceptions=True)
-            self._pending_refresh_tasks.clear()
-        self._deregister_tools()
-        self.session = None
+                    await asyncio.wait_for(self._task, timeout=10)
+                except TimeoutError:
+                    logger.warning("MCP server '%s' shutdown timed out, cancelling task", self.name)
+                    self._task.cancel()
+                    try:
+                        await self._task
+                    except asyncio.CancelledError:
+                        _cancelled = True
+                        raise
+        finally:
+            if self._pending_refresh_tasks:
+                for task in list(self._pending_refresh_tasks):
+                    task.cancel()
+                await asyncio.gather(*self._pending_refresh_tasks, return_exceptions=True)
+                self._pending_refresh_tasks.clear()
+            self._deregister_tools()
+            self.session = None
         if _cancelled:
             raise asyncio.CancelledError
 
