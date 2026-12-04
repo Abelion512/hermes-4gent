@@ -12,9 +12,11 @@ from session_rules.activity import ActivityProvenance, bound_activity_descriptio
 from persistence.sqlite._state.errors import SessionActiveWriteGuardError
 from persistence.sqlite._state.common import _shape_preview
 from persistence.sqlite._holder import StoreHolder
-from persistence.sqlite._schema_ddl import _RESET_CHILD_SQL, _RESET_END_REASONS, _legacy_reset_child_sql, _sql_json_extract
+from persistence.sqlite._schema_ddl import (
+    _RESET_CHILD_SQL, _RESET_END_REASONS, _legacy_reset_child_sql, _non_continuation_child_sql, _sql_json_extract,
+)
 from persistence.sqlite.conversation._store.sql_common import (
-    _LISTABLE_CHILD_SQL, _RECOVERABLE_END_REASONS, _RECOVERABLE_END_REASONS_SQL, _non_continuation_child_sql,
+    _LISTABLE_CHILD_SQL, _RECOVERABLE_END_REASONS, _RECOVERABLE_END_REASONS_SQL,
     _sql_preview_raw, QUEUED_PROMPT_METADATA_KEY, _sql_in_window, _sql_session_last_active,
     _sql_session_last_active_by_id, escape_like as _escape_like, _SQL_IN_CHUNK, _id_chunks,
     _placeholders as _session_ids_placeholders, _source_match_clause, launch_stub_filter_sql,
@@ -322,6 +324,18 @@ _INHERIT_PARENT_META_SQL = (
 )
 
 
+_INHERIT_PARENT_PROJECT_SQL = (
+    "UPDATE sessions\n                       SET "
+    + _inherit_col_sql("project_id")
+    + "\n                     WHERE id = ? AND parent_session_id IS NOT NULL"
+    + "".join(
+        f"\n                       AND COALESCE({_sql_json_extract('model_config', f'$.{marker}')}, '')"
+        "\n                           != parent_session_id"
+        for marker in ("_delegate_from", "_reset_from")
+    )
+)
+
+
 _FORK_EDGE_EXCLUSION_SQL = "".join(
     f"\n                       AND COALESCE({_sql_json_extract('model_config', f'$.{marker}')}, '')"
     "\n                           != parent_session_id"
@@ -363,15 +377,19 @@ def _own_profile_name(holder: StoreHolder) -> Optional[str]:
     return None
 
 
-def _inherit_parent_session_metadata(conn, session_id: str) -> None:
+def _inherit_parent_session_metadata(conn, session_id: str, *, inherit_project: bool) -> None:
     """NULL-fill a child's cwd/git/profile from its parent (profile_name only within the same
-    ``agent:<ns>:`` namespace). Gateway routing columns are inherited ONLY by compression forks
+    ``agent:<ns>:`` namespace). Project membership is NULL-filled only with ``inherit_project``,
+    by the write that adds the parent edge: afterwards NULL is the user's auto, not missing data.
+    Gateway routing columns are inherited ONLY by compression forks
     (a crash before the gateway re-records the peer would strand the child unroutable); delegate
     and branch children must NOT inherit them (peer recovery could repoint traffic into a
     subagent's session), including when their parent row itself ended on compression — a long
     batch outlives its coordinator's rotation, and two live rows holding one routing key is the
     shape reported in #92859."""
     conn.execute(_INHERIT_PARENT_META_SQL, (session_id,))
+    if inherit_project:
+        conn.execute(_INHERIT_PARENT_PROJECT_SQL, (session_id,))
     conn.execute(_INHERIT_PARENT_ROUTING_SQL, (session_id,))
 
 

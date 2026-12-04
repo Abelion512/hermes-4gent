@@ -1,10 +1,12 @@
-"""The OpenAI-compatible URL a client built from a provider URL calls: dual-surface hosts that serve
-both an Anthropic ``/anthropic`` route and an OpenAI sibling map to the sibling."""
+"""Provider-URL classification for auxiliary clients: the OpenAI-compatible URL a client built from a
+provider URL calls (dual-surface hosts that serve both an Anthropic ``/anthropic`` route and an OpenAI
+sibling map to the sibling), and which URLs the aux Anthropic path may be pointed at."""
 from __future__ import annotations
 
 import logging
 from urllib.parse import urlparse
 
+from agent.proxy_bypass import is_loopback_host
 from utils import base_url_host_matches, base_url_hostname
 
 logger = logging.getLogger("agent.auxiliary_client")
@@ -34,6 +36,8 @@ def _to_openai_base_url(base_url: str) -> str:
     endpoint bills separately); Kimi Code ``/coding`` → ``/coding/v1`` (the OpenAI SDK path 404s
     without it). Anthropic-only gateways keep their path.
     """
+    from agent.redact import redact_log_urls
+
     url = str(base_url or "").strip().rstrip("/")
     if base_url_hostname(url) == "api.actual.inc":
         from hermes_cli.auth import normalize_actual_base_url
@@ -41,17 +45,49 @@ def _to_openai_base_url(base_url: str) -> str:
     if url.endswith("/anthropic"):
         if base_url_host_matches(url, "open.bigmodel.cn") or base_url_host_matches(url, "api.z.ai"):
             rewritten = url[: -len("/anthropic")] + "/coding/paas/v4"
-            logger.debug("Auxiliary client: rewrote ZAI base URL %s → %s", url, rewritten)
+            logger.debug(redact_log_urls(f"Auxiliary client: rewrote ZAI base URL {url} → {rewritten}"))
             return rewritten
         if _is_dual_surface_anthropic_host(url):
             rewritten = url[: -len("/anthropic")] + "/v1"
-            logger.debug("Auxiliary client: rewrote dual-surface base URL %s → %s", url, rewritten)
+            logger.debug(redact_log_urls(f"Auxiliary client: rewrote dual-surface base URL {url} → {rewritten}"))
             return rewritten
-        logger.debug(
-            "Auxiliary client: keeping Anthropic-only base URL %s (no dual-surface host match)", url)
+        logger.debug(redact_log_urls(
+            f"Auxiliary client: keeping Anthropic-only base URL {url} (no dual-surface host match)"))
         return url
     if base_url_host_matches(url, "api.kimi.com") and url.endswith("/coding"):
         rewritten = url + "/v1"
-        logger.debug("Auxiliary client: rewrote Kimi base URL %s → %s", url, rewritten)
+        logger.debug(redact_log_urls(f"Auxiliary client: rewrote Kimi base URL {url} → {rewritten}"))
         return rewritten
     return url
+
+
+# Hosts the aux Anthropic path may be pointed at via model.base_url; anything else falls back
+# to the Anthropic default so a foreign host never leaks in.
+_ANTHROPIC_COMPATIBLE_HOSTS = frozenset({"api.anthropic.com"})
+
+
+def _is_anthropic_compatible_host(url: str) -> bool:
+    """True for native Anthropic hosts and gateways serving Messages under a ``/anthropic`` path
+    (same convention as runtime_provider / ``_wrap_if_needed``), so a configured ``model.base_url``
+    whose gateway holds auth is not discarded. A bare non-Anthropic base_url is False."""
+    if not url:
+        return False
+    try:
+        parsed = urlparse(url)
+        if (parsed.hostname or "").strip().lower().rstrip(".") in _ANTHROPIC_COMPATIBLE_HOSTS:
+            return True
+        path = (parsed.path or "").rstrip("/").lower()
+        return path.endswith("/anthropic") or path.endswith("/anthropic/v1")
+    except Exception:
+        return False
+
+
+def _is_aux_anthropic_target(url: str) -> bool:
+    """Whether the aux Anthropic path may call *url*, from config.yaml or an explicit override alike:
+    an Anthropic-compatible host, or the user's own loopback proxy root, bare or ``/v1`` (the SDK
+    strips that and appends /v1/messages), as on the primary (#148400). A loopback URL whose path
+    names another protocol (``/openai/v1``) is a foreign endpoint."""
+    if _is_anthropic_compatible_host(url):
+        return True
+    parsed = urlparse(url)
+    return is_loopback_host(parsed.hostname) and parsed.path.strip("/") in ("", "v1")
