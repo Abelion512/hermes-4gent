@@ -103,9 +103,8 @@ def marker_sandbox_alive(marker: dict[str, Any]) -> bool:
         return cached[1]
     docker_exe = marker.get("docker") or "docker"
     # Validate inputs to avoid command injection from malicious marker files
-    if not isinstance(container, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,255}", container):
-        alive = False
-    elif not isinstance(docker_exe, str) or any(c in docker_exe for c in "\n\r;&|`$<>"):
+    if (not isinstance(container, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,255}", container)
+            or not isinstance(docker_exe, str) or any(c in docker_exe for c in "\n\r;&|`$<>")):
         alive = False
     else:
         try:

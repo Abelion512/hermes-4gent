@@ -158,7 +158,7 @@ def _is_safe_control_socket_path(candidate: Path, home: Path) -> bool:
         if not stat.S_ISSOCK(mode):
             return False
         return True
-    except Exception:
+    except Exception:  # health: allow BLE001 -- boundary: validation must never raise to callers
         return False
 
 
