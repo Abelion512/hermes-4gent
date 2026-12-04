@@ -594,7 +594,7 @@ class MCPConnectionLifecycle:
             self.session = None
             return await self._wait_for_reconnect_or_shutdown() != "shutdown"
         logger.debug("MCP server '%s': reconnecting (OAuth recovery or manual refresh)", self.name)
-        if self._teardown_race and not self._session_proven:
+        if self._teardown_race:
             logger.info(
                 "MCP server '%s': reconnect after teardown race (in-flight calls were failed); "
                 "not charging the rapid-drop budget",

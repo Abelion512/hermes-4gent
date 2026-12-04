@@ -39,7 +39,7 @@ minimumReleaseAgeExclude:
   # cutoff (`just js-install` -> ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION), which makes the
   # JS & TS lane red on every push. Remove each line once the version passes the cutoff.
   - path-scurry@3.0.3  # upstream reconcile shipped it; drops once the lockfile adopts a 14-day-old resolution
-  - ws@8.23.1  # upstream reconcile shipped it (ink's range); drops once the lockfile adopts a 14-day-old resolution
+  - ws@8.23.0  # upstream reconcile shipped it (ink's range); drops once the lockfile adopts a 14-day-old resolution
   - dompurify@3.5.0  # fixes GHSA-hrxw-jjj6-2g2j (SAFE_FOR_TEMPLATES bypass); published 2026-11-22
   - cross-spawn@7.1.0  # fixes GHSA-m6qr-m48x-3xhh (Windows argument injection); published 2026-11-28
   - tar@8.0.2  # fixes the node-tar symlink/PAX advisories; published 2026-11-28
