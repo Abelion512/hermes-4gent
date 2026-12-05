@@ -4,6 +4,7 @@ from typing import Any
 
 from agent.portal_tags import get_affinity_scope, get_conversation_context, nous_portal_tags
 from agent.transports.codex import _cache_scope_from_session_id
+from agent.reasoning_effort import clamp_reasoning_config
 from providers import register_provider
 from providers.base import ProviderProfile
 
@@ -62,7 +63,9 @@ class NousProfile(ProviderProfile):
             return {}, {}
         if reasoning_config is None:
             return {"reasoning": {"enabled": True, "effort": "medium"}}, {}
-        rc = dict(reasoning_config)
+        # Own clamp: the Portal wire stops at ``max``; Hermes-internal ``ultra`` must never reach it,
+        # whichever caller built the config (delegation/gateway paths included).
+        rc = dict(clamp_reasoning_config(reasoning_config))
         if rc.get("enabled") is False and self._cannot_disable_reasoning(model):
             return {}, {}
         return {"reasoning": rc}, {}
