@@ -36,7 +36,11 @@ class CompactingModel(BaseHTTPRequestHandler):
         text = next((m.get('content', '') for m in reversed(messages) if m['role'] == 'user'), '')
         if messages:
             self.server.requests.append({'model': body.get('model'), 'text': str(text), 'wire': wire})
-        if body.get('model') == 'original' and len(wire) > 50000:
+        # Overflow must fire on the SAME turn every run: a byte threshold drifts whenever
+        # the system prompt grows, which moved the crossing one turn earlier and let raw
+        # PRESSURE_1 ride the protected tail into the child (the CI flake). Count the
+        # PRESSURE_ occurrences instead: 5 user turns + 4 ACKs = 9 exactly at P4's request.
+        if body.get('model') == 'original' and wire.count('PRESSURE_') >= 9:
             payload = json.dumps({'error': {'message': "This model's maximum context length is 64000 tokens. "
                                                        'However, your messages resulted in 70000 tokens.',
                                             'type': 'invalid_request_error', 'code': 'context_length_exceeded'}}).encode()
