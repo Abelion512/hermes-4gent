@@ -58,7 +58,7 @@ def resolve_tag_commit(repo: str, tag: str, token: str) -> str:
     return obj["sha"]
 
 
-def labelled_pins(root: Path) -> list[tuple[str, str, str, str]]:
+def labelled_pins(root: Path) -> list[tuple[str, str, str, str, str]]:
     pins = []
     for workflow in sorted((root / ".github" / "workflows").glob("*.y*ml")):
         for line_number, line in enumerate(
