@@ -205,7 +205,22 @@ def test_followers_survive_compression_and_restart_in_order_exactly_once(tmp_pat
             _log = (home / 'restart.log').read_text(errors='replace')
             _diag = '\n'.join(line for line in _log.splitlines()
                               if 'compress' in line or 'adopt' in line or 'orphan' in line or 'reopen' in line)
-            assert 'SUMMARY_RETAINED_FACTS' in wire and not any(t.startswith('PRESSURE_1 ') for t in turns), (name, _diag[-3000:])
+            _ok = 'SUMMARY_RETAINED_FACTS' in wire and not any(t.startswith('PRESSURE_1 ') for t in turns)
+            if not _ok:
+                _sess = [(r['id'][-8:], (r['parent_session_id'] or '')[-8:], r['end_reason'])
+                         for r in rows('SELECT id,parent_session_id,end_reason FROM sessions')]
+                _adm = [(r['request_id'], (r['target_session_id'] or '')[-8:], r['status'])
+                        for r in admissions()]
+                _wiretags = [f"{m.get('role','?')}:{str(m.get('content',''))[:12]}" for m in json.loads(wire)]
+                _child_msgs = [(r['role'], str(r['content'])[:12]) for r in rows(
+                    'SELECT role,content FROM messages WHERE session_id=? AND active=1 ORDER BY id',
+                    (before['child'],))]
+                _route = [(r['session_key'][-12:], str(json.loads(r['entry_json']).get('session_id'))[-8:])
+                          for r in rows('SELECT session_key,entry_json FROM gateway_routing')]
+                raise AssertionError({'name': name, 'sess': _sess, 'adm': _adm, 'route': _route,
+                                      'child': str(before['child'])[-8:], 'child_msgs': _child_msgs,
+                                      'wire': _wiretags, 'diag': _diag[-1200:]})
+            assert _ok
         settled = admissions()
         assert {r['target_session_id'] for r in settled} == {sid}
         assert [r['request_id'] for r in settled][-3:] == list(FOLLOWERS)
