@@ -217,9 +217,16 @@ def test_followers_survive_compression_and_restart_in_order_exactly_once(tmp_pat
                     (before['child'],))]
                 _route = [(r['session_key'][-12:], str(json.loads(r['entry_json']).get('session_id'))[-8:])
                           for r in rows('SELECT session_key,entry_json FROM gateway_routing')]
+                _reqs = [(r['model'], str(r['text'])[:12], r['wire'].count('PRESSURE_'))
+                         for r in peer.requests]
+                _ctx = next((str(r['content'])[:200] for r in rows(
+                    'SELECT role,content FROM messages WHERE session_id=? AND active=1 ORDER BY id',
+                    (before['child'],)) if str(r['content']).startswith('[CONTEXT')), None)
                 raise AssertionError({'name': name, 'sess': _sess, 'adm': _adm, 'route': _route,
                                       'child': str(before['child'])[-8:], 'child_msgs': _child_msgs,
-                                      'wire': _wiretags, 'diag': _diag[-1200:]})
+                                      'wire': _wiretags, 'ctx_msg': _ctx,
+                                      'compacting': before['compacting']['input_id'], 'reqs': _reqs,
+                                      'diag': _diag[-1200:]})
             assert _ok
         settled = admissions()
         assert {r['target_session_id'] for r in settled} == {sid}
