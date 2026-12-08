@@ -201,35 +201,27 @@ def test_followers_survive_compression_and_restart_in_order_exactly_once(tmp_pat
             _log = (home / 'restart.log').read_text(errors='replace')
             _diag = '\n'.join(line for line in _log.splitlines()
                               if 'compress' in line or 'adopt' in line or 'orphan' in line or 'reopen' in line)
-            # TEMP-DIAG (journey race): dump the durable state behind a raw-wire failure.
+            # TEMP-DIAG (journey race): compact durable-state dump; every tuple element kept
+            # tiny because the CI log pipeline truncates long lines mid-string.
             try:
+                _sess = rows("SELECT id,parent_session_id,end_reason,message_count FROM sessions ORDER BY rowid")
+                _cm = rows('SELECT id,role,content FROM messages WHERE session_id=? AND active=1 ORDER BY id',
+                           (before['child'],))
                 _receipt = json.loads(rows(
                     "SELECT value FROM state_meta WHERE key LIKE 'gateway.local_policy.v1:%'")[0]['value'])
-                _db = {
-                    'sessions': rows("SELECT id,parent_session_id,end_reason,message_count FROM sessions ORDER BY rowid"),
-                    'child_msgs': [(r['id'], r['role'], str(r['content'])[:32]) for r in rows(
-                        'SELECT id,role,content FROM messages WHERE session_id=? AND active=1 ORDER BY id',
-                        (before['child'],))],
-                    'receipt_target': _receipt.get('current_target') or _receipt.get('entry', {}).get('session_id'),
-                    'wire_starts': [t[:24] for t in turns],
-                }
+                _rt = str(_receipt.get('current_target') or _receipt.get('entry', {}).get('session_id'))
+                _p1 = [r['id'] for r in _cm if str(r['content']).startswith('PRESSURE_1 ')]
+                _summ = any('SUMMARY_RETAINED_FACTS' in str(r['content']) for r in _cm)
+                _sd = [(r['id'][-6:], (r['parent_session_id'] or '')[-6:], r['end_reason'], r['message_count']) for r in _sess]
+                _msg = (
+                    f'sess={_sd!r}',
+                    f"child_ids={[r['id'] for r in _cm]!r}",
+                    f'p1_in_child={_p1!r} summary_in_child={_summ!r}',
+                    f"rcpt={_rt[-8:]!r} child={before['child'][-8:]!r}",
+                    f'wire={[t[:12] for t in turns]!r}',
+                )
             except Exception as _e:  # diagnostics must never mask the assertion
-                _db = {'diag_error': repr(_e)}
-            if isinstance(_db, dict) and isinstance(_db.get('child_msgs'), list):
-                _db['child_msgs'] = [f'{i}:{r}:{c}' for i, r, c in _db['child_msgs']]
-            if isinstance(_db, dict) and isinstance(_db.get('sessions'), list):
-                _db['sessions'] = [f"{r['id']}|p={r['parent_session_id']}|{r['end_reason']}|n={r['message_count']}" for r in _db['sessions']]
-            _items = []
-            for k, v in (_db.items() if isinstance(_db, dict) else []):
-                if isinstance(v, list):
-                    _items.extend(f'{k}[{j}]={e!r}' for j, e in enumerate(v))
-                else:
-                    _items.append(f'{k}={v!r}')
-            _lines = [it[:220] for it in _items]
-            _flat = []
-            for _ln in _lines:
-                _flat.extend(_ln[i:i+220] for i in range(0, len(_ln), 220))
-            _msg = '\nDIAG| ' + '\nDIAG| '.join(_flat)
+                _msg = (f'diag_error={_e!r}',)
             assert 'SUMMARY_RETAINED_FACTS' in wire and not any(t.startswith('PRESSURE_1 ') for t in turns), (name, _diag[-800:], _msg)
         settled = admissions()
         assert {r['target_session_id'] for r in settled} == {sid}
