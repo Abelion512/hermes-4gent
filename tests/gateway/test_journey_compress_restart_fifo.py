@@ -201,7 +201,21 @@ def test_followers_survive_compression_and_restart_in_order_exactly_once(tmp_pat
             _log = (home / 'restart.log').read_text(errors='replace')
             _diag = '\n'.join(line for line in _log.splitlines()
                               if 'compress' in line or 'adopt' in line or 'orphan' in line or 'reopen' in line)
-            assert 'SUMMARY_RETAINED_FACTS' in wire and not any(t.startswith('PRESSURE_1 ') for t in turns), (name, _diag[-3000:])
+            # TEMP-DIAG (journey race): dump the durable state behind a raw-wire failure.
+            try:
+                _receipt = json.loads(rows(
+                    "SELECT value FROM state_meta WHERE key LIKE 'gateway.local_policy.v1:%'")[0]['value'])
+                _db = {
+                    'sessions': rows("SELECT id,parent_session_id,end_reason,message_count FROM sessions ORDER BY rowid"),
+                    'child_msgs': [(r['id'], r['role'], str(r['content'])[:32]) for r in rows(
+                        'SELECT id,role,content FROM messages WHERE session_id=? AND active=1 ORDER BY id',
+                        (before['child'],))],
+                    'receipt_target': _receipt.get('current_target') or _receipt.get('entry', {}).get('session_id'),
+                    'wire_starts': [t[:24] for t in turns],
+                }
+            except Exception as _e:  # diagnostics must never mask the assertion
+                _db = {'diag_error': repr(_e)}
+            assert 'SUMMARY_RETAINED_FACTS' in wire and not any(t.startswith('PRESSURE_1 ') for t in turns), (name, _diag[-1500:], _db)
         settled = admissions()
         assert {r['target_session_id'] for r in settled} == {sid}
         assert [r['request_id'] for r in settled][-3:] == list(FOLLOWERS)
