@@ -38,8 +38,8 @@ def _get(url: str, token: str):
     }
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=30) as resp:  # NOSONAR python:S5144 -- host is the fixed api.github.com constant; owner/repo comes from PIN_RE which only allows [A-Za-z0-9_.-], so no path injection is possible
+    req = urllib.request.Request(url, headers=headers)  # NOSONAR python:S5144 -- host is the fixed api.github.com constant; owner/repo comes from PIN_RE which only allows [A-Za-z0-9_.-], so no path injection is possible
+    with urllib.request.urlopen(req, timeout=30) as resp:
         return json.load(resp)
 
 
