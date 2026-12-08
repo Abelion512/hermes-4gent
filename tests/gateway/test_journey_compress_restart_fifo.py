@@ -215,7 +215,22 @@ def test_followers_survive_compression_and_restart_in_order_exactly_once(tmp_pat
                 }
             except Exception as _e:  # diagnostics must never mask the assertion
                 _db = {'diag_error': repr(_e)}
-            assert 'SUMMARY_RETAINED_FACTS' in wire and not any(t.startswith('PRESSURE_1 ') for t in turns), (name, _diag[-1500:], _db)
+            if isinstance(_db, dict) and isinstance(_db.get('child_msgs'), list):
+                _db['child_msgs'] = [f'{i}:{r}:{c}' for i, r, c in _db['child_msgs']]
+            if isinstance(_db, dict) and isinstance(_db.get('sessions'), list):
+                _db['sessions'] = [f"{r['id']}|p={r['parent_session_id']}|{r['end_reason']}|n={r['message_count']}" for r in _db['sessions']]
+            _items = []
+            for k, v in (_db.items() if isinstance(_db, dict) else []):
+                if isinstance(v, list):
+                    _items.extend(f'{k}[{j}]={e!r}' for j, e in enumerate(v))
+                else:
+                    _items.append(f'{k}={v!r}')
+            _lines = [it[:220] for it in _items]
+            _flat = []
+            for _ln in _lines:
+                _flat.extend(_ln[i:i+220] for i in range(0, len(_ln), 220))
+            _msg = '\nDIAG| ' + '\nDIAG| '.join(_flat)
+            assert 'SUMMARY_RETAINED_FACTS' in wire and not any(t.startswith('PRESSURE_1 ') for t in turns), (name, _diag[-800:], _msg)
         settled = admissions()
         assert {r['target_session_id'] for r in settled} == {sid}
         assert [r['request_id'] for r in settled][-3:] == list(FOLLOWERS)
