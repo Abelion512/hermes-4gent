@@ -656,15 +656,10 @@ class SessionTranscriptMixin:
         if not self._persistence_for_session_id(session_id):
             return []
         session_id = self._follow_reroutes(session_id)
-        try:
+        with contextlib.suppress(Exception):
             # Durable successor survives restart; the reroute map doesn't.
             store = self._persistence_for_session_id(session_id)
-            _resolved = store.lineage.tip(session_id) or session_id
-            if _resolved != session_id:
-                logger.warning("DIAG load_transcript tip %s -> %s", session_id, _resolved)
-            session_id = _resolved
-        except Exception as _tip_exc:
-            logger.warning("DIAG tip resolution FAILED for %s: %r", session_id, _tip_exc)
+            session_id = store.lineage.tip(session_id) or session_id
         try:
             from persistence.conversation.messages import ConversationRequest
             # repair_alternation: this feeds LIVE REPLAY; heal a durable user;user wedge once here.
