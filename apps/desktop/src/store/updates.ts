@@ -1035,7 +1035,7 @@ export async function applyUpdates(opts: DesktopUpdateApplyOptions = {}): Promis
 
     return result
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
+    const message = errorPageText(error) ?? (error instanceof Error ? error.message : String(error))
     $updateApply.set({ ...$updateApply.get(), applying: false, stage: 'error', error: 'apply-failed', message })
 
     return { ok: false, error: 'apply-failed', message }
@@ -1997,4 +1997,4 @@ function onFocus(): void {
   if (passiveCheckDue(Date.now())) {
     runPassiveChecks()
   }
-}
+  }
