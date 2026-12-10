@@ -5,7 +5,12 @@ import { Terminal } from '@/lib/icons'
 import { isFocusWithin } from '@/lib/keybinds/combo'
 import { trackArea } from '@/store/desktop-metrics'
 
-const TERMINAL_FOCUS_SCOPE = '[data-terminal]'
+// Only the interactive PTY instance: the read-only agent mirror and the bot
+// remote screen also carry the shared [data-terminal] keyboard-ownership
+// marker (type-to-focus stands down for them), but they are not this pane's
+// keyboard surface. Scoping to the PTY keeps the surface-click reach and the
+// drift guard from reclaiming the keyboard out from under those surfaces.
+const TERMINAL_FOCUS_SCOPE = '[data-interactive-terminal]'
 
 // Inactive tabs carry `invisible`. The on-screen instance does not, so this
 // never targets a keep-alive tab that is not the keyboard surface. xterm's

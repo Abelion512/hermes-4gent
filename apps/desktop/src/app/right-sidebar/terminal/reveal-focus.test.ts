@@ -127,10 +127,28 @@ function mountTerminal(visible: boolean): HTMLTextAreaElement {
   const host = document.createElement('div')
 
   host.dataset.terminal = ''
+  host.dataset.interactiveTerminal = ''
 
   if (!visible) {
     host.className = 'invisible pointer-events-none'
   }
+
+  const textarea = document.createElement('textarea')
+
+  textarea.className = 'xterm-helper-textarea'
+  host.append(textarea)
+  document.body.append(host)
+
+  return textarea
+}
+
+// A surface that shares only the [data-terminal] marker with the PTY — the
+// read-only agent mirror and the bot remote screen both look like this. It is
+// a keyboard owner of its own, never the terminal pane's focus target.
+function mountSharedTerminalSurface(): HTMLTextAreaElement {
+  const host = document.createElement('div')
+
+  host.dataset.terminal = ''
 
   const textarea = document.createElement('textarea')
 
@@ -531,5 +549,41 @@ describe('terminal focus drift guard', () => {
     frame()
 
     expect(document.activeElement).toBe(composer)
+  })
+
+  it('does not take the keyboard when a shared-marker surface is clicked', () => {
+    const frame = installRaf()
+    const visible = mountTerminal(true)
+    const shared = mountSharedTerminalSurface()
+    const composer = mountComposer()
+
+    showTerminalPane()
+    composer.focus()
+    pointerDown(shared.parentElement as HTMLElement)
+    frame()
+    frame()
+
+    expect(document.activeElement).toBe(composer)
+    expect(document.activeElement).not.toBe(visible)
+    expect(document.activeElement).not.toBe(shared)
+  })
+
+  it('does not reclaim the keyboard when focus leaves a shared-marker surface', async () => {
+    const frame = installRaf()
+    const visible = mountTerminal(true)
+    const shared = mountSharedTerminalSurface()
+
+    showTerminalPane()
+    shared.focus()
+    expect(document.activeElement).toBe(shared)
+
+    shared.blur()
+    expect(document.activeElement).toBe(document.body)
+
+    await tick()
+    frame()
+
+    expect(document.activeElement).toBe(document.body)
+    expect(document.activeElement).not.toBe(visible)
   })
 })
