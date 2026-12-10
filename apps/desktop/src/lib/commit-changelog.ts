@@ -81,7 +81,9 @@ const HIDDEN_TYPES = new Set([
   'wip'
 ])
 
-const FALLBACK_GROUP: CommitGroup = { id: 'other', items: ['Improvements and fixes'], label: 'In this update' }
+export const PLAIN_FALLBACK_ITEM = 'Improvements and fixes'
+
+const FALLBACK_GROUP: CommitGroup = { id: 'other', items: [PLAIN_FALLBACK_ITEM], label: 'In this update' }
 
 /**
  * Plain-language rules for titles shown to non-technical users.
@@ -91,13 +93,14 @@ const FALLBACK_GROUP: CommitGroup = { id: 'other', items: ['Improvements and fix
  * merge commits (`Merge commit 'abc…' into HEAD`), and CI/security-scanner
  * upkeep (`Align win32 azure/login pin …`). Showing those verbatim is the bug
  * this fixes — the modal must either say something a user understands or say
- * nothing for that row.
+ * nothing for that row. Detection stays generic (merge/pin/version/proxy
+ * shape) rather than naming individual packages: a future dependency bump
+ * still carries a version number, and a user-facing fix that merely mentions
+ * a platform token (win32, sidecar) must not be hidden.
  */
-export const PLAIN_FALLBACK_ITEM = 'Improvements and fixes'
-
 const INTERNAL_TITLE_PATTERNS: RegExp[] = [
   /^merge\b/i,
-  /\b(css-what|CodeQL|codeql|azure\/login|win32|sidecar)\b/i,
+  /\bcodeql\b/i,
   /\b(action|login|workflow|ci|runner)\b[^.]*\bpin/i,
   /\bpin\b[^.]*(\bv?\d|action|login|workflow|\bsha\b)/i,
   /\b(bump|upgrade|update|override|pin)\b[^.]*\b(to\s+)?v?\d+\.\d+(\.\d+)?\b/i,
@@ -119,7 +122,7 @@ const BENEFIT_REWRITES: { pattern: RegExp; benefit: string }[] = [
     benefit: 'Update error messages are clearer when something goes wrong'
   },
   {
-    pattern: /raw[^.]*html/i,
+    pattern: /\braw\b[^.]*\bhtml\b[^.]*\b(error|leak\w*|fill\w*)\b/i,
     benefit: 'Update errors no longer show confusing technical text'
   }
 ]
@@ -133,7 +136,7 @@ export function plainUserTitle(rawSubject: string): string | null {
   // No capitalization here: commit subjects are capitalized by their caller
   // (tidySubject), but PR titles from GitHub keep their author's casing.
   const cleaned = rawSubject
-    .replace(/\s*\(#\d+\)\s*$/, '')
+    .replace(/\s*\(#\d+\)\s*[.;,]*$/, '')
     .replace(/\s+/g, ' ')
     .replace(/[.;,\s]+$/, '')
     .trim()

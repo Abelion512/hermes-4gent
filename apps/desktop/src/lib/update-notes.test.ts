@@ -92,4 +92,29 @@ describe('update notes', () => {
     expect(titles).toEqual(['Update error messages are clearer when something goes wrong'])
     expect(titles.join(' ')).not.toMatch(/css-what|azure\/login|CodeQL|proxy HTML|Merge commit/)
   })
+
+  it('dedupes PRs that rewrite to the same benefit sentence, before the cap', () => {
+    const benefit = 'Update error messages are clearer when something goes wrong'
+    const pulls = [
+      {
+        title: 'Stop raw proxy HTML from filling the update error box (#114)',
+        merged_at: '2026-10-14T03:00:00Z',
+        merge_commit_sha: 'ddddddd1'
+      },
+      {
+        title: 'Clear the error display when proxy HTML leaks',
+        merged_at: '2026-10-14T02:00:00Z',
+        merge_commit_sha: 'ccccccc1'
+      },
+      {
+        title: 'Add a settings page for notifications',
+        merged_at: '2026-10-14T01:00:00Z',
+        merge_commit_sha: 'bbbbbbb1'
+      }
+    ]
+
+    expect(latestMergedPrTitles(pulls, [], null)).toEqual([benefit, 'Add a settings page for notifications'])
+    // Cap of 2 still reaches the unique title: dedupe ran before slicing.
+    expect(latestMergedPrTitles(pulls, [], null, 2)).toEqual([benefit, 'Add a settings page for notifications'])
+  })
 })

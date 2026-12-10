@@ -87,6 +87,21 @@ describe('buildCommitChangelog', () => {
     expect(items.join(' ')).not.toMatch(/css-what|azure\/login|CodeQL|proxy HTML|Merge commit/)
   })
 
+  it('strips a PR reference followed by trailing punctuation', () => {
+    expect(plainUserTitle('Fix sidebar jitter (#12).')).toBe('Fix sidebar jitter')
+    expect(plainUserTitle('Fix sidebar jitter (#12)')).toBe('Fix sidebar jitter')
+  })
+
+  it('rewrites only raw-HTML titles about error text, and hides future dependency bumps generically', () => {
+    expect(plainUserTitle('Raw HTML export for reports')).toBe('Raw HTML export for reports')
+    expect(plainUserTitle('Stop raw proxy HTML from filling the settings page')).toBe(
+      'Update errors no longer show confusing technical text'
+    )
+    // No version-specific token list: any package bumped to a version is churn.
+    expect(plainUserTitle('Bump some-new-package to 2.3.4')).toBeNull()
+    expect(plainUserTitle('Pin actions/checkout to v4')).toBeNull()
+  })
+
   it('falls back to the neutral placeholder when every title is internal churn', () => {
     const groups = buildCommitChangelog([
       { summary: "Merge commit 'd265ad102ee47ef6e02771c79e9754fe8734e438' into HEAD" },
