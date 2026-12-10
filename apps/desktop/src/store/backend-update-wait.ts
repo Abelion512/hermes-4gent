@@ -10,6 +10,7 @@ import { atom } from 'nanostores'
 
 import { type ResolvedOwner, resolveOwnerNow } from '@/api/client'
 import { cancelHermesUpdate, getUpdateActiveWork } from '@/hermes'
+import { errorPageText } from '@/lib/error-page-text'
 import { isMissingRestEndpoint } from '@/lib/gateway-rpc'
 import { $connection } from '@/store/session'
 import type { ActionStatusResponse, UpdateActiveWorkUnit } from '@/types/hermes'
@@ -294,7 +295,7 @@ export async function refreshBackendUpdatePreflight(
       return { status: 'unsupported', items: [] }
     }
 
-    const message = error instanceof Error ? error.message : String(error)
+    const message = errorPageText(error) ?? (error instanceof Error ? error.message : String(error))
 
     if (seq === preflightRequestSeq) {
       $backendUpdateWait.set({
@@ -429,7 +430,9 @@ export function requestCancelBackendUpdate(
         return { ok: false, stale: true }
       }
 
-      const message = error instanceof Error ? error.message : String(error)
+      // A proxy in front of the gateway (Cloudflare, a load balancer, a tunnel that is
+      // mid-restart) answers with its own HTML page: show the status, never the markup.
+      const message = errorPageText(error) ?? (error instanceof Error ? error.message : String(error))
       $backendUpdateWait.set({
         ...$backendUpdateWait.get(),
         cancelling: false,
