@@ -1997,4 +1997,4 @@ function onFocus(): void {
   if (passiveCheckDue(Date.now())) {
     runPassiveChecks()
   }
-  }
+}
