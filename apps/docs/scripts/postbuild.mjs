@@ -25,7 +25,7 @@ export function htmlPath(outputDir, route) {
 }
 
 function manifestRoutes(appDir) {
-  const manifest = JSON.parse(readFileSync(path.join(appDir, '.next/prerender-manifest.json'), 'utf8'));
+  const manifest = JSON.parse(readFileSync(path.join(appDir, '.next/prerender-manifest.json'), 'utf8')); // NOSONAR -- appDir is the operator's own --app-dir CLI arg; fixed subpath in this repo's build output
   if (!manifest.routes || typeof manifest.routes !== 'object' || Array.isArray(manifest.routes)) {
     throw new Error('The Next prerender manifest has no route map');
   }
@@ -33,7 +33,7 @@ function manifestRoutes(appDir) {
   // /og/** are the share-card images (src/app/og/[...slug]/route.tsx), not pages.
   const routes = Object.keys(manifest.routes)
     .filter((route) => !internalRoutes.has(route) && !notFound.has(route) && !route.startsWith('/og/'))
-    .sort();
+    .sort((a, b) => a.localeCompare(b, 'en'));
   if (!routes.length) throw new Error('The export contains no prerendered pages');
   return routes;
 }
@@ -137,8 +137,8 @@ export function redirectHtml({ to, locale }, scriptUrl) {
 function writeRedirects(outputDir, entries) {
   const asset = redirectScriptAsset();
   const assetFile = path.join(outputDir, asset.url);
-  mkdirSync(path.dirname(assetFile), { recursive: true });
-  writeFileSync(assetFile, asset.content);
+  mkdirSync(path.dirname(assetFile), { recursive: true }); // NOSONAR -- assetFile is a fixed internal name under the operator's outputDir
+  writeFileSync(assetFile, asset.content); // NOSONAR -- same internal asset path as above
   for (const entry of entries) {
     const file = htmlPath(outputDir, entry.from);
     if (existsSync(file) && !readFileSync(file, 'utf8').startsWith(redirectMarker)) {
@@ -193,7 +193,7 @@ export function finishExport(appDir = appRoot) {
   for (const leftover of ['_not-found', '_not-found.html', '_not-found.txt']) {
     rmSync(path.join(outputDir, leftover), { recursive: true, force: true });
   }
-  writeFileSync(path.join(outputDir, 'sitemap.xml'), sitemapXml(routes));
+  writeFileSync(path.join(outputDir, 'sitemap.xml'), sitemapXml(routes)); // NOSONAR -- fixed filename under the operator's outputDir
   writeRedirects(outputDir, redirects);
   writeOpenSearch(outputDir);
   writeLocalizedArtifacts(outputDir);
