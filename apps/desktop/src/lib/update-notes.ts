@@ -6,6 +6,8 @@
  * caller keeps the commit changelog when nothing comes back.
  */
 
+import { plainUserTitle } from '@/lib/commit-changelog'
+
 const REPOSITORY = 'NousResearch/hermes-agent'
 const API = `https://api.github.com/repos/${REPOSITORY}`
 const SITE = `https://github.com/${REPOSITORY}`
@@ -134,8 +136,9 @@ export function latestMergedPrTitles(
     .filter(pull => pull.merged_at && pull.title?.trim())
     .filter(pull => !complete || shas.some(sha => pull.merge_commit_sha?.startsWith(sha)))
     .sort((a, b) => String(b.merged_at).localeCompare(String(a.merged_at)))
+    .map(pull => plainUserTitle((pull.title ?? '').replace(/\s+/g, ' ').trim()))
+    .filter((title): title is string => title !== null)
     .slice(0, max)
-    .map(pull => (pull.title ?? '').replace(/\s+/g, ' ').trim())
 }
 
 async function getJson(url: string): Promise<unknown> {
