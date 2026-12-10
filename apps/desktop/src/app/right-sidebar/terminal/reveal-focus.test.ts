@@ -439,3 +439,97 @@ it.each([false, true])('hides the closed terminal rail only in the redesign (%s)
     $shellChoice.set(null)
   }
 })
+
+// The terminal pane keeps its xterm mounted while panes and tabs move around it,
+// so the keyboard can land on the document body with no click behind it — and
+// the next keystroke then becomes a chat draft through type-to-focus. Two-way:
+// the guard claims the keyboard only when nothing else owns it.
+describe('terminal focus drift guard', () => {
+  const tick = () => new Promise<void>(resolve => window.setTimeout(resolve, 0))
+  const pointerDown = (target: Element) =>
+    target.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }))
+
+  it('gives the keyboard back when it falls to the page with no click behind it', async () => {
+    const frame = installRaf()
+    const visible = mountTerminal(true)
+
+    showTerminalPane()
+    visible.focus()
+    expect(document.activeElement).toBe(visible)
+
+    // A remount or a pane move drops the kept terminal's focus to <body>.
+    visible.blur()
+    expect(document.activeElement).toBe(document.body)
+
+    await tick()
+    frame()
+
+    expect(document.activeElement).toBe(visible)
+  })
+
+  it('leaves the keyboard alone after a click outside the terminal', async () => {
+    const frame = installRaf()
+    const visible = mountTerminal(true)
+    const composer = mountComposer()
+
+    showTerminalPane()
+    visible.focus()
+
+    pointerDown(composer)
+    composer.focus()
+    await tick()
+    frame()
+    frame()
+
+    expect(document.activeElement).toBe(composer)
+  })
+
+  it('does not claim the keyboard for a pane that is not on screen', async () => {
+    const frame = installRaf()
+    const visible = mountTerminal(true)
+    const composer = mountComposer()
+
+    showTerminalPane()
+    visible.focus()
+    hideTerminal()
+    composer.focus()
+    await tick()
+    frame()
+    frame()
+
+    expect(document.activeElement).toBe(composer)
+  })
+
+  it('takes the keyboard when the terminal surface itself is clicked', () => {
+    const frame = installRaf()
+    const visible = mountTerminal(true)
+    const host = visible.parentElement as HTMLElement
+    const composer = mountComposer()
+
+    showTerminalPane()
+    composer.focus()
+    pointerDown(host)
+    frame()
+
+    expect(document.activeElement).toBe(visible)
+  })
+
+  it('leaves a control inside the terminal pane its own focus', () => {
+    const frame = installRaf()
+    const visible = mountTerminal(true)
+    const host = visible.parentElement as HTMLElement
+    const composer = mountComposer()
+
+    showTerminalPane()
+    composer.focus()
+
+    const button = document.createElement('button')
+
+    host.append(button)
+    pointerDown(button)
+    frame()
+    frame()
+
+    expect(document.activeElement).toBe(composer)
+  })
+})
