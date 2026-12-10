@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import { allPaneIds, findGroupOfPane, type LayoutNode } from '@/components/pane-shell/tree/model'
-import { LAYOUTS_AREA, layoutPresetResting } from '@/components/pane-shell/tree/presets'
+import { layoutPresetResting, LAYOUTS_AREA } from '@/components/pane-shell/tree/presets'
 import { registry } from '@/contrib/registry'
 
 import { registerLayoutPresets, TERMINAL_CENTER_TREE } from './layout-presets'
