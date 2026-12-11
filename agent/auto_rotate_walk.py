@@ -504,6 +504,15 @@ def _build_ordered_views(
     return views_by_index, [index_by_view_id[id(view)] for view in ordered_views]
 
 
+# Failure reasons that make auto-rotate worthwhile: the quota wall is about this route, not this
+# request, so another bucket may answer. Everything else keeps the legacy chain.
+_AUTO_ROTATE_REASONS = frozenset({
+    FailoverReason.rate_limit,
+    FailoverReason.upstream_rate_limit,
+    FailoverReason.billing,
+})
+
+
 def _prepare_auto_rotate_walk(
     agent, *, reason, reset_at, stashed_classified, stashed_needs, start_index: int,
 ) -> _WalkPreparation:
@@ -515,6 +524,11 @@ def _prepare_auto_rotate_walk(
         ordered_indices=list(range(start_index, len(agent._fallback_chain))),
     )
     if not auto:
+        return prep
+    # Narrow scope by decision: auto-rotate exists for quota walls. A format, transient-auth or
+    # other non-limit failure keeps the legacy curated-chain walk — rotating providers cannot fix
+    # a deterministic request shape, and a transient throttle is retried on the same route.
+    if reason not in _AUTO_ROTATE_REASONS:
         return prep
     # A confirmed model lock empties the chain on purpose (the gateway builds a locked agent
     # with fallback_model=None). Discovery must not refill it: a locked session is served by
