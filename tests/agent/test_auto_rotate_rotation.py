@@ -559,3 +559,64 @@ def test_probe_failure_never_mutates_route(monkeypatch):
     attempted, completed = _simulate_turn(agent2, resolver2, set())
     assert completed is True
     assert attempted == [("pgood", "mgood")]
+
+
+def test_implicit_env_credential_view_key_matches_write_key_after_env_change(monkeypatch):
+    """Implicit credential (no base_url/api_key on the entry): the view key comes
+    through runtime resolution, the write key from a live agent on that route.
+    After an in-process env credential change both must move together."""
+    from agent.model_limit_buckets import (
+        _agent_bucket_key, fingerprint_credential, resolve_candidate_bucket_key,
+    )
+    from types import SimpleNamespace as _NS
+
+    entry = {"provider": "openai", "model": "gpt-4o-mini"}
+    monkeypatch.setenv("OPENAI_API_KEY", "key-one-111")
+    key_one = resolve_candidate_bucket_key(entry)
+    assert key_one.credential_fingerprint == fingerprint_credential("key-one-111")
+    agent_one = _NS(provider="openai", model="gpt-4o-mini",
+                    base_url=key_one.base_url, api_key="key-one-111")
+    assert _agent_bucket_key(agent_one) == key_one
+
+    monkeypatch.setenv("OPENAI_API_KEY", "key-two-222")
+    key_two = resolve_candidate_bucket_key(entry)
+    assert key_two.credential_fingerprint == fingerprint_credential("key-two-222")
+    assert key_two != key_one
+    agent_two = _NS(provider="openai", model="gpt-4o-mini",
+                    base_url=key_two.base_url, api_key="key-two-222")
+    assert _agent_bucket_key(agent_two) == key_two
+
+
+def test_runtime_resolution_cache_key_captures_model_env_and_scope(monkeypatch):
+    """Counting stub over the real runtime-resolution path: identical inputs hit
+    the cache once; changing model, process env, or the profile secret scope
+    each force a fresh resolution (no first-resolution-wins divergence)."""
+    from agent.model_limit_buckets import resolve_candidate_bucket_key
+    from agent.secret_scope import reset_secret_scope, set_secret_scope
+
+    calls = []
+
+    def fake_resolve(**kwargs):
+        calls.append(kwargs)
+        return {"provider": kwargs["requested"],
+                "base_url": "https://fake.example/v1", "api_key": "k"}
+
+    monkeypatch.setattr("hermes_cli.runtime_provider.resolve_runtime_provider", fake_resolve)
+    entry = {"provider": "fakeprov", "model": "m-a"}
+    resolve_candidate_bucket_key(entry)
+    resolve_candidate_bucket_key(entry)
+    assert len(calls) == 1
+
+    resolve_candidate_bucket_key({**entry, "model": "m-b"})
+    assert len(calls) == 2
+
+    monkeypatch.setenv("FAKEPROV_CREDENTIAL", "changed")
+    resolve_candidate_bucket_key(entry)
+    assert len(calls) == 3
+
+    token = set_secret_scope({"FAKEPROV_CREDENTIAL": "scoped"})
+    try:
+        resolve_candidate_bucket_key(entry)
+        assert len(calls) == 4
+    finally:
+        reset_secret_scope(token)

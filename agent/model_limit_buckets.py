@@ -14,6 +14,7 @@ import hashlib
 import json
 import logging
 import math
+import os
 import time
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
@@ -177,24 +178,68 @@ def make_bucket_key(
     )
 
 
-# shortcut: runtime base/key are provider-level for bucket keying; model is
-# excluded from the cache key, upgrade if a provider resolves per-model bases.
-_candidate_runtime_cache: dict[tuple[str, str, str], dict[str, Any] | None] = {}
+_candidate_runtime_cache: dict[str, dict[str, Any] | None] = {}
+
+
+def _candidate_runtime_identity(kwargs: Mapping[str, Any]) -> str:
+    """Digest of every dimension runtime resolution depends on: requested
+    provider, target model, explicit base/key, active Hermes home, profile
+    secret scope, process environment, and the credential files under home
+    (``auth.json`` pool/oauth state, ``.env``). Any in-process change to one
+    of them changes the digest, so a cached resolution can never diverge
+    from a later live-agent write key for the same logical route. Secrets
+    enter only as sha256 digests; raw values are never stored."""
+    home = ""
+    file_state = ""
+    try:
+        home = str(get_hermes_home())
+    except Exception:
+        home = ""
+    if home:
+        stats = []
+        for name in ("auth.json", ".env"):
+            try:
+                stat = (Path(home) / name).stat()
+                stats.append(f"{name}:{stat.st_mtime_ns}:{stat.st_size}")
+            except OSError:
+                stats.append(f"{name}:absent")
+        file_state = "\x1f".join(stats)
+    scope_fp = ""
+    try:
+        from agent.secret_scope import current_secret_scope
+
+        scope = current_secret_scope()
+        if scope:
+            joined = "\x1f".join(f"{key}={scope[key]}" for key in sorted(scope))
+            scope_fp = hashlib.sha256(joined.encode("utf-8")).hexdigest()
+    except Exception:
+        scope_fp = ""
+    env_fp = hashlib.sha256(
+        "\x1f".join(f"{key}={os.environ[key]}" for key in sorted(os.environ)).encode("utf-8")
+    ).hexdigest()
+    parts = (
+        str(kwargs.get("requested") or "").strip().lower(),
+        str(kwargs.get("target_model") or ""),
+        str(kwargs.get("explicit_base_url") or ""),
+        fingerprint_credential(str(kwargs.get("explicit_api_key") or "") or None),
+        home,
+        scope_fp,
+        env_fp,
+        file_state,
+    )
+    return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()
 
 
 def _resolve_candidate_runtime(entry: Mapping[str, Any]) -> dict[str, Any] | None:
-    """Static runtime resolution for one entry (base_url + api_key), cached per
-    provider/explicit-base/explicit-key. Never installs left-core plugins."""
+    """Static runtime resolution for one entry (base_url + api_key), cached by
+    the full resolution identity (see `_candidate_runtime_identity`). Never
+    installs left-core plugins."""
     try:
         from hermes_cli.fallback_config import fallback_entry_runtime_kwargs
         kwargs = fallback_entry_runtime_kwargs(dict(entry))
     except Exception:
         return None
-    cache_key = (
-        str(kwargs.get("requested") or "").strip().lower(),
-        str(kwargs.get("explicit_base_url") or ""),
-        fingerprint_credential(str(kwargs.get("explicit_api_key") or "") or None),
-    )
+    cache_key = _candidate_runtime_identity(kwargs)
     if cache_key in _candidate_runtime_cache:
         return _candidate_runtime_cache[cache_key]
     runtime: dict[str, Any] | None = None
