@@ -360,8 +360,10 @@ def nous_rate_limit_guard(
                         _api_error = RuntimeError(
                             f"{_old_provider}/{_old_model} bucket exhausted "
                             "(known benched route)")
-                        _api_error.status_code = 429
-                        _api_error.body = {"reset_at": _reset_at}
+                        # The classifier reads these off the exception, so they are set as
+                        # attributes rather than through a typed wrapper.
+                        setattr(_api_error, "status_code", 429)  # noqa: B010
+                        setattr(_api_error, "body", {"reset_at": _reset_at})  # noqa: B010
                         # attempts=1: zero calls this turn (the bench came from
                         # a prior turn) — selects the first-attempt exhausted
                         # copy that names the reset window.

@@ -339,6 +339,15 @@ def _merge_learned_entries(
     )
 
 
+def _as_bucket_label(value: Any) -> Any:
+    """Narrow a catalog label string to the classifier's literal label type."""
+    from typing import cast
+
+    from agent.model_limit_buckets import BucketLabel
+
+    return cast("BucketLabel | None", value)
+
+
 def bucket_view_for_entry(
     entry: dict[str, Any], *, config: dict[str, Any] | None,
     learned: Mapping[str, LearnedEntry] | None = None,
@@ -399,7 +408,7 @@ def bucket_view_for_entry(
         key,
         pin=manual_pin_for(cfg.get("model_overrides"), provider, model),
         learned=learned_entry,
-        catalog_label=catalog_label,  # type: ignore[arg-type]
+        catalog_label=_as_bucket_label(catalog_label),
         capabilities=capabilities,
         now=now,
     )
@@ -418,15 +427,17 @@ def discover_credentialed_candidates(config: dict[str, Any] | None) -> list[dict
     """
     global _discover_failure_logged
     cfg = config if isinstance(config, dict) else {}
-    model_cfg = cfg.get("model") if isinstance(cfg.get("model"), dict) else {}
-    catalog_cfg = cfg.get("model_catalog") if isinstance(cfg.get("model_catalog"), dict) else {}
+    _model_section = cfg.get("model")
+    model_cfg: dict[str, Any] = _model_section if isinstance(_model_section, dict) else {}
+    _catalog_section = cfg.get("model_catalog")
+    catalog_cfg: dict[str, Any] = _catalog_section if isinstance(_catalog_section, dict) else {}
     try:
         from hermes_cli.model_catalog import offline_catalog_reads
         from hermes_cli.model_switch import list_authenticated_providers
         # Discovery runs inside a turn's failure path: catalog reads stay on the local cache
         # so enumerating credentialed providers never opens a socket (#PR140).
         with offline_catalog_reads():
-                rows = list_authenticated_providers(
+            rows = list_authenticated_providers(
                 current_provider=str(model_cfg.get("provider") or ""),
                 current_base_url=str(model_cfg.get("base_url") or ""),
                 current_model=str(model_cfg.get("default") or ""),

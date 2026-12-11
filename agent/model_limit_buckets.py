@@ -1015,12 +1015,13 @@ _TRANSITION_HANDLERS = {
 def _transition_entry(event: LearningEvent, existing: LearnedEntry | None) -> LearnedEntry:
     kind = event.kind
     now = float(event.now)
-    scope: BenchScope = {
+    _scope_by_kind: dict[str, BenchScope] = {
         "model_limit": "per-model", "headers_exhausted": "per-model",
         "account_limit": "per-account", "credit_billing_unknown": "per-model",
         "model_not_found": "per-model", "probe_success": "per-model",
         "probe_limit": "per-model",
-    }.get(kind, "per-model")  # type: ignore[assignment]
+    }
+    scope: BenchScope = _scope_by_kind.get(kind, "per-model")
     hint = event.window_hint
     if kind == "model_not_found" and hint is None:
         hint = "weekly"
