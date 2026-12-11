@@ -231,11 +231,35 @@ def _record_auto_rotate_bucket(agent, bucket_id: str, provider: str, model: str,
     })
 
 
+def _probe_base_key(base_url: Any) -> str:
+    """Endpoint identity for the probe guard: case-folded, no trailing slash or ``/v1``."""
+    text = str(base_url or "").strip().rstrip("/").lower()
+    return text[:-3].rstrip("/") if text.endswith("/v1") else text
+
+
+def _probe_is_same_bucket_as_live_route(agent, view) -> bool:
+    """True when ``view`` names the provider+base_url the agent is failing on right now."""
+    key = getattr(view, "key", None)
+    if key is None:
+        return False
+    live_provider = str(getattr(agent, "provider", "") or "").strip().lower()
+    live_base = _probe_base_key(getattr(agent, "base_url", ""))
+    cand_provider = str(getattr(key, "provider", "") or "").strip().lower()
+    cand_base = _probe_base_key(getattr(key, "base_url", ""))
+    if not live_base or not cand_base:
+        return False
+    return bool(live_provider) and live_provider == cand_provider and live_base == cand_base
+
+
 def _maybe_probe_candidate(agent, fb: dict, fb_provider: str, fb_model: str, view) -> tuple[bool, Any]:
     """Probe an unknown candidate pre-bind when due. ``(proceed, route)``:
     a failed limit probe blocks the bind (route untouched); every other
     outcome proceeds, reusing the probe's resolved route when present."""
     if view.label != "unknown" or fb_provider in {"moa", "auto"}:
+        return True, None
+    # The bucket the turn is already talking to just answered with the failure that sent us
+    # here; probing it would spend a second request on a route we have live evidence for.
+    if _probe_is_same_bucket_as_live_route(agent, view):
         return True, None
     from agent.model_limit_buckets import load_learned_state, probe_due
 
