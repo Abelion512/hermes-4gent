@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from typing import Any
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any, Mapping
+
+if TYPE_CHECKING:  # annotations only; runtime imports stay lazy (cycle-safe)
+    from agent.model_limit_buckets import AutoRotateConfig, BucketView, LearnedEntry
 
 logger = logging.getLogger(__name__)
 
@@ -223,6 +227,208 @@ def get_fallback_chain(config: dict[str, Any] | None) -> list[dict[str, Any]]:
                 seen.add(identity)
                 chain.append(entry)
     return chain
+
+
+_AUTO_ROTATE_KEYS = ("auto_rotate", "allow_paid_metered", "max_rotations_per_turn", "auto_exclude")
+_discover_failure_logged = False
+
+
+def _parse_auto_rotate(config: dict[str, Any] | None) -> AutoRotateConfig:
+    """Auto-rotate settings from the ``fallback:`` section (flat keys accepted too)."""
+    from agent.model_limit_buckets import parse_auto_rotate_config
+
+    cfg = config if isinstance(config, dict) else {}
+    raw = cfg.get("fallback")
+    if not isinstance(raw, dict) and any(key in cfg for key in _AUTO_ROTATE_KEYS):
+        raw = cfg
+    return parse_auto_rotate_config(raw)
+
+
+def _catalog_label(
+    provider: str, model: str, base_url: str, config: dict[str, Any] | None,
+) -> str | None:
+    """Provisional catalog tier: local endpoint ``unlimited``, priced ``paid_metered``,
+    zero-price catalog entry ``limited``, no catalog knowledge ``None``."""
+    try:
+        from agent.model_metadata import is_local_endpoint
+        if base_url and is_local_endpoint(base_url):
+            return "unlimited"
+        from agent.models_dev import get_model_info
+        info = get_model_info(provider, model, config=config)
+    except Exception:
+        logger.debug("catalog lookup unavailable for %s/%s", provider, model, exc_info=True)
+        return None
+    if info is None:
+        return None
+    return "paid_metered" if info.has_cost_data() else "limited"
+
+
+def bucket_view_for_entry(
+    entry: dict[str, Any], *, config: dict[str, Any] | None,
+    learned: Mapping[str, LearnedEntry] | None = None,
+    curated: bool = False, now: float | None = None,
+) -> BucketView:
+    """The one classification path for a chain entry: pin > learned > catalog > unknown.
+
+    Learned lookup tries the per-model entry id, then the bucket-wide id, so a
+    per-account bench covers sibling models on the route. Catalog and
+    capability lookups are cache-only (``allow_network`` defaults False) and
+    degrade to ``None`` on any failure; the bench/label the turn walk needs
+    (Task 4) comes from this view alone, never from scope helpers re-run here.
+    """
+    from agent.model_limit_buckets import (
+        classify_candidate, learned_entry_id, make_bucket_key, manual_pin_for,
+    )
+
+    cfg = config if isinstance(config, dict) else {}
+    safe_entry = entry if isinstance(entry, dict) else {}
+    provider = str(safe_entry.get("provider") or "").strip()
+    model = str(safe_entry.get("model") or "").strip()
+    base_url = _normalized_base_url(safe_entry.get("base_url"))
+    key = make_bucket_key(provider, model, base_url)
+
+    learned_entry = None
+    if learned:
+        learned_entry = learned.get(learned_entry_id(key, "per-model"))
+        if learned_entry is None:
+            learned_entry = learned.get(learned_entry_id(key, "per-account"))
+
+    capabilities = None
+    if provider and model:
+        try:
+            from agent.models_dev import get_model_capabilities
+            capabilities = get_model_capabilities(provider, model, config=cfg)
+        except Exception:
+            logger.debug("model capabilities unavailable for %s/%s", provider, model, exc_info=True)
+
+    catalog_label = (
+        _catalog_label(provider, model, base_url, cfg) if provider and model else None
+    )
+    view = classify_candidate(
+        key,
+        pin=manual_pin_for(cfg.get("model_overrides"), provider, model),
+        learned=learned_entry,
+        catalog_label=catalog_label,  # type: ignore[arg-type]
+        capabilities=capabilities,
+        now=now,
+    )
+    return replace(view, curated=curated)
+
+
+def discover_credentialed_candidates(config: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Every model on every credentialed provider, as ``{provider, model, base_url?}``.
+
+    Reuses the picker enumeration (:func:`hermes_cli.model_switch.list_authenticated_providers`,
+    i.e. providers with usable credentials) in its cache-only mode: this runs at
+    fallback-activation time, so it never probes live endpoints — saved custom
+    endpoints contribute their configured models and ``api_url``. Any failure
+    degrades to ``[]`` (logged once per process), leaving the curated chain.
+    Provider ids are Hermes slugs (the ``--provider`` space), not models.dev ids.
+    """
+    global _discover_failure_logged
+    cfg = config if isinstance(config, dict) else {}
+    model_cfg = cfg.get("model") if isinstance(cfg.get("model"), dict) else {}
+    catalog_cfg = cfg.get("model_catalog") if isinstance(cfg.get("model_catalog"), dict) else {}
+    try:
+        from hermes_cli.model_switch import list_authenticated_providers
+        rows = list_authenticated_providers(
+            current_provider=str(model_cfg.get("provider") or ""),
+            current_base_url=str(model_cfg.get("base_url") or ""),
+            current_model=str(model_cfg.get("default") or ""),
+            user_providers=cfg.get("providers") if isinstance(cfg.get("providers"), dict) else None,
+            custom_providers=(
+                cfg.get("custom_providers") if isinstance(cfg.get("custom_providers"), list) else None
+            ),
+            excluded_providers=(
+                catalog_cfg.get("excluded_providers")
+                if isinstance(catalog_cfg.get("excluded_providers"), list) else None
+            ),
+            probe_custom_providers=False,
+            non_blocking_catalogs=True,
+        )
+    except Exception:
+        if not _discover_failure_logged:
+            _discover_failure_logged = True
+            logger.error(
+                "credentialed candidate discovery failed; "
+                "degrading to the curated fallback chain only",
+                exc_info=True,
+            )
+        return []
+    entries: list[dict[str, Any]] = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        provider = str(row.get("slug") or "").strip()
+        if not provider:
+            continue
+        base_url = _normalized_base_url(row.get("api_url"))
+        for raw_model in row.get("models") or []:
+            model = str(raw_model).strip()
+            if not model:
+                continue
+            entry: dict[str, Any] = {"provider": provider, "model": model}
+            if base_url:
+                entry["base_url"] = base_url
+            entries.append(entry)
+    return entries
+
+
+def _provider_model_key(provider: str, model: str) -> str:
+    return f"{_normalize_provider_id(provider)}/{model}"
+
+
+def _auto_exclude_keys(auto_exclude: tuple[str, ...]) -> set[str]:
+    keys: set[str] = set()
+    for raw in auto_exclude:
+        if not isinstance(raw, str):
+            continue
+        provider, sep, model = raw.partition("/")
+        provider, model = provider.strip(), model.strip()
+        if sep and provider and model:
+            keys.add(_provider_model_key(provider, model))
+    return keys
+
+
+def build_candidate_chain(
+    config: dict[str, Any] | None, discovered: list[dict[str, Any]],
+    *, learned: Mapping[str, LearnedEntry] | None = None,
+    now: float | None = None,
+) -> list[dict[str, Any]]:
+    """Curated chain first, then auto-discovered candidates in tier order.
+
+    Curated entries are never filtered (tier, the paid gate, and
+    ``auto_exclude`` apply to discovery only — curation is consent).
+    Discovered entries are ordered by ``TIER_ORDER`` (stable within a tier),
+    ``paid_metered`` auto entries require ``allow_paid_metered``, and
+    ``auto_exclude`` matches the exact ``provider/model`` string with the
+    provider normalized. Capability and active-bench filtering is the walk's
+    job (Task 4), not chain building. ``auto_rotate=False`` or an empty
+    discovered pool returns exactly the legacy curated chain.
+    """
+    from agent.model_limit_buckets import TIER_ORDER
+
+    curated = get_fallback_chain(config)
+    auto_cfg = _parse_auto_rotate(config)
+    if not auto_cfg.auto_rotate or not discovered:
+        return curated
+    excluded = _auto_exclude_keys(auto_cfg.auto_exclude)
+    seen = {_entry_identity(entry) for entry in curated}
+    tier_index = {label: index for index, label in enumerate(TIER_ORDER)}
+    ranked: list[tuple[int, dict[str, Any]]] = []
+    for entry in _iter_fallback_entries("discovered", discovered):
+        identity = _entry_identity(entry)
+        if identity in seen:
+            continue
+        seen.add(identity)
+        if _provider_model_key(entry["provider"], entry["model"]) in excluded:
+            continue
+        view = bucket_view_for_entry(entry, config=config, learned=learned, now=now)
+        if view.label == "paid_metered" and not auto_cfg.allow_paid_metered:
+            continue
+        ranked.append((tier_index.get(view.label, len(TIER_ORDER)), entry))
+    ranked.sort(key=lambda item: item[0])  # stable: discovery order kept within a tier
+    return curated + [entry for _, entry in ranked]
 
 
 def scoped_fallback_chain(

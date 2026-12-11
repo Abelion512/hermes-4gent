@@ -62,6 +62,7 @@ __all__ = [
     "LearningKind",
     "LimitSource",
     "apply_learning_transition",
+    "capability_tier",
     "classify_candidate",
     "fingerprint_credential",
     "infer_bench_scope",
@@ -470,6 +471,34 @@ def classify_candidate(
 
 def is_benched(view: BucketView, now: float) -> bool:
     return view.benched_until is not None and view.benched_until > now
+
+
+def capability_tier(
+    capabilities: ModelCapabilities | None, *, needs_tools: bool = True,
+    needs_vision: bool = False, needs_reasoning: bool = False,
+    context_tokens: int = 0,
+) -> Literal["strict", "degraded"]:
+    """``strict`` when the candidate meets every stated need, else ``degraded``.
+
+    Unknown (``None``) capabilities degrade on any positive need beyond the
+    tools default — vision, reasoning, or a context-size floor — and stay
+    ``strict`` with no such need, matching the catalog's tools-by-default
+    assumption for unresolvable models. An explicit ``None`` vision/reasoning
+    flag on a known model never satisfies a positive need.
+    """
+    if capabilities is None:
+        if needs_vision or needs_reasoning or context_tokens > 0:
+            return "degraded"
+        return "strict"
+    if needs_tools and not capabilities.supports_tools:
+        return "degraded"
+    if needs_vision and capabilities.supports_vision is not True:
+        return "degraded"
+    if needs_reasoning and capabilities.supports_reasoning is not True:
+        return "degraded"
+    if context_tokens > 0 and (capabilities.context_window or 0) < context_tokens:
+        return "degraded"
+    return "strict"
 
 
 def infer_window_expiry(
