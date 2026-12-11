@@ -231,6 +231,22 @@ def _record_auto_rotate_bucket(agent, bucket_id: str, provider: str, model: str,
     })
 
 
+def _is_primary_route_entry(agent, entry: dict) -> bool:
+    """True when ``entry`` names the route this turn started on (the primary).
+
+    Rotating back onto the primary mid-turn re-runs the provider that just failed
+    first and can turn a spent chain into a "success" on the primary's own answer.
+    """
+    rt = getattr(agent, "_primary_runtime", None)
+    if not isinstance(rt, dict) or not rt or not isinstance(entry, dict):
+        return False
+    if str(rt.get("provider") or "").strip().lower() != str(entry.get("provider") or "").strip().lower():
+        return False
+    if str(rt.get("model") or "").strip().lower() != str(entry.get("model") or "").strip().lower():
+        return False
+    return _probe_base_key(rt.get("base_url")) == _probe_base_key(entry.get("base_url"))
+
+
 def _probe_base_key(base_url: Any) -> str:
     """Endpoint identity for the probe guard: case-folded, no trailing slash or ``/v1``."""
     text = str(base_url or "").strip().rstrip("/").lower()
@@ -614,6 +630,10 @@ def try_activate_fallback(agent, reason: FailoverReason | None = None, reset_at=
         fb_provider = (fb.get("provider") or "").strip().lower()
         fb_model = (fb.get("model") or "").strip()
         view = views_by_index.get(fb_index) if auto else None
+        if auto and _is_primary_route_entry(agent, fb):
+            consumed.add(fb_index)
+            _sync_fallback_index()
+            continue
         if _should_skip_fallback_candidate(agent, fb, fb_key, fb_provider, fb_model, unavailable):
             if auto:
                 consumed.add(fb_index)
