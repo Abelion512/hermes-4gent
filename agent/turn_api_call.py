@@ -293,4 +293,57 @@ def nous_rate_limit_guard(
                 }, FailoverReason.rate_limit.value, True))
         except Exception:
             pass  # Never let rate guard break the agent loop
+    if agent.provider != "nous":
+        # Generalised pre-turn breaker: a primary benched by a prior turn's
+        # real failure switches before any call on it, through the same
+        # registry view and fallback walk as every other activation. The
+        # walk owns ``min_switch_reset_seconds`` deferral and exhaustion;
+        # on either, fall through to the existing call/error path.
+        try:
+            from agent.model_limit_buckets import (
+                is_benched, load_learned_state, parse_auto_rotate_config,
+            )
+            from hermes_cli.config import load_config
+            from hermes_cli.fallback_config import bucket_view_for_entry
+
+            _cfg = load_config() or {}
+            _raw_fallback = _cfg.get("fallback")
+            if not isinstance(_raw_fallback, dict) and any(
+                key in _cfg
+                for key in ("auto_rotate", "allow_paid_metered", "max_rotations_per_turn", "auto_exclude")
+            ):
+                _raw_fallback = _cfg
+            _provider = str(agent.provider or "").strip()
+            _model = str(agent.model or "").strip()
+            if parse_auto_rotate_config(_raw_fallback).auto_rotate and _provider and _model:
+                _now = time.time()
+                _primary_view = bucket_view_for_entry(
+                    {"provider": _provider, "model": _model,
+                     "base_url": str(getattr(agent, "base_url", "") or ""),
+                     "api_key": agent.api_key
+                     if isinstance(getattr(agent, "api_key", None), str) else None},
+                    config=_cfg, learned=load_learned_state(), now=_now,
+                )
+                if is_benched(_primary_view, _now):
+                    _old_provider, _old_model = agent.provider, agent.model
+                    _reset_at = (
+                        _primary_view.reset_at
+                        if _primary_view.reset_at is not None
+                        else _primary_view.benched_until
+                    )
+                    if agent._try_activate_fallback(
+                        reason=FailoverReason.rate_limit, reset_at=_reset_at
+                    ):
+                        logger.warning(
+                            "%sPrimary %s/%s benched — switched to fallback",
+                            getattr(agent, "log_prefix", ""), _old_provider, _old_model,
+                        )
+                        active_system_prompt = _arm_fallback_restart(
+                            agent, api_messages, active_system_prompt, _retry)
+                        retry_count = 0
+                        compression_attempts = 0
+                        return _verdict("break")
+        except Exception:
+            # Never let the breaker break the agent loop.
+            logger.debug("auto-rotate pre-turn breaker unavailable", exc_info=True)
     return _verdict("fallthrough")
