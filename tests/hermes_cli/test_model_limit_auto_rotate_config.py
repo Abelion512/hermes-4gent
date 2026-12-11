@@ -46,3 +46,27 @@ def test_negative_max_rotations_clamped_to_zero():
     cfg = parse_auto_rotate_config({"max_rotations_per_turn": -3})
     assert cfg.max_rotations_per_turn == 0
     assert any("fallback.max_rotations_per_turn" in w for w in cfg.warnings)
+
+
+def test_invalid_limit_bucket_pin_warns_and_is_ignored():
+    overrides = {"prov": {"mod": {"limit_bucket": "free-ish"}}}
+    cfg = parse_auto_rotate_config({}, overrides)
+    assert manual_pin_for(overrides, "prov", "mod") is None
+    assert any(
+        "model_overrides.prov.mod.limit_bucket" in w and "ignoring" in w.lower()
+        for w in cfg.warnings
+    ), cfg.warnings
+
+
+def test_valid_limit_bucket_pin_no_warning():
+    overrides = {"prov": {"mod": {"limit_bucket": "limited"}}}
+    cfg = parse_auto_rotate_config({}, overrides)
+    assert manual_pin_for(overrides, "prov", "mod") == "limited"
+    assert not any("model_overrides" in w for w in cfg.warnings)
+
+
+def test_unset_limit_bucket_pin_no_warning():
+    overrides = {"prov": {"mod": {"context_window": 64000}}, "other": {"x": {}}}
+    for candidate in (overrides, {}, None):
+        cfg = parse_auto_rotate_config({}, candidate)
+        assert not any("model_overrides" in w for w in cfg.warnings), cfg.warnings

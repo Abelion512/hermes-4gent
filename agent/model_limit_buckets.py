@@ -29,6 +29,20 @@ from agent.models_dev import ModelCapabilities
 
 logger = logging.getLogger(__name__)
 
+_setup_failure_logged: set[str] = set()
+
+
+def _log_setup_failure_once(site: str, exc: BaseException) -> None:
+    """Loud once-per-site degradation for best-effort setup resolution."""
+    if site in _setup_failure_logged:
+        return
+    _setup_failure_logged.add(site)
+    logger.error(
+        "model-limit %s failed (%s: %s); degrading to legacy routing",
+        site, type(exc).__name__, exc, exc_info=True,
+    )
+
+
 BucketLabel = Literal["unlimited", "limited", "unknown", "paid_metered"]
 BenchScope = Literal["per-model", "per-account", "per-provider"]
 LimitSource = Literal["pin", "learned", "catalog", "seed", "unknown"]
@@ -64,6 +78,7 @@ __all__ = [
     "LearningKind",
     "LimitSource",
     "apply_learning_transition",
+    "auto_rotate_bucket_lines",
     "capability_tier",
     "classify_candidate",
     "filter_rotation_views",
@@ -86,6 +101,7 @@ __all__ = [
     "record_probe_outcome",
     "resolve_candidate_bucket_key",
     "save_learned_state",
+    "tried_candidate_key",
 ]
 
 
@@ -108,6 +124,7 @@ class BucketView:
     benched_until: float | None = None
     capabilities: ModelCapabilities | None = None
     curated: bool = False
+    removed_from_discovery: bool = False
 
 
 @dataclass(frozen=True)
@@ -200,7 +217,8 @@ def _candidate_config_identity() -> str:
             frozen_fp = hashlib.sha256(
                 json.dumps(frozen, sort_keys=True, default=str).encode("utf-8")
             ).hexdigest()
-    except Exception:
+    except Exception as exc:  # health: allow BLE001 -- frozen digest best-effort; empty segment only changes the cache key
+        _log_setup_failure_once("frozen config identity", exc)
         frozen_fp = ""
     try:
         from hermes_cli.config import _load_config_cache_sig, _worker_config_snapshot, get_config_path
@@ -212,14 +230,16 @@ def _candidate_config_identity() -> str:
             ).hexdigest()
         else:
             live_fp = repr(_load_config_cache_sig(get_config_path()))
-    except Exception:
+    except Exception as exc:  # health: allow BLE001 -- live config identity best-effort; effective-config digest tried below
+        _log_setup_failure_once("live config identity", exc)
         try:
             from hermes_cli.runtime_provider import load_config as _effective_load_config
 
             live_fp = "cfg:" + hashlib.sha256(
                 json.dumps(_effective_load_config(), sort_keys=True, default=str).encode("utf-8")
             ).hexdigest()
-        except Exception:
+        except Exception as exc2:  # health: allow BLE001 -- config identity unavailable; opaque cache segment only
+            _log_setup_failure_once("effective config identity", exc2)
             live_fp = "cfg:unavailable"
     return f"{live_fp}\x1ffrozen:{frozen_fp}"
 
@@ -238,7 +258,8 @@ def _candidate_runtime_identity(kwargs: Mapping[str, Any]) -> str:
     file_state = ""
     try:
         home = str(get_hermes_home())
-    except Exception:
+    except Exception as exc:  # health: allow BLE001 -- home lookup best-effort; empty segment only changes the cache key
+        _log_setup_failure_once("hermes home identity", exc)
         home = ""
     if home:
         stats = []
@@ -257,7 +278,8 @@ def _candidate_runtime_identity(kwargs: Mapping[str, Any]) -> str:
         if scope:
             joined = "\x1f".join(f"{key}={scope[key]}" for key in sorted(scope))
             scope_fp = hashlib.sha256(joined.encode("utf-8")).hexdigest()
-    except Exception:
+    except Exception as exc:  # health: allow BLE001 -- secret scope best-effort; empty segment only changes the cache key
+        _log_setup_failure_once("secret scope identity", exc)
         scope_fp = ""
     env_fp = hashlib.sha256(
         "\x1f".join(f"{key}={os.environ[key]}" for key in sorted(os.environ)).encode("utf-8")
@@ -283,7 +305,8 @@ def _resolve_candidate_runtime(entry: Mapping[str, Any]) -> dict[str, Any] | Non
     try:
         from hermes_cli.fallback_config import fallback_entry_runtime_kwargs
         kwargs = fallback_entry_runtime_kwargs(dict(entry))
-    except Exception:
+    except Exception as exc:  # health: allow BLE001 -- runtime kwargs best-effort; logged once, route degrades unresolved
+        _log_setup_failure_once("candidate runtime kwargs", exc)
         return None
     cache_key = _candidate_runtime_identity(kwargs)
     if cache_key in _candidate_runtime_cache:
@@ -295,7 +318,8 @@ def _resolve_candidate_runtime(entry: Mapping[str, Any]) -> dict[str, Any] | Non
 
         with installs_held():
             runtime = resolve_runtime_provider(**kwargs)
-    except Exception:
+    except Exception as exc:  # health: allow BLE001 -- runtime resolution best-effort; logged once, route degrades unresolved
+        _log_setup_failure_once("candidate runtime resolution", exc)
         runtime = None
     _candidate_runtime_cache[cache_key] = runtime
     return runtime
@@ -318,7 +342,8 @@ def resolve_candidate_bucket_key(entry: Mapping[str, Any], *, resolve_route: boo
         from hermes_cli.fallback_config import resolve_entry_api_key
 
         secret = resolve_entry_api_key(dict(safe))
-    except Exception:
+    except Exception as exc:  # health: allow BLE001 -- secret resolution best-effort; logged once, falls back to runtime key
+        _log_setup_failure_once("entry secret resolution", exc)
         secret = None
     if resolve_route and provider and model and (not base_url.strip() or secret is None):
         runtime = _resolve_candidate_runtime(safe)
@@ -356,8 +381,10 @@ def _valid_identifier(value: Any, *, allow_empty: bool = False) -> str | None:
 def parse_auto_rotate_config(fallback_cfg: Any, model_overrides: Any = None) -> AutoRotateConfig:
     """Parse ``fallback:`` auto-rotate keys, failing closed with warnings.
 
-    ``model_overrides`` pins are validated lazily via :func:`manual_pin_for`
-    at classification time, so this parser only clamps the fallback keys.
+    Present ``model_overrides.<provider>.<model>.limit_bucket`` pins are
+    validated here: an invalid pin warns by its full key and is ignored by
+    :func:`manual_pin_for` at classification time (fail-closed, unchanged);
+    an unset pin stays silent.
     """
     warnings: list[str] = []
     cfg: dict[str, Any] = {}
@@ -407,6 +434,20 @@ def parse_auto_rotate_config(fallback_cfg: Any, model_overrides: Any = None) -> 
                     )
                 else:
                     auto_exclude.append(cleaned)
+
+    if isinstance(model_overrides, dict):
+        for provider_key, section in model_overrides.items():
+            if not isinstance(section, dict):
+                continue
+            for model_key, entry in section.items():
+                if not isinstance(entry, dict) or "limit_bucket" not in entry:
+                    continue
+                raw_pin = entry["limit_bucket"]
+                if not (isinstance(raw_pin, str) and raw_pin.strip() in _BUCKET_LABELS):
+                    warnings.append(
+                        f"model_overrides.{provider_key}.{model_key}.limit_bucket: "
+                        "expected one of unlimited/limited/unknown/paid_metered; ignoring pin"
+                    )
 
     return AutoRotateConfig(
         auto_rotate=auto_rotate,
@@ -540,7 +581,7 @@ def load_learned_state(path: Path | None = None) -> dict[str, LearnedEntry]:
     """Load learned entries; missing/corrupt file ⇒ {}, malformed entries skipped."""
     target = Path(path) if path is not None else learned_state_path()
     try:
-        text = target.read_text(encoding="utf-8")
+        text = target.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError):
         return {}
     try:
@@ -624,11 +665,52 @@ def classify_candidate(
         bench_scope=bench_scope,
         benched_until=benched_until,
         capabilities=capabilities,
+        removed_from_discovery=bool(
+            learned_applies and learned is not None and learned.removed_from_discovery
+        ),
     )
 
 
 def is_benched(view: BucketView, now: float) -> bool:
     return view.benched_until is not None and view.benched_until > now
+
+
+def tried_candidate_key(key: BucketKey) -> tuple[str, str, str, str]:
+    """Candidate-level tried identity (provider/model/route + credential).
+
+    Distinct models on one bucket have distinct keys, so a per-model
+    failure never consumes a same-bucket sibling; identical candidates
+    (same key) collide regardless of which chain index carried them.
+    """
+    return (
+        (key.provider or "").strip().lower(),
+        (key.model or "").strip().lower(),
+        (key.base_url or "").strip().rstrip("/").lower(),
+        key.credential_fingerprint or "",
+    )
+
+
+def auto_rotate_bucket_lines(agent: Any) -> list[str]:
+    """One ``provider/model — resets <ISO8601|unknown>`` line per tried/benched
+    bucket recorded by the auto-rotate walk; empty unless >1 bucket was walked."""
+    records = getattr(agent, "_auto_rotate_bucket_records", None) or []
+    seen: dict[str, dict[str, Any]] = {}
+    for record in records:
+        if isinstance(record, dict) and record.get("bucket_id"):
+            seen.setdefault(str(record["bucket_id"]), record)
+    if len(seen) <= 1:
+        return []
+    lines = []
+    for record in seen.values():
+        reset_at = record.get("reset_at")
+        if isinstance(reset_at, (int, float)) and not isinstance(reset_at, bool):
+            from datetime import UTC, datetime
+
+            resets = datetime.fromtimestamp(float(reset_at), tz=UTC).isoformat()
+        else:
+            resets = "unknown"
+        lines.append(f"{record.get('provider', '')}/{record.get('model', '')} — resets {resets}")
+    return lines
 
 
 def capability_tier(
@@ -677,6 +759,7 @@ def is_same_bucket_as_failed(view: BucketView, failed: BucketView, failed_scope:
 
 def filter_rotation_views(
     views: list[BucketView], *, tried_bucket_ids: AbstractSet[str],
+    tried_candidate_keys: AbstractSet[tuple[str, str, str, str]] | None = None,
     failed: BucketView | None, failed_scope: BenchScope | None,
     cfg: AutoRotateConfig, needs_vision: bool = False,
     needs_reasoning: bool = False, context_tokens: int = 0,
@@ -686,9 +769,12 @@ def filter_rotation_views(
 
     (1) same-bucket-as-failed on account/provider scope, (2) unexpired bench,
     (3) non-curated ``paid_metered`` unless opted in (curated entries are
-    consent and always honoured), (5) already-tried bucket ids. Survivors are
-    partitioned strict-capability first, stable within each pass.
+    consent and always honoured), (5) already-tried candidate keys and
+    bucket ids (bucket ids are recorded only for account/provider-scope
+    failures, candidate keys always). Survivors are partitioned
+    strict-capability first, stable within each pass.
     """
+    candidate_keys = tried_candidate_keys or ()
     kept: list[BucketView] = []
     for view in views:
         if failed is not None and failed_scope is not None and is_same_bucket_as_failed(view, failed, failed_scope):
@@ -696,6 +782,8 @@ def filter_rotation_views(
         if is_benched(view, now):
             continue
         if view.label == "paid_metered" and not view.curated and not cfg.allow_paid_metered:
+            continue
+        if tried_candidate_key(view.key) in candidate_keys:
             continue
         if view.bucket_id in tried_bucket_ids:
             continue
@@ -763,7 +851,7 @@ def _billing_unverified(classified: Any, ctx: Mapping[str, Any]) -> bool:
         return True
     try:
         return bool(getattr(classified, "billing_unverified", False))
-    except Exception:
+    except Exception:  # health: allow BLE001 -- guarded attribute read; unreadable verdict stays unverified-safe
         return False
 
 
@@ -878,6 +966,48 @@ def _find_entry(
     return _find_entry_with_id(entries, key, scope)[1]
 
 
+def _limited_transition(
+    existing: LearnedEntry | None, scope: BenchScope, expiry: float, event: LearningEvent,
+) -> tuple[BucketLabel, BenchScope, float | None]:
+    return "limited", scope, expiry
+
+
+def _probe_success_transition(
+    existing: LearnedEntry | None, scope: BenchScope, expiry: float, event: LearningEvent,
+) -> tuple[BucketLabel, BenchScope, float | None]:
+    label = existing.label if existing is not None else "unknown"
+    bench_scope = existing.bench_scope if existing is not None and existing.bench_scope else scope
+    return label, bench_scope, None
+
+
+def _probe_limit_transition(
+    existing: LearnedEntry | None, scope: BenchScope, expiry: float, event: LearningEvent,
+) -> tuple[BucketLabel, BenchScope, float | None]:
+    label = "paid_metered" if existing is not None and existing.label == "paid_metered" else "limited"
+    return label, scope, expiry
+
+
+def _credit_billing_transition(
+    existing: LearnedEntry | None, scope: BenchScope, expiry: float, event: LearningEvent,
+) -> tuple[BucketLabel, BenchScope, float | None]:
+    return "paid_metered", scope, event.reset_at
+
+
+def _model_not_found_transition(
+    existing: LearnedEntry | None, scope: BenchScope, expiry: float, event: LearningEvent,
+) -> tuple[BucketLabel, BenchScope, float | None]:
+    label = existing.label if existing is not None else "unknown"
+    return label, scope, expiry
+
+
+_TRANSITION_HANDLERS = {
+    "probe_success": _probe_success_transition,
+    "probe_limit": _probe_limit_transition,
+    "credit_billing_unknown": _credit_billing_transition,
+    "model_not_found": _model_not_found_transition,
+}
+
+
 def _transition_entry(event: LearningEvent, existing: LearnedEntry | None) -> LearnedEntry:
     kind = event.kind
     now = float(event.now)
@@ -891,21 +1021,9 @@ def _transition_entry(event: LearningEvent, existing: LearnedEntry | None) -> Le
     if kind == "model_not_found" and hint is None:
         hint = "weekly"
     expiry = infer_window_expiry(now, reset_at=event.reset_at, hint=hint)
-    if kind == "probe_success":
-        label = existing.label if existing is not None else "unknown"
-        bench_scope = existing.bench_scope if existing is not None and existing.bench_scope else scope
-        benched_until: float | None = None
-    elif kind == "probe_limit":
-        label = "paid_metered" if existing is not None and existing.label == "paid_metered" else "limited"
-        bench_scope = scope
-        benched_until = expiry
-    elif kind == "credit_billing_unknown":
-        label, bench_scope, benched_until = "paid_metered", scope, event.reset_at
-    elif kind == "model_not_found":
-        label = existing.label if existing is not None else "unknown"
-        bench_scope, benched_until = scope, expiry
-    else:
-        label, bench_scope, benched_until = "limited", scope, expiry
+    label, bench_scope, benched_until = _TRANSITION_HANDLERS.get(
+        kind, _limited_transition
+    )(existing, scope, expiry, event)
     last_probed_at = now if kind in {"probe_success", "probe_limit"} else (
         existing.last_probed_at if existing is not None else None
     )
@@ -1018,19 +1136,19 @@ def _persist_learning_event(event: LearningEvent) -> None:
     """Best-effort load/apply/save; failures log once per site and degrade."""
     try:
         entries = load_learned_state()
-    except Exception as exc:
+    except Exception as exc:  # health: allow BLE001 -- learning persist is best-effort; logged once per site above
         _log_learning_failure("load_learned_state", exc)
         return
     try:
         updated = apply_learning_transition(entries, event)
-    except Exception as exc:
+    except Exception as exc:  # health: allow BLE001 -- learning persist is best-effort; logged once per site above
         _log_learning_failure("apply_learning_transition", exc)
         return
     if updated == entries:
         return
     try:
         save_learned_state(updated)
-    except Exception as exc:
+    except Exception as exc:  # health: allow BLE001 -- learning persist is best-effort; logged once per site above
         _log_learning_failure("save_learned_state", exc)
         return
 
@@ -1065,7 +1183,7 @@ def record_learning_from_error(
             classified, key, reset_at=reset_at, headers_remaining=headers_remaining,
             now=time.time(),
         )
-    except Exception as exc:
+    except Exception as exc:  # health: allow BLE001 -- learning recording must never raise into a turn; logged once per site
         _log_learning_failure("build_learning_event", exc)
         return
     if event is None:
@@ -1127,7 +1245,7 @@ def record_learning_from_headers(agent: Any, state: Any) -> None:
                 kind="success_headers", key=_agent_bucket_key(agent), now=now,
                 reset_at=max(resets) if resets else None, headers_remaining=remaining,
             )
-    except Exception as exc:
+    except Exception as exc:  # health: allow BLE001 -- header learning must never raise into a turn; logged once per site
         _log_learning_failure("build_headers_event", exc)
         return
     _persist_learning_event(event)

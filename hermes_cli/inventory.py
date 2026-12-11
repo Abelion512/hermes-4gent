@@ -304,8 +304,9 @@ def _apply_limit_buckets(
     from hermes_cli.fallback_config import bucket_view_for_entry
 
     for row in rows:
-        models = list(row.get("models") or [])
+        models: list = []
         try:
+            models = list(row.get("models") or [])
             slug = str(row.get("slug") or "")
             base_url = str(row.get("api_url") or row.get("base_url") or "")
             labels: dict[str, str] = {}

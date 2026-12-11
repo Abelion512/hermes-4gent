@@ -197,8 +197,25 @@ def test_discover_failure_degrades_to_empty(monkeypatch):
     assert discover_credentialed_candidates(_config()) == []
 
 
+def test_discover_malformed_models_rows_skipped_siblings_survive(monkeypatch):
+    from hermes_cli import model_switch
+
+    def fake_rows(**_kwargs):
+        return [
+            {"slug": "bad-str", "models": "m1"},  # a string is not a model list
+            {"slug": "bad-int", "models": 42},
+            {"slug": "good", "models": ["m1", ""]},
+        ]
+
+    monkeypatch.setattr(model_switch, "list_authenticated_providers", fake_rows)
+    assert discover_credentialed_candidates(_config()) == [
+        {"provider": "good", "model": "m1"},
+    ]
+
+
 def _learned_entry(provider, model, label, *, scope="per-model",
-                   window_expires_at, benched_until=None, reset_at=None):
+                   window_expires_at, benched_until=None, reset_at=None,
+                   removed_from_discovery=False):
     return LearnedEntry(
         key=make_bucket_key(provider, model),
         label=label,
@@ -207,6 +224,7 @@ def _learned_entry(provider, model, label, *, scope="per-model",
         reset_at=reset_at,
         benched_until=benched_until,
         window_expires_at=window_expires_at,
+        removed_from_discovery=removed_from_discovery,
     )
 
 
@@ -288,3 +306,36 @@ def test_short_per_model_bench_does_not_shadow_longer_bucket_bench():
     assert view.benched_until == NOW + 3600
     assert view.reset_at == NOW + 3600
     assert view.bench_scope == "per-account"
+
+
+def test_removed_from_discovery_excludes_discovered_but_not_curated():
+    # model_not_found learned removal: a discovered candidate whose active
+    # learned entry is removed_from_discovery never enters the built chain,
+    # while the same route curated by the user stays (curation is consent).
+    removed = _learned_entry(
+        "p", "gone", "unknown", window_expires_at=NOW + 604800,
+        benched_until=NOW + 3600, removed_from_discovery=True,
+    )
+    learned = _learned_pair(removed, None)
+    discovered = [{"provider": "p", "model": "gone"}, {"provider": "p", "model": "kept"}]
+
+    assert _pairs(build_candidate_chain(_config(), discovered, learned=learned, now=NOW)) == [
+        ("p", "kept"),
+    ]
+
+    curated_config = _config(curated=[{"provider": "p", "model": "gone"}])
+    assert _pairs(build_candidate_chain(curated_config, discovered, learned=learned, now=NOW)) == [
+        ("p", "gone"), ("p", "kept"),
+    ]
+
+
+def test_removed_from_discovery_expires_with_learned_window():
+    expired = _learned_entry(
+        "p", "gone", "unknown", window_expires_at=NOW - 10,
+        removed_from_discovery=True,
+    )
+    learned = _learned_pair(expired, None)
+    discovered = [{"provider": "p", "model": "gone"}]
+    assert _pairs(build_candidate_chain(_config(), discovered, learned=learned, now=NOW)) == [
+        ("p", "gone"),
+    ]

@@ -102,6 +102,20 @@ def test_check_reports_invalid_keys_plainly(capsys):
     assert "keeping paid metered models out" in out
 
 
+def test_check_reports_invalid_limit_bucket_pin(capsys):
+    _write_config({
+        "custom_providers": [{"name": "local-oai", "base_url": "http://127.0.0.1:9/v1", "api_key": _KEY}],
+        "fallback_providers": [{"provider": "local-oai", "model": "good"}],
+        "model_overrides": {"local-oai": {"good": {"limit_bucket": "bogus-bucket"}}},
+    })
+
+    fc.cmd_fallback_check(types.SimpleNamespace(live=False, json=False))
+
+    out = capsys.readouterr().out
+    assert "model_overrides.local-oai.good.limit_bucket" in out
+    assert "ignoring" in out.lower()
+
+
 def test_check_live_probes_unknown_once(monkeypatch, capsys):
     _write_config({
         "custom_providers": [{"name": "local-oai", "base_url": "http://127.0.0.1:9/v1", "api_key": _KEY}],
@@ -169,6 +183,22 @@ def test_model_options_payload_gains_limit_buckets(monkeypatch):
     rows = [{"slug": "p1", "models": ["m1"]}]
     inventory._apply_limit_buckets(rows, config={}, learned={})
     assert rows[0]["limit_buckets"] == {"m1": "unknown"}
+
+
+def test_limit_buckets_malformed_models_row_does_not_fail_payload():
+    from hermes_cli import inventory
+
+    class ExplodingModels:
+        def __iter__(self):
+            raise RuntimeError("models exploded")
+
+    rows = [
+        {"slug": "bad", "models": ExplodingModels()},
+        {"slug": "p1", "models": ["m1"]},
+    ]
+    inventory._apply_limit_buckets(rows, config={}, learned={})
+    assert rows[0]["limit_buckets"] == {}
+    assert rows[1]["limit_buckets"] == {"m1": "unknown"}
 
 
 def test_dashboard_schema_exposes_auto_rotate_toggle_only():

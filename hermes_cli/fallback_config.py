@@ -242,7 +242,7 @@ def _parse_auto_rotate(config: dict[str, Any] | None) -> AutoRotateConfig:
     raw = cfg.get("fallback")
     if not isinstance(raw, dict) and any(key in cfg for key in _AUTO_ROTATE_KEYS):
         raw = cfg
-    return parse_auto_rotate_config(raw)
+    return parse_auto_rotate_config(raw, cfg.get("model_overrides"))
 
 
 def _explicit_cost_values(entry: dict[str, Any]) -> list[float]:
@@ -332,8 +332,10 @@ def _merge_learned_entries(
         max(present, key=lambda e: e.benched_until if e.benched_until is not None else float("-inf"))
         if benched_until is not None else primary
     )
+    removed = any(e.removed_from_discovery for e in present if _learned_applies(e, now_value))
     return replace(
         primary, benched_until=benched_until, reset_at=reset_at, bench_scope=bench_entry.bench_scope,
+        removed_from_discovery=removed,
     )
 
 
@@ -452,7 +454,10 @@ def discover_credentialed_candidates(config: dict[str, Any] | None) -> list[dict
         if not provider:
             continue
         base_url = _normalized_base_url(row.get("api_url"))
-        for raw_model in row.get("models") or []:
+        raw_models = row.get("models")
+        if not isinstance(raw_models, (list, tuple)):
+            continue
+        for raw_model in raw_models:
             model = str(raw_model).strip()
             if not model:
                 continue
@@ -489,7 +494,9 @@ def build_candidate_chain(
     Curated entries are never filtered (tier, the paid gate, and
     ``auto_exclude`` apply to discovery only — curation is consent).
     Discovered entries are ordered by ``TIER_ORDER`` (stable within a tier),
-    ``paid_metered`` auto entries require ``allow_paid_metered``, and
+    ``paid_metered`` auto entries require ``allow_paid_metered``, entries with
+    an active ``removed_from_discovery`` learned entry are excluded (curated
+    entries are kept regardless), and
     ``auto_exclude`` matches the exact ``provider/model`` string with the
     provider normalized. Capability and active-bench filtering is the walk's
     job (Task 4), not chain building. ``auto_rotate=False`` or an empty
@@ -513,6 +520,8 @@ def build_candidate_chain(
         if _provider_model_key(entry["provider"], entry["model"]) in excluded:
             continue
         view = bucket_view_for_entry(entry, config=config, learned=learned, now=now)
+        if view.removed_from_discovery:
+            continue
         if view.label == "paid_metered" and not auto_cfg.allow_paid_metered:
             continue
         ranked.append((tier_index.get(view.label, len(TIER_ORDER)), entry))
