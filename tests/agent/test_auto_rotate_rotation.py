@@ -1,0 +1,429 @@
+"""Auto-rotate rotation walk in the existing fallback paths (Task 4).
+
+Fake-provider turn simulation at the activation seam: ``resolve_provider_client``
+is stubbed per provider, each activated candidate is treated as either failing
+with a limit error (walk continues) or succeeding (turn completes), and the
+terminal ``_stamp_limit_reset`` line builder is exercised on the walked agent.
+Config is injected by patching ``hermes_cli.config.load_config``; learned state
+lives in the conftest-sandboxed HERMES_HOME.
+"""
+
+import time
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+from agent.error_classifier import FailoverReason
+from agent.model_limit_buckets import (
+    AutoRotateConfig,
+    BucketView,
+    LearnedEntry,
+    filter_rotation_views,
+    is_same_bucket_as_failed,
+    learned_entry_id,
+    make_bucket_id,
+    make_bucket_key,
+    save_learned_state,
+)
+from agent.models_dev import ModelCapabilities
+from run_agent import AIAgent
+
+NOW = time.time()
+
+
+def _mock_client(provider, model):
+    mock = MagicMock()
+    mock.base_url = f"https://{provider}.example/v1"
+    mock.api_key = "fb-key"
+    return mock
+
+
+def _make_agent(chain, *, provider="p0", model="m0"):
+    with (
+        patch("model_tools.get_tool_definitions", return_value=[]),
+        patch("model_tools.check_toolset_requirements", return_value={}),
+        patch("agent.process_bootstrap.OpenAI"),
+    ):
+        agent = AIAgent(
+            api_key="test-key",
+            base_url="https://openrouter.ai/api/v1",
+            quiet_mode=True,
+            skip_context_files=True,
+            skip_memory=True,
+            fallback_model=chain,
+        )
+    agent.client = MagicMock()
+    agent.provider = provider
+    agent.model = model
+    agent.base_url = "https://p0.example/v1"
+    agent.api_key = "test-key"
+    agent._fallback_chain = [dict(entry) for entry in chain]
+    agent._fallback_index = 0
+    agent._fallback_activated = False
+    return agent
+
+
+def _config(**fallback):
+    return {"fallback": fallback}
+
+
+class _Resolver:
+    """Stub ``resolve_provider_client`` recording every bind attempt."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, provider, model=None, raw_codex=False, **kwargs):
+        self.calls.append((provider, model))
+        return _mock_client(provider, model), model
+
+
+def _activate(agent, resolver, *, reason=FailoverReason.rate_limit, reset_at=None):
+    with patch(
+        "agent.auxiliary_client.resolve_provider_client", side_effect=resolver
+    ), patch("hermes_cli.model_normalize.normalize_model_for_provider", side_effect=lambda m, p: m):
+        return agent._try_activate_fallback(reason, reset_at=reset_at)
+
+
+def _simulate_turn(agent, resolver, failing, *, classified=None):
+    """Walk until a non-failing candidate activates or the chain exhausts."""
+    attempted = []
+    if classified is not None:
+        agent._auto_rotate_last_classified = classified
+    while len(attempted) < 10:
+        ok = _activate(agent, resolver)
+        if not ok:
+            return attempted, False
+        attempted.append((agent.provider, agent.model))
+        if (agent.provider, agent.model) not in failing:
+            return attempted, True
+    raise AssertionError("walk did not terminate")
+
+
+def _patch_config(monkeypatch, cfg):
+    monkeypatch.setattr("hermes_cli.config.load_config", lambda: cfg)
+
+
+def _view(provider, model, *, label="limited", curated=True, caps=None, benched_until=None, reset_at=None):
+    key = make_bucket_key(provider, model)
+    return BucketView(
+        key=key,
+        bucket_id=make_bucket_id(provider, "", ""),
+        label=label,
+        source="learned",
+        reset_at=reset_at,
+        benched_until=benched_until,
+        capabilities=caps if caps is not None else ModelCapabilities(supports_tools=True),
+        curated=curated,
+    )
+
+
+def test_terminal_only_after_every_bucket_tried(monkeypatch):
+    _patch_config(monkeypatch, _config())
+    chain = [
+        {"provider": "p1", "model": "m1"},
+        {"provider": "p1", "model": "m2"},  # same account bucket as p1/m1
+        {"provider": "p2", "model": "m1"},
+        {"provider": "p3", "model": "m1"},
+    ]
+    agent = _make_agent(chain)
+    resolver = _Resolver()
+    failing = {("p1", "m1"), ("p1", "m2"), ("p2", "m1"), ("p3", "m1")}
+    attempted, completed = _simulate_turn(agent, resolver, failing)
+    assert completed is False
+    assert attempted == [("p1", "m1"), ("p2", "m1"), ("p3", "m1")]
+    # Same-account sibling m2 was never even bound (bucket dedupe).
+    assert ("p1", "m2") not in resolver.calls
+
+
+def test_success_last_in_order_completes_turn(monkeypatch):
+    _patch_config(monkeypatch, _config())
+    chain = [
+        {"provider": "p1", "model": "m1"},
+        {"provider": "p2", "model": "m1"},
+        {"provider": "p3", "model": "m1"},
+    ]
+    agent = _make_agent(chain)
+    resolver = _Resolver()
+    attempted, completed = _simulate_turn(agent, resolver, {("p1", "m1"), ("p2", "m1")})
+    assert completed is True
+    assert attempted == [("p1", "m1"), ("p2", "m1"), ("p3", "m1")]
+
+
+def test_account_scope_failure_skips_same_bucket_siblings(monkeypatch):
+    _patch_config(monkeypatch, _config())
+    chain = [
+        {"provider": "p1", "model": "m2"},
+        {"provider": "p2", "model": "m1"},
+    ]
+    agent = _make_agent(chain, provider="p1", model="m1")
+    resolver = _Resolver()
+    classified = SimpleNamespace(
+        reason=FailoverReason.rate_limit, error_context={"quota_exhausted": True}
+    )
+    attempted, _ = _simulate_turn(agent, resolver, {("p2", "m1")}, classified=classified)
+    assert attempted == [("p2", "m1")]
+    assert ("p1", "m2") not in resolver.calls
+    # The pinned scope source agrees: account scope => same bucket.
+    failed = _view("p1", "m1")
+    assert is_same_bucket_as_failed(_view("p1", "m2"), failed, "per-account") is True
+    assert is_same_bucket_as_failed(_view("p1", "m2"), failed, "per-model") is False
+
+
+def test_model_scope_failure_keeps_siblings_eligible(monkeypatch):
+    _patch_config(monkeypatch, _config())
+    chain = [
+        {"provider": "p1", "model": "m2"},
+        {"provider": "p2", "model": "m1"},
+    ]
+    agent = _make_agent(chain, provider="p1", model="m1")
+    resolver = _Resolver()
+    classified = SimpleNamespace(reason=FailoverReason.rate_limit, error_context={})
+    attempted, completed = _simulate_turn(agent, resolver, set(), classified=classified)
+    assert completed is True
+    assert attempted == [("p1", "m2")]
+
+
+def _patch_views(monkeypatch, views):
+    by_key = {(v.key.provider, v.key.model): v for v in views}
+
+    def fake_bucket_view(entry, *, config, learned=None, curated=False, now=None):
+        view = by_key.get((entry.get("provider"), entry.get("model")))
+        if view is not None:
+            return view
+        return _view(entry.get("provider") or "", entry.get("model") or "")
+
+    monkeypatch.setattr("hermes_cli.fallback_config.bucket_view_for_entry", fake_bucket_view)
+
+
+def test_strict_before_degraded_and_degraded_notice_emitted(monkeypatch):
+    _patch_config(monkeypatch, _config())
+    degraded = _view("pdeg", "mdeg", caps=ModelCapabilities(supports_tools=False))
+    strict = _view("pstrict", "mstrict", caps=ModelCapabilities(supports_tools=True))
+    _patch_views(monkeypatch, [degraded, strict])
+    chain = [
+        {"provider": "pdeg", "model": "mdeg"},  # degraded first in chain order
+        {"provider": "pstrict", "model": "mstrict"},
+    ]
+    agent = _make_agent(chain)
+    notices = []
+    agent.status_callback = lambda kind, text: notices.append(str(text))
+    resolver = _Resolver()
+    attempted, completed = _simulate_turn(agent, resolver, {("pstrict", "mstrict")})
+    assert completed is True
+    assert attempted == [("pstrict", "mstrict"), ("pdeg", "mdeg")]
+    degraded_notices = [n for n in notices if "reduced capability" in n]
+    assert len(degraded_notices) == 1
+    assert "pdeg/mdeg" in degraded_notices[0]
+
+
+def test_degraded_never_chosen_while_strict_remains(monkeypatch):
+    _patch_config(monkeypatch, _config())
+    degraded = _view("pdeg", "mdeg", caps=ModelCapabilities(supports_tools=False))
+    strict = _view("pstrict", "mstrict", caps=ModelCapabilities(supports_tools=True))
+    _patch_views(monkeypatch, [degraded, strict])
+    chain = [
+        {"provider": "pdeg", "model": "mdeg"},
+        {"provider": "pstrict", "model": "mstrict"},
+    ]
+    agent = _make_agent(chain)
+    resolver = _Resolver()
+    attempted, completed = _simulate_turn(agent, resolver, set())
+    assert completed is True
+    assert attempted == [("pstrict", "mstrict")]
+    assert resolver.calls == [("pstrict", "mstrict")]
+
+
+def test_tried_set_bounds_walk_at_each_bucket_once(monkeypatch):
+    _patch_config(monkeypatch, _config())
+    chain = [
+        {"provider": "p1", "model": "m1"},
+        {"provider": "p1", "model": "m2"},
+        {"provider": "p1", "model": "m3"},
+        {"provider": "p2", "model": "m1"},
+    ]
+    agent = _make_agent(chain)
+    resolver = _Resolver()
+    failing = {("p1", "m1"), ("p1", "m2"), ("p1", "m3"), ("p2", "m1")}
+    attempted, completed = _simulate_turn(agent, resolver, failing)
+    assert completed is False
+    assert attempted == [("p1", "m1"), ("p2", "m1")]
+    assert len(agent._auto_rotate_tried_bucket_ids) == 2
+
+
+def test_max_rotations_per_turn_caps_activations(monkeypatch):
+    _patch_config(monkeypatch, _config(max_rotations_per_turn=1))
+    chain = [
+        {"provider": "p1", "model": "m1"},
+        {"provider": "p2", "model": "m1"},
+        {"provider": "p3", "model": "m1"},
+    ]
+    agent = _make_agent(chain)
+    resolver = _Resolver()
+    assert _activate(agent, resolver) is True
+    assert agent._auto_rotate_activations == 1
+    assert _activate(agent, resolver) is False
+    assert agent._auto_rotate_activations == 1
+    assert resolver.calls == [("p1", "m1")]
+
+
+def test_zero_max_rotations_walks_until_exhaustion(monkeypatch):
+    _patch_config(monkeypatch, _config(max_rotations_per_turn=0))
+    chain = [
+        {"provider": "p1", "model": "m1"},
+        {"provider": "p2", "model": "m1"},
+        {"provider": "p3", "model": "m1"},
+    ]
+    agent = _make_agent(chain)
+    resolver = _Resolver()
+    failing = {("p1", "m1"), ("p2", "m1"), ("p3", "m1")}
+    attempted, completed = _simulate_turn(agent, resolver, failing)
+    assert completed is False
+    assert attempted == [("p1", "m1"), ("p2", "m1"), ("p3", "m1")]
+    assert agent._auto_rotate_activations == 3
+
+
+def test_terminal_message_lists_per_bucket_resets(monkeypatch):
+    _patch_config(monkeypatch, _config())
+    chain = [
+        {"provider": "p1", "model": "m1"},
+        {"provider": "p2", "model": "m1"},
+    ]
+    agent = _make_agent(chain)
+    resolver = _Resolver()
+    reset_at = NOW + 7200
+    with patch(
+        "agent.auxiliary_client.resolve_provider_client", side_effect=resolver
+    ), patch("hermes_cli.model_normalize.normalize_model_for_provider", side_effect=lambda m, p: m):
+        assert agent._try_activate_fallback(FailoverReason.rate_limit, reset_at=reset_at) is True
+        assert agent._try_activate_fallback(FailoverReason.rate_limit, reset_at=reset_at) is True
+        assert agent._try_activate_fallback(FailoverReason.rate_limit, reset_at=reset_at) is False
+
+    from agent.turn_recovery import _stamp_limit_reset
+
+    agent._extract_api_error_context = lambda error: {"reset_at": None}
+    classified = SimpleNamespace(reason=FailoverReason.rate_limit)
+    result = {"final_response": "terminal"}
+    _stamp_limit_reset(result, agent, Exception("429"), classified)
+    body = result["final_response"]
+    assert "p0/m0 — resets " in body
+    assert "p1/m1 — resets " in body
+    assert "p2/m1 — resets unknown" in body
+
+
+def test_pre_benched_buckets_never_called(monkeypatch):
+    _patch_config(monkeypatch, _config())
+    key = make_bucket_key("p2", "mbench")
+    entry = LearnedEntry(
+        key=key, label="limited", bench_scope="per-model", learned_at=NOW - 10,
+        reset_at=NOW + 3600, benched_until=NOW + 3600, window_expires_at=NOW + 3600,
+    )
+    save_learned_state({learned_entry_id(key, "per-model"): entry})
+    chain = [
+        {"provider": "p2", "model": "mbench"},
+        {"provider": "p1", "model": "m1"},
+    ]
+    agent = _make_agent(chain)
+    resolver = _Resolver()
+    attempted, completed = _simulate_turn(agent, resolver, set())
+    assert completed is True
+    assert attempted == [("p1", "m1")]
+    assert ("p2", "mbench") not in resolver.calls
+
+
+def test_probe_once_on_unknown_reached_and_never_on_paid(monkeypatch):
+    _patch_config(monkeypatch, _config())
+    probes = []
+
+    def fake_probe(agent, provider, model):
+        probes.append((provider, model))
+        return True
+
+    monkeypatch.setattr("agent.chat_completion_helpers._probe_auto_rotate_candidate", fake_probe)
+
+    # Unknown candidate reached twice (two agents, one learned window): one probe.
+    for _ in range(2):
+        agent = _make_agent([{"provider": "pu", "model": "mu"}])
+        resolver = _Resolver()
+        assert _activate(agent, resolver) is True
+    assert probes == [("pu", "mu")]
+
+    # Paid metered candidate: never probed.
+    probes.clear()
+    _patch_views(monkeypatch, [_view("pp", "mp", label="paid_metered")])
+    agent = _make_agent([{"provider": "pp", "model": "mp"}])
+    resolver = _Resolver()
+    assert _activate(agent, resolver) is True
+    assert probes == []
+
+
+def test_auto_rotate_false_is_legacy_no_probes(monkeypatch):
+    _patch_config(monkeypatch, _config(auto_rotate=False))
+    probes = []
+    monkeypatch.setattr(
+        "agent.chat_completion_helpers._probe_auto_rotate_candidate",
+        lambda agent, provider, model: probes.append((provider, model)) or True,
+    )
+    chain = [
+        {"provider": "p2", "model": "m1"},
+        {"provider": "p2", "model": "m2"},
+    ]
+    agent = _make_agent(chain)
+    resolver = _Resolver()
+    attempted, completed = _simulate_turn(agent, resolver, {("p2", "m1")})
+    assert completed is True
+    assert attempted == [("p2", "m1"), ("p2", "m2")]  # legacy: no bucket dedupe
+    assert probes == []
+    assert not getattr(agent, "_auto_rotate_tried_bucket_ids", None)
+
+
+def test_new_turn_after_restore_rewalks_chain(monkeypatch):
+    """Turn-start restore (index 0, primary route, no fallback active) resets
+    the per-turn tried-set so the next turn can walk the chain again."""
+    _patch_config(monkeypatch, _config())
+    chain = [{"provider": "p1", "model": "m1"}, {"provider": "p2", "model": "m1"}]
+    agent = _make_agent(chain)
+    resolver = _Resolver()
+    failing = {("p1", "m1"), ("p2", "m1")}
+    attempted, completed = _simulate_turn(agent, resolver, failing)
+    assert completed is False and attempted == [("p1", "m1"), ("p2", "m1")]
+    # Simulate turn-start restore_primary_runtime.
+    agent.provider, agent.model = "p0", "m0"
+    agent._fallback_index = 0
+    agent._fallback_activated = False
+    attempted2, completed2 = _simulate_turn(agent, resolver, set())
+    assert completed2 is True
+    assert attempted2 == [("p1", "m1")]
+
+
+def test_filter_rotation_views_pinned_order():
+    now = NOW
+    failed = _view("p1", "m1")
+    strict = _view("p2", "m1", caps=ModelCapabilities(supports_tools=True))
+    degraded = _view("p3", "m1", caps=ModelCapabilities(supports_tools=False))
+    views = [
+        _view("p1", "m2"),  # same bucket as failed (account scope)
+        _view("p4", "m1", benched_until=now + 60),  # benched
+        _view("p5", "m1", label="paid_metered", curated=False),  # paid gate
+        _view("p6", "m1", label="paid_metered", curated=True),  # curated paid honoured
+        _view("px", "m1"),  # already tried
+        degraded,
+        strict,
+    ]
+    out = filter_rotation_views(
+        views,
+        tried_bucket_ids={make_bucket_id("px", "", "")},
+        failed=failed,
+        failed_scope="per-account",
+        cfg=AutoRotateConfig(),
+        now=now,
+    )
+    assert [(v.key.provider, v.key.model) for v in out] == [
+        ("p6", "m1"), ("p2", "m1"), ("p3", "m1"),
+    ]
+    # Opted-in paid non-curated passes the gate.
+    out_paid = filter_rotation_views(
+        [_view("p5", "m1", label="paid_metered", curated=False)],
+        tried_bucket_ids=set(), failed=None, failed_scope=None,
+        cfg=AutoRotateConfig(allow_paid_metered=True), now=now,
+    )
+    assert [(v.key.provider, v.key.model) for v in out_paid] == [("p5", "m1")]

@@ -15,6 +15,7 @@ import json
 import logging
 import math
 import time
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -64,10 +65,12 @@ __all__ = [
     "apply_learning_transition",
     "capability_tier",
     "classify_candidate",
+    "filter_rotation_views",
     "fingerprint_credential",
     "infer_bench_scope",
     "infer_window_expiry",
     "is_benched",
+    "is_same_bucket_as_failed",
     "learned_entry_id",
     "learned_state_path",
     "learning_event_from_error",
@@ -499,6 +502,60 @@ def capability_tier(
     if context_tokens > 0 and (capabilities.context_window or 0) < context_tokens:
         return "degraded"
     return "strict"
+
+
+def is_same_bucket_as_failed(view: BucketView, failed: BucketView, failed_scope: BenchScope) -> bool:
+    """Same-bucket skip for an account/provider-scoped failure only.
+
+    ``per-account`` compares the bucket id (provider + base_url + credential
+    fingerprint); ``per-provider`` compares the provider alone (any route of
+    that provider shares the failed quota). ``per-model`` never skips siblings.
+    """
+    if failed_scope == "per-provider":
+        return (view.key.provider or "").strip().lower() == (failed.key.provider or "").strip().lower() and bool(
+            (view.key.provider or "").strip()
+        )
+    if failed_scope != "per-account":
+        return False
+    return bool(view.bucket_id) and view.bucket_id == failed.bucket_id
+
+
+def filter_rotation_views(
+    views: list[BucketView], *, tried_bucket_ids: AbstractSet[str],
+    failed: BucketView | None, failed_scope: BenchScope | None,
+    cfg: AutoRotateConfig, needs_vision: bool = False,
+    needs_reasoning: bool = False, context_tokens: int = 0,
+    now: float,
+) -> list[BucketView]:
+    """Rotation walk filters in pinned order, then strict before degraded.
+
+    (1) same-bucket-as-failed on account/provider scope, (2) unexpired bench,
+    (3) non-curated ``paid_metered`` unless opted in (curated entries are
+    consent and always honoured), (5) already-tried bucket ids. Survivors are
+    partitioned strict-capability first, stable within each pass.
+    """
+    kept: list[BucketView] = []
+    for view in views:
+        if failed is not None and failed_scope is not None and is_same_bucket_as_failed(view, failed, failed_scope):
+            continue
+        if is_benched(view, now):
+            continue
+        if view.label == "paid_metered" and not view.curated and not cfg.allow_paid_metered:
+            continue
+        if view.bucket_id in tried_bucket_ids:
+            continue
+        kept.append(view)
+    strict = [
+        v for v in kept
+        if capability_tier(v.capabilities, needs_vision=needs_vision,
+                           needs_reasoning=needs_reasoning, context_tokens=context_tokens) == "strict"
+    ]
+    degraded = [
+        v for v in kept
+        if capability_tier(v.capabilities, needs_vision=needs_vision,
+                           needs_reasoning=needs_reasoning, context_tokens=context_tokens) == "degraded"
+    ]
+    return strict + degraded
 
 
 def infer_window_expiry(

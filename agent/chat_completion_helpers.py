@@ -1966,30 +1966,262 @@ def _rescope_fallback_extra_body(agent, old_model: str, old_provider: str, old_b
         logger.debug("Failed to resolve extra_body for fallback %s; keeping current: %s", agent.model, _eb_err)
 
 
+_auto_rotate_probe_failure_logged = False
+_auto_rotate_walk_failure_logged = False
+
+
+def _probe_auto_rotate_candidate(agent, fb_provider: str, fb_model: str) -> bool:
+    """One minimal request on the just-bound candidate client, before the
+    activation commits (notice/return). Router facades (``moa``/``auto``) are
+    not probeable as single models, and a route with no probeable client is
+    inconclusive — both proceed and let bind/real call decide."""
+    if fb_provider in {"moa", "auto"}:
+        return True
+    from agent.model_limit_buckets import PROBE_MAX_OUTPUT_TOKENS
+
+    model = str(getattr(agent, "model", "") or fb_model)
+    ping = [{"role": "user", "content": "ping"}]
+    try:
+        client = getattr(agent, "client", None)
+        if client is not None and hasattr(client, "chat"):
+            client.chat.completions.create(model=model, messages=ping,
+                                           max_tokens=PROBE_MAX_OUTPUT_TOKENS)
+            return True
+        anthropic = getattr(agent, "_anthropic_client", None)
+        if anthropic is not None:
+            anthropic.messages.create(model=model, max_tokens=PROBE_MAX_OUTPUT_TOKENS,
+                                      messages=[{"role": "user", "content": "ping"}])
+            return True
+    except Exception:
+        return False
+    return True
+
+
+def _record_auto_rotate_probe_outcome(key, *, ok: bool, now: float) -> None:
+    """Persist a probe outcome PER-MODEL only.
+
+    ``record_probe_outcome`` finds entries per-model -> per-account, so a
+    bucket-wide entry would be overwritten (and its bench cleared) by a
+    probe_success for one model. Filtering the bucket entry out before the
+    transition and writing back only the per-model entry keeps sibling
+    benches intact; a probe success therefore also does not rehabilitate a
+    ``removed_from_discovery`` flag, which the per-model entry preserves.
+    """
+    global _auto_rotate_probe_failure_logged
+    try:
+        from dataclasses import replace
+
+        from agent.model_limit_buckets import (
+            learned_entry_id, load_learned_state, record_probe_outcome, save_learned_state,
+        )
+        entries = load_learned_state()
+        bucket_entry_id = learned_entry_id(key, "per-account")
+        scoped = {eid: entry for eid, entry in entries.items() if eid != bucket_entry_id}
+        updated = record_probe_outcome(scoped, key, ok=ok, now=now)
+        per_model_id = learned_entry_id(key, "per-model")
+        new_entry = updated.get(per_model_id)
+        if new_entry is None:
+            return
+        if new_entry.bench_scope != "per-model":
+            new_entry = replace(new_entry, bench_scope="per-model")
+        entries[per_model_id] = new_entry
+        save_learned_state(entries)
+    except Exception:
+        if not _auto_rotate_probe_failure_logged:
+            _auto_rotate_probe_failure_logged = True
+            logger.error("auto-rotate probe outcome recording failed; degrading to legacy routing",
+                         exc_info=True)
+
+
+def _record_auto_rotate_bucket(agent, bucket_id: str, provider: str, model: str, reset_at) -> None:
+    """One terminal-listing record per bucket (provider/model kept from the
+    first attempt, reset the latest stated value seen for the bucket)."""
+    records = getattr(agent, "_auto_rotate_bucket_records", None)
+    if records is None:
+        records = agent._auto_rotate_bucket_records = []
+    reset = float(reset_at) if isinstance(reset_at, (int, float)) and not isinstance(reset_at, bool) else None
+    for record in records:
+        if record.get("bucket_id") == bucket_id:
+            if reset is not None and (record.get("reset_at") is None or reset > record["reset_at"]):
+                record["reset_at"] = reset
+            return
+    records.append({
+        "bucket_id": bucket_id, "provider": str(provider or ""), "model": str(model or ""),
+        "reset_at": reset,
+    })
+
+
 def try_activate_fallback(agent, reason: FailoverReason | None = None, reset_at=None) -> bool:
     """Switch to the next fallback model/provider in the chain; False when exhausted. Swaps client,
     model slug and provider in place so the retry loop continues on the new backend; client
     construction goes through resolve_provider_client (no duplicated provider→key mappings)."""
+    global _auto_rotate_walk_failure_logged
     from agent.fallback_cooldown import (
         _arm_rate_limit_cooldown, _fallback_chain_exhausted, switch_deferred_by_reset,
     )
     from agent.fallback_notice import announce_fallback_switch, fallback_trigger_text
+    # Consume the eager site's classified stash once, here, so an early return
+    # below can never leak a stale scope into a later failure's walk.
+    _stashed_classified = getattr(agent, "_auto_rotate_last_classified", None)
+    if _stashed_classified is not None:
+        try:
+            delattr(agent, "_auto_rotate_last_classified")
+        except AttributeError:
+            pass
     if switch_deferred_by_reset(agent, reason, reset_at):
         return False
     cooldown_seconds = _arm_rate_limit_cooldown(agent, reason, reset_at=reset_at)
-    while True:
-        if agent._fallback_index >= len(agent._fallback_chain):
+    if agent._fallback_index >= len(agent._fallback_chain):
+        return _fallback_chain_exhausted(agent, reason)
+
+    # ── Auto-rotate walk preparation (auto_rotate=False ⇒ exact legacy loop) ──
+    auto = False
+    cfg = None
+    views_by_index: dict[int, Any] = {}
+    ordered_indices = list(range(agent._fallback_index, len(agent._fallback_chain)))
+    start_index = agent._fallback_index
+    consumed: set[int] = set()
+    try:
+        from hermes_cli.config import load_config
+
+        config_dict = load_config() or {}
+        from agent.model_limit_buckets import parse_auto_rotate_config
+
+        raw_cfg = config_dict.get("fallback")
+        if not isinstance(raw_cfg, dict) and any(
+            key in config_dict for key in ("auto_rotate", "allow_paid_metered", "max_rotations_per_turn", "auto_exclude")
+        ):
+            raw_cfg = config_dict
+        cfg = parse_auto_rotate_config(raw_cfg)
+        auto = bool(cfg.auto_rotate)
+    except Exception:
+        if not _auto_rotate_walk_failure_logged:
+            _auto_rotate_walk_failure_logged = True
+            logger.error("auto-rotate config unavailable; degrading to legacy fallback walk", exc_info=True)
+        auto = False
+
+    def _sync_fallback_index() -> None:
+        idx = start_index
+        while idx < len(agent._fallback_chain) and idx in consumed:
+            idx += 1
+        agent._fallback_index = idx
+
+    if auto:
+        if getattr(agent, "_auto_rotate_tried_bucket_ids", None) is None:
+            agent._auto_rotate_tried_bucket_ids = set()
+        if getattr(agent, "_auto_rotate_activations", None) is None:
+            agent._auto_rotate_activations = 0
+        if getattr(agent, "_auto_rotate_consumed_indices", None) is None:
+            agent._auto_rotate_consumed_indices = set()
+        consumed = agent._auto_rotate_consumed_indices
+        # Per-turn state reset: turn-start primary restore zeroes _fallback_index
+        # and clears _fallback_activated (and the live route is the primary again).
+        # A mid-turn call can also see index 0 (an untried degraded entry sits
+        # first), but then a fallback is activated and the route is not primary.
+        if start_index == 0 and agent._auto_rotate_tried_bucket_ids:
+            from agent.fallback_cooldown import _on_primary_route
+
+            if _on_primary_route(agent) or not getattr(agent, "_fallback_activated", False):
+                agent._auto_rotate_tried_bucket_ids.clear()
+                agent._auto_rotate_consumed_indices.clear()
+                agent._auto_rotate_activations = 0
+                if getattr(agent, "_auto_rotate_bucket_records", None) is not None:
+                    agent._auto_rotate_bucket_records = []
+        if cfg.max_rotations_per_turn > 0 and agent._auto_rotate_activations >= cfg.max_rotations_per_turn:
             return _fallback_chain_exhausted(agent, reason)
-        fb = agent._fallback_chain[agent._fallback_index]
-        agent._fallback_index += 1
+        try:
+            from agent.model_limit_buckets import (
+                infer_bench_scope, load_learned_state,
+            )
+            from hermes_cli.fallback_config import bucket_view_for_entry
+
+            now = time.time()
+            learned = load_learned_state()
+            # Failed route = the route live at entry; scope comes solely from
+            # infer_bench_scope over the stashed classified error (turn_recovery
+            # eager sites), else a synthesized verdict from reason/reset only.
+            if _stashed_classified is not None:
+                failed_classified = _stashed_classified
+            else:
+                failed_classified = SimpleNamespace(
+                    reason=reason,
+                    error_context={"reset_at": reset_at} if isinstance(reset_at, (int, float)) else {},
+                    status_code=None, message="",
+                )
+            failed_scope = infer_bench_scope(failed_classified)
+            failed_view = None
+            if str(getattr(agent, "provider", "") or "").strip() and str(getattr(agent, "model", "") or "").strip():
+                # base_url omitted on purpose: chain entries usually omit it too,
+                # while the agent's resolved base_url would never match them.
+                # An explicit candidate base_url is a distinct route bucket.
+                failed_view = bucket_view_for_entry(
+                    {"provider": agent.provider, "model": agent.model},
+                    config=config_dict, learned=learned, curated=False, now=now,
+                )
+                _record_auto_rotate_bucket(
+                    agent, failed_view.bucket_id, failed_view.key.provider, failed_view.key.model,
+                    reset_at if isinstance(reset_at, (int, float)) else failed_view.reset_at,
+                )
+            # shortcut: entries already in _fallback_chain are the curated chain
+            # (build_candidate_chain enforces the paid gate at discovery time;
+            # future non-curated entries must carry curated=False views here).
+            all_views = []
+            for idx in range(start_index, len(agent._fallback_chain)):
+                if idx in consumed:
+                    continue
+                view = bucket_view_for_entry(
+                    agent._fallback_chain[idx], config=config_dict, learned=learned,
+                    curated=True, now=now,
+                )
+                views_by_index[idx] = view
+                all_views.append(view)
+            # Persist account/provider-scope failures in the tried-set so the
+            # same-bucket skip survives synthesized per-model scopes on later calls.
+            if failed_view is not None and failed_scope == "per-account":
+                agent._auto_rotate_tried_bucket_ids.add(failed_view.bucket_id)
+            elif failed_view is not None and failed_scope == "per-provider":
+                for view in all_views:
+                    if view.key.provider.strip().lower() == failed_view.key.provider.strip().lower():
+                        agent._auto_rotate_tried_bucket_ids.add(view.bucket_id)
+
+            from agent.model_limit_buckets import filter_rotation_views
+
+            ordered_views = filter_rotation_views(
+                all_views,
+                tried_bucket_ids=agent._auto_rotate_tried_bucket_ids,
+                failed=failed_view, failed_scope=failed_scope, cfg=cfg, now=now,
+            )
+            index_by_view_id = {id(view): idx for idx, view in views_by_index.items()}
+            ordered_indices = [index_by_view_id[id(view)] for view in ordered_views]
+        except Exception:
+            if not _auto_rotate_walk_failure_logged:
+                _auto_rotate_walk_failure_logged = True
+                logger.error("auto-rotate walk preparation failed; degrading to legacy fallback walk",
+                             exc_info=True)
+            auto = False
+            ordered_indices = list(range(start_index, len(agent._fallback_chain)))
+
+    for fb_index in ordered_indices:
+        fb = agent._fallback_chain[fb_index]
+        if not auto:
+            agent._fallback_index = fb_index + 1
         fb_key = _fallback_entry_key(fb)
         if getattr(agent, "_unavailable_fallback_keys", None) is None:
             agent._unavailable_fallback_keys = set()
         unavailable = agent._unavailable_fallback_keys
         fb_provider = (fb.get("provider") or "").strip().lower()
         fb_model = (fb.get("model") or "").strip()
+        view = views_by_index.get(fb_index) if auto else None
         if _should_skip_fallback_candidate(agent, fb, fb_key, fb_provider, fb_model, unavailable):
+            if auto:
+                consumed.add(fb_index)
+                _sync_fallback_index()
             continue
+        if auto and view is not None:
+            agent._auto_rotate_tried_bucket_ids.add(view.bucket_id)
+            _record_auto_rotate_bucket(agent, view.bucket_id, fb_provider, fb_model, view.reset_at)
+            consumed.add(fb_index)
+            _sync_fallback_index()
 
         try:
             from agent.route_binding import bind_route_entry
@@ -2002,9 +2234,24 @@ def try_activate_fallback(agent, reason: FailoverReason | None = None, reset_at=
             fb_model = agent.model  # normalized by the binder
             rewrite_prompt_model_identity(agent, fb_model, fb_provider)
 
+            if auto and view is not None and view.label == "unknown" and fb_provider not in {"moa", "auto"}:
+                from agent.model_limit_buckets import load_learned_state, probe_due
+
+                probe_now = time.time()
+                if probe_due(view.key, load_learned_state(), probe_now):
+                    probe_ok = _probe_auto_rotate_candidate(agent, fb_provider, fb_model)
+                    _record_auto_rotate_probe_outcome(view.key, ok=bool(probe_ok), now=probe_now)
+                    if not probe_ok:
+                        continue
+
             notice = (
                 f"⚠️ Model fallback: {old_model} via {old_provider} could not respond "
                 f"({fallback_trigger_text(agent, reason)}); using {fb_model} via {fb_provider}.")
+            if auto and view is not None:
+                from agent.model_limit_buckets import capability_tier
+
+                if capability_tier(view.capabilities) == "degraded":
+                    notice += f" (reduced capability: {fb_provider}/{fb_model})"
             if cooldown_seconds is not None:
                 remaining = max(0, math.ceil(agent._rate_limited_until - hermes_time.deadline_clock()))
                 notice += f" Primary retry eligible in ~{remaining} s; recovery is not guaranteed."
@@ -2022,12 +2269,18 @@ def try_activate_fallback(agent, reason: FailoverReason | None = None, reset_at=
             from agent.native_compaction import resolve_native_compaction_capabilities
             agent.runtime_capabilities = resolve_native_compaction_capabilities(
                 model=agent.model, base_url=agent.base_url, provider=fb_provider, is_codex_backend=fb_provider == "openai-codex")
+            if auto:
+                agent._auto_rotate_activations += 1
+                _sync_fallback_index()
             return True
         except Exception as e:
             if fb_provider == "nous":
                 unavailable.add(fb_key)
             logger.error("Failed to activate fallback %s: %s", fb_model, e)
             continue  # try next in chain
+    if auto:
+        _sync_fallback_index()
+    return _fallback_chain_exhausted(agent, reason)
 
 
 # Keys outside the Chat Completions schema that strict gateways (Fireworks-backed OpenCode
