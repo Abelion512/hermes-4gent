@@ -693,7 +693,11 @@ def tried_candidate_key(key: BucketKey) -> tuple[str, str, str, str]:
 def auto_rotate_bucket_lines(agent: Any) -> list[str]:
     """One ``provider/model — resets <ISO8601|unknown>`` line per tried/benched
     bucket recorded by the auto-rotate walk; empty unless >1 bucket was walked."""
-    records = getattr(agent, "_auto_rotate_bucket_records", None) or []
+    records = getattr(agent, "_auto_rotate_bucket_records", None)
+    # Fake agents (and older snapshots) hand back a callable or a bare attribute
+    # here; only a real list of records can be listed.
+    if not isinstance(records, (list, tuple)):
+        return []
     seen: dict[str, dict[str, Any]] = {}
     for record in records:
         if isinstance(record, dict) and record.get("bucket_id"):

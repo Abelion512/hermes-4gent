@@ -215,7 +215,9 @@ def _record_auto_rotate_bucket(agent, bucket_id: str, provider: str, model: str,
     """One terminal-listing record per bucket (provider/model kept from the
     first attempt, reset the latest stated value seen for the bucket)."""
     records = getattr(agent, "_auto_rotate_bucket_records", None)
-    if records is None:
+    # Only a real record list can be appended to; a fake agent may expose a
+    # callable under this name (same guard as auto_rotate_bucket_lines).
+    if not isinstance(records, list):
         records = agent._auto_rotate_bucket_records = []
     reset = float(reset_at) if isinstance(reset_at, (int, float)) and not isinstance(reset_at, bool) else None
     for record in records:
