@@ -39,7 +39,7 @@ def _log_setup_failure_once(site: str, exc: BaseException) -> None:
     _setup_failure_logged.add(site)
     logger.error(
         "model-limit %s failed (%s: %s); degrading to legacy routing",
-        site, type(exc).__name__, exc, exc_info=True,
+        site, type(exc).__name__, exc,
     )
 
 
@@ -1128,7 +1128,7 @@ def _log_learning_failure(site: str, exc: BaseException) -> None:
     _learning_failure_logged.add(site)
     logger.error(
         "model-limit learning failed at %s (%s: %s); degrading to legacy routing",
-        site, type(exc).__name__, exc, exc_info=True,
+        site, type(exc).__name__, exc,
     )
 
 
