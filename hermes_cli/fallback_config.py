@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import time
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Mapping
 
@@ -244,23 +245,99 @@ def _parse_auto_rotate(config: dict[str, Any] | None) -> AutoRotateConfig:
     return parse_auto_rotate_config(raw)
 
 
+def _explicit_cost_values(entry: dict[str, Any]) -> list[float]:
+    """Numeric ``cost.input``/``cost.output`` values explicitly present on a catalog entry."""
+    cost = entry.get("cost")
+    if not isinstance(cost, dict):
+        return []
+    values: list[float] = []
+    for key in ("input", "output"):
+        raw = cost.get(key)
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            continue
+        values.append(float(raw))
+    return values
+
+
 def _catalog_label(
     provider: str, model: str, base_url: str, config: dict[str, Any] | None,
 ) -> str | None:
-    """Provisional catalog tier: local endpoint ``unlimited``, priced ``paid_metered``,
-    zero-price catalog entry ``limited``, no catalog knowledge ``None``."""
+    """Provisional catalog tier for a *verified* catalog hit only: local endpoint
+    ``unlimited``; explicit zero cost ``limited``; priced ``paid_metered``.
+
+    Gap-fill knowledge (`_default`/explicit overrides, builtin or declared
+    metadata merged over the unknown-model base in `get_model_info`) carries
+    no registry cost data and must never label a candidate — it returns
+    ``None`` (unknown), as do a catalog miss and an entry with no explicit
+    cost. The raw registry entry is read directly because `ModelInfo`
+    collapses absent cost and explicit zero cost to the same `0.0`.
+    """
     try:
         from agent.model_metadata import is_local_endpoint
         if base_url and is_local_endpoint(base_url):
             return "unlimited"
-        from agent.models_dev import get_model_info
-        info = get_model_info(provider, model, config=config)
+        from agent.models_dev import _find_model_entry, _get_provider_models
+        models = _get_provider_models(provider, allow_network=False, config=config)
+        entry = _find_model_entry(models, model, provider) if models is not None else None
     except Exception:
         logger.debug("catalog lookup unavailable for %s/%s", provider, model, exc_info=True)
         return None
-    if info is None:
+    if not isinstance(entry, dict):
         return None
-    return "paid_metered" if info.has_cost_data() else "limited"
+    costs = _explicit_cost_values(entry)
+    if not costs:
+        return None
+    return "paid_metered" if any(value > 0 for value in costs) else "limited"
+
+
+def _learned_applies(entry: LearnedEntry | None, now: float) -> bool:
+    """Mirrors `classify_candidate`'s learned applicability at *now*."""
+    if entry is None:
+        return False
+    if entry.window_expires_at is not None:
+        return now < entry.window_expires_at
+    return entry.benched_until is not None and entry.benched_until > now
+
+
+def _merge_learned_entries(
+    per_model: LearnedEntry | None, bucket: LearnedEntry | None, now: float | None,
+) -> LearnedEntry | None:
+    """One entry for classification: label precedence from the applicable entry,
+    bench/reset always the longest future constraint across both entries.
+
+    Primary (label/window) is the per-model entry when it applies, else the
+    bucket-wide entry when it applies, else the per-model entry — so an
+    expired per-model entry cannot shadow an active bucket bench, and a
+    short per-model bench cannot hide a longer bucket bench. `bench_scope`
+    follows whichever entry contributes the maximum `benched_until`.
+    """
+    if per_model is None:
+        return bucket
+    if bucket is None:
+        return per_model
+    now_value = time.time() if now is None else float(now)
+    if _learned_applies(per_model, now_value):
+        primary = per_model
+    elif _learned_applies(bucket, now_value):
+        primary = bucket
+    else:
+        primary = per_model
+    benched_until = max(
+        (e.benched_until for e in (per_model, bucket) if e.benched_until is not None),
+        default=None,
+    )
+    reset_at = max(
+        (e.reset_at for e in (per_model, bucket) if e.reset_at is not None),
+        default=None,
+    )
+    bench_entry = bucket if (
+        bucket.benched_until is not None
+        and (per_model.benched_until is None or bucket.benched_until > per_model.benched_until)
+    ) else per_model
+    bench_scope = bench_entry.bench_scope if bench_entry is not primary else primary.bench_scope
+    return replace(
+        primary, benched_until=benched_until, reset_at=reset_at, bench_scope=bench_scope,
+    )
 
 
 def bucket_view_for_entry(
@@ -270,11 +347,14 @@ def bucket_view_for_entry(
 ) -> BucketView:
     """The one classification path for a chain entry: pin > learned > catalog > unknown.
 
-    Learned lookup tries the per-model entry id, then the bucket-wide id, so a
-    per-account bench covers sibling models on the route. Catalog and
-    capability lookups are cache-only (``allow_network`` defaults False) and
-    degrade to ``None`` on any failure; the bench/label the turn walk needs
-    (Task 4) comes from this view alone, never from scope helpers re-run here.
+    Learned lookup merges the per-model and bucket-wide entries
+    (:func:`_merge_learned_entries`): label precedence from the applicable
+    entry, but the longest future bench/reset across both always surfaces,
+    so an expired or short per-model entry can never shadow a bucket bench.
+    Catalog and capability lookups are cache-only (``allow_network``
+    defaults False) and degrade to ``None`` on any failure; the bench/label
+    the turn walk needs (Task 4) comes from this view alone, never from
+    scope helpers re-run here.
     """
     from agent.model_limit_buckets import (
         classify_candidate, learned_entry_id, make_bucket_key, manual_pin_for,
@@ -289,9 +369,11 @@ def bucket_view_for_entry(
 
     learned_entry = None
     if learned:
-        learned_entry = learned.get(learned_entry_id(key, "per-model"))
-        if learned_entry is None:
-            learned_entry = learned.get(learned_entry_id(key, "per-account"))
+        learned_entry = _merge_learned_entries(
+            learned.get(learned_entry_id(key, "per-model")),
+            learned.get(learned_entry_id(key, "per-account")),
+            now,
+        )
 
     capabilities = None
     if provider and model:

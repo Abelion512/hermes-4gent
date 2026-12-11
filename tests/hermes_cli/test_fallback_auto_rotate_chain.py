@@ -13,6 +13,7 @@ from __future__ import annotations
 from agent.model_limit_buckets import (
     LearnedEntry,
     capability_tier,
+    is_benched,
     learned_entry_id,
     make_bucket_key,
 )
@@ -194,3 +195,96 @@ def test_discover_failure_degrades_to_empty(monkeypatch):
 
     monkeypatch.setattr(model_switch, "list_authenticated_providers", boom)
     assert discover_credentialed_candidates(_config()) == []
+
+
+def _learned_entry(provider, model, label, *, scope="per-model",
+                   window_expires_at, benched_until=None, reset_at=None):
+    return LearnedEntry(
+        key=make_bucket_key(provider, model),
+        label=label,
+        bench_scope=scope,
+        learned_at=NOW,
+        reset_at=reset_at,
+        benched_until=benched_until,
+        window_expires_at=window_expires_at,
+    )
+
+
+def _learned_pair(per_model, bucket):
+    entries = {}
+    if per_model is not None:
+        entries[learned_entry_id(per_model.key, "per-model")] = per_model
+    if bucket is not None:
+        entries[learned_entry_id(bucket.key, "per-account")] = bucket
+    return entries
+
+
+def test_gap_fill_default_override_stays_unknown():
+    # A `_default` override only gap-fills unknown models in models.dev; the
+    # resulting info carries no catalog cost data and must not label limited.
+    config = _config()
+    config["model_overrides"] = {"_default": {"context_window": 64000}}
+    view = bucket_view_for_entry({"provider": "p", "model": "m"}, config=config, now=NOW)
+    assert (view.label, view.source) == ("unknown", "unknown")
+
+
+def test_verified_zero_cost_catalog_entry_is_limited(monkeypatch):
+    from agent import models_dev
+
+    def fake_models(provider, **_kwargs):
+        return {"m": {"cost": {"input": 0, "output": 0}}}
+
+    monkeypatch.setattr(models_dev, "_get_provider_models", fake_models)
+    view = bucket_view_for_entry({"provider": "p", "model": "m"}, config=_config(), now=NOW)
+    assert (view.label, view.source) == ("limited", "catalog")
+
+
+def test_priced_catalog_entry_is_paid_metered(monkeypatch):
+    from agent import models_dev
+
+    def fake_models(provider, **_kwargs):
+        return {"m": {"cost": {"input": 1.0, "output": 0}}}
+
+    monkeypatch.setattr(models_dev, "_get_provider_models", fake_models)
+    view = bucket_view_for_entry({"provider": "p", "model": "m"}, config=_config(), now=NOW)
+    assert (view.label, view.source) == ("paid_metered", "catalog")
+
+
+def test_expired_per_model_entry_does_not_shadow_active_bucket_bench():
+    per_model = _learned_entry(
+        "p", "m", "limited", window_expires_at=NOW - 10,
+        benched_until=NOW - 5, reset_at=NOW - 5,
+    )
+    bucket = _learned_entry(
+        "p", "m", "limited", scope="per-account", window_expires_at=NOW + 3600,
+        benched_until=NOW + 3600, reset_at=NOW + 3600,
+    )
+    view = bucket_view_for_entry(
+        {"provider": "p", "model": "m"}, config=_config(),
+        learned=_learned_pair(per_model, bucket), now=NOW,
+    )
+    assert is_benched(view, NOW)
+    assert view.benched_until == NOW + 3600
+    assert view.reset_at == NOW + 3600
+    assert (view.label, view.source) == ("limited", "learned")
+
+
+def test_short_per_model_bench_does_not_shadow_longer_bucket_bench():
+    per_model = _learned_entry(
+        "p", "m", "unlimited", window_expires_at=NOW + 604800,
+        benched_until=NOW + 60, reset_at=NOW + 60,
+    )
+    bucket = _learned_entry(
+        "p", "m", "limited", scope="per-account", window_expires_at=NOW + 3600,
+        benched_until=NOW + 3600, reset_at=NOW + 3600,
+    )
+    view = bucket_view_for_entry(
+        {"provider": "p", "model": "m"}, config=_config(),
+        learned=_learned_pair(per_model, bucket), now=NOW,
+    )
+    # Label precedence stays with the applicable per-model entry…
+    assert (view.label, view.source) == ("unlimited", "learned")
+    # …but the longest future bench/reset is surfaced, never shadowed.
+    assert view.benched_until == NOW + 3600
+    assert view.reset_at == NOW + 3600
+    assert view.bench_scope == "per-account"
