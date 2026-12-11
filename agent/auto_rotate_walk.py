@@ -513,6 +513,13 @@ _AUTO_ROTATE_REASONS = frozenset({
 })
 
 
+def _is_wrapped_output_cap(classified: Any) -> bool:
+    """True when the classified error is an output-cap rejection (often wrapped as a 429)."""
+    from agent.model_limit_buckets import is_output_cap_rejection
+
+    return is_output_cap_rejection(classified)
+
+
 def _prepare_auto_rotate_walk(
     agent, *, reason, reset_at, stashed_classified, stashed_needs, start_index: int,
 ) -> _WalkPreparation:
@@ -529,6 +536,10 @@ def _prepare_auto_rotate_walk(
     # other non-limit failure keeps the legacy curated-chain walk — rotating providers cannot fix
     # a deterministic request shape, and a transient throttle is retried on the same route.
     if reason not in _AUTO_ROTATE_REASONS:
+        return prep
+    # A relay-wrapped output-cap 429 is a deterministic request-shape problem: the max_tokens
+    # clamp fixes it in one retry, and no other bucket changes the answer.
+    if _is_wrapped_output_cap(stashed_classified):
         return prep
     # A confirmed model lock empties the chain on purpose (the gateway builds a locked agent
     # with fallback_model=None). Discovery must not refill it: a locked session is served by

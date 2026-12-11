@@ -1169,12 +1169,30 @@ def _agent_bucket_key(agent: Any, classified: Any = None) -> BucketKey:
     )
 
 
+def is_output_cap_rejection(classified: Any) -> bool:
+    """True when a classified error is an output-cap rejection (frequently wrapped as a 429)."""
+    message = str(getattr(classified, "message", "") or "")
+    if not message:
+        return False
+    try:
+        from agent.model_metadata import is_output_cap_error, parse_available_output_tokens_from_error
+
+        return bool(is_output_cap_error(message)) or parse_available_output_tokens_from_error(message) is not None
+    except Exception:  # health: allow BLE001 -- a parse failure must not change learning
+        return False
+
+
 def record_learning_from_error(
     agent: Any, classified: Any, *, reset_at: float | None = None,
     headers_remaining: int | None = None,
 ) -> None:
     """Record a classified error into learned state; never raises into a turn."""
     try:
+        if is_output_cap_rejection(classified):
+            # An output-cap rejection often arrives wrapped as a 429. It says nothing about the
+            # bucket's quota, so it must not bench the route: the max_tokens clamp fixes the
+            # request in one retry on the same route.
+            return
         key = _agent_bucket_key(agent, classified)
         # Stash the classified error for the fallback walk's scope decision:
         # handle_api_error records learning before every recovery path, so this
