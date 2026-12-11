@@ -300,43 +300,40 @@ def _learned_applies(entry: LearnedEntry | None, now: float) -> bool:
 
 
 def _merge_learned_entries(
-    per_model: LearnedEntry | None, bucket: LearnedEntry | None, now: float | None,
+    entries: list[LearnedEntry | None], now: float | None,
 ) -> LearnedEntry | None:
-    """One entry for classification: label precedence from the applicable entry,
-    bench/reset always the longest future constraint across both entries.
+    """One entry for classification from precedence-ordered learned entries:
+    label precedence from the first applicable entry, bench/reset always the
+    longest future constraint across all entries.
 
-    Primary (label/window) is the per-model entry when it applies, else the
-    bucket-wide entry when it applies, else the per-model entry — so an
-    expired per-model entry cannot shadow an active bucket bench, and a
-    short per-model bench cannot hide a longer bucket bench. `bench_scope`
-    follows whichever entry contributes the maximum `benched_until`.
+    Primary (label/window) is the first applicable entry in the given order
+    (resolved per-model, bare per-model, resolved bucket, bare bucket), else
+    the first present — so an expired per-model entry cannot shadow an active
+    bucket bench, and a short per-model bench cannot hide a longer bucket
+    bench. `bench_scope` follows whichever entry contributes the maximum
+    `benched_until`.
     """
-    if per_model is None:
-        return bucket
-    if bucket is None:
-        return per_model
+    present = [entry for entry in entries if entry is not None]
+    if not present:
+        return None
+    if len(present) == 1:
+        return present[0]
     now_value = time.time() if now is None else float(now)
-    if _learned_applies(per_model, now_value):
-        primary = per_model
-    elif _learned_applies(bucket, now_value):
-        primary = bucket
-    else:
-        primary = per_model
+    primary = next((e for e in present if _learned_applies(e, now_value)), present[0])
     benched_until = max(
-        (e.benched_until for e in (per_model, bucket) if e.benched_until is not None),
+        (e.benched_until for e in present if e.benched_until is not None),
         default=None,
     )
     reset_at = max(
-        (e.reset_at for e in (per_model, bucket) if e.reset_at is not None),
+        (e.reset_at for e in present if e.reset_at is not None),
         default=None,
     )
-    bench_entry = bucket if (
-        bucket.benched_until is not None
-        and (per_model.benched_until is None or bucket.benched_until > per_model.benched_until)
-    ) else per_model
-    bench_scope = bench_entry.bench_scope if bench_entry is not primary else primary.bench_scope
+    bench_entry = (
+        max(present, key=lambda e: e.benched_until if e.benched_until is not None else float("-inf"))
+        if benched_until is not None else primary
+    )
     return replace(
-        primary, benched_until=benched_until, reset_at=reset_at, bench_scope=bench_scope,
+        primary, benched_until=benched_until, reset_at=reset_at, bench_scope=bench_entry.bench_scope,
     )
 
 
@@ -358,20 +355,30 @@ def bucket_view_for_entry(
     """
     from agent.model_limit_buckets import (
         classify_candidate, learned_entry_id, make_bucket_key, manual_pin_for,
+        resolve_candidate_bucket_key,
     )
 
     cfg = config if isinstance(config, dict) else {}
     safe_entry = entry if isinstance(entry, dict) else {}
     provider = str(safe_entry.get("provider") or "").strip()
     model = str(safe_entry.get("model") or "").strip()
-    base_url = _normalized_base_url(safe_entry.get("base_url"))
-    key = make_bucket_key(provider, model, base_url)
+    # One shared key builder (writes and views): resolves this entry's base_url
+    # and credential fingerprint pre-bind exactly as a live agent on this route
+    # would carry them. The bare (empty base/fingerprint) key is also consulted
+    # below so entries learned before resolution existed still merge.
+    key = resolve_candidate_bucket_key(safe_entry)
+    base_url = key.base_url
 
     learned_entry = None
     if learned:
+        bare_key = make_bucket_key(provider, model, "")
         learned_entry = _merge_learned_entries(
-            learned.get(learned_entry_id(key, "per-model")),
-            learned.get(learned_entry_id(key, "per-account")),
+            [
+                learned.get(learned_entry_id(key, "per-model")),
+                learned.get(learned_entry_id(bare_key, "per-model")),
+                learned.get(learned_entry_id(key, "per-account")),
+                learned.get(learned_entry_id(bare_key, "per-account")),
+            ],
             now,
         )
 

@@ -16,13 +16,10 @@ from agent.error_classifier import FailoverReason
 from agent.model_limit_buckets import (
     AutoRotateConfig,
     BucketView,
-    LearnedEntry,
     filter_rotation_views,
     is_same_bucket_as_failed,
-    learned_entry_id,
     make_bucket_id,
     make_bucket_key,
-    save_learned_state,
 )
 from agent.models_dev import ModelCapabilities
 from run_agent import AIAgent
@@ -101,6 +98,10 @@ def _simulate_turn(agent, resolver, failing, *, classified=None):
 
 def _patch_config(monkeypatch, cfg):
     monkeypatch.setattr("hermes_cli.config.load_config", lambda: cfg)
+    # Deterministic empty pool unless a test overrides discovery explicitly.
+    monkeypatch.setattr(
+        "hermes_cli.fallback_config.discover_credentialed_candidates", lambda config: []
+    )
 
 
 def _view(provider, model, *, label="limited", curated=True, caps=None, benched_until=None, reset_at=None):
@@ -155,12 +156,22 @@ def test_account_scope_failure_skips_same_bucket_siblings(monkeypatch):
         {"provider": "p1", "model": "m2"},
         {"provider": "p2", "model": "m1"},
     ]
+    chain[0] = {"provider": "p1", "model": "m2",
+                "base_url": "https://p1.example/v1", "api_key": "test-key"}
     agent = _make_agent(chain, provider="p1", model="m1")
+    agent.base_url = "https://p1.example/v1"
     resolver = _Resolver()
-    classified = SimpleNamespace(
-        reason=FailoverReason.rate_limit, error_context={"quota_exhausted": True}
+    # Real wiring: learning recording stashes the classified error for the walk
+    # and benches the whole account bucket under the fingerprinted key.
+    from agent.error_classifier import ClassifiedError
+    from agent.model_limit_buckets import record_learning_from_error
+
+    classified = ClassifiedError(
+        reason=FailoverReason.rate_limit, status_code=429,
+        error_context={"quota_exhausted": True, "reset_at": NOW + 3600},
     )
-    attempted, _ = _simulate_turn(agent, resolver, {("p2", "m1")}, classified=classified)
+    record_learning_from_error(agent, classified)
+    attempted, _ = _simulate_turn(agent, resolver, {("p2", "m1")})
     assert attempted == [("p2", "m1")]
     assert ("p1", "m2") not in resolver.calls
     # The pinned scope source agrees: account scope => same bucket.
@@ -263,7 +274,8 @@ def test_max_rotations_per_turn_caps_activations(monkeypatch):
     assert agent._auto_rotate_activations == 1
     assert _activate(agent, resolver) is False
     assert agent._auto_rotate_activations == 1
-    assert resolver.calls == [("p1", "m1")]
+    # Probe resolution + bind resolution for the single activation; no other bucket reached.
+    assert set(resolver.calls) == {("p1", "m1")}
 
 
 def test_zero_max_rotations_walks_until_exhaustion(monkeypatch):
@@ -311,15 +323,24 @@ def test_terminal_message_lists_per_bucket_resets(monkeypatch):
 
 
 def test_pre_benched_buckets_never_called(monkeypatch):
+    """Bench written through the REAL learning path (record_learning_from_error
+    on an agent with a real api_key, resolved base_url) must be visible to the
+    walk's candidate view and produce zero resolver calls for that bucket."""
     _patch_config(monkeypatch, _config())
-    key = make_bucket_key("p2", "mbench")
-    entry = LearnedEntry(
-        key=key, label="limited", bench_scope="per-model", learned_at=NOW - 10,
-        reset_at=NOW + 3600, benched_until=NOW + 3600, window_expires_at=NOW + 3600,
-    )
-    save_learned_state({learned_entry_id(key, "per-model"): entry})
+    from agent.error_classifier import ClassifiedError
+    from agent.model_limit_buckets import learned_state_path, record_learning_from_error
+
+    bench_agent = _make_agent([], provider="p2", model="mbench")
+    bench_agent.base_url = "https://p2.example/v1"
+    bench_agent.api_key = "secret-bench-key"
+    record_learning_from_error(bench_agent, ClassifiedError(
+        reason=FailoverReason.rate_limit, status_code=429,
+        error_context={"quota_exhausted": True, "reset_at": NOW + 3600},
+    ))
+    assert b"secret-bench-key" not in learned_state_path().read_bytes()
     chain = [
-        {"provider": "p2", "model": "mbench"},
+        {"provider": "p2", "model": "mbench",
+         "base_url": "https://p2.example/v1", "api_key": "secret-bench-key"},
         {"provider": "p1", "model": "m1"},
     ]
     agent = _make_agent(chain)
@@ -334,9 +355,9 @@ def test_probe_once_on_unknown_reached_and_never_on_paid(monkeypatch):
     _patch_config(monkeypatch, _config())
     probes = []
 
-    def fake_probe(agent, provider, model):
+    def fake_probe(entry, provider, model):
         probes.append((provider, model))
-        return True
+        return True, None, True
 
     monkeypatch.setattr("agent.chat_completion_helpers._probe_auto_rotate_candidate", fake_probe)
 
@@ -361,7 +382,7 @@ def test_auto_rotate_false_is_legacy_no_probes(monkeypatch):
     probes = []
     monkeypatch.setattr(
         "agent.chat_completion_helpers._probe_auto_rotate_candidate",
-        lambda agent, provider, model: probes.append((provider, model)) or True,
+        lambda entry, provider, model: probes.append((provider, model)) or (True, None, True),
     )
     chain = [
         {"provider": "p2", "model": "m1"},
@@ -427,3 +448,114 @@ def test_filter_rotation_views_pinned_order():
         cfg=AutoRotateConfig(allow_paid_metered=True), now=now,
     )
     assert [(v.key.provider, v.key.model) for v in out_paid] == [("p5", "m1")]
+
+
+def test_discovered_pool_installed_and_walked(monkeypatch):
+    """Real build_candidate_chain installation: a discovered-only bucket (not in
+    the curated chain) is appended once and walked after curated exhaustion."""
+    _patch_config(monkeypatch, _config())
+    monkeypatch.setattr(
+        "hermes_cli.fallback_config.discover_credentialed_candidates",
+        lambda config: [{"provider": "pdisc", "model": "mdisc"}],
+    )
+    agent = _make_agent([{"provider": "p1", "model": "m1"}])
+    resolver = _Resolver()
+    attempted, completed = _simulate_turn(agent, resolver, {("p1", "m1")})
+    assert completed is True
+    assert attempted == [("p1", "m1"), ("pdisc", "mdisc")]
+    assert {"provider": "pdisc", "model": "mdisc"} in agent._fallback_chain
+
+
+def test_discovered_paid_gated_but_curated_paid_walked(monkeypatch):
+    """Discovered paid_metered (pin) never enters the walk; a curated paid entry
+    is honoured under the same pin."""
+    cfg = {
+        "fallback": {},
+        "fallback_providers": [{"provider": "ppay", "model": "mpay"}],
+        "model_overrides": {
+            "ppay": {"mpay": {"limit_bucket": "paid_metered"}},
+            "pdisc2": {"mpaid2": {"limit_bucket": "paid_metered"}},
+        },
+    }
+    _patch_config(monkeypatch, cfg)
+    monkeypatch.setattr(
+        "hermes_cli.fallback_config.discover_credentialed_candidates",
+        lambda config: [{"provider": "pdisc2", "model": "mpaid2"}],
+    )
+    agent = _make_agent([{"provider": "ppay", "model": "mpay"}])
+    resolver = _Resolver()
+    attempted, completed = _simulate_turn(agent, resolver, set())
+    assert completed is True
+    assert attempted == [("ppay", "mpay")]
+    assert ("pdisc2", "mpaid2") not in resolver.calls
+
+
+def test_vision_need_orders_strict_before_degraded_walk(monkeypatch):
+    """Real bucket_view + real turn-need derivation: with native images on the
+    turn, the vision-capable candidate wins over a tools-only one appearing
+    first; without images, chain order stands."""
+    _patch_config(monkeypatch, _config())
+    caps = {
+        "mstrict": ModelCapabilities(supports_tools=True, supports_vision=True, context_window=400000),
+        "mdeg": ModelCapabilities(supports_tools=True, supports_vision=None, context_window=400000),
+    }
+    monkeypatch.setattr(
+        "agent.models_dev.get_model_capabilities",
+        lambda provider, model, config=None: caps.get(model),
+    )
+    from tools.vision_tools_history_budget import native_turn_images
+
+    image_message = [
+        {"type": "image_url", "image_url": {"url": "https://example.com/a.png"}},
+        {"type": "text", "text": "[Image attached: https://example.com/a.png]"},
+    ]
+    chain = [
+        {"provider": "pdeg", "model": "mdeg"},
+        {"provider": "pstrict", "model": "mstrict"},
+    ]
+    agent = _make_agent(chain)
+    notices = []
+    agent.status_callback = lambda kind, text: notices.append(str(text))
+    resolver = _Resolver()
+    with native_turn_images(image_message):
+        attempted, completed = _simulate_turn(agent, resolver, {("pstrict", "mstrict")})
+    assert completed is True
+    assert attempted == [("pstrict", "mstrict"), ("pdeg", "mdeg")]
+    assert any("reduced capability" in n and "pdeg/mdeg" in n for n in notices)
+
+    agent2 = _make_agent(chain)
+    resolver2 = _Resolver()
+    attempted2, completed2 = _simulate_turn(agent2, resolver2, set())
+    assert completed2 is True
+    assert attempted2 == [("pdeg", "mdeg")]
+
+
+class _ProbeResolver(_Resolver):
+    def __call__(self, provider, model=None, raw_codex=False, **kwargs):
+        mock = _mock_client(provider, model)
+        if provider == "pbad":
+            error = RuntimeError("429 probe")
+            error.status_code = 429
+            mock.chat.completions.create.side_effect = error
+        return mock, model
+
+
+def test_probe_failure_never_mutates_route(monkeypatch):
+    """Real probe (pre-bind): a probe-failing unknown candidate leaves the agent
+    route/client/identity untouched; exhaustion returns False on the primary."""
+    _patch_config(monkeypatch, _config())
+    agent = _make_agent([{"provider": "pbad", "model": "mbad"}])
+    resolver = _ProbeResolver()
+    assert _activate(agent, resolver) is False
+    assert (agent.provider, agent.model) == ("p0", "m0")
+    assert agent.base_url == "https://p0.example/v1"
+    assert getattr(agent, "_fallback_activated", False) is False
+
+    agent2 = _make_agent([
+        {"provider": "pbad", "model": "mbad"},
+        {"provider": "pgood", "model": "mgood"},
+    ])
+    resolver2 = _ProbeResolver()
+    attempted, completed = _simulate_turn(agent2, resolver2, set())
+    assert completed is True
+    assert attempted == [("pgood", "mgood")]

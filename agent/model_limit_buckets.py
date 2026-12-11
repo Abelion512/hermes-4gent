@@ -83,6 +83,7 @@ __all__ = [
     "record_learning_from_error",
     "record_learning_from_headers",
     "record_probe_outcome",
+    "resolve_candidate_bucket_key",
     "save_learned_state",
 ]
 
@@ -174,6 +175,69 @@ def make_bucket_key(
         base_url=_normalized_base_url(base_url),
         credential_fingerprint=credential_fingerprint or "",
     )
+
+
+# shortcut: runtime base/key are provider-level for bucket keying; model is
+# excluded from the cache key, upgrade if a provider resolves per-model bases.
+_candidate_runtime_cache: dict[tuple[str, str, str], dict[str, Any] | None] = {}
+
+
+def _resolve_candidate_runtime(entry: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Static runtime resolution for one entry (base_url + api_key), cached per
+    provider/explicit-base/explicit-key. Never installs left-core plugins."""
+    try:
+        from hermes_cli.fallback_config import fallback_entry_runtime_kwargs
+        kwargs = fallback_entry_runtime_kwargs(dict(entry))
+    except Exception:
+        return None
+    cache_key = (
+        str(kwargs.get("requested") or "").strip().lower(),
+        str(kwargs.get("explicit_base_url") or ""),
+        fingerprint_credential(str(kwargs.get("explicit_api_key") or "") or None),
+    )
+    if cache_key in _candidate_runtime_cache:
+        return _candidate_runtime_cache[cache_key]
+    runtime: dict[str, Any] | None = None
+    try:
+        from hermes_cli.left_core_migration import installs_held
+        from hermes_cli.runtime_provider import resolve_runtime_provider
+
+        with installs_held():
+            runtime = resolve_runtime_provider(**kwargs)
+    except Exception:
+        runtime = None
+    _candidate_runtime_cache[cache_key] = runtime
+    return runtime
+
+
+def resolve_candidate_bucket_key(entry: Mapping[str, Any], *, resolve_route: bool = True) -> BucketKey:
+    """THE bucket key for a chain entry — identical for learned writes and views.
+
+    Secret: the entry's own ``api_key``/``key_env``, else the statically resolved
+    runtime key. Base URL: the entry's, else the resolved runtime base. With
+    ``resolve_route=False`` the route is already resolved by the caller (a live
+    agent's route at failure time) and no runtime resolution runs.
+    """
+    safe = entry if isinstance(entry, Mapping) else {}
+    provider = str(safe.get("provider") or "").strip()
+    model = str(safe.get("model") or "").strip()
+    base_url = str(safe.get("base_url") or "")
+    secret: str | None = None
+    try:
+        from hermes_cli.fallback_config import resolve_entry_api_key
+
+        secret = resolve_entry_api_key(dict(safe))
+    except Exception:
+        secret = None
+    if resolve_route and provider and model and (not base_url.strip() or secret is None):
+        runtime = _resolve_candidate_runtime(safe)
+        if runtime:
+            if not base_url.strip():
+                base_url = str(runtime.get("base_url") or "")
+            runtime_key = runtime.get("api_key")
+            if secret is None and isinstance(runtime_key, str) and runtime_key:
+                secret = runtime_key
+    return make_bucket_key(provider, model, base_url, fingerprint_credential(secret))
 
 
 def learned_entry_id(key: BucketKey, bench_scope: BenchScope | None) -> str:
@@ -885,8 +949,11 @@ def _agent_bucket_key(agent: Any, classified: Any = None) -> BucketKey:
     model = str(getattr(agent, "model", "") or getattr(classified, "model", "") or "")
     base_url = str(getattr(agent, "base_url", "") or "")
     secret = getattr(agent, "api_key", None)
-    fingerprint = fingerprint_credential(secret if isinstance(secret, str) else None)
-    return make_bucket_key(provider, model, base_url, fingerprint)
+    return resolve_candidate_bucket_key(
+        {"provider": provider, "model": model, "base_url": base_url,
+         "api_key": secret if isinstance(secret, str) else None},
+        resolve_route=False,
+    )
 
 
 def record_learning_from_error(
@@ -896,6 +963,13 @@ def record_learning_from_error(
     """Record a classified error into learned state; never raises into a turn."""
     try:
         key = _agent_bucket_key(agent, classified)
+        # Stash the classified error for the fallback walk's scope decision:
+        # handle_api_error records learning before every recovery path, so this
+        # one stash covers eager, auth, settle and max-retries activation sites.
+        try:
+            agent._auto_rotate_last_classified = classified
+        except Exception:
+            logger.debug("auto-rotate classified stash failed", exc_info=True)
         event = learning_event_from_error(
             classified, key, reset_at=reset_at, headers_remaining=headers_remaining,
             now=time.time(),

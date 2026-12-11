@@ -1970,31 +1970,116 @@ _auto_rotate_probe_failure_logged = False
 _auto_rotate_walk_failure_logged = False
 
 
-def _probe_auto_rotate_candidate(agent, fb_provider: str, fb_model: str) -> bool:
-    """One minimal request on the just-bound candidate client, before the
-    activation commits (notice/return). Router facades (``moa``/``auto``) are
-    not probeable as single models, and a route with no probeable client is
-    inconclusive — both proceed and let bind/real call decide."""
+def _probe_auto_rotate_candidate(fb: dict, fb_provider: str, fb_model: str):
+    """One minimal request on a freshly resolved candidate client, BEFORE any
+    bind or identity rewrite — the agent route is untouched whatever the
+    outcome. Returns ``(usable, route, outcome)``: on success the resolved
+    route is handed back for the bind to reuse (one resolution per candidate).
+    Router facades (``moa``/``auto``) are not probeable as single models and
+    are inconclusive. Only a limit-classified probe failure benches/skips
+    (outcome False); transport/auth/config failures prove nothing about the
+    bucket (outcome None — caller records nothing, candidate binds, and the
+    real call with its pool-rotation/retry ladder decides)."""
     if fb_provider in {"moa", "auto"}:
-        return True
+        return True, None, None
     from agent.model_limit_buckets import PROBE_MAX_OUTPUT_TOKENS
+    from agent.route_binding import resolve_route_entry_client
 
-    model = str(getattr(agent, "model", "") or fb_model)
-    ping = [{"role": "user", "content": "ping"}]
     try:
-        client = getattr(agent, "client", None)
-        if client is not None and hasattr(client, "chat"):
-            client.chat.completions.create(model=model, messages=ping,
-                                           max_tokens=PROBE_MAX_OUTPUT_TOKENS)
-            return True
-        anthropic = getattr(agent, "_anthropic_client", None)
-        if anthropic is not None:
-            anthropic.messages.create(model=model, max_tokens=PROBE_MAX_OUTPUT_TOKENS,
-                                      messages=[{"role": "user", "content": "ping"}])
-            return True
+        # raw_codex=True (the bind's own resolution): every wire's client here
+        # exposes the chat-completions shim the probe create() uses.
+        route = resolve_route_entry_client(fb, fb_provider, fb_model, raw_codex=True)
     except Exception:
-        return False
-    return True
+        # Resolution itself failed — the bind would raise the same way; skip.
+        return False, None, None
+    try:
+        if route.client is None:
+            return False, None, None
+        if getattr(route.client, "chat", None) is None:
+            # No chat-completions surface to probe through (native-wire client):
+            # inconclusive — bind and let the real call decide.
+            return True, route, None
+        route.client.chat.completions.create(
+            model=route.model, messages=[{"role": "user", "content": "ping"}],
+            max_tokens=PROBE_MAX_OUTPUT_TOKENS)
+        return True, route, True
+    except Exception as exc:
+        try:
+            from agent.error_classifier import FailoverReason, classify_api_error
+
+            verdict = classify_api_error(exc, provider=fb_provider, model=fb_model)
+            if verdict.reason in {FailoverReason.rate_limit, FailoverReason.upstream_rate_limit,
+                                  FailoverReason.billing, FailoverReason.model_not_found}:
+                return False, None, False
+        except Exception:
+            pass
+        return True, None, None
+
+
+def _stash_auto_rotate_needs(agent, api_messages, approx_tokens) -> None:
+    """Record this turn's vision/context needs from the failing payload, for
+    the fallback walk's capability ordering. Called beside learning recording
+    in the classified-error handler; never raises into the turn."""
+    try:
+        vision = False
+        for message in api_messages or []:
+            if not isinstance(message, dict):
+                continue
+            content = message.get("content")
+            if isinstance(content, list):
+                for part in content:
+                    if isinstance(part, dict) and part.get("type") in {"image_url", "input_image"}:
+                        vision = True
+                        break
+            if vision:
+                break
+        tokens = int(approx_tokens) if isinstance(approx_tokens, (int, float)) and approx_tokens > 0 else 0
+        agent._auto_rotate_stashed_needs = (vision, tokens)
+    except Exception:
+        logger.debug("auto-rotate needs stash failed", exc_info=True)
+
+
+def _auto_rotate_turn_needs(agent, stashed_needs=None) -> tuple[bool, bool, int]:
+    """(needs_vision, needs_reasoning, context_tokens) for capability tiers.
+
+    Vision: stashed payload scan, else images natively attached to the active
+    user turn (contextvar). Reasoning: the agent's resolved reasoning config
+    is enabled. Context floor: stashed payload estimate, else the compressor's
+    last real prompt-token reading."""
+    vision = False
+    context_tokens = 0
+    if stashed_needs is not None:
+        try:
+            vision, context_tokens = bool(stashed_needs[0]), int(stashed_needs[1] or 0)
+        except Exception:
+            vision, context_tokens = False, 0
+    if not vision:
+        try:
+            from tools.vision_tools_history_budget import _native_turn_images
+
+            vision = bool(_native_turn_images.get())
+        except Exception:
+            vision = False
+    compressor = getattr(agent, "context_compressor", None)
+    if compressor is not None:
+        for attr in ("last_prompt_tokens", "last_real_prompt_tokens"):
+            value = getattr(compressor, attr, None)
+            if isinstance(value, (int, float)) and value > context_tokens:
+                context_tokens = int(value)
+    context_tokens = max(context_tokens, 0)
+    reasoning_config = getattr(agent, "reasoning_config", None)
+    needs_reasoning = bool(reasoning_config) and not (
+        isinstance(reasoning_config, dict) and reasoning_config.get("enabled") is False
+    )
+    return vision, needs_reasoning, context_tokens
+
+
+def _rotation_entry_identity(entry: dict) -> tuple[str, str, str]:
+    return (
+        str(entry.get("provider") or "").strip().lower(),
+        str(entry.get("model") or "").strip().lower(),
+        str(entry.get("base_url") or "").strip().rstrip("/").lower(),
+    )
 
 
 def _record_auto_rotate_probe_outcome(key, *, ok: bool, now: float) -> None:
@@ -2068,11 +2153,17 @@ def try_activate_fallback(agent, reason: FailoverReason | None = None, reset_at=
             delattr(agent, "_auto_rotate_last_classified")
         except AttributeError:
             pass
+    _stashed_needs = getattr(agent, "_auto_rotate_stashed_needs", None)
+    if _stashed_needs is not None:
+        try:
+            delattr(agent, "_auto_rotate_stashed_needs")
+        except AttributeError:
+            pass
+    needs_vision = needs_reasoning = False
+    turn_context_tokens = 0
     if switch_deferred_by_reset(agent, reason, reset_at):
         return False
     cooldown_seconds = _arm_rate_limit_cooldown(agent, reason, reset_at=reset_at)
-    if agent._fallback_index >= len(agent._fallback_chain):
-        return _fallback_chain_exhausted(agent, reason)
 
     # ── Auto-rotate walk preparation (auto_rotate=False ⇒ exact legacy loop) ──
     auto = False
@@ -2151,27 +2242,55 @@ def try_activate_fallback(agent, reason: FailoverReason | None = None, reset_at=
             failed_scope = infer_bench_scope(failed_classified)
             failed_view = None
             if str(getattr(agent, "provider", "") or "").strip() and str(getattr(agent, "model", "") or "").strip():
-                # base_url omitted on purpose: chain entries usually omit it too,
-                # while the agent's resolved base_url would never match them.
-                # An explicit candidate base_url is a distinct route bucket.
+                # The failed route's live resolved base_url/api_key — the same
+                # fields record_learning_from_error keys its bench under, so
+                # views, writes and this comparison share one namespace.
                 failed_view = bucket_view_for_entry(
-                    {"provider": agent.provider, "model": agent.model},
+                    {"provider": agent.provider, "model": agent.model,
+                     "base_url": str(getattr(agent, "base_url", "") or ""),
+                     "api_key": agent.api_key if isinstance(getattr(agent, "api_key", None), str) else None},
                     config=config_dict, learned=learned, curated=False, now=now,
                 )
                 _record_auto_rotate_bucket(
                     agent, failed_view.bucket_id, failed_view.key.provider, failed_view.key.model,
                     reset_at if isinstance(reset_at, (int, float)) else failed_view.reset_at,
                 )
-            # shortcut: entries already in _fallback_chain are the curated chain
-            # (build_candidate_chain enforces the paid gate at discovery time;
-            # future non-curated entries must carry curated=False views here).
+            # Install the discovered pool once per agent session: curated chain
+            # (config fallback_providers + whatever init installed) first, then
+            # build_candidate_chain's ranked discovered segment. Curated views
+            # keep curated=True (paid honoured); discovered get curated=False
+            # (paid gate live in the filter).
+            curated_ids = getattr(agent, "_auto_rotate_curated_entry_ids", None)
+            if not getattr(agent, "_auto_rotate_discovered_installed", False):
+                from hermes_cli.fallback_config import (
+                    build_candidate_chain, discover_credentialed_candidates, get_fallback_chain,
+                )
+
+                curated_ids = {_rotation_entry_identity(entry) for entry in agent._fallback_chain}
+                curated_ids.update(_rotation_entry_identity(entry) for entry in get_fallback_chain(config_dict))
+                built_chain = build_candidate_chain(
+                    config_dict, discover_credentialed_candidates(config_dict),
+                    learned=learned, now=now,
+                )
+                existing_ids = {_rotation_entry_identity(entry) for entry in agent._fallback_chain}
+                for entry in built_chain:
+                    identity = _rotation_entry_identity(entry)
+                    if identity not in existing_ids:
+                        agent._fallback_chain.append(entry)
+                        existing_ids.add(identity)
+                agent._auto_rotate_curated_entry_ids = curated_ids
+                agent._auto_rotate_discovered_installed = True
+            if curated_ids is None:
+                curated_ids = {_rotation_entry_identity(entry) for entry in agent._fallback_chain}
+            needs_vision, needs_reasoning, turn_context_tokens = _auto_rotate_turn_needs(agent, _stashed_needs)
             all_views = []
             for idx in range(start_index, len(agent._fallback_chain)):
                 if idx in consumed:
                     continue
                 view = bucket_view_for_entry(
                     agent._fallback_chain[idx], config=config_dict, learned=learned,
-                    curated=True, now=now,
+                    curated=_rotation_entry_identity(agent._fallback_chain[idx]) in curated_ids,
+                    now=now,
                 )
                 views_by_index[idx] = view
                 all_views.append(view)
@@ -2189,7 +2308,9 @@ def try_activate_fallback(agent, reason: FailoverReason | None = None, reset_at=
             ordered_views = filter_rotation_views(
                 all_views,
                 tried_bucket_ids=agent._auto_rotate_tried_bucket_ids,
-                failed=failed_view, failed_scope=failed_scope, cfg=cfg, now=now,
+                failed=failed_view, failed_scope=failed_scope, cfg=cfg,
+                needs_vision=needs_vision, needs_reasoning=needs_reasoning,
+                context_tokens=turn_context_tokens, now=now,
             )
             index_by_view_id = {id(view): idx for idx, view in views_by_index.items()}
             ordered_indices = [index_by_view_id[id(view)] for view in ordered_views]
@@ -2223,9 +2344,26 @@ def try_activate_fallback(agent, reason: FailoverReason | None = None, reset_at=
             consumed.add(fb_index)
             _sync_fallback_index()
 
+        # Probe pre-bind on a freshly resolved client: a failed probe leaves
+        # the agent route/client/prompt identity exactly as they were. A
+        # successful probe's route is reused for the bind (one resolution).
+        prefetched_route = None
+        if auto and view is not None and view.label == "unknown" and fb_provider not in {"moa", "auto"}:
+            from agent.model_limit_buckets import load_learned_state, probe_due
+
+            probe_now = time.time()
+            if probe_due(view.key, load_learned_state(), probe_now):
+                probe_ok, prefetched_route, probe_outcome = _probe_auto_rotate_candidate(
+                    fb, fb_provider, fb_model)
+                if probe_outcome is not None:
+                    _record_auto_rotate_probe_outcome(view.key, ok=bool(probe_outcome), now=probe_now)
+                if not probe_ok:
+                    continue
+
         try:
             from agent.route_binding import bind_route_entry
-            bound = bind_route_entry(agent, fb, fb_provider, fb_model)
+            bound = bind_route_entry(agent, fb, fb_provider, fb_model,
+                                     prefetched_route=prefetched_route)
             if bound is None:
                 logger.warning("Fallback to %s failed: provider not configured", fb_provider)
                 unavailable.add(fb_key)
@@ -2234,23 +2372,15 @@ def try_activate_fallback(agent, reason: FailoverReason | None = None, reset_at=
             fb_model = agent.model  # normalized by the binder
             rewrite_prompt_model_identity(agent, fb_model, fb_provider)
 
-            if auto and view is not None and view.label == "unknown" and fb_provider not in {"moa", "auto"}:
-                from agent.model_limit_buckets import load_learned_state, probe_due
-
-                probe_now = time.time()
-                if probe_due(view.key, load_learned_state(), probe_now):
-                    probe_ok = _probe_auto_rotate_candidate(agent, fb_provider, fb_model)
-                    _record_auto_rotate_probe_outcome(view.key, ok=bool(probe_ok), now=probe_now)
-                    if not probe_ok:
-                        continue
-
             notice = (
                 f"⚠️ Model fallback: {old_model} via {old_provider} could not respond "
                 f"({fallback_trigger_text(agent, reason)}); using {fb_model} via {fb_provider}.")
             if auto and view is not None:
                 from agent.model_limit_buckets import capability_tier
 
-                if capability_tier(view.capabilities) == "degraded":
+                if capability_tier(view.capabilities, needs_vision=needs_vision,
+                                   needs_reasoning=needs_reasoning,
+                                   context_tokens=turn_context_tokens) == "degraded":
                     notice += f" (reduced capability: {fb_provider}/{fb_model})"
             if cooldown_seconds is not None:
                 remaining = max(0, math.ceil(agent._rate_limited_until - hermes_time.deadline_clock()))
