@@ -223,10 +223,71 @@ def _list_cloud_machines_at_boot() -> None:
 
 
 @asynccontextmanager
+async def _bound_host_terminal_lifespan(app: FastAPI, overlay):
+    """Run ``host_terminal_lifespan(app)`` with *overlay* bound on both entry and exit."""
+    from contextlib import nullcontext
+
+    from hermes_cli.web_host_terminal_sessions import host_terminal_lifespan
+    from hermes_cli.web_server_surface import bind_listener_state
+
+    ctx = host_terminal_lifespan(app)
+    with (bind_listener_state(overlay) if overlay is not None else nullcontext()):
+        await ctx.__aenter__()
+    try:
+        yield
+    finally:
+        with (bind_listener_state(overlay) if overlay is not None else nullcontext()):
+            await ctx.__aexit__(None, None, None)
+
+
+_WEBAPP_GATEWAY_CONNECTIONS_LOCK = threading.Lock()
+_WEBAPP_GATEWAY_CONNECTIONS_REFS = 0
+
+
+@asynccontextmanager
+async def webapp_surface_lifespan(app: FastAPI, overlay=None):
+    """Per-listener resources for a Webapp listener (host terminals, saved-gateway watcher + SSH tunnels).
+
+    Entered by the Webapp listener itself so hot-enabling after boot starts them and stopping the
+    Webapp tears them down cleanly without touching gateway-shared resources (``PTY_REGISTRY``,
+    ``session_authority``, or the private ``session_api`` listener). Overlapping replacement
+    listeners reference-count ``gateway_connections_ssh.close_all`` so retiring an old listener
+    never disconnects the replacement's SSH tunnels until the last Webapp surface exits.
+    """
+    global _WEBAPP_GATEWAY_CONNECTIONS_REFS
+    from contextlib import AsyncExitStack, nullcontext
+
+    from hermes_cli.web_server_surface import bind_listener_state, policy
+
+    with (bind_listener_state(overlay) if overlay is not None else nullcontext()):
+        surface_policy = policy(app.state)
+    async with AsyncExitStack() as surface:
+        if surface_policy.host_terminal:
+            await surface.enter_async_context(_bound_host_terminal_lifespan(app, overlay))
+        if surface_policy.gateway_connections:
+            from hermes_cli import gateway_connections_ssh
+            from hermes_cli.gateway_connections_watch import watch_store
+
+            async def _release_gateway_connections() -> None:
+                global _WEBAPP_GATEWAY_CONNECTIONS_REFS
+                with _WEBAPP_GATEWAY_CONNECTIONS_LOCK:
+                    _WEBAPP_GATEWAY_CONNECTIONS_REFS = max(0, _WEBAPP_GATEWAY_CONNECTIONS_REFS - 1)
+                    should_close = _WEBAPP_GATEWAY_CONNECTIONS_REFS == 0
+                if should_close:
+                    await asyncio.to_thread(gateway_connections_ssh.close_all)
+
+            with _WEBAPP_GATEWAY_CONNECTIONS_LOCK:
+                _WEBAPP_GATEWAY_CONNECTIONS_REFS += 1
+            # Registered first so it runs last: the watcher stops, then if no replacement Webapp
+            # surface remains active, every SSH tunnel is closed, never orphaned.
+            surface.push_async_callback(_release_gateway_connections)
+            await surface.enter_async_context(watch_store())
+        yield
+
+
+@asynccontextmanager
 async def http_lifespan(app: FastAPI):
     """The gateway already owns schema, rooms, scheduler and model services."""
-    from contextlib import AsyncExitStack
-
     from hermes_cli.web_server import _dashboard_selftest_loop
     from hermes_cli.web_server_chat import PTY_REGISTRY
     from hermes_cli.web_server_surface import policy
@@ -244,17 +305,11 @@ async def http_lifespan(app: FastAPI):
     threading.Thread(target=contextvars.copy_context().run, args=(_list_cloud_machines_at_boot,),
                      name="cloud-list-at-boot", daemon=True).start()
     try:
-        async with AsyncExitStack() as surface:
-            if policy(app.state).host_terminal:
-                from hermes_cli.web_host_terminal_sessions import host_terminal_lifespan
-                await surface.enter_async_context(host_terminal_lifespan(app))
-            if policy(app.state).gateway_connections:
-                from hermes_cli import gateway_connections_ssh
-                from hermes_cli.gateway_connections_watch import watch_store
-                # Registered first so it runs last: the watcher stops, then every SSH tunnel this
-                # listener opened (and the remote serve it owns) is closed, never orphaned.
-                surface.push_async_callback(asyncio.to_thread, gateway_connections_ssh.close_all)
-                await surface.enter_async_context(watch_store())
+        surface_policy = policy(app.state)
+        if surface_policy.host_terminal or surface_policy.gateway_connections:
+            async with webapp_surface_lifespan(app):
+                yield
+        else:
             yield
     finally:
         for task in tasks:
