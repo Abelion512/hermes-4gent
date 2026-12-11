@@ -43,7 +43,7 @@ Each entry requires both `provider` and `model`. Entries missing either field (a
 
 Automatic rotation is **on by default** — you need zero YAML to get it. Configure your primary and a normal `fallback_providers` chain as above, and Hermes handles a limit itself.
 
-When a model reaches a limit, Hermes groups models that share the same provider limit into a *bucket* and walks to the next eligible bucket instead of stopping at the first failure. You only see a limit error after every eligible bucket has been tried. If a provider says when its limit resets, Hermes honours that time and rests the bucket until then. A model on an already-tried bucket is not called again in that walk.
+When a model reaches a limit, Hermes groups models that share the same provider limit into a *bucket* and walks to the next eligible bucket instead of stopping at the first failure. You only see a limit error after every eligible bucket has been tried, unless you set a per-turn rotation cap. If a provider says when its limit resets, Hermes honours that time and rests the bucket until then. A model on a bucket already tried for a whole-account limit is not called again in that walk; a single model's limit does not block its siblings.
 
 To turn it off, use the beginner toggle — CLI or dashboard — or set `fallback.auto_rotate: false` in `config.yaml`:
 
@@ -60,7 +60,7 @@ The dashboard exposes the same switch as `fallback.auto_rotate` ("Automatically 
 - `not yet known`
 - `paid — not used automatically`
 
-Paid metered models carry the last label and are not used automatically unless you opt in (see the advanced settings below). Hermes remembers what it learns about each model's limit in a disposable cache file, `cache/model_limit_buckets.json` in your Hermes home for the active profile. You never need to edit that file — it is only a cache, and Hermes rebuilds it. If Hermes learns the wrong label for a model, do not edit the cache: pin the correct bucket with `model_overrides.<provider>.<model>.limit_bucket` (see the advanced settings below).
+Paid metered models carry the last label and are not used automatically when discovered unless you opt in (see the advanced settings below). Hermes remembers what it learns about each model's limit in a disposable cache file, `cache/model_limit_buckets.json` in your Hermes home for the active profile. You never need to edit that file — it is only a cache, and Hermes rebuilds it. If Hermes learns the wrong label for a model, do not edit the cache: pin the correct bucket with `model_overrides.<provider>.<model>.limit_bucket` (see the advanced settings below).
 
 #### Advanced automatic-rotation settings
 
