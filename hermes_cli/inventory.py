@@ -7,8 +7,11 @@ import logging
 from contextvars import copy_context
 from dataclasses import dataclass, replace
 from threading import Lock, Thread, current_thread
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Mapping, Optional
 from datetime import UTC
+
+if TYPE_CHECKING:
+    from agent.model_limit_buckets import LearnedEntry
 
 _pricing_prewarm_lock = Lock()
 _pricing_prewarm_threads: dict[tuple[str, tuple[tuple[str, str], ...]], Thread] = {}
@@ -233,6 +236,7 @@ def build_model_options_payload(
         non_blocking_catalogs=not refresh,
     )
     _apply_limits(payload["providers"])
+    _apply_limit_buckets(payload["providers"])
     _apply_usage(payload["providers"])
     if not refresh:
         _prewarm_pricing_async(payload["providers"], current_provider=ctx.current_provider,
@@ -271,6 +275,55 @@ def _apply_limits(rows: list[dict]) -> None:
             row["limit"] = {"scope": "account", "resets_at": iso(state["resets_at"])}
         else:
             row["limit"] = {"scope": "models", "models": {m: iso(at) for m, at in state["models"].items()}}
+
+
+def _apply_limit_buckets(
+    rows: list[dict], *, config: dict | None = None,
+    learned: Mapping[str, LearnedEntry] | None = None, now: float | None = None,
+) -> None:
+    """Attach ``limit_buckets = {model: label}`` to each row via the one classification
+    path (pin > learned > catalog > unknown, unified bucket-key namespace). A row whose
+    classification fails gets ``unknown`` labels — the payload never fails."""
+    try:
+        from agent.model_limit_buckets import load_learned_state
+
+        learned_state = load_learned_state() if learned is None else learned
+    except Exception:  # health: allow BLE001 -- advisory labels; a failed read says unknown
+        logging.getLogger(__name__).debug("learned bucket state unavailable", exc_info=True)
+        learned_state = {}
+    if config is None:
+        try:
+            from hermes_cli.config import load_config_readonly
+
+            effective_config = load_config_readonly()
+        except Exception:  # health: allow BLE001 -- advisory labels; a failed read says unknown
+            logging.getLogger(__name__).debug("config for bucket labels unavailable", exc_info=True)
+            effective_config = {}
+    else:
+        effective_config = config
+    from hermes_cli.fallback_config import bucket_view_for_entry
+
+    for row in rows:
+        models = list(row.get("models") or [])
+        try:
+            slug = str(row.get("slug") or "")
+            base_url = str(row.get("api_url") or row.get("base_url") or "")
+            labels: dict[str, str] = {}
+            for model in models:
+                model_str = str(model)
+                if not slug or not model_str.strip():
+                    labels[model_str] = "unknown"
+                    continue
+                entry: dict = {"provider": slug, "model": model_str}
+                if base_url:
+                    entry["base_url"] = base_url
+                labels[model_str] = bucket_view_for_entry(
+                    entry, config=effective_config, learned=learned_state, now=now).label
+        except Exception:  # health: allow BLE001 -- per-row boundary; payload must never fail
+            logging.getLogger(__name__).debug(
+                "limit bucket read failed for %s", row.get("slug"), exc_info=True)
+            labels = {str(model): "unknown" for model in models}
+        row["limit_buckets"] = labels
 
 
 def _apply_usage(rows: list[dict]) -> None:
