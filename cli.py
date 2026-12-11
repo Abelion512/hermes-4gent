@@ -1776,6 +1776,14 @@ def main(
         python cli.py -w                         # Start in isolated git worktree
         python cli.py -w -q "Fix issue #123"     # Single query in worktree
     """
+    # Warm the model-registry cache off-thread: fallback discovery reads it cache-only, so a home
+    # that never opened the model picker would otherwise have no discovered candidates at all.
+    try:
+        from agent.models_dev import warm_models_dev_catalog
+        warm_models_dev_catalog()
+    except Exception:  # health: allow BLE001 -- warm-up must never break CLI startup
+        pass
+
     # UTF-8 stdio on Windows before any print (Rich box-drawing would UnicodeEncodeError on cp1252).
     with suppress(Exception):
         from hermes_cli.stdio import configure_windows_stdio

@@ -471,6 +471,21 @@ def _background_refresh_models_dev() -> None:
             _models_dev_refresh_in_flight = False
 
 
+def warm_models_dev_catalog() -> None:
+    """Kick one background registry refresh so cache-only readers have data.
+
+    Fallback discovery reads the registry cache-only (a turn must never open a
+    socket), so a home whose cache was never populated would discover no
+    candidates at all. This warms it off-thread at startup: fire-and-forget,
+    never blocks, never raises, and the existing in-flight guard plus failure
+    backoff keep it to one worker.
+    """
+    try:
+        _start_background_refresh_models_dev()
+    except Exception:  # health: allow BLE001 -- a warm-up failure must never break startup
+        logger.debug("models.dev catalog warm-up failed", exc_info=True)
+
+
 def _start_background_refresh_models_dev() -> None:
     """Start one daemon refresh worker if none is running and the failure backoff has elapsed."""
     global _models_dev_refresh_in_flight
