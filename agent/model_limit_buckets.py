@@ -271,6 +271,18 @@ def manual_pin_for(model_overrides: Any, provider: str, model: str) -> BucketLab
     return None
 
 
+def _valid_label(value: Any) -> BucketLabel | None:
+    if isinstance(value, str) and value in _BUCKET_LABELS:
+        return value  # type: ignore[return-value]
+    return None
+
+
+def _valid_bench_scope(value: Any) -> BenchScope | None:
+    if isinstance(value, str) and value in _BENCH_SCOPES:
+        return value  # type: ignore[return-value]
+    return None
+
+
 def _finite_number(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
@@ -295,11 +307,12 @@ def _entry_from_payload(raw: Any) -> LearnedEntry | None:
     fingerprint = _valid_identifier(raw.get("credential_fingerprint", ""), allow_empty=True)
     if provider is None or model is None or base_url is None or fingerprint is None:
         return None
-    label = raw.get("label")
-    if label not in _BUCKET_LABELS:
+    label = _valid_label(raw.get("label"))
+    if label is None:
         return None
-    bench_scope = raw.get("bench_scope")
-    if bench_scope is not None and bench_scope not in _BENCH_SCOPES:
+    raw_scope = raw.get("bench_scope")
+    bench_scope = _valid_bench_scope(raw_scope)
+    if raw_scope is not None and bench_scope is None:
         return None
     learned_at = _finite_number(raw.get("learned_at"))
     if learned_at is None:
@@ -315,8 +328,8 @@ def _entry_from_payload(raw: Any) -> LearnedEntry | None:
         return None
     return LearnedEntry(
         key=make_bucket_key(provider, model, base_url, fingerprint),
-        label=label,  # type: ignore[arg-type]
-        bench_scope=bench_scope,  # type: ignore[arg-type]
+        label=label,
+        bench_scope=bench_scope,
         learned_at=learned_at,
         reset_at=numbers["reset_at"],
         benched_until=numbers["benched_until"],
@@ -348,7 +361,7 @@ def load_learned_state(path: Path | None = None) -> dict[str, LearnedEntry]:
     target = Path(path) if path is not None else learned_state_path()
     try:
         text = target.read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return {}
     try:
         data = json.loads(text)
@@ -380,12 +393,6 @@ def save_learned_state(entries: Mapping[str, LearnedEntry], path: Path | None = 
             payload_entries[entry_id] = payload
     text = json.dumps({"entries": payload_entries}, indent=2, sort_keys=True) + "\n"
     atomic_write_text(target, text)
-
-
-def _valid_label(value: Any) -> BucketLabel | None:
-    if isinstance(value, str) and value in _BUCKET_LABELS:
-        return value  # type: ignore[return-value]
-    return None
 
 
 def classify_candidate(

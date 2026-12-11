@@ -154,6 +154,45 @@ def test_malformed_entries_skipped_individually(tmp_path):
     assert loaded == {good_id: good}
 
 
+def test_unhashable_label_and_scope_entries_skipped_sibling_survives(tmp_path):
+    path = tmp_path / "model_limit_buckets.json"
+    good_key = _key()
+    good = _learned(good_key)
+    good_id = learned_entry_id(good_key, good.bench_scope)
+    good_payload = {
+        "provider": "prov",
+        "model": "mod",
+        "base_url": "https://api.example.com",
+        "credential_fingerprint": "",
+        "label": "limited",
+        "bench_scope": "per-model",
+        "learned_at": NOW,
+        "reset_at": None,
+        "benched_until": None,
+        "window_expires_at": NOW + WEEK,
+        "last_probed_at": None,
+        "removed_from_discovery": False,
+    }
+    payload = {
+        "entries": {
+            good_id: good_payload,
+            "list-label": dict(good_payload, label=["limited"]),
+            "dict-label": dict(good_payload, label={"value": "limited"}),
+            "list-scope": dict(good_payload, bench_scope=["per-model"]),
+            "dict-scope": dict(good_payload, bench_scope={"value": "per-model"}),
+        }
+    }
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    assert load_learned_state(path) == {good_id: good}
+
+
+def test_non_utf8_state_file_discarded(tmp_path):
+    path = tmp_path / "model_limit_buckets.json"
+    path.write_bytes(b"\xff\xfe{not utf-8")
+    assert load_learned_state(path) == {}
+
+
 def test_state_round_trip_and_no_raw_secret_in_file(tmp_path):
     assert fingerprint_credential("sk-test-secret") == hashlib.sha256(
         b"sk-test-secret"
