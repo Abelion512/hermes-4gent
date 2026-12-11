@@ -476,6 +476,11 @@ def _prepare_auto_rotate_walk(
     )
     if not auto:
         return prep
+    # A confirmed model lock empties the chain on purpose (the gateway builds a locked agent
+    # with fallback_model=None). Discovery must not refill it: a locked session is served by
+    # its locked route or it fails, never by another provider.
+    if getattr(agent, "_fallback_locked", False):
+        return prep
     consumed, reset = _ensure_walk_state(agent, start_index)
     prep.consumed = consumed
     prep.auto = True
