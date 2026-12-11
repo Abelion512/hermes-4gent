@@ -209,7 +209,7 @@ def test_all_pre_benched_stops_without_futile_calls(monkeypatch):
     """Every bucket benched, end to end through the real retry loop: the
     breaker attempts the walk once, no candidate binds, the loop returns the
     existing terminal result (Task 4 machinery: exhausted copy +
-    `_stamp_limit_reset` reset line) and `perform_api_call` is never reached
+    `stamp_limit_reset` reset line) and `perform_api_call` is never reached
     — a benched bucket is never called before its reset."""
     _patch_config(monkeypatch, {"fallback": {}, **_PIN_P1})
     agent = _make_agent([{

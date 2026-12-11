@@ -33,8 +33,8 @@ from agent.message_sanitization import (
 from agent.thinking_timeout_guidance import build_thinking_timeout_guidance, is_thinking_timeout
 from agent.vision_message_prep import _provider_model_key
 from agent.turn_failure_copy import (
-    _NONRETRYABLE_LABELS, _REASON_EXTRA_LINES, CONTENT_POLICY_NEXT_STEPS, content_policy_copy, exhausted_copy, limit_reset_copy, nonretryable_copy,
-    provider_label_for, site_copy, stamp_failure,
+    _NONRETRYABLE_LABELS, _REASON_EXTRA_LINES, CONTENT_POLICY_NEXT_STEPS, content_policy_copy, exhausted_copy, nonretryable_copy,
+    provider_label_for, site_copy, stamp_failure, stamp_limit_reset,
 )
 from agent.route_verdicts import route_visit
 from agent.turn_retry_state import TurnRetryState
@@ -832,63 +832,6 @@ def _with_delivered_partial(final_response: str, error_summary: str, delivered: 
     return f"{_delivered}\n\n{final_response}", True
 
 
-def limit_reset_epoch(agent: Any, api_error: Exception) -> Optional[float]:
-    """Epoch seconds when the provider says its limit lifts (Retry-After header, ``resets_at`` /
-    ``retry_after`` body fields, "try again in N" text) — the same datum the backoff honours."""
-    from agent.credential_pool import _parse_absolute_timestamp
-
-    try:
-        return _parse_absolute_timestamp(agent._extract_api_error_context(api_error).get("reset_at"))
-    except Exception:  # advisory only — never break the error path
-        return None
-
-
-# Responses for other failures can still carry rate-limit headers; a reset time only explains a limit.
-_LIMIT_REASONS = frozenset({FailoverReason.rate_limit, FailoverReason.upstream_rate_limit, FailoverReason.billing})
-
-
-def _auto_rotate_bucket_lines(agent: Any) -> list[str]:
-    """One ``provider/model — resets <ISO8601|unknown>`` line per tried/benched
-    bucket recorded by the auto-rotate walk; empty unless >1 bucket was walked."""
-    records = getattr(agent, "_auto_rotate_bucket_records", None) or []
-    seen: dict[str, dict[str, Any]] = {}
-    for record in records:
-        if isinstance(record, dict) and record.get("bucket_id"):
-            seen.setdefault(str(record["bucket_id"]), record)
-    if len(seen) <= 1:
-        return []
-    lines = []
-    for record in seen.values():
-        reset_at = record.get("reset_at")
-        if isinstance(reset_at, (int, float)) and not isinstance(reset_at, bool):
-            from datetime import UTC, datetime
-
-            resets = datetime.fromtimestamp(float(reset_at), tz=UTC).isoformat()
-        else:
-            resets = "unknown"
-        lines.append(f"{record.get('provider', '')}/{record.get('model', '')} — resets {resets}")
-    return lines
-
-
-def _stamp_limit_reset(result: dict[str, Any], agent: Any, api_error: Exception, classified: Any) -> None:
-    """``failure_resets_at`` for structured clients (Desktop card: "Limit resets at HH:mm") and the
-    same sentence appended to the chat text every plain surface (CLI/TUI/gateway) renders (#98852).
-    An auto-rotate walk over >1 bucket additionally lists each walked bucket's reset; a single
-    bucket keeps the legacy message unchanged."""
-    if classified.reason not in _LIMIT_REASONS:
-        return
-    resets_at = limit_reset_epoch(agent, api_error)
-    bucket_lines = _auto_rotate_bucket_lines(agent)
-    if resets_at is None and not bucket_lines:
-        return
-    if resets_at is not None:
-        result["failure_resets_at"] = resets_at
-        if line := limit_reset_copy(resets_at):
-            result["final_response"] = f"{result['final_response']}\n\n{line}"
-    if bucket_lines:
-        result["final_response"] = f"{result['final_response']}\n\n" + "\n".join(bucket_lines)
-
-
 def _print_nonretryable_auth_guidance(
     agent: Any, classified: Any, *, status_code: Optional[int], provider: Any, base_url: Any, model: Any,
     api_error: Any = None,
@@ -1196,7 +1139,7 @@ def nonretryable_client_error_result(
     })
     if _keep_partial:
         result["partial"] = True
-    _stamp_limit_reset(result, agent, api_error, classified)
+    stamp_limit_reset(result, agent, api_error, classified)
     if _welcome_hint and (_kind := _welcome_surface_kind(classified)):
         # The card form: the desktop renders the sign-in as a button, so no "To sign in" tail.
         _stamp_free_tier(result, _kind,
@@ -1348,7 +1291,7 @@ def max_retries_exhausted_result(
         result["partial"] = True
     # A used-up free allowance is several limits at once: the soonest reset is no promise.
     if _free_tier_kind != "rate_limited":
-        _stamp_limit_reset(result, agent, api_error, classified)
+        stamp_limit_reset(result, agent, api_error, classified)
     if _free_tier_kind:
         _stamp_free_tier(result, _free_tier_kind, (
             _welcome_tier_guidance(classified, model=model, in_chat=True, door=False)

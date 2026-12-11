@@ -3,7 +3,7 @@
 Fake-provider turn simulation at the activation seam: ``resolve_provider_client``
 is stubbed per provider, each activated candidate is treated as either failing
 with a limit error (walk continues) or succeeding (turn completes), and the
-terminal ``_stamp_limit_reset`` line builder is exercised on the walked agent.
+terminal ``stamp_limit_reset`` line builder is exercised on the walked agent.
 Config is injected by patching ``hermes_cli.config.load_config``; learned state
 lives in the conftest-sandboxed HERMES_HOME.
 """
@@ -96,6 +96,23 @@ def _simulate_turn(agent, resolver, failing, *, classified=None):
     raise AssertionError("walk did not terminate")
 
 
+def _simulate_turn_account_scope(agent, resolver, failing):
+    """Walk where every failure is classified account-scoped (quota_exhausted)."""
+    attempted = []
+    while len(attempted) < 10:
+        agent._auto_rotate_last_classified = SimpleNamespace(
+            reason=FailoverReason.rate_limit, status_code=429,
+            error_context={"quota_exhausted": True},
+        )
+        ok = _activate(agent, resolver)
+        if not ok:
+            return attempted, False
+        attempted.append((agent.provider, agent.model))
+        if (agent.provider, agent.model) not in failing:
+            return attempted, True
+    raise AssertionError("walk did not terminate")
+
+
 def _patch_config(monkeypatch, cfg):
     monkeypatch.setattr("hermes_cli.config.load_config", lambda: cfg)
     # Deterministic empty pool unless a test overrides discovery explicitly.
@@ -118,7 +135,10 @@ def _view(provider, model, *, label="limited", curated=True, caps=None, benched_
     )
 
 
-def test_terminal_only_after_every_bucket_tried(monkeypatch):
+def test_terminal_only_after_every_candidate_tried_per_model_scope(monkeypatch):
+    # Renamed from test_terminal_only_after_every_bucket_tried: per-model
+    # failures bench only that model, so every candidate (not just one per
+    # bucket) is attempted before the terminal verdict.
     _patch_config(monkeypatch, _config())
     chain = [
         {"provider": "p1", "model": "m1"},
@@ -131,9 +151,7 @@ def test_terminal_only_after_every_bucket_tried(monkeypatch):
     failing = {("p1", "m1"), ("p1", "m2"), ("p2", "m1"), ("p3", "m1")}
     attempted, completed = _simulate_turn(agent, resolver, failing)
     assert completed is False
-    assert attempted == [("p1", "m1"), ("p2", "m1"), ("p3", "m1")]
-    # Same-account sibling m2 was never even bound (bucket dedupe).
-    assert ("p1", "m2") not in resolver.calls
+    assert attempted == [("p1", "m1"), ("p1", "m2"), ("p2", "m1"), ("p3", "m1")]
 
 
 def test_success_last_in_order_completes_turn(monkeypatch):
@@ -245,6 +263,10 @@ def test_degraded_never_chosen_while_strict_remains(monkeypatch):
 
 
 def test_tried_set_bounds_walk_at_each_bucket_once(monkeypatch):
+    # Account-scoped failures only: one attempt per bucket bounds the walk
+    # and the bucket tried-set records exactly those buckets. Per-model
+    # failures instead mark only the candidate (see
+    # test_per_model_failure_attempts_same_bucket_sibling_next).
     _patch_config(monkeypatch, _config())
     chain = [
         {"provider": "p1", "model": "m1"},
@@ -255,10 +277,32 @@ def test_tried_set_bounds_walk_at_each_bucket_once(monkeypatch):
     agent = _make_agent(chain)
     resolver = _Resolver()
     failing = {("p1", "m1"), ("p1", "m2"), ("p1", "m3"), ("p2", "m1")}
-    attempted, completed = _simulate_turn(agent, resolver, failing)
+    attempted, completed = _simulate_turn_account_scope(agent, resolver, failing)
     assert completed is False
     assert attempted == [("p1", "m1"), ("p2", "m1")]
-    assert len(agent._auto_rotate_tried_bucket_ids) == 2
+    # The p1 bucket (entry namespace, recorded at selection) is tried; the
+    # primary's own bucket is recorded too, hence no exact-count pin.
+    assert agent._auto_rotate_bucket_by_candidate[("p1", "m1")] in agent._auto_rotate_tried_bucket_ids
+
+
+def test_per_model_failure_attempts_same_bucket_sibling_next(monkeypatch):
+    _patch_config(monkeypatch, _config())
+    chain = [
+        {"provider": "p1", "model": "m1"},
+        {"provider": "p1", "model": "m2"},
+        {"provider": "p2", "model": "m1"},
+    ]
+    agent = _make_agent(chain)
+    resolver = _Resolver()
+    attempted, completed = _simulate_turn(agent, resolver, {("p1", "m1")})
+    assert completed is True
+    assert attempted == [("p1", "m1"), ("p1", "m2")]
+    # Candidate-level tried only: the shared bucket was never marked tried.
+    from agent.model_limit_buckets import make_bucket_id as _bucket_id
+    from agent.model_limit_buckets import tried_candidate_key
+
+    assert _bucket_id("p1", "", "") not in agent._auto_rotate_tried_bucket_ids
+    assert tried_candidate_key(make_bucket_key("p1", "m1")) in agent._auto_rotate_tried_candidate_keys
 
 
 def test_max_rotations_per_turn_caps_activations(monkeypatch):
@@ -310,7 +354,7 @@ def test_terminal_message_lists_per_bucket_resets(monkeypatch):
         assert agent._try_activate_fallback(FailoverReason.rate_limit, reset_at=reset_at) is True
         assert agent._try_activate_fallback(FailoverReason.rate_limit, reset_at=reset_at) is False
 
-    from agent.turn_recovery import _stamp_limit_reset
+    from agent.turn_failure_copy import stamp_limit_reset as _stamp_limit_reset
 
     agent._extract_api_error_context = lambda error: {"reset_at": None}
     classified = SimpleNamespace(reason=FailoverReason.rate_limit)
@@ -359,7 +403,7 @@ def test_probe_once_on_unknown_reached_and_never_on_paid(monkeypatch):
         probes.append((provider, model))
         return True, None, True
 
-    monkeypatch.setattr("agent.chat_completion_helpers._probe_auto_rotate_candidate", fake_probe)
+    monkeypatch.setattr("agent.auto_rotate_walk._probe_auto_rotate_candidate", fake_probe)
 
     # Unknown candidate reached twice (two agents, one learned window): one probe.
     for _ in range(2):
@@ -381,7 +425,7 @@ def test_auto_rotate_false_is_legacy_no_probes(monkeypatch):
     _patch_config(monkeypatch, _config(auto_rotate=False))
     probes = []
     monkeypatch.setattr(
-        "agent.chat_completion_helpers._probe_auto_rotate_candidate",
+        "agent.auto_rotate_walk._probe_auto_rotate_candidate",
         lambda entry, provider, model: probes.append((provider, model)) or (True, None, True),
     )
     chain = [
@@ -416,6 +460,52 @@ def test_new_turn_after_restore_rewalks_chain(monkeypatch):
     assert attempted2 == [("p1", "m1")]
 
 
+def test_turn_start_reset_clears_stale_auto_rotate_stash():
+    agent = _make_agent([{"provider": "p1", "model": "m1"}])
+    agent._auto_rotate_last_classified = SimpleNamespace(
+        reason=FailoverReason.rate_limit, error_context={"quota_exhausted": True},
+    )
+    agent._auto_rotate_stashed_needs = (True, 12345)
+    # Stub the unrelated per-turn collaborators _reset_per_turn_agent_state
+    # drives, then run the real turn-start reset.
+    agent._tool_guardrails = SimpleNamespace(reset_for_turn=lambda: None)
+    agent._memory_store = SimpleNamespace()
+    agent.api_mode = "chat_completions"
+    agent._cleanup_dead_connections = lambda: False
+    agent._compression_warning = None
+    agent.max_iterations = 10
+    from agent.turn_context import _reset_per_turn_agent_state
+
+    _reset_per_turn_agent_state(agent)
+    assert getattr(agent, "_auto_rotate_last_classified", None) is None
+    assert getattr(agent, "_auto_rotate_stashed_needs", None) is None
+
+
+def test_walk_reset_discards_stale_stash_from_prior_turn(monkeypatch):
+    """Leftover per-turn state (tried buckets) plus a stale account-scoped
+    stash at a fresh walk (index 0, primary route) must reset: the walk
+    synthesizes scope from the current reason (per-model), so the
+    same-bucket sibling stays eligible instead of inheriting the stale
+    account scope."""
+    _patch_config(monkeypatch, _config())
+    chain = [
+        {"provider": "p1", "model": "m2",
+         "base_url": "https://p1.example/v1", "api_key": "test-key"},
+        {"provider": "p2", "model": "m1"},
+    ]
+    agent = _make_agent(chain, provider="p1", model="m1")
+    agent.base_url = "https://p1.example/v1"
+    agent._auto_rotate_tried_bucket_ids = {"stale-bucket"}
+    agent._auto_rotate_last_classified = SimpleNamespace(
+        reason=FailoverReason.rate_limit, status_code=429,
+        error_context={"quota_exhausted": True},
+    )
+    resolver = _Resolver()
+    attempted, completed = _simulate_turn(agent, resolver, set())
+    assert completed is True
+    assert attempted == [("p1", "m2")]
+
+
 def test_filter_rotation_views_pinned_order():
     now = NOW
     failed = _view("p1", "m1")
@@ -448,6 +538,20 @@ def test_filter_rotation_views_pinned_order():
         cfg=AutoRotateConfig(allow_paid_metered=True), now=now,
     )
     assert [(v.key.provider, v.key.model) for v in out_paid] == [("p5", "m1")]
+
+    # Candidate-level tried excludes only that candidate; its same-bucket
+    # sibling (different model) stays eligible.
+    from agent.model_limit_buckets import tried_candidate_key
+
+    tried_view = _view("pc", "m1")
+    sibling_view = _view("pc", "m2")
+    out_candidate = filter_rotation_views(
+        [tried_view, sibling_view],
+        tried_bucket_ids=set(),
+        tried_candidate_keys={tried_candidate_key(tried_view.key)},
+        failed=None, failed_scope=None, cfg=AutoRotateConfig(), now=now,
+    )
+    assert [(v.key.provider, v.key.model) for v in out_candidate] == [("pc", "m2")]
 
 
 def test_discovered_pool_installed_and_walked(monkeypatch):
