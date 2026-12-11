@@ -12,9 +12,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import math
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, Mapping
@@ -23,6 +24,8 @@ from hermes_constants import get_hermes_home
 from utils import atomic_write_text
 
 from agent.models_dev import ModelCapabilities
+
+logger = logging.getLogger(__name__)
 
 BucketLabel = Literal["unlimited", "limited", "unknown", "paid_metered"]
 BenchScope = Literal["per-model", "per-account", "per-provider"]
@@ -55,19 +58,27 @@ __all__ = [
     "BucketLabel",
     "BucketView",
     "LearnedEntry",
+    "LearningEvent",
     "LearningKind",
     "LimitSource",
+    "apply_learning_transition",
     "classify_candidate",
     "fingerprint_credential",
+    "infer_bench_scope",
     "infer_window_expiry",
     "is_benched",
     "learned_entry_id",
     "learned_state_path",
+    "learning_event_from_error",
     "load_learned_state",
     "make_bucket_id",
     "make_bucket_key",
     "manual_pin_for",
     "parse_auto_rotate_config",
+    "probe_due",
+    "record_learning_from_error",
+    "record_learning_from_headers",
+    "record_probe_outcome",
     "save_learned_state",
 ]
 
@@ -104,6 +115,16 @@ class LearnedEntry:
     window_expires_at: float | None
     last_probed_at: float | None = None
     removed_from_discovery: bool = False
+
+
+@dataclass(frozen=True)
+class LearningEvent:
+    kind: LearningKind
+    key: BucketKey
+    now: float
+    reset_at: float | None = None
+    headers_remaining: int | None = None
+    window_hint: Literal["daily", "weekly"] | None = None
 
 
 @dataclass(frozen=True)
@@ -463,3 +484,382 @@ def infer_window_expiry(
     if hint == "weekly":
         return now + MAX_WINDOW_SECONDS
     return min(now + DEFAULT_INFERRED_WINDOW_SECONDS, now + MAX_WINDOW_SECONDS)
+
+
+# ── Learning transitions ─────────────────────────────────────────────────
+# Scope-aware runtime evidence -> learned entries. Every writer here sets
+# window expiry through ``infer_window_expiry`` (guessed windows capped at
+# ``MAX_WINDOW_SECONDS``; provider-stated resets honoured uncapped).
+
+_learning_failure_logged: set[str] = set()
+_HEADER_BUCKET_ATTRS = ("tokens_hour", "requests_hour", "tokens_min", "requests_min")
+_LIMIT_REASONS = frozenset({"rate_limit", "upstream_rate_limit", "billing", "model_not_found"})
+
+
+def _classified_reason(classified: Any) -> str:
+    reason = getattr(classified, "reason", None)
+    value = getattr(reason, "value", reason)
+    return str(value).strip().lower() if value is not None else ""
+
+
+def _classified_status(classified: Any) -> int | None:
+    raw = getattr(classified, "status_code", None)
+    if isinstance(raw, bool) or raw is None:
+        return None
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+def _error_context(classified: Any) -> dict[str, Any]:
+    ctx = getattr(classified, "error_context", None)
+    return ctx if isinstance(ctx, dict) else {}
+
+
+def _billing_unverified(classified: Any, ctx: Mapping[str, Any]) -> bool:
+    if bool(ctx.get("billing_unverified")):
+        return True
+    try:
+        return bool(getattr(classified, "billing_unverified", False))
+    except Exception:
+        return False
+
+
+def infer_bench_scope(classified: Any) -> BenchScope | None:
+    """Bench scope for a classified error, from classifier signals only.
+
+    ``usage_window`` (Nous 402) and the ``quota_exhausted`` context the
+    classifier stamps on account quota walls are account-scoped; an
+    aggregator ``upstream_rate_limit`` and ``model_not_found`` are per-model
+    (the routed key/model, never the upstream named in the body). An explicit
+    valid scope in the error context wins.
+    """
+    if classified is None:
+        return None
+    reason = _classified_reason(classified)
+    if reason not in _LIMIT_REASONS:
+        return None
+    ctx = _error_context(classified)
+    explicit = _valid_bench_scope(
+        ctx.get("bench_scope") or ctx.get("scope") or getattr(classified, "bench_scope", None)
+    )
+    if explicit is not None:
+        return explicit
+    if bool(ctx.get("usage_window")):
+        return "per-account"
+    if reason in {"model_not_found", "upstream_rate_limit"}:
+        return "per-model"
+    if reason == "rate_limit":
+        return "per-account" if bool(ctx.get("quota_exhausted")) else "per-model"
+    if bool(ctx.get("quota_exhausted")) and _classified_status(classified) != 402:
+        return "per-account"
+    return "per-model"
+
+
+def _event_reset_at(classified: Any, ctx: Mapping[str, Any], reset_at: float | None) -> float | None:
+    explicit = _finite_number(reset_at)
+    if explicit is not None:
+        return explicit
+    if reset_at is not None:
+        return None
+    return _finite_number(ctx.get("reset_at"))
+
+
+def _window_hint(classified: Any, ctx: Mapping[str, Any]) -> Literal["daily", "weekly"] | None:
+    raw = ctx.get("window_hint")
+    if isinstance(raw, str) and raw.strip() in ("daily", "weekly"):
+        return raw.strip()  # type: ignore[return-value]
+    message = str(getattr(classified, "message", "") or "").lower()
+    if "weekly" in message:
+        return "weekly"
+    if "daily" in message or "per day" in message:
+        return "daily"
+    return None
+
+
+def learning_event_from_error(
+    classified: Any, key: BucketKey, *, reset_at: float | None = None,
+    headers_remaining: int | None = None, now: float,
+) -> LearningEvent | None:
+    """Map a classified limit/availability error to a learning event (or None)."""
+    if classified is None or key is None:
+        return None
+    ctx = _error_context(classified)
+    reason = _classified_reason(classified)
+    kind: LearningKind | None = None
+    if bool(ctx.get("usage_window")) and reason in {"billing", "rate_limit", "unknown", ""}:
+        kind = "account_limit"
+    elif headers_remaining is not None and headers_remaining <= 0:
+        kind = "headers_exhausted"
+    elif reason == "model_not_found":
+        kind = "model_not_found"
+    elif reason == "upstream_rate_limit":
+        kind = "model_limit"
+    elif reason == "rate_limit":
+        kind = "account_limit" if infer_bench_scope(classified) in {"per-account", "per-provider"} else "model_limit"
+    elif reason == "billing":
+        if _billing_unverified(classified, ctx):
+            return None
+        if bool(ctx.get("quota_exhausted")) and _classified_status(classified) != 402:
+            kind = "account_limit"
+        else:
+            kind = "credit_billing_unknown"
+    else:
+        return None
+    return LearningEvent(
+        kind=kind, key=key, now=float(now),
+        reset_at=_event_reset_at(classified, ctx, reset_at),
+        headers_remaining=headers_remaining,
+        window_hint=_window_hint(classified, ctx),
+    )
+
+
+def _find_entry_with_id(
+    entries: Mapping[str, LearnedEntry], key: BucketKey, scope: BenchScope,
+) -> tuple[str | None, LearnedEntry | None]:
+    entry_id = learned_entry_id(key, scope)
+    if entry_id in entries:
+        return entry_id, entries[entry_id]
+    if scope == "per-model":
+        bucket_id = learned_entry_id(key, "per-account")
+        if bucket_id in entries:
+            return bucket_id, entries[bucket_id]
+    return None, None
+
+
+def _find_entry(
+    entries: Mapping[str, LearnedEntry], key: BucketKey, scope: BenchScope,
+) -> LearnedEntry | None:
+    return _find_entry_with_id(entries, key, scope)[1]
+
+
+def _transition_entry(event: LearningEvent, existing: LearnedEntry | None) -> LearnedEntry:
+    kind = event.kind
+    now = float(event.now)
+    scope: BenchScope = {
+        "model_limit": "per-model", "headers_exhausted": "per-model",
+        "account_limit": "per-account", "credit_billing_unknown": "per-model",
+        "model_not_found": "per-model", "probe_success": "per-model",
+        "probe_limit": "per-model",
+    }.get(kind, "per-model")  # type: ignore[assignment]
+    hint = event.window_hint
+    if kind == "model_not_found" and hint is None:
+        hint = "weekly"
+    expiry = infer_window_expiry(now, reset_at=event.reset_at, hint=hint)
+    if kind == "probe_success":
+        label = existing.label if existing is not None else "unknown"
+        bench_scope = existing.bench_scope if existing is not None and existing.bench_scope else scope
+        benched_until: float | None = None
+    elif kind == "probe_limit":
+        label = "paid_metered" if existing is not None and existing.label == "paid_metered" else "limited"
+        bench_scope = scope
+        benched_until = expiry
+    elif kind == "credit_billing_unknown":
+        label, bench_scope, benched_until = "paid_metered", scope, event.reset_at
+    elif kind == "model_not_found":
+        label = existing.label if existing is not None else "unknown"
+        bench_scope, benched_until = scope, expiry
+    else:
+        label, bench_scope, benched_until = "limited", scope, expiry
+    last_probed_at = now if kind in {"probe_success", "probe_limit"} else (
+        existing.last_probed_at if existing is not None else None
+    )
+    removed = True if kind == "model_not_found" else (
+        existing.removed_from_discovery if existing is not None else False
+    )
+    return LearnedEntry(
+        key=event.key, label=label, bench_scope=bench_scope, learned_at=now,
+        reset_at=event.reset_at, benched_until=benched_until,
+        window_expires_at=expiry, last_probed_at=last_probed_at,
+        removed_from_discovery=removed,
+    )
+
+
+def _sweep_bucket_siblings(
+    updated: dict[str, LearnedEntry], event: LearningEvent, bucket_entry: LearnedEntry,
+) -> None:
+    """An account-scope bench covers sibling entries already learned on the route.
+
+    Prior per-model ``paid_metered`` labels inside the bucket are demoted to
+    ``limited`` for the window (never permanently paid), and every sibling
+    entry is benched until the account expiry.
+    """
+    bucket_id = make_bucket_id(event.key.provider, event.key.base_url, event.key.credential_fingerprint)
+    bucket_entry_id = f"{bucket_id}:"
+    expiry = bucket_entry.window_expires_at or bucket_entry.benched_until
+    for entry_id, current in list(updated.items()):
+        if entry_id == bucket_entry_id or not entry_id.startswith(f"{bucket_id}:"):
+            continue
+        window = max(current.window_expires_at or 0.0, expiry or 0.0) or None
+        updated[entry_id] = replace(
+            current,
+            label="limited" if current.label == "paid_metered" else current.label,
+            reset_at=current.reset_at if current.reset_at is not None else event.reset_at,
+            benched_until=bucket_entry.benched_until,
+            window_expires_at=window,
+        )
+
+
+def apply_learning_transition(
+    entries: Mapping[str, LearnedEntry], event: LearningEvent,
+) -> dict[str, LearnedEntry]:
+    """Apply one learning event, returning a new entries mapping (input untouched)."""
+    updated = dict(entries)
+    if event.kind == "success_no_headers":
+        return updated
+    now = float(event.now)
+    if event.kind == "success_headers":
+        entry_id, existing = _find_entry_with_id(updated, event.key, "per-model")
+        if existing is None or entry_id is None:
+            return updated
+        if event.reset_at is not None:
+            expiry = infer_window_expiry(now, reset_at=event.reset_at, hint=event.window_hint)
+        elif existing.window_expires_at is not None:
+            expiry = existing.window_expires_at
+        else:
+            expiry = infer_window_expiry(now, hint=event.window_hint)
+        updated[entry_id] = replace(
+            existing,
+            reset_at=event.reset_at if event.reset_at is not None else existing.reset_at,
+            window_expires_at=expiry,
+        )
+        return updated
+    scope: BenchScope = "per-account" if event.kind == "account_limit" else "per-model"
+    existing = _find_entry(updated, event.key, scope)
+    entry = _transition_entry(event, existing)
+    updated[learned_entry_id(event.key, entry.bench_scope)] = entry
+    if event.kind == "account_limit":
+        _sweep_bucket_siblings(updated, event, entry)
+    return updated
+
+
+def probe_due(key: BucketKey, entries: Mapping[str, LearnedEntry], now: float) -> bool:
+    """True only for an ``unknown`` candidate not yet probed in its current window."""
+    now_value = float(now)
+    entry = _find_entry(entries, key, "per-model")
+    if entry is None:
+        return True
+    if entry.label != "unknown":
+        return False
+    if entry.benched_until is not None and entry.benched_until > now_value:
+        return False
+    if entry.last_probed_at is None:
+        return True
+    if entry.last_probed_at > now_value:
+        return False
+    if entry.window_expires_at is not None and now_value >= entry.window_expires_at:
+        return True
+    return False
+
+
+def record_probe_outcome(
+    entries: Mapping[str, LearnedEntry], key: BucketKey, *, ok: bool, now: float,
+) -> dict[str, LearnedEntry]:
+    event = LearningEvent(kind="probe_success" if ok else "probe_limit", key=key, now=float(now))
+    return apply_learning_transition(entries, event)
+
+
+def _log_learning_failure(site: str, exc: BaseException) -> None:
+    if site in _learning_failure_logged:
+        return
+    _learning_failure_logged.add(site)
+    logger.error(
+        "model-limit learning failed at %s (%s: %s); degrading to legacy routing",
+        site, type(exc).__name__, exc, exc_info=True,
+    )
+
+
+def _persist_learning_event(event: LearningEvent) -> None:
+    """Best-effort load/apply/save; failures log once per site and degrade."""
+    try:
+        entries = load_learned_state()
+    except Exception as exc:
+        _log_learning_failure("load_learned_state", exc)
+        return
+    try:
+        updated = apply_learning_transition(entries, event)
+    except Exception as exc:
+        _log_learning_failure("apply_learning_transition", exc)
+        return
+    if updated == entries:
+        return
+    try:
+        save_learned_state(updated)
+    except Exception as exc:
+        _log_learning_failure("save_learned_state", exc)
+        return
+
+
+def _agent_bucket_key(agent: Any, classified: Any = None) -> BucketKey:
+    provider = str(getattr(agent, "provider", "") or getattr(classified, "provider", "") or "")
+    model = str(getattr(agent, "model", "") or getattr(classified, "model", "") or "")
+    base_url = str(getattr(agent, "base_url", "") or "")
+    secret = getattr(agent, "api_key", None)
+    fingerprint = fingerprint_credential(secret if isinstance(secret, str) else None)
+    return make_bucket_key(provider, model, base_url, fingerprint)
+
+
+def record_learning_from_error(
+    agent: Any, classified: Any, *, reset_at: float | None = None,
+    headers_remaining: int | None = None,
+) -> None:
+    """Record a classified error into learned state; never raises into a turn."""
+    try:
+        key = _agent_bucket_key(agent, classified)
+        event = learning_event_from_error(
+            classified, key, reset_at=reset_at, headers_remaining=headers_remaining,
+            now=time.time(),
+        )
+    except Exception as exc:
+        _log_learning_failure("build_learning_event", exc)
+        return
+    if event is None:
+        return
+    _persist_learning_event(event)
+
+
+def _header_int(value: Any) -> int | None:
+    number = _finite_number(value)
+    return int(number) if number is not None else None
+
+
+def record_learning_from_headers(agent: Any, state: Any) -> None:
+    """Record successful-call rate-limit headers; no headers is a no-op.
+
+    A bucket with remaining hits 0 is a per-model ``headers_exhausted``
+    bench; otherwise ``success_headers`` only refreshes reset/window expiry
+    on an already-learned entry. Never learns ``unlimited``.
+    """
+    try:
+        buckets = [
+            bucket for attr in _HEADER_BUCKET_ATTRS
+            if (bucket := getattr(state, attr, None)) is not None
+            and (_header_int(getattr(bucket, "limit", None)) or 0) > 0
+        ]
+        if not buckets:
+            return
+        captured = _finite_number(getattr(state, "captured_at", None))
+        now = captured if captured is not None and captured > 0 else time.time()
+
+        def _reset_at(bucket: Any) -> float | None:
+            seconds = _finite_number(getattr(bucket, "reset_seconds", None))
+            return now + seconds if seconds is not None and seconds > 0 else None
+
+        exhausted = next((b for b in buckets if (_header_int(getattr(b, "remaining", None)) or 0) == 0), None)
+        if exhausted is not None:
+            event = LearningEvent(
+                kind="headers_exhausted", key=_agent_bucket_key(agent), now=now,
+                reset_at=_reset_at(exhausted), headers_remaining=0,
+            )
+        else:
+            resets = [value for b in buckets if (value := _reset_at(b)) is not None]
+            remaining = min(_header_int(getattr(b, "remaining", None)) or 0 for b in buckets)
+            event = LearningEvent(
+                kind="success_headers", key=_agent_bucket_key(agent), now=now,
+                reset_at=max(resets) if resets else None, headers_remaining=remaining,
+            )
+    except Exception as exc:
+        _log_learning_failure("build_headers_event", exc)
+        return
+    _persist_learning_event(event)

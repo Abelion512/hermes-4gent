@@ -14,6 +14,7 @@ from agent.model_limit_buckets import (
     LearnedEntry,
     classify_candidate,
     fingerprint_credential,
+    infer_window_expiry,
     is_benched,
     learned_entry_id,
     learned_state_path,
@@ -223,3 +224,15 @@ def test_profile_isolation_state_paths_differ(tmp_path):
     save_learned_state({learned_entry_id(key, entry.bench_scope): entry}, path_a)
     assert learned_entry_id(key, entry.bench_scope) in load_learned_state(path_a)
     assert load_learned_state(path_b) == {}
+
+
+def test_infer_window_expiry_hint_branches():
+    # Stated reset wins uncapped, even beyond the seven-day guess cap.
+    assert infer_window_expiry(NOW, reset_at=NOW + 30 * 86400) == NOW + 30 * 86400
+    # Weekly guess is exactly the cap; daily guess is the next UTC midnight.
+    assert infer_window_expiry(NOW, hint="weekly") == NOW + WEEK
+    daily = infer_window_expiry(NOW, hint="daily")
+    assert NOW < daily <= NOW + 86400
+    assert daily % 86400 == 0
+    # No hint defaults to one day, within the cap.
+    assert infer_window_expiry(NOW) == NOW + 86400
