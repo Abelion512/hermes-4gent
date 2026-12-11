@@ -620,3 +620,91 @@ def test_runtime_resolution_cache_key_captures_model_env_and_scope(monkeypatch):
         assert len(calls) == 4
     finally:
         reset_secret_scope(token)
+
+
+def test_runtime_resolution_reresolves_on_frozen_config_change(monkeypatch):
+    """Frozen-config dimension: inside frozen_runtime_config the resolution is
+    keyed to that frozen config; leaving it (or entering a different one) must
+    re-resolve, while the same frozen config hits the cache."""
+    from agent.model_limit_buckets import resolve_candidate_bucket_key
+    from hermes_cli.runtime_provider import frozen_runtime_config
+
+    calls = []
+
+    def fake_resolve(**kwargs):
+        calls.append(kwargs)
+        return {"provider": kwargs["requested"],
+                "base_url": "https://fake.example/v1", "api_key": "k"}
+
+    monkeypatch.setattr("hermes_cli.runtime_provider.resolve_runtime_provider", fake_resolve)
+    entry = {"provider": "fakeprov", "model": "m-a"}
+
+    with frozen_runtime_config({"providers": {"fakeprov": {"base_url": "https://frozen.example/v1"}}}):
+        resolve_candidate_bucket_key(entry)
+        resolve_candidate_bucket_key(entry)
+        assert len(calls) == 1  # same frozen config: cache hit
+
+    resolve_candidate_bucket_key(entry)  # frozen left: must re-resolve
+    assert len(calls) == 2
+
+    with frozen_runtime_config({"providers": {"fakeprov": {"base_url": "https://other.example/v1"}}}):
+        resolve_candidate_bucket_key(entry)
+        assert len(calls) == 3
+
+
+def test_frozen_config_view_key_reflects_new_config_credential(monkeypatch):
+    """Through the runtime path: a frozen config supplying the credential/base
+    produces a view key for THAT config; after leaving the frozen context the
+    key falls back instead of serving the frozen resolution from cache."""
+    from agent.model_limit_buckets import fingerprint_credential, resolve_candidate_bucket_key
+    from hermes_cli.runtime_provider import frozen_runtime_config
+
+    def fake_resolve(**kwargs):
+        from hermes_cli.runtime_provider import load_config
+
+        provider_cfg = (load_config().get("providers") or {}).get("fakeprov") or {}
+        return {"provider": kwargs["requested"],
+                "base_url": provider_cfg.get("base_url") or "https://live.example/v1",
+                "api_key": provider_cfg.get("api_key") or "live-key"}
+
+    monkeypatch.setattr("hermes_cli.runtime_provider.resolve_runtime_provider", fake_resolve)
+    entry = {"provider": "fakeprov", "model": "m-a"}
+
+    with frozen_runtime_config({"providers": {"fakeprov": {
+        "api_key": "frozen-key-1", "base_url": "https://frozen1.example/v1"}}}):
+        frozen_key = resolve_candidate_bucket_key(entry)
+    assert frozen_key.credential_fingerprint == fingerprint_credential("frozen-key-1")
+    assert frozen_key.base_url == "https://frozen1.example/v1"
+
+    live_key = resolve_candidate_bucket_key(entry)
+    assert live_key.credential_fingerprint == fingerprint_credential("live-key")
+    assert live_key.base_url == "https://live.example/v1"
+    assert live_key != frozen_key
+
+
+def test_runtime_resolution_reresolves_on_live_config_change(monkeypatch, tmp_path):
+    """Live config.yaml dimension: rewriting the profile config file (same home)
+    changes the load_config file signature and must re-resolve."""
+    from agent.model_limit_buckets import resolve_candidate_bucket_key
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    (tmp_path / "config.yaml").write_text("providers: {}\n")
+
+    calls = []
+
+    def fake_resolve(**kwargs):
+        calls.append(kwargs)
+        return {"provider": kwargs["requested"],
+                "base_url": "https://fake.example/v1", "api_key": "k"}
+
+    monkeypatch.setattr("hermes_cli.runtime_provider.resolve_runtime_provider", fake_resolve)
+    entry = {"provider": "fakeprov", "model": "m-a"}
+    resolve_candidate_bucket_key(entry)
+    resolve_candidate_bucket_key(entry)
+    assert len(calls) == 1
+
+    (tmp_path / "config.yaml").write_text(
+        "providers:\n  fakeprov:\n    base_url: https://changed.example/v1\n"
+    )
+    resolve_candidate_bucket_key(entry)
+    assert len(calls) == 2

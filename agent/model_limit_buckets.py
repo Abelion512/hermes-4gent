@@ -181,14 +181,59 @@ def make_bucket_key(
 _candidate_runtime_cache: dict[str, dict[str, Any] | None] = {}
 
 
+def _candidate_config_identity() -> str:
+    """Config dimension of the runtime identity, reusing load_config's own
+    invalidation machinery. Live config: the file-signature tuple from
+    ``_load_config_cache_sig`` (config + managed-file stats) — the same
+    signature whose mismatch makes `load_config` reload, so a cache hit here
+    can never outlive a config edit the loader would have honored. Worker
+    config snapshots (embedding hosts) digest by sorted-JSON hash. Frozen
+    runtime config (the contextvar every rung reads through the frozen-aware
+    delegate) digests by sorted-JSON sha256 — hash only, never logged or
+    stored raw, consistent with the no-secrets rule for persisted state."""
+    frozen_fp = ""
+    try:
+        from hermes_cli.runtime_provider import _FROZEN_RUNTIME_CONFIG
+
+        frozen = _FROZEN_RUNTIME_CONFIG.get()
+        if frozen is not None:
+            frozen_fp = hashlib.sha256(
+                json.dumps(frozen, sort_keys=True, default=str).encode("utf-8")
+            ).hexdigest()
+    except Exception:
+        frozen_fp = ""
+    try:
+        from hermes_cli.config import _load_config_cache_sig, _worker_config_snapshot, get_config_path
+
+        snapshot = _worker_config_snapshot()
+        if snapshot is not None:
+            live_fp = "worker:" + hashlib.sha256(
+                json.dumps(snapshot, sort_keys=True, default=str).encode("utf-8")
+            ).hexdigest()
+        else:
+            live_fp = repr(_load_config_cache_sig(get_config_path()))
+    except Exception:
+        try:
+            from hermes_cli.runtime_provider import load_config as _effective_load_config
+
+            live_fp = "cfg:" + hashlib.sha256(
+                json.dumps(_effective_load_config(), sort_keys=True, default=str).encode("utf-8")
+            ).hexdigest()
+        except Exception:
+            live_fp = "cfg:unavailable"
+    return f"{live_fp}\x1ffrozen:{frozen_fp}"
+
+
 def _candidate_runtime_identity(kwargs: Mapping[str, Any]) -> str:
     """Digest of every dimension runtime resolution depends on: requested
     provider, target model, explicit base/key, active Hermes home, profile
-    secret scope, process environment, and the credential files under home
-    (``auth.json`` pool/oauth state, ``.env``). Any in-process change to one
-    of them changes the digest, so a cached resolution can never diverge
-    from a later live-agent write key for the same logical route. Secrets
-    enter only as sha256 digests; raw values are never stored."""
+    secret scope, process environment, the credential files under home
+    (``auth.json`` pool/oauth state, ``.env``), and the effective config
+    (live file signature / worker snapshot + frozen runtime config — see
+    `_candidate_config_identity`). Any in-process change to one of them
+    changes the digest, so a cached resolution can never diverge from a
+    later live-agent write key for the same logical route. Secrets enter
+    only as sha256 digests; raw values are never stored."""
     home = ""
     file_state = ""
     try:
@@ -226,6 +271,7 @@ def _candidate_runtime_identity(kwargs: Mapping[str, Any]) -> str:
         scope_fp,
         env_fp,
         file_state,
+        _candidate_config_identity(),
     )
     return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()
 
