@@ -421,22 +421,26 @@ def discover_credentialed_candidates(config: dict[str, Any] | None) -> list[dict
     model_cfg = cfg.get("model") if isinstance(cfg.get("model"), dict) else {}
     catalog_cfg = cfg.get("model_catalog") if isinstance(cfg.get("model_catalog"), dict) else {}
     try:
+        from hermes_cli.model_catalog import offline_catalog_reads
         from hermes_cli.model_switch import list_authenticated_providers
-        rows = list_authenticated_providers(
-            current_provider=str(model_cfg.get("provider") or ""),
-            current_base_url=str(model_cfg.get("base_url") or ""),
-            current_model=str(model_cfg.get("default") or ""),
-            user_providers=cfg.get("providers") if isinstance(cfg.get("providers"), dict) else None,
-            custom_providers=(
-                cfg.get("custom_providers") if isinstance(cfg.get("custom_providers"), list) else None
-            ),
-            excluded_providers=(
-                catalog_cfg.get("excluded_providers")
-                if isinstance(catalog_cfg.get("excluded_providers"), list) else None
-            ),
-            probe_custom_providers=False,
-            non_blocking_catalogs=True,
-        )
+        # Discovery runs inside a turn's failure path: catalog reads stay on the local cache
+        # so enumerating credentialed providers never opens a socket (#PR140).
+        with offline_catalog_reads():
+                rows = list_authenticated_providers(
+                current_provider=str(model_cfg.get("provider") or ""),
+                current_base_url=str(model_cfg.get("base_url") or ""),
+                current_model=str(model_cfg.get("default") or ""),
+                user_providers=cfg.get("providers") if isinstance(cfg.get("providers"), dict) else None,
+                custom_providers=(
+                    cfg.get("custom_providers") if isinstance(cfg.get("custom_providers"), list) else None
+                ),
+                excluded_providers=(
+                    catalog_cfg.get("excluded_providers")
+                    if isinstance(catalog_cfg.get("excluded_providers"), list) else None
+                ),
+                probe_custom_providers=False,
+                non_blocking_catalogs=True,
+            )
     except Exception:
         if not _discover_failure_logged:
             _discover_failure_logged = True

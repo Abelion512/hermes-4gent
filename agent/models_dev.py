@@ -498,6 +498,15 @@ def fetch_models_dev(force_refresh: bool = False, *, allow_network: bool = True)
     ``force_refresh=True`` bypasses the cache fast paths and the backoff, falling back to cached data
     only if the call fails. ``allow_network=False`` returns any memory/disk cache and never makes a request."""
     global _models_dev_cache, _models_dev_cache_time, _models_dev_retry_after
+    if allow_network:
+        # A caller inside an offline catalog scope (a turn's failure path, fallback discovery)
+        # reads whatever cache exists and never downloads the registry.
+        try:
+            from hermes_cli.model_catalog import catalog_reads_offline
+
+            allow_network = not catalog_reads_offline()
+        except Exception:  # health: allow BLE001 -- the scope helper is advisory; never break the read
+            pass
     if not allow_network:
         if not _models_dev_cache and (disk_data := _load_disk_cache()):
             _models_dev_cache = disk_data

@@ -609,8 +609,12 @@ def try_activate_fallback(agent, reason: FailoverReason | None = None, reset_at=
         # Probe pre-bind on a freshly resolved client: a failed probe leaves
         # the agent route/client/prompt identity exactly as they were. A
         # successful probe's route is reused for the bind (one resolution).
+        # Only a candidate the user listed is probed: a probe is a real request,
+        # and a turn's failure path must never open a socket to an endpoint that
+        # came from discovery alone (`hermes fallback check --live` is where
+        # discovered candidates are probed).
         prefetched_route = None
-        if auto and view is not None:
+        if auto and view is not None and getattr(view, "curated", False):
             proceed, prefetched_route = _maybe_probe_candidate(agent, fb, fb_provider, fb_model, view)
             if not proceed:
                 continue
