@@ -588,16 +588,13 @@ def learning_event_from_error(
     ctx = _error_context(classified)
     reason = _classified_reason(classified)
     kind: LearningKind | None = None
+    # Reason-specific mapping first: a captured zero remaining must never
+    # override model_not_found removal, billing reclassification, or turn a
+    # non-limit failure into a bench.
     if bool(ctx.get("usage_window")) and reason in {"billing", "rate_limit", "unknown", ""}:
         kind = "account_limit"
-    elif headers_remaining is not None and headers_remaining <= 0:
-        kind = "headers_exhausted"
     elif reason == "model_not_found":
         kind = "model_not_found"
-    elif reason == "upstream_rate_limit":
-        kind = "model_limit"
-    elif reason == "rate_limit":
-        kind = "account_limit" if infer_bench_scope(classified) in {"per-account", "per-provider"} else "model_limit"
     elif reason == "billing":
         if _billing_unverified(classified, ctx):
             return None
@@ -605,6 +602,12 @@ def learning_event_from_error(
             kind = "account_limit"
         else:
             kind = "credit_billing_unknown"
+    elif headers_remaining is not None and headers_remaining <= 0 and reason in _LIMIT_REASONS:
+        kind = "headers_exhausted"
+    elif reason == "upstream_rate_limit":
+        kind = "model_limit"
+    elif reason == "rate_limit":
+        kind = "account_limit" if infer_bench_scope(classified) in {"per-account", "per-provider"} else "model_limit"
     else:
         return None
     return LearningEvent(
@@ -824,11 +827,24 @@ def _header_int(value: Any) -> int | None:
     return int(number) if number is not None else None
 
 
+def _present_remaining(bucket: Any) -> int | None:
+    """Remaining only when a remaining header was present; absence is not zero.
+
+    Tracker buckets carry ``remaining_present``; duck-typed buckets without
+    the flag fall back to a present numeric ``remaining`` value.
+    """
+    present = getattr(bucket, "remaining_present", None)
+    if isinstance(present, bool):
+        return _header_int(getattr(bucket, "remaining", None)) if present else None
+    return _header_int(getattr(bucket, "remaining", None))
+
+
 def record_learning_from_headers(agent: Any, state: Any) -> None:
     """Record successful-call rate-limit headers; no headers is a no-op.
 
-    A bucket with remaining hits 0 is a per-model ``headers_exhausted``
-    bench; otherwise ``success_headers`` only refreshes reset/window expiry
+    A bucket whose present remaining hits 0 is a per-model
+    ``headers_exhausted`` bench (a missing remaining header is absence, not
+    zero); otherwise ``success_headers`` only refreshes reset/window expiry
     on an already-learned entry. Never learns ``unlimited``.
     """
     try:
@@ -846,7 +862,7 @@ def record_learning_from_headers(agent: Any, state: Any) -> None:
             seconds = _finite_number(getattr(bucket, "reset_seconds", None))
             return now + seconds if seconds is not None and seconds > 0 else None
 
-        exhausted = next((b for b in buckets if (_header_int(getattr(b, "remaining", None)) or 0) == 0), None)
+        exhausted = next((b for b in buckets if _present_remaining(b) == 0), None)
         if exhausted is not None:
             event = LearningEvent(
                 kind="headers_exhausted", key=_agent_bucket_key(agent), now=now,
@@ -854,7 +870,8 @@ def record_learning_from_headers(agent: Any, state: Any) -> None:
             )
         else:
             resets = [value for b in buckets if (value := _reset_at(b)) is not None]
-            remaining = min(_header_int(getattr(b, "remaining", None)) or 0 for b in buckets)
+            present = [value for b in buckets if (value := _present_remaining(b)) is not None]
+            remaining = min(present) if present else None
             event = LearningEvent(
                 kind="success_headers", key=_agent_bucket_key(agent), now=now,
                 reset_at=max(resets) if resets else None, headers_remaining=remaining,

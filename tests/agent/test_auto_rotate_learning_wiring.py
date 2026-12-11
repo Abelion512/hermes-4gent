@@ -324,3 +324,71 @@ def test_success_headers_site_records_expiry_only(tmp_path, monkeypatch):
     before = state_path.read_bytes()
     RateLimitCreditsMixin._capture_rate_limits(agent, SimpleNamespace(headers={}))
     assert state_path.read_bytes() == before
+
+
+def _capture_success(tmp_path, monkeypatch, headers):
+    from agent.rate_limit_credits import RateLimitCreditsMixin
+
+    state_path = tmp_path / "model_limit_buckets.json"
+    monkeypatch.setattr(buckets, "learned_state_path", lambda home=None: state_path)
+    agent = SimpleNamespace(
+        provider="p", model="m1", base_url=BASE_URL, api_key="sk-secret-123",
+        _rate_limit_state=None,
+    )
+    RateLimitCreditsMixin._capture_rate_limits(agent, SimpleNamespace(headers=headers))
+    return agent, state_path
+
+
+def test_headers_missing_remaining_never_benches(tmp_path, monkeypatch):
+    # limit+reset without remaining: absence is never evidence of zero.
+    agent, state_path = _capture_success(tmp_path, monkeypatch, {
+        "x-ratelimit-limit-tokens": "100",
+        "x-ratelimit-reset-tokens": "3600",
+    })
+    assert agent._rate_limit_state is not None
+    assert agent._rate_limit_state.tokens_min.remaining_present is False
+    assert load_learned_state(state_path) == {}
+
+
+def test_headers_genuine_zero_remaining_benches(tmp_path, monkeypatch):
+    agent, state_path = _capture_success(tmp_path, monkeypatch, {
+        "x-ratelimit-limit-tokens": "100",
+        "x-ratelimit-remaining-tokens": "0",
+        "x-ratelimit-reset-tokens": "3600",
+    })
+    assert agent._rate_limit_state.tokens_min.remaining_present is True
+    key = _key("m1", credential_fingerprint=fingerprint_credential("sk-secret-123"))
+    entry = load_learned_state(state_path)[learned_entry_id(key, "per-model")]
+    assert entry.label == "limited"
+    assert entry.benched_until == agent._rate_limit_state.captured_at + 3600
+
+
+def test_headers_zero_remaining_never_overrides_reason_specific_learning():
+    key = _key("m1")
+    # Non-limit reasons learn nothing, even with a captured zero remaining.
+    assert learning_event_from_error(
+        _classified("auth", 401), key, headers_remaining=0, now=NOW,
+    ) is None
+    assert learning_event_from_error(
+        _classified("overloaded", 503), key, headers_remaining=0, now=NOW,
+    ) is None
+    # model_not_found keeps its removed-from-discovery meaning despite stale zero.
+    not_found = learning_event_from_error(
+        _classified("model_not_found", 404), key, headers_remaining=0, now=NOW,
+    )
+    assert not_found is not None
+    assert not_found.kind == "model_not_found"
+    entry = apply_learning_transition({}, not_found)[learned_entry_id(key, "per-model")]
+    assert entry.removed_from_discovery is True
+    # 402 credit-billing stays paid_metered, not a short limited bench.
+    credit = learning_event_from_error(
+        _classified("billing", 402), key, headers_remaining=0, now=NOW,
+    )
+    assert credit is not None
+    assert credit.kind == "credit_billing_unknown"
+    # Limit reasons still learn headers_exhausted from a genuine zero.
+    limited_headers = learning_event_from_error(
+        _classified("rate_limit", 429), key, headers_remaining=0, now=NOW,
+    )
+    assert limited_headers is not None
+    assert limited_headers.kind == "headers_exhausted"
