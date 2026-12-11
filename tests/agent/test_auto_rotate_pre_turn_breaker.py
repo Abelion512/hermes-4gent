@@ -14,6 +14,8 @@ import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from agent.error_classifier import FailoverReason
 from run_agent import AIAgent
 
@@ -79,13 +81,15 @@ def _bench(agent, *, reset_in):
     from agent.error_classifier import ClassifiedError
     from agent.model_limit_buckets import record_learning_from_error
 
+    reset_at = time.time() + reset_in
     record_learning_from_error(agent, ClassifiedError(
         reason=FailoverReason.rate_limit, status_code=429,
-        error_context={"reset_at": time.time() + reset_in},
+        error_context={"reset_at": reset_at},
     ))
     for attr in ("_auto_rotate_last_classified", "_auto_rotate_stashed_needs"):
         if hasattr(agent, attr):
             delattr(agent, attr)
+    return reset_at
 
 
 def _drive_guard(agent, resolver):
@@ -114,6 +118,75 @@ def _drive_guard(agent, resolver):
     return verdict, retry
 
 
+def _drive_loop(agent, resolver):
+    """Drive the real retry loop (`_run_api_retry_loop`: guard → build → call →
+    check) with the downstream phases stubbed at their verdict seams. Returns
+    ``(result, perform_calls)`` — the loop's terminal result (or None) and
+    every `perform_api_call` invocation."""
+    from agent.conversation_loop import _LoopState, _run_api_retry_loop
+    from agent.turn_api_call import ApiCallVerdict
+    from agent.turn_api_request import ApiRequestBuild
+    from agent.turn_response_check import ResponseCheckVerdict
+
+    perform_calls = []
+
+    def fake_build(agent, *, api_messages, _moa_prepared_request, tools_for_api,
+                   system_message, messages, original_user_message, approx_tokens,
+                   total_chars, retry_count, api_call_count, api_request_id,
+                   api_start_time, effective_task_id, turn_id):
+        return ApiRequestBuild("fallthrough", api_messages, _moa_prepared_request,
+                               tools_for_api, {}, {}, [])
+
+    def fake_perform(agent, *, api_kwargs, _original_api_kwargs, _llm_middleware_trace,
+                     _moa_prepared_request, _retry, thinking_spinner, retry_count,
+                     api_call_count, api_request_id, effective_task_id, turn_id,
+                     interrupted):
+        perform_calls.append((agent.provider, agent.model))
+        return ApiCallVerdict("fallthrough", object(), thinking_spinner, interrupted)
+
+    def fake_check(agent, *, response, _retry, thinking_spinner, messages, api_messages,
+                   api_kwargs, active_system_prompt, conversation_history, finish_reason,
+                   retry_count, max_retries, compression_attempts, max_compression_attempts,
+                   length_continue_retries, truncated_response_parts,
+                   truncated_tool_call_retries, current_turn_user_idx, api_call_count,
+                   api_request_id, api_start_time, effective_task_id, turn_id,
+                   _preflight_compression_blocked, _last_preflight_pressure):
+        return ResponseCheckVerdict(
+            "break", thinking_spinner, messages, active_system_prompt, finish_reason,
+            retry_count, compression_attempts, length_continue_retries,
+            truncated_response_parts, truncated_tool_call_retries,
+            _preflight_compression_blocked, _last_preflight_pressure, None)
+
+    state = _LoopState(
+        user_message="hi", system_message=None, moa_config=None,
+        original_user_message="hi", conversation_history=[], effective_task_id="t",
+        turn_id="turn", _should_review_memory=False, _plugin_user_context=None,
+        _ext_prefetch_cache={}, messages=[{"role": "user", "content": "hi"}],
+        active_system_prompt="system", current_turn_user_idx=0,
+        _preflight_compression_blocked=False, max_compression_attempts=3,
+    )
+    state._retry = SimpleNamespace(
+        primary_recovery_attempted=True, restart_with_rebuilt_messages=False,
+        restart_with_redirected_messages=False,
+    )
+    state.api_messages = []
+    state.retry_count = 0
+    state.max_retries = 3
+    state.api_call_count = 0
+    state.compression_attempts = 0
+
+    with patch(
+        "agent.auxiliary_client.resolve_provider_client", side_effect=resolver
+    ), patch(
+        "hermes_cli.model_normalize.normalize_model_for_provider",
+        side_effect=lambda m, p: m,
+    ), patch("agent.conversation_loop.build_api_request", fake_build), patch(
+        "agent.conversation_loop.perform_api_call", fake_perform
+    ), patch("agent.conversation_loop.check_api_response", fake_check):
+        result = _run_api_retry_loop(agent, state)
+    return result, perform_calls
+
+
 def test_benched_non_nous_primary_switches_before_call(monkeypatch):
     _patch_config(monkeypatch, {"fallback": {}, **_PIN_P1})
     agent = _make_agent([{"provider": "p1", "model": "m1"}])
@@ -133,16 +206,17 @@ def test_benched_non_nous_primary_switches_before_call(monkeypatch):
 
 
 def test_all_pre_benched_stops_without_futile_calls(monkeypatch):
-    """Every bucket benched: the breaker's walk makes zero resolver/API calls
-    and activation fails, so the guard falls through to the existing
-    call/error path (Task 4 owns the terminal copy) with no new terminal
-    message from the breaker itself."""
+    """Every bucket benched, end to end through the real retry loop: the
+    breaker attempts the walk once, no candidate binds, the loop returns the
+    existing terminal result (Task 4 machinery: exhausted copy +
+    `_stamp_limit_reset` reset line) and `perform_api_call` is never reached
+    — a benched bucket is never called before its reset."""
     _patch_config(monkeypatch, {"fallback": {}, **_PIN_P1})
     agent = _make_agent([{
         "provider": "p1", "model": "m1",
         "base_url": "https://p1.example/v1", "api_key": "secret-bench-key",
     }])
-    _bench(agent, reset_in=3600)
+    primary_reset = _bench(agent, reset_in=3600)
     bench_candidate = _make_agent([], provider="p1", model="m1")
     bench_candidate.base_url = "https://p1.example/v1"
     bench_candidate.api_key = "secret-bench-key"
@@ -152,14 +226,23 @@ def test_all_pre_benched_stops_without_futile_calls(monkeypatch):
     with patch.object(
         agent, "_try_activate_fallback", wraps=agent._try_activate_fallback
     ) as spy:
-        verdict, _retry = _drive_guard(agent, resolver)
+        result, perform_calls = _drive_loop(agent, resolver)
     # The breaker attempted the walk exactly once; exhaustion is the walk's
     # verdict, not a breaker-side pre-check.
     assert spy.call_count == 1
 
-    assert verdict.action == "fallthrough"
-    assert verdict.result is None
+    # End-to-end: zero perform_api_call on any route, zero candidate binds.
+    assert perform_calls == []
     assert resolver.calls == []
+    # The existing terminal result, produced without any API call.
+    assert result is not None
+    assert result["failed"] is True
+    assert result["completed"] is False
+    assert result["failure_reason"] == "rate_limit"
+    assert result["failure_retryable"] is True
+    assert result["failure_resets_at"] == pytest.approx(primary_reset, abs=2)
+    assert "usage limit resets in" in result["final_response"]
+    assert "Limit resets at" in result["final_response"]
     assert (agent.provider, agent.model) == ("p0", "m0")
     assert getattr(agent, "_fallback_activated", False) is False
 

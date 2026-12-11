@@ -297,8 +297,9 @@ def nous_rate_limit_guard(
         # Generalised pre-turn breaker: a primary benched by a prior turn's
         # real failure switches before any call on it, through the same
         # registry view and fallback walk as every other activation. The
-        # walk owns ``min_switch_reset_seconds`` deferral and exhaustion;
-        # on either, fall through to the existing call/error path.
+        # walk owns ``min_switch_reset_seconds`` deferral (fall through and
+        # call — the reset is imminent) and exhaustion (terminal without
+        # calling a bucket known benched before its reset).
         try:
             from agent.model_limit_buckets import (
                 is_benched, load_learned_state, parse_auto_rotate_config,
@@ -343,6 +344,42 @@ def nous_rate_limit_guard(
                         retry_count = 0
                         compression_attempts = 0
                         return _verdict("break")
+                    # No candidate activated. A deferral is the walk's own
+                    # verdict (reset imminent) — fall through and call. Any
+                    # other failure means every eligible bucket is benched,
+                    # gated or exhausted: terminate through the error path's
+                    # own builder instead of calling the benched primary.
+                    from agent.fallback_cooldown import switch_deferred_by_reset
+
+                    if not switch_deferred_by_reset(
+                        agent, FailoverReason.rate_limit, _reset_at
+                    ):
+                        from agent.error_classifier import ClassifiedError
+                        from agent.turn_recovery import max_retries_exhausted_result
+
+                        _api_error = RuntimeError(
+                            f"{_old_provider}/{_old_model} bucket exhausted "
+                            "(known benched route)")
+                        _api_error.status_code = 429
+                        _api_error.body = {"reset_at": _reset_at}
+                        # attempts=1: zero calls this turn (the bench came from
+                        # a prior turn) — selects the first-attempt exhausted
+                        # copy that names the reset window.
+                        return _verdict("return", max_retries_exhausted_result(
+                            agent, _api_error,
+                            ClassifiedError(
+                                reason=FailoverReason.rate_limit, status_code=429,
+                                provider=_old_provider, model=_old_model,
+                                message=str(_api_error),
+                                error_context={"reset_at": _reset_at}),
+                            attempts=1, is_rate_limited=True,
+                            error_msg=str(_api_error).lower(), api_kwargs=None,
+                            api_messages=api_messages, messages=messages,
+                            conversation_history=conversation_history,
+                            api_call_count=api_call_count, approx_tokens=0,
+                            provider=_old_provider,
+                            base_url=str(getattr(agent, "base_url", "") or ""),
+                            model=_old_model, delivered=""))
         except Exception:
             # Never let the breaker break the agent loop.
             logger.debug("auto-rotate pre-turn breaker unavailable", exc_info=True)
