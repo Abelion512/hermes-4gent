@@ -694,11 +694,11 @@ it("asks the owning agent's gateway what the terminal.backend row can run, befor
   expect(scopes).toEqual(scopes.map(() => owner))
 })
 
-it("shows Gemini Live's description beside an agent page's voice mode, as app Settings → Voice does", async () => {
+it("shows GPT-Live's key and cost note beside an agent page's voice mode, as app Settings → Voice does", async () => {
   $shellChoice.set(true)
   getHermesConfigRecord.mockResolvedValue({ voice: { voice_chat_mode: 'chained' } })
   getHermesConfigSchema.mockResolvedValue({
-    fields: { 'voice.voice_chat_mode': { options: ['chained', 'gemini-live'], type: 'select' } }
+    fields: { 'voice.voice_chat_mode': { options: ['chained', 'gpt-live'], type: 'select' } }
   })
 
   render(
@@ -716,8 +716,8 @@ it("shows Gemini Live's description beside an agent page's voice mode, as app Se
     return found as HTMLElement
   })
 
-  expect(row.textContent).toContain('Gemini Live: one live voice model')
-  expect(row.textContent).toContain('Chained: speech-to-text')
+  expect(row.textContent).toContain('OpenAI API key')
+  expect(row.textContent).toContain('$0.05 per minute')
 })
 
 it("an agent page's five voice modes are a dropdown that names each engine once", async () => {
