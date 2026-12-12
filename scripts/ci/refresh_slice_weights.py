@@ -35,7 +35,7 @@ from scripts.run_tests_parallel import _PROGRESS_LINE
 
 # Jobs that run the Python runner: Python tests slices, e2e lanes, OS lanes, Windows journeys.
 _TEST_JOB = re.compile(r"tests|e2e|E2E")
-_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_REPO_RE = re.compile(r"^(?!\.{1,2}/)[A-Za-z0-9_.-]+/(?!\.{1,2}$)[A-Za-z0-9_.-]+$")
 _RUN_ID_RE = re.compile(r"^\d+$")
 
 

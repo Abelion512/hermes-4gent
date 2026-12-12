@@ -53,8 +53,8 @@ def atomic_write(path: str, data: bytes) -> Optional[str]:
 
     Same contract as the shell script: a symlink target is written through (the link survives),
     parent directories are created, the temp file lives in the target's directory so the rename is
-    atomic, an existing target's mode is kept and a new one gets the umask default (``O_CREAT`` with
-    0o666 applies the process umask itself), and the temp is removed on every failure.
+    atomic, an existing target's mode is kept and a new one gets ``0o644`` (with the process umask
+    applied), and the temp is removed on every failure.
 
     The temp holds its final mode before the first byte lands: an existing target's temp is created
     0o600 and ``fchmod``-ed to the target's mode, so a private file's new contents are never readable
