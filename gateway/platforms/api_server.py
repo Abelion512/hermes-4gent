@@ -121,6 +121,7 @@ from gateway.platforms.base import (
     MEDIA_TAG_CLEANUP_RE, BasePlatformAdapter, SendResult, _terminal_sentinel_start, is_network_accessible,
     validate_media_delivery_path)
 from gateway.platforms.api_server_run_idempotency import RunIdempotencyStore
+from gateway.platforms.api_server_idempotency_cache import _IdempotencyCache
 from gateway.platforms.api_server_response_store import ResponseStore
 from agent.i18n import t
 from agent.redact import redact_sensitive_text
@@ -812,46 +813,6 @@ def _reserve_pending_api_work(adapter):
     finally:
         if not reservation["detached"]:
             _release_pending_api_work(adapter, reservation)
-
-
-class _IdempotencyCache:
-    """In-memory idempotency cache with TTL and basic LRU semantics."""
-    def __init__(self, max_items: int = 1000, ttl_seconds: int = 300):
-        from collections import OrderedDict
-        self._store = OrderedDict()
-        self._inflight: dict[tuple[str, str], asyncio.Task[Any]] = {}
-        self._ttl = ttl_seconds
-        self._max = max_items
-
-    def _purge(self):
-        now = time.time()
-        expired = [k for k, v in self._store.items() if now - v["ts"] > self._ttl]
-        for k in expired:
-            self._store.pop(k, None)
-        while len(self._store) > self._max:
-            self._store.popitem(last=False)
-
-    async def get_or_set(self, key: str, fingerprint: str, compute_coro):
-        self._purge()
-        item = self._store.get(key)
-        if item and item["fp"] == fingerprint:
-            return item["resp"]
-        inflight_key = (key, fingerprint)
-        task = self._inflight.get(inflight_key)
-        if task is None:
-            async def _compute_and_store():
-                resp = await compute_coro()
-                self._store[key] = {"resp": resp, "fp": fingerprint, "ts": time.time()}
-                self._purge()
-                return resp
-            task = asyncio.create_task(_compute_and_store())
-            self._inflight[inflight_key] = task
-
-            def _clear_inflight(done_task: asyncio.Task[Any]) -> None:
-                if self._inflight.get(inflight_key) is done_task:
-                    self._inflight.pop(inflight_key, None)
-            task.add_done_callback(_clear_inflight)
-        return await asyncio.shield(task)
 
 
 _idem_cache = _IdempotencyCache()
@@ -2248,6 +2209,9 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         if request_service_tier is not _REQUEST_OPTION_MISSING:
             agent_kwargs["service_tier"] = request_service_tier
         agent = AIAgent(**agent_kwargs)
+        if confirmed_runtime_lock:
+            # Auto-rotate must not refill the chain this lock emptied (fallback_model=None).
+            agent._fallback_locked = True
         attach_primary_auth_failure(agent, failure_for_route(_primary_auth_failure, resolved_route, runtime_kwargs))
         route_source = (
             "session_model_lock" if confirmed_runtime_lock

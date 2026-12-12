@@ -199,6 +199,10 @@ class GatewaySessionAgentMixin:
             from persistence.core.errors import AuthorityRefusal
             with suppress(AuthorityRefusal):  # revoked by restart: the route no longer runs on it
                 agent._launch_api_key = launch_key(active_authority(runner), policy)
+        if api_runtime_locked():
+            # A confirmed runtime lock empties the chain on purpose; auto-rotate must not
+            # refill it from discovery.
+            agent._fallback_locked = True
         return agent
 
     def _resolve_turn_agent(self, turn_route, platform_key, combined_ephemeral, max_iterations, reasoning_config, pr):
@@ -237,6 +241,9 @@ class GatewaySessionAgentMixin:
                 cache.pop(ctx.session_key, None)
         if found.reused and agent is not None:
             self._runner._apply_fallback_chain_to_agent(agent, None if locked else runner._refresh_fallback_model())
+            if locked:
+                # Keep auto-rotate from refilling the chain a confirmed lock emptied.
+                agent._fallback_locked = True
         self._displaced_agent = found.evicted  # the turn runner's notice dedupe reads it
         if found.evicted is not None:
             self._release_evicted_agent(found.evicted)

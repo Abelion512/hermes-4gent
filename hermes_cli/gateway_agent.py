@@ -1522,7 +1522,7 @@ def _rate_limit_state(data):
         return None
     from agent.rate_limit_tracker import RateLimitBucket, RateLimitState
     buckets = {name: RateLimitBucket(**{k: v for k, v in (data.get(name) or {}).items()
-                                        if k in {"limit", "remaining", "reset_seconds", "captured_at"}})
+                                        if k in {"limit", "remaining", "remaining_present", "reset_seconds", "captured_at"}})
                for name in ("requests_min", "requests_hour", "tokens_min", "tokens_hour")}
     return RateLimitState(**buckets, captured_at=float(data.get("captured_at") or 0.0),
                           provider=str(data.get("provider") or ""))

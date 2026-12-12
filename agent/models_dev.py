@@ -471,6 +471,21 @@ def _background_refresh_models_dev() -> None:
             _models_dev_refresh_in_flight = False
 
 
+def warm_models_dev_catalog() -> None:
+    """Kick one background registry refresh so cache-only readers have data.
+
+    Fallback discovery reads the registry cache-only (a turn must never open a
+    socket), so a home whose cache was never populated would discover no
+    candidates at all. This warms it off-thread at startup: fire-and-forget,
+    never blocks, never raises, and the existing in-flight guard plus failure
+    backoff keep it to one worker.
+    """
+    try:
+        _start_background_refresh_models_dev()
+    except Exception:  # health: allow BLE001 -- a warm-up failure must never break startup
+        logger.debug("models.dev catalog warm-up failed", exc_info=True)
+
+
 def _start_background_refresh_models_dev() -> None:
     """Start one daemon refresh worker if none is running and the failure backoff has elapsed."""
     global _models_dev_refresh_in_flight
@@ -498,6 +513,16 @@ def fetch_models_dev(force_refresh: bool = False, *, allow_network: bool = True)
     ``force_refresh=True`` bypasses the cache fast paths and the backoff, falling back to cached data
     only if the call fails. ``allow_network=False`` returns any memory/disk cache and never makes a request."""
     global _models_dev_cache, _models_dev_cache_time, _models_dev_retry_after
+    if allow_network:
+        # A caller inside an offline catalog scope (a turn's failure path, fallback discovery)
+        # reads whatever cache exists and never downloads the registry.
+        try:
+            from hermes_cli.model_catalog import catalog_reads_offline
+
+            allow_network = not catalog_reads_offline()
+        except Exception:
+            # The scope helper is advisory: an unreadable scope must not break the registry read.
+            logger.debug("models.dev offline-scope check failed; reading as networked", exc_info=True)
     if not allow_network:
         if not _models_dev_cache and (disk_data := _load_disk_cache()):
             _models_dev_cache = disk_data

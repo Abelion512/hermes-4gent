@@ -483,6 +483,42 @@ def limit_reset_copy(resets_at: float, now: Optional[float] = None) -> str:
     return f"Limit resets at {time.strftime('%H:%M', time.localtime(resets_at))} (in {wait})."
 
 
+def limit_reset_epoch(agent: Any, api_error: Exception) -> Optional[float]:
+    """Epoch seconds when the provider says its limit lifts (Retry-After header, ``resets_at`` /
+    ``retry_after`` body fields, "try again in N" text) — the same datum the backoff honours."""
+    from agent.credential_pool import _parse_absolute_timestamp
+
+    try:
+        return _parse_absolute_timestamp(agent._extract_api_error_context(api_error).get("reset_at"))
+    except Exception:  # advisory only — never break the error path
+        return None
+
+
+# Responses for other failures can still carry rate-limit headers; a reset time only explains a limit.
+_LIMIT_REASONS = frozenset({FailoverReason.rate_limit, FailoverReason.upstream_rate_limit, FailoverReason.billing})
+
+
+def stamp_limit_reset(result: dict[str, Any], agent: Any, api_error: Exception, classified: Any) -> None:
+    """``failure_resets_at`` for structured clients (Desktop card: "Limit resets at HH:mm") and the
+    same sentence appended to the chat text every plain surface (CLI/TUI/gateway) renders (#98852).
+    An auto-rotate walk over >1 bucket additionally lists each walked bucket's reset; a single
+    bucket keeps the legacy message unchanged."""
+    if classified.reason not in _LIMIT_REASONS:
+        return
+    resets_at = limit_reset_epoch(agent, api_error)
+    from agent.model_limit_buckets import auto_rotate_bucket_lines
+
+    bucket_lines = auto_rotate_bucket_lines(agent)
+    if resets_at is None and not bucket_lines:
+        return
+    if resets_at is not None:
+        result["failure_resets_at"] = resets_at
+        if line := limit_reset_copy(resets_at):
+            result["final_response"] = f"{result['final_response']}\n\n{line}"
+    if bucket_lines:
+        result["final_response"] = f"{result['final_response']}\n\n" + "\n".join(bucket_lines)
+
+
 def oauth_relogin_command(provider: Any) -> str:
     """The exact re-login command for a rejected OAuth grant, naming the provider slug and the active
     named profile: a profile's credentials are its own (93889b770da), so a bare ``hermes auth`` from
