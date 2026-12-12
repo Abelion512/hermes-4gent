@@ -269,7 +269,6 @@ export const ENUM_OPTIONS: Record<string, string[]> = {
   'agent.image_input_mode': ['auto', 'native', 'text'],
   'approvals.mode': ['manual', 'smart', 'off'],
   'code_execution.mode': ['project', 'strict'],
-  'context.engine': ['compressor', 'default', 'custom'],
   // '' = inherit the agent's own effort; the rest is the shared scale.
   'delegation.reasoning_effort': ['', ...REASONING_EFFORTS],
   // NOTE: memory.provider is intentionally NOT listed here. Its options are
@@ -286,10 +285,32 @@ export const ENUM_OPTIONS: Record<string, string[]> = {
   // speech/transcription/settings.py (local_command is auto-detected, not picked).
   'stt.provider': ['local', 'groq', 'openai', 'nous', 'mistral', 'xai', 'elevenlabs', 'deepinfra'],
   // How the desktop voice conversation is wired — speech/voice/live.py owns the
-  // full-duplex live branch (gemini-live, delegating to Hermes).
-  'voice.voice_chat_mode': ['chained', 'gemini-live'],
-  'voice.gemini_live.model': ['gemini-3.1-flash-live-preview', 'gemini-2.5-flash-native-audio-latest'],
+  // full-duplex live branches (gpt-live and gemini-live, delegating to Hermes).
+  'voice.voice_chat_mode': ['auto', 'chained', 'gpt-live', 'grok-live', 'gemini-live'],
+  'voice.gemini_live.model': [
+    'gemini-3.8-live',
+    'gemini-4-live',
+    'gemini-3.1-flash-live-preview',
+    'gemini-2.5-flash-native-audio-latest'
+  ],
+  'voice.grok_live.voice': ['eve', 'ara', 'rex', 'sal', 'leo'],
   'voice.gemini_live.voice': GEMINI_VOICES,
+  'voice.gpt_live.voice': [
+    'marin',
+    'cedar',
+    'quartz',
+    'ripple',
+    'vesper',
+    'willow',
+    'stone',
+    'gleam',
+    'meridian',
+    'bossa',
+    'tempo',
+    'beacon',
+    'delta',
+    'cinder'
+  ],
   // OpenAI TTS voices — the union across models (per the OpenAI TTS API
   // docs). Model-specific narrowing happens in enumOptionsFor():
   // tts-1 / tts-1-hd support 9 voices; gpt-4o-mini-tts supports all 13.
@@ -381,6 +402,9 @@ export const ENUM_OPTIONS: Record<string, string[]> = {
 // suggestions rather than a gate for these keys.
 export const FREE_INPUT_KEYS = new Set([
   'tts.edge.voice',
+  'voice.gpt_live.voice',
+  'voice.grok_live.model',
+  'voice.grok_live.voice',
   'voice.gemini_live.model',
   'voice.gemini_live.voice',
   'tts.openai.model',
@@ -472,6 +496,18 @@ export const FIELD_LABELS: Record<string, string> = defineFieldCopy({
     maxRecordingSeconds: 'Max Recording Length',
     autoTts: 'Read Responses Aloud',
     voiceChatMode: 'Voice Chat Mode',
+    instructions: 'Voice Instructions',
+    conciseResponses: 'Short Spoken Replies',
+    greeting: 'Greet on Connect',
+    gptLive: {
+      voice: 'GPT-Live Voice',
+      instructions: 'GPT-Live Persona'
+    },
+    grokLive: {
+      model: 'Grok Voice Model',
+      voice: 'Grok Voice Voice',
+      instructions: 'Grok Voice Persona'
+    },
     geminiLive: {
       model: 'Gemini Live Model',
       voice: 'Gemini Live Voice',
@@ -482,6 +518,7 @@ export const FIELD_LABELS: Record<string, string> = defineFieldCopy({
   },
   stt: {
     enabled: 'Speech To Text',
+    language: 'Spoken Language',
     echoTranscripts: 'Echo Transcripts',
     provider: 'Speech-To-Text Provider',
     streaming: 'Live Transcription',
@@ -664,13 +701,29 @@ export const FIELD_DESCRIPTIONS: Record<string, string> = defineFieldCopy({
   voice: {
     autoTts: 'Automatically speak assistant responses.',
     voiceChatMode:
-      'chained: speech-to-text → Hermes → text-to-speech with the providers below. gemini-live: Google Gemini Live native-audio voice model delegates real requests to Hermes — needs a Gemini API key.',
+      'Auto picks the first live voice below whose key is set (GPT-Live, then Grok Voice, then Gemini Live), else Chained. Chained turns your speech into text for Hermes, then reads the reply aloud with the providers below. GPT-Live, Grok Voice and Gemini Live talk with one live voice model that hands real tasks to Hermes. Each needs its own OpenAI, xAI or Gemini API key; GPT-Live bills $0.05 per minute for the voice layer.',
+    greeting: 'The live voice says a short hello ("Hey, what can I do?") as soon as a call connects.',
+    instructions:
+      'How Hermes should talk with you in every voice conversation, in your own words (language, detail, pronunciation). Sent with each spoken turn and added to the persona of every live voice; typed messages never see them.',
+    conciseResponses:
+      'Ask for a few short, speakable sentences (no tables or code blocks) when the reply will be read aloud. Turn off to treat dictation like typed input.',
+    gptLive: {
+      voice: 'Voice for GPT-Live mode. Custom voice IDs are accepted.',
+      instructions:
+        'Extra sentences for the live voice persona (tone, pace, language). Hermes keeps its own system prompt.'
+    },
+    grokLive: {
+      model: 'xAI realtime voice model used for full-duplex voice chat.',
+      voice: 'Voice for Grok Voice mode.',
+      instructions:
+        'Extra sentences for the Grok Voice persona (tone, pace, language). Hermes keeps its own system prompt.'
+    },
     geminiLive: {
       model: 'Gemini Live native-audio model used for full-duplex voice chat.',
       voice: 'Voice for Gemini Live mode.',
       instructions:
         'Extra sentences for the Gemini Live voice persona (tone, pace, language). Hermes keeps its own system prompt.',
-      googleSearch: 'Allow Gemini Live to ground quick spoken answers with Google Search.',
+      googleSearch: 'Let Gemini Live answer current questions with its own Google Search instead of asking Hermes.',
       turnDetection: 'Voice activity detection sensitivity for Gemini Live turns.'
     }
   },
@@ -690,6 +743,8 @@ export const FIELD_DESCRIPTIONS: Record<string, string> = defineFieldCopy({
   },
   stt: {
     enabled: 'Enable local or provider-backed speech transcription.',
+    language:
+      'The language you speak, sent to every transcription provider as a hint (en, es, …). Leave blank to let the provider auto-detect.',
     echoTranscripts: 'Post the raw 🎙️ transcript of voice messages back to the chat.',
     streaming: 'Show text while you speak (OpenAI, xAI, ElevenLabs). Falls back to the recording on any failure.',
     elevenlabs: {
@@ -791,6 +846,14 @@ export const SECTIONS: DesktopConfigSection[] = [
     icon: Mic,
     keys: [
       'voice.voice_chat_mode',
+      'voice.greeting',
+      'voice.instructions',
+      'voice.concise_responses',
+      'voice.gpt_live.voice',
+      'voice.gpt_live.instructions',
+      'voice.grok_live.model',
+      'voice.grok_live.voice',
+      'voice.grok_live.instructions',
       'voice.gemini_live.model',
       'voice.gemini_live.voice',
       'voice.gemini_live.instructions',
@@ -800,6 +863,7 @@ export const SECTIONS: DesktopConfigSection[] = [
       'stt.enabled',
       'stt.echo_transcripts',
       'stt.provider',
+      'stt.language',
       'stt.streaming',
       'voice.auto_tts',
       'tts.edge.voice',
