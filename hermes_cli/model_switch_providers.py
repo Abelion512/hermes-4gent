@@ -1278,7 +1278,10 @@ def list_authenticated_providers(
     current_base_url = str(current_base_url or "").strip()
     current_model = str(current_model or "").strip()
     user_providers = stringify_provider_map(user_providers)
-    data = fetch_models_dev()
+    # ``non_blocking_catalogs`` is the cache-only read path (GUI ``model.options`` and the
+    # fallback-discovery walk): it must never touch the network, not even for the registry
+    # itself, or a cold cache turns a background read into a live download.
+    data = fetch_models_dev(allow_network=not non_blocking_catalogs)
 
     # A single excluded entry like ``kimi-coding`` hides the provider under every key it surfaces
     # as (hermes_id / mdev_id / canonical slug).

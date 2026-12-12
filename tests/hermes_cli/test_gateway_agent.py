@@ -289,6 +289,18 @@ def test_turn_end_reads_session_stats_cumulative(make_agent):
     assert agent.get_rate_limit_state().has_data and agent.get_rate_limit_state().requests_min.limit == 10
 
 
+def test_rate_limit_state_rebuild_keeps_remaining_present():
+    from hermes_cli.gateway_agent import _rate_limit_state
+
+    state = _rate_limit_state({
+        "tokens_min": {"limit": 100, "remaining": 0, "remaining_present": True, "reset_seconds": 60.0},
+        "tokens_hour": {"limit": 1000, "remaining": 5, "remaining_present": False, "reset_seconds": 300.0},
+        "captured_at": 5.0, "provider": "p",
+    })
+    assert state.tokens_min.remaining_present is True
+    assert state.tokens_hour.remaining_present is False
+
+
 def test_status_bar_context_is_the_gateways_anchored_figure_with_mains_estimate_marker(make_agent):
     """Main's bar re-derives context_tokens from _turn_base_usage_anchor over _session_messages and
     shows `~` when rows follow the turn's first response; an interrupted turn (no response) is `~`."""

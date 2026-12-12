@@ -39,6 +39,33 @@ fallback_providers:
 
 Each entry requires both `provider` and `model`. Entries missing either field (and string entries such as `custom/my-model`) are ignored: Hermes logs one warning naming each ignored entry, and `hermes fallback list` / `hermes fallback check` list them by position (`fallback_providers[1]`) with the missing key; the entry's values are never printed.
 
+### Automatic rotation when a model hits its limit
+
+Automatic rotation is **on by default** — you need zero YAML to get it. Configure your primary and a normal `fallback_providers` chain as above, and Hermes handles a limit itself.
+
+When a model reaches a limit, Hermes groups models that share the same provider limit into a *bucket* and walks to the next eligible bucket instead of stopping at the first failure. You only see a limit error after every eligible bucket has been tried, unless you set a per-turn rotation cap. If a provider says when its limit resets, Hermes honours that time and rests the bucket until then. A model on a bucket already tried for a whole-account limit is not called again in that walk; a single model's limit does not block its siblings.
+
+To turn it off, use the beginner toggle — CLI or dashboard — or set `fallback.auto_rotate: false` in `config.yaml`:
+
+```bash
+hermes fallback auto-rotate off   # back on with: hermes fallback auto-rotate on
+```
+
+The dashboard exposes the same switch as `fallback.auto_rotate` ("Automatically switch model when a limit is hit"). With automatic rotation off, Hermes uses exactly the fallback chain you configured, as before.
+
+`hermes fallback list` shows a plain-language label for the top candidates:
+
+- `no detected limit`
+- `limited quota`
+- `not yet known`
+- `paid — not used automatically`
+
+Paid metered models carry the last label and are not used automatically when discovered unless you opt in (see the advanced settings below). Hermes remembers what it learns about each model's limit in a disposable cache file, `cache/model_limit_buckets.json` in your Hermes home for the active profile. You never need to edit that file — it is only a cache, and Hermes rebuilds it. If Hermes learns the wrong label for a model, do not edit the cache: pin the correct bucket with `model_overrides.<provider>.<model>.limit_bucket` (see the advanced settings below).
+
+#### Advanced automatic-rotation settings
+
+You only need these keys to tune automatic rotation. Leaving a key unset keeps its default.
+
 When a rate-limit response names its reset time, the primary is benched until exactly then (a provider that says nothing gets the exponential 60 s → 4 h backoff). Optionally, skip the switch when the primary reopens soon:
 
 ```yaml
@@ -48,7 +75,21 @@ fallback:
 
 | Key | Default | Effect |
 |-----|---------|--------|
+| `fallback.auto_rotate` | `true` | Automatically switch to another bucket when a limit is hit; `false` restores exactly the configured legacy chain. |
+| `fallback.allow_paid_metered` | `false` | Let paid, metered models be discovered for automatic rotation; by default they stay out (`paid — not used automatically`). |
+| `fallback.max_rotations_per_turn` | `0` | Most automatic rotations allowed in one turn; `0` means no limit. |
+| `fallback.auto_exclude` | `[]` | Discovered models to never offer automatically, as `provider/model` strings; models in your own `fallback_providers` chain are unaffected. |
+| `model_overrides.<provider>.<model>.limit_bucket` | unset | Pin a model's bucket when Hermes learned the wrong one — `unlimited`, `limited`, `unknown`, or `paid_metered`. Your pin wins over the learned label. |
 | `fallback.min_switch_reset_seconds` | `0` (off) | A rate-limited primary whose declared reset is sooner than this many seconds is not swapped for a fallback; the retry backoff waits out the window instead. |
+
+A manual pin looks like this:
+
+```yaml
+model_overrides:
+  <provider>:
+    <model>:
+      limit_bucket: limited   # unlimited | limited | unknown | paid_metered
+```
 
 Gemini fallback entries accept `gemini`, `google`, `google-gemini`, and
 `google-ai-studio`. On Google's native API endpoint, all use the native Gemini
@@ -161,7 +202,7 @@ Prompt caches are keyed to the model (and on most providers, the account) servin
 :::
 
 :::info[Per-Turn, Not Per-Session]
-Fallback is **turn-scoped**: each new user message starts with the primary model restored. If the primary fails mid-turn, fallback activates for that turn only. On the next message, Hermes tries the primary again. Within a single turn, fallback activates at most once — if the fallback also fails, normal error handling takes over (retries, then error message). This prevents cascading failover loops within a turn while giving the primary model a fresh chance every turn.
+Fallback is **turn-scoped**: each new user message starts with the primary model restored. If the primary fails mid-turn, fallback activates for that turn only. On the next message, Hermes tries the primary again. With automatic rotation off, fallback activates at most once within a single turn — if the fallback also fails, normal error handling takes over (retries, then error message). With automatic rotation on (the default), Hermes may rotate through several eligible buckets in one turn, but each bucket is tried at most once, which prevents cascading failover loops while giving the primary model a fresh chance every turn.
 
 The per-turn retry is **reset-aware**: when the primary's credentials report a rate-limit reset time that hasn't elapsed yet (subscription windows like Claude Pro/Max's 5-hour blocks or Codex weekly limits report these as hours or days), Hermes skips the doomed retry and stays on the fallback until the reset passes — avoiding two pointless provider switches (and two prompt-cache invalidations) per turn. Expiry makes the primary eligible for a later retry; it does not schedule a retry or guarantee recovery. Transient 429s without a reset time use an exponential cooldown.
 
