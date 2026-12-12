@@ -19,17 +19,35 @@ vi.mock('@/store/gateway', () => ({
   requestGatewayForProfile: request
 }))
 
-vi.mock('@/lib/voice-live', () => ({
+vi.mock('@/lib/voice-live', async importOriginal => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   fetchVoiceLiveStatus: () =>
     new Promise<null | VoiceLiveStatus>(resolve => {
       fetches.push({ resolve })
     })
 }))
 
-const { $voiceLiveStatus, isLiveVoiceMode, providerStatusFor, refreshVoiceLiveStatus, selectedVoiceChatMode, setVoiceChatMode } = await import('./voice-live')
+const {
+  $voiceLiveStatus,
+  configuredVoiceChatMode,
+  engineStatusFor,
+  refreshVoiceLiveStatus,
+  selectedVoiceChatMode,
+  setVoiceChatMode
+} = await import('./voice-live')
 
-function status(mode: VoiceLiveStatus['mode']): VoiceLiveStatus {
-  return { available: true, mode, model: 'gemini-3.1-flash-live-preview', reason: null, voice: 'Aoede' }
+function status(mode: VoiceLiveStatus['mode'], extra: Partial<VoiceLiveStatus> = {}): VoiceLiveStatus {
+  return {
+    available: true,
+    engines: {},
+    greeting: true,
+    mode,
+    model: 'gpt-live-1',
+    reason: null,
+    selected: mode,
+    voice: 'alloy',
+    ...extra
+  }
 }
 
 // Settle every outstanding fetch so no in-flight slot leaks into the next test.
@@ -49,7 +67,7 @@ beforeEach(async () => {
 
 describe('setVoiceChatMode', () => {
   it('routes the write through the viewed profile, not the bare active socket', async () => {
-    const pending = setVoiceChatMode('gemini-live')
+    const pending = setVoiceChatMode('gpt-live')
 
     await vi.waitFor(() => expect(fetches).toHaveLength(1))
     fetches[0].resolve(null)
@@ -60,23 +78,23 @@ describe('setVoiceChatMode', () => {
     expect(requestAgent).toHaveBeenCalledWith('conn-a', 'work', 'config.set', {
       key: 'voice.voice_chat_mode',
       profile: 'work',
-      value: 'gemini-live'
+      value: 'gpt-live'
     })
   })
 
   it('re-reads the status after the write instead of joining a pre-write fetch', async () => {
     void refreshVoiceLiveStatus()
-    const pending = setVoiceChatMode('gemini-live')
+    const pending = setVoiceChatMode('gpt-live')
 
     // Let the mocked config.set settle so the post-write re-read is issued.
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(fetches).toHaveLength(2)
 
     fetches[0].resolve(status('chained'))
-    fetches[1].resolve(status('gemini-live'))
+    fetches[1].resolve(status('gpt-live'))
 
-    expect((await pending)?.mode).toBe('gemini-live')
-    expect($voiceLiveStatus.get()?.mode).toBe('gemini-live')
+    expect((await pending)?.mode).toBe('gpt-live')
+    expect($voiceLiveStatus.get()?.mode).toBe('gpt-live')
   })
 })
 
@@ -89,7 +107,7 @@ describe('refreshVoiceLiveStatus', () => {
     expect(fetches).toHaveLength(2)
     fetches[1].resolve(status('chained'))
     await current
-    fetches[0].resolve(status('gemini-live'))
+    fetches[0].resolve(status('gpt-live'))
     await previous
 
     expect($voiceLiveStatus.get()?.mode).toBe('chained')
@@ -100,47 +118,44 @@ describe('refreshVoiceLiveStatus', () => {
     const second = refreshVoiceLiveStatus()
 
     expect(fetches).toHaveLength(1)
-    fetches[0].resolve(status('gemini-live'))
+    fetches[0].resolve(status('gpt-live'))
 
     expect(await first).toEqual(await second)
-    expect($voiceLiveStatus.get()?.mode).toBe('gemini-live')
+    expect($voiceLiveStatus.get()?.mode).toBe('gpt-live')
   })
 })
 
-describe('gemini-live mode helpers', () => {
-  it('supports selecting and writing gemini-live mode', async () => {
-    const pending = setVoiceChatMode('gemini-live')
+describe('engine selection helpers', () => {
+  it('keeps Auto as the configured pick while the next call mounts the engine it resolved to', async () => {
+    const pending = setVoiceChatMode('auto')
 
     await vi.waitFor(() => expect(fetches).toHaveLength(1))
-    fetches[0].resolve({
-      available: true,
-      gemini_live: { available: true, model: 'gemini-3.1-flash-live-preview', reason: null, voice: 'Aoede' },
-      mode: 'gemini-live',
-      model: 'gemini-3.1-flash-live-preview',
-      reason: null,
-      voice: 'Aoede'
-    })
+    fetches[0].resolve(
+      status('grok-live', {
+        engines: {
+          'gemini-live': { available: true, model: 'gemini-3.8-live', reason: null, voice: 'Aoede' },
+          'gpt-live': { available: false, model: 'gpt-live-1', reason: 'no OpenAI API key', voice: 'marin' },
+          'grok-live': { available: true, model: 'grok-voice-latest', reason: null, voice: 'eve' }
+        },
+        selected: 'auto'
+      })
+    )
     const result = await pending
 
     expect(requestAgent).toHaveBeenCalledWith('conn-a', 'work', 'config.set', {
       key: 'voice.voice_chat_mode',
       profile: 'work',
-      value: 'gemini-live'
+      value: 'auto'
     })
-    expect(selectedVoiceChatMode(result)).toBe('gemini-live')
-    expect(isLiveVoiceMode('gemini-live')).toBe(true)
-    expect(isLiveVoiceMode('chained')).toBe(false)
-    expect(providerStatusFor(result, 'gemini-live')?.available).toBe(true)
+    expect(configuredVoiceChatMode(result)).toBe('auto')
+    expect(selectedVoiceChatMode(result)).toBe('grok-live')
+    expect(engineStatusFor(result, 'gpt-live')?.available).toBe(false)
+    expect(engineStatusFor(result, 'gemini-live')?.available).toBe(true)
   })
 
-  it('maps the legacy gpt-live backend value to gemini-live', () => {
-    const legacy = { ...status('chained'), mode: 'gpt-live' } as unknown as VoiceLiveStatus
-
-    expect(selectedVoiceChatMode(legacy)).toBe('gemini-live')
-  })
-
-  it('falls back to top-level fields for backends that omit gemini_live, and null otherwise', () => {
-    expect(providerStatusFor(status('gemini-live'), 'gemini-live')?.available).toBe(true)
-    expect(providerStatusFor(status('chained'), 'gemini-live')).toBeNull()
+  it('reads chained until the backend has answered', () => {
+    expect(selectedVoiceChatMode(null)).toBe('chained')
+    expect(configuredVoiceChatMode(null)).toBe('chained')
+    expect(engineStatusFor(null, 'gpt-live')).toBeNull()
   })
 })

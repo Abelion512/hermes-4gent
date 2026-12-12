@@ -12,24 +12,24 @@ import {
   resolveSpokenReply
 } from '@/lib/spoken-reply'
 import { CONVERSATION_LEASE, READ_ALOUD_LEASE, syncTtsLease } from '@/lib/tts-lease'
-import { toLiveHistory } from '@/lib/voice-live'
+import { isLiveEngineMode, type LiveEngineMode } from '@/lib/voice-live'
+import { isVoiceAsideNote, voiceAsideNote, type VoiceToolActivity, type VoiceTurnProgress } from '@/lib/voice-progress'
 import { clearWakeIndicator, syncWakeIndicatorWithVoice } from '@/lib/wake-indicator'
 import { $voiceConversationStartRequest, isFreshDraftScope, takeVoiceConversationStart } from '@/store/composer'
 import { resetBrowseState } from '@/store/composer-input-history'
 import { recordFeatureUse } from '@/store/desktop-metrics'
-import { $gateway } from '@/store/gateway'
 import { notify, notifyError } from '@/store/notifications'
+import { $todosBySession } from '@/store/todos'
 import {
   $voiceLiveStatus,
-  isLiveVoiceMode,
-  type LiveVoiceChatMode,
-  providerStatusFor,
+  engineStatusFor,
   refreshVoiceLiveStatus,
   selectedVoiceChatMode
 } from '@/store/voice-live'
 import { $autoSpeakReplies, $voiceStopPhrase, setAutoSpeakReplies } from '@/store/voice-prefs'
+import { answerVoicePrompt, pendingVoicePrompt, type VoicePrompts, voicePromptSpeech } from '@/store/voice-prompts'
 import { retainVoiceStreamPaint } from '@/store/voice-stream-paint'
-import { resumeWakeAfterVoice } from '@/store/wake-word'
+import { pauseWakeWord, resumeWakeAfterVoice } from '@/store/wake-word'
 
 import { pinFloatingComposerCapture } from '../floating-target'
 import type { ComposerTarget } from '../focus'
@@ -40,6 +40,7 @@ import type { ChatBarProps } from '../types'
 import { useAutoSpeakReplies } from './use-auto-speak-replies'
 import { useVoiceConversation } from './use-voice-conversation'
 import { useVoiceLiveConversation } from './use-voice-live-conversation'
+import { chatLiveHistory } from './use-voice-live-prewarm'
 import { useVoiceRecorder } from './use-voice-recorder'
 
 interface UseComposerVoiceArgs {
@@ -52,6 +53,10 @@ interface UseComposerVoiceArgs {
   /** Interrupt the in-flight agent turn (Stop-button seam) — fired when the
    *  user speaks over the model while it is still generating. */
   onInterrupt?: () => Promise<void> | void
+  /** Redirect the running turn (`session.redirect`): a live voice's steer_hermes. */
+  onSteer?: ChatBarProps['onSteer']
+  /** A note to the running turn with no user bubble (`session.steer`): chained Voice Chat's mid-task words. */
+  onSteerHidden?: ChatBarProps['onSteerHidden']
   onSubmit: ChatBarProps['onSubmit']
   onTranscribeAudio: ChatBarProps['onTranscribeAudio']
   /** Dictation that goes straight out as a turn (`↑` in the strip). */
@@ -81,6 +86,8 @@ export function useComposerVoice({
   insertText,
   maxRecordingSeconds,
   onInterrupt,
+  onSteer,
+  onSteerHidden,
   onSubmit,
   onTranscribeAudio,
   onTranscriptAndSend,
@@ -113,7 +120,7 @@ export function useComposerVoice({
   useEffect(() => (voiceConversationActive ? retainVoiceStreamPaint() : undefined), [voiceConversationActive])
   // Engine selection is latched at conversation START (a Settings change
   // applies to the next conversation, never mid-call).
-  const [activeLiveMode, setActiveLiveMode] = useState<null | LiveVoiceChatMode>(null)
+  const [activeLiveMode, setActiveLiveMode] = useState<null | LiveEngineMode>(null)
   const liveEngineActive = activeLiveMode !== null
   // Barge-in can retain a submit callback from a render where the interrupted
   // turn was still busy. Read the current gate when its transcript arrives so
@@ -180,7 +187,9 @@ export function useComposerVoice({
   const pendingTurnResponse = () => {
     const messages = $messages.get()
 
-    return collectUnspokenTurnSpeech(messages, resolveSpokenReply(sessionId, messages)?.id ?? null)
+    return collectUnspokenTurnSpeech(messages, resolveSpokenReply(sessionId, messages)?.id ?? null, message =>
+      isVoiceAsideNote(chatMessageText(message))
+    )
   }
 
   const consumePendingResponse = () => {
@@ -203,7 +212,7 @@ export function useComposerVoice({
     await onSubmit(text, { voiceTurn: true })
   }
 
-  /** A Gemini Live delegation → Hermes turn. The bubble and the persisted row are
+  /** A GPT-Live delegation → Hermes turn. The bubble and the persisted row are
    *  what the user said; the transcript window rides the model input only. */
   const submitLiveDelegation = async (text: string, voiceContext: string) => {
     triggerHaptic('submit')
@@ -212,21 +221,53 @@ export function useComposerVoice({
     await onSubmit(text, { surface: 'voice-live', voiceContext })
   }
 
-  /** Recent text turns of this chat, as Gemini Live startup history. */
-  const seedLiveHistory = () =>
-    toLiveHistory(
-      $messages
-        .get()
-        .filter(m => !m.hidden && (m.role === 'user' || m.role === 'assistant'))
-        .map(m => ({ role: m.role as 'assistant' | 'user', text: chatMessageText(m) }))
-    )
+  /** Recent text turns of this chat, as the live voice model's startup history. */
+  const seedLiveHistory = () => chatLiveHistory($messages.get())
 
   /** The tool Hermes is running right now, for quiet progress in the voice. */
-  const activeToolLabel = () => {
+  const activeTool = (): null | VoiceToolActivity => {
     const last = $messages.get().findLast(m => m.role === 'assistant' && !m.hidden)
     const running = last?.parts.findLast(part => part.type === 'tool-call' && part.result === undefined)
 
-    return running && running.type === 'tool-call' ? running.toolName : null
+    return running && running.type === 'tool-call'
+      ? { args: running.args as Record<string, unknown> | undefined, name: running.toolName }
+      : null
+  }
+
+  const activeToolLabel = () => activeTool()?.name ?? null
+
+  /** Clarify questions and approvals this chat's turn blocks on, asked and answered by voice. */
+  const voicePrompts: VoicePrompts = {
+    answer: answerVoicePrompt,
+    pending: () => pendingVoicePrompt(sessionId),
+    speech: prompt =>
+      voicePromptSpeech(prompt, {
+        approval: t.notifications.voice.promptApproval,
+        choices: t.notifications.voice.promptChoices
+      })
+  }
+
+  /** How far the running turn has got, for the live voice's status notes. */
+  const turnProgress = (): VoiceTurnProgress => {
+    const messages = $messages.get()
+    const turn = messages.slice(messages.findLastIndex(m => m.role === 'user') + 1)
+    const assistant = turn.filter(m => m.role === 'assistant' && !m.hidden)
+    const stepsDone = assistant.flatMap(m => m.parts).filter(p => p.type === 'tool-call' && p.result !== undefined).length
+    const lastText = assistant.length ? chatMessageText(assistant[assistant.length - 1]).trim() : ''
+    const todos = (sessionId ? $todosBySession.get()[sessionId] : undefined)?.filter(t => t.status !== 'cancelled') ?? []
+
+    return {
+      commentary: lastText.split(/(?<=[.!?])\s+/).at(-1) || undefined,
+      stepsDone,
+      todo: todos.length
+        ? {
+            current: todos.find(t => t.status === 'in_progress')?.content,
+            done: todos.filter(t => t.status === 'completed').length,
+            total: todos.length
+          }
+        : undefined,
+      tool: activeTool()
+    }
   }
 
   const wakePausedRef = useRef(false)
@@ -238,6 +279,7 @@ export function useComposerVoice({
   const wakePauseBarrierRef = useRef<Promise<void> | null>(null)
 
   const chainedConversation = useVoiceConversation({
+    activeToolLabel,
     busy,
     consumePendingResponse,
     enabled: voiceConversationActive && !liveEngineActive,
@@ -246,6 +288,9 @@ export function useComposerVoice({
     // the same seam as the Stop button — so the interjection becomes the next
     // turn instead of waiting behind a reply the user already rejected.
     onInterrupt,
+    // Words said while the turn runs join it as a note (it answers them briefly and keeps working).
+    onAside: onSteerHidden ? text => onSteerHidden(voiceAsideNote(text)) : undefined,
+    voicePrompts,
     // A spoken stop command ("stop", "never mind", "goodbye", …) ends the
     // hands-free conversation. Flipping the flag is the authoritative off
     // switch — the enabled=false prop + effect below drive conversation.end()
@@ -260,14 +305,17 @@ export function useComposerVoice({
   })
 
   const liveConversation = useVoiceLiveConversation({
-    activeToolLabel,
+    turnProgress,
+    voicePrompts,
     beforeMicOpen: () => wakePauseBarrierRef.current ?? undefined,
     busy,
     consumePendingResponse,
     enabled: voiceConversationActive && activeLiveMode !== null,
+    mode: activeLiveMode ?? 'gpt-live',
     onFatalError: () => setVoiceConversationActive(false),
     onInterrupt,
     onStopWord: () => setVoiceConversationActive(false),
+    onSteer: onSteer ? text => onSteer(text, 'interrupt') : undefined,
     onSubmit: submitLiveDelegation,
     pendingResponse: pendingTurnResponse,
     seedHistory: seedLiveHistory
@@ -282,10 +330,10 @@ export function useComposerVoice({
   const activateConversation = useCallback(() => {
     const status = $voiceLiveStatus.get()
     const mode = selectedVoiceChatMode(status)
-    let liveMode: null | LiveVoiceChatMode = null
+    let liveMode: null | LiveEngineMode = null
 
-    if (isLiveVoiceMode(mode)) {
-      const provider = providerStatusFor(status, mode)
+    if (isLiveEngineMode(mode)) {
+      const provider = engineStatusFor(status, mode)
 
       if (provider?.available) {
         liveMode = mode
@@ -387,7 +435,7 @@ export function useComposerVoice({
 
     const barrier = (async () => {
       try {
-        await $gateway.get()?.request('wake.pause', {})
+        await pauseWakeWord()
       } catch {
         // No wake listener / older backend — nothing held the mic.
       }

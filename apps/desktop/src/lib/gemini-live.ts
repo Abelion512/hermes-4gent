@@ -1,20 +1,26 @@
-import { type OwnerScope, ownerScoped } from '@/api/client'
-import { hermesApi } from '@/hermes'
+import type { OwnerScope } from '@/api/client'
 
+import { base64FromBytes, bytesFromBase64, float32ToPcm16, resampleLinear } from './live-pcm'
 import {
   chunkForCommentary,
+  greetingInstruction,
   type LiveHistoryMessage,
   type LiveTranscriptFragment,
+  progressInstruction,
+  transcriptWindow,
   type VoiceLiveHandlers,
-  type VoiceLiveTransport
+  type VoiceLiveTransport,
+  wrapUpInstruction
 } from './voice-live'
+import { mintLiveGrant, takeLiveGrant } from './voice-live-grant'
 
 /**
  * Gemini Live voice chat: full-duplex native-audio voice frontend over the
  * Gemini Live WebSocket API that DELEGATES real work to Hermes.
  *
  * The Hermes gateway mints a short-lived single-use ephemeral token via
- * `POST /api/audio/voice-live/gemini/session` (the user's Gemini API key never
+ * `POST /api/audio/voice-live/session` (engine `gemini-live`; prewarmed by
+ * `voice-live-grant.ts`) (the user's Gemini API key never
  * reaches the renderer). This module owns the transport only: 16 kHz PCM16
  * microphone capture (AudioWorklet with ScriptProcessorNode fallback + linear
  * resampling), 24 kHz PCM16 playback with immediate barge-in flush, tool-call
@@ -32,8 +38,6 @@ const GO_AWAY_FALLBACK_MS = 4_000
 const USER_SPEAKING_IDLE_MS = 2_500
 const NOTICE_USER_WAIT_MAX_MS = 8_000
 const APPEND_CHAR_LIMIT = 1_400
-const CONTEXT_WINDOW_MS = 5 * 60_000
-const CONTEXT_MAX_FRAGMENTS = 80
 const FALLBACK_MODEL = 'gemini-2.5-flash-native-audio-latest'
 const MIC_WORKLET_NAME = 'hermes-gemini-mic-capture'
 
@@ -68,8 +72,9 @@ registerProcessor('${MIC_WORKLET_NAME}', HermesGeminiMicCapture);
 
 type GeminiPhase = 'idle' | 'connecting' | 'live' | 'reconnecting' | 'closed'
 
-interface GeminiSessionResponse {
+interface GeminiSessionResponse extends Record<string, unknown> {
   ok: boolean
+  greeting?: string
   token?: string
   ws_url?: string
   model?: string
@@ -114,11 +119,11 @@ interface GeminiServerFrame {
   }
 }
 
-type GeminiServerContent = NonNullable<GeminiServerFrame['serverContent']>
-
 interface PendingNotice {
   text: string
   ignoreUserBusy: boolean
+  /** Background context (`clientContent`, `turnComplete: false`): read later, never spoken on arrival. */
+  silent: boolean
 }
 
 interface CloseClassification {
@@ -146,61 +151,6 @@ function classifyClose(code?: number, rawReason?: string): CloseClassification {
   }
 }
 
-function base64FromBytes(bytes: Uint8Array): string {
-  let binary = ''
-  const step = 0x8000
-
-  for (let i = 0; i < bytes.length; i += step) {
-    const slice = bytes.subarray(i, i + step)
-    binary += String.fromCharCode(...slice)
-  }
-
-  return btoa(binary)
-}
-
-function bytesFromBase64(b64: string): Uint8Array {
-  const binary = atob(b64)
-  const out = new Uint8Array(binary.length)
-
-  for (let i = 0; i < binary.length; i += 1) {
-    out[i] = binary.charCodeAt(i)
-  }
-
-  return out
-}
-
-export function resampleLinear(input: Float32Array, fromRate: number, toRate: number): Float32Array {
-  if (fromRate === toRate || fromRate <= 0 || toRate <= 0 || input.length === 0) {
-    return input
-  }
-
-  const ratio = fromRate / toRate
-  const length = Math.floor(input.length / ratio)
-  const out = new Float32Array(length)
-
-  for (let i = 0; i < length; i += 1) {
-    const pos = i * ratio
-    const idx = Math.floor(pos)
-    const frac = pos - idx
-    const a = input[idx] ?? 0
-    const b = idx + 1 < input.length ? input[idx + 1] : a
-    out[i] = a + (b - a) * frac
-  }
-
-  return out
-}
-
-export function float32ToPcm16(input: Float32Array): Int16Array {
-  const out = new Int16Array(input.length)
-
-  for (let i = 0; i < input.length; i += 1) {
-    const sample = Math.max(-1, Math.min(1, input[i]))
-    out[i] = sample < 0 ? sample * 0x8000 : sample * 0x7fff
-  }
-
-  return out
-}
-
 function rmsLevel(samples: Float32Array): number {
   let sum = 0
 
@@ -225,6 +175,8 @@ export class GeminiLiveSession implements VoiceLiveTransport {
   private wsGen = 0
   private finalized = false
   private closing = false
+  /** The socket still waiting on `setupComplete`; `finish()` closes it so the connect settles. */
+  private handshakeSocket: null | WebSocket = null
   private muted = false
   private startedAt = 0
   private seedHistory: LiveHistoryMessage[] = []
@@ -236,6 +188,9 @@ export class GeminiLiveSession implements VoiceLiveTransport {
   private receivedModelAudio = false
   private reconnecting = false
   private delegationCounter = 0
+  private firstGrant: null | Promise<GeminiSessionResponse> = null
+  /** `voice.greeting` is said once, on the first connect (never on a reconnect). */
+  private greeted = false
 
   // Audio capture
   private micStream: null | MediaStream = null
@@ -285,17 +240,9 @@ export class GeminiLiveSession implements VoiceLiveTransport {
     return this.phase === 'live' && this.ws?.readyState === WebSocket.OPEN
   }
 
-  /** Recent conversation, oldest first, bounded by time and count. */
+  /** Recent conversation, oldest first (see `transcriptWindow`). */
   contextWindow(): LiveTranscriptFragment[] {
-    const last = this.transcript.at(-1)
-
-    if (!last) {
-      return []
-    }
-
-    const floor = last.endMs - CONTEXT_WINDOW_MS
-
-    return this.transcript.filter(fragment => fragment.endMs >= floor).slice(-CONTEXT_MAX_FRAGMENTS)
+    return transcriptWindow(this.transcript)
   }
 
   async start(history: LiveHistoryMessage[]): Promise<void> {
@@ -310,22 +257,52 @@ export class GeminiLiveSession implements VoiceLiveTransport {
     this.seedHistory = history
     this.startedAt = Date.now()
     this.phase = 'connecting'
+    // Mint while the mic opens: the two waits overlap instead of adding up.
+    this.firstGrant = takeLiveGrant<GeminiSessionResponse>('gemini-live', this.owner, history)
+    this.firstGrant.catch(() => undefined)
 
     try {
       await this.startMic()
+
+      if (this.abandoned) {
+        this.cleanupMediaAndTimers()
+
+        return
+      }
+
       await this.connectWithInitialQuotaFallback()
+
+      if (this.abandoned) {
+        this.dropLateConnection()
+
+        return
+      }
+
       this.phase = 'live'
     } catch (error) {
-      this.cleanupMediaAndTimers()
-      this.closeSocketQuietly(this.ws)
-      this.ws = null
+      this.dropLateConnection()
 
-      if (!this.finalized) {
-        this.phase = 'idle'
+      // A hangup mid-connect already reported the close; its handshake error is noise.
+      if (this.finalized) {
+        return
       }
+
+      this.phase = 'idle'
 
       throw error
     }
+  }
+
+  /** Hung up (or unmounting) while an await was in flight: nothing may go live after it. */
+  private get abandoned(): boolean {
+    return this.finalized || this.closing
+  }
+
+  /** Release whatever a connect step opened after `finish()` already ran its cleanup. */
+  private dropLateConnection(): void {
+    this.cleanupMediaAndTimers()
+    this.closeSocketQuietly(this.ws)
+    this.ws = null
   }
 
   private async connectWithInitialQuotaFallback(): Promise<void> {
@@ -396,13 +373,16 @@ export class GeminiLiveSession implements VoiceLiveTransport {
       body.no_search = true
     }
 
-    const response = await hermesApi<GeminiSessionResponse>({
-      ...ownerScoped(this.owner ?? undefined),
-      body,
-      method: 'POST',
-      path: '/api/audio/voice-live/gemini/session',
-      timeoutMs: 45_000
-    })
+    // The first connect of a call takes the grant prewarmed (or minted in parallel with the mic);
+    // reconnects and quota fallbacks change the setup, so they mint their own.
+    const first = this.firstGrant
+    this.firstGrant = null
+    const plain = !options.resumeHandle && !options.model && !this.noSearch
+
+    const response =
+      first && plain
+        ? await first
+        : await mintLiveGrant<GeminiSessionResponse>('gemini-live', this.owner, body)
 
     if (!response?.ok || !response.token || !response.ws_url || !response.model) {
       throw new Error(response?.detail || response?.error || 'Gemini Live session creation failed')
@@ -423,6 +403,11 @@ export class GeminiLiveSession implements VoiceLiveTransport {
     resumeHandle?: string
   }): Promise<void> {
     const minted = await this.mintSession(options)
+
+    if (this.abandoned) {
+      throw new Error('Gemini Live call closed while connecting.')
+    }
+
     this.model = minted.model
     this.voice = minted.voice
 
@@ -431,6 +416,12 @@ export class GeminiLiveSession implements VoiceLiveTransport {
     }
 
     await this.openSocket(minted)
+    const greeting = typeof minted.greeting === 'string' ? minted.greeting.trim() : ''
+
+    if (greeting && !this.greeted) {
+      this.greeted = true
+      this.queueNotice(`[System] ${greetingInstruction(greeting)}`, true)
+    }
   }
 
   private openSocket(minted: { model: string; token: string; ws_url: string }): Promise<void> {
@@ -439,10 +430,15 @@ export class GeminiLiveSession implements VoiceLiveTransport {
       const url = `${minted.ws_url}?access_token=${encodeURIComponent(minted.token)}`
       const socket = new WebSocket(url)
       socket.binaryType = 'arraybuffer'
+      this.handshakeSocket = socket
       let ready = false
       let settled = false
 
       const finishReject = (err: Error) => {
+        if (this.handshakeSocket === socket) {
+          this.handshakeSocket = null
+        }
+
         if (!settled) {
           settled = true
           reject(err)
@@ -475,8 +471,21 @@ export class GeminiLiveSession implements VoiceLiveTransport {
         }
 
         if (!ready && frame.setupComplete) {
-          ready = true
           globalThis.clearTimeout(setupTimer)
+
+          if (this.abandoned) {
+            this.closeSocketQuietly(socket, 1000, 'closed')
+            finishReject(new Error('Gemini Live call closed while connecting.'))
+
+            return
+          }
+
+          ready = true
+
+          if (this.handshakeSocket === socket) {
+            this.handshakeSocket = null
+          }
+
           const previous = this.ws
           this.ws = socket
 
@@ -589,6 +598,11 @@ export class GeminiLiveSession implements VoiceLiveTransport {
         noiseSuppression: true
       }
     })
+
+    // start() stops this stream; building the capture graph for a dead call is wasted work.
+    if (this.abandoned) {
+      return
+    }
 
     const Ctx = audioContextCtor()
 
@@ -846,12 +860,17 @@ export class GeminiLiveSession implements VoiceLiveTransport {
       this.userSpeakingTimer = null
     }
 
+    if (this.userSpeaking !== speaking) {
+      this.handlers.onUserSpeaking?.(speaking)
+    }
+
     this.userSpeaking = speaking
 
     if (speaking) {
       this.userSpeakingTimer = globalThis.setTimeout(() => {
         this.userSpeakingTimer = null
         this.userSpeaking = false
+        this.handlers.onUserSpeaking?.(false)
 
         if (this.pendingNotices.length > 0) {
           this.scheduleNotices(0)
@@ -884,6 +903,9 @@ export class GeminiLiveSession implements VoiceLiveTransport {
     return `gemini_del_${this.delegationCounter}`
   }
 
+  // Hand-off receipts are SILENT: the model already said its short acknowledgement, and the
+  // default WHEN_IDLE scheduling makes it take an extra turn on the receipt itself, which it fills
+  // with a spoken "<no speech>" token or an invented answer before Hermes' result arrives.
   private handleToolCalls(calls: GeminiFunctionCall[]): void {
     for (const call of calls) {
       const callId = call.id ?? this.nextDelegationId()
@@ -900,7 +922,7 @@ export class GeminiLiveSession implements VoiceLiveTransport {
         this.activeDelegationId = callId
         this.send({
           toolResponse: {
-            functionResponses: [{ id: callId, name: call.name, response: { status: 'working' } }]
+            functionResponses: [{ id: callId, name: call.name, response: { status: 'working', scheduling: 'SILENT' } }]
           }
         })
         this.handlers.onDelegation(callId, this.contextWindow(), {
@@ -920,7 +942,7 @@ export class GeminiLiveSession implements VoiceLiveTransport {
         const delegationId = this.activeDelegationId ?? callId
         this.send({
           toolResponse: {
-            functionResponses: [{ id: callId, name: call.name, response: { status: 'steered' } }]
+            functionResponses: [{ id: callId, name: call.name, response: { status: 'steered', scheduling: 'SILENT' } }]
           }
         })
         this.handlers.onDelegation(delegationId, this.contextWindow(), {
@@ -935,7 +957,7 @@ export class GeminiLiveSession implements VoiceLiveTransport {
         this.activeDelegationId = null
         this.send({
           toolResponse: {
-            functionResponses: [{ id: callId, name: call.name, response: { status: 'cancelled' } }]
+            functionResponses: [{ id: callId, name: call.name, response: { status: 'cancelled', scheduling: 'SILENT' } }]
           }
         })
         this.handlers.onDelegation(delegationId, this.contextWindow(), { action: 'cancel' })
@@ -969,85 +991,49 @@ export class GeminiLiveSession implements VoiceLiveTransport {
       this.handleToolCalls(frame.toolCall.functionCalls)
     }
 
-    const content = frame.serverContent
-
-    if (!content) {
-      return
-    }
-
-    this.handleServerContent(content)
-  }
-
-  // Server-content fields are not mutually exclusive, so dispatch is an
-  // ordered call list: each handler self-guards and handles its own field.
-  private handleServerContent(content: GeminiServerContent): void {
-    this.handleInterrupted(content)
-    this.handleInputTranscription(content)
-    this.handleModelTurn(content)
-    this.handleOutputTranscription(content)
-    this.handleTurnComplete(content)
-  }
-
-  private handleInterrupted(content: GeminiServerContent): void {
-    if (!content.interrupted) {
-      return
-    }
-
-    this.flushPlayback()
-    this.turnOpen = false
-
-    if (this.goAwayPending) {
-      void this.runDeferredGoAway()
+    if (frame.serverContent) {
+      this.handleServerContent(frame.serverContent)
     }
   }
 
-  private handleInputTranscription(content: GeminiServerContent): void {
-    const text = content.inputTranscription?.text
+  private handleServerContent(content: NonNullable<GeminiServerFrame['serverContent']>): void {
+    if (content.interrupted) {
+      this.flushPlayback()
+      this.turnOpen = false
 
-    if (!text) {
-      return
-    }
-
-    this.setUserSpeaking(true)
-    this.pushTranscript('user', text)
-  }
-
-  private handleModelTurn(content: GeminiServerContent): void {
-    const parts = content.modelTurn?.parts
-
-    if (!parts) {
-      return
-    }
-
-    this.turnOpen = true
-    this.setUserSpeaking(false)
-
-    for (const part of parts) {
-      if (part.inlineData?.data && (part.inlineData.mimeType ?? '').startsWith('audio/pcm')) {
-        this.playPcm(part.inlineData.data)
+      if (this.goAwayPending) {
+        void this.runDeferredGoAway()
       }
     }
+
+    if (content.inputTranscription?.text) {
+      this.setUserSpeaking(true)
+      this.pushTranscript('user', content.inputTranscription.text)
+    }
+
+    if (content.modelTurn?.parts) {
+      this.turnOpen = true
+      this.setUserSpeaking(false)
+
+      for (const part of content.modelTurn.parts) {
+        if (part.inlineData?.data && (part.inlineData.mimeType ?? '').startsWith('audio/pcm')) {
+          this.playPcm(part.inlineData.data)
+        }
+      }
+    }
+
+    const spoken = content.outputTranscription?.text?.replace(/<no speech>(\{[^}]*\})?/gi, '')
+
+    if (spoken) {
+      this.pushTranscript('assistant', spoken)
+    }
+
+    if (content.turnComplete) {
+      this.completeModelTurn()
+    }
   }
 
-  private handleOutputTranscription(content: GeminiServerContent): void {
-    const text = content.outputTranscription?.text
-
-    if (!text) {
-      return
-    }
-
-    const cleaned = text.replace(/<no speech>(\{[^}]*\})?/gi, '')
-
-    if (cleaned) {
-      this.pushTranscript('assistant', cleaned)
-    }
-  }
-
-  private handleTurnComplete(content: GeminiServerContent): void {
-    if (!content.turnComplete) {
-      return
-    }
-
+  private completeModelTurn(): void {
     this.turnOpen = false
     this.setUserSpeaking(false)
 
@@ -1214,7 +1200,7 @@ export class GeminiLiveSession implements VoiceLiveTransport {
 
   // ── Quiet-moment notice scheduling ──────────────────────────────────────────────────────────
 
-  private queueNotice(text: string, ignoreUserBusy = false): void {
+  private queueNotice(text: string, ignoreUserBusy = false, silent = false): void {
     if (this.finalized || this.closing) {
       return
     }
@@ -1223,7 +1209,16 @@ export class GeminiLiveSession implements VoiceLiveTransport {
       this.noticesSince = Date.now()
     }
 
-    this.pendingNotices.push({ ignoreUserBusy, text })
+    // Only the newest status matters: an older one still queued is stale.
+    if (silent) {
+      const stale = this.pendingNotices.findIndex(entry => entry.silent)
+
+      if (stale >= 0) {
+        this.pendingNotices.splice(stale, 1)
+      }
+    }
+
+    this.pendingNotices.push({ ignoreUserBusy, silent, text })
     this.scheduleNotices(0)
   }
 
@@ -1261,34 +1256,37 @@ export class GeminiLiveSession implements VoiceLiveTransport {
       return
     }
 
-    const queued = this.pendingNotices.slice()
-    const text = queued.map(entry => entry.text).join('\n\n')
+    const notices = this.pendingNotices.splice(0, this.pendingNotices.length)
+    const context = notices.filter(entry => entry.silent).map(entry => entry.text)
+    const text = notices
+      .filter(entry => !entry.silent)
+      .map(entry => entry.text)
+      .join('\n\n')
 
-    let sent = false
-
-    try {
-      sent = this.send({ realtimeInput: { text } })
-    } catch {
-      sent = false
+    // Context first, so a result spoken right after it already knows the latest status.
+    if (context.length > 0) {
+      this.send({
+        clientContent: { turnComplete: false, turns: [{ parts: [{ text: context.join('\n') }], role: 'user' }] }
+      })
     }
 
-    if (!sent) {
-      this.scheduleNotices(500)
-
-      return
+    if (text) {
+      this.send({ realtimeInput: { text } })
     }
-
-    this.pendingNotices.splice(0, queued.length)
   }
 
   // ── Public VoiceLiveTransport commands ──────────────────────────────────────────────────────
 
-  /** Quiet progress update for Gemini ("Hermes is running the tests…"). */
+  /** Quiet progress, so Gemini can answer "how's it going?". Not `realtimeInput` text: that starts a
+   *  model turn, which Gemini filled with a spoken "<no speech>" token or a guessed result. A
+   *  `clientContent` turn with `turnComplete: false` is appended to the context without asking for a
+   *  response (https://ai.google.dev/gemini-api/docs/live-session#context-updates); it interrupts a
+   *  generation in progress, so it waits for a quiet moment like every other notice. */
   think(_delegationId: null | string, content: string): void {
     const text = content.replace(/\s+/g, ' ').trim().slice(0, APPEND_CHAR_LIMIT)
 
     if (text) {
-      this.queueNotice(`[Hermes status] ${text}`)
+      this.queueNotice(`[Task status] ${text}`, false, true)
     }
   }
 
@@ -1301,8 +1299,16 @@ export class GeminiLiveSession implements VoiceLiveTransport {
     }
 
     for (const chunk of chunks) {
-      this.queueNotice(`[Hermes reply] ${chunk}`)
+      this.queueNotice(`[Task result] ${chunk}`)
     }
+  }
+
+  progress(_delegationId: null | string, note: null | string): void {
+    this.instruct(progressInstruction(note))
+  }
+
+  wrapUp(_delegationId: null | string, fullAnswer: string, remainingItems: number): void {
+    this.instruct(wrapUpInstruction(fullAnswer, remainingItems))
   }
 
   /** Steer Gemini mid-conversation (e.g. "The user has finished speaking. Respond now."). */
@@ -1368,9 +1374,12 @@ export class GeminiLiveSession implements VoiceLiveTransport {
     this.phase = 'closed'
     const usageSeconds = this.startedAt > 0 ? (Date.now() - this.startedAt) / 1_000 : null
     const socket = this.ws
+    const handshake = this.handshakeSocket
     this.ws = null
+    this.handshakeSocket = null
     this.cleanupMediaAndTimers()
     this.closeSocketQuietly(socket, 1000, 'closed')
+    this.closeSocketQuietly(handshake, 1000, 'closed')
     this.handlers.onClosed(reason, usageSeconds)
   }
 }
