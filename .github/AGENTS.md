@@ -26,3 +26,4 @@ work around it. Add future retrospective findings here.
 - **CodeQL scope is not reduced.** Tests and evals stay scanned; never narrow paths or
   drop languages to get a green run. Weakening a guard to pass CI is rejected even when
   well-built.
+- **A code-scanning rule needs analyses for the head commit, and a scope change makes old runs useless.** This ruleset kept reporting "Code scanning is still expecting 2 results from CodeQL for <sha>" for a head whose CodeQL run had succeeded with six languages: the workflow had since grown to eight (`actions`, `c-cpp`, `csharp`, `javascript-typescript`, `python`, `rust`, `rust-macos`, `rust-windows`), so the old run could never satisfy the rule. A fresh push that runs the current workflow is the fix; `--admin` does not bypass a ruleset, and narrowing the scanned scope is not a fix either.
