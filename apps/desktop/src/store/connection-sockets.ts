@@ -38,17 +38,19 @@ const RANK: Record<ConnectionSocketState, number> = { closed: 0, connecting: 1, 
 
 function publish(): void {
   // `settled` only ever holds connections with no live socket (a report clears it).
-  const next: Record<string, ConnectionSocketState> = Object.fromEntries(
+  const merged = new Map<string, ConnectionSocketState>(
     [...settled].map(([connectionId, { state }]) => [connectionId, state])
   )
 
   for (const { connectionId, state } of live.values()) {
-    const seen = next[connectionId]
+    const seen = merged.get(connectionId)
 
     if (!seen || RANK[state] > RANK[seen]) {
-      next[connectionId] = state
+      merged.set(connectionId, state)
     }
   }
+
+  const next: Record<string, ConnectionSocketState> = Object.fromEntries(merged)
 
   const current = $connectionSockets.get()
   const keys = Object.keys(next)

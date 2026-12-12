@@ -82,7 +82,7 @@ def main(argv: list[str] | None = None) -> int:
     group.add_argument("--write-weights", nargs="+", metavar="LOG", help=f"regenerate {WEIGHTS.name} from job logs")
     args = parser.parse_args(argv)
     if args.write_weights:
-        logs = [Path(p).read_text(encoding="utf-8-sig", errors="replace") for p in args.write_weights]
+        logs = [Path(p).resolve().read_text(encoding="utf-8-sig", errors="replace") for p in args.write_weights]  # NOSONAR python:S2083 -- --write-weights reads operator-supplied local CI log files
         weights = weights_from_logs(logs)
         if not weights:
             print("error: no Playwright result lines in the given logs", file=sys.stderr)

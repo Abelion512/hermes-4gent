@@ -69,7 +69,7 @@ def atomic_write(path: str, data: bytes) -> Optional[str]:
             mode = None
         tmp = os.path.join(parent, f".hermes-tmp.{secrets.token_hex(6)}")
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_CLOEXEC", 0),
-                     0o666 if mode is None else 0o600)
+                     0o644 if mode is None else 0o600)
     except OSError as e:
         return f"{e.strerror or e}: {e.filename or target}"
     try:

@@ -35,12 +35,14 @@ from scripts.run_tests_parallel import _PROGRESS_LINE
 
 # Jobs that run the Python runner: Python tests slices, e2e lanes, OS lanes, Windows journeys.
 _TEST_JOB = re.compile(r"tests|e2e|E2E")
+_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_RUN_ID_RE = re.compile(r"^\d+$")
 
 
 def _gh(*args: str) -> str:
     # One API call (a job log is a few MB): bounded, so a stalled connection fails, not hangs.
     cmd = ["gh", *args]
-    return subprocess.run(cmd, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace",
+    return subprocess.run(cmd, check=True, capture_output=True, text=True, encoding="utf-8", errors="replace",  # NOSONAR python:S2076 -- repo and run IDs are validated against strict allowlists in main()
                           timeout=300).stdout
 
 
@@ -76,7 +78,7 @@ def _download(repo: str, runs: list[str], into: Path) -> dict[Path, str]:
             if text is None:
                 continue
             path = into / f"{run}-{job}.log"
-            path.write_text(text, encoding="utf-8")
+            path.write_text(text, encoding="utf-8")  # NOSONAR python:S2083 -- run is validated as digits and job is int
             logs[path] = name
     return logs
 
@@ -100,9 +102,14 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--repo", default="NousResearch/hermes-agent")
     parser.add_argument("--logs", type=Path, help="keep the downloaded logs here")
     args = parser.parse_args(argv)
+    if not _REPO_RE.fullmatch(args.repo):
+        parser.error(f"invalid --repo: {args.repo!r}")
+    for run in args.runs:
+        if not _RUN_ID_RE.fullmatch(run):
+            parser.error(f"invalid RUN_ID: {run!r}")
     with tempfile.TemporaryDirectory(prefix="slice-weights-") as tmp:
-        into = args.logs or Path(tmp)
-        into.mkdir(parents=True, exist_ok=True)
+        into = (args.logs or Path(tmp)).resolve()
+        into.mkdir(parents=True, exist_ok=True)  # NOSONAR python:S2083 -- --logs is an operator-supplied local directory
         logs = _download(args.repo, args.runs, into)
         if not logs:
             print("no successful test jobs in those runs", file=sys.stderr)
