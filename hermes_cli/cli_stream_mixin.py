@@ -65,7 +65,10 @@ class CLIStreamMixin:
         from cli import _DIM, _RST, _cprint, logger
         try:
             _cprint(f"{_DIM}{text.strip()}{_RST}")
-        except Exception:
+        except (OSError, UnicodeEncodeError, ValueError):
+            # A surface that cannot print must not break the turn; the agent's
+            # interim-callback boundary already treats a raising callback as a
+            # dropped commentary line, so only the print failures are caught here.
             logger.exception("interim assistant message print failed")
 
     def _on_thinking(self, text: str) -> None:
