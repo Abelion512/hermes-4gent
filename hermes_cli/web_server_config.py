@@ -235,6 +235,11 @@ _SCHEMA_OVERRIDES: dict[str, dict[str, Any]] = {
             "subagent_stop are never moved onto a timeout worker."
         ),
     },
+    "fallback.auto_rotate": {
+        "type": "boolean",
+        "description": "Automatically switch model when a limit is hit",
+        "category": "agent",
+    },
     "plugins.load_timeout_seconds": {
         "type": "number",
         "description": (
