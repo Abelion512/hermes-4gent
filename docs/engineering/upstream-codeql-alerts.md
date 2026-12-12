@@ -85,3 +85,19 @@ on inherited code, not on the reconciliation itself.
 | `tools/builtin/files/native.py` | `0a6a349847 refactor(files): move built-in file tools into tools/builtin/files/ (#167492)` |
 | `ui-tui/src/lib/pendingInputs.ts` | `72a33d57fb fix(tui): keep the saved queue order when two /queue moves overlap` |
 
+
+## Carried to the next reconcile
+
+This list is a waiting list, not a permanent exemption. Every reconcile with upstream
+starts by re-reading it:
+
+1. For each alert below, check whether upstream has closed it (the alert no longer
+   appears on the branch after the merge, or the upstream commit that fixes it is in
+   the reconciled range).
+2. Strike the closed ones from the tables above and note the upstream commit that
+   closed it, so the diff shows the list shrinking.
+3. Add any new inherited alert the reconcile brings in, with its upstream commit.
+
+The list only shrinks by upstream fixing the code, and it only grows when a reconcile
+brings new upstream code. An alert that is still open after two reconciles is worth
+reporting upstream as a bug rather than carrying it again silently.
