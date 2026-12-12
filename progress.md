@@ -1,8 +1,8 @@
 # Progress
 
-**Purpose:** the current state of the work in this fork, so an agent that lost its context can resume without re-deriving it. The goal lives in [`goal.md`](goal.md) when that file exists in this repo; it does not exist yet, so the paragraph below is the goal until it does: finish the open pull requests in this fork, keep the fork aligned with `NousResearch/hermes-agent`, and leave every change reviewable on its own.
+**Purpose:** the current state of the work in this fork, so an agent that lost its context can resume without re-deriving it. No independent goal has been set for this fork yet: `goal.md` does not exist, and this file does not invent one. The temporary aim is to follow `NousResearch/hermes-agent` and carry any fork-only patch through a reconcile PR (see "Fork sync: reconcile first" in `AGENTS.md`). When Abelion sets a goal, it goes in `goal.md` and this paragraph points at it.
 
-**How to use this file:** read it before starting work, and update it every time an item is finished or blocked - one row in the table, one line in the decisions when a choice could be got wrong later. This file is state, not a plan of record; the goal document wins if the two disagree.
+**How to use this file:** read it before starting work, and update it every time an item is finished or blocked - one row in the table, one line in the decisions when a choice could be got wrong later. This file is state, not a plan of record; if a `goal.md` appears and the two disagree, `goal.md` wins.
 
 ## Status
 
