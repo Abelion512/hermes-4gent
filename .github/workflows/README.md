@@ -1,6 +1,6 @@
 # GitHub Actions workflows
 
-This directory has 54 workflow files. Most of them are **reusable workflows**
+This directory has 56 workflow files. Most of them are **reusable workflows**
 (`on: workflow_call`). They never start on their own; an entry-point workflow
 calls them. This README covers what starts each workflow, which jobs it skips
 and why, how to run it by hand, and how a regular CI run differs from a

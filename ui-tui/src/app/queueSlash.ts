@@ -348,7 +348,7 @@ export const journalHomes = (items: QueueItem[]) => {
     }
   }
 
-  return [...homes.keys()].sort().map(dir => homes.get(dir))
+  return [...homes.keys()].sort((a, b) => a.localeCompare(b)).map(dir => homes.get(dir))
 }
 
 const withJournalLocks = <T>(homes: (string | undefined)[], run: () => T): T => {
