@@ -411,6 +411,10 @@ async function keepCurrentCopy(
  *  installers publish a root-layout repository. Skips when the root copy is
  *  already current for this source; replaces it when the source is newer.
  *  Returns the target path when a copy (or an adoption) happened. */
+function isValidPackageSegment(packageName: string): boolean {
+  return Boolean(packageName) && path.basename(packageName) === packageName && packageName !== '.' && packageName !== '..'
+}
+
 export async function materializeDesktopHalf(
   packageDir: string,
   appRoot: string,
@@ -426,7 +430,7 @@ export async function materializeDesktopHalf(
   const entry = path.join(sourceDir, 'plugin.js')
   const rootLayout = sourceDir === path.join(packageDir, '.')
 
-  if (!packageName || path.basename(packageName) !== packageName || packageName === '.' || packageName === '..') {
+  if (!isValidPackageSegment(packageName)) {
     return null
   }
 
