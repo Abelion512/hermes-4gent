@@ -120,6 +120,13 @@ per variant and a name → variant table (`terminal_backends/`, its table still 
   change-detectors or source-reading tests; host-specific behaviour is tested on that host with
   `@pytest.mark.platforms(...)`, never by faking `sys.platform`; tests never write to `~/.hermes/`.
 
+## Fork sync: reconcile first
+
+- **Upstream owns this code.** `Abelion512/hermes-4gent` is a fork of `NousResearch/hermes-agent`: a patch applied here is lost or re-conflicts at the next reconcile, so the fix belongs upstream.
+- **A compare from upstream `main` to this fork's `main` starts one reconcile PR.** When Abelion opens that comparison, or says merge / sync / "bereskan" about it, open a single PR that brings the fork's `main` up to upstream `main` and carries nothing else.
+- **Never merge the upstream PRs one at a time into the fork, and never patch upstream code here to turn a check green.** An upstream fix goes to `NousResearch/hermes-agent` as its own PR; the fork carries the merge commit.
+- **A reconcile PR that needs a fork-only change** names it in the PR body with the reason it cannot live upstream, and keeps it in a separate commit so the next reconcile can re-apply or drop it.
+
 ## Lessons learned
 
 Verified retrospective findings; new entries come from completed evaluations.
