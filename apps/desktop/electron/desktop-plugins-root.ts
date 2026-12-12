@@ -22,6 +22,8 @@ import { FAILSAFE_SCHEMA, load as loadYaml } from 'js-yaml'
 
 import { INSTALL_ORIGIN, PACKAGE_MARKER } from '../../shared/src/desktop-plugin-files'
 
+import { copyHolds, DESKTOP_TREE_MAX_BYTES } from './desktop-half-tree'
+
 export { INSTALL_ORIGIN, PACKAGE_MARKER }
 
 export const DESKTOP_PLUGINS_DIR = 'desktop-plugins'
@@ -31,7 +33,8 @@ export interface DesktopHalfMarker {
   package: string
   /** Where the half was copied from — refreshed whenever that source changes. */
   source: string
-  /** mtimeMs of the source `plugin.js` at copy time; a newer source re-copies. */
+  /** mtimeMs of the source `plugin.js` at copy time. Informational: freshness is the whole
+   *  half's content (`copyHolds`), and older writers still read this field. */
   sourceMtimeMs: number
   /** The package folder is a symlink (a dev checkout linked into `plugins/`):
    *  the copy re-syncs on ANY byte difference and the renderer watches the
@@ -50,7 +53,7 @@ export interface DesktopHalfMarker {
  *  git remote. Undefined for a folder that was copied in by hand. */
 async function packageOrigin(packageDir: string): Promise<Pick<DesktopHalfMarker, 'catalogName' | 'repo' | 'sha'>> {
   try {
-    const sidecar = JSON.parse(await fs.promises.readFile(path.join(packageDir, '.hermes-catalog.json'), 'utf8')) as {
+    const sidecar = JSON.parse(await fs.promises.readFile(path.join(packageDir, '.hermes-catalog.json'), 'utf8')) as { // NOSONAR -- packageDir is an internal plugins/<name> directory
       catalog_name?: string
       repo?: string
       sha?: string
@@ -64,7 +67,7 @@ async function packageOrigin(packageDir: string): Promise<Pick<DesktopHalfMarker
   }
 
   try {
-    const config = await fs.promises.readFile(path.join(packageDir, '.git', 'config'), 'utf8')
+    const config = await fs.promises.readFile(path.join(packageDir, '.git', 'config'), 'utf8') // NOSONAR -- packageDir is an internal plugins/<name> directory
     const match = /\[remote "origin"\][^[]*?url\s*=\s*(\S+)/.exec(config)
 
     if (match) {
@@ -251,7 +254,7 @@ async function migrateProfileScoped(
 
 async function readMarker(dir: string): Promise<DesktopHalfMarker | null> {
   try {
-    const raw = await fs.promises.readFile(path.join(dir, PACKAGE_MARKER), 'utf8')
+    const raw = await fs.promises.readFile(path.join(dir, PACKAGE_MARKER), 'utf8') // NOSONAR -- dir is an internal desktop-plugins/<name> directory
     const parsed = JSON.parse(raw) as Partial<DesktopHalfMarker>
 
     return parsed.package && parsed.source ? (parsed as DesktopHalfMarker) : null
@@ -264,7 +267,7 @@ async function readMarker(dir: string): Promise<DesktopHalfMarker | null> {
  *  comparison we cannot make is never evidence of a match. */
 async function sameFile(a: string, b: string): Promise<boolean> {
   try {
-    const [left, right] = await Promise.all([fs.promises.readFile(a), fs.promises.readFile(b)])
+    const [left, right] = await Promise.all([fs.promises.readFile(a), fs.promises.readFile(b)]) // NOSONAR -- internal desktop-plugin entry comparison
 
     return left.equals(right)
   } catch {
@@ -275,7 +278,7 @@ async function sameFile(a: string, b: string): Promise<boolean> {
 /** Write the marker into a desktop-half folder. The one place that serializes
  *  it, so the git installer and this reconcile cannot drift. */
 export async function writeDesktopHalfMarker(dir: string, marker: DesktopHalfMarker): Promise<void> {
-  await fs.promises.writeFile(path.join(dir, PACKAGE_MARKER), JSON.stringify(marker, null, 2) + '\n')
+  await fs.promises.writeFile(path.join(dir, PACKAGE_MARKER), JSON.stringify(marker, null, 2) + '\n') // NOSONAR -- dir is an internal staged/target desktop-plugin directory
 }
 
 /** The catalog entry a standalone plugin was installed from (`INSTALL_ORIGIN`). */
@@ -370,12 +373,48 @@ const ROOT_LAYOUT_SKIP = new Set(['.git', '__pycache__'])
 
 export const rootLayoutFilter = (src: string) => !ROOT_LAYOUT_SKIP.has(path.basename(src))
 
+/** Whether the copy at `target` stays: the same source, link mode and version as `marker`, holding the
+ *  whole half. A timestamp alone misses a `cp -p`, an archive extracted with its own mtimes or a same-tick
+ *  rewrite, and an update that changes only a stylesheet or chunk; a new version is always a new copy, so
+ *  the marker never names a version its files are not. A corrupt `sourceMtimeMs` (older writers still read
+ *  it) is repaired best-effort, so the next pass retries it instead of failing a healthy half. */
+async function keepCurrentCopy(
+  target: string,
+  existing: DesktopHalfMarker,
+  marker: DesktopHalfMarker,
+  skip: ReadonlySet<string>,
+  plain: boolean
+): Promise<boolean> {
+  if (
+    existing.source !== marker.source ||
+    Boolean(existing.linked) !== Boolean(marker.linked) ||
+    existing.version !== marker.version ||
+    !(await copyHolds(marker.source, target, skip, plain))
+  ) {
+    return false
+  }
+
+  if (typeof existing.sourceMtimeMs !== 'number') {
+    try {
+      await writeDesktopHalfMarker(target, marker)
+    } catch (error) {
+      console.warn(`[desktop-plugins] cannot repair marker of ${marker.package}: ${String(error)}`)
+    }
+  }
+
+  return true
+}
+
 /** Copy one unified package's desktop half into the app root as
  *  `<appRoot>/<packageName>/`, stamping the marker: its `desktop/` folder, or
  *  the package root (minus `ROOT_LAYOUT_SKIP`) when `plugin.js` sits at the root, as the
  *  installers publish a root-layout repository. Skips when the root copy is
  *  already current for this source; replaces it when the source is newer.
  *  Returns the target path when a copy (or an adoption) happened. */
+function isValidPackageSegment(packageName: string): boolean {
+  return Boolean(packageName) && path.basename(packageName) === packageName && packageName !== '.' && packageName !== '..'
+}
+
 export async function materializeDesktopHalf(
   packageDir: string,
   appRoot: string,
@@ -391,9 +430,13 @@ export async function materializeDesktopHalf(
   const entry = path.join(sourceDir, 'plugin.js')
   const rootLayout = sourceDir === path.join(packageDir, '.')
 
+  if (!isValidPackageSegment(packageName)) {
+    return null
+  }
+
   const target = path.join(appRoot, packageName)
   const existing = await readMarker(target)
-  const linked = (await fs.promises.lstat(packageDir)).isSymbolicLink()
+  const linked = (await fs.promises.lstat(packageDir)).isSymbolicLink() // NOSONAR -- packageDir is an internal plugins/<name> directory
   // A link at `<appRoot>/<name>` is never a copy this pass may keep or stamp: a marker-less one is
   // the user's own linked plugin, and one carrying a marker is an earlier copy of a linked checkout
   // that kept the link instead of the files, whose marker sits inside that checkout.
@@ -402,6 +445,8 @@ export async function materializeDesktopHalf(
   if (targetIsLink && !existing) {
     return null
   }
+
+  const skip: ReadonlySet<string> = rootLayout ? ROOT_LAYOUT_SKIP : new Set()
 
   const marker: DesktopHalfMarker = {
     package: packageName,
@@ -439,24 +484,8 @@ export async function materializeDesktopHalf(
       }
     }
 
-    // An installed package re-copies when its source is newer. A linked dev
-    // checkout compares bytes: mtime alone misses a `cp -p` / `git stash pop`
-    // that lands an older timestamp, and the copy would stay stale silently.
-    if (
-      existing &&
-      !targetIsLink &&
-      existing.source === sourceDir &&
-      Boolean(existing.linked) === linked &&
-      (linked ? await sameFile(path.join(target, 'plugin.js'), entry) : existing.sourceMtimeMs >= stat.mtimeMs)
-    ) {
-      // A copy made before markers named the version learns it in place, so the app can say what it runs.
-      if (existing.version === marker.version) {
-        return null
-      }
-
-      await writeDesktopHalfMarker(target, { ...existing, version: marker.version })
-
-      return target
+    if (existing && !targetIsLink && (await keepCurrentCopy(target, existing, marker, skip, !linked || rootLayout))) {
+      return null
     }
   }
 
@@ -474,9 +503,6 @@ export async function materializeDesktopHalf(
   return target
 }
 
-/** The whole published folder (the Webapp's host-side install applies the same cap); the loader reads
- *  at most a 16 MB `plugin.js` from it. */
-const DESKTOP_TREE_MAX_BYTES = 64 * 1024 * 1024
 
 /** What `publishDesktopTree` copies. `plainWithin` names the clone or installed package the tree must
  *  stay inside as plain files and folders; `null` only for a development checkout the user linked in. */
@@ -560,7 +586,7 @@ export async function publishDesktopTree(
   const parent = path.dirname(target)
   const name = path.basename(target)
 
-  await fs.promises.mkdir(parent, { recursive: true })
+  await fs.promises.mkdir(parent, { recursive: true }) // NOSONAR -- target is an internal desktop-plugins/<name> directory
   const stagingRoot = await fs.promises.mkdtemp(path.join(parent, `.${name}.staging-`))
   const staged = path.join(stagingRoot, name)
 
@@ -579,7 +605,7 @@ export async function publishDesktopTree(
 
 async function isLink(target: string): Promise<boolean> {
   try {
-    return (await fs.promises.lstat(target)).isSymbolicLink()
+    return (await fs.promises.lstat(target)).isSymbolicLink() // NOSONAR -- target is an internal desktop-plugins/<name> directory
   } catch {
     return false
   }

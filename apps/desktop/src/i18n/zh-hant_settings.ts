@@ -552,6 +552,7 @@ export const zhHantSettings = {
         voiceChatMode: '語音聊天模式',
       },
       stt: {
+        language: '口述語言',
         enabled: '語音轉文字',
         provider: '語音轉文字提供方',
         echoTranscripts: '回傳轉寫文字',
@@ -726,6 +727,7 @@ export const zhHantSettings = {
           'chained：語音轉文字 → Hermes → 文字轉語音，使用下方的提供方。gemini-live：由全雙工 Google 語音模型（Gemini Live）負責聆聽與說話，並將每個實際請求交給 Hermes——由你選擇的任意模型使用完整工具集作答。需要 Gemini API 金鑰。',
       },
       stt: {
+        language: '你說話所用的語言，會作為提示傳送給每個轉錄供應商（en、es……）。留空則由供應商自動偵測。',
         enabled: '啟用本機或提供方支援的語音轉寫。',
         echoTranscripts: '將語音訊息的原始 🎙️ 轉寫文字傳回聊天。',
         elevenlabs: {
@@ -840,6 +842,7 @@ export const zhHantSettings = {
       minimizeToTrayUnavailable: '系統匣無法使用。視窗將正常最小化和關閉。關閉此選項後重新開啟即可重試。',
       none: '無',
       noneParen: '(無)',
+      builtinEngine: '內建',
       builtinOnly: '僅內建',
       notSet: '未設定',
       commaSeparated: '逗號分隔的值',
