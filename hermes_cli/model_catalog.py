@@ -8,6 +8,7 @@ whose callers fall back to the in-repo lists on ``None``.
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import json
 import logging
@@ -245,6 +246,26 @@ def _remember(data: dict[str, Any], mtime: float) -> dict[str, Any]:
     return data
 
 
+# Cache-only reads for hot paths that must never open a socket (a turn's failure path, the
+# fallback-discovery walk). Inside this scope get_catalog() serves whatever is on disk and
+# never fetches or schedules a refresh.
+_offline_scope: contextvars.ContextVar[bool] = contextvars.ContextVar("hermes_catalog_offline", default=False)
+
+
+@contextlib.contextmanager
+def offline_catalog_reads():
+    """Serve catalog reads from the local cache only, for the duration of the block."""
+    token = _offline_scope.set(True)
+    try:
+        yield
+    finally:
+        _offline_scope.reset(token)
+
+
+def catalog_reads_offline() -> bool:
+    return bool(_offline_scope.get())
+
+
 def _in_process_catalog() -> dict[str, Any] | None:
     """The in-process copy when it mirrors the ACTIVE profile's cache file, else None."""
     if _catalog_cache is not None and _catalog_cache_source_path == str(_cache_path()):
@@ -262,6 +283,14 @@ def get_catalog(*, force_refresh: bool = False) -> dict[str, Any]:
     disk_data, disk_mtime = _read_disk_cache()
     now = time.time()
     disk_fresh = disk_data is not None and (now - disk_mtime) < ttl_seconds
+
+    if catalog_reads_offline():
+        # Offline scope: a cached manifest of any age is good enough, and a cold cache is
+        # simply empty — no foreground fetch and no stale-while-revalidate refresh.
+        if disk_data is not None:
+            return _remember(disk_data, disk_mtime)
+        cached = _in_process_catalog()
+        return cached or {}
 
     if not force_refresh and disk_data is not None:
         cached = _in_process_catalog()

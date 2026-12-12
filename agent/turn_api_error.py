@@ -136,6 +136,15 @@ def handle_api_error(
         classified.retryable, classified.should_compress,
         classified.should_rotate_credential, classified.should_fallback,
     )
+    # Scope-aware learning before any recovery/fallback path reads route state;
+    # best-effort inside the helper (logs once per failure site, never raises).
+    from agent.model_limit_buckets import record_learning_from_error
+    record_learning_from_error(agent, classified)
+    # Turn capability needs for the fallback walk's strict/degraded ordering
+    # (record_learning_from_error already stashed the classified error itself,
+    # which covers every activation site below and in turn_recovery).
+    from agent.auto_rotate_walk import _stash_auto_rotate_needs
+    _stash_auto_rotate_needs(agent, api_messages, approx_tokens)
     # The provider's own words for the switch notice, should this error end in a fallback.
     summarize = getattr(agent, "_summarize_api_error", None)
     from agent.fallback_notice import record_fallback_trigger
