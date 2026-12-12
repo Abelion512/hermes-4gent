@@ -9,35 +9,43 @@ import { ComposerScopeProvider, MAIN_COMPOSER_SCOPE } from '../scope'
 
 import { useVoiceLiveConversation } from './use-voice-live-conversation'
 
-// A Bot chat's Gemini Live session must dial the Bot's own (connection, profile)
+// A Bot chat's live voice session must dial the Bot's own (connection, profile)
 // — the same owner route the TTS legs already trust (#117014) — so the voice
 // configured on the Bot's profile is the voice that answers (#117401).
+//
+// Upstream builds the session through `LIVE_ENGINES[mode].create(handlers, owner)`
+// (`@/lib/voice-live-engines`), so the seam to assert is that factory: the owner the
+// hook passes is the composer scope's.
 
 const constructed = vi.hoisted(() => ({
   owners: [] as Array<null | { connectionId?: null | string; profile?: null | string }>
 }))
 
-vi.mock('@/lib/gemini-live', () => ({
-  GeminiLiveSession: class {
-    activeDelegationId: null | string = null
-    close = vi.fn()
-    connected = true
-    instruct = vi.fn()
-    sessionId: null | string = null
-    setMuted = vi.fn()
-    speak = vi.fn()
-    think = vi.fn()
-
-    constructor(
+vi.mock('@/lib/voice-live-engines', () => {
+  const transport = () => ({
+    activeDelegationId: null as null | string,
+    close: vi.fn(),
+    connected: true,
+    instruct: vi.fn(),
+    sessionId: null as null | string,
+    setMuted: vi.fn(),
+    speak: vi.fn(),
+    think: vi.fn()
+  })
+  const engine = {
+    create: (
       _handlers: VoiceLiveHandlers,
       owner: null | { connectionId?: null | string; profile?: null | string } = null
-    ) {
+    ) => {
       constructed.owners.push(owner)
-    }
 
-    async start(): Promise<void> {}
+      return transport()
+    },
+    prewarm: () => {}
   }
-}))
+
+  return { LIVE_ENGINES: { 'gemini-live': engine, 'gpt-live': engine, 'grok-live': engine } }
+})
 
 vi.mock('@/store/notifications', () => ({ notify: vi.fn(), notifyError: vi.fn() }))
 

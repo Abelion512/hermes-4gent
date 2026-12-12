@@ -1,15 +1,27 @@
 import { backendScopeKey } from '@hermes/shared'
 import { atom } from 'nanostores'
 
-import { fetchVoiceLiveStatus, type VoiceChatMode, type VoiceLiveProviderStatus, type VoiceLiveStatus } from '@/lib/voice-live'
+import type { OwnerScope } from '@/api/client'
+import {
+  fetchVoiceLiveStatus,
+  isLiveEngineMode,
+  type LiveEngineMode,
+  type LiveEngineStatus,
+  type LiveHistoryMessage,
+  type VoiceChatMode,
+  type VoiceLiveStatus
+} from '@/lib/voice-live'
+import { LIVE_ENGINES } from '@/lib/voice-live-engines'
+import { clearLiveGrants } from '@/lib/voice-live-grant'
 import { requestGatewayForActiveRoute } from '@/store/active-route-request'
 import { activeGatewayConnectionId, activeGatewayProfileKey } from '@/store/gateway'
 
 /**
- * `voice.voice_chat_mode` as the backend resolves it, plus whether Gemini Live
- * can actually start (a Gemini key resolves on the gateway host). The composer
- * mounts the chained or the live conversation engine from this; refreshed with
- * the config snapshot so a Settings change applies to the next conversation.
+ * `voice.voice_chat_mode` as the backend resolves it (`auto` → the first live
+ * engine with a key), plus every live engine's readiness under the talked-to
+ * profile's keys. The composer mounts the chained or a live conversation engine
+ * from this; refreshed with the config snapshot so a Settings change applies to
+ * the next conversation.
  */
 export const $voiceLiveStatus = atom<null | VoiceLiveStatus>(null)
 
@@ -56,46 +68,37 @@ export async function refreshVoiceLiveStatus(): Promise<null | VoiceLiveStatus> 
   return flight.promise
 }
 
-export type LiveVoiceChatMode = 'gemini-live'
-
-export function isLiveVoiceMode(mode: VoiceChatMode): mode is LiveVoiceChatMode {
-  return mode === 'gemini-live'
+/** One engine's readiness, or null until the backend answers / when it predates the engine. */
+export function engineStatusFor(status: null | VoiceLiveStatus, mode: LiveEngineMode): LiveEngineStatus | null {
+  return status?.engines[mode] ?? null
 }
 
-/** Resolve availability/config for the live voice provider, falling back to the
- *  top-level fields for backends that predate the per-provider `gemini_live`. */
-export function providerStatusFor(
-  status: null | VoiceLiveStatus,
-  mode: LiveVoiceChatMode
-): null | VoiceLiveProviderStatus {
-  if (!status || mode !== 'gemini-live') {
-    return null
-  }
-
-  if (status.gemini_live) {
-    return status.gemini_live
-  }
-
-  if (status.mode === 'gemini-live') {
-    return {
-      available: status.available,
-      model: status.model,
-      reason: status.reason,
-      voice: status.voice
-    }
-  }
-
-  return null
+/** The mode the next conversation mounts (`auto` already resolved by the backend).
+ *  `chained` until the backend answers, or when it predates the live engines. */
+export function selectedVoiceChatMode(
+  status: null | VoiceLiveStatus = $voiceLiveStatus.get()
+): Exclude<VoiceChatMode, 'auto'> {
+  return status?.mode ?? 'chained'
 }
 
-/** Selected mode. `chained` until the backend answers, or when the backend predates the mode. */
-export function selectedVoiceChatMode(status: null | VoiceLiveStatus = $voiceLiveStatus.get()): VoiceChatMode {
-  // Legacy configs persisted 'gpt-live'; Gemini Live owns the live slot now.
-  if (status?.mode === 'gemini-live' || (status?.mode as string | undefined) === 'gpt-live') {
-    return 'gemini-live'
-  }
+/** What the user picked (`auto` stays `auto`): the checked row in the engine menu. */
+export function configuredVoiceChatMode(status: null | VoiceLiveStatus = $voiceLiveStatus.get()): VoiceChatMode {
+  return status?.selected ?? 'chained'
+}
 
-  return 'chained'
+/**
+ * Mint the session grant for the engine the next call would mount, so pressing
+ * the voice button does not wait on it (`voice-live-grant.ts`). Called when the
+ * start button shows or is hovered; a no-op for chained, for an engine without
+ * its key, and for GPT-Live (nothing can be made before the call).
+ */
+export function prewarmVoiceLive(owner: null | OwnerScope, history: () => LiveHistoryMessage[]): void {
+  const status = $voiceLiveStatus.get()
+  const mode = selectedVoiceChatMode(status)
+
+  if (isLiveEngineMode(mode) && status?.available) {
+    LIVE_ENGINES[mode].prewarm?.(owner, history())
+  }
 }
 
 /**
@@ -117,6 +120,8 @@ export async function setVoiceChatMode(mode: VoiceChatMode): Promise<null | Voic
   await requestGatewayForActiveRoute(profile, 'config.set', { key: 'voice.voice_chat_mode', profile, value: mode })
 
   writeEpoch += 1
+  // A prewarmed grant carries the old engine's persona/voice.
+  clearLiveGrants()
 
   return refreshVoiceLiveStatus()
 }

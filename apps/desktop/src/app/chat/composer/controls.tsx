@@ -29,9 +29,9 @@ import { sendButtonDisabled } from './paused-reply'
 import { ReasoningPill } from './reasoning-pill'
 import { StartVoiceButton } from './start-voice-button'
 import type { ChatBarState, VoiceStatus } from './types'
-import { useVoiceStart } from './voice-engine-rows'
 import { VoiceFan } from './voice-fan'
 import { VoiceMenu } from './voice-menu'
+import { VoiceSpeechFailureNotice } from './voice-speech-failure-notice'
 import { ComposerWorkspaceControls } from './workspace-controls'
 // Re-exported: `context-menu.tsx` and other row neighbours have always reached
 // for these here, and the row is where they read as belonging.
@@ -106,8 +106,6 @@ export function ComposerControls({
   const { t } = useI18n()
   const c = t.composer
   const hudMode = useStore($hudMode)
-  // A plugin voice engine chosen in the picker takes the start press (composer.voiceEngines).
-  const startVoice = useVoiceStart(conversation.onStart)
 
   if (conversation.active) {
     return <ConversationPill {...conversation} disabled={disabled} />
@@ -129,7 +127,7 @@ export function ComposerControls({
       autoSpeak={autoSpeak}
       disabled={disabled}
       onDictate={onDictate}
-      onStartConversation={startVoice}
+      onStartConversation={conversation.onStart}
       onToggleAutoSpeak={onToggleAutoSpeak}
       state={state}
       voiceStatus={voiceStatus}
@@ -195,7 +193,7 @@ export function ComposerControls({
         canSubmit={canSubmit}
         disabled={disabled}
         hasComposerPayload={hasComposerPayload}
-        onStartConversation={startVoice}
+        onStartConversation={conversation.onStart}
         redesigned={redesigned}
         sendLabel={sendLabel}
         sendWhileDisabled={sendWhileDisabled}
@@ -468,6 +466,7 @@ function ConversationPill({
     >
       {/* Keep the ear visible during voice chat — shown paused, since the
           conversation holds the mic (the one time wake must not listen). */}
+      <VoiceSpeechFailureNotice className="max-w-64" />
       <WakeWordButton disabled={disabled} pausedForVoice />
       <Tip label={muted ? c.unmuteMic : c.muteMic} placement="control">
         <Button

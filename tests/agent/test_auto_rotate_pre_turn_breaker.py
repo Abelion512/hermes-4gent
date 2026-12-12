@@ -164,6 +164,9 @@ def _drive_loop(agent, resolver):
         _ext_prefetch_cache={}, messages=[{"role": "user", "content": "hi"}],
         active_system_prompt="system", current_turn_user_idx=0,
         _preflight_compression_blocked=False, max_compression_attempts=3,
+        # upstream added this required field to _LoopState; the auto-rotate
+        # breaker never rides a spoken turn, so it stays empty here.
+        _spoken_reply_note=None,
     )
     state._retry = SimpleNamespace(
         primary_recovery_attempted=True, restart_with_rebuilt_messages=False,

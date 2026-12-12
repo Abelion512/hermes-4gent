@@ -3,7 +3,7 @@ per-turn agent config, first-use build, resume preload + recap. ``cli.py`` helpe
 imported lazily inside each method (import cycle)."""
 
 from __future__ import annotations
-from typing import Any
+from typing import Any, Callable
 
 import sys
 
@@ -260,6 +260,12 @@ def _retire_agent(cli) -> None:
 
 class CLIAgentSetupMixin:
     """Agent construction + session-resume display methods for ``HermesCLI``."""
+
+    # ``_init_agent`` reads both of these: the flag is set by
+    # ``CLIInitMixin._init_display_options`` and the method comes from
+    # ``CLIStreamMixin``. Declared here so the type checker sees them on ``self``.
+    _interim_assistant_messages: bool
+    _interim_assistant_message: Callable[..., None]
 
     def _ensure_runtime_credentials(self, *, allow_fallback: bool = True) -> bool:
         """Re-resolve provider credentials before agent use so key rotation / token
@@ -743,6 +749,7 @@ class CLIAgentSetupMixin:
                 tool_complete_callback=self._on_tool_complete if self._inline_diffs_enabled else None,
                 stream_delta_callback=self._stream_delta if self.streaming_enabled else None,
                 tool_gen_callback=self._on_tool_gen_start if self.streaming_enabled else None,
+                interim_assistant_callback=self._interim_assistant_message if self._interim_assistant_messages else None,
                 notice_callback=self._on_notice, notice_clear_callback=self._on_notice_clear,
                 reaction_callback=self._on_reaction)
             # Reference for atexit memory-provider shutdown: ``_run_cleanup`` in cli.py

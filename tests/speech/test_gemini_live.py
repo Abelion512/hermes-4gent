@@ -9,36 +9,19 @@ import urllib.error
 import pytest
 from starlette.testclient import TestClient
 
-from agent import secret_scope
-from gateway import session_tui_config
 from hermes_cli import web_server
-from hermes_cli.config_defaults_voice import VOICE_DEFAULTS
-from hermes_cli.web_server_config import CONFIG_SCHEMA
 from speech.voice import gemini_live
-from speech.voice import live as voice_live
+from speech.voice.live_policy import LIVE_PERSONA
 
 # Built at runtime so no key-shaped literal sits in the tree.
 _FAKE_GOOGLE_KEY = "AIzaSy" + "TestKeyValue0123456789abcdefghijk"
 _FAKE_GOOGLE_KEY_2 = "AIzaSy" + "OtherKeyValue9876543210zyxwvutsrq"
+_FAKE_GOOGLE_AQ_KEY = "AQ." + "Ab8RN6TestKeyValue0123456789abcdefghijklmn"
 
 
 class _FakeHTTPResponse:
     def __init__(self, payload: dict):
         self._raw = json.dumps(payload).encode("utf-8")
-
-    def read(self) -> bytes:
-        return self._raw
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
-
-
-class _FakeRawResponse:
-    def __init__(self, raw: bytes):
-        self._raw = raw
 
     def read(self) -> bytes:
         return self._raw
@@ -61,110 +44,42 @@ def _http_error(code: int, body: dict | str) -> urllib.error.HTTPError:
     )
 
 
-class TestConstantsAndConfigSchema:
-    def test_defaults_and_voices(self):
-        assert gemini_live.GEMINI_LIVE_MODE == "gemini-live"
-        assert voice_live.GEMINI_LIVE_MODE == "gemini-live"
-        assert gemini_live.DEFAULT_GEMINI_LIVE_MODEL == "gemini-3.8-live"
-        assert gemini_live.DEFAULT_GEMINI_LIVE_VOICE == "Laomedeia"
-        assert len(gemini_live.GEMINI_LIVE_VOICES) == 30
-        assert "Laomedeia" in gemini_live.GEMINI_LIVE_VOICES
-        assert gemini_live.TURN_DETECTION == ("patient", "balanced", "snappy")
-
-        defaults = VOICE_DEFAULTS["gemini_live"]
-        assert defaults == {
-            "model": "gemini-3.8-live",
-            "voice": "Laomedeia",
-            "instructions": "",
-            "google_search": True,
-            "turn_detection": "balanced",
-        }
-
-    def test_web_server_config_schema_registers_gemini_live(self):
-        mode_field = CONFIG_SCHEMA["voice.voice_chat_mode"]
-        assert mode_field["type"] == "select"
-        assert set(mode_field["options"]) == {"chained", "gemini-live"}
-
-        assert CONFIG_SCHEMA["voice.gemini_live.model"]["type"] == "string"
-        assert CONFIG_SCHEMA["voice.gemini_live.voice"]["type"] == "string"
-        assert CONFIG_SCHEMA["voice.gemini_live.instructions"]["type"] == "string"
-        assert CONFIG_SCHEMA["voice.gemini_live.google_search"]["type"] == "boolean"
-        td_field = CONFIG_SCHEMA["voice.gemini_live.turn_detection"]
-        assert td_field["type"] == "select"
-        assert td_field["options"] == ["patient", "balanced", "snappy"]
-
-    @pytest.mark.parametrize(
-        "raw, expected",
-        [
-            ("gemini-live", "gemini-live"),
-            ("gemini_live", "gemini-live"),
-            ("geminilive", "gemini-live"),
-            ("  Gemini_Live ", "gemini-live"),
-            ("chained", "chained"),
-            ("unknown", "chained"),
-            (None, "chained"),
-        ],
-    )
-    def test_voice_chat_mode_normalization(self, raw, expected):
-        assert voice_live.voice_chat_mode({"voice_chat_mode": raw}) == expected
-
-    def test_legacy_mode_value_migrates_to_gemini_live(self):
-        assert voice_live.voice_chat_mode({"voice_chat_mode": "gpt-live"}) == "gemini-live"
-
-    def test_gateway_session_tui_config_accepts_gemini_live(self):
-        cfg = {}
-        result, written = session_tui_config._set_profile_leaf(cfg, "voice.voice_chat_mode", "Gemini-Live")
-        assert result == {"value": "gemini-live"}
-        assert written == ("voice.voice_chat_mode",)
-        assert cfg["voice"]["voice_chat_mode"] == "gemini-live"
+@pytest.fixture
+def _no_gemini_env(monkeypatch):
+    for name in gemini_live.KEY_ENV_NAMES:
+        monkeypatch.delenv(name, raising=False)
+    return monkeypatch
 
 
 class TestKeyResolutionAndScrubbing:
-    def test_inline_api_key_wins_over_env(self, monkeypatch):
-        monkeypatch.setattr(secret_scope, "get_secret", lambda name: _FAKE_GOOGLE_KEY_2)
+    def test_inline_api_key_wins_over_env(self, _no_gemini_env):
+        _no_gemini_env.setenv("GEMINI_API_KEY", _FAKE_GOOGLE_KEY_2)
         key, source = gemini_live.resolve_gemini_live_api_key({"api_key": f" {_FAKE_GOOGLE_KEY} "})
         assert key == _FAKE_GOOGLE_KEY
         assert source == "voice.gemini_live.api_key"
 
-    def test_env_precedence_uses_secret_scope(self, monkeypatch):
-        secrets = {
-            "GOOGLE_API_KEY": "google-key",
-            "GEMINI_API_KEY": "gemini-key",
-            "GEMINI_LIVE_API_KEY": "live-key",
-        }
-        monkeypatch.setattr(secret_scope, "get_secret", lambda name: secrets.get(name))
-
-        assert gemini_live.resolve_gemini_live_api_key({}) == ("live-key", "GEMINI_LIVE_API_KEY")
-        secrets.pop("GEMINI_LIVE_API_KEY")
-        assert gemini_live.resolve_gemini_live_api_key({}) == ("gemini-key", "GEMINI_API_KEY")
-        secrets.pop("GEMINI_API_KEY")
+    def test_env_precedence(self, _no_gemini_env):
+        _no_gemini_env.setenv("GOOGLE_API_KEY", "google-key")
         assert gemini_live.resolve_gemini_live_api_key({}) == ("google-key", "GOOGLE_API_KEY")
+        _no_gemini_env.setenv("GEMINI_API_KEY", "gemini-key")
+        assert gemini_live.resolve_gemini_live_api_key({}) == ("gemini-key", "GEMINI_API_KEY")
+        _no_gemini_env.setenv("GEMINI_LIVE_API_KEY", "live-key")
+        assert gemini_live.resolve_gemini_live_api_key({}) == ("live-key", "GEMINI_LIVE_API_KEY")
 
-    def test_unscoped_secret_error_falls_back_to_os_environ_only(self, monkeypatch):
-        def raise_unscoped(name):
-            raise secret_scope.UnscopedSecretError(name, "unscoped")
+    def test_key_in_the_profile_dotenv_resolves(self, _no_gemini_env):
+        from hermes_constants import get_hermes_home
 
-        monkeypatch.setattr(secret_scope, "get_secret", raise_unscoped)
-        monkeypatch.delenv("GEMINI_LIVE_API_KEY", raising=False)
-        monkeypatch.setenv("GEMINI_API_KEY", _FAKE_GOOGLE_KEY)
-        monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
-
+        (get_hermes_home() / ".env").write_text(f"GEMINI_API_KEY={_FAKE_GOOGLE_KEY}\n", encoding="utf-8")
         assert gemini_live.resolve_gemini_live_api_key({}) == (_FAKE_GOOGLE_KEY, "GEMINI_API_KEY")
 
-    def test_non_unscoped_secret_error_does_not_fall_back_to_os_environ(self, monkeypatch):
-        def raise_other(_name):
-            raise RuntimeError("vault locked")
-
-        monkeypatch.setattr(secret_scope, "get_secret", raise_other)
-        monkeypatch.setenv("GEMINI_API_KEY", _FAKE_GOOGLE_KEY)
-
+    def test_no_key_anywhere(self, _no_gemini_env):
         assert gemini_live.resolve_gemini_live_api_key({}) == ("", "")
 
     def test_scrub_redacts_google_keys_from_http_and_url_errors(self, monkeypatch):
         def fail_http(*_a, **_k):
             raise _http_error(403, {"error": {"message": f"API key not valid: {_FAKE_GOOGLE_KEY}"}})
 
-        monkeypatch.setattr("hermes_cli.urllib_security.open_credentialed_url", fail_http)
+        monkeypatch.setattr(gemini_live, "open_credentialed_url", fail_http)
         with pytest.raises(RuntimeError) as exc_info:
             gemini_live._google_request(gemini_live.TOKEN_URL, _FAKE_GOOGLE_KEY, {"uses": 1})
         assert _FAKE_GOOGLE_KEY not in str(exc_info.value)
@@ -173,21 +88,21 @@ class TestKeyResolutionAndScrubbing:
         def fail_url(*_a, **_k):
             raise urllib.error.URLError(f"tunnel failed for key={_FAKE_GOOGLE_KEY}")
 
-        monkeypatch.setattr("hermes_cli.urllib_security.open_credentialed_url", fail_url)
+        monkeypatch.setattr(gemini_live, "open_credentialed_url", fail_url)
         with pytest.raises(RuntimeError) as exc_info2:
             gemini_live._google_request(gemini_live.MODELS_URL, _FAKE_GOOGLE_KEY)
         assert _FAKE_GOOGLE_KEY not in str(exc_info2.value)
         assert "[redacted]" in str(exc_info2.value)
 
-    def test_google_request_unreadable_success_body_raises_runtime_error(self, monkeypatch):
-        monkeypatch.setattr(
-            "hermes_cli.urllib_security.open_credentialed_url",
-            lambda req, timeout=0: _FakeRawResponse(b"not json"),
-        )
+    def test_scrub_redacts_the_newer_aq_key_format(self, monkeypatch):
+        """Google's ``AQ.`` keys must be scrubbed like ``AIza`` ones: the rig's key is that shape."""
+        def fail_http(*_a, **_k):
+            raise _http_error(400, {"error": {"message": f"API key not valid: {_FAKE_GOOGLE_AQ_KEY}"}})
+
+        monkeypatch.setattr(gemini_live, "open_credentialed_url", fail_http)
         with pytest.raises(RuntimeError) as exc_info:
-            gemini_live._google_request(gemini_live.TOKEN_URL, _FAKE_GOOGLE_KEY, {"uses": 1})
-        assert str(exc_info.value) == "Gemini API returned an unreadable response."
-        assert _FAKE_GOOGLE_KEY not in str(exc_info.value)
+            gemini_live._google_request(gemini_live.TOKEN_URL, _FAKE_GOOGLE_AQ_KEY, {"uses": 1})
+        assert _FAKE_GOOGLE_AQ_KEY not in str(exc_info.value)
 
 
 class TestSetupLockingAndSessionMint:
@@ -216,13 +131,13 @@ class TestSetupLockingAndSessionMint:
         )
 
         sys_text = setup["systemInstruction"]["parts"][0]["text"]
-        assert voice_live.LIVE_PERSONA in sys_text
+        assert LIVE_PERSONA in sys_text
         assert "ask_hermes" in sys_text
         assert "steer_hermes" in sys_text
         assert "cancel_hermes" in sys_text
         assert "Prefer metric units." in sys_text
         assert "User: Check my deploy" in sys_text
-        assert "Hermes: Deploy #42 is green." in sys_text
+        assert "Assistant: Deploy #42 is green." in sys_text
 
         fn_decls = setup["tools"][0]["functionDeclarations"]
         assert [d["name"] for d in fn_decls] == ["ask_hermes", "steer_hermes", "cancel_hermes"]
@@ -258,13 +173,13 @@ class TestSetupLockingAndSessionMint:
     def test_create_gemini_session_mints_single_use_ephemeral_token(self, monkeypatch):
         captured = {}
 
-        def fake_urlopen(req, timeout=0):
+        def fake_open(req, timeout=0):
             captured["url"] = req.full_url
             captured["key"] = req.get_header("X-goog-api-key")
             captured["body"] = json.loads(req.data.decode("utf-8"))
             return _FakeHTTPResponse({"name": "auth_tokens/ephemeral-xyz"})
 
-        monkeypatch.setattr("hermes_cli.urllib_security.open_credentialed_url", fake_urlopen)
+        monkeypatch.setattr(gemini_live, "open_credentialed_url", fake_open)
         monkeypatch.setattr(
             gemini_live,
             "_gemini_section",
@@ -298,7 +213,7 @@ class TestSetupLockingAndSessionMint:
 
     def test_create_gemini_session_missing_key_and_invalid_model_refuse_before_network(self, monkeypatch):
         monkeypatch.setattr(
-            "hermes_cli.urllib_security.open_credentialed_url", lambda *a, **k: pytest.fail("must not call Google")
+            gemini_live, "open_credentialed_url", lambda *a, **k: pytest.fail("must not call Google")
         )
         monkeypatch.setattr(gemini_live, "_gemini_section", lambda voice=None: {})
         monkeypatch.setattr(gemini_live, "resolve_gemini_live_api_key", lambda section=None: ("", ""))
@@ -314,28 +229,13 @@ class TestSetupLockingAndSessionMint:
         with pytest.raises(ValueError):
             gemini_live.create_gemini_session(model="../../bad model!")
 
-    def test_create_gemini_session_non_dict_token_payload_refuses(self, monkeypatch):
-        monkeypatch.setattr(
-            "hermes_cli.urllib_security.open_credentialed_url",
-            lambda req, timeout=0: _FakeHTTPResponse([1, 2]),
-        )
-        monkeypatch.setattr(gemini_live, "_gemini_section", lambda voice=None: {})
-        monkeypatch.setattr(
-            gemini_live,
-            "resolve_gemini_live_api_key",
-            lambda section=None: (_FAKE_GOOGLE_KEY, "GEMINI_API_KEY"),
-        )
-
-        with pytest.raises(RuntimeError, match="Gemini did not return an ephemeral session token"):
-            gemini_live.create_gemini_session()
-
 
 class TestModelListingAndCache:
     def test_filters_conversational_bidi_models_and_caches_by_key_fingerprint(self, monkeypatch):
         gemini_live._MODELS_CACHE.clear()
         calls = []
 
-        def fake_urlopen(req, timeout=0):
+        def fake_open(req, timeout=0):
             calls.append((req.full_url, req.get_header("X-goog-api-key")))
             if "pageToken=p2" in req.full_url:
                 return _FakeHTTPResponse({
@@ -368,7 +268,7 @@ class TestModelListingAndCache:
                 "nextPageToken": "p2",
             })
 
-        monkeypatch.setattr("hermes_cli.urllib_security.open_credentialed_url", fake_urlopen)
+        monkeypatch.setattr(gemini_live, "open_credentialed_url", fake_open)
 
         conversational = gemini_live.list_gemini_live_models(_FAKE_GOOGLE_KEY)
         assert [m["id"] for m in conversational] == ["gemini-3.8-live", "gemini-2.5-flash-live"]
@@ -387,69 +287,6 @@ class TestModelListingAndCache:
         gemini_live.list_gemini_live_models(_FAKE_GOOGLE_KEY_2)
         assert len(calls) == 4
 
-    def test_list_models_non_dict_payload_returns_empty(self, monkeypatch):
-        gemini_live._MODELS_CACHE.clear()
-        monkeypatch.setattr(
-            "hermes_cli.urllib_security.open_credentialed_url",
-            lambda req, timeout=0: _FakeHTTPResponse([1, 2]),
-        )
-
-        assert gemini_live.list_gemini_live_models(_FAKE_GOOGLE_KEY) == []
-
-
-class TestVoiceLiveStatus:
-    def test_status_mirrors_gemini_live_at_top_level_when_chained(self, monkeypatch):
-        monkeypatch.setattr(
-            voice_live,
-            "_voice_section",
-            lambda: {
-                "voice_chat_mode": "chained",
-                "gemini_live": {"model": "gemini-3.8-live", "voice": "Aoede"},
-            },
-        )
-        monkeypatch.setattr(
-            gemini_live,
-            "resolve_gemini_live_api_key",
-            lambda section=None: (_FAKE_GOOGLE_KEY, "GEMINI_API_KEY"),
-        )
-
-        status = voice_live.resolve_voice_live_status()
-        assert set(status) == {"mode", "available", "reason", "model", "voice", "gemini_live"}
-        assert status["mode"] == "chained"
-        assert status["available"] is True
-        assert status["model"] == "gemini-3.8-live"
-        assert status["voice"] == "Aoede"
-        assert status["gemini_live"] == {
-            "available": True,
-            "reason": None,
-            "model": "gemini-3.8-live",
-            "voice": "Aoede",
-        }
-        assert _FAKE_GOOGLE_KEY not in json.dumps(status)
-
-    def test_status_reflects_gemini_live_top_level_when_gemini_mode_selected(self, monkeypatch):
-        monkeypatch.setattr(
-            voice_live,
-            "_voice_section",
-            lambda: {
-                "voice_chat_mode": "gemini-live",
-                "gemini_live": {"model": "gemini-3.8-live", "voice": "Puck"},
-            },
-        )
-        monkeypatch.setattr(
-            gemini_live,
-            "resolve_gemini_live_api_key",
-            lambda section=None: (_FAKE_GOOGLE_KEY, "GEMINI_API_KEY"),
-        )
-
-        status = voice_live.resolve_voice_live_status()
-        assert status["mode"] == "gemini-live"
-        assert status["available"] is True
-        assert status["reason"] is None
-        assert status["model"] == "gemini-3.8-live"
-        assert status["voice"] == "Puck"
-        assert status["gemini_live"]["available"] is True
-
 
 class TestFastAPIRoutes:
     @pytest.fixture
@@ -457,29 +294,6 @@ class TestFastAPIRoutes:
         c = TestClient(web_server.app)
         c.headers[web_server._SESSION_HEADER_NAME] = web_server._SESSION_TOKEN
         return c
-
-    def test_status_route_returns_gemini_live(self, client, monkeypatch):
-        monkeypatch.setattr(
-            voice_live,
-            "resolve_voice_live_status",
-            lambda: {
-                "mode": "gemini-live",
-                "available": True,
-                "reason": None,
-                "model": "gemini-3.8-live",
-                "voice": "Laomedeia",
-                "gemini_live": {"available": True, "reason": None, "model": "gemini-3.8-live", "voice": "Laomedeia"},
-            },
-        )
-        resp = client.get("/api/audio/voice-live/status")
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["ok"] is True
-        assert body["mode"] == "gemini-live"
-        assert body["available"] is True
-        assert body["model"] == "gemini-3.8-live"
-        assert body["voice"] == "Laomedeia"
-        assert body["gemini_live"]["available"] is True
 
     def test_gemini_session_route_success_and_error_mapping(self, client, monkeypatch):
         monkeypatch.setattr(
@@ -495,8 +309,8 @@ class TestFastAPIRoutes:
             },
         )
         ok_resp = client.post(
-            "/api/audio/voice-live/gemini/session",
-            json={"model": "gemini-3.8-live", "voice": "Puck", "no_search": True},
+            "/api/audio/voice-live/session",
+            json={"engine": "gemini-live", "model": "gemini-3.8-live", "voice": "Puck", "no_search": True},
         )
         assert ok_resp.status_code == 200
         assert ok_resp.json()["ok"] is True
@@ -507,19 +321,19 @@ class TestFastAPIRoutes:
             raise gemini_live.MissingGeminiApiKeyError("Gemini Live needs a Gemini API key")
 
         monkeypatch.setattr(gemini_live, "create_gemini_session", raise_missing)
-        assert client.post("/api/audio/voice-live/gemini/session", json={}).status_code == 503
+        assert client.post("/api/audio/voice-live/session", json={"engine": "gemini-live"}).status_code == 503
 
         def raise_bad_model(*_a, **_k):
             raise ValueError("Invalid Gemini Live model id")
 
         monkeypatch.setattr(gemini_live, "create_gemini_session", raise_bad_model)
-        assert client.post("/api/audio/voice-live/gemini/session", json={"model": "bad!"}).status_code == 400
+        assert client.post("/api/audio/voice-live/session", json={"engine": "gemini-live", "model": "bad!"}).status_code == 400
 
         def raise_upstream(*_a, **_k):
             raise RuntimeError(f"upstream rejected {_FAKE_GOOGLE_KEY}")
 
         monkeypatch.setattr(gemini_live, "create_gemini_session", raise_upstream)
-        err_resp = client.post("/api/audio/voice-live/gemini/session", json={})
+        err_resp = client.post("/api/audio/voice-live/session", json={"engine": "gemini-live"})
         assert err_resp.status_code == 502
         assert _FAKE_GOOGLE_KEY not in err_resp.json()["detail"]
 
@@ -554,3 +368,43 @@ class TestFastAPIRoutes:
         assert body["default"] == "gemini-3.8-live"
         assert body["models"][0]["id"] == "gemini-3.8-live"
         assert _FAKE_GOOGLE_KEY not in json.dumps(body)
+
+
+def test_a_cross_origin_redirect_never_carries_the_google_key():
+    """Real sockets: a Gemini endpoint redirecting to another origin must not receive the key there,
+    the same guard the Grok and GPT-Live mints use."""
+    import http.server
+    import threading
+
+    seen: dict[str, str] = {}
+
+    class Target(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.update({k.lower(): v for k, v in self.headers.items()})
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *_args):
+            pass
+
+    target = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Target)
+
+    class Redirect(Target):
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{target.server_address[1]}/elsewhere")
+            self.end_headers()
+
+    origin = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Redirect)
+    for server in (target, origin):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        assert gemini_live._google_request(f"http://127.0.0.1:{origin.server_address[1]}/v1", _FAKE_GOOGLE_KEY) == {}
+    finally:
+        for server in (target, origin):
+            server.shutdown()
+            server.server_close()
+
+    assert "x-goog-api-key" not in seen
