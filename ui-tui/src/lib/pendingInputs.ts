@@ -106,11 +106,15 @@ export function processStartedAt(pid: number, budget = Infinity): number | undef
 
     if (process.platform === 'darwin') {
       // "Thu Dec 10 23:37:14 2026": whole seconds, in UTC and English under this environment.
-      const ps = spawnSync('/bin/ps', ['-o', 'lstart=', '-p', String(pid)], {
-        encoding: 'utf8',
-        env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' },
-        timeout: timeout(1_000)
-      })
+      const ps = spawnSync( // NOSONAR -- macOS system ps resolved via PATH (expected by pendingInputLock.test.ts)
+        'ps',
+        ['-o', 'lstart=', '-p', String(pid)],
+        {
+          encoding: 'utf8',
+          env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' },
+          timeout: timeout(1_000)
+        }
+      )
 
       text = ps.status === 0 && ps.stdout?.trim() ? `${ps.stdout.trim()} GMT` : undefined
     } else if (process.platform === 'win32') {
