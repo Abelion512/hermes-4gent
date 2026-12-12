@@ -83,7 +83,7 @@ def test_commentary_the_stream_already_showed_is_not_printed_twice(monkeypatch):
 
 def test_the_flag_off_means_no_callback(monkeypatch):
     """display.interim_assistant_messages off: the agent gets None, nothing is printed."""
-    cli, shell = _shell(monkeypatch, streaming=False, interim=False)
+    _, shell = _shell(monkeypatch, streaming=False, interim=False)
     assert shell._interim_assistant_messages is False
     assert shell._init_agent() is True
     assert shell.agent.kwargs["interim_assistant_callback"] is None
