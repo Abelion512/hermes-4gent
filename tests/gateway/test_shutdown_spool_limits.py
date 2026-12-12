@@ -30,18 +30,35 @@ class _DecodedPayload(dict):
     """dict subclass, so a decoded payload can be weak-referenced and counted while alive."""
 
 
+class _DecodedSequence(list):
+    """list subclass, so a decoded JSON array is counted on the same terms as a dict payload."""
+
+
 class _ConcurrencyProbe:
-    """Counts decoded payloads that are alive at the same time."""
+    """Counts decoded payloads that are alive at the same time.
+
+    Every value the proxy hands back is counted, not just the dicts: a recovery pass
+    that held a decoded JSON array (or any other non-dict payload) used to be invisible
+    to the bound. Containers are tracked by weak reference, because they are the only
+    shape recovery can hold on to. JSON scalars cannot be weak-referenced and small ones
+    are interned, so their lifetime is not observable; they are counted as decoded
+    (``decoded``) rather than as live.
+    """
 
     def __init__(self) -> None:
         self.live = 0
         self.peak = 0
+        self.decoded = 0
         self._refs: list = []
 
     def track(self, payload):
-        if not isinstance(payload, dict):
+        self.decoded += 1
+        if isinstance(payload, dict):
+            tracked = _DecodedPayload(payload)
+        elif isinstance(payload, list):
+            tracked = _DecodedSequence(payload)
+        else:
             return payload
-        tracked = _DecodedPayload(payload)
         self.live += 1
         self.peak = max(self.peak, self.live)
         self._refs.append(weakref.ref(tracked, self._released))
@@ -93,6 +110,57 @@ def _recover(spool_dir: Path, monkeypatch: pytest.MonkeyPatch, backlog: int):
 
     assert not list(spool_dir.glob("*.json"))
     return recovered, probe.peak, peak_bytes
+
+
+def test_probe_counts_every_decoded_value() -> None:
+    """A non-dict payload must not slip past the probe uncounted.
+
+    ``track`` used to return every non-dict value untouched, so a recovery pass that
+    held a decoded JSON array was invisible to the concurrency bound.
+    """
+    probe = _ConcurrencyProbe()
+    held = [probe.track(value) for value in ({"a": 1}, [1, 2], "text", 7, None, True)]
+    assert probe.decoded == 6
+    assert probe.live == 2, "both containers are alive and counted; scalars are not trackable"
+    assert probe.peak == 2
+    del held
+    assert probe.live == 0
+
+
+@pytest.mark.parametrize("body", ["[1, 2, 3]", '"just a string"', "42", "null", "true"])
+def test_malformed_spool_payloads_are_counted_and_skipped(tmp_path, monkeypatch, body: str) -> None:
+    """Unusable spool files are decoded through the probe and never replayed.
+
+    The probe has to see these too: they are decoded payloads like any other, and a
+    recovery pass that kept them alive would otherwise stay under the bound.
+    """
+    spool_dir = tmp_path / "malformed"
+    spool_dir.mkdir(parents=True)
+    files = 8
+    for seq in range(files):
+        (spool_dir / f"pending-{seq:02d}.json").write_text(body, encoding="utf-8")
+    monkeypatch.setattr(shutdown_flush, "_get_flush_dir", lambda: spool_dir)
+    probe = _ConcurrencyProbe()
+    monkeypatch.setattr(shutdown_flush, "json", _JsonProxy(probe))
+    # Every skipped file logs a warning; pytest keeps the log record, and the record keeps the
+    # exception, whose traceback keeps the decoded payload alive. That is the harness holding a
+    # payload, not recovery, so it must not show up in the peak measured here.
+    monkeypatch.setattr(shutdown_flush.logger, "disabled", True)
+
+    class Messages:
+        @staticmethod
+        def append(session_id, message) -> None:
+            raise AssertionError("a malformed payload must never be replayed")
+
+    class Sink:
+        messages = Messages()
+
+    assert shutdown_flush.recover_pending_to_db(Sink()) == 0
+    # Two decodes per file: the ordering peek and then the replay attempt. Both must
+    # go through the probe, or a non-dict payload would be held without being counted.
+    assert probe.decoded == 2 * files, "every decoded payload goes through the probe"
+    assert probe.peak <= _MAX_CONCURRENT_PAYLOADS
+    assert len(list(spool_dir.glob("*.json"))) == files, "unusable spool files are kept, not deleted"
 
 
 @pytest.mark.parametrize("backlog", [24, 48])
