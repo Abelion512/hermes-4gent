@@ -124,6 +124,8 @@ def _prepare_for_chat(monkeypatch, cli_mod, stub):
     stub.ignore_rules = False
     stub._inline_diffs_enabled = False
     stub.streaming_enabled = False
+    # ``_init_agent`` reads the interim-messages flag that ``_init_display_options`` sets.
+    stub._interim_assistant_messages = True
     stub._on_tool_progress = None
     stub._on_tool_start = None
     stub._on_tool_complete = None
@@ -520,4 +522,3 @@ def test_every_model_override_key_the_cli_sends_is_in_the_contract():
     ``_route_off_session`` (``model``/``provider``) plus ``reasoning``: each key must be declared."""
     from tui_gateway.contracts.canonical_sessions import CanonicalModelOverride
     assert {"model", "provider", "reasoning"} <= set(CanonicalModelOverride.model_fields)
-
