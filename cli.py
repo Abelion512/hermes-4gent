@@ -1780,9 +1780,11 @@ def main(
     # that never opened the model picker would otherwise have no discovered candidates at all.
     try:
         from agent.models_dev import warm_models_dev_catalog
+
         warm_models_dev_catalog()
-    except Exception:  # health: allow BLE001 -- warm-up must never break CLI startup
-        pass
+    except Exception:
+        # Warm-up is best-effort: startup must never break, and the warm itself is fire-and-forget.
+        logger.debug("model-registry warm-up failed; fallback discovery starts cold", exc_info=True)
 
     # UTF-8 stdio on Windows before any print (Rich box-drawing would UnicodeEncodeError on cp1252).
     with suppress(Exception):

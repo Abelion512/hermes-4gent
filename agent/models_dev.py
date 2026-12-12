@@ -520,8 +520,9 @@ def fetch_models_dev(force_refresh: bool = False, *, allow_network: bool = True)
             from hermes_cli.model_catalog import catalog_reads_offline
 
             allow_network = not catalog_reads_offline()
-        except Exception:  # health: allow BLE001 -- the scope helper is advisory; never break the read
-            pass
+        except Exception:
+            # The scope helper is advisory: an unreadable scope must not break the registry read.
+            logger.debug("models.dev offline-scope check failed; reading as networked", exc_info=True)
     if not allow_network:
         if not _models_dev_cache and (disk_data := _load_disk_cache()):
             _models_dev_cache = disk_data
