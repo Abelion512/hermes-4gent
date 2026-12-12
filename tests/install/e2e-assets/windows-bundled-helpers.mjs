@@ -62,7 +62,7 @@ export function validateBaselineRow(text, { arch, expectedPublisher }) {
 function canonical(value) {
   if (Array.isArray(value)) return value.map(canonical)
   if (!value || typeof value !== 'object') return value
-  return Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])]))
+  return Object.fromEntries(Object.keys(value).sort((a, b) => a.localeCompare(b)).map(key => [key, canonical(value[key])]))
 }
 
 /** The staged transition must upgrade from exactly the OLD this leg already installed. */

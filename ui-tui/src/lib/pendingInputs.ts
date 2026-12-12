@@ -106,7 +106,7 @@ export function processStartedAt(pid: number, budget = Infinity): number | undef
 
     if (process.platform === 'darwin') {
       // "Thu Dec 10 23:37:14 2026": whole seconds, in UTC and English under this environment.
-      const ps = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
+      const ps = spawnSync('/bin/ps', ['-o', 'lstart=', '-p', String(pid)], {
         encoding: 'utf8',
         env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' },
         timeout: timeout(1_000)
@@ -117,7 +117,7 @@ export function processStartedAt(pid: number, budget = Infinity): number | undef
       // Win32_Process's CreationDate, unlike Get-Process's StartTime, reads without elevation for
       // other users' and service processes too. The timeout allows for WMI's cold start. Empty
       // when no process has the pid.
-      const powershell = spawnSync(
+      const powershell = spawnSync( // NOSONAR -- Windows PowerShell resolved via System32/PATH
         'powershell.exe',
         [
           '-NoProfile',
