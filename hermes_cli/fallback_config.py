@@ -210,13 +210,92 @@ def _entry_identity(entry: dict[str, Any]) -> tuple[str, str, str]:
     )
 
 
-def _same_entry_route(a: tuple[str, str, str], b: tuple[str, str, str]) -> bool:
-    """True when two entry identities name the same route. An empty base_url
-    is a wildcard: a curated entry that omits it resolves to the provider's
-    configured endpoint — the same endpoint discovery spells out — so the
-    pair is one route, not two (the duplicate lines in `hermes fallback
-    list`). Distinct non-empty endpoints stay distinct routes."""
-    return a[0] == b[0] and a[1] == b[1] and (a[2] == b[2] or not a[2] or not b[2])
+def _configured_base_url(provider: str, config: dict[str, Any] | None) -> str:
+    """Endpoint *config* assigns *provider* in ``providers:``/``custom_providers:``, else ``""``.
+
+    The runtime resolves an entry that omits ``base_url`` through this same
+    named-custom lookup (``_resolve_named_custom_runtime``: the explicit
+    base_url or the configured entry's), so for a named custom entry the
+    configured endpoint is the route an empty base_url names. Built-in
+    providers without a ``providers:`` override assign no endpoint here and
+    stay ``""``: their runtime endpoint comes from the registry/env (discovery
+    emits no ``api_url`` for built-in rows), which this config-only lookup
+    must not guess at. No named endpoints in config at all: no lookup runs.
+    """
+    if not provider or not isinstance(config, dict):
+        return ""
+    providers = config.get("providers")
+    customs = config.get("custom_providers")
+    if not (isinstance(providers, dict) and providers) and not (
+        isinstance(customs, list) and customs
+    ):
+        return ""
+    # Pre-skip: the full lookup also resolves the name against registry/plugin
+    # state (``_shadowed_by_builtin`` -> ``auth.resolve_provider``, tens of ms
+    # for non-registry names) and normalizes every configured entry per call.
+    # When no entry in the passed config even names this provider — alias-set
+    # membership is the lookup's own first matcher test in both matchers — it
+    # provably returns None, so don't pay for it on the per-turn hot path.
+    requested_norm = provider.strip().lower().replace(" ", "-")
+    try:
+        from hermes_cli.providers import custom_provider_aliases
+
+        alias_match = any(
+            requested_norm in custom_provider_aliases(str(entry.get("name", "") or key), str(key))
+            for key, entry in (providers or {}).items() if isinstance(entry, dict)
+        ) or any(
+            requested_norm in custom_provider_aliases(
+                str(entry.get("name", "") or ""), str(entry.get("provider_key", "") or "")
+            )
+            for entry in (customs or []) if isinstance(entry, dict)
+        )
+    except Exception:
+        logger.warning(
+            "fallback endpoint pre-skip unavailable for %s; falling back to full lookup",
+            provider, exc_info=True,
+        )
+        alias_match = True
+    if not alias_match:
+        return ""
+    try:
+        from hermes_cli.runtime_provider_custom import _get_named_custom_provider
+
+        entry = _get_named_custom_provider(
+            provider, config=config, resolve_credentials=False
+        )
+    except Exception:
+        logger.warning(
+            "named custom endpoint lookup unavailable for %s; "
+            "falling back to unresolved empty base_url",
+            provider, exc_info=True,
+        )
+        return ""
+    return _normalized_base_url((entry or {}).get("base_url")).lower()
+
+
+def _route_identity(
+    entry: dict[str, Any], config: dict[str, Any] | None, cache: dict[str, str]
+) -> tuple[str, str, str]:
+    """``_entry_identity`` with an omitted base_url replaced by the endpoint *config*
+    assigns its provider, when it assigns one (cached per provider in *cache*).
+
+    An entry whose provider config assigns no endpoint keeps the empty base_url.
+    In ``build_candidate_chain`` an unresolved empty seen first wildcards later
+    explicit entries for the same provider/model (discovery spells the configured
+    endpoint out for named custom rows, and built-in rows carry no api_url), but
+    an unresolved empty seen later is kept behind an explicit entry: config-only
+    resolution cannot prove it is the same route (built-in canonical endpoint vs
+    an explicit proxy), and a duplicate slot is safer than swallowing a distinct
+    candidate. Distinct non-empty endpoints always stay distinct.
+    """
+    identity = _entry_identity(entry)
+    if identity[2]:
+        return identity
+    provider = str(entry.get("provider") or "").strip()
+    if provider not in cache:
+        cache[provider] = _configured_base_url(provider, config)
+    configured = cache[provider]
+    return (identity[0], identity[1], configured) if configured else identity
 
 
 def get_fallback_chain(config: dict[str, Any] | None) -> list[dict[str, Any]]:
@@ -224,15 +303,23 @@ def get_fallback_chain(config: dict[str, Any] | None) -> list[dict[str, Any]]:
 
     ``fallback_providers`` remains the primary source of truth and keeps its order. Legacy
     ``fallback_model`` entries are appended afterwards unless they target the same
-    provider/model/base_url route as an earlier entry. The returned list always contains fresh dict
-    copies.
+    route as an earlier entry: same resolved identity (see :func:`_route_identity`),
+    so an entry omitting ``base_url`` dedups against one spelling out the endpoint
+    config assigns its provider, while distinct explicit endpoints — and an
+    unresolved omission — never swallow a later entry. An unresolved built-in
+    omission and an explicit canonical-endpoint entry therefore both survive by
+    design: resolving the registry/env canonical endpoint is out of this
+    config-only scope, and keeping both is the conservative direction here (a
+    duplicate slot, never a swallowed explicit route). The returned list always
+    contains fresh dict copies.
     """
     config = config or {}
     chain: list[dict[str, Any]] = []
     seen: set[tuple[str, str, str]] = set()
+    configured_cache: dict[str, str] = {}
     for key in ("fallback_providers", "fallback_model"):
         for entry in _iter_fallback_entries(key, config.get(key)):
-            identity = _entry_identity(entry)
+            identity = _route_identity(entry, config, configured_cache)
             if identity not in seen:
                 seen.add(identity)
                 chain.append(entry)
@@ -533,14 +620,32 @@ def build_candidate_chain(
     if not auto_cfg.auto_rotate or not discovered:
         return curated
     excluded = _auto_exclude_keys(auto_cfg.auto_exclude)
-    seen: list[tuple[str, str, str]] = [_entry_identity(entry) for entry in curated]
+    # O(1) route index over resolved identities (:func:`_route_identity`):
+    # exact identities, plus (provider, model) keys seen with an unresolved
+    # (empty) base_url. An identity is a duplicate when it is exact, or its
+    # (provider, model) was seen unresolved (an unresolved entry seen first
+    # wildcards later explicit endpoints for that pair). The converse does not
+    # hold: an unresolved discovered entry behind an explicit seen entry is
+    # kept, since config-only resolution cannot prove it is the same route
+    # (built-in canonical vs explicit proxy). Distinct non-empty endpoints
+    # never match.
+    configured_cache: dict[str, str] = {}
+    exact: set[tuple[str, str, str]] = set()
+    unresolved_pm: set[tuple[str, str]] = set()
+
+    def _remember(identity: tuple[str, str, str]) -> None:
+        exact.add(identity)
+        if not identity[2]:
+            unresolved_pm.add(identity[:2])
+
+    for entry in curated:
+        _remember(_route_identity(entry, config, configured_cache))
     tier_index = {label: index for index, label in enumerate(TIER_ORDER)}
     ranked: list[tuple[int, dict[str, Any]]] = []
     for entry in _iter_fallback_entries("discovered", discovered):
-        identity = _entry_identity(entry)
-        if any(_same_entry_route(identity, other) for other in seen):
+        identity = _route_identity(entry, config, configured_cache)
+        if identity in exact or identity[:2] in unresolved_pm:
             continue
-        seen.append(identity)
         if _provider_model_key(entry["provider"], entry["model"]) in excluded:
             continue
         view = bucket_view_for_entry(entry, config=config, learned=learned, now=now)
@@ -548,6 +653,12 @@ def build_candidate_chain(
             continue
         if view.label == "paid_metered" and not auto_cfg.allow_paid_metered:
             continue
+        # Remembered only once the entry enters the chain: the filters above
+        # are per-entry checks with no dependence on the index, and a filtered
+        # entry must not block a later twin at a distinct endpoint (its bucket
+        # label is base_url-sensitive). An exact duplicate re-filters
+        # identically, including the provider/model-key exclude above.
+        _remember(identity)
         ranked.append((tier_index.get(view.label, len(TIER_ORDER)), entry))
     ranked.sort(key=lambda item: item[0])  # stable: discovery order kept within a tier
     return curated + [entry for _, entry in ranked]
@@ -555,6 +666,7 @@ def build_candidate_chain(
 
 def scoped_fallback_chain(
     inherited: list[dict[str, Any]] | None, declared: Any, *, pinned: bool, owner: str,
+    config: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]] | None:
     """Fallback chain for a route owner that can pin its own primary (delegated child, cron job).
 
@@ -564,13 +676,24 @@ def scoped_fallback_chain(
     when *declared* is absent/None. An explicit ``[]`` disables fallback either way; any other
     *declared* value is the owner's own chain, normalized by :func:`get_fallback_chain` (malformed
     entries are dropped; nothing usable left falls back to the pinned/inherited default).
+
+    *config* supplies only its ``providers:``/``custom_providers:`` sections, so a declared
+    entry omitting ``base_url`` resolves against the endpoint config assigns its provider
+    (:func:`_route_identity`) instead of deduping unresolved-exact. Without *config* the
+    declared chain dedups exactly as before this resolution existed. Other config keys are
+    never consulted: the owner's declared list stays the only chain source.
     """
     default = None if pinned else (inherited or None)
     if declared is None:
         return default
     if declared == []:
         return None
-    normalized = get_fallback_chain({"fallback_providers": declared})
+    chain_config: dict[str, Any] = {"fallback_providers": declared}
+    if isinstance(config, dict):
+        for section in ("providers", "custom_providers"):
+            if section in config:
+                chain_config[section] = config[section]
+    normalized = get_fallback_chain(chain_config)
     if not normalized:
         logger.warning("%s fallback_providers has no usable routes; using the %s default",
                        owner, "pinned" if pinned else "inherited")
