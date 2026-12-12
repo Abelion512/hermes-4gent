@@ -69,6 +69,13 @@ def _a2a_peer(base):
 
 
 def _voice_live(base, monkeypatch):
+    from speech.voice import live as voice_live
+    monkeypatch.setattr(voice_live, "_chatgpt_sign_in", lambda _read_only: None)
+    monkeypatch.setattr(voice_live, "_api_key",
+                        lambda live: voice_live.LiveCredential("sk-secret", base, "api_key", voice_live.SOURCE_API_KEY))
+    monkeypatch.setattr(voice_live, "_live_section", lambda voice=None: {})
+    voice_live.create_webrtc_session("v=0")
+
     from speech.voice import gemini_live
     monkeypatch.setattr(gemini_live, "resolve_gemini_live_api_key", lambda section=None: ("gemini-secret", "test"))
     monkeypatch.setattr(gemini_live, "TOKEN_URL", base)
