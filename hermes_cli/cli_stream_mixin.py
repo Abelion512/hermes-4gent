@@ -62,11 +62,11 @@ class CLIStreamMixin:
         """
         if already_streamed or not text or not text.strip():
             return
-        from cli import _DIM, _RST, _cprint
+        from cli import _DIM, _RST, _cprint, logger
         try:
             _cprint(f"{_DIM}{text.strip()}{_RST}")
         except Exception:
-            pass
+            logger.debug("interim assistant message print failed", exc_info=True)
 
     def _on_thinking(self, text: str) -> None:
         """Called by agent when thinking starts/stops. Updates TUI spinner."""
