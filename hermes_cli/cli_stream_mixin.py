@@ -66,7 +66,7 @@ class CLIStreamMixin:
         try:
             _cprint(f"{_DIM}{text.strip()}{_RST}")
         except Exception:
-            logger.debug("interim assistant message print failed", exc_info=True)
+            logger.exception("interim assistant message print failed")
 
     def _on_thinking(self, text: str) -> None:
         """Called by agent when thinking starts/stops. Updates TUI spinner."""
