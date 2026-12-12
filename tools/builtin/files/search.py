@@ -205,7 +205,7 @@ _PERMISSION_DENIED_RE = re.compile(
 
 _SHELL_EXEC_FAILURE_CODES = frozenset({126, 127})
 
-_FIND_QUOTES_RE = re.compile(r"^['\u2018]|['\u2019]$")
+_FIND_QUOTES_RE = re.compile(r"(?:^['\u2018])|(?:['\u2019]$)")
 
 # The native rg runner keeps at most this much stderr (a huge tree of unreadable dirs
 # would otherwise be held in memory whole) and appends one tally line for the rest.

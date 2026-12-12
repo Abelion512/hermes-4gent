@@ -1063,7 +1063,7 @@ def _write_slice_weights(log_paths: list[str], repo_root: Path) -> int:
     file (an install journey: 900 s on its runner, skipped in ~1.5 s on Linux) would weigh
     its Windows wall in a Linux slice. Windows logs are skipped and counted.
     """
-    logs = [Path(p).read_text(encoding="utf-8-sig", errors="replace") for p in log_paths]
+    logs = [Path(p).resolve().read_text(encoding="utf-8-sig", errors="replace") for p in log_paths]  # NOSONAR python:S2083 -- --write-slice-weights reads operator-supplied local CI log files
     windows = sum(map(_is_windows_log, logs))
     if windows:
         print(f"skipped {windows} Windows runner log(s): their walls are not Linux slice weights")
