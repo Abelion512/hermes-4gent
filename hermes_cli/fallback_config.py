@@ -210,6 +210,15 @@ def _entry_identity(entry: dict[str, Any]) -> tuple[str, str, str]:
     )
 
 
+def _same_entry_route(a: tuple[str, str, str], b: tuple[str, str, str]) -> bool:
+    """True when two entry identities name the same route. An empty base_url
+    is a wildcard: a curated entry that omits it resolves to the provider's
+    configured endpoint — the same endpoint discovery spells out — so the
+    pair is one route, not two (the duplicate lines in `hermes fallback
+    list`). Distinct non-empty endpoints stay distinct routes."""
+    return a[0] == b[0] and a[1] == b[1] and (a[2] == b[2] or not a[2] or not b[2])
+
+
 def get_fallback_chain(config: dict[str, Any] | None) -> list[dict[str, Any]]:
     """Return the effective fallback chain merged across old and new config keys.
 
@@ -524,14 +533,14 @@ def build_candidate_chain(
     if not auto_cfg.auto_rotate or not discovered:
         return curated
     excluded = _auto_exclude_keys(auto_cfg.auto_exclude)
-    seen = {_entry_identity(entry) for entry in curated}
+    seen: list[tuple[str, str, str]] = [_entry_identity(entry) for entry in curated]
     tier_index = {label: index for index, label in enumerate(TIER_ORDER)}
     ranked: list[tuple[int, dict[str, Any]]] = []
     for entry in _iter_fallback_entries("discovered", discovered):
         identity = _entry_identity(entry)
-        if identity in seen:
+        if any(_same_entry_route(identity, other) for other in seen):
             continue
-        seen.add(identity)
+        seen.append(identity)
         if _provider_model_key(entry["provider"], entry["model"]) in excluded:
             continue
         view = bucket_view_for_entry(entry, config=config, learned=learned, now=now)

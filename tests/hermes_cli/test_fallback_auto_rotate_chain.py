@@ -72,6 +72,21 @@ def test_curated_first_then_tier_order():
     assert _pairs(chain) == [("z", "paid"), ("p", "u"), ("p", "l"), ("p", "x")]
 
 
+def test_curated_entry_without_base_url_dedups_discovered_with_one():
+    """A curated entry that omits base_url resolves to the provider's
+    configured endpoint — the same endpoint discovery spells out. The pair
+    is one route, not two (duplicate bucket lines in `fallback list`)."""
+    config = _config(curated=[{"provider": "custom:local", "model": "m1"}])
+    discovered = [
+        {"provider": "custom:local", "model": "m1", "base_url": "http://localhost:20128/v1"},
+        {"provider": "custom:local", "model": "m2", "base_url": "http://localhost:20128/v1"},
+    ]
+    chain = build_candidate_chain(config, discovered, now=NOW)
+    assert _pairs(chain) == [("custom:local", "m1"), ("custom:local", "m2")]
+    # The curated spelling (no base_url) keeps its slot.
+    assert "base_url" not in chain[0]
+
+
 def test_paid_metered_excluded_from_auto_pool_by_default():
     config = _config()
     learned = _learned_map({("p", "u"): "unlimited", ("p", "paid"): "paid_metered"})
