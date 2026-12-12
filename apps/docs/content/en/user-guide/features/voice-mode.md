@@ -269,6 +269,7 @@ voice:
   voice_chat_mode: auto         # auto (new installs) | chained | gpt-live | grok-live | gemini-live
   greeting: true                # the voice says "Hey, what can I do?" when a call connects
   gpt_live:
+    model: gpt-live-1            # the OpenAI GPT-Live realtime model
     voice: cedar                # cedar, marin, quartz, ripple, vesper, willow, stone, gleam, meridian, …
     instructions: ""            # optional extra persona sentences (tone, pace, language)
   grok_live:
