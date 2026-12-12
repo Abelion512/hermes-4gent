@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { setApiRequestConnection, setApiRequestProfile } from '@/hermes'
 
-import { float32ToPcm16, GeminiLiveSession, resampleLinear } from './gemini-live'
+import { GeminiLiveSession } from './gemini-live'
+import { float32ToPcm16, resampleLinear } from './live-pcm'
 import type { VoiceLiveHandlers } from './voice-live'
 
 class FakeWebSocket {
@@ -168,13 +169,48 @@ describe('GeminiLiveSession', () => {
 
     expect(session.connected).toBe(true)
     expect(api).toHaveBeenCalledTimes(1)
-    const req = api.mock.calls[0][0] as { connectionId?: string; path: string; profile?: string }
-    expect(req.path).toBe('/api/audio/voice-live/gemini/session')
+    const req = api.mock.calls[0][0] as {
+      body?: Record<string, unknown>
+      connectionId?: string
+      path: string
+      profile?: string
+    }
+    expect(req.path).toBe('/api/audio/voice-live/session')
+    expect(req.body?.engine).toBe('gemini-live')
     expect(req.connectionId).toBe('gw-bots')
     expect(req.profile).toBe('bot-gemini')
 
     expect(ws.url).toBe('wss://generativelanguage.googleapis.com/ws/live?access_token=tok-0')
     expect(ws.parsedSent()[0]).toEqual({ setup: { model: 'models/gemini-3.1-flash-live-preview' } })
+    session.close()
+  })
+
+  it('says the greeting once on the first connect, as a quiet-moment system notice', async () => {
+    installSessionApi(index => ({
+      greeting: 'Hey, what can I do?',
+      model: 'gemini-3.8-live',
+      ok: true,
+      token: `tok-${index}`,
+      voice: 'Aoede',
+      ws_url: 'wss://generativelanguage.googleapis.com/ws/live'
+    }))
+    const { session, ws } = await startLiveSession()
+
+    await vi.waitFor(() => expect(ws.parsedSent().some(frame => 'realtimeInput' in frame)).toBe(true))
+    const notices = ws.parsedSent().filter(frame => 'realtimeInput' in frame && 'text' in (frame.realtimeInput as object))
+    expect(notices).toHaveLength(1)
+    expect((notices[0].realtimeInput as { text: string }).text).toContain('Hey, what can I do?')
+    session.close()
+  })
+
+  it('says nothing on connect when the greeting is off', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const { session, ws } = await startLiveSession()
+    await vi.advanceTimersByTimeAsync(2_000)
+
+    expect(ws.parsedSent().filter(frame => 'realtimeInput' in frame && 'text' in (frame.realtimeInput as object))).toEqual(
+      []
+    )
     session.close()
   })
 
@@ -199,7 +235,7 @@ describe('GeminiLiveSession', () => {
     )
     expect(ws.parsedSent().at(-1)).toEqual({
       toolResponse: {
-        functionResponses: [{ id: 'call-1', name: 'ask_hermes', response: { status: 'working' } }]
+        functionResponses: [{ id: 'call-1', name: 'ask_hermes', response: { status: 'working', scheduling: 'SILENT' } }]
       }
     })
 
@@ -215,7 +251,7 @@ describe('GeminiLiveSession', () => {
     })
     expect(ws.parsedSent().at(-1)).toEqual({
       toolResponse: {
-        functionResponses: [{ id: 'call-2', name: 'steer_hermes', response: { status: 'steered' } }]
+        functionResponses: [{ id: 'call-2', name: 'steer_hermes', response: { status: 'steered', scheduling: 'SILENT' } }]
       }
     })
 
@@ -229,14 +265,14 @@ describe('GeminiLiveSession', () => {
     expect(handlers.onDelegation).toHaveBeenLastCalledWith('call-1', expect.any(Array), { action: 'cancel' })
     expect(ws.parsedSent().at(-1)).toEqual({
       toolResponse: {
-        functionResponses: [{ id: 'call-3', name: 'cancel_hermes', response: { status: 'cancelled' } }]
+        functionResponses: [{ id: 'call-3', name: 'cancel_hermes', response: { status: 'cancelled', scheduling: 'SILENT' } }]
       }
     })
 
     session.close()
   })
 
-  it('queues speak/think updates during an active turn and flushes after turnComplete', async () => {
+  it('queues results during an active turn, flushes after turnComplete, and never speaks progress', async () => {
     vi.useFakeTimers()
     const { session, ws } = await startLiveSession()
 
@@ -258,44 +294,38 @@ describe('GeminiLiveSession', () => {
     const afterComplete = ws.parsedSent().filter(frame => 'realtimeInput' in frame)
     expect(afterComplete).toHaveLength(1)
     const text = (afterComplete[0].realtimeInput as { text: string }).text
-    expect(text).toContain('Running tests')
+    // A progress line would start its own spoken turn ("<no speech>", "still looking").
+    expect(text).not.toContain('Running tests')
     expect(text).toContain('All 12 tests passed.')
 
     session.close()
   })
 
-  it('keeps queued notices when the socket send fails and retries the flush', async () => {
+  it('progress is silent context: clientContent without turnComplete, held while the model speaks', async () => {
     vi.useFakeTimers()
     const { session, ws } = await startLiveSession()
+    const context = () => ws.parsedSent().filter(frame => 'clientContent' in frame)
 
-    ws.receive({
-      serverContent: { modelTurn: { parts: [] } }
-    })
-    session.speak('call-1', 'Hermes reply ready.')
-
-    // First flush attempt after the turn ends hits a closing socket.
-    const realSend = ws.send.bind(ws)
-    let failNextSend = true
-    ws.send = (data: string) => {
-      if (failNextSend) {
-        failNextSend = false
-        throw new Error('socket closed mid-send')
-      }
-
-      realSend(data)
-    }
+    ws.receive({ serverContent: { modelTurn: { parts: [] } } })
+    session.think('call-1', 'Still working, nothing is finished yet. Now searching the web.')
+    session.think('call-1', 'Still working, nothing is finished yet. Now reading a web page.')
+    await vi.advanceTimersByTimeAsync(1_000)
+    // clientContent interrupts a generation in progress.
+    expect(context()).toHaveLength(0)
 
     ws.receive({ serverContent: { turnComplete: true } })
     await vi.advanceTimersByTimeAsync(400)
 
-    expect(ws.parsedSent().filter(frame => 'realtimeInput' in frame)).toHaveLength(0)
-
-    // The retry flushes the retained notices once the socket accepts sends again.
-    await vi.advanceTimersByTimeAsync(600)
-
-    const sent = ws.parsedSent().filter(frame => 'realtimeInput' in frame)
-    expect(sent).toHaveLength(1)
-    expect((sent[0].realtimeInput as { text: string }).text).toContain('Hermes reply ready.')
+    // Only the newest status, appended without asking for a response, and nothing for the model to say.
+    expect(context()).toEqual([
+      {
+        clientContent: {
+          turnComplete: false,
+          turns: [{ parts: [{ text: '[Task status] Still working, nothing is finished yet. Now reading a web page.' }], role: 'user' }]
+        }
+      }
+    ])
+    expect(ws.parsedSent().filter(frame => 'realtimeInput' in frame && 'text' in (frame.realtimeInput as object))).toEqual([])
 
     session.close()
   })
@@ -431,6 +461,41 @@ describe('GeminiLiveSession', () => {
     session.close()
     expect(track.stop).toHaveBeenCalledTimes(1)
     expect(handlers.onClosed).toHaveBeenCalledWith('close_requested', expect.any(Number))
+    expect(session.connected).toBe(false)
+  })
+
+  it('a hangup while the mic is still opening stops the late mic and never opens a socket', async () => {
+    const { getUserMedia, stream, track } = makeFakeMic()
+    let grantMic: (value: typeof stream) => void = () => undefined
+    getUserMedia.mockImplementationOnce(() => new Promise(resolve => (grantMic = resolve)))
+    const session = new GeminiLiveSession(createHandlers())
+    void session.start([]).catch(() => undefined)
+
+    await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalled())
+    session.close()
+    grantMic(stream)
+
+    // Promptly, not after the 15 s setup timeout.
+    await vi.waitFor(() => expect(track.stop).toHaveBeenCalled(), { timeout: 1_000 })
+    expect(FakeWebSocket.instances.every(ws => ws.readyState === FakeWebSocket.CLOSED)).toBe(true)
+    expect(session.connected).toBe(false)
+  })
+
+  it('a hangup during the setup handshake closes the socket instead of going live', async () => {
+    const { track } = makeFakeMic()
+    const session = new GeminiLiveSession(createHandlers())
+    void session.start([]).catch(() => undefined)
+
+    await vi.waitFor(() => expect(FakeWebSocket.instances.length).toBeGreaterThan(0))
+    const ws = FakeWebSocket.instances.at(-1)!
+    ws.readyState = FakeWebSocket.OPEN
+    ws.onopen?.(new Event('open'))
+    session.close()
+    ws.receive({ setupComplete: {} })
+    await vi.waitFor(() => expect(ws.readyState).toBe(FakeWebSocket.CLOSED), { timeout: 1_000 })
+
+    expect(ws.readyState).toBe(FakeWebSocket.CLOSED)
+    expect(track.stop).toHaveBeenCalled()
     expect(session.connected).toBe(false)
   })
 })

@@ -27,10 +27,10 @@ from hermes_cli.web_session_sockets import SPEAK_STREAM_SOCKET, TRANSCRIBE_STREA
 from fastapi import HTTPException, Request, WebSocket, WebSocketDisconnect
 from hermes_cli.web_models import (
     AudioTranscriptionRequest,
-    GeminiLiveSessionRequest,
     STTLeaseRequest,
     TTSSpeakRequest,
     TTSLeaseRequest,
+    VoiceLiveSessionRequest,
 )
 from typing import Any, Dict, Optional
 
@@ -182,43 +182,38 @@ async def get_client_voice_config(request: Request, profile: Optional[str] = Non
 
 @router.get("/api/audio/voice-live/status")
 async def get_voice_live_status(profile: Optional[str] = None):
-    """Which voice chat mode the profile selected (``chained`` | ``gemini-live``)
-    and whether Gemini Live can start. Non-secret: the desktop decides which conversation
-    engine to mount from this."""
-    from speech.voice.live import resolve_voice_live_status
+    """The profile's voice chat mode (``selected``; ``auto`` resolved into ``mode``) and every
+    live engine's readiness under that profile's keys. Non-secret: the desktop decides which
+    conversation engine to mount, and which engine rows to enable, from this."""
+    from speech.voice.live_engines import resolve_voice_live_status
     with http_failure("Voice live status resolution failed", 500, "Voice live status failed"):
         result = await _run_config_scoped(profile, resolve_voice_live_status)
     return {"ok": True, **result}
 
 
-@router.post("/api/audio/voice-live/gemini/session")
-async def create_gemini_live_session(
-    payload: Optional[GeminiLiveSessionRequest] = None,
-    profile: Optional[str] = None,
-):
-    """Mint a single-use Gemini Live ephemeral token with setup locked server-side.
+@router.post("/api/audio/voice-live/session")
+async def create_voice_live_session(payload: VoiceLiveSessionRequest, profile: Optional[str] = None):
+    """Open a session on one live voice engine with the profile's credentials.
 
-    The Gemini API key stays on this host; the renderer receives only the short-lived
-    constrained token and WebSocket URL.
+    Vendor keys stay on this host. GPT-Live exchanges the renderer's WebRTC SDP offer for the
+    answer (client delegation fixed at creation). Gemini Live mints a single-use token with the
+    persona and hand-off tools locked into it server-side. Grok Voice mints a short-lived client
+    secret and returns the server-built ``session_update`` (persona + tools), which the renderer
+    sends verbatim on connect; the secret itself does not lock it. Every answer carries
+    ``greeting`` (``voice.greeting``).
     """
-    from speech.voice.gemini_live import MissingGeminiApiKeyError, create_gemini_session
-
-    req = payload or GeminiLiveSessionRequest()
+    from speech.voice.live_engines import LiveSessionRequest, create_live_session
+    from speech.voice.live_policy import MissingLiveCredential
+    # GPT-Live: validate emptiness only. The vendor's SDP parser needs the offer byte-exact,
+    # including the trailing CRLF (a stripped offer answers 400 "failed to unmarshal SDP: EOF").
+    request = LiveSessionRequest(
+        engine=payload.engine, sdp=payload.sdp or "", history=payload.history, model=payload.model,
+        voice=payload.voice, resume_handle=payload.resume_handle, no_search=payload.no_search)
     try:
-        result = await _run_config_scoped(
-            profile,
-            lambda: create_gemini_session(
-                req.history,
-                model=req.model,
-                voice=req.voice,
-                resume_handle=req.resume_handle,
-                no_search=req.no_search,
-            ),
-        )
-    except MissingGeminiApiKeyError as exc:
+        result = await _run_config_scoped(profile, lambda: create_live_session(request))
+    except MissingLiveCredential as exc:
         raise HTTPException(status_code=503, detail=client_error(exc))
     except ValueError as exc:
-        # MissingGeminiApiKeyError (the 503 case) is handled above; any other ValueError is a bad request.
         raise HTTPException(status_code=400, detail=client_error(exc))
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=client_error(exc))
@@ -585,6 +580,8 @@ async def transcribe_stream_ws(ws: WebSocket) -> None:
     await ws.accept(subprotocol=getattr(ws, "_hermes_ws_subprotocol", None))
 
     profile = (ws.query_params.get("profile") or "").strip() or None
+    # Voice Chat asks with ?purpose=conversation, which voice.streaming_stt gates instead of stt.streaming.
+    purpose = "conversation" if ws.query_params.get("purpose") == "conversation" else "dictation"
     grant = getattr(ws, "_hermes_native_grant", None)
     loop = asyncio.get_running_loop()
     partials: asyncio.Queue = asyncio.Queue()
@@ -592,7 +589,8 @@ async def transcribe_stream_ws(ws: WebSocket) -> None:
     def _open():
         from speech.transcription.streaming import open_streaming_session
         with grant_home_scope(grant), _config_profile_scope(profile):
-            return open_streaming_session(on_partial=lambda text: loop.call_soon_threadsafe(partials.put_nowait, text))
+            return open_streaming_session(on_partial=lambda text: loop.call_soon_threadsafe(partials.put_nowait, text),
+                                          purpose=purpose)
 
     session = None
     with contextlib.suppress(Exception):
@@ -723,6 +721,7 @@ async def speak_stream_ws(ws: WebSocket) -> None:
     stop = threading.Event()
     produced_audio = False
     synthesis_failed = False
+    synthesis_error = ""
     text_q: queue.Queue = queue.Queue()  # str deltas; None = end-of-text
     chunks: asyncio.Queue = asyncio.Queue()  # PCM out; None = synthesis done
 
@@ -734,7 +733,7 @@ async def speak_stream_ws(ws: WebSocket) -> None:
             _synthesize()
 
     def _synthesize():
-        nonlocal produced_audio, synthesis_failed
+        nonlocal produced_audio, synthesis_failed, synthesis_error
         from speech.synthesis.streaming import SentenceChunker
         from speech.synthesis.text_normalize import _strip_markdown_for_tts
 
@@ -782,6 +781,7 @@ async def speak_stream_ws(ws: WebSocket) -> None:
         except Exception as exc:
             _log.warning("speak-stream synthesis failed: %s", exc)
             synthesis_failed = True
+            synthesis_error = client_error(exc)
         finally:
             loop.call_soon_threadsafe(chunks.put_nowait, None)
 
@@ -816,7 +816,8 @@ async def speak_stream_ws(ws: WebSocket) -> None:
             # Fallback is the last resort: sentence synthesis was asked for and
             # produced nothing. A normal edge reply has already streamed PCM.
             if synthesis_failed and not produced_audio:
-                await ws.send_json({"type": "fallback"})
+                # The reason lets the client say why replies are unspoken (a rejected key).
+                await ws.send_json({"type": "fallback", "error": synthesis_error})
             else:
                 await _send_start()
                 await ws.send_json({"type": "end"})

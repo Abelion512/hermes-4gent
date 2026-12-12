@@ -265,19 +265,25 @@ class LearningNodeEdit(BaseModel):
     profile: Optional[str] = None
 
 class DebugShareRequest(BaseModel):
-    # Set by the client only after the user confirmed the public upload; missing/false is refused
-    # so an empty POST can never publish logs (#94876).
-    consent: bool = False
-    # Accepted for compatibility: the public summary carries no log text, so it is always "redacted".
-    redact: bool = True
-    lines: int = 200  # recent log lines scanned for the summary's error counts
+    # Set by the client only after the user confirmed the Nous-private notice (full logs go to
+    # Nous-internal storage); missing/false is refused so an empty POST uploads nothing (#94876).
+    # A legacy ``consent: true`` agreed to the old public-paste summary, not to sending full logs,
+    # so it is not accepted in its place, and an older backend refuses this body for lacking it.
+    nous_consent: bool = False
+    lines: int = 200  # log lines per file in the report section of the bundle
 
 class TTSSpeakRequest(BaseModel):
     text: str
 
-class GeminiLiveSessionRequest(BaseModel):
-    """POST /api/audio/voice-live/gemini/session: optional prior text turns plus model/voice
-    overrides and session-resumption handle for minting a constrained ephemeral token."""
+class VoiceLiveSessionRequest(BaseModel):
+    """POST /api/audio/voice-live/session: open a session on one live voice engine.
+
+    ``engine`` names the row in ``speech.voice.live_engines.LIVE_ENGINES`` (``gpt-live`` when
+    absent: the original GPT-Live-only body). GPT-Live needs the renderer's WebRTC ``sdp`` offer;
+    the WebSocket engines mint a token instead. ``history`` seeds the voice model with prior text
+    turns; ``model``/``voice``/``resume_handle``/``no_search`` are Gemini Live's reconnect knobs."""
+    engine: str = "gpt-live"
+    sdp: str = ""
     history: Optional[list[Any]] = None
     model: Optional[str] = None
     voice: Optional[str] = None
