@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Dict, Iterator, List, NamedTuple, Optional
 from utils import base_url_hostname, is_truthy_value
-from hermes_cli.config import resolve_turn_limit
+from hermes_cli.config import load_config_readonly, resolve_turn_limit
 from hermes_cli.fallback_config import scoped_fallback_chain
 
 logger = logging.getLogger("agent.subagents.spawn")  # log-record parity with the origin module
@@ -552,10 +552,20 @@ def _resolve_child_fallback_chain(parent_agent, routing_cfg: Any, pinned: bool) 
     disables fallback either way. Malformed entries are dropped by the canonical normalizer.
     Same rule as a pinned cron job (``cron/scheduler.py::_job_fallback_chain``).
     """
+    declared = routing_cfg.get("fallback_providers") if isinstance(routing_cfg, dict) else None
+    config = None
+    if declared:
+        # The delegation block carries no provider sections; the root config's are what a
+        # declared entry omitting base_url resolves against (same readonly loader as
+        # ``_load_config`` above). Unreadable config degrades to unresolved-exact dedup.
+        try:
+            config = load_config_readonly()
+        except Exception:
+            logger.debug("fallback endpoint config unreadable; declared chain dedups unresolved",
+                         exc_info=True)
     return scoped_fallback_chain(
-        getattr(parent_agent, "_fallback_chain", None),
-        routing_cfg.get("fallback_providers") if isinstance(routing_cfg, dict) else None,
-        pinned=pinned, owner="delegation")
+        getattr(parent_agent, "_fallback_chain", None), declared,
+        pinned=pinned, owner="delegation", config=config)
 
 
 class ResolvedReasoning(NamedTuple):

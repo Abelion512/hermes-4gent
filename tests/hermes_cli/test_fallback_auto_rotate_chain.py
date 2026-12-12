@@ -73,9 +73,13 @@ def test_curated_first_then_tier_order():
 
 
 def test_curated_entry_without_base_url_dedups_discovered_with_one():
-    """A curated entry that omits base_url resolves to the provider's
-    configured endpoint — the same endpoint discovery spells out. The pair
-    is one route, not two (duplicate bucket lines in `fallback list`)."""
+    """Unresolved wildcard pin: this config assigns ``custom:local`` no
+    endpoint (no ``providers:``/``custom_providers:``), so the curated empty
+    base_url stays unresolved and wildcards later explicit discovered entries
+    for the same provider/model in ``build_candidate_chain`` — the pair is one
+    route, not two (duplicate bucket lines in `fallback list`). Configured-
+    endpoint resolution is pinned separately by
+    ``test_curated_without_base_url_dedups_only_at_its_configured_endpoint``."""
     config = _config(curated=[{"provider": "custom:local", "model": "m1"}])
     discovered = [
         {"provider": "custom:local", "model": "m1", "base_url": "http://localhost:20128/v1"},
@@ -85,6 +89,197 @@ def test_curated_entry_without_base_url_dedups_discovered_with_one():
     assert _pairs(chain) == [("custom:local", "m1"), ("custom:local", "m2")]
     # The curated spelling (no base_url) keeps its slot.
     assert "base_url" not in chain[0]
+
+
+def test_curated_without_base_url_dedups_only_at_its_configured_endpoint():
+    """The empty-base_url wildcard narrows to config's named endpoint: a
+    discovered entry at a different explicit endpoint is a distinct route
+    and survives, while one at the configured endpoint dedups."""
+    config = _config(curated=[{"provider": "custom:local", "model": "m1"}])
+    config["custom_providers"] = [
+        {"name": "Local", "base_url": "http://localhost:11434/v1", "model": "m1"},
+    ]
+    discovered = [
+        {"provider": "custom:local", "model": "m1",
+         "base_url": "http://localhost:11434/v1"},
+        {"provider": "custom:local", "model": "m1",
+         "base_url": "http://other.example/v1"},
+    ]
+    chain = build_candidate_chain(config, discovered, now=NOW)
+    assert [entry.get("base_url") for entry in chain] == [
+        None, "http://other.example/v1",
+    ]
+
+
+def test_get_fallback_chain_dedups_omitted_base_url_against_configured_endpoint():
+    """Curated merge: an entry omitting base_url resolves to config's named
+    endpoint, so the legacy-key spelling of that endpoint is one route;
+    a different explicit endpoint stays a second slot."""
+    config = {
+        "custom_providers": [
+            {"name": "Local", "base_url": "http://localhost:11434/v1", "model": "m1"},
+        ],
+        "fallback_providers": [{"provider": "custom:local", "model": "m1"}],
+        "fallback_model": [
+            {"provider": "custom:local", "model": "m1",
+             "base_url": "http://localhost:11434/v1"},
+        ],
+    }
+    assert len(get_fallback_chain(config)) == 1
+
+    config["fallback_model"] = [
+        {"provider": "custom:local", "model": "m1",
+         "base_url": "http://other.example/v1"},
+    ]
+    assert len(get_fallback_chain(config)) == 2
+
+
+def test_providers_dict_entry_resolves_omitted_base_url():
+    """``providers:``-dict equivalent of the legacy-list case: the endpoint
+    key is ``api`` (``_entry_url`` also accepts ``url``/``base_url``)."""
+    config = _config(curated=[{"provider": "custom:local", "model": "m1"}])
+    config["providers"] = {
+        "local": {"name": "Local", "api": "http://localhost:11434/v1"},
+    }
+    discovered = [
+        {"provider": "custom:local", "model": "m1",
+         "base_url": "http://localhost:11434/v1"},
+        {"provider": "custom:local", "model": "m1",
+         "base_url": "http://other.example/v1"},
+    ]
+    chain = build_candidate_chain(config, discovered, now=NOW)
+    assert [entry.get("base_url") for entry in chain] == [
+        None, "http://other.example/v1",
+    ]
+
+
+def test_builtin_without_providers_override_stays_unresolved():
+    """Built-in slug, ``providers:`` present but no override for it: config
+    assigns no endpoint, so the empty entry stays unresolved. In the curated
+    merge both spellings survive by design (conservative exact-only dedup);
+    against discovered rows the unresolved curated entry wildcards the
+    canonical explicit endpoint (one route, as before)."""
+    config = {
+        "providers": {"local": {"name": "Local", "api": "http://localhost:11434/v1"}},
+        "fallback_providers": [{"provider": "anthropic", "model": "m1"}],
+        "fallback_model": [
+            {"provider": "anthropic", "model": "m1",
+             "base_url": "https://api.anthropic.com/v1"},
+        ],
+    }
+    assert len(get_fallback_chain(config)) == 2
+
+    # Against discovered rows (config-derived, one spelling per provider) the
+    # unresolved curated entry wildcards the explicit canonical endpoint.
+    build_config = {
+        "providers": config["providers"],
+        "fallback_providers": [{"provider": "anthropic", "model": "m1"}],
+    }
+    chain = build_candidate_chain(
+        build_config,
+        [{"provider": "anthropic", "model": "m1",
+          "base_url": "https://api.anthropic.com/v1"}],
+        now=NOW,
+    )
+    assert _pairs(chain) == [("anthropic", "m1")]
+
+
+def test_discovered_without_base_url_survives_behind_curated_explicit_endpoint():
+    """Asymmetry pin: an unresolved discovered empty entry behind a curated
+    explicit endpoint is kept — config-only resolution cannot prove it is the
+    same route (built-in canonical vs explicit proxy), so it must not swallow."""
+    config = _config(curated=[
+        {"provider": "p", "model": "m", "base_url": "http://proxy.example/v1"},
+    ])
+    chain = build_candidate_chain(config, [{"provider": "p", "model": "m"}], now=NOW)
+    assert [entry.get("base_url") for entry in chain] == [
+        "http://proxy.example/v1", None,
+    ]
+
+
+def test_filtered_discovered_twin_does_not_block_distinct_endpoint_twin(monkeypatch):
+    """A paid-gated empty twin (priced catalog entry) never enters the chain,
+    so it must not occupy the route: the later explicit local-endpoint twin
+    (bucket label ``unlimited``) survives the paid gate."""
+    from agent import models_dev
+
+    def fake_models(provider, **_kwargs):
+        return {"m": {"cost": {"input": 1.0, "output": 0}}}
+
+    monkeypatch.setattr(models_dev, "_get_provider_models", fake_models)
+    discovered = [
+        {"provider": "p", "model": "m"},
+        {"provider": "p", "model": "m", "base_url": "http://localhost:11434/v1"},
+    ]
+    chain = build_candidate_chain(_config(), discovered, now=NOW)
+    assert [entry.get("base_url") for entry in chain] == [
+        "http://localhost:11434/v1",
+    ]
+
+
+def test_configured_base_url_skips_lookup_when_no_config_entry_matches(monkeypatch):
+    """Pre-skip pin: a built-in slug no ``providers:``/``custom_providers:``
+    entry names never reaches the full named-custom lookup (registry/plugin
+    resolution on the per-turn path)."""
+    from hermes_cli import runtime_provider_custom
+
+    calls = []
+    monkeypatch.setattr(
+        runtime_provider_custom, "_get_named_custom_provider",
+        lambda *args, **kwargs: calls.append(args) or {"base_url": "http://unused.example/v1"},
+    )
+    config = {
+        "providers": {"local": {"name": "Local", "api": "http://localhost:11434/v1"}},
+        "fallback_providers": [{"provider": "anthropic", "model": "m1"}],
+    }
+    assert get_fallback_chain(config) == [{"provider": "anthropic", "model": "m1"}]
+    assert calls == []
+
+
+def test_configured_base_url_lookup_failure_warns_and_degrades(caplog, monkeypatch):
+    """Lookup failure is a warning (not silent debug) and degrades to the
+    unresolved empty identity: the curated merge keeps both spellings."""
+    import logging
+
+    from hermes_cli import runtime_provider_custom
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("lookup exploded")
+
+    monkeypatch.setattr(runtime_provider_custom, "_get_named_custom_provider", boom)
+    config = {
+        "providers": {"local": {"name": "Local", "api": "http://localhost:11434/v1"}},
+        "fallback_providers": [{"provider": "custom:local", "model": "m1"}],
+        "fallback_model": [
+            {"provider": "custom:local", "model": "m1",
+             "base_url": "http://localhost:11434/v1"},
+        ],
+    }
+    with caplog.at_level(logging.WARNING, logger="hermes_cli.fallback_config"):
+        chain = get_fallback_chain(config)
+    assert len(chain) == 2
+    assert any(
+        record.levelno == logging.WARNING
+        and "named custom endpoint lookup unavailable" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+def test_scoped_chain_resolves_against_owner_config_sections():
+    """``scoped_fallback_chain`` with the owner's provider sections dedups the
+    configured endpoint; without them it dedups unresolved-exact (both kept)."""
+    from hermes_cli.fallback_config import scoped_fallback_chain
+
+    declared = [
+        {"provider": "custom:local", "model": "m1"},
+        {"provider": "custom:local", "model": "m1",
+         "base_url": "http://localhost:11434/v1"},
+    ]
+    config = {"custom_providers": [
+        {"name": "Local", "base_url": "http://localhost:11434/v1", "model": "m1"},
+    ]}
+    assert len(scoped_fallback_chain(None, declared, pinned=False, owner="t", config=config)) == 1
+    assert len(scoped_fallback_chain(None, declared, pinned=False, owner="t")) == 2
 
 
 def test_paid_metered_excluded_from_auto_pool_by_default():
