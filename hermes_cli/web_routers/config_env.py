@@ -124,6 +124,22 @@ def _masked_secret_value(value: Any) -> Any:
     return value
 
 
+#: A key *segment* that names a credential, the same shape the shared config classifier used before
+#: this module redacted on its own: ``db_passphrase``, ``session_cookie``, ``token_value``. Broader
+#: than the exact-name/suffix classifier, which is why it is only trusted for string values: a knob
+#: like ``min_secret_chars`` names a secret but holds a number the form must read.
+_SECRET_PATH_RE = re.compile(
+    r"(?:^|_)(?:password|passwd|passphrase|secret|token|api_?key|access_?key|private_?key|"
+    r"client_?secret|authorization|cookie|credential)s?(?:_|$)",
+    re.IGNORECASE,
+)
+
+
+def _names_credential(key: Any) -> bool:
+    """Whether a key's last segment names a credential by the broader path rule."""
+    return bool(_SECRET_PATH_RE.search(str(key).rsplit(".", 1)[-1]))
+
+
 def _redact_literal_secrets(value: Any, path: tuple[str, ...] = ()) -> Any:
     """Copy *value* masking literal credentials at every depth (dicts and lists of dicts).
 
@@ -137,8 +153,20 @@ def _redact_literal_secrets(value: Any, path: tuple[str, ...] = ()) -> Any:
         out = {}
         for key, child in value.items():
             child_path = (*path, str(key))
-            if _is_web_secret_key(key, path) and not isinstance(child, (dict, list)):
-                out[key] = _masked_secret_value(child)
+            exact = _is_web_secret_key(key, path)
+            named = exact or _names_credential(key)
+            if named and isinstance(child, list):
+                # A credential can be stored as a list of literals (``api_keys: [...]``). Its scalar
+                # elements are the credential; a dict element gets its own key-based pass.
+                out[key] = [
+                    _redact_literal_secrets(item, child_path) if isinstance(item, (dict, list))
+                    else _masked_secret_value(item) if isinstance(item, str) or exact else item
+                    for item in child
+                ]
+            elif named and not isinstance(child, (dict, list)):
+                # The broader path rule is only trusted for strings: ``min_secret_chars`` names a
+                # secret but holds a number the form still has to read.
+                out[key] = _masked_secret_value(child) if exact or isinstance(child, str) else child
             else:
                 out[key] = _redact_literal_secrets(child, child_path)
         return out
