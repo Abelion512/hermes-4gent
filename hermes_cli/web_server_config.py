@@ -475,16 +475,17 @@ def _schema_cache_stamp() -> Optional[tuple[str, ...]]:
     from hermes_cli.provider_catalog import provider_catalog_generation
 
     try:
+        from hermes_cli.config_backend import config_version_or_none
+
         home = get_hermes_home()
         parts = [str(home)]
         managed_dir = managed_scope.get_managed_dir()
         managed_config = managed_dir / "config.yaml" if managed_dir else None
-        for path in (
-            home / "config.yaml",
-            home / "plugins",
-            get_bundled_plugins_dir(),
-            *([managed_config] if managed_config is not None else []),
-        ):
+        # A config.yaml is stamped through the backend that serves it (a non-file backend keeps its
+        # user layer elsewhere); the plugin directories are plain directories and stay direct.
+        for config_path in (home / "config.yaml", *([managed_config] if managed_config is not None else [])):
+            parts.append(f"{config_path}:{config_version_or_none(config_path)}")
+        for path in (home / "plugins", get_bundled_plugins_dir()):
             try:
                 info = path.stat()
             except OSError:

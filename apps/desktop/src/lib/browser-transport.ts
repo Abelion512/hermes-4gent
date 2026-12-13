@@ -6,6 +6,7 @@ import { getRuntimeI18nLocale } from '@/i18n/runtime'
 import { readWebappSession, webappSignInRequired } from '@/lib/browser-launch-session'
 import { announceCloudSignIn } from '@/lib/cloud-signin-refusal'
 import { type BrowserHostGlobals, hasBrowserHostBootstrap } from '@/lib/platform'
+import { isBackgroundRead, runRead, runSharedRead } from '@/lib/request-priority'
 
 export interface BrowserBootstrap {
   authRequired: boolean
@@ -517,7 +518,36 @@ export function isMachineAsleep(error: unknown): boolean {
   }
 }
 
+/**
+ * Every browser REST call, under the tab's connection budget: a background read (boot, status,
+ * cadence polls) waits for one of the background slots, and everything else — a transcript, a
+ * session, a send — starts at once instead of queueing behind a boot read that may hang for 30 s.
+ */
 export async function browserApi<T>(
+  bootstrap: BrowserBootstrap,
+  request: HermesApiRequest,
+  options?: { signal?: AbortSignal }
+): Promise<T> {
+  if (options?.signal?.aborted) {
+    throw new DOMException('aborted', 'AbortError')
+  }
+
+  const background = isBackgroundRead(request)
+  const run = () => runRead(background, () => browserApiNow<T>(bootstrap, request, options))
+
+  if (!background || (request.method || 'GET').toUpperCase() !== 'GET') {
+    return run()
+  }
+
+  // One read per background GET: several parts of the shell ask for health, status and preferences
+  // at boot, and they should share the answer that is already on its way.
+  return runSharedRead(
+    `${bootstrap.basePath}\u0000${request.connectionId ?? ''}\u0000${request.profile ?? ''}\u0000${request.path}`,
+    run
+  )
+}
+
+async function browserApiNow<T>(
   bootstrap: BrowserBootstrap,
   request: HermesApiRequest,
   options?: { signal?: AbortSignal }

@@ -1540,6 +1540,7 @@ class _LoopState:
     finish_reason: str = "stop"
     response: Any = None  # None when every retry failed
     api_kwargs: Any = None  # None until built; read by the except handlers
+    text_tool_mode: bool | None = None
     api_request_id: Any = None
     _original_api_kwargs: Any = None
     _llm_middleware_trace: Any = None
