@@ -471,6 +471,7 @@ def _schema_cache_stamp() -> Optional[tuple[str, ...]]:
     from hermes_constants import get_hermes_home
 
     from hermes_cli import managed_scope
+    from hermes_cli.provider_catalog import provider_catalog_generation
 
     try:
         home = get_hermes_home()
@@ -491,7 +492,20 @@ def _schema_cache_stamp() -> Optional[tuple[str, ...]]:
                 parts.append(f"{path}:{info.st_mtime_ns}:{info.st_size}")
     except Exception:  # health: allow BLE001 -- an unstampable cache is simply not used
         return None
+    # A plugin enable/disable changes the provider options without touching the config or the plugin
+    # directories, so the catalog's own generation is part of the stamp.
+    parts.append(f"providers:{provider_catalog_generation()}")
     return tuple(parts)
+
+
+def invalidate_web_config_caches() -> None:
+    """Drop the cached schema and the cached provider catalog. Called where either input moves under a
+    running server: a plugin enable/disable and a saved config."""
+    from hermes_cli.provider_catalog import invalidate_provider_catalog_cache
+
+    with _SCHEMA_CACHE_LOCK:
+        _SCHEMA_CACHE.clear()
+    invalidate_provider_catalog_cache()
 
 
 def _schema_with_dynamic_provider_options() -> dict[str, dict[str, Any]]:
