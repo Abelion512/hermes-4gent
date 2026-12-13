@@ -786,6 +786,61 @@ describe('Each live call starts clean', () => {
     expect(session.speak).toHaveBeenCalledWith('d2', 'Lisbon is 14 degrees and clear.')
   })
 
+  it('a later call still tells the voice its task is finished when the hand-off id repeats', async () => {
+    // A recovered hand-off is numbered per call (`recovered_1` in every call), so the id a call
+    // noted as finished comes back in the next one; that call's turn still needs its finished note.
+    let reply: null | VoiceReply = null
+    const hook = renderHook(({ busy }) =>
+      useVoiceLiveConversation({
+        busy,
+        consumePendingResponse: () => {
+          reply = null
+        },
+        enabled: true,
+        onSubmit: vi.fn(),
+        pendingResponse: () => reply,
+        seedHistory: () => []
+      }), { initialProps: { busy: false } }
+    )
+
+    const call = async () => {
+      await act(async () => {
+        await hook.result.current.start()
+      })
+      const handlers = transport.handlers.at(-1)!
+      const session = transport.sessions.at(-1)!
+      act(() => {
+        handlers.onDelegation('recovered_1', [
+          { endMs: 1, speaker: 'user', startMs: 0, text: 'top Hacker News stories' }
+        ])
+      })
+      hook.rerender({ busy: true })
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(500)
+      })
+      reply = voiceReply(false, ['a1', 'The top story is about the chip shortage.'])
+      hook.rerender({ busy: false })
+      // The voice starts saying the result: the note cannot wait for a quiet floor, so only the
+      // note sent as the turn settles can carry it.
+      act(() => handlers.onSpeakingChange?.(true))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_000)
+      })
+
+      return session
+    }
+
+    const first = await call()
+    expect(first.think).toHaveBeenCalledWith('recovered_1', expect.stringContaining('the task is done and its result is about to be said'))
+
+    await act(async () => {
+      await hook.result.current.end()
+    })
+
+    const second = await call()
+    expect(second.think).toHaveBeenCalledWith('recovered_1', expect.stringContaining('the task is done and its result is about to be said'))
+  })
+
   it('a steer refused after the user cancelled does not restart the cancelled task', async () => {
     let refuse: (accepted: boolean) => void = () => undefined
     const onSubmit = vi.fn()
