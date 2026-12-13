@@ -1551,9 +1551,11 @@ describe('saved SSH machines in the Webapp', () => {
   it('starts the primary sidebar read without waiting for a stalled cold registry discovery request', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (url: URL) => {
+      vi.fn(async (url: URL, init?: RequestInit) => {
         if (url.pathname === '/hermes/api/gateway-connections') {
-          return new Promise(() => undefined)
+          return new Promise<Response>((_resolve, reject) =>
+            init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+          )
         }
 
         if (url.pathname === '/hermes/api/profiles/sessions/sidebar') {

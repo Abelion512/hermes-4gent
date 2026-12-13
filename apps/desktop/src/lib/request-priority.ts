@@ -43,8 +43,16 @@ const BACKGROUND_READ_PATHS: ReadonlySet<string> = new Set([
   '/api/ui-preferences'
 ])
 
-/** A read the app makes for itself: no user is waiting on this one. */
-export function isBackgroundRead(request: { passive?: boolean; path: string }): boolean {
+/**
+ * A read the app makes for itself: no user is waiting on this one. A foreground read is the
+ * user's own (a pick re-reading the profile list): it is never background, so it neither joins
+ * a shared in-flight read (which may predate the change it must see) nor queues for a slot.
+ */
+export function isBackgroundRead(request: { passive?: boolean; path: string; priority?: string }): boolean {
+  if (request.priority === 'foreground') {
+    return false
+  }
+
   if (request.passive) {
     return true
   }

@@ -3,6 +3,8 @@ import { clearTimeout as nodeClearTimeout, setTimeout as nodeSetTimeout } from '
 import { cleanup } from '@testing-library/react'
 import { vi } from 'vitest'
 
+import { releaseBackgroundReadsForBootDial, resetReadPriority } from '../lib/request-priority'
+
 import { InertResizeObserver } from './jsdom'
 import {
   captureDescriptors,
@@ -463,6 +465,10 @@ export function resetDesktopTestState(): void {
 
   cleanup()
   resetDomTree(baseline, false)
+  // A read a test left never-settling stays in the shared-read map (isolate: false) and
+  // every later caller of that path would join it instead of fetching; drop it per test.
+  releaseBackgroundReadsForBootDial()
+  resetReadPriority()
   resetSharedDesktopTestCaches()
 }
 
