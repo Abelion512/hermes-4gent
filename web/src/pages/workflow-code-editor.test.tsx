@@ -29,7 +29,12 @@ it("wraps Markdown prompts and highlights prose as well as fenced Python", async
     expect(tree.toString()).toContain("ATXHeading1");
     expect(tree.toString()).toContain("InlineCode");
     expect(tree.toString()).toContain("FencedCode");
-    expect(tree.resolveInner(prompt.indexOf("return") + 1).name).toBe("return");
+    // The Python inside the fence is parsed after the Markdown tree mounts, so the token is read
+    // once that inner parse has landed rather than on the first frame.
+    await vi.waitFor(() => {
+      const live = syntaxTree(editor.state);
+      expect(live.resolveInner(prompt.indexOf("return") + 1).name).toBe("return");
+    });
     expect(content.classList.contains("cm-lineWrapping")).toBe(true);
     expect([...content.querySelectorAll(".cm-line span")].map(span => span.textContent?.trim()))
       .toEqual(expect.arrayContaining(["Review jobs", "score", "return"]));

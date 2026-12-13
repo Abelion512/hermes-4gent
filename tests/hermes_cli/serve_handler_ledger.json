@@ -2,7 +2,7 @@
  "counts": {
   "http": {
    "keep-host-wide": 1,
-   "undecided": 374
+   "undecided": 386
   },
   "rpc": {
    "authority": 121,
@@ -45,6 +45,7 @@
   {"current_path": "hermes_cli.web_routers.sessions:delete_empty_sessions_endpoint", "decision": "undecided", "handler": "DELETE /api/sessions/empty", "kind": "http", "ref": ""},
   {"current_path": "hermes_cli.web_routers.sessions:delete_session_endpoint", "decision": "undecided", "handler": "DELETE /api/sessions/{session_id}", "kind": "http", "ref": ""},
   {"current_path": "hermes_cli.web_routers.ops:delete_webhook", "decision": "undecided", "handler": "DELETE /api/webhooks/{name}", "kind": "http", "ref": ""},
+  {"current_path": "hermes_cli.web_routers.workflows:delete", "decision": "undecided", "handler": "DELETE /api/workflows/{workflow}", "kind": "http", "ref": ""},
   {"current_path": "hermes_cli.web_server_dashboard:_PluginApiHotMount", "decision": "undecided", "handler": "DELETE GET HEAD OPTIONS PATCH POST PUT /api/plugins/{name}/{path:path}", "kind": "http", "ref": ""},
   {"current_path": "hermes_cli.web_routers.webapp_relay_proxy:relay_http", "decision": "undecided", "handler": "DELETE GET HEAD OPTIONS PATCH POST PUT /api/relay/{connection_id}/{path:path}", "kind": "http", "ref": ""},
   {"current_path": "hermes_cli.web_routers.peer:peer_forward", "decision": "undecided", "handler": "DELETE GET PATCH POST /api/peer/{path:path}", "kind": "http", "ref": ""},
@@ -201,6 +202,11 @@
   {"current_path": "hermes_cli.web_routers.ui_preferences:get_ui_preferences; surface: ui_preferences", "decision": "undecided", "handler": "GET /api/ui-preferences", "kind": "http", "ref": ""},
   {"current_path": "hermes_cli.web_routers.webapp_access:webapp_access_status; surface: web_access", "decision": "undecided", "handler": "GET /api/webapp-access/status", "kind": "http", "ref": ""},
   {"current_path": "hermes_cli.web_routers.ops:list_webhooks", "decision": "undecided", "handler": "GET /api/webhooks", "kind": "http", "ref": ""},
+  {"current_path": "hermes_cli.web_routers.workflows:definitions", "decision": "undecided", "handler": "GET /api/workflows", "kind": "http", "ref": ""},
+  {"current_path": "hermes_cli.web_routers.workflows:detail", "decision": "undecided", "handler": "GET /api/workflows/runs/{run_id}", "kind": "http", "ref": ""},
+  {"current_path": "hermes_cli.web_routers.workflows:history", "decision": "undecided", "handler": "GET /api/workflows/{workflow}/runs", "kind": "http", "ref": ""},
+  {"current_path": "hermes_cli.web_routers.workflows:schedule_details", "decision": "undecided", "handler": "GET /api/workflows/{workflow}/schedule/{trigger}", "kind": "http", "ref": ""},
+  {"current_path": "hermes_cli.web_routers.workflows:script_source", "decision": "undecided", "handler": "GET /api/workflows/{workflow}/scripts/{step_id}", "kind": "http", "ref": ""},
   {"current_path": "hermes_cli.dashboard_auth.routes:auth_callback", "decision": "undecided", "handler": "GET /auth/callback", "kind": "http", "ref": ""},
   {"current_path": "hermes_cli.dashboard_auth.routes:auth_login", "decision": "undecided", "handler": "GET /auth/login", "kind": "http", "ref": ""},
   {"current_path": "hermes_cli.dashboard_auth.routes:auth_native_authorize", "decision": "undecided", "handler": "GET /auth/native/authorize", "kind": "http", "ref": ""},
@@ -359,6 +365,10 @@
   {"current_path": "hermes_cli.web_routers.webapp:issue_window_ticket", "decision": "undecided", "handler": "POST /api/webapp/window-ticket", "kind": "http", "ref": ""},
   {"current_path": "hermes_cli.web_routers.ops:create_webhook", "decision": "undecided", "handler": "POST /api/webhooks", "kind": "http", "ref": ""},
   {"current_path": "hermes_cli.web_routers.ops:enable_webhooks", "decision": "undecided", "handler": "POST /api/webhooks/enable", "kind": "http", "ref": ""},
+  {"current_path": "hermes_cli.web_routers.workflows:control", "decision": "undecided", "handler": "POST /api/workflows/runs/{run_id}/control", "kind": "http", "ref": ""},
+  {"current_path": "hermes_cli.web_routers.workflows:run", "decision": "undecided", "handler": "POST /api/workflows/{workflow}/runs", "kind": "http", "ref": ""},
+  {"current_path": "hermes_cli.web_routers.workflows:schedule", "decision": "undecided", "handler": "POST /api/workflows/{workflow}/schedule", "kind": "http", "ref": ""},
+  {"current_path": "hermes_cli.web_routers.workflows:test_run", "decision": "undecided", "handler": "POST /api/workflows/{workflow}/test-runs", "kind": "http", "ref": ""},
   {"current_path": "hermes_cli.dashboard_auth.routes:auth_logout", "decision": "undecided", "handler": "POST /auth/logout", "kind": "http", "ref": ""},
   {"current_path": "hermes_cli.dashboard_auth.routes:auth_native_refresh", "decision": "undecided", "handler": "POST /auth/native/refresh", "kind": "http", "ref": ""},
   {"current_path": "hermes_cli.dashboard_auth.routes:auth_native_token", "decision": "undecided", "handler": "POST /auth/native/token", "kind": "http", "ref": ""},
@@ -397,6 +407,8 @@
   {"current_path": "hermes_cli.web_routers.tools:select_toolset_model", "decision": "undecided", "handler": "PUT /api/tools/toolsets/{name}/model", "kind": "http", "ref": ""},
   {"current_path": "hermes_cli.web_routers.tools:select_toolset_provider", "decision": "undecided", "handler": "PUT /api/tools/toolsets/{name}/provider", "kind": "http", "ref": ""},
   {"current_path": "hermes_cli.web_routers.ops:set_webhook_enabled", "decision": "undecided", "handler": "PUT /api/webhooks/{name}/enabled", "kind": "http", "ref": ""},
+  {"current_path": "hermes_cli.web_routers.workflows:save", "decision": "undecided", "handler": "PUT /api/workflows", "kind": "http", "ref": ""},
+  {"current_path": "hermes_cli.web_routers.workflows:apply_schedule", "decision": "undecided", "handler": "PUT /api/workflows/{workflow}/schedule/{trigger}", "kind": "http", "ref": ""},
   {"current_path": "hermes_cli.web_routers.audio:speak_stream_ws", "decision": "undecided", "handler": "WS /api/audio/speak-stream", "kind": "websocket", "ref": ""},
   {"current_path": "hermes_cli.web_routers.audio:transcribe_stream_ws", "decision": "undecided", "handler": "WS /api/audio/transcribe-stream", "kind": "websocket", "ref": ""},
   {"current_path": "hermes_cli.web_routers.chat_ws:console_ws", "decision": "undecided", "handler": "WS /api/console", "kind": "websocket", "ref": ""},

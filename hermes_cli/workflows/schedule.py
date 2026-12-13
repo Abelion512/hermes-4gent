@@ -9,6 +9,16 @@ from .graph import identifier, json_text
 from .store import Store
 
 
+_LAUNCHER_HEADER = "# Hermes Workflows schedule entry point"
+
+
+def _checkout_root() -> Path:
+    """The checkout this process runs from: what the launcher must import, not the installed copy."""
+    from hermes_cli._startup_fast import project_root_str
+
+    return Path(project_root_str())
+
+
 def launcher_name(workflow: str, trigger: str | None = None) -> str:
     """Keep one stable scheduler launcher for each workflow trigger."""
     if trigger is None:
@@ -45,8 +55,14 @@ def prepare(home: Path, workflow: str, schedule: str, *, trigger: str | None = N
     scripts.mkdir(mode=0o700, parents=True, exist_ok=True)
     filename = launcher_name(workflow, trigger)
     trigger_arg = f", trigger={trigger!r}" if trigger is not None else ""
-    body = ("# Hermes Workflows schedule entry point\n"
+    body = (f"{_LAUNCHER_HEADER}\n"
+            "import sys\n"
             "from pathlib import Path\n"
+            # The scheduler runs a script on an interpreter whose sys.path starts at this profile's
+            # scripts dir, so the checkout that wrote this launcher is not importable there: an
+            # installed older Hermes (or none at all) would be found instead. Pin the checkout the
+            # launcher was generated from, as the CLI launchers do.
+            f"sys.path.insert(0, {str(_checkout_root())!r})\n"
             "from hermes_cli.workflows.schedule import admit_scheduled\n"
             f"admit_scheduled(Path(__file__).resolve().parent.parent, {workflow!r}{trigger_arg})\n")
     path = scripts / filename
@@ -58,7 +74,11 @@ def prepare(home: Path, workflow: str, schedule: str, *, trigger: str | None = N
         atomic_write_text(path, body, create_mode=0o600, fsync_dir=True)
     else:
         if existing != body:
-            raise ValueError(f"Existing script {filename} conflicts with this workflow schedule")
+            if not existing.startswith(_LAUNCHER_HEADER):
+                raise ValueError(f"Existing script {filename} conflicts with this workflow schedule")
+            # Our own launcher, rewritten for this checkout: a moved or upgraded install must not
+            # fail the save the user just asked for.
+            atomic_write_text(path, body, mode=0o600, fsync_dir=True)
     return filename
 
 
