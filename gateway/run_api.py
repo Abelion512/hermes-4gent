@@ -275,18 +275,22 @@ class GatewayDashboardMount:
             listener_public_url=own_url,
         )
         self.overlay.withhold_session_token = True
-        # The policy is per listener, so requests read it from the overlay. A reader outside a
-        # listener context (the startup probe in tests/gateway/test_session_listener_lazy_dashboard,
-        # the dashboard's own pre-listener checks) only sees the shared state, so mirror it there.
-        shared_state(self._state).withhold_session_token = True
         self.overlay.bound_host = self._state.bound_host
         self.overlay.bound_port = self._state.bound_port
         self.overlay.loopback_companion = getattr(self._state, "loopback_companion", None)
         self.overlay.auth_required = auth_required
         self.overlay.trusted_public_hosts = trusted_hosts
         self.overlay.trusted_public_origins = trusted_origins
+        # A listener's policy lives on its overlay, which only its own requests read. A reader
+        # outside a listener context — a startup probe, a health check, the dashboard's own
+        # pre-listener look — only sees the shared state, so the same values are mirrored there.
+        shared = shared_state(self._state)
+        for _key in ("withhold_session_token", "bound_host", "bound_port", "loopback_companion",
+                     "auth_required", "trusted_public_hosts", "trusted_public_origins"):
+            setattr(shared, _key, getattr(self.overlay, _key))
         if own_url is not None:
             self.overlay.listener_public_url = own_url
+            shared.listener_public_url = own_url
         elif hasattr(self.overlay, "listener_public_url"):
             delattr(self.overlay, "listener_public_url")
         if webapp is not None:
