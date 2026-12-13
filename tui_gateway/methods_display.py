@@ -294,7 +294,8 @@ def _(rid, params: dict) -> dict:
                     data={"code": "viewer_mismatch"})
     try:
         read = _bd_clipboard.read_text()
-    except Exception as e:
+    except Exception as e:  # health: allow BLE001 -- any failure to read the screen's X clipboard is the reply
+        logger.warning("display.clipboard.read failed: %s", e, exc_info=True)
         return _err(rid, _DISPLAY_ERR, str(e))
     if _bd_lease.get().epoch != before.epoch:
         return _err(rid, _DISPLAY_ERR, "control changed hands during the copy", data={"code": "viewer_mismatch"})

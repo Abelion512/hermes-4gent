@@ -331,11 +331,66 @@ async function copyScreenClipboard(
   }
 }
 
+/** The banners that sit on the always-black remote screen, not on a themed surface, so they keep
+ *  fixed dark tints rather than the light/dark ds- status roles. Each is shown only when its text
+ *  is set, which keeps the stage's own JSX free of the conditions. */
+function ScreenBanners({
+  attaching,
+  controlTaken,
+  error,
+  notice
+}: {
+  attaching: null | string
+  controlTaken: null | string
+  error: null | string
+  notice: null | string
+}) {
+  return (
+    <>
+      {attaching ? (
+        <div
+          className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-white/70"
+          data-slot="bot-screen-attaching"
+        >
+          <GlyphSpinner /> {attaching}
+        </div>
+      ) : null}
+      {controlTaken ? (
+        <div
+          className="pointer-events-none absolute inset-x-0 top-0 bg-amber-950/80 px-3 py-1.5 text-center text-xs text-amber-100"
+          data-slot="bot-screen-banner"
+          data-tone="warn"
+        >
+          {controlTaken}
+        </div>
+      ) : null}
+      {error ? (
+        <div
+          className="absolute inset-x-0 bottom-0 bg-red-950/80 px-3 py-1.5 text-xs text-red-200"
+          data-slot="bot-screen-banner"
+          data-tone="error"
+        >
+          {error}
+        </div>
+      ) : null}
+      {notice ? (
+        <div
+          className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/80 px-3 py-1.5 text-center text-xs text-white"
+          role="status"
+        >
+          {notice}
+        </div>
+      ) : null}
+    </>
+  )
+}
+
 export function BotScreenPane({ bot }: { bot: RosterRow }) {
   const t = useBots()
   const screen = useValue($screenState)
   // Clipboard feedback over the screen: both directions are otherwise invisible until the next paste.
   const [notice, showNotice] = useScreenNotice()
+  const copy = t.screen
   const state = screenStateFor(screen, bot)
   const status = state?.status ?? null
   const lease = state?.lease ?? status?.lease ?? null
@@ -850,42 +905,12 @@ export function BotScreenPane({ bot }: { bot: RosterRow }) {
             data-remote-screen: tells the ⌘W close-tab router this is NOT a local terminal tab —
             the chord belongs to the remote desktop, nothing local should close. */}
         <div className="absolute inset-0" data-remote-screen="" data-terminal="" ref={canvasHost} />
-        {conn === 'attaching' ? (
-          <div
-            className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-white/70"
-            data-slot="bot-screen-attaching"
-          >
-            <GlyphSpinner /> {t.screen.attaching}
-          </div>
-        ) : null}
-        {/* These banners sit on the always-black remote screen, not on a themed surface, so they keep
-            fixed dark tints rather than the light/dark ds- status roles. */}
-        {evicted ? (
-          <div
-            className="pointer-events-none absolute inset-x-0 top-0 bg-amber-950/80 px-3 py-1.5 text-center text-xs text-amber-100"
-            data-slot="bot-screen-banner"
-            data-tone="warn"
-          >
-            {t.screen.controlTaken}
-          </div>
-        ) : null}
-        {conn === 'error' && error ? (
-          <div
-            className="absolute inset-x-0 bottom-0 bg-red-950/80 px-3 py-1.5 text-xs text-red-200"
-            data-slot="bot-screen-banner"
-            data-tone="error"
-          >
-            {error}
-          </div>
-        ) : null}
-        {notice ? (
-          <div
-            className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/80 px-3 py-1.5 text-center text-xs text-white"
-            role="status"
-          >
-            {notice}
-          </div>
-        ) : null}
+        <ScreenBanners
+          attaching={conn === 'attaching' ? copy.attaching : null}
+          controlTaken={evicted ? copy.controlTaken : null}
+          error={conn === 'error' ? error : null}
+          notice={notice}
+        />
         <ScreenNeedsHttps label={t.screen.needsHttps} />
       </div>
     </div>
