@@ -5,6 +5,8 @@ import { conditionPaths } from './condition-paths'
 import { AgentSettings } from './agent-settings'
 import { type Edge, type LoopMode, type Operator, type Predicate, type Run, type Step, type StepConfig, type SwitchCase, type TestPins } from './model'
 import { ScriptEditor } from './script-editor'
+import { ValidatedField } from './validated-field'
+import { identifierError, nameError } from './validation'
 
 interface InspectorProps {
   step: Step
@@ -84,7 +86,9 @@ function Cases({ cases, change, options }: { cases: SwitchCase[]; change: (value
   return <>
     {cases.map((rule, index) => <fieldset key={index}>
       <legend>Case {index + 1}</legend>
-      <label>Output name<Input value={rule.id} onChange={event => update(index, { ...rule, id: event.target.value })} /></label>
+      <ValidatedField label="Output name" value={rule.id}
+        validate={draft => identifierError(draft) ?? nameError(draft, cases.filter((_, i) => i !== index).map(item => item.id), ['default'])}
+        commit={id => update(index, { ...rule, id })} />
       <Condition predicate={rule} change={value => update(index, { ...rule, ...value })} options={options} />
       {cases.length > 1 && <Button type="button" onClick={() => change(cases.filter((_, i) => i !== index))}>Remove case</Button>}
     </fieldset>)}

@@ -51,6 +51,7 @@
     "./workflows/script-editor": "./src/workflows/script-editor.tsx",
     "./workflows/step-test": "./src/workflows/step-test.tsx",
     "./workflows/trigger-settings": "./src/workflows/trigger-settings.tsx",
+    "./workflows/validated-field": "./src/workflows/validated-field.tsx",
     "./workflows/workflow-header": "./src/workflows/workflow-header.tsx",
     "./undo-shortcuts": "./src/undo-shortcuts.ts",
     "./workflows/page": "./src/workflows/page.tsx",
