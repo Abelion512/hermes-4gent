@@ -6,7 +6,7 @@ import { Canvas } from './canvas'
 import type { AddableStep } from './canvas-dock'
 import { Inspector } from './inspector'
 import { type EditOptions, stepEditOptions, useDraftHistory } from './draft-history'
-import { addStep, canConnect, compatibleTestPins, isTrigger, type Edge, newWorkflow, ports, type Position, type Run, type ScriptSource, type StepConfig, stepTitle,
+import { addStep, canConnect, compatibleTestPins, isTrigger, type Edge, newWorkflow, normalizeWorkflow, ports, type Position, type Run, type ScriptSource, type StepConfig, stepTitle,
   testEntry, type TestPin, type TestPins, type Workflow } from './model'
 import { Connections } from './connections'
 import { WorkflowTestControls } from './execution-controls'
@@ -53,7 +53,7 @@ export function WorkflowPage({ connection, profile, workflowId, showTitle = true
     const target = collection.data?.find(item => item.id === workflowId)
     if (!target) return
     deepLinkOpened.current = true
-    openDraft(target)
+    openDraft(normalizeWorkflow(target))
     setSelection(target.scenario.steps[0]?.id ?? 'trigger')
   }, [collection.data, openDraft, workflowId])
 
@@ -67,7 +67,8 @@ export function WorkflowPage({ connection, profile, workflowId, showTitle = true
   /** Switch drafts after confirming any unsaved edits and clear the previous run selection. */
   function open(workflow: Workflow | null) {
     if (dirty && !window.confirm('Discard unsaved workflow changes?')) return
-    openDraft(workflow)
+    // Normalized on open so no renderer has to tolerate a step that arrived without a config.
+    openDraft(workflow && normalizeWorkflow(workflow))
     setSelection(workflow?.scenario.steps[0]?.id ?? 'trigger')
     setPanel(null)
     setRunId('')

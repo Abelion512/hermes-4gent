@@ -220,14 +220,41 @@ export function compatibleTestPins(steps: Step[], pins: TestPins): TestPins {
   return Object.fromEntries(active)
 }
 
+/**
+ * A step's config, tolerating a document that omits it.
+ *
+ * The backend defaults a missing `config` to `{}` and its trigger validator accepts that, so a
+ * workflow saved by the API or another client can arrive without one. Rendering must not throw on
+ * it: the canvas shows the step, and the first edit writes a config back.
+ */
+export const stepConfig = (step: Step): Step['config'] => step.config ?? {}
+
+/**
+ * A workflow whose every step carries a config.
+ *
+ * The backend defaults a missing `config` to `{}` and accepts a trigger without one, so a workflow
+ * saved by the API or another client can arrive without it. Normalizing on open means no renderer
+ * has to tolerate the missing field: the canvas shows the step and the first edit writes a config.
+ */
+export function normalizeWorkflow(workflow: Workflow): Workflow {
+  return {
+    ...workflow,
+    scenario: {
+      ...workflow.scenario,
+      steps: workflow.scenario.steps.map(step => (step.config ? step : { ...step, config: {} }))
+    }
+  }
+}
+
 /** Show the operator's title with a fallback to the step kind. */
-export const stepTitle = (step: Step): string => step.config.title || stepKindLabel(step)
+export const stepTitle = (step: Step): string => stepConfig(step).title || stepKindLabel(step)
 
 /** Display the selected loop mode wherever the editor names a node kind. */
 export function stepKindLabel(step: Step): string {
   if (step.kind !== 'loop') return KIND_LABEL[step.kind]
-  if (step.config.mode === 'count') return step.config.condition ? 'Retry loop' : 'Count loop'
-  return step.config.mode === 'while' ? 'While loop' : 'Loop over items'
+  const config = stepConfig(step)
+  if (config.mode === 'count') return config.condition ? 'Retry loop' : 'Count loop'
+  return config.mode === 'while' ? 'While loop' : 'Loop over items'
 }
 /** Identify an edge by both endpoints and the source handle, since branches can share a destination. */
 export const edgeKey = (edge: Edge): string => JSON.stringify([edge.source, edge.target, edge.sourceHandle])
