@@ -34,7 +34,7 @@ MIN_AWAY_MINUTES = 5
 RETURN_STAMP = "return_answered_since"  # the absence start (wall time) a job last fired for
 _PHRASE = re.compile(
     r"^(?:on return|when i (?:return|come back|get back|am back)|when i'm back)"
-    r"(?:\s+after\s+(?P<away>.+?))?(?:\s+away)?$")
+    r"(?:\s+after\s+(?P<away>.+))?$")
 
 
 def parse_return_schedule(text: str) -> Optional[dict[str, Any]]:
@@ -45,9 +45,14 @@ def parse_return_schedule(text: str) -> Optional[dict[str, Any]]:
     if match is None:
         return None
     minutes = DEFAULT_AWAY_MINUTES
-    if match["away"]:
+    # The capture runs to the end (a lazy tail plus an optional " away" let CodeQL see a
+    # polynomial backtrack); the trailing word is stripped here instead.
+    away_text = (match["away"] or "").strip()
+    if away_text.endswith(" away"):
+        away_text = away_text[: -len(" away")].strip()
+    if away_text:
         from cron.jobs import parse_duration
-        minutes = parse_duration(match["away"])
+        minutes = parse_duration(away_text)
     if minutes < MIN_AWAY_MINUTES:
         raise ValueError(f"A return routine needs at least {MIN_AWAY_MINUTES}m away, got {minutes}m.")
     away = f"{minutes // 60}h" if minutes % 60 == 0 else f"{minutes}m"
