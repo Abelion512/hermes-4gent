@@ -1553,9 +1553,11 @@ describe('saved SSH machines in the Webapp', () => {
       'fetch',
       vi.fn(async (url: URL, init?: RequestInit) => {
         if (url.pathname === '/hermes/api/gateway-connections') {
-          return new Promise<Response>((_resolve, reject) =>
-            init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
-          )
+          return new Promise<Response>((_resolve, reject) => {
+            const { signal } = init ?? {}
+            const abort = () => reject(signal?.reason ?? new DOMException('aborted', 'AbortError'))
+            signal?.aborted ? abort() : signal?.addEventListener('abort', abort, { once: true })
+          })
         }
 
         if (url.pathname === '/hermes/api/profiles/sessions/sidebar') {

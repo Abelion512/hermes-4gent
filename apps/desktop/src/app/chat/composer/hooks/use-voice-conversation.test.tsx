@@ -606,11 +606,17 @@ describe('useVoiceConversation TTS echo guard (#126708)', () => {
     await waitFor(() => expect(onTranscribeAudio).toHaveBeenCalledTimes(2))
 
     if (audioPlayed) {
-      await waitFor(() => expect(['idle', 'listening']).toContain(hook.result.current.status))
+      // resumeListening settles the loop at `idle` (the drive effect stays in the
+      // generation phase while the reply turn is still awaited), so this is the
+      // specific post-drop state — not merely "anything but speaking".
+      await waitFor(() => expect(hook.result.current.status).toBe('idle'))
       expect(onSubmit).not.toHaveBeenCalledWith(echo)
     } else {
       await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(echo))
     }
+
+    // The persistent hang stub must not outlive this case.
+    playSpeechTextMock.mockReset().mockImplementation(async () => true)
   })
 
   // HADESK-565: a take that opens right after playback ends still hears the

@@ -1,5 +1,5 @@
-import { isRedoShortcut, isUndoShortcut } from '@hermes/shared/undo-shortcuts'
 // @vitest-environment jsdom
+import { isRedoShortcut, isUndoShortcut } from '@hermes/shared/undo-shortcuts'
 import { beforeEach, describe, expect, it } from 'vitest'
 
 import {
