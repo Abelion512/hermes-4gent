@@ -389,6 +389,10 @@ export function useVoiceLiveConversation({
     const floor = new VoiceFloor()
     floorRef.current = floor
     taskInCallRef.current = false
+    // A finished note belongs to the call that sent it: a recovered hand-off is numbered per
+    // call (`recovered_1` in every call), so a later call can hand out an id an earlier one
+    // already noted, and that turn's finished note would be skipped.
+    doneNotedRef.current = null
 
     /** Redirect the running turn. The redirect restarts it (a longer quiet spell before it counts as
      *  over). Its correction row goes into the chat as it is sent (flagged spoken), and only what
