@@ -835,7 +835,58 @@ def _is_untyped_scaffold_notice(message) -> bool:
     return isinstance(content, str) and content.lstrip().startswith("[System:")
 
 
-def _project_for_display(messages: list, *, home=None, inline_images: bool = True) -> list:
+# One thought reached the wire three times: ``reasoning`` (the canonical text), ``reasoning_content``
+# (the provider's own field, kept so a replay reproduces a thinking-mode request) and
+# ``reasoning_details`` (the structured envelope, signatures included). The stored row needs all
+# three — ``gateway/run.py`` replays them — but a transcript page does not: on a real 120-row
+# history those three fields were 405 KB of a 634 KB response (64%), the same text three times,
+# and a phone client parses every byte. One canonical field goes out, and a history page leaves it
+# out unless the caller asks (``include_reasoning=1``); the single-row read keeps it for the
+# expanded view.
+_REASONING_WIRE_KEYS = ("reasoning", "reasoning_content", "reasoning_details")
+
+
+def _collapse_reasoning_fields(message: dict, *, include_reasoning: bool) -> dict:
+    """One canonical reasoning field on the wire, or none when the page did not ask for it."""
+    if not any(key in message for key in _REASONING_WIRE_KEYS) and "display_reasoning" not in message:
+        return message
+
+    canonical = next(
+        (value for key in ("reasoning", "reasoning_content")
+         if isinstance(value := message.get(key), str) and value.strip()),
+        None,
+    )
+    details = message.get("reasoning_details")
+    has_details = details not in (None, "", [], {})
+
+    collapsed = {key: value for key, value in message.items()
+                 if key not in _REASONING_WIRE_KEYS and key != "display_reasoning"}
+
+    if not include_reasoning:
+        # A row whose only reasoning is the structured envelope keeps it: that is the one shape the
+        # client still reads as text (``reasoningTextFromDetails``). Everything else is the same
+        # thought in a second spelling, and the page did not ask for any of it.
+        if canonical is None and has_details:
+            collapsed["reasoning_details"] = details
+        return collapsed
+
+    if canonical:
+        collapsed["reasoning"] = canonical
+    elif has_details:
+        collapsed["reasoning_details"] = details
+
+    # The commentary projection's display copy is a different value on purpose (commentary stripped
+    # out of the raw text), so it stays when it exists; the collapse above only removes spellings of
+    # the same field.
+    display = message.get("display_reasoning")
+    if isinstance(display, str):
+        collapsed["display_reasoning"] = display
+
+    return collapsed
+
+
+def _project_for_display(messages: list, *, home=None, inline_images: bool = True,
+                         include_reasoning: bool = True) -> list:
     """Replace compaction summaries with their display-only projection and hide untyped
     gateway-scaffold notices.
 
@@ -913,7 +964,9 @@ def _project_for_display(messages: list, *, home=None, inline_images: bool = Tru
             if projected.get("display_kind") != CONTENT_REFUSED_DISPLAY_KIND:
                 projected.pop("display_kind", None)
         projected_messages.append(projected)
-    return project_history_commentary(projected_messages, home=home)
+    projected = project_history_commentary(projected_messages, home=home)
+    return [_collapse_reasoning_fields(message, include_reasoning=include_reasoning)
+            for message in projected]
 
 
 def _parse_before_cursor(
@@ -978,7 +1031,7 @@ async def get_session_messages(
     offset: int = Query(0, ge=0), order: Optional[str] = Query(None),
     include_compacted: bool = Query(False), inline_images: bool = Query(True),
     tool_preview_chars: _ToolPreviewChars = None,
-    before_cursor: Optional[str] = None):
+    before_cursor: Optional[str] = None, include_reasoning: bool = Query(False)):
     if order not in (None, "oldest", "latest"):
         raise HTTPException(status_code=400, detail="order must be one of: oldest, latest")
     view = TranscriptView.DISPLAY if include_compacted else TranscriptView.ACTIVE
@@ -1016,7 +1069,7 @@ async def get_session_messages(
     sid, _limit, latest_page, messages, has_more, next_cursor = result
     projected_messages = await _on_transcript_pool(
         _project_for_display, messages, home=_history_profile_home(profile),
-        inline_images=inline_images)
+        inline_images=inline_images, include_reasoning=include_reasoning)
     pagination = {
         "limit": _limit,
         "offset": offset,
@@ -1087,6 +1140,7 @@ async def get_session_messages_around(
     session_id: str, row_id: int = Query(..., ge=1), profile: Optional[str] = None,
     limit: int = Query(120, ge=1, le=120),
     tool_preview_chars: _ToolPreviewChars = None,
+    include_reasoning: bool = Query(False),
 ):
     """Bounded display page starting at a timeline prompt; no intervening payloads."""
     owner = _serving_profile(profile)
@@ -1105,7 +1159,8 @@ async def get_session_messages_around(
 
     result = await _on_transcript_pool(_with_db, profile, _read, read_only=True)
     result["messages"] = await _on_transcript_pool(
-        _project_for_display, result["messages"], home=_history_profile_home(profile))
+        _project_for_display, result["messages"], home=_history_profile_home(profile),
+        include_reasoning=include_reasoning)
     return result
 
 
@@ -1136,7 +1191,7 @@ async def get_session_message(
     sid, wire_row = result
     projected = await _on_transcript_pool(
         _project_for_display, [wire_row], home=_history_profile_home(profile),
-        inline_images=inline_images)
+        inline_images=inline_images, include_reasoning=True)
     if not projected:
         raise HTTPException(status_code=404, detail="Message not found")
     return {
