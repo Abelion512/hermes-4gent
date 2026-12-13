@@ -16,6 +16,14 @@ on:
 
 permissions: {}
 
+# One relay per pull request: a review comment or an edit replaces the previous relay instead of
+# queueing behind it. The relay only forwards to the trusted-tier gate, so a superseded run has
+# nothing left to say. Without a PR number the group keys on the run id and the event name, so an
+# event that arrives without one can never be cancelled by, or cancel, an unrelated relay.
+concurrency:
+  group: ${{ github.event.pull_request.number && format('catalog-review-relay-pr-{0}', github.event.pull_request.number) || format('catalog-review-relay-run-{0}-{1}', github.run_id, github.event_name) }}
+  cancel-in-progress: true
+
 jobs:
   relay:
     name: Relay to the trusted-tier gate

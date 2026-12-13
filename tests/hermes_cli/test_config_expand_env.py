@@ -86,4 +86,7 @@ def test_api_config_payload_never_carries_the_expanded_secret(home):
     payload = response.text
     assert _SECRET not in payload
     body = response.json()
-    assert body["mcp_servers"]["demo"]["env"]["DEMO_TOKEN"] == "${MY_SECRET}"
+    from hermes_cli.web_server_config import REDACTED_SECRET
+    # Main's credential redaction (#170) masks a token-shaped value before it reaches the wire, so the
+    # payload carries either the unresolved template or the sentinel — never the expanded secret.
+    assert body["mcp_servers"]["demo"]["env"]["DEMO_TOKEN"] in ("${MY_SECRET}", REDACTED_SECRET)
