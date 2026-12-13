@@ -374,10 +374,13 @@ def _create_session(rid, params: dict, *, copy_parent_history: bool = False) -> 
             "slash_worker": None, "tool_progress_mode": _load_tool_progress_mode(), "tool_started_at": {},
             "transport": current_transport() or _stdio_transport,
             "auth_user_id": _transport_auth_user_id(current_transport())}
-        _register_session_cwd(_sessions[sid])
         if idem_key is not None:
             _idempotency_keys[idem_key] = (sid, now)
     mark("register")
+    # OUTSIDE the lock: this imports the terminal backends, bridges the terminal env and installs the
+    # profile's terminal scope — filesystem and import work that every other session RPC would wait
+    # behind. The session is already in the registry, and nothing below needs the lock to see it.
+    _register_session_cwd(_sessions[sid])
     if session_model_override:
         # A composer pick rides in as this override and beats model.default for the whole session;
         # name both so agent.log alone explains which model a new chat runs, and why (#107410).

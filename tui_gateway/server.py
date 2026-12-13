@@ -639,7 +639,11 @@ def _broadcast_global_event(event: str, payload: dict | None = None, *, skip=fro
     frame = _event_frame(event, "", payload)
     for transport in targets:
         try:
-            transport.write(frame)
+            # Queue, do not wait: this runs on the change watcher's thread, and waiting for the loop
+            # to put the frame on the wire let one slow client delay the NEXT global event (the cheap
+            # platforms.changed behind a slow sessions.changed) for every other client.
+            write = getattr(transport, "write_nowait", None) or transport.write
+            write(frame)
         except Exception:  # one wedged peer must not stall the rest; disconnect teardown unregisters it
             logger.debug("global-event broadcast write failed type=%s", event, exc_info=True)
 
