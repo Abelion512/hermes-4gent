@@ -25,14 +25,14 @@ it("wraps Markdown prompts and highlights prose as well as fenced Python", async
     });
     const content = container.querySelector<HTMLElement>('[aria-label="Prompt"]')!;
     const editor = EditorView.findFromDOM(content.closest<HTMLElement>(".cm-editor")!)!;
-    const tree = syntaxTree(editor.state);
-    expect(tree.toString()).toContain("ATXHeading1");
-    expect(tree.toString()).toContain("InlineCode");
-    expect(tree.toString()).toContain("FencedCode");
-    // The Python inside the fence is parsed after the Markdown tree mounts, so the token is read
-    // once that inner parse has landed rather than on the first frame.
+    // CodeMirror parses incrementally after mount, so wait for both the Markdown fence and the
+    // inner Python tree to land rather than reading them on the first frame.
     await vi.waitFor(() => {
       const live = syntaxTree(editor.state);
+      const tree = live.toString();
+      expect(tree).toContain("ATXHeading1");
+      expect(tree).toContain("InlineCode");
+      expect(tree).toContain("FencedCode");
       expect(live.resolveInner(prompt.indexOf("return") + 1).name).toBe("return");
     });
     expect(content.classList.contains("cm-lineWrapping")).toBe(true);
