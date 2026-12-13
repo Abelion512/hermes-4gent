@@ -60,6 +60,7 @@ test('redesigned web app stays usable on touch screens and restores the classic 
         await page
           .locator('[data-slot="portal-workspace-page-nav-toggle"], [data-slot="page-nav-toggle"]')
           .filter({ visible: true })
+          .first()
           .tap()
       }
 
