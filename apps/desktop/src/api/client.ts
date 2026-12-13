@@ -15,6 +15,7 @@ import { atom, map, type MapStore } from 'nanostores'
 
 import type { HermesApiRequest, HermesConnection } from '@/global'
 import { desktopClientIdentity } from '@/lib/client-identity'
+import { ReadBackoffError, readBackoffGate, readBackoffKey } from '@/lib/read-backoff'
 import { $connectionsRegistry } from '@/store/connection-registry-state'
 import { deviceDeclaration, registerDeviceDeclarer } from '@/store/user-device'
 
@@ -42,6 +43,11 @@ import { DialReadiness, GATEWAY_NOT_CONNECTED_MESSAGE, remainingRequestBudget } 
 // keep the short default so a genuinely-dead backend is still detected fast.
 export const STARTUP_REQUEST_TIMEOUT_MS = 60_000
 const DEFAULT_GATEWAY_REQUEST_TIMEOUT_MS = 30_000
+
+/** A cold session.resume pays for the dial and the resume handshake, so it gets its own budget. */
+const SESSION_RESUME_TIMEOUT_MS = 120_000
+/** One retry with a fresh deadline: a resume that ran out of budget is worth a second dial. */
+const SESSION_RESUME_ATTEMPTS = 2
 // prompt.submit is effectively fire-and-forget: turn completion is signaled by
 // stream / message.complete events, NOT by the RPC return. A long turn (MoA
 // presets running references + aggregator in series, deep reasoning, large tool
@@ -264,10 +270,33 @@ export class HermesGateway extends JsonRpcGatewayClient {
     // A lost reply may have committed. Reopen a card only if the authority's
     // snapshot still lists it; never resend an approval from a cached event.
     try {
-      await this.request('session.resume', { session_id: sessionId, profile })
+      await this.requestSessionResume({ session_id: sessionId, profile })
     } catch {
       // A disconnected socket will reconcile its pending prompts on reattach.
     }
+  }
+
+  /** session.resume on its own budget, retried once when a cold dial used it all up. */
+  private async requestSessionResume<T = unknown>(
+    params: Record<string, unknown>,
+    signal?: AbortSignal
+  ): Promise<T> {
+    const generation = this.connectionGeneration
+    let lastError: unknown
+    for (let attempt = 1; attempt <= SESSION_RESUME_ATTEMPTS; attempt++) {
+      try {
+        return await this.request<T>('session.resume', params, SESSION_RESUME_TIMEOUT_MS, signal)
+      } catch (error) {
+        lastError = error
+        if (!isSessionResumeTimeout(error)) {
+          throw error
+        }
+        // A close() between attempts starts a new generation: the retry would ride a socket the
+        // caller already abandoned.
+        this.requireConnectionGeneration(generation)
+      }
+    }
+    throw lastError
   }
 
   override close(): void {
@@ -410,8 +439,10 @@ export class HermesGateway extends JsonRpcGatewayClient {
 
     // A new/unknown replay epoch cannot choose between equal stored IDs. One
     // authoritative snapshot per known owner recovers cards and establishes routes.
+    // Background reconcile, not a user-facing open: the shared request budget, no resume retry, so
+    // parked frames are delivered as promptly as they were before.
     const probes = [...(this.sessionProfiles.get(sessionId) ?? [])].map(profile =>
-      this.request('session.resume', { session_id: sessionId, profile })
+      this.request('session.resume', { session_id: sessionId, profile }, DEFAULT_GATEWAY_REQUEST_TIMEOUT_MS)
     )
 
     void Promise.allSettled(probes).then(results => {
@@ -611,6 +642,12 @@ export class HermesGateway extends JsonRpcGatewayClient {
     timeoutMs?: number,
     signal?: AbortSignal
   ): Promise<T> {
+    // Opening a tile asks for session.resume with no budget of its own: give it the resume budget
+    // and the retry here, so every caller gets them and not just the internal attach paths.
+    if (method === 'session.resume' && timeoutMs === undefined) {
+      return this.requestSessionResume<T>(params, signal)
+    }
+
     const generation = this.connectionGeneration
     const deadline = requestDeadline(timeoutMs)
 
@@ -1060,11 +1097,32 @@ function callApiCoalesced<T>(request: HermesApiRequest): Promise<T> {
     return existing as Promise<T>
   }
 
-  const pending = Promise.resolve(transport<T>(resolved)).finally(() => {
-    if (inFlight.get(key) === pending) {
-      inFlight.delete(key)
-    }
-  })
+  // Boot and status reads back off after a failure instead of re-arming under themselves (#poll
+  // storm: a 10s poll with a 10s timeout keeps one request in flight against a busy gateway). A
+  // foreground request is the user's own click and is never refused; its outcome still counts.
+  const backoffKey = readBackoffKey(resolved)
+  const gate = backoffKey ? readBackoffGate(backoffKey) : null
+
+  if (gate && resolved.priority !== 'foreground' && !gate.allows()) {
+    return Promise.reject(new ReadBackoffError(resolved.path, gate.blockedForMs()))
+  }
+
+  const pending = Promise.resolve(transport<T>(resolved))
+    .then(value => {
+      gate?.succeed()
+
+      return value
+    })
+    .catch((error: unknown) => {
+      gate?.fail()
+
+      throw error
+    })
+    .finally(() => {
+      if (inFlight.get(key) === pending) {
+        inFlight.delete(key)
+      }
+    })
 
   inFlight.set(key, pending)
 
@@ -1383,4 +1441,19 @@ export function sessionFileOwnerScope(id: string): { connectionId?: string; prof
   return connectionId && connectionId !== ambientOwnerConnectionId()
     ? { connectionId, profile }
     : { profile }
+}
+
+/** Every shape the request layer's own deadline takes for a resume that ran out of budget. */
+function isSessionResumeTimeout(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false
+  }
+
+  return (
+    /^request timed out after \d+s: session\.resume$/.test(error.message) ||
+    // remainingRequestBudget: the budget was already spent at the attach or the send.
+    error.message === 'Hermes gateway request timed out' ||
+    // The dial itself never came up, so the resume never ran.
+    error.message === GATEWAY_NOT_CONNECTED_MESSAGE
+  )
 }

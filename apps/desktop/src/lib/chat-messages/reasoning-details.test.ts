@@ -45,6 +45,16 @@ describe('reasoning-details display text', () => {
     ).toEqual(['Canonical reasoning.'])
   })
 
+  it('hydrates a history row that carries no reasoning at all', () => {
+    // A transcript page omits reasoning unless it was asked for (the gateway's
+    // include_reasoning), so the common case is a row with none of the three
+    // fields: the answer still renders, and nothing invents a reasoning part.
+    const [item] = toChatMessages([{ content: 'Answer.', role: 'assistant' } as SessionMessage])
+
+    expect(item.parts.filter(part => part.type === 'reasoning')).toEqual([])
+    expect(item.parts.map(part => (part as { text?: string }).text)).toContain('Answer.')
+  })
+
   it('hydrates an opaque carrier and a decodable envelope side by side without leaking either', () => {
     const reasoningParts = (message: Partial<SessionMessage>): string[] =>
       toChatMessages([{ role: 'assistant', content: 'Answer.', ...message } as SessionMessage])
