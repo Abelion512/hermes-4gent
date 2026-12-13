@@ -368,7 +368,7 @@ Use **Workflows** to edit the graph, test a draft, and inspect each run. Select 
 owner from the profile switcher to work in that profile. Enabling the editor lets
 authenticated Dashboard users write Python and JavaScript steps that run on the
 Hermes host. Enable it on a Dashboard whose users are trusted to run host code.
-See [workflow triggers and run history](../messaging/webhooks.md#edit-and-review-workflow-runs).
+See [workflow triggers and run history](../messaging/webhooks.mdx#edit-and-review-workflow-runs).
 
 ### Cron
 

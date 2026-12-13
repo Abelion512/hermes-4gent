@@ -7,7 +7,7 @@ title: "Workflow internals"
 A workflow definition belongs to one Hermes profile. Every run holds a copy of
 its definition and input. Webhook and schedule admissions snapshot the saved
 definition. An editor test can snapshot an unsaved draft.
-See the [workflow setup guide](../user-guide/messaging/webhooks.md#route-a-signed-webhook-to-a-workflow)
+See the [workflow setup guide](../user-guide/messaging/webhooks.mdx#route-a-signed-webhook-to-a-workflow)
 for operator configuration.
 
 ## Follow an event through the code
