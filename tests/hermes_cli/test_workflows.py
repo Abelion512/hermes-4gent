@@ -706,3 +706,21 @@ def test_a_scheduled_run_starts_the_schedule_step_not_the_manual_one(tmp_path):
     store.save(both)
     run, _ = store.admit("workflow", None, "schedule")
     assert run["trigger"] == "daily"
+
+
+def test_a_script_that_floods_stdout_is_stopped_while_it_runs(tmp_path):
+    """The output limit has to read the child's file size, not the parent's offset.
+
+    The child owns the stdout handle, so the parent's `tell()` stays at 0; a script that writes
+    past the limit and then sleeps used to keep writing until the 120 s deadline.
+    """
+    from hermes_cli.workflows import steps as steps_module
+
+    home = tmp_path
+    config = {"language": "python",
+              "source": "import sys, time\nsys.stdout.write('x' * (2 * 1024 * 1024))\n"
+                        "sys.stdout.flush()\ntime.sleep(30)\n"}
+    started = time.monotonic()
+    with pytest.raises(RuntimeError, match="exceeded the output limit"):
+        steps_module.script(home, config, {}, lambda: False)
+    assert time.monotonic() - started < 20
