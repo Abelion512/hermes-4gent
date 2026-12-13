@@ -1482,6 +1482,15 @@ The legacy form `custom_providers: [{name: ..., models: {<id>: {reasoning_effort
 
 A `model_overrides` entry that only corrects metadata (for example `context_window`) for a model the catalog does not know leaves vision and reasoning capability and the output-token limit **unknown** — `vision_analyze`, `video_analyze` and the reasoning-effort picker stay available. Only an explicit `supports_vision: false` / `supports_reasoning: false` in the override marks the model as text-only or non-reasoning.
 
+**Output capabilities.** `model_overrides.<provider>.<model>` accepts YAML booleans
+`supports_json_mode` (JSON object output), `supports_structured_output` (JSON Schema enforcement),
+and `supports_streaming` (incremental output). These are separate flags: schema support does not imply
+JSON object mode, and `stream_usage` controls usage counters rather than streaming itself.
+`/api/model/info` reports these declarations for the selected profile. When no source declares a
+capability it stays `null`; Hermes does not send a completion just to detect it. The registry uses
+models.dev and, when cached, OpenRouter's [advertised output parameters](https://openrouter.ai/docs/guides/overview/models).
+The three flags are metadata only and do not change how a turn sends a request.
+
 **Chat request compatibility overrides.** Set these fields for an exact provider/model under
 `model_overrides` when an endpoint needs a different Chat Completions request shape:
 

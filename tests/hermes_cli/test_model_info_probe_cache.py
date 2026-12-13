@@ -96,3 +96,29 @@ def test_a_probe_failure_caches_unknown_instead_of_raising(monkeypatch):
         time.sleep(0.01)
 
     assert models_mod._cached_context_length(key) == 0
+
+
+def test_model_info_reads_capabilities_from_the_selected_profile(tmp_path, monkeypatch):
+    from hermes_cli.config import save_config
+    from hermes_cli.web_server_profiles import _hermes_home_scope
+
+    config = {"model": {"default": "example-model", "provider": "example-provider"}}
+    for name, streaming in (("launch", True), ("selected", False)):
+        home = tmp_path / name
+        home.mkdir()
+        with _hermes_home_scope(home):
+            save_config({**config, "model_overrides": {"example-provider": {"example-model": {
+                "supports_tools": streaming,
+                "supports_json_mode": True,
+                "supports_streaming": streaming,
+            }}}})
+
+    monkeypatch.setattr("hermes_cli.web_server_profiles._resolve_profile_dir", lambda profile: tmp_path / profile)
+    monkeypatch.setattr(models_mod, "_free_tier_pins_main_model", lambda _profile: False)
+    monkeypatch.setattr(models_mod, "_cached_context_length_or_probe", lambda *_args: 0)
+    with _hermes_home_scope(tmp_path / "launch"):
+        info = models_mod.get_model_info("selected")
+
+    assert info["capabilities"]["supports_tools"] is False
+    assert info["capabilities"]["supports_json_mode"] is True
+    assert info["capabilities"]["supports_streaming"] is False

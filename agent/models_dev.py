@@ -107,6 +107,10 @@ class ModelCapabilities:
     context_window: int = 200000
     max_output_tokens: Optional[int] = None
     model_family: str = ""
+    # Model-level metadata only. Unknown capability declarations stay unknown.
+    supports_structured_output: Optional[bool] = None
+    supports_json_mode: Optional[bool] = None
+    supports_streaming: Optional[bool] = None
 
 
 # Hermes provider names → models.dev provider IDs
@@ -706,7 +710,8 @@ def lookup_models_dev_context(provider: str, model: str, *, allow_network: bool 
 
 # Per-model overrides (config.yaml → model_overrides). Canonical schema (the ONLY key space consumers
 # accept): context_window, supports_tools, supports_vision, supports_reasoning,
-# model_family. ``<provider>.<model_id>`` is an explicit partial patch that always wins over the
+# supports_structured_output, supports_json_mode, supports_streaming, model_family.
+# ``<provider>.<model_id>`` is an explicit partial patch that always wins over the
 # catalog. ``<provider>._default`` / top-level ``_default`` are FILL-GAP defaults: they apply ONLY to
 # models the catalog does not know and never displace catalog data. Provider keys accept the Hermes
 # or models.dev id; model ids match exactly, then case-insensitively (mirroring catalog lookup).
@@ -904,6 +909,13 @@ def _default_override_context(provider: str) -> Optional[int]:
     return _override_int(default, "context_window") if default is not None else None
 
 
+_OUTPUT_CAPABILITY_FIELDS = {
+    "supports_structured_output": "structured_output",
+    "supports_json_mode": "json_mode",
+    "supports_streaming": "streaming",
+}
+
+
 def _override_to_catalog_shape(override: dict[str, Any]) -> tuple[dict[str, Any], Optional[bool]]:
     """Translate canonical override keys into a models.dev-shaped patch. Returns ``(patch, vision)`` —
     vision is out-of-band because it maps onto the ``modalities.input`` list rather than a scalar field."""
@@ -917,6 +929,10 @@ def _override_to_catalog_shape(override: dict[str, Any]) -> tuple[dict[str, Any]
     for override_key, catalog_key in (("supports_tools", "tool_call"), ("supports_reasoning", "reasoning")):
         if override_key in override:
             patch[catalog_key] = bool(override[override_key])
+    for override_key, catalog_key in _OUTPUT_CAPABILITY_FIELDS.items():
+        value = override.get(override_key)
+        if isinstance(value, bool):
+            patch[catalog_key] = value
     vision: Optional[bool] = None
     if "supports_vision" in override:
         vision = patch["attachment"] = bool(override["supports_vision"])
@@ -1069,10 +1085,14 @@ def get_model_capabilities(
     """
     models = _get_provider_models(provider, allow_network=allow_network, config=config)
     entry = _find_model_entry(models, model, provider) if models is not None else None
-    unknown_base = (
-        entry is None
-        and _builtin_model_metadata(provider, model, config=config) is None
-    )
+    builtin = _builtin_model_metadata(provider, model, config=config) if entry is None else None
+    unknown_base = entry is None and builtin is None
+    if provider == "openrouter":
+        from hermes_cli.models_reasoning_caps import openrouter_catalog_output_capabilities
+
+        output_caps = openrouter_catalog_output_capabilities(openrouter_variant_base(model) or model)
+        if output_caps:
+            entry = {**(entry or builtin or _UNKNOWN_MODEL_BASE), **output_caps}
     raw = _apply_overrides(provider, model, entry, config=config, override_provider=override_provider)
     if raw is None:
         if _is_claude_vision_fill_gap(provider, model, config=config):
@@ -1099,6 +1119,8 @@ def get_model_capabilities(
         context_window=_extract_limit(raw, "context") or 200000,
         max_output_tokens=_extract_limit(raw, "output"),
         model_family=raw.get("family", "") or "",
+        **{field: value for field, key in _OUTPUT_CAPABILITY_FIELDS.items()
+           if isinstance(value := raw.get(key), bool)},
     )
 
 
