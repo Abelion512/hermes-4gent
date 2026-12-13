@@ -15,6 +15,7 @@ import { atom, map, type MapStore } from 'nanostores'
 
 import type { HermesApiRequest, HermesConnection } from '@/global'
 import { desktopClientIdentity } from '@/lib/client-identity'
+import { ReadBackoffError, readBackoffGate, readBackoffKey } from '@/lib/read-backoff'
 import { $connectionsRegistry } from '@/store/connection-registry-state'
 import { deviceDeclaration, registerDeviceDeclarer } from '@/store/user-device'
 
@@ -1096,11 +1097,32 @@ function callApiCoalesced<T>(request: HermesApiRequest): Promise<T> {
     return existing as Promise<T>
   }
 
-  const pending = Promise.resolve(transport<T>(resolved)).finally(() => {
-    if (inFlight.get(key) === pending) {
-      inFlight.delete(key)
-    }
-  })
+  // Boot and status reads back off after a failure instead of re-arming under themselves (#poll
+  // storm: a 10s poll with a 10s timeout keeps one request in flight against a busy gateway). A
+  // foreground request is the user's own click and is never refused; its outcome still counts.
+  const backoffKey = readBackoffKey(resolved)
+  const gate = backoffKey ? readBackoffGate(backoffKey) : null
+
+  if (gate && resolved.priority !== 'foreground' && !gate.allows()) {
+    return Promise.reject(new ReadBackoffError(resolved.path, gate.blockedForMs()))
+  }
+
+  const pending = Promise.resolve(transport<T>(resolved))
+    .then(value => {
+      gate?.succeed()
+
+      return value
+    })
+    .catch((error: unknown) => {
+      gate?.fail()
+
+      throw error
+    })
+    .finally(() => {
+      if (inFlight.get(key) === pending) {
+        inFlight.delete(key)
+      }
+    })
 
   inFlight.set(key, pending)
 
