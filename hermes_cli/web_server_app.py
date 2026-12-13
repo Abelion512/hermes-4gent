@@ -245,7 +245,7 @@ _WEBAPP_GATEWAY_CONNECTIONS_REFS = 0
 
 
 @asynccontextmanager
-async def webapp_surface_lifespan(app: FastAPI, overlay=None):
+async def webapp_surface_lifespan(app: FastAPI, overlay=None, *, host_terminals: bool = True):
     """Per-listener resources for a Webapp listener (host terminals, saved-gateway watcher + SSH tunnels).
 
     Entered by the Webapp listener itself so hot-enabling after boot starts them and stopping the
@@ -262,7 +262,10 @@ async def webapp_surface_lifespan(app: FastAPI, overlay=None):
     with (bind_listener_state(overlay) if overlay is not None else nullcontext()):
         surface_policy = policy(app.state)
     async with AsyncExitStack() as surface:
-        if surface_policy.host_terminal:
+        # ``host_terminals=False`` for a caller that has no listener context to own the registry:
+        # the registry is listener-scoped state, and a shared app lifespan that started one would
+        # write it through an unbound proxy into the shared state every listener reads.
+        if surface_policy.host_terminal and host_terminals:
             await surface.enter_async_context(_bound_host_terminal_lifespan(app, overlay))
         if surface_policy.gateway_connections:
             from hermes_cli import gateway_connections_ssh
@@ -307,7 +310,10 @@ async def http_lifespan(app: FastAPI):
     try:
         surface_policy = policy(app.state)
         if surface_policy.host_terminal or surface_policy.gateway_connections:
-            async with webapp_surface_lifespan(app):
+            # This lifespan has no listener context: the host-terminal registry belongs to a
+            # listener (gateway/run_api.py binds one per listener), so only the gateway-shared
+            # watchers start here.
+            async with webapp_surface_lifespan(app, host_terminals=False):
                 yield
         else:
             yield
