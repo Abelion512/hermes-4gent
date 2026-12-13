@@ -6,7 +6,7 @@ import { Canvas } from './canvas'
 import type { AddableStep } from './canvas-dock'
 import { Inspector } from './inspector'
 import { type EditOptions, stepEditOptions, useDraftHistory } from './draft-history'
-import { addStep, canConnect, compatibleTestPins, isTrigger, type Edge, newWorkflow, normalizeWorkflow, ports, type Position, type Run, type ScriptSource, type StepConfig, stepTitle,
+import { addStep, canConnect, caseRenames, compatibleTestPins, danglingEdges, edgeKey, isTrigger, type Edge, newWorkflow, normalizeWorkflow, ports, type Position, type Run, type ScriptSource, type StepConfig, stepTitle,
   testEntry, type TestPin, type TestPins, type Workflow } from './model'
 import { Connections } from './connections'
 import { WorkflowTestControls } from './execution-controls'
@@ -44,6 +44,9 @@ export function WorkflowPage({ connection, profile, workflowId, showTitle = true
   const pins = useMemo(() => compatibleTestPins(scenario?.steps ?? [], testPins), [scenario?.steps, testPins])
   const saved = collection.data?.find(item => item.id === draft?.id)
   const triggers = scenario?.steps.filter(item => isTrigger(item.kind)) ?? []
+  /** Connections out of the selected step that point at an output it no longer offers. */
+  const missingOutlets = step ? danglingEdges(scenario?.steps ?? [], scenario?.edges ?? [])
+    .filter(edge => edge.source === step.id) : []
   const startAt = testEntry(triggers, testTrigger)
   const runs = useWorkflowRuns(connection, profile, request, draft?.id, runId, step?.kind)
 
@@ -165,13 +168,23 @@ export function WorkflowPage({ connection, profile, workflowId, showTitle = true
     graph(value => ({ ...value, edges: [...value.edges, edge] }))
   }
 
-  /** Update the selected step through the same undo history as canvas edits. */
+  /**
+   * Update the selected step through the same undo history as canvas edits.
+   *
+   * A renamed Switch case moves the connections that leave it to the new handle, so a rename never
+   * strands them. A removed case or loop outlet keeps its connections: they are reported as
+   * dangling in the inspector, where the operator decides what to do with them.
+   */
   function configure(config: StepConfig) {
     if (!step) return
     const outlets = step.kind === 'loop' ? ports({ ...step, config }) : undefined
+    const renamed = step.kind === 'switch' ? caseRenames(step.config ?? {}, config) : new Map<string, string>()
     graph(value => ({
       ...value, steps: value.steps.map(item => item.id === step.id ? { ...item, config } : item),
-      edges: outlets ? value.edges.filter(edge => edge.source !== step.id || outlets.includes(edge.sourceHandle)) : value.edges
+      edges: value.edges
+        .map(edge => edge.source === step.id && renamed.has(edge.sourceHandle ?? '')
+          ? { ...edge, sourceHandle: renamed.get(edge.sourceHandle ?? '')! } : edge)
+        .filter(edge => !outlets || edge.source !== step.id || outlets.includes(edge.sourceHandle))
     }), stepEditOptions(step, config))
   }
 
@@ -218,7 +231,10 @@ export function WorkflowPage({ connection, profile, workflowId, showTitle = true
                   : item)
               }))
             })}
-            change={configure} remove={triggers.length > 1 || !isTrigger(step.kind) ? removeStep : undefined} />}
+            change={configure} changeEdges={next => graph(value => ({ ...value, edges: next }))}
+            dangling={missingOutlets.map(edge => ({ handle: edge.sourceHandle ?? '', key: edgeKey(edge),
+              target: stepTitle(scenario.steps.find(item => item.id === edge.target) ?? step) }))}
+            remove={triggers.length > 1 || !isTrigger(step.kind) ? removeStep : undefined} />}
           test={<StepTest step={step} run={runs.run}
             pin={Object.hasOwn(pins, step.id) ? pins[step.id] : undefined} disabled={busy}
             error={testError?.through === step.id ? testError.message : undefined}

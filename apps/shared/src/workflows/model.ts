@@ -256,6 +256,40 @@ export function stepKindLabel(step: Step): string {
   if (config.mode === 'count') return config.condition ? 'Retry loop' : 'Count loop'
   return config.mode === 'while' ? 'While loop' : 'Loop over items'
 }
+/**
+ * The output handles a Switch case edit renamed, keyed by the old handle.
+ *
+ * Cases keep their position while their name changes, so pairing by index maps a rename to the
+ * connections that leave it. A case that is added or removed changes the length and renames
+ * nothing: its connections are reported as dangling instead of being deleted.
+ */
+export function caseRenames(before: StepConfig, after: StepConfig): Map<string, string> {
+  const from = before.cases ?? []
+  const to = after.cases ?? []
+  const renames = new Map<string, string>()
+  if (from.length !== to.length) return renames
+  from.forEach((item, index) => {
+    const next = to[index]
+    if (next && item.id !== next.id) renames.set(item.id, next.id)
+  })
+  return renames
+}
+
+/**
+ * Connections whose source handle the source step no longer offers.
+ *
+ * A Switch case or a loop outlet that was removed leaves an edge pointing at a handle the gateway
+ * rejects. The edge is kept so the operator can see what is missing and decide; the editor marks
+ * it instead of pruning it.
+ */
+export function danglingEdges(steps: Step[], edges: Edge[]): Edge[] {
+  const offered = new Map(steps.map(step => [step.id, ports(step)]))
+  return edges.filter(edge => {
+    const handles = offered.get(edge.source)
+    return handles !== undefined && !handles.includes(edge.sourceHandle ?? '')
+  })
+}
+
 /** Identify an edge by both endpoints and the source handle, since branches can share a destination. */
 export const edgeKey = (edge: Edge): string => JSON.stringify([edge.source, edge.target, edge.sourceHandle])
 

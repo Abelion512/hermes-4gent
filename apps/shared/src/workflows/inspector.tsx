@@ -3,7 +3,7 @@ import { type ReactNode, useEffect, useId, useMemo, useState } from 'react'
 import { useWorkflowHost } from './host'
 import { conditionPaths } from './condition-paths'
 import { AgentSettings } from './agent-settings'
-import { type Edge, type LoopMode, type Operator, type Predicate, type Run, type Step, type StepConfig, type SwitchCase, type TestPins } from './model'
+import { edgeKey, type Edge, type LoopMode, type Operator, type Predicate, type Run, type Step, type StepConfig, type SwitchCase, type TestPins } from './model'
 import { ScriptEditor } from './script-editor'
 import { ValidatedField } from './validated-field'
 import { identifierError, integerError, nameError } from './validation'
@@ -14,6 +14,9 @@ interface InspectorProps {
   connection: string
   profile: string
   edges: Edge[]
+  /** Connections out of this step that use an output it no longer offers. */
+  dangling?: DanglingConnection[]
+  changeEdges?: (edges: Edge[]) => void
   exampleRun?: Run
   testPayload: string
   pins: TestPins
@@ -26,6 +29,9 @@ interface InspectorProps {
 }
 
 type PathOptions = { paths: string[]; types: Map<string, string> }
+
+/** A connection whose source handle no longer exists on its source step. */
+export interface DanglingConnection { handle: string; key: string; target: string }
 
 /** Offer example paths while leaving expressions editable as plain text. */
 function DataPath({ value, change, options, label = 'Data path' }: {
@@ -192,8 +198,8 @@ function LoopSettings({ step, change, options }: {
 }
 
 /** Select the configuration controls for the current step kind. */
-export function Inspector({ step, triggerSettings, connection, profile, edges, exampleRun, testPayload, pins, change, remove, importScript,
-  save, busy, sourceRevision }: InspectorProps) {
+export function Inspector({ step, triggerSettings, connection, profile, edges, dangling = [], changeEdges, exampleRun, testPayload, pins,
+  change, remove, importScript, save, busy, sourceRevision }: InspectorProps) {
   const { Button, Input, Textarea } = useWorkflowHost()
   const config = step.config
   const listLoop = step.kind === 'loop' && (config.mode ?? 'list') === 'list'
@@ -221,6 +227,14 @@ export function Inspector({ step, triggerSettings, connection, profile, edges, e
   }
   return <section className="workflows-inspector" aria-label="Step settings">
     <label>Step name<Input value={config.title ?? ''} onChange={event => change({ ...config, title: event.target.value })} /></label>
+    {dangling.length > 0 && <div className="workflows-dangling" role="alert">
+      <p>This step no longer offers {dangling.length === 1 ? 'an output' : 'outputs'} these connections use. Fix or remove them before saving.</p>
+      <ul>{dangling.map(item => <li key={item.key}>Connection to {item.target} uses output <code>{item.handle || 'default'}</code>.
+        {changeEdges && <Button type="button" onClick={() => changeEdges(edges.filter(edge => edgeKey(edge) !== item.key))}>
+          Remove connection
+        </Button>}
+      </li>)}</ul>
+    </div>}
     {controls[step.kind]()}
     {remove && <Button type="button" tone="danger" className="workflows-remove-step" onClick={remove}>Remove step</Button>}
   </section>
