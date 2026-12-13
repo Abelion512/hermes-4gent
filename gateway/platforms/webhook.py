@@ -857,6 +857,7 @@ class WebhookAdapter(BasePlatformAdapter):
 
         Acknowledge only after the store commits the run or identifies a duplicate.
         """
+        assert web is not None  # aiohttp is imported by the time a request reaches the adapter
         from hermes_cli.workflows.runner import start
         from hermes_constants import get_hermes_home
 

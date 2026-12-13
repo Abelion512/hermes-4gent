@@ -417,6 +417,7 @@ export const CODICON_PIXEL: Readonly<Record<string, PixelMapping>> = {
   trash: 'trash',
   'triangle-right': 'play',
   twitter: KEEP_CLASSIC, // brand mark
+  'type-hierarchy-sub': 'git-branch', // workflows nav: the tree glyph the other hierarchy rows use
   unlock: 'unlock',
   verified: 'checkbox-on',
   'verified-filled': 'checkbox-on',

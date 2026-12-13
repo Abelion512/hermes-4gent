@@ -488,7 +488,6 @@ export const PIXEL_ICONS = {
   tools: PxTools,
   trash: PxTrash,
   tv: PxTv,
-  'type-hierarchy-sub': PxGitBranch,
   undo: PxUndo,
   unlink: PxUnlink,
   unlock: PxUnlock,
