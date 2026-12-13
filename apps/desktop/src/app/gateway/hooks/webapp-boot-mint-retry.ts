@@ -7,6 +7,7 @@ import {
   BrowserReauthRequiredError,
   BrowserTimeoutError
 } from '@/lib/browser-transport'
+import { GATEWAY_TICKET_MINT_TIMEOUT_MS } from '@/lib/browser-transport'
 import { resolveDesktopGatewayWsUrl } from '@/lib/gateway-ws-url'
 import { hasBrowserHostBootstrap, isBrowserHostedDesktop } from '@/lib/platform'
 import { RECONNECT_ATTEMPT_TIMEOUT_MS, withTimeout } from '@/lib/with-timeout'
@@ -102,7 +103,13 @@ export async function decideBootRetry(input: BootRetryDecisionInput): Promise<Bo
       capMs: WEBAPP_BOOT_RETRY_CAP_MS
     })
 
-    if (elapsed >= WEBAPP_BOOT_RETRY_MAX_ELAPSED_MS || elapsed + delayMs >= WEBAPP_BOOT_RETRY_MAX_ELAPSED_MS) {
+    // The budget pays for the whole attempt, not just the wait before it: an attempt whose own
+    // deadline would land past the budget is not started, so the boot fails while the budget is
+    // still the thing that decided it instead of after a last attempt that could never finish.
+    const attemptCostMs =
+      input.stage === 'minting' ? GATEWAY_TICKET_MINT_TIMEOUT_MS : RECONNECT_ATTEMPT_TIMEOUT_MS
+
+    if (elapsed + delayMs + attemptCostMs >= WEBAPP_BOOT_RETRY_MAX_ELAPSED_MS) {
       return { retry: false }
     }
 

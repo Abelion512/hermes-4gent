@@ -145,9 +145,9 @@ register_provider(ProviderProfile(
 ```
 
 Keys are exact model IDs. Values use the `model_overrides` schema from
-`config.yaml` — the three capability booleans, a positive `context_window`, an
-optional `model_family` — and omitted fields stay unknown (not `False`), so a
-partial entry patches catalog metadata without erasing it.
+`config.yaml` — capability booleans (including `supports_json_mode`,
+`supports_structured_output`, and `supports_streaming`), a positive `context_window`, and an
+optional `model_family`. Omitted fields do not erase catalog metadata.
 
 One declaration feeds every consumer that reads the catalog through
 `agent.models_dev`: the `/model` picker's `reasoning` badge, image routing
