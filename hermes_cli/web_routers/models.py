@@ -42,7 +42,8 @@ _EMPTY_MODEL_INFO: dict = {
     "effective_context_length": 0, "capabilities": {},
 }
 _CAPABILITY_FIELDS = ("supports_tools", "supports_vision", "supports_reasoning", "context_window",
-                      "max_output_tokens", "model_family")
+                      "max_output_tokens", "model_family", "supports_structured_output",
+                      "supports_json_mode", "supports_streaming")
 
 
 def _main_model_fields(model_cfg) -> tuple[str, str]:
@@ -194,7 +195,8 @@ def get_model_info(profile: Optional[str] = None):
     context length (so the UI can show "Auto-detected: 200K" beside the
     override) plus models.dev capabilities when available."""
     try:
-        model_cfg = _load_config_scoped(profile).get("model", "")
+        cfg = _load_config_scoped(profile)
+        model_cfg = cfg.get("model", "")
         model_name, provider = _main_model_fields(model_cfg)
         base_url = model_cfg.get("base_url", "") if isinstance(model_cfg, dict) else ""
         if _free_tier_pins_main_model(profile):
@@ -218,7 +220,8 @@ def get_model_info(profile: Optional[str] = None):
         caps = {}
         try:
             from agent.models_dev import get_model_capabilities
-            mc = get_model_capabilities(provider=provider, model=model_name)
+            with _config_profile_scope(profile):
+                mc = get_model_capabilities(provider=provider, model=model_name, config=cfg)
             if mc is not None:
                 caps = {name: getattr(mc, name) for name in _CAPABILITY_FIELDS}
         except Exception:
