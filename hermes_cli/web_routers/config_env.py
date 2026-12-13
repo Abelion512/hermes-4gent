@@ -210,6 +210,9 @@ async def update_config(
                 save_config(
                     merged, preserve_keys={("display", "language")} if preserve_language else None
                 )
+                # The schema and the provider catalog are built from what just changed.
+                from hermes_cli.web_server_config import invalidate_web_config_caches
+                invalidate_web_config_caches()
         # REST saves bypass the config.set RPC (which re-emits itself), so
         # refresh live sessions' cached approval/YOLO indicators after a mode
         # change. Own-profile saves only: a profile-scoped save targets a
