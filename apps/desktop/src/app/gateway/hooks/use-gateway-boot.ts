@@ -143,7 +143,14 @@ import {
   userWakeOpts,
   type WakeSignalSource
 } from './wake-recovery'
-import { type BootStage, decideBootRetry, mintBootGatewayWsUrl } from './webapp-boot-mint-retry'
+import {
+  type BootStage,
+  decideBootRetry,
+  mintBootGatewayWsUrl,
+  WEBAPP_BOOT_RETRY_BASE_DELAY_MS,
+  WEBAPP_BOOT_RETRY_CAP_MS,
+  WEBAPP_BOOT_RETRY_MAX_ELAPSED_MS
+} from './webapp-boot-mint-retry'
 
 // After the reconnect loop has been failing for this long, raise a NON-blocking
 // warning toast. Full-screen BootFailureOverlay used to lock the user out of
@@ -252,15 +259,34 @@ async function openWebappTabProfile(desktop: Window['hermesDesktop'], primary: s
 // failing the whole boot on the first transport error. Reauth failures
 // propagate immediately: more attempts with a dead ticket can never
 // succeed. Exported for tests.
+/** The first dial keeps the historical 15 s budget. Every later one runs after the handshake has
+ * already resolved the backend, the profile and the workspace, so the socket is all that is left —
+ * which is the case a phone over a tunnel needs (a ws that opens at 20-40 s). */
+export const BOOT_DIAL_TIMEOUT_MS = 15_000
+export const BOOT_DIAL_TIMEOUT_AFTER_HANDSHAKE_MS = 45_000
+
+export function bootDialTimeoutMs(attempt: number): number {
+  return attempt === 0 ? BOOT_DIAL_TIMEOUT_MS : BOOT_DIAL_TIMEOUT_AFTER_HANDSHAKE_MS
+}
+
+/** Backoff between in-place dial retries — the same shape the boot retry uses, never a hot loop. */
+export function bootDialRetryDelayMs(attempt: number): number {
+  return Math.min(WEBAPP_BOOT_RETRY_BASE_DELAY_MS * 2 ** attempt, WEBAPP_BOOT_RETRY_CAP_MS)
+}
+
 export async function connectInitialGateway({
   attempts = 8,
   connect,
+  delayForAttempt,
   delayMs = 3_000,
   initialUrl,
   isCancelled
 }: {
   attempts?: number
-  connect: (wsUrl?: string) => Promise<void>
+  /** *attempt* is 0-based, so a caller can lengthen its dial budget after the first try. */
+  connect: (wsUrl?: string, attempt?: number) => Promise<void>
+  /** Delay before the next attempt; overrides *delayMs* when given (the boot path's own backoff). */
+  delayForAttempt?: (attempt: number) => number
   delayMs?: number
   /** URL already minted at the boot boundary; used for the first attempt so the mint count stays observable. */
   initialUrl?: string
@@ -270,7 +296,7 @@ export async function connectInitialGateway({
 
   for (let attempt = 0; attempt < attempts && !isCancelled(); attempt += 1) {
     try {
-      await connect(attempt === 0 ? initialUrl : undefined)
+      await connect(attempt === 0 ? initialUrl : undefined, attempt)
       lastConnectError = null
 
       break
@@ -282,7 +308,7 @@ export async function connectInitialGateway({
       lastConnectError = err
 
       if (attempt < attempts - 1) {
-        await new Promise(resolve => setTimeout(resolve, delayMs))
+        await new Promise(resolve => setTimeout(resolve, delayForAttempt?.(attempt) ?? delayMs))
       }
     }
   }
@@ -1750,11 +1776,24 @@ export function useGatewayBoot({
         }
 
         if (conn.mode === 'remote') {
-          // REMOTE keeps the single dial: a remote dial failure must stay a
-          // retryable boot failure (stage 'dialing') so the bounded boot-retry
-          // loop below re-runs the whole handshake — including a fresh
-          // getConnection() against a possibly-rebuilt tunnel.
-          await gateway.connect(wsUrl)
+          // Retry the dial IN PLACE. The handshake above already resolved the backend, the profile
+          // and the workspace; re-running it for a socket that opens late (a phone over a tunnel:
+          // 20-40 s) paid every one of those again on each attempt. Each attempt re-mints the
+          // single-use ticket and gets a longer budget after the first, with the same backoff shape
+          // the boot retry uses, all inside the boot's own elapsed budget.
+          await connectInitialGateway({
+            connect: async (attemptWsUrl?: string, attempt = 0) => {
+              const url =
+                attemptWsUrl ?? (await mintBootGatewayWsUrl(desktop, conn, bootAbort.signal))
+
+              await gateway.connect(url, { timeoutMs: bootDialTimeoutMs(attempt) })
+            },
+            delayForAttempt: bootDialRetryDelayMs,
+            initialUrl: wsUrl,
+            isCancelled: () =>
+              cancelled ||
+              (bootAttemptStartedAt !== null && Date.now() - bootAttemptStartedAt >= WEBAPP_BOOT_RETRY_MAX_ELAPSED_MS)
+          })
         } else {
           // LOCAL retries the dial across backend cold-start (#49645): main's
           // readiness probe already passed, but a freshly spawned backend can
