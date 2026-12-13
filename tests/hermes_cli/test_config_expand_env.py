@@ -86,7 +86,69 @@ def test_api_config_payload_never_carries_the_expanded_secret(home):
     payload = response.text
     assert _SECRET not in payload
     body = response.json()
-    from hermes_cli.web_server_config import REDACTED_SECRET
-    # Main's credential redaction (#170) masks a token-shaped value before it reaches the wire, so the
-    # payload carries either the unresolved template or the sentinel — never the expanded secret.
-    assert body["mcp_servers"]["demo"]["env"]["DEMO_TOKEN"] in ("${MY_SECRET}", REDACTED_SECRET)
+    assert body["mcp_servers"]["demo"]["env"]["DEMO_TOKEN"] == "${MY_SECRET}"
+
+
+def test_absent_file_unexpanded_read_is_empty_tombstone(tmp_path, monkeypatch):
+    """No config.yaml: the unexpanded read takes the same has_user handling as the expanded
+    one — an ``EmptyConfigRead`` result and a ``None`` tombstone, never a stored defaults dict
+    the last-known-good fallback could later serve as if it were the user's config."""
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    config_mod._LOAD_CONFIG_CACHE.clear()
+    config_mod._LAST_EXPANDED_CONFIG_BY_PATH.clear()
+    config_mod._LAST_UNEXPANDED_CONFIG_BY_PATH.clear()
+    try:
+        cfg = config_mod.load_config(expand_env=False)
+        assert isinstance(cfg, config_mod.EmptyConfigRead)
+        key = str(tmp_path / "config.yaml")
+        assert config_mod._LAST_UNEXPANDED_CONFIG_BY_PATH[key] is None
+        assert key not in config_mod._LAST_EXPANDED_CONFIG_BY_PATH
+
+        cfg_expanded = config_mod.load_config()
+        assert isinstance(cfg_expanded, config_mod.EmptyConfigRead)
+        assert config_mod._LAST_EXPANDED_CONFIG_BY_PATH[key] is None
+    finally:
+        config_mod._LOAD_CONFIG_CACHE.clear()
+        config_mod._LAST_EXPANDED_CONFIG_BY_PATH.clear()
+        config_mod._LAST_UNEXPANDED_CONFIG_BY_PATH.clear()
+
+
+def test_unexpanded_fallback_reaches_backup_when_only_expanded_map_populated(home, monkeypatch):
+    """The backup-vs-tombstone decision keys on the read's own map: an unexpanded failure
+    with only the expanded last-good populated must still fall back to the newest backup
+    (templates intact), not serve defaults."""
+    import hermes_cli.config_backups as backups
+
+    path = home / "config.yaml"
+    key = str(path)
+    config_mod._LAST_EXPANDED_CONFIG_BY_PATH[key] = {"agent": {"max_turns": 1}}
+    monkeypatch.setattr(backups, "load_newest_good_backup", lambda _p: {
+        "agent": {"max_turns": 7},
+        "providers": {"demo_provider": {"api_key": "${MY_SECRET}"}},
+    })
+
+    result = config_mod._last_known_good_fallback(
+        path, key, None, ValueError("boom"), expand_env=False)
+
+    assert result["agent"]["max_turns"] == 7
+    assert result["providers"]["demo_provider"]["api_key"] == "${MY_SECRET}"
+
+
+def test_unexpanded_fallback_prefers_own_last_good_over_backup(home, monkeypatch):
+    """An unexpanded last-good already in hand wins: the backup is not consulted (and cannot
+    overwrite it with older bytes), even when the expanded map was never populated."""
+    import hermes_cli.config_backups as backups
+
+    path = home / "config.yaml"
+    key = str(path)
+    config_mod._LAST_UNEXPANDED_CONFIG_BY_PATH[key] = {"agent": {"max_turns": 99}}
+
+    def _boom(_p):
+        raise AssertionError("backup must not be consulted")
+
+    monkeypatch.setattr(backups, "load_newest_good_backup", _boom)
+
+    result = config_mod._last_known_good_fallback(
+        path, key, None, ValueError("boom"), expand_env=False)
+
+    assert result["agent"]["max_turns"] == 99

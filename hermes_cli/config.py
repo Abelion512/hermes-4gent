@@ -1840,12 +1840,15 @@ def _last_known_good_fallback(
     # ``approvals.deny`` rules, which are supposed to block commands even under yolo. Within a running
     # process we still have the last successfully loaded config — keep serving it until the file is fixed.
     # See #31188.
-    lkg = (
-        _LAST_EXPANDED_CONFIG_BY_PATH.get(path_key) if expand_env
-        else _LAST_UNEXPANDED_CONFIG_BY_PATH.get(path_key)
+    # Key the backup-vs-tombstone decision on the same map the read came from: an unexpanded
+    # read whose own map holds a last-good must not be overwritten by a backup, and one whose
+    # map is unpopulated must still reach the backup even if an expanded load populated its map.
+    last_good_by_path = (
+        _LAST_EXPANDED_CONFIG_BY_PATH if expand_env else _LAST_UNEXPANDED_CONFIG_BY_PATH
     )
+    lkg = last_good_by_path.get(path_key)
     fallback = "last-known-good"
-    if path_key not in _LAST_EXPANDED_CONFIG_BY_PATH:  # an empty load's tombstone falls to defaults, not backups
+    if path_key not in last_good_by_path:  # an empty load's tombstone falls to defaults, not backups
         # Fresh process (CLI restart, `hermes config get`): nothing loaded yet in this process, so
         # fall back to the newest byte-exact copy the last successful parse left in backups/config/.
         # It holds the raw file (``${VAR}`` templates intact), so it goes through the same

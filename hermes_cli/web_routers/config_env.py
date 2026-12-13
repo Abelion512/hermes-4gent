@@ -22,7 +22,7 @@ from hermes_cli.config_backend import CONFIG_MUTATION_LOCK, ConfigBackendUnavail
 from hermes_cli.web_deps import late
 from hermes_cli.web_server_config import (
     _denormalize_config_from_web, _normalize_config_for_web, _schema_with_dynamic_provider_options,
-    redact_config_secrets, restore_redacted_secrets,
+    REDACTED_SECRET, restore_redacted_secrets,
     _validated_main_model_selection,
 )
 from hermes_cli.web_server_profiles import (
@@ -83,7 +83,9 @@ def _env_write_errors(log_msg: str):
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-_WEB_SECRET_MASK = "***"
+# The wire mask is the shared sentinel (``restore_redacted_secrets`` on PUT); the legacy
+# bare ``***`` mask from older pages is still recognised on the way back in.
+_WEB_SECRET_MASK = REDACTED_SECRET
 # A secret only counts as indirection when the WHOLE value is a template (or a scheme-prefixed
 # one: ``Bearer ${TOKEN}``). A literal key that merely contains ``${...}`` must still be masked.
 _ENV_REFERENCE_RE = re.compile(r"^\s*(?:[A-Za-z0-9_.-]+\s+)?\$\{[^}]+\}\s*$")
@@ -147,7 +149,8 @@ def _redact_literal_secrets(value: Any, path: tuple[str, ...] = ()) -> Any:
 
 def _is_masked_secret(value: Any) -> bool:
     """True for a value the dashboard emitted instead of a real credential."""
-    return isinstance(value, str) and (value == _WEB_SECRET_MASK or is_redacted_credential_preview(value))
+    return isinstance(value, str) and (
+        value == _WEB_SECRET_MASK or value == "***" or is_redacted_credential_preview(value))
 
 
 def _is_real_secret(value: Any) -> bool:
@@ -168,7 +171,7 @@ def _existing_item_for(item: Any, existing_items: list[Any], index: int) -> Any:
     if isinstance(item, dict):
         for id_key in ("name", "id", "key"):
             ident = item.get(id_key)
-            if ident is None:
+            if not ident:
                 continue
             for candidate in existing_items:
                 if isinstance(candidate, dict) and candidate.get(id_key) == ident:
@@ -176,7 +179,7 @@ def _existing_item_for(item: Any, existing_items: list[Any], index: int) -> Any:
             return None  # identity present but unmatched: never inherit another entry's value
     candidate = existing_items[index] if index < len(existing_items) else None
     if isinstance(candidate, dict) and any(
-            candidate.get(id_key) is not None for id_key in ("name", "id", "key")):
+            candidate.get(id_key) for id_key in ("name", "id", "key")):
         return None  # the on-disk entry is identity-bound; this unkeyed item is not its match
     return candidate
 
@@ -213,9 +216,7 @@ def _restore_masked_secrets(value: Any, existing: Any, path: tuple[str, ...] = (
 def _config_for_web(include_defaults: bool) -> dict[str, Any]:
     """The dashboard's config record: unexpanded templates, literal secrets masked."""
     config = load_config(expand_env=False) if include_defaults else read_raw_config()
-    # Two masks, both needed: the literal-secret preview this branch added, and main's
-    # credential-key redaction (dashboard.basic_auth.*, provider keys, tokens) that landed with #170.
-    return redact_config_secrets(_redact_literal_secrets(_normalize_config_for_web(config)))
+    return _redact_literal_secrets(_normalize_config_for_web(config))
 
 
 @config_router.get("/api/config")
@@ -225,6 +226,12 @@ async def get_config(profile: Optional[str] = None, include_defaults: bool = Tru
     # gateway for >1s. asyncio.to_thread copies the contextvar context, so the
     # profile override stays scoped to the worker thread.
     # Opt in to saved values so clients can distinguish user choices from defaults.
+    # Every credential leaf leaves this route redacted: the caller is an authenticated dashboard
+    # session, not necessarily someone allowed to read the dashboard's own basic-auth password or the
+    # provider keys. A field the form does not touch comes back as the sentinel and is restored on
+    # save, so redaction never costs the user their stored value. ``_config_for_web`` reads
+    # unexpanded (``expand_env=False``) so a ``${VAR}`` template can never resolve into the
+    # credential it names, and masks with the shared sentinel.
     config = await scoped_to_thread(profile, lambda: _config_for_web(include_defaults))
     # Strip internal keys that the frontend shouldn't see or send back
     return {k: v for k, v in config.items() if not k.startswith("_")}
@@ -334,9 +341,10 @@ async def update_config(
                 incoming = _denormalize_config_from_web(body.config)
                 # The dashboard masks credentials on read. A PUT that echoes one back (GET →
                 # edit → PUT, or an exported config imported elsewhere) must not persist the
-                # display mask: restore the on-disk secret or drop the masked leaf. Both masks are
-                # handled: this branch's display preview and main's REDACTED_SECRET sentinel, each a
-                # no-op for the other.
+                # display mask: restore the on-disk secret or drop the masked leaf. The
+                # identity-aware pass runs first (a reordered/new list entry never inherits
+                # another entry's secret); the shared sentinel restore then covers any
+                # sentinel left at a non-credential path.
                 incoming = _restore_masked_secrets(incoming, existing)
                 incoming = restore_redacted_secrets(incoming, existing)
                 merged = _deep_merge(_without_paths(existing, body.unset), incoming)

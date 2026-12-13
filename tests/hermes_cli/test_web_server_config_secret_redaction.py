@@ -10,6 +10,8 @@ unexpanded config (with every load invariant intact) and masks literal secrets, 
 
 import pytest
 
+from hermes_cli.web_server_config import REDACTED_SECRET
+
 
 class TestConfigSecretRedaction:
     @pytest.fixture(autouse=True)
@@ -105,20 +107,20 @@ class TestConfigSecretRedaction:
         assert body["hooks"]["outbound"][1]["secret"] == "${HOOK_REF}"
         assert body["mcp_servers"]["docs"]["headers"]["Authorization"] == "Bearer ${MCP_TOKEN}"
 
-        # Literal credentials are masked, not echoed.
-        assert body["webhooks"]["routes"]["literal"]["secret"] == "***"
-        assert body["webhooks"]["routes"]["partial"]["secret"] == "***"  # substring ref is still a literal
-        assert body["mcp_servers"]["docs"]["headers"]["X-Api-Key"] == "***"
-        assert body["mcp_servers"]["docs"]["env"]["GITHUB_TOKEN"] == "***"
-        assert body["mcp_servers"]["docs"]["env"]["NUMERIC_TOKEN"] == "***"  # YAML int secret
-        assert body["auxiliary"]["vision"]["api_key"] == "***"
-        assert body["dashboard"]["basic_auth"]["password"] == "***"
-        assert body["dashboard"]["basic_auth"]["password_hash"] == "***"
-        assert body["dashboard"]["basic_auth"]["secret"] == "***"
-        assert body["hooks"]["outbound"][0]["secret"] == "***"
-        assert body["providers"]["proxy"]["extra_headers"]["Authorization"] == "***"
-        assert body["providers"]["proxy"]["extra_headers"]["X-Api-Key"] == "***"
-        assert body["custom_providers"][0]["extra_headers"]["X-Api-Key"] == "***"
+        # Literal credentials are masked with the shared sentinel, not echoed.
+        assert body["webhooks"]["routes"]["literal"]["secret"] == REDACTED_SECRET
+        assert body["webhooks"]["routes"]["partial"]["secret"] == REDACTED_SECRET  # substring ref is still a literal
+        assert body["mcp_servers"]["docs"]["headers"]["X-Api-Key"] == REDACTED_SECRET
+        assert body["mcp_servers"]["docs"]["env"]["GITHUB_TOKEN"] == REDACTED_SECRET
+        assert body["mcp_servers"]["docs"]["env"]["NUMERIC_TOKEN"] == REDACTED_SECRET  # YAML int secret
+        assert body["auxiliary"]["vision"]["api_key"] == REDACTED_SECRET
+        assert body["dashboard"]["basic_auth"]["password"] == REDACTED_SECRET
+        assert body["dashboard"]["basic_auth"]["password_hash"] == REDACTED_SECRET
+        assert body["dashboard"]["basic_auth"]["secret"] == REDACTED_SECRET
+        assert body["hooks"]["outbound"][0]["secret"] == REDACTED_SECRET
+        assert body["providers"]["proxy"]["extra_headers"]["Authorization"] == REDACTED_SECRET
+        assert body["providers"]["proxy"]["extra_headers"]["X-Api-Key"] == REDACTED_SECRET
+        assert body["custom_providers"][0]["extra_headers"]["X-Api-Key"] == REDACTED_SECRET
 
         # Non-secret fields and headers stay readable for the Settings forms.
         assert body["mcp_servers"]["docs"]["env"]["PATH"] == "/usr/bin"
@@ -143,8 +145,8 @@ class TestConfigSecretRedaction:
 
         assert body["agent"]["max_turns"] == 42
         assert "approvals" not in body  # no DEFAULT_CONFIG merge
-        assert body["webhooks"]["routes"]["literal"]["secret"] == "***"
-        assert body["mcp_servers"]["docs"]["env"]["GITHUB_TOKEN"] == "***"
+        assert body["webhooks"]["routes"]["literal"]["secret"] == REDACTED_SECRET
+        assert body["mcp_servers"]["docs"]["env"]["GITHUB_TOKEN"] == REDACTED_SECRET
 
     def test_partial_settings_save_still_round_trips_non_secret_fields(self, client):
         """Settings autosave PUTs only the changed fields; masking secrets must not block it."""
