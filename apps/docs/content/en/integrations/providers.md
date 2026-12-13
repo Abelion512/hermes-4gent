@@ -1482,6 +1482,26 @@ The legacy form `custom_providers: [{name: ..., models: {<id>: {reasoning_effort
 
 A `model_overrides` entry that only corrects metadata (for example `context_window`) for a model the catalog does not know leaves vision and reasoning capability and the output-token limit **unknown** — `vision_analyze`, `video_analyze` and the reasoning-effort picker stay available. Only an explicit `supports_vision: false` / `supports_reasoning: false` in the override marks the model as text-only or non-reasoning.
 
+**Output capabilities.** `model_overrides.<provider>.<model>` accepts YAML booleans
+`supports_json_mode` (JSON object output), `supports_structured_output` (JSON Schema enforcement),
+and `supports_streaming` (incremental output). These are separate flags: schema support does not imply
+JSON object mode, and `stream_usage` controls usage counters rather than streaming itself.
+`/api/model/info` reports these declarations for the selected profile. When no source declares a
+capability it stays `null`; Hermes does not send a completion just to detect it. The registry uses
+models.dev and, when cached, OpenRouter's [advertised output parameters](https://openrouter.ai/docs/guides/overview/models).
+The three flags are metadata only and do not change how a turn sends a request.
+
+**Models without native tool calling.** For ordinary HTTP Chat Completions routes, a model with
+`model_overrides.<provider>.<model>.supports_tools: false` (or an explicit catalog or provider
+verdict) uses a text-only request instead of receiving native tools. Unknown models keep their
+existing behavior. If `todo_list` is already on the session's direct tool surface, the model can
+request a read of the current session's list with the documented JSON frame in its prompt. It
+cannot update the list or call other tools this way. Put `todo_list` on the direct surface using
+[Tool Search settings](../user-guide/features/tool-search.md) if it would otherwise be deferred.
+Only a single complete JSON frame, with optional Markdown fencing, is accepted. Partial output,
+extra keys, arguments, unknown tools and tool requests embedded in prose are not executed.
+Responses in this mode are buffered rather than streamed.
+
 **Chat request compatibility overrides.** Set these fields for an exact provider/model under
 `model_overrides` when an endpoint needs a different Chat Completions request shape:
 
