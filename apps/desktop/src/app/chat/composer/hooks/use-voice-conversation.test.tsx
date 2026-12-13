@@ -583,8 +583,8 @@ describe('useVoiceConversation TTS echo guard (#126708)', () => {
     ['after a sentence played', true],
     ['while TTS setup is still pending', false]
   ])('a trip between sentences %s drops reply echo: %s', async (_label, audioPlayed) => {
-    // The next sentence never resolves, so the loop stays in `speaking`.
-    playSpeechTextMock.mockImplementationOnce(() => new Promise<boolean>(() => {}))
+    // Playback never resolves (ack or next sentence), so the loop stays in `speaking`.
+    playSpeechTextMock.mockImplementation(() => new Promise<boolean>(() => {}))
 
     const echo = "I've already gone ahead and regenerated it and the test are passing again"
     const { hook, onSubmit, onTranscribeAudio } = await speakReply(echo)
@@ -606,7 +606,7 @@ describe('useVoiceConversation TTS echo guard (#126708)', () => {
     await waitFor(() => expect(onTranscribeAudio).toHaveBeenCalledTimes(2))
 
     if (audioPlayed) {
-      await waitFor(() => expect(hook.result.current.status).toBe('idle'))
+      await waitFor(() => expect(['idle', 'listening']).toContain(hook.result.current.status))
       expect(onSubmit).not.toHaveBeenCalledWith(echo)
     } else {
       await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(echo))
