@@ -111,6 +111,16 @@ class ListenerAwareState:
         delattr(object.__getattribute__(self, "_shared"), name)
 
 
+def shared_state(state: Any) -> Any:
+    """The Starlette state behind a :class:`ListenerAwareState` proxy (or *state* itself).
+
+    A listener's values live on its overlay, which only that listener's own requests see. Code that
+    must stay visible to a reader outside any listener context (a startup probe, a health check)
+    writes the shared state instead.
+    """
+    return getattr(state, "_shared", state)
+
+
 def session_token_for(state: Any) -> str:
     """The loopback session token valid for *state*'s listener.
 

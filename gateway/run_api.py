@@ -255,6 +255,7 @@ class GatewayDashboardMount:
     async def _bind_overlay(self, web) -> None:
         from hermes_cli import browser_credential
         from hermes_cli.web_server_app import webapp_surface_lifespan
+        from hermes_cli.web_server_surface import shared_state
 
         webapp = getattr(self._state, "webapp", None)
         token: str | None = None
@@ -274,6 +275,10 @@ class GatewayDashboardMount:
             listener_public_url=own_url,
         )
         self.overlay.withhold_session_token = True
+        # The policy is per listener, so requests read it from the overlay. A reader outside a
+        # listener context (the startup probe in tests/gateway/test_session_listener_lazy_dashboard,
+        # the dashboard's own pre-listener checks) only sees the shared state, so mirror it there.
+        shared_state(self._state).withhold_session_token = True
         self.overlay.bound_host = self._state.bound_host
         self.overlay.bound_port = self._state.bound_port
         self.overlay.loopback_companion = getattr(self._state, "loopback_companion", None)
