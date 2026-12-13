@@ -3931,6 +3931,7 @@ export const deOverrides = {
     review: 'Review',
     logs: 'Logs',
     cronJobs: 'Cron-Jobs',
+    workflows: 'Workflows',
     groupAriaGrouped: 'Sessions als einzelne Liste anzeigen',
     groupAriaUngrouped: 'Sessions nach Workspace gruppieren',
     showProjects: 'Projekte anzeigen',

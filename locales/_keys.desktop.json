@@ -6692,6 +6692,7 @@
     "sidebar.storageCorrupt.title",
     "sidebar.terminal",
     "sidebar.toolCallCount",
+    "sidebar.workflows",
     "simplifiedAgents.agents",
     "simplifiedAgents.chatCount",
     "simplifiedAgents.chatCountAtLeast",
