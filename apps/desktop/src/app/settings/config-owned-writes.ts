@@ -2,7 +2,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import type { ChangeEvent, RefObject } from 'react'
 
 import { saveHermesConfig } from '@/hermes'
-import { confirm } from '@/store/confirm'
+import { confirm, confirmInScope } from '@/store/confirm'
 import { notify, notifyError } from '@/store/notifications'
 import type { HermesConfigRecord } from '@/types/hermes'
 
@@ -155,7 +155,15 @@ export function ownedConfigWrites({
   /** Read a settings file chosen in the import input and import it. */
   const importFile = (
     e: ChangeEvent<HTMLInputElement>,
-    copy: { imported: string; invalidJson: string; saving: string }
+    copy: {
+      importConfirmBody: string
+      importConfirmTitle: string
+      importLabel: string
+      importMustBeObject: string
+      imported: string
+      invalidJson: string
+      saving: string
+    }
   ) => {
     const file = e.target.files?.[0]
 
@@ -166,12 +174,39 @@ export function ownedConfigWrites({
     const reader = new FileReader()
 
     reader.onload = () => {
+      let parsed: unknown
+
       try {
-        importConfig(JSON.parse(String(reader.result)))
-        notify({ kind: 'success', title: copy.imported, message: copy.saving })
+        parsed = JSON.parse(String(reader.result))
       } catch (err) {
         notifyError(err, copy.invalidJson)
+
+        return
       }
+
+      // The config record is a mapping. An array (or scalar/null root) would be spread into
+      // the draft and corrupt the save, so reject it before anything touches live state.
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        notify({ kind: 'error', message: copy.importMustBeObject })
+
+        return
+      }
+
+      void (async () => {
+        const ok = await confirmInScope({
+          confirmLabel: copy.importLabel,
+          description: copy.importConfirmBody,
+          destructive: true,
+          title: copy.importConfirmTitle
+        })
+
+        if (!ok) {
+          return
+        }
+
+        importConfig(parsed as HermesConfigRecord)
+        notify({ kind: 'success', title: copy.imported, message: copy.saving })
+      })()
     }
 
     reader.readAsText(file)

@@ -43,7 +43,10 @@ vi.mock('@/store/notifications', async importOriginal => ({
   notifyError: (...args: unknown[]) => notifyError(...args)
 }))
 
-vi.mock('@/store/confirm', () => ({ confirm: (request: unknown) => confirm(request) }))
+vi.mock('@/store/confirm', () => ({
+  confirm: (request: unknown) => confirm(request),
+  confirmInScope: (request: unknown) => confirm(request)
+}))
 
 vi.mock('../hooks/use-on-profile-switch', () => ({ useOnProfileSwitch: () => {} }))
 
