@@ -24,6 +24,7 @@ export const zhHantRedesign: RedesignOverlay = {
   boot: {
     steps: {
       connectingGateway: '正在連線機器',
+      waitingForGateway: attempt => `仍在等待機器…（第 ${attempt} 次嘗試）`,
       loadingSessions: '正在載入最近對話'
     },
     errors: {
