@@ -58,6 +58,10 @@ async def probe():
     await initialize_session_authority(runner, profile_id='fixture', instance_id='local')
     api = await start_gateway_api(runner)
     port = api.socket.getsockname()[1]
+    # Each listener reads its own overlay, not the shared dashboard state
+    # (gateway/run_api.py _bind_overlay), so gated mode is set on the listener this
+    # fixture dials; the shared mirror keeps readers outside a listener in step.
+    api.app.state.auth_required = True
     web_server.app.state.auth_required = True
     ticket = mint_ticket(user_id='fixture-creator', provider='local-fixture')
     ws = await websockets.connect(f'ws://127.0.0.1:{port}/api/ws?ticket={ticket}')
