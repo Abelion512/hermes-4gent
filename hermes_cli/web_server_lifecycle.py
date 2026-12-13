@@ -166,6 +166,33 @@ def _warm_gateway_module() -> None:
         providers.list_providers()
     except Exception:  # health: allow BLE001 -- best-effort warm-up; discovery reports on real use
         _log.debug("warm-up provider discovery failed", exc_info=True)
+    try:
+        # Warm the dashboard's config cache: the first web boot otherwise pays a
+        # cold disk read plus plugin/skill normalisation (~11 s on a slow host)
+        # while the client waits on /api/config.
+        from hermes_cli.config import load_config
+        from hermes_cli.config_backend import ConfigBackendUnavailable
+        from hermes_cli.web_server_config import _normalize_config_for_web
+
+        _normalize_config_for_web(load_config())
+    except ConfigBackendUnavailable:
+        # A SystemExit, so `except Exception` never sees it: booting on would be worse than useless
+        # here, but killing the server is not this warm-up's call — the first real read reports it.
+        _log.warning("warm-up of web config cache skipped: config backend unavailable", exc_info=True)
+    except Exception:  # health: allow BLE001 -- best-effort warm-up; real use reports
+        _log.debug("warm-up of web config cache failed", exc_info=True)
+    try:
+        # The heavier of the two: /api/config/schema walks the whole schema and rebuilds every
+        # discovery-driven provider option (the page sits on "loading-settings" until it lands).
+        # Running it here also fills the schema cache the route reads.
+        from hermes_cli.config_backend import ConfigBackendUnavailable
+        from hermes_cli.web_server_config import _schema_with_dynamic_provider_options
+
+        _schema_with_dynamic_provider_options()
+    except ConfigBackendUnavailable:
+        _log.warning("warm-up of the web config schema skipped: config backend unavailable", exc_info=True)
+    except Exception:  # health: allow BLE001 -- best-effort warm-up; real use reports
+        _log.debug("warm-up of the web config schema failed", exc_info=True)
 
 
 def _resolve_restart_drain_timeout() -> float:

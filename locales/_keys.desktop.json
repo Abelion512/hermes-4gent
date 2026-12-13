@@ -642,6 +642,7 @@
     "boot.steps.retryingRemoteBackend",
     "boot.steps.startingDesktopConnection",
     "boot.steps.startingHermesDesktop",
+    "boot.steps.waitingForGateway",
     "boot.updateHold.checkAgain",
     "boot.updateHold.confirmBody",
     "boot.updateHold.confirmKeepWaiting",
