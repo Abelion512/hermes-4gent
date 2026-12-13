@@ -176,6 +176,15 @@ def _warm_gateway_module() -> None:
         _normalize_config_for_web(load_config())
     except Exception:  # health: allow BLE001 -- best-effort warm-up; real use reports
         _log.debug("warm-up of web config cache failed", exc_info=True)
+    try:
+        # The heavier of the two: /api/config/schema walks the whole schema and rebuilds every
+        # discovery-driven provider option (the page sits on "loading-settings" until it lands).
+        # Running it here also fills the schema cache the route reads.
+        from hermes_cli.web_server_config import _schema_with_dynamic_provider_options
+
+        _schema_with_dynamic_provider_options()
+    except Exception:  # health: allow BLE001 -- best-effort warm-up; real use reports
+        _log.debug("warm-up of the web config schema failed", exc_info=True)
 
 
 def _resolve_restart_drain_timeout() -> float:

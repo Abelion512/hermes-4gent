@@ -3,6 +3,7 @@
 
 import logging
 import os
+import threading
 from fastapi import HTTPException
 from typing import Any, Dict, List, Optional, Tuple, TYPE_CHECKING
 from agent.process_transport import is_local_server
@@ -454,7 +455,59 @@ def _schema_select_options(key: str) -> Optional[list[str]]:
     return options if isinstance(options, list) else None
 
 
+_SCHEMA_CACHE_LOCK = threading.Lock()
+# One live stamp is enough: a profile switch or a config edit replaces the entry, so the cache
+# cannot grow with every profile the dashboard visits.
+_SCHEMA_CACHE: dict[tuple[str, ...], dict[str, dict[str, Any]]] = {}
+
+
+def _schema_cache_stamp() -> Optional[tuple[str, ...]]:
+    """What the merged schema is built from: the effective home, its ``config.yaml`` and the plugin
+    directories discovery reads. A change to any of them is a new stamp, so a provider installed
+    mid-session still appears on the next request. ``None`` (something unreadable) keeps the caller
+    on the uncached path rather than serving a schema the stamp cannot vouch for."""
+    from hermes_cli.plugins import get_bundled_plugins_dir
+    from hermes_constants import get_hermes_home
+
+    try:
+        home = get_hermes_home()
+        parts = [str(home)]
+        for path in (home / "config.yaml", home / "plugins", get_bundled_plugins_dir()):
+            try:
+                info = path.stat()
+            except OSError:
+                parts.append(f"{path}:absent")
+            else:
+                parts.append(f"{path}:{info.st_mtime_ns}:{info.st_size}")
+    except Exception:  # health: allow BLE001 -- an unstampable cache is simply not used
+        return None
+    return tuple(parts)
+
+
 def _schema_with_dynamic_provider_options() -> dict[str, dict[str, Any]]:
+    """CONFIG_SCHEMA with discovery-driven ``*.provider`` options merged, cached per stamp.
+
+    Walking the schema and rebuilding every provider option costs ~0.4 s of CPU here and more than
+    15 s on a slow host, once per request: the dashboard asks for it while the page sits on
+    "loading-settings". The result only changes with the config file or the plugin directories, so
+    it is kept until :func:`_schema_cache_stamp` changes. A shallow copy goes out, so a caller
+    editing its response cannot reach the cached mapping.
+    """
+    stamp = _schema_cache_stamp()
+    if stamp is not None:
+        with _SCHEMA_CACHE_LOCK:
+            cached = _SCHEMA_CACHE.get(stamp)
+        if cached is not None:
+            return dict(cached)
+    fields = _build_schema_with_dynamic_provider_options()
+    if stamp is not None:
+        with _SCHEMA_CACHE_LOCK:
+            _SCHEMA_CACHE.clear()
+            _SCHEMA_CACHE[stamp] = fields
+    return dict(fields)
+
+
+def _build_schema_with_dynamic_provider_options() -> dict[str, dict[str, Any]]:
     """CONFIG_SCHEMA with per-request discovery-driven ``*.provider`` options merged.
 
     ``_SCHEMA_OVERRIDES`` freezes option lists at import time, so a provider installed after
