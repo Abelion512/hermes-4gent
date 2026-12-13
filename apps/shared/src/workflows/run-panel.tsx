@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
-import { type WorkflowRequest, useWorkflowHost } from './host'
+import { useWorkflowHost, type WorkflowRequest } from './host'
 import { type LoopIteration, type Run, type RunNode, type RunSummary, type Step, type StepKind, stepOutcome, stepTitle } from './model'
 
 interface RunPanelProps {
@@ -64,14 +64,14 @@ export function RunPanel({ request, history, runId, run, runError, refresh,
     }
   }
 
-  return <section className="workflows-panel workflows-run" aria-label="Run history">
+  return <section aria-label="Run history" className="workflows-panel workflows-run">
     <div className="workflows-actions workflows-history-header">
-      <Select label="Run to inspect" value={runId} placeholder="Select a run" change={select}
-        options={[
+      <Select change={select} label="Run to inspect" options={[
           ...(runId ? [{ value: '', label: 'Clear selection' }] : []),
           ...(runId && !history.data?.some(item => item.id === runId) ? [{ value: runId, label: 'Latest run' }] : []),
           ...(history.data ?? []).map(item => ({ value: item.id, label: `${new Date(item.created * 1000).toLocaleString()} · ${item.status}` }))
-        ]} />
+        ]} placeholder="Select a run"
+        value={runId} />
     </div>
     {history.error && <p role="alert">{history.error.message}</p>}
     {runError && <p role="alert">{runError.message}</p>}
@@ -81,29 +81,29 @@ export function RunPanel({ request, history, runId, run, runError, refresh,
         {trigger && <small>From {stepTitle(trigger)}</small>}
         {run.test?.through && <small>Through {run.definition.scenario.steps.find(step => step.id === run.test?.through)?.config.title
           || run.test.through}</small>}
-        <Button type="button" onClick={() => loadTestData(run)}>Use as test data</Button>
+        <Button onClick={() => loadTestData(run)} type="button">Use as test data</Button>
         {run.control && <small>{run.control} requested</small>}
         {!FINISHED.has(run.status) && <>
-          <Button type="button" disabled={busy || Boolean(run.control)} onClick={() => void control(run.status === 'paused' ? 'resume' : 'pause')}>
+          <Button disabled={busy || Boolean(run.control)} onClick={() => void control(run.status === 'paused' ? 'resume' : 'pause')} type="button">
             {run.status === 'paused' ? 'Resume' : 'Pause'}
           </Button>
-          <Button type="button" disabled={busy || run.control === 'cancel'} onClick={() => void control('cancel')}>Cancel</Button>
+          <Button disabled={busy || run.control === 'cancel'} onClick={() => void control('cancel')} type="button">Cancel</Button>
         </>}
       </div>
       <ol>
         {run.definition.scenario.steps.map(step => {
           const item = run.nodes[step.id]
           return <li key={step.id}>
-            <StepResult step={step} node={item} report={report} />
+            <StepResult node={item} report={report} step={step} />
             {item?.status === 'approval' && !FINISHED.has(run.status) && <>
               <p>{step.config.message}</p>
               <div className="workflows-actions">
-                <Button type="button" disabled={busy} onClick={() => void control('approve', step.id, item)}>Approve</Button>
-                <Button type="button" disabled={busy} onClick={() => void control('reject', step.id, item)}>Reject</Button>
+                <Button disabled={busy} onClick={() => void control('approve', step.id, item)} type="button">Approve</Button>
+                <Button disabled={busy} onClick={() => void control('reject', step.id, item)} type="button">Reject</Button>
               </div>
             </>}
-            {run.loops?.[step.id]?.iterations.length ? <LoopHistory key={run.id}
-              iterations={run.loops[step.id].iterations} steps={run.definition.scenario.steps} report={report} /> : null}
+            {run.loops?.[step.id]?.iterations.length ? <LoopHistory iterations={run.loops[step.id].iterations}
+              key={run.id} report={report} steps={run.definition.scenario.steps} /> : null}
           </li>
         })}
       </ol>
@@ -118,10 +118,10 @@ function StepResult({ step, node, report }: { step: Step; node?: RunNode; report
     <div className="workflows-actions workflows-run-step">
       <strong>{stepTitle(step)}</strong><small>{stepOutcome(node)}</small>
       {node?.iteration !== undefined && <small>Item {(node.iteration_path ?? [node.iteration]).map(index => index + 1).join('.')}</small>}
-      {node?.session_id && node.profile && <Button type="button" onClick={() => {
+      {node?.session_id && node.profile && <Button onClick={() => {
         const { session_id, profile } = node
-        if (session_id && profile) void openSession(session_id, profile).catch(report)
-      }}>Open session</Button>}
+        if (session_id && profile) {void openSession(session_id, profile).catch(report)}
+      }} type="button">Open session</Button>}
     </div>
     {node?.error && <p role="alert">{node.error}</p>}
     {node?.output !== undefined && <details><summary>Output</summary><pre>{JSON.stringify(node.output, null, 2)}</pre></details>}
@@ -135,14 +135,14 @@ function LoopHistory({ iterations, steps, report }: { iterations: LoopIteration[
   const frame = iterations[Number(selected)]
   return <details className="workflows-loop-history">
     <summary>Completed items ({iterations.length})</summary>
-    <Select label="Loop item to inspect" value={selected} change={setSelected}
-      options={iterations.map(({ input }) => ({ value: String(input.index), label: `Item ${input.index + 1} of ${input.count}` }))} />
+    <Select change={setSelected} label="Loop item to inspect" options={iterations.map(({ input }) => ({ value: String(input.index), label: `Item ${input.index + 1} of ${input.count}` }))}
+      value={selected} />
     {frame && <>
       <details><summary>Item data</summary><pre>{JSON.stringify(frame.input.item, null, 2)}</pre></details>
       <ul>{steps.filter(step => Object.hasOwn(frame.nodes, step.id)).map(step => <li key={step.id}>
-        <StepResult step={step} node={frame.nodes[step.id]} report={report} />
-        {frame.loops?.[step.id]?.iterations.length ? <LoopHistory key={frame.input.index}
-          iterations={frame.loops[step.id].iterations} steps={steps} report={report} /> : null}
+        <StepResult node={frame.nodes[step.id]} report={report} step={step} />
+        {frame.loops?.[step.id]?.iterations.length ? <LoopHistory iterations={frame.loops[step.id].iterations}
+          key={frame.input.index} report={report} steps={steps} /> : null}
       </li>)}</ul>
     </>}
   </details>

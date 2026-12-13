@@ -21,7 +21,7 @@ export function nodeHeight(step: Step): number {
 
 /** Bound the cards and their port labels in graph coordinates. */
 export function graphBounds(steps: Step[], widths: NodeWidths): GraphBounds {
-  if (!steps.length) return { left: 0, top: 0, right: MIN_NODE_WIDTH, bottom: MIN_NODE_HEIGHT }
+  if (!steps.length) {return { left: 0, top: 0, right: MIN_NODE_WIDTH, bottom: MIN_NODE_HEIGHT }}
   const points = steps.map((step, index) => step.position ?? position(index))
   return {
     left: Math.min(...points.map(at => at.x)) - 10,
@@ -40,7 +40,7 @@ function rankedSteps({ steps, edges }: Scenario) {
   for (const step of steps) {
     for (const [portOrder, port] of ports(step).entries()) {
       for (const edge of edges) {
-        if (edge.source !== step.id || (edge.sourceHandle ?? 'out') !== port || !byId.has(edge.target)) continue
+        if (edge.source !== step.id || (edge.sourceHandle ?? 'out') !== port || !byId.has(edge.target)) {continue}
         outgoing.get(step.id)!.add(edge.target)
         parents.get(edge.target)!.add(step.id)
         wires.push({ source: step.id, target: edge.target, portOrder })
@@ -58,7 +58,7 @@ function rankedSteps({ steps, edges }: Scenario) {
     for (const target of outgoing.get(step.id)!) {
       const left = pending.get(target)! - 1
       pending.set(target, left)
-      if (!left) order.push(byId.get(target)!)
+      if (!left) {order.push(byId.get(target)!)}
     }
   }
   return { order, ranks, wires }
@@ -80,9 +80,9 @@ function reserveBypasses(reservations: Map<number, LaneReservation[]>, wires: Wi
 /** Keep a bypassed branch on the side of the wire corresponding to its output order. */
 function laneDirection(lane: number, crossing: LaneReservation[], incoming: Wire[]) {
   for (const bypass of crossing) {
-    if (bypass.lane !== lane) continue
+    if (bypass.lane !== lane) {continue}
     const branch = incoming.find(wire => wire.source === bypass.source && wire.portOrder !== bypass.portOrder)
-    if (branch) return branch.portOrder < bypass.portOrder ? -1 : 1
+    if (branch) {return branch.portOrder < bypass.portOrder ? -1 : 1}
   }
   return 1
 }
@@ -100,7 +100,7 @@ function placeLanes(steps: Step[], ranks: Map<string, number>, wires: Wire[], wi
   for (const wire of wires) {
     const sourceRank = ranks.get(wire.source)
     const targetRank = ranks.get(wire.target)
-    if (sourceRank === undefined || targetRank === undefined) continue
+    if (sourceRank === undefined || targetRank === undefined) {continue}
     incoming.get(wire.target)!.push(wire)
     outgoing.get(wire.source)!.push(wire)
     const existing = bypassSources.get(wire.target)
@@ -119,7 +119,7 @@ function placeLanes(steps: Step[], ranks: Map<string, number>, wires: Wire[], wi
     const predecessorLanes = parents.map(wire => lanes.get(wire.source)!)
     let lane = bypassSource ? lanes.get(bypassSource)! : predecessorLanes.length ? Math.min(...predecessorLanes) : 0
     const direction = laneDirection(lane, crossing, parents)
-    while (inColumn.has(lane) || crossing.some(wire => wire.lane === lane)) lane += direction
+    while (inColumn.has(lane) || crossing.some(wire => wire.lane === lane)) {lane += direction}
     inColumn.add(lane)
     occupied.set(rank, inColumn)
     lanes.set(step.id, lane)

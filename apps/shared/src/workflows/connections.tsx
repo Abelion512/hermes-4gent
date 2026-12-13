@@ -24,21 +24,21 @@ export function Connections({ step, scenario, change }: ConnectionsProps) {
     {edges.length === 0 && <p className="workflows-tray-empty">No outgoing connections.</p>}
     <div className="workflows-actions workflows-field-row workflows-wiring">
       <div className="workflows-field"><span>Output</span>
-        <Select label="Output" value={sourceHandle} options={outputs.map(value => ({ value, label: value }))} change={setPort} />
+        <Select change={setPort} label="Output" options={outputs.map(value => ({ value, label: value }))} value={sourceHandle} />
       </div>
       <div className="workflows-field workflows-target"><span>Target step</span>
-        <Select label="Target step" value={destination?.id ?? ''} placeholder="Select a step" change={setTarget}
-          options={possible.map(item => ({ value: item.id, label: `${stepTitle(item)} · ${item.id}` }))} />
+        <Select change={setTarget} label="Target step" options={possible.map(item => ({ value: item.id, label: `${stepTitle(item)} · ${item.id}` }))} placeholder="Select a step"
+          value={destination?.id ?? ''} />
       </div>
-      <Button type="button" disabled={!destination || !canConnect(scenario.edges, candidate)}
-        onClick={() => change([...scenario.edges, candidate])}>Connect</Button>
+      <Button disabled={!destination || !canConnect(scenario.edges, candidate)} onClick={() => change([...scenario.edges, candidate])}
+        type="button">Connect</Button>
     </div>
     {edges.length > 0 && <ul className="workflows-edges">
       {edges.map(edge => {
         const node = scenario.steps.find(item => item.id === edge.target)
-        return <li key={edgeKey(edge)} className="workflows-actions workflows-connection">
+        return <li className="workflows-actions workflows-connection" key={edgeKey(edge)}>
           <span><code>{edge.sourceHandle}</code> <span aria-hidden="true">→</span> {node ? stepTitle(node) : edge.target}</span>
-          <Button type="button" onClick={() => change(scenario.edges.filter(item => edgeKey(item) !== edgeKey(edge)))}>
+          <Button onClick={() => change(scenario.edges.filter(item => edgeKey(item) !== edgeKey(edge)))} type="button">
             Remove connection
           </Button>
         </li>

@@ -16,7 +16,7 @@ function upstream(edges: Edge[], target: string) {
   const visited = new Set([target])
   const pending = [...direct]
   for (const id of pending) {
-    if (visited.has(id)) continue
+    if (visited.has(id)) {continue}
     visited.add(id)
     pending.push(...(incoming.get(id) ?? []))
   }
@@ -35,11 +35,11 @@ function expand(examples: Example[], arrayOnly: boolean) {
           && !options.has(path) && options.size < MAX_OPTIONS) {
         options.set(path, value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value)
       }
-      if (value === null || typeof value !== 'object' || next.length >= MAX_OPTIONS) continue
+      if (value === null || typeof value !== 'object' || next.length >= MAX_OPTIONS) {continue}
       for (const key of Object.keys(value)) {
-        if (!key || key.includes('.')) continue
+        if (!key || key.includes('.')) {continue}
         next.push({ path: `${path}.${key}`, value: (value as Record<string, unknown>)[key] })
-        if (next.length >= MAX_OPTIONS) break
+        if (next.length >= MAX_OPTIONS) {break}
       }
     }
     level = next
@@ -52,13 +52,13 @@ export function conditionPaths(edges: Edge[], target: string, payload: string, p
   arrayOnly = false, includeLoopBody = false): Map<string, string> {
   const examples: Example[] = []
   try { examples.push({ path: 'payload', value: JSON.parse(payload) }) } catch { /* The sample may be mid-edit. */ }
-  if (run) examples.push({ path: 'payload', value: run.payload })
+  if (run) {examples.push({ path: 'payload', value: run.payload })}
   const ancestry = upstream(edges, target)
   const body = new Set<string>()
   if (includeLoopBody) {
     const pending = edges.filter(edge => edge.source === target && edge.sourceHandle === 'item').map(edge => edge.target)
     for (const id of pending) {
-      if (id === target || body.has(id)) continue
+      if (id === target || body.has(id)) {continue}
       body.add(id)
       pending.push(...edges.filter(edge => edge.source === id).map(edge => edge.target))
     }
@@ -69,8 +69,8 @@ export function conditionPaths(edges: Edge[], target: string, payload: string, p
       && (edge.target === target || ancestry.upstream.has(edge.target)))
     const item = entersItem ? row?.last_item ?? run?.loops?.[id]?.iterations.at(-1)?.input : undefined
     const example = Object.hasOwn(pins, id) ? pins[id] : item ? { output: item } : row
-    if (!example || !Object.hasOwn(example, 'output')) continue
-    if (ancestry.direct.has(id)) examples.push({ path: `inputs.${id}`, value: example.output })
+    if (!example || !Object.hasOwn(example, 'output')) {continue}
+    if (ancestry.direct.has(id)) {examples.push({ path: `inputs.${id}`, value: example.output })}
     examples.push({ path: `outputs.${id}`, value: example.output })
   }
   return expand(examples, arrayOnly)
