@@ -2,6 +2,7 @@
 
 from contextlib import asynccontextmanager
 import asyncio
+import contextvars
 import logging
 import os
 import threading
@@ -92,12 +93,17 @@ async def standalone_lifespan(app: "FastAPI"):
             if hosted_room_start_cancel.is_set():
                 _hosted_groups.stop_hosted_room_service(timeout=1.0)
 
-    hosted_room_start_thread = threading.Thread(
-        target=_start_hosted_rooms,
-        daemon=True,
-        name="hosted-room-startup",
-    )
-    hosted_room_start_thread.start()
+    # dashboard.sessions=gateway: rooms ride the relayed socket to the gateway, which runs its own service.
+    from hermes_cli.web_server_session_relay import hosted_rooms_on_gateway
+
+    hosted_room_start_thread: threading.Thread | None = None
+    if not hosted_rooms_on_gateway(app):
+        hosted_room_start_thread = threading.Thread(
+            target=_start_hosted_rooms,
+            daemon=True,
+            name="hosted-room-startup",
+        )
+        hosted_room_start_thread.start()
 
     # Desktop-spawned backends fire cron jobs themselves, since the app has no
     # gateway running the scheduler. Server `hermes dashboard` is unaffected —
@@ -161,16 +167,24 @@ async def standalone_lifespan(app: "FastAPI"):
 
     start_background_bootstrap()
 
+    # dashboard.sessions=gateway (the default): /api/ws sockets are piped to the gateway.
+    from hermes_cli.web_server_session_relay import start_session_relay
+
+    session_relay = start_session_relay(app)
+
     try:
         yield
     finally:
+        if session_relay is not None:
+            await session_relay.stop()  # releases the gateway; one it auto-started idle-exits on its own
         try:
             tui_gateway.server.clear_tui_message_injector()
         except Exception:
             logger.debug("TUI message injector clear skipped", exc_info=True)
-        hosted_room_start_cancel.set()
-        _hosted_groups.stop_hosted_room_service(timeout=5.0)
-        hosted_room_start_thread.join(timeout=1.0)
+        if hosted_room_start_thread is not None:
+            hosted_room_start_cancel.set()
+            _hosted_groups.stop_hosted_room_service(timeout=5.0)
+            hosted_room_start_thread.join(timeout=1.0)
         if cron_stop is not None:
             cron_stop.set()
         pty_reaper_task.cancel()
@@ -197,11 +211,86 @@ async def standalone_lifespan(app: "FastAPI"):
             _terminate_desktop_managed_gateway()
 
 
+def _list_cloud_machines_at_boot() -> None:
+    """List the install's Hermes Cloud machines once, so an existing Nous sign-in saves them with no
+    Machines page open. Signed out, it makes no portal call. Never raises: the gateway serves on."""
+    from hermes_cli.cloud_agents import machines
+
+    try:
+        machines.list_in_background()  # binds the default profile's scope itself (the login is global)
+    except Exception:
+        logger.warning("Hermes Cloud machines were not listed at boot", exc_info=True)
+
+
+@asynccontextmanager
+async def _bound_host_terminal_lifespan(app: FastAPI, overlay):
+    """Run ``host_terminal_lifespan(app)`` with *overlay* bound on both entry and exit."""
+    from contextlib import nullcontext
+
+    from hermes_cli.web_host_terminal_sessions import host_terminal_lifespan
+    from hermes_cli.web_server_surface import bind_listener_state
+
+    ctx = host_terminal_lifespan(app)
+    with (bind_listener_state(overlay) if overlay is not None else nullcontext()):
+        await ctx.__aenter__()
+    try:
+        yield
+    finally:
+        with (bind_listener_state(overlay) if overlay is not None else nullcontext()):
+            await ctx.__aexit__(None, None, None)
+
+
+_WEBAPP_GATEWAY_CONNECTIONS_LOCK = threading.Lock()
+_WEBAPP_GATEWAY_CONNECTIONS_REFS = 0
+
+
+@asynccontextmanager
+async def webapp_surface_lifespan(app: FastAPI, overlay=None, *, host_terminals: bool = True):
+    """Per-listener resources for a Webapp listener (host terminals, saved-gateway watcher + SSH tunnels).
+
+    Entered by the Webapp listener itself so hot-enabling after boot starts them and stopping the
+    Webapp tears them down cleanly without touching gateway-shared resources (``PTY_REGISTRY``,
+    ``session_authority``, or the private ``session_api`` listener). Overlapping replacement
+    listeners reference-count ``gateway_connections_ssh.close_all`` so retiring an old listener
+    never disconnects the replacement's SSH tunnels until the last Webapp surface exits.
+    """
+    global _WEBAPP_GATEWAY_CONNECTIONS_REFS
+    from contextlib import AsyncExitStack, nullcontext
+
+    from hermes_cli.web_server_surface import bind_listener_state, policy
+
+    with (bind_listener_state(overlay) if overlay is not None else nullcontext()):
+        surface_policy = policy(app.state)
+    async with AsyncExitStack() as surface:
+        # ``host_terminals=False`` for a caller that has no listener context to own the registry:
+        # the registry is listener-scoped state, and a shared app lifespan that started one would
+        # write it through an unbound proxy into the shared state every listener reads.
+        if surface_policy.host_terminal and host_terminals:
+            await surface.enter_async_context(_bound_host_terminal_lifespan(app, overlay))
+        if surface_policy.gateway_connections:
+            from hermes_cli import gateway_connections_ssh
+            from hermes_cli.gateway_connections_watch import watch_store
+
+            async def _release_gateway_connections() -> None:
+                global _WEBAPP_GATEWAY_CONNECTIONS_REFS
+                with _WEBAPP_GATEWAY_CONNECTIONS_LOCK:
+                    _WEBAPP_GATEWAY_CONNECTIONS_REFS = max(0, _WEBAPP_GATEWAY_CONNECTIONS_REFS - 1)
+                    should_close = _WEBAPP_GATEWAY_CONNECTIONS_REFS == 0
+                if should_close:
+                    await asyncio.to_thread(gateway_connections_ssh.close_all)
+
+            with _WEBAPP_GATEWAY_CONNECTIONS_LOCK:
+                _WEBAPP_GATEWAY_CONNECTIONS_REFS += 1
+            # Registered first so it runs last: the watcher stops, then if no replacement Webapp
+            # surface remains active, every SSH tunnel is closed, never orphaned.
+            surface.push_async_callback(_release_gateway_connections)
+            await surface.enter_async_context(watch_store())
+        yield
+
+
 @asynccontextmanager
 async def http_lifespan(app: FastAPI):
     """The gateway already owns schema, rooms, scheduler and model services."""
-    from contextlib import AsyncExitStack
-
     from hermes_cli.web_server import _dashboard_selftest_loop
     from hermes_cli.web_server_chat import PTY_REGISTRY
     from hermes_cli.web_server_surface import policy
@@ -215,18 +304,18 @@ async def http_lifespan(app: FastAPI):
         asyncio.create_task(run_reaper(PTY_REGISTRY), name="gateway-api-pty-reaper"),
         asyncio.create_task(_dashboard_selftest_loop(), name="gateway-api-selftest"),
     ]
+    # Off the loop: resolving the Nous login may refresh it over the network.
+    threading.Thread(target=contextvars.copy_context().run, args=(_list_cloud_machines_at_boot,),
+                     name="cloud-list-at-boot", daemon=True).start()
     try:
-        async with AsyncExitStack() as surface:
-            if policy(app.state).host_terminal:
-                from hermes_cli.web_host_terminal_sessions import host_terminal_lifespan
-                await surface.enter_async_context(host_terminal_lifespan(app))
-            if policy(app.state).gateway_connections:
-                from hermes_cli import gateway_connections_ssh
-                from hermes_cli.gateway_connections_watch import watch_store
-                # Registered first so it runs last: the watcher stops, then every SSH tunnel this
-                # listener opened (and the remote serve it owns) is closed, never orphaned.
-                surface.push_async_callback(asyncio.to_thread, gateway_connections_ssh.close_all)
-                await surface.enter_async_context(watch_store())
+        surface_policy = policy(app.state)
+        if surface_policy.host_terminal or surface_policy.gateway_connections:
+            # This lifespan has no listener context: the host-terminal registry belongs to a
+            # listener (gateway/run_api.py binds one per listener), so only the gateway-shared
+            # watchers start here.
+            async with webapp_surface_lifespan(app, host_terminals=False):
+                yield
+        else:
             yield
     finally:
         for task in tasks:
@@ -237,7 +326,24 @@ async def http_lifespan(app: FastAPI):
 
 
 @asynccontextmanager
+async def _host_terminals(app: FastAPI):
+    """The host-terminal service, on a surface whose policy opens host shells."""
+    from hermes_cli.web_server_surface import policy
+
+    if not policy(app.state).host_terminal:
+        yield
+        return
+    from hermes_cli.web_host_terminal_sessions import host_terminal_lifespan
+
+    async with host_terminal_lifespan(app):
+        yield
+
+
+@asynccontextmanager
 async def app_lifespan(app: FastAPI):
-    lifespan = http_lifespan if getattr(app.state, "gateway_runner", None) is not None else standalone_lifespan
-    async with lifespan(app):
+    if getattr(app.state, "gateway_runner", None) is not None:
+        async with http_lifespan(app):
+            yield
+        return
+    async with standalone_lifespan(app), _host_terminals(app):
         yield

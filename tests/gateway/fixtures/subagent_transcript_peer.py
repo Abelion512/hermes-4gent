@@ -83,8 +83,8 @@ async def probe():
     from hermes_cli import web_server
     from hermes_cli.dashboard_auth.ws_tickets import mint_ticket
     from tests.gateway.fixtures.local_recovery_probe import rpc
-    from tools.delegate_tool_child_run import _register_child
-    from tools.delegate_tool_registry import _unregister_subagent
+    from agent.subagents.child_run import _register_child
+    from agent.subagents.registry import _unregister_subagent
     from websockets.asyncio.client import connect
 
     home = Path(os.environ['HERMES_HOME'])
@@ -93,6 +93,9 @@ async def probe():
     authority = await initialize_session_authority(runner, profile_id=str(home), instance_id='subagent-transcript')
     store = authority_persistence(authority)
     api = await start_gateway_api(runner)
+    # Each listener reads its own overlay (gateway/run_api.py _bind_overlay): gated mode has to be
+    # set on the listener this fixture dials, and on the shared mirror for readers outside it.
+    api.app.state.auth_required = True
     web_server.app.state.auth_required = True
     receipt = {}
 

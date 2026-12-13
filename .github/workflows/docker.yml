@@ -83,7 +83,7 @@ jobs:
   # never weakened.
   mode:
     name: Resolve release phase and affected areas
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }}
     timeout-minutes: 10
     outputs:
       phase: ${{ steps.resolve.outputs.phase }}
@@ -104,7 +104,12 @@ jobs:
           esac
 
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
-        if: steps.resolve.outputs.release != 'true'
+        if: ${{ !(github.event_name == 'pull_request' || github.event_name == 'push') && steps.resolve.outputs.release != 'true' }}
+        with:
+          ref: ${{ inputs.commit }}
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && steps.resolve.outputs.release != 'true' }}
         with:
           ref: ${{ inputs.commit }}
 
@@ -156,14 +161,17 @@ jobs:
         # Both are built on a PR so gated-layer failures cannot reach publish.
         arch: [amd64, arm64]
         variant: [slim, desktop]
+        # 16 vCPU: the image build averages ~2.4 busy vCPUs (export and load are
+        # disk/network bound) and the tests ~6. On 32 vCPU the slowest leg
+        # (slim/arm64) took 481-492 s, on 16 vCPU 502-523 s, for half the price.
         include:
           - arch: amd64
-            runner: blacksmith-32vcpu-ubuntu-2404
+            runner: blacksmith-16vcpu-ubuntu-2404
             platform: linux/amd64
           # arm64 builds on the native arm64 larger runner. A build of
           # linux/arm64 on an x64 host uses emulation.
           - arch: arm64
-            runner: blacksmith-32vcpu-ubuntu-2404-arm
+            runner: blacksmith-16vcpu-ubuntu-2404-arm
             platform: linux/arm64
 
     runs-on: ${{ matrix.runner }}
@@ -220,7 +228,7 @@ jobs:
       - name: Set up Docker Buildx
         id: buildx
         continue-on-error: true
-        uses: useblacksmith/setup-docker-builder@9657a6e02ca6445e6d6ce5ffaf370f4828dea50d  # v2
+        uses: useblacksmith/setup-docker-builder@2606bafece1f8fa112287a41dd3cb66f247b649b  # v2
         with:
           # PR builds only. Blacksmith commits a sticky disk from any job unless its branch
           # protection is on, so a trusted build must not read a cache a PR can write; the
@@ -229,7 +237,7 @@ jobs:
 
       - name: Set up Docker Buildx (retry)
         if: steps.buildx.outcome == 'failure'
-        uses: useblacksmith/setup-docker-builder@9657a6e02ca6445e6d6ce5ffaf370f4828dea50d  # v2
+        uses: useblacksmith/setup-docker-builder@2606bafece1f8fa112287a41dd3cb66f247b649b  # v2
         with:
           # PR builds only. Blacksmith commits a sticky disk from any job unless its branch
           # protection is on, so a trusted build must not read a cache a PR can write; the
@@ -406,11 +414,11 @@ jobs:
       - name: Set up Docker Buildx
         id: buildx
         continue-on-error: true
-        uses: useblacksmith/setup-docker-builder@9657a6e02ca6445e6d6ce5ffaf370f4828dea50d  # v2
+        uses: useblacksmith/setup-docker-builder@2606bafece1f8fa112287a41dd3cb66f247b649b  # v2
 
       - name: Set up Docker Buildx (retry)
         if: steps.buildx.outcome == 'failure'
-        uses: useblacksmith/setup-docker-builder@9657a6e02ca6445e6d6ce5ffaf370f4828dea50d  # v2
+        uses: useblacksmith/setup-docker-builder@2606bafece1f8fa112287a41dd3cb66f247b649b  # v2
 
       - name: Log in to Docker Hub
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -582,11 +590,11 @@ jobs:
       - name: Set up Docker Buildx
         id: buildx
         continue-on-error: true
-        uses: useblacksmith/setup-docker-builder@9657a6e02ca6445e6d6ce5ffaf370f4828dea50d  # v2
+        uses: useblacksmith/setup-docker-builder@2606bafece1f8fa112287a41dd3cb66f247b649b  # v2
 
       - name: Set up Docker Buildx (retry)
         if: steps.buildx.outcome == 'failure'
-        uses: useblacksmith/setup-docker-builder@9657a6e02ca6445e6d6ce5ffaf370f4828dea50d  # v2
+        uses: useblacksmith/setup-docker-builder@2606bafece1f8fa112287a41dd3cb66f247b649b  # v2
 
       - name: Load tested image
         run: |

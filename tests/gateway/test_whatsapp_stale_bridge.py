@@ -67,6 +67,7 @@ def _make_adapter(bridge_script: str = "/tmp/test-bridge.js",
     adapter._bridge_process = None
     adapter._bridge_token = ""  # mirror __init__; connect() loads it
     adapter._reply_prefix = None
+    adapter._web_version_pin = None
     adapter._send_read_receipts = False
     adapter._dm_policy = adapter._group_policy = "pairing"
     adapter._allow_from = adapter._group_allow_from = set()
@@ -596,7 +597,8 @@ class TestConfigFingerprintAdoption:
         "WHATSAPP_MODE", "WHATSAPP_DM_POLICY", "WHATSAPP_GROUP_POLICY", "WHATSAPP_ALLOWED_USERS",
         "WHATSAPP_GROUP_ALLOWED_USERS", "WHATSAPP_REPLY_PREFIX", "WHATSAPP_SEND_READ_RECEIPTS", "WHATSAPP_DEBUG",
         "WHATSAPP_FORWARD_OWNER_MESSAGES", "WHATSAPP_MAX_MESSAGE_LENGTH", "WHATSAPP_CHUNK_DELAY_MS",
-        "WHATSAPP_SEND_TIMEOUT_MS", "HERMES_IMAGE_CACHE_DIR", "HERMES_AUDIO_CACHE_DIR", "HERMES_DOCUMENT_CACHE_DIR",
+        "WHATSAPP_SEND_TIMEOUT_MS", "WHATSAPP_SMB_ANDROID_IDENTITY",
+        "HERMES_IMAGE_CACHE_DIR", "HERMES_AUDIO_CACHE_DIR", "HERMES_DOCUMENT_CACHE_DIR",
     ])
     def test_every_key_bridge_js_reads_at_startup_is_fingerprinted(self, key):
         from plugins.platforms.whatsapp.adapter import _bridge_config_fingerprint

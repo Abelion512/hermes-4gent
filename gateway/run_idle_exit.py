@@ -79,7 +79,8 @@ def _messaging_busy(runner) -> str | None:
         live.extend(pending or {})
     live.extend(getattr(runner, "_failed_platforms", None) or {})
     config = getattr(runner, "config", None)
-    if config is not None:
+    from gateway.run_sessions_only import runner_sessions_only
+    if config is not None and not runner_sessions_only(runner):  # sessions only: configured is never connected
         live.extend(p for p, cfg in config.platforms.items() if getattr(cfg, "enabled", False))
     live = {getattr(p, 'value', str(p)) for p in live if p != Platform.LOCAL}  # LOCAL never holds the gateway
     return f"messaging {sorted(live)}" if live else None
@@ -94,6 +95,8 @@ def _served_homes(runner) -> list[Path]:
 
 
 def _cron_busy(homes) -> str | None:
+    """A running job (a manual Run now included) always holds the gateway; the scheduled jobs of *homes*
+    hold one whose ticker would fire them (a ``--sessions-only`` gateway, which runs none, passes no homes)."""
     from cron.jobs import is_job_runnable, is_terminal_job, load_jobs, use_cron_store
     from cron.scheduler import get_running_job_ids
     if get_running_job_ids():
@@ -153,7 +156,11 @@ def _profile_start_busy(runner) -> str | None:
 def _store_gates_busy(homes) -> str | None:
     from gateway.run_idle_gates import (
         profile_has_active_heartbeat, profile_has_active_loop, profile_has_pending_handoff)
+    from hermes_cli.workflows.store import Store
+
     for home in homes:
+        if Store(home).has_pending_work():
+            return f"pending workflows in {home}"
         for label, gate in (("heartbeat", profile_has_active_heartbeat), ("loop", profile_has_active_loop),
                             ("handoff", profile_has_pending_handoff)):
             if gate(home):
@@ -198,8 +205,10 @@ def busy_reason(runner, *, window: float, count_clients: bool = True) -> str | N
         if runner._scale_to_zero_has_live_background_work():
             return "background work in flight"
         homes = _served_homes(runner)
+        from gateway.run_sessions_only import runner_sessions_only
         return (_messaging_busy(runner) or _ledger_busy(runner) or _profile_start_busy(runner)
-                or _cron_busy(homes) or _kanban_busy() or _store_gates_busy(homes))
+                or _cron_busy(() if runner_sessions_only(runner) else homes) or _kanban_busy()
+                or _store_gates_busy(homes))
     except Exception as exc:
         from storage_user_copy import error_type_name
         logger.debug("idle-exit probe failed; staying up", exc_info=True)

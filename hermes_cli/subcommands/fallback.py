@@ -28,4 +28,9 @@ def build_fallback_parser(subparsers) -> None:
     check.add_argument("--live", action="store_true",
                        help="Also send one minimal inference request per entry (on that entry's own provider/model)")
     add_json_flag(check, "Print the results as JSON")
+    auto_rotate = fallback_subparsers.add_parser(
+        "auto-rotate", help="Turn automatic model switching on or off")
+    auto_rotate.add_argument(
+        "state", nargs="?", choices=["on", "off"],
+        help="'on' to enable automatic switching, 'off' to disable it")
     fallback_parser.set_defaults(func=cmd_fallback)

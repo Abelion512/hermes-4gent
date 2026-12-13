@@ -8,6 +8,7 @@ whose callers fall back to the in-repo lists on ``None``.
 
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import json
 import logging
@@ -25,9 +26,14 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_CATALOG_URL = (
     "https://hermes-agent.nousresearch.com/docs/api/model-catalog.json")
-# The Docusaurus site sits behind Vercel, which occasionally 403s non-browser clients (bot
+# The docs site sits behind Vercel, which occasionally 403s non-browser clients (bot
 # challenge); the raw GitHub copy is the same manifest and is not bot-gated.
+# Order matters: the manifest lives in the docs app's public tree, so its raw
+# path is preferred; the legacy website/static path stays second because
+# released clients fetch it and a web redirect cannot repair a raw path.
+# scripts/build_model_catalog.py keeps the two byte-identical.
 DEFAULT_CATALOG_FALLBACK_URLS: tuple[str, ...] = (
+    "https://raw.githubusercontent.com/NousResearch/hermes-agent/main/apps/docs/public/api/model-catalog.json",
     "https://raw.githubusercontent.com/NousResearch/hermes-agent/main/website/static/api/model-catalog.json",
 )
 DEFAULT_TTL_MINUTES = 20
@@ -240,6 +246,26 @@ def _remember(data: dict[str, Any], mtime: float) -> dict[str, Any]:
     return data
 
 
+# Cache-only reads for hot paths that must never open a socket (a turn's failure path, the
+# fallback-discovery walk). Inside this scope get_catalog() serves whatever is on disk and
+# never fetches or schedules a refresh.
+_offline_scope: contextvars.ContextVar[bool] = contextvars.ContextVar("hermes_catalog_offline", default=False)
+
+
+@contextlib.contextmanager
+def offline_catalog_reads():
+    """Serve catalog reads from the local cache only, for the duration of the block."""
+    token = _offline_scope.set(True)
+    try:
+        yield
+    finally:
+        _offline_scope.reset(token)
+
+
+def catalog_reads_offline() -> bool:
+    return bool(_offline_scope.get())
+
+
 def _in_process_catalog() -> dict[str, Any] | None:
     """The in-process copy when it mirrors the ACTIVE profile's cache file, else None."""
     if _catalog_cache is not None and _catalog_cache_source_path == str(_cache_path()):
@@ -257,6 +283,14 @@ def get_catalog(*, force_refresh: bool = False) -> dict[str, Any]:
     disk_data, disk_mtime = _read_disk_cache()
     now = time.time()
     disk_fresh = disk_data is not None and (now - disk_mtime) < ttl_seconds
+
+    if catalog_reads_offline():
+        # Offline scope: a cached manifest of any age is good enough, and a cold cache is
+        # simply empty — no foreground fetch and no stale-while-revalidate refresh.
+        if disk_data is not None:
+            return _remember(disk_data, disk_mtime)
+        cached = _in_process_catalog()
+        return cached or {}
 
     if not force_refresh and disk_data is not None:
         cached = _in_process_catalog()
@@ -377,22 +411,31 @@ def get_default_model_from_cache(provider: str) -> str | None:
 
 
 def seed_cache_from_checkout(project_root: Path | str) -> bool:
-    """Overwrite the disk cache with the checkout's ``website/static/api/model-catalog.json``.
-    After ``hermes update`` that file IS the newest catalog, so the picker stays current even when
-    the remote fetch is bot-gated. Validated, then written via the same atomic writer."""
-    src = Path(project_root) / "website" / "static" / "api" / "model-catalog.json"
-    try:
-        with open(src, encoding="utf-8-sig") as fh:
-            data = json.load(fh)
-    except (OSError, json.JSONDecodeError) as exc:
-        logger.debug("model catalog seed from checkout skipped (%s): %s", src, exc)
-        return False
-    if not _validate_manifest(data):
-        logger.debug("model catalog seed from checkout skipped: invalid manifest at %s", src)
-        return False
-    _write_disk_cache(data)
-    reset_cache()  # drop the in-process copy so the next read picks up the seed
-    return True
+    """Overwrite the disk cache with the checkout's model-catalog manifest.
+
+    After ``hermes update`` that file IS the newest catalog, so the picker stays current even
+    when the remote fetch is bot-gated. The docs app's copy at
+    ``apps/docs/public/api/model-catalog.json`` is preferred; the legacy copy at
+    ``website/static/api/model-catalog.json`` (kept for the raw URL released clients fetch)
+    still seeds pre-relocation checkouts. Validated, then written via the same atomic writer."""
+    for rel in (
+        ("apps", "docs", "public", "api", "model-catalog.json"),
+        ("website", "static", "api", "model-catalog.json"),
+    ):
+        src = Path(project_root).joinpath(*rel)
+        try:
+            with open(src, encoding="utf-8-sig") as fh:
+                data = json.load(fh)
+        except (OSError, json.JSONDecodeError) as exc:
+            logger.debug("model catalog seed from checkout skipped (%s): %s", src, exc)
+            continue
+        if not _validate_manifest(data):
+            logger.debug("model catalog seed from checkout skipped: invalid manifest at %s", src)
+            continue
+        _write_disk_cache(data)
+        reset_cache()  # drop the in-process copy so the next read picks up the seed
+        return True
+    return False
 
 
 def reset_cache() -> None:

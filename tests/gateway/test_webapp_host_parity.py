@@ -24,27 +24,27 @@ SERVED = {
     "127.0.0.1": {
         "api_origin": "http://127.0.0.1:{port}", "auth_required": False,
         "launch_url": "http://127.0.0.1:{port}/webapp/launch", "launch_sign_in": None,
-        "status": {"state": "serving", "url": "http://127.0.0.1:{port}", "reason": None},
+        "status": {"state": "serving", "url": "http://127.0.0.1:{port}", "reason": None, "bind_host": "127.0.0.1"},
         "loopback_status_code": 200, "index_status": 200, "native_session_list": True},
     "::1": {
         "api_origin": "http://[::1]:{port}", "auth_required": False,
         "launch_url": "http://[::1]:{port}/webapp/launch", "launch_sign_in": None,
-        "status": {"state": "serving", "url": "http://[::1]:{port}", "reason": None},
+        "status": {"state": "serving", "url": "http://[::1]:{port}", "reason": None, "bind_host": "::1"},
         "loopback_status_code": 200, "index_status": 200, "native_session_list": True},
     "localhost": {
         "api_origin": "<the address localhost resolves to>", "auth_required": False,
         "launch_url": "http://localhost:{port}/webapp/launch", "launch_sign_in": None,
-        "status": {"state": "serving", "url": "http://localhost:{port}", "reason": None},
+        "status": {"state": "serving", "url": "http://localhost:{port}", "reason": None, "bind_host": "localhost"},
         "loopback_status_code": 200, "index_status": 200, "native_session_list": True},
     "0.0.0.0": {
         "api_origin": "http://127.0.0.1:{port}", "auth_required": True,
         "launch_url": "http://127.0.0.1:{port}/", "launch_sign_in": True,
-        "status": {"state": "serving", "url": "http://127.0.0.1:{port}", "reason": None},
+        "status": {"state": "serving", "url": "http://127.0.0.1:{port}", "reason": None, "bind_host": "0.0.0.0"},
         "loopback_status_code": 200, "index_status": 302, "native_session_list": True},
     "::": {
         "api_origin": "http://[::1]:{port}", "auth_required": True,
         "launch_url": "http://[::1]:{port}/", "launch_sign_in": True,
-        "status": {"state": "serving", "url": "http://[::1]:{port}", "reason": None},
+        "status": {"state": "serving", "url": "http://[::1]:{port}", "reason": None, "bind_host": "::"},
         "loopback_status_code": 200, "index_status": 302, "native_session_list": True},
 }
 
@@ -64,11 +64,14 @@ def _served(tmp_path, webapp_block) -> dict:
     assert report["start_error"] is None, report.get("start_traceback")
     launch = report["launch"]
     observed = {
-        "api_origin": report["api_origin"], "auth_required": report["state"]["auth_required"],
+        "api_origin": report["webapp_origin"], "auth_required": report["state"]["auth_required"],
         "launch_url": launch.get("url", "").split("?")[0].split("#")[0] if "url" in launch else launch,
         "launch_sign_in": launch.get("sign_in"), "status": report["status"],
         "loopback_status_code": report["loopback_status_code"], "index_status": report["index"]["status"],
         "native_session_list": report["native_session_list"]}
+    # Dual-listener architecture: native clients dial the permanent private loopback listener.
+    assert report["api_origin"].startswith("http://127.0.0.1:")
+    assert report["api_origin"] != report["webapp_origin"]
     return {key: value.replace(str(port), "{port}") if isinstance(value, str) and port else value
             for key, value in observed.items()} | {
         "status": {key: value.replace(str(port), "{port}") if isinstance(value, str) and port else value

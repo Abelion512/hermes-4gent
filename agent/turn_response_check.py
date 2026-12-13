@@ -13,6 +13,7 @@ import logging
 import time
 from typing import Any, Dict, Optional
 
+from agent.credential_auth_recovery import end_auth_episodes
 from agent.error_classifier import FailoverReason
 from agent.prompt_cache_lifecycle import start_prompt_cache_warming
 from agent.turn_api_call import stop_thinking_spinner
@@ -97,7 +98,7 @@ def check_api_response(
     max_compression_attempts: Any, length_continue_retries: Any, truncated_response_parts: Any,
     truncated_tool_call_retries: Any, current_turn_user_idx: Any, api_call_count: Any,
     api_request_id: Any, api_start_time: Any, effective_task_id: Any, turn_id: Any,
-    _preflight_compression_blocked: Any, _last_preflight_pressure: Any,
+    _preflight_compression_blocked: Any, _last_preflight_pressure: Any, text_tool_mode: bool | None = None,
 ) -> ResponseCheckVerdict:
     """Verify ``response`` in the original order. The retry buffer is NOT cleared on success
     (bytes back != usable content); ``_preflight_compression_blocked``/``_last_preflight_pressure``
@@ -149,6 +150,10 @@ def check_api_response(
             return _verdict(_iv.action, _iv.result)
 
     agent._turn_received_provider_response = True
+    # The reasoning this accepted request carried (a one-shot override or an omission included): a
+    # voice turn's same-runtime review fork resends it (voice_turn_route.end_voice_turn_route).
+    agent._accepted_wire_reasoning = getattr(agent, "_wire_reasoning_config", None)
+    end_auth_episodes(agent)
     # Every row this response becomes (truncation fragments and Codex incomplete interims are built
     # before record_response_usage runs) is stamped with THIS response's reasoning count, never a
     # previous response's.
@@ -209,7 +214,8 @@ def check_api_response(
         _last_preflight_pressure = None
     # Arm a bounded replay (smallest output cap) of THIS request before the clock's guaranteed window
     # ends, so a tool round longer than the TTL does not turn the next request into a full-price cache write.
-    start_prompt_cache_warming(agent, api_kwargs, response)
+    if text_tool_mode is None:
+        start_prompt_cache_warming(agent, api_kwargs, response)
 
     _retry.has_retried_429 = False
     # Clearing Nous rate-limit state proves the limit reset so other sessions may resume.

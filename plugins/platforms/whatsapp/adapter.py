@@ -2,6 +2,7 @@
 client; messages are polled over a local HTTP API and responses are posted back through it."""
 
 import asyncio
+import contextvars
 import logging
 import mimetypes
 import os
@@ -14,6 +15,7 @@ from functools import wraps
 from pathlib import Path
 from typing import Dict, Optional, Any
 
+from agent.context_references import inert_references
 from gateway.platforms._shared import (
     apply_yaml_bridge as _apply_yaml_bridge, extra_or_secret as _extra_or_secret, get_scoped_secret, send_error
 )
@@ -251,7 +253,10 @@ def _spawn_bridge_process(argv: list, log_fh, env: dict, umask: int = -1) -> sub
     """Start the Node bridge as an owned child. It leads its own session (so a container stop
     reaches it directly, #127047) and dies with this process however this process dies: a SIGKILLed
     or OOM-killed gateway no longer leaves its bridge serving the port and the WhatsApp session.
-    ``umask`` is the session store's (``ensure_private_store``): Baileys writes creds.json and the
+    On Windows the detach flags give it its own process group and hidden console, and spawn_owned
+    drops their job breakaway: it stays in the gateway's jobs, so their teardown reaps it, and a
+    gateway in a job that forbids breakaway can start it at all (WinError 5, #68128). ``umask`` is the session
+    store's (``ensure_private_store``): Baileys writes creds.json and the
     signal keys at the process umask."""
     return spawn_owned(argv, purpose="whatsapp-bridge", stdin=subprocess.DEVNULL, stdout=log_fh,
                        stderr=log_fh, env=env, creationflags=windows_detach_flags(), umask=umask)
@@ -362,7 +367,7 @@ def _terminate_bridge_process(proc, *, force: bool = False) -> None:
 
 
 from gateway.config import Platform, PlatformConfig
-from gateway.platforms.whatsapp_common import WhatsAppBehaviorMixin
+from gateway.platforms.whatsapp_common import WhatsAppBehaviorMixin, apply_web_version_env
 from gateway.whatsapp_identity import normalize_whatsapp_mention_jid, to_whatsapp_jid
 from gateway.platforms.base import (
     BasePlatformAdapter, SendResult, SUPPORTED_DOCUMENT_TYPES, cache_image_from_url, cache_audio_from_url,
@@ -601,16 +606,23 @@ _BRIDGE_PASSTHROUGH_ENV = (
     "WHATSAPP_MENTION_PATTERNS", "WHATSAPP_FREE_RESPONSE_CHATS", "WHATSAPP_DEBUG",
     "WHATSAPP_FORWARD_OWNER_MESSAGES", "WHATSAPP_MAX_MESSAGE_LENGTH",
     "WHATSAPP_CHUNK_DELAY_MS", "WHATSAPP_SEND_TIMEOUT_MS",
+    # Baileys local patch (validate-connection.js) reads this at load to declare the SMB_ANDROID
+    # companion platform in the login payload, which makes WhatsApp deliver view-once media with
+    # content instead of an empty stub (oprek view-once SMB identity test, 3 Dec 2026).
+    "WHATSAPP_SMB_ANDROID_IDENTITY",
 )
 # Everything a bridge bakes in at startup and never re-reads: the passthrough env plus the keys
 # _bridge_env() resolves itself (mode mirrors the --mode argv). Adoption must verify all of it,
 # or a policy/allowlist edit lands only after the bridge is killed by hand (#126824).
 _BRIDGE_CONSUMED_ENV = _BRIDGE_PASSTHROUGH_ENV + (
-    "WHATSAPP_MODE", "WHATSAPP_REPLY_PREFIX", "WHATSAPP_SEND_READ_RECEIPTS",
+    "WHATSAPP_MODE", "WHATSAPP_REPLY_PREFIX", "WHATSAPP_SEND_READ_RECEIPTS", "WHATSAPP_WEB_VERSION",
     "HERMES_IMAGE_CACHE_DIR", "HERMES_AUDIO_CACHE_DIR", "HERMES_DOCUMENT_CACHE_DIR",
 )
 _BRIDGE_FINGERPRINT_FILE = "bridge.env-fingerprint"
 _TEXT_INJECT_EXTS = {".txt", ".md", ".csv", ".json", ".xml", ".yaml", ".yml", ".log", ".py", ".js", ".ts", ".html", ".css"}
+# Bridge bodies rendered from a shared contact's name/vCard or a place's name: not the sender's words, so
+# their ``@`` references stay literal.
+_THIRD_PARTY_TEXT_TYPES = frozenset({"contact", "contacts", "location", "live_location"})
 _MAX_TEXT_INJECT_BYTES = 100 * 1024  # matches Telegram/Discord/Slack
 _NATIVE_MEDIA_TYPES = {"location": MessageType.LOCATION, "live_location": MessageType.LOCATION, "sticker": MessageType.STICKER}
 # Inbound mediaType substring → kind; ptt = WhatsApp voice note, so "ptt" must precede "audio".
@@ -636,6 +648,86 @@ def _needs_bridge(method):
     return _guarded
 
 
+_WA_VIDEO_CAPTION: contextvars.ContextVar = contextvars.ContextVar(
+    "wa_video_caption", default=None)
+
+_WA_VIDEO_MAX_BYTES = 4_000_000
+
+
+def _wa_reply_anchor(event) -> Optional[str]:
+    """Message a WhatsApp reply quotes: the redirect override when set, nothing for a synthetic wake
+    (its message_id is a producer id, not a WhatsApp id), else the triggering message. WhatsApp has
+    no threads, so none of the base helper's thread rules apply."""
+    override = getattr(event, "reply_anchor_override", None)
+    if override is not None:
+        return override
+    if getattr(event, "internal", False):
+        return None
+    return getattr(event, "message_id", None)
+
+
+def _wa_video_duration(path: str) -> float:
+    """Duration in seconds via ffprobe; 0.0 when unknown."""
+    try:
+        out = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+             "-of", "csv=p=0", path],
+            capture_output=True, text=True, timeout=30, check=False, stdin=subprocess.DEVNULL)
+        return float(out.stdout.strip() or 0.0)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 0.0
+
+
+def _wa_compress_video(path: str, max_bytes: int = _WA_VIDEO_MAX_BYTES, crf: int = 28) -> str:
+    """Return a WhatsApp-sendable copy of ``path`` capped at ``max_bytes``.
+
+    Files already at or under the cap are returned untouched. Larger files are
+    re-encoded (libx264 CRF, preset medium, AAC) into a sibling ``.wa.mp4``
+    copy; the original is never modified. When CRF alone still overshoots,
+    a bitrate-capped pass guarantees the ceiling. Any ffmpeg failure returns
+    the original path so the send is still attempted.
+    """
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        return path
+    if size <= max_bytes:
+        return path
+    stem, _ext = os.path.splitext(path)
+    out = f"{stem}.wa{crf}.mp4"
+    try:
+        if os.path.exists(out) and 0 < os.path.getsize(out) <= max_bytes \
+                and os.path.getmtime(out) >= os.path.getmtime(path):
+            return out
+    except OSError:
+        pass
+
+    def _encode(extra: list[str]) -> bool:
+        cmd = ["ffmpeg", "-y", "-v", "error", "-i", path,
+               "-c:v", "libx264", "-preset", "medium", *extra,
+               "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k",
+               "-movflags", "+faststart", out]
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300, check=False, stdin=subprocess.DEVNULL)
+            return r.returncode == 0 and os.path.exists(out) and os.path.getsize(out) > 0
+        except (OSError, subprocess.SubprocessError):
+            return False
+
+    if not _encode(["-crf", str(crf)]):
+        return path
+    if os.path.getsize(out) > max_bytes:
+        duration = _wa_video_duration(path)
+        if duration > 0:
+            total_bps = int(max_bytes * 8 / duration * 0.90)
+            video_bps = max(total_bps - 96_000, 100_000)
+            _encode(["-b:v", str(video_bps), "-maxrate", str(video_bps),
+                     "-bufsize", str(video_bps * 2)])
+    if os.path.exists(out) and 0 < os.path.getsize(out) < size:
+        return out
+    return path
+
+
+
 class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
     """Transport over a local Node.js (Baileys) HTTP bridge; behavior lives in ``WhatsAppBehaviorMixin``. config.extra: bridge_script /
     bridge_port (3000) / session_path, dm_policy / group_policy (open|allowlist|disabled|pairing), allow_from / group_allow_from, send_read_receipts."""
@@ -649,6 +741,7 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
         if WhatsAppAdapter._DEFAULT_BRIDGE_DIR is None:
             from gateway.platforms.whatsapp_common import resolve_whatsapp_bridge_dir
             WhatsAppAdapter._DEFAULT_BRIDGE_DIR = resolve_whatsapp_bridge_dir()
+        bridge_dir = WhatsAppAdapter._DEFAULT_BRIDGE_DIR
         extra = config.extra
         from hermes_constants import get_hermes_home
         self._profile_home = get_hermes_home()
@@ -656,6 +749,7 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
         self._foreign_bridge_session: Optional[str] = None  # set by _reuse_running_bridge when /health names another profile's session
         self._bridge_probe_timed_out = False  # set by _reuse_running_bridge when the port's holder gave no /health answer
         self._bridge_holder_unproven = False  # set by _reuse_running_bridge when the port's holder failed the token proof
+        self._session_desync_message: Optional[str] = None  # set while the bridge reports decrypt failures
         from .bridge_ownership import standalone_bridge_port
         try:
             # Same resolution as out-of-process sends, so a profile that recorded a port while serving as a
@@ -664,9 +758,10 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
         except ValueError as exc:
             logger.warning("[whatsapp] %s; using port 3000", exc)
             self._bridge_port = 3000
-        self._bridge_script: str = extra.get("bridge_script", str(self._DEFAULT_BRIDGE_DIR / "bridge.js"))
+        self._bridge_script: str = extra.get("bridge_script", str(bridge_dir / "bridge.js"))
         self._session_path = _session_dir(extra)
         self._reply_prefix: Optional[str] = extra.get("reply_prefix")
+        self._web_version_pin = extra.get("web_version")  # whatsapp.web_version; connect() validates it
         self._dm_policy = str(_extra_or_secret(extra, "dm_policy", "WHATSAPP_DM_POLICY", "pairing")).strip().lower()
         self._allow_from = self._coerce_allow_list(self._select_dm_allowlist(extra, ("WHATSAPP_ALLOWED_USERS",), _wenv))
         self._group_policy = str(_extra_or_secret(extra, "group_policy", "WHATSAPP_GROUP_POLICY", "pairing")).strip().lower()
@@ -718,14 +813,7 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
         try:  # Default 300s accommodates slow systems like an Unraid NAS.
             import pm
 
-            _npm_bin = find_node_executable("npm")
-            env = with_hermes_node_path()
-            if _npm_bin is None:
-                env = pm.ensure("npm").env
-                installed = pm.installed_package("npm")
-                if installed is None or installed.binary is None:
-                    raise pm.InstallError("npm", "ensured but no selected binary was recorded")
-                _npm_bin = str(installed.binary)
+            _npm_bin, env = pm.npm_command()
             install_result = subprocess.run([_npm_bin, "install", "--silent"], cwd=str(bridge_dir), timeout=env_int("WHATSAPP_NPM_INSTALL_TIMEOUT", 300),
                                             env=env, **_RUN_TEXT, check=False)
             if install_result.returncode == 0:
@@ -772,6 +860,7 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
         self._foreign_bridge_session = None
         self._bridge_probe_timed_out = False
         self._bridge_holder_unproven = False
+        self._session_desync_message = None  # a bridge we spawn instead starts with healthy sessions
         try:
             ok, data = await self._probe_bridge_health()
             if not ok:
@@ -798,6 +887,7 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
             receipts_match = bool(data.get("sendReadReceipts", False)) == self._send_read_receipts
             if running_hash and disk_hash and running_hash == disk_hash and receipts_match and self._adopted_config_matches():
                 print(f"[{self.name}] Using existing bridge (status: {bridge_status}, uptime: {_fmt_uptime(data.get('uptime')) or 'unknown'})")
+                self._apply_session_health(data.get("decrypt"))  # before _mark_connected: it publishes a desync as degraded
                 self._mark_connected()
                 self._attach_to_bridge(None)  # Not managed by us
                 self._wire_plugin_handlers(None)
@@ -825,7 +915,7 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
         # child env, never Hermes' credentials. Under a multiplexed secondary the launch env carries the
         # DEFAULT profile's WHATSAPP_* values, so every bridge-consumed key is re-resolved from this
         # profile (dropped on a scoped miss), never inherited from the launch env.
-        from tools.environments.local import hermes_subprocess_env
+        from terminal_backends.local import hermes_subprocess_env
         bridge_env = with_hermes_node_path(hermes_subprocess_env())
         reply_prefix = _wenv("WHATSAPP_REPLY_PREFIX")
         if reply_prefix:
@@ -854,7 +944,8 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
         # Without these the bridge hardcodes ~/.hermes/{image,audio,document}_cache (wrong under HERMES_HOME/profiles/cache layout).
         img_dir, audio_dir, _video_dir, doc_dir = _cache_dirs()
         bridge_env.update(HERMES_IMAGE_CACHE_DIR=str(img_dir), HERMES_AUDIO_CACHE_DIR=str(audio_dir), HERMES_DOCUMENT_CACHE_DIR=str(doc_dir))
-        return bridge_env
+        # This profile's whatsapp.web_version pin, validated by connect() before any spawn or adoption.
+        return apply_web_version_env(bridge_env, self._web_version_pin)
 
     def _bridge_died(self, detail: str, code: str = "whatsapp_bridge_exited") -> bool:
         needs_passkey = self._bridge_process is not None and self._bridge_process.poll() == PASSKEY_REQUIRED_EXIT
@@ -914,6 +1005,12 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
         """Node + bridge script + creds.json + aiohttp present, else a named fatal error (an unpaired bridge only prints QR codes; retries would pay 30s each)."""
         bridge_path = Path(self._bridge_script)
         creds_path = self._session_path / "creds.json"
+        try:  # before any spawn or adoption: a guessed build would only loop on 405
+            apply_web_version_env({}, self._web_version_pin)
+        except ValueError as exc:
+            logger.warning("[%s] %s", self.name, exc)
+            self._set_fatal_error("whatsapp_web_version_invalid", str(exc), retryable=False)
+            return False
         checks = (
             (check_whatsapp_requirements, ("[%s] Node.js not found. WhatsApp requires Node.js.", self.name),
              "whatsapp_node_missing", "Node.js is not installed — install Node.js and re-run `hermes gateway`."),
@@ -984,6 +1081,7 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
             lock_acquired = True
         except Exception as e:
             logger.warning("[%s] Could not acquire session lock (non-fatal): %s", self.name, e)
+        self._register_lid_mapping_dir(self._profile_home, self._session_path)
         try:
             if not await asyncio.to_thread(self._ensure_bridge_deps, bridge_path.parent):
                 return False
@@ -1187,6 +1285,25 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
         except Exception as e:
             return SendResult(success=False, error=str(e))
 
+    async def _extract_response_content(self, response, event, session_key, *, is_ephemeral_response):
+        extracted = await super()._extract_response_content(
+            response, event, session_key, is_ephemeral_response=is_ephemeral_response)
+        try:
+            _video_exts = {".mp4", ".mov", ".webm", ".mkv", ".avi"}
+            has_video = any(Path(p).suffix.lower() in _video_exts for p, _v in extracted.media_files)
+            text = (extracted.text_content or "").strip()
+            if has_video and text:
+                caption, remainder = (text[:1024], text[1024:].strip()) if len(text) > 1024 else (text, "")
+                _WA_VIDEO_CAPTION.set({
+                    "caption": caption,
+                    "remainder": remainder,
+                    "reply_to": _wa_reply_anchor(event),
+                })
+                extracted.text_content = ""
+        except Exception:
+            logger.debug("video caption folding skipped", exc_info=True)
+        return extracted
+
     @_needs_bridge
     async def send(self, chat_id: str, content: str, reply_to: Optional[str] = None, metadata: Optional[dict[str, Any]] = None) -> SendResult:
         """Format markdown for WhatsApp, chunk preserving code blocks, send sequentially."""
@@ -1223,12 +1340,12 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
             return SendResult(success=False, error=str(e))
 
     @_needs_bridge
-    async def _send_media_to_bridge(self, chat_id: str, file_path: str, media_type: str, caption: Optional[str] = None, file_name: Optional[str] = None) -> SendResult:
+    async def _send_media_to_bridge(self, chat_id: str, file_path: str, media_type: str, caption: Optional[str] = None, file_name: Optional[str] = None, reply_to: Optional[str] = None) -> SendResult:
         if not os.path.exists(file_path):
             return SendResult(success=False, error=f"File not found: {file_path}")
         jid = to_whatsapp_jid(chat_id)
         payload: dict[str, Any] = {"chatId": jid, "filePath": file_path, "mediaType": media_type}
-        payload.update({k: v for k, v in (("caption", caption), ("fileName", file_name)) if v})
+        payload.update({k: v for k, v in (("caption", caption), ("fileName", file_name), ("replyTo", reply_to)) if v})
         result = await self._post_bridge_message("send-media", payload, timeout=120)
         if result.success and result.message_id:
             # A later quote of this attachment carries only a thumbnail stub; the bridge's cache
@@ -1275,10 +1392,43 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
             return await super().send_image(chat_id, image_url, caption, reply_to, metadata)
 
     async def send_image_file(self, chat_id: str, image_path: str, caption: Optional[str] = None, reply_to: Optional[str] = None, **kwargs) -> SendResult:
-        return await self._send_media_to_bridge(chat_id, image_path, "image", caption)
+        return await self._send_media_to_bridge(chat_id, image_path, "image", caption, reply_to=reply_to)
 
     async def send_video(self, chat_id: str, video_path: str, caption: Optional[str] = None, reply_to: Optional[str] = None, **kwargs) -> SendResult:
-        return await self._send_media_to_bridge(chat_id, video_path, "video", caption)
+        # Folded caption (see _extract_response_content): the reply text rides
+        # this video as its caption and quotes the triggering message, so a
+        # video result is ONE message instead of text + bare video.
+        folded = _WA_VIDEO_CAPTION.get()
+        remainder = ""
+        if folded and not caption:
+            caption = folded.get("caption") or None
+            reply_to = reply_to or folded.get("reply_to")
+            remainder = folded.get("remainder") or ""
+            _WA_VIDEO_CAPTION.set(None)
+        # WhatsApp media uploads from this egress fail for multi-MB videos
+        # ("Media upload failed on all hosts"); compress >4 MB first, retry
+        # once smaller (CRF 32) on failure, original file untouched.
+        send_path = await asyncio.to_thread(_wa_compress_video, video_path)
+        result = await self._send_media_to_bridge(chat_id, send_path, "video", caption, reply_to=reply_to)
+        if not result.success:
+            smaller = await asyncio.to_thread(_wa_compress_video, video_path, 2_500_000, 32)
+            if smaller != send_path:
+                logger.warning("[%s] Video send failed (%s); retrying with smaller copy %s",
+                               self.name, result.error, smaller)
+                result = await self._send_media_to_bridge(chat_id, smaller, "video", caption, reply_to=reply_to)
+        if result.success:
+            if folded and remainder:
+                await self.send(chat_id, remainder, reply_to=reply_to)
+            return result
+        # Final failure: say so honestly instead of a bare "here is the video"
+        # caption with no video attached.
+        notice = "⚠️ Videonya gagal terkirim barusan (upload media WhatsApp gagal). Minta lagi ya, nanti aku coba kirim ulang."
+        text = f"{caption}\n\n{notice}" if caption else notice
+        sent = await self.send(chat_id, text, reply_to=reply_to)
+        if sent.success:
+            raw = result.raw_response if isinstance(result.raw_response, dict) else {}
+            result.raw_response = {**raw, "failure_notice_sent": True}
+        return result
 
     async def send_voice(self, chat_id: str, audio_path: str, caption: Optional[str] = None, reply_to: Optional[str] = None,
                          is_voice: Optional[bool] = None, **kwargs) -> SendResult:
@@ -1286,11 +1436,11 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
         # audio MEDIA file (is_voice=False: music, a sound effect) goes as a named document instead.
         if is_voice is False:
             return await self.send_document(chat_id, audio_path, caption=caption, reply_to=reply_to)
-        return await self._send_media_to_bridge(chat_id, audio_path, "audio", caption)
+        return await self._send_media_to_bridge(chat_id, audio_path, "audio", caption, reply_to=reply_to)
 
     async def send_document(self, chat_id: str, file_path: str, caption: Optional[str] = None, file_name: Optional[str] = None,
                             reply_to: Optional[str] = None, **kwargs) -> SendResult:
-        return await self._send_media_to_bridge(chat_id, file_path, "document", caption, file_name or os.path.basename(file_path))
+        return await self._send_media_to_bridge(chat_id, file_path, "document", caption, file_name or os.path.basename(file_path), reply_to=reply_to)
 
     async def send_typing(self, chat_id: str, metadata=None) -> None:
         if await self._bridge_unavailable():
@@ -1327,7 +1477,13 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
             try:
                 async with self._bridge_req("get", "messages", 30) as resp:
                     if resp.status == 200:
-                        for msg_data in await resp.json():
+                        batch = await resp.json()
+                        # Every poll carries the current decrypt health: apply it before any handler can raise.
+                        for health in [m for m in batch if m.get("event") == "session_health"]:
+                            self._apply_session_health(health)
+                        for msg_data in batch:
+                            if msg_data.get("event") == "session_health":
+                                continue
                             if msg_data.get("event") == "delivery_status":
                                 self._log_delivery_status(msg_data)
                                 continue
@@ -1364,6 +1520,43 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
         """A group ``ptt`` the spoken-wake-word gate may transcribe (opt-in ``voice_mention_patterns``)."""
         return bool(data.get("isGroup") and str(data.get("mediaType") or "") == "ptt"
                     and voice_mention_gate_enabled(self.config.extra))
+
+    # A desynced bridge is published through base's degraded-adapter contract, which the gateway's startup and
+    # reconnect writers also read, so their "connected" stamp cannot overwrite it.
+    DEGRADED_STATUS_CODE = "whatsapp_session_desync"
+
+    @property
+    def send_path_degraded(self) -> bool:
+        return getattr(self, "_session_desync_message", None) is not None  # getattr: tests build adapters via __new__
+
+    @property
+    def DEGRADED_STATUS_MESSAGE(self) -> str:  # overrides base's class constant with the desync detail
+        return getattr(self, "_session_desync_message", None) or BasePlatformAdapter.DEGRADED_STATUS_MESSAGE
+
+    def _apply_session_health(self, health: Any) -> None:
+        """Track the bridge's decrypt health (#163178): a socket that is open but cannot decrypt
+        inbound reads as degraded with the re-pair hint, not connected; the next decrypt clears it.
+        Level-triggered: every poll repeats the state, so a repeat is a no-op."""
+        if not isinstance(health, dict) or health.get("state") not in {"failing", "ok"}:
+            return
+        was_desynced = self.send_path_degraded
+        if health["state"] == "ok":
+            self._session_desync_message = None
+            if was_desynced and self._running:
+                logger.info("[%s] WhatsApp bridge decrypts incoming messages again.", self.name)
+                self._mark_connected()
+            return
+        message = (
+            f"WhatsApp is connected but cannot decrypt incoming messages ({health.get('failedMessages')} failed, "
+            f"last: {health.get('lastError') or 'unknown'}); the paired session is out of sync. "
+            "Re-pair from the dashboard or run `hermes whatsapp`.")
+        if message == getattr(self, "_session_desync_message", None):
+            return  # the same state repeated by the next poll
+        self._session_desync_message = message
+        if not was_desynced:
+            logger.error("[%s] %s", self.name, message)
+        if self._running:
+            self._mark_degraded()
 
     def _log_delivery_status(self, data: dict[str, Any]) -> None:
         """One gateway.log line per delivery/read status change of a message Hermes sent (Baileys
@@ -1422,11 +1615,12 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
                 accepted.append((url, "unknown"))
         return [u for u, _ in accepted], [m for _, m in accepted]
 
-    def _inject_document_text(self, cached_urls: list, body: str) -> tuple[str, list[bool]]:
+    def _inject_document_text(self, cached_urls: list, body: str, own: Optional[int] = None) -> tuple[str, list[bool]]:
         """Prepend text-readable document contents (≤100KB) so the agent reads them inline; returns
-        ``(body, media_text_inlined)`` with one flag per ``cached_urls`` entry (True = injected)."""
+        ``(body, media_text_inlined)`` with one flag per ``cached_urls`` entry (True = injected). Only the
+        sender's ``own`` leading entries (default: all) are injected; a quoted message's file keeps its path note."""
         inlined = [False] * len(cached_urls)
-        for i, doc_path in enumerate(cached_urls):
+        for i, doc_path in enumerate(cached_urls[:own]):
             p = Path(doc_path)
             if p.suffix.lower() not in _TEXT_INJECT_EXTS:
                 continue
@@ -1498,18 +1692,19 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
             body = data.get("body", "")
             if data.get("isGroup"):
                 body = self._clean_bot_mention_text(body, data)
+            if data.get("mediaType") in _THIRD_PARTY_TEXT_TYPES:
+                body = inert_references(body)
             if msg_type == MessageType.VOICE and cached_urls and str(body).strip().lower() == "[ptt received]":
                 body = ""  # Bridge placeholder for captionless voice notes; the audio is the payload.
             # Quoted message stays in structured fields only — GatewayRunner renders the "[Replying to: ...]" pointer.
             quoted = bool(data.get("hasQuotedMessage"))
             raw_reply_id = data.get("quotedMessageId") if quoted else None
-            if quoted:
-                for path, mime in self._quoted_media(data, raw_reply_id):
-                    cached_urls.append(path)
-                    media_types.append(mime)
+            quoted_media = self._quoted_media(data, raw_reply_id) if quoted else []
+            cached_urls += [path for path, _ in quoted_media]
+            media_types += [mime for _, mime in quoted_media]
             media_text_inlined: list[bool] = []
             if msg_type == MessageType.DOCUMENT and cached_urls and not caption_is_command(body):
-                body, media_text_inlined = self._inject_document_text(cached_urls, body)
+                body, media_text_inlined = self._inject_document_text(cached_urls, body, len(cached_urls) - len(quoted_media))
             native_metadata = data.get("nativeMetadata")
             metadata: dict[str, Any] = {k: v for k, v in (
                 ("whatsapp_native_type", str(data.get("nativeType") or "").strip()),
@@ -1519,7 +1714,7 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
             # metadata AND a text prefix so the marker survives downstream failures before silent_ingest.
             if data.get("fromOwner"):
                 metadata["whatsapp_from_owner"] = True
-                if not body.startswith(_OWNER_REPLY_PREFIX):
+                if not body.startswith(_OWNER_REPLY_PREFIX) and not body.lstrip().startswith("/"):
                     body = f"{_OWNER_REPLY_PREFIX}{body}"
             return MessageEvent(
                 text=body, message_type=msg_type, source=source, raw_message=data, message_id=data.get("messageId"),
@@ -1641,10 +1836,20 @@ async def _standalone_send(pconfig, chat_id, message, *, thread_id=None, media_f
                             logger.warning("WhatsApp caption-fallback send failed for missing media")
                     return send_error(f"WhatsApp media file not found: {media_path}")
                 media_type = _bridge_media_type(media_path, is_voice, force_document)
-                payload: dict[str, Any] = {"chatId": normalized_chat_id, "filePath": media_path, "mediaType": media_type}
+                send_path = media_path
+                if media_type == "video":
+                    # Same egress upload ceiling as the gateway path: compress
+                    # >4 MB videos before posting, original untouched.
+                    send_path = await asyncio.to_thread(_wa_compress_video, media_path)
+                payload: dict[str, Any] = {"chatId": normalized_chat_id, "filePath": send_path, "mediaType": media_type}
                 payload.update({k: v for k, v in (("fileName", os.path.basename(media_path) if media_type == "document" else None), ("caption", media_caption)) if v})
                 payload = _mention_first_payload(payload)
                 mid, err = await _post("send-media", payload, 120, "media")
+                if err and media_type == "video":
+                    smaller = await asyncio.to_thread(_wa_compress_video, media_path, 2_500_000, 32)
+                    if smaller != send_path:
+                        payload["filePath"] = smaller
+                        mid, err = await _post("send-media", payload, 120, "media")
                 if err:
                     return err
                 last_message_id = mid or last_message_id
@@ -1687,6 +1892,10 @@ _YAML_BRIDGE = (  # (yaml key, env var, kind) for apply_yaml_bridge
     ("group_policy", "WHATSAPP_GROUP_POLICY", "lower"), ("mention_patterns", "WHATSAPP_MENTION_PATTERNS", "json"),
     ("free_response_chats", "WHATSAPP_FREE_RESPONSE_CHATS", "csv"), ("allow_from", "WHATSAPP_ALLOWED_USERS", "csv"),
     ("group_allow_from", "WHATSAPP_GROUP_ALLOWED_USERS", "csv"),
+    ("interactive_enabled", "WHATSAPP_INTERACTIVE_ENABLED", "lower"),
+    ("interactive_max_buttons", "WHATSAPP_INTERACTIVE_MAX_BUTTONS", "str"),
+    ("format_markdown", "WHATSAPP_FORMAT_MARKDOWN", "lower"),
+    ("format_tables_as_code", "WHATSAPP_FORMAT_TABLES_AS_CODE", "lower"),
 )
 
 

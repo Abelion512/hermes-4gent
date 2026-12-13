@@ -19,7 +19,7 @@
 import { backendScopeKey, type GatewayEvent, LOCAL_CONNECTION_ID, registryBackendScopeKey } from '@hermes/shared'
 import { atom, computed } from 'nanostores'
 
-import { setSessionOwnerResolver } from '@/api/client'
+import { ambientOwnerConnectionId, setSessionOwnerResolver } from '@/api/client'
 import { routeSessionId } from '@/app/routes'
 import type { ClientSessionState } from '@/app/types'
 import { findGroupOfPane } from '@/components/pane-shell/tree/model'
@@ -40,11 +40,14 @@ import { stableArray } from '@/lib/stable-array'
 import { readJson, writeJson } from '@/lib/storage'
 import type { SessionInfo } from '@/types/hermes'
 
+import { dropAgentSidebarPreferences, migrateAgentSidebarPreferences } from './agent-sidebar-preferences'
 import { dropQueuedLaunchPicksForProfile, migrateQueuedLaunchPicksForProfile } from './composer-queued-pick'
 import { dropStatusDrawersForProfile, migrateStatusDrawersForProfile } from './composer-status-drawer'
 import { registryConnectionKind } from './connection-registry-state'
 import { dropDesktopMetricsForProfile, migrateDesktopMetricsForProfile, recordDislike } from './desktop-metrics'
+import { clearDurableStatusState } from './durable-status-holds'
 import { dialedGatewayModeFor } from './gateway'
+import { dropPortalAgentProjects, rekeyPortalAgentProjects } from './portal-projects'
 import {
   adoptPendingRuntimeTabs,
   dropPreviewTabsForProfile,
@@ -56,8 +59,9 @@ import { forgetPendingRuntimeTabs } from './preview-ownership'
 import { dropPreviewArtifactsForProfile, migratePreviewArtifactsForProfile } from './preview-status'
 import { $activeGatewayProfile, normalizeProfileKey } from './profile'
 import { renameLocalOwnerRoute } from './profile-owner-rename'
-import { $projectTree } from './project-tree'
+import { $projectTree, allProjectTreeSessions } from './project-tree'
 import { clearAllProviderWaits, clearSessionProviderWait } from './provider-wait'
+import { matchesReconnectScope, type ReconcileBusyReconnectScope } from './reconnect-scope'
 import {
   $activeSessionId,
   $connection,
@@ -97,9 +101,20 @@ import {
   type SessionOwnerScope,
   type SessionProfileRoute
 } from './session-request-router'
-import { mergeSessionTile, ownerProfileKey, sameSessionOwner, tilesShareOwner } from './session-tile-identity'
-import { orderTilesByTree } from './session-tile-order'
-import { ackStoredSessionId, isMessagingCompletion, markSessionUnreadFinished } from './session-unread'
+import {
+  mergeSessionTile,
+  ownerProfileKey,
+  parseTileList,
+  sameSessionOwner,
+  type StoredTile,
+  tilesShareOwner,
+  tileWorkspaceMode,
+  toStoredTile
+} from './session-tile-identity'
+import { nextWorkspaceSession, orderTilesByTree } from './session-tile-order'
+import { flushSettledTranscriptTail } from './session-transcript-tail-flush'
+import { ackSessionWithOwnerHints, isMessagingCompletion, markSessionUnreadFinished } from './session-unread'
+import { $sessionListSpansProfiles } from './shell-policy'
 import { migrateTranscriptTailsForProfile } from './transcript-tail-cache'
 import { isBrowserWindow, isSecondaryWindow } from './windows'
 
@@ -344,6 +359,126 @@ export function setSessionStalled(storedSessionId: string | null | undefined, st
 // suspect. Eight minutes was the other failure — longer than a user is willing
 // to sit and wonder, so the hint arrived after they had already given up on it.
 export const SESSION_WATCHDOG_TIMEOUT_MS = 5 * 60 * 1000
+/** Bounded probe cadence while a session claims busy (see armBusySettleWatch). */
+export const BUSY_SETTLE_POLL_MS = 15_000
+/** Hard ceiling for that probe: an older busy claim is left to the watchdog. */
+export const BUSY_SETTLE_MAX_MS = 10 * 60 * 1000
+
+/** What one probe answer means for a busy claim. An `ended` verdict settles
+ *  whenever it lands, including at the ceiling: that late answer is exactly the
+ *  stale claim this probe exists to clear. Only a turn the backend still reports,
+ *  or one it cannot answer for, runs out at the ceiling. */
+export function busySettleAction(verdict: LiveTurnVerdict, elapsedMs: number): 'settle' | 'keep' | 'expire' {
+  if (verdict === 'ended') {
+    return 'settle'
+  }
+
+  return elapsedMs >= BUSY_SETTLE_MAX_MS ? 'expire' : 'keep'
+}
+
+interface BusySettleWatch {
+  /** Answers from a stopped or replaced watch are dropped: a new busy claim arms
+   *  its own window, and a dropped runtime owns none. */
+  generation: object
+  startedAt: number
+  timer: ReturnType<typeof setInterval> | null
+  /** The turn this watch was armed for; a newer turn is not its to settle. */
+  turnStartedAt: number | null
+}
+
+const busySettleWatches = new Map<string, BusySettleWatch>()
+
+/**
+ * A bounded probe for the claims the event-silence path is not watching.
+ *
+ * A busy claim normally gets a silence window from `noteSessionEvent`, and that
+ * path already asks the backend and settles a turn it reports as gone. A claim
+ * that arrives without any event behind it — a wiring-cache write, a re-home —
+ * gets no such window, so nothing would ever question it and the 5-minute
+ * watchdog only shows a hint. While one of those claims is live, ask
+ * `session.active_list` every BUSY_SETTLE_POLL_MS and settle it through the same
+ * `settleEndedLiveTurn`/`recoverEndedLiveTurn` pair. Armed once per busy edge
+ * (not per publish), so the ceiling measures ONE claim; a claim the silence path
+ * is already watching is left to it, so no window ever costs two requests.
+ */
+export function armBusySettleWatch(runtimeId: string): void {
+  stopBusySettleWatch(runtimeId)
+
+  const current = $sessionStates.get()[runtimeId]
+  const watch: BusySettleWatch = {
+    generation: {},
+    startedAt: performance.now(),
+    timer: null,
+    turnStartedAt: current?.turnStartedAt ?? null
+  }
+
+  watch.timer = setInterval(() => void probeBusySettle(runtimeId, watch), BUSY_SETTLE_POLL_MS)
+  busySettleWatches.set(runtimeId, watch)
+}
+
+async function probeBusySettle(runtimeId: string, watch: BusySettleWatch): Promise<void> {
+  // A turn waiting on the user is not a stale claim: the same predicate the
+  // silence path uses decides whether anything is awaited at all.
+  if (!isLiveTurnAwaitingEvents($sessionStates.get()[runtimeId])) {
+    return
+  }
+
+  // The event-silence probe already asks the same question while it is armed;
+  // this probe exists for the claim that never goes quiet, so it stays out of
+  // the silence path's way and adds no second request per window.
+  if (sessionEventSilenceTimers.has(runtimeId)) {
+    return
+  }
+
+  const verdict = await checkLiveTurn(runtimeId)
+
+  // Stopped, expired or replaced while this answer was in flight.
+  if (busySettleWatches.get(runtimeId) !== watch) {
+    return
+  }
+
+  const action = busySettleAction(verdict, performance.now() - watch.startedAt)
+
+  if (action === 'keep') {
+    return
+  }
+
+  stopBusySettleWatch(runtimeId)
+
+  if (action !== 'settle') {
+    return
+  }
+
+  const current = $sessionStates.get()[runtimeId]
+
+  // A newer turn on this runtime owns the claim now: its own publish, or its own
+  // watch, settles it — not an answer about the turn that already ended.
+  if (!current?.busy) {
+    return
+  }
+
+  if (watch.turnStartedAt !== null && current.turnStartedAt !== watch.turnStartedAt) {
+    return
+  }
+
+  settleEndedLiveTurn(runtimeId)
+  await recoverEndedLiveTurn(runtimeId)
+}
+
+export function stopBusySettleWatch(runtimeId: string): void {
+  const watch = busySettleWatches.get(runtimeId)
+
+  if (watch === undefined) {
+    return
+  }
+
+  if (watch.timer !== null) {
+    clearInterval(watch.timer)
+  }
+
+  busySettleWatches.delete(runtimeId)
+}
+
 // A live turn that goes this long without a session event is checked against
 // its backend. Silence alone proves nothing: a foreground tool emits nothing
 // between tool.start and tool.complete, a local model can prefill for minutes,
@@ -772,8 +907,15 @@ function handleTransition(previous: ClientSessionState | null, next: ClientSessi
   if (next.busy) {
     setSessionStalled(next.storedSessionId, false)
     armWatchdog(runtimeId)
+
+    // One probe window per busy claim: a publish inside the same turn keeps the
+    // window it already has, so the ceiling cannot be renewed by stream traffic.
+    if (!previous?.busy) {
+      armBusySettleWatch(runtimeId)
+    }
   } else {
     clearWatchdog(runtimeId)
+    stopBusySettleWatch(runtimeId)
 
     if (!isLiveTurnAwaitingEvents(next)) {
       clearEventSilence(runtimeId)
@@ -961,11 +1103,12 @@ export function releaseSessionTranscript(runtimeId: string, state?: ClientSessio
   if (!retained) {
     return
   }
-
-  const lightweight =
-    Array.isArray(retained.messages) && retained.messages.length === 0 ? retained : { ...retained, messages: [] }
-
-  $sessionStates.set({ ...current, [runtimeId]: lightweight })
+  flushSettledTranscriptTail(retained, runtimeSessionOwner(runtimeId), sessionNeedsInput(retained, runtimeId))
+  $sessionStates.set({
+    ...current,
+    [runtimeId]:
+      Array.isArray(retained.messages) && retained.messages.length === 0 ? retained : { ...retained, messages: [] }
+  })
 }
 
 export function dropSessionState(runtimeId: string) {
@@ -974,6 +1117,7 @@ export function dropSessionState(runtimeId: string) {
   // a just-finished session's row survives merge eviction even if its tile or
   // cached runtime is dropped in the meantime.
   clearWatchdog(runtimeId)
+  stopBusySettleWatch(runtimeId)
   clearEventSilence(runtimeId)
   clearSessionProviderWait(runtimeId)
   sessionScopeByRuntimeId.delete(runtimeId)
@@ -1009,6 +1153,14 @@ export function clearAllSessionStates() {
   }
 
   sessionEventSilenceTimers.clear()
+
+  for (const watch of busySettleWatches.values()) {
+    if (watch.timer !== null) {
+      clearInterval(watch.timer)
+    }
+  }
+
+  busySettleWatches.clear()
   silentTurnChecks.clear()
   settledExpiry.clear()
   unconfirmedReconnectSettles.clear()
@@ -1018,6 +1170,7 @@ export function clearAllSessionStates() {
   forgetPendingRuntimeTabs()
   $stalledSessionIds.set([])
   $sessionStates.set({})
+  clearDurableStatusState()
 }
 
 /** Downgrade cached busy/awaiting states after a gateway reconnect.
@@ -1058,15 +1211,12 @@ export function clearAllSessionStates() {
  *  wiring mounted). A PRIMARY reconcile also clears the focused draft
  *  latches, which outlive the state they mirrored; a scoped one leaves them
  *  alone — a background socket says nothing about the primary composer. */
-export function reconcileBusyStatesOnReconnect(scope?: string) {
+export function reconcileBusyStatesOnReconnect(scope?: ReconcileBusyReconnectScope) {
   const states = $sessionStates.get()
   const focusedRuntimeId = $activeSessionId.get()
   let retiredFocusedTurn = false
-
-  // Only the primary socket has a confirm producer for a parked completion
-  // (the active profile's `session.active_list` poll); a scoped reconcile
-  // lights the dot immediately — see handleTransition.
-  deferringReconcileUnread = scope === undefined
+  const isPrimary = scope === undefined || typeof scope !== 'string'
+  deferringReconcileUnread = isPrimary
 
   try {
     for (const [runtimeId, state] of Object.entries(states)) {
@@ -1074,9 +1224,7 @@ export function reconcileBusyStatesOnReconnect(scope?: string) {
         continue
       }
 
-      const recorded = sessionScopeByRuntimeId.get(runtimeId)
-
-      if (scope === undefined ? recorded !== undefined : recorded !== scope) {
+      if (!matchesReconnectScope(sessionScopeByRuntimeId.get(runtimeId), scope, runtimeId === focusedRuntimeId)) {
         continue
       }
 
@@ -1085,31 +1233,21 @@ export function reconcileBusyStatesOnReconnect(scope?: string) {
       }
 
       sessionTileDelegate()?.retireBusyClaim?.(runtimeId)
-
-      // Re-read — the write path may have republished (and released) this entry.
       const published = $sessionStates.get()[runtimeId]
 
-      if (published?.busy || published?.awaitingResponse) {
-        publishSessionState(runtimeId, {
-          ...published,
-          awaitingResponse: false,
-          busy: false,
-          turnLive: false,
-          turnStartedAt: null
-        })
+      if (published && (published.busy || published.awaitingResponse || published.turnLive || published.turnStartedAt != null)) {
+        publishSessionState(runtimeId, { ...published, awaitingResponse: false, busy: false, turnLive: false, turnStartedAt: null })
       }
     }
   } finally {
     deferringReconcileUnread = false
   }
 
-  if (scope === undefined) {
+  if (isPrimary) {
     setBusy(false)
     setAwaitingResponse(false)
   }
 
-  // The global clock mirrors the focused session, whichever socket owns it.
-  // A reconnect for a different backend must not reset that session's timer.
   if (retiredFocusedTurn) {
     setTurnStartedAt(null)
   }
@@ -1257,80 +1395,6 @@ const TILES_KEY = 'hermes.desktop.sessionTiles.v2'
 const LEGACY_TILES_KEY = 'hermes.desktop.sessionTiles.v1'
 const BOTS_TILE_BUCKET = '__bots_workspace__'
 
-/** Persisted placement — `dir` + strip slot (`before`) + dock `anchor` so a
- *  restart / profile swap re-adopts tiles in the same order, not all stacked
- *  right of workspace. */
-type StoredTile = Pick<
-  SessionTile,
-  | 'anchor'
-  | 'before'
-  | 'dir'
-  | 'ownerProfile'
-  | 'ownerRoute'
-  | 'storedSessionId'
-  | 'workspaceMode'
-  | 'workspaceOwnerKey'
-  | 'workspaceTabTitle'
->
-
-const toStored = (t: SessionTile): StoredTile => ({
-  anchor: t.anchor,
-  before: t.before,
-  dir: t.dir,
-  ...(t.ownerProfile ? { ownerProfile: t.ownerProfile } : {}),
-  ...(t.ownerRoute ? { ownerRoute: t.ownerRoute } : {}),
-  storedSessionId: t.storedSessionId,
-  ...(t.workspaceMode ? { workspaceMode: t.workspaceMode } : {}),
-  ...(t.workspaceOwnerKey ? { workspaceOwnerKey: t.workspaceOwnerKey } : {}),
-  ...(t.workspaceTabTitle ? { workspaceTabTitle: t.workspaceTabTitle } : {})
-})
-
-function parseTileList(value: unknown): StoredTile[] {
-  return Array.isArray(value)
-    ? value
-        .filter((t): t is SessionTile => Boolean(t && typeof (t as SessionTile).storedSessionId === 'string'))
-        .map(t => {
-          const raw = t as SessionTile
-
-          return {
-            // #108679: a tile whose anchor is its OWN pane id is
-            // self-referential — the re-dock target can never exist (the
-            // pane is not in the tree at adoption time), so the dock falls
-            // through to an arbitrary same-placement neighbor instead of the
-            // recorded layout. Rewrite it to the workspace anchor at load,
-            // the same surface an anchorless tile re-docks against.
-            anchor:
-              typeof raw.anchor === 'string' && raw.anchor !== `${TILE_PANE_PREFIX}${raw.storedSessionId}`
-                ? raw.anchor
-                : undefined,
-            before: typeof raw.before === 'string' || raw.before === null ? raw.before : undefined,
-            dir: raw.dir,
-            ownerProfile: typeof raw.ownerProfile === 'string' ? normalizeProfileKey(raw.ownerProfile) : undefined,
-            ownerRoute:
-              raw.ownerRoute &&
-              typeof raw.ownerRoute.connectionId === 'string' &&
-              typeof raw.ownerRoute.profile === 'string'
-                ? {
-                    connectionId: raw.ownerRoute.connectionId,
-                    mode: raw.ownerRoute.mode,
-                    profile: raw.ownerRoute.profile,
-                    ...(typeof raw.ownerRoute.targetProfile === 'string'
-                      ? { targetProfile: raw.ownerRoute.targetProfile }
-                      : {})
-                  }
-                : undefined,
-            storedSessionId: raw.storedSessionId,
-            workspaceMode: raw.workspaceMode === 'bots' ? 'bots' : 'sessions',
-            workspaceOwnerKey:
-              raw.workspaceMode === 'bots' && typeof raw.workspaceOwnerKey === 'string'
-                ? raw.workspaceOwnerKey
-                : undefined,
-            workspaceTabTitle: typeof raw.workspaceTabTitle === 'string' ? raw.workspaceTabTitle : undefined
-          }
-        })
-    : []
-}
-
 function loadTilesByProfile(): Record<string, StoredTile[]> {
   const byProfile: Record<string, StoredTile[]> = Object.create(null)
   const parsed = readJson<unknown>(TILES_KEY)
@@ -1468,7 +1532,7 @@ function persistTiles() {
 }
 
 function saveTiles(tiles: SessionTile[]) {
-  const stored = tiles.map(toStored)
+  const stored = tiles.map(toStoredTile)
   const sessionTiles = stored.filter(tile => tile.workspaceMode !== 'bots')
   const botTiles = stored.filter(tile => tile.workspaceMode === 'bots')
 
@@ -1489,7 +1553,7 @@ function saveTiles(tiles: SessionTile[]) {
 }
 
 function saveTileBucket(bucket: string, tiles: SessionTile[]) {
-  const stored = tiles.map(toStored)
+  const stored = tiles.map(toStoredTile)
 
   if (stored.length > 0) {
     tilesByProfile[bucket] = stored
@@ -1528,10 +1592,6 @@ if (!isSecondaryWindow() && !isBrowserWindow()) {
 
 export function patchSessionTile(storedSessionId: string, patch: Partial<SessionTile>) {
   saveTiles($sessionTiles.get().map(t => (t.storedSessionId === storedSessionId ? { ...t, ...patch } : t)))
-}
-
-function tileWorkspaceMode(tile: SessionTile): WorkspaceMode {
-  return tile.workspaceMode ?? 'sessions'
 }
 
 function tileBelongsToMain(tile: SessionTile, selectedStoredSessionId: string, tileProfile = profileKey()): boolean {
@@ -1953,7 +2013,54 @@ export function isBotChatSession(sessionId: null | string | undefined): boolean 
   return Boolean(stored && $botChatSessionIds.get().has(stored))
 }
 
+/** Pane/runtime caches use bare stored IDs: never retarget an open surface to another gateway's
+ * same-ID session. Only the redesign's cross-profile list asks; classic opens as main does. A
+ * verdict only: the internal open paths refuse quietly, the user's open says why. */
+export function sessionOwnerOpenable(storedSessionId: string, owner?: SessionProfileRoute): boolean {
+  if (!owner?.connectionId || !$sessionListSpansProfiles.get()) {
+    return true
+  }
+
+  const tile = $sessionTiles.get().find(candidate => candidate.storedSessionId === storedSessionId)
+  const main = $selectedStoredSessionId.get() === storedSessionId
+
+  if (!tile && !main) {
+    return true
+  }
+
+  let current = tile
+    ? (tile.ownerRoute ?? runtimeSessionOwner(tile.runtimeId))
+    : runtimeSessionOwner($activeSessionId.get())
+
+  current ??= getSessionOwnerHint(storedSessionId)
+
+  if (!isSessionOwnerRoute(current)) {
+    const rows = ownerLookupSessionRows().filter(row => sessionMatchesStoredId(row, storedSessionId))
+    const owners = new Set(rows.map(row => JSON.stringify([row.connection_id || '', normalizeProfileKey(row.profile)])))
+
+    if (owners.size === 1) {
+      current = knownSessionOwner(rows, storedSessionId) ?? current
+    }
+  }
+
+  // A bare profile can retain the native-primary compatibility route, but it
+  // is not proof that a newly selected remote gateway owns this open surface.
+  const route =
+    typeof current === 'string'
+      ? { connectionId: ambientOwnerConnectionId() === 'local' ? 'local' : undefined, profile: current }
+      : current
+
+  return (
+    route?.connectionId === owner.connectionId &&
+    normalizeProfileKey(route.profile) === normalizeProfileKey(owner.profile)
+  )
+}
+
 export function setSessionTileWorkspaceScope(storedSessionId: string, scope: SessionTileWorkspaceScope): boolean {
+  if (!sessionOwnerOpenable(storedSessionId, scope.ownerRoute)) {
+    return false
+  }
+
   // Before the tile lookup: openSession routes every open through here, and a
   // bot chat usually has no tile to record the scope on.
   rememberBotChatScope(storedSessionId, scope)
@@ -2070,7 +2177,7 @@ export function resetTileRuntimeBindings(
   sessionTileDelegate()?.invalidateRuntimeBindings?.(preservedStoredIds)
 
   if (tiles.some(tile => tile.runtimeId && !preservedStoredIds.has(tile.storedSessionId))) {
-    $sessionTiles.set(tiles.map(tile => (preservedStoredIds.has(tile.storedSessionId) ? tile : toStored(tile))))
+    $sessionTiles.set(tiles.map(tile => (preservedStoredIds.has(tile.storedSessionId) ? tile : toStoredTile(tile))))
   }
 }
 
@@ -2107,7 +2214,7 @@ export function resetRouteOwnedTileRuntimeBindings(scope: RuntimeReconnectScope)
   sessionTileDelegate()?.dropRuntimeBindings?.(ownedStoredIds)
 
   if (tiles.some(tile => tile.runtimeId && ownedStoredIds.has(tile.storedSessionId))) {
-    $sessionTiles.set(tiles.map(tile => (ownedStoredIds.has(tile.storedSessionId) ? toStored(tile) : tile)))
+    $sessionTiles.set(tiles.map(tile => (ownedStoredIds.has(tile.storedSessionId) ? toStoredTile(tile) : tile)))
   }
 }
 
@@ -2140,8 +2247,8 @@ export interface SessionTileDelegate {
   archiveSession(storedSessionId: string): Promise<void>
   /** Branch a stored session into a new chat (the sidebar's branch). */
   branchSession(storedSessionId: string): Promise<void>
-  /** Branch a tile's live transcript through the clicked message. */
-  branchSessionAtMessage(storedSessionId: string, runtimeId: string, messageId: string): Promise<boolean>
+  /** Branch a tile's transcript through the clicked message (`row`: a history-page bubble's durable row). */
+  branchSessionAtMessage(storedId: string, runtimeId: string, messageId: string, row?: null | number): Promise<boolean>
   /** Delete a stored session (the sidebar's delete, incl. tile cleanup). */
   deleteSession(storedSessionId: string): Promise<void>
   /** Run a slash command against a tile's session (app-level effects, e.g. branch/handoff, act on the main surface). */
@@ -2237,6 +2344,10 @@ export function openSessionTile(
   before?: null | string,
   explicitScope?: SessionTileWorkspaceScope
 ) {
+  if (!sessionOwnerOpenable(storedSessionId, explicitScope?.ownerRoute)) {
+    return
+  }
+
   const tiles = $sessionTiles.get()
   const existing = tiles.find(t => t.storedSessionId === storedSessionId)
 
@@ -2255,13 +2366,9 @@ export function openSessionTile(
   const workspaceScope: SessionTileWorkspaceScope = explicitScope ??
     rememberedBotScope ?? { workspaceMode: existing?.workspaceMode ?? 'sessions' }
 
-  // Opening a session in a tab/tile is "reading" it — clear its unread dot
-  // exactly like main-thread resume does. Previously only
-  // setSelectedStoredSessionId cleared unread, so tile-opened sessions kept
-  // their green dot even while the user was reading them. Acks the persisted
-  // watermark/marker too so a later list refresh doesn't repaint it.
+  // Opening/moving a tile clears unread under its explicit or existing owner.
   markSessionRead(storedSessionId)
-  ackStoredSessionId(storedSessionId)
+  ackSessionWithOwnerHints(storedSessionId, explicitScope ?? existing ?? rememberedBotScope)
 
   const aliases = lineageAliases(storedSessionId, $sessions.get())
 
@@ -2306,6 +2413,10 @@ export function openSessionTile(
     setSessionTileWorkspaceScope(storedSessionId, explicitScope)
   }
 
+  moveSessionTile(storedSessionId, dir, dock, before)
+}
+
+function moveSessionTile(storedSessionId: string, dir: TileDock, dock?: string, before?: null | string) {
   // Already open: relocate the existing pane to the drop target (pane-mirror
   // only docks on first adoption, so a re-drag must move the tree pane itself).
   const tree = $layoutTree.get()
@@ -2318,46 +2429,8 @@ export function openSessionTile(
   }
 }
 
-/** ⌘W on the MAIN tab: the next session tab stacked WITH the workspace, to
- *  shift into main. Walks the workspace group's strip from the workspace tab
- *  outward (the tab after it first, then wrapping to the ones before), and
- *  returns the first session tile's stored id. Null when the workspace has no
- *  session tab stacked beside it (⌘W then stays the no-op it was). */
 export function nextSessionTileForWorkspace(): null | string {
-  const tree = $layoutTree.get()
-  const group = tree ? findGroupOfPane(tree, 'workspace') : null
-
-  if (!group) {
-    return null
-  }
-
-  const tiles = $sessionTiles.get()
-  const idx = group.panes.indexOf('workspace')
-  // After the workspace tab first, then the ones before it (nearest-out).
-  const ordered = [...group.panes.slice(idx + 1), ...group.panes.slice(0, idx).reverse()]
-
-  for (const paneId of ordered) {
-    if (paneId.startsWith(TILE_PANE_PREFIX)) {
-      const storedSessionId = paneId.slice(TILE_PANE_PREFIX.length)
-
-      if (tiles.some(t => t.storedSessionId === storedSessionId)) {
-        return storedSessionId
-      }
-    }
-  }
-
-  // Nothing stacked WITH main — but a session tile in another zone can still
-  // shift in. Without this, closing main in a side-by-side layout skipped
-  // promotion entirely and dropped to a fresh "New session" draft, which read
-  // as "closing a pane gave me a new session" (#88924). Promoting the tile
-  // also collapses its zone, so Close is how a multi-pane layout shrinks.
-  for (const tile of tiles) {
-    if (tree && findGroupOfPane(tree, `${TILE_PANE_PREFIX}${tile.storedSessionId}`)) {
-      return tile.storedSessionId
-    }
-  }
-
-  return null
+  return nextWorkspaceSession($layoutTree.get(), $sessionTiles.get())
 }
 
 /** If a session is already ON SCREEN — an open tile OR the one loaded in main —
@@ -2372,6 +2445,10 @@ export function focusOpenSession(
   storedSessionId: string,
   workspaceScope: SessionTileWorkspaceScope = { workspaceMode: 'sessions' }
 ): 'main' | 'tile' | null {
+  if (!sessionOwnerOpenable(storedSessionId, workspaceScope.ownerRoute)) {
+    return null
+  }
+
   // Compression rotates a conversation's tip id while tiles stay keyed by
   // whichever segment id they were opened with. An exact-id test right after
   // a rotation said "not open" for a conversation that IS on screen, and
@@ -2585,7 +2662,7 @@ export function closeSessionTile(storedSessionId: string) {
     const group = tree ? findGroupOfPane(tree, paneId) : null
     const siblings = group?.panes.filter(id => id !== paneId) ?? []
     closedStack().push({
-      ...toStored(tile),
+      ...toStoredTile(tile),
       ...(group && siblings.length
         ? {
             anchor: siblings[0],
@@ -2686,6 +2763,12 @@ export function dropTilesForProfile(
   // connection scope so deletion cannot erase same-named local tabs instead.
   const ambientConnection = tileConnectionId || LOCAL_CONNECTION_ID
   const removedScope = backendScopeKey(route ? routeConnection : ambientConnection, routeProfile || name)
+  const droppedOwner = {
+    connectionId: route ? routeConnection || null : ambientConnection,
+    profile: routeTarget || routeProfile || name
+  }
+  dropAgentSidebarPreferences(droppedOwner)
+  dropPortalAgentProjects(droppedOwner)
   dropDesktopMetricsForProfile(name, (route ? routeConnection : ambientConnection) || LOCAL_CONNECTION_ID)
 
   const ownerMatches = (owner: SessionProfileRoute | undefined): boolean => {
@@ -2756,10 +2839,17 @@ export function dropTilesForProfile(
   }
 
   persistTiles()
-  // The rail is a profile-keyed family too (a later same-named profile must not inherit the tabs).
+  dropProfileKeyedFamilies(name, route)
+}
+
+/** The other profile-keyed families a deleted profile leaves behind: a later same-named profile must
+ *  not inherit its browser tabs, browser prefs or queued launch picks. */
+function dropProfileKeyedFamilies(name: string, route?: { connectionId?: string }): void {
+  const connection = String(route?.connectionId ?? '').trim()
+
   // F4: the cookie jar lives in LOCAL userData — clear it only for a LOCAL delete, never a remote one.
-  dropPreviewTabsForProfile(name, (String(route?.connectionId ?? '').trim() || LOCAL_CONNECTION_ID) === LOCAL_CONNECTION_ID)
-  dropBrowserProfilePrefs(name, route?.connectionId?.trim() || undefined)
+  dropPreviewTabsForProfile(name, (connection || LOCAL_CONNECTION_ID) === LOCAL_CONNECTION_ID)
+  dropBrowserProfilePrefs(name, connection || undefined)
   dropQueuedLaunchPicksForProfile(name, route ? (route.connectionId ?? '') : undefined)
 }
 
@@ -2818,6 +2908,10 @@ export async function migrateTilesForProfile(oldProfile: string, newProfile: str
   // the renamed profile opens with an empty rail and the old name keeps them.
   migratePreviewTabsForProfile(from, to)
   migrateBrowserProfilePrefs(from, to)
+  migrateAgentSidebarPreferences({ connectionId: null, profile: from }, to)
+  // Redesign projects live under the same agent key: a rename carries them, or the
+  // renamed profile opens with an empty project list while the old name keeps them.
+  rekeyPortalAgentProjects({ connectionId: null, profile: from }, { connectionId: null, profile: to })
   migrateQueuedLaunchPicksForProfile(from, to)
 }
 
@@ -2890,17 +2984,17 @@ export const $focusedSessionState = computed([$focusedRuntimeId, $sessionStates]
  *  unlisted-draft/hidden stubs) and the project tree (a tile's session is
  *  often older than the paginated recents page, so the tree is the only
  *  loaded copy). Never a by-id fetch — a computed must stay synchronous. */
-function focusedSessionRow(storedSessionId: string): SessionInfo | undefined {
+export function loadedSessionRow(storedSessionId: string): SessionInfo | undefined {
   return (
     ownerLookupSessionRows().find(s => sessionMatchesStoredId(s, storedSessionId)) ??
-    $projectTree
-      .get()
-      .flatMap(project => [
-        ...(project.previewSessions ?? []),
-        ...project.repos.flatMap(repo => repo.groups.flatMap(group => group.sessions))
-      ])
-      .find(s => sessionMatchesStoredId(s, storedSessionId))
+    allProjectTreeSessions().find(s => sessionMatchesStoredId(s, storedSessionId))
   )
+}
+
+/** A chat's workspace folder: `liveCwd` (its runtime state's), else its loaded row's; '' when
+ *  neither knows it. Review's per-chat origin and `$focusedWorkspaceCwd` share this lookup. */
+export function storedSessionCwd(storedSessionId: string, liveCwd: string | undefined): string {
+  return (liveCwd || loadedSessionRow(storedSessionId)?.cwd || '').trim()
 }
 
 /** The workspace CWD of the currently focused session (the focused tile's cwd,
@@ -2915,7 +3009,7 @@ export const $focusedWorkspaceCwd = computed(
     $workspaceCwdOwner,
     $unlistedSessionOwnerRows,
     $projectTree,
-    // focusedSessionRow reads the cron/messaging slices through the owner
+    // loadedSessionRow reads the cron/messaging slices through the owner
     // lookup; listing them keeps a cron/messaging row landing reactive without
     // reading them eagerly in the computed body.
     $cronSessions,
@@ -2925,21 +3019,14 @@ export const $focusedWorkspaceCwd = computed(
     focusedStoredId,
     selectedStoredId,
     focusedSessionState,
-    sessions: readonly SessionInfo[],
+    _sessions: readonly SessionInfo[],
     currentCwd,
     workspaceCwdOwner
   ) => {
     const isTile = Boolean(focusedStoredId && focusedStoredId !== selectedStoredId)
 
     if (isTile && focusedStoredId) {
-      const tileCwd = (
-        focusedSessionState?.cwd ||
-        sessions.find(s => sessionMatchesStoredId(s, focusedStoredId))?.cwd ||
-        focusedSessionRow(focusedStoredId)?.cwd ||
-        ''
-      ).trim()
-
-      return tileCwd
+      return storedSessionCwd(focusedStoredId, focusedSessionState?.cwd)
     }
 
     const hasPrimaryWorkspace = Boolean(currentCwd) && (workspaceCwdOwner ?? null) === (selectedStoredId ?? null)
@@ -2948,20 +3035,7 @@ export const $focusedWorkspaceCwd = computed(
       return currentCwd.trim()
     }
 
-    if (selectedStoredId) {
-      const fallbackCwd = (
-        focusedSessionState?.cwd ||
-        sessions.find(s => sessionMatchesStoredId(s, selectedStoredId))?.cwd ||
-        focusedSessionRow(selectedStoredId)?.cwd ||
-        ''
-      ).trim()
-
-      if (fallbackCwd) {
-        return fallbackCwd
-      }
-    }
-
-    return ''
+    return selectedStoredId ? storedSessionCwd(selectedStoredId, focusedSessionState?.cwd) : ''
   }
 )
 
@@ -2983,17 +3057,14 @@ function stampTileSessionFocus(focused: null | string) {
   }
 }
 
-// Bringing a finished session to the front clears its green dot. Keyed on the
-// FOCUSED session, not the selected one: a tile is never $selectedStoredSessionId,
-// and a tile tab click goes through activateTreePane rather than focusOpenSession,
-// so this is the one hook that catches every way a tile reaches the front.
-// Clears the whole conversation family (markSessionRead) AND acks the
-// persisted watermark/marker (ackStoredSessionId) so the next list refresh
-// doesn't repaint the dot the user just cleared by looking at it.
+// Focusing a tile/session clears unread under its known tile/session owner.
 $focusedStoredSessionId.listen(focused => {
   if (focused) {
     markSessionRead(focused)
-    ackStoredSessionId(focused)
+    ackSessionWithOwnerHints(
+      focused,
+      $sessionTiles.get().find(item => item.storedSessionId === focused)
+    )
   }
 
   stampTileSessionFocus(focused)

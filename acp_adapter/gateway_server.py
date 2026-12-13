@@ -19,6 +19,18 @@ from hermes_constants import get_hermes_home
 from acp_adapter.gateway_reply import GatewayReplyMixin, _text
 from acp_adapter.session import _translate_acp_cwd, _normalize_cwd_for_compare
 
+# session.resume is the one RPC the desktop client gives a longer deadline
+# (SESSION_RESUME_TIMEOUT_MS in apps/desktop/src/api/client.ts).
+SLOW_SESSION_RESUME_MS = 5_000
+#: One warning per session per window: a single open adopts, resumes and retries, and each of those
+#: would otherwise stack its own WARNING for the same cold start.
+SLOW_RESUME_WARN_WINDOW_S = 60.0
+
+
+def _resume_clock() -> float:
+    """Seconds on the running loop's clock. A module function so tests drive elapsed time."""
+    return asyncio.get_running_loop().time()
+
 logger = logging.getLogger(__name__)
 
 
@@ -332,6 +344,32 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
             # Boundary: a detached editor or a refused read is not the attach's failure.
             logger.debug("ACP post-attach notices for %s not delivered", session_id, exc_info=True)
 
+    async def _resume_rpc(self, client, session_id, **params):
+        """Run session.resume, logging once per window when the gateway call is slow."""
+        started = _resume_clock()
+        try:
+            return await client.rpc("session.resume", session_id=session_id, **params)
+        finally:
+            elapsed_ms = int((_resume_clock() - started) * 1000)
+            if elapsed_ms >= SLOW_SESSION_RESUME_MS:
+                self._note_slow_resume(session_id, elapsed_ms)
+
+    def _note_slow_resume(self, session_id, elapsed_ms: int) -> None:
+        """One WARNING per session per window, so one cold open does not stack several."""
+        now = _resume_clock()
+        warned = getattr(self, "_slow_resume_warned", None)
+        if warned is None:
+            warned = self._slow_resume_warned = {}
+        last = warned.get(session_id)
+        if last is not None and now - last < SLOW_RESUME_WARN_WINDOW_S:
+            return
+        warned[session_id] = now
+        logger.warning(
+            "slow session.resume: session_id=%s elapsed_ms=%d",
+            session_id,
+            elapsed_ms,
+        )
+
     async def _attach_info(self, client, session_id):
         """``session.info`` for a session to attach. A thread main's in-process server wrote has no
         gateway policy yet; ``session.resume`` is the verb that adopts it (``LEGACY_LOCAL_SOURCES``)."""
@@ -341,7 +379,7 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
         except GatewayRPCError as exc:
             if str(exc) != "not_found":
                 raise
-        adopted = await client.rpc("session.resume", session_id=session_id)
+        adopted = await self._resume_rpc(client, session_id)
         await client.rpc("session.detach", session_id=session_id, subscription_id=adopted["subscription_id"])
         return await client.rpc("session.info", session_id=session_id)
 
@@ -370,14 +408,14 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
                 raise GatewayClientError("acp_mcp_policy_unavailable")
             resume_params['editor'] = {'mcp_servers': [s.model_dump(by_alias=True) for s in mcp_servers]}
         try:
-            snapshot = await client.rpc("session.resume", session_id=session_id, **resume_params)
+            snapshot = await self._resume_rpc(client, session_id, **resume_params)
         except GatewayRPCError as exc:
             if str(exc) != "acp_mcp_policy_conflict":
                 raise
             # The editor's MCP config changed: the owner re-binds the session's servers (control
             # capability, idle only), as the workspace move above, instead of refusing the thread.
             await self._rebind_editor_mcp(client, session_id, resume_params['editor'])
-            snapshot = await client.rpc("session.resume", session_id=session_id, **resume_params)
+            snapshot = await self._resume_rpc(client, session_id, **resume_params)
         await self._adopt(session_id, snapshot)
         if 'editor' in resume_params:
             self._editor_mcp[session_id] = resume_params['editor']
@@ -559,8 +597,7 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
             options = [PermissionOption(option_id="allow_once", kind="allow_once",
                                         name=t("cli.model.choice_switch_anyway")),
                        PermissionOption(option_id="deny", kind="reject_once", name=t("cli.model.choice_cancel"))]
-            response = await self._conn.request_permission(session_id=self._editor_id(session_id),
-                                                           tool_call=tool_call, options=options)
+            response = await self._ask_card(self._editor_id(session_id), tool_call, options)
             return isinstance(response.outcome, AllowedOutcome) and response.outcome.option_id == "allow_once"
         return confirm
 
@@ -1138,6 +1175,18 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
             from acp_adapter.gateway_session_meta import title_update
             await self._conn.session_update(session_id=editor_id, update=title_update(title))
 
+    async def _ask_card(self, editor_id, tool_call, options):
+        """Raise a permission card and close it once it settles. A prompt answered elsewhere (another
+        viewer, the approval or clarify timeout) cancels this wait; the card then closes as ``failed``
+        too, or the editor keeps a pending card whose buttons answer a request already gone."""
+        try:
+            response = await self._conn.request_permission(session_id=editor_id, tool_call=tool_call, options=options)
+        except asyncio.CancelledError:
+            await self._close_card(editor_id, tool_call, options, None)
+            raise
+        await self._close_card(editor_id, tool_call, options, response)
+        return response
+
     def _permission(self, session_id, prompt):
         answer = {"approval": self._answer_permission, "clarify": self._answer_clarify}.get(prompt.get("kind"))
         if answer is None or self._conn is None:
@@ -1170,9 +1219,7 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
                     ELICITATION_METHOD, build_clarify_elicitation(editor_id, prompt)))
             else:
                 tool_call, options, answers = build_clarify_permission(prompt)
-                response = await self._conn.request_permission(
-                    session_id=editor_id, tool_call=tool_call, options=options)
-                await self._close_card(editor_id, tool_call, options, response)
+                response = await self._ask_card(editor_id, tool_call, options)
                 # A dismissed card (also what ACP answers for the editor's own Stop) is the Skip a
                 # form decline sends; only an unknown option id is no answer.
                 answer = (answers.get(response.outcome.option_id)
@@ -1203,9 +1250,7 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
                 tool_call = build_acp_edit_tool_call(EditProposal(**prompt['edit']))
             else:
                 tool_call = _build_permission_tool_call(prompt.get('command', ''), prompt.get('description', ''))
-            response = await self._conn.request_permission(session_id=self._editor_id(session_id),
-                tool_call=tool_call, options=options)
-            await self._close_card(self._editor_id(session_id), tool_call, options, response)
+            response = await self._ask_card(self._editor_id(session_id), tool_call, options)
             # Transport loss/cancel is not a denial: the canonical waiter belongs
             # to the execution and may still be answered by another viewer.
             if not isinstance(response.outcome, AllowedOutcome):

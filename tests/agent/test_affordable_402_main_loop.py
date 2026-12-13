@@ -18,6 +18,11 @@ import pytest
 from tests.e2e.core.history._helpers import NO_BACKGROUND_REVIEW, OFFLINE_CONFIG
 from tests.fakes.fake_llm_provider import Error, FakeLLMServer, Text, write_hermes_home
 
+# Auto-rotate walks the fallback chain on a billing 402 (#49769's neighbour, its own suite). This
+# scenario is about the clamp's single retry, so it pins rotation off: with it on, the second 402
+# activates a fallback candidate and adds an attempt that has nothing to do with the clamp.
+NO_AUTO_ROTATE = "fallback:\n  auto_rotate: false\n"
+
 _CREDIT_LIMITED_402 = (
     "This request requires more credits, or fewer max_tokens. You requested up to 65536 tokens, "
     "but can only afford 56272. To increase, visit https://openrouter.ai/settings/credits and add more credits"
@@ -29,7 +34,7 @@ def _turn(script):
 
     home = Path(os.environ["HERMES_HOME"])
     with FakeLLMServer(script) as srv:
-        write_hermes_home(home, srv.base_url, extra_config=OFFLINE_CONFIG + NO_BACKGROUND_REVIEW)
+        write_hermes_home(home, srv.base_url, extra_config=OFFLINE_CONFIG + NO_BACKGROUND_REVIEW + NO_AUTO_ROTATE)
         agent = AIAgent(provider="custom", base_url=srv.base_url, api_key="sk-fake", model="fake-model",
                         session_id="affordable-402", quiet_mode=True, platform="cli", skip_memory=True,
                         max_tokens=65536)

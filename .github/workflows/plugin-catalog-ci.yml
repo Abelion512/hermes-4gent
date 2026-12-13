@@ -20,10 +20,16 @@ permissions:
 
 jobs:
   structural:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }}
     timeout-minutes: 10
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+        if: ${{ !(github.event_name == 'pull_request' || github.event_name == 'push') }}
+        with:
+          persist-credentials: false # this job is read-only
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') }}
         with:
           persist-credentials: false # this job is read-only
 
@@ -44,10 +50,26 @@ jobs:
           python3 scripts/validate_plugin_catalog.py plugin-catalog/
 
   pinned-source-validate:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    # Cross-repo entry PRs only: the data-only rule guards against contributor
+    # PRs neutering the gate. Same-repo branches are maintainer-authored (only
+    # members can push them), and fork-wide sync PRs legitimately touch code
+    # and catalog together, so the gate would fail every sync by construction.
+    if: github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }}
     timeout-minutes: 30
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+        if: ${{ !(github.event_name == 'pull_request' || github.event_name == 'push') }}
+        with:
+          # Full commit graph + tags, blobs on demand: the diff below needs the
+          # merge commit's first parent, and Hermes resolves its own version
+          # from the release tags merged into HEAD. A shallow checkout reports
+          # "unknown", which plugins checking the host version reject (omh).
+          fetch-depth: 0
+          filter: blob:none
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') }}
         with:
           # Full commit graph + tags, blobs on demand: the diff below needs the
           # merge commit's first parent, and Hermes resolves its own version

@@ -17,10 +17,12 @@ from datetime import datetime, timezone, UTC
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
+from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from hermes_cli.config import redact_key
+from hermes_cli.config_backend import ConfigBackendUnavailable, require_file_tooling
 from hermes_cli.web_deps import late
 from hermes_cli.web_server_files import _path_is_under
 from hermes_cli.web_server_gateway import _restart_gateway_after
@@ -137,18 +139,27 @@ async def clear_pending_pairing(profile: Optional[str] = None):
 # hot-reloads it. Per-route HMAC secrets are redacted on read, surfaced once on create.
 
 
-def _webhook_route_summary(name: str, route: dict[str, Any], base_url: str) -> dict[str, Any]:
+def _webhook_route_summary(
+    name: str, route: dict[str, Any], base_url: str, *, gateway_managed: bool = False,
+) -> dict[str, Any]:
+    """Describe a webhook destination without exporting expanded gateway templates."""
+    from hermes_cli.webhook import _route_url
+
     return {
         "name": name,
-        "description": route.get("description", ""),
+        "description": "" if gateway_managed else route.get("description", ""),
         "events": list(route.get("events") or []),
         "deliver": route.get("deliver", "log"),
         "deliver_only": bool(route.get("deliver_only")),
-        "prompt": route.get("prompt", ""),
-        "script": route.get("script", ""),
-        "skills": list(route.get("skills") or []),
+        "workflow": route.get("workflow"),
+        "cron_job": route.get("cron_job"),
+        "profile": route.get("profile", "default"),
+        "source": "gateway" if gateway_managed else "subscription",
+        "prompt": "" if gateway_managed else route.get("prompt", ""),
+        "script": "" if gateway_managed else route.get("script", ""),
+        "skills": [] if gateway_managed else list(route.get("skills") or []),
         "created_at": route.get("created_at"),
-        "url": f"{base_url}/webhooks/{name}",
+        "url": _route_url(name, route, base_url=base_url),
         "signature": route.get("signature"),
         "secret_set": bool(route.get("secret")),
         # Default-enabled; only an explicit enabled:false turns a route off.
@@ -161,13 +172,19 @@ async def list_webhooks(profile: Optional[str] = None):
     def _run():
         import hermes_cli.webhook as wh
 
+        from gateway.config import Platform, load_gateway_config
+
         base_url = wh._get_webhook_base_url()
+        platform = load_gateway_config().platforms.get(Platform.WEBHOOK)
+        configured = platform.extra.get("routes") if platform is not None else None
+        static = {key: value for key, value in configured.items() if isinstance(value, dict)} if isinstance(configured, dict) else {}
+        subscriptions = {**wh._load_subscriptions(), **static}
         return {
             "enabled": wh._is_webhook_enabled(),
             "base_url": base_url,
             "subscriptions": [
-                _webhook_route_summary(name, route, base_url)
-                for name, route in wh._load_subscriptions().items()
+                _webhook_route_summary(name, route, base_url, gateway_managed=name in static)
+                for name, route in subscriptions.items()
             ],
         }
 
@@ -598,8 +615,19 @@ def _dashboard_backup_dir(profile: Optional[str] = None) -> Path:
         return get_hermes_home() / "backups"
 
 
+def refuse_without_config_file(what: str) -> None:
+    """409 before spawning *what* (a command that copies config.yaml) on a backend with no such
+    file (Remote Config): the command would only fail mid-run with the same message. Clients
+    read ``config_file_tooling`` on ``/api/status`` to disable the action up front."""
+    try:
+        require_file_tooling(what)
+    except ConfigBackendUnavailable as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
 @router.post("/api/ops/backup")
 async def run_backup(body: BackupRequest, profile: Optional[str] = None):
+    refuse_without_config_file("Backup")
     archive: Optional[Path] = None
     output = (body.output or "").strip()
     if not output:
@@ -610,8 +638,8 @@ async def run_backup(body: BackupRequest, profile: Optional[str] = None):
         except OSError as exc:
             raise HTTPException(status_code=500, detail=f"Could not create backup directory: {exc}")
         output = str(archive)
-    response = _spawn_action(["backup", "-o", output], "backup", log_msg="Failed to spawn backup",
-                             prefix="Failed to run backup", profile=profile)
+    response = _spawn_action(["backup", "-o", output, *(["--routines-paused"] if body.routines_paused else [])],
+                             "backup", log_msg="Failed to spawn backup", prefix="Failed to run backup", profile=profile)
     if archive is not None:
         response["archive"] = str(archive)
     return response
@@ -642,10 +670,12 @@ async def download_dashboard_backup(archive: str, profile: Optional[str] = None)
 
 
 def _spawn_import(archive: str, force: bool, profile: Optional[str] = None, *, keep_host: bool = False,
-                  messaging_off: bool = False) -> dict:
-    """``hermes import``; ``keep_host`` (the Hermes Cloud transfer and its undo) also forces it, and
-    ``messaging_off`` (the transfer only) brings the bots over switched off. The undo point the import
+                  messaging_off: bool = False, routines_paused: bool = False) -> dict:
+    """``hermes import``; ``keep_host`` (the Hermes Cloud transfer and its undo) also forces it,
+    ``messaging_off`` (the transfer only) brings the bots over switched off, and ``routines_paused``
+    (the transfer only) brings the scheduled jobs over paused. The undo point the import
     takes is reported by ``/api/actions/import/status`` once it exists."""
+    refuse_without_config_file("Restore")
     args = ["import", archive]
     if force or keep_host:
         args.append("--force")
@@ -653,6 +683,8 @@ def _spawn_import(archive: str, force: bool, profile: Optional[str] = None, *, k
         args.append("--keep-host")
     if keep_host and messaging_off:
         args.append("--messaging-off")
+    if keep_host and routines_paused:
+        args.append("--routines-paused")
     return _spawn_action(args, "import", log_msg="Failed to spawn import",
                          prefix="Failed to run import", profile=profile)
 
@@ -676,13 +708,23 @@ def _safe_backup_upload_name(filename: str | None) -> str:
     return name
 
 
+_FORM_TRUE = frozenset({"1", "true", "on", "yes"})
+
+
 @router.post("/api/ops/import-upload")
-async def run_import_upload(
-    file: UploadFile = File(...),
-    force: bool = Form(False),
-    profile: Optional[str] = None,
-):
+async def run_import_upload(request: Request, profile: Optional[str] = None):
+    # The multipart body is parsed here, not by File()/Form() params: FastAPI parses those before
+    # the handler runs, spooling the whole archive to a temp file a refused restore never reads.
     profile = destructive_profile(profile, "POST /api/ops/import-upload")
+    refuse_without_config_file("Restore")
+    async with request.form() as form:
+        file = form.get("file")
+        if not isinstance(file, StarletteUploadFile):
+            raise HTTPException(status_code=422, detail="Missing archive file")
+        return await _stage_import_upload(file, str(form.get("force") or "").strip().lower() in _FORM_TRUE, profile)
+
+
+async def _stage_import_upload(file: StarletteUploadFile, force: bool, profile: Optional[str]) -> dict:
     staging_dir = _dashboard_backup_dir(profile)
     try:
         staging_dir.mkdir(parents=True, exist_ok=True)

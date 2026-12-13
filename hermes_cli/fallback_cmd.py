@@ -1,18 +1,33 @@
 """hermes fallback — manage the fallback provider chain (tried in order when the primary fails).
 
 Subcommands: ``list`` (default), ``add`` (same picker as `hermes model`), ``remove``, ``clear``, ``check``
-(readiness, in :mod:`hermes_cli.fallback_check`).
+(readiness, in :mod:`hermes_cli.fallback_check`), ``auto-rotate``.
 """
 from __future__ import annotations
 
 import copy
+import logging
 from typing import Any, Dict, List, Optional
 
-from hermes_cli.fallback_check import cmd_fallback_check
-from hermes_cli.fallback_config import get_fallback_chain
+from hermes_cli.fallback_check import cmd_fallback_check, print_dropped_entries
+from hermes_cli.fallback_config import describe_dropped_fallback_entries, get_fallback_chain
+
+logger = logging.getLogger(__name__)
 
 # Normalized fallback chain (merges legacy ``fallback_model``); always a fresh copy.
 _read_chain = get_fallback_chain
+
+BUCKET_LABEL_COPY: dict[str, str] = {
+    "unlimited": "no detected limit",
+    "limited": "limited quota",
+    "unknown": "not yet known",
+    "paid_metered": "paid — not used automatically",
+}
+
+
+def describe_bucket_label(label: str) -> str:
+    """Beginner copy for a bucket label; unknown labels read as not yet known."""
+    return BUCKET_LABEL_COPY.get(label, BUCKET_LABEL_COPY["unknown"])
 
 
 _MISSING_ACTIVE_PROVIDER = object()
@@ -107,12 +122,18 @@ def _print_chain(heading: str, chain: list[dict[str, Any]]) -> None:
 
 
 def _load_chain(empty_message: str):
-    """Load config + chain; print ``empty_message`` block and return ``(config, None)`` when empty."""
+    """Load config + chain; print ``empty_message`` block and return ``(config, None)`` when empty.
+
+    Declared-but-unusable entries get the dropped-entry diagnostic instead of
+    ``empty_message``: 'nothing declared' and 'declared but 0 usable' are different states."""
     from hermes_cli.config import load_config
     config = load_config()
     chain = _read_chain(config)
     if not chain:
-        print(f"\n{empty_message}\n")
+        if dropped := describe_dropped_fallback_entries(config):
+            print_dropped_entries(dropped, 0)
+        else:
+            print(f"\n{empty_message}\n")
     return config, chain or None
 
 
@@ -126,6 +147,33 @@ def _describe_primary(config: dict[str, Any]) -> Optional[str]:
     return model_cfg.strip() or None if isinstance(model_cfg, str) else None
 
 
+def _print_top_bucket_candidates(config: dict[str, Any]) -> None:
+    """One bucket line per top candidate (first 5 of the candidate chain)."""
+    try:
+        from datetime import UTC, datetime
+
+        from agent.model_limit_buckets import capability_tier, load_learned_state
+        from hermes_cli.fallback_config import (
+            bucket_view_for_entry, build_candidate_chain, discover_credentialed_candidates,
+        )
+
+        learned = load_learned_state()
+        candidates = build_candidate_chain(
+            config, discover_credentialed_candidates(config), learned=learned)
+        for entry in candidates[:5]:
+            view = bucket_view_for_entry(entry, config=config, learned=learned)
+            provider = str(entry.get("provider") or view.key.provider or "?")
+            model = str(entry.get("model") or view.key.model or "?")
+            line = f"  {provider}/{model} — {describe_bucket_label(view.label)}"
+            if view.reset_at is not None:
+                line += f", resets {datetime.fromtimestamp(view.reset_at, UTC).isoformat()}"
+            if capability_tier(view.capabilities) == "degraded":
+                line += ", reduced capability"
+            print(line)
+    except Exception:  # health: allow BLE001 -- bucket lines are advisory; never fail the list
+        logger.debug("fallback list bucket lines unavailable", exc_info=True)
+
+
 def cmd_fallback_list(args) -> None:
     """Print the current fallback chain."""
     config, chain = _load_chain("  No fallback providers configured.")
@@ -136,6 +184,9 @@ def cmd_fallback_list(args) -> None:
     if primary := _describe_primary(config):
         print(f"  Primary:   {primary}\n")
     _print_chain("Fallback chain", chain)
+    if dropped := describe_dropped_fallback_entries(config):
+        print_dropped_entries(dropped, len(chain))
+    _print_top_bucket_candidates(config)
     print("  Tried in order when the primary fails (rate-limit, 5xx, connection errors).")
     print("  Docs: https://hermes-agent.nousresearch.com/docs/user-guide/features/fallback-providers\n")
 
@@ -237,13 +288,39 @@ def cmd_fallback_clear(args) -> None:
     print("\n  Fallback chain cleared.\n")
 
 
+def cmd_fallback_auto_rotate(args) -> None:
+    """``hermes fallback auto-rotate on|off`` — beginner toggle for ``fallback.auto_rotate``."""
+    raw = next(
+        (value for attr in ("state", "auto_rotate", "value", "toggle")
+         if (value := getattr(args, attr, None)) is not None),
+        None,
+    )
+    if raw is True or (isinstance(raw, str) and raw.strip().lower() == "on"):
+        enabled = True
+    elif raw is False or (isinstance(raw, str) and raw.strip().lower() == "off"):
+        enabled = False
+    else:
+        print("Usage: hermes fallback auto-rotate on|off")
+        raise SystemExit(2)
+    from hermes_cli.config import load_config, save_config
+
+    config = load_config()
+    fallback_cfg = config.get("fallback")
+    if not isinstance(fallback_cfg, dict):
+        fallback_cfg = {}
+        config["fallback"] = fallback_cfg
+    fallback_cfg["auto_rotate"] = enabled
+    save_config(config)
+    print(f"  Auto-rotate {'on' if enabled else 'off'}.")
+
+
 def cmd_fallback(args) -> None:
     """Top-level dispatcher for ``hermes fallback [subcommand]``."""
     sub = getattr(args, "fallback_command", None)
     handler = _SUBCOMMANDS.get(sub)
     if handler is None:
         print(f"Unknown fallback subcommand: {sub}")
-        print("Use one of: list, add, remove, clear, check")
+        print("Use one of: list, add, remove, clear, check, auto-rotate")
         raise SystemExit(2)
     handler(args)
 
@@ -251,5 +328,5 @@ def cmd_fallback(args) -> None:
 _SUBCOMMANDS = {
     **dict.fromkeys((None, "", "list", "ls"), cmd_fallback_list), "add": cmd_fallback_add,
     **dict.fromkeys(("remove", "rm"), cmd_fallback_remove), "clear": cmd_fallback_clear,
-    "check": cmd_fallback_check,
+    "check": cmd_fallback_check, "auto-rotate": cmd_fallback_auto_rotate,
 }

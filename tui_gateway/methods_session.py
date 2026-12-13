@@ -7,6 +7,9 @@ server.py the same way (tests monkeypatching ``server.X`` still intercept)."""
 import contextlib
 
 from .method_ctx import HandlerRegistry, bind_module
+from .resume import child_history as _resume_child_history
+from .resume import read_with_retry as _resume_read_with_retry
+from .resume import read_history as _resume_read_history
 
 _registry = HandlerRegistry()
 method = _registry.method
@@ -118,9 +121,43 @@ def _row_of(record) -> dict | None:
 
 from persistence.conversation.sessions import INTERNAL_LISTING_SOURCES
 
-
 # Hidden from human listings (kanban workers, tool integrations, one-shot runs); see INTERNAL_LISTING_SOURCES.
 _LISTING_DENY_SOURCES = frozenset(INTERNAL_LISTING_SOURCES)
+
+
+_CREATE_TIMING_ENV = "HERMES_DEBUG_SESSION_CREATE_TIMING"
+
+
+def _noop_mark(_stage: str) -> None:
+    return None
+
+
+def _noop_report(_label: str) -> None:
+    return None
+
+
+def _create_stage_timer():
+    """Per-stage timings for ``session.create``, logged only when ``HERMES_DEBUG_SESSION_CREATE_TIMING``
+    is set. Off by default (one env lookup, no clock reads): the point is to measure a slow device in
+    place — a proot phone, an idle gateway — instead of guessing which stage costs the seconds."""
+    if not (os.environ.get(_CREATE_TIMING_ENV) or "").strip():
+        return _noop_mark, _noop_report
+    marks: list[tuple[str, float]] = [("start", time.perf_counter())]
+
+    def mark(stage: str) -> None:
+        marks.append((stage, time.perf_counter()))
+
+    def report(label: str) -> None:
+        previous = marks[0][1]
+        parts = []
+        for stage, at in marks[1:]:
+            parts.append(f"{stage}={at - previous:.3f}s")
+            previous = at
+        logger.info(
+            "session.create %s timing: total=%.3fs %s",
+            label, marks[-1][1] - marks[0][1], " ".join(parts))
+
+    return mark, report
 
 
 def _denied_source(row: dict) -> bool:
@@ -133,15 +170,16 @@ def _auto_resume_denied_source(row: dict) -> bool:
     message rows lack a ``sessions`` row, and such a placeholder can outrank the session
     the user actually opened. Human-facing listings keep showing them (they may be a
     real session awaiting repair); only the pick-a-session-for-me paths skip them."""
-    source = (row.get("source") or "").strip().lower()
-    return source in _LISTING_DENY_SOURCES or source == "unknown"
+    return _denied_source(row) or (row.get("source") or "").strip().lower() == "unknown"
 
 
 def _listing_rows(persistence, limit: int, **kwargs) -> list:
-    """Human-facing listing rows (most recent first), deny-list applied."""
+    """Human-facing listing rows (most recent first), deny-list applied; scanned through ``open_long_read``."""
     from persistence.conversation.sessions import SessionOrder, SessionQuery, SessionWindow
-    entries = persistence.sessions.list_sessions(SessionQuery(order=SessionOrder.LAST_ACTIVE, **kwargs),
-                                                 SessionWindow(limit=limit), compact_rows=True)
+    from persistence_assembly import open_long_read
+    with open_long_read(persistence) as reader:
+        entries = reader.sessions.list_sessions(SessionQuery(order=SessionOrder.LAST_ACTIVE, **kwargs),
+                                                SessionWindow(limit=limit), compact_rows=True)
     return [row for row in (entry.as_list_row() for entry in entries) if not _denied_source(row)]
 
 
@@ -226,8 +264,10 @@ def _billing_pending_change(result: dict) -> dict:
 def _create_session(rid, params: dict, *, copy_parent_history: bool = False) -> dict:
     """``session.create``; ``copy_parent_history`` (``session.branch_stored``) reads the parent's
     transcript server-side and omits it from the reply."""
+    mark, report = _create_stage_timer()
     # ``profile`` (app-global remote mode): stored so the build and every turn re-bind HERMES_HOME.
     profile_home = _profile_home(profile := (params.get("profile") or "").strip() or None)
+    mark("profile_home")
     # Reject an incoherent model×provider pair BEFORE any state exists: minting it only defers the
     # failure to the first turn's provider 404 (#96817). Custom/unknown providers stay permissive.
     from .methods_session_model_guard import model_override_conflict
@@ -258,13 +298,15 @@ def _create_session(rid, params: dict, *, copy_parent_history: bool = False) -> 
                     # copied transcript on the wire — its result contract forbids
                     # ``messages``, and serializing the parent's history through the
                     # renderer is exactly what the method exists to avoid.
+                    report(f"{existing_sid}(idempotent)")
                     return _ok(rid, {
                         "session_id": existing_sid, "stored_session_id": session["session_key"],
                         "message_count": len(history),
                         **({"messages_omitted": True} if copy_parent_history
                            else {"messages": _history_to_messages(history, profile_home=session.get("profile_home"))}),
-                        "info": {**_lazy_info_route(session, override), "tools": {}, "skills": {}, "cwd": session["cwd"], "branch": git_probe.branch(session["cwd"]),
-                                 "project": _project_info_for_cwd(session["cwd"]), "lazy": True,
+                        # Same rule as the fresh path below: a cached branch or null, never a probe.
+                        "info": {**_lazy_info_route(session, override), "tools": {}, "skills": {}, "cwd": session["cwd"],
+                                 "branch": git_probe.cached_branch(session["cwd"]) or None, "project": None, "lazy": True,
                                  "desktop_contract": DESKTOP_BACKEND_CONTRACT,
                                  "profile_name": _response_profile_name(profile)}})
                 # The session was closed between the original create and the retry —
@@ -300,6 +342,7 @@ def _create_session(rid, params: dict, *, copy_parent_history: bool = False) -> 
         session_model_override, create_reasoning_override, create_service_tier_override = create_overrides(params)
     except ValueError as exc:
         return _err(rid, 4002, str(exc))
+    mark("overrides")
     composer_override_profile = None
     if session_model_override and _flag(params, "follow_profile_config"):
         # Same provenance a mid-chat switch records (_apply_model_switch): without the OWNING profile's
@@ -307,10 +350,11 @@ def _create_session(rid, params: dict, *, copy_parent_history: bool = False) -> 
         with _profile_build_scope(profile_home):
             profile_model, profile_provider = _config_model_target()
         composer_override_profile = {"model": profile_model, "provider": profile_provider}
+    mark("profile_config")
     now = time.time()
     with _sessions_lock:
         _sessions[sid] = {
-            "agent": None, "agent_error": None, "agent_ready": threading.Event(), "attached_images": [],
+            "agent": None, "agent_error": None, "agent_error_surface": None, "agent_ready": threading.Event(), "attached_images": [],
             "close_on_disconnect": _flag(params, "close_on_disconnect"),
             "active_session_lease": None,  # claimed lazily on the first turn (_ensure_active_session_slot)
             "cols": int(params.get("cols", 80)), "created_at": now, "edit_snapshots": {},
@@ -330,9 +374,13 @@ def _create_session(rid, params: dict, *, copy_parent_history: bool = False) -> 
             "slash_worker": None, "tool_progress_mode": _load_tool_progress_mode(), "tool_started_at": {},
             "transport": current_transport() or _stdio_transport,
             "auth_user_id": _transport_auth_user_id(current_transport())}
-        _register_session_cwd(_sessions[sid])
         if idem_key is not None:
             _idempotency_keys[idem_key] = (sid, now)
+    mark("register")
+    # OUTSIDE the lock: this imports the terminal backends, bridges the terminal env and installs the
+    # profile's terminal scope — filesystem and import work that every other session RPC would wait
+    # behind. The session is already in the registry, and nothing below needs the lock to see it.
+    _register_session_cwd(_sessions[sid])
     if session_model_override:
         # A composer pick rides in as this override and beats model.default for the whole session;
         # name both so agent.log alone explains which model a new chat runs, and why (#107410).
@@ -364,17 +412,27 @@ def _create_session(rid, params: dict, *, copy_parent_history: bool = False) -> 
         # the row itself (AIAgent INSERT-OR-IGNORE) with cwd=None, and the sidebar then drops it to Home. Local
         # project drafts stay lazy — their cwd reaches the row on the first prompt (no "Untitled" litter).
         _ensure_session_db_row(_sessions[sid])
+    mark("persist")
     # Return immediately so Ink can paint; the AIAgent builds right after the flush.
     _schedule_agent_build(sid)
     _schedule_session_cap_enforcement()  # trim detached idle sessions over the cap
+    mark("schedule_build")
     cwd = _sessions[sid]["cwd"]
     override = session_model_override or {}
     messages = _history_to_messages(history, profile_home=profile_home)  # hidden seed rows are not on the wire; count what is (as resume does)
+    mark("messages")
+    report(sid)
     return _ok(rid, {
         "session_id": sid, "stored_session_id": key, "message_count": len(messages),
         **({"messages_omitted": True} if copy_parent_history else {"messages": messages}),
-        "info": {**_lazy_info_route(_sessions[sid], override), "tools": {}, "skills": {}, "cwd": cwd, "branch": git_probe.branch(cwd),
-                 "project": _project_info_for_cwd(cwd), "lazy": True, "desktop_contract": DESKTOP_BACKEND_CONTRACT,
+        # The response paints the client, so nothing on it may run a subprocess or walk the
+        # filesystem: a git probe is two spawns (seconds each on a proot/Android mount) and the
+        # project lookup opens projects.db and compares paths. Both are already lazy — the response
+        # says `lazy: True` and the gateway pushes `session.info` (branch AND project) once the agent
+        # is built, which is where the client fills them. A cached branch still goes out for free.
+        "info": {**_lazy_info_route(_sessions[sid], override), "tools": {}, "skills": {}, "cwd": cwd,
+                 "branch": git_probe.cached_branch(cwd) or None, "project": None, "lazy": True,
+                 "desktop_contract": DESKTOP_BACKEND_CONTRACT,
                  "profile_name": _response_profile_name(profile)}})
 
 
@@ -415,7 +473,7 @@ def _session_list_by_title(rid, persistence, title_lookup: str) -> dict:
     lineages resolve to the live tip (``resolved_id``)."""
     row = _row_of(persistence.sessions.get_by_title(title_lookup))
     if row and row.get("archived"):
-        from tools.bot_mode_probe import BOT_CHAT_TITLE
+        from bots.roster_probe import BOT_CHAT_TITLE
         # A Bot Chat archived by the ws-orphan reaper / agent_close is an accident (the desktop would mint
         # replacements forever): resurrect recoverable reasons only. Re-fetch by ID — title is not UNIQUE.
         if title_lookup == BOT_CHAT_TITLE and _unarchive_recoverable(persistence, row["id"]):
@@ -557,9 +615,10 @@ class _Resume:
         return None if live is None else _resume_reuse_live(self, *live)
 
     def restore(self):
-        """``(sanitized model history, display history, raw history)`` for a cold/eager resume."""
-        raw, display = self.read_history()
-        return canonicalize_replay_history(raw), display, raw
+        """``(sanitized model history, display history, raw history, ancestor display prefix)`` for a
+        cold/eager resume, read as one retryable unit."""
+        raw, display, prefix = self.read_history()
+        return canonicalize_replay_history(raw), display, raw, prefix
 
     def info(self, cwd: str, overrides: dict) -> dict:
         return _lazy_resume_info(cwd, model=(overrides.get("model_override") or {}).get("model") or "",
@@ -567,9 +626,7 @@ class _Resume:
 
     def child_history(self, repair: bool) -> list:
         """The child's OWN conversation (no ancestors), row ids included."""
-        from persistence.conversation.messages import ConversationRequest
-        return [m.as_openai_message() for m in self.persistence.messages.read_conversation(
-            self.target, ConversationRequest(repair_alternation=repair, include_row_ids=True))]
+        return _resume_child_history(self.persistence, self.target, repair=repair)
 
     def messages(self, display: list) -> list:
         return [] if self.omit_messages else _history_to_messages(
@@ -577,7 +634,8 @@ class _Resume:
 
     def read_history(self) -> tuple:
         """One lineage SELECT, two projections: model-fed copy alternation-repaired (healed once
-        here instead of every turn's pre-request repair), display copy verbatim.
+        here instead of every turn's pre-request repair), display copy verbatim; then the ancestor
+        display prefix, all inside one retry.
 
         Read-only mount: an ended row stays ended — resume must not clear ``ended_at``/``end_reason``
         with no new activity, or the DB-derived liveness paints a finalized session live the moment
@@ -586,16 +644,7 @@ class _Resume:
         necessary also discarded the busy-queue, so retire never-drained accept rows (#125577)
         here — with #128508 the reopen no longer runs on this path and the marked row would stay
         active and visible until the next send."""
-        self.persistence.sessions.retire_undrained_queue_rows(self.target)
-        if self.omit_messages:
-            return self.child_history(repair=True), []
-        resume = self.persistence.messages.read_resume_conversations(self.target)
-        return [m.as_openai_message() for m in resume.model], [m.as_openai_message() for m in resume.display]
-
-    def display_prefix(self) -> list:
-        """Ancestor display rows (model-fed history drops a dangling tool-call tail — display keeps it)."""
-        return [] if self.omit_messages else [
-            m.as_openai_message() for m in self.persistence.lineage.ancestor_display_prefix(self.target)]
+        return _resume_read_history(self.persistence, self.target, omit_messages=self.omit_messages)
 
 
 def _find_live_unpersisted(needle: str, home) -> str:
@@ -727,7 +776,7 @@ def _resume_follow_tip(ctx: _Resume) -> None:
         return
     tip = ctx.target
     with contextlib.suppress(Exception):
-        from tools.bot_mode_probe import BOT_CHAT_TITLE
+        from bots.roster_probe import BOT_CHAT_TITLE
         if (ctx.found.get("title") or "").strip() == BOT_CHAT_TITLE:
             tip = ctx.persistence.lineage.tip(ctx.target) or ctx.target
         else:
@@ -816,9 +865,11 @@ def _resume_lazy(ctx: _Resume) -> dict:
         # Read-only mount (#85303): an ended row stays ended; the first real turn reopens it.
         # But a restart discarded the busy-queue — retire never-drained accept rows (#125577)
         # or the marked row stays active and visible until the next send.
-        ctx.persistence.sessions.retire_undrained_queue_rows(ctx.target)
-        # repair_alternation heals a durable ``user;user`` once here.
-        history = ctx.child_history(repair=True)
+        def read():
+            ctx.persistence.sessions.retire_undrained_queue_rows(ctx.target)
+            # repair_alternation heals a durable ``user;user`` once here.
+            return ctx.child_history(repair=True)
+        history = _resume_read_with_retry(read)
     except Exception as e:
         return _err(ctx.rid, 5000, resume_failed_message(e))
     record = ctx.record(source, cwd, history, lazy=True, todo_state=_todo_state_from_history(history))
@@ -864,12 +915,12 @@ def _resume_cold(ctx: _Resume) -> dict:
     prompt beats it. Unlike lazy, restores full ancestor history + persisted runtime identity."""
     sid, source, cwd = ctx.mint()
     try:
-        history, display_history, raw_history = ctx.restore()
+        history, display_history, raw_history, display_prefix = ctx.restore()
     except Exception as e:
         return _err(ctx.rid, 5000, resume_failed_message(e))
     with _profile_build_scope(ctx.profile_home):
         overrides = _stored_session_runtime_overrides(ctx.found)
-    record = ctx.record(source, cwd, history, overrides, display_history_prefix=ctx.display_prefix(),
+    record = ctx.record(source, cwd, history, overrides, display_history_prefix=display_prefix,
                         todo_state=_todo_state_from_history(history))
     if (reused := ctx.claim(sid, record)) is not None:
         return reused
@@ -885,8 +936,7 @@ def _resume_eager(ctx: _Resume) -> dict:
     sid, source, _cwd = ctx.mint()
     with _profile_build_scope(ctx.profile_home):
         try:
-            history, display_history, raw_history = ctx.restore()
-            display_history_prefix = ctx.display_prefix()
+            history, display_history, raw_history, display_history_prefix = ctx.restore()
             # Profile db so turns persist to the right state.db; stored runtime identity so switching chats does
             # not inherit another chat's global model.
             stored_runtime_overrides = _stored_session_runtime_overrides(ctx.found)
@@ -965,7 +1015,7 @@ def _(rid, params: dict) -> dict:
         if live is not None:
             return _resume_reuse_live(ctx, *live)
         from persistence.conversation.sessions import session_yolo_enabled
-        from tools.approval_yolo import restore_session_yolo  # a fresh backend starts with an empty set
+        from approval.yolo import restore_session_yolo  # a fresh backend starts with an empty set
         restore_session_yolo(ctx.target, session_yolo_enabled((ctx.found or {}).get("model_config")))
         if ctx.lazy:
             return _resume_lazy(ctx)
@@ -1858,12 +1908,10 @@ def _try_get_session(db, key: str) -> dict:
 
 @_session_method("session.status")
 def _(rid, params: dict, session: dict) -> dict:
-    from hermes_cli.status_report import build_status_fields, status_lines
+    from hermes_cli.status_report import build_status_fields, status_lines, status_sections
     key = session.get("session_key") or params.get("session_id") or ""
     mirror = _metadata_mirror(session)
-    # Under turn isolation the compute host owns the live route: a stale in-process agent object
-    # must not outrank the host's mirrored model/provider. Before the first host frame fills the
-    # mirror, the in-process agent is still the only route we know (same order as _session_info).
+    # A compute host owns the live route (its mirror outranks a stale in-process agent; same order as _session_info).
     live_agent = session.get("agent")
     agent = None if session.get("_compute_host_active") else live_agent
     fields = build_status_fields(
@@ -1874,35 +1922,29 @@ def _(rid, params: dict, session: dict) -> dict:
         home=session.get("profile_home"),
     )
     project = _project_info_for_cwd(_display_session_cwd(session))
+    with _session_profile_runtime_scope(session):  # /status's egress section reads the session's own profile
+        sections = status_sections(fields["provider"])
     lines = [
         "Hermes TUI Status", "", *status_lines(fields, "session_id", "path"),
         *([f"Project: {project['name']}"] if project else []),
-        *status_lines(fields, "title", "model", "created", "last_activity", "tokens", "agent_running")]
+        *status_lines(fields, "title", "model", "created", "last_activity", "tokens", "agent_running"), *sections]
     return _ok(rid, {"output": "\n".join(lines)})
 
 
 @_session_method("session.history")
 def _(rid, params: dict, session: dict) -> dict:
-    history = list(session.get("history", []))
-    # Address the session the live agent writes to, not session_key: a compression rotation moves the
-    # tip mid-session, and include_ancestors walks parent pointers, so a stale parent materializes
-    # root..parent and NEVER the continuation — a reconnect in that window renders a transcript missing
-    # every turn since the rotation (#123545).
-    row_session = _submit_row_target_key(session)
+    history, row_session, fork_after_row_id = list(session.get("history", [])), _submit_row_target_key(session), None
     if row_session:
         from persistence.conversation.messages import ConversationRequest
         with _session_db(session) as db, _persistence_for(db) as persistence:
             if persistence is not None:
-                # include_row_ids: the durable row id is how clients address a persisted turn (reactions,
-                # truncation targets); _history_to_messages forwards it.
                 with contextlib.suppress(Exception):
-                    # The projection in _history_to_messages only forwards row_id when the row carries a
-                    # stamp, so an unstamped read here silently strips the one durable address clients can
-                    # use. See #87059.
                     history = [m.as_openai_message() for m in persistence.messages.read_conversation(
                         row_session, ConversationRequest(include_lineage=True, include_row_ids=True))]
-    return _ok(rid, {"count": len(history), "messages": _history_to_messages(history, profile_home=session.get("profile_home"))})
-
+                with contextlib.suppress(Exception):
+                    fork_after_row_id = (rec := persistence.sessions.get(row_session)) and rec.fork_after_row_id
+    payload = {"count": len(history), "messages": _history_to_messages(history, profile_home=session.get("profile_home"))}
+    return _ok(rid, {**payload, **({"fork_after_row_id": fork_after_row_id} if fork_after_row_id is not None else {})})
 
 @_session_method("session.undo", live=True)
 def _(rid, params: dict, session: dict) -> dict:
@@ -2071,7 +2113,7 @@ def _(rid, params: dict, session: dict) -> dict:
 # ── delegation / spawn trees ─────────────────────────────────────────
 @method("delegation.status")
 def _(rid, params: dict) -> dict:
-    from tools import delegate_tool as dt
+    from agent.subagents import spawn as dt
     return _ok(rid, {"active": dt.list_active_subagents(), "paused": dt.is_spawn_paused(),
                      "max_spawn_depth": dt._get_max_spawn_depth(),
                      "max_concurrent_children": dt._get_max_concurrent_children()})
@@ -2079,7 +2121,7 @@ def _(rid, params: dict) -> dict:
 
 @method("delegation.pause")
 def _(rid, params: dict) -> dict:
-    from tools.delegate_tool import set_spawn_paused
+    from agent.subagents.spawn import set_spawn_paused
     return _ok(rid, {"paused": set_spawn_paused(bool(params.get("paused", True)))})
 
 
@@ -2087,7 +2129,7 @@ def _(rid, params: dict) -> dict:
 def _(rid, params: dict) -> dict:
     """Queue steering text into a live delegated child (the in-flight tool call is never cut). "queued"
     is not "delivered": a child past its final tool batch surfaces ``missed_steer`` on the parent entry."""
-    from tools.delegate_tool import steer_subagent
+    from agent.subagents.spawn import steer_subagent
     if not (subagent_id := _str_param(params, "subagent_id")):
         return _err(rid, 4000, "subagent_id required")
     if not (text := (params.get("text") or "").strip()):

@@ -73,7 +73,7 @@ def perform_api_call(
     agent: Any, *, api_kwargs: Any, _original_api_kwargs: Any, _llm_middleware_trace: Any,
     _moa_prepared_request: Any, _retry: Any, thinking_spinner: Any, retry_count: Any,
     api_call_count: Any, api_request_id: Any, effective_task_id: Any, turn_id: Any,
-    interrupted: Any,
+    interrupted: Any, text_tool_mode: bool | None = None,
 ) -> ApiCallVerdict:
     """Issue the request (see ``_should_stream`` for the streaming decision)."""
     response = None
@@ -88,7 +88,8 @@ def perform_api_call(
         nonlocal thinking_spinner
         thinking_spinner = stop_thinking_spinner(agent, thinking_spinner)
 
-    _use_streaming = _should_stream(agent)
+    # Text frames are control messages until parsed; never stream them to the user.
+    _use_streaming = text_tool_mode is None and _should_stream(agent)
 
     def _perform_api_call(next_api_kwargs):
         if agent.api_mode == "codex_responses":
@@ -204,11 +205,12 @@ def handle_api_interrupt(
         # The interrupted row is replayed next turn; looped bytes there re-seed the loop
         # (#112764). Same hidden shape as the redirect placeholder: nothing visible in the
         # transcript, a neutral api_content so the pre-call sanitizer does not re-heal it.
-        append_message(messages, hidden_interrupt_placeholder_row())
+        append_message(messages, {**hidden_interrupt_placeholder_row(), "finish_reason": "interrupted"})
         final_response = REPETITION_LOOP_INTERRUPTED
     elif _partial:
         append_message(messages, {
-            "role": "assistant", "content": _partial, "display_metadata": {"interrupted": True},
+            "role": "assistant", "content": _partial, "finish_reason": "interrupted",
+            "display_metadata": {"interrupted": True},
         })
         final_response = _partial
     else:
@@ -253,16 +255,20 @@ def nous_rate_limit_guard(
             pass
         try:
             from agent.nous_rate_guard import (
-                nous_rate_limit_remaining, format_remaining as _fmt_nous_remaining
+                active_nous_cooldown, format_remaining as _fmt_nous_remaining
             )
             from hermes_cli import anon_auth
             _anonymous = anon_auth.is_anonymous_agent(agent)
-            _nous_remaining = nous_rate_limit_remaining(anonymous=_anonymous)
-            if _nous_remaining is not None and _nous_remaining > 0:
+            cooldown = active_nous_cooldown(anonymous=_anonymous)
+            if cooldown is not None:
+                _nous_remaining = cooldown.reset_at - time.time()
                 reset = _fmt_nous_remaining(_nous_remaining)
-                if _anonymous:
-                    _nous_msg = anon_auth.FREE_TIER_RATE_LIMIT_CHAT.format(
-                        reset=anon_auth.friendly_wait(_nous_remaining))
+                if _anonymous and cooldown.trial_used:  # never refills: the sign-in card, no Retry
+                    _nous_msg = anon_auth.welcome_refusal_copy({"reason": "free_trial_used"}, in_chat=True)
+                    _free_tier = {"kind": "refused", "message": anon_auth.FREE_TRIAL_USED_COPY}
+                elif _anonymous:
+                    _nous_msg = anon_auth.free_tier_rate_limit_chat()
+                    _free_tier = {"kind": "rate_limited", "message": anon_auth.FREE_TIER_RATE_LIMIT_CARD}
                 else:
                     _nous_msg = f"Your Nous account has hit its rate limit; it resets in {reset}."
                 agent._buffer_vprint(f"⏳ {_nous_msg} Trying fallback...")
@@ -288,9 +294,100 @@ def nous_rate_limit_guard(
                     "failed": True,
                     "error": _nous_msg,
                     # The free tier's card body and its sign-in door (agent/error_surface.py).
-                    **({"free_tier": {"kind": "rate_limited", "message": anon_auth.FREE_TIER_RATE_LIMIT_CARD.format(
-                        reset=anon_auth.friendly_wait(_nous_remaining))}} if _anonymous else {}),
+                    **({"free_tier": _free_tier} if _anonymous else cooldown.free_plan_fields(agent)),
                 }, FailoverReason.rate_limit.value, True))
         except Exception:
             pass  # Never let rate guard break the agent loop
+    if agent.provider != "nous":
+        # Generalised pre-turn breaker: a primary benched by a prior turn's
+        # real failure switches before any call on it, through the same
+        # registry view and fallback walk as every other activation. The
+        # walk owns ``min_switch_reset_seconds`` deferral (fall through and
+        # call — the reset is imminent) and exhaustion (terminal without
+        # calling a bucket known benched before its reset).
+        try:
+            from agent.model_limit_buckets import (
+                is_benched, load_learned_state, parse_auto_rotate_config,
+            )
+            from hermes_cli.config import load_config
+            from hermes_cli.fallback_config import bucket_view_for_entry
+
+            _cfg = load_config() or {}
+            _raw_fallback = _cfg.get("fallback")
+            if not isinstance(_raw_fallback, dict) and any(
+                key in _cfg
+                for key in ("auto_rotate", "allow_paid_metered", "max_rotations_per_turn", "auto_exclude")
+            ):
+                _raw_fallback = _cfg
+            _provider = str(agent.provider or "").strip()
+            _model = str(agent.model or "").strip()
+            if parse_auto_rotate_config(_raw_fallback).auto_rotate and _provider and _model:
+                _now = time.time()
+                _primary_view = bucket_view_for_entry(
+                    {"provider": _provider, "model": _model,
+                     "base_url": str(getattr(agent, "base_url", "") or ""),
+                     "api_key": agent.api_key
+                     if isinstance(getattr(agent, "api_key", None), str) else None},
+                    config=_cfg, learned=load_learned_state(), now=_now,
+                )
+                if is_benched(_primary_view, _now):
+                    _old_provider, _old_model = agent.provider, agent.model
+                    _reset_at = (
+                        _primary_view.reset_at
+                        if _primary_view.reset_at is not None
+                        else _primary_view.benched_until
+                    )
+                    if agent._try_activate_fallback(
+                        reason=FailoverReason.rate_limit, reset_at=_reset_at
+                    ):
+                        logger.warning(
+                            "%sPrimary %s/%s benched — switched to fallback",
+                            getattr(agent, "log_prefix", ""), _old_provider, _old_model,
+                        )
+                        active_system_prompt = _arm_fallback_restart(
+                            agent, api_messages, active_system_prompt, _retry)
+                        retry_count = 0
+                        compression_attempts = 0
+                        return _verdict("break")
+                    # No candidate activated. A deferral is the walk's own
+                    # verdict (reset imminent) — fall through and call. Any
+                    # other failure means every eligible bucket is benched,
+                    # gated or exhausted: terminate through the error path's
+                    # own builder instead of calling the benched primary.
+                    from agent.fallback_cooldown import switch_deferred_by_reset
+
+                    if not switch_deferred_by_reset(
+                        agent, FailoverReason.rate_limit, _reset_at
+                    ):
+                        from agent.error_classifier import ClassifiedError
+                        from agent.turn_recovery import max_retries_exhausted_result
+
+                        _api_error = RuntimeError(
+                            f"{_old_provider}/{_old_model} bucket exhausted "
+                            "(known benched route)")
+                        # The classifier reads these off the exception, so they are set as
+                        # attributes rather than through a typed wrapper.
+                        setattr(_api_error, "status_code", 429)  # noqa: B010
+                        setattr(_api_error, "body", {"reset_at": _reset_at})  # noqa: B010
+                        # attempts=1: zero calls this turn (the bench came from
+                        # a prior turn) — selects the first-attempt exhausted
+                        # copy that names the reset window.
+                        return _verdict("return", max_retries_exhausted_result(
+                            agent, _api_error,
+                            ClassifiedError(
+                                reason=FailoverReason.rate_limit, status_code=429,
+                                provider=_old_provider, model=_old_model,
+                                message=str(_api_error),
+                                error_context={"reset_at": _reset_at}),
+                            attempts=1, is_rate_limited=True,
+                            error_msg=str(_api_error).lower(), api_kwargs=None,
+                            api_messages=api_messages, messages=messages,
+                            conversation_history=conversation_history,
+                            api_call_count=api_call_count, approx_tokens=0,
+                            provider=_old_provider,
+                            base_url=str(getattr(agent, "base_url", "") or ""),
+                            model=_old_model, delivered=""))
+        except Exception:
+            # Never let the breaker break the agent loop.
+            logger.debug("auto-rotate pre-turn breaker unavailable", exc_info=True)
     return _verdict("fallthrough")

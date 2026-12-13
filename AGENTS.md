@@ -3,7 +3,7 @@
 This root file is a hub: what applies everywhere, then a routing table. Each area's `AGENTS.md`
 loads automatically when you work in that directory; read it before editing there.
 `python scripts/check` caps this file at 12k chars and every root-to-area chain at 30k: long form
-goes in `website/docs/developer-guide/`.
+goes in `apps/docs/content/en/developer-guide/`.
 
 **Never give up on the right solution.**
 
@@ -29,41 +29,16 @@ A change to the stock system prompt or `tools[]` fails `tests/ci/test_prompt_sur
 
 ## Contribution rubric
 
-The project's intent layer, for contributors and for the triage sweeper (which may only close on
-`implemented_on_main`, `cannot_reproduce` or `incoherent`; taste-based closes are a maintainer's
-call, and when in doubt a PR stays open). Long form with examples:
-`website/docs/developer-guide/contributing.md` § Contribution rubric.
-
-**Wanted:** real bug fixes (repro on `main`, the exact line, the whole class incl. sibling paths);
-reach at the edges (adapters, providers, models, UI features) wired into the existing setup UX;
-god-file → module refactors; extending before duplicating (3+ PRs in one category → an ABC +
-orchestrator); behaviour-contract tests; E2E with real imports against a temp `HERMES_HOME` for
-resolution, config, security and I/O changes; salvage by cherry-pick so authorship survives.
-
-**Rejected even when well-built:** hooks with no concrete consumer; new `HERMES_*` env vars for
-non-secret config (`.env` is secrets only, behaviour goes in `config.yaml`); a new core tool when
-terminal + file or a skill already does the job; `offset`/`limit` pagination on instructional tools;
-"fixes" that destroy the feature they secure; outbound telemetry without an opt-in gate;
-change-detector tests; plugins that touch core files; third-party products in the core tree (ship a
-standalone plugin repo).
-
-**Before you call it a bug,** verify the claim AND the intent (`git log -p -S "<symbol>"`): the
-isolation is often the design (profiles are islands on purpose), an absence can be load-bearing,
-and a fix that cannot point to the line where the bug manifests has an unverified premise.
-
-**Security:** `SECURITY.md` is the scope authority. A §3.1 finding goes private (GitHub Security
-Advisories or security@nousresearch.com), never into a public issue, PR, commit or comment; §3.2
-hardening is ordinary public work. Name the §2 boundary crossed, with a repro on `main`.
-
-**Footprint ladder** (take the highest rung that solves it): extend existing code → CLI command +
-skill → service-gated tool (`check_fn` answers reachability/opt-in, never per-session surface) →
-plugin → MCP server in the catalog → new core tool (fundamental, broadly useful, unreachable
-otherwise).
+Moved to `CONTRIBUTING.md` § Contribution rubric (verbatim) — the project's intent layer, for
+contributors and for the triage sweeper (which may only close on `implemented_on_main`,
+`cannot_reproduce` or `incoherent`; taste-based closes are a maintainer's call, and when in
+doubt a PR stays open). Long form with examples:
+`apps/docs/content/en/developer-guide/contributing.md` § Contribution rubric.
 
 ## Development Environment
 
 `source ./activate` (`activate.fish`, `activate.ps1`) provisions and activates the PM environment; pick an isolated `HERMES_HOME`/`HERMES_RUNTIME_DIR` first
-(`website/docs/reference/package-management.md#developer-workflow`). Tests need the separate test
+(`apps/docs/content/en/reference/package-management.md#developer-workflow`). Tests need the separate test
 environment in `CONTRIBUTING.md`. **`python scripts/check`** (`just check`) runs every blocking
 lint check CI runs, with CI's pinned tools; `--install-hook pre-push` runs it on every push (re-run
 after pulling to refresh the hook). `just` lists every developer command (lefthook calls the same
@@ -78,14 +53,12 @@ The filesystem is canonical. Load-bearing entry points:
 ```
 hermes-agent/
 ├── run_agent.py          # AIAgent facade; the turn loop lives in agent/turn_*.py
-├── model_tools.py        # Tool orchestration, handle_function_call(); discovery in tools/registry.py
-├── toolsets.py           # TOOLSETS dict, _HERMES_CORE_TOOLS
 ├── cli.py                # HermesCLI (REPL, slash dispatch) + hermes_cli/cli_*_mixin.py
 ├── persistence/          # storage interface and its sqlite/ backend
 ├── hermes_constants.py   # get_hermes_home(), display_hermes_home() — profile-aware paths
 ├── scripts/              # check, run_tests.sh, code_health/, ci/
 ├── evals/                # live-model A/B and probe harnesses
-└── website/              # Docusaurus docs (developer-guide/ holds the long-form area docs)
+└── apps/docs/            # Fumadocs docs app
 ```
 
 **User state:** `~/.hermes/config.yaml` (settings), `.env` (secrets only), `logs/` (`hermes logs`);
@@ -97,10 +70,10 @@ A topic that outgrows its file becomes a folder: `<stem>/__init__.py` is the **f
 docstring names each module's job, `__all__` is the surface, PEP 562 `__getattr__` only for a
 measured startup cost or import hazard it names; no behaviour; `tools/connectors/` is the model),
 `<stem>/<topic>.py` holds the code. Flat `<stem>_<topic>.py` siblings (`gateway/run.py`,
-`tools/mcp_tool.py`) stay until touched; add none unless an area AGENTS.md still prescribes one
+`cron/scheduler.py`) stay until touched; add none unless an area AGENTS.md still prescribes one
 (`tui_gateway` RPC methods, `tools/` backends). A family folder keeps its ABC/Protocol, one module
-per variant and a name → variant table (`tools/environments/`, its table still in
-`terminal_tool_backends.py`). Tool folders register from `tool.py`; tests mirror folders.
+per variant and a name → variant table (`terminal_backends/`, its table still in
+`backends.py`). Tool folders register from `tool.py`; tests mirror folders.
 
 - **Find code by topic:** `search_files` for `def name` in `<stem>/` and `<stem>_*.py`, not the facade.
 - **Imports go at module top:** topic modules import one another, never the facade; a cycle means
@@ -108,12 +81,12 @@ per variant and a name → variant table (`tools/environments/`, its table still
 - **Size and complexity are ratcheted per unit:** new functions CC ≤ 20, ≤ 300 lines, nesting ≤ 6;
   files ≤ 2,000 lines; units already over may only go down (move code into `<stem>/`).
 - **Shape:** code imports on 3.11 (no PEP 695 syntax); import has no side effect but tool registration
-  (no I/O, threads, config or env reads); input is parsed where it enters into a frozen dataclass, `Enum`,
+  and `hermes_constants`' retired-profile-home audit hook (no I/O, threads, config or env reads); input is parsed where it enters into a frozen dataclass, `Enum`,
   `Literal` or the area's wire model (Pydantic in `tui_gateway`); one return shape per function;
   dispatch by table, not `if name ==` ladders; collaborators are objects, not mixins; no module
   constant kept only for tests to patch.
 - **No re-export shims for internal moves;** internal paths are not API. Moving a symbol means
-  fixing its docs in the same PR (search `website/docs`, `skills/`, every `AGENTS.md`).
+  fixing its docs in the same PR (search `apps/docs`, `skills/`, every `AGENTS.md`).
 
 ## Rules that apply everywhere
 
@@ -143,9 +116,31 @@ per variant and a name → variant table (`tools/environments/`, its table still
 - **A new config key or slash command ships with its docs** (`tests/ci/test_docs_drift.py`).
 - **Commits and PRs:** rebase onto `main` before merging (a squash from a stale branch silently
   reverts newer fixes); 1–2 invariant tests per fix, proven red on the base.
-- **Tests:** always `scripts/run_tests.sh`, never bare `pytest`; behaviour contracts, never
-  change-detectors or source-reading tests; host-specific behaviour is tested on that host with
-  `@pytest.mark.platforms(...)`, never by faking `sys.platform`; tests never write to `~/.hermes/`.
+- **Tests:** always `scripts/run_tests.sh`, never bare `pytest`; behaviour contracts (and
+  Hypothesis for property/stateful contracts), never change-detectors or source-reading tests;
+  OS-specific code runs on that OS via `@pytest.mark.platforms(...)`, never by faking
+  `sys.platform`; never write to `~/.hermes/`.
+
+## Fork sync: reconcile first
+
+- **Upstream owns this code.** `Abelion512/hermes-4gent` is a fork of `NousResearch/hermes-agent`: a patch applied here is lost or re-conflicts at the next reconcile, so the fix belongs upstream.
+- **A compare between upstream `main` and this fork's `main` starts one reconcile PR.** Whichever direction the compare is opened in, when Abelion opens it or says merge / sync / "bereskan" about it, open a single PR that brings the fork's `main` up to upstream `main` and carries nothing else.
+- **Never merge the upstream PRs one at a time into the fork, and never patch upstream code here to turn a check green.** An upstream fix goes to `NousResearch/hermes-agent` as its own PR; the fork carries the merge commit.
+- **A reconcile PR that needs a fork-only change** names it in the PR body with the reason it cannot live upstream, and keeps it in a separate commit so the next reconcile can re-apply or drop it.
+
+## Lessons learned
+
+Verified retrospective findings; new entries come from completed evaluations.
+
+- **Batch fixes into one push per PR.** Every push to a PR branch restarts the full CodeQL
+  run (~21 min on this fork's queue) plus the CI matrix. Collect all review fixes, push once.
+- **Re-fetch before quoting counts when rate-limited:** a 429 body once read as "10 workflows
+  without top-level permissions"; the real number was 3. A short fetch is not a successful fetch.
+
+Three earlier lessons are now checks, deleted from this list: required check names
+(`.github/scripts/ci_required_checks.py`), pinned action SHA verification
+(`.github/scripts/ci_verify_action_pins.py`), CodeQL scope never shrinks
+(`.github/scripts/ci_codeql_scope.py` + `.github/scripts/codeql-scope-baseline.json`).
 
 ## Routing Table
 
@@ -155,7 +150,7 @@ per variant and a name → variant table (`tools/environments/`, its table still
 | `cli.py`, `hermes_cli/` | `hermes_cli/AGENTS.md` | CLI mixins, slash registry, config system, skins, `hermes update`, profiles / multiplex |
 | `gateway/` | `gateway/AGENTS.md` | adapters, message guards, streaming, notifications, token locks, § Profile scope |
 | `plugins/platforms/` new adapter | `gateway/platforms/ADDING_A_PLATFORM.md` | step-by-step adapter guide |
-| `tools/`, `toolsets.py`, `model_tools.py` | `tools/AGENTS.md` | adding tools, registry, toolsets, delegation, session-scoped surface tools |
+| `tools/` | `tools/AGENTS.md` | adding tools, registry, toolsets, delegation, session-scoped surface tools |
 | `plugins/`, `hermes_cli/plugins*.py` | `plugins/AGENTS.md` | plugin kinds, native compat contract, in-tree policy, boundary lint |
 | `plugin-catalog/` | `plugin-catalog/README.md` | catalog admission rules (mirrored in the developer guide; keep identical) |
 | `tui_gateway/`, `ui-tui/` | `tui_gateway/AGENTS.md` | process model, JSON-RPC transport, slash flow |
@@ -163,10 +158,10 @@ per variant and a name → variant table (`tools/environments/`, its table still
 | `apps/desktop/` | `apps/desktop/AGENTS.md`, `apps/desktop/src/AGENTS.md` | state authority, gateway backend contract, slash palette, Bot Mode |
 | `skills/`, `optional-skills/`, `agent/curator*.py` | `skills/AGENTS.md` | frontmatter, authoring standards, curator |
 | `cron/`, kanban | `cron/AGENTS.md` | scheduler invariants, job fields, kanban dispatcher |
-| `tests/` | `tests/AGENTS.md` | runner, placement, OS markers, `wine2e`, banned test shapes |
+| `tests/` | `tests/AGENTS.md` | runner, placement, Hypothesis, OS markers, `wine2e`, banned shapes |
 | `pm/`, `pyproject.toml` | `pm/AGENTS.md` | pinning policy, PM-owned environments, release-age rule |
 | `hermes_platform/` | `hermes_platform/AGENTS.md` | host facts, resolvers |
-| `acp_adapter/` | `website/docs/developer-guide/acp-internals.md` | ACP server for editors |
+| `acp_adapter/` | `apps/docs/content/en/developer-guide/acp-internals.md` | ACP server for editors |
 | `providers/` | `providers/README.md` | `ProviderProfile` registry and ABC |
 
 PR workflow: `CONTRIBUTING.md` (maintainers: the `hermes-agent-dev` skill, not shipped here).

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useMemo, useState } from 'react'
 
 import { WIDGET_SHELL_CLASS } from '@/components/chat/widget-shell'
 import { ImageLightbox } from '@/components/chat/zoomable-image'
@@ -9,7 +9,7 @@ import { Tip } from '@/components/ui/tooltip'
 import { useImageDownload } from '@/hooks/use-image-download'
 import { useI18n } from '@/i18n'
 import { ExternalLink } from '@/lib/external-link'
-import { type Listing, parseListings, specLine } from '@/lib/listing-embed'
+import { type Listing, parseListingSet, specLine } from '@/lib/listing-embed'
 import { cn } from '@/lib/utils'
 
 import type { RichFenceProps } from './types'
@@ -37,7 +37,10 @@ const META_CLASS = 'text-[length:var(--conversation-tool-font-size)]'
 export default function ListingEmbed({ code, streaming }: RichFenceProps) {
   // Mid-stream the JSON is a prefix and JSON.parse fails, which would flash
   // the raw fence; hold the fallback until the turn settles.
-  const listings = streaming ? [] : parseListings(code)
+  const { listings, total } = useMemo(
+    () => (streaming ? { listings: [] as Listing[], total: 0 } : parseListingSet(code)),
+    [code, streaming]
+  )
 
   if (listings.length === 0) {
     // Nothing valid parsed: the boundary's fallback (the plain code block) is
@@ -56,6 +59,14 @@ export default function ListingEmbed({ code, streaming }: RichFenceProps) {
       {listings.map(listing => (
         <ListingCard key={listing.id} listing={listing} />
       ))}
+      {total > listings.length && (
+        <span
+          className={cn(META_CLASS, 'block text-center tabular-nums text-muted-foreground')}
+          data-slot="aui_listing-overflow"
+        >
+          {listings.length} / {total}
+        </span>
+      )}
     </span>
   )
 }
@@ -81,22 +92,30 @@ function ListingCard({ listing }: { listing: Listing }) {
 
       <span className="block px-3.5 py-3">
         <span className="flex flex-wrap items-baseline justify-between gap-x-3">
-          <span className={cn(TEXT_CLASS, 'font-medium text-foreground')}>{listing.address}</span>
+          <span className={cn(TEXT_CLASS, 'min-w-0 font-medium wrap-anywhere text-foreground')}>{listing.address}</span>
           {listing.price && (
-            <span className={cn(TEXT_CLASS, 'font-medium tabular-nums text-foreground')}>{listing.price}</span>
+            <span className={cn(TEXT_CLASS, 'min-w-0 font-medium tabular-nums wrap-anywhere text-foreground')}>
+              {listing.price}
+            </span>
           )}
         </span>
 
-        {meta && <span className={cn(META_CLASS, 'mt-0.5 block tabular-nums text-muted-foreground')}>{meta}</span>}
+        {meta && (
+          <span className={cn(META_CLASS, 'mt-0.5 block tabular-nums wrap-anywhere text-muted-foreground')}>
+            {meta}
+          </span>
+        )}
 
         {listing.note && (
-          <span className={cn(TEXT_CLASS, 'mt-1.5 block leading-relaxed text-foreground/80')}>{listing.note}</span>
+          <span className={cn(TEXT_CLASS, 'mt-1.5 block leading-relaxed wrap-anywhere text-foreground/80')}>
+            {listing.note}
+          </span>
         )}
 
         {listing.catches.length > 0 && (
           <span className={cn(META_CLASS, 'mt-2 flex gap-1.5 text-muted-foreground')}>
-            <Codicon className="mt-px shrink-0 text-amber-500" name="warning" size="0.75rem" />
-            <span className="min-w-0">{listing.catches.join(' · ')}</span>
+            <Codicon className="mt-px shrink-0 text-ds-warning" name="warning" size="0.75rem" />
+            <span className="min-w-0 wrap-anywhere">{listing.catches.join(' · ')}</span>
           </span>
         )}
 
@@ -142,26 +161,17 @@ function ListingGallery({ address, images }: { address: string; images: string[]
   const position = openAt === null ? 0 : Math.min(openAt, live.length - 1)
   const { download, saving } = useImageDownload(live[position])
 
-  // Page the set inside the lightbox — a full-size photo is the right place
-  // to go through 40 frames, and the arrow keys are what hands reach for.
-  useEffect(() => {
-    if (openAt === null || live.length < 2) {
-      return
-    }
-
-    const onKey = (event: KeyboardEvent) => {
-      const delta = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
-
-      if (delta !== 0) {
-        event.preventDefault()
-        setOpenAt(prev => ((prev ?? 0) + delta + live.length) % live.length)
-      }
-    }
-
-    window.addEventListener('keydown', onKey)
-
-    return () => window.removeEventListener('keydown', onKey)
-  }, [live.length, openAt])
+  // Page the set inside the lightbox, through its gallery contract (arrows,
+  // toolbar, swipe): a full-size photo is the right place to go through 40
+  // frames. The set wraps around at either end.
+  const gallery =
+    live.length < 2
+      ? undefined
+      : {
+          next: live[(position + 1) % live.length],
+          onStep: (src: string) => setOpenAt(live.indexOf(src)),
+          previous: live[(position - 1 + live.length) % live.length]
+        }
 
   if (live.length === 0) {
     return null
@@ -203,6 +213,7 @@ function ListingGallery({ address, images }: { address: string; images: string[]
       <ImageLightbox
         alt={address}
         copy={t.desktop}
+        gallery={gallery}
         onClick={download}
         onOpenChange={open => setOpenAt(open ? position : null)}
         open={openAt !== null}

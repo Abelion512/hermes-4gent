@@ -1,15 +1,16 @@
+// @vitest-environment jsdom
 import { JsonRpcGatewayError } from '@hermes/shared'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { clearClarifyRequest, setClarifyRequest } from './clarify'
 import {
   $activeSessionAwaitingInput,
-  approvalKindFields,
   $approvalRequest,
   $secretRequest,
   $sudoRequest,
   answerApproval,
   APPROVAL_RESPOND_REQUEST_TIMEOUT_MS,
+  approvalKindFields,
   clearAllPrompts,
   clearApprovalRequest,
   clearSecretRequest,
