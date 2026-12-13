@@ -53,9 +53,10 @@ export function WorkflowPage({ connection, profile, workflowId, showTitle = true
     const target = collection.data?.find(item => item.id === workflowId)
     if (!target) return
     deepLinkOpened.current = true
-    openDraft(normalizeWorkflow(target))
-    setSelection(target.scenario.steps[0]?.id ?? 'trigger')
-  }, [collection.data, openDraft, workflowId])
+    // Through open(): a draft edited while the list was still loading must get the same
+    // dirty-check confirmation a click gets, instead of being replaced silently.
+    open(target)
+  }, [collection.data, workflowId])
 
   const report = (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure))
   /** Select a node and reveal its settings over the canvas. */
