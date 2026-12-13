@@ -48,7 +48,9 @@ def read_text() -> ClipboardRead:
         return ClipboardRead(None, "not_running")
     child_env = {k: v for k, v in env.items() if k in ("DISPLAY", "XAUTHORITY")}
     if runtime.sandbox_screen_running():
-        from bots.desktop import sandbox_host
+        # sandbox_host imports this module back for its argv/timeout constants, so the import
+        # belongs here, inside the sandbox branch, rather than at module top.
+        from bots.desktop import sandbox_host  # health: allow PLC0415 -- cycle with sandbox_host
         sandbox = runtime._owned_sandbox_env()
         if sandbox is None:
             return ClipboardRead(None, "not_running")

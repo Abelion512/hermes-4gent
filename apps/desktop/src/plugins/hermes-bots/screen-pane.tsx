@@ -273,9 +273,69 @@ function ScreenHolderBadge({
   )
 }
 
+/** The transient clipboard notice shown over the screen, cleared after NOTICE_MS. */
+function useScreenNotice(): [null | string, (text: string) => void] {
+  const [notice, setNotice] = useState<null | string>(null)
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const showNotice = useCallback((text: string) => {
+    if (timer.current) {
+      clearTimeout(timer.current)
+    }
+
+    setNotice(text)
+    timer.current = setTimeout(() => setNotice(null), NOTICE_MS)
+  }, [])
+
+  useEffect(
+    () => () => {
+      if (timer.current) {
+        clearTimeout(timer.current)
+      }
+    },
+    []
+  )
+
+  return [notice, showNotice]
+}
+
+/** Read the screen's clipboard for this viewer and put it on this computer's clipboard.
+ *  Returns the notice to show over the screen: the copy confirmation, or why there was nothing. */
+async function copyScreenClipboard(
+  bot: RosterRow,
+  viewerId: string,
+  copy: { copied: (length: number) => string; copyEmpty: string; copyTooLarge: string; copyUnavailable: string }
+): Promise<string> {
+  try {
+    const result = await displayRequest<ClipboardReadResult>(bot, 'display.clipboard.read', {
+      viewer_id: viewerId
+    })
+
+    if (result.text) {
+      await writeClipboardText(result.text)
+
+      return copy.copied(result.text.length)
+    }
+
+    if (result.reason === 'too_large') {
+      return copy.copyTooLarge
+    }
+
+    if (result.reason === 'unavailable') {
+      return copy.copyUnavailable
+    }
+
+    return copy.copyEmpty
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err)
+  }
+}
+
 export function BotScreenPane({ bot }: { bot: RosterRow }) {
   const t = useBots()
   const screen = useValue($screenState)
+  // Clipboard feedback over the screen: both directions are otherwise invisible until the next paste.
+  const [notice, showNotice] = useScreenNotice()
   const state = screenStateFor(screen, bot)
   const status = state?.status ?? null
   const lease = state?.lease ?? status?.lease ?? null
@@ -297,32 +357,11 @@ export function BotScreenPane({ bot }: { bot: RosterRow }) {
   const [busy, setBusy] = useState(false)
   // Caption after a 4000 eviction; cleared once the watch-mode re-attach paints live frames.
   const [evicted, setEvicted] = useState(false)
-  // Clipboard feedback over the screen: both directions are otherwise invisible until the next paste.
-  const [notice, setNotice] = useState<null | string>(null)
-  const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   // The latest copy-out action, so the per-attach key listener never holds a stale lease or viewer.
   const copyOut = useRef<() => void>(() => {})
   const attachGeneration = useRef(0)
   const dialedAt = useRef(0)
   const rapidEvictions = useRef(0)
-
-  const showNotice = useCallback((text: string) => {
-    if (noticeTimer.current) {
-      clearTimeout(noticeTimer.current)
-    }
-
-    setNotice(text)
-    noticeTimer.current = setTimeout(() => setNotice(null), NOTICE_MS)
-  }, [])
-
-  useEffect(
-    () => () => {
-      if (noticeTimer.current) {
-        clearTimeout(noticeTimer.current)
-      }
-    },
-    []
-  )
 
   const refresh = useCallback(async () => {
     // A reply that a newer request, a start result or a pushed event overtook is dropped by
@@ -623,28 +662,7 @@ export function BotScreenPane({ bot }: { bot: RosterRow }) {
       return
     }
 
-    try {
-      const result = await displayRequest<ClipboardReadResult>(bot, 'display.clipboard.read', {
-        viewer_id: viewer.id
-      })
-
-      if (!result.text) {
-        showNotice(
-          result.reason === 'too_large'
-            ? t.screen.copyTooLarge
-            : result.reason === 'unavailable'
-              ? t.screen.copyUnavailable
-              : t.screen.copyEmpty
-        )
-
-        return
-      }
-
-      await writeClipboardText(result.text)
-      showNotice(t.screen.copied(result.text.length))
-    } catch (err) {
-      showNotice(err instanceof Error ? err.message : String(err))
-    }
+    showNotice(await copyScreenClipboard(bot, viewer.id, t.screen))
   }, [bot, iHold, showNotice, t.screen, viewer])
 
   copyOut.current = () => void copyFromScreen()
