@@ -282,9 +282,10 @@ class GatewayDashboardMount:
         self.overlay.trusted_public_hosts = trusted_hosts
         self.overlay.trusted_public_origins = trusted_origins
         # A listener's policy lives on its overlay, which only its own requests read. A reader
-        # outside a listener context — a startup probe, a health check, the dashboard's own
-        # pre-listener look — only sees the shared state, so the same values are mirrored there.
-        shared = shared_state(self._state)
+        # outside a listener context (a startup probe, a health check, the dashboard's own
+        # pre-listener look) reads the shared app state instead, so the same values are mirrored
+        # there. ``self._state`` is the listener's own SimpleNamespace, not that shared state.
+        shared = shared_state(web.app.state)
         for _key in ("withhold_session_token", "bound_host", "bound_port", "loopback_companion",
                      "auth_required", "trusted_public_hosts", "trusted_public_origins"):
             setattr(shared, _key, getattr(self.overlay, _key))
