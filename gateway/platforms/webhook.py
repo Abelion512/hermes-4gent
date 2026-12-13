@@ -821,6 +821,19 @@ class WebhookAdapter(BasePlatformAdapter):
         if not self._route_processor.route_filters_match(route_config, payload, event_type, request.headers):
             logger.info("[webhook] filtered event=%s route=%s", event_type, route_name)
             return web.json_response({"status": "ignored", "reason": "filter", "route": route_name})
+        now = time.time()  # idempotency: skip duplicate deliveries (webhook retries)
+        delivery_identity = _WebhookDeliveryIdentity.from_parts(profile, route_name, delivery_id)
+        coalesce = route_config.get("coalesce")
+        # deliver_only, cron_job and coalesced events act before (or without) a durable admission, so
+        # the ledger cannot dedupe a provider retry or a replayed signed delivery; the route-scoped
+        # in-memory guard is their only replay defence (main dedupes every route here). It has to
+        # run BEFORE the route script: that script is operator code with side effects, and a
+        # replayed delivery must not execute it a second time.
+        non_durable = bool(route_config.get("deliver_only") or route_config.get("cron_job")
+                           or isinstance(coalesce, dict))
+        if non_durable and not self._record_delivery_id(delivery_identity, now):
+            logger.info("[webhook] Skipping duplicate delivery %s on route %s", delivery_id, route_name)
+            return web.json_response({"status": "duplicate", "delivery_id": delivery_id}, status=200)
         payload, prompt, ignored = await self._prepare_content(route_name, route_config, profile,
                                                                payload, event_type, headers)
         if ignored:
@@ -828,17 +841,6 @@ class WebhookAdapter(BasePlatformAdapter):
         if workflow := route_config.get("workflow"):
             with self._profile_scope(profile):
                 return await self._dispatch_workflow(workflow, route_name, payload, raw_body, headers)
-        now = time.time()  # idempotency: skip duplicate deliveries (webhook retries)
-        delivery_identity = _WebhookDeliveryIdentity.from_parts(profile, route_name, delivery_id)
-        coalesce = route_config.get("coalesce")
-        # deliver_only, cron_job and coalesced events act before (or without) a durable admission, so
-        # the ledger cannot dedupe a provider retry or a replayed signed delivery; the route-scoped
-        # in-memory guard is their only replay defence (main dedupes every route here).
-        non_durable = bool(route_config.get("deliver_only") or route_config.get("cron_job")
-                           or isinstance(coalesce, dict))
-        if non_durable and not self._record_delivery_id(delivery_identity, now):
-            logger.info("[webhook] Skipping duplicate delivery %s on route %s", delivery_id, route_name)
-            return web.json_response({"status": "duplicate", "delivery_id": delivery_id}, status=200)
         if route_config.get("cron_job"):
             return self._handle_cron_trigger(prompt, route_config, route_name, event_type, delivery_id, profile)
         if route_config.get("deliver_only"):
