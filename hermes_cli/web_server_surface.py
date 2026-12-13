@@ -16,8 +16,6 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Callable, Iterator
 
-from fastapi import HTTPException, Request
-
 #: State attributes scoped to a single HTTP listener when multiple listeners share the process-local
 #: FastAPI app (e.g. the gateway's permanent private ``session_api`` beside its hot-managed
 #: ``webapp_api``). Everything outside this set (``gateway_runner``, ``session_authority``,
@@ -208,12 +206,24 @@ def policy(state: Any) -> SurfacePolicy:
     return POLICIES[surface(state)]
 
 
-def route_on(field: str) -> Callable[[Request], None]:
+def route_on(field: str) -> Callable[[Any], None]:
     """A route dependency answering 404 where the serving surface's policy leaves *field* off, so
-    the route does not exist there for any caller."""
+    the route does not exist there for any caller.
+
+    FastAPI is imported here, not at module scope: this module is on the gateway's bind path
+    (``gateway/run_api`` imports :class:`ListenerOverlay`), and the listener must bind without
+    importing the dashboard stack, fastapi included. Only a router that asks for the dependency
+    pulls fastapi in, and every router imports it anyway.
+    """
+    from fastapi import HTTPException, Request
+
     def surface_serves(request: Request) -> None:
         if not getattr(policy(request.app.state), field):
             raise HTTPException(status_code=404, detail="Not Found")
+
+    # FastAPI reads the dependency's annotations through this module's globals, and the import above
+    # is local, so bind the resolved class onto the annotation instead of leaving it to resolve.
+    surface_serves.__annotations__["request"] = Request
 
     return surface_serves
 
