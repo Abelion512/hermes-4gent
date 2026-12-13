@@ -88,7 +88,7 @@ vi.mock('@novnc/novnc', () => ({
       rfbs.push(this as never)
       ;(this as unknown as { target: HTMLElement }).target = target
       // Stands in for noVNC's Keyboard: it owns a focusable canvas and cancels every keydown it sees.
-      this.canvas = document.createElement('canvas')
+      this.canvas = globalThis.document.createElement('canvas')
       this.canvas.tabIndex = -1
       this.canvas.addEventListener('keydown', event => {
         this.noVncKeys.push(event.code)

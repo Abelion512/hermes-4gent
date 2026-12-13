@@ -57,7 +57,7 @@ def read_text() -> ClipboardRead:
         return ClipboardRead(None, "unavailable")
     try:
         proc = subprocess.run(_ARGV, env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), **child_env},
-                              stdin=subprocess.DEVNULL, capture_output=True, timeout=_TIMEOUT)
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=_TIMEOUT, check=False)
     except (OSError, subprocess.SubprocessError):
         return ClipboardRead(None, "unavailable")
     # xclip exits 1 when nothing owns CLIPBOARD or the owner offers no text target: that is "empty".

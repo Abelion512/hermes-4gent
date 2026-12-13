@@ -44,7 +44,7 @@ def test_over_the_cap_is_refused_not_truncated(monkeypatch):
 def test_without_xclip_or_a_screen_it_says_why(monkeypatch):
     _host_screen(monkeypatch, which=None)
     assert clipboard.read_text().reason == "unavailable"
-    monkeypatch.setattr(runtime, "published_env", lambda: {})
+    monkeypatch.setattr(runtime, "published_env", dict)
     assert clipboard.read_text().reason == "not_running"
 
 
