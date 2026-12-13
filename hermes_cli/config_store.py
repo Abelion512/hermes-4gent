@@ -221,11 +221,16 @@ class ConfigStore:
         on_error: OnReadError | str = OnReadError.RECOVER,
         readonly: bool = False,
         backup: bool = True,
+        expand_env: bool = True,
     ) -> dict[str, Any]:
         """Read ``config.yaml`` at *layer* under *on_error* policy.
 
         When *readonly* is ``True``, the returned mapping may alias an in-process cache entry
         (never mutate it); when ``False``, callers receive an isolated copy.
+
+        ``expand_env=False`` keeps ``${VAR}`` templates verbatim instead of resolving them from the
+        process environment. Only the MERGED layer resolves them, so only its handlers take the flag;
+        the default keeps upstream behaviour for every other caller.
         """
         resolved_layer = ConfigLayer(layer)
         resolved_error = OnReadError(on_error)
@@ -234,9 +239,11 @@ class ConfigStore:
             raise ValueError(
                 f"{resolved_layer.name} does not support OnReadError.{resolved_error.name}"
             )
+        extra: dict[str, Any] = {"expand_env": expand_env} if resolved_layer is ConfigLayer.MERGED else {}
         if self._is_root:
             return self._run_root(
-                lambda: handler(_ACTIVE_STORE, readonly=readonly, backup=backup, allow_backup=backup),
+                lambda: handler(
+                    _ACTIVE_STORE, readonly=readonly, backup=backup, allow_backup=backup, **extra),
             )
         if self._explicit_path is not None:
             return self._run_explicit(
@@ -245,8 +252,9 @@ class ConfigStore:
                 handler,
                 readonly=readonly,
                 backup=backup,
+                **extra,
             )
-        return handler(self, readonly=readonly, backup=backup, allow_backup=backup)
+        return handler(self, readonly=readonly, backup=backup, allow_backup=backup, **extra)
 
     def read_unbuffered(self) -> dict[str, Any]:
         """Uncached raw user ``config.yaml`` as written (for write-back round-trips)."""
@@ -302,6 +310,7 @@ class ConfigStore:
         *,
         readonly: bool,
         backup: bool,
+        **extra: Any,
     ) -> dict[str, Any]:
         from hermes_cli import config as _config
         from hermes_constants import hermes_home_key
@@ -310,11 +319,12 @@ class ConfigStore:
         # Explicit-path RAW + RAISE is the pre-write strict disk guard (used by worker 3-way save
         # rebase, omitted-path checks, and staged config.yaml.* copies): never substitute a snapshot.
         if layer is ConfigLayer.RAW and on_error is OnReadError.RAISE:
-            return handler(self, readonly=readonly, backup=backup, allow_backup=False)
+            return handler(self, readonly=readonly, backup=backup, allow_backup=False, **extra)
 
         if _config._worker_config_snapshot() is not None:
             _refuse_worker_cross_profile(self.home)
-            return handler(_ACTIVE_STORE, readonly=readonly, backup=backup, allow_backup=backup)
+            return handler(
+                _ACTIVE_STORE, readonly=readonly, backup=backup, allow_backup=backup, **extra)
 
         same_as_active = (
             hermes_home_key(self.home) == hermes_home_key()
@@ -323,11 +333,18 @@ class ConfigStore:
         allow_backup = backup and same_as_active
         if layer in (ConfigLayer.EFFECTIVE, ConfigLayer.MERGED) and not same_as_active:
             with _bind_scope_if_available(self.home):
-                return handler(self, readonly=readonly, backup=backup, allow_backup=allow_backup)
-        return handler(self, readonly=readonly, backup=backup, allow_backup=allow_backup)
+                return handler(
+                    self, readonly=readonly, backup=backup, allow_backup=allow_backup, **extra)
+        return handler(self, readonly=readonly, backup=backup, allow_backup=allow_backup, **extra)
 
     def _read_merged(
-        self, *, fail_closed: bool, readonly: bool, backup: bool, allow_backup: bool,
+        self,
+        *,
+        fail_closed: bool,
+        readonly: bool,
+        backup: bool,
+        allow_backup: bool,
+        expand_env: bool = True,
     ) -> dict[str, Any]:
         from hermes_cli import config as _config
 
@@ -337,6 +354,7 @@ class ConfigStore:
             backup=backup,
             allow_backup=allow_backup,
             fail_closed=fail_closed,
+            expand_env=expand_env,
         )
 
     def _read_effective(

@@ -775,7 +775,15 @@ function ConfigSettingsInner({
   )
 
   const handleImport = (e: ChangeEvent<HTMLInputElement>) =>
-    importFile(e, { imported: c.imported, invalidJson: c.invalidJson, saving: t.common.saving })
+    importFile(e, {
+      importConfirmBody: c.importConfirmBody,
+      importConfirmTitle: c.importConfirmTitle,
+      importLabel: t.settings.importConfig,
+      importMustBeObject: c.importMustBeObject,
+      imported: c.imported,
+      invalidJson: c.invalidJson,
+      saving: t.common.saving
+    })
 
   const unifiedGlobalModel = isUnifiedGlobalModel(redesign, activeSectionId, agentModel, subpage)
   const { modelBadgeForProfile, openModelSubpage } = useModelSectionCallbacks({
