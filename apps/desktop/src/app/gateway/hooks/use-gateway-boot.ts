@@ -1156,7 +1156,7 @@ export function useGatewayBoot({
       .catch(() => undefined)
 
     if (bootNonce > 0) {
-      resumeDesktopBootForRetry(translateNow('boot.steps.retryingRemoteBackend'))
+      resumeDesktopBootForRetry(translateNow('boot.steps.waitingForGateway', bootNonce + 1))
     }
 
     setDesktopBootStep({
@@ -1873,7 +1873,7 @@ export function useGatewayBoot({
           if (decision.retry && !cancelled) {
             bootRetryAttempt += 1
             bootFailed = false
-            resumeDesktopBootForRetry(translateNow('boot.steps.retryingRemoteBackend'))
+            resumeDesktopBootForRetry(translateNow('boot.steps.waitingForGateway', bootRetryAttempt))
             clearBootRetryTimer()
             bootRetryTimer = setTimeout(() => {
               bootRetryTimer = null

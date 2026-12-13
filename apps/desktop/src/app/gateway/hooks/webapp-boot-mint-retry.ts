@@ -13,7 +13,11 @@ import { RECONNECT_ATTEMPT_TIMEOUT_MS, withTimeout } from '@/lib/with-timeout'
 
 export const WEBAPP_BOOT_RETRY_BASE_DELAY_MS = 500
 export const WEBAPP_BOOT_RETRY_CAP_MS = 4_000
-export const WEBAPP_BOOT_RETRY_MAX_ELAPSED_MS = 60_000
+// A browser-hosted boot on a phone pays 16-25 s per attempt (the backend assembles its payload before
+// the socket is open), so a 60 s budget spent itself in three attempts and dropped the user on the
+// setup screen. Three minutes rides out a cold phone boot; the status line counts the attempts and
+// the failure surface still offers Retry.
+export const WEBAPP_BOOT_RETRY_MAX_ELAPSED_MS = 180_000
 
 const RETRYABLE_WEBAPP_MINT_STATUSES = new Set([502, 503, 504])
 
