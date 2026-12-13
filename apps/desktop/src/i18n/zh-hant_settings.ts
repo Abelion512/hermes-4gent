@@ -1891,7 +1891,6 @@ export const zhHantSettings = {
   modelVisibility: {
     title: '模型',
     search: '搜尋模型',
-    noAuthenticatedProviders: '沒有已驗證的提供方。',
     addProvider: '新增提供方…',
     addCustomModel: '新增自訂模型',
     removeCustomModel: '移除自訂模型',

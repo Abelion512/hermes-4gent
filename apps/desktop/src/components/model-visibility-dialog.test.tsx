@@ -141,3 +141,103 @@ describe('Edit Models reset', () => {
     expect(screen.queryByRole('button', { name: /reset to defaults/i })).toBeNull()
   })
 })
+
+describe('Edit Models search and keyboard', () => {
+  const searchField = () => screen.getByRole('textbox', { name: /search models/i })
+
+  it('filters the list and explains an empty result', async () => {
+    renderDialog()
+    await isShown(/gpt-6/i)
+
+    fireEvent.change(searchField(), { target: { value: 'qwen' } })
+
+    expect(screen.queryByRole('switch', { name: /gpt-6/i })).toBeNull()
+    expect(screen.getByRole('switch', { name: /qwen/i })).toBeTruthy()
+
+    fireEvent.change(searchField(), { target: { value: 'zzzz' } })
+
+    expect(screen.getByText(/no models match/i)).toBeTruthy()
+    expect(screen.queryByRole('switch', { name: /qwen/i })).toBeNull()
+  })
+
+  it('toggles the highlighted row from the search field', async () => {
+    renderDialog()
+    await isShown(/gpt-5\.5/i)
+
+    const field = searchField()
+    fireEvent.keyDown(field, { key: 'ArrowDown' })
+    fireEvent.keyDown(field, { key: 'Enter' })
+
+    await waitFor(() =>
+      expect(screen.getByRole('switch', { name: /gpt-5\.5/i }).getAttribute('aria-checked')).toBe('false')
+    )
+  })
+
+  it('uses the shared loader while the catalog loads, not placeholder rows', () => {
+    vi.mocked(requestModelOptions).mockReturnValue(new Promise(() => {}))
+
+    renderDialog()
+
+    // DESIGN.md: `Loader` is the one loading look, and the literal text "Loading…" never ships.
+    expect(screen.getByRole('status')).toBeTruthy()
+    expect(screen.queryByText(/loading…/i)).toBeNull()
+  })
+})
+
+describe('Edit Models keyboard and failure paths', () => {
+  const searchField = () => screen.getByRole('textbox', { name: /search models/i })
+
+  it('moves the highlight from the search field with Home and End', async () => {
+    renderDialog()
+    await isShown(/gpt-5\.5/i)
+
+    const field = searchField()
+    const switches = screen.getAllByRole('switch')
+    const last = switches[switches.length - 1]
+    const before = last.getAttribute('aria-checked')
+
+    fireEvent.keyDown(field, { key: 'End' })
+    fireEvent.keyDown(field, { key: 'Enter' })
+
+    await waitFor(() => expect(last.getAttribute('aria-checked')).not.toBe(before))
+  })
+
+  it('types a space into a query instead of toggling the highlighted row', async () => {
+    renderDialog()
+    await isShown(/gpt-6/i)
+
+    const field = searchField()
+    fireEvent.keyDown(field, { key: 'ArrowDown' })
+    fireEvent.change(field, { target: { value: 'openai ' } })
+
+    expect((field as HTMLInputElement).value).toBe('openai ')
+    await waitFor(() =>
+      expect(screen.getByRole('switch', { name: /gpt-6/i }).getAttribute('aria-checked')).toBe('true')
+    )
+  })
+
+  it('clears the query on Escape before it closes the dialog', async () => {
+    renderDialog()
+    await isShown(/gpt-6/i)
+
+    const field = searchField()
+    fireEvent.change(field, { target: { value: 'qwen' } })
+    fireEvent.keyDown(field, { key: 'Escape' })
+
+    expect((field as HTMLInputElement).value).toBe('')
+    expect(screen.getByRole('switch', { name: /gpt-6/i })).toBeTruthy()
+  })
+
+  it('shows the shared error state and retries the catalog request', async () => {
+    vi.mocked(requestModelOptions).mockRejectedValue(new Error('gateway unreachable'))
+
+    renderDialog()
+
+    expect(await screen.findByText(/could not load/i)).toBeTruthy()
+
+    const before = vi.mocked(requestModelOptions).mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }))
+
+    await waitFor(() => expect(vi.mocked(requestModelOptions).mock.calls.length).toBeGreaterThan(before))
+  })
+})

@@ -4260,7 +4260,6 @@ export const zhOverrides = {
   modelVisibility: {
     title: '模型',
     search: '搜索模型',
-    noAuthenticatedProviders: '没有已认证的提供方。',
     addProvider: '添加提供方…',
     addCustomModel: '添加自定义模型',
     removeCustomModel: '移除自定义模型',

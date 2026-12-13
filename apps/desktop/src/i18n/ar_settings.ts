@@ -1256,7 +1256,6 @@ export const arSettings = {
   modelVisibility: {
     title: 'النماذج',
     search: 'بحث في النماذج',
-    noAuthenticatedProviders: 'لا يوجد مزوّدون مصادق عليهم.',
     addProvider: 'إضافة مزوّد…',
     addCustomModel: 'إضافة نموذج مخصص',
     removeCustomModel: 'إزالة النموذج المخصص',

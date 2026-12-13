@@ -4865,7 +4865,6 @@ export const deOverrides = {
   modelVisibility: {
     title: 'Modelle',
     search: 'Modelle suchen',
-    noAuthenticatedProviders: 'Keine authentifizierten Anbieter.',
     addProvider: 'Anbieter hinzufügen…',
     addCustomModel: 'Eigenes Modell hinzufügen',
     removeCustomModel: 'Eigenes Modell entfernen',

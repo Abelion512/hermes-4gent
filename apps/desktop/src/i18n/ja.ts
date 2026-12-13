@@ -3337,7 +3337,6 @@ export const jaOverrides = {
   modelVisibility: {
     title: 'モデル',
     search: 'モデルを検索',
-    noAuthenticatedProviders: '認証済みプロバイダーがありません。',
     addProvider: 'プロバイダーを追加…',
     addCustomModel: 'カスタムモデルを追加',
     removeCustomModel: 'カスタムモデルを削除',

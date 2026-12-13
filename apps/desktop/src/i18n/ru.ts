@@ -3538,7 +3538,6 @@ export const ruOverrides = {
   modelVisibility: {
     title: 'Модели',
     search: 'Поиск моделей',
-    noAuthenticatedProviders: 'Нет провайдеров с аутентификацией.',
     addProvider: 'Добавить провайдера…',
     addCustomModel: 'Добавить свою модель',
     removeCustomModel: 'Удалить свою модель',
