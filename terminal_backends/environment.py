@@ -536,6 +536,19 @@ class BaseEnvironment(LongLivedProcessMixin, ABC):
             self._kill_process(proc)
             drain_thread.join(timeout=2)
 
+        def _kill_without_blocking_the_result():
+            """Teardown off the wait thread. The TERM→KILL sequence reaps a process group, which
+            costs its own grace windows plus a tree snapshot that scales with the host's process
+            count; a timeout result that is already decided must not wait for it (a 3 s timeout
+            returned at 8 s, and the outer backstop then started a SECOND teardown on top)."""
+            if getattr(proc, "_hermes_teardown_started", False):
+                return
+            proc._hermes_teardown_started = True
+            threading.Thread(
+                target=self._kill_process, args=(proc,), name="hermes-timeout-kill", daemon=True,
+            ).start()
+            drain_thread.join(timeout=2)
+
         try:
             # Poll every 2 ms for the first 50 ms, then back off toward 200 ms: an exponential
             # schedule from the start finds a 14 ms command at its 21 ms tick, and the early polls
@@ -564,7 +577,7 @@ class BaseEnvironment(LongLivedProcessMixin, ABC):
                     drain_thread = _start_drain_thread(proc, output, drain_stop)
                 if time.monotonic() > deadline:
                     trace.timed_out()
-                    _kill_and_join()
+                    _kill_without_blocking_the_result()
                     rendered = output.render(suffix=f"\n[Command timed out after {timeout}s]")
                     if output.total_chars == 0:
                         rendered = rendered.lstrip()
@@ -826,6 +839,8 @@ class BaseEnvironment(LongLivedProcessMixin, ABC):
 
     def _kill_spawned_tree(self, spawned) -> None:
         """Best-effort kill of a wedged spawned process and its tree (backstop path)."""
+        if getattr(spawned, "_hermes_teardown_started", False):
+            return  # the timeout path already started teardown; a second one only delays the result
         try:
             self._kill_process(spawned)
         except Exception:
