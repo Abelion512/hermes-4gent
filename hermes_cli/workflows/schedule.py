@@ -5,7 +5,7 @@ import hashlib
 import json
 
 from utils.files import atomic_write_text
-from .graph import identifier, json_text
+from .graph import identifier, json_text, parse
 from .store import Store
 
 
@@ -50,7 +50,13 @@ def prepare(home: Path, workflow: str, schedule: str, *, trigger: str | None = N
 
     workflow = identifier(workflow)
     parse_schedule(schedule)
-    Store(home).definition(workflow)
+    document = Store(home).definition(workflow)
+    if trigger is not None:
+        # A launcher registered for a step that is not a schedule step is accepted here and only
+        # fails when cron fires it, so the trigger is checked against the saved graph now.
+        step = parse(document).steps.get(trigger)
+        if step is None or step["kind"] != "schedule":
+            raise ValueError(f"{trigger!r} is not a schedule step in this workflow")
     scripts = home / "scripts"
     scripts.mkdir(mode=0o700, parents=True, exist_ok=True)
     filename = launcher_name(workflow, trigger)

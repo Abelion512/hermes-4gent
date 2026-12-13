@@ -744,3 +744,21 @@ def test_equality_treats_json_numbers_by_value(tmp_path):
     assert not matches({"path": "payload.value", "op": "ne", "value": 1}, {"payload": {"value": 1.0}})
     # Booleans keep their own JSON type: true is not 1.
     assert not matches({"path": "payload.value", "op": "eq", "value": 1}, {"payload": {"value": True}})
+
+
+def test_prepare_refuses_a_trigger_that_is_not_a_schedule_step(tmp_path):
+    """A launcher registered for the wrong step is accepted at save time and only fails when cron
+    fires it, so prepare() checks the trigger against the saved graph."""
+    from hermes_cli.workflows.schedule import prepare
+
+    store = Store(tmp_path)
+    store.save(document([step("daily", "schedule", schedule="0 9 * * *"),
+                         step("review", "approval", message="Review?")],
+                        [edge("daily", "review")]))
+
+    with pytest.raises(ValueError, match="is not a schedule step"):
+        prepare(tmp_path, "workflow", "0 9 * * *", trigger="review")
+    with pytest.raises(ValueError, match="is not a schedule step"):
+        prepare(tmp_path, "workflow", "0 9 * * *", trigger="missing")
+
+    assert prepare(tmp_path, "workflow", "0 9 * * *", trigger="daily")
