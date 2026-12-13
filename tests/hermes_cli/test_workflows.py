@@ -413,8 +413,9 @@ def test_schedule_node_applies_one_job_and_starts_its_own_branch():
     assert run["nodes"]["incoming"]["status"] == "skipped"
     assert run["nodes"]["trigger"]["status"] == "skipped"
     assert run["nodes"]["review"]["status"] == "approval"
-    legacy, _ = store.admit("workflow", None, "schedule")
-    assert legacy["trigger"] == "trigger"
+    # Trigger-less scheduled admission starts the workflow's schedule step, not the manual one.
+    scheduled_run, _ = store.admit("workflow", None, "schedule")
+    assert scheduled_run["trigger"] == "daily"
 
 
 def loop_document(*body, max_items=100):
@@ -685,3 +686,23 @@ def test_running_or_scheduling_a_saved_script_workflow_needs_host_access(monkeyp
 
     monkeypatch.setattr(web_server.app.state, "dashboard_workflows", True, raising=False)
     assert client.post("/api/workflows/workflow/runs", json={"payload": {}}).status_code == 202
+
+
+def test_a_scheduled_run_starts_the_schedule_step_not_the_manual_one(tmp_path):
+    """A schedule-only workflow admits at fire time, and a workflow with both kinds starts its
+    schedule step rather than silently running the manual branch."""
+    store = Store(tmp_path)
+    only_schedule = document(
+        [step("daily", "schedule", schedule="0 9 * * *"), step("review", "approval", message="Review?")],
+        [edge("daily", "review")])
+    store.save(only_schedule)
+    run, _ = store.admit("workflow", None, "schedule")
+    assert run["trigger"] == "daily"
+
+    both = document(
+        [step("daily", "schedule", schedule="0 9 * * *"), step("review", "approval", message="Review?"),
+         step("manual", "approval", message="Manual?")],
+        [edge("daily", "review"), edge("trigger", "manual")])
+    store.save(both)
+    run, _ = store.admit("workflow", None, "schedule")
+    assert run["trigger"] == "daily"

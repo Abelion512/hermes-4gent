@@ -67,7 +67,10 @@ class Graph:
                 return matches[0]
             if any(candidate == "webhook" for candidate in triggers.values()):
                 raise ValueError("This webhook route is not connected to a workflow trigger")
-        preferred = "trigger" if kind in ("manual", "test", "schedule", "webhook") else kind
+        # A scheduled run starts the workflow's schedule step; preferring the manual "trigger"
+        # step here made a schedule-only workflow fail admission at fire time, and silently
+        # started the manual branch of a workflow that had both.
+        preferred = "trigger" if kind in ("manual", "test", "webhook") else kind
         matches = [key for key, candidate in triggers.items() if candidate == preferred]
         if len(matches) == 1:
             return matches[0]
