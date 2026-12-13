@@ -15,6 +15,18 @@ on:
   # path publishes only immutable version tags; the ordered stable publication
   # controller moves stable/latest from the receipt-bound registry digest.
   pull_request:
+    # The image copies pm/, hermes_cli/, web/, ui-tui/, apps/, plugins/, the Python and Node
+    # dependency manifests and docker/; nothing else in the tree reaches it. Paths that cannot
+    # change the image skip the four 16-vCPU build legs, and this is an ignore list on purpose:
+    # a path that is not named here still builds.
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "website/**"
+      - "contributors/**"
+      - ".github/**"
+      - "LICENSE*"
+      - ".gitignore"
   push:
     branches: [main]
   workflow_call:

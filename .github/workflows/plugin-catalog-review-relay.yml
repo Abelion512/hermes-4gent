@@ -11,6 +11,12 @@ run-name: Relay PR ${{ github.event.pull_request.number }}
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
+    # A relay for a pull request that cannot touch the catalog has nothing to relay: the gate
+    # it feeds reads plugin-catalog changes only. Every other PR used to pay for a relay run and
+    # the trusted-tier run it starts. The review trigger below cannot carry a path filter, so a
+    # review on a non-catalog PR still relays once.
+    paths:
+      - "plugin-catalog/**"
   pull_request_review:
     types: [submitted, edited, dismissed]
 
