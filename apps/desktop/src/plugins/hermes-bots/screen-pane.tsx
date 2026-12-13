@@ -173,6 +173,10 @@ function bindClientDomHooks(
       return
     }
 
+    // A replay belongs to the chord keydown directly before its paste event. Any other keydown
+    // means that chord produced no paste, so a later menu/context-menu paste must not replay it.
+    replay = null
+
     if (isCopyChord(event)) {
       // noVNC would send it on as Alt+C; this is a copy to the Mac, not a key for the remote app.
       event.stopPropagation()
@@ -713,12 +717,20 @@ export function BotScreenPane({ bot }: { bot: RosterRow }) {
   // Copy out: the gateway reads the screen's X CLIPBOARD for the lease holder only (Xvnc never sends
   // its clipboard on the RFB stream, which watchers share), then it goes on this computer's clipboard.
   const copyFromScreen = useCallback(async () => {
-    if (!viewer || !iHold) {
+    if (!viewer || !iHold || busy) {
       return
     }
 
-    showNotice(await copyScreenClipboard(bot, viewer.id, t.screen))
-  }, [bot, iHold, showNotice, t.screen, viewer])
+    setBusy(true)
+
+    try {
+      showNotice(await copyScreenClipboard(bot, viewer.id, t.screen))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }, [bot, busy, iHold, setError, showNotice, t.screen, viewer])
 
   copyOut.current = () => void copyFromScreen()
 
@@ -854,7 +866,7 @@ export function BotScreenPane({ bot }: { bot: RosterRow }) {
         {iHold ? (
           <>
             <Tip label={t.screen.copyFromScreenHint}>
-              <Button onClick={() => void copyFromScreen()} size="sm" variant="ghost">
+              <Button disabled={busy} onClick={() => void copyFromScreen()} size="sm" variant="ghost">
                 <Codicon name="copy" /> {t.screen.copyFromScreen}
               </Button>
             </Tip>
