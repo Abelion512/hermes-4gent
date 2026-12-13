@@ -47,11 +47,14 @@ def clear_webapp_credential(overlay: Any = None) -> None:
     """Clear the active Webapp browser credential (identity-conditional when *overlay* is given, so
     closing a superseded listener during a hot rebind never wipes its replacement's credential)."""
     global _webapp_credential, _webapp_overlay
-    if overlay is not None:
-        overlay.webapp_session_token = ""
     with _lock:
+        # The identity check comes FIRST: a superseded listener's teardown must not touch the overlay
+        # that replaced it, and clearing the token before the check did exactly that whenever the two
+        # listeners share (or reuse) the overlay object.
         if overlay is not None and _webapp_overlay is not overlay:
             return
+        if overlay is not None:
+            overlay.webapp_session_token = ""
         _webapp_credential = None
         _webapp_overlay = None
 
