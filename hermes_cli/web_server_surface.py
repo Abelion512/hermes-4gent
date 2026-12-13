@@ -37,6 +37,10 @@ LISTENER_STATE_KEYS: frozenset[str] = frozenset({
     "withhold_session_token",
     "provisioned_session_token",
     "webapp_session_token",
+    # Owned by the listener that started it, never by the shared app: one app can serve listeners
+    # with different authority, so a shared registry would let one listener's surface reach
+    # another's terminals. Each listener starts and tears down its own (gateway/run_api.py
+    # _bind_overlay for the private listener, web_server_app.webapp_surface_lifespan for Webapp).
     "host_terminals",
     "_host_terminal_registries",
     "webapp_window_tickets",
