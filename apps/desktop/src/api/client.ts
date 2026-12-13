@@ -503,7 +503,7 @@ export class HermesGateway extends JsonRpcGatewayClient {
     }
   }
 
-  override async connect(wsUrl: string): Promise<void> {
+  override async connect(wsUrl: string, options: { timeoutMs?: number } = {}): Promise<void> {
     if (this.connectionState === 'open' || this.connectionState === 'connecting') {
       return this.readiness.promise
     }
@@ -529,7 +529,7 @@ export class HermesGateway extends JsonRpcGatewayClient {
     try {
       // The transport's own rejection names a dial that never opened (#41566); readiness only
       // speaks for a socket that did.
-      await super.connect(wsUrl)
+      await super.connect(wsUrl, options)
       await ready
     } catch (error) {
       this.readiness.failDial(ready, error instanceof Error ? error : new Error(GATEWAY_NOT_CONNECTED_MESSAGE))
