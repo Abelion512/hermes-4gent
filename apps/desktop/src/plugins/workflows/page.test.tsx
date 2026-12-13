@@ -289,7 +289,9 @@ it('configures a bounded retry without an array and shows its completion ports',
 
     await chooseOption('Finish when', 'Success condition matches')
     await chooseOption('Operator', 'Greater than')
-    fireEvent.change(screen.getByLabelText('JSON value'), { target: { value: '90' } })
+    const threshold = screen.getByLabelText('Number')
+    fireEvent.change(threshold, { target: { value: '90' } })
+    fireEvent.blur(threshold)
     expect(screen.getByRole('button', { name: 'Output success of Retry loop' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Output exhausted of Retry loop' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Output done of Retry loop' })).toBeNull()

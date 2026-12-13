@@ -43,39 +43,79 @@ function DataPath({ value, change, options, label = 'Data path' }: {
   </div>
 }
 
-/** Keep intermediate typing in the field and pass parsed JSON values to the draft. */
-function JsonValue({ value, change }: { value: unknown; change: (value: unknown) => void }) {
+/**
+ * Keep intermediate typing in the field and commit a value the operator accepts.
+ *
+ * The draft holds whatever is being typed; the predicate only moves on blur or Enter, so a
+ * half-typed number or JSON fragment never reaches the draft and the last valid value stays put.
+ */
+function JsonValue({ value, change, numeric = false }: { value: unknown; change: (value: unknown) => void; numeric?: boolean }) {
   const { Input } = useWorkflowHost()
-  const text = JSON.stringify(value ?? null)
+  const text = value === undefined ? '' : JSON.stringify(value)
   const [draft, setDraft] = useState(text)
-  const [valid, setValid] = useState(true)
-  useEffect(() => { setDraft(text); setValid(true) }, [text])
-  return <label>JSON value
-    <Input value={draft} aria-invalid={!valid} onChange={event => {
-      const next = event.target.value
-      setDraft(next)
-      try { change(JSON.parse(next)); setValid(true) } catch { setValid(false) }
-    }} />
-    {!valid && <small role="alert">Enter a valid JSON value.</small>}
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => { setDraft(text); setError(null) }, [text])
+
+  function commitDraft() {
+    if (draft === text) {
+      setError(draft === '' ? 'Enter a value.' : null)
+      return
+    }
+    if (numeric) {
+      const number = Number(draft.trim())
+      if (draft.trim() === '' || !Number.isFinite(number)) { setError('Enter a number.'); return }
+      setError(null)
+      change(number)
+      return
+    }
+    try { change(JSON.parse(draft)); setError(null) } catch { setError('Enter a valid JSON value.') }
+  }
+
+  return <label>{numeric ? 'Number' : 'JSON value'}
+    <Input aria-invalid={error !== null} value={draft} onBlur={commitDraft}
+      onChange={event => setDraft(event.target.value)}
+      onKeyDown={event => {
+        if (event.key === 'Enter') { event.preventDefault(); commitDraft() }
+      }} />
+    {error !== null && <small role="alert">{error}</small>}
   </label>
 }
 
 /** Edit the path, operator, and comparison value shared by conditional steps. */
+/** The operators whose comparison value must be a number. */
+const ORDERING_OPS: Operator[] = ['gt', 'gte', 'lt', 'lte']
+
 function Condition({ predicate, change, options }: {
   predicate: Partial<Predicate>; change: (value: Partial<Predicate>) => void; options: PathOptions
 }) {
   const { Select } = useWorkflowHost()
+  const op = predicate.op ?? 'eq'
+  const needsValue = op !== 'exists' && op !== 'missing'
+
+  /**
+   * Keep only the fields the chosen operator accepts, so changing the operator never stores a
+   * predicate the gateway rejects: exists and missing take no value, ordering operators need a
+   * number. A value the new operator cannot use is dropped; a usable one is carried over.
+   */
+  function selectOp(next: Operator) {
+    if (next === op) return
+    const { value: current, ...rest } = predicate
+    if (next === 'exists' || next === 'missing') { change({ ...rest, op: next }); return }
+    const keep = ORDERING_OPS.includes(next) ? (typeof current === 'number' ? current : undefined) : current
+    change(keep === undefined ? { ...rest, op: next } : { ...rest, op: next, value: keep })
+  }
+
   return <>
     <DataPath value={predicate.path ?? ''} change={path => change({ ...predicate, path })} options={options} />
     <div className="workflows-field"><span>Operator</span>
-      <Select label="Operator" value={predicate.op ?? 'eq'} change={value => change({ ...predicate, op: value as Operator })}
+      <Select label="Operator" value={op} change={value => selectOp(value as Operator)}
         options={[{ value: 'eq', label: 'Equals' }, { value: 'ne', label: 'Does not equal' },
           { value: 'gt', label: 'Greater than' }, { value: 'gte', label: 'At least' },
           { value: 'lt', label: 'Less than' }, { value: 'lte', label: 'At most' },
           { value: 'exists', label: 'Exists' }, { value: 'missing', label: 'Is missing' }]} />
     </div>
-    {predicate.op !== 'exists' && predicate.op !== 'missing' &&
-      <JsonValue value={predicate.value} change={value => change({ ...predicate, value })} />}
+    {needsValue && <JsonValue numeric={ORDERING_OPS.includes(op)} value={predicate.value}
+      change={value => change({ ...predicate, value })} />}
   </>
 }
 
