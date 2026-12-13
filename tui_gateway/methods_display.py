@@ -16,6 +16,10 @@ Bodies are rebound onto server.py's globals (method_ctx.bind_module) and referen
 import logging
 import threading
 import weakref
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # ty needs the names declared; bind_module rebinds them onto this module at runtime
+    from .server import _err, _ok  # noqa: TC004 -- the runtime value comes from bind_module, not this import
 
 from .method_ctx import HandlerRegistry, bind_module
 
