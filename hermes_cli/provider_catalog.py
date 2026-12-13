@@ -13,6 +13,7 @@ profile at all — the fallbacks are load-bearing).
 from __future__ import annotations
 
 import threading
+import time
 from dataclasses import dataclass
 
 # Auth types that authenticate via an account / sign-in flow rather than a pasted API key; these
@@ -70,13 +71,23 @@ _CATALOG_LOCK = threading.Lock()
 _catalog_cache: tuple[tuple, list[ProviderDescriptor]] | None = None
 _catalog_cache_gen = 0
 
+# The tag itself is cached for a moment. Computing it walks every provider plugin's home layer,
+# which stats plugin directories, and /api/env asks for it on EVERY request (plus the desktop's
+# settings polls), so the walk landed on the hot path of a route that only reads a file. Two
+# seconds keeps a plugin install visible within one poll without paying the walk per request;
+# invalidate_provider_catalog_cache() still drops it immediately.
+_UNIVERSE_TAG_TTL_SECONDS = 2.0
+# (monotonic stamp, generation it was computed under, the tag)
+_universe_tag_cache: tuple[float, int, tuple] | None = None
+
 
 def invalidate_provider_catalog_cache() -> None:
-    """Drop the built catalog. Called where the provider universe changes under a running server: a
-    plugin install/enable/disable and a saved provider config."""
-    global _catalog_cache, _catalog_cache_gen
+    """Drop the built catalog and its universe tag. Called where the provider universe changes
+    under a running server: a plugin install/enable/disable and a saved provider config."""
+    global _catalog_cache, _catalog_cache_gen, _universe_tag_cache
     with _CATALOG_LOCK:
         _catalog_cache = None
+        _universe_tag_cache = None
         _catalog_cache_gen += 1
 
 
@@ -88,6 +99,27 @@ def provider_catalog_generation() -> int:
 
 
 def _provider_universe_tag() -> tuple:
+    """Identity of the providers a build would see, reused for ``_UNIVERSE_TAG_TTL_SECONDS``.
+
+    The walk behind :func:`_compute_provider_universe_tag` (``list_providers()`` → the bound home
+    layer's plugin-dir stats) is cheap on an idle box but ran on every ``provider_catalog()`` call,
+    which is every /api/env request. The short TTL bounds staleness; the catalog generation this
+    cache is keyed on drops it the moment :func:`invalidate_provider_catalog_cache` runs."""
+    global _universe_tag_cache
+    generation = provider_catalog_generation()
+    now = time.monotonic()
+    with _CATALOG_LOCK:
+        cached = _universe_tag_cache
+    if (cached is not None and cached[1] == generation
+            and now - cached[0] < _UNIVERSE_TAG_TTL_SECONDS):
+        return cached[2]
+    tag = _compute_provider_universe_tag()
+    with _CATALOG_LOCK:
+        _universe_tag_cache = (time.monotonic(), generation, tag)
+    return tag
+
+
+def _compute_provider_universe_tag() -> tuple:
     """Cheap identity of the providers a build would see (no descriptor work)."""
     registry = _safe_import("hermes_cli.auth", "PROVIDER_REGISTRY", {})
     try:

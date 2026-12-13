@@ -6,8 +6,10 @@ Extracted from ``hermes_cli.web_server``; helpers/state that tests monkeypatch o
 
 import contextlib
 import logging
+import os
 import re
 import asyncio
+import threading
 import time
 import urllib.parse
 from fastapi import APIRouter
@@ -26,7 +28,7 @@ from hermes_cli.web_server_profiles import (
     _approval_mode_of, _broadcast_gateway_session_info, _is_other_profile, _parse_model_entries,
 )
 from fastapi import HTTPException, Request
-from hermes_cli.config import DEFAULT_CONFIG, format_managed_message, is_managed, OPTIONAL_ENV_VARS, read_raw_config, require_readable_config_before_write, custom_endpoint_key_env, coerce_provider_id, find_provider_entry, get_compatible_custom_providers, _ENV_REF_RE, _deep_merge
+from hermes_cli.config import DEFAULT_CONFIG, format_managed_message, get_env_path, is_managed, OPTIONAL_ENV_VARS, read_raw_config, require_readable_config_before_write, custom_endpoint_key_env, coerce_provider_id, find_provider_entry, get_compatible_custom_providers, _ENV_REF_RE, _deep_merge
 from hermes_cli.config_providers import (
     _CAMEL_ALIASES, ENDPOINT_ADDRESS_FIELDS, _canonical_api_mode, _custom_provider_entry_to_provider_config,
 )
@@ -335,14 +337,52 @@ def _catalog_provider_env_metadata() -> dict:
 
 @router.get("/api/env")
 async def get_env_vars(profile: Optional[str] = None):
-    # _profile_scope takes _SKILLS_PROFILE_LOCK and load_env()/catalog
-    # discovery read from disk — keep the whole build off the event loop.
+    # The .env read, catalog discovery and channel-key lookup all touch disk —
+    # keep the whole build off the event loop.
     return await asyncio.to_thread(_get_env_vars_sync, profile)
 
 
+# The Keys page reads /api/env on every poll. Reading the CURRENT profile's .env needs no
+# process-wide lock: nothing here publishes a HERMES_HOME override (only a ?profile= naming
+# ANOTHER profile does) and the read mutates nothing. Taking _SKILLS_PROFILE_LOCK anyway put
+# every poll behind whatever scoped work held it, and a session.create holds that lock for its
+# whole span — /api/env went from ~0.8s to ~5.6s whenever a chat was being created. The snapshot
+# below keeps the parse off that path entirely and still notices a write, because its key is the
+# file's own (mtime_ns, size).
+_ENV_SNAPSHOT_LOCK = threading.Lock()
+_ENV_SNAPSHOT_MAX_HOMES = 8
+_env_snapshots: dict[str, tuple[tuple[int, int], dict[str, str]]] = {}
+
+
+def _env_snapshot(env_path) -> dict[str, str]:
+    """Parsed ``.env`` of the current home, cached until the file's own bytes move."""
+    try:
+        stat = os.stat(env_path)
+        stamp = (stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        stamp = (-1, -1)
+    key = str(env_path)
+    with _ENV_SNAPSHOT_LOCK:
+        cached = _env_snapshots.get(key)
+    if cached is not None and cached[0] == stamp:
+        return dict(cached[1])
+    env = load_env()
+    with _ENV_SNAPSHOT_LOCK:
+        _env_snapshots[key] = (stamp, dict(env))
+        while len(_env_snapshots) > _ENV_SNAPSHOT_MAX_HOMES:
+            _env_snapshots.pop(next(iter(_env_snapshots)))
+    return env
+
+
 def _get_env_vars_sync(profile: Optional[str] = None):
-    with _profile_scope(profile):
-        env_on_disk = load_env()
+    if _is_other_profile(profile):
+        # A request naming ANOTHER profile: that scope is what publishes the other home's
+        # HERMES_HOME, and the process lock is what keeps the scoped read from racing a scoped
+        # config read-modify-write. Keep that path exactly as it was.
+        with _profile_scope(profile):
+            env_on_disk = load_env()
+    else:
+        env_on_disk = _env_snapshot(get_env_path())
     channel_keys = _channel_managed_env_keys()
     catalog_meta = _catalog_provider_env_metadata()
 
