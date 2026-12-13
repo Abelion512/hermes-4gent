@@ -32,6 +32,12 @@ on:
     - cron: '0 9 * * 1'
   workflow_dispatch:
 
+# A new push to a pull request replaces its own scan; scheduled and dispatched scans keep their
+# own run (a weekly scan must never cancel a PR's analysis, and vice versa).
+concurrency:
+  group: osv-scanner-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   # Required to upload SARIF file to CodeQL. See: https://github.com/github/codeql-action/issues/2117
   actions: read
