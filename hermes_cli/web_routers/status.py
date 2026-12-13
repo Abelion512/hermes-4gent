@@ -644,19 +644,23 @@ async def get_status(profile: Optional[str] = None,
         status_scope.__enter__()
 
     try:
-        local = await run_in_threadpool(_status_local_reads)
-        gateway = await _resolve_gateway_status(profile_dir, _GATEWAY_HEALTH_URL)
+        # These four reads are independent — none consumes another's result — and each is a disk,
+        # process or health probe. Awaited one after another they added up: on a slow host
+        # /api/status took 0.7-1.3s idle and 7.8s while another request held the disk. Issued
+        # together they cost the slowest one. Same payload, same merge below.
+        local, gateway, topology, active_sessions = await asyncio.gather(
+            run_in_threadpool(_status_local_reads),
+            _resolve_gateway_status(profile_dir, _GATEWAY_HEALTH_URL),
+            run_in_threadpool(_collect_profile_gateway_topology_cached),
+            _status_active_sessions(),
+        )
         gateway_running, gateway_state = gateway["gateway_running"], gateway["gateway_state"]
 
-        # Topology (cached, TTL 10s) is fetched before the platform rollup so per-profile
-        # gateway failures fold into the machine-level view (see
-        # _merge_profile_gateway_platforms); a ``?profile=`` request is left unmerged.
-        topology = await run_in_threadpool(_collect_profile_gateway_topology_cached)
+        # Topology (cached, TTL 10s) folds per-profile gateway failures into the machine-level view
+        # (see _merge_profile_gateway_platforms); a ``?profile=`` request is left unmerged.
         if not requested_profile:
             gateway["gateway_platforms"] = _merge_profile_gateway_platforms(
                 gateway["gateway_platforms"], topology.get("profile_platforms") or {})
-
-        active_sessions = await _status_active_sessions()
 
         # Busy/drainable (NAS lifecycle-safety gate) derive from the persisted in-flight turn
         # count + liveness via gateway.status. Liveness keys off gateway_running, NEVER

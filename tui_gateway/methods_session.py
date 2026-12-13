@@ -125,6 +125,41 @@ from persistence.conversation.sessions import INTERNAL_LISTING_SOURCES
 _LISTING_DENY_SOURCES = frozenset(INTERNAL_LISTING_SOURCES)
 
 
+_CREATE_TIMING_ENV = "HERMES_DEBUG_SESSION_CREATE_TIMING"
+
+
+def _noop_mark(_stage: str) -> None:
+    return None
+
+
+def _noop_report(_label: str) -> None:
+    return None
+
+
+def _create_stage_timer():
+    """Per-stage timings for ``session.create``, logged only when ``HERMES_DEBUG_SESSION_CREATE_TIMING``
+    is set. Off by default (one env lookup, no clock reads): the point is to measure a slow device in
+    place — a proot phone, an idle gateway — instead of guessing which stage costs the seconds."""
+    if not (os.environ.get(_CREATE_TIMING_ENV) or "").strip():
+        return _noop_mark, _noop_report
+    marks: list[tuple[str, float]] = [("start", time.perf_counter())]
+
+    def mark(stage: str) -> None:
+        marks.append((stage, time.perf_counter()))
+
+    def report(label: str) -> None:
+        previous = marks[0][1]
+        parts = []
+        for stage, at in marks[1:]:
+            parts.append(f"{stage}={at - previous:.3f}s")
+            previous = at
+        logger.info(
+            "session.create %s timing: total=%.3fs %s",
+            label, marks[-1][1] - marks[0][1], " ".join(parts))
+
+    return mark, report
+
+
 def _denied_source(row: dict) -> bool:
     return (row.get("source") or "").strip().lower() in _LISTING_DENY_SOURCES
 
@@ -229,8 +264,10 @@ def _billing_pending_change(result: dict) -> dict:
 def _create_session(rid, params: dict, *, copy_parent_history: bool = False) -> dict:
     """``session.create``; ``copy_parent_history`` (``session.branch_stored``) reads the parent's
     transcript server-side and omits it from the reply."""
+    mark, report = _create_stage_timer()
     # ``profile`` (app-global remote mode): stored so the build and every turn re-bind HERMES_HOME.
     profile_home = _profile_home(profile := (params.get("profile") or "").strip() or None)
+    mark("profile_home")
     # Reject an incoherent model×provider pair BEFORE any state exists: minting it only defers the
     # failure to the first turn's provider 404 (#96817). Custom/unknown providers stay permissive.
     from .methods_session_model_guard import model_override_conflict
@@ -261,13 +298,15 @@ def _create_session(rid, params: dict, *, copy_parent_history: bool = False) -> 
                     # copied transcript on the wire — its result contract forbids
                     # ``messages``, and serializing the parent's history through the
                     # renderer is exactly what the method exists to avoid.
+                    report(f"{existing_sid}(idempotent)")
                     return _ok(rid, {
                         "session_id": existing_sid, "stored_session_id": session["session_key"],
                         "message_count": len(history),
                         **({"messages_omitted": True} if copy_parent_history
                            else {"messages": _history_to_messages(history, profile_home=session.get("profile_home"))}),
-                        "info": {**_lazy_info_route(session, override), "tools": {}, "skills": {}, "cwd": session["cwd"], "branch": git_probe.branch(session["cwd"]),
-                                 "project": _project_info_for_cwd(session["cwd"]), "lazy": True,
+                        # Same rule as the fresh path below: a cached branch or null, never a probe.
+                        "info": {**_lazy_info_route(session, override), "tools": {}, "skills": {}, "cwd": session["cwd"],
+                                 "branch": git_probe.cached_branch(session["cwd"]) or None, "project": None, "lazy": True,
                                  "desktop_contract": DESKTOP_BACKEND_CONTRACT,
                                  "profile_name": _response_profile_name(profile)}})
                 # The session was closed between the original create and the retry —
@@ -303,6 +342,7 @@ def _create_session(rid, params: dict, *, copy_parent_history: bool = False) -> 
         session_model_override, create_reasoning_override, create_service_tier_override = create_overrides(params)
     except ValueError as exc:
         return _err(rid, 4002, str(exc))
+    mark("overrides")
     composer_override_profile = None
     if session_model_override and _flag(params, "follow_profile_config"):
         # Same provenance a mid-chat switch records (_apply_model_switch): without the OWNING profile's
@@ -310,6 +350,7 @@ def _create_session(rid, params: dict, *, copy_parent_history: bool = False) -> 
         with _profile_build_scope(profile_home):
             profile_model, profile_provider = _config_model_target()
         composer_override_profile = {"model": profile_model, "provider": profile_provider}
+    mark("profile_config")
     now = time.time()
     with _sessions_lock:
         _sessions[sid] = {
@@ -333,9 +374,13 @@ def _create_session(rid, params: dict, *, copy_parent_history: bool = False) -> 
             "slash_worker": None, "tool_progress_mode": _load_tool_progress_mode(), "tool_started_at": {},
             "transport": current_transport() or _stdio_transport,
             "auth_user_id": _transport_auth_user_id(current_transport())}
-        _register_session_cwd(_sessions[sid])
         if idem_key is not None:
             _idempotency_keys[idem_key] = (sid, now)
+    mark("register")
+    # OUTSIDE the lock: this imports the terminal backends, bridges the terminal env and installs the
+    # profile's terminal scope — filesystem and import work that every other session RPC would wait
+    # behind. The session is already in the registry, and nothing below needs the lock to see it.
+    _register_session_cwd(_sessions[sid])
     if session_model_override:
         # A composer pick rides in as this override and beats model.default for the whole session;
         # name both so agent.log alone explains which model a new chat runs, and why (#107410).
@@ -367,17 +412,27 @@ def _create_session(rid, params: dict, *, copy_parent_history: bool = False) -> 
         # the row itself (AIAgent INSERT-OR-IGNORE) with cwd=None, and the sidebar then drops it to Home. Local
         # project drafts stay lazy — their cwd reaches the row on the first prompt (no "Untitled" litter).
         _ensure_session_db_row(_sessions[sid])
+    mark("persist")
     # Return immediately so Ink can paint; the AIAgent builds right after the flush.
     _schedule_agent_build(sid)
     _schedule_session_cap_enforcement()  # trim detached idle sessions over the cap
+    mark("schedule_build")
     cwd = _sessions[sid]["cwd"]
     override = session_model_override or {}
     messages = _history_to_messages(history, profile_home=profile_home)  # hidden seed rows are not on the wire; count what is (as resume does)
+    mark("messages")
+    report(sid)
     return _ok(rid, {
         "session_id": sid, "stored_session_id": key, "message_count": len(messages),
         **({"messages_omitted": True} if copy_parent_history else {"messages": messages}),
-        "info": {**_lazy_info_route(_sessions[sid], override), "tools": {}, "skills": {}, "cwd": cwd, "branch": git_probe.branch(cwd),
-                 "project": _project_info_for_cwd(cwd), "lazy": True, "desktop_contract": DESKTOP_BACKEND_CONTRACT,
+        # The response paints the client, so nothing on it may run a subprocess or walk the
+        # filesystem: a git probe is two spawns (seconds each on a proot/Android mount) and the
+        # project lookup opens projects.db and compares paths. Both are already lazy — the response
+        # says `lazy: True` and the gateway pushes `session.info` (branch AND project) once the agent
+        # is built, which is where the client fills them. A cached branch still goes out for free.
+        "info": {**_lazy_info_route(_sessions[sid], override), "tools": {}, "skills": {}, "cwd": cwd,
+                 "branch": git_probe.cached_branch(cwd) or None, "project": None, "lazy": True,
+                 "desktop_contract": DESKTOP_BACKEND_CONTRACT,
                  "profile_name": _response_profile_name(profile)}})
 
 

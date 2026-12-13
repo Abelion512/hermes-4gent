@@ -6,8 +6,10 @@ Extracted from ``hermes_cli.web_server``; helpers/state that tests monkeypatch o
 
 import contextlib
 import logging
+import os
 import re
 import asyncio
+import threading
 import time
 import urllib.parse
 from fastapi import APIRouter
@@ -19,13 +21,14 @@ from hermes_cli.config_backend import CONFIG_MUTATION_LOCK, ConfigBackendUnavail
 from hermes_cli.web_deps import late
 from hermes_cli.web_server_config import (
     _denormalize_config_from_web, _normalize_config_for_web, _schema_with_dynamic_provider_options,
+    redact_config_secrets, restore_redacted_secrets,
     _validated_main_model_selection,
 )
 from hermes_cli.web_server_profiles import (
     _approval_mode_of, _broadcast_gateway_session_info, _is_other_profile, _parse_model_entries,
 )
 from fastapi import HTTPException, Request
-from hermes_cli.config import DEFAULT_CONFIG, format_managed_message, is_managed, OPTIONAL_ENV_VARS, read_raw_config, require_readable_config_before_write, custom_endpoint_key_env, coerce_provider_id, find_provider_entry, get_compatible_custom_providers, _ENV_REF_RE, _deep_merge
+from hermes_cli.config import DEFAULT_CONFIG, format_managed_message, get_env_path, is_managed, OPTIONAL_ENV_VARS, read_raw_config, require_readable_config_before_write, custom_endpoint_key_env, coerce_provider_id, find_provider_entry, get_compatible_custom_providers, _ENV_REF_RE, _deep_merge
 from hermes_cli.config_providers import (
     _CAMEL_ALIASES, ENDPOINT_ADDRESS_FIELDS, _canonical_api_mode, _custom_provider_entry_to_provider_config,
 )
@@ -86,8 +89,15 @@ async def get_config(profile: Optional[str] = None, include_defaults: bool = Tru
     # the whole gateway for >1s. asyncio.to_thread copies the contextvar
     # context, so the profile override stays scoped to the worker thread.
     # Opt in to saved values so clients can distinguish user choices from defaults.
+    # Every credential leaf leaves this route redacted: the caller is an authenticated dashboard
+    # session, not necessarily someone allowed to read the dashboard's own basic-auth password or the
+    # provider keys. A field the form does not touch comes back as the sentinel and is restored on
+    # save (restore_redacted_secrets), so redaction never costs the user their stored value.
     config = await scoped_to_thread(
-        profile, lambda: _normalize_config_for_web(load_config() if include_defaults else read_raw_config())
+        profile,
+        lambda: redact_config_secrets(
+            _normalize_config_for_web(load_config() if include_defaults else read_raw_config())
+        ),
     )
     # Strip internal keys that the frontend shouldn't see or send back
     return {k: v for k, v in config.items() if not k.startswith("_")}
@@ -194,7 +204,7 @@ async def update_config(
                 # Strict read: the merge below builds a new dict, so a swallowed read error here
                 # would save the PUT body alone over the whole file.
                 existing = require_readable_config_before_write()
-                incoming = _denormalize_config_from_web(body.config)
+                incoming = restore_redacted_secrets(_denormalize_config_from_web(body.config), existing)
                 merged = _deep_merge(_without_paths(existing, body.unset), incoming)
                 _drop_carried_route_state(existing, merged)
                 # Compare normalized approvals.mode across the in-memory
@@ -210,6 +220,9 @@ async def update_config(
                 save_config(
                     merged, preserve_keys={("display", "language")} if preserve_language else None
                 )
+                # The schema and the provider catalog are built from what just changed.
+                from hermes_cli.web_server_config import invalidate_web_config_caches
+                invalidate_web_config_caches()
         # REST saves bypass the config.set RPC (which re-emits itself), so
         # refresh live sessions' cached approval/YOLO indicators after a mode
         # change. Own-profile saves only: a profile-scoped save targets a
@@ -324,14 +337,52 @@ def _catalog_provider_env_metadata() -> dict:
 
 @router.get("/api/env")
 async def get_env_vars(profile: Optional[str] = None):
-    # _profile_scope takes _SKILLS_PROFILE_LOCK and load_env()/catalog
-    # discovery read from disk — keep the whole build off the event loop.
+    # The .env read, catalog discovery and channel-key lookup all touch disk —
+    # keep the whole build off the event loop.
     return await asyncio.to_thread(_get_env_vars_sync, profile)
 
 
+# The Keys page reads /api/env on every poll. Reading the CURRENT profile's .env needs no
+# process-wide lock: nothing here publishes a HERMES_HOME override (only a ?profile= naming
+# ANOTHER profile does) and the read mutates nothing. Taking _SKILLS_PROFILE_LOCK anyway put
+# every poll behind whatever scoped work held it, and a session.create holds that lock for its
+# whole span — /api/env went from ~0.8s to ~5.6s whenever a chat was being created. The snapshot
+# below keeps the parse off that path entirely and still notices a write, because its key is the
+# file's own (mtime_ns, size).
+_ENV_SNAPSHOT_LOCK = threading.Lock()
+_ENV_SNAPSHOT_MAX_HOMES = 8
+_env_snapshots: dict[str, tuple[tuple[int, int], dict[str, str]]] = {}
+
+
+def _env_snapshot(env_path) -> dict[str, str]:
+    """Parsed ``.env`` of the current home, cached until the file's own bytes move."""
+    try:
+        stat = os.stat(env_path)
+        stamp = (stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        stamp = (-1, -1)
+    key = str(env_path)
+    with _ENV_SNAPSHOT_LOCK:
+        cached = _env_snapshots.get(key)
+    if cached is not None and cached[0] == stamp:
+        return dict(cached[1])
+    env = load_env()
+    with _ENV_SNAPSHOT_LOCK:
+        _env_snapshots[key] = (stamp, dict(env))
+        while len(_env_snapshots) > _ENV_SNAPSHOT_MAX_HOMES:
+            _env_snapshots.pop(next(iter(_env_snapshots)))
+    return env
+
+
 def _get_env_vars_sync(profile: Optional[str] = None):
-    with _profile_scope(profile):
-        env_on_disk = load_env()
+    if _is_other_profile(profile):
+        # A request naming ANOTHER profile: that scope is what publishes the other home's
+        # HERMES_HOME, and the process lock is what keeps the scoped read from racing a scoped
+        # config read-modify-write. Keep that path exactly as it was.
+        with _profile_scope(profile):
+            env_on_disk = load_env()
+    else:
+        env_on_disk = _env_snapshot(get_env_path())
     channel_keys = _channel_managed_env_keys()
     catalog_meta = _catalog_provider_env_metadata()
 

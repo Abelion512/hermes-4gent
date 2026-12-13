@@ -202,6 +202,10 @@ _LONG_HANDLERS = frozenset({
     "setup.runtime_check", "setup.status", "free_tier.provision", "voice.toggle", "voice.record", "voice.tts", "wake.start",
     "wake.status", "session.active_list", "session.branch", "session.compress", "session.list",
     "session.resume", "session.save", "session.workspace.move", "shell.exec", "skills.manage", "slash.exec",
+    # create/branch_stored persist a seeded row, resolve the project row and schedule the agent build;
+    # session.workspace.move is already here for the same class of work (git subprocess probes on an
+    # arbitrary, maybe slow mount). On the reader they starve approval.respond and session.interrupt.
+    "session.create", "session.branch_stored",
     "onboarding.start", "onboarding.state", "onboarding.set_run", "subagent.roster",
     "command.dispatch",  # /goal draft invokes the auxiliary model; never block the RPC reader
     "shared_metrics.set",  # consent reconcile waits on the metrics store's write lock
@@ -635,7 +639,11 @@ def _broadcast_global_event(event: str, payload: dict | None = None, *, skip=fro
     frame = _event_frame(event, "", payload)
     for transport in targets:
         try:
-            transport.write(frame)
+            # Queue, do not wait: this runs on the change watcher's thread, and waiting for the loop
+            # to put the frame on the wire let one slow client delay the NEXT global event (the cheap
+            # platforms.changed behind a slow sessions.changed) for every other client.
+            write = getattr(transport, "write_nowait", None) or transport.write
+            write(frame)
         except Exception:  # one wedged peer must not stall the rest; disconnect teardown unregisters it
             logger.debug("global-event broadcast write failed type=%s", event, exc_info=True)
 
