@@ -252,9 +252,18 @@ export function ModelVisibilityDialog({
     }
 
     if (event.key === 'Enter' || (event.key === ' ' && !inSearch)) {
-      // Enter acts on the highlighted row from the field; Space only does so where a space cannot
-      // be text (a focused row), so a multi-word query keeps its spaces. A focused switch or
-      // checkbox keeps its own native behaviour.
+      // Enter acts on the highlighted row from the search field; Space only does so where a
+      // space cannot be text (a focused row), so a multi-word query keeps its spaces. A focused
+      // control (provider header button, switch, checkbox, …) keeps its own native keys — the
+      // row toggle must never steal Enter/Space from the surface that has focus.
+      const onControl =
+        event.target instanceof Element &&
+        event.target.closest('button, a, select, textarea, [role="switch"], [role="checkbox"]')
+
+      if (onControl || (event.key === 'Enter' && !inSearch)) {
+        return
+      }
+
       const row = rows.find(candidate => candidate.key === activeKey)
 
       if (row) {

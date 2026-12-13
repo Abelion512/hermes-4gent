@@ -216,6 +216,53 @@ describe('Edit Models keyboard and failure paths', () => {
     )
   })
 
+  it('lets a focused provider header keep its Enter instead of toggling the highlighted row', async () => {
+    renderDialog()
+    await isShown(/gpt-6/i)
+
+    fireEvent.keyDown(searchField(), { key: 'ArrowDown' })
+
+    const highlighted = screen.getByRole('switch', { name: /gpt-5\.5/i })
+    const before = highlighted.getAttribute('aria-checked')
+
+    fireEvent.keyDown(screen.getByRole('button', { name: /openai codex/i }), { key: 'Enter' })
+
+    await waitFor(() => expect(highlighted.getAttribute('aria-checked')).toBe(before))
+  })
+
+  it('lets a focused switch keep its Space instead of toggling the highlighted row', async () => {
+    renderDialog()
+    await isShown(/gpt-6/i)
+
+    fireEvent.keyDown(searchField(), { key: 'ArrowDown' })
+
+    const highlighted = screen.getByRole('switch', { name: /gpt-5\.5/i })
+    const before = highlighted.getAttribute('aria-checked')
+    const otherRow = screen.getByRole('switch', { name: /qwen/i })
+    const otherBefore = otherRow.getAttribute('aria-checked')
+
+    fireEvent.keyDown(otherRow, { key: ' ' })
+
+    expect(highlighted.getAttribute('aria-checked')).toBe(before)
+    expect(otherRow.getAttribute('aria-checked')).toBe(otherBefore)
+  })
+
+  it('still toggles the highlighted row on Space from the list surface', async () => {
+    renderDialog()
+    await isShown(/gpt-6/i)
+
+    fireEvent.keyDown(searchField(), { key: 'ArrowDown' })
+
+    const highlighted = screen.getByRole('switch', { name: /gpt-5\.5/i })
+    const before = highlighted.getAttribute('aria-checked')
+    const rowSurface = highlighted.closest('div')
+
+    expect(rowSurface).toBeTruthy()
+    fireEvent.keyDown(rowSurface!, { key: ' ' })
+
+    await waitFor(() => expect(highlighted.getAttribute('aria-checked')).not.toBe(before))
+  })
+
   it('clears the query on Escape before it closes the dialog', async () => {
     renderDialog()
     await isShown(/gpt-6/i)
