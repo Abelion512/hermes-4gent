@@ -50,6 +50,7 @@ from hermes_cli.config_issues import ConfigIssue, _issue
 from hermes_cli.config_env_refs import (
     _ENV_REF_RE,
     _env_ref_lookup,
+    _env_ref_var_name,
     _env_ref_snapshot,
     _expand_env_vars,
     env_snapshot_current,
@@ -1726,15 +1727,19 @@ def atomic_config_replace(
         config_path, data, allow_omissions=True, extra_content_on_create=extra_content_on_create)
 
 
-def load_config() -> dict[str, Any]:
-    """Load the merged configuration (DEFAULT_CONFIG + config.yaml + managed scope, env-expanded)."""
-    return ConfigStore.active().read(ConfigLayer.MERGED)
+def load_config(*, expand_env: bool = True) -> dict[str, Any]:
+    """Load the merged configuration (DEFAULT_CONFIG + config.yaml + managed scope, env-expanded).
+
+    ``expand_env=False`` leaves ``${VAR}`` templates unresolved so a dashboard read can never turn a
+    template into a credential; the default keeps the upstream expanded read for every other caller.
+    """
+    return ConfigStore.active().read(ConfigLayer.MERGED, expand_env=expand_env)
 
 
-def load_config_readonly() -> dict[str, Any]:
+def load_config_readonly(*, expand_env: bool = True) -> dict[str, Any]:
     """``load_config()`` without the defensive deepcopy. **Mutating the returned dict (or any
     nested structure) corrupts the in-process cache for every subsequent caller.**"""
-    return ConfigStore.active().read(ConfigLayer.MERGED, readonly=True)
+    return ConfigStore.active().read(ConfigLayer.MERGED, readonly=True, expand_env=expand_env)
 
 
 def _ensure_dict(parent: dict[str, Any], key: str) -> dict[str, Any]:
@@ -1925,6 +1930,7 @@ def _load_config_impl(
     backup: bool = True,
     allow_backup: Optional[bool] = None,
     fail_closed: bool = False,
+    expand_env: bool = True,
 ) -> dict[str, Any]:
     explicit = config_path is not None
     write_backup = backup if allow_backup is None else allow_backup
@@ -1936,7 +1942,7 @@ def _load_config_impl(
     try:
         fast_path = config_path if explicit else get_config_path()
         fast_key = f"{fast_path}\0ignored" if ignored else str(fast_path)
-        if fast_key in _LOAD_CONFIG_CACHE:
+        if expand_env and fast_key in _LOAD_CONFIG_CACHE:
             _, fast_sig = _load_config_cache_sig(fast_path, ignore_user=ignored)
             if (hit := _usable_load_hit(fast_key, fast_sig, fail_closed)) is not None:
                 return copy.deepcopy(hit) if want_deepcopy else hit
@@ -1949,7 +1955,7 @@ def _load_config_impl(
         target_path = config_path if explicit else get_config_path()
         path_key = f"{target_path}\0ignored" if ignored else str(target_path)
         user_sig, cache_sig = _load_config_cache_sig(target_path, ignore_user=ignored)
-        if (hit := _usable_load_hit(path_key, cache_sig, fail_closed)) is not None:
+        if expand_env and (hit := _usable_load_hit(path_key, cache_sig, fail_closed)) is not None:
             return copy.deepcopy(hit) if want_deepcopy else hit
         config, user_config = copy.deepcopy(DEFAULT_CONFIG), {}
         if user_sig is not None:
@@ -1958,30 +1964,43 @@ def _load_config_impl(
             except Exception as e:
                 if fail_closed:
                     raise
-                lkg = _last_known_good_fallback(target_path, path_key, cache_sig if backup else None, e)
+                lkg = _last_known_good_fallback(
+                    target_path, path_key, cache_sig if backup else None, e, expand_env=expand_env)
                 if lkg is not None:
                     return copy.deepcopy(lkg) if want_deepcopy else lkg
+                fallback_config = _canonicalize_config(config)
                 fb = FailedConfigRead(
-                    _merge_managed_overlay(_expand_env_vars(_canonicalize_config(config)))[0], error=e, fallback="defaults")
-                if cache_sig is not None and backup:
+                    _merge_managed_overlay(
+                        _expand_env_vars(fallback_config) if expand_env else fallback_config,
+                        expand_env=expand_env,
+                    )[0],
+                    error=e,
+                    fallback="defaults",
+                )
+                if expand_env and cache_sig is not None and backup:
                     _LOAD_CONFIG_CACHE[path_key] = (*cache_sig, fb, {})
                 return copy.deepcopy(fb) if want_deepcopy else fb
         normalized = _canonicalize_config(config)
-        expanded, managed_config = _merge_managed_overlay(_expand_env_vars(normalized))
+        resolved = _expand_env_vars(normalized) if expand_env else normalized
+        expanded, managed_config = _merge_managed_overlay(resolved, expand_env=expand_env)
         has_user = bool(user_sig is not None and user_config)
         if backup:
-            _LAST_EXPANDED_CONFIG_BY_PATH[path_key] = copy.deepcopy(expanded) if has_user else None
+            last_good = copy.deepcopy(expanded) if has_user else None
+            if expand_env:
+                _LAST_EXPANDED_CONFIG_BY_PATH[path_key] = last_good
+            else:
+                _LAST_UNEXPANDED_CONFIG_BY_PATH[path_key] = last_good
         expanded = expanded if (has_user or ignored) else EmptyConfigRead(expanded)
         if not explicit:
             _note_policy("note_config_policy", (expanded.get("security") or {}).get("redact_secrets"))
-        if cache_sig is not None and backup:
+        if expand_env and cache_sig is not None and backup:
             cached_copy = copy.deepcopy(expanded)
             env_snapshot = _env_ref_snapshot(normalized)
             if managed_config:
                 _env_ref_snapshot(managed_config, env_snapshot)
             _LOAD_CONFIG_CACHE[path_key] = (*cache_sig, cached_copy, env_snapshot)
             return expanded if want_deepcopy else cached_copy
-        if cache_sig is None and backup:
+        if expand_env and cache_sig is None and backup:
             _LOAD_CONFIG_CACHE.pop(path_key, None)
         return expanded
 
