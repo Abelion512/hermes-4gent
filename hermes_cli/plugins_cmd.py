@@ -718,6 +718,9 @@ def _set_plugin_enabled(name: str, *, enable: bool, aliases=(), console=None, un
                                    action=f"{'Enable' if enable else 'Disable'} '{name}'",
                                    expected_config=expected_config, plugin=name if enable else None,
                                    settled=(name, *aliases))
+    # The dashboard's schema and provider catalog describe the plugin set this just changed.
+    from hermes_cli.web_server_config import invalidate_web_config_caches
+    invalidate_web_config_caches()
     return True
 
 

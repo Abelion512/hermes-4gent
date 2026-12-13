@@ -32,6 +32,14 @@ on:
     - cron: '0 9 * * 1'
   workflow_dispatch:
 
+# A new push to a pull request replaces its own scan; scheduled and dispatched scans keep their
+# own run (a weekly scan must never cancel a PR's analysis, and vice versa). Non-PR runs key on the
+# run id, as CodeQL does: `github.ref` would put the weekly scan and a manual dispatch on one
+# branch into the same group, so one queues behind the other instead of running on its own.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('osv-scanner-pr-{0}', github.event.pull_request.number) || format('osv-scanner-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   # Required to upload SARIF file to CodeQL. See: https://github.com/github/codeql-action/issues/2117
   actions: read
