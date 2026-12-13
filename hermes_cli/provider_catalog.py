@@ -12,6 +12,7 @@ profile at all — the fallbacks are load-bearing).
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass
 
 # Auth types that authenticate via an account / sign-in flow rather than a pasted API key; these
@@ -62,10 +63,63 @@ def _safe_import(module: str, attr: str, default):
         return default
 
 
+_CATALOG_LOCK = threading.Lock()
+# One built catalog and the provider-universe tag it was built from. The tag is the registry's slug
+# set plus the discovered profiles: a provider plugin that registers, enables or disappears changes
+# it, so a stale catalog cannot outlive the plugin that shaped it.
+_catalog_cache: tuple[tuple, list[ProviderDescriptor]] | None = None
+_catalog_cache_gen = 0
+
+
+def invalidate_provider_catalog_cache() -> None:
+    """Drop the built catalog. Called where the provider universe changes under a running server: a
+    plugin install/enable/disable and a saved provider config."""
+    global _catalog_cache, _catalog_cache_gen
+    with _CATALOG_LOCK:
+        _catalog_cache = None
+        _catalog_cache_gen += 1
+
+
+def provider_catalog_generation() -> int:
+    """Counter bumped by :func:`invalidate_provider_catalog_cache`; a cache built from the catalog can
+    key on it instead of holding a reference to this module."""
+    with _CATALOG_LOCK:
+        return _catalog_cache_gen
+
+
+def _provider_universe_tag() -> tuple:
+    """Cheap identity of the providers a build would see (no descriptor work)."""
+    registry = _safe_import("hermes_cli.auth", "PROVIDER_REGISTRY", {})
+    try:
+        from providers import list_providers
+        profiles = tuple(sorted(p.name for p in list_providers()))
+    except Exception:  # health: allow BLE001 -- an unreadable profile set is its own tag
+        profiles = ()
+    return (tuple(sorted(registry)), profiles)
+
+
 def provider_catalog() -> list[ProviderDescriptor]:
     """One descriptor per provider in the ``hermes model`` universe (:data:`CANONICAL_PROVIDERS`,
     auto-extended by provider plugins). Auth/env from ``PROVIDER_REGISTRY``; display metadata from
-    ``ProviderProfile`` with canonical/env fallbacks so profile-less providers still resolve."""
+    ``ProviderProfile`` with canonical/env fallbacks so profile-less providers still resolve.
+
+    Built once and kept until the provider universe moves (:func:`_provider_universe_tag`) or
+    :func:`invalidate_provider_catalog_cache` runs: /api/env asks for it on every request, and building
+    it walks every provider's profile, registry entry and overlay."""
+    global _catalog_cache
+    tag = _provider_universe_tag()
+    with _CATALOG_LOCK:
+        cached = _catalog_cache
+    if cached is not None and cached[0] == tag:
+        return list(cached[1])
+    built = _build_provider_catalog()
+    with _CATALOG_LOCK:
+        _catalog_cache = (tag, built)
+    return list(built)
+
+
+def _build_provider_catalog() -> list[ProviderDescriptor]:
+    """The uncached build behind :func:`provider_catalog`."""
     from hermes_cli.models_catalog_static import listed_canonical_providers
     PROVIDER_REGISTRY = _safe_import("hermes_cli.auth", "PROVIDER_REGISTRY", {})
     OPTIONAL_ENV_VARS = _safe_import("hermes_cli.config", "OPTIONAL_ENV_VARS", {})

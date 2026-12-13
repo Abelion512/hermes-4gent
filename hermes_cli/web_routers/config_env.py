@@ -19,6 +19,7 @@ from hermes_cli.config_backend import CONFIG_MUTATION_LOCK, ConfigBackendUnavail
 from hermes_cli.web_deps import late
 from hermes_cli.web_server_config import (
     _denormalize_config_from_web, _normalize_config_for_web, _schema_with_dynamic_provider_options,
+    redact_config_secrets, restore_redacted_secrets,
     _validated_main_model_selection,
 )
 from hermes_cli.web_server_profiles import (
@@ -86,8 +87,15 @@ async def get_config(profile: Optional[str] = None, include_defaults: bool = Tru
     # the whole gateway for >1s. asyncio.to_thread copies the contextvar
     # context, so the profile override stays scoped to the worker thread.
     # Opt in to saved values so clients can distinguish user choices from defaults.
+    # Every credential leaf leaves this route redacted: the caller is an authenticated dashboard
+    # session, not necessarily someone allowed to read the dashboard's own basic-auth password or the
+    # provider keys. A field the form does not touch comes back as the sentinel and is restored on
+    # save (restore_redacted_secrets), so redaction never costs the user their stored value.
     config = await scoped_to_thread(
-        profile, lambda: _normalize_config_for_web(load_config() if include_defaults else read_raw_config())
+        profile,
+        lambda: redact_config_secrets(
+            _normalize_config_for_web(load_config() if include_defaults else read_raw_config())
+        ),
     )
     # Strip internal keys that the frontend shouldn't see or send back
     return {k: v for k, v in config.items() if not k.startswith("_")}
@@ -194,7 +202,7 @@ async def update_config(
                 # Strict read: the merge below builds a new dict, so a swallowed read error here
                 # would save the PUT body alone over the whole file.
                 existing = require_readable_config_before_write()
-                incoming = _denormalize_config_from_web(body.config)
+                incoming = restore_redacted_secrets(_denormalize_config_from_web(body.config), existing)
                 merged = _deep_merge(_without_paths(existing, body.unset), incoming)
                 _drop_carried_route_state(existing, merged)
                 # Compare normalized approvals.mode across the in-memory
@@ -210,6 +218,9 @@ async def update_config(
                 save_config(
                     merged, preserve_keys={("display", "language")} if preserve_language else None
                 )
+                # The schema and the provider catalog are built from what just changed.
+                from hermes_cli.web_server_config import invalidate_web_config_caches
+                invalidate_web_config_caches()
         # REST saves bypass the config.set RPC (which re-emits itself), so
         # refresh live sessions' cached approval/YOLO indicators after a mode
         # change. Own-profile saves only: a profile-scoped save targets a
