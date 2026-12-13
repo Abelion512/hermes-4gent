@@ -1990,10 +1990,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # providers: {openrouter: {url: https://example.com/my-curation.json}}.
         "providers": {},
     },
-    # Per-model metadata overrides. Fields: context_window, supports_tools,
-    # supports_vision, supports_reasoning, model_family. <provider>.<model_id> wins over
-    # models.dev/OpenRouter/hardcoded defaults for the fields it sets (chain order in
-    # agent/model_metadata.py). <provider>._default and top-level _default fill gaps ONLY for models
+    # Per-model metadata overrides: context_window, supports_tools, supports_vision, supports_reasoning,
+    # supports_json_mode, supports_structured_output, supports_streaming, model_family.
+    # Exact <provider>.<model_id> fields win over models.dev/OpenRouter/hardcoded defaults.
+    # <provider>._default and top-level _default fill gaps ONLY for models
     # the catalog does not know, so they never clamp known models. Unknown ids start from safe
     # defaults (200K context, tools on) and get patched; supports_vision / supports_reasoning stay
     # UNKNOWN (fail-open) unless the override sets them — a context_window-only entry must not turn

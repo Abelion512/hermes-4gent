@@ -55,3 +55,41 @@ def test_the_boot_warm_up_survives_an_unavailable_config_backend(monkeypatch):
     monkeypatch.setattr(config_mod, 'load_config', unavailable)
     # A SystemExit subclass escaping here would take the whole gateway down.
     _warm_gateway_module()
+
+
+def test_the_stamp_asks_the_config_backend_for_the_config_version(monkeypatch):
+    """config.yaml's stamp comes from the backend that serves it, never a direct stat.
+
+    A non-file backend keeps its user layer somewhere this process cannot stat, so a direct
+    ``stat()`` would both miss its changes and bypass the reader gate.
+    """
+    from hermes_cli import config_backend
+
+    monkeypatch.setattr(
+        config_backend, "config_version_or_none", lambda path: ("backend-version", str(path)))
+
+    stamp = web_config._schema_cache_stamp()
+
+    assert stamp is not None
+    assert any("backend-version" in part for part in stamp), stamp
+
+
+def test_web_server_config_passes_the_config_reader_gate():
+    """The regression this guards: a direct ``stat()`` of config.yaml in the schema stamp.
+
+    ``scripts/check_config_yaml_readers.py`` is the repo gate CI runs as ``config-readers``; it
+    failed on main because the stamp stat-ed ``home/config.yaml`` directly.
+    """
+    import sys
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[2]
+    sys.path.insert(0, str(repo / "scripts"))
+    try:
+        import check_config_yaml_readers as guard
+    finally:
+        sys.path.pop(0)
+
+    rc, output = guard.run_check(["hermes_cli/web_server_config.py"])
+
+    assert rc == 0, output
