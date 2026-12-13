@@ -58,7 +58,8 @@ describe('a gateway whose socket only opens at 20-40 s', () => {
   })
 
   it('re-mints the ticket on every attempt after the first', async () => {
-    const mint = vi.fn(async () => `wss://phone.example/ws?ticket=${mint.mock.calls.length + 1}`)
+    let minted = 0
+    const mint = vi.fn(async () => `wss://phone.example/ws?ticket=${(minted += 1)}`)
     const dialed: string[] = []
 
     await connectInitialGateway({
