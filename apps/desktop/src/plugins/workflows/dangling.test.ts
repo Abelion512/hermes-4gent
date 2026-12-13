@@ -1,6 +1,5 @@
-import { expect, it } from 'vitest'
-
 import { caseRenames, danglingEdges, type Edge, type Step } from '@hermes/shared/workflows/model'
+import { expect, it } from 'vitest'
 
 const switchStep: Step = { id: 'route', kind: 'switch', config: { cases: [
   { id: 'urgent', path: 'payload.priority', op: 'eq', value: 'high' },

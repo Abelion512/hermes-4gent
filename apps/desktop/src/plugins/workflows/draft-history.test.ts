@@ -1,7 +1,6 @@
-import { expect, it } from 'vitest'
-
-import { EMPTY_HISTORY, type DraftHistory, type EditOptions, reduceDraftHistory } from '@hermes/shared/workflows/draft-history'
+import { type DraftHistory, type EditOptions, EMPTY_HISTORY, reduceDraftHistory } from '@hermes/shared/workflows/draft-history'
 import type { Workflow } from '@hermes/shared/workflows/model'
+import { expect, it } from 'vitest'
 
 const original: Workflow = { id: 'graph', name: 'Graph', scenario: { version: 1, edges: [],
   steps: [{ id: 'trigger', kind: 'trigger', config: {}, position: { x: 21, y: 27 } }] } }

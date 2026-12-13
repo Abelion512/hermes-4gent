@@ -1,10 +1,11 @@
+import '@hermes/shared/workflows/workflows.css'
+
 import {
-  type HermesPlugin, host, PALETTE_AREA, type PaletteContribution, ROUTES_AREA,
-  type RouteContribution, SIDEBAR_NAV_AREA, type SidebarNavContribution, useValue
+  type HermesPlugin, host, PALETTE_AREA, type PaletteContribution, type RouteContribution,
+  ROUTES_AREA, SIDEBAR_NAV_AREA, type SidebarNavContribution, useValue
 } from '@hermes/plugin-sdk'
 
 import { WorkflowPage } from './page'
-import '@hermes/shared/workflows/workflows.css'
 
 const path = '/workflows'
 
@@ -12,7 +13,7 @@ const path = '/workflows'
 function ScopedPage() {
   const profile = useValue(host.state.profile) || 'default'
   const connection = useValue(host.state.connectionId) || 'local'
-  return <WorkflowPage key={JSON.stringify([connection, profile])} profile={profile} connection={connection} />
+  return <WorkflowPage connection={connection} key={JSON.stringify([connection, profile])} profile={profile} />
 }
 
 const plugin: HermesPlugin = {
