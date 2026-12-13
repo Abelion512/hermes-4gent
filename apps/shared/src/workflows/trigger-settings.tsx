@@ -2,7 +2,6 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
 import { type WorkflowRequest, useWorkflowHost } from './host'
-
 import type { Step, StepConfig } from './model'
 
 interface ScheduleJob {

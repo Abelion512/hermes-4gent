@@ -1,7 +1,6 @@
 import { useState } from 'react'
 
 import { useWorkflowHost } from './host'
-
 import { canConnect, type Edge, edgeKey, isTrigger, ports, type Step, stepTitle, type Workflow } from './model'
 
 interface ConnectionsProps {

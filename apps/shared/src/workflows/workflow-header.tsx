@@ -1,7 +1,6 @@
 import { useState } from 'react'
 
 import { useWorkflowHost } from './host'
-
 import { type Workflow } from './model'
 import { TRAY_LABEL, type TrayPanel } from './tray'
 

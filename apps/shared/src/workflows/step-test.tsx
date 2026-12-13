@@ -1,7 +1,6 @@
 import { useState } from 'react'
 
 import { useWorkflowHost } from './host'
-
 import { isTrigger, ports, type Run, type RunNode, type Step, stepInput, stepOutcome, type TestPin } from './model'
 
 interface StepTestProps {

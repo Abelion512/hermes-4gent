@@ -1,6 +1,5 @@
 import { ExpandableEditor } from './expandable-editor'
 import { useWorkflowHost } from './host'
-
 import { SCRIPT_STARTERS, type ScriptLanguage, type StepConfig } from './model'
 
 interface ScriptEditorProps {

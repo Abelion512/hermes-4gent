@@ -3,7 +3,6 @@ import type { ModelOptionsResult } from '@hermes/shared'
 
 import { ExpandableEditor } from './expandable-editor'
 import { useWorkflowHost } from './host'
-
 import type { StepConfig } from './model'
 
 interface AgentSettingsProps {

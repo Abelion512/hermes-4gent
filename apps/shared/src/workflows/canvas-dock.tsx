@@ -1,7 +1,6 @@
 import type { ComponentProps } from 'react'
 
 import { useWorkflowHost } from './host'
-
 import type { HistoryCommands } from './draft-history'
 import { KIND_LABEL, type StepKind } from './model'
 
