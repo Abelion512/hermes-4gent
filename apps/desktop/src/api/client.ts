@@ -276,16 +276,23 @@ export class HermesGateway extends JsonRpcGatewayClient {
   }
 
   /** session.resume on its own budget, retried once when a cold dial used it all up. */
-  private async requestSessionResume<T = unknown>(params: Record<string, unknown>): Promise<T> {
+  private async requestSessionResume<T = unknown>(
+    params: Record<string, unknown>,
+    signal?: AbortSignal
+  ): Promise<T> {
+    const generation = this.connectionGeneration
     let lastError: unknown
     for (let attempt = 1; attempt <= SESSION_RESUME_ATTEMPTS; attempt++) {
       try {
-        return await this.request<T>('session.resume', params, SESSION_RESUME_TIMEOUT_MS)
+        return await this.request<T>('session.resume', params, SESSION_RESUME_TIMEOUT_MS, signal)
       } catch (error) {
         lastError = error
         if (!isSessionResumeTimeout(error)) {
           throw error
         }
+        // A close() between attempts starts a new generation: the retry would ride a socket the
+        // caller already abandoned.
+        this.requireConnectionGeneration(generation)
       }
     }
     throw lastError
@@ -431,8 +438,10 @@ export class HermesGateway extends JsonRpcGatewayClient {
 
     // A new/unknown replay epoch cannot choose between equal stored IDs. One
     // authoritative snapshot per known owner recovers cards and establishes routes.
+    // Background reconcile, not a user-facing open: the shared request budget, no resume retry, so
+    // parked frames are delivered as promptly as they were before.
     const probes = [...(this.sessionProfiles.get(sessionId) ?? [])].map(profile =>
-      this.requestSessionResume({ session_id: sessionId, profile })
+      this.request('session.resume', { session_id: sessionId, profile }, DEFAULT_GATEWAY_REQUEST_TIMEOUT_MS)
     )
 
     void Promise.allSettled(probes).then(results => {
@@ -632,6 +641,12 @@ export class HermesGateway extends JsonRpcGatewayClient {
     timeoutMs?: number,
     signal?: AbortSignal
   ): Promise<T> {
+    // Opening a tile asks for session.resume with no budget of its own: give it the resume budget
+    // and the retry here, so every caller gets them and not just the internal attach paths.
+    if (method === 'session.resume' && timeoutMs === undefined) {
+      return this.requestSessionResume<T>(params, signal)
+    }
+
     const generation = this.connectionGeneration
     const deadline = requestDeadline(timeoutMs)
 
@@ -1406,7 +1421,17 @@ export function sessionFileOwnerScope(id: string): { connectionId?: string; prof
     : { profile }
 }
 
-/** The request layer names its own deadline in the error it raises. */
+/** Every shape the request layer's own deadline takes for a resume that ran out of budget. */
 function isSessionResumeTimeout(error: unknown): boolean {
-  return error instanceof Error && /^request timed out after \d+s: /.test(error.message)
+  if (!(error instanceof Error)) {
+    return false
+  }
+
+  return (
+    /^request timed out after \d+s: session\.resume$/.test(error.message) ||
+    // remainingRequestBudget: the budget was already spent at the attach or the send.
+    error.message === 'Hermes gateway request timed out' ||
+    // The dial itself never came up, so the resume never ran.
+    error.message === GATEWAY_NOT_CONNECTED_MESSAGE
+  )
 }

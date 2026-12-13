@@ -22,6 +22,14 @@ from acp_adapter.session import _translate_acp_cwd, _normalize_cwd_for_compare
 # session.resume is the one RPC the desktop client gives a longer deadline
 # (SESSION_RESUME_TIMEOUT_MS in apps/desktop/src/api/client.ts).
 SLOW_SESSION_RESUME_MS = 5_000
+#: One warning per session per window: a single open adopts, resumes and retries, and each of those
+#: would otherwise stack its own WARNING for the same cold start.
+SLOW_RESUME_WARN_WINDOW_S = 60.0
+
+
+def _resume_clock() -> float:
+    """Seconds on the running loop's clock. A module function so tests drive elapsed time."""
+    return asyncio.get_running_loop().time()
 
 logger = logging.getLogger(__name__)
 
@@ -337,18 +345,30 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
             logger.debug("ACP post-attach notices for %s not delivered", session_id, exc_info=True)
 
     async def _resume_rpc(self, client, session_id, **params):
-        """Run session.resume, logging when the gateway call is slow."""
-        started = asyncio.get_running_loop().time()
+        """Run session.resume, logging once per window when the gateway call is slow."""
+        started = _resume_clock()
         try:
             return await client.rpc("session.resume", session_id=session_id, **params)
         finally:
-            elapsed_ms = int((asyncio.get_running_loop().time() - started) * 1000)
+            elapsed_ms = int((_resume_clock() - started) * 1000)
             if elapsed_ms >= SLOW_SESSION_RESUME_MS:
-                logger.warning(
-                    "slow session.resume: session_id=%s elapsed_ms=%d",
-                    session_id,
-                    elapsed_ms,
-                )
+                self._note_slow_resume(session_id, elapsed_ms)
+
+    def _note_slow_resume(self, session_id, elapsed_ms: int) -> None:
+        """One WARNING per session per window, so one cold open does not stack several."""
+        now = _resume_clock()
+        warned = getattr(self, "_slow_resume_warned", None)
+        if warned is None:
+            warned = self._slow_resume_warned = {}
+        last = warned.get(session_id)
+        if last is not None and now - last < SLOW_RESUME_WARN_WINDOW_S:
+            return
+        warned[session_id] = now
+        logger.warning(
+            "slow session.resume: session_id=%s elapsed_ms=%d",
+            session_id,
+            elapsed_ms,
+        )
 
     async def _attach_info(self, client, session_id):
         """``session.info`` for a session to attach. A thread main's in-process server wrote has no

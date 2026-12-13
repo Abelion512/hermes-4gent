@@ -54,3 +54,33 @@ test('the resume budget is longer than the shared request default', async () => 
   await gateway.requestSessionResume({ session_id: 'session-2' })
   expect(request.mock.calls[0][2]).toBeGreaterThanOrEqual(90_000)
 })
+
+test('a resume that exhausts both attempts rejects with the last deadline error', async () => {
+  const first = new Error('request timed out after 120s: session.resume')
+  const second = new Error('Hermes gateway request timed out')
+  const { gateway, request } = gatewayWithRequest(first, second)
+
+  await expect(gateway.requestSessionResume({ session_id: 'session-3' })).rejects.toBe(second)
+  expect(request).toHaveBeenCalledTimes(2)
+})
+
+test('a non-Error rejection is not treated as a deadline and is not retried', async () => {
+  const request = vi.fn().mockRejectedValueOnce('gateway closed')
+  const gateway = Object.create(HermesGateway.prototype) as GatewayUnderTest
+  gateway.request = request
+
+  await expect(gateway.requestSessionResume({ session_id: 'session-4' })).rejects.toBe('gateway closed')
+  expect(request).toHaveBeenCalledTimes(1)
+})
+
+test('a resume whose dial never came up is retried once', async () => {
+  const { gateway, request } = gatewayWithRequest(
+    new Error('Hermes gateway is not connected'),
+    { session_id: 'session-5' },
+  )
+
+  await expect(gateway.requestSessionResume({ session_id: 'session-5' })).resolves.toEqual({
+    session_id: 'session-5',
+  })
+  expect(request).toHaveBeenCalledTimes(2)
+})
