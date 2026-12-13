@@ -42,6 +42,11 @@ import { DialReadiness, GATEWAY_NOT_CONNECTED_MESSAGE, remainingRequestBudget } 
 // keep the short default so a genuinely-dead backend is still detected fast.
 export const STARTUP_REQUEST_TIMEOUT_MS = 60_000
 const DEFAULT_GATEWAY_REQUEST_TIMEOUT_MS = 30_000
+
+/** A cold session.resume pays for the dial and the resume handshake, so it gets its own budget. */
+const SESSION_RESUME_TIMEOUT_MS = 120_000
+/** One retry with a fresh deadline: a resume that ran out of budget is worth a second dial. */
+const SESSION_RESUME_ATTEMPTS = 2
 // prompt.submit is effectively fire-and-forget: turn completion is signaled by
 // stream / message.complete events, NOT by the RPC return. A long turn (MoA
 // presets running references + aggregator in series, deep reasoning, large tool
@@ -264,10 +269,26 @@ export class HermesGateway extends JsonRpcGatewayClient {
     // A lost reply may have committed. Reopen a card only if the authority's
     // snapshot still lists it; never resend an approval from a cached event.
     try {
-      await this.request('session.resume', { session_id: sessionId, profile })
+      await this.requestSessionResume({ session_id: sessionId, profile })
     } catch {
       // A disconnected socket will reconcile its pending prompts on reattach.
     }
+  }
+
+  /** session.resume on its own budget, retried once when a cold dial used it all up. */
+  private async requestSessionResume<T = unknown>(params: Record<string, unknown>): Promise<T> {
+    let lastError: unknown
+    for (let attempt = 1; attempt <= SESSION_RESUME_ATTEMPTS; attempt++) {
+      try {
+        return await this.request<T>('session.resume', params, SESSION_RESUME_TIMEOUT_MS)
+      } catch (error) {
+        lastError = error
+        if (!isSessionResumeTimeout(error)) {
+          throw error
+        }
+      }
+    }
+    throw lastError
   }
 
   override close(): void {
@@ -411,7 +432,7 @@ export class HermesGateway extends JsonRpcGatewayClient {
     // A new/unknown replay epoch cannot choose between equal stored IDs. One
     // authoritative snapshot per known owner recovers cards and establishes routes.
     const probes = [...(this.sessionProfiles.get(sessionId) ?? [])].map(profile =>
-      this.request('session.resume', { session_id: sessionId, profile })
+      this.requestSessionResume({ session_id: sessionId, profile })
     )
 
     void Promise.allSettled(probes).then(results => {
@@ -1383,4 +1404,9 @@ export function sessionFileOwnerScope(id: string): { connectionId?: string; prof
   return connectionId && connectionId !== ambientOwnerConnectionId()
     ? { connectionId, profile }
     : { profile }
+}
+
+/** The request layer names its own deadline in the error it raises. */
+function isSessionResumeTimeout(error: unknown): boolean {
+  return error instanceof Error && /^request timed out after \d+s: /.test(error.message)
 }
