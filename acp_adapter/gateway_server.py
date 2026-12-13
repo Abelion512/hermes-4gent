@@ -19,6 +19,10 @@ from hermes_constants import get_hermes_home
 from acp_adapter.gateway_reply import GatewayReplyMixin, _text
 from acp_adapter.session import _translate_acp_cwd, _normalize_cwd_for_compare
 
+# session.resume is the one RPC the desktop client gives a longer deadline
+# (SESSION_RESUME_TIMEOUT_MS in apps/desktop/src/api/client.ts).
+SLOW_SESSION_RESUME_MS = 5_000
+
 logger = logging.getLogger(__name__)
 
 
@@ -332,6 +336,20 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
             # Boundary: a detached editor or a refused read is not the attach's failure.
             logger.debug("ACP post-attach notices for %s not delivered", session_id, exc_info=True)
 
+    async def _resume_rpc(self, client, session_id, **params):
+        """Run session.resume, logging when the gateway call is slow."""
+        started = asyncio.get_running_loop().time()
+        try:
+            return await client.rpc("session.resume", session_id=session_id, **params)
+        finally:
+            elapsed_ms = int((asyncio.get_running_loop().time() - started) * 1000)
+            if elapsed_ms >= SLOW_SESSION_RESUME_MS:
+                logger.warning(
+                    "slow session.resume: session_id=%s elapsed_ms=%d",
+                    session_id,
+                    elapsed_ms,
+                )
+
     async def _attach_info(self, client, session_id):
         """``session.info`` for a session to attach. A thread main's in-process server wrote has no
         gateway policy yet; ``session.resume`` is the verb that adopts it (``LEGACY_LOCAL_SOURCES``)."""
@@ -341,7 +359,7 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
         except GatewayRPCError as exc:
             if str(exc) != "not_found":
                 raise
-        adopted = await client.rpc("session.resume", session_id=session_id)
+        adopted = await self._resume_rpc(client, session_id)
         await client.rpc("session.detach", session_id=session_id, subscription_id=adopted["subscription_id"])
         return await client.rpc("session.info", session_id=session_id)
 
@@ -370,14 +388,14 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
                 raise GatewayClientError("acp_mcp_policy_unavailable")
             resume_params['editor'] = {'mcp_servers': [s.model_dump(by_alias=True) for s in mcp_servers]}
         try:
-            snapshot = await client.rpc("session.resume", session_id=session_id, **resume_params)
+            snapshot = await self._resume_rpc(client, session_id, **resume_params)
         except GatewayRPCError as exc:
             if str(exc) != "acp_mcp_policy_conflict":
                 raise
             # The editor's MCP config changed: the owner re-binds the session's servers (control
             # capability, idle only), as the workspace move above, instead of refusing the thread.
             await self._rebind_editor_mcp(client, session_id, resume_params['editor'])
-            snapshot = await client.rpc("session.resume", session_id=session_id, **resume_params)
+            snapshot = await self._resume_rpc(client, session_id, **resume_params)
         await self._adopt(session_id, snapshot)
         if 'editor' in resume_params:
             self._editor_mcp[session_id] = resume_params['editor']
