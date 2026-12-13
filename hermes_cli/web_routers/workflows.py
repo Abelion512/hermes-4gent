@@ -233,7 +233,7 @@ def apply_schedule(workflow: str, trigger: str, profile: str | None = None):
             filename = prepare(store.root.parent, workflow, expression, trigger=trigger)
             existing = _linked_schedule(profile, filename)
             if existing is not None:
-                if _schedule_status(existing, expression)["matches"]:
+                if (_schedule_status(existing, expression) or {}).get("matches"):
                     return existing
                 return _mutate_cron_for_profile(profile, "update_job", existing["id"], {"schedule": expression})
             return _create_cron_job_sync(CronJobCreate(

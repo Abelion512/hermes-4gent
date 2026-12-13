@@ -778,11 +778,13 @@ class WebhookAdapter(BasePlatformAdapter):
 
     async def _handle_webhook(self, request: web.Request) -> web.Response:
         """POST /webhooks/{route_name} — receive and process a webhook event."""
+        assert web is not None  # aiohttp is imported by the time a request reaches the adapter
         route_name, route_config, profile, error_response = self._resolve_route(request)
         if error_response is None:
             raw_body, family, error_response = await self._read_authenticated_body(request, route_name, route_config)
         if error_response is not None:
             return error_response
+        assert route_config is not None  # a route that failed to resolve returned error_response above
         headers = request.headers
         delivery_id = _delivery_id(family, headers, raw_body)
         # A parked profile is retried, before any delivery id is recorded. The check resolves
@@ -801,10 +803,11 @@ class WebhookAdapter(BasePlatformAdapter):
             return _json_error("Cannot parse body", 400)
         if not isinstance(payload, dict):
             return _json_error("Webhook body must be an object", 400)
+        assert isinstance(payload, dict)  # narrowed for the type checker: the body is an object here on
         mcp_control = await handle_mcp_event_control(self, route_name, route_config, payload, profile)
         if mcp_control is not None:
             return mcp_control
-        mcp_delivery_id = mcp_event_delivery_id(route_config, payload)  # ty: ignore[invalid-argument-type]
+        mcp_delivery_id = mcp_event_delivery_id(route_config, payload)
         # An MCP event's own id was its key on earlier builds too: no pre-upgrade lookup for it.
         pre_upgrade_id = None if mcp_delivery_id else _pre_upgrade_delivery_id(family, headers)
         delivery_id = mcp_delivery_id or delivery_id
