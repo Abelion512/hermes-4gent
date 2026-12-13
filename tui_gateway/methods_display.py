@@ -16,10 +16,6 @@ Bodies are rebound onto server.py's globals (method_ctx.bind_module) and referen
 import logging
 import threading
 import weakref
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:  # bodies are rebound onto server.py's globals at runtime (method_ctx.bind_module)
-    from .server import _err, _ok
 
 from .method_ctx import HandlerRegistry, bind_module
 
