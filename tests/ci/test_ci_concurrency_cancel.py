@@ -2,8 +2,9 @@
 
 The real ``concurrency`` block is evaluated with the repo's Actions-expression
 evaluator for each way the workflow starts. A re-dispatch on a fix/debug branch
-replaces the stale run instead of queuing behind it; main and stable-release
-runs are never cancelled.
+replaces the stale run instead of queuing behind it, and a push to main replaces
+the push it supersedes, so a merge train leaves one CI run per ref instead of one
+per commit. A dispatch on main and a stable-release run are never cancelled.
 """
 from pathlib import Path
 
@@ -27,10 +28,10 @@ def _cancels(event: str, ref: str, release: bool = False) -> bool:
     ("pull_request", "refs/pull/7/merge", False, True),
     ("workflow_dispatch", "refs/heads/fix/some-branch", False, True),
     ("workflow_dispatch", "refs/heads/main", False, False),
-    ("push", "refs/heads/main", False, False),
+    ("push", "refs/heads/main", False, True),
     ("workflow_call", "refs/heads/main", True, False),
     ("workflow_dispatch", "refs/heads/fix/some-branch", True, False),
     ("workflow_dispatch", "refs/tags/v0.23.1", False, False),
 ])
-def test_only_pr_and_side_branch_dispatch_runs_are_superseded(event, ref, release, cancels):
+def test_pr_side_branch_dispatch_and_main_push_runs_are_superseded(event, ref, release, cancels):
     assert _cancels(event, ref, release) is cancels

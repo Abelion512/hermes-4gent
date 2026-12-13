@@ -46,21 +46,23 @@ permissions:
   contents: read
   pull-requests: write # needed by lint (PR comment) + supply-chain review_status
 
-# cancel-in-progress applies to PR events and to manual dispatches on a non-main
-# branch: a re-dispatch on the same fix/debug branch replaces the stale run
-# instead of queuing behind it (dispatches share the ref's group, and a queued
-# run waited out the old run's slow upgrade/Windows legs). A push to main, a
-# dispatch on main and above all a stable-release workflow_call run are never
-# cancelled — the caller's own concurrency uses github.run_id, so even a parent
-# rerun cannot kill this child mid-flight.
-# Release (workflow_call with inputs.release) never cancels and never gets
-# cancelled: its group is github.run_id. PRs collapse per-PR; pushes use the
-# ref as before.
+# cancel-in-progress applies to PR events, to pushes to main and to manual
+# dispatches on a non-main branch. A re-dispatch on the same fix/debug branch
+# replaces the stale run instead of queuing behind it (dispatches share the
+# ref's group, and a queued run waited out the old run's slow upgrade/Windows
+# legs). A push to main now shares one group per ref and cancels the run it
+# supersedes: a merge train of five PRs in ten minutes used to leave five full
+# CI runs queued behind each other while only the last commit mattered. The
+# stuck-run hazard CI #391 showed is what cancel-in-progress removes here, since
+# a later push cancels the stuck run instead of waiting behind it.
+# A dispatch on main and above all a stable-release workflow_call run are never
+# cancelled: the caller own concurrency uses github.run_id, so even a parent
+# rerun cannot kill this child mid-flight. Release (workflow_call with
+# inputs.release) never cancels and never gets cancelled: its group is
+# github.run_id. PRs collapse per-PR.
 concurrency:
-# A push gets its own group (its sha): one stuck run on an old push can no longer hold the main
-# slot and park every later push behind it (CI #391 did for two days). Pushes still never cancel.
-  group: ci-${{ inputs.release == true && github.run_id || (github.event_name == 'pull_request' && github.event.pull_request.number || (github.event_name == 'push' && github.sha || github.ref)) }}
-  cancel-in-progress: ${{ inputs.release != true && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main')) }}
+  group: ci-${{ inputs.release == true && github.run_id || (github.event_name == 'pull_request' && github.event.pull_request.number || (github.event_name == 'push' && format('push-{0}', github.ref) || github.ref)) }}
+  cancel-in-progress: ${{ inputs.release != true && (github.event_name == 'pull_request' || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main')) }}
 
 jobs:
   # ─────────────────────────────────────────────────────────────────────
