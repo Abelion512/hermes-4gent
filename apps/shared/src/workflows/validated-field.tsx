@@ -9,11 +9,13 @@ import { useWorkflowHost } from './host'
  * committed value only moves when the text passes *validate*. A rejected commit says why inline
  * and leaves the last valid value in the draft, so a half-typed value is never stored.
  */
-export function ValidatedField({ label, value, validate, commit, type = 'text', min, max }: {
+export function ValidatedField({ label, value, validate, commit, type = 'text', min, max, placeholder, spellCheck }: {
   commit: (value: string) => void
   label: string
   max?: number
   min?: number
+  placeholder?: string
+  spellCheck?: boolean
   type?: 'number' | 'text'
   validate: (draft: string) => string | null
   value: string
@@ -44,7 +46,7 @@ export function ValidatedField({ label, value, validate, commit, type = 'text', 
   }
 
   return <label>{label}
-    <Input aria-invalid={error !== null} max={max} min={min} type={type} value={draft}
+    <Input aria-invalid={error !== null} max={max} min={min} placeholder={placeholder} spellCheck={spellCheck} type={type} value={draft}
       onBlur={commitDraft}
       onChange={event => setDraft(event.target.value)}
       onKeyDown={event => {

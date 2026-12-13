@@ -205,7 +205,9 @@ export function WorkflowPage({ connection, profile, workflowId, showTitle = true
           settings={<Inspector step={step} connection={connection} profile={profile}
             triggerSettings={<TriggerSettings step={step} workflow={draft.id} profile={profile} connection={connection}
               stepSaved={Boolean(saved?.scenario.steps.some(item => item.id === step.id))} busy={busy} dirty={dirty}
-              request={request} change={configure} />}
+              request={request} change={configure}
+              routes={scenario.steps.flatMap(item => item.kind === 'webhook' && item.id !== step.id && item.config.route
+                ? [item.config.route] : [])} />}
             busy={busy} sourceRevision={history.sourceRevision}
             save={() => void perform(save)} edges={scenario.edges} exampleRun={runs.example} testPayload={payload} pins={pins}
             importScript={() => void perform(async () => {

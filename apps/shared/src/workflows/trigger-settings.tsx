@@ -3,6 +3,8 @@ import { useState } from 'react'
 
 import { type WorkflowRequest, useWorkflowHost } from './host'
 import type { Step, StepConfig } from './model'
+import { ValidatedField } from './validated-field'
+import { identifierError, nameError } from './validation'
 
 interface ScheduleJob {
   id: string
@@ -21,6 +23,8 @@ interface TriggerSettingsProps {
   busy: boolean
   request: WorkflowRequest
   change: (config: StepConfig) => void
+  /** Routes already taken by the workflow's other webhook triggers. */
+  routes?: string[]
 }
 
 /** Keep a saved cron expression in sync with its own job in Scheduled Jobs. */
@@ -71,17 +75,15 @@ function ScheduleTriggerSettings({ workflow, step, profile, connection, stepSave
 
 /** Name the signed gateway route that delivers events to one workflow entry. */
 export function TriggerSettings(props: TriggerSettingsProps) {
-  const { Input } = useWorkflowHost()
-  const { workflow, step, profile, change } = props
+  const { workflow, step, profile, change, routes = [] } = props
   if (step.kind === 'schedule') return <ScheduleTriggerSettings {...props} />
   if (step.kind !== 'webhook') return null
   const route = step.config.route ?? ''
   const prefix = profile === 'default' ? '' : `/p/${profile}`
   return <section className="workflows-panel" aria-label="Webhook trigger settings">
-    <label>Webhook route
-      <Input value={route} spellCheck={false} placeholder="intake"
-        onChange={event => change({ ...step.config, route: event.target.value })} />
-    </label>
+    <ValidatedField label="Webhook route" placeholder="intake" spellCheck={false} value={route}
+      validate={draft => identifierError(draft) ?? nameError(draft, routes)}
+      commit={value => change({ ...step.config, route: value })} />
     <small>Match the name of a signed gateway route configured for this workflow.</small>
     <dl>
       <dt>Workflow ID</dt><dd><code>{workflow}</code></dd>
