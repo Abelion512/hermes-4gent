@@ -6,7 +6,7 @@ import { AgentSettings } from './agent-settings'
 import { type Edge, type LoopMode, type Operator, type Predicate, type Run, type Step, type StepConfig, type SwitchCase, type TestPins } from './model'
 import { ScriptEditor } from './script-editor'
 import { ValidatedField } from './validated-field'
-import { identifierError, nameError } from './validation'
+import { identifierError, integerError, nameError } from './validation'
 
 interface InspectorProps {
   step: Step
@@ -144,7 +144,7 @@ const LOOP_CONDITION: Predicate = { path: 'payload.success', op: 'eq', value: tr
 function LoopSettings({ step, change, options }: {
   step: Step; change: (next: StepConfig) => void; options: PathOptions
 }) {
-  const { Input, Select } = useWorkflowHost()
+  const { Select } = useWorkflowHost()
   const { config, id } = step
   const mode = config.mode ?? 'list'
   const condition = config.condition
@@ -168,12 +168,12 @@ function LoopSettings({ step, change, options }: {
     </div>
     {mode === 'list' ? <>
       <DataPath label="Array path" value={config.path ?? ''} change={path => change({ ...config, path })} options={options} />
-      <label>Maximum items<Input type="number" min={1} max={100} value={config.max_items ?? 100}
-        onChange={event => change({ ...config, max_items: Number(event.target.value) })} /></label>
+      <ValidatedField label="Maximum items" type="number" min={1} max={100} value={String(config.max_items ?? 100)}
+        validate={draft => integerError(draft, 1, 100)} commit={text => change({ ...config, max_items: Number(text) })} />
       <small>Connect Item to repeat steps for <code>outputs.{id}.item</code>. Done returns the ordered results.</small>
     </> : <>
-      <label>Maximum attempts<Input type="number" min={1} max={100} value={config.max_attempts ?? 5}
-        onChange={event => change({ ...config, max_attempts: Number(event.target.value) })} /></label>
+      <ValidatedField label="Maximum attempts" type="number" min={1} max={100} value={String(config.max_attempts ?? 5)}
+        validate={draft => integerError(draft, 1, 100)} commit={text => change({ ...config, max_attempts: Number(text) })} />
       {mode === 'count' && <div className="workflows-field"><span>Finish when</span>
         <Select label="Finish when" value={condition ? 'condition' : 'count'} change={value => {
           const { condition, ...rest } = config
@@ -216,8 +216,8 @@ export function Inspector({ step, triggerSettings, connection, profile, edges, e
     loop: () => <LoopSettings step={step} change={change} options={options} />,
     approval: () => <label>Approval question<Textarea rows={5} value={config.message ?? ''}
       onChange={event => change({ ...config, message: event.target.value })} /></label>,
-    wait: () => <label>Seconds<Input type="number" min={1} max={604800} value={config.seconds ?? 60}
-      onChange={event => change({ ...config, seconds: Number(event.target.value) })} /></label>
+    wait: () => <ValidatedField label="Seconds" type="number" min={1} max={604800} value={String(config.seconds ?? 60)}
+      validate={draft => integerError(draft, 1, 604800)} commit={text => change({ ...config, seconds: Number(text) })} />
   }
   return <section className="workflows-inspector" aria-label="Step settings">
     <label>Step name<Input value={config.title ?? ''} onChange={event => change({ ...config, title: event.target.value })} /></label>
