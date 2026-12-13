@@ -6,7 +6,7 @@ import { getRuntimeI18nLocale } from '@/i18n/runtime'
 import { readWebappSession, webappSignInRequired } from '@/lib/browser-launch-session'
 import { announceCloudSignIn } from '@/lib/cloud-signin-refusal'
 import { type BrowserHostGlobals, hasBrowserHostBootstrap } from '@/lib/platform'
-import { isBackgroundRead, runRead, runSharedRead } from '@/lib/request-priority'
+import { isBackgroundRead, runRead, runSharedRead, waitForBootDial } from '@/lib/request-priority'
 
 export interface BrowserBootstrap {
   authRequired: boolean
@@ -533,6 +533,13 @@ export async function browserApi<T>(
   }
 
   const background = isBackgroundRead(request)
+
+  const bootDial = background ? waitForBootDial(request) : null
+
+  if (bootDial) {
+    await bootDial
+  }
+
   const run = () => runRead(background, () => browserApiNow<T>(bootstrap, request, options))
 
   if (!background || (request.method || 'GET').toUpperCase() !== 'GET') {

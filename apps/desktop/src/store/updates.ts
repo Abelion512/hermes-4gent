@@ -22,6 +22,7 @@ import type {
 import { checkHermesUpdate, getActionStatus, setHermesUpdateChannel, updateHermes } from '@/hermes'
 import { translateNow } from '@/i18n'
 import { errorMessageText } from '@/lib/error-page-text'
+import { isBrowserHostedDesktop } from '@/lib/platform'
 import { persistString, storedString } from '@/lib/storage'
 import {
   $backendUpdateWait,
@@ -1850,11 +1851,41 @@ function passiveCheckDue(now: number): boolean {
   return !Number.isFinite(last) || now - last >= BACKGROUND_UPDATE_CHECK_MS
 }
 
+/** Safari (the Webapp) has no requestIdleCallback; a short timer carries the same intent. */
+const PASSIVE_CHECK_IDLE_MS = 5_000
+const PASSIVE_CHECK_IDLE_FALLBACK_MS = 1_500
+
+function whenIdle(task: () => void): void {
+  if (typeof requestIdleCallback === 'function') {
+    requestIdleCallback(task, { timeout: PASSIVE_CHECK_IDLE_MS })
+
+    return
+  }
+
+  setTimeout(task, PASSIVE_CHECK_IDLE_FALLBACK_MS)
+}
+
 function runPassiveChecks(): void {
   persistString(FOCUS_RECHECK_KEY, String(Date.now()))
   void checkUpdates()
   void checkBackendUpdates()
   void refreshMachineVersions()
+}
+
+/**
+ * The boot's passive update check. In the browser host it waits for idle: on a phone checkout
+ * `GET /api/hermes/update/check` measured 8.3 s and the tab's gateway socket, which has a 15 s
+ * dial budget, lost that race and reported "Runtime not ready". Settings -> About still checks
+ * when it opens. The Electron boot is unchanged: there the check runs at mount, as before.
+ */
+function runPassiveChecksAtBoot(): void {
+  if (isBrowserHostedDesktop()) {
+    whenIdle(runPassiveChecks)
+
+    return
+  }
+
+  runPassiveChecks()
 }
 
 /** Wire up background polling + progress streaming. Idempotent. */
@@ -1871,7 +1902,7 @@ export function startUpdatePoller(): void {
 
   pollerStarted = true
   startMachineVersionWatch({ backendStatus: $backendUpdateStatus, clientStatus: $updateStatus })
-  runPassiveChecks()
+  runPassiveChecksAtBoot()
   lastVersionScopeKey = versionScopeKey()
   void refreshDesktopVersion()
   bridge.onProgress(ingestProgress)
@@ -1891,8 +1922,17 @@ export function startUpdatePoller(): void {
     lastConnectionKey = key
 
     if (conn?.mode === 'remote') {
-      void checkBackendUpdates()
-      void reattachRunningBackendUpdate()
+      const check = () => {
+        void checkBackendUpdates()
+        void reattachRunningBackendUpdate()
+      }
+
+      // The socket resolved during the boot: the browser host lets the dial settle first.
+      if (isBrowserHostedDesktop()) {
+        whenIdle(check)
+      } else {
+        check()
+      }
     }
   })
 
