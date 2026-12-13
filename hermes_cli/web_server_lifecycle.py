@@ -166,6 +166,16 @@ def _warm_gateway_module() -> None:
         providers.list_providers()
     except Exception:  # health: allow BLE001 -- best-effort warm-up; discovery reports on real use
         _log.debug("warm-up provider discovery failed", exc_info=True)
+    try:
+        # Warm the dashboard's config cache: the first web boot otherwise pays a
+        # cold disk read plus plugin/skill normalisation (~11 s on a slow host)
+        # while the client waits on /api/config.
+        from hermes_cli.config import load_config
+        from hermes_cli.web_server_config import _normalize_config_for_web
+
+        _normalize_config_for_web(load_config())
+    except Exception:  # health: allow BLE001 -- best-effort warm-up; real use reports
+        _log.debug("warm-up of web config cache failed", exc_info=True)
 
 
 def _resolve_restart_drain_timeout() -> float:
