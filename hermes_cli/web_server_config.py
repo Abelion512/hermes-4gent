@@ -1,6 +1,7 @@
 """Dashboard config schema and model-assignment logic: CONFIG_SCHEMA construction, dynamic provider options, web<->config normalisation, main/aux model assignment.
 """
 
+import copy
 import logging
 import os
 import threading
@@ -469,10 +470,19 @@ def _schema_cache_stamp() -> Optional[tuple[str, ...]]:
     from hermes_cli.plugins import get_bundled_plugins_dir
     from hermes_constants import get_hermes_home
 
+    from hermes_cli import managed_scope
+
     try:
         home = get_hermes_home()
         parts = [str(home)]
-        for path in (home / "config.yaml", home / "plugins", get_bundled_plugins_dir()):
+        managed_dir = managed_scope.get_managed_dir()
+        managed_config = managed_dir / "config.yaml" if managed_dir else None
+        for path in (
+            home / "config.yaml",
+            home / "plugins",
+            get_bundled_plugins_dir(),
+            *([managed_config] if managed_config is not None else []),
+        ):
             try:
                 info = path.stat()
             except OSError:
@@ -489,22 +499,23 @@ def _schema_with_dynamic_provider_options() -> dict[str, dict[str, Any]]:
 
     Walking the schema and rebuilding every provider option costs ~0.4 s of CPU here and more than
     15 s on a slow host, once per request: the dashboard asks for it while the page sits on
-    "loading-settings". The result only changes with the config file or the plugin directories, so
-    it is kept until :func:`_schema_cache_stamp` changes. A shallow copy goes out, so a caller
-    editing its response cannot reach the cached mapping.
+    "loading-settings". The result only changes with the config file, the plugin directories or the
+    managed overlay, so it is kept until :func:`_schema_cache_stamp` changes. A deep copy goes out:
+    every entry (``fields[key]["options"]``, the nested ``fields`` of a section) is shared otherwise,
+    and one caller appending to an option list would poison the cache for every later request.
     """
     stamp = _schema_cache_stamp()
     if stamp is not None:
         with _SCHEMA_CACHE_LOCK:
             cached = _SCHEMA_CACHE.get(stamp)
         if cached is not None:
-            return dict(cached)
+            return copy.deepcopy(cached)
     fields = _build_schema_with_dynamic_provider_options()
     if stamp is not None:
         with _SCHEMA_CACHE_LOCK:
             _SCHEMA_CACHE.clear()
             _SCHEMA_CACHE[stamp] = fields
-    return dict(fields)
+    return copy.deepcopy(fields)
 
 
 def _build_schema_with_dynamic_provider_options() -> dict[str, dict[str, Any]]:
