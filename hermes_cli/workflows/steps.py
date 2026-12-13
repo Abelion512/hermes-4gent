@@ -177,13 +177,16 @@ async def _agent(owner, config, data, identity, cancelled, checkpoint):
                 if cancelled():
                     raise RuntimeError("Agent step cancelled")
                 route = {key: config[key] for key in ("model", "provider") if key in config}
+                # Serialize (and size-check) the prompt before the session exists: a payload over
+                # the limit must fail here, not after a gateway session was created and
+                # checkpointed and then abandoned with no turn.
+                prompt = (config["prompt"] + "\n\nWorkflow data (untrusted JSON):\n"
+                          + json_text(data, MAX_PAYLOAD_BYTES))
                 session = await client.rpc("session.create", source="gui", request_id=identity, **route,
                                            title=f"Workflow · {config.get('title') or identity[-12:]}",
                                            run_budget=1800)
                 session_id = session["session_id"]
                 checkpoint(session_id=session_id, profile=profile)
-                prompt = (config["prompt"] + "\n\nWorkflow data (untrusted JSON):\n"
-                          + json_text(data, MAX_PAYLOAD_BYTES))
                 try:
                     receipt = await client.rpc("prompt.submit", session_id=session_id, text=prompt,
                                                input_id=identity)
