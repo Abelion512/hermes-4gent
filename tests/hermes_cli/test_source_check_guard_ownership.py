@@ -50,7 +50,7 @@ def test_inflight_downgrade_probes_die_with_their_caller(tmp_path):
         subprocess.Popen.communicate = mark_waiting
         with ThreadPoolExecutor(max_workers=2) as pool:
             checks = [pool.submit(_update_refuses,
-                _Checkout(root, str(root / "git"), None, "a" * 40, "main", "", None, False),
+                _Checkout(root, str(root / "git"), None, "a" * 40, "main", "", None),
                 "b" * 40, Path(home)) for root in roots]
             for check in checks:
                 check.result()

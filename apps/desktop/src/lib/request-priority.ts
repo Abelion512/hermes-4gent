@@ -1,3 +1,5 @@
+import { isBrowserHostedDesktop } from './platform'
+
 /**
  * Which reads may run, and in what order, when the tab is short on connections.
  *
@@ -10,7 +12,11 @@
  *
  * So background reads are capped (`BACKGROUND_CONCURRENCY`) and every other read skips the queue
  * entirely: a transcript or session read never waits for a boot read to time out.
+ *
+ * The Webapp's boot also dials its socket first (`holdBackgroundReadsForBootDial`): the reads the
+ * shell fires on mount wait for that dial instead of competing with it for the tab's connections.
  */
+
 
 /** How many background reads may be in flight at once. */
 export const BACKGROUND_CONCURRENCY = 2
@@ -44,6 +50,60 @@ export function isBackgroundRead(request: { passive?: boolean; path: string }): 
   }
 
   return BACKGROUND_READ_PATHS.has(request.path.split('?')[0])
+}
+
+/** How long the gate holds when no dial ever starts (signed out, no backend). */
+export const BOOT_DIAL_GATE_MS = 2_000
+
+/**
+ * Reads the browser boot itself awaits before it can dial the socket. The gate never holds these:
+ * the dial depends on them, and holding one would stall the very boot it protects.
+ */
+const BOOT_CRITICAL_PATHS: ReadonlySet<string> = new Set(['/api/gateway-connections'])
+
+let bootGate: null | Promise<void> = null
+let openBootGate: null | (() => void) = null
+
+/**
+ * Hold the shell's background reads until the boot dials its socket (browser-hosted boot only).
+ *
+ * The Webapp's boot has one job the user is waiting on, the gateway socket inside a 15 s budget,
+ * and dozens of reads that nobody is waiting on. On a phone the socket then lost that race and the
+ * client said "Runtime not ready" while the gateway was healthy. Desktop boots are untouched: they
+ * never call this, and it no-ops outside the browser host anyway.
+ */
+export function holdBackgroundReadsForBootDial(deadlineMs = BOOT_DIAL_GATE_MS): void {
+  if (bootGate || !isBrowserHostedDesktop()) {
+    return
+  }
+
+  bootGate = new Promise<void>(resolve => {
+    openBootGate = resolve
+  })
+  // A boot that never dials must not hold the shell for good.
+  setTimeout(releaseBackgroundReadsForBootDial, deadlineMs)
+}
+
+/** The boot is dialing its socket now: the shell's background reads may flow (two at a time). */
+export function releaseBackgroundReadsForBootDial(): void {
+  const open = openBootGate
+
+  bootGate = null
+  openBootGate = null
+  open?.()
+}
+
+/**
+ * Wait for the boot dial before this read starts. Returns at once for a non-background read, for a
+ * read the boot itself awaits, and whenever no gate is held (every desktop boot, and the Webapp
+ * after its dial).
+ */
+export function waitForBootDial(request: { path: string }): null | Promise<void> {
+  if (!bootGate || BOOT_CRITICAL_PATHS.has(request.path.split('?')[0])) {
+    return null
+  }
+
+  return bootGate
 }
 
 let active = 0

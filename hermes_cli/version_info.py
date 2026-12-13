@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import subprocess
 import threading
 import tomllib
@@ -217,11 +218,87 @@ def _stamp_version_info() -> VersionInfo | None:
 # --- Git provenance (source/dev installs) -----------------------------------
 
 
+def _git_state_dirs(repo_dir: Path) -> tuple[Path, Path] | None:
+    """``(git dir, common dir)`` for *repo_dir*, read from disk: no git process.
+
+    ``.git`` is the directory itself or a ``gitdir:`` pointer (linked worktree, submodule).
+    HEAD belongs to the worktree; refs and packed-refs live in the common dir ``commondir`` names.
+    """
+    dot = repo_dir / ".git"
+    try:
+        if dot.is_dir():
+            git_dir = dot
+        elif dot.is_file():
+            text = dot.read_text(encoding="utf-8-sig", errors="replace").strip()
+            if not text.startswith("gitdir:"):
+                return None
+            git_dir = Path(os.path.normpath(repo_dir / text[len("gitdir:"):].strip()))
+        else:
+            return None
+        commondir = git_dir / "commondir"
+        common_dir = (Path(os.path.normpath(git_dir / commondir.read_text(encoding="utf-8-sig", errors="replace").strip()))
+                      if commondir.is_file() else git_dir)
+    except OSError:
+        return None
+    return git_dir, common_dir
+
+
+def _is_full_commit(value: str | None) -> bool:
+    return isinstance(value, str) and len(value) == 40 and all(c in "0123456789abcdefABCDEF" for c in value)
+
+
+def _packed_ref(common_dir: Path, ref: str) -> str | None:
+    """A ref's commit from ``packed-refs``: ``<sha> <ref>`` lines, ``^`` peel lines, ``#`` headers."""
+    try:
+        text = (common_dir / "packed-refs").read_text(encoding="utf-8-sig", errors="replace")
+    except OSError:
+        return None
+    for line in text.splitlines():
+        if not line or line.startswith(("#", "^")):
+            continue
+        sha, _, name = line.partition(" ")
+        if name.strip() == ref and _is_full_commit(sha.strip()):
+            return sha.strip()
+    return None
+
+
+def _read_head_commit(repo_dir: Path) -> str | None:
+    """The commit HEAD resolves to, read from the git dir without spawning git.
+
+    A checkout on a slow filesystem (an Android proot, a network mount) spends seconds per git
+    process, longer than the probes below wait for, so the identity came back with no commit and
+    a version of "unknown" while the answer sat in ``.git/HEAD`` and its ref. Reading those files
+    is the same answer git would print, at no cost, and it still works when git itself is unusable.
+    """
+    dirs = _git_state_dirs(repo_dir)
+    if dirs is None:
+        return None
+    git_dir, common_dir = dirs
+    try:
+        head = (git_dir / "HEAD").read_text(encoding="utf-8-sig", errors="replace").strip()
+    except OSError:
+        return None
+    if not head.startswith("ref:"):
+        return head if _is_full_commit(head) else None
+    ref = head.split(":", 1)[1].strip()
+    for base in (git_dir, common_dir):
+        try:
+            value = (base / ref).read_text(encoding="utf-8-sig", errors="replace").strip()
+        except OSError:
+            continue
+        if _is_full_commit(value):
+            return value
+    return _packed_ref(common_dir, ref)
+
+
 def _git_version_info(repo_dir: Path, *, include_untracked: bool = False) -> VersionInfo:
     from concurrent.futures import ThreadPoolExecutor
 
+    head_commit = _read_head_commit(repo_dir)
     if _git_unusable(repo_dir):
-        return VersionInfo("unknown", "unknown", None, None, None, "git", False, None)
+        short = head_commit[:7] if head_commit else None
+        return VersionInfo("unknown", f"git.{short}" if short else "unknown", None, head_commit, None, "git",
+                           False, None)
 
     def _dirty_probe() -> bool:
         try:
@@ -251,6 +328,9 @@ def _git_version_info(repo_dir: Path, *, include_untracked: bool = False) -> Ver
 
     commit = head_lines[0] if len(head_lines) >= 1 and head_lines[0] else None
     short_commit = head_lines[1] if len(head_lines) >= 2 and head_lines[1] else None
+    if not commit and head_commit:
+        # A probe that timed out says nothing about the identity the ref files already name.
+        commit, short_commit = head_commit, head_commit[:7]
     commit_date_raw = head_lines[2] if len(head_lines) >= 3 else None
     commit_date: int | None = int(commit_date_raw) if commit_date_raw and commit_date_raw.isdigit() else None
 
