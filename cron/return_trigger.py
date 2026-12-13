@@ -32,22 +32,20 @@ KIND = "return"
 DEFAULT_AWAY_MINUTES = 30
 MIN_AWAY_MINUTES = 5
 RETURN_STAMP = "return_answered_since"  # the absence start (wall time) a job last fired for
-_PHRASE = re.compile(
-    r"^(?:on return|when i (?:return|come back|get back|am back)|when i'm back)"
-    r"(?:\s+after\s+(?P<away>.+))?$")
+_PHRASE = re.compile(r"^(?:on return|when i (?:return|come back|get back|am back)|when i'm back)$")
 
 
 def parse_return_schedule(text: str) -> Optional[dict[str, Any]]:
     """``{"kind": "return", "away_minutes": N, "display": "on return after Nm"}`` for a return
     phrase (``"on return"``, ``"when I come back after 2h away"``), None for any other text. The
     display is itself a return phrase, so an editor that saves it back keeps the schedule."""
-    match = _PHRASE.match(" ".join(text.lower().split()))
-    if match is None:
+    # The phrase and its "after <duration>" tail are split in code, not with a quantified regex
+    # tail: `\s+after\s+(.+)` backtracks polynomially on a hostile string (CodeQL
+    # py/polynomial-redos), and the split says exactly the same thing.
+    head, separator, away_text = " ".join(text.lower().split()).partition(" after ")
+    if _PHRASE.match(head) is None or (separator and not away_text):
         return None
     minutes = DEFAULT_AWAY_MINUTES
-    # The capture runs to the end (a lazy tail plus an optional " away" let CodeQL see a
-    # polynomial backtrack); the trailing word is stripped here instead.
-    away_text = (match["away"] or "").strip()
     if away_text.endswith(" away"):
         away_text = away_text[: -len(" away")].strip()
     if away_text:
