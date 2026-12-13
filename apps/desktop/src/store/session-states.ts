@@ -364,51 +364,121 @@ export const BUSY_SETTLE_POLL_MS = 15_000
 /** Hard ceiling for that probe: an older busy claim is left to the watchdog. */
 export const BUSY_SETTLE_MAX_MS = 10 * 60 * 1000
 
-/** What one probe answer means for a busy claim. */
+/** What one probe answer means for a busy claim. An `ended` verdict settles
+ *  whenever it lands, including at the ceiling: that late answer is exactly the
+ *  stale claim this probe exists to clear. Only a turn the backend still reports,
+ *  or one it cannot answer for, runs out at the ceiling. */
 export function busySettleAction(verdict: LiveTurnVerdict, elapsedMs: number): 'settle' | 'keep' | 'expire' {
-  if (elapsedMs >= BUSY_SETTLE_MAX_MS) return 'expire'
-  return verdict === 'ended' ? 'settle' : 'keep'
+  if (verdict === 'ended') {
+    return 'settle'
+  }
+
+  return elapsedMs >= BUSY_SETTLE_MAX_MS ? 'expire' : 'keep'
 }
 
-const busySettleWatches = new Map<string, ReturnType<typeof setInterval>>()
+interface BusySettleWatch {
+  /** Answers from a stopped or replaced watch are dropped: a new busy claim arms
+   *  its own window, and a dropped runtime owns none. */
+  generation: object
+  startedAt: number
+  timer: ReturnType<typeof setInterval> | null
+  /** The turn this watch was armed for; a newer turn is not its to settle. */
+  turnStartedAt: number | null
+}
+
+const busySettleWatches = new Map<string, BusySettleWatch>()
 
 /**
- * A bounded probe, not a second state machine.
+ * A bounded probe for the claims the event-silence path is not watching.
  *
- * While a session claims busy, ask `session.active_list` every
- * BUSY_SETTLE_POLL_MS whether that turn still exists. A turn the backend
- * reports as gone whose terminal `busy: false` publish never arrived is
- * cleared here, so a finished turn cannot leave the working indicator on.
- * Stops as soon as the claim clears, and at BUSY_SETTLE_MAX_MS at the latest;
- * nothing polls while a session is idle.
+ * A busy claim normally gets a silence window from `noteSessionEvent`, and that
+ * path already asks the backend and settles a turn it reports as gone. A claim
+ * that arrives without any event behind it — a wiring-cache write, a re-home —
+ * gets no such window, so nothing would ever question it and the 5-minute
+ * watchdog only shows a hint. While one of those claims is live, ask
+ * `session.active_list` every BUSY_SETTLE_POLL_MS and settle it through the same
+ * `settleEndedLiveTurn`/`recoverEndedLiveTurn` pair. Armed once per busy edge
+ * (not per publish), so the ceiling measures ONE claim; a claim the silence path
+ * is already watching is left to it, so no window ever costs two requests.
  */
 export function armBusySettleWatch(runtimeId: string): void {
-  if (busySettleWatches.has(runtimeId)) return
-  const startedAt = performance.now()
-  const timer = setInterval(() => {
-    void checkLiveTurn(runtimeId)
-      .then((verdict) => {
-        const action = busySettleAction(verdict, performance.now() - startedAt)
-        if (action === 'keep') return
-        stopBusySettleWatch(runtimeId)
-        if (action === 'settle') {
-          sessionFileDelegate()?.updateSession(runtimeId, (state) =>
-            state.busy ? { ...state, busy: false } : state)
-        }
-      })
-      .catch(() => {
-        stopBusySettleWatch(runtimeId)
-      })
-  }, BUSY_SETTLE_POLL_MS)
-  busySettleWatches.set(runtimeId, timer)
+  stopBusySettleWatch(runtimeId)
+
+  const current = $sessionStates.get()[runtimeId]
+  const watch: BusySettleWatch = {
+    generation: {},
+    startedAt: performance.now(),
+    timer: null,
+    turnStartedAt: current?.turnStartedAt ?? null
+  }
+
+  watch.timer = setInterval(() => void probeBusySettle(runtimeId, watch), BUSY_SETTLE_POLL_MS)
+  busySettleWatches.set(runtimeId, watch)
+}
+
+async function probeBusySettle(runtimeId: string, watch: BusySettleWatch): Promise<void> {
+  // A turn waiting on the user is not a stale claim: the same predicate the
+  // silence path uses decides whether anything is awaited at all.
+  if (!isLiveTurnAwaitingEvents($sessionStates.get()[runtimeId])) {
+    return
+  }
+
+  // The event-silence probe already asks the same question while it is armed;
+  // this probe exists for the claim that never goes quiet, so it stays out of
+  // the silence path's way and adds no second request per window.
+  if (sessionEventSilenceTimers.has(runtimeId)) {
+    return
+  }
+
+  const verdict = await checkLiveTurn(runtimeId)
+
+  // Stopped, expired or replaced while this answer was in flight.
+  if (busySettleWatches.get(runtimeId) !== watch) {
+    return
+  }
+
+  const action = busySettleAction(verdict, performance.now() - watch.startedAt)
+
+  if (action === 'keep') {
+    return
+  }
+
+  stopBusySettleWatch(runtimeId)
+
+  if (action !== 'settle') {
+    return
+  }
+
+  const current = $sessionStates.get()[runtimeId]
+
+  // A newer turn on this runtime owns the claim now: its own publish, or its own
+  // watch, settles it — not an answer about the turn that already ended.
+  if (!current?.busy) {
+    return
+  }
+
+  if (watch.turnStartedAt !== null && current.turnStartedAt !== watch.turnStartedAt) {
+    return
+  }
+
+  settleEndedLiveTurn(runtimeId)
+  await recoverEndedLiveTurn(runtimeId)
 }
 
 export function stopBusySettleWatch(runtimeId: string): void {
-  const timer = busySettleWatches.get(runtimeId)
-  if (timer === undefined) return
-  clearInterval(timer)
+  const watch = busySettleWatches.get(runtimeId)
+
+  if (watch === undefined) {
+    return
+  }
+
+  if (watch.timer !== null) {
+    clearInterval(watch.timer)
+  }
+
   busySettleWatches.delete(runtimeId)
 }
+
 // A live turn that goes this long without a session event is checked against
 // its backend. Silence alone proves nothing: a foreground tool emits nothing
 // between tool.start and tool.complete, a local model can prefill for minutes,
@@ -837,7 +907,12 @@ function handleTransition(previous: ClientSessionState | null, next: ClientSessi
   if (next.busy) {
     setSessionStalled(next.storedSessionId, false)
     armWatchdog(runtimeId)
-    armBusySettleWatch(runtimeId)
+
+    // One probe window per busy claim: a publish inside the same turn keeps the
+    // window it already has, so the ceiling cannot be renewed by stream traffic.
+    if (!previous?.busy) {
+      armBusySettleWatch(runtimeId)
+    }
   } else {
     clearWatchdog(runtimeId)
     stopBusySettleWatch(runtimeId)
@@ -1042,6 +1117,7 @@ export function dropSessionState(runtimeId: string) {
   // a just-finished session's row survives merge eviction even if its tile or
   // cached runtime is dropped in the meantime.
   clearWatchdog(runtimeId)
+  stopBusySettleWatch(runtimeId)
   clearEventSilence(runtimeId)
   clearSessionProviderWait(runtimeId)
   sessionScopeByRuntimeId.delete(runtimeId)
@@ -1077,6 +1153,14 @@ export function clearAllSessionStates() {
   }
 
   sessionEventSilenceTimers.clear()
+
+  for (const watch of busySettleWatches.values()) {
+    if (watch.timer !== null) {
+      clearInterval(watch.timer)
+    }
+  }
+
+  busySettleWatches.clear()
   silentTurnChecks.clear()
   settledExpiry.clear()
   unconfirmedReconnectSettles.clear()
