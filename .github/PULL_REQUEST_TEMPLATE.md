@@ -4,6 +4,14 @@
 
 
 
+## Why merge this
+
+<!-- Required. One paragraph, in your own words: what breaks or is missing without this PR, who is
+hit by it, and what changes for them after the merge. Name the failure and the person who sees it.
+Do not write generic claims ("improves quality", "cleaner code", "better UX", "aligns with best
+practices") or restate the diff; a reviewer should be able to decide from this paragraph alone
+whether the PR is worth merging. -->
+
 ## Related Issue
 
 <!-- Link the issue this PR addresses. If no issue exists, consider creating one first. -->
