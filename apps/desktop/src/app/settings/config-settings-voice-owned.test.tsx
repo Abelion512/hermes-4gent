@@ -45,7 +45,8 @@ vi.mock('@/store/notifications', async importOriginal => ({
 
 vi.mock('@/store/confirm', () => ({
   confirm: (request: unknown) => confirm(request),
-  confirmInScope: (request: unknown) => confirm(request)
+  // An import now asks before it lands; these cases are about what the write does, not the ask.
+  confirmInScope: () => Promise.resolve(true)
 }))
 
 vi.mock('../hooks/use-on-profile-switch', () => ({ useOnProfileSwitch: () => {} }))

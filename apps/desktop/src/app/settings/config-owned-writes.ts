@@ -9,7 +9,7 @@ import type { HermesConfigRecord } from '@/types/hermes'
 import { hermesConfigCacheWriter, hermesConfigKey } from '../hooks/use-config-record'
 
 import { type ConfigSettingsDraft, importedOwnedWrites, withOwnedFrom, withWritten } from './config-draft'
-import { clearsEnabledToolsets, setNested } from './helpers'
+import { clearsEnabledToolsets, mergeConfig, setNested } from './helpers'
 import { STT_TOOLSET_QUERY_PREFIX } from './stt-provider-field'
 
 interface OwnedConfigWritesDeps {
@@ -140,7 +140,7 @@ export function ownedConfigWrites({
         void runOwnedSave(owned).catch(err => notifyError(err, failedMessage))
       }
 
-      applyConfig(withOwnedFrom(imported, pending.config, pending.ownedKeys))
+      applyConfig(withOwnedFrom(mergeConfig(pending.config ?? {}, imported), pending.config, pending.ownedKeys))
     }
 
     if (config && clearsEnabledToolsets(config, imported)) {

@@ -12,7 +12,7 @@ import { useI18n } from '@/i18n'
 import { triggerHaptic } from '@/lib/haptics'
 import { isSubmitEnter } from '@/lib/ime'
 import { asText } from '@/lib/text'
-import { confirm, confirmInScope } from '@/store/confirm'
+import { confirm } from '@/store/confirm'
 import { $activeConnectionId } from '@/store/connections'
 import {
   $dataUrlReadMaxMb,
@@ -62,7 +62,6 @@ import {
   enumOptionsFor,
   getNested,
   isExternalMemoryProvider,
-  mergeConfig,
   sectionFieldEntries,
   setConfigField,
   voiceFieldVisible
