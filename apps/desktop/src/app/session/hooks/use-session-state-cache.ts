@@ -256,7 +256,15 @@ export function useSessionStateCache({
           // Stored id changed (e.g. auto-compression rotated it). Create a NEW
           // state object rather than mutating in place — updateSessionState needs
           // the PREVIOUS state to detect transitions (busy→idle, id rotation).
-          const updated = invalidatePersistedDisplayTranscriptAuthority({ ...existing, storedSessionId })
+          // A runtime id rotation orphans the previous busy claim: its terminal
+      // `busy: false` publish would arrive under the old id and never match, so
+      // the claim must not survive the rotation.
+      const rotated = Boolean(existing.storedSessionId && existing.storedSessionId !== storedSessionId)
+      const updated = invalidatePersistedDisplayTranscriptAuthority({
+        ...existing,
+        storedSessionId,
+        ...(rotated ? { busy: false } : {}),
+      })
 
           // Drop the obsolete stored→runtime reverse mapping as soon as the id
           // rotates (e.g. auto-compression forks a continuation). Leaving the

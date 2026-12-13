@@ -359,6 +359,56 @@ export function setSessionStalled(storedSessionId: string | null | undefined, st
 // suspect. Eight minutes was the other failure — longer than a user is willing
 // to sit and wonder, so the hint arrived after they had already given up on it.
 export const SESSION_WATCHDOG_TIMEOUT_MS = 5 * 60 * 1000
+/** Bounded probe cadence while a session claims busy (see armBusySettleWatch). */
+export const BUSY_SETTLE_POLL_MS = 15_000
+/** Hard ceiling for that probe: an older busy claim is left to the watchdog. */
+export const BUSY_SETTLE_MAX_MS = 10 * 60 * 1000
+
+/** What one probe answer means for a busy claim. */
+export function busySettleAction(verdict: LiveTurnVerdict, elapsedMs: number): 'settle' | 'keep' | 'expire' {
+  if (elapsedMs >= BUSY_SETTLE_MAX_MS) return 'expire'
+  return verdict === 'ended' ? 'settle' : 'keep'
+}
+
+const busySettleWatches = new Map<string, ReturnType<typeof setInterval>>()
+
+/**
+ * A bounded probe, not a second state machine.
+ *
+ * While a session claims busy, ask `session.active_list` every
+ * BUSY_SETTLE_POLL_MS whether that turn still exists. A turn the backend
+ * reports as gone whose terminal `busy: false` publish never arrived is
+ * cleared here, so a finished turn cannot leave the working indicator on.
+ * Stops as soon as the claim clears, and at BUSY_SETTLE_MAX_MS at the latest;
+ * nothing polls while a session is idle.
+ */
+export function armBusySettleWatch(runtimeId: string): void {
+  if (busySettleWatches.has(runtimeId)) return
+  const startedAt = performance.now()
+  const timer = setInterval(() => {
+    void checkLiveTurn(runtimeId)
+      .then((verdict) => {
+        const action = busySettleAction(verdict, performance.now() - startedAt)
+        if (action === 'keep') return
+        stopBusySettleWatch(runtimeId)
+        if (action === 'settle') {
+          sessionFileDelegate()?.updateSession(runtimeId, (state) =>
+            state.busy ? { ...state, busy: false } : state)
+        }
+      })
+      .catch(() => {
+        stopBusySettleWatch(runtimeId)
+      })
+  }, BUSY_SETTLE_POLL_MS)
+  busySettleWatches.set(runtimeId, timer)
+}
+
+export function stopBusySettleWatch(runtimeId: string): void {
+  const timer = busySettleWatches.get(runtimeId)
+  if (timer === undefined) return
+  clearInterval(timer)
+  busySettleWatches.delete(runtimeId)
+}
 // A live turn that goes this long without a session event is checked against
 // its backend. Silence alone proves nothing: a foreground tool emits nothing
 // between tool.start and tool.complete, a local model can prefill for minutes,
@@ -787,8 +837,10 @@ function handleTransition(previous: ClientSessionState | null, next: ClientSessi
   if (next.busy) {
     setSessionStalled(next.storedSessionId, false)
     armWatchdog(runtimeId)
+    armBusySettleWatch(runtimeId)
   } else {
     clearWatchdog(runtimeId)
+    stopBusySettleWatch(runtimeId)
 
     if (!isLiveTurnAwaitingEvents(next)) {
       clearEventSilence(runtimeId)
