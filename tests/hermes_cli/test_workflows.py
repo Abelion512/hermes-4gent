@@ -272,7 +272,9 @@ def test_script_editor_requires_host_access_and_imports_only_saved_references(mo
     source_url = "/api/workflows/workflow/scripts/normalize"
 
     monkeypatch.setattr(web_server.app.state, "ui_surface", "dashboard", raising=False)
-    assert client.put("/api/workflows", json=legacy).status_code == 200
+    # A script step is host code whether its body is inline or a saved-file reference, and the
+    # same boundary covers running, testing and scheduling one.
+    assert client.put("/api/workflows", json=legacy).status_code == 403
     assert client.put("/api/workflows", json=inline).status_code == 403
     assert client.get(source_url).status_code == 403
 
@@ -326,10 +328,15 @@ def test_editor_test_snapshots_unsaved_code_pins_outputs_and_stops_at_selected_s
 
     monkeypatch.setattr(web_server.app.state, "ui_surface", "dashboard", raising=False)
     assert client.post(route, json=body).status_code == 403
+    # The saved workflow the editor would test also runs host code, so a draft is not the only
+    # way in: testing it needs the same access.
     saved_test = client.post(route, json={"through": "normalize"})
-    assert saved_test.status_code == 202
+    assert saved_test.status_code == 403
     monkeypatch.setattr(web_server.app.state, "ui_surface", "webapp")
     monkeypatch.setattr(web_server.app.state, "bound_host", "127.0.0.1", raising=False)
+    # With host access the same saved workflow tests normally.
+    saved_test = client.post(route, json={"through": "normalize"})
+    assert saved_test.status_code == 202, saved_test.text
     assert client.post(route, json={**body, "through": "missing"}).status_code == 422
     assert client.post(route, json={**body, "pins": {"branch": {"port": "out", "output": None}}}).status_code == 422
     submitted = client.post(route, json=body)
@@ -659,3 +666,22 @@ def test_nested_approval_rejects_a_stale_outer_iteration(tmp_path):
     store.request(key, "reject", "review", iteration=0, iteration_path=[1, 0])
     assert advance(tmp_path, key)
     assert store.read(key)["status"] == "completed"
+
+
+def test_running_or_scheduling_a_saved_script_workflow_needs_host_access(monkeypatch):
+    """Host execution is one boundary: a saved workflow that carries a script step cannot be run,
+    tested or scheduled by a caller who could not author one."""
+    from hermes_cli import web_server
+
+    store = Store(get_hermes_home())
+    store.save(document([step("normalize", "script", file="normalize.py")], [edge("trigger", "normalize")]))
+    client = TestClient(web_server.app, base_url="http://127.0.0.1")
+    client.headers[web_server._SESSION_HEADER_NAME] = web_server._SESSION_TOKEN
+
+    monkeypatch.setattr(web_server.app.state, "ui_surface", "dashboard", raising=False)
+    assert client.post("/api/workflows/workflow/runs", json={"payload": {}}).status_code == 403
+    assert client.post("/api/workflows/workflow/schedule", json={"schedule": "0 9 * * *"}).status_code == 403
+    assert client.post("/api/workflows/workflow/test-runs", json={}).status_code == 403
+
+    monkeypatch.setattr(web_server.app.state, "dashboard_workflows", True, raising=False)
+    assert client.post("/api/workflows/workflow/runs", json={"payload": {}}).status_code == 202

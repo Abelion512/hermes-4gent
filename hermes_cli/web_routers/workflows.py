@@ -85,6 +85,19 @@ def _refuse_script_author() -> None:
     raise HTTPException(403, "Script editing requires a local Desktop connection or an authorized browser editor")
 
 
+def _refuse_unless_script_author(request: Request, graph) -> None:
+    """Host execution is one boundary: authoring, running, testing and scheduling a workflow that
+    carries a script step all need it.
+
+    A script step is host code whether its body is inline (``source``) or a reference to a saved
+    script (``file``); gating only the inline form let a caller without host access wire an
+    existing profile script into a new workflow and run it.
+    """
+    if any(step["kind"] == "script" for step in graph.steps.values()):
+        if not _can_author_scripts(request):
+            _refuse_script_author()
+
+
 @router.get("")
 def definitions(profile: str | None = None):
     """List saved workflow definitions in the selected profile."""
@@ -95,11 +108,7 @@ def definitions(profile: str | None = None):
 def save(document: dict, request: Request, profile: str | None = None):
     """Validate and save the definition that future runs will use."""
     try:
-        if not _can_author_scripts(request):
-            graph = parse(document)
-            if any(step["kind"] == "script" and "source" in step.get("config", {})
-                   for step in graph.steps.values()):
-                _refuse_script_author()
+        _refuse_unless_script_author(request, parse(document))
         return _store(profile).save(document)
     except ValueError as exc:
         _fail(exc)
@@ -125,21 +134,23 @@ def history(workflow: str, profile: str | None = None):
 
 
 @router.post("/{workflow}/runs", status_code=202)
-def run(workflow: str, body: RunInput, profile: str | None = None):
+def run(workflow: str, body: RunInput, request: Request, profile: str | None = None):
     """Admit a manual run and return its durable snapshot before background execution."""
+    store = _store(profile)
     try:
-        return start(_store(profile).root.parent, workflow, body.payload, "manual", trigger=body.trigger)[0]
+        _refuse_unless_script_author(request, parse(store.definition(workflow)))
+        return start(store.root.parent, workflow, body.payload, "manual", trigger=body.trigger)[0]
     except (KeyError, ValueError) as exc:
         _fail(exc)
 
 
 @router.post("/{workflow}/test-runs", status_code=202)
 def test_run(workflow: str, body: TestRunInput, request: Request, profile: str | None = None):
-    """Start an editor test; unsaved drafts use the host script editor's authorization."""
-    if body.document is not None and not _can_author_scripts(request):
-        raise HTTPException(403, "Workflow draft testing requires a local Desktop connection or an authorized Webapp")
+    """Start an editor test; a draft or a saved workflow that runs host code needs host access."""
     store = _store(profile)
     try:
+        _refuse_unless_script_author(
+            request, parse(body.document if body.document is not None else store.definition(workflow)))
         state = store.admit_test(workflow, body.document, body.payload, body.through,
                                  {key: pin.model_dump() for key, pin in body.pins.items()}, trigger=body.trigger)
     except (KeyError, ValueError) as exc:
@@ -171,10 +182,12 @@ def control(run_id: str, body: Control, profile: str | None = None):
 
 
 @router.post("/{workflow}/schedule", status_code=201)
-def schedule(workflow: str, body: Schedule, profile: str | None = None):
+def schedule(workflow: str, body: Schedule, request: Request, profile: str | None = None):
     """Register a standard no-agent cron job that admits runs of a saved workflow."""
+    store = _store(profile)
     try:
-        filename = prepare(_store(profile).root.parent, workflow, body.schedule)
+        _refuse_unless_script_author(request, parse(store.definition(workflow)))
+        filename = prepare(store.root.parent, workflow, body.schedule)
     except (KeyError, ValueError) as exc:
         _fail(exc)
     return _create_cron_job_sync(CronJobCreate(
