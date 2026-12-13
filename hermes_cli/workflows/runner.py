@@ -10,7 +10,7 @@ from agent.memory_provider import spawn_context_thread
 from gateway.status import _try_acquire_file_lock
 from hermes_constants import get_hermes_home
 from . import steps
-from .graph import TRIGGERS, json_text, matches, parse
+from .graph import TRIGGERS, identifier, json_text, matches, parse
 from .loops import ancestor_outputs, begin_loop, settle_loops
 from .store import Store
 
@@ -151,6 +151,9 @@ def advance(home: Path, run_id: str) -> bool:
     it, including when there is no runnable work.
     """
     store = Store(home)
+    # Validate before the id builds a path: a separator-containing run id would otherwise create
+    # and lock a file outside the workflow store before the store itself rejected it.
+    identifier(run_id)
     with (store.root / (run_id + ".lock")).open("ab+") as lock:
         if not _try_acquire_file_lock(lock):
             return False

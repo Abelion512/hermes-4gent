@@ -724,3 +724,23 @@ def test_a_script_that_floods_stdout_is_stopped_while_it_runs(tmp_path):
     with pytest.raises(RuntimeError, match="exceeded the output limit"):
         steps_module.script(home, config, {}, lambda: False)
     assert time.monotonic() - started < 20
+
+
+def test_advance_rejects_a_run_id_that_would_escape_the_store(tmp_path):
+    """The lock path is built from the run id, so the id is validated before that, not after."""
+    from hermes_cli.workflows.runner import advance
+
+    with pytest.raises(ValueError):
+        advance(tmp_path, "../escape")
+    assert not (tmp_path.parent / "escape.lock").exists()
+
+
+def test_equality_treats_json_numbers_by_value(tmp_path):
+    """1 and 1.0 are one JSON number: eq/ne agree with the ordering operators."""
+    from hermes_cli.workflows.graph import matches
+
+    assert matches({"path": "payload.value", "op": "eq", "value": 1}, {"payload": {"value": 1.0}})
+    assert matches({"path": "payload.value", "op": "eq", "value": 1.0}, {"payload": {"value": 1}})
+    assert not matches({"path": "payload.value", "op": "ne", "value": 1}, {"payload": {"value": 1.0}})
+    # Booleans keep their own JSON type: true is not 1.
+    assert not matches({"path": "payload.value", "op": "eq", "value": 1}, {"payload": {"value": True}})

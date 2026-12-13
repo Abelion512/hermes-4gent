@@ -363,6 +363,11 @@ def path_value(path: str, data: dict) -> Any:
     return value
 
 
+def _is_number(value) -> bool:
+    """A JSON number: bool is an int in Python but is its own JSON type."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 def matches(config: dict, data: dict) -> bool:
     """Evaluate a condition over payload, direct inputs, or ancestor outputs.
 
@@ -377,5 +382,11 @@ def matches(config: dict, data: dict) -> bool:
         return False
     if op in _ORDER:
         return type(value) in (int, float) and _ORDER[op](value, config["value"])
-    same = json.dumps(value, sort_keys=True) == json.dumps(config["value"], sort_keys=True)
+    # JSON has one number type: 1 and 1.0 are the same value, as they already are for the
+    # ordering operators above, so equality compares numbers numerically and everything else
+    # structurally.
+    if _is_number(value) and _is_number(config["value"]):
+        same = value == config["value"]
+    else:
+        same = json.dumps(value, sort_keys=True) == json.dumps(config["value"], sort_keys=True)
     return same if op == "eq" else not same
