@@ -110,9 +110,15 @@ def _start_context_length_probe(key: tuple[str, str, str], model: str, model_cfg
             return
         _model_info_inflight.add(key)
 
+    # Carry the caller's context onto the worker. A task-local hermes-home override
+    # (another profile's) is context-local, so without this the probe would resolve its
+    # credential from the process home while probing the overridden endpoint's model.
+    probe_context = contextvars.copy_context()
+
     def _fill() -> None:
         try:
-            value = _bounded_context_length_probe(model, model_cfg, base_url, provider, profile)
+            value = probe_context.run(
+                _bounded_context_length_probe, model, model_cfg, base_url, provider, profile)
         except Exception:  # health: allow BLE001 -- a failed probe caches "unknown", never raises
             _log.debug("context-length probe failed for %r at %s", model, base_url or "<default>", exc_info=True)
             value = 0
