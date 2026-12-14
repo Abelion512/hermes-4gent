@@ -85,6 +85,9 @@ export function resolveReasoningOwner(input: {
   }
 }
 
+/** A session row, as far as owner resolution needs it: the lineage ids plus the profile it names. */
+type SessionRowForOwner = Parameters<typeof sessionMatchesStoredId>[0] & { profile?: string }
+
 /**
  * The profile the session row for *this* stored id names, or null.
  *
@@ -92,8 +95,6 @@ export function resolveReasoningOwner(input: {
  * optimistic row gaining its backend profile stamp, a lineage alias corrected. A size is not a
  * signal for that; the value this slice returns is.
  */
-/** A session row, as far as owner resolution needs it: the lineage ids plus the profile it names. */
-type SessionRowForOwner = Parameters<typeof sessionMatchesStoredId>[0] & { profile?: string }
 
 export function rowOwnerProfileFor(
   rows: readonly SessionRowForOwner[],
