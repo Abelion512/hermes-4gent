@@ -28,6 +28,17 @@ from tests.providers.fake_pkce_idp import FakeIdP
 from tests.waiting import wait_until
 
 
+@pytest.fixture(autouse=True)
+def _fresh_provider_catalog():
+    """provider_catalog() caches its descriptors: a catalog built by an earlier test hides the
+    provider this test registers, and the route then answers 400 "Unknown provider"."""
+    from hermes_cli.provider_catalog import invalidate_provider_catalog_cache
+
+    invalidate_provider_catalog_cache()
+    yield
+    invalidate_provider_catalog_cache()
+
+
 def test_default_oauth_timeout_is_ten_minutes_and_disconnect_action_registered():
     cfg = pkce.OAuthPKCEConfig(
         client_id="cid",
