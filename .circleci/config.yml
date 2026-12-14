@@ -8,10 +8,10 @@
 #   scripts/run_tests_parallel.py        partitions from the checkout alone (no planning job)
 #
 # Sharding: GitHub Actions uses a matrix slice [1..6] and passes
-# HERMES_TEST_SLICE=<slice>/6. CircleCI gives every parallel node
-# CIRCLE_NODE_INDEX 0..5, so node N runs slice N+1. The partition is computed
-# from the checkout alone, so all six nodes agree without a planning job, the
-# same way upstream does it.
+# HERMES_TEST_SLICE=<slice>/6. Here each slice is its own job (test-1 .. test-6),
+# so every shard reports its own status check and a ruleset can require them
+# individually. The partition is computed from the checkout alone, so all six
+# jobs agree without a planning job, the same way upstream does it.
 
 version: 2.1
 
@@ -27,11 +27,6 @@ executors:
     # lane replaces is 4 vCPU / 16 GB, so RAM is the one dimension that is
     # smaller here; see the note in the PR/description about xlarge.
     resource_class: large
-
-jobs:
-  test:
-    executor: python-test
-    parallelism: 1
     environment:
       HERMES_HOME: /tmp/pm-home
       # Same extras the GitHub job installs.
@@ -45,7 +40,13 @@ jobs:
       OPENROUTER_API_KEY: ""
       OPENAI_API_KEY: ""
       NOUS_API_KEY: ""
-    steps:
+
+jobs:
+  test-1: &test-job
+    executor: python-test
+    environment:
+      HERMES_TEST_SLICE: "1/6"
+    steps: &test-steps
       - checkout
 
       - restore_cache:
@@ -56,8 +57,6 @@ jobs:
       - run:
           name: Install ripgrep 15.1.0 (pinned binary)
           command: |
-            exec > /tmp/rg.log 2>&1
-            set -x
             set -euo pipefail
             RG_VERSION=15.1.0
             RG_SHA256=1c9297be4a084eea7ecaedf93eb03d058d6faae29bbc57ecdaf5063921491599
@@ -70,11 +69,9 @@ jobs:
             mv "ripgrep-${RG_VERSION}-x86_64-unknown-linux-musl/rg" "$HOME/.local/bin/rg"
             rm -rf "$RG_TARBALL" "ripgrep-${RG_VERSION}-x86_64-unknown-linux-musl"
             printf 'export PATH="%s/.local/bin:$PATH"\n' "$HOME" >> "$BASH_ENV"
+            # $BASH_ENV only applies to later steps, so put it on PATH here too.
+            export PATH="$HOME/.local/bin:$PATH"
             rg --version
-
-      - store_artifacts:
-          path: /tmp/rg.log
-          when: always
 
       - run:
           name: Set up locked Python and test dependencies (mirrors .github/actions/setup-pm)
@@ -110,23 +107,52 @@ jobs:
             "$HERMES_PYTHON" -c "import sqlite3, sys, hermes_agent.compat as compat; compat.install(); import sqlite_support as w; v = w.is_sqlite_wal_reset_vulnerable(); print(f'Python {sys.version.split()[0]}, SQLite {sqlite3.sqlite_version}, WAL-reset vulnerable: {v}'); sys.exit(1 if v else 0)"
 
       - run:
-          name: Run tests (one slice per node)
+          name: Run tests (one slice per job)
           no_output_timeout: 30m
           command: |
             set -euo pipefail
-            SLICE=$(( CIRCLE_NODE_INDEX + 1 ))
-            echo "node $CIRCLE_NODE_INDEX -> slice $SLICE/6"
-            HERMES_TEST_SLICE="$SLICE/6" just test-all
+            echo "job ${CIRCLE_JOB} -> slice ${HERMES_TEST_SLICE}"
+            just test-all
 
       - save_cache:
-          # All six nodes save the same immutable key; the content is the PM
+          # Every shard saves the same immutable key; the content is the PM
           # toolchain store plus the uv download cache, so whichever finishes
           # first wins and the next pipeline restores it.
           key: pm-home-v1-{{ checksum "pm/lock.json" }}-{{ checksum "uv.lock" }}
           paths:
             - /tmp/pm-home
 
+  test-2:
+    <<: *test-job
+    environment:
+      HERMES_TEST_SLICE: "2/6"
+
+  test-3:
+    <<: *test-job
+    environment:
+      HERMES_TEST_SLICE: "3/6"
+
+  test-4:
+    <<: *test-job
+    environment:
+      HERMES_TEST_SLICE: "4/6"
+
+  test-5:
+    <<: *test-job
+    environment:
+      HERMES_TEST_SLICE: "5/6"
+
+  test-6:
+    <<: *test-job
+    environment:
+      HERMES_TEST_SLICE: "6/6"
+
 workflows:
   python-tests:
     jobs:
-      - test
+      - test-1
+      - test-2
+      - test-3
+      - test-4
+      - test-5
+      - test-6
