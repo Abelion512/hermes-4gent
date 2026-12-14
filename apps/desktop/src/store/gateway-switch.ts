@@ -43,6 +43,7 @@ import { resetSidebarSnapshotLiveState } from '@/store/sidebar-snapshot'
 import { reloadOpenStarmapGraph, resetStarmapGraph } from '@/store/starmap'
 import { clearAllSessionTodos } from '@/store/todos'
 import { clearToolOutputExpansions } from '@/store/tool-output-expansion'
+import { clearReasoningExpansions } from '@/store/reasoning-expansion'
 import { clearTranscriptTailPaging } from '@/store/transcript-tail'
 import { clearTranscriptTails } from '@/store/transcript-tail-cache'
 
@@ -312,6 +313,10 @@ export function wipeSessionListsForGatewaySwitch(): void {
   clearLatestSessionMessagesPrefetch()
   clearTranscriptTailPaging()
   clearToolOutputExpansions()
+  // On-demand Thinking blocks cache one stored row's reasoning per (scope, session, row id), and a
+  // different backend recycles stored ids: a survivor here would paint the previous gateway's
+  // thought under the new one's row.
+  clearReasoningExpansions()
 
   // Narrowed: account/marketplace/onboarding caches are global, not gateway-
   // scoped, so a mode swap must not refetch them.

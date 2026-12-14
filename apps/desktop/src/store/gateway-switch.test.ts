@@ -26,6 +26,7 @@ import {
   setSessionsLoading
 } from '@/store/session'
 import { $stalledSessionIds } from '@/store/session-states'
+import { clearReasoningExpansions } from '@/store/reasoning-expansion'
 import { $starmapGraph, watchStarmapGraph } from '@/store/starmap'
 import { $retainedTodosBySession, restoreSessionTodosFromSnapshot } from '@/store/todos'
 import {
@@ -59,6 +60,11 @@ vi.mock(import('@/hermes'), async importOriginal => ({
 
 vi.mock('@/lib/query-client', () => ({
   invalidateProfileScopedQueries: vi.fn()
+}))
+
+vi.mock('@/store/reasoning-expansion', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/store/reasoning-expansion')>()),
+  clearReasoningExpansions: vi.fn()
 }))
 
 vi.mock('@/lib/github-pr-links', () => ({
@@ -108,6 +114,16 @@ describe('wipeSessionListsForGatewaySwitch', () => {
     setSessionsLoading(true)
     $gatewaySwitching.set(false)
     clearTranscriptTailPaging()
+  })
+
+  it('drops the on-demand reasoning cache with the outgoing backend', () => {
+    // A different backend recycles stored ids, so a thought cached from the previous gateway would be
+    // served as the new one's row under the same scope/session/row key.
+    vi.mocked(clearReasoningExpansions).mockClear()
+
+    wipeSessionListsForGatewaySwitch()
+
+    expect(clearReasoningExpansions).toHaveBeenCalledTimes(1)
   })
 
   it("forgets the outgoing gateway's PR link previews", () => {
