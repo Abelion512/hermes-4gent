@@ -54,7 +54,9 @@ import { $sessionTiles } from '@/store/session-states'
 import { $setupGuideOnboarding } from '@/store/shell-policy'
 import { useForcedTextDirection } from '@/store/text-direction'
 import { $showToolActivity } from '@/store/tool-activity'
-import { $transcriptTailBySessionId, transcriptTailState } from '@/store/transcript-tail'
+import { $transcriptTailBySessionId } from '@/store/transcript-tail'
+
+import { tailProfileFor, tileOwnerRouteFor } from './reasoning-owner'
 
 type TimelineToolCallProps = ToolCallMessagePartProps & { completedAt?: number; timestamp?: number }
 
@@ -254,7 +256,19 @@ const ThinkingDisclosure: FC<{
   timerKey: string
   /** The reader opened this block: a body whose text the page left out loads now. */
   onOpen?: () => void
-}> = ({ children, completedAt, messageRunning = false, onOpen, pending = false, snippet, timestamp, timerKey }) => {
+  /** The fetch target an open block should report, or null while the fetch cannot start. */
+  reportKey?: null | string
+}> = ({
+  children,
+  completedAt,
+  messageRunning = false,
+  onOpen,
+  pending = false,
+  reportKey = null,
+  snippet,
+  timestamp,
+  timerKey
+}) => {
   const { t } = useI18n()
   const setupGuide = useStore($setupGuideOnboarding)
   const sessionId = useStore(useSessionView().$runtimeId)
@@ -302,16 +316,16 @@ const ThinkingDisclosure: FC<{
   // Report the open state itself, not the click that produced it. A block the reader opened before
   // renders open on its next mount (the disclosure remembers it, keyed by the message and the block),
   // and there is no click to report then: the body sat on Loading with no fetch in flight.
-  const [reportedOpen, setReportedOpen] = useState(false)
+  const [reportedKey, setReportedKey] = useState<string | null>(null)
 
   useEffect(() => {
-    if (!open || reportedOpen) {
+    if (!open || reportKey === null || reportedKey === reportKey) {
       return
     }
 
-    setReportedOpen(true)
+    setReportedKey(reportKey)
     onOpen?.()
-  }, [onOpen, open, reportedOpen])
+  }, [onOpen, open, reportKey, reportedKey])
 
   // Three ways a finished block can report itself. With a measured duration it
   // says so, unless the timer's whole seconds round it to "0s" — accurate and
@@ -491,32 +505,19 @@ const ReasoningAccordionGroup: FC<{ children?: ReactNode; endIndex: number; star
   const storedSessionId = transcriptStoredId ?? selectedStoredId
 
   // The owner this transcript was read from, so the row is fetched from the backend that served it.
-  // Both owner sources land asynchronously, and a block must not keep answering from the snapshot it
-  // rendered with: subscribe, so a tile or a tail that arrives under a live transcript re-renders it.
-  useStore($sessionTiles)
-  useStore($transcriptTailBySessionId)
+  // Both owner sources land asynchronously and a block must not keep answering from the snapshot it
+  // rendered with. Subscribe to just this session's slice of each (`reasoning-owner.ts`), so an
+  // unrelated session's tile or tail does not re-render every reasoning group in the transcript.
+  const ownerRoute = useStoreSelector($sessionTiles, tiles => tileOwnerRouteFor(tiles, storedSessionId, runtimeId))
+  const tailProfile = useStoreSelector($transcriptTailBySessionId, tails => tailProfileFor(tails, storedSessionId))
   // Which owner this transcript was read from. Without one there is no scope: the fetch would go to
   // whichever gateway is active - a 404 at best, another profile's same-id row at worst - and the
   // cache entry would be shared across owners, so the block fails closed instead of guessing.
-  const ownerKnown = useMemo(() => {
-    if (!onDemand || !storedSessionId) {
-      return false
-    }
-
-    const owner = resolveActiveTranscriptSession(storedSessionId, runtimeId ?? '')
-
-    return Boolean(owner) || Boolean(transcriptTailState(storedSessionId)?.profile)
-  }, [onDemand, runtimeId, storedSessionId])
-
-  const reasoningScope = useMemo(() => {
-    if (!ownerKnown || !storedSessionId) {
-      return undefined
-    }
-
-    const owner = resolveActiveTranscriptSession(storedSessionId, runtimeId ?? '')
-
-    return owner ? profileScopeForTranscriptSession(owner) : transcriptTailState(storedSessionId)?.profile
-  }, [ownerKnown, runtimeId, storedSessionId])
+  // Resolved per render rather than memoised on [onDemand, runtimeId, storedSessionId]: a tile that
+  // lands without changing those three would otherwise leave a cached "no owner" answer behind.
+  const owner = onDemand && storedSessionId ? resolveActiveTranscriptSession(storedSessionId, runtimeId ?? '') : undefined
+  const ownerKnown = Boolean(owner) || Boolean(ownerRoute) || Boolean(tailProfile)
+  const reasoningScope = owner ? profileScopeForTranscriptSession(owner) : (tailProfile ?? undefined)
 
   const ownerUnresolved = onDemand && !ownerKnown
 
@@ -582,6 +583,7 @@ const ReasoningAccordionGroup: FC<{ children?: ReactNode; endIndex: number; star
       messageRunning={messageRunning}
       onOpen={loadReasoning}
       pending={pending}
+      reportKey={reasoningKey}
       snippet={snippet}
       timerKey={`reasoning:${runtimeId ?? ''}:${messageKey}:${startIndex}`}
       timestamp={timestamp}
