@@ -391,6 +391,12 @@ class GatewayDashboardMount:
             self._surface_lifespan = surface_lifespan
         else:
             self.overlay.ui_surface = "gateway"
+            # The private listener is its own surface: the gateway policy opens host terminals
+            # (and not gateway connections), so it starts its own host-terminal registry here,
+            # torn down by close() alongside the Webapp branch's lifespan.
+            surface_lifespan = webapp_surface_lifespan(web.app, self.overlay)
+            await surface_lifespan.__aenter__()
+            self._surface_lifespan = surface_lifespan
         self._overlay_bound = True
 
     def refresh_public_url(self, public_url: str) -> None:

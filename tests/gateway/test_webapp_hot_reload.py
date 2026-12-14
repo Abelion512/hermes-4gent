@@ -125,7 +125,7 @@ def test_hot_enable_and_disable_preserves_session_api_and_active_ws(tmp_path, mo
                 assert runner.session_api.socket is private_socket
                 assert runner.session_runtime_descriptor["api_origin"] == private_origin
                 assert hasattr(runner.webapp_api.app.state, "host_terminals")
-                assert not hasattr(runner.session_api.app.state, "host_terminals")
+                assert hasattr(runner.session_api.app.state, "host_terminals")
                 assert not hasattr(web_server.app.state, "host_terminals")
 
                 # Active native WS survived hot-enable!
