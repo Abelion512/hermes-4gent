@@ -208,11 +208,15 @@ jobs:
   js-tests:
     name: JS & TS checks
     needs: detect
-    if: needs.detect.outputs.frontend == 'true'
+    # No `if:` on this caller. A caller skipped by `if:` never invokes the reusable workflow, so
+    # the job names the ruleset requires are never created at all and the PR waits on them
+    # forever. The lane flag goes in as an input instead and the workflow gates its own steps on
+    # it, so an unselected lane still reports every required name, green, having done no work.
     uses: ./.github/workflows/js-tests.yml
     with:
       commit: ${{ inputs.commit }}
       base_sha: ${{ github.event_name == 'push' && inputs.commit == '' && github.event.before || '' }}
+      lane: ${{ needs.detect.outputs.frontend == 'true' }}
 
   rust-tests:
     name: Rust tests
@@ -230,10 +234,14 @@ jobs:
     # A PR that changes only catalog entry data runs these instead of the
     # Python suite (the classifier turns `python` off for it); required whenever
     # detect selects it.
-    if: needs.detect.outputs.catalog == 'true'
+    # No `if:` on this caller. A caller skipped by `if:` never invokes the reusable workflow, so
+    # the job names the ruleset requires are never created at all and the PR waits on them
+    # forever. The lane flag goes in as an input instead and the workflow gates its own steps on
+    # it, so an unselected lane still reports every required name, green, having done no work.
     uses: ./.github/workflows/catalog-tests.yml
     with:
       commit: ${{ inputs.commit }}
+      lane: ${{ needs.detect.outputs.catalog == 'true' }}
 
   remote-backends:
     name: Remote terminal backends
@@ -289,10 +297,14 @@ jobs:
   docs-site:
     name: Docs Site
     needs: detect
-    if: needs.detect.outputs.site == 'true'
+    # No `if:` on this caller. A caller skipped by `if:` never invokes the reusable workflow, so
+    # the job names the ruleset requires are never created at all and the PR waits on them
+    # forever. The lane flag goes in as an input instead and the workflow gates its own steps on
+    # it, so an unselected lane still reports every required name, green, having done no work.
     uses: ./.github/workflows/docs-site-checks.yml
     with:
       commit: ${{ inputs.commit }}
+      lane: ${{ needs.detect.outputs.site == 'true' }}
 
   # Every cheap repository guard (infographics, profile archives, case collisions, large blobs,
   # lazy_deps imports, stale icons, unrelated histories, contributor attribution, uv.lock,

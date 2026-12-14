@@ -12,6 +12,11 @@ on:
         description: Pre-push base SHA for diff-scoped lint checks on multi-commit pushes. Empty keeps HEAD^1.
         type: string
         default: ''
+      lane:
+        description: detect's lane flag for this workflow. False keeps the job (and its required
+          check names) reporting while every step is gated off.
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -42,18 +47,23 @@ jobs:
     runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 'ubuntu-24.04' || 'blacksmith-16vcpu-ubuntu-2404' }}
     # Standard 4-vCPU runner on PR/push gets a 60 min budget; dispatch/release keep 30.
     timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 60 || 30 }}
+    # The lane gate sits on each step, not on the job. A job skipped by ``if:`` never expands its
+    # matrix, and a required check name carrying a raw ``${{ matrix.shard }}`` matches nothing in
+    # the ruleset, so the PR would wait on a check that never arrives. With the gate on the steps,
+    # an unselected lane still produces every required check name, green, having done no work.
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
-        if: ${{ !(github.event_name == 'pull_request' || github.event_name == 'push') }}
+        if: ${{ inputs.lane && !(github.event_name == 'pull_request' || github.event_name == 'push') }}
         with:
           ref: ${{ inputs.commit }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') }}
+        if: ${{ inputs.lane && (github.event_name == 'pull_request' || github.event_name == 'push') }}
         with:
           ref: ${{ inputs.commit || github.sha }}
           # Parent commit (HEAD^1) lets diff-scoped oxlint warning checks compare PR/push diffs.
           fetch-depth: 2
       - name: Set up the locked JS build toolchain
+        if: ${{ inputs.lane }}
         id: node
         uses: ./.github/actions/setup-pm
         with:
@@ -65,7 +75,7 @@ jobs:
           test-environment: 'true'
 
       - name: Install zsh and a virtual display for Electron
-        if: runner.os == 'Linux'
+        if: ${{ inputs.lane && runner.os == 'Linux' }}
         # Refresh the package index first, like every other apt step here: a
         # runner image without a populated list can't resolve zsh/libnotify4.
         run: |
@@ -89,6 +99,7 @@ jobs:
       # ``pnpm install`` is skipped on a hit, so nothing reads that cache. It only
       # makes the archive larger.
       - name: Restore node_modules
+        if: ${{ inputs.lane }}
         id: node-modules-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -108,12 +119,13 @@ jobs:
       # order: the slowest jsdom suites all start cold together and starve the
       # rest past their 15s timeout. Drop it so each run orders from scratch.
       - name: Drop vitest run history from the restored tree
+        if: ${{ inputs.lane }}
         run: rm -rf node_modules/.vite/vitest apps/*/node_modules/.vite/vitest ui-tui/node_modules/.vite/vitest ui-tui/packages/*/node_modules/.vite/vitest tests-js/node_modules/.vite/vitest web/node_modules/.vite/vitest
 
       # No --trust-lockfile: this install is the gate that checks every locked
       # version against pnpm-workspace.yaml's release-age policy.
       - uses: ./.github/actions/retry
-        if: steps.node-modules-cache.outputs.cache-hit != 'true'
+        if: ${{ inputs.lane && steps.node-modules-cache.outputs.cache-hit != 'true' }}
         with:
           command: just js-install
 
@@ -122,16 +134,18 @@ jobs:
       # every package.json and passes the release-age policy, without
       # touching node_modules.
       - name: Check the lockfile against the manifests and policy
-        if: steps.node-modules-cache.outputs.cache-hit == 'true'
+        if: ${{ inputs.lane && steps.node-modules-cache.outputs.cache-hit == 'true' }}
         run: pnpm install --frozen-lockfile --lockfile-only
 
       # tests-js/pnpm-workspace-policy.test.mjs reads pnpm-workspace.yaml after the install above; an
       # install that rewrites it (an exclude prune, say) would hide what was committed, and the
       # clean-checkout step at the end only warns.
       - name: Check the install kept pnpm-workspace.yaml as committed
+        if: ${{ inputs.lane }}
         run: git diff --exit-code -- pnpm-workspace.yaml
 
       - name: Prepare locked Electron runtime before parallel checks
+        if: ${{ inputs.lane }}
         run: just electron-runtime
 
       # The WhatsApp bridge is a standalone npm package, outside the root
@@ -140,15 +154,16 @@ jobs:
       # --ignore-scripts because the tests need no native build. One shard
       # runs it: shard 2, which the cost balance leaves slightly lighter.
       - name: Install WhatsApp bridge dependencies
-        if: matrix.shard == 2
+        if: ${{ inputs.lane && matrix.shard == 2 }}
         uses: ./.github/actions/retry
         with:
           command: just js-install-whatsapp-bridge
       - name: Run WhatsApp bridge node tests
-        if: matrix.shard == 2
+        if: ${{ inputs.lane && matrix.shard == 2 }}
         run: just test-whatsapp-bridge
 
       - name: Fetch push base commit for diff-scoped lint checks
+        if: ${{ inputs.lane }}
         id: lint-base
         env:
           BASE_SHA: ${{ inputs.base_sha }}
@@ -182,6 +197,7 @@ jobs:
       # shard. An empty list (or an empty shard) is an error and not an empty
       # run, because an empty run reports green after it checks nothing.
       - name: Run all workspace checks
+        if: ${{ inputs.lane }}
         env:
           OXLINT_WARN_BASE: ${{ steps.lint-base.outputs.base }}
         run: just check-js-ci --shard "${{ matrix.shard }}/${{ strategy.job-total }}"
@@ -190,7 +206,7 @@ jobs:
       # tests/ci/test_clean_worktree_check.py). Never saved for workflow_dispatch, which can
       # check out an arbitrary commit: untrusted code must not write this cache.
       - name: Save node_modules
-        if: success() && steps.node-modules-cache.outputs.cache-hit != 'true' && github.event_name != 'workflow_dispatch'
+        if: ${{ inputs.lane && success() && steps.node-modules-cache.outputs.cache-hit != 'true' && github.event_name != 'workflow_dispatch' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -202,6 +218,7 @@ jobs:
             web/node_modules
           key: ${{ steps.node-modules-cache.outputs.cache-primary-key }}
       - name: Check the checkout is clean
+        if: ${{ inputs.lane }}
         # Last step of every job (tests/ci/test_clean_worktree_check.py): a test or CI step that
         # leaves an untracked or modified file in the checkout is reported here. Runs only when
         # every earlier step passed: a step that failed midway can leave its own temp files
