@@ -105,4 +105,18 @@ describe('resolveReasoningOwner', () => {
       })
     ).toEqual({ ownerKnown: true, scope: { connectionId: 'conn-b', profile: 'home' } })
   })
+
+  it('keeps the tile route target profile, so the fetch names the backend profile it serves', () => {
+    // A remote override carries `targetProfile`; both scope helpers resolve `targetProfile ?? profile`,
+    // so dropping it here would fetch and cache against the desktop-side profile instead.
+    expect(
+      resolveReasoningOwner({
+        onDemand: true,
+        runtimeId: 'runtime-1',
+        storedSessionId: 'stored-1',
+        tailProfile: null,
+        tileOwnerRoute: { connectionId: 'conn-a', profile: 'work', targetProfile: 'work-remote' }
+      })
+    ).toEqual({ ownerKnown: true, scope: { connectionId: 'conn-a', profile: 'work-remote' } })
+  })
 })

@@ -55,17 +55,25 @@ export function tailProfileFor(
  */
 export function resolveReasoningOwner(input: {
   onDemand: boolean
+  /** Any change here means one of the resolver's other sources moved; the value is not read. */
+  ownerSignals?: number
   runtimeId: null | string | undefined
   storedSessionId: null | string | undefined
   tailProfile: ProfileScope | null
-  tileOwnerRoute: { connectionId: string; profile: string } | null
+  tileOwnerRoute: { connectionId: string; profile: string; targetProfile?: null | string } | null
 }): { ownerKnown: boolean; scope: ProfileScope | undefined } {
   const owner =
     input.onDemand && input.storedSessionId
       ? resolveActiveTranscriptSession(input.storedSessionId, input.runtimeId ?? '')
       : undefined
+  // `targetProfile` is the backend profile a route serves when it differs from the desktop-side
+  // profile (remote overrides); both scope helpers resolve `targetProfile ?? profile`, so dropping it
+  // here would fetch and cache against the wrong backend profile.
   const fromTile = input.tileOwnerRoute
-    ? { connectionId: input.tileOwnerRoute.connectionId, profile: input.tileOwnerRoute.profile }
+    ? {
+        connectionId: input.tileOwnerRoute.connectionId,
+        profile: input.tileOwnerRoute.targetProfile ?? input.tileOwnerRoute.profile
+      }
     : undefined
 
   return {
