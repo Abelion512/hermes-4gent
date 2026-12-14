@@ -94,9 +94,10 @@ jobs:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
     # Linux only. The matrix keeps upstream's macOS and Windows entries on purpose: a
-    # reconcile with upstream would otherwise fight over them every time. The filter is
-    # what keeps those legs from starting - a skipped job takes no runner and holds no
-    # queue slot. tests/ci/test_linux_only_lanes.py fails if this filter disappears.
+    # reconcile with upstream would otherwise fight over them every time. The
+    # `non_linux_lanes` input switch (default false, passed by no caller) is what
+    # keeps those legs from starting - a skipped job takes no runner and holds no
+    # queue slot. tests/ci/test_linux_only_lanes.py fails if this gate disappears.
     if: ${{ inputs.non_linux_lanes }}
     timeout-minutes: ${{ matrix.timeout || 30 }}
     strategy:

@@ -265,6 +265,21 @@ def _consumers_reached(run: dict, lane: str) -> dict[str, bool]:
     return reached
 
 
+def _assert_lane_dispatched(run: dict, lane: str) -> None:
+    """Assert a set lane reaches a live consumer, non-vacuously.
+
+    ``desktop_updater`` has no live consumer on this Linux-only fork (its only
+    consumer was the stopped tests-os Windows hand-off lane), so for that lane
+    assert the empty mapping explicitly instead of ``all({}.values())``, which
+    is vacuously true and would claim coverage that was removed.
+    """
+    reached = _consumers_reached(run, lane)
+    if lane == "desktop_updater":
+        assert reached == {}, f"desktop_updater unexpectedly has a live consumer: {reached}"
+        return
+    assert reached and all(reached.values()), f"{lane}=true but not dispatched: {reached}"
+
+
 _GATED = ("python", "desktop_updater", "e2e", "e2e_upgrade", "e2e_desktop_update")
 
 
@@ -290,10 +305,14 @@ def test_every_set_lane_reaches_its_consumer_whatever_the_other_lanes_say(combo)
     run = _ci_run(lanes)
     for lane in ("desktop_updater", "e2e", "e2e_upgrade", "e2e_desktop_update"):
         reached = _consumers_reached(run, lane)
-        if lanes[lane]:
-            assert all(reached.values()), f"{lane}=true but not dispatched: {reached}"
-        elif lane != "desktop_updater":
-            assert not any(reached.values()), f"{lane}=false but ran anyway: {reached}"
+        if lane == "desktop_updater":
+            # No live consumer regardless of the lane: assert the empty mapping
+            # explicitly, never the vacuous all({}.values()).
+            assert reached == {}, f"desktop_updater mapping should be empty: {reached}"
+        elif lanes[lane]:
+            assert reached and all(reached.values()), f"{lane}=true but not dispatched: {reached}"
+        else:
+            assert reached and not any(reached.values()), f"{lane}=false but ran anyway: {reached}"
 
 
 # One-file changes from the review's direct classifier run (acceptance/classifier.json),
@@ -319,8 +338,11 @@ def test_update_owner_change_dispatches_its_suites_end_to_end(path, lanes):
     run = _ci_run(classified, event_name="workflow_dispatch")  # OS consumers are deferred on PR/push
     for lane in lanes:
         assert classified[lane], f"{path}: classifier leaves {lane} off"
-        reached = _consumers_reached(run, lane)
-        assert all(reached.values()), f"{path}: {lane}=true never reaches {reached}"
+        if lane == "desktop_updater":
+            assert _consumers_reached(run, lane) == {}, f"{path}: desktop_updater should have no live consumer"
+        else:
+            reached = _consumers_reached(run, lane)
+            assert reached and all(reached.values()), f"{path}: {lane}=true never reaches {reached}"
 
 
 # Review R6 m11: update-path files whose suites the classifier left off. Some land in a sibling
@@ -345,10 +367,10 @@ def test_update_path_change_selects_every_suite_that_exercises_it(path, lanes):
     for lane in lanes:
         assert classified[lane], f"{path}: classifier leaves {lane} off"
         if lane.startswith("e2e"):
-            reached = _consumers_reached(run, lane)
-            assert all(reached.values()), f"{path}: {lane}=true never reaches {reached}"
+            _assert_lane_dispatched(run, lane)
         if lane == "desktop_updater":
-            assert all(_consumers_reached(run, lane).values()), f"{path}: desktop_updater never reaches its tests"
+            # Classifier sets the lane; its former consumer is stopped (Linux only).
+            assert _consumers_reached(run, lane) == {}, f"{path}: desktop_updater should have no live consumer"
 
 
 # Review CI2/CI3: update-path files the classifier sent to the wrong suites.
@@ -412,8 +434,13 @@ def _fixture_lanes_reached(fixture: str) -> dict[str, bool]:
     run = _ci_run(classified)
     reached = {lane: classified[lane] and _reached(run, *job) is not None
                for lane, job in _FIXTURE_LANE_JOBS.items()}
-    reached["desktop_updater"] = (classified["desktop_updater"]
-                                  and all(_consumers_reached(run, "desktop_updater").values()))
+    # Key present, honest value: the classifier sets desktop_updater, but its
+    # only consumer (the tests-os Windows hand-off lane) is stopped, so the
+    # lane reaches nothing. all({}.values()) would claim otherwise.
+    desktop = _consumers_reached(run, "desktop_updater")
+    reached["desktop_updater"] = bool(
+        classified["desktop_updater"] and desktop and all(desktop.values())
+    )
     return reached
 
 
@@ -421,9 +448,17 @@ def test_marker_corpus_change_runs_every_language_that_reads_it():
     """The corpus is A7 rule 7's single source of truth for four readers. Classified by
     path alone it selected ``python`` only: cargo (marker_tests.rs), vitest
     (update-marker-corpus.test.ts) and the PowerShell corpus test (desktop_updater on
-    the Windows lane) never ran on the PR that edited their expected answers."""
+    the Windows lane) never ran on the PR that edited their expected answers.
+
+    On this Linux-only fork the PowerShell corpus test's consumer is stopped, so
+    ``desktop_updater`` is asserted not-reached explicitly (the classifier still
+    sets it) rather than being counted as running.
+    """
+    assert _real_classifier([_CORPUS])["desktop_updater"], f"{_CORPUS}: classifier leaves desktop_updater off"
     reached = _fixture_lanes_reached(_CORPUS)
-    assert all(reached.values()), f"{_CORPUS}: a corpus consumer's lane never runs: {reached}"
+    assert reached["desktop_updater"] is False, f"{_CORPUS}: stopped desktop_updater consumer ran: {reached}"
+    live = {lane: on for lane, on in reached.items() if lane != "desktop_updater"}
+    assert live and all(live.values()), f"{_CORPUS}: a live corpus consumer's lane never runs: {reached}"
 
 
 def _tracked_mentions(name: str) -> list[str]:
@@ -516,7 +551,8 @@ def _mutated_yaml(monkeypatch, rel):
 @pytest.mark.parametrize("mutation", ["disabled", "advisory", "no-command", "empty-selection"])
 def test_replay_rejects_ineffective_required_step(monkeypatch, lane, rel, job, name, mutation):
     lanes = cc.classify([])
-    assert all(_consumers_reached(_ci_run(lanes, event_name="workflow_dispatch"), lane).values())
+    reached_pre = _consumers_reached(_ci_run(lanes, event_name="workflow_dispatch"), lane)
+    assert reached_pre and all(reached_pre.values()), f"precondition: {lane} not dispatched: {reached_pre}"
     workflow = _mutated_yaml(monkeypatch, rel)
     step = next(s for s in workflow["jobs"][job]["steps"] if s.get("name", "").startswith(name))
     if mutation == "disabled":
@@ -535,7 +571,7 @@ def test_replay_rejects_ineffective_required_step(monkeypatch, lane, rel, job, n
         step["run"] = step["run"].replace("tests/e2e", "tests/absent-e2e")
     with pytest.raises(AssertionError):
         reached = _consumers_reached(_ci_run(lanes, event_name="workflow_dispatch"), lane)
-        assert all(reached.values()), reached
+        assert reached and all(reached.values()), reached
 
 
 def test_selection_receipt_does_not_require_the_native_jobs_venv(tmp_path):
@@ -553,8 +589,11 @@ def test_selection_receipt_does_not_require_the_native_jobs_venv(tmp_path):
 @_NATIVE_WINDOWS_TOO
 def test_replay_uses_executed_gate_output(monkeypatch):
     path = "apps/desktop/electron/handoff-result.ts"
-    assert all(_consumers_reached(_ci_run(_real_classifier([path]), event_name="workflow_dispatch"),
-                                  "desktop_updater").values())
+    precondition_run = _ci_run(_real_classifier([path]), event_name="workflow_dispatch")
+    assert precondition_run["detect"]["outputs"]["desktop_updater"] == "true"
+    # No live desktop_updater consumer remains (Linux only): assert the empty
+    # mapping rather than the vacuous all({}.values()).
+    assert _consumers_reached(precondition_run, "desktop_updater") == {}
     workflow = _mutated_yaml(monkeypatch, ".github/workflows/ci.yaml")
     gate = next(s for s in workflow["jobs"]["detect"]["steps"] if s.get("id") == "gate-lanes")
     needle = "    for lane, value in values.items():"
@@ -864,7 +903,8 @@ def test_pull_requests_and_main_pushes_never_run_e2e(event_name):
     run = _run_workflow(".github/workflows/ci.yaml", inputs={}, detect=_detect_outputs(lanes, event_name),
                         event_name=event_name)
     for lane in ("e2e", "e2e_upgrade", "e2e_desktop_update"):
-        assert not any(_consumers_reached(run, lane).values()), f"{event_name}: {lane} ran"
+        reached = _consumers_reached(run, lane)
+        assert reached and not any(reached.values()), f"{event_name}: {lane} ran: {reached}"
     assert "e2e-desktop-core" not in run
     assert "tests" in run
     assert "tests-os" not in run  # macOS/Windows lanes are off on PR/push for now
@@ -912,9 +952,11 @@ def _tests_os_jobs() -> list[str]:
 
 
 def test_every_tests_os_job_is_stopped_on_every_event():
-    """Linux only: no input and no event can start a macOS or Windows leg any more.
+    """Linux only: with the ``non_linux_lanes`` switch at its default (off), no event can start a macOS or Windows leg.
 
-    The upstream matrix entries and jobs stay in place (a reconcile would otherwise
+    Passing ``non_linux_lanes: true`` to a workflow_call is the intentional
+    escape hatch that starts them again; no caller in this repo does. The
+    upstream matrix entries and jobs stay in place (a reconcile would otherwise
     conflict); the job-level conditions are what stop them. tests/ci/
     test_linux_only_lanes.py fails if a condition disappears.
     """

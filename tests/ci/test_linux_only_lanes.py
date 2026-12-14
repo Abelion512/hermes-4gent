@@ -2,7 +2,7 @@
 
 The fork runs Linux only, but the workflows keep upstream's macOS and Windows
 entries: deleting them would turn every reconcile with upstream into a conflict.
-What stops those legs is a job-level ``if:`` filter, so a skipped job takes no
+What stops those legs is a job-level ``if:`` gate, so a skipped job takes no
 runner and holds no queue slot.
 
 That makes the gate the load-bearing line. This test fails if it disappears, and it
@@ -12,11 +12,20 @@ quietly start the non-Linux lanes again.
 The gate is the ``non_linux_lanes`` input, not a ``matrix`` test: GitHub rejects
 ``matrix`` in a job-level ``if:`` ("Unrecognized named-value: 'matrix'", which failed
 the whole ci.yaml run at startup), so the condition cannot name the matrix leg it is
-skipping. No caller passes the input.
+skipping. The gate must be a positive ``inputs.non_linux_lanes`` conjunct (or an
+exact ``${{ false }}``), off by default, and no caller anywhere passes it true.
+
+Coverage is transitive: every workflow reachable from ci.yaml through ``uses:``
+callees is scanned, including callees of callees (tests-os.yml calls
+windows-install-update-e2e.yml). A job whose runner cannot be read statically
+(dynamic ``matrix.runner``/``fromJSON`` expressions) fails closed unless it is
+gated. The one deliberate exception is the manual-dispatch entry point in
+``_MANUAL_DISPATCH_ALLOWLIST`` below.
 """
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -26,36 +35,62 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 NON_LINUX_MARKERS = ("macos", "windows")
-#: The workflow_call input that gates every non-Linux leg. No caller sets it.
+#: The workflow_call input that gates every non-Linux leg. No caller sets it true.
 SWITCH = "non_linux_lanes"
+SWITCH_REF = f"inputs.{SWITCH}"
+
+#: The single intentional manual-dispatch entry point left ungated by default.
+#: windows-install-update-e2e.yml is reachable on automatic events only through
+#: tests-os.yml, whose caller job is switch-gated, and its own ``push`` trigger
+#: is excluded by its condition. Running it directly
+#: (``gh workflow run windows-install-update-e2e.yml -f strict_acceptance=...``)
+#: is the documented acceptance/sabotage-proof path, guarded by
+#: test_update_ci_routing.py::test_windows_install_update_dispatch_alone_sets_strict.
+#: ``test_manual_dispatch_allowlist_is_narrow`` re-proves those bounds, so an
+#: entry here cannot silently widen to automatic events.
+_MANUAL_DISPATCH_ALLOWLIST = {("windows-install-update-e2e.yml", "install-update")}
+
+
+def _load(filename: str) -> dict:
+    yaml = YAML(typ="base")
+    return yaml.load((WORKFLOWS / filename).read_text(encoding="utf-8")) or {}
+
+
+def _uses_target(job: dict) -> str:
+    uses = str((job or {}).get("uses") or "")
+    if uses.startswith("./.github/workflows/"):
+        return uses.rsplit("/", 1)[-1]
+    return ""
 
 
 def _ci_lane_files() -> list[str]:
-    """The workflows the CI orchestrator runs: ci.yaml plus everything it calls.
+    """ci.yaml plus everything it transitively calls via ``uses:`` (BFS).
 
-    Release and desktop-artifact pipelines are deliberately out of scope. They build
-    Windows and macOS deliverables that the release gate depends on, so they keep
-    their runners.
+    Release and desktop-artifact pipelines are out of scope (never reached from
+    ci.yaml): they build Windows/macOS deliverables the release gate depends on.
+    Transitivity matters: tests-os.yml calls windows-install-update-e2e.yml, and
+    that callee's Windows job must not escape just because ci.yaml never names it.
     """
-    yaml = YAML(typ="base")
-    orchestrator = WORKFLOWS / "ci.yaml"
-    data = yaml.load(orchestrator.read_text(encoding="utf-8")) or {}
-    called = set()
-    for job in (data.get("jobs") or {}).values():
-        uses = str((job or {}).get("uses") or "")
-        if uses.startswith("./.github/workflows/"):
-            called.add(uses.rsplit("/", 1)[-1])
-    return sorted({"ci.yaml", *called})
+    seen = {"ci.yaml"}
+    queue = ["ci.yaml"]
+    while queue:
+        filename = queue.pop(0)
+        for job in (_load(filename).get("jobs") or {}).values():
+            target = _uses_target(job or {})
+            if target and target not in seen:
+                seen.add(target)
+                queue.append(target)
+    return sorted(seen)
 
 
 def _workflows() -> list[tuple[str, dict]]:
-    yaml = YAML(typ="base")
-    found = []
-    for filename in _ci_lane_files():
-        path = WORKFLOWS / filename
-        data = yaml.load(path.read_text(encoding="utf-8")) or {}
-        found.append((filename, data))
-    return found
+    return [(filename, _load(filename)) for filename in _ci_lane_files()]
+
+
+def _all_workflow_files() -> list[str]:
+    return sorted(p.name for p in WORKFLOWS.glob("*.yml")) + sorted(
+        p.name for p in WORKFLOWS.glob("*.yaml")
+    )
 
 
 def _jobs() -> list[tuple[str, str, dict]]:
@@ -66,12 +101,26 @@ def _jobs() -> list[tuple[str, str, dict]]:
     return out
 
 
+def _on(data: dict) -> dict:
+    on = data.get("on")
+    if on is None:
+        on = data.get(True)  # YAML 1.1 ``on`` loads as boolean True.
+    return on or {}
+
+
+def _workflow_call_inputs(data: dict) -> dict:
+    call = _on(data).get("workflow_call") or {}
+    return call.get("inputs") or {}
+
+
+def _matrix(job: dict):
+    return ((job.get("strategy") or {}).get("matrix"))
+
+
 def _matrix_runner_labels(job: dict) -> list[str]:
-    """Runner labels a matrix can produce: ``include[].runner``, ``include[].os`` and ``os``."""
-    matrix = ((job.get("strategy") or {}).get("matrix")) or {}
+    """Runner labels a matrix can produce: ``include[].runner``, ``include[].os``/``runs-on``, ``os``/``runner`` axes."""
+    matrix = _matrix(job) or {}
     if not isinstance(matrix, dict):
-        # A matrix built from a JSON expression has no labels to read here; the job
-        # pins its runner elsewhere and the fixed-runner test covers it.
         return []
     labels: list[str] = []
     for entry in matrix.get("include") or []:
@@ -99,9 +148,77 @@ def _condition(job: dict) -> str:
     return str(job.get("if") or "")
 
 
+def _normalised_condition(job: dict) -> str:
+    raw = _condition(job).strip()
+    if raw.startswith("${{") and raw.endswith("}}"):
+        raw = raw[3:-2].strip()
+    return re.sub(r"\s+", "", raw).lower()
+
+
+def _is_switch_gated(job: dict) -> bool:
+    """True only for a positive switch conjunct: ``inputs.non_linux_lanes`` as a whole ``&&`` term.
+
+    Substring presence is not proof: ``!inputs.non_linux_lanes``, ``== false`` and
+    ``|| true`` all mention the switch yet run with it off. Any ``||`` fails closed
+    (a disjunct could fire while the switch is off), as does any term that merely
+    contains the reference without being exactly it.
+    """
+    norm = _normalised_condition(job)
+    if not norm or "||" in norm:
+        return False
+    terms = [term.strip("()") for term in norm.split("&&")]
+    return SWITCH_REF in terms
+
+
+def _is_exactly_false(job: dict) -> bool:
+    """True only for the unconditional stop ``${{ false }}`` (no extra terms)."""
+    return _normalised_condition(job) == "false"
+
+
+def _is_stopped(job: dict) -> bool:
+    return _is_exactly_false(job) or _is_switch_gated(job)
+
+
 def _is_non_linux(text: str) -> bool:
     lowered = text.lower()
     return any(marker in lowered for marker in NON_LINUX_MARKERS)
+
+
+def _job_runs_non_linux(job: dict) -> bool:
+    """Direct-runner evidence: a non-Linux matrix label or a non-Linux ``runs-on`` (literal or in an expression)."""
+    if any(_is_non_linux(label) for label in _matrix_runner_labels(job)):
+        return True
+    return _is_non_linux(_runs_on(job))
+
+
+def _unreadable_runs_on(job: dict) -> str | None:
+    """Fail-closed reason a non-literal ``runs-on`` cannot be proven Linux-only, else None.
+
+    A ``matrix.runner``/``matrix.os`` reference is readable only when every label
+    the matrix can produce is a literal; a dynamic (non-dict or expression)
+    matrix, or an expression with no runner literal at all (e.g.
+    ``${{ inputs.runner }}``), is unreadable. Ternary expressions whose quoted
+    literals are all readable (the ubuntu ternaries) pass here and are judged by
+    the non-Linux substring check instead.
+    """
+    runs_on = _runs_on(job)
+    if not runs_on or "${{" not in runs_on:
+        return None
+    lowered = runs_on.lower()
+    matrix = _matrix(job)
+    selects_runner = any(
+        ref in lowered for ref in ("matrix.runner", "matrix.os", "matrix.runs-on", "matrix['runner']", 'matrix["runner"]')
+    )
+    if selects_runner:
+        labels = _matrix_runner_labels(job)
+        if not isinstance(matrix, dict) or not labels or any("${{" in label for label in labels):
+            return "runs-on selects the runner from a matrix whose labels cannot be read statically"
+        return None
+    if "fromjson" in lowered:
+        return "runs-on is built with fromJSON and carries no readable runner literal"
+    if not re.findall(r"'[^']+'|\"[^\"]+\"", runs_on):
+        return "non-literal runs-on with no readable runner literal"
+    return None
 
 
 def _os_matrix_jobs():
@@ -111,54 +228,152 @@ def _os_matrix_jobs():
             yield filename, name, job, labels
 
 
-def _fixed_non_linux_jobs():
-    for filename, name, job in _jobs():
-        if _matrix_runner_labels(job):
-            continue
-        if _is_non_linux(_runs_on(job)):
-            yield filename, name, job
+def _callee_escapes_by_default(filename: str, seen: frozenset[str] = frozenset()) -> bool:
+    """True if calling this workflow (workflow_call) can start a non-Linux runner by default.
+
+    A direct non-Linux job escapes unless stopped (exact ``false`` or positive
+    switch conjunct); the manual-dispatch allowlist entry counts as escaping on
+    the workflow_call path, so its caller must gate. A ``uses:`` job escapes via
+    its callee unless the caller job itself is stopped.
+    """
+    if filename in seen:
+        return False
+    seen = seen | {filename}
+    for job in (_load(filename).get("jobs") or {}).values():
+        job = job or {}
+        target = _uses_target(job)
+        if target:
+            if _callee_escapes_by_default(target, seen) and not _is_stopped(job):
+                return True
+        elif _job_runs_non_linux(job) and not _is_stopped(job):
+            return True
+    return False
 
 
 def test_every_os_matrix_job_is_gated_on_the_linux_only_switch():
     """A job whose matrix can produce a macOS or Windows runner must be gated off."""
     offenders = []
     for filename, name, job, labels in _os_matrix_jobs():
-        condition = _condition(job).lower()
-        if SWITCH not in condition:
+        if not _is_stopped(job):
             offenders.append(f"{filename}:{name} (matrix {labels}, if: {_condition(job) or '<none>'})")
-        if "matrix" in condition:
+        if "matrix" in _condition(job).lower():
             offenders.append(f"{filename}:{name} names `matrix` in a job-level if, which GitHub rejects")
-    assert not offenders, (
+    assert offenders == [], (
         "these jobs keep a macOS/Windows matrix entry but no Linux-only gate, so the "
         "non-Linux legs would start: " + "; ".join(offenders)
     )
 
 
+def _literal_bool(value) -> str:
+    text = str(value).strip().lower()
+    if text.startswith("${{") and text.endswith("}}"):
+        text = text[3:-2].strip()
+    return text
+
+
 def test_the_linux_only_switch_defaults_to_off():
-    """The gate is only real if it is off by default: no caller passes it."""
-    for filename, data in _workflows():
-        call = (data.get("on") or data.get(True) or {}).get("workflow_call") or {}
-        inputs = call.get("inputs") or {}
-        if SWITCH not in inputs:
-            continue
-        spec = inputs[SWITCH] or {}
+    """Every workflow declaring the switch defaults it off, and no caller passes it true.
+
+    All declaring workflows are checked (no early return after the first), and
+    every caller job in every workflow file that calls a declaring workflow is
+    checked: passing the switch with anything but a literal ``false`` fails
+    closed, since an expression could evaluate true at runtime.
+    """
+    lane_files = _ci_lane_files()
+    declaring = [
+        filename
+        for filename, data in _workflows()
+        if SWITCH in _workflow_call_inputs(data)
+    ]
+    assert declaring, f"no workflow in {lane_files} declares the {SWITCH} input"
+    for filename in declaring:
+        spec = _workflow_call_inputs(_load(filename))[SWITCH] or {}
         # The base loader keeps scalars as strings.
         assert str(spec.get("type")) == "boolean", (filename, spec)
-        assert str(spec.get("default")).lower() == "false", (filename, spec)
-        return
-    pytest.fail(f"no workflow declares the {SWITCH} input")
+        assert _literal_bool(spec.get("default")) == "false", (filename, spec)
+
+    declaring_set = set(declaring)
+    offenders = []
+    for filename in _all_workflow_files():
+        for name, job in ((_load(filename).get("jobs") or {}).items()):
+            job = job or {}
+            if _uses_target(job) not in declaring_set:
+                continue
+            with_block = job.get("with") or {}
+            if SWITCH in with_block and _literal_bool(with_block[SWITCH]) != "false":
+                offenders.append(
+                    f"{filename}:{name} passes {SWITCH}={with_block[SWITCH]!r} to {_uses_target(job)}"
+                )
+    assert offenders == [], (
+        f"a caller passes the {SWITCH} switch true, starting every gated leg: " + "; ".join(offenders)
+    )
 
 
 def test_every_fixed_non_linux_job_is_stopped():
-    """A job pinned to a macOS or Windows runner must be stopped by its own condition."""
+    """Fixed, dynamic-matrix and reusable-workflow jobs alike must be stopped on non-Linux runners.
+
+    Covers: literal ``runs-on``, non-Linux literals inside runner expressions,
+    matrix labels, unreadable dynamic runners (fail closed), and ``uses:`` jobs
+    whose callee can start a non-Linux runner by default. The single
+    manual-dispatch allowlist entry is validated separately and skipped here.
+    """
     offenders = []
-    for filename, name, job in _fixed_non_linux_jobs():
-        condition = _condition(job).lower()
-        if "false" not in condition and SWITCH not in condition:
-            offenders.append(f"{filename}:{name} (runs-on: {_runs_on(job)}, if: {_condition(job) or '<none>'})")
-    assert not offenders, (
-        "these jobs run on a macOS/Windows runner with no stop condition: " + "; ".join(offenders)
+    found_non_linux = 0
+    for filename, name, job in _jobs():
+        if (filename, name) in _MANUAL_DISPATCH_ALLOWLIST:
+            found_non_linux += 1
+            continue
+        target = _uses_target(job)
+        if target:
+            if _callee_escapes_by_default(target) and not _is_stopped(job):
+                offenders.append(
+                    f"{filename}:{name} calls {target}, which can start a non-Linux runner, "
+                    f"but its own if: {_condition(job) or '<none>'} does not stop it"
+                )
+            continue
+        unreadable = _unreadable_runs_on(job)
+        if unreadable and not _is_stopped(job):
+            offenders.append(f"{filename}:{name} (runs-on: {_runs_on(job)}, if: {_condition(job) or '<none>'}): {unreadable}")
+            continue
+        if _job_runs_non_linux(job):
+            found_non_linux += 1
+            if not _is_stopped(job):
+                offenders.append(f"{filename}:{name} (runs-on: {_runs_on(job)}, if: {_condition(job) or '<none>'})")
+    assert found_non_linux, "scan found no non-Linux job at all; the guard would be vacuous"
+    assert offenders == [], (
+        "these jobs can start a macOS/Windows runner with no stop condition: " + "; ".join(offenders)
     )
+
+
+def test_manual_dispatch_allowlist_is_narrow():
+    """The one allowlisted job stays a manual-dispatch-only entry point.
+
+    Its workflow must offer ``workflow_dispatch`` and not ``pull_request``; its
+    condition must be exactly ``github.event_name != 'push'`` (push stopped);
+    and every caller of that workflow in any workflow file must itself be
+    stopped, so the workflow_call path cannot smuggle it into automatic CI.
+    """
+    assert _MANUAL_DISPATCH_ALLOWLIST, "allowlist emptied; routes to the generic stopped check instead"
+    lane_files = set(_ci_lane_files())
+    jobs = {(filename, name): job for filename, name, job in _jobs()}
+    for filename, name in sorted(_MANUAL_DISPATCH_ALLOWLIST):
+        assert filename in lane_files, f"allowlisted {filename} is not reached from ci.yaml"
+        job = jobs.get((filename, name))
+        assert job is not None, f"allowlisted job {filename}:{name} no longer exists"
+        assert _job_runs_non_linux(job), f"allowlisted job {filename}:{name} no longer runs non-Linux; drop the entry"
+        triggers = _on(_load(filename))
+        assert "workflow_dispatch" in triggers, f"{filename} lost its manual-dispatch trigger"
+        assert "pull_request" not in triggers, f"{filename} gained a pull_request trigger"
+        assert _normalised_condition(job) == "github.event_name!='push'", (
+            f"{filename}:{name} condition widened beyond excluding push: {_condition(job)!r}"
+        )
+        for caller_file in _all_workflow_files():
+            for caller_name, caller_job in ((_load(caller_file).get("jobs") or {}).items()):
+                caller_job = caller_job or {}
+                if _uses_target(caller_job) == filename:
+                    assert _is_stopped(caller_job), (
+                        f"{caller_file}:{caller_name} calls allowlisted {filename} without a stop condition"
+                    )
 
 
 def test_the_os_matrix_still_carries_upstreams_non_linux_entries():
