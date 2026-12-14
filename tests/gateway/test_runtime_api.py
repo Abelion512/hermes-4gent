@@ -78,8 +78,12 @@ async def test_owner_serves_existing_routes_and_ws_without_signal_ownership(monk
                 assert reply['result'].get('authority_epoch') == authority.epoch, reply
                 assert reply['result']['session_id'] == ref.session_id
                 assert len(authority.sessions[ref.session_id].subscribers) == 1
+        # Two listeners for the same runner are the supported shape now (the private API beside a
+        # hot-managed Webapp share one ref-counted app host), so the "already started" guard is
+        # exercised where it still holds: a second gateway in a process that owns one already.
+        other = GatewayRunner(GatewayConfig(sessions_dir=tmp_path / "other-gateway-sessions"))
         with pytest.raises(RuntimeError, match="already"):
-            await start_gateway_api(runner)
+            await start_gateway_api(other)
     finally:
         await stop_gateway_api(handle)
         if runner._session_db is not None:
