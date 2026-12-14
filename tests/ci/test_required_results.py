@@ -404,3 +404,5 @@ def test_gate_scripts_run_from_the_gate_jobs_sparse_checkout(tmp_path):
     report = subprocess.run([sys.executable, "-I", "-S", "scripts/ci/timings_report.py", "--help"], cwd=tmp_path, env=env,
                             capture_output=True, text=True, timeout=60, check=False)
     assert report.returncode == 0, report.stderr
+
+# Proof pull request: this comment exists only so the diff is one test file. Close the PR.
