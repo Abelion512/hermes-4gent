@@ -599,11 +599,15 @@ def test_manual_pkce_submit_stays_pending_during_exchange_and_honors_cancellatio
     t = threading.Thread(target=run_submit, daemon=True)
     t.start()
     assert exchange_started.wait(timeout=5.0)
-    # Wait until the loopback poller thread exits after submit_code() closes the listener.
+    # Wait until THIS session's loopback poller exits after submit_code() closes the listener.
+    # Scoped to the session's thread name (oauth-poll-<session prefix>): a bare "oauth-" match
+    # also catches pollers a slower container has not reaped yet, which made this test flaky
+    # rather than wrong.
+    poller_name = f"oauth-poll-{started['session_id'][:6]}"
     wait_until(
-        lambda: not any(th.is_alive() and th.name.startswith("oauth-") for th in threading.enumerate()),
-        timeout=5.0,
-        what="loopback PKCE poller threads exit after submit_code() closes the listener",
+        lambda: not any(th.is_alive() and th.name == poller_name for th in threading.enumerate()),
+        timeout=15.0,
+        what=f"loopback PKCE poller {poller_name} exits after submit_code() closes the listener",
     )
 
     # While exchange is in flight, poll MUST remain pending and nothing persisted.
