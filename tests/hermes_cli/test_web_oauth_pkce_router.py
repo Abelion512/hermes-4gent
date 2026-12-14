@@ -100,6 +100,11 @@ def pkce_app(monkeypatch, tmp_path, request):
         account_card={"name": "Router PKCE", "flow": "pkce"},
         start_pkce_login=start_pkce,
     ))
+    # The router resolves /start through provider_catalog(), which caches its descriptors: drop the
+    # cache so the provider registered above is visible in every test of this file, not just the
+    # first one that happens to build it.
+    from hermes_cli.provider_catalog import invalidate_provider_catalog_cache
+    invalidate_provider_catalog_cache()
     request.addfinalizer(lambda: (
         providers._REGISTRY.pop(provider_name, None),
         hermes_cli.auth.PROVIDER_REGISTRY.pop(provider_name, None),
@@ -108,6 +113,28 @@ def pkce_app(monkeypatch, tmp_path, request):
     app = FastAPI()
     app.include_router(oauth_router.router)
     return TestClient(app), provider_name, hooks
+
+
+@pytest.fixture
+def warm_provider_catalog():
+    """Build the provider catalog cache before pkce_app registers its provider."""
+    from hermes_cli.provider_catalog import provider_catalog
+
+    provider_catalog()
+    yield
+
+
+def test_pkce_app_provider_is_visible_with_an_already_warm_catalog(warm_provider_catalog, pkce_app):
+    """The fixture must drop the catalog cache: a provider registered for this test has to reach
+    /start even when an earlier test already built the catalog. Order-independence is the point —
+    without the invalidation this test fails the same way every test after the first one did."""
+    from hermes_cli.provider_catalog import provider_catalog
+
+    client, provider, _hooks = pkce_app
+    assert provider in {d.slug for d in provider_catalog()}
+    started = client.post(f"/api/providers/oauth/{provider}/start")
+    assert started.status_code == 200, started.text
+    assert "session_id" in started.json()
 
 
 def _callback_url(started: dict[str, Any], code: str) -> str:
