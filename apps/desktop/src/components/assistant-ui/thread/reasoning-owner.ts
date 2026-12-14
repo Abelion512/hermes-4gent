@@ -3,7 +3,7 @@ import {
   profileScopeForTranscriptSession,
   resolveActiveTranscriptSession
 } from '@/app/contrib/hooks/use-background-sync'
-import { type SessionInfo, sessionMatchesStoredId } from '@/store/session'
+import { sessionMatchesStoredId } from '@/store/session'
 import type { SessionTile } from '@/store/session-states'
 import type { TranscriptTailState } from '@/store/transcript-tail'
 
@@ -92,8 +92,11 @@ export function resolveReasoningOwner(input: {
  * optimistic row gaining its backend profile stamp, a lineage alias corrected. A size is not a
  * signal for that; the value this slice returns is.
  */
+/** A session row, as far as owner resolution needs it: the lineage ids plus the profile it names. */
+type SessionRowForOwner = Parameters<typeof sessionMatchesStoredId>[0] & { profile?: string }
+
 export function rowOwnerProfileFor(
-  rows: readonly SessionInfo[],
+  rows: readonly SessionRowForOwner[],
   storedSessionId: null | string | undefined
 ): null | string {
   if (!storedSessionId) {

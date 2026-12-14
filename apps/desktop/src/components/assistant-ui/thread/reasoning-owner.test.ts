@@ -147,4 +147,17 @@ describe('rowOwnerProfileFor', () => {
     expect(rowOwnerProfileFor(rows, 'stored-9')).toBeNull()
     expect(rowOwnerProfileFor(rows, null)).toBeNull()
   })
+
+  it('follows the lineage aliases the matcher uses, not just the exact id', () => {
+    // A lineage alias being corrected is one of the in-place changes a size signal missed, so the
+    // slice has to resolve through the same matcher as the resolver.
+    const rows = [
+      { _lineage_root_id: 'root-1', id: 'root-1', profile: 'work' },
+      { _lineage_ids: ['old-1'], id: 'renamed-1', profile: 'home' }
+    ] as never
+
+    expect(rowOwnerProfileFor(rows, 'root-1')).toBe('work')
+    expect(rowOwnerProfileFor(rows, 'old-1')).toBe('home')
+    expect(rowOwnerProfileFor(rows, 'missing')).toBeNull()
+  })
 })

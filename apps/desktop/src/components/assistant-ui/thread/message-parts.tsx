@@ -514,8 +514,9 @@ const ReasoningAccordionGroup: FC<{ children?: ReactNode; endIndex: number; star
   const ownerRoute = useStoreSelector($sessionTiles, tiles => tileOwnerRouteFor(tiles, storedSessionId, runtimeId))
   const tailProfile = useStoreSelector($transcriptTailBySessionId, tails => tailProfileFor(tails, storedSessionId))
   // The resolver also reads the session lists and the owner hints, which land on their own schedule.
-  // Their sizes and version are the cheap signal that one of them changed: a row arriving or a hint
-  // landing re-renders this block, and the resolution below picks the owner up.
+  // Each list contributes the profile its row for this stored id names - a value, not a size, because
+  // a list can change in place at the same length - and the hint version is a bare trigger. A change
+  // to any of them re-renders this block, and the resolution below picks the owner up.
   const sessionRowProfile = useStoreSelector($sessions, rows => rowOwnerProfileFor(rows, storedSessionId))
   const cronRowProfile = useStoreSelector($cronSessions, rows => rowOwnerProfileFor(rows, storedSessionId))
   const messagingRowProfile = useStoreSelector($messagingSessions, rows => rowOwnerProfileFor(rows, storedSessionId))
