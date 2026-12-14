@@ -64,7 +64,7 @@ class FieldSpec:
     kind: FieldKind
     nullable: bool = False
     false_as_none: bool = False  # e.g. runtime.nofile_soft_limit: false -> None (disabled)
-    strict_type: bool = False  # reject string/float coercion (e.g. runtime.* ints)
+    strict_type: bool = False  # reject string/float coercion (runtime.* ints, strict bools)
     invalid_value: Any = _USE_DEFAULT  # fallback when invalid (_USE_DEFAULT -> spec.default)
     choices: Optional[frozenset[str]] = None  # lowercase canonical choices for STR
     min_value: Optional[int | float] = None
@@ -135,9 +135,13 @@ def _parse_float(raw: Any) -> Any:
     return _BAD
 
 
-def _parse_bool(raw: Any) -> Any:
+def _parse_bool(raw: Any, *, strict_type: bool = False) -> Any:
     if isinstance(raw, bool):
         return raw
+    if strict_type:
+        # Strict fields take a YAML boolean only: a quoted "false" is a string, and every strict
+        # reader downstream would reject it. Rejecting here keeps the config gate honest.
+        return _BAD
     if isinstance(raw, str):
         word = _BOOL_WORDS.get(raw.strip().lower())
         return _BAD if word is None else word
@@ -164,7 +168,7 @@ def _parse_kind(kind: FieldKind, raw: Any, *, strict_type: bool = False) -> Any:
     if kind is FieldKind.FLOAT:
         return _parse_float(raw)
     if kind is FieldKind.BOOL:
-        return _parse_bool(raw)
+        return _parse_bool(raw, strict_type=strict_type)
     if kind is FieldKind.LIST:
         return _freeze(raw) if isinstance(raw, (list, tuple)) else _BAD
     return _freeze(raw) if isinstance(raw, Mapping) else _BAD
@@ -366,20 +370,23 @@ class FallbackSection(SectionSchema):
             "auto_rotate",
             True,
             FieldKind.BOOL,
-            hint="Set fallback.auto_rotate to true or false (false restores the legacy chain).",
+            strict_type=True,
+            hint="Set fallback.auto_rotate to true or false as a YAML boolean, no quotes.",
         ),
         FieldSpec(
             "allow_paid_metered",
             False,
             FieldKind.BOOL,
-            hint="Set fallback.allow_paid_metered to true or false.",
+            strict_type=True,
+            hint="Set fallback.allow_paid_metered to true or false as a YAML boolean, no quotes.",
         ),
         FieldSpec(
             "max_rotations_per_turn",
             0,
             FieldKind.INT,
+            strict_type=True,
             min_value=0,
-            hint="Set fallback.max_rotations_per_turn to a non-negative integer (0 = unlimited).",
+            hint="Set fallback.max_rotations_per_turn to a non-negative integer, no quotes (0 = unlimited).",
         ),
         FieldSpec(
             "auto_exclude",
