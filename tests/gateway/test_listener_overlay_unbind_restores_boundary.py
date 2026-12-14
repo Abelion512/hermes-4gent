@@ -45,8 +45,11 @@ def _shared_state():
 
 
 def _web(shared):
-    def compute_auth_gate_boundary(*args, **kwargs):
-        return True, frozenset({PUBLIC_HOST}), frozenset({PUBLIC_ORIGIN})
+    def compute_auth_gate_boundary(*args, listener_public_url=None, **kwargs):
+        # Each listener's policy follows its own public URL, so two overlapping listeners differ.
+        host = (listener_public_url or PUBLIC_ORIGIN).split("://", 1)[-1]
+
+        return True, frozenset({host}), frozenset({f"https://{host}"})
 
     app = types.SimpleNamespace(state=shared, router=types.SimpleNamespace(lifespan_context=lambda app: None))
     return types.SimpleNamespace(
@@ -84,4 +87,64 @@ def test_close_restores_the_shared_boundary_a_listener_replaced(monkeypatch):
     assert shared.auth_required is False
     assert shared.trusted_public_hosts == frozenset()
     assert shared.trusted_public_origins == frozenset()
+    assert getattr(shared, "listener_public_url", None) is None
+
+def _mount(web, host_suffix):
+    state = types.SimpleNamespace(
+        bound_host="0.0.0.0",
+        bound_port=8443,
+        auth_required=False,
+        trusted_public_hosts=frozenset(),
+        trusted_public_origins=frozenset(),
+        listener_public_url=f"https://{host_suffix}",
+    )
+
+    return GatewayDashboardMount(types.SimpleNamespace(session_authority=object()), state, app_host=_Host(web))
+
+
+def test_a_closing_listener_underneath_does_not_overwrite_the_live_one(monkeypatch):
+    # A hot rebind starts the new listener before the old one stops: closing the old one must leave
+    # the live listener's boundary on the shared state, not restore the values it found.
+    shared = _shared_state()
+    web = _web(shared)
+    monkeypatch.setitem(sys.modules, "hermes_cli.web_server", web)
+    old, new = _mount(web, "old.example.ts.net"), _mount(web, "new.example.ts.net")
+
+    async def scenario():
+        await old.ensure()
+        await new.ensure()
+        await old.close()
+
+        assert shared.trusted_public_hosts == frozenset({"new.example.ts.net"})
+        assert shared.listener_public_url == "https://new.example.ts.net"
+
+        await new.close()
+
+    asyncio.run(scenario())
+
+    assert shared.trusted_public_hosts == frozenset()
+    assert getattr(shared, "listener_public_url", None) is None
+
+
+def test_the_listener_left_behind_becomes_the_mirror_again(monkeypatch):
+    # When the newer listener closes first, the older one is still serving: the shared state has to
+    # show the older listener's policy, and only its own close restores the original values.
+    shared = _shared_state()
+    web = _web(shared)
+    monkeypatch.setitem(sys.modules, "hermes_cli.web_server", web)
+    old, new = _mount(web, "old.example.ts.net"), _mount(web, "new.example.ts.net")
+
+    async def scenario():
+        await old.ensure()
+        await new.ensure()
+        await new.close()
+
+        assert shared.trusted_public_hosts == frozenset({"old.example.ts.net"})
+        assert shared.listener_public_url == "https://old.example.ts.net"
+
+        await old.close()
+
+    asyncio.run(scenario())
+
+    assert shared.trusted_public_hosts == frozenset()
     assert getattr(shared, "listener_public_url", None) is None

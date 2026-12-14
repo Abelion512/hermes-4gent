@@ -183,6 +183,61 @@ def ensure_app_host(runner: Any) -> GatewayAppHost:
 #: The boundary policy a listener mirrors onto the shared app state while it serves.
 _SHARED_BOUNDARY_KEYS = ("withhold_session_token", "bound_host", "bound_port", "loopback_companion",
                          "auth_required", "trusted_public_hosts", "trusted_public_origins")
+#: Key order also names ``listener_public_url``, which a listener may not carry at all.
+_SHARED_BOUNDARY_FIELDS = (*_SHARED_BOUNDARY_KEYS, "listener_public_url")
+#: Where the shared state keeps the listeners that have mirrored onto it, oldest first.
+_BOUNDARY_STACK_ATTR = "_listener_boundary_stack"
+
+
+def _boundary_values(source: Any) -> dict[str, tuple[bool, Any]]:
+    return {key: (hasattr(source, key), getattr(source, key, None)) for key in _SHARED_BOUNDARY_FIELDS}
+
+
+def _apply_boundary(target: Any, values: dict[str, tuple[bool, Any]]) -> None:
+    for key, (present, value) in values.items():
+        if present:
+            setattr(target, key, value)
+        elif hasattr(target, key):
+            delattr(target, key)
+
+
+def _boundary_stack(shared: Any) -> list[dict[str, Any]]:
+    stack = getattr(shared, _BOUNDARY_STACK_ATTR, None)
+    if stack is None:
+        stack = []
+        setattr(shared, _BOUNDARY_STACK_ATTR, stack)
+    return stack
+
+
+def _push_boundary(shared: Any, overlay: Any) -> None:
+    """Mirror *overlay* onto *shared*, remembering who was underneath.
+
+    Listeners overlap: a hot rebind starts the new listener before the old one stops. A single
+    before/after snapshot would let the closing listener write its own values over the live one, so
+    the mirror is a stack and only its top is what the shared state shows.
+    """
+    stack = _boundary_stack(shared)
+    if not stack:
+        stack.append({"owner": None, "values": _boundary_values(shared)})
+    stack.append({"owner": id(overlay), "values": _boundary_values(overlay)})
+    _apply_boundary(shared, stack[-1]["values"])
+
+
+def _pop_boundary(shared: Any, overlay: Any) -> None:
+    """Take *overlay* off the mirror, leaving the live listener's values on top."""
+    stack = _boundary_stack(shared)
+    for index in range(len(stack) - 1, -1, -1):
+        if stack[index]["owner"] == id(overlay):
+            del stack[index]
+            break
+    else:
+        return
+    if stack:
+        # A listener is still serving (the one above us, or one we were covering for): its policy is
+        # what the shared state must show, not the values this listener found.
+        _apply_boundary(shared, stack[-1]["values"])
+        return
+    delattr(shared, _BOUNDARY_STACK_ATTR)
 
 
 def _initial_overlay(state: Any) -> Any:
@@ -292,21 +347,16 @@ class GatewayDashboardMount:
         # outside a listener context (a startup probe, a health check, the dashboard's own
         # pre-listener look) reads the shared app state instead, so the same values are mirrored
         # there. ``self._state`` is the listener's own SimpleNamespace, not that shared state.
-        shared = shared_state(web.app.state)
-        # Remember what the shared state said before this listener overwrote it: readers outside a
+        # A listener's policy lives on its overlay, which only its own requests read. Readers outside a
         # listener context (a startup probe, a health check, the dashboard's own pre-listener look)
-        # read it, and a listener that closes must not leave its policy behind.
-        self._shared_boundary = (shared, {
-            _key: (hasattr(shared, _key), getattr(shared, _key, None))
-            for _key in (*_SHARED_BOUNDARY_KEYS, "listener_public_url")
-        })
-        for _key in _SHARED_BOUNDARY_KEYS:
-            setattr(shared, _key, getattr(self.overlay, _key))
+        # read the shared app state instead, so the same values are mirrored there - as a stack, so a
+        # listener that closes puts back whatever was underneath rather than its own stale values.
         if own_url is not None:
             self.overlay.listener_public_url = own_url
-            shared.listener_public_url = own_url
         elif hasattr(self.overlay, "listener_public_url"):
             delattr(self.overlay, "listener_public_url")
+        self._shared_boundary = shared_state(web.app.state)
+        _push_boundary(self._shared_boundary, self.overlay)
         if webapp is not None:
             self.overlay.ui_surface = "webapp"
             self.overlay.web_dist = webapp.dist
@@ -359,16 +409,10 @@ class GatewayDashboardMount:
         self._overlay_bound = False
 
     def _restore_shared_boundary(self) -> None:
-        """Put the shared state's boundary back the way this listener found it."""
-        recorded, self._shared_boundary = self._shared_boundary, None
-        if recorded is None:
-            return
-        shared, previous = recorded
-        for key, (present, value) in previous.items():
-            if present:
-                setattr(shared, key, value)
-            elif hasattr(shared, key):
-                delattr(shared, key)
+        """Take this listener's boundary off the shared state, revealing whatever is underneath."""
+        shared, self._shared_boundary = self._shared_boundary, None
+        if shared is not None:
+            _pop_boundary(shared, self.overlay)
 
     async def ensure(self):
         """Ensure the shared host is loaded and bind this listener's overlay + surface lifespan once."""
