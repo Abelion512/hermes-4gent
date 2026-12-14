@@ -112,7 +112,14 @@ jobs:
           command: |
             set -euo pipefail
             echo "job ${CIRCLE_JOB} -> slice ${HERMES_TEST_SLICE}"
-            just test-all
+            # tee so a failing shard leaves a readable report: the UI log viewer is a canvas
+            # and the API exposes no job log, so the artifact is the only way back to the
+            # failing test names.
+            just test-all 2>&1 | tee /tmp/tests.log
+
+      - store_artifacts:
+          path: /tmp/tests.log
+          when: always
 
       - save_cache:
           # Every shard saves the same immutable key; the content is the PM
