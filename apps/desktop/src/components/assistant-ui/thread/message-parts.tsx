@@ -296,11 +296,21 @@ const ThinkingDisclosure: FC<{
   const setUserOpen = (value: boolean) => {
     rememberDisclosure(timerKey, { userOpen: value })
     setUserOpenState(value)
-
-    if (value) {
-      onOpen?.()
-    }
   }
+
+  // Report the open state itself, not the click that produced it. A block the reader opened before
+  // renders open on its next mount (the disclosure remembers it, keyed by the message and the block),
+  // and there is no click to report then: the body sat on Loading with no fetch in flight.
+  const reportedOpen = useRef(false)
+
+  useEffect(() => {
+    if (!open || reportedOpen.current) {
+      return
+    }
+
+    reportedOpen.current = true
+    onOpen?.()
+  }, [onOpen, open])
 
   // Three ways a finished block can report itself. With a measured duration it
   // says so, unless the timer's whole seconds round it to "0s" — accurate and

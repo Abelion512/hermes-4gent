@@ -219,6 +219,29 @@ describe('Thinking block on demand', () => {
     expect(container.textContent).toContain('Request timed out after 30000ms')
   })
 
+  it('fetches when the block mounts already open, not only on a click', async () => {
+    getSessionMessage.mockResolvedValue({
+      message: { content: 'answer', reasoning: 'The remembered thought.', role: 'assistant' },
+      session_id: SESSION_ID
+    })
+
+    const first = render(<Harness onDemand />)
+    openThinking(first.container)
+    await settle()
+    expect(getSessionMessage).toHaveBeenCalledTimes(1)
+
+    // The disclosure remembers that this block was open, keyed by the message and the block, so the
+    // next mount renders it open with no click for the block to report.
+    first.unmount()
+    clearReasoningExpansions()
+
+    const second = render(<Harness onDemand />)
+    expect(thinkingOpen(second.container)).toBe(true)
+    await settle()
+
+    expect(getSessionMessage).toHaveBeenCalledTimes(2)
+  })
+
   it('never fetches for a row whose reasoning the page already carries', () => {
     const { container } = render(<Harness onDemand={false} text="Visible thought." />)
 
