@@ -492,6 +492,10 @@ const toSessionEntry = (session: SessionRow): SessionEntry => ({
   title: sessionTitle(session)
 })
 
+// Archived-only pages also backfill active pins; those belong in Pinned, not Archived chats.
+const toArchivedSessionEntries = (sessions: readonly SessionRow[] | undefined): SessionEntry[] =>
+  (sessions ?? []).filter(session => session.archived).map(toSessionEntry)
+
 // Search terms beyond the label: the preview and branch, so a session is
 // findable by what it's about, not only what it's called.
 const sessionKeywords = (session: SessionEntry, ...tags: string[]): string[] =>
@@ -824,7 +828,7 @@ function CommandPaletteBody({ onExited }: { onExited: () => void }) {
     return liveRows.filter(session => !pinned.has(session.id)).map(toSessionEntry)
   }, [liveRows, pinnedSessions])
 
-  const archivedSessions = useMemo(() => (archivedQuery.data?.sessions ?? []).map(toSessionEntry), [archivedQuery.data])
+  const archivedSessions = useMemo(() => toArchivedSessionEntries(archivedQuery.data?.sessions), [archivedQuery.data])
 
   // Search/sub-page are local to a mount, and this component remounts per open
   // (keyed by open count), so each open starts clean without a reset effect.

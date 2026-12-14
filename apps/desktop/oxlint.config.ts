@@ -82,6 +82,7 @@ export default defineConfig(
             }
           ],
           'hermes-desktop/no-atom-mirrored-ref': 'error',
+          'hermes-desktop/no-bare-target-blank': 'error',
           'hermes-desktop/no-inline-render': 'error'
         }
       },
