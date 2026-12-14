@@ -301,16 +301,16 @@ const ThinkingDisclosure: FC<{
   // Report the open state itself, not the click that produced it. A block the reader opened before
   // renders open on its next mount (the disclosure remembers it, keyed by the message and the block),
   // and there is no click to report then: the body sat on Loading with no fetch in flight.
-  const reportedOpen = useRef(false)
+  const [reportedOpen, setReportedOpen] = useState(false)
 
   useEffect(() => {
-    if (!open || reportedOpen.current) {
+    if (!open || reportedOpen) {
       return
     }
 
-    reportedOpen.current = true
+    setReportedOpen(true)
     onOpen?.()
-  }, [onOpen, open])
+  }, [onOpen, open, reportedOpen])
 
   // Three ways a finished block can report itself. With a measured duration it
   // says so, unless the timer's whole seconds round it to "0s" — accurate and
@@ -490,25 +490,43 @@ const ReasoningAccordionGroup: FC<{ children?: ReactNode; endIndex: number; star
   const storedSessionId = transcriptStoredId ?? selectedStoredId
 
   // The owner this transcript was read from, so the row is fetched from the backend that served it.
-  const reasoningScope = useMemo(() => {
+  // Which owner this transcript was read from. Without one there is no scope: the fetch would go to
+  // whichever gateway is active - a 404 at best, another profile's same-id row at worst - and the
+  // cache entry would be shared across owners, so the block fails closed instead of guessing.
+  const ownerKnown = useMemo(() => {
     if (!onDemand || !storedSessionId) {
+      return false
+    }
+
+    const owner = resolveActiveTranscriptSession(storedSessionId, runtimeId ?? '')
+
+    return Boolean(owner) || Boolean(transcriptTailState(storedSessionId)?.profile)
+  }, [onDemand, runtimeId, storedSessionId])
+
+  const reasoningScope = useMemo(() => {
+    if (!ownerKnown || !storedSessionId) {
       return undefined
     }
 
     const owner = resolveActiveTranscriptSession(storedSessionId, runtimeId ?? '')
 
     return owner ? profileScopeForTranscriptSession(owner) : transcriptTailState(storedSessionId)?.profile
-  }, [onDemand, runtimeId, storedSessionId])
+  }, [ownerKnown, runtimeId, storedSessionId])
+
+  const ownerUnresolved = onDemand && !ownerKnown
 
   const reasoningKey =
-    onDemand && sourceRowId !== undefined && storedSessionId
+    onDemand && !ownerUnresolved && sourceRowId !== undefined && storedSessionId
       ? reasoningExpansionKey(storedSessionId, sourceRowId, reasoningScope)
       : null
   const reasoningAtom = useMemo(() => $reasoningExpansion(reasoningKey), [reasoningKey])
-  const reasoningExpansion = useStore(reasoningAtom)
+  const storedExpansion = useStore(reasoningAtom)
+  const reasoningExpansion = ownerUnresolved
+    ? { error: 'the transcript owner could not be resolved', status: 'error' as const }
+    : storedExpansion
 
   const loadReasoning = () => {
-    if (!onDemand || sourceRowId === undefined || !storedSessionId) {
+    if (!onDemand || ownerUnresolved || sourceRowId === undefined || !storedSessionId) {
       return
     }
 

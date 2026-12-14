@@ -8,10 +8,10 @@ import type * as SessionsModule from '@/api/sessions'
 import { type SessionView, SessionViewProvider } from '@/app/chat/session-view'
 import { createdAt, stubThreadEnvironment } from '@/components/assistant-ui/test-utils'
 import { __resetReasoningDisclosureMemoryForTests } from '@/components/assistant-ui/thread/reasoning-disclosure-memory'
-import { clearReasoningExpansions } from '@/store/reasoning-expansion'
-import type { SessionMessage, SessionMessageResponse } from '@/types/hermes'
-
 import { toChatMessages } from '@/lib/chat-messages/hydration'
+import { clearReasoningExpansions } from '@/store/reasoning-expansion'
+import { $sessionTiles } from '@/store/session-states'
+import type { SessionMessage, SessionMessageResponse } from '@/types/hermes'
 
 import { Thread } from '.'
 
@@ -129,6 +129,15 @@ const settle = () => act(async () => new Promise(resolve => setTimeout(resolve, 
 beforeEach(() => {
   getSessionMessage.mockReset()
   clearReasoningExpansions()
+  // In the app the transcript on screen has an owner, and the on-demand fetch is scoped to it. A
+  // harness with no owner would represent a state the app does not produce.
+  $sessionTiles.set([
+    {
+      ownerRoute: { connectionId: 'conn-test', profile: 'work' },
+      runtimeId: SESSION_ID,
+      storedSessionId: SESSION_ID
+    } as never
+  ])
   // A block remembers whether the reader had it open, keyed by message id: without this a previous
   // test's open/closed state decides what the first click does here.
   __resetReasoningDisclosureMemoryForTests()
@@ -137,6 +146,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   clearReasoningExpansions()
+  $sessionTiles.set([])
 })
 
 describe('Thinking block on demand', () => {
@@ -205,7 +215,10 @@ describe('Thinking block on demand', () => {
     openThinking(container)
     await settle()
 
-    expect(getSessionMessage).toHaveBeenCalledWith(SESSION_ID, ROW_ID, undefined)
+    expect(getSessionMessage).toHaveBeenCalledWith(SESSION_ID, ROW_ID, {
+      connectionId: 'conn-test',
+      profile: 'work'
+    })
   })
 
   it('shows why the fetch failed, so a timeout and a missing row do not read the same', async () => {
@@ -240,6 +253,19 @@ describe('Thinking block on demand', () => {
     await settle()
 
     expect(getSessionMessage).toHaveBeenCalledTimes(2)
+  })
+
+  it('refuses to fetch when the transcript owner cannot be resolved', async () => {
+    // No owner means no scope: the fetch would go to whichever gateway is active and share one cache
+    // entry across owners, so the block fails closed instead of guessing.
+    $sessionTiles.set([])
+
+    const { container } = render(<Harness onDemand />)
+    openThinking(container)
+    await settle()
+
+    expect(getSessionMessage).not.toHaveBeenCalled()
+    expect(container.querySelector('[data-slot="aui_reasoning-error"]')).toBeTruthy()
   })
 
   it('never fetches for a row whose reasoning the page already carries', () => {
