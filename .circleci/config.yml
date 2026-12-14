@@ -31,7 +31,7 @@ executors:
 jobs:
   test:
     executor: python-test
-    parallelism: 6
+    parallelism: 1
     environment:
       HERMES_HOME: /tmp/pm-home
       # Same extras the GitHub job installs.
@@ -56,6 +56,8 @@ jobs:
       - run:
           name: Install ripgrep 15.1.0 (pinned binary)
           command: |
+            exec > /tmp/rg.log 2>&1
+            set -x
             set -euo pipefail
             RG_VERSION=15.1.0
             RG_SHA256=1c9297be4a084eea7ecaedf93eb03d058d6faae29bbc57ecdaf5063921491599
@@ -69,6 +71,10 @@ jobs:
             rm -rf "$RG_TARBALL" "ripgrep-${RG_VERSION}-x86_64-unknown-linux-musl"
             printf 'export PATH="%s/.local/bin:$PATH"\n' "$HOME" >> "$BASH_ENV"
             rg --version
+
+      - store_artifacts:
+          path: /tmp/rg.log
+          when: always
 
       - run:
           name: Set up locked Python and test dependencies (mirrors .github/actions/setup-pm)
@@ -120,56 +126,7 @@ jobs:
           paths:
             - /tmp/pm-home
 
-  diagnose:
-    executor: python-test
-    parallelism: 1
-    environment:
-      HERMES_HOME: /tmp/pm-home
-      PM_EXTRAS: '["all", "anthropic", "bedrock", "mistral", "fal", "modal", "daytona", "vercel", "parallel-web", "keychain"]'
-    steps:
-      - checkout
-      - run:
-          name: Replay ripgrep and the setup phases, logging everything
-          command: |
-            set +e
-            exec > /tmp/diag.log 2>&1
-            set -x
-            echo "HOME=$HOME"
-            echo "BASH_ENV=${BASH_ENV:-unset}"
-            command -v curl; curl --version > /tmp/cv.txt 2>&1; head -1 /tmp/cv.txt
-            command -v sha256sum; command -v tar; command -v python3; python3 -V
-            RG_VERSION=15.1.0
-            RG_SHA256=1c9297be4a084eea7ecaedf93eb03d058d6faae29bbc57ecdaf5063921491599
-            RG_TARBALL=ripgrep-${RG_VERSION}-x86_64-unknown-linux-musl.tar.gz
-            curl -sSfL --proto '=https' --tlsv1.2 --retry 3 --retry-all-errors --retry-delay 5 -o "$RG_TARBALL" "https://github.com/BurntSushi/ripgrep/releases/download/${RG_VERSION}/${RG_TARBALL}"
-            echo "curl_exit=$?"
-            echo "${RG_SHA256}  ${RG_TARBALL}" | sha256sum -c -
-            echo "sha_exit=$?"
-            tar -xzf "$RG_TARBALL"
-            echo "tar_exit=$?"
-            mkdir -p "$HOME/.local/bin"
-            mv "ripgrep-${RG_VERSION}-x86_64-unknown-linux-musl/rg" "$HOME/.local/bin/rg"
-            echo "mv_exit=$?"
-            printf 'export PATH="%s/.local/bin:$PATH"\n' "$HOME" >> "${BASH_ENV:-/dev/null}"
-            echo "bash_env_exit=$?"
-            "$HOME/.local/bin/rg" --version
-            echo "rg_exit=$?"
-            export GITHUB_ENV=/tmp/gh-env GITHUB_PATH=/tmp/gh-path GITHUB_OUTPUT=/tmp/gh-output
-            : > "$GITHUB_ENV"; : > "$GITHUB_PATH"; : > "$GITHUB_OUTPUT"
-            python3 -S scripts/ci/setup_toolchain.py prepare --toolchain python --extras "$PM_EXTRAS" --packages pnpm --home "$HERMES_HOME"
-            echo "prepare_exit=$?"
-            python3 -S scripts/ci/setup_toolchain.py install --toolchain python --packages pnpm --home "$HERMES_HOME"
-            echo "install_exit=$?"
-            python3 -S scripts/ci/setup_toolchain.py dependencies --toolchain python --extras "$PM_EXTRAS" --home "$HERMES_HOME" --test-environment
-            echo "dependencies_exit=$?"
-            echo "== gh-env =="
-            cat "$GITHUB_ENV"
-            set +x
-            exit 0
-      - store_artifacts:
-          path: /tmp/diag.log
-          when: always
 workflows:
   python-tests:
     jobs:
-      - diagnose
+      - test
