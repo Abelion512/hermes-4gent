@@ -7,6 +7,7 @@ llama-server with ``--api-key``) answers 401 without it.
 """
 from __future__ import annotations
 
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -21,6 +22,44 @@ def keyed(monkeypatch):
     monkeypatch.setenv("LAB_LLAMA_KEY", "lab-key")
     from hermes_cli.config import save_config
     save_config({"model": dict(MODEL_BLOCK)})
+
+
+@pytest.fixture(autouse=True)
+def _fresh_model_info_cache():
+    """Every test here probes the same endpoint, and the route caches one context length per
+    (provider, model, base_url) for the life of the process: a value left by an earlier test makes
+    the next one answer from the cache without probing at all. Start each test with it empty."""
+    from hermes_cli.web_routers import models as route
+
+    def clear():
+        with route._model_info_cache_lock:
+            route._model_info_cache.clear()
+            route._model_info_inflight.clear()
+
+    clear()
+    yield
+    clear()
+
+
+def _model_info_after_probe(route, *, timeout=15.0, **kwargs):
+    """``get_model_info`` answers from its cache and fills it from a background probe.
+
+    ``_cached_context_length_or_probe`` never waits on the probe: the first call reports 0
+    ("auto-detected: unknown") and starts the worker that fills the cache. Read until the probed
+    value lands, then hand the last answer back, so the assertion still judges what the probe sent.
+    """
+    deadline = time.monotonic() + timeout
+    info = route.get_model_info(**kwargs)
+    while not info.get("auto_context_length") and time.monotonic() < deadline:
+        time.sleep(0.02)
+        info = route.get_model_info(**kwargs)
+    # Fail here, naming the probe that never landed. Returning the last answer would let a caller
+    # that discards it (``_main_endpoint_probe_keys``) die later with an opaque
+    # ``KeyError: 'api_key'`` that says nothing about the cause.
+    assert info.get("auto_context_length"), (
+        f"the context-length probe never landed within {timeout}s: {info!r}"
+    )
+    return info
 
 
 def test_model_block_key_is_bound_to_its_own_base_url(monkeypatch):
@@ -44,7 +83,7 @@ def test_model_info_probes_context_length_with_the_configured_key(keyed, monkeyp
         return 262144
 
     monkeypatch.setattr("agent.model_metadata.get_model_context_length", probe)
-    info = route.get_model_info()
+    info = _model_info_after_probe(route)
     assert seen["api_key"] == "lab-key" and seen["config_context_length"] is None
     assert info["auto_context_length"] == 262144 and info["config_context_length"] == 65536
 
@@ -199,7 +238,7 @@ def _main_endpoint_probe_keys(monkeypatch, provider):
         return 1
 
     monkeypatch.setattr("agent.model_metadata.get_model_context_length", probe)
-    route.get_model_info()
+    _model_info_after_probe(route)
     monkeypatch.setattr(image_routing, "_runtime_main", lambda key: "")
     keys = {
         "runtime": resolve_runtime_provider(requested=provider)["api_key"],
@@ -402,7 +441,7 @@ def test_model_info_probes_a_named_profile_with_that_profiles_key(tmp_path, monk
     seen = {}
     monkeypatch.setattr("agent.model_metadata.get_model_context_length",
                         lambda **kwargs: seen.update(kwargs) or 4096)
-    info = route.get_model_info(profile="studio")
+    info = _model_info_after_probe(route, profile="studio")
     assert seen["api_key"] == "studio-key" and info["auto_context_length"] == 4096
 
 

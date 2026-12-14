@@ -14,13 +14,13 @@ from pathlib import Path
 import sys
 import threading
 import traceback
+from gated_mode import require_gated_mode
 
 
 async def probe():
     from gateway.run import GatewayRunner
     from gateway.session_authority import initialize_session_authority
     from gateway.run_api import start_gateway_api, stop_gateway_api
-    from hermes_cli import web_server
     from hermes_cli.dashboard_auth.ws_tickets import mint_ticket
     from tests.gateway.fixtures.local_recovery_probe import Model
     from agent import estop
@@ -38,7 +38,7 @@ async def probe():
     runner = GatewayRunner()
     await initialize_session_authority(runner, profile_id=str(home), instance_id='estop-probe')
     api = await start_gateway_api(runner)
-    web_server.app.state.auth_required = True
+    require_gated_mode(api)
     receipt = {}
     try:
         ticket = mint_ticket(user_id='owner', provider='fixture')

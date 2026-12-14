@@ -9,6 +9,7 @@ import traceback
 import weakref
 from tests.fixtures.storage_holder import raw_holder
 from tests.fixtures.storage_read import transcript_rows
+from gated_mode import require_gated_mode
 
 
 async def probe(mode):
@@ -16,7 +17,6 @@ async def probe(mode):
     from gateway.session_authority import initialize_session_authority
     from gateway.run_api import start_gateway_api, stop_gateway_api
     from gateway.session_contract import SessionRef
-    from hermes_cli import web_server
     from hermes_cli.dashboard_auth.ws_tickets import mint_ticket
     from tests.gateway.fixtures.local_recovery_probe import rpc
     from websockets.asyncio.client import connect
@@ -26,7 +26,7 @@ async def probe(mode):
     runner = GatewayRunner()
     authority = await initialize_session_authority(runner, profile_id=str(home), instance_id='ancillary')
     api = await start_gateway_api(runner)
-    web_server.app.state.auth_required = True
+    require_gated_mode(api)
 
     def socket(actor='owner'):
         ticket = mint_ticket(user_id=actor, provider='fixture')
