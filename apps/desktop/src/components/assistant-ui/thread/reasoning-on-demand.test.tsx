@@ -50,13 +50,21 @@ function view(sessionId: string): SessionView {
   } as SessionView
 }
 
-function Harness({ onDemand, text }: { onDemand: boolean; text?: string }) {
+function Harness({
+  onDemand,
+  text,
+  content: contentOverride
+}: {
+  onDemand: boolean
+  text?: string
+  content?: ThreadMessage['content']
+}) {
   // An on-demand row's parts come from the production hydration path, not from a hand-built part:
   // the server sends the row with its reasoning dropped and `display_metadata.has_reasoning` set,
   // and everything the block needs (the marker and the row it must fetch) has to survive
   // `toChatMessages`. A fixture that writes `sourceRowId` itself would pass while production,
   // which never stamped it on a reasoning part, could not fetch at all.
-  const content = onDemand
+  const content = contentOverride ?? (onDemand
     ? toChatMessages([
         {
           role: 'assistant',
@@ -68,7 +76,7 @@ function Harness({ onDemand, text }: { onDemand: boolean; text?: string }) {
     : [
         { type: 'reasoning', text: text ?? '' },
         { type: 'text', text: 'The answer.' }
-      ]
+      ])
 
   const message = {
     id: 'assistant-reasoning-1',
@@ -174,6 +182,30 @@ describe('Thinking block on demand', () => {
     await settle()
 
     expect(container.querySelector('[data-slot="aui_reasoning-text"]')?.textContent).toContain('Second try.')
+  })
+
+  it('fetches the row of the part flagged on demand, not the first reasoning part in the group', async () => {
+    // A bubble that merges two rows can carry a reasoning part from each. The block's fetch has to
+    // follow the part the page marked, or it reads another row's thought.
+    getSessionMessage.mockResolvedValue({
+      message: { content: 'answer', reasoning: 'The flagged row thought.', role: 'assistant' },
+      session_id: SESSION_ID
+    })
+
+    const { container } = render(
+      <Harness
+        content={[
+          { type: 'reasoning', text: 'A thought the page already carried.', sourceRowId: 900 },
+          { type: 'reasoning', text: '', reasoningOnDemand: true, sourceRowId: ROW_ID },
+          { type: 'text', text: 'The answer.' }
+        ]}
+        onDemand
+      />
+    )
+    openThinking(container)
+    await settle()
+
+    expect(getSessionMessage).toHaveBeenCalledWith(SESSION_ID, ROW_ID, undefined)
   })
 
   it('never fetches for a row whose reasoning the page already carries', () => {

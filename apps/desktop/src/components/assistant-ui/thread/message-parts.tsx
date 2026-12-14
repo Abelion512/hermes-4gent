@@ -461,9 +461,15 @@ const ReasoningAccordionGroup: FC<{ children?: ReactNode; endIndex: number; star
   )
 
   const sourceRowId = useAuiState(s => {
-    const part = s.message.parts
+    // A bubble can merge two rows and carry a reasoning part from each. Follow the part the page
+    // flagged as on demand; only fall back to the first reasoning part when none is flagged, so the
+    // fetch reads the row the block is about and not a neighbour's.
+    const candidates = s.message.parts
       .slice(Math.max(0, startIndex), endIndex + 1)
-      .find(candidate => candidate?.type === 'reasoning')
+      .filter(candidate => candidate?.type === 'reasoning')
+    const part =
+      candidates.find(candidate => (candidate as { reasoningOnDemand?: true }).reasoningOnDemand === true) ??
+      candidates[0]
 
     return part ? (part as { sourceRowId?: number }).sourceRowId : undefined
   })
