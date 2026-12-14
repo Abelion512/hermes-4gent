@@ -6,13 +6,13 @@ import os
 from pathlib import Path
 import sys
 import traceback
+from gated_mode import require_gated_mode
 
 
 async def probe():
     from gateway.run import GatewayRunner
     from gateway.run_api import start_gateway_api, stop_gateway_api
     from gateway.session_authority import initialize_session_authority
-    from hermes_cli import web_server
     from hermes_cli.dashboard_auth.ws_tickets import mint_ticket
     from hermes_cli.staged_uploads import publish_staged_upload, staged_upload_descriptor
     from tests.gateway.fixtures.local_recovery_probe import rpc
@@ -23,7 +23,7 @@ async def probe():
     runner = GatewayRunner()
     await initialize_session_authority(runner, profile_id=str(home), instance_id='staged-attach')
     api = await start_gateway_api(runner)
-    web_server.app.state.auth_required = True
+    require_gated_mode(api)
     receipt = {}
 
     def staged(profile_home, payload):
