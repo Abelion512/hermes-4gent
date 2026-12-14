@@ -139,7 +139,6 @@ export function ModelVisibilityDialog({
   // after a failed refetch even though `data` survived, so the failure alone is not a dead end.
   const failed = modelOptions.isError && !modelOptions.data
 
-
   const currentModel = modelOptions.data?.model || composerModel
   const currentProvider = modelOptions.data?.provider || composerProvider
 
@@ -170,7 +169,6 @@ export function ModelVisibilityDialog({
       ),
     [collapsedProviders, groups, q]
   )
-
 
   // Typing starts a new list, so the old cursor must not survive into it.
   useEffect(() => {
@@ -347,7 +345,9 @@ export function ModelVisibilityDialog({
             ) : failed ? (
               <ErrorState
                 className="px-4 py-5"
-                description={modelOptions.error instanceof Error ? modelOptions.error.message : String(modelOptions.error)}
+                description={
+                  modelOptions.error instanceof Error ? modelOptions.error.message : String(modelOptions.error)
+                }
                 title={copy.loadFailed}
               >
                 <Button onClick={() => void modelOptions.refetch()} size="xs" type="button" variant="text">
@@ -459,29 +459,18 @@ export function ModelVisibilityDialog({
                 })
               : null}
 
-            {!loading && !failed && customSlug && providers.length > 0 ? (
-              <div className="pb-1 pt-1">
-                <div className="px-4 pb-1 text-[0.625rem] font-semibold uppercase tracking-wider text-(--ui-text-tertiary)">
-                  {copy.addCustomModel}
-                </div>
-                {providers.map(provider => (
-                  <RowButton
-                    className="flex min-h-11 w-full items-center gap-2 px-3 py-1 text-left text-xs hover:bg-(--ui-control-active-background) sm:min-h-0"
-                    key={`custom:${provider.slug}`}
-                    onClick={() => {
-                      addCustomModel(provider.slug, customSlug, provider)
-                      setSearch('')
-                    }}
-                  >
-                    <span className="min-w-0 flex-1 truncate">
-                      {customSlug}
-                      <span className="text-(--ui-text-tertiary)"> {provider.name}</span>
-                    </span>
-                    <Plus className="size-3 shrink-0 text-(--ui-text-tertiary)" />
-                  </RowButton>
-                ))}
-              </div>
-            ) : null}
+            <CustomModelAddList
+              customSlug={customSlug}
+              failed={failed}
+              loading={loading}
+              onAdd={provider => {
+                if (customSlug) {
+                  addCustomModel(provider.slug, customSlug, provider)
+                  setSearch('')
+                }
+              }}
+              providers={providers}
+            />
           </div>
         </div>
 
@@ -544,3 +533,45 @@ function PriceTag({ isCurrent, price }: { isCurrent: boolean; price?: ModelPrici
   )
 }
 
+/** The add-as-custom-model offer for a typed id no provider lists, one row per provider. */
+function CustomModelAddList({
+  customSlug,
+  failed,
+  loading,
+  onAdd,
+  providers
+}: {
+  customSlug: null | string
+  failed: boolean
+  loading: boolean
+  onAdd: (provider: ModelOptionProvider) => void
+  providers: readonly ModelOptionProvider[]
+}) {
+  const { t } = useI18n()
+  const copy = t.modelVisibility
+
+  if (loading || failed || !customSlug || providers.length === 0) {
+    return null
+  }
+
+  return (
+    <div className="pb-1 pt-1">
+      <div className="px-4 pb-1 text-[0.625rem] font-semibold uppercase tracking-wider text-(--ui-text-tertiary)">
+        {copy.addCustomModel}
+      </div>
+      {providers.map(provider => (
+        <RowButton
+          className="flex min-h-11 w-full items-center gap-2 px-3 py-1 text-left text-xs hover:bg-(--ui-control-active-background) sm:min-h-0"
+          key={`custom:${provider.slug}`}
+          onClick={() => onAdd(provider)}
+        >
+          <span className="min-w-0 flex-1 truncate">
+            {customSlug}
+            <span className="text-(--ui-text-tertiary)"> {provider.name}</span>
+          </span>
+          <Plus className="size-3 shrink-0 text-(--ui-text-tertiary)" />
+        </RowButton>
+      ))}
+    </div>
+  )
+}
