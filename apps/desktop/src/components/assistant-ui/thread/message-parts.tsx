@@ -50,10 +50,11 @@ import {
   loadRowReasoning,
   reasoningExpansionKey
 } from '@/store/reasoning-expansion'
+import { $sessionTiles } from '@/store/session-states'
 import { $setupGuideOnboarding } from '@/store/shell-policy'
 import { useForcedTextDirection } from '@/store/text-direction'
 import { $showToolActivity } from '@/store/tool-activity'
-import { transcriptTailState } from '@/store/transcript-tail'
+import { $transcriptTailBySessionId, transcriptTailState } from '@/store/transcript-tail'
 
 type TimelineToolCallProps = ToolCallMessagePartProps & { completedAt?: number; timestamp?: number }
 
@@ -490,6 +491,10 @@ const ReasoningAccordionGroup: FC<{ children?: ReactNode; endIndex: number; star
   const storedSessionId = transcriptStoredId ?? selectedStoredId
 
   // The owner this transcript was read from, so the row is fetched from the backend that served it.
+  // Both owner sources land asynchronously, and a block must not keep answering from the snapshot it
+  // rendered with: subscribe, so a tile or a tail that arrives under a live transcript re-renders it.
+  useStore($sessionTiles)
+  useStore($transcriptTailBySessionId)
   // Which owner this transcript was read from. Without one there is no scope: the fetch would go to
   // whichever gateway is active - a 404 at best, another profile's same-id row at worst - and the
   // cache entry would be shared across owners, so the block fails closed instead of guessing.
