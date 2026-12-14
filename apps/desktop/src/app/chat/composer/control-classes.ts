@@ -18,7 +18,7 @@ export const GHOST_ICON_BTN = cn(
 export const PRIMARY_ICON_BTN = cn(
   'size-(--composer-control-primary-size,var(--composer-control-size)) shrink-0 rounded-full p-0',
   'bg-foreground text-background hover:bg-foreground/90',
-  'disabled:bg-foreground/30 disabled:text-background disabled:opacity-100'
+  'disabled:bg-foreground/45 disabled:text-background disabled:opacity-100'
 )
 
 /** A toggle that is currently ON — dictation, spoken replies, the wake word. */

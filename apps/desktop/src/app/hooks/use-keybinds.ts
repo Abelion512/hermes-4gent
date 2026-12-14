@@ -39,7 +39,7 @@ import {
   TAB_SLOT_COUNT
 } from '@/lib/keybinds/actions'
 import { handleApprovalKey, releaseApprovalKey } from '@/lib/keybinds/approval-keys'
-import { actionAllowedInInput, comboFromEvent, IS_MAC, isEditableTarget, isFocusWithin } from '@/lib/keybinds/combo'
+import { actionAllowedInInput, comboFromEvent, IS_MAC, isEditableTarget, isFocusWithin, OVERLAY_SURFACE } from '@/lib/keybinds/combo'
 import {
   composerFocusKeysAllowed,
   composerFocusSoftTypeChar,
@@ -645,6 +645,18 @@ export function useKeybinds(deps: KeybindRuntimeDeps): void {
     // One bound action: true stops the dispatch, false tries the next action.
     const runBoundAction = (event: KeyboardEvent, actionId: string, combo: string): boolean => {
       if (isEditableTarget(event.target) && !actionAllowedInInput(actionId, combo)) {
+        return true
+      }
+
+      // An open overlay (dialog, menu, any Radix layer) owns PageUp/PageDown
+      // while it's up: yield without preventDefault so the browser scrolls
+      // the overlay's own scroller instead of this action paging the
+      // conversation hidden behind it (Apple HIG: a modal owns the keyboard
+      // until dismissed). Same stand-down rule as composerFocusBlockedBySurface.
+      if (
+        (actionId === 'conversation.scrollPageUp' || actionId === 'conversation.scrollPageDown') &&
+        Boolean(document.querySelector(OVERLAY_SURFACE))
+      ) {
         return true
       }
 

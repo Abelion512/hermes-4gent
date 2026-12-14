@@ -9,9 +9,10 @@ import { Tip } from '@/components/ui/tooltip'
 import { useImageDownload } from '@/hooks/use-image-download'
 import { useI18n } from '@/i18n'
 import { ExternalLink } from '@/lib/external-link'
-import { type Listing, parseListingSet, specLine } from '@/lib/listing-embed'
+import { isProductSet, type Listing, parseListingSet, specLine } from '@/lib/listing-embed'
 import { cn } from '@/lib/utils'
 
+import { ProductRow } from './product-row'
 import type { RichFenceProps } from './types'
 
 /** The conversation's own type scale, so a card reads at the prose's size. */
@@ -46,6 +47,12 @@ export default function ListingEmbed({ code, streaming }: RichFenceProps) {
     // Nothing valid parsed: the boundary's fallback (the plain code block) is
     // the honest render. Throwing lets RichBoundary do it.
     throw new Error('listing: no renderable listings')
+  }
+
+  // `kind: "product"` on every entry opts into the compact row + detail popup;
+  // anything else keeps the property cards below untouched.
+  if (isProductSet(listings)) {
+    return <ProductRow listings={listings} />
   }
 
   return (
