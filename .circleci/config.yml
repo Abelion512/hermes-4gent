@@ -1,0 +1,193 @@
+# CircleCI mirror of the GitHub Actions Python test lane.
+#
+# Read from the repo, not invented:
+#   .github/workflows/tests.yml          job "test": 6 slices, runs `just test-all`
+#   .github/actions/setup-pm/action.yml  locked toolchain + test environment through PM
+#   justfile                             test-all: scripts/run_tests.sh
+#   scripts/run_tests.sh                 per-file pytest isolation, reads HERMES_TEST_SLICE
+#   scripts/run_tests_parallel.py        partitions from the checkout alone (no planning job)
+#
+# Sharding: GitHub Actions uses a matrix slice [1..6] and passes
+# HERMES_TEST_SLICE=<slice>/6. Here each slice is its own job (test-1 .. test-6),
+# so every shard reports its own status check and a ruleset can require them
+# individually. The partition is computed from the checkout alone, so all six
+# jobs agree without a planning job, the same way upstream does it.
+#
+# Inert by design: every job below ignores all branches, so enabling the
+# CircleCI GitHub app on this repo does not spend free-plan credits (one
+# six-job pipeline costs ~3,900 of the free plan's 30,000 credits/month).
+# Remove the workflow filters only deliberately, with a paid plan in mind.
+
+version: 2.1
+
+executors:
+  python-test:
+    docker:
+      # Bootstrap interpreter only. PM installs the locked CPython from
+      # pm/lock.json (3.14.9 at the time of writing) and the test venv on top.
+      # Not cimg/python:3.13: that image serves Python 3.10.12 through its pyenv
+      # shim, and pm/ imports datetime.UTC (3.11+), so `prepare` dies in 1s.
+      - image: python:3.13-bookworm
+    # Docker large: 4 vCPU / 8 GB. The GitHub ubuntu-24.04 PR runner that this
+    # lane replaces is 4 vCPU / 16 GB, so RAM is the one dimension that is
+    # smaller here; see the note in the PR/description about xlarge.
+    resource_class: large
+    environment:
+      HERMES_HOME: /tmp/pm-home
+      # Same extras the GitHub job installs.
+      PM_EXTRAS: '["all", "anthropic", "bedrock", "mistral", "fal", "modal", "daytona", "vercel", "parallel-web", "keychain"]'
+      HERMES_TEST_FORKSERVER: "1"
+      # PR/push lane on GitHub runs unpooled with 4 workers and a 600 s file cap.
+      HERMES_TEST_POOLED: "0"
+      HERMES_TEST_WORKERS: "4"
+      HERMES_TEST_FILE_TIMEOUT: "600"
+      # Keep the suite offline: a test that reaches a provider must fail, not bill.
+      OPENROUTER_API_KEY: ""
+      OPENAI_API_KEY: ""
+      NOUS_API_KEY: ""
+
+jobs:
+  test-1: &test-job
+    executor: python-test
+    environment:
+      HERMES_TEST_SLICE: "1/6"
+    steps: &test-steps
+      - checkout
+
+      # Key includes the provisioning code, mirroring the GitHub tools cache
+      # (.github/actions/setup-pm/action.yml), so a setup_toolchain or PM
+      # action change re-runs the cold path instead of restoring a store
+      # written by older code. CircleCI checksums are per-file, so the
+      # provisioning inputs are named explicitly rather than as a tree glob.
+      - restore_cache:
+          keys:
+            - pm-home-v1-{{ checksum "pm/lock.json" }}-{{ checksum "uv.lock" }}-{{ checksum "scripts/ci/setup_toolchain.py" }}-{{ checksum ".github/actions/setup-pm/action.yml" }}
+            - pm-home-v1-{{ checksum "pm/lock.json" }}-
+
+      - run:
+          name: Install ripgrep 15.1.0 (pinned binary)
+          command: |
+            set -euo pipefail
+            RG_VERSION=15.1.0
+            RG_SHA256=1c9297be4a084eea7ecaedf93eb03d058d6faae29bbc57ecdaf5063921491599
+            RG_TARBALL=ripgrep-${RG_VERSION}-x86_64-unknown-linux-musl.tar.gz
+            curl -sSfL --proto '=https' --tlsv1.2 --retry 3 --retry-all-errors --retry-delay 5 -o "$RG_TARBALL" \
+              "https://github.com/BurntSushi/ripgrep/releases/download/${RG_VERSION}/${RG_TARBALL}"
+            echo "${RG_SHA256}  ${RG_TARBALL}" | sha256sum -c -
+            tar -xzf "$RG_TARBALL"
+            mkdir -p "$HOME/.local/bin"
+            mv "ripgrep-${RG_VERSION}-x86_64-unknown-linux-musl/rg" "$HOME/.local/bin/rg"
+            rm -rf "$RG_TARBALL" "ripgrep-${RG_VERSION}-x86_64-unknown-linux-musl"
+            printf 'export PATH="%s/.local/bin:$PATH"\n' "$HOME" >> "$BASH_ENV"
+            # $BASH_ENV only applies to later steps, so put it on PATH here too.
+            export PATH="$HOME/.local/bin:$PATH"
+            rg --version
+
+      - run:
+          name: Set up locked Python and test dependencies (mirrors .github/actions/setup-pm)
+          command: |
+            set -euo pipefail
+            # scripts/ci/setup_toolchain.py speaks the GitHub Actions file-command
+            # protocol: it appends exports to $GITHUB_ENV, PATH entries to
+            # $GITHUB_PATH and step outputs to $GITHUB_OUTPUT. Point those at temp
+            # files, then replay them into $BASH_ENV so later steps see exactly
+            # what the composite action exports (HERMES_PYTHON, VIRTUAL_ENV,
+            # PYTHONPATH, PATH with the PM tools and the venv's bin).
+            export GITHUB_ENV=/tmp/gh-env GITHUB_PATH=/tmp/gh-path GITHUB_OUTPUT=/tmp/gh-output
+            : > "$GITHUB_ENV"; : > "$GITHUB_PATH"; : > "$GITHUB_OUTPUT"
+            python3 -S scripts/ci/setup_toolchain.py prepare \
+              --toolchain python --extras "$PM_EXTRAS" --packages pnpm --home "$HERMES_HOME"
+            python3 -S scripts/ci/setup_toolchain.py install \
+              --toolchain python --packages pnpm --home "$HERMES_HOME"
+            python3 -S scripts/ci/setup_toolchain.py dependencies \
+              --toolchain python --extras "$PM_EXTRAS" --home "$HERMES_HOME" --test-environment
+            while IFS= read -r line; do
+              [ -n "$line" ] && printf 'export %s\n' "$line" >> "$BASH_ENV"
+            done < "$GITHUB_ENV"
+            while IFS= read -r dir; do
+              [ -n "$dir" ] && printf 'export PATH="%s:$PATH"\n' "$dir" >> "$BASH_ENV"
+            done < "$GITHUB_PATH"
+
+      - run:
+          name: Check SQLite runs WAL
+          # Same guard as the GitHub job: a WAL-reset-vulnerable interpreter
+          # silently turns the WAL tests into DELETE-mode runs, so fail loudly.
+          command: |
+            set -euo pipefail
+            "$HERMES_PYTHON" -c "import sqlite3, sys, hermes_agent.compat as compat; compat.install(); import sqlite_support as w; v = w.is_sqlite_wal_reset_vulnerable(); print(f'Python {sys.version.split()[0]}, SQLite {sqlite3.sqlite_version}, WAL-reset vulnerable: {v}'); sys.exit(1 if v else 0)"
+
+      - run:
+          name: Run tests (one slice per job)
+          no_output_timeout: 30m
+          command: |
+            set -euo pipefail
+            echo "job ${CIRCLE_JOB} -> slice ${HERMES_TEST_SLICE}"
+            # tee so a failing shard leaves a readable report: the UI log viewer is a canvas
+            # and the API exposes no job log, so the artifact is the only way back to the
+            # failing test names.
+            just test-all 2>&1 | tee /tmp/tests.log
+
+      - store_artifacts:
+          path: /tmp/tests.log
+          when: always
+
+      - save_cache:
+          # Every shard saves the same immutable key; the content is the PM
+          # toolchain store plus the uv download cache, so whichever finishes
+          # first wins and the next pipeline restores it.
+          key: pm-home-v1-{{ checksum "pm/lock.json" }}-{{ checksum "uv.lock" }}-{{ checksum "scripts/ci/setup_toolchain.py" }}-{{ checksum ".github/actions/setup-pm/action.yml" }}
+          paths:
+            - /tmp/pm-home
+
+  test-2:
+    <<: *test-job
+    environment:
+      HERMES_TEST_SLICE: "2/6"
+
+  test-3:
+    <<: *test-job
+    environment:
+      HERMES_TEST_SLICE: "3/6"
+
+  test-4:
+    <<: *test-job
+    environment:
+      HERMES_TEST_SLICE: "4/6"
+
+  test-5:
+    <<: *test-job
+    environment:
+      HERMES_TEST_SLICE: "5/6"
+
+  test-6:
+    <<: *test-job
+    environment:
+      HERMES_TEST_SLICE: "6/6"
+
+workflows:
+  python-tests:
+    jobs:
+      - test-1:
+          filters:
+            branches:
+              ignore: /.*/
+      - test-2:
+          filters:
+            branches:
+              ignore: /.*/
+      - test-3:
+          filters:
+            branches:
+              ignore: /.*/
+      - test-4:
+          filters:
+            branches:
+              ignore: /.*/
+      - test-5:
+          filters:
+            branches:
+              ignore: /.*/
+      - test-6:
+          filters:
+            branches:
+              ignore: /.*/
