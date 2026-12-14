@@ -100,6 +100,11 @@ def pkce_app(monkeypatch, tmp_path, request):
         account_card={"name": "Router PKCE", "flow": "pkce"},
         start_pkce_login=start_pkce,
     ))
+    # The router resolves /start through provider_catalog(), which caches its descriptors: drop the
+    # cache so the provider registered above is visible in every test of this file, not just the
+    # first one that happens to build it.
+    from hermes_cli.provider_catalog import invalidate_provider_catalog_cache
+    invalidate_provider_catalog_cache()
     request.addfinalizer(lambda: (
         providers._REGISTRY.pop(provider_name, None),
         hermes_cli.auth.PROVIDER_REGISTRY.pop(provider_name, None),
