@@ -1,0 +1,192 @@
+// @vitest-environment jsdom
+import { AssistantRuntimeProvider, type ThreadMessage, useExternalStoreRuntime } from '@assistant-ui/react'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { atom } from 'nanostores'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import type * as SessionsModule from '@/api/sessions'
+import { type SessionView, SessionViewProvider } from '@/app/chat/session-view'
+import { createdAt, stubThreadEnvironment } from '@/components/assistant-ui/test-utils'
+import { __resetReasoningDisclosureMemoryForTests } from '@/components/assistant-ui/thread/reasoning-disclosure-memory'
+import { clearReasoningExpansions } from '@/store/reasoning-expansion'
+
+import { Thread } from '.'
+
+vi.mock('@/api/sessions', async importOriginal => ({
+  ...(await importOriginal<typeof SessionsModule>()),
+  getSessionMessage: vi.fn()
+}))
+
+const sessions = await import('@/api/sessions')
+const getSessionMessage = vi.mocked(sessions.getSessionMessage)
+
+const SESSION_ID = 'sess-reasoning'
+const ROW_ID = 42
+
+stubThreadEnvironment()
+
+function view(sessionId: string): SessionView {
+  return {
+    $awaitingResponse: atom(false),
+    $busy: atom(false),
+    $cwd: atom(''),
+    $fast: atom(false),
+    $lastVisibleIsUser: atom(false),
+    $messages: atom([]),
+    $messagesEmpty: atom(false),
+    $model: atom(''),
+    $provider: atom(''),
+    $reasoningEffort: atom(''),
+    $reasoningEffortPending: atom(false),
+    $reasoningEffortWire: atom(''),
+    $runtimeId: atom(sessionId),
+    $storedId: atom(sessionId),
+    $transcriptStoredId: atom(sessionId),
+    $turnStartedAt: atom(null),
+    kind: 'primary'
+  } as SessionView
+}
+
+function Harness({ onDemand, text }: { onDemand: boolean; text?: string }) {
+  const message = {
+    id: 'assistant-reasoning-1',
+    role: 'assistant',
+    // The runtime reads `metadata.unstable_state` off the newest assistant message, so every
+    // assistant fixture carries it — the transcript's own messages always do.
+    metadata: {},
+    content: [
+      {
+        type: 'reasoning',
+        text: text ?? '',
+        ...(onDemand ? { reasoningOnDemand: true, sourceRowId: ROW_ID } : {})
+      },
+      { type: 'text', text: 'The answer.' }
+    ],
+    createdAt,
+    status: { type: 'complete' }
+  } as unknown as ThreadMessage
+
+  const runtime = useExternalStoreRuntime<ThreadMessage>({
+    isRunning: false,
+    messages: [message],
+    onNew: async () => {}
+  })
+
+  return (
+    <SessionViewProvider value={view(SESSION_ID)}>
+      <AssistantRuntimeProvider runtime={runtime}>
+        <Thread />
+      </AssistantRuntimeProvider>
+    </SessionViewProvider>
+  )
+}
+
+/** The Thinking block's header toggle. */
+function thinkingToggle(container: HTMLElement): HTMLElement {
+  const toggle = container.querySelector('[data-slot="disclosure-row-toggle"]')
+
+  if (!toggle) {
+    throw new Error('the Thinking block did not render a toggle')
+  }
+
+  return toggle as HTMLElement
+}
+
+const thinkingOpen = (container: HTMLElement) => thinkingToggle(container).getAttribute('aria-expanded') === 'true'
+
+/** Open the Thinking disclosure the way a reader does: its header row. */
+function openThinking(container: HTMLElement) {
+  if (!thinkingOpen(container)) {
+    fireEvent.click(thinkingToggle(container))
+  }
+}
+
+const settle = () => act(async () => new Promise(resolve => setTimeout(resolve, 0)))
+
+beforeEach(() => {
+  getSessionMessage.mockReset()
+  clearReasoningExpansions()
+  // A block remembers whether the reader had it open, keyed by message id: without this a previous
+  // test's open/closed state decides what the first click does here.
+  __resetReasoningDisclosureMemoryForTests()
+})
+
+afterEach(() => {
+  cleanup()
+  clearReasoningExpansions()
+})
+
+describe('Thinking block on demand', () => {
+  it('renders the block for a row whose reasoning the page left out', () => {
+    const { container } = render(<Harness onDemand />)
+
+    expect(container.querySelector('[data-slot="aui_thinking-disclosure"]')).toBeTruthy()
+    expect(getSessionMessage).not.toHaveBeenCalled()
+  })
+
+  it('fetches that one row when the reader opens the block, and shows the thought', async () => {
+    getSessionMessage.mockResolvedValue({
+      message: { content: 'answer', reasoning: 'The lock, then the retry budget.', role: 'assistant' }
+    })
+
+    const { container } = render(<Harness onDemand />)
+    openThinking(container)
+    await settle()
+
+    expect(getSessionMessage).toHaveBeenCalledTimes(1)
+    expect(getSessionMessage.mock.calls[0]?.slice(0, 2)).toEqual([SESSION_ID, ROW_ID])
+    expect(container.querySelector('[data-slot="aui_reasoning-text"]')?.textContent).toContain(
+      'The lock, then the retry budget.'
+    )
+  })
+
+  it('keeps the block when the fetch fails, and offers a retry', async () => {
+    getSessionMessage.mockRejectedValueOnce(new Error('Request timed out after 30000ms'))
+
+    const { container } = render(<Harness onDemand />)
+    openThinking(container)
+    await settle()
+
+    expect(container.querySelector('[data-slot="aui_thinking-disclosure"]')).toBeTruthy()
+    expect(container.querySelector('[data-slot="aui_reasoning-error"]')).toBeTruthy()
+
+    getSessionMessage.mockResolvedValueOnce({ message: { content: '', reasoning: 'Second try.', role: 'assistant' } })
+    fireEvent.click(container.querySelector('[data-slot="aui_reasoning-retry"]') as HTMLElement)
+    await settle()
+
+    expect(container.querySelector('[data-slot="aui_reasoning-text"]')?.textContent).toContain('Second try.')
+  })
+
+  it('never fetches for a row whose reasoning the page already carries', () => {
+    const { container } = render(<Harness onDemand={false} text="Visible thought." />)
+
+    expect(container.querySelector('[data-slot="aui_thinking-disclosure"]')).toBeTruthy()
+    expect(getSessionMessage).not.toHaveBeenCalled()
+  })
+
+  it('makes one request when the block is opened, closed and opened again', async () => {
+    let resolve: (value: unknown) => void = () => undefined
+    getSessionMessage.mockReturnValue(new Promise(resolveOnce => (resolve = resolveOnce)))
+
+    const { container } = render(<Harness onDemand />)
+
+    // Open, close, open again while the first request is still in flight.
+    openThinking(container)
+    fireEvent.click(thinkingToggle(container))
+    fireEvent.click(thinkingToggle(container))
+
+    expect(thinkingOpen(container)).toBe(true)
+    expect(getSessionMessage).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      resolve({ message: { content: '', reasoning: 'One thought.', role: 'assistant' } })
+    })
+    await settle()
+
+    openThinking(container)
+    await settle()
+
+    expect(getSessionMessage).toHaveBeenCalledTimes(1)
+    expect(container.querySelector('[data-slot="aui_reasoning-text"]')?.textContent).toContain('One thought.')
+  })
+})
