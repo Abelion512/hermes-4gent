@@ -199,6 +199,9 @@ def _assess_parked_branch_switch(git_cmd: list[str], cwd: Path, current_branch: 
     # (explicit mode also defeats a user ``status.showUntrackedFiles`` config):
     # the stash scan that follows leaves non-colliding files in place and
     # stashes colliding ones, exactly as on the target branch.
+    # Fork exception: their scan is unscoped (untracked_targets=() in
+    # _prepare_checkout_for_update, because the upstream-sync ref is fetched only
+    # later), so on a fork every untracked file rides the autostash.
     tracked = _git_run(
         git_cmd, ["status", "--porcelain", "--untracked-files=no"], cwd)
     if tracked.returncode != 0:

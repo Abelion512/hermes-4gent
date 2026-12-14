@@ -2309,8 +2309,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "non_interactive_local_changes": "stash",
         # If the checkout is parked on a feature branch and the tracked tree is clean, switch to
         # the update target (commits stay on the branch; a loud notice names it) so non-interactive
-        # updates keep working; untracked files alone ride the autostash instead of blocking.
-        # A DIRTY tracked tree blocks the switch and the update is SKIPPED; False = never auto-switch.
+        # updates keep working; untracked files alone no longer block — on non-fork installs only
+        # colliding ones ride the autostash (all of them on forks, whose scan is unscoped). A DIRTY tracked tree blocks the switch and the update is SKIPPED; False = never auto-switch.
         "auto_switch_parked_branch": True,
         # Clean parked branch with unmerged commits: switch = move to the update target, commits
         # stay on the branch (never conflicts). update_in_place = for a maintained custom branch:

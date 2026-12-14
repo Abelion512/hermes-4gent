@@ -517,6 +517,87 @@ def test_update_proceeds_on_parked_branch_with_only_untracked_files(
     assert (repo_pair / "scratch.py").read_text(encoding="utf-8") == "wip\n"
 
 
+def test_update_proceeds_on_parked_branch_with_colliding_untracked_file(
+    repo_pair, monkeypatch, capsys
+):
+    """Parked branch + untracked file the update target also contains:
+    the colliding file rides the autostash (same as on main), the upstream
+    version lands, and the user's bytes survive in the retained stash."""
+    (repo_pair / "b.txt").write_text("mine\n", encoding="utf-8")  # vs origin/main "three\n"
+    _patch_update_flow(monkeypatch, repo_pair)  # _is_fork=False
+
+    class _StopFlow(Exception):
+        pass
+
+    monkeypatch.setattr(
+        update_cmd,
+        "_complete_source_update",
+        lambda *a, **k: (_ for _ in ()).throw(_StopFlow()),
+    )
+    args = SimpleNamespace(branch=None, yes=False, force=False, force_venv=False)
+
+    with pytest.raises(_StopFlow):
+        hermes_main.cmd_update(args)
+
+    out = capsys.readouterr().out
+    assert "CODE UPDATE SKIPPED" not in out
+    assert (
+        _git(repo_pair, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+        == "main"
+    )
+    assert (
+        _git(repo_pair, "rev-parse", "HEAD").stdout.strip()
+        == _git(repo_pair, "rev-parse", "origin/main").stdout.strip()
+    )
+    assert (repo_pair / "b.txt").read_text(encoding="utf-8") == "three\n"  # upstream landed
+    stash_sha = _git(repo_pair, "stash", "list", "--format=%H").stdout.splitlines()[0]
+    assert _git(repo_pair, "show", f"{stash_sha}^3:b.txt").stdout == "mine\n"  # user bytes survive, parked
+    assert "b.txt" in out and "NOT dropped" in out
+
+
+def test_update_proceeds_on_parked_branch_with_colliding_untracked_file_on_fork(
+    repo_pair, monkeypatch, capsys
+):
+    """Fork variant: the untracked scan is unscoped (the upstream-sync target
+    is fetched only later), so every untracked file rides the autostash —
+    non-colliding ``scratch.py`` is stashed and restored, colliding ``b.txt``
+    lands from upstream with the user's bytes parked in the retained stash."""
+    (repo_pair / "scratch.py").write_text("wip\n", encoding="utf-8")
+    (repo_pair / "b.txt").write_text("mine\n", encoding="utf-8")
+    _patch_update_flow(monkeypatch, repo_pair)
+    monkeypatch.setattr(update_cmd, "_is_fork", lambda *a, **k: True)
+
+    class _StopFlow(Exception):
+        pass
+
+    monkeypatch.setattr(
+        update_cmd,
+        "_complete_source_update",
+        lambda *a, **k: (_ for _ in ()).throw(_StopFlow()),
+    )
+    args = SimpleNamespace(branch=None, yes=False, force=False, force_venv=False)
+
+    with pytest.raises(_StopFlow):
+        hermes_main.cmd_update(args)
+
+    out = capsys.readouterr().out
+    assert "CODE UPDATE SKIPPED" not in out
+    assert (
+        _git(repo_pair, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+        == "main"
+    )
+    assert (
+        _git(repo_pair, "rev-parse", "HEAD").stdout.strip()
+        == _git(repo_pair, "rev-parse", "origin/main").stdout.strip()
+    )
+    assert "Leaving" not in out  # no leave-list: nothing was left in place
+    assert (repo_pair / "scratch.py").read_text(encoding="utf-8") == "wip\n"
+    assert (repo_pair / "b.txt").read_text(encoding="utf-8") == "three\n"
+    stash_sha = _git(repo_pair, "stash", "list", "--format=%H").stdout.splitlines()[0]
+    assert _git(repo_pair, "show", f"{stash_sha}^3:b.txt").stdout == "mine\n"
+    assert "NOT dropped" in out
+
+
 def test_update_switches_unmerged_parked_branch_with_kept_notice(
     repo_pair, monkeypatch, capsys
 ):
