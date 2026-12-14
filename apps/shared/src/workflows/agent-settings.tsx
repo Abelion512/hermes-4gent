@@ -1,5 +1,5 @@
-import { useQuery } from '@tanstack/react-query'
 import type { ModelOptionsResult } from '@hermes/shared'
+import { useQuery } from '@tanstack/react-query'
 
 import { ExpandableEditor } from './expandable-editor'
 import { useWorkflowHost } from './host'
@@ -44,20 +44,20 @@ export function AgentSettings({ config, change, connection, owner, busy, save, s
 
   return <>
     <div className="workflows-field"><span>Hermes profile</span>
-      <Select label="Hermes profile" value={target} options={names.map(name => ({ value: name, label: name }))}
-        change={profile => change({ ...config, profile, model: undefined, provider: undefined })} />
+      <Select change={profile => change({ ...config, profile, model: undefined, provider: undefined })} label="Hermes profile" options={names.map(name => ({ value: name, label: name }))}
+        value={target} />
     </div>
     <div className="workflows-field"><span>Model</span>
-      <Select label="Model" value={current} options={modelOptions} change={value => {
+      <Select change={value => {
         const [provider, model] = value ? JSON.parse(value) as [string, string] : []
         change({ ...config, model, provider })
-      }} />
+      }} label="Model" options={modelOptions} value={current} />
     </div>
     {catalog.isPending && <small role="status">Loading models…</small>}
     {catalog.error && <p role="alert">{catalog.error.message}</p>}
-    <ExpandableEditor label="Prompt editor" title={config.title || 'Prompt editor'} controls={<span>Prompt</span>}>
-      <CodeEditor key={sourceRevision} ariaLabel="Prompt" autoFocus={false} framed filePath="prompt.md"
-        initialValue={config.prompt ?? ''} disabled={busy}
+    <ExpandableEditor controls={<span>Prompt</span>} label="Prompt editor" title={config.title || 'Prompt editor'}>
+      <CodeEditor ariaLabel="Prompt" autoFocus={false} disabled={busy} filePath="prompt.md" framed
+        initialValue={config.prompt ?? ''} key={sourceRevision}
         onChange={prompt => change({ ...config, prompt })} onSave={busy ? undefined : save} />
     </ExpandableEditor>
   </>

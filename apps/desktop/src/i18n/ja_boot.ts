@@ -12,6 +12,7 @@ export const jaBoot = {
       loadingSettings: 'Hermes の設定を読み込み中',
       loadingSessions: '最近のセッションを読み込み中',
       retryingRemoteBackend: 'リモート Hermes バックエンドに再接続中…',
+      waitingForGateway: attempt => `ゲートウェイを待っています…（試行 ${attempt}）`,
       startingDesktopConnection: 'デスクトップ接続を開始中',
       startingHermesDesktop: 'Hermes Desktop を起動中…'
     },

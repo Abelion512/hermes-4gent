@@ -1,4 +1,4 @@
-import { createContext, type ComponentProps, type ComponentType, type ReactNode, useContext } from 'react'
+import { type ComponentProps, type ComponentType, createContext, type ReactNode, useContext } from 'react'
 
 export type WorkflowMethod = 'GET' | 'PUT' | 'POST' | 'DELETE'
 export type WorkflowRequest = <T>(suffix: string, method?: WorkflowMethod, body?: unknown) => Promise<T>
@@ -43,6 +43,6 @@ export const WorkflowHostProvider = HostContext.Provider
 /** Bind the shared editor to the active browser or Desktop owner and shell controls. */
 export function useWorkflowHost(): WorkflowHost {
   const host = useContext(HostContext)
-  if (!host) throw new Error('Workflow editor host is unavailable')
+  if (!host) {throw new Error('Workflow editor host is unavailable')}
   return host
 }

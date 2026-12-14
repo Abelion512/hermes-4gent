@@ -33,6 +33,16 @@ export default defineConfig(
         }
       },
       {
+        // First-party bundled adapter (defaultEnabled: false) that supplies the
+        // WorkflowHost implementation to the shared workflows editor; its plugin
+        // entry must live under src/plugins/workflows/ for the glob loader
+        // (src/contrib/plugins.ts), and the shared editor + desktop UI endpoints
+        // it adapts (@hermes/shared/workflows/*, @/components/ui/*, hermesApi) are
+        // exactly what it wires together. All other plugins remain fenced.
+        files: ['src/plugins/workflows/**/*.{ts,tsx}'],
+        rules: { 'no-restricted-imports': 'off' }
+      },
+      {
         // Redesign-only markup (mixed files with a classic branch are not judged yet).
         files: [
           'src/app/redesign/**/*.tsx',

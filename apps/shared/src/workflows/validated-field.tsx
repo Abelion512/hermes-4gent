@@ -46,15 +46,15 @@ export function ValidatedField({ label, value, validate, commit, type = 'text', 
   }
 
   return <label>{label}
-    <Input aria-invalid={error !== null} max={max} min={min} placeholder={placeholder} spellCheck={spellCheck} type={type} value={draft}
-      onBlur={commitDraft}
-      onChange={event => setDraft(event.target.value)}
-      onKeyDown={event => {
+    <Input aria-invalid={error !== null} max={max} min={min} onBlur={commitDraft} onChange={event => setDraft(event.target.value)} onKeyDown={event => {
         if (event.key === 'Enter') {
           event.preventDefault()
           commitDraft()
         }
-      }} />
+      }} placeholder={placeholder}
+      spellCheck={spellCheck}
+      type={type}
+      value={draft} />
     {error !== null && <small role="alert">{error}</small>}
   </label>
 }

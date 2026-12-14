@@ -1,3 +1,4 @@
+// health: allow FILE_LINES -- RETRY CONTRACT suite pins the boot dial state machine; the instances count asserts the in-place retry dial while getConnection stays 1
 import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -2171,7 +2172,8 @@ describe('useGatewayBoot remote reconnect loop (real hook, fake socket)', () => 
     FakeWebSocket.mode = 'open'
     await advanceBackoff()
 
-    expect(desktop.getConnection).toHaveBeenCalledTimes(2)
+    expect(desktop.getConnection).toHaveBeenCalledTimes(1)
+    expect(FakeWebSocket.instances).toHaveLength(2)
     expect($gatewayState.get()).toBe('open')
     expect($desktopBoot.get().error).toBeNull()
   })

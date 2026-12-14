@@ -3,13 +3,12 @@ import { bracketMatching, indentOnInput, LanguageDescription } from '@codemirror
 import { languages } from '@codemirror/language-data'
 import { Compartment, EditorState } from '@codemirror/state'
 import { Decoration, drawSelection, EditorView, keymap, lineNumbers } from '@codemirror/view'
+import { githubEditorTheme } from '@hermes/shared/code-editor-theme'
 import { type RefObject, useEffect, useRef } from 'react'
 
 import { tryFormatJson } from '@/lib/json-format'
 import { cn } from '@/lib/utils'
 import { useTheme } from '@/themes/context'
-
-import { githubEditorTheme } from '@hermes/shared/code-editor-theme'
 
 type FormatOutcome = { ok: true } | { ok: false; error: string }
 
@@ -317,7 +316,7 @@ export function CodeEditor({
 
     // Focus on mount so entering edit mode (button or double-click) lands the
     // caret in the buffer ready to type, no extra click required.
-    if (autoFocus) view.focus()
+    if (autoFocus) {view.focus()}
 
     return () => {
       view.destroy()

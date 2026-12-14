@@ -187,6 +187,7 @@ export const zhOverrides = {
       loadingSettings: '正在加载 Hermes 设置',
       loadingSessions: '正在加载最近会话',
       retryingRemoteBackend: '正在重新连接远程 Hermes 后端…',
+      waitingForGateway: attempt => `仍在等待网关…（第 ${attempt} 次尝试）`,
       startingDesktopConnection: '正在启动桌面连接',
       startingHermesDesktop: '正在启动 Hermes 桌面版…'
     },

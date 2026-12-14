@@ -43,8 +43,20 @@ const BACKGROUND_READ_PATHS: ReadonlySet<string> = new Set([
   '/api/ui-preferences'
 ])
 
-/** A read the app makes for itself: no user is waiting on this one. */
-export function isBackgroundRead(request: { passive?: boolean; path: string }): boolean {
+/**
+ * A read the app makes for itself: no user is waiting on this one. A foreground read is the
+ * user's own (a pick re-reading the profile list): it is never background, so it neither joins
+ * a shared in-flight read (which may predate the change it must see) nor queues for a slot.
+ */
+export function isBackgroundRead(request: {
+  passive?: boolean
+  path: string
+  priority?: 'foreground'
+}): boolean {
+  if (request.priority === 'foreground') {
+    return false
+  }
+
   if (request.passive) {
     return true
   }
@@ -109,6 +121,9 @@ export function waitForBootDial(request: { path: string }): null | Promise<void>
 let active = 0
 const waiting: Array<() => void> = []
 const shared = new Map<string, Promise<unknown>>()
+// Bumped by every reset: reads from before a reset release into the void instead of
+// decrementing the new generation's counter (or handing their slot to a new waiter).
+let generation = 0
 
 function acquire(): null | Promise<void> {
   if (active < BACKGROUND_CONCURRENCY) {
@@ -144,6 +159,7 @@ export async function runRead<T>(background: boolean, task: () => Promise<T>): P
     return task()
   }
 
+  const readGeneration = generation
   const slot = acquire()
 
   if (slot) {
@@ -153,7 +169,11 @@ export async function runRead<T>(background: boolean, task: () => Promise<T>): P
   try {
     return await task()
   } finally {
-    release()
+    // A reset while this read was queued or in flight already zeroed the counters and
+    // drained the queue; releasing here would corrupt the new generation's budget.
+    if (readGeneration === generation) {
+      release()
+    }
   }
 }
 
@@ -185,9 +205,18 @@ export function backgroundReadState(): { active: number; queued: number } {
   return { active, queued: waiting.length }
 }
 
-/** Drop the budget's state (tests). */
+/**
+ * Drop the budget's state (tests). Safe to call with reads in flight: queued waiters are
+ * resolved (their reads proceed) instead of being orphaned forever, and the generation
+ * bump makes every pre-reset read's release a no-op for the new counters.
+ */
 export function resetReadPriority(): void {
+  generation += 1
   active = 0
-  waiting.length = 0
+  const drained = waiting.splice(0)
   shared.clear()
+
+  for (const resolve of drained) {
+    resolve()
+  }
 }

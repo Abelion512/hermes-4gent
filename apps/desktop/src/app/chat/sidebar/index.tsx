@@ -142,7 +142,6 @@ import { type NewSessionSplitHandler, startNewSessionDrag } from '../new-session
 import { SidebarSectionAddButton } from './chrome'
 import { SidebarConversationSections, summarizeMessagingSections } from './conversation-sections'
 import { SidebarFilterMenu } from './filter-menu'
-import { isWorkflowSession, recentsSpace } from './workflow-sessions'
 import { useGatewaySessionGroups } from './gateway-group-model'
 import { SidebarLoadMoreRow } from './load-more-row'
 import { navItemActive, NavItemTrailing, useSidebarNavItems } from './nav-items'
@@ -187,6 +186,7 @@ import { CONTEXT_SPLIT_KIT, SplitSubmenu } from './split-submenu'
 import { useEnteredProjectSessions } from './use-entered-project-sessions'
 import { useServerSessionSearch } from './use-server-session-search'
 import { mergeWithProjectShelf, useClassicMessagingFilter } from './use-sidebar-messaging'
+import { isWorkflowSession, recentsSpace } from './workflow-sessions'
 
 export { searchResultToSession, stripFtsMarkers } from './search-result-to-session'
 

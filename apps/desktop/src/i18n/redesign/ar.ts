@@ -25,6 +25,7 @@ export const arRedesign: RedesignOverlay = {
   boot: {
     steps: {
       connectingGateway: 'جار الاتصال بالجهاز',
+      waitingForGateway: attempt => `ما زلنا ننتظر الجهاز… (المحاولة ${attempt})`,
       loadingSessions: 'جار تحميل المحادثات الأخيرة'
     },
     errors: {

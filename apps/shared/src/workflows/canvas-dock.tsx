@@ -1,7 +1,7 @@
 import type { ComponentProps } from 'react'
 
-import { useWorkflowHost } from './host'
 import type { HistoryCommands } from './draft-history'
+import { useWorkflowHost } from './host'
 import { KIND_LABEL, type StepKind } from './model'
 
 export const STEP_DRAG_TYPE = 'application/x-hermes-workflow-step'
@@ -28,8 +28,8 @@ interface CanvasIconProps extends ComponentProps<'button'> {
 function CanvasIcon({ icon, label, tip = label, flip, ...button }: CanvasIconProps) {
   const { Button, Icon, Tip } = useWorkflowHost()
   return <Tip label={tip}>
-    <Button {...button} type="button" aria-label={label} icon>
-      <Icon name={icon} size="1.05rem" className={flip ? 'workflows-flip-icon' : undefined} />
+    <Button {...button} aria-label={label} icon type="button">
+      <Icon className={flip ? 'workflows-flip-icon' : undefined} name={icon} size="1.05rem" />
     </Button>
   </Tip>
 }
@@ -43,19 +43,19 @@ interface CanvasDockProps {
 
 /** Offer step creation by click, keyboard, or drag, followed by graph-editing actions. */
 export function CanvasDock({ add, format, full, history }: CanvasDockProps) {
-  return <div className="workflows-dock" role="toolbar" aria-label="Canvas tools">
-    {STEP_TYPES.map(kind => <CanvasIcon key={kind} icon={STEP_ICON[kind]} label={`Add ${KIND_LABEL[kind]} step`}
-      tip={KIND_LABEL[kind]} disabled={full} draggable={!full} onClick={() => add(kind)}
-      onDragStart={event => {
+  return <div aria-label="Canvas tools" className="workflows-dock" role="toolbar">
+    {STEP_TYPES.map(kind => <CanvasIcon disabled={full} draggable={!full} icon={STEP_ICON[kind]}
+      key={kind} label={`Add ${KIND_LABEL[kind]} step`} onClick={() => add(kind)} onDragStart={event => {
         event.dataTransfer.setData(STEP_DRAG_TYPE, kind)
         event.dataTransfer.effectAllowed = 'copy'
-      }} />)}
-    <span className="workflows-dock-rule" aria-hidden="true" />
-    <CanvasIcon icon="layout" label="Format" tip="Format workflow" onClick={format} />
-    <CanvasIcon icon="redo" flip label="Undo" tip="Undo (Ctrl/Cmd+Z)" aria-keyshortcuts="Control+Z Meta+Z"
-      disabled={!history.canUndo} onClick={history.undo} />
-    <CanvasIcon icon="redo" label="Redo" tip="Redo (Ctrl/Cmd+Shift+Z)" aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y"
-      disabled={!history.canRedo} onClick={history.redo} />
+      }}
+      tip={KIND_LABEL[kind]} />)}
+    <span aria-hidden="true" className="workflows-dock-rule" />
+    <CanvasIcon icon="layout" label="Format" onClick={format} tip="Format workflow" />
+    <CanvasIcon aria-keyshortcuts="Control+Z Meta+Z" disabled={!history.canUndo} flip icon="redo" label="Undo"
+      onClick={history.undo} tip="Undo (Ctrl/Cmd+Z)" />
+    <CanvasIcon aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y" disabled={!history.canRedo} icon="redo" label="Redo"
+      onClick={history.redo} tip="Redo (Ctrl/Cmd+Shift+Z)" />
   </div>
 }
 
@@ -69,10 +69,10 @@ interface CanvasNavigationProps {
 
 /** Keep the current zoom and framing commands visible without obstructing the editor. */
 export function CanvasNavigation({ zoom, min, max, magnify, fit }: CanvasNavigationProps) {
-  return <div className="workflows-navigation" role="toolbar" aria-label="Canvas navigation">
-    <CanvasIcon icon="zoom-out" label="Zoom out" tip="Zoom out (−)" disabled={zoom <= min} onClick={() => magnify(-1)} />
+  return <div aria-label="Canvas navigation" className="workflows-navigation" role="toolbar">
+    <CanvasIcon disabled={zoom <= min} icon="zoom-out" label="Zoom out" onClick={() => magnify(-1)} tip="Zoom out (−)" />
     <output aria-label="Canvas zoom">{Math.round(zoom * 100)}%</output>
-    <CanvasIcon icon="zoom-in" label="Zoom in" tip="Zoom in (+)" disabled={zoom >= max} onClick={() => magnify(1)} />
-    <CanvasIcon icon="screen-full" label="Fit to view" tip="Fit to view (0)" onClick={fit} />
+    <CanvasIcon disabled={zoom >= max} icon="zoom-in" label="Zoom in" onClick={() => magnify(1)} tip="Zoom in (+)" />
+    <CanvasIcon icon="screen-full" label="Fit to view" onClick={fit} tip="Fit to view (0)" />
   </div>
 }

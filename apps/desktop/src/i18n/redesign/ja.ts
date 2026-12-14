@@ -24,6 +24,7 @@ export const jaRedesign: RedesignOverlay = {
   boot: {
     steps: {
       connectingGateway: 'マシンに接続中',
+      waitingForGateway: attempt => `マシンを待っています…（試行 ${attempt}）`,
       loadingSessions: '最近のチャットを読み込み中'
     },
     errors: {

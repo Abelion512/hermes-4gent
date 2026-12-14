@@ -24,6 +24,7 @@ export const zhRedesign: RedesignOverlay = {
   boot: {
     steps: {
       connectingGateway: '正在连接机器',
+      waitingForGateway: attempt => `仍在等待机器…（第 ${attempt} 次尝试）`,
       loadingSessions: '正在加载最近对话'
     },
     errors: {

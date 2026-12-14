@@ -1,17 +1,17 @@
 import { syntaxTree } from '@codemirror/language'
 import { EditorView } from '@codemirror/view'
+import type { Run, Workflow } from '@hermes/shared/workflows/model'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 
-import type { Run, Workflow } from '@hermes/shared/workflows/model'
-
+import type * as ApiClient from '@/api/client'
 import { stubMenuDomApis } from '@/test/jsdom'
 
 import { WorkflowPage } from './page'
 
 const { request } = vi.hoisted(() => ({ request: vi.fn() }))
-vi.mock('@/api/client', async importOriginal => ({ ...(await importOriginal<typeof import('@/api/client')>()), hermesApi: request }))
+vi.mock('@/api/client', async importOriginal => ({ ...(await importOriginal<typeof ApiClient>()), hermesApi: request }))
 
 stubMenuDomApis()
 
@@ -29,7 +29,7 @@ it('tests an unsaved graph through the selected approval, then saves it', async 
   request.mockImplementation(async ({ path, method, body }) => {
     const route = path.split('?')[0]
     if (route === '/api/workflows') {
-      if (method === 'PUT') saved = body
+      if (method === 'PUT') {saved = body}
       return method === 'PUT' ? saved : saved ? [saved] : []
     }
     if (method === 'POST' && route.endsWith('/test-runs')) {
@@ -47,7 +47,7 @@ it('tests an unsaved graph through the selected approval, then saves it', async 
     }
     return route.endsWith('/runs') ? (state ? [state] : []) : state
   })
-  const view = render(<QueryClientProvider client={query}><WorkflowPage profile="career" connection="local" /></QueryClientProvider>)
+  const view = render(<QueryClientProvider client={query}><WorkflowPage connection="local" profile="career" /></QueryClientProvider>)
   try {
     fireEvent.click(screen.getByRole('button', { name: 'New workflow' }))
     fireEvent.change(screen.getByLabelText('Workflow name'), { target: { value: 'Daily intake' } })
@@ -99,10 +99,10 @@ it('offers captured upstream fields in If and Switch without selecting the run i
     payload: { kind: 'job' }, nodes: { enrich: { status: 'done', output: { isApplication: true } } } }
   request.mockImplementation(async ({ path }) => {
     const route = path.split('?')[0]
-    if (route === '/api/workflows') return [graph]
+    if (route === '/api/workflows') {return [graph]}
     return route.endsWith(`/${run.id}`) ? run : [run]
   })
-  const view = render(<QueryClientProvider client={query}><WorkflowPage profile="career" connection="local" /></QueryClientProvider>)
+  const view = render(<QueryClientProvider client={query}><WorkflowPage connection="local" profile="career" /></QueryClientProvider>)
   try {
     await chooseOption('Saved workflows', 'Example workflow')
     fireEvent.click(screen.getByRole('button', { name: /Filter\s*If/i }))
@@ -134,7 +134,7 @@ it('offers keyboard undo and redo while leaving focused text fields to native ed
     { id: 'wait', kind: 'wait', config: { seconds: 1 }, position: { x: 440, y: 720 } }
   ], edges: [{ source: 'trigger', target: 'wait', sourceHandle: 'out' }] } }
   request.mockImplementation(async ({ path }) => path.split('?')[0] === '/api/workflows' ? [graph] : [])
-  const view = render(<QueryClientProvider client={query}><WorkflowPage profile="career" connection="local" /></QueryClientProvider>)
+  const view = render(<QueryClientProvider client={query}><WorkflowPage connection="local" profile="career" /></QueryClientProvider>)
   try {
     await chooseOption('Saved workflows', 'Layout workflow')
     const canvas = screen.getByLabelText('Workflow canvas')
@@ -171,13 +171,13 @@ it('configures triggers from their nodes and starts a test at the requested entr
   request.mockImplementation(async ({ path, method, body }) => {
     const route = path.split('?')[0]
     if (route === '/api/workflows') {
-      if (method === 'PUT') saved = body
+      if (method === 'PUT') {saved = body}
       return method === 'PUT' ? saved : saved ? [saved] : []
     }
-    if (route.includes('/schedule/')) return null
+    if (route.includes('/schedule/')) {return null}
     return route.endsWith('/test-runs') ? { id: 'test-run' } : []
   })
-  const view = render(<QueryClientProvider client={query}><WorkflowPage profile="career" connection="local" /></QueryClientProvider>)
+  const view = render(<QueryClientProvider client={query}><WorkflowPage connection="local" profile="career" /></QueryClientProvider>)
   try {
     fireEvent.click(screen.getByRole('button', { name: 'New workflow' }))
     fireEvent.click(screen.getByRole('button', { name: 'Add Schedule trigger step' }))
@@ -231,10 +231,10 @@ it('distinguishes the archived and cancelled items of a loop in run history', as
     } }] } } }
   request.mockImplementation(async ({ path }) => {
     const route = path.split('?')[0]
-    if (route === '/api/workflows') return [graph]
+    if (route === '/api/workflows') {return [graph]}
     return route.endsWith(`/runs/${run.id}`) ? run : [run]
   })
-  const view = render(<QueryClientProvider client={query}><WorkflowPage profile="career" connection="local" /></QueryClientProvider>)
+  const view = render(<QueryClientProvider client={query}><WorkflowPage connection="local" profile="career" /></QueryClientProvider>)
   try {
     await chooseOption('Saved workflows', 'Intake')
     fireEvent.click(screen.getByRole('button', { name: 'Run history' }))
@@ -259,7 +259,7 @@ it('distinguishes the archived and cancelled items of a loop in run history', as
 it('adds an item loop and suggests array paths from the test payload', async () => {
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   request.mockResolvedValue([])
-  const view = render(<QueryClientProvider client={query}><WorkflowPage profile="career" connection="local" /></QueryClientProvider>)
+  const view = render(<QueryClientProvider client={query}><WorkflowPage connection="local" profile="career" /></QueryClientProvider>)
   try {
     fireEvent.click(screen.getByRole('button', { name: 'New workflow' }))
     fireEvent.click(screen.getByRole('button', { name: 'Test workflow' }))
@@ -285,7 +285,7 @@ it('adds an item loop and suggests array paths from the test payload', async () 
 it('configures a bounded retry without an array and shows its completion ports', async () => {
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   request.mockResolvedValue([])
-  const view = render(<QueryClientProvider client={query}><WorkflowPage profile="career" connection="local" /></QueryClientProvider>)
+  const view = render(<QueryClientProvider client={query}><WorkflowPage connection="local" profile="career" /></QueryClientProvider>)
   try {
     fireEvent.click(screen.getByRole('button', { name: 'New workflow' }))
     fireEvent.click(screen.getByRole('button', { name: 'Add Loop step' }))
@@ -318,7 +318,7 @@ it('configures a bounded retry without an array and shows its completion ports',
 it('expands the same script editor and restores the inspector on Escape', async () => {
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   request.mockResolvedValue([])
-  const view = render(<QueryClientProvider client={query}><WorkflowPage profile="career" connection="local" /></QueryClientProvider>)
+  const view = render(<QueryClientProvider client={query}><WorkflowPage connection="local" profile="career" /></QueryClientProvider>)
   try {
     fireEvent.click(screen.getByRole('button', { name: 'New workflow' }))
     fireEvent.click(screen.getByRole('button', { name: 'Add Script step' }))
@@ -347,7 +347,7 @@ it('highlights a Markdown prompt and preserves edits across full screen and work
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   request.mockClear()
   request.mockImplementation(async ({ method, body }) => method === 'PUT' ? body : [])
-  const view = render(<QueryClientProvider client={query}><WorkflowPage profile="career" connection="local" /></QueryClientProvider>)
+  const view = render(<QueryClientProvider client={query}><WorkflowPage connection="local" profile="career" /></QueryClientProvider>)
   try {
     fireEvent.click(screen.getByRole('button', { name: 'New workflow' }))
     fireEvent.click(screen.getByRole('button', { name: 'Add Agent step' }))

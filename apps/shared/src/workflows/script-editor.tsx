@@ -19,7 +19,7 @@ export function ScriptEditor({ config, change, importScript, save, busy, sourceR
   if (config.file) {
     return <div className="workflows-script-import">
       <div>Script file <code>{config.file}</code></div>
-      <Button type="button" disabled={busy} onClick={importScript}>Open in editor</Button>
+      <Button disabled={busy} onClick={importScript} type="button">Open in editor</Button>
       <small>Edits are saved as a copy in this workflow.</small>
     </div>
   }
@@ -28,16 +28,16 @@ export function ScriptEditor({ config, change, importScript, save, busy, sourceR
   const source = config.source ?? SCRIPT_STARTERS[language]
 
   const languagePicker = <div className="workflows-field"><span>Language</span>
-    <Select label="Language" value={language} disabled={busy} change={value => {
+    <Select change={value => {
       const next = value as ScriptLanguage
       change({ ...config, language: next, source: source === SCRIPT_STARTERS[language] ? SCRIPT_STARTERS[next] : source })
-    }} options={[{ value: 'python', label: 'Python' }, { value: 'javascript', label: 'JavaScript' }]} />
+    }} disabled={busy} label="Language" options={[{ value: 'python', label: 'Python' }, { value: 'javascript', label: 'JavaScript' }]} value={language} />
   </div>
 
-  return <ExpandableEditor label="Script editor" title={`${config.title || 'Script editor'} · ${language === 'python' ? 'Python' : 'JavaScript'}`}
-    controls={languagePicker} footer={<small>Read JSON from stdin and print one JSON value to stdout.</small>}>
-    <CodeEditor key={`${language}:${sourceRevision}`} ariaLabel="Script source" autoFocus={false}
+  return <ExpandableEditor controls={languagePicker} footer={<small>Read JSON from stdin and print one JSON value to stdout.</small>}
+    label="Script editor" title={`${config.title || 'Script editor'} · ${language === 'python' ? 'Python' : 'JavaScript'}`}>
+    <CodeEditor ariaLabel="Script source" autoFocus={false} disabled={busy}
       filePath={FILE_PATH[language]} initialValue={source}
-      disabled={busy} onChange={value => change({ ...config, language, source: value })} onSave={busy ? undefined : save} />
+      key={`${language}:${sourceRevision}`} onChange={value => change({ ...config, language, source: value })} onSave={busy ? undefined : save} />
   </ExpandableEditor>
 }
