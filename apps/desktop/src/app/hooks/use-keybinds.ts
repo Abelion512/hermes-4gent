@@ -157,6 +157,16 @@ function keybindYieldsToActiveLayer(event: KeyboardEvent, combo: string): boolea
   return event.key === 'Escape' && !isTopEscapeLayer(ESCAPE_PRIORITY.subagentPopover - 1)
 }
 
+/** True when the press lands in, or focus sits in, an overlay surface — the
+ *  overlay then owns the keyboard (same target rule the subagent popover
+ *  handler applies). An overlay merely present in the DOM does not. */
+function overlayOwnsKeyboard(event: KeyboardEvent): boolean {
+  return (
+    (event.target instanceof Element && event.target.closest(OVERLAY_SURFACE) !== null) ||
+    isFocusWithin(OVERLAY_SURFACE)
+  )
+}
+
 function handlePreComboKey(event: KeyboardEvent): boolean {
   if (switcherActive()) {
     if (event.key === 'Escape') {
@@ -648,14 +658,15 @@ export function useKeybinds(deps: KeybindRuntimeDeps): void {
         return true
       }
 
-      // An open overlay (dialog, menu, any Radix layer) owns PageUp/PageDown
-      // while it's up: yield without preventDefault so the browser scrolls
-      // the overlay's own scroller instead of this action paging the
-      // conversation hidden behind it (Apple HIG: a modal owns the keyboard
-      // until dismissed). Same stand-down rule as composerFocusBlockedBySurface.
+      // An overlay holding the keyboard (dialog, menu, any Radix layer)
+      // owns PageUp/PageDown: yield without preventDefault so the browser
+      // scrolls the overlay's own scroller instead of this action paging
+      // the conversation behind it. Ownership follows focus — an overlay
+      // merely present in the DOM (focus on the row after the popover
+      // above it was dismissed) does not claim the key.
       if (
         (actionId === 'conversation.scrollPageUp' || actionId === 'conversation.scrollPageDown') &&
-        Boolean(document.querySelector(OVERLAY_SURFACE))
+        overlayOwnsKeyboard(event)
       ) {
         return true
       }
