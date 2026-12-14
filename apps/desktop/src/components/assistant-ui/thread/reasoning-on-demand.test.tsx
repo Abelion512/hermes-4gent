@@ -208,6 +208,17 @@ describe('Thinking block on demand', () => {
     expect(getSessionMessage).toHaveBeenCalledWith(SESSION_ID, ROW_ID, undefined)
   })
 
+  it('shows why the fetch failed, so a timeout and a missing row do not read the same', async () => {
+    getSessionMessage.mockRejectedValue(new Error('Request timed out after 30000ms'))
+
+    const { container } = render(<Harness onDemand />)
+    openThinking(container)
+    await settle()
+
+    expect(container.querySelector('[data-slot="aui_reasoning-error"]')).toBeTruthy()
+    expect(container.textContent).toContain('Request timed out after 30000ms')
+  })
+
   it('never fetches for a row whose reasoning the page already carries', () => {
     const { container } = render(<Harness onDemand={false} text="Visible thought." />)
 

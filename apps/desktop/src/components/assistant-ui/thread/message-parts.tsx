@@ -568,6 +568,11 @@ const ReasoningAccordionGroup: FC<{ children?: ReactNode; endIndex: number; star
         ) : reasoningExpansion?.status === 'error' ? (
           <span className="flex items-center gap-2 text-xs text-muted-foreground/85" data-slot="aui_reasoning-error">
             {t.common.failed}
+            {/* The stored detail, so a timeout, a missing row and an auth failure do not read the
+                same to the reader deciding whether to retry. */}
+            <span className="truncate" data-slot="aui_reasoning-error-detail" title={reasoningExpansion.error}>
+              {reasoningExpansion.error}
+            </span>
             <button
               className="underline decoration-dotted underline-offset-2 hover:text-foreground"
               data-slot="aui_reasoning-retry"
