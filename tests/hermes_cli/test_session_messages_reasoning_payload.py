@@ -151,3 +151,20 @@ def test_single_message_read_keeps_reasoning_for_the_expanded_view(reasoning_cli
     message = single.json()["message"]
     assert message["reasoning"] == THOUGHT
     assert "reasoning_content" not in message and "reasoning_details" not in message
+
+
+def test_a_json_string_metadata_block_still_gets_the_marker():
+    """Older rows and some backends store ``display_metadata`` as a JSON string, a shape the client
+    parses (``parseDisplayMetadata``). Dropping the marker there loses the Thinking block entirely
+    instead of leaving one the reader can open."""
+    from hermes_cli.web_routers.sessions import _collapse_reasoning_fields
+
+    row = _collapse_reasoning_fields(
+        {"role": "assistant", "reasoning": THOUGHT, "display_metadata": '{"pinned": true}'},
+        include_reasoning=False,
+    )
+
+    metadata = row["display_metadata"]
+    assert isinstance(metadata, dict), metadata
+    assert metadata["has_reasoning"] is True
+    assert metadata["pinned"] is True
