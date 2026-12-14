@@ -822,13 +822,29 @@ export function toChatMessages(messages: SessionMessage[]): ChatMessage[] {
 
     const commentary = codexText?.commentary ?? []
 
-    const rawReasoning =
+    /** The gateway's marker for a row whose reasoning a history page left out (`display_metadata.has_reasoning`). */
+function rowKeepsReasoningOnDemand(message: SessionMessage): boolean {
+  const metadata = message.display_metadata
+
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
+    return false
+  }
+
+  return (metadata as { has_reasoning?: unknown }).has_reasoning === true
+}
+
+const rawReasoning =
       message.reasoning || message.reasoning_content || reasoningTextFromDetails(message.reasoning_details)
 
     const reasoning = message.display_reasoning !== undefined ? message.display_reasoning : rawReasoning
 
     if (reasoning && message.role === 'assistant') {
       parts.push(reasoningPart(reasoning, message.timestamp))
+    } else if (message.role === 'assistant' && rowKeepsReasoningOnDemand(message)) {
+      // A history page leaves reasoning out unless it was asked for, and marks the rows that
+      // have some. The block renders collapsed with an empty body; opening it fetches the row
+      // (store/reasoning-expansion).
+      parts.push(reasoningPart('', message.timestamp, { onDemand: true }))
     }
 
     const reply = message.display_content !== undefined ? displayContent : displayContent || codexText?.reply

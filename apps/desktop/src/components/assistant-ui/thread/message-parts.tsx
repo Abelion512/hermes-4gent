@@ -10,6 +10,10 @@ import { useStore } from '@nanostores/react'
 import { type ComponentProps, type FC, type ReactNode, use, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useSessionView } from '@/app/chat/session-view'
+import {
+  profileScopeForTranscriptSession,
+  resolveActiveTranscriptSession
+} from '@/app/contrib/hooks/use-background-sync'
 import { CatalogInstallTool } from '@/components/assistant-ui/catalog-install-tool'
 import { ClarifyTool } from '@/components/assistant-ui/clarify'
 import { ConnectorExecution, ConnectorTool } from '@/components/assistant-ui/connector-tool'
@@ -37,12 +41,19 @@ import { hasReadableReasoning, reasoningDisplayText } from '@/lib/reasoning-bloc
 import { isTodoToolName } from '@/lib/todos'
 import { type CardToolName, isCardTool, isCardToolName } from '@/lib/tool-render-class'
 import { useEnterAnimation } from '@/lib/use-enter-animation'
+import { useStoreSelector } from '@/lib/use-session-slice'
 import { cn } from '@/lib/utils'
 import { onboardingChatStore } from '@/store/onboarding-session'
 import { $reasoningCollapsedByDefault, $showReasoning } from '@/store/reasoning-disclosure'
+import {
+  $reasoningExpansion,
+  loadRowReasoning,
+  reasoningExpansionKey
+} from '@/store/reasoning-expansion'
 import { $setupGuideOnboarding } from '@/store/shell-policy'
 import { useForcedTextDirection } from '@/store/text-direction'
 import { $showToolActivity } from '@/store/tool-activity'
+import { transcriptTailState } from '@/store/transcript-tail'
 
 type TimelineToolCallProps = ToolCallMessagePartProps & { completedAt?: number; timestamp?: number }
 
@@ -240,7 +251,9 @@ const ThinkingDisclosure: FC<{
   // Required: the block's duration is remembered against this key, so a
   // component that mounts after the block finished can still report it.
   timerKey: string
-}> = ({ children, completedAt, messageRunning = false, pending = false, snippet, timestamp, timerKey }) => {
+  /** The reader opened this block: a body whose text the page left out loads now. */
+  onOpen?: () => void
+}> = ({ children, completedAt, messageRunning = false, onOpen, pending = false, snippet, timestamp, timerKey }) => {
   const { t } = useI18n()
   const setupGuide = useStore($setupGuideOnboarding)
   const sessionId = useStore(useSessionView().$runtimeId)
@@ -283,6 +296,10 @@ const ThinkingDisclosure: FC<{
   const setUserOpen = (value: boolean) => {
     rememberDisclosure(timerKey, { userOpen: value })
     setUserOpenState(value)
+
+    if (value) {
+      onOpen?.()
+    }
   }
 
   // Three ways a finished block can report itself. With a measured duration it
@@ -435,6 +452,53 @@ const ReasoningAccordionGroup: FC<{ children?: ReactNode; endIndex: number; star
       .some(p => p?.type === 'reasoning' && typeof p.text === 'string' && hasReadableReasoning(p.text))
   )
 
+  // A history page leaves reasoning out (the gateway drops it) and marks the rows that have
+  // some, so the block renders collapsed with an empty body and opening it fetches that one row.
+  const onDemand = useAuiState(s =>
+    s.message.parts
+      .slice(Math.max(0, startIndex), endIndex + 1)
+      .some(part => part?.type === 'reasoning' && (part as { reasoningOnDemand?: true }).reasoningOnDemand === true)
+  )
+
+  const sourceRowId = useAuiState(s => {
+    const part = s.message.parts
+      .slice(Math.max(0, startIndex), endIndex + 1)
+      .find(candidate => candidate?.type === 'reasoning')
+
+    return part ? (part as { sourceRowId?: number }).sourceRowId : undefined
+  })
+
+  const { $storedId, $transcriptStoredId } = useSessionView()
+  const transcriptStoredId = useStoreSelector($transcriptStoredId ?? $storedId, id => id)
+  const selectedStoredId = useStoreSelector($storedId, id => id)
+  const storedSessionId = transcriptStoredId ?? selectedStoredId
+
+  // The owner this transcript was read from, so the row is fetched from the backend that served it.
+  const reasoningScope = useMemo(() => {
+    if (!onDemand || !storedSessionId) {
+      return undefined
+    }
+
+    const owner = resolveActiveTranscriptSession(storedSessionId, runtimeId ?? '')
+
+    return owner ? profileScopeForTranscriptSession(owner) : transcriptTailState(storedSessionId)?.profile
+  }, [onDemand, runtimeId, storedSessionId])
+
+  const reasoningKey =
+    onDemand && sourceRowId !== undefined && storedSessionId
+      ? reasoningExpansionKey(storedSessionId, sourceRowId, reasoningScope)
+      : null
+  const reasoningAtom = useMemo(() => $reasoningExpansion(reasoningKey), [reasoningKey])
+  const reasoningExpansion = useStore(reasoningAtom)
+
+  const loadReasoning = () => {
+    if (!onDemand || sourceRowId === undefined || !storedSessionId) {
+      return
+    }
+
+    void loadRowReasoning(storedSessionId, sourceRowId, reasoningScope).catch(() => undefined)
+  }
+
   const timestamp = useAuiState(s =>
     s.message.parts.slice(Math.max(0, startIndex), endIndex + 1).reduce<number | undefined>((earliest, part) => {
       const value = part.type === 'reasoning' ? (part as { timestamp?: number }).timestamp : undefined
@@ -462,8 +526,10 @@ const ReasoningAccordionGroup: FC<{ children?: ReactNode; endIndex: number; star
   })
 
   const folded = useWorkFolded(messageId, startIndex)
+  const textDirection = useForcedTextDirection()
+  const { t } = useI18n()
 
-  if (!hasContent || !showReasoning || folded) {
+  if ((!hasContent && !onDemand) || !showReasoning || folded) {
     return null
   }
 
@@ -475,12 +541,44 @@ const ReasoningAccordionGroup: FC<{ children?: ReactNode; endIndex: number; star
     <ThinkingDisclosure
       completedAt={completedAt}
       messageRunning={messageRunning}
+      onOpen={loadReasoning}
       pending={pending}
       snippet={snippet}
       timerKey={`reasoning:${runtimeId ?? ''}:${messageKey}:${startIndex}`}
       timestamp={timestamp}
     >
-      {children}
+      {onDemand ? (
+        reasoningExpansion?.status === 'loaded' ? (
+          reasoningExpansion.text ? (
+            <MarkdownTextContent
+              containerClassName="text-xs leading-snug text-muted-foreground/85"
+              containerProps={{ 'data-slot': 'aui_reasoning-text' } as ComponentProps<'div'>}
+              isRunning={false}
+              scratchpad
+              text={reasoningDisplayText(reasoningExpansion.text)}
+              textDirection={textDirection}
+            />
+          ) : null
+        ) : reasoningExpansion?.status === 'error' ? (
+          <span className="flex items-center gap-2 text-xs text-muted-foreground/85" data-slot="aui_reasoning-error">
+            {t.common.failed}
+            <button
+              className="underline decoration-dotted underline-offset-2 hover:text-foreground"
+              data-slot="aui_reasoning-retry"
+              onClick={loadReasoning}
+              type="button"
+            >
+              {t.common.retry}
+            </button>
+          </span>
+        ) : (
+          <span className="text-xs text-muted-foreground/85" data-slot="aui_reasoning-loading">
+            {t.common.loading}
+          </span>
+        )
+      ) : (
+        children
+      )}
     </ThinkingDisclosure>
   )
 }

@@ -45,6 +45,28 @@ describe('reasoning-details display text', () => {
     ).toEqual(['Canonical reasoning.'])
   })
 
+  it('marks a history row whose reasoning the page left out as on demand', () => {
+    const partsOf = (message: Partial<SessionMessage>) =>
+      toChatMessages([{ content: 'Answer.', role: 'assistant', ...message } as SessionMessage])[0].parts
+
+    // The gateway's marker: this row HAS a thought, the page just did not ship it.
+    const marked = partsOf({ display_metadata: { has_reasoning: true } as SessionMessage['display_metadata'] })
+    const reasoningParts = marked.filter(part => part.type === 'reasoning')
+
+    expect(reasoningParts).toHaveLength(1)
+    expect(reasoningParts[0]).toMatchObject({ reasoningOnDemand: true, text: '' })
+
+    // Reasoning that did arrive renders as before, with no fetch behind it.
+    const withText = partsOf({ reasoning: 'Visible thought.' })
+    const arrived = withText.find(part => part.type === 'reasoning')
+
+    expect(arrived).toMatchObject({ text: 'Visible thought.' })
+    expect(arrived).not.toHaveProperty('reasoningOnDemand')
+
+    // No marker, no block: a row with no reasoning must not offer an empty Thinking row.
+    expect(partsOf({}).filter(part => part.type === 'reasoning')).toHaveLength(0)
+  })
+
   it('hydrates a history row that carries no reasoning at all', () => {
     // A transcript page omits reasoning unless it was asked for (the gateway's
     // include_reasoning), so the common case is a row with none of the three

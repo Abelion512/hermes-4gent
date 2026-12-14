@@ -868,6 +868,16 @@ def _collapse_reasoning_fields(message: dict, *, include_reasoning: bool) -> dic
         # thought in a second spelling, and the page did not ask for any of it.
         if canonical is None and has_details:
             collapsed["reasoning_details"] = details
+        if canonical is not None:
+            # Say that this row HAS a thought without shipping it: the client renders the block
+            # collapsed and fetches the row when the reader opens it
+            # (apps/desktop/src/store/reasoning-expansion.ts). Set only when text was actually
+            # dropped — a marker on a row with no reasoning would send that fetch after nothing.
+            metadata = collapsed.get("display_metadata")
+            if metadata is None:
+                collapsed["display_metadata"] = {"has_reasoning": True}
+            elif isinstance(metadata, dict):
+                collapsed["display_metadata"] = {**metadata, "has_reasoning": True}
         return collapsed
 
     if canonical:
