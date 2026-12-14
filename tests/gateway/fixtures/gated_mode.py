@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 from hermes_cli import web_server
-from hermes_cli.web_server_surface import shared_state
+from hermes_cli.web_server_surface import bind_listener_state, shared_state
 
 
 def require_gated_mode(handle: Any) -> None:
@@ -22,6 +22,9 @@ def require_gated_mode(handle: Any) -> None:
         raise AssertionError("started gateway handle exposes no listener overlay")
     overlay.auth_required = True
     shared_state(web_server.app.state).auth_required = True
-    # The upgrade gate reads the overlay the mount binds, never the shared state: assert the value
-    # it will judge by, so a later state refactor fails here instead of silently going ungated.
-    assert overlay.auth_required is True
+    # The upgrade gate reads the overlay the mount binds, never the shared state, and it reads it
+    # through the ``ListenerAwareState`` proxy a request runs under. Assert through that same path:
+    # reading ``overlay.auth_required`` back would only prove the line above ran, not that the gate
+    # will see the value.
+    with bind_listener_state(overlay):
+        assert web_server.app.state.auth_required is True
