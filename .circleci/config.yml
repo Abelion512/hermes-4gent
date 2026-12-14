@@ -118,7 +118,34 @@ jobs:
           paths:
             - /tmp/pm-home
 
+  diagnose:
+    executor: python-test
+    parallelism: 1
+    environment:
+      HERMES_HOME: /tmp/pm-home
+      PM_EXTRAS: '["all", "anthropic", "bedrock", "mistral", "fal", "modal", "daytona", "vercel", "parallel-web", "keychain"]'
+    steps:
+      - checkout
+      - run:
+          name: Capture the setup phases with their real error
+          command: |
+            set -uo pipefail
+            export GITHUB_ENV=/tmp/gh-env GITHUB_PATH=/tmp/gh-path GITHUB_OUTPUT=/tmp/gh-output
+            : > "$GITHUB_ENV"; : > "$GITHUB_PATH"; : > "$GITHUB_OUTPUT"
+            {
+              echo "== uname -a =="; uname -a
+              echo "== python3 =="; command -v python3; python3 -V
+              echo "== curl =="; command -v curl; curl --version | head -1
+              echo "== prepare =="
+              python3 -S scripts/ci/setup_toolchain.py prepare --toolchain python --extras "$PM_EXTRAS" --packages pnpm --home "$HERMES_HOME"
+              echo "prepare_exit=$?"
+              echo "== gh-env =="; cat "$GITHUB_ENV" 2>/dev/null
+            } > /tmp/setup.log 2>&1
+            tail -80 /tmp/setup.log
+      - store_artifacts:
+          path: /tmp/setup.log
+
 workflows:
   python-tests:
     jobs:
-      - test
+      - diagnose
