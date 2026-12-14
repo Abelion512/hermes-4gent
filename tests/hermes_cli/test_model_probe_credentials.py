@@ -465,7 +465,9 @@ def test_model_info_probes_a_task_local_home_override_with_that_homes_key(monkey
                         lambda **kwargs: seen.append(kwargs["api_key"]) or 4096)
     token = set_hermes_home_override(str(studio))
     try:
-        info = route.get_model_info()
+        # model info answers from its cache and fills it from a background probe, so read
+        # until the probe lands instead of expecting the first call to have probed.
+        info = _model_info_after_probe(route)
     finally:
         reset_hermes_home_override(token)
     assert seen == ["studio-key"] and info["auto_context_length"] == 4096
