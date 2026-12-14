@@ -180,6 +180,11 @@ def ensure_app_host(runner: Any) -> GatewayAppHost:
     return host
 
 
+#: The boundary policy a listener mirrors onto the shared app state while it serves.
+_SHARED_BOUNDARY_KEYS = ("withhold_session_token", "bound_host", "bound_port", "loopback_companion",
+                         "auth_required", "trusted_public_hosts", "trusted_public_origins")
+
+
 def _initial_overlay(state: Any) -> Any:
     """Build a strict per-listener ``ListenerOverlay`` seeded from *state*."""
     from hermes_cli.web_server_surface import ListenerOverlay
@@ -225,6 +230,8 @@ class GatewayDashboardMount:
         self._lock: asyncio.Lock | None = None
         self._surface_lifespan: Any = None
         self._overlay_bound = False
+        #: The shared boundary state this listener replaced, put back when it unbinds.
+        self._shared_boundary: tuple[Any, dict[str, tuple[bool, Any]]] | None = None
         self._closed = False
         self._undo_own_sign_in: Any = None
         self._has_webapp_credential = False
@@ -286,8 +293,14 @@ class GatewayDashboardMount:
         # pre-listener look) reads the shared app state instead, so the same values are mirrored
         # there. ``self._state`` is the listener's own SimpleNamespace, not that shared state.
         shared = shared_state(web.app.state)
-        for _key in ("withhold_session_token", "bound_host", "bound_port", "loopback_companion",
-                     "auth_required", "trusted_public_hosts", "trusted_public_origins"):
+        # Remember what the shared state said before this listener overwrote it: readers outside a
+        # listener context (a startup probe, a health check, the dashboard's own pre-listener look)
+        # read it, and a listener that closes must not leave its policy behind.
+        self._shared_boundary = (shared, {
+            _key: (hasattr(shared, _key), getattr(shared, _key, None))
+            for _key in (*_SHARED_BOUNDARY_KEYS, "listener_public_url")
+        })
+        for _key in _SHARED_BOUNDARY_KEYS:
             setattr(shared, _key, getattr(self.overlay, _key))
         if own_url is not None:
             self.overlay.listener_public_url = own_url
@@ -342,7 +355,20 @@ class GatewayDashboardMount:
         if self._has_webapp_credential:
             self._has_webapp_credential = False
             browser_credential.clear_webapp_credential(self.overlay)
+        self._restore_shared_boundary()
         self._overlay_bound = False
+
+    def _restore_shared_boundary(self) -> None:
+        """Put the shared state's boundary back the way this listener found it."""
+        recorded, self._shared_boundary = self._shared_boundary, None
+        if recorded is None:
+            return
+        shared, previous = recorded
+        for key, (present, value) in previous.items():
+            if present:
+                setattr(shared, key, value)
+            elif hasattr(shared, key):
+                delattr(shared, key)
 
     async def ensure(self):
         """Ensure the shared host is loaded and bind this listener's overlay + surface lifespan once."""
