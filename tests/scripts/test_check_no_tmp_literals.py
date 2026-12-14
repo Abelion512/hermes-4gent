@@ -97,6 +97,7 @@ def test_scan_skips_tests_lockfiles_ci_and_translations(tmp_path):
         "app/src/a.test.ts": "const p = '/tmp'\n",
         "app/src/a.ts": "const p = '/tmp'\n",
         ".github/workflows/ci.yml": "run: echo > /tmp/x\n",
+        ".circleci/config.yml": "run: echo > /tmp/x\n",
         "Dockerfile": "RUN tar -C /tmp\n",
         "package-lock.json": '"resolved": "/tmp"\n',
         "node_modules/x/index.js": "'/tmp'\n",

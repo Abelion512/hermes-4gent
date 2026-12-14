@@ -32,7 +32,7 @@ it with ``--print-baseline`` (``--strict-baseline`` turns those advisories into 
 
 Scope: every first-party ``.py .sh .ts .tsx .js .mjs .cjs .md .mdx .txt .yaml .yml .json .toml``
 file except tests (``tests/``, ``tests-js/``, ``__tests__/``, ``e2e/``, ``test_*.py``,
-``*.test.ts`` ...), ``evals/``, CI workflows (``.github/`` runs on Linux runners), container
+``*.test.ts`` ...), ``evals/``, CI workflows (``.github/`` and ``.circleci/`` run on Linux runners), container
 build files (``Dockerfile*``, ``docker/``), generated lockfiles and the translated docs mirror
 (``apps/docs/content/zh-Hans/``, regenerated from the English source).
 
@@ -69,7 +69,7 @@ SKIP_DIRS = {
     ".pytest_cache", ".ruff_cache", ".mypy_cache", "coverage", "target",
 }
 # Pruned only directly under the repo root.
-ROOT_SKIP_DIRS = {".github"}
+ROOT_SKIP_DIRS = {".github", ".circleci"}
 # Pruned as repo-relative paths. The zh-Hans content is regenerated from the
 # English source; the docs app's Next export/cache dirs only exist after a
 # local build ("build"/"dist" names are pruned above already).
