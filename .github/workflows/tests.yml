@@ -125,7 +125,12 @@ jobs:
         #
         # No --files: the runner discovers the suite itself. The discovered
         # set is identical to the list the removed matrix job used to pass in.
-        run: just test-all
+        # tee so a failing slice leaves one readable file: the run log is split
+        # across six jobs, and the artifact is a single download per slice.
+        # pipefail keeps the step's status the suite's status, not tee's.
+        run: |
+          set -o pipefail
+          just test-all 2>&1 | tee /tmp/tests.log
         env:
           HERMES_TEST_SLICE: ${{ matrix.slice }}/6
           HERMES_TEST_FORKSERVER: "1"
@@ -137,6 +142,16 @@ jobs:
           OPENROUTER_API_KEY: ""
           OPENAI_API_KEY: ""
           NOUS_API_KEY: ""
+
+      - name: Upload the test log
+        # Same reason as the CircleCI lane: a red slice should be readable as a
+        # file, not only as a rendered log. always() so a failed run still keeps it.
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tests-log-${{ matrix.slice }}
+          path: /tmp/tests.log
+          if-no-files-found: warn
 
       - name: Save per-file duration cache (main only)
         # Only green first-attempt durations are written by the runner, so
