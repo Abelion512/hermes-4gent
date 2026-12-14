@@ -1,6 +1,5 @@
-import { expect, it } from 'vitest'
-
 import { identifierError, integerError, nameError } from '@hermes/shared/workflows/validation'
+import { expect, it } from 'vitest'
 
 it('accepts ids the gateway accepts and rejects the rest', () => {
   expect(identifierError('default')).toBeNull()

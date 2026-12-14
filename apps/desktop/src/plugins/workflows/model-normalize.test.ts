@@ -1,6 +1,5 @@
-import { expect, it } from 'vitest'
-
 import { normalizeWorkflow, stepTitle, type Workflow } from '@hermes/shared/workflows/model'
+import { expect, it } from 'vitest'
 
 it('a step that arrived without a config still renders, and opening the workflow gives it one', () => {
   // The backend defaults a missing config to {} and accepts a trigger without one, so a workflow

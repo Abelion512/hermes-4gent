@@ -1,7 +1,7 @@
-import { type ComponentProps, type ReactNode, useState } from 'react'
 import { Tabs as TabsPrimitive } from 'radix-ui'
+import { type ComponentProps, type ReactNode, useState } from 'react'
 
-import { type WorkflowHost, useWorkflowHost } from './host'
+import { useWorkflowHost, type WorkflowHost } from './host'
 
 export type TrayPanel = 'step' | 'test' | 'history'
 
@@ -14,14 +14,14 @@ export function WorkflowTray({ panel, stepTitle, children, close }: {
   panel: TrayPanel | null; stepTitle?: string; children: ReactNode; close: () => void
 }) {
   const { Button } = useWorkflowHost()
-  return <aside className="workflows-tray" inert={!panel} data-open={Boolean(panel)} aria-label={panel ? TRAY_LABEL[panel] : undefined}
+  return <aside aria-label={panel ? TRAY_LABEL[panel] : undefined} className="workflows-tray" data-open={Boolean(panel)} inert={!panel}
     onKeyDown={event => {
-      if (event.key === 'Escape' && !event.defaultPrevented) close()
+      if (event.key === 'Escape' && !event.defaultPrevented) {close()}
     }}>
     {panel && <>
       <header className="workflows-actions workflows-tray-heading">
         <h2>{stepTitle ?? TRAY_LABEL[panel]}</h2>
-        <Button type="button" icon className="workflows-close" aria-label="Close panel" title="Close panel (Esc)" onClick={close}>×</Button>
+        <Button aria-label="Close panel" className="workflows-close" icon onClick={close} title="Close panel (Esc)" type="button">×</Button>
       </header>
       <div className="workflows-tray-content">{children}</div>
     </>}
@@ -40,21 +40,21 @@ export function InspectorTab({ component: Trigger, value, active, children }: {
   component: WorkflowHost['Tab']
   value: string; active: boolean; children: ReactNode
 }) {
-  return <TabsPrimitive.Trigger value={value} asChild><Trigger value={value} active={active}>{children}</Trigger></TabsPrimitive.Trigger>
+  return <TabsPrimitive.Trigger asChild value={value}><Trigger active={active} value={value}>{children}</Trigger></TabsPrimitive.Trigger>
 }
 
 /** Keep one step panel visible while preserving draft text and test fixtures across tab changes. */
 export function StepTrayTabs({ settings, test, connections }: { settings: ReactNode; test: ReactNode; connections: ReactNode }) {
   const [active, setActive] = useState('settings')
   const { Tab, TabList } = useWorkflowHost()
-  return <TabsPrimitive.Root value={active} onValueChange={setActive} className="workflows-step-tabs">
-    <TabList className="workflows-tabs-list" aria-label="Step panels">
-      <Tab value="settings" active={active === 'settings'}>Settings</Tab>
-      <Tab value="test" active={active === 'test'}>Test</Tab>
-      <Tab value="connections" active={active === 'connections'}>Connections</Tab>
+  return <TabsPrimitive.Root className="workflows-step-tabs" onValueChange={setActive} value={active}>
+    <TabList aria-label="Step panels" className="workflows-tabs-list">
+      <Tab active={active === 'settings'} value="settings">Settings</Tab>
+      <Tab active={active === 'test'} value="test">Test</Tab>
+      <Tab active={active === 'connections'} value="connections">Connections</Tab>
     </TabList>
-    <TabsPrimitive.Content value="settings" forceMount>{settings}</TabsPrimitive.Content>
-    <TabsPrimitive.Content value="test" forceMount>{test}</TabsPrimitive.Content>
-    <TabsPrimitive.Content value="connections" forceMount>{connections}</TabsPrimitive.Content>
+    <TabsPrimitive.Content forceMount value="settings">{settings}</TabsPrimitive.Content>
+    <TabsPrimitive.Content forceMount value="test">{test}</TabsPrimitive.Content>
+    <TabsPrimitive.Content forceMount value="connections">{connections}</TabsPrimitive.Content>
   </TabsPrimitive.Root>
 }

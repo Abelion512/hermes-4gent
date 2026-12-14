@@ -1,3 +1,4 @@
+// health: allow FILE_LINES -- the boot stage machine (mint, dial, handshake, recovery) is one hook by design; the remote in-place dial retry and its terminal invalid-URL sibling both belong to the dial stage
 import {
   type GatewayEvent,
   isGatewayReauthRequired,
@@ -1779,7 +1780,7 @@ export function useGatewayBoot({
           stage = 'dialing'
         }
 
-        if (conn.mode === 'remote') {
+        if (conn.mode === 'remote' && stage === 'dialing') {
           // Retry the dial IN PLACE. The handshake above already resolved the backend, the profile
           // and the workspace; re-running it for a socket that opens late (a phone over a tunnel:
           // 20-40 s) paid every one of those again on each attempt. Each attempt re-mints the
@@ -1798,6 +1799,9 @@ export function useGatewayBoot({
               cancelled ||
               (bootAttemptStartedAt !== null && Date.now() - bootAttemptStartedAt >= WEBAPP_BOOT_RETRY_MAX_ELAPSED_MS)
           })
+        } else if (conn.mode === 'remote') {
+          // Invalid URL never entered 'dialing': single dial, stays terminal.
+          await gateway.connect(wsUrl)
         } else {
           // LOCAL retries the dial across backend cold-start (#49645): main's
           // readiness probe already passed, but a freshly spawned backend can

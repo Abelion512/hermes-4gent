@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { seedWebappSession } from '@/test/webapp-session'
 
 import { browserApi, type BrowserBootstrap } from './browser-transport'
-import { BACKGROUND_CONCURRENCY, backgroundReadState, resetReadPriority } from './request-priority'
+import { BACKGROUND_CONCURRENCY, backgroundReadState, resetReadPriority, runRead } from './request-priority'
 
 const bootstrap: BrowserBootstrap = { authRequired: true, basePath: '', privateSession: false, token: '' }
 
@@ -87,5 +87,47 @@ describe('browser read priority', () => {
     }
 
     expect(paths).toHaveLength(BACKGROUND_CONCURRENCY)
+  })
+
+  it('resetting with reads in flight drains the queue instead of orphaning it, and stale releases do not corrupt the budget', async () => {
+    const gates: Array<() => void> = []
+    const hanging = () =>
+      new Promise<string>(resolve => {
+        gates.push(() => resolve('done'))
+      })
+
+    const inFlight = Array.from({ length: BACKGROUND_CONCURRENCY }, () => runRead(true, hanging))
+    const queuedTask = vi.fn(async () => 'queued-done')
+    const queued = runRead(true, queuedTask)
+
+    expect(backgroundReadState()).toEqual({ active: BACKGROUND_CONCURRENCY, queued: 1 })
+
+    resetReadPriority()
+
+    // The queued waiter is resolved by the reset, not left hanging forever.
+    await expect(queued).resolves.toBe('queued-done')
+    expect(queuedTask).toHaveBeenCalledTimes(1)
+    expect(backgroundReadState()).toEqual({ active: 0, queued: 0 })
+
+    // Pre-reset reads settling after the reset must not drive the new budget negative.
+    for (const open of gates) {
+      open()
+    }
+
+    await Promise.all(inFlight)
+    expect(backgroundReadState()).toEqual({ active: 0, queued: 0 })
+
+    // And the budget still admits exactly BACKGROUND_CONCURRENCY new reads.
+    const next = Array.from({ length: BACKGROUND_CONCURRENCY + 1 }, () => runRead(true, hanging))
+    expect(backgroundReadState()).toEqual({ active: BACKGROUND_CONCURRENCY, queued: 1 })
+
+    resetReadPriority()
+    await vi.waitFor(() => expect(gates.length).toBeGreaterThanOrEqual(BACKGROUND_CONCURRENCY * 2 + 1))
+
+    for (const open of gates) {
+      open()
+    }
+
+    await Promise.allSettled(next)
   })
 })

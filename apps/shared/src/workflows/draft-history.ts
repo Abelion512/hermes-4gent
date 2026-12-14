@@ -41,9 +41,9 @@ export function stepEditOptions(step: Step, config: StepConfig): EditOptions {
 
 /** Bank an immutable draft once per committed edit or burst of typing. */
 function record(state: DraftHistory, action: Extract<HistoryAction, { type: 'edit' }>): DraftHistory {
-  if (!state.draft) return state
+  if (!state.draft) {return state}
   const draft = action.update(state.draft)
-  if (draft === state.draft) return state
+  if (draft === state.draft) {return state}
 
   const { group, reframe } = action.options
   const typing = group ? { key: group, at: action.at } : undefined
@@ -63,7 +63,7 @@ function editorSourceChanged(previous: Workflow, restored: Workflow): boolean {
 function restore(state: DraftHistory, undo: boolean): DraftHistory {
   const from = undo ? state.past : state.future
   const next = from.at(-1)
-  if (!state.draft || !next) return state
+  if (!state.draft || !next) {return state}
   const previous = { draft: state.draft, reframe: next.reframe }
   return {
     ...state, draft: next.draft, typing: undefined,
@@ -97,14 +97,14 @@ function useWorkflowUndoKeys(root: RefObject<HTMLElement | null>, commands: Hist
   const { undo, redo, canUndo, canRedo } = commands
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || !(event.target instanceof Element)) return
+      if (event.defaultPrevented || event.isComposing || !(event.target instanceof Element)) {return}
       const scope = root.current
       const target = event.target
-      if (!scope || (!scope.contains(target) && target !== document.body)) return
+      if (!scope || (!scope.contains(target) && target !== document.body)) {return}
       // Inputs and contenteditable hosts, including CodeMirror, keep their own text history.
-      if (target.closest('input, textarea, select, [role="textbox"], [contenteditable]:not([contenteditable=false])')) return
+      if (target.closest('input, textarea, select, [role="textbox"], [contenteditable]:not([contenteditable=false])')) {return}
       const restoreDraft = canUndo && isUndoShortcut(event) ? undo : canRedo && isRedoShortcut(event) ? redo : null
-      if (!restoreDraft) return
+      if (!restoreDraft) {return}
       event.preventDefault()
       restoreDraft()
     }
@@ -119,12 +119,13 @@ export function useDraftHistory(busy: boolean) {
   const root = useRef<HTMLElement>(null)
   const undo = useCallback(() => dispatch({ type: 'undo' }), [])
   const redo = useCallback(() => dispatch({ type: 'redo' }), [])
+  const openDraft = useCallback((draft: Workflow | null) => dispatch({ type: 'open', draft }), [])
   const commands = { undo, redo, canUndo: !busy && history.past.length > 0, canRedo: !busy && history.future.length > 0 }
   useWorkflowUndoKeys(root, commands)
 
   return {
     history, root, commands, dirty: history.draft !== history.checkpoint,
-    openDraft: (draft: Workflow | null) => dispatch({ type: 'open', draft }),
+    openDraft,
     markSaved: (draft: Workflow) => dispatch({ type: 'saved', draft }),
     edit: (update: (draft: Workflow) => Workflow, options: EditOptions = {}) =>
       dispatch({ type: 'edit', update, options, at: Date.now() })

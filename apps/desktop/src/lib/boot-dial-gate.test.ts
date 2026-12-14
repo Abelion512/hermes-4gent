@@ -35,7 +35,7 @@ const flush = () => new Promise(resolve => setTimeout(resolve, 0))
 
 describe('the Webapp boot dials its socket before the shell reads anything', () => {
   beforeEach(() => {
-    seedWebappSession(bootstrap)
+    seedWebappSession('served-token')
     resetReadPriority()
   })
 

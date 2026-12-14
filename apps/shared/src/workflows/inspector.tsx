@@ -1,9 +1,9 @@
 import { type ReactNode, useEffect, useId, useMemo, useState } from 'react'
 
-import { useWorkflowHost } from './host'
-import { conditionPaths } from './condition-paths'
 import { AgentSettings } from './agent-settings'
-import { edgeKey, type Edge, type LoopMode, type Operator, type Predicate, type Run, type Step, type StepConfig, type SwitchCase, type TestPins } from './model'
+import { conditionPaths } from './condition-paths'
+import { useWorkflowHost } from './host'
+import { type Edge, edgeKey, type LoopMode, type Operator, type Predicate, type Run, type Step, type StepConfig, type SwitchCase, type TestPins } from './model'
 import { ScriptEditor } from './script-editor'
 import { ValidatedField } from './validated-field'
 import { identifierError, integerError, nameError } from './validation'
@@ -41,11 +41,11 @@ function DataPath({ value, change, options, label = 'Data path' }: {
   const field = useId()
   return <div className="workflows-path-field">
     <label htmlFor={field}>{label}</label>
-    <ComboboxInput id={field} value={value} placeholder="inputs.step-id.field" onChange={change} browseOnFocus
-      options={options.paths} renderOption={path => <span className="flex min-w-0 items-center gap-2">
+    <ComboboxInput browseOnFocus id={field} onChange={change} options={options.paths} placeholder="inputs.step-id.field"
+      renderOption={path => <span className="flex min-w-0 items-center gap-2">
         <code className="truncate" title={path}>{path}</code>
         <span className="shrink-0 text-(--ui-text-tertiary)">{options.types.get(path)}</span>
-      </span>} />
+      </span>} value={value} />
   </div>
 }
 
@@ -78,11 +78,11 @@ function JsonValue({ value, change, numeric = false }: { value: unknown; change:
   }
 
   return <label>{numeric ? 'Number' : 'JSON value'}
-    <Input aria-invalid={error !== null} value={draft} onBlur={commitDraft}
-      onChange={event => setDraft(event.target.value)}
+    <Input aria-invalid={error !== null} onBlur={commitDraft} onChange={event => setDraft(event.target.value)}
       onKeyDown={event => {
         if (event.key === 'Enter') { event.preventDefault(); commitDraft() }
-      }} />
+      }}
+      value={draft} />
     {error !== null && <small role="alert">{error}</small>}
   </label>
 }
@@ -104,7 +104,7 @@ function Condition({ predicate, change, options }: {
    * number. A value the new operator cannot use is dropped; a usable one is carried over.
    */
   function selectOp(next: Operator) {
-    if (next === op) return
+    if (next === op) {return}
     const { value: current, ...rest } = predicate
     if (next === 'exists' || next === 'missing') { change({ ...rest, op: next }); return }
     const keep = ORDERING_OPS.includes(next) ? (typeof current === 'number' ? current : undefined) : current
@@ -112,35 +112,35 @@ function Condition({ predicate, change, options }: {
   }
 
   return <>
-    <DataPath value={predicate.path ?? ''} change={path => change({ ...predicate, path })} options={options} />
+    <DataPath change={path => change({ ...predicate, path })} options={options} value={predicate.path ?? ''} />
     <div className="workflows-field"><span>Operator</span>
-      <Select label="Operator" value={op} change={value => selectOp(value as Operator)}
-        options={[{ value: 'eq', label: 'Equals' }, { value: 'ne', label: 'Does not equal' },
+      <Select change={value => selectOp(value as Operator)} label="Operator" options={[{ value: 'eq', label: 'Equals' }, { value: 'ne', label: 'Does not equal' },
           { value: 'gt', label: 'Greater than' }, { value: 'gte', label: 'At least' },
           { value: 'lt', label: 'Less than' }, { value: 'lte', label: 'At most' },
-          { value: 'exists', label: 'Exists' }, { value: 'missing', label: 'Is missing' }]} />
+          { value: 'exists', label: 'Exists' }, { value: 'missing', label: 'Is missing' }]}
+        value={op} />
     </div>
-    {needsValue && <JsonValue numeric={ORDERING_OPS.includes(op)} value={predicate.value}
-      change={value => change({ ...predicate, value })} />}
+    {needsValue && <JsonValue change={value => change({ ...predicate, value })} numeric={ORDERING_OPS.includes(op)}
+      value={predicate.value} />}
   </>
 }
 
 /** Edit Switch cases in the same order the gateway will evaluate them. */
 function Cases({ cases, change, options }: { cases: SwitchCase[]; change: (value: SwitchCase[]) => void; options: PathOptions }) {
-  const { Button, Input } = useWorkflowHost()
+  const { Button } = useWorkflowHost()
   const update = (index: number, value: SwitchCase) => change(cases.map((item, i) => i === index ? value : item))
   return <>
     {cases.map((rule, index) => <fieldset key={index}>
       <legend>Case {index + 1}</legend>
-      <ValidatedField label="Output name" value={rule.id}
+      <ValidatedField commit={id => update(index, { ...rule, id })} label="Output name"
         validate={draft => identifierError(draft) ?? nameError(draft, cases.filter((_, i) => i !== index).map(item => item.id), ['default'])}
-        commit={id => update(index, { ...rule, id })} />
-      <Condition predicate={rule} change={value => update(index, { ...rule, ...value })} options={options} />
-      {cases.length > 1 && <Button type="button" onClick={() => change(cases.filter((_, i) => i !== index))}>Remove case</Button>}
+        value={rule.id} />
+      <Condition change={value => update(index, { ...rule, ...value })} options={options} predicate={rule} />
+      {cases.length > 1 && <Button onClick={() => change(cases.filter((_, i) => i !== index))} type="button">Remove case</Button>}
     </fieldset>)}
-    <Button type="button" disabled={cases.length >= 20} onClick={() => change([
+    <Button disabled={cases.length >= 20} onClick={() => change([
       ...cases, { id: `case-${crypto.randomUUID().slice(0, 8)}`, path: 'payload.type', op: 'eq', value: '' }
-    ])}>Add case</Button>
+    ])} type="button">Add case</Button>
   </>
 }
 
@@ -158,37 +158,37 @@ function LoopSettings({ step, change, options }: {
   /** Keep only fields accepted by the new mode. */
   function selectMode(value: string) {
     const next = value as LoopMode
-    if (next === mode) return
+    if (next === mode) {return}
     const { title } = config
-    if (next === 'list') change({ title, path: 'payload.items', max_items: 100 })
-    else change({ title, mode: next, max_attempts: config.max_attempts ?? 5,
-      ...(next === 'while' ? { condition: { ...LOOP_CONDITION, path: 'payload.continue' } } : {}) })
+    if (next === 'list') {change({ title, path: 'payload.items', max_items: 100 })}
+    else {change({ title, mode: next, max_attempts: config.max_attempts ?? 5,
+      ...(next === 'while' ? { condition: { ...LOOP_CONDITION, path: 'payload.continue' } } : {}) })}
   }
 
   return <>
     <div className="workflows-field"><span>Loop mode</span>
-      <Select label="Loop mode" value={mode} change={selectMode} options={[
+      <Select change={selectMode} label="Loop mode" options={[
         { value: 'list', label: 'For each item' }, { value: 'count', label: 'Count or retry' },
         { value: 'while', label: 'While condition is true' }
-      ]} />
+      ]} value={mode} />
     </div>
     {mode === 'list' ? <>
-      <DataPath label="Array path" value={config.path ?? ''} change={path => change({ ...config, path })} options={options} />
-      <ValidatedField label="Maximum items" type="number" min={1} max={100} value={String(config.max_items ?? 100)}
-        validate={draft => integerError(draft, 1, 100)} commit={text => change({ ...config, max_items: Number(text) })} />
+      <DataPath change={path => change({ ...config, path })} label="Array path" options={options} value={config.path ?? ''} />
+      <ValidatedField commit={text => change({ ...config, max_items: Number(text) })} label="Maximum items" max={100} min={1} type="number"
+        validate={draft => integerError(draft, 1, 100)} value={String(config.max_items ?? 100)} />
       <small>Connect Item to repeat steps for <code>outputs.{id}.item</code>. Done returns the ordered results.</small>
     </> : <>
-      <ValidatedField label="Maximum attempts" type="number" min={1} max={100} value={String(config.max_attempts ?? 5)}
-        validate={draft => integerError(draft, 1, 100)} commit={text => change({ ...config, max_attempts: Number(text) })} />
+      <ValidatedField commit={text => change({ ...config, max_attempts: Number(text) })} label="Maximum attempts" max={100} min={1} type="number"
+        validate={draft => integerError(draft, 1, 100)} value={String(config.max_attempts ?? 5)} />
       {mode === 'count' && <div className="workflows-field"><span>Finish when</span>
-        <Select label="Finish when" value={condition ? 'condition' : 'count'} change={value => {
+        <Select change={value => {
           const { condition, ...rest } = config
           change(value === 'condition' ? { ...rest, condition: condition ?? LOOP_CONDITION } : rest)
-        }} options={[{ value: 'count', label: 'All attempts complete' }, { value: 'condition', label: 'Success condition matches' }]} />
+        }} label="Finish when" options={[{ value: 'count', label: 'All attempts complete' }, { value: 'condition', label: 'Success condition matches' }]} value={condition ? 'condition' : 'count'} />
       </div>}
       {condition && <fieldset>
         <legend>{mode === 'while' ? 'Continue condition' : 'Success condition'}</legend>
-        <Condition predicate={condition} change={next => change({ ...config, condition: { ...condition, ...next } })} options={options} />
+        <Condition change={next => change({ ...config, condition: { ...condition, ...next } })} options={options} predicate={condition} />
         <small>{mode === 'while' ? 'Success runs when the condition becomes false.' : 'Success runs when the condition matches.'}
           {' '}Exhausted runs when the limit is reached first.</small>
       </fieldset>}
@@ -213,29 +213,29 @@ export function Inspector({ step, triggerSettings, connection, profile, edges, d
     trigger: () => <p>Starts a manual run or test. Existing schedules and webhooks can still use a workflow with this entry alone.</p>,
     schedule: () => triggerSettings,
     webhook: () => triggerSettings,
-    script: () => <ScriptEditor config={config} change={change} importScript={importScript} save={save} busy={busy}
+    script: () => <ScriptEditor busy={busy} change={change} config={config} importScript={importScript} save={save}
       sourceRevision={sourceRevision} />,
-    if: () => <Condition predicate={config} change={predicate => change({ ...config, ...predicate })} options={options} />,
+    if: () => <Condition change={predicate => change({ ...config, ...predicate })} options={options} predicate={config} />,
     switch: () => <Cases cases={config.cases ?? []} change={cases => change({ ...config, cases })} options={options} />,
-    agent: () => <AgentSettings config={config} change={change} connection={connection} owner={profile}
-      busy={busy} save={save} sourceRevision={sourceRevision} />,
-    loop: () => <LoopSettings step={step} change={change} options={options} />,
-    approval: () => <label>Approval question<Textarea rows={5} value={config.message ?? ''}
-      onChange={event => change({ ...config, message: event.target.value })} /></label>,
-    wait: () => <ValidatedField label="Seconds" type="number" min={1} max={604800} value={String(config.seconds ?? 60)}
-      validate={draft => integerError(draft, 1, 604800)} commit={text => change({ ...config, seconds: Number(text) })} />
+    agent: () => <AgentSettings busy={busy} change={change} config={config} connection={connection}
+      owner={profile} save={save} sourceRevision={sourceRevision} />,
+    loop: () => <LoopSettings change={change} options={options} step={step} />,
+    approval: () => <label>Approval question<Textarea onChange={event => change({ ...config, message: event.target.value })} rows={5}
+      value={config.message ?? ''} /></label>,
+    wait: () => <ValidatedField commit={text => change({ ...config, seconds: Number(text) })} label="Seconds" max={604800} min={1} type="number"
+      validate={draft => integerError(draft, 1, 604800)} value={String(config.seconds ?? 60)} />
   }
-  return <section className="workflows-inspector" aria-label="Step settings">
-    <label>Step name<Input value={config.title ?? ''} onChange={event => change({ ...config, title: event.target.value })} /></label>
+  return <section aria-label="Step settings" className="workflows-inspector">
+    <label>Step name<Input onChange={event => change({ ...config, title: event.target.value })} value={config.title ?? ''} /></label>
     {dangling.length > 0 && <div className="workflows-dangling" role="alert">
       <p>This step no longer offers {dangling.length === 1 ? 'an output' : 'outputs'} these connections use. Fix or remove them before saving.</p>
       <ul>{dangling.map(item => <li key={item.key}>Connection to {item.target} uses output <code>{item.handle || 'default'}</code>.
-        {changeEdges && <Button type="button" onClick={() => changeEdges(edges.filter(edge => edgeKey(edge) !== item.key))}>
+        {changeEdges && <Button onClick={() => changeEdges(edges.filter(edge => edgeKey(edge) !== item.key))} type="button">
           Remove connection
         </Button>}
       </li>)}</ul>
     </div>}
     {controls[step.kind]()}
-    {remove && <Button type="button" tone="danger" className="workflows-remove-step" onClick={remove}>Remove step</Button>}
+    {remove && <Button className="workflows-remove-step" onClick={remove} tone="danger" type="button">Remove step</Button>}
   </section>
 }

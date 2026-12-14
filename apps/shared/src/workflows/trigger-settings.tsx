@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 
-import { type WorkflowRequest, useWorkflowHost } from './host'
+import { useWorkflowHost, type WorkflowRequest } from './host'
 import type { Step, StepConfig } from './model'
 import { ValidatedField } from './validated-field'
 import { identifierError, nameError } from './validation'
@@ -58,16 +58,16 @@ function ScheduleTriggerSettings({ workflow, step, profile, connection, stepSave
     }
   }
 
-  return <section className="workflows-panel" aria-label="Schedule trigger settings">
+  return <section aria-label="Schedule trigger settings" className="workflows-panel">
     <label>Cron schedule
-      <Input value={expression} placeholder="0 9 * * *" disabled={applying}
-        onChange={event => change({ ...step.config, schedule: event.target.value })} />
+      <Input disabled={applying} onChange={event => change({ ...step.config, schedule: event.target.value })} placeholder="0 9 * * *"
+        value={expression} />
     </label>
     {installed && <small>In Scheduled Jobs · {installed.schedule_display} · {installed.enabled ? 'Enabled' : 'Paused'}</small>}
     {(!stepSaved || dirty) && <small>Save the workflow to apply this schedule.</small>}
     {(error || status.error) && <p role="alert">{error || status.error?.message}</p>}
-    <Button type="button" disabled={busy || applying || dirty || !stepSaved || !expression.trim()
-      || installed?.matches} onClick={() => void apply()}>
+    <Button disabled={busy || applying || dirty || !stepSaved || !expression.trim()
+      || installed?.matches} onClick={() => void apply()} type="button">
       {installed ? 'Update schedule' : 'Apply schedule'}
     </Button>
   </section>
@@ -76,14 +76,14 @@ function ScheduleTriggerSettings({ workflow, step, profile, connection, stepSave
 /** Name the signed gateway route that delivers events to one workflow entry. */
 export function TriggerSettings(props: TriggerSettingsProps) {
   const { workflow, step, profile, change, routes = [] } = props
-  if (step.kind === 'schedule') return <ScheduleTriggerSettings {...props} />
-  if (step.kind !== 'webhook') return null
+  if (step.kind === 'schedule') {return <ScheduleTriggerSettings {...props} />}
+  if (step.kind !== 'webhook') {return null}
   const route = step.config.route ?? ''
   const prefix = profile === 'default' ? '' : `/p/${profile}`
-  return <section className="workflows-panel" aria-label="Webhook trigger settings">
-    <ValidatedField label="Webhook route" placeholder="intake" spellCheck={false} value={route}
+  return <section aria-label="Webhook trigger settings" className="workflows-panel">
+    <ValidatedField commit={value => change({ ...step.config, route: value })} label="Webhook route" placeholder="intake" spellCheck={false}
       validate={draft => identifierError(draft) ?? nameError(draft, routes)}
-      commit={value => change({ ...step.config, route: value })} />
+      value={route} />
     <small>Match the name of a signed gateway route configured for this workflow.</small>
     <dl>
       <dt>Workflow ID</dt><dd><code>{workflow}</code></dd>

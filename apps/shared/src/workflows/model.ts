@@ -103,12 +103,12 @@ export interface Run extends RunSummary {
 export function stepInput(run: Run, id: string) {
   const row = run.nodes[id]
   const parents = row?.parents
-  if (!parents) return undefined
+  if (!parents) {return undefined}
   const outputs = new Map<string, unknown>()
   const pending = parents.map(key => ({ key, item: key === row.loop ? row.iteration : undefined }))
   while (pending.length) {
     const { key: parent, item } = pending.pop()!
-    if (outputs.has(parent)) continue
+    if (outputs.has(parent)) {continue}
     const checkpoint = run.nodes[parent]
     const iteration = item === undefined ? undefined
       : checkpoint?.last_item ?? run.loops?.[parent]?.iterations[item]?.input
@@ -123,9 +123,9 @@ export function stepInput(run: Run, id: string) {
 
 /** Describe a persisted step outcome in the editor and run history. */
 export function stepOutcome(node?: RunNode): string {
-  if (node?.awaiting) return 'Waiting for a response in chat'
-  if (node?.pinned) return 'Pinned output'
-  if (node?.status === 'done' && node.port === 'exhausted' && node.last_item) return 'Attempts exhausted'
+  if (node?.awaiting) {return 'Waiting for a response in chat'}
+  if (node?.pinned) {return 'Pinned output'}
+  if (node?.status === 'done' && node.port === 'exhausted' && node.last_item) {return 'Attempts exhausted'}
   switch (node?.status) {
     case 'done': return 'Succeeded'
     case 'excluded': return 'Outside test scope'
@@ -213,9 +213,9 @@ export function ports(step: Step): string[] {
 export function compatibleTestPins(steps: Step[], pins: TestPins): TestPins {
   const active = new Map<string, TestPin>()
   for (const step of steps) {
-    if (isTrigger(step.kind) || step.kind === 'loop' || !Object.hasOwn(pins, step.id)) continue
+    if (isTrigger(step.kind) || step.kind === 'loop' || !Object.hasOwn(pins, step.id)) {continue}
     const pin = pins[step.id]
-    if (ports(step).includes(pin.port)) active.set(step.id, pin)
+    if (ports(step).includes(pin.port)) {active.set(step.id, pin)}
   }
   return Object.fromEntries(active)
 }
@@ -251,9 +251,9 @@ export const stepTitle = (step: Step): string => stepConfig(step).title || stepK
 
 /** Display the selected loop mode wherever the editor names a node kind. */
 export function stepKindLabel(step: Step): string {
-  if (step.kind !== 'loop') return KIND_LABEL[step.kind]
+  if (step.kind !== 'loop') {return KIND_LABEL[step.kind]}
   const config = stepConfig(step)
-  if (config.mode === 'count') return config.condition ? 'Retry loop' : 'Count loop'
+  if (config.mode === 'count') {return config.condition ? 'Retry loop' : 'Count loop'}
   return config.mode === 'while' ? 'While loop' : 'Loop over items'
 }
 /**
@@ -267,10 +267,10 @@ export function caseRenames(before: StepConfig, after: StepConfig): Map<string, 
   const from = before.cases ?? []
   const to = after.cases ?? []
   const renames = new Map<string, string>()
-  if (from.length !== to.length) return renames
+  if (from.length !== to.length) {return renames}
   from.forEach((item, index) => {
     const next = to[index]
-    if (next && item.id !== next.id) renames.set(item.id, next.id)
+    if (next && item.id !== next.id) {renames.set(item.id, next.id)}
   })
   return renames
 }
@@ -295,14 +295,14 @@ export const edgeKey = (edge: Edge): string => JSON.stringify([edge.source, edge
 
 /** Accept a new edge only if it is distinct and leaves the draft acyclic. */
 export function canConnect(edges: Edge[], proposed: Edge): boolean {
-  if (edges.some(edge => edgeKey(edge) === edgeKey(proposed))) return false
+  if (edges.some(edge => edgeKey(edge) === edgeKey(proposed))) {return false}
   const visited = new Set<string>()
   const queue = [proposed.target]
   for (const id of queue) {
-    if (id === proposed.source) return false
-    if (visited.has(id)) continue
+    if (id === proposed.source) {return false}
+    if (visited.has(id)) {continue}
     visited.add(id)
-    for (const edge of edges) if (edge.source === id) queue.push(edge.target)
+    for (const edge of edges) {if (edge.source === id) {queue.push(edge.target)}}
   }
   return true
 }
