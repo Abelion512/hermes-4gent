@@ -1,9 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 
+import { $sessionTiles } from '@/store/session-states'
 import type { SessionTile } from '@/store/session-states'
 import type { TranscriptTailState } from '@/store/transcript-tail'
 
-import { tailProfileFor, tileOwnerRouteFor } from './reasoning-owner'
+import { resolveReasoningOwner, tailProfileFor, tileOwnerRouteFor } from './reasoning-owner'
 
 const tile = (fields: Partial<SessionTile>): SessionTile =>
   ({ runtimeId: 'runtime-1', storedSessionId: 'stored-1', ...fields }) as SessionTile
@@ -53,5 +54,55 @@ describe('reasoning owner slices', () => {
     expect(tailProfileFor(tails, 'stored-2')).toEqual({ connectionId: 'conn-b', profile: 'home' })
     expect(tailProfileFor(tails, 'stored-3')).toBeNull()
     expect(tailProfileFor(tails, null)).toBeNull()
+  })
+})
+
+describe('resolveReasoningOwner', () => {
+  beforeEach(() => {
+    $sessionTiles.set([])
+  })
+
+  it('fails closed with no owner source, so the block does not fetch', () => {
+    expect(
+      resolveReasoningOwner({
+        onDemand: true,
+        runtimeId: 'runtime-1',
+        storedSessionId: 'stored-1',
+        tailProfile: null,
+        tileOwnerRoute: null
+      })
+    ).toEqual({ ownerKnown: false, scope: undefined })
+  })
+
+  it('takes the owner route the session tile carries', () => {
+    $sessionTiles.set([
+      {
+        ownerRoute: { connectionId: 'conn-a', profile: 'work' },
+        runtimeId: 'runtime-1',
+        storedSessionId: 'stored-1'
+      } as never
+    ])
+
+    expect(
+      resolveReasoningOwner({
+        onDemand: true,
+        runtimeId: 'runtime-1',
+        storedSessionId: 'stored-1',
+        tailProfile: null,
+        tileOwnerRoute: { connectionId: 'conn-a', profile: 'work' }
+      })
+    ).toEqual({ ownerKnown: true, scope: { connectionId: 'conn-a', profile: 'work' } })
+  })
+
+  it('falls back to the transcript tail profile when no tile names the owner', () => {
+    expect(
+      resolveReasoningOwner({
+        onDemand: true,
+        runtimeId: 'runtime-1',
+        storedSessionId: 'stored-1',
+        tailProfile: { connectionId: 'conn-b', profile: 'home' },
+        tileOwnerRoute: null
+      })
+    ).toEqual({ ownerKnown: true, scope: { connectionId: 'conn-b', profile: 'home' } })
   })
 })

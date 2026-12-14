@@ -10,10 +10,6 @@ import { useStore } from '@nanostores/react'
 import { type ComponentProps, type FC, type ReactNode, use, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useSessionView } from '@/app/chat/session-view'
-import {
-  profileScopeForTranscriptSession,
-  resolveActiveTranscriptSession
-} from '@/app/contrib/hooks/use-background-sync'
 import { CatalogInstallTool } from '@/components/assistant-ui/catalog-install-tool'
 import { ClarifyTool } from '@/components/assistant-ui/clarify'
 import { ConnectorExecution, ConnectorTool } from '@/components/assistant-ui/connector-tool'
@@ -56,7 +52,7 @@ import { useForcedTextDirection } from '@/store/text-direction'
 import { $showToolActivity } from '@/store/tool-activity'
 import { $transcriptTailBySessionId } from '@/store/transcript-tail'
 
-import { tailProfileFor, tileOwnerRouteFor } from './reasoning-owner'
+import { resolveReasoningOwner, tailProfileFor, tileOwnerRouteFor } from './reasoning-owner'
 
 type TimelineToolCallProps = ToolCallMessagePartProps & { completedAt?: number; timestamp?: number }
 
@@ -515,9 +511,13 @@ const ReasoningAccordionGroup: FC<{ children?: ReactNode; endIndex: number; star
   // cache entry would be shared across owners, so the block fails closed instead of guessing.
   // Resolved per render rather than memoised on [onDemand, runtimeId, storedSessionId]: a tile that
   // lands without changing those three would otherwise leave a cached "no owner" answer behind.
-  const owner = onDemand && storedSessionId ? resolveActiveTranscriptSession(storedSessionId, runtimeId ?? '') : undefined
-  const ownerKnown = Boolean(owner) || Boolean(ownerRoute) || Boolean(tailProfile)
-  const reasoningScope = owner ? profileScopeForTranscriptSession(owner) : (tailProfile ?? undefined)
+  const { ownerKnown, scope: reasoningScope } = resolveReasoningOwner({
+    onDemand,
+    runtimeId,
+    storedSessionId,
+    tailProfile,
+    tileOwnerRoute: ownerRoute
+  })
 
   const ownerUnresolved = onDemand && !ownerKnown
 

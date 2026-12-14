@@ -1,3 +1,8 @@
+import type { ProfileScope } from '@/api/client'
+import {
+  profileScopeForTranscriptSession,
+  resolveActiveTranscriptSession
+} from '@/app/contrib/hooks/use-background-sync'
 import type { SessionTile } from '@/store/session-states'
 import type { TranscriptTailState } from '@/store/transcript-tail'
 
@@ -37,4 +42,34 @@ export function tailProfileFor(
   }
 
   return tails[storedSessionId]?.profile ?? null
+}
+
+/**
+ * The owner and profile scope a Thinking block should fetch a stored row's reasoning from.
+ *
+ * `ownerKnown` false means there is no scope: the fetch would go to whichever gateway is active - a
+ * 404 at best, another profile's same-id row at worst - and the cache entry would be shared across
+ * owners, so the block fails closed instead of guessing. This is resolved on every render rather than
+ * memoised on the session ids: a tile that lands without changing them would otherwise leave a cached
+ * "no owner" answer behind.
+ */
+export function resolveReasoningOwner(input: {
+  onDemand: boolean
+  runtimeId: null | string | undefined
+  storedSessionId: null | string | undefined
+  tailProfile: ProfileScope | null
+  tileOwnerRoute: { connectionId: string; profile: string } | null
+}): { ownerKnown: boolean; scope: ProfileScope | undefined } {
+  const owner =
+    input.onDemand && input.storedSessionId
+      ? resolveActiveTranscriptSession(input.storedSessionId, input.runtimeId ?? '')
+      : undefined
+  const fromTile = input.tileOwnerRoute
+    ? { connectionId: input.tileOwnerRoute.connectionId, profile: input.tileOwnerRoute.profile }
+    : undefined
+
+  return {
+    ownerKnown: Boolean(owner) || Boolean(fromTile) || Boolean(input.tailProfile),
+    scope: owner ? profileScopeForTranscriptSession(owner) : (input.tailProfile ?? fromTile)
+  }
 }
