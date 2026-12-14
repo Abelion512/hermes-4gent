@@ -120,7 +120,48 @@ jobs:
           paths:
             - /tmp/pm-home
 
+  diagnose:
+    executor: python-test
+    parallelism: 1
+    environment:
+      HERMES_HOME: /tmp/pm-home
+      PM_EXTRAS: '["all"]'
+    steps:
+      - checkout
+      - run:
+          name: Replay the ripgrep step with tracing
+          command: |
+            set -uo pipefail
+            {
+              echo "HOME=$HOME"
+              echo "BASH_ENV=${BASH_ENV:-unset}"
+              echo "SHELL=$SHELL"
+              command -v curl; curl --version | head -1
+              command -v sha256sum; command -v tar
+              set -x
+              RG_VERSION=15.1.0
+              RG_SHA256=1c9297be4a084eea7ecaedf93eb03d058d6faae29bbc57ecdaf5063921491599
+              RG_TARBALL=ripgrep-${RG_VERSION}-x86_64-unknown-linux-musl.tar.gz
+              curl -sSfL --proto '=https' --tlsv1.2 --retry 3 --retry-all-errors --retry-delay 5 -o "$RG_TARBALL" \
+                "https://github.com/BurntSushi/ripgrep/releases/download/${RG_VERSION}/${RG_TARBALL}"
+              echo "curl_exit=$?"
+              echo "${RG_SHA256}  ${RG_TARBALL}" | sha256sum -c -
+              echo "sha_exit=$?"
+              tar -xzf "$RG_TARBALL"
+              echo "tar_exit=$?"
+              mkdir -p "$HOME/.local/bin"
+              mv "ripgrep-${RG_VERSION}-x86_64-unknown-linux-musl/rg" "$HOME/.local/bin/rg"
+              echo "mv_exit=$?"
+              printf 'export PATH="%s/.local/bin:$PATH"\n' "$HOME" >> "${BASH_ENV:-/dev/null}"
+              echo "bash_env_exit=$?"
+              rg --version
+              echo "rg_exit=$?"
+            } > /tmp/ripgrep.log 2>&1
+            tail -40 /tmp/ripgrep.log
+      - store_artifacts:
+          path: /tmp/ripgrep.log
+
 workflows:
   python-tests:
     jobs:
-      - test
+      - diagnose
