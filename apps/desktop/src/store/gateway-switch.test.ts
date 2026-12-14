@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { $apiRequestScope, setApiRequestConnection } from '@/api/client'
 import { $sessionsLimit, resetSessionsLimit, SIDEBAR_SESSIONS_PAGE_SIZE } from '@/store/layout'
 import { $projectScope, ALL_PROJECTS } from '@/store/project-scope'
+import { clearReasoningExpansions } from '@/store/reasoning-expansion'
+import type * as ReasoningExpansionModule from '@/store/reasoning-expansion'
 import {
   $activeSessionId,
   $cronSessions,
@@ -26,7 +28,6 @@ import {
   setSessionsLoading
 } from '@/store/session'
 import { $stalledSessionIds } from '@/store/session-states'
-import { clearReasoningExpansions } from '@/store/reasoning-expansion'
 import { $starmapGraph, watchStarmapGraph } from '@/store/starmap'
 import { $retainedTodosBySession, restoreSessionTodosFromSnapshot } from '@/store/todos'
 import {
@@ -63,7 +64,7 @@ vi.mock('@/lib/query-client', () => ({
 }))
 
 vi.mock('@/store/reasoning-expansion', async importOriginal => ({
-  ...(await importOriginal<typeof import('@/store/reasoning-expansion')>()),
+  ...(await importOriginal<typeof ReasoningExpansionModule>()),
   clearReasoningExpansions: vi.fn()
 }))
 

@@ -15,6 +15,7 @@ import { resetPendingOnboardingDecision } from '@/store/onboarding-run'
 import { invalidateProfileListFetches } from '@/store/profile'
 import { exitProjectScope } from '@/store/project-scope'
 import { clearLiveReactionOverlays } from '@/store/reactions-local'
+import { clearReasoningExpansions } from '@/store/reasoning-expansion'
 import { $seenGroupRooms } from '@/store/seen-group-rooms'
 import {
   $unreadFinishedSessionIds,
@@ -43,7 +44,6 @@ import { resetSidebarSnapshotLiveState } from '@/store/sidebar-snapshot'
 import { reloadOpenStarmapGraph, resetStarmapGraph } from '@/store/starmap'
 import { clearAllSessionTodos } from '@/store/todos'
 import { clearToolOutputExpansions } from '@/store/tool-output-expansion'
-import { clearReasoningExpansions } from '@/store/reasoning-expansion'
 import { clearTranscriptTailPaging } from '@/store/transcript-tail'
 import { clearTranscriptTails } from '@/store/transcript-tail-cache'
 
