@@ -85,6 +85,11 @@ jobs:
   os-tests:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
+    # Linux only. The matrix keeps upstream's macOS and Windows entries on purpose: a
+    # reconcile with upstream would otherwise fight over them every time. The filter is
+    # what keeps those legs from starting - a skipped job takes no runner and holds no
+    # queue slot. tests/ci/test_linux_only_lanes.py fails if this filter disappears.
+    if: ${{ contains(matrix.runner, 'ubuntu') }}
     timeout-minutes: ${{ matrix.timeout || 30 }}
     strategy:
       fail-fast: false
@@ -363,7 +368,10 @@ jobs:
     # Separated from os-tests so pull requests outside ARM64 paths skip it while
     # push, dispatch, and release runs still execute it.
     name: Windows-only tests (arm64)
-    if: inputs.windows_arm64
+    # Linux only (owner decision). The job stays so a reconcile with upstream does
+    # not conflict; this condition is what stops it. tests/ci/test_linux_only_lanes.py
+    # fails if it disappears.
+    if: ${{ false }}
     runs-on: windows-latest-16-core-arm
     timeout-minutes: 60
     steps:
@@ -450,7 +458,10 @@ jobs:
     # interpreter selection, non-ASCII profile paths and tool ACLs, partial-clone fetch and
     # venv holders. Its own workflow so wine2e-install/** pushes can run it alone.
     name: Windows install + update E2E
-    if: inputs.e2e_upgrade
+    # Linux only (owner decision). The job stays so a reconcile with upstream does
+    # not conflict; this condition is what stops it. tests/ci/test_linux_only_lanes.py
+    # fails if it disappears.
+    if: ${{ false }}
     uses: ./.github/workflows/windows-install-update-e2e.yml
     with:
       commit: ${{ inputs.commit }}
@@ -470,7 +481,10 @@ jobs:
     # Windows race that passes on retry is still a race. Tracked Windows bugs are strict
     # xfails (per-file KNOWN tables), so a fix turns this job red until the entry goes.
     name: Windows E2E (real processes)
-    if: inputs.e2e
+    # Linux only (owner decision). The job stays so a reconcile with upstream does
+    # not conflict; this condition is what stops it. tests/ci/test_linux_only_lanes.py
+    # fails if it disappears.
+    if: ${{ false }}
     # Seven files, six at a time, each spawning process trees; on the 4-vCPU image the
     # suite step took 153-171 s (job 4.7-5.6 min), on 32 cores 124 s (job 3.1 min). 8 cores
     # measured as fast as 32 (job 3.4 vs 3.45 min).
@@ -509,7 +523,7 @@ jobs:
         # or a detached grandchild some test's cleanup missed, leaves an interpreter behind
         # (Windows never re-parents, so nothing reaps it). The runner itself runs no
         # python.exe / hermes.exe once the suite is done.
-        if: always()
+        if: always() && runner.os == 'Windows'
         shell: pwsh
         run: |
           $names = 'python.exe', 'pythonw.exe', 'hermes.exe'
