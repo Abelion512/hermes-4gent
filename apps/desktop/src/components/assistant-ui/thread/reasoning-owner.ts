@@ -3,6 +3,7 @@ import {
   profileScopeForTranscriptSession,
   resolveActiveTranscriptSession
 } from '@/app/contrib/hooks/use-background-sync'
+import { type SessionInfo, sessionMatchesStoredId } from '@/store/session'
 import type { SessionTile } from '@/store/session-states'
 import type { TranscriptTailState } from '@/store/transcript-tail'
 
@@ -55,8 +56,8 @@ export function tailProfileFor(
  */
 export function resolveReasoningOwner(input: {
   onDemand: boolean
-  /** Any change here means one of the resolver's other sources moved; the value is not read. */
-  ownerSignals?: number
+  /** The profile each session list names for this stored id, in the order the resolver reads them. */
+  rowProfiles?: readonly (null | string)[]
   runtimeId: null | string | undefined
   storedSessionId: null | string | undefined
   tailProfile: ProfileScope | null
@@ -69,6 +70,8 @@ export function resolveReasoningOwner(input: {
   // `targetProfile` is the backend profile a route serves when it differs from the desktop-side
   // profile (remote overrides); both scope helpers resolve `targetProfile ?? profile`, so dropping it
   // here would fetch and cache against the wrong backend profile.
+  const rowProfile = input.rowProfiles?.find(Boolean) ?? null
+  const fromRow = rowProfile ? { profile: rowProfile } : undefined
   const fromTile = input.tileOwnerRoute
     ? {
         connectionId: input.tileOwnerRoute.connectionId,
@@ -77,7 +80,25 @@ export function resolveReasoningOwner(input: {
     : undefined
 
   return {
-    ownerKnown: Boolean(owner) || Boolean(fromTile) || Boolean(input.tailProfile),
-    scope: owner ? profileScopeForTranscriptSession(owner) : (input.tailProfile ?? fromTile)
+    ownerKnown: Boolean(owner) || Boolean(fromTile) || Boolean(input.tailProfile) || Boolean(fromRow),
+    scope: owner ? profileScopeForTranscriptSession(owner) : (input.tailProfile ?? fromTile ?? fromRow)
   }
+}
+
+/**
+ * The profile the session row for *this* stored id names, or null.
+ *
+ * The resolver also reads the session lists, and a list can change in place at the same length - an
+ * optimistic row gaining its backend profile stamp, a lineage alias corrected. A size is not a
+ * signal for that; the value this slice returns is.
+ */
+export function rowOwnerProfileFor(
+  rows: readonly SessionInfo[],
+  storedSessionId: null | string | undefined
+): null | string {
+  if (!storedSessionId) {
+    return null
+  }
+
+  return rows.find(session => sessionMatchesStoredId(session, storedSessionId))?.profile ?? null
 }

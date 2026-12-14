@@ -4,7 +4,7 @@ import { $sessionTiles } from '@/store/session-states'
 import type { SessionTile } from '@/store/session-states'
 import type { TranscriptTailState } from '@/store/transcript-tail'
 
-import { resolveReasoningOwner, tailProfileFor, tileOwnerRouteFor } from './reasoning-owner'
+import { resolveReasoningOwner, rowOwnerProfileFor, tailProfileFor, tileOwnerRouteFor } from './reasoning-owner'
 
 const tile = (fields: Partial<SessionTile>): SessionTile =>
   ({ runtimeId: 'runtime-1', storedSessionId: 'stored-1', ...fields }) as SessionTile
@@ -118,5 +118,33 @@ describe('resolveReasoningOwner', () => {
         tileOwnerRoute: { connectionId: 'conn-a', profile: 'work', targetProfile: 'work-remote' }
       })
     ).toEqual({ ownerKnown: true, scope: { connectionId: 'conn-a', profile: 'work-remote' } })
+  })
+
+  it('takes the profile the session row names, so an in-place row change still resolves', () => {
+    // A list can change in place at the same length (an optimistic row gaining its profile stamp), so
+    // the slice returns the value, not the size.
+    expect(
+      resolveReasoningOwner({
+        onDemand: true,
+        rowProfiles: [null, 'work'],
+        runtimeId: 'runtime-1',
+        storedSessionId: 'stored-1',
+        tailProfile: null,
+        tileOwnerRoute: null
+      })
+    ).toEqual({ ownerKnown: true, scope: { profile: 'work' } })
+  })
+})
+
+describe('rowOwnerProfileFor', () => {
+  it('reads the profile of the row for this stored id, and nothing else', () => {
+    const rows = [
+      { id: 'stored-2', profile: 'work' },
+      { id: 'stored-1', profile: 'home' }
+    ] as never
+
+    expect(rowOwnerProfileFor(rows, 'stored-1')).toBe('home')
+    expect(rowOwnerProfileFor(rows, 'stored-9')).toBeNull()
+    expect(rowOwnerProfileFor(rows, null)).toBeNull()
   })
 })

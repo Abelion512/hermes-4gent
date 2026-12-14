@@ -59,7 +59,7 @@ import { useForcedTextDirection } from '@/store/text-direction'
 import { $showToolActivity } from '@/store/tool-activity'
 import { $transcriptTailBySessionId } from '@/store/transcript-tail'
 
-import { resolveReasoningOwner, tailProfileFor, tileOwnerRouteFor } from './reasoning-owner'
+import { resolveReasoningOwner, rowOwnerProfileFor, tailProfileFor, tileOwnerRouteFor } from './reasoning-owner'
 
 type TimelineToolCallProps = ToolCallMessagePartProps & { completedAt?: number; timestamp?: number }
 
@@ -516,15 +516,14 @@ const ReasoningAccordionGroup: FC<{ children?: ReactNode; endIndex: number; star
   // The resolver also reads the session lists and the owner hints, which land on their own schedule.
   // Their sizes and version are the cheap signal that one of them changed: a row arriving or a hint
   // landing re-renders this block, and the resolution below picks the owner up.
-  const ownerRowCounts = useStoreSelector(
-    $sessions,
-    sessions => sessions.length
+  const sessionRowProfile = useStoreSelector($sessions, rows => rowOwnerProfileFor(rows, storedSessionId))
+  const cronRowProfile = useStoreSelector($cronSessions, rows => rowOwnerProfileFor(rows, storedSessionId))
+  const messagingRowProfile = useStoreSelector($messagingSessions, rows => rowOwnerProfileFor(rows, storedSessionId))
+  const unlistedRowProfile = useStoreSelector($unlistedSessionOwnerRows, rows =>
+    rowOwnerProfileFor(rows, storedSessionId)
   )
-  const cronRowCount = useStoreSelector($cronSessions, sessions => sessions.length)
-  const messagingRowCount = useStoreSelector($messagingSessions, sessions => sessions.length)
-  const unlistedRowCount = useStoreSelector($unlistedSessionOwnerRows, sessions => sessions.length)
-  const ownerHintsVersion = useStore($sessionOwnerHintsVersion)
-  const ownerSignals = ownerRowCounts + cronRowCount + messagingRowCount + unlistedRowCount + ownerHintsVersion
+  // A hint landing is a separate event from a row changing, and it carries no value to compare.
+  useStore($sessionOwnerHintsVersion)
   // Which owner this transcript was read from. Without one there is no scope: the fetch would go to
   // whichever gateway is active - a 404 at best, another profile's same-id row at worst - and the
   // cache entry would be shared across owners, so the block fails closed instead of guessing.
@@ -532,7 +531,7 @@ const ReasoningAccordionGroup: FC<{ children?: ReactNode; endIndex: number; star
   // lands without changing those three would otherwise leave a cached "no owner" answer behind.
   const { ownerKnown, scope: reasoningScope } = resolveReasoningOwner({
     onDemand,
-    ownerSignals,
+    rowProfiles: [sessionRowProfile, cronRowProfile, messagingRowProfile, unlistedRowProfile],
     runtimeId,
     storedSessionId,
     tailProfile,
