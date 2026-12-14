@@ -204,11 +204,13 @@ describe('Thinking block on demand', () => {
 
     const { container } = render(
       <Harness
-        content={[
-          { type: 'reasoning', text: 'A thought the page already carried.', sourceRowId: 900 },
-          { type: 'reasoning', text: '', reasoningOnDemand: true, sourceRowId: ROW_ID },
-          { type: 'text', text: 'The answer.' }
-        ]}
+        content={
+          [
+            { type: 'reasoning', text: 'A thought the page already carried.', sourceRowId: 900 },
+            { type: 'reasoning', text: '', reasoningOnDemand: true, sourceRowId: ROW_ID },
+            { type: 'text', text: 'The answer.' }
+          ] as unknown as ThreadMessage['content']
+        }
         onDemand
       />
     )
