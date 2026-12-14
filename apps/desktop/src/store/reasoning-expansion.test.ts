@@ -53,6 +53,23 @@ describe('reasoning on demand', () => {
     expect(getSessionMessage).toHaveBeenCalledTimes(1)
   })
 
+  it('does not cache a row that carries no readable reasoning as loaded', async () => {
+    // A row whose envelope this client cannot read, or whose stored thought changed after the marker
+    // was written, used to cache `loaded` with empty text: the block then rendered nothing, for good,
+    // with no Retry. It has to stay retryable.
+    getSessionMessage.mockResolvedValueOnce(row({})).mockResolvedValueOnce(row({ reasoning: 'Second try.' }))
+
+    const first = await loadRowReasoning('sess', 11)
+
+    expect(first).toBe('')
+    expect($reasoningExpansion(reasoningExpansionKey('sess', 11))?.get()).toMatchObject({ status: 'error' })
+
+    const second = await loadRowReasoning('sess', 11)
+
+    expect(second).toBe('Second try.')
+    expect(getSessionMessage).toHaveBeenCalledTimes(2)
+  })
+
   it('records a failure, keeps it visible, and retries on the next open', async () => {
     getSessionMessage.mockRejectedValueOnce(new Error('Request timed out after 30000ms')).mockResolvedValueOnce(
       row({ reasoning: 'Second try.' })

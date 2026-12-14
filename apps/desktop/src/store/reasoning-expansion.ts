@@ -96,7 +96,14 @@ export async function loadRowReasoning(sessionId: string, rowId: number, scope?:
       const text = reasoningTextOf(response.message)
 
       if (generation === cacheGeneration) {
-        recordExpansionEntry(key, { status: 'loaded', text })
+        if (text.trim()) {
+          recordExpansionEntry(key, { status: 'loaded', text })
+        } else {
+          // An envelope this client cannot read, or a row whose thought changed after the marker was
+          // written. Caching it as `loaded` would leave the block empty for good, with no Retry, so
+          // it stays an error the next open can retry.
+          recordExpansionEntry(key, { error: 'the stored row carries no readable reasoning', status: 'error' })
+        }
       }
 
       return text
