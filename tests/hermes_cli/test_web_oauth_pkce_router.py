@@ -41,9 +41,21 @@ def _home() -> Path:
 
 
 @pytest.fixture
-def pkce_app(monkeypatch, tmp_path, request):
+def warm_provider_catalog():
+    """Build the provider catalog cache before pkce_app registers its provider."""
+    from hermes_cli.provider_catalog import provider_catalog
+
+    provider_catalog()
+    yield
+
+
+@pytest.fixture
+def pkce_app(warm_provider_catalog, monkeypatch, tmp_path, request):
     """Register a loopback PKCE provider; return (client, provider, hooks) where ``hooks`` carries the
-    token-exchange gate and records each exchange/save with the HERMES_HOME it ran in."""
+    token-exchange gate and records each exchange/save with the HERMES_HOME it ran in.
+
+    Depends on ``warm_provider_catalog`` so the catalog is built before registration by
+    fixture-graph order, not by a test's argument order."""
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
@@ -115,16 +127,7 @@ def pkce_app(monkeypatch, tmp_path, request):
     return TestClient(app), provider_name, hooks
 
 
-@pytest.fixture
-def warm_provider_catalog():
-    """Build the provider catalog cache before pkce_app registers its provider."""
-    from hermes_cli.provider_catalog import provider_catalog
-
-    provider_catalog()
-    yield
-
-
-def test_pkce_app_provider_is_visible_with_an_already_warm_catalog(warm_provider_catalog, pkce_app):
+def test_pkce_app_provider_is_visible_with_an_already_warm_catalog(pkce_app):
     """The fixture must drop the catalog cache: a provider registered for this test has to reach
     /start even when an earlier test already built the catalog. Order-independence is the point —
     without the invalidation this test fails the same way every test after the first one did."""

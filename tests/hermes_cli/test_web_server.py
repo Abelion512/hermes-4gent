@@ -21,6 +21,7 @@ from tests.fixtures.storage_holder import drift_probe_seam, holder_type, raw_hol
 from tests.fixtures.storage_read import session_row, transcript_rows
 from tests.fixtures.storage_seed import seed_messages, seed_session
 from tests.gateway.fixtures.storage_handles import close_storage_handles, storage_handle
+from tests.waiting import wait_until
 import hermes_yaml as yaml
 
 from hermes_cli.config import (
@@ -3452,11 +3453,10 @@ class TestModelInfoEndpoint:
         })
 
         with patch("agent.model_metadata.get_model_context_length", return_value=200000):
+            wait_until(
+                lambda: self.client.get("/api/model/info").json().get("auto_context_length") == 200000,
+                timeout=15.0, what="background context-length probe lands")
             resp = self.client.get("/api/model/info")
-            deadline = time.monotonic() + 15.0  # background probe fills the cache; poll until it lands
-            while resp.json().get("auto_context_length") != 200000 and time.monotonic() < deadline:
-                time.sleep(0.02)
-                resp = self.client.get("/api/model/info")
 
         data = resp.json()
         assert data["model"] == "anthropic/claude-opus-4.6"

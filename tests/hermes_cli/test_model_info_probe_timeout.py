@@ -13,6 +13,8 @@ import time
 
 import pytest
 
+from tests.waiting import wait_until
+
 
 @pytest.fixture(autouse=True)
 def _fresh_model_info_cache():
@@ -79,13 +81,11 @@ def test_model_info_surfaces_the_context_value_when_the_probe_is_fast(monkeypatc
 
     monkeypatch.setattr(metadata, "get_model_context_length", _fast_probe)
 
-    # model info answers from its cache and fills it from a background probe: read until the
-    # probed value lands instead of expecting the first call to have waited for it.
-    deadline = time.monotonic() + 10.0
+    # model info answers from its cache and fills it from a background probe: wait until
+    # the probed value lands instead of expecting the first call to have waited for it.
+    wait_until(lambda: router.get_model_info()["auto_context_length"],
+               timeout=10.0, what="model-info probe lands")
     info = router.get_model_info()
-    while not info["auto_context_length"] and time.monotonic() < deadline:
-        time.sleep(0.02)
-        info = router.get_model_info()
 
     assert info["model"] == "some-model"
     assert info["auto_context_length"] == 131072

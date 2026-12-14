@@ -12,6 +12,11 @@
 # so every shard reports its own status check and a ruleset can require them
 # individually. The partition is computed from the checkout alone, so all six
 # jobs agree without a planning job, the same way upstream does it.
+#
+# Inert by design: every job below ignores all branches, so enabling the
+# CircleCI GitHub app on this repo does not spend free-plan credits (one
+# six-job pipeline costs ~3,900 of the free plan's 30,000 credits/month).
+# Remove the workflow filters only deliberately, with a paid plan in mind.
 
 version: 2.1
 
@@ -49,9 +54,14 @@ jobs:
     steps: &test-steps
       - checkout
 
+      # Key includes the provisioning code, mirroring the GitHub tools cache
+      # (.github/actions/setup-pm/action.yml), so a setup_toolchain or PM
+      # action change re-runs the cold path instead of restoring a store
+      # written by older code. CircleCI checksums are per-file, so the
+      # provisioning inputs are named explicitly rather than as a tree glob.
       - restore_cache:
           keys:
-            - pm-home-v1-{{ checksum "pm/lock.json" }}-{{ checksum "uv.lock" }}
+            - pm-home-v1-{{ checksum "pm/lock.json" }}-{{ checksum "uv.lock" }}-{{ checksum "scripts/ci/setup_toolchain.py" }}-{{ checksum ".github/actions/setup-pm/action.yml" }}
             - pm-home-v1-{{ checksum "pm/lock.json" }}-
 
       - run:
@@ -125,7 +135,7 @@ jobs:
           # Every shard saves the same immutable key; the content is the PM
           # toolchain store plus the uv download cache, so whichever finishes
           # first wins and the next pipeline restores it.
-          key: pm-home-v1-{{ checksum "pm/lock.json" }}-{{ checksum "uv.lock" }}
+          key: pm-home-v1-{{ checksum "pm/lock.json" }}-{{ checksum "uv.lock" }}-{{ checksum "scripts/ci/setup_toolchain.py" }}-{{ checksum ".github/actions/setup-pm/action.yml" }}
           paths:
             - /tmp/pm-home
 
@@ -157,9 +167,27 @@ jobs:
 workflows:
   python-tests:
     jobs:
-      - test-1
-      - test-2
-      - test-3
-      - test-4
-      - test-5
-      - test-6
+      - test-1:
+          filters:
+            branches:
+              ignore: /.*/
+      - test-2:
+          filters:
+            branches:
+              ignore: /.*/
+      - test-3:
+          filters:
+            branches:
+              ignore: /.*/
+      - test-4:
+          filters:
+            branches:
+              ignore: /.*/
+      - test-5:
+          filters:
+            branches:
+              ignore: /.*/
+      - test-6:
+          filters:
+            branches:
+              ignore: /.*/
