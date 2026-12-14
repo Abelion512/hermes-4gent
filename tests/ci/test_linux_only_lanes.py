@@ -5,9 +5,14 @@ entries: deleting them would turn every reconcile with upstream into a conflict.
 What stops those legs is a job-level ``if:`` filter, so a skipped job takes no
 runner and holds no queue slot.
 
-That makes the filter the load-bearing line. This test fails if it disappears,
-and it fails if a Windows or macOS job loses its stop condition, so a reconcile
-cannot quietly start the non-Linux lanes again.
+That makes the gate the load-bearing line. This test fails if it disappears, and it
+fails if a Windows or macOS job loses its stop condition, so a reconcile cannot
+quietly start the non-Linux lanes again.
+
+The gate is the ``non_linux_lanes`` input, not a ``matrix`` test: GitHub rejects
+``matrix`` in a job-level ``if:`` ("Unrecognized named-value: 'matrix'", which failed
+the whole ci.yaml run at startup), so the condition cannot name the matrix leg it is
+skipping. No caller passes the input.
 """
 
 from __future__ import annotations
@@ -21,7 +26,8 @@ ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 
 NON_LINUX_MARKERS = ("macos", "windows")
-LINUX_MARKER = "ubuntu"
+#: The workflow_call input that gates every non-Linux leg. No caller sets it.
+SWITCH = "non_linux_lanes"
 
 
 def _ci_lane_files() -> list[str]:
@@ -113,17 +119,35 @@ def _fixed_non_linux_jobs():
             yield filename, name, job
 
 
-def test_every_os_matrix_job_filters_its_legs_to_linux():
-    """A job whose matrix can produce a macOS or Windows runner must filter to ubuntu."""
+def test_every_os_matrix_job_is_gated_on_the_linux_only_switch():
+    """A job whose matrix can produce a macOS or Windows runner must be gated off."""
     offenders = []
     for filename, name, job, labels in _os_matrix_jobs():
-        condition = _condition(job)
-        if LINUX_MARKER not in condition.lower():
-            offenders.append(f"{filename}:{name} (matrix {labels}, if: {condition or '<none>'})")
+        condition = _condition(job).lower()
+        if SWITCH not in condition:
+            offenders.append(f"{filename}:{name} (matrix {labels}, if: {_condition(job) or '<none>'})")
+        if "matrix" in condition:
+            offenders.append(f"{filename}:{name} names `matrix` in a job-level if, which GitHub rejects")
     assert not offenders, (
-        "these jobs keep a macOS/Windows matrix entry but no Linux filter, so the "
+        "these jobs keep a macOS/Windows matrix entry but no Linux-only gate, so the "
         "non-Linux legs would start: " + "; ".join(offenders)
     )
+
+
+def test_the_linux_only_switch_defaults_to_off():
+    """The gate is only real if it is off by default: no caller passes it."""
+    yaml = YAML(typ="base")
+    for filename, data in _workflows():
+        call = (data.get("on") or data.get(True) or {}).get("workflow_call") or {}
+        inputs = call.get("inputs") or {}
+        if SWITCH not in inputs:
+            continue
+        spec = inputs[SWITCH] or {}
+        # The base loader keeps scalars as strings.
+        assert str(spec.get("type")) == "boolean", (filename, spec)
+        assert str(spec.get("default")).lower() == "false", (filename, spec)
+        return
+    pytest.fail(f"no workflow declares the {SWITCH} input")
 
 
 def test_every_fixed_non_linux_job_is_stopped():
@@ -131,7 +155,7 @@ def test_every_fixed_non_linux_job_is_stopped():
     offenders = []
     for filename, name, job in _fixed_non_linux_jobs():
         condition = _condition(job).lower()
-        if "false" not in condition and LINUX_MARKER not in condition:
+        if "false" not in condition and SWITCH not in condition:
             offenders.append(f"{filename}:{name} (runs-on: {_runs_on(job)}, if: {_condition(job) or '<none>'})")
     assert not offenders, (
         "these jobs run on a macOS/Windows runner with no stop condition: " + "; ".join(offenders)
