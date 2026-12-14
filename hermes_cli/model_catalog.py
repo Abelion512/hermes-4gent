@@ -196,7 +196,7 @@ def _read_validator(body: dict[str, Any]) -> _Validator | None:
         if not isinstance(raw.get("url"), str) or not isinstance(raw.get("etag"), str):
             return None
         return _Validator(raw["url"], raw["etag"], float(raw["at"]))
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
         return None
 
 
@@ -459,6 +459,11 @@ def _fetch_provider_override(provider: str) -> dict[str, Any] | None:
     """If ``model_catalog.providers.<name>.url`` is set, fetch that instead."""
     cfg = _load_catalog_config()
     if not cfg["enabled"]:
+        return None
+    if catalog_reads_offline():
+        # Offline scope is cache-only, and an override URL has no disk cache to serve: there is
+        # nothing to answer with and no socket may be opened. The caller falls back to the main
+        # manifest, which get_catalog() serves from disk.
         return None
     provider_cfg = cfg["providers"].get(provider)
     if not isinstance(provider_cfg, dict):
