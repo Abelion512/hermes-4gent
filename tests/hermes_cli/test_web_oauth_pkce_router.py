@@ -115,6 +115,28 @@ def pkce_app(monkeypatch, tmp_path, request):
     return TestClient(app), provider_name, hooks
 
 
+@pytest.fixture
+def warm_provider_catalog():
+    """Build the provider catalog cache before pkce_app registers its provider."""
+    from hermes_cli.provider_catalog import provider_catalog
+
+    provider_catalog()
+    yield
+
+
+def test_pkce_app_provider_is_visible_with_an_already_warm_catalog(warm_provider_catalog, pkce_app):
+    """The fixture must drop the catalog cache: a provider registered for this test has to reach
+    /start even when an earlier test already built the catalog. Order-independence is the point —
+    without the invalidation this test fails the same way every test after the first one did."""
+    from hermes_cli.provider_catalog import provider_catalog
+
+    client, provider, _hooks = pkce_app
+    assert provider in {d.slug for d in provider_catalog()}
+    started = client.post(f"/api/providers/oauth/{provider}/start")
+    assert started.status_code == 200, started.text
+    assert "session_id" in started.json()
+
+
 def _callback_url(started: dict[str, Any], code: str) -> str:
     q = parse_qs(urlparse(started["auth_url"]).query)
     return f"{q['redirect_uri'][0]}?{urlencode({'code': code, 'state': q['state'][0]})}"
