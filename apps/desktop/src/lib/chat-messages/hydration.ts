@@ -287,6 +287,27 @@ function parseDisplayMetadata(metadata: SessionMessage['display_metadata']): nul
   return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null
 }
 
+// A history page drops a row's reasoning unless the caller asked for it, and marks the rows that had
+// some (`display_metadata.has_reasoning`): the block renders collapsed with an empty body, and opening
+// it fetches that one row (store/reasoning-expansion).
+function rowKeepsReasoningOnDemand(message: SessionMessage): boolean {
+  return parseDisplayMetadata(message.display_metadata)?.has_reasoning === true
+}
+
+// The reasoning part a row contributes: its text when the page carried one, otherwise the empty
+// on-demand block, otherwise nothing.
+function reasoningPartForRow(message: SessionMessage, reasoning: string | undefined): ChatMessagePart | undefined {
+  if (message.role !== 'assistant') {
+    return undefined
+  }
+
+  if (reasoning) {
+    return reasoningPart(reasoning, message.timestamp)
+  }
+
+  return rowKeepsReasoningOnDemand(message) ? reasoningPart('', message.timestamp, { onDemand: true }) : undefined
+}
+
 // A micro-compaction merge (`display_metadata.model_only`) is the model's copy of prompts whose originals
 // the history shows: the owner's resume snapshot keeps it as an undo target, and it is never painted.
 function isPainted(message: SessionMessage): boolean {
@@ -822,29 +843,14 @@ export function toChatMessages(messages: SessionMessage[]): ChatMessage[] {
 
     const commentary = codexText?.commentary ?? []
 
-    /** The gateway's marker for a row whose reasoning a history page left out (`display_metadata.has_reasoning`). */
-function rowKeepsReasoningOnDemand(message: SessionMessage): boolean {
-  const metadata = message.display_metadata
-
-  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
-    return false
-  }
-
-  return (metadata as { has_reasoning?: unknown }).has_reasoning === true
-}
-
-const rawReasoning =
+    const rawReasoning =
       message.reasoning || message.reasoning_content || reasoningTextFromDetails(message.reasoning_details)
 
     const reasoning = message.display_reasoning !== undefined ? message.display_reasoning : rawReasoning
+    const reasoningBlock = reasoningPartForRow(message, reasoning)
 
-    if (reasoning && message.role === 'assistant') {
-      parts.push(reasoningPart(reasoning, message.timestamp))
-    } else if (message.role === 'assistant' && rowKeepsReasoningOnDemand(message)) {
-      // A history page leaves reasoning out unless it was asked for, and marks the rows that
-      // have some. The block renders collapsed with an empty body; opening it fetches the row
-      // (store/reasoning-expansion).
-      parts.push(reasoningPart('', message.timestamp, { onDemand: true }))
+    if (reasoningBlock) {
+      parts.push(reasoningBlock)
     }
 
     const reply = message.display_content !== undefined ? displayContent : displayContent || codexText?.reply

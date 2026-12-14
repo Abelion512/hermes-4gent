@@ -9,6 +9,7 @@ import { type SessionView, SessionViewProvider } from '@/app/chat/session-view'
 import { createdAt, stubThreadEnvironment } from '@/components/assistant-ui/test-utils'
 import { __resetReasoningDisclosureMemoryForTests } from '@/components/assistant-ui/thread/reasoning-disclosure-memory'
 import { clearReasoningExpansions } from '@/store/reasoning-expansion'
+import type { SessionMessageResponse } from '@/types/hermes'
 
 import { Thread } from '.'
 
@@ -126,7 +127,8 @@ describe('Thinking block on demand', () => {
 
   it('fetches that one row when the reader opens the block, and shows the thought', async () => {
     getSessionMessage.mockResolvedValue({
-      message: { content: 'answer', reasoning: 'The lock, then the retry budget.', role: 'assistant' }
+      message: { content: 'answer', reasoning: 'The lock, then the retry budget.', role: 'assistant' },
+      session_id: SESSION_ID
     })
 
     const { container } = render(<Harness onDemand />)
@@ -150,7 +152,10 @@ describe('Thinking block on demand', () => {
     expect(container.querySelector('[data-slot="aui_thinking-disclosure"]')).toBeTruthy()
     expect(container.querySelector('[data-slot="aui_reasoning-error"]')).toBeTruthy()
 
-    getSessionMessage.mockResolvedValueOnce({ message: { content: '', reasoning: 'Second try.', role: 'assistant' } })
+    getSessionMessage.mockResolvedValueOnce({
+      message: { content: '', reasoning: 'Second try.', role: 'assistant' },
+      session_id: SESSION_ID
+    })
     fireEvent.click(container.querySelector('[data-slot="aui_reasoning-retry"]') as HTMLElement)
     await settle()
 
@@ -165,8 +170,8 @@ describe('Thinking block on demand', () => {
   })
 
   it('makes one request when the block is opened, closed and opened again', async () => {
-    let resolve: (value: unknown) => void = () => undefined
-    getSessionMessage.mockReturnValue(new Promise(resolveOnce => (resolve = resolveOnce)))
+    let resolve: (value: SessionMessageResponse) => void = () => undefined
+    getSessionMessage.mockReturnValue(new Promise<SessionMessageResponse>(resolveOnce => (resolve = resolveOnce)))
 
     const { container } = render(<Harness onDemand />)
 
@@ -179,7 +184,7 @@ describe('Thinking block on demand', () => {
     expect(getSessionMessage).toHaveBeenCalledTimes(1)
 
     await act(async () => {
-      resolve({ message: { content: '', reasoning: 'One thought.', role: 'assistant' } })
+      resolve({ message: { content: '', reasoning: 'One thought.', role: 'assistant' }, session_id: SESSION_ID })
     })
     await settle()
 
