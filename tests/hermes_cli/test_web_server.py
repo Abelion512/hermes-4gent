@@ -1,4 +1,5 @@
 """Tests for hermes_cli.web_server and related config utilities."""
+# health: allow FILE_LINES -- legacy flat test module already over target on main; this change only compacts a poll, splitting the module is out of scope
 
 import asyncio
 import os
@@ -3442,7 +3443,6 @@ class TestModelInfoEndpoint:
 
 
     def test_model_info_with_dict_config(self, monkeypatch):
-
         monkeypatch.setattr(_cfg_mod, "load_config", lambda: {
             "model": {
                 "default": "anthropic/claude-opus-4.6",
@@ -3453,12 +3453,8 @@ class TestModelInfoEndpoint:
 
         with patch("agent.model_metadata.get_model_context_length", return_value=200000):
             resp = self.client.get("/api/model/info")
-            # The endpoint answers from its cache and fills it from a background probe
-            # (hermes_cli/web_routers/models.py: _start_context_length_probe), so the first
-            # answer reports 0 ("auto-detected: unknown"). Read until the probed value lands,
-            # so the assertions below still judge what the probe actually resolved.
-            deadline = time.monotonic() + 15.0
-            while not resp.json().get("auto_context_length") and time.monotonic() < deadline:
+            deadline = time.monotonic() + 15.0  # background probe fills the cache; poll until it lands
+            while resp.json().get("auto_context_length") != 200000 and time.monotonic() < deadline:
                 time.sleep(0.02)
                 resp = self.client.get("/api/model/info")
 
@@ -3468,7 +3464,6 @@ class TestModelInfoEndpoint:
         assert data["auto_context_length"] == 200000
         assert data["config_context_length"] == 100000
         assert data["effective_context_length"] == 100000  # override wins
-
 
     def test_model_info_graceful_on_metadata_error(self, monkeypatch):
         """Endpoint should return zeros on import/resolution errors, not 500."""
