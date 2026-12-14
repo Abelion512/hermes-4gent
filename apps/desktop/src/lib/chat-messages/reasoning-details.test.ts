@@ -111,3 +111,25 @@ describe('reasoning-details display text', () => {
     expect(reasoningParts({ reasoning_details: envelope })).toEqual(['Checked the lock.\n\nReturn the result.'])
   })
 })
+
+describe('reasoning on demand reaches the fetch', () => {
+  it('stamps the stored row on the on-demand reasoning part', () => {
+    // The exact shape a history page sends: the gateway dropped the reasoning, the row is marked,
+    // and the row id is the only thing the fetch behind the Thinking block can use.
+    const [message] = toChatMessages([
+      {
+        role: 'assistant',
+        content: 'Answer.',
+        row_id: 412,
+        display_metadata: { has_reasoning: true }
+      } as SessionMessage
+    ])
+
+    const part = message.parts.find(candidate => candidate.type === 'reasoning') as
+      | { reasoningOnDemand?: true; sourceRowId?: number }
+      | undefined
+
+    expect(part?.reasoningOnDemand).toBe(true)
+    expect(part?.sourceRowId).toBe(412)
+  })
+})

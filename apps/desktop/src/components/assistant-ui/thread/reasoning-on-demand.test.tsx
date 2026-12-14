@@ -9,7 +9,9 @@ import { type SessionView, SessionViewProvider } from '@/app/chat/session-view'
 import { createdAt, stubThreadEnvironment } from '@/components/assistant-ui/test-utils'
 import { __resetReasoningDisclosureMemoryForTests } from '@/components/assistant-ui/thread/reasoning-disclosure-memory'
 import { clearReasoningExpansions } from '@/store/reasoning-expansion'
-import type { SessionMessageResponse } from '@/types/hermes'
+import type { SessionMessage, SessionMessageResponse } from '@/types/hermes'
+
+import { toChatMessages } from '@/lib/chat-messages/hydration'
 
 import { Thread } from '.'
 
@@ -49,20 +51,32 @@ function view(sessionId: string): SessionView {
 }
 
 function Harness({ onDemand, text }: { onDemand: boolean; text?: string }) {
+  // An on-demand row's parts come from the production hydration path, not from a hand-built part:
+  // the server sends the row with its reasoning dropped and `display_metadata.has_reasoning` set,
+  // and everything the block needs (the marker and the row it must fetch) has to survive
+  // `toChatMessages`. A fixture that writes `sourceRowId` itself would pass while production,
+  // which never stamped it on a reasoning part, could not fetch at all.
+  const content = onDemand
+    ? toChatMessages([
+        {
+          role: 'assistant',
+          content: 'The answer.',
+          row_id: ROW_ID,
+          display_metadata: { has_reasoning: true }
+        } as SessionMessage
+      ])[0].parts
+    : [
+        { type: 'reasoning', text: text ?? '' },
+        { type: 'text', text: 'The answer.' }
+      ]
+
   const message = {
     id: 'assistant-reasoning-1',
     role: 'assistant',
     // The runtime reads `metadata.unstable_state` off the newest assistant message, so every
     // assistant fixture carries it — the transcript's own messages always do.
     metadata: {},
-    content: [
-      {
-        type: 'reasoning',
-        text: text ?? '',
-        ...(onDemand ? { reasoningOnDemand: true, sourceRowId: ROW_ID } : {})
-      },
-      { type: 'text', text: 'The answer.' }
-    ],
+    content,
     createdAt,
     status: { type: 'complete' }
   } as unknown as ThreadMessage

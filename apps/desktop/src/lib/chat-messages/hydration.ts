@@ -578,7 +578,10 @@ function timelineDisplayContent(message: SessionMessage, content: string): strin
   return content
 }
 
-/** Each text part keeps the stored row it came from, its session, and whether compaction archived it. */
+/** Each text or reasoning part keeps the stored row it came from, its session, and whether
+ *  compaction archived it. The reasoning part needs the row as much as a text part does: a history
+ *  page drops the thought and leaves an empty on-demand block, and opening that block fetches the
+ *  row through the `sourceRowId` the renderer reads off the reasoning part. */
 function stampSourceRow(parts: ChatMessagePart[], message: SessionMessage, rowId: number | undefined) {
   if (rowId === undefined) {
     return
@@ -588,7 +591,7 @@ function stampSourceRow(parts: ChatMessagePart[], message: SessionMessage, rowId
   const session = typeof message.session_id === 'string' && message.session_id ? message.session_id : undefined
 
   for (const part of parts) {
-    if (part.type === 'text') {
+    if (part.type === 'text' || part.type === 'reasoning') {
       part.sourceRowId = rowId
 
       if (archived) {
