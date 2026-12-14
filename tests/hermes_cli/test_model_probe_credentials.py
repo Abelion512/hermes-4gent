@@ -53,6 +53,12 @@ def _model_info_after_probe(route, *, timeout=15.0, **kwargs):
     while not info.get("auto_context_length") and time.monotonic() < deadline:
         time.sleep(0.02)
         info = route.get_model_info(**kwargs)
+    # Fail here, naming the probe that never landed. Returning the last answer would let a caller
+    # that discards it (``_main_endpoint_probe_keys``) die later with an opaque
+    # ``KeyError: 'api_key'`` that says nothing about the cause.
+    assert info.get("auto_context_length"), (
+        f"the context-length probe never landed within {timeout}s: {info!r}"
+    )
     return info
 
 
