@@ -90,7 +90,10 @@ def api_session_turn(unattended_session):
             ),
             subscribers={"viewer": SimpleNamespace(capabilities=set(capabilities))},
         )
-        tokens.append(api_execution.set({"live": live, "durable_approvals": durable_approvals}))
+        # The executing admission rides in this context in production (gateway/session_ingress.py);
+        # a context without it is a shape no request produces.
+        tokens.append(api_execution.set({"live": live, "durable_approvals": durable_approvals,
+                                         "admission_id": admission_id}))
     yield start
     for token in reversed(tokens):
         api_execution.reset(token)
