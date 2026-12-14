@@ -89,7 +89,7 @@ def test_close_restores_the_shared_boundary_a_listener_replaced(monkeypatch):
     assert shared.trusted_public_origins == frozenset()
     assert getattr(shared, "listener_public_url", None) is None
 
-def _mount(web, host_suffix):
+def _mount(web, host_suffix, webapp=None):
     state = types.SimpleNamespace(
         bound_host="0.0.0.0",
         bound_port=8443,
@@ -98,8 +98,18 @@ def _mount(web, host_suffix):
         trusted_public_origins=frozenset(),
         listener_public_url=f"https://{host_suffix}",
     )
+    if webapp is not None:
+        state.webapp = webapp
 
     return GatewayDashboardMount(types.SimpleNamespace(session_authority=object()), state, app_host=_Host(web))
+
+
+class _SurfaceLifespan:
+    async def __aenter__(self):
+        return None
+
+    async def __aexit__(self, *exc):
+        return None
 
 
 def test_a_closing_listener_underneath_does_not_overwrite_the_live_one(monkeypatch):
@@ -148,3 +158,63 @@ def test_the_listener_left_behind_becomes_the_mirror_again(monkeypatch):
 
     assert shared.trusted_public_hosts == frozenset()
     assert getattr(shared, "listener_public_url", None) is None
+
+def test_a_later_listener_records_the_state_it_actually_found(monkeypatch):
+    # The baseline is only a starting point: once the last listener has closed, the shared state may
+    # change legitimately (a health probe, a reload). The next listener has to record that, not the
+    # baseline from the first listener's lifetime.
+    shared = _shared_state()
+    web = _web(shared)
+    monkeypatch.setitem(sys.modules, "hermes_cli.web_server", web)
+    first, second = _mount(web, "first.example.ts.net"), _mount(web, "second.example.ts.net")
+
+    async def scenario():
+        await first.ensure()
+        await first.close()
+
+        # Something outside any listener changed the shared boundary while nothing was serving.
+        shared.auth_required = True
+        shared.trusted_public_hosts = frozenset({"pinned.example.ts.net"})
+
+        await second.ensure()
+        await second.close()
+
+    asyncio.run(scenario())
+
+    assert shared.auth_required is True
+    assert shared.trusted_public_hosts == frozenset({"pinned.example.ts.net"})
+
+
+def test_a_live_listener_refresh_follows_into_the_shared_mirror(monkeypatch):
+    # A warm-pool claim rewrites the public URL under the running listener. Outside readers must see
+    # the new address, not the one the listener bound with.
+    shared = _shared_state()
+    web = _web(shared)
+    monkeypatch.setitem(sys.modules, "hermes_cli.web_server", web)
+
+    # A webapp surface is what makes a warm-pool claim able to rewrite the public URL under a running
+    # listener, so the mount needs one; its side effects are stubbed.
+    from gateway import webapp_listener
+    webapp = webapp_listener.WebappMount(dist="/tmp/dist", home="/tmp/home")
+    from hermes_cli import web_server_app
+    from hermes_cli import browser_credential
+
+    def _own_sign_in(_webapp):
+        return None
+
+    monkeypatch.setattr(webapp_listener, "browser_session_token", lambda _home: "token", raising=False)
+    monkeypatch.setattr(webapp_listener, "use_own_sign_in", _own_sign_in, raising=False)
+    monkeypatch.setattr(web_server_app, "webapp_surface_lifespan", lambda _app, _state: _SurfaceLifespan(), raising=False)
+    monkeypatch.setattr(browser_credential, "set_webapp_credential", lambda *a: None, raising=False)
+    monkeypatch.setattr(browser_credential, "clear_webapp_credential", lambda *a: None, raising=False)
+
+    mount = _mount(web, "old.example.ts.net", webapp=webapp)
+
+    async def scenario():
+        await mount.ensure()
+        mount.refresh_public_url("https://moved.example.ts.net")
+
+    asyncio.run(scenario())
+
+    assert shared.listener_public_url == "https://moved.example.ts.net"
+    assert shared.trusted_public_hosts == frozenset({"moved.example.ts.net"})

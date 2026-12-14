@@ -232,12 +232,29 @@ def _pop_boundary(shared: Any, overlay: Any) -> None:
             break
     else:
         return
-    if stack:
+    live = [frame for frame in stack if frame["owner"] is not None]
+    if live:
         # A listener is still serving (the one above us, or one we were covering for): its policy is
         # what the shared state must show, not the values this listener found.
-        _apply_boundary(shared, stack[-1]["values"])
+        _apply_boundary(shared, live[-1]["values"])
         return
-    delattr(shared, _BOUNDARY_STACK_ATTR)
+    # Nothing is serving any more: put the baseline back and forget the stack, so the next listener
+    # records the shared state as it is then rather than resurrecting this baseline later.
+    if stack:
+        _apply_boundary(shared, stack[0]["values"])
+    if hasattr(shared, _BOUNDARY_STACK_ATTR):
+        delattr(shared, _BOUNDARY_STACK_ATTR)
+
+
+def _refresh_boundary(shared: Any, overlay: Any) -> None:
+    """Re-record a live listener's mirrored values after it changed them in place."""
+    stack = _boundary_stack(shared)
+    for index, frame in enumerate(stack):
+        if frame["owner"] == id(overlay):
+            frame["values"] = _boundary_values(overlay)
+            if index == len(stack) - 1:
+                _apply_boundary(shared, frame["values"])
+            return
 
 
 def _initial_overlay(state: Any) -> Any:
@@ -395,6 +412,10 @@ class GatewayDashboardMount:
         target_state.trusted_public_hosts = trusted_hosts
         target_state.trusted_public_origins = trusted_origins
         target_state.auth_required = auth_required
+        # This listener keeps serving with a new public address: the shared mirror has to follow, and
+        # so does the frame a later pop would restore.
+        if self._shared_boundary is not None:
+            _refresh_boundary(self._shared_boundary, self.overlay)
 
     def _unbind_overlay(self) -> None:
         from hermes_cli import browser_credential
