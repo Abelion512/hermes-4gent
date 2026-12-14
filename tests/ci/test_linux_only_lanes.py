@@ -136,7 +136,6 @@ def test_every_os_matrix_job_is_gated_on_the_linux_only_switch():
 
 def test_the_linux_only_switch_defaults_to_off():
     """The gate is only real if it is off by default: no caller passes it."""
-    yaml = YAML(typ="base")
     for filename, data in _workflows():
         call = (data.get("on") or data.get(True) or {}).get("workflow_call") or {}
         inputs = call.get("inputs") or {}
