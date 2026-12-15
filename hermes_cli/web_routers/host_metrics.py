@@ -12,7 +12,7 @@ cheap file opens: the widget polls, and this must stay a few milliseconds.
 from __future__ import annotations
 
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Optional
 
 from fastapi import APIRouter
@@ -125,7 +125,7 @@ def collect_host_metrics() -> dict[str, Any]:
         "memory": _memory_block(),
         "load": _load_block(),
         "cpu_temp_c": _cpu_temp_c(),
-        "sampled_at": datetime.now(timezone.utc).isoformat(),
+        "sampled_at": datetime.now(UTC).isoformat(),
     }
 
 
