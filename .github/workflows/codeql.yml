@@ -213,7 +213,9 @@ jobs:
   # input turns them on. Nothing else in the repo sets it; pass `non_linux_lanes: true` from
   # a caller to run them, which is how to check the shipped targets after a Rust change.
   analyze-foreign-targets:
-    name: Analyze (rust${{ matrix.category-suffix }})
+    # Static on purpose: a matrix reference in `name` renders raw while the job is skipped,
+    # which is every run unless a caller passes non_linux_lanes.
+    name: Analyze (rust, shipped targets)
     if: ${{ inputs.non_linux_lanes }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
