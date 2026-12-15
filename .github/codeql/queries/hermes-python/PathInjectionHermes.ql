@@ -107,6 +107,13 @@ where
   PathInjectionFlow::flowPath(source, sink) and
   not source.getNode() instanceof AcceptedFileManagerSource and
   not source.getNode() instanceof AcceptedPluginDeclarationSource and
-  not sink.getNode() instanceof PluginDeclarationResolveSanitizer
+  and not exists(DataFlow::CallCfgNode san |
+    san instanceof PluginDeclarationResolveSanitizer and
+    (
+      sink.getNode() = san or
+      sink.getNode() = san.getFunction() or
+      sink.getNode() = san.getFunction().(DataFlow::AttrRef).getObject()
+    )
+  )
 select sink.getNode(), source, sink, "This path depends on a $@.", source.getNode(),
   "user-provided value"
