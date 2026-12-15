@@ -240,7 +240,7 @@ export function ModelVisibilityDialog({
     setActiveKey(rows[(next + rows.length) % rows.length].key)
   }
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+  const handleNavKeyDown = (event: KeyboardEvent<HTMLDivElement>): boolean => {
     const inSearch = event.target instanceof HTMLInputElement
     // Arrows/Home/End steer the list only from the search field or inside the
     // list itself; from the footer or close button the focused control keeps
@@ -249,20 +249,20 @@ export function ModelVisibilityDialog({
 
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       if (!inSearch && !inList) {
-        return
+        return true
       }
 
       event.preventDefault()
       step(event.key === 'ArrowDown' ? 1 : -1)
 
-      return
+      return true
     }
 
     if (event.key === 'Home' || event.key === 'End') {
       // Home/End reach the list from the search field. A typed query keeps the caret's own
       // Home/End, so editing a long search still works.
       if ((!inSearch && !inList) || (inSearch && search)) {
-        return
+        return true
       }
 
       if (rows.length > 0) {
@@ -270,29 +270,43 @@ export function ModelVisibilityDialog({
         setActiveKey((event.key === 'Home' ? rows[0] : rows[rows.length - 1]).key)
       }
 
-      return
+      return true
     }
 
-    if (event.key === 'Enter' || (event.key === ' ' && !inSearch)) {
-      // Enter acts on the highlighted row from the search field; Space only does so where a
-      // space cannot be text (a focused row), so a multi-word query keeps its spaces. A focused
-      // control (provider header button, switch, checkbox, …) keeps its own native keys — the
-      // row toggle must never steal Enter/Space from the surface that has focus.
-      const onControl =
-        event.target instanceof Element &&
-        event.target.closest('button, a, select, textarea, [role="switch"], [role="checkbox"]')
+    return false
+  }
 
-      if (onControl || (event.key === 'Enter' && !inSearch)) {
-        return
-      }
+  const handleActivateKeyDown = (event: KeyboardEvent<HTMLDivElement>): boolean => {
+    const inSearch = event.target instanceof HTMLInputElement
 
-      const row = rows.find(candidate => candidate.key === activeKey)
+    if (!(event.key === 'Enter' || (event.key === ' ' && !inSearch))) {
+      return false
+    }
 
-      if (row) {
-        event.preventDefault()
-        toggle(row.provider, row.model)
-      }
+    // Enter acts on the highlighted row from the search field; Space only does so where a
+    // space cannot be text (a focused row), so a multi-word query keeps its spaces. A focused
+    // control (provider header button, switch, checkbox, …) keeps its own native keys — the
+    // row toggle must never steal Enter/Space from the surface that has focus.
+    const onControl =
+      event.target instanceof Element &&
+      event.target.closest('button, a, select, textarea, [role="switch"], [role="checkbox"]')
 
+    if (onControl || (event.key === 'Enter' && !inSearch)) {
+      return true
+    }
+
+    const row = rows.find(candidate => candidate.key === activeKey)
+
+    if (row) {
+      event.preventDefault()
+      toggle(row.provider, row.model)
+    }
+
+    return true
+  }
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (handleNavKeyDown(event) || handleActivateKeyDown(event)) {
       return
     }
 
