@@ -62,16 +62,22 @@ jobs:
       - name: Validate and publish the snapshot
         # Always uploads, and this is the one place that can reject a bad cache for
         # all six slices at once. An empty {} is a real answer: --slice then falls
-        # back to the committed weights (a plain count split), and a slice must
-        # never have to guess whether the cache existed. A corrupt or non-object
-        # file is not an answer — it makes _load_durations return {} in every slice
-        # (partition and per-file timeout scaler both silently inert) or crashes
-        # the pinned branch on .items() — so it fails here instead.
+        # back to the committed weights (LPT over the static table, not the measured
+        # walls), and a slice must never have to guess whether the cache existed. A
+        # corrupt, non-object or out-of-range file is not an answer — it makes
+        # _load_durations return {} in every slice (partition and per-file timeout
+        # scaler both silently inert) or crashes the pinned branch on .items() — so
+        # it fails here instead.
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import json, sys
+          import json, math, sys
           from pathlib import Path
+          # A file wall is a positive, finite number of seconds under the suite's
+          # own 24 h cap; anything else is corrupt, and publishing it would skew the
+          # partition in every slice at once (NaN/Infinity also poison float math,
+          # and an int too large for a float raises downstream).
+          CEILING = 24 * 60 * 60
           path = Path("test_durations.json")
           try:
               data = json.loads(path.read_text(encoding="utf-8-sig")) if path.is_file() else {}
@@ -79,10 +85,13 @@ jobs:
               sys.exit(f"test_durations.json is not valid JSON: {error}")
           if not isinstance(data, dict):
               sys.exit("test_durations.json must be a JSON object of file -> seconds")
-          bad = [key for key, value in data.items()
-                 if isinstance(value, bool) or not isinstance(value, (int, float))]
+          def usable(value: object) -> bool:
+              if isinstance(value, bool) or not isinstance(value, (int, float)):
+                  return False
+              return 0 < value <= CEILING and math.isfinite(value)
+          bad = [key for key, value in data.items() if not usable(value)]
           if bad:
-              sys.exit(f"{len(bad)} entries are not numbers, first: {bad[0]}")
+              sys.exit(f"{len(bad)} entries are not a positive finite wall in seconds, first: {bad[0]}")
           path.write_text(json.dumps(data) + "\n", encoding="utf-8")
           print(f"duration entries: {len(data)}")
           PY
