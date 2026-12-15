@@ -26,6 +26,7 @@ async def probe():
     runner = GatewayRunner()
     await initialize_session_authority(runner, profile_id=str(home), instance_id='reload-consent')
     api = await start_gateway_api(runner)
+    api.app.state.auth_required = True
     web_server.app.state.auth_required = True
     receipt = {}
 

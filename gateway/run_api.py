@@ -14,7 +14,7 @@ process that already imported it mount it before the listener starts, exactly as
 """
 
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import errno
 import logging
 import os
@@ -408,7 +408,7 @@ class GatewayDashboardMount:
         auth_required, trusted_hosts, trusted_origins = self.web.compute_auth_gate_boundary(
             host, False, None, None, listener_public_url=public_url,
         )
-        self._state.webapp = dataclasses.replace(webapp, public_url=public_url)
+        self._state.webapp = replace(webapp, public_url=public_url)
         target_state.listener_public_url = public_url
         target_state.trusted_public_hosts = trusted_hosts
         target_state.trusted_public_origins = trusted_origins
