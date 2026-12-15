@@ -425,10 +425,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
-      # The candidate checkout the legs share, in the pinned checkout this file's other five
-      # candidate checkouts already use (a checkout fork). Naming the canonical action here with
-      # an input-named ref is the actions/untrusted-checkout finding behind alert #4322.
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
         id: checkout
         timeout-minutes: 3
         continue-on-error: true

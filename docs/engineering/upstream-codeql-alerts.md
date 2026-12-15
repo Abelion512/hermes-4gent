@@ -27,6 +27,50 @@ on inherited code, not on the reconciliation itself.
 | `tools/builtin/files/native.py:71` | `hermes/py/overly-permissive-file` | high | Overly permissive file permissions | `0a6a349847 refactor(files): move built-in file tools into tools/builtin/files/ (#167492)` |
 | `.github/workflows/install-e2e.yml:428` | `actions/untrusted-checkout/medium` | medium | Checkout of untrusted code in a non-privileged context | `008443b26a fix(install-e2e): sample baselines with the workflow's own picker` |
 
+## Accepted risks: `actions/untrusted-checkout`
+
+Two instances of this rule are accepted, and both are dismissed as "won't fix" with a comment
+pointing here: #4322 (`.github/workflows/install-e2e.yml:428`, the inherited row above) and
+`.github/workflows/docker.yml:123` (fork-side, from `f890999d4`).
+
+What the rule detects: an `actions/checkout` step whose `ref` or `repository` comes from a
+workflow input, in a workflow whose trigger it treats as non-privileged. It warns that the
+caller chooses the code the job then runs.
+
+| Instance | Job that runs it | Ref it takes |
+|---|---|---|
+| `.github/workflows/install-e2e.yml:428` (#4322) | `prepare-inputs` ("Prepare <os> leg inputs") | `inputs.tested-commit \|\| inputs.commit` |
+| `.github/workflows/docker.yml:123` | `mode` | `inputs.commit` |
+
+Why neither is exploitable in this repository:
+
+- `permissions:` is `contents: read` at workflow level in both files, and neither job receives
+  a secret, a write scope, an environment, or the registry login (that belongs to `publish`
+  and `release-publish`, which are not these steps).
+- The ref is gated before any job uses it. `install-e2e.yml`'s `pick-releases` job runs
+  "Check the dispatched commit" and refuses a commit that is not on the default branch or
+  named by a release or claim tag, plus "Check the test overlay", which refuses a
+  `tested-commit` overlay that changes anything outside `tests/`; every job that checks the
+  commit out needs `pick-releases`. `docker.yml`'s `commit` input is passed by
+  `stable-release.yml` after its `admit` job resolves and verifies the release commit.
+- Neither ref is a free-form branch name: `install-e2e.yml` takes a commit or a tests-only
+  overlay of it, and `docker.yml` takes a release commit.
+- On `pull_request` and `push`, `docker.yml` defines no inputs, so the `ref` at line 123 is
+  empty and the step checks out the event's own ref: the PR merge commit or the pushed
+  commit. Every `pull_request` lane in this repository does the same, with the same read-only
+  token, and the local action it runs afterwards (`./.github/actions/detect-changes`) is
+  repository code under review.
+
+Why the finding is not patched instead:
+
+- The inherited instance belongs upstream, per the table above (`008443b26a`).
+- The fork-side `docker.yml` line follows the contract every lane here follows: every checkout
+  is told which commit to test (`tests/ci/test_stable_release_commit_threading.py`). Dropping
+  the input-named ref breaks that contract, and naming a checkout fork instead of
+  `actions/checkout` would only hide the pattern from the rule while leaving the job exactly
+  as privileged. Both were rejected, so the alerts are dismissed as accepted risk, not marked
+  fixed.
+
 ## SonarCloud (31 alerts: 18 high, 3 medium, 10 low)
 
 | Where | Rule | Severity | Finding | Upstream commit that carries it |
