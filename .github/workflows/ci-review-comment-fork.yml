@@ -28,6 +28,12 @@ name: CI review comment (fork)
 # * ``workflow_dispatch`` checks out the ref it was dispatched on, so it is
 #   limited to the default branch (``github.ref_name``). It exists for a
 #   backfill of a specific run, not for trying a branch out.
+#
+# The PR comes from the run payload. When the pull request merged before this
+# run started, the payload no longer names it, so the resolve step looks it up
+# by the run's head branch and takes the PR whose head is exactly the run's
+# commit. (Asking the commit, ``commits/{sha}/pulls``, cannot carry this: it
+# answers ``[]`` once the merge commit is the PR's head.)
 
 on:
   workflow_run:
@@ -129,6 +135,44 @@ jobs:
           conclusion=$(jq -r '.conclusion // ""' "$meta")
           head_repo=$(jq -r '.head_repository.full_name // ""' "$meta")
           run_pr=$(jq -r '.pull_requests[0].number // empty' "$meta")
+          if [ -z "$run_pr" ]; then
+            # A merged (or closed) pull request drops out of the run payload, so a
+            # run whose PR merged before this workflow started would skip forever.
+            # The head branch still names it; newest PR first, because one branch
+            # can have opened more than one over time. (commits/{sha}/pulls is not
+            # enough: it answers [] once the merge commit is the PR's head.)
+            head_branch=$(jq -r '.head_branch // empty' "$meta")
+            head_sha=$(jq -r '.head_sha // empty' "$meta")
+            head_owner=$(jq -r '.head_repository.full_name // ""' "$meta" | cut -d/ -f1)
+            if [ -n "$head_branch" ] && [ -n "$head_sha" ] && [ -n "$head_owner" ]; then
+              # A branch can carry more than one PR over its life, so the match is
+              # on the run's head SHA, not the newest number: a PR opened from the
+              # same branch afterwards has a different head, and these numbers are
+              # not its own. per_page=100 keeps the listing off the API's default
+              # page size for a branch with a long PR history.
+              pulls="$RUNNER_TEMP/ci-run-pulls.json"
+              attempt=1
+              while :; do
+                if gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" \
+                  -f state=all -f "head=$head_owner:$head_branch" -f per_page=100 \
+                  > "$pulls" 2> "$RUNNER_TEMP/gh-err"; then
+                  break
+                fi
+                if [ "$attempt" -ge 3 ]; then
+                  # A 502 or a rate-limit blip must not become the silent skip
+                  # this step exists to remove.
+                  cat "$RUNNER_TEMP/gh-err" >&2
+                  echo "Could not list PRs for $head_owner:$head_branch after $attempt attempts." >&2
+                  exit 1
+                fi
+                sleep $((attempt * 5))
+                attempt=$((attempt + 1))
+              done
+              run_pr=$(jq -r --arg sha "$head_sha" \
+                '[.[] | select(.head.sha == $sha)] | sort_by(.number) | last | .number // empty' \
+                "$pulls")
+            fi
+          fi
           skip() {
             echo "::notice::Not commenting: $1"
             echo "report=false" >> "$GITHUB_OUTPUT"
@@ -141,7 +185,7 @@ jobs:
           # A supplied pr_number is only accepted when the run agrees with it:
           # with no PR on the run there is nothing to agree with, and trusting
           # the input would overwrite another PR's single marker comment.
-          [ -n "$run_pr" ] || skip "run $run_id has no pull request"
+          [ -n "$run_pr" ] || skip "run $run_id has no pull request for ${head_branch:-?} at ${head_sha:-?}"
           if [ -n "$pr_input" ] && [ "$pr_input" != "$run_pr" ]; then
             echo "pr_number $pr_input does not match run $run_id's pull request #$run_pr" >&2
             exit 1
