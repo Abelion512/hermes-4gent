@@ -430,7 +430,12 @@ jobs:
         timeout-minutes: 3
         continue-on-error: true
         with:
-          ref: ${{ inputs.tested-commit || inputs.commit }}
+          # Cache preparation only: this job executes nothing from the tree, holds no secret and
+          # keeps no token in .git/config, so it reads the default branch and never checks out
+          # the dispatched commit (actions/untrusted-checkout). The legs check the candidate out
+          # themselves and fetch their own tools and installers when a pin differs from these.
+          ref: main
+          persist-credentials: false
       # The legs' exact setup-pm inputs: the tools cache key is target + toolchain + packages.
       - name: Warm the driver tools cache
         id: tools
@@ -474,9 +479,10 @@ jobs:
               -o "$RUNNER_TEMP/e2e-inputs/$name" "$url"
             ls -l "$RUNNER_TEMP/e2e-inputs/$name"
           done
-      # HEAD's default tools for the macOS OLD -> HEAD GUI legs (install-e2e-macos-run.yml seeds
-      # them into each leg's PM fetch cache). The candidate's own pins; the pinned mirror backs
-      # the upstream url, and the hash decides.
+      # The default branch's default tools for the macOS OLD -> HEAD GUI legs
+      # (install-e2e-macos-run.yml seeds them into each leg's PM fetch cache). The pinned mirror
+      # backs the upstream url, and the hash decides: a leg uses an archive only when its sha256
+      # is the one its own pin names, so a candidate that moved a pin fetches its own.
       - name: Fetch HEAD's default tool archives once for the macOS GUI legs
         id: pm-fetch
         if: matrix.os == 'macos' && steps.checkout.outcome == 'success'
