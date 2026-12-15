@@ -13,6 +13,7 @@ import { TranscriptWindowProvider } from '@/components/assistant-ui/thread/trans
 import { FreePlanLimitProvider, useFreePlanLimitOwner } from '@/components/assistant-ui/thread/use-free-plan-limit'
 import { Backdrop } from '@/components/Backdrop'
 import { ChatIdentityChip } from '@/components/chat-identity-chip'
+import { HermesStatusStrip } from '@/components/hermes-status-strip'
 import { useSetupChatView } from '@/components/onboarding/first-run/assembly'
 import { IntroCopy } from '@/components/onboarding/first-run/intro-copy'
 import { usePaneGroup, usePaneVisible } from '@/components/pane-shell/pane-visibility'
@@ -814,6 +815,10 @@ const ChatViewContent = memo(function ChatViewContent({
             </Suspense>
           </FloatingComposerSurface>
         )}
+        {/* Host numbers, the model this chat runs and the tokens it has spent: the same
+            status line a terminal puts under its prompt, kept below the composer so it never
+            competes with the transcript for width. */}
+        {showChatBar && <HermesStatusStrip />}
       </ChatRuntimeBoundary>
     </div>
   )
