@@ -31,8 +31,8 @@ on inherited code, not on the reconciliation itself.
 
 Two instances of this rule are assessed and accepted. Neither is dismissed and neither is
 marked fixed: #4322 (`.github/workflows/install-e2e.yml:428`, the inherited row above) stays
-open until upstream `008443b26a` fixes the line, and it is recorded here as a risk that has
-been assessed rather than a finding that was closed. `.github/workflows/docker.yml:123`
+open until upstream fixes the line introduced in `008443b26a`, and it is recorded here as a
+risk that has been assessed rather than a finding that was closed. `.github/workflows/docker.yml:123`
 (fork-side, from `f890999d4`) has no alert of its own - GitHub's analysis has never reported
 it; a full local run of the actions pack does - and is covered here for the same reason.
 
@@ -47,15 +47,23 @@ caller chooses the code the job then runs.
 
 Why neither is exploitable in this repository:
 
-- `permissions:` is `contents: read` at workflow level in both files, and neither job receives
-  a secret, a write scope, an environment, or the registry login (that belongs to `publish`
-  and `release-publish`, which are not these steps).
-- The ref is gated before any job uses it. `install-e2e.yml`'s `pick-releases` job runs
-  "Check the dispatched commit" and refuses a commit that is not on the default branch or
-  named by a release or claim tag, plus "Check the test overlay", which refuses a
-  `tested-commit` overlay that changes anything outside `tests/`; every job that checks the
-  commit out needs `pick-releases`. `docker.yml`'s `commit` input is passed by
-  `stable-release.yml` after its `admit` job resolves and verifies the release commit.
+- `permissions:` is `contents: read` at workflow level in both files. Neither job receives a
+  repository secret, a write scope, an environment, or the registry login (that belongs to
+  `publish` and `release-publish`, which are not these steps), and both checkouts now pass
+  `persist-credentials: false`, so the read-only workflow token is not written to `.git/config`
+  while code from the checked-out tree runs. A step that asks for the token still gets it:
+  `mode` passes `github.token` to `./.github/actions/detect-changes`, which is the same
+  read-only token every lane in this repository runs with.
+- The ref is gated before any job uses it, though not by one gate for every route.
+  `install-e2e.yml`'s `pick-releases` job runs "Check the dispatched commit" and refuses a
+  commit that is not on the default branch or named by a release or claim tag, plus "Check the
+  test overlay", which refuses a `tested-commit` overlay that changes anything outside
+  `tests/`; every job that checks the commit out needs `pick-releases`. That dispatched-commit
+  check runs only for a manual dispatch (`inputs.commit != '' && inputs.release != true`): a
+  stable-release or canary call passes `release: true` and rests on the caller's admission
+  instead. `pick-releases` also checks the candidate out itself, sparse and unexecuted, before
+  either check runs. `docker.yml`'s `commit` input is passed by `stable-release.yml` after its
+  `admit` job resolves and verifies the release commit.
 - Neither ref is a free-form branch name: `install-e2e.yml` takes a commit or a tests-only
   overlay of it, and `docker.yml` takes a release commit.
 - On `pull_request` and `push`, `docker.yml` defines no inputs, so the `ref` at line 123 is
@@ -72,7 +80,8 @@ Why the finding is not patched instead:
   the input-named ref breaks that contract, and naming a checkout fork instead of
   `actions/checkout` would only hide the pattern from the rule while leaving the job exactly
   as privileged. Both were rejected. #4322 therefore stays open on purpose until upstream
-  `008443b26a` fixes it; this section is the record of the assessed risk, not a closure.
+  fixes the line introduced in `008443b26a`; this section is the record of the assessed risk,
+  not a closure.
 
 ## SonarCloud (31 alerts: 18 high, 3 medium, 10 low)
 

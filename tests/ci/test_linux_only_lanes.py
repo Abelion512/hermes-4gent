@@ -206,13 +206,21 @@ def _unreadable_runs_on(job: dict) -> str | None:
         return None
     lowered = runs_on.lower()
     matrix = _matrix(job)
-    selects_runner = any(
-        ref in lowered for ref in ("matrix.runner", "matrix.os", "matrix.runs-on", "matrix['runner']", 'matrix["runner"]')
-    )
-    if selects_runner:
-        labels = _matrix_runner_labels(job)
-        if not isinstance(matrix, dict) or not labels or any("${{" in label for label in labels):
+    # Any matrix reference counts, not only ``matrix.runner``/``matrix.os``: the release lanes
+    # name the runner through a list-of-dicts axis (``matrix.target.runner``), which only
+    # ``_repo_wide_labels`` can read. A matrix whose labels are all readable literals is judged
+    # by the non-Linux substring check instead of being called unreadable.
+    if "matrix." in lowered:
+        labels = _repo_wide_labels(job)
+        if any("${{" in label for label in labels):
             return "runs-on selects the runner from a matrix whose labels cannot be read statically"
+        if labels:
+            return None
+        # No axis carries the runner (the ternary picks it by comparing matrix values), so the
+        # expression is judged by its own literals: the ubuntu-only ternaries stay readable, and
+        # one with no literal at all does not.
+        if not isinstance(matrix, dict) or not re.findall(r"'[^']+'|\"[^\"]+\"", runs_on):
+            return "runs-on compares matrix values but carries no readable runner literal"
         return None
     if "fromjson" in lowered:
         return "runs-on is built with fromJSON and carries no readable runner literal"
@@ -460,14 +468,20 @@ def _repo_wide_labels(job: dict) -> list[str]:
 
 
 def _repo_wide_verdict(job: dict) -> tuple[str, list[str]]:
-    """``non-linux``, ``linux`` or ``unreadable`` for a job, plus the labels it can produce."""
+    """``non-linux``, ``linux`` or ``unreadable`` for a job, plus the labels it can produce.
+
+    A label that is itself an expression (``${{ fromJSON(...) }}``, a list-of-dicts axis whose
+    ``runner`` is an expression) reads as Linux by substring alone, and so does a readable
+    matrix paired with a ``runs-on`` built from ``fromJSON(vars.runner)``. Both prove nothing
+    about the platform, so they fail closed as ``unreadable`` instead of passing as ``linux``.
+    """
     labels = _repo_wide_labels(job)
+    if any("${{" in label for label in labels) or _unreadable_runs_on(job):
+        return "unreadable", labels
     if labels:
         return ("non-linux" if any(_is_non_linux(label) for label in labels) else "linux"), labels
     if _is_non_linux(_runs_on(job)):
         return "non-linux", labels
-    if _unreadable_runs_on(job):
-        return "unreadable", labels
     return "linux", labels
 
 
@@ -498,6 +512,60 @@ def test_every_non_linux_job_repo_wide_is_stopped_or_functional():
     )
 
 
+def _pm_bundle_pr_path_is_linux_only() -> bool:
+    """pm-bundle's automatic path resolves to the linux-x64 leg only.
+
+    Its matrix is a ternary: a pull request takes the linux-x64 literal, the release path takes
+    the full target list. A new automatic trigger, or a change to that branch, is what would
+    make the allowlist entry stale, so both are re-proved here rather than trusted.
+    """
+    doc = _load("pm-bundle.yml")
+    if set(_on(doc)) - {"workflow_call", "workflow_dispatch", "pull_request"}:
+        return False
+    matrix = str(((doc["jobs"]["bundle"].get("strategy") or {}).get("matrix")) or "")
+    # The matrix is a ternary of two fromJSON lists: the first is the pull_request/push branch,
+    # the second the release targets. Splitting on "||" would cut inside the ternary's own
+    # condition, so the literals are read in order instead.
+    literals = re.findall(r'\[\{"label".*?\}\]', matrix)
+    if not literals:
+        return False
+    automatic = literals[0]
+    return "linux-x64" in automatic and not _is_non_linux(automatic)
+
+
+def _install_e2e_run_is_call_only() -> bool:
+    """install-e2e-run has no trigger of its own, so a non-Linux runner arrives only from a caller."""
+    return set(_on(_load("install-e2e-run.yml"))) == {"workflow_call"}
+
+
+def _desktop_darwin_release_is_candidate_call_only() -> bool:
+    """The macOS release bundle runs only from a release-candidate call, never from a PR or a push."""
+    job = _load("desktop-bundled-release.yml")["jobs"]["build-darwin-arm64-release"]
+    condition = str(job.get("if") or "")
+    return "inputs.release-phase == 'candidate'" in condition and "startsWith(inputs.tag, 'commit.')" in condition
+
+
+def _desktop_darwin_commit_bundle_follows_validate() -> bool:
+    """The macOS commit bundle runs only behind the claim-admitting validate job, never on a PR or push."""
+    job = _load("desktop-bundled-release.yml")["jobs"]["build-darwin-arm64-commit"]
+    condition = str(job.get("if") or "")
+    return (
+        "needs.validate.result == 'success'" in condition
+        and "needs.validate.outputs.darwin-arm64 == 'true'" in condition
+    )
+
+
+#: For an allowlisted job whose runner cannot be read statically, the bound its reason claims,
+#: re-proved here. Without this an unreadable entry goes stale with no test failing, which is
+#: the opposite of what the currency check is for.
+_UNREADABLE_ENTRY_BOUNDS = {
+    ("pm-bundle.yml", "bundle"): _pm_bundle_pr_path_is_linux_only,
+    ("install-e2e-run.yml", "e2e"): _install_e2e_run_is_call_only,
+    ("desktop-bundled-release.yml", "build-darwin-arm64-release"): _desktop_darwin_release_is_candidate_call_only,
+    ("desktop-bundled-release.yml", "build-darwin-arm64-commit"): _desktop_darwin_commit_bundle_follows_validate,
+}
+
+
 def test_the_functional_non_linux_allowlist_is_current():
     """Each entry still names a live, ungated, non-Linux job, and says what it ships."""
     jobs = {(filename, name): job for filename, name, job in _repo_wide_jobs()}
@@ -508,6 +576,15 @@ def test_the_functional_non_linux_allowlist_is_current():
         assert verdict != "linux", f"{key[0]}:{key[1]} no longer runs non-Linux; drop the entry"
         assert not _is_stopped(job), f"{key[0]}:{key[1]} is now gated; drop the allowlist entry"
         assert len(reason.split()) >= 4, f"{key[0]}:{key[1]} needs a reason, not a label"
+        if verdict == "unreadable":
+            bound = _UNREADABLE_ENTRY_BOUNDS.get(key)
+            assert bound is not None, (
+                f"{key[0]}:{key[1]} cannot be read statically and pins no bound; state what its "
+                "reason claims and prove it here"
+            )
+            assert bound(), f"{key[0]}:{key[1]} no longer matches the bound its reason claims: {reason}"
+    stale = sorted(set(_UNREADABLE_ENTRY_BOUNDS) - set(_FUNCTIONAL_NON_LINUX_JOBS))
+    assert stale == [], f"a pinned bound names an entry that is not allowlisted: {stale}"
 
 
 def test_every_non_linux_target_leg_is_gated():
@@ -552,6 +629,13 @@ def test_every_declaring_workflow_defaults_the_switch_off_repo_wide():
         spec = _workflow_call_inputs(_load(filename))[SWITCH] or {}
         assert str(spec.get("type")) == "boolean", (filename, spec)
         assert _literal_bool(spec.get("default")) == "false", (filename, spec)
+        # A manual dispatch declares the switch too, and nothing else guards that declaration:
+        # flipping its default to true would start the foreign-target scans on every manual run.
+        dispatch = ((_on(_load(filename)).get("workflow_dispatch") or {}).get("inputs") or {})
+        if SWITCH in dispatch:
+            dispatch_spec = dispatch[SWITCH] or {}
+            assert str(dispatch_spec.get("type")) == "boolean", (filename, "workflow_dispatch", dispatch_spec)
+            assert _literal_bool(dispatch_spec.get("default")) == "false", (filename, "workflow_dispatch", dispatch_spec)
 
     # Repo-wide, not only the ci lanes: a caller outside ci.yaml (codeql-canaries.yml, a
     # release lane) must not switch the legs back on either.
