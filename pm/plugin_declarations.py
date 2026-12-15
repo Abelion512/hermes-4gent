@@ -165,25 +165,28 @@ def read_python_declaration(plugin_dir: Path) -> PythonDeclaration:
     native = native_manifest_file(plugin_dir)
     files = [native] if native is not None else []
     manifest = read_native_manifest(native) if native is not None else {}
-    # Fixed leaf names under a caller-chosen dir: a leaf symlink escaping the dir is not read.
+    # Fixed leaf names under a caller-chosen dir: stat/read go through the resolved
+    # root, and a leaf symlink escaping it is not read. Reported paths stay as built.
     root = plugin_dir.resolve()
     if native is None:
         portable = plugin_dir / "plugin.json"
+        resolved_portable = root / "plugin.json"
         try:
-            portable.lstat()
+            resolved_portable.lstat()
         except FileNotFoundError:
             pass
         else:
-            if portable.resolve().is_relative_to(root):
+            if resolved_portable.resolve().is_relative_to(root):
                 from hermes_cli.agent_plugins import read_agent_plugin_manifest
 
                 manifest, _diagnostics = read_agent_plugin_manifest(plugin_dir)
                 files.append(portable)
     project = plugin_dir / "pyproject.toml"
+    resolved_project = root / "pyproject.toml"
     try:
         text = (
-            project.read_text(encoding="utf-8-sig")
-            if project.resolve().is_relative_to(root)
+            resolved_project.read_text(encoding="utf-8-sig")
+            if resolved_project.resolve().is_relative_to(root)
             else None
         )
     except FileNotFoundError:
