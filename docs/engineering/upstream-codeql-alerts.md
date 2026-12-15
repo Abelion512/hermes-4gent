@@ -29,9 +29,12 @@ on inherited code, not on the reconciliation itself.
 
 ## Accepted risks: `actions/untrusted-checkout`
 
-Two instances of this rule are accepted, and both are dismissed as "won't fix" with a comment
-pointing here: #4322 (`.github/workflows/install-e2e.yml:428`, the inherited row above) and
-`.github/workflows/docker.yml:123` (fork-side, from `f890999d4`).
+Two instances of this rule are assessed and accepted. Neither is dismissed and neither is
+marked fixed: #4322 (`.github/workflows/install-e2e.yml:428`, the inherited row above) stays
+open until upstream `008443b26a` fixes the line, and it is recorded here as a risk that has
+been assessed rather than a finding that was closed. `.github/workflows/docker.yml:123`
+(fork-side, from `f890999d4`) has no alert of its own - GitHub's analysis has never reported
+it; a full local run of the actions pack does - and is covered here for the same reason.
 
 What the rule detects: an `actions/checkout` step whose `ref` or `repository` comes from a
 workflow input, in a workflow whose trigger it treats as non-privileged. It warns that the
@@ -68,8 +71,8 @@ Why the finding is not patched instead:
   is told which commit to test (`tests/ci/test_stable_release_commit_threading.py`). Dropping
   the input-named ref breaks that contract, and naming a checkout fork instead of
   `actions/checkout` would only hide the pattern from the rule while leaving the job exactly
-  as privileged. Both were rejected, so the alerts are dismissed as accepted risk, not marked
-  fixed.
+  as privileged. Both were rejected. #4322 therefore stays open on purpose until upstream
+  `008443b26a` fixes it; this section is the record of the assessed risk, not a closure.
 
 ## SonarCloud (31 alerts: 18 high, 3 medium, 10 low)
 
