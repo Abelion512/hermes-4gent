@@ -40,12 +40,27 @@ async def _connect_relay(runner: Any) -> None:
     runner._start_relay_provision_retry()
 
 
-async def apply_claim(runner: Any) -> None:
+async def apply_claim(runner: Any) -> dict[str, Any]:
     from gateway.run import _reload_runtime_env_preserving_config_authority
+    from gateway.run_runtime_listener import _webapp_lifecycle_lock
+    from gateway.webapp_listener import webapp_settings
     from hermes_cli.pool_claim import claim_marker
+    from hermes_constants import get_process_hermes_home
 
+    # The claim's env vars reached the dashboard's process, not this one: every step below reads them.
     await asyncio.to_thread(_reload_runtime_env_preserving_config_authority)
+    async with _webapp_lifecycle_lock(runner):
+        target_api = getattr(runner, "webapp_api", None) or getattr(runner, "session_api", None)
+        refresh = getattr(getattr(target_api, "app", None), "refresh_public_url", None)
+        if refresh is not None:
+            public_url = (await asyncio.to_thread(webapp_settings, get_process_hermes_home())).public_url
+            refresh(public_url)
     await _swap_cron_scheduler(runner)
     runner._start_owner_watchers()
     claim_marker().touch(mode=0o600, exist_ok=False)
+    # Only now: boot never arms an unclaimed slot, so this is its one sleep watcher.
+    if hasattr(runner, "_scale_to_zero_should_arm") and runner._scale_to_zero_should_arm():
+        runner._spawn_supervised(runner._scale_to_zero_watcher, "scale_to_zero_watcher")
+    # In the background: the claim's answer does not wait on the connector.
     runner._retain_background_task(asyncio.create_task(_connect_relay(runner), name="pool-claim-relay"))
+    return {"applied": True}
