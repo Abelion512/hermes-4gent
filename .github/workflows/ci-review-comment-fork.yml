@@ -68,7 +68,7 @@ jobs:
         github.event.workflow_run.conclusion != 'cancelled' &&
         github.event.workflow_run.head_repository.full_name == github.repository) ||
        (github.event_name == 'workflow_dispatch' &&
-        github.ref_name == github.event.repository.default_branch))
+        github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))
     runs-on: ubuntu-24.04
     # The poller's own timeout plus the API reads around it. Docker jobs are a
     # build → publish chain with 45-minute job timeouts, so the sibling run can
@@ -138,20 +138,26 @@ jobs:
           [ "$event" = "pull_request" ] || skip "run $run_id is a '$event' run, not a pull request"
           [ "$conclusion" != "cancelled" ] || skip "run $run_id was cancelled"
           [ "$head_repo" = "$GITHUB_REPOSITORY" ] || skip "run $run_id came from the fork $head_repo"
-          if [ -n "$pr_input" ] && [ -n "$run_pr" ] && [ "$pr_input" != "$run_pr" ]; then
+          # A supplied pr_number is only accepted when the run agrees with it:
+          # with no PR on the run there is nothing to agree with, and trusting
+          # the input would overwrite another PR's single marker comment.
+          [ -n "$run_pr" ] || skip "run $run_id has no pull request"
+          if [ -n "$pr_input" ] && [ "$pr_input" != "$run_pr" ]; then
             echo "pr_number $pr_input does not match run $run_id's pull request #$run_pr" >&2
             exit 1
           fi
-          pr_number="${pr_input:-$run_pr}"
-          [ -n "$pr_number" ] || skip "run $run_id has no pull request"
+          # report gates the next step through GITHUB_OUTPUT; the five values
+          # the poller reads are environment variables, so they go to
+          # GITHUB_ENV. GITHUB_OUTPUT would only expose them as
+          # steps.resolve.outputs.*, which the poller never reads.
+          echo "report=true" >> "$GITHUB_OUTPUT"
           {
-            echo "report=true"
             echo "CI_RUN_ID=$run_id"
-            echo "PR_NUMBER=$pr_number"
+            echo "PR_NUMBER=$run_pr"
             echo "RUN_URL=$(jq -r '.html_url' "$meta")"
             echo "COMMIT_SHA=$(jq -r '.head_sha' "$meta")"
             echo "COMMIT_MESSAGE=$(jq -r '.head_commit.message | split("\n")[0]' "$meta")"
-          } >> "$GITHUB_OUTPUT"
+          } >> "$GITHUB_ENV"
 
       - name: Run the review comment poller
         if: steps.resolve.outputs.report == 'true'
@@ -161,7 +167,7 @@ jobs:
           # GITHUB_RUN_ID: the runner sets the GITHUB_* defaults itself and
           # ignores an env: override, so that name would resolve to this run,
           # which stays in_progress for as long as the poller runs. The values
-          # come from the step above through $GITHUB_OUTPUT.
+          # come from the resolve step through $GITHUB_ENV.
           #
           # Sibling runs for the same commit that the comment also covers, one
           # workflow name per line (a name can contain a comma). The poller
