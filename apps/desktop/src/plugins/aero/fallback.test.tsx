@@ -1,0 +1,92 @@
+import { cleanup, render } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { createPluginContext } from '@/contrib/plugin'
+import { TRANSCRIPT_DIRECTIVE_AREA, type TranscriptDirectiveContribution } from '@/lib/transcript-directives'
+
+import plugin from './plugin'
+
+// The baseline imports only these three names from the SDK.
+const { submit } = vi.hoisted(() => ({ submit: vi.fn(() => true) }))
+
+vi.mock('@hermes/plugin-sdk', () => ({
+  TRANSCRIPT_DIRECTIVE_AREA: 'transcript.directives',
+  haptic: () => undefined,
+  host: { composer: { submit } },
+}))
+
+const store = new Map<string, string>()
+let renderDirective: ((props: unknown) => unknown) | undefined
+
+beforeEach(() => {
+  store.clear()
+
+  const ctx = createPluginContext('aero', () => undefined)
+  const seen = new Map<string, TranscriptDirectiveContribution>()
+
+  plugin.register({
+    ...ctx,
+    register: (contribution: { area?: string; data?: TranscriptDirectiveContribution }) => {
+      if (contribution.area === TRANSCRIPT_DIRECTIVE_AREA && contribution.data) {
+        seen.set(contribution.data.name, contribution.data)
+      }
+
+      return () => undefined
+    },
+    storage: { get: (key: string) => store.get(key) ?? null, set: (key: string, value: string) => void store.set(key, value) },
+  } as never)
+
+  renderDirective = seen.get('ui')?.render as ((props: unknown) => unknown) | undefined
+})
+
+afterEach(() => {
+  cleanup()
+  submit.mockClear()
+})
+
+const mount = (attrs: Record<string, string>) => {
+  const { container } = render(
+    <>
+      {renderDirective?.({
+        attrs: { version: '1', id: 'x', ...attrs },
+        source: `::ui{kind="${attrs.kind}"}`,
+        streaming: false,
+        sessionId: 'owner-A',
+      }) as never}
+    </>
+  )
+
+  return container
+}
+
+describe('aero wizard fallback', () => {
+  it('renders a card when the wizard has two or more steps', () => {
+    const container = mount({ kind: 'wizard', title: 'Rencana', steps: 'Satu|Dua' })
+
+    expect([...container.querySelectorAll('button')].some(b => b.textContent === 'Bantu')).toBe(true)
+  })
+
+  it('renders prose, not a card frame, when the wizard has one step', () => {
+    const container = mount({ kind: 'wizard', title: 'Rencana', steps: 'Satu' })
+
+    expect([...container.querySelectorAll('button')].some(b => b.textContent === 'Bantu')).toBe(false)
+    expect(container.textContent).toContain('Satu')
+    expect(container.textContent).not.toContain('::ui')
+  })
+
+  it('renders the title as prose when the wizard has no steps at all', () => {
+    const container = mount({ kind: 'wizard', title: 'Rencana tanpa langkah' })
+
+    expect(container.querySelector('[data-aero-fallback="wizard"]')).toBeTruthy()
+    expect(container.textContent).toContain('Rencana tanpa langkah')
+    expect(container.textContent).not.toContain('::ui')
+  })
+
+  it('leaves other kinds alone', () => {
+    const container = mount({ kind: 'status', title: 'Gate', items: 'Tes:lulus' })
+
+    expect(container.textContent).toContain('Tes')
+    expect(container.textContent).toContain('lulus')
+    expect(container.querySelector('[data-aero-fallback]')).toBeNull()
+  })
+})

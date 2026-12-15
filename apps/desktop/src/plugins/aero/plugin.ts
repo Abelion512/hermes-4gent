@@ -2,29 +2,75 @@
  * Aero — Intelligent UI. Native transcript cards rendered inline through the
  * plugin transcript-directive area.
  *
- * Ported from the Stellarium plugin (`plugins/aero/desktop/src`) with no
- * behavioural change: the twelve `::ui` kinds and the two visual-card
- * directives render exactly as they do there. The bundled core
- * (`aero-baseline.mjs`) and the card modules (`visual-card.mjs`) are byte-for-byte
- * copies, so this file only re-declares the registration shape the 4gent
- * plugin host expects.
+ * Ported from the Stellarium plugin (`plugins/aero/desktop/src`); the bundled
+ * core (`aero-baseline.mjs`) and the card modules are copies of that source, so
+ * this file only declares the registration shape the 4gent plugin host expects
+ * plus the fallback guard described below.
  */
 import {
   type HermesPlugin,
   host,
   type PluginContext,
   TRANSCRIPT_DIRECTIVE_AREA,
+  type TranscriptDirectiveContribution,
   type TranscriptDirectiveProps,
 } from '@hermes/plugin-sdk'
+import { createElement, type ReactNode } from 'react'
 
 import aero from './aero-baseline.mjs'
 import { visualCardRenderer, visualCardsRenderer } from './visual-card.mjs'
+
+/** A wizard with fewer steps than this is not a card, it is a broken one. */
+const MIN_WIZARD_STEPS = 2
+
+const stepsOf = (attrs: Readonly<Record<string, string>>): string[] =>
+  (attrs.steps ?? '')
+    .split('|')
+    .map(step => step.trim())
+    .filter(Boolean)
+
+/**
+ * An incomplete wizard used to render as a card frame with a title and nothing
+ * inside. Show its words as prose instead: never the directive syntax, never an
+ * empty card.
+ */
+const wizardFallback = (props: TranscriptDirectiveProps): ReactNode => {
+  const title = (props.attrs.title ?? '').trim()
+  const steps = stepsOf(props.attrs)
+  const text = steps.length === 1 ? [title, steps[0]].filter(Boolean).join(': ') : title
+
+  return createElement('p', { 'data-aero-fallback': 'wizard' }, text || props.source)
+}
+
+const guardWizard = (render: (props: TranscriptDirectiveProps) => ReactNode) => {
+  return (props: TranscriptDirectiveProps): ReactNode => {
+    if (props.attrs?.kind !== 'wizard' || stepsOf(props.attrs).length >= MIN_WIZARD_STEPS) {
+      return render(props)
+    }
+
+    return wizardFallback(props)
+  }
+}
+
+/** Wraps the baseline's `ui` directive so a short wizard degrades to prose. */
+const withWizardGuard = (ctx: PluginContext): PluginContext => ({
+  ...ctx,
+  register: contribution => {
+    const data = contribution.data as TranscriptDirectiveContribution | undefined
+
+    if (contribution.area === TRANSCRIPT_DIRECTIVE_AREA && data?.name === 'ui' && typeof data.render === 'function') {
+      return ctx.register({ ...contribution, data: { ...data, render: guardWizard(data.render) } })
+    }
+
+    return ctx.register(contribution)
+  },
+})
 
 const plugin: HermesPlugin = {
   id: aero.id,
   name: aero.name,
   register(ctx: PluginContext) {
-    aero.register(ctx)
+    aero.register(withWizardGuard(ctx))
     ctx.register({
       id: 'aero.visual-card',
       area: TRANSCRIPT_DIRECTIVE_AREA,
