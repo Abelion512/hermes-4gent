@@ -26,6 +26,10 @@ on:
         description: Report a failure of this run in the maintenance issue, as a scheduled run does. For testing the notification.
         type: boolean
         default: false
+      non_linux_lanes:
+        description: Also scan the Rust code the bootstrap installer ships for Windows and macOS. Off by default; this fork builds and scans Linux only.
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       canaries:
@@ -248,6 +252,13 @@ jobs:
           rustup target add "$RUST_TARGET"
           echo "CODEQL_EXTRACTOR_RUST_OPTION_CARGO_TARGET=$RUST_TARGET" >> "$GITHUB_ENV"
 
+      # On a pull request the action reports many queries only on changed lines; a canary run
+      # needs the whole tree. Mirrors the analyze job so this job can take part in a canary run
+      # instead of scanning the canaries unchecked.
+      - name: Analyse the whole tree, not only the pull request's changes
+        if: inputs.canaries
+        run: echo "CODEQL_ACTION_DIFF_INFORMED_QUERIES=false" >> "$GITHUB_ENV"
+
       # The same scan as the analyze job above, for the two shipped targets. Keep the two
       # config blocks in step: a paths-ignore or query-filter added there belongs here too.
       - name: Init CodeQL
@@ -284,6 +295,13 @@ jobs:
           upload: ${{ inputs.canaries && 'never' || 'always' }}
           upload-database: ${{ !inputs.canaries }}
           output: ${{ runner.temp }}/codeql-sarif
+
+      - name: Check the canaries
+        if: inputs.canaries
+        env:
+          LANGUAGE: ${{ matrix.language }}
+          VARIANT: ${{ matrix.category-suffix }}
+        run: python3 scripts/ci/check_codeql_canaries.py --language "$LANGUAGE" --variant="$VARIANT" "$RUNNER_TEMP/codeql-sarif"
 
   # Scheduled and dispatched scans only: compares what was just uploaded with the scan before.
   drift:
@@ -332,6 +350,7 @@ jobs:
           REASON: >-
             ${{ inputs.canaries && 'The CodeQL canary run failed' ||
             (needs.analyze.result == 'failure' && 'The CodeQL scan failed' ||
-            'The CodeQL scan reported alert-count drift') }}
+            (needs.analyze-foreign-targets.result == 'failure' && 'The shipped-target CodeQL scan failed' ||
+            'The CodeQL scan reported alert-count drift')) }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 scripts/ci/codeql_maintenance_issue.py --reason "$REASON" --run-url "$RUN_URL"

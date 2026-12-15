@@ -411,6 +411,12 @@ _FUNCTIONAL_NON_LINUX_JOBS = {
     ("bootstrap-installer-build.yml", "windows-x64"): "builds and signs Hermes-Setup.exe (Windows x64)",
     ("bootstrap-installer-build.yml", "macos-arm64"): "builds, signs and notarizes Hermes-Setup.dmg (macOS arm64)",
     ("desktop-bundle-smoke.yml", "smoke"): "installs and chats with the bundle on the platform that built it",
+    ("desktop-bundled-release.yml", "build-win32-x64-release"): "builds the Windows x64 release bundle on its own runner",
+    ("desktop-bundled-release.yml", "build-win32-arm64-release"): "builds the Windows arm64 release bundle on its own runner",
+    ("desktop-bundled-release.yml", "build-win32-x64-commit"): "builds the Windows x64 bundle for a commit",
+    ("desktop-bundled-release.yml", "build-win32-arm64-commit"): "builds the Windows arm64 bundle for a commit",
+    ("desktop-bundled-release.yml", "build-darwin-arm64-release"): "builds the macOS arm64 release bundle on its own runner",
+    ("desktop-bundled-release.yml", "build-darwin-arm64-commit"): "builds the macOS arm64 bundle for a commit",
     ("desktop-bundled-release.yml", "stage-commit-win32-x64"): "stages the Windows x64 bundle built from a commit",
     ("desktop-bundled-release.yml", "stage-commit-win32-arm64"): "stages the Windows arm64 bundle built from a commit",
     ("desktop-bundled-release.yml", "stage-commit-darwin-arm64"): "stages the macOS arm64 bundle built from a commit",
@@ -427,7 +433,42 @@ _FUNCTIONAL_NON_LINUX_JOBS = {
     ("windows-desktop-attach-e2e.yml", "attach"): "attaches a real Windows desktop and runs the attach E2E; its condition keeps it off push",
     ("windows-install-update-e2e.yml", "install-update"): "the Windows install/update acceptance path; the ci-lane guard already holds it to manual dispatch",
     ("windows-venv-e2e.yml", "venv-holder-e2e"): "holds a Windows venv to prove the venv path; its condition keeps it off push",
+    ("pm-bundle.yml", "bundle"): "packages the PM bundle per target; on pull requests and pushes the matrix resolves to linux-x64 only, and the darwin/arm legs belong to the release path",
+    ("install-e2e-run.yml", "e2e"): "the OS-agnostic install-E2E driver, which runs on whichever runner its caller passes",
 }
+
+
+def _repo_wide_labels(job: dict) -> list[str]:
+    """Runner labels a job can produce, including a matrix axis written as a list of dicts.
+
+    ``matrix.target`` in the release pipelines is a list of ``{label, runner}`` entries;
+    ``_matrix_runner_labels`` only reads ``include`` and the plain ``os``/``runner`` axes,
+    so without this those jobs look dynamic and would escape the sweep.
+    """
+    labels = list(_matrix_runner_labels(job))
+    matrix = _matrix(job)
+    if isinstance(matrix, dict):
+        for value in matrix.values():
+            if not isinstance(value, list):
+                continue
+            for entry in value:
+                if isinstance(entry, dict):
+                    for key in ("runner", "os", "runs-on"):
+                        if key in entry:
+                            labels.append(str(entry[key]))
+    return labels
+
+
+def _repo_wide_verdict(job: dict) -> tuple[str, list[str]]:
+    """``non-linux``, ``linux`` or ``unreadable`` for a job, plus the labels it can produce."""
+    labels = _repo_wide_labels(job)
+    if labels:
+        return ("non-linux" if any(_is_non_linux(label) for label in labels) else "linux"), labels
+    if _is_non_linux(_runs_on(job)):
+        return "non-linux", labels
+    if _unreadable_runs_on(job):
+        return "unreadable", labels
+    return "linux", labels
 
 
 def _repo_wide_jobs():
@@ -441,13 +482,14 @@ def test_every_non_linux_job_repo_wide_is_stopped_or_functional():
     offenders = []
     seen = 0
     for filename, name, job in _repo_wide_jobs():
-        if not _job_runs_non_linux(job):
+        verdict, labels = _repo_wide_verdict(job)
+        if verdict == "linux":
             continue
         seen += 1
         if _is_stopped(job) or (filename, name) in _FUNCTIONAL_NON_LINUX_JOBS:
             continue
         offenders.append(
-            f"{filename}:{name} (runs-on: {_runs_on(job)}, if: {_condition(job) or '<none>'})"
+            f"{filename}:{name} ({verdict}: {labels or _runs_on(job)}, if: {_condition(job) or '<none>'})"
         )
     assert seen >= 20, f"the sweep found only {seen} non-Linux jobs; it would be vacuous"
     assert offenders == [], (
@@ -462,7 +504,8 @@ def test_the_functional_non_linux_allowlist_is_current():
     for key, reason in _FUNCTIONAL_NON_LINUX_JOBS.items():
         assert key in jobs, f"allowlisted {key[0]}:{key[1]} no longer exists; drop the entry"
         job = jobs[key]
-        assert _job_runs_non_linux(job), f"{key[0]}:{key[1]} no longer runs non-Linux; drop the entry"
+        verdict, _labels = _repo_wide_verdict(job)
+        assert verdict != "linux", f"{key[0]}:{key[1]} no longer runs non-Linux; drop the entry"
         assert not _is_stopped(job), f"{key[0]}:{key[1]} is now gated; drop the allowlist entry"
         assert len(reason.split()) >= 4, f"{key[0]}:{key[1]} needs a reason, not a label"
 
@@ -472,7 +515,7 @@ def test_every_non_linux_target_leg_is_gated():
     code, so the runner sweep above cannot see them. They are the same hazard: an
     ungated reconcile would start them on every pull request."""
     offenders = []
-    seen = 0
+    seen_targets: list[str] = []
     for filename, name, job in _repo_wide_jobs():
         matrix = _matrix(job)
         if not isinstance(matrix, dict):
@@ -481,12 +524,17 @@ def test_every_non_linux_target_leg_is_gated():
             if not isinstance(entry, dict):
                 continue
             target = str(entry.get("rust-target") or "")
-            if not _is_non_linux(target):
+            if not any(marker in target.lower() for marker in ("macos", "darwin", "windows")):
                 continue
-            seen += 1
+            seen_targets.append(target.lower())
             if not _is_stopped(job):
                 offenders.append(f"{filename}:{name} ({target}, if: {_condition(job) or '<none>'})")
+    seen = len(seen_targets)
     assert seen, "no non-Linux rust-target leg found; the CodeQL gate would go untested"
+    assert any("windows" in target for target in seen_targets), seen_targets
+    assert any("darwin" in target or "macos" in target for target in seen_targets), (
+        f"the macOS target leg is gone or renamed out of the guard: {seen_targets}"
+    )
     assert offenders == [], (
         "these scans analyse macOS/Windows code with no stop condition: " + "; ".join(offenders)
     )
@@ -504,3 +552,19 @@ def test_every_declaring_workflow_defaults_the_switch_off_repo_wide():
         spec = _workflow_call_inputs(_load(filename))[SWITCH] or {}
         assert str(spec.get("type")) == "boolean", (filename, spec)
         assert _literal_bool(spec.get("default")) == "false", (filename, spec)
+
+    # Repo-wide, not only the ci lanes: a caller outside ci.yaml (codeql-canaries.yml, a
+    # release lane) must not switch the legs back on either.
+    offenders = []
+    declaring_set = set(declaring)
+    for filename in _all_workflow_files():
+        for name, job in (_load(filename).get("jobs") or {}).items():
+            job = job or {}
+            if _uses_target(job) not in declaring_set:
+                continue
+            with_block = job.get("with") or {}
+            if SWITCH in with_block and _literal_bool(with_block[SWITCH]) != "false":
+                offenders.append(f"{filename}:{name} passes {SWITCH}={with_block[SWITCH]!r} to {_uses_target(job)}")
+    assert offenders == [], (
+        f"a caller outside the ci lanes passes the {SWITCH} switch true: " + "; ".join(offenders)
+    )
