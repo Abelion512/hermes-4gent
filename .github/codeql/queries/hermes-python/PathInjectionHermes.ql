@@ -107,7 +107,7 @@ where
   PathInjectionFlow::flowPath(source, sink) and
   not source.getNode() instanceof AcceptedFileManagerSource and
   not source.getNode() instanceof AcceptedPluginDeclarationSource and
-  and not exists(DataFlow::CallCfgNode san |
+  not exists(DataFlow::CallCfgNode san |
     san instanceof PluginDeclarationResolveSanitizer and
     (
       sink.getNode() = san or
