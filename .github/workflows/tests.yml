@@ -36,14 +36,76 @@ concurrency:
   cancel-in-progress: ${{ github.ref_type != 'tag' && inputs.commit == '' }}
 
 jobs:
+  durations-plan:
+    # One duration snapshot per run, for every slice. --slice partitions on the
+    # real per-file walls in test_durations.json, so the six slices only agree
+    # when they read the SAME file: a cache restored separately per job can hand
+    # two jobs different generations (a main push saves a newer one in between),
+    # and the partitions then differ — a file dropped from one slice and run
+    # twice in another. So restore the cache once here and publish it as an
+    # artifact the slices download. No checkout: the restore creates the file,
+    # and a workspace with a checkout is what the clean-worktree step guards.
+    name: Duration snapshot
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Restore the newest duration cache
+        # Exact key never matches (run_id differs); restore-keys picks the most
+        # recent cache saved by a main push. PRs read, only main writes.
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: test_durations.json
+          key: test-durations-never-exact
+          restore-keys: |
+            test-durations-
+
+      - name: Validate and publish the snapshot
+        # Always uploads, and this is the one place that can reject a bad cache for
+        # all six slices at once. An empty {} is a real answer: --slice then falls
+        # back to the committed weights (a plain count split), and a slice must
+        # never have to guess whether the cache existed. A corrupt or non-object
+        # file is not an answer — it makes _load_durations return {} in every slice
+        # (partition and per-file timeout scaler both silently inert) or crashes
+        # the pinned branch on .items() — so it fails here instead.
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, sys
+          from pathlib import Path
+          path = Path("test_durations.json")
+          try:
+              data = json.loads(path.read_text(encoding="utf-8-sig")) if path.is_file() else {}
+          except json.JSONDecodeError as error:
+              sys.exit(f"test_durations.json is not valid JSON: {error}")
+          if not isinstance(data, dict):
+              sys.exit("test_durations.json must be a JSON object of file -> seconds")
+          bad = [key for key, value in data.items()
+                 if isinstance(value, bool) or not isinstance(value, (int, float))]
+          if bad:
+              sys.exit(f"{len(bad)} entries are not numbers, first: {bad[0]}")
+          path.write_text(json.dumps(data) + "\n", encoding="utf-8")
+          print(f"duration entries: {len(data)}")
+          PY
+          python3 -c 'import json; print("duration entries: %d" % len(json.load(open("test_durations.json"))))' \
+            >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+
+      - name: Upload the snapshot
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-durations-snapshot
+          path: test_durations.json
+          retention-days: 1
+
   test:
     # Six 16-core slices instead of one box: on one runner the suite is ~10 min of
     # nearly fully packed work, and a single bigger runner (96-core) scaled ~1.8x for
     # 3x the price because files contend for the shared machine. Separate machines
     # scale linearly: six 16-core slices finish as fast as three 32-core ones (slowest
     # job 338-378 s vs 365-397 s) for ~6% fewer billed vCPU-minutes.
-    # run_tests_parallel.py partitions from the checkout alone, so every slice agrees
-    # on the split without a planning job.
+    # run_tests_parallel.py partitions on the duration snapshot the job above
+    # publishes once, so every slice agrees on the split and the split follows the
+    # measured walls instead of a static weights file.
+    needs: durations-plan
     name: Run tests (${{ matrix.slice }}/6)
     runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 'ubuntu-24.04' || 'blacksmith-16vcpu-ubuntu-2404' }}
     # Standard 4-vCPU runner on PR/push gets a 75 min budget (shard 3 ran 59.6 min and was still
@@ -99,21 +161,17 @@ jobs:
         run: |
           "$HERMES_PYTHON" -c "import sqlite3, sys, hermes_agent.compat as compat; compat.install(); import sqlite_support as w; v = w.is_sqlite_wal_reset_vulnerable(); print(f'Python {sys.version.split()[0]}, SQLite {sqlite3.sqlite_version}, WAL-reset vulnerable: {v}'); sys.exit(1 if v else 0)"
 
-      - name: Restore per-file duration cache
-        # scripts/run_tests_parallel.py raises a file's timeout to
-        # 3x its last healthy duration (_effective_file_timeout) so a
-        # known-slow file dilated by load is not SIGKILL'd at the flat cap
-        # and laundered into a FLAKY retry. The scaler reads
-        # test_durations.json from the checkout; without this restore the
-        # file is absent on a fresh runner and the scaler is inert.
-        # Exact key never matches (run_id differs); restore-keys picks the
-        # most recent cache saved by a main push. PRs read, only main writes.
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Download the duration snapshot
+        # scripts/run_tests_parallel.py raises a file's timeout to 3x its last
+        # healthy duration (_effective_file_timeout) so a known-slow file dilated
+        # by load is not SIGKILL'd at the flat cap and laundered into a FLAKY
+        # retry. It also partitions --slice on these walls. Both readers need the
+        # file on a fresh runner, and both must read the run's one snapshot (see
+        # durations-plan) rather than a cache generation of their own.
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
-          path: test_durations.json
-          key: test-durations-never-exact
-          restore-keys: |
-            test-durations-
+          name: test-durations-snapshot
+          path: .
 
       - name: Run tests
         # Per-file isolation via scripts/run_tests.sh: each test file runs
@@ -133,6 +191,8 @@ jobs:
           just test-all 2>&1 | tee /tmp/tests.log
         env:
           HERMES_TEST_SLICE: ${{ matrix.slice }}/6
+          # Partition on the shared duration snapshot, not the static weights.
+          HERMES_TEST_DURATIONS_PINNED: "1"
           HERMES_TEST_FORKSERVER: "1"
           HERMES_TEST_POOLED: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && '0' || '1' }}
           # 4 workers on the 4-vCPU PR/push runner (16 oversubscribed it 4x); 24 elsewhere.
