@@ -73,10 +73,13 @@ jobs:
           python3 - <<'PY'
           import json, math, sys
           from pathlib import Path
-          # A file wall is a positive, finite number of seconds under the suite's
-          # own 24 h cap; anything else is corrupt, and publishing it would skew the
-          # partition in every slice at once (NaN/Infinity also poison float math,
-          # and an int too large for a float raises downstream).
+          # A file wall is a positive, finite number of seconds below a sanity
+          # ceiling chosen here. 24 h is not a cap the suite declares anywhere: the
+          # runner's per-file default is 300 s and this workflow's file timeouts top
+          # out at 50 min. It only has to sit far above any wall this suite can
+          # produce, because anything outside it is corrupt, and publishing it would
+          # skew the partition in every slice at once (NaN/Infinity also poison
+          # float math, and an int too large for a float raises downstream).
           CEILING = 24 * 60 * 60
           path = Path("test_durations.json")
           try:
