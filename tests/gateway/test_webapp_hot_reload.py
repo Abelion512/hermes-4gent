@@ -1055,14 +1055,16 @@ def test_pool_claim_resolves_active_webapp_handle_inside_lifecycle_lock(tmp_path
 
     monkeypatch.setattr("gateway.run._reload_runtime_env_preserving_config_authority", lambda: None)
     monkeypatch.setattr("hermes_constants.get_process_hermes_home", lambda: home)
-    monkeypatch.setattr(pool_claim, "_swap_cron_scheduler", noop_async)
-    monkeypatch.setattr(pool_claim, "_connect_relay", noop_async)
+    monkeypatch.setattr("hermes_cli.pool_claim.claim_marker", lambda: home / "marker")
+    monkeypatch.setattr("gateway.pool_claim.apply._swap_cron_scheduler", noop_async)
+    monkeypatch.setattr("gateway.pool_claim.apply._connect_relay", noop_async)
 
     async def scenario():
         tasks: list[asyncio.Task] = []
         runner = types.SimpleNamespace(
             webapp_api=old_handle,
             session_api=None,
+            _start_owner_watchers=lambda: None,
             _scale_to_zero_should_arm=lambda: False,
             _retain_background_task=tasks.append,
         )
