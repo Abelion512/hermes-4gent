@@ -206,13 +206,21 @@ def _unreadable_runs_on(job: dict) -> str | None:
         return None
     lowered = runs_on.lower()
     matrix = _matrix(job)
-    selects_runner = any(
-        ref in lowered for ref in ("matrix.runner", "matrix.os", "matrix.runs-on", "matrix['runner']", 'matrix["runner"]')
-    )
-    if selects_runner:
-        labels = _matrix_runner_labels(job)
-        if not isinstance(matrix, dict) or not labels or any("${{" in label for label in labels):
+    # Any matrix reference counts, not only ``matrix.runner``/``matrix.os``: the release lanes
+    # name the runner through a list-of-dicts axis (``matrix.target.runner``), which only
+    # ``_repo_wide_labels`` can read. A matrix whose labels are all readable literals is judged
+    # by the non-Linux substring check instead of being called unreadable.
+    if "matrix." in lowered:
+        labels = _repo_wide_labels(job)
+        if any("${{" in label for label in labels):
             return "runs-on selects the runner from a matrix whose labels cannot be read statically"
+        if labels:
+            return None
+        # No axis carries the runner (the ternary picks it by comparing matrix values), so the
+        # expression is judged by its own literals: the ubuntu-only ternaries stay readable, and
+        # one with no literal at all does not.
+        if not isinstance(matrix, dict) or not re.findall(r"'[^']+'|\"[^\"]+\"", runs_on):
+            return "runs-on compares matrix values but carries no readable runner literal"
         return None
     if "fromjson" in lowered:
         return "runs-on is built with fromJSON and carries no readable runner literal"
@@ -391,3 +399,256 @@ def test_the_os_matrix_still_carries_upstreams_non_linux_entries():
     labels = [label.lower() for _f, _n, found in os_matrix for label in found]
     assert any("macos" in label for label in labels), labels
     assert any("windows" in label for label in labels), labels
+
+
+# ---------------------------------------------------------------------------
+# Repo-wide sweep: every workflow file, not only the lanes ci.yaml reaches.
+#
+# The ci-lane guard above covers what a pull request starts. These tests cover
+# the rest of .github/workflows, so a non-Linux job cannot appear in a release,
+# dispatch or standalone workflow either without either a stop condition or an
+# entry here that says what it ships.
+# ---------------------------------------------------------------------------
+
+#: Non-Linux jobs that stay on purpose, with the deliverable each one produces or
+#: verifies. Gating one of these would leave the release gate with nothing to
+#: ship for that platform, so they run when their own workflow asks for them.
+#: The sweep below fails on any other non-Linux job, which is what keeps this
+#: list from silently growing: a new one has to be argued for here.
+_FUNCTIONAL_NON_LINUX_JOBS = {
+    ("bootstrap-installer-build.yml", "windows-x64"): "builds and signs Hermes-Setup.exe (Windows x64)",
+    ("bootstrap-installer-build.yml", "macos-arm64"): "builds, signs and notarizes Hermes-Setup.dmg (macOS arm64)",
+    ("desktop-bundle-smoke.yml", "smoke"): "installs and chats with the bundle on the platform that built it",
+    ("desktop-bundled-release.yml", "build-win32-x64-release"): "builds the Windows x64 release bundle on its own runner",
+    ("desktop-bundled-release.yml", "build-win32-arm64-release"): "builds the Windows arm64 release bundle on its own runner",
+    ("desktop-bundled-release.yml", "build-win32-x64-commit"): "builds the Windows x64 bundle for a commit",
+    ("desktop-bundled-release.yml", "build-win32-arm64-commit"): "builds the Windows arm64 bundle for a commit",
+    ("desktop-bundled-release.yml", "build-darwin-arm64-release"): "builds the macOS arm64 release bundle on its own runner",
+    ("desktop-bundled-release.yml", "build-darwin-arm64-commit"): "builds the macOS arm64 bundle for a commit",
+    ("desktop-bundled-release.yml", "stage-commit-win32-x64"): "stages the Windows x64 bundle built from a commit",
+    ("desktop-bundled-release.yml", "stage-commit-win32-arm64"): "stages the Windows arm64 bundle built from a commit",
+    ("desktop-bundled-release.yml", "stage-commit-darwin-arm64"): "stages the macOS arm64 bundle built from a commit",
+    ("desktop-bundled-release.yml", "assemble-win32-bundle"): "assembles the Windows installer bundle",
+    ("desktop-deps-warm.yml", "warm"): "warms the win32-arm64 dependency cache; its condition limits it to the upstream repo, so this fork never starts it",
+    ("desktop-release-publish.yml", "stable-store"): "publishes the Windows build to the Microsoft Store",
+    ("desktop-release-win32-bundle.yml", "assemble-win32-bundle"): "assembles the Windows installer bundle for a release",
+    ("install-e2e-macos-bundled.yml", "bundled-e2e"): "installs the packaged macOS app and runs its E2E",
+    ("install-e2e-macos-run.yml", "gui-e2e"): "drives the macOS desktop installer GUI E2E",
+    ("install-e2e-windows-bundled.yml", "bundled-e2e"): "installs the packaged Windows app and runs its E2E",
+    ("install-e2e-windows-run.yml", "e2e"): "drives the Windows installer E2E",
+    ("install-e2e.yml", "prepare-inputs"): "prepares each install-E2E leg's inputs (ffmpeg, ripgrep, the platform asset) on that leg's own platform",
+    ("windows-bundle-sdk.yml", "windows-bundle-tools"): "builds the cold Windows bundle SDK; its condition keeps it off pull requests",
+    ("windows-desktop-attach-e2e.yml", "attach"): "attaches a real Windows desktop and runs the attach E2E; its condition keeps it off push",
+    ("windows-install-update-e2e.yml", "install-update"): "the Windows install/update acceptance path; the ci-lane guard already holds it to manual dispatch",
+    ("windows-venv-e2e.yml", "venv-holder-e2e"): "holds a Windows venv to prove the venv path; its condition keeps it off push",
+    ("pm-bundle.yml", "bundle"): "packages the PM bundle per target; on pull requests and pushes the matrix resolves to linux-x64 only, and the darwin/arm legs belong to the release path",
+    ("install-e2e-run.yml", "e2e"): "the OS-agnostic install-E2E driver, which runs on whichever runner its caller passes",
+}
+
+
+def _repo_wide_labels(job: dict) -> list[str]:
+    """Runner labels a job can produce, including a matrix axis written as a list of dicts.
+
+    ``matrix.target`` in the release pipelines is a list of ``{label, runner}`` entries;
+    ``_matrix_runner_labels`` only reads ``include`` and the plain ``os``/``runner`` axes,
+    so without this those jobs look dynamic and would escape the sweep.
+    """
+    labels = list(_matrix_runner_labels(job))
+    matrix = _matrix(job)
+    if isinstance(matrix, dict):
+        for value in matrix.values():
+            if not isinstance(value, list):
+                continue
+            for entry in value:
+                if isinstance(entry, dict):
+                    for key in ("runner", "os", "runs-on"):
+                        if key in entry:
+                            labels.append(str(entry[key]))
+    return labels
+
+
+def _repo_wide_verdict(job: dict) -> tuple[str, list[str]]:
+    """``non-linux``, ``linux`` or ``unreadable`` for a job, plus the labels it can produce.
+
+    A label that is itself an expression (``${{ fromJSON(...) }}``, a list-of-dicts axis whose
+    ``runner`` is an expression) reads as Linux by substring alone, and so does a readable
+    matrix paired with a ``runs-on`` built from ``fromJSON(vars.runner)``. Both prove nothing
+    about the platform, so they fail closed as ``unreadable`` instead of passing as ``linux``.
+    """
+    labels = _repo_wide_labels(job)
+    if any("${{" in label for label in labels) or _unreadable_runs_on(job):
+        return "unreadable", labels
+    if labels:
+        return ("non-linux" if any(_is_non_linux(label) for label in labels) else "linux"), labels
+    if _is_non_linux(_runs_on(job)):
+        return "non-linux", labels
+    return "linux", labels
+
+
+def _repo_wide_jobs():
+    for filename in _all_workflow_files():
+        for name, job in (_load(filename).get("jobs") or {}).items():
+            yield filename, name, job or {}
+
+
+def test_every_non_linux_job_repo_wide_is_stopped_or_functional():
+    """No workflow may start a macOS or Windows runner without a stop or a reason here."""
+    offenders = []
+    seen = 0
+    for filename, name, job in _repo_wide_jobs():
+        verdict, labels = _repo_wide_verdict(job)
+        if verdict == "linux":
+            continue
+        seen += 1
+        if _is_stopped(job) or (filename, name) in _FUNCTIONAL_NON_LINUX_JOBS:
+            continue
+        offenders.append(
+            f"{filename}:{name} ({verdict}: {labels or _runs_on(job)}, if: {_condition(job) or '<none>'})"
+        )
+    assert seen >= 20, f"the sweep found only {seen} non-Linux jobs; it would be vacuous"
+    assert offenders == [], (
+        "these jobs can start a macOS/Windows runner with no stop condition and no "
+        "entry in _FUNCTIONAL_NON_LINUX_JOBS: " + "; ".join(offenders)
+    )
+
+
+def _pm_bundle_pr_path_is_linux_only() -> bool:
+    """pm-bundle's automatic path resolves to the linux-x64 leg only.
+
+    Its matrix is a ternary: a pull request takes the linux-x64 literal, the release path takes
+    the full target list. A new automatic trigger, or a change to that branch, is what would
+    make the allowlist entry stale, so both are re-proved here rather than trusted.
+    """
+    doc = _load("pm-bundle.yml")
+    if set(_on(doc)) - {"workflow_call", "workflow_dispatch", "pull_request"}:
+        return False
+    matrix = str(((doc["jobs"]["bundle"].get("strategy") or {}).get("matrix")) or "")
+    # The matrix is a ternary of two fromJSON lists: the first is the pull_request/push branch,
+    # the second the release targets. Splitting on "||" would cut inside the ternary's own
+    # condition, so the literals are read in order instead.
+    literals = re.findall(r'\[\{"label".*?\}\]', matrix)
+    if not literals:
+        return False
+    automatic = literals[0]
+    return "linux-x64" in automatic and not _is_non_linux(automatic)
+
+
+def _install_e2e_run_is_call_only() -> bool:
+    """install-e2e-run has no trigger of its own, so a non-Linux runner arrives only from a caller."""
+    return set(_on(_load("install-e2e-run.yml"))) == {"workflow_call"}
+
+
+def _desktop_darwin_release_is_candidate_call_only() -> bool:
+    """The macOS release bundle runs only from a release-candidate call, never from a PR or a push."""
+    job = _load("desktop-bundled-release.yml")["jobs"]["build-darwin-arm64-release"]
+    condition = str(job.get("if") or "")
+    return "inputs.release-phase == 'candidate'" in condition and "startsWith(inputs.tag, 'commit.')" in condition
+
+
+def _desktop_darwin_commit_bundle_follows_validate() -> bool:
+    """The macOS commit bundle runs only behind the claim-admitting validate job, never on a PR or push."""
+    job = _load("desktop-bundled-release.yml")["jobs"]["build-darwin-arm64-commit"]
+    condition = str(job.get("if") or "")
+    return (
+        "needs.validate.result == 'success'" in condition
+        and "needs.validate.outputs.darwin-arm64 == 'true'" in condition
+    )
+
+
+#: For an allowlisted job whose runner cannot be read statically, the bound its reason claims,
+#: re-proved here. Without this an unreadable entry goes stale with no test failing, which is
+#: the opposite of what the currency check is for.
+_UNREADABLE_ENTRY_BOUNDS = {
+    ("pm-bundle.yml", "bundle"): _pm_bundle_pr_path_is_linux_only,
+    ("install-e2e-run.yml", "e2e"): _install_e2e_run_is_call_only,
+    ("desktop-bundled-release.yml", "build-darwin-arm64-release"): _desktop_darwin_release_is_candidate_call_only,
+    ("desktop-bundled-release.yml", "build-darwin-arm64-commit"): _desktop_darwin_commit_bundle_follows_validate,
+}
+
+
+def test_the_functional_non_linux_allowlist_is_current():
+    """Each entry still names a live, ungated, non-Linux job, and says what it ships."""
+    jobs = {(filename, name): job for filename, name, job in _repo_wide_jobs()}
+    for key, reason in _FUNCTIONAL_NON_LINUX_JOBS.items():
+        assert key in jobs, f"allowlisted {key[0]}:{key[1]} no longer exists; drop the entry"
+        job = jobs[key]
+        verdict, _labels = _repo_wide_verdict(job)
+        assert verdict != "linux", f"{key[0]}:{key[1]} no longer runs non-Linux; drop the entry"
+        assert not _is_stopped(job), f"{key[0]}:{key[1]} is now gated; drop the allowlist entry"
+        assert len(reason.split()) >= 4, f"{key[0]}:{key[1]} needs a reason, not a label"
+        if verdict == "unreadable":
+            bound = _UNREADABLE_ENTRY_BOUNDS.get(key)
+            assert bound is not None, (
+                f"{key[0]}:{key[1]} cannot be read statically and pins no bound; state what its "
+                "reason claims and prove it here"
+            )
+            assert bound(), f"{key[0]}:{key[1]} no longer matches the bound its reason claims: {reason}"
+    stale = sorted(set(_UNREADABLE_ENTRY_BOUNDS) - set(_FUNCTIONAL_NON_LINUX_JOBS))
+    assert stale == [], f"a pinned bound names an entry that is not allowlisted: {stale}"
+
+
+def test_every_non_linux_target_leg_is_gated():
+    """CodeQL's shipped-target Rust scans run on Linux runners but analyse macOS/Windows
+    code, so the runner sweep above cannot see them. They are the same hazard: an
+    ungated reconcile would start them on every pull request."""
+    offenders = []
+    seen_targets: list[str] = []
+    for filename, name, job in _repo_wide_jobs():
+        matrix = _matrix(job)
+        if not isinstance(matrix, dict):
+            continue
+        for entry in matrix.get("include") or []:
+            if not isinstance(entry, dict):
+                continue
+            target = str(entry.get("rust-target") or "")
+            if not any(marker in target.lower() for marker in ("macos", "darwin", "windows")):
+                continue
+            seen_targets.append(target.lower())
+            if not _is_stopped(job):
+                offenders.append(f"{filename}:{name} ({target}, if: {_condition(job) or '<none>'})")
+    seen = len(seen_targets)
+    assert seen, "no non-Linux rust-target leg found; the CodeQL gate would go untested"
+    assert any("windows" in target for target in seen_targets), seen_targets
+    assert any("darwin" in target or "macos" in target for target in seen_targets), (
+        f"the macOS target leg is gone or renamed out of the guard: {seen_targets}"
+    )
+    assert offenders == [], (
+        "these scans analyse macOS/Windows code with no stop condition: " + "; ".join(offenders)
+    )
+
+
+def test_every_declaring_workflow_defaults_the_switch_off_repo_wide():
+    """The switch is off everywhere it is declared, including workflows outside the ci lanes."""
+    declaring = [
+        filename
+        for filename in _all_workflow_files()
+        if SWITCH in _workflow_call_inputs(_load(filename))
+    ]
+    assert declaring, f"no workflow declares the {SWITCH} input"
+    for filename in declaring:
+        spec = _workflow_call_inputs(_load(filename))[SWITCH] or {}
+        assert str(spec.get("type")) == "boolean", (filename, spec)
+        assert _literal_bool(spec.get("default")) == "false", (filename, spec)
+        # A manual dispatch declares the switch too, and nothing else guards that declaration:
+        # flipping its default to true would start the foreign-target scans on every manual run.
+        dispatch = ((_on(_load(filename)).get("workflow_dispatch") or {}).get("inputs") or {})
+        if SWITCH in dispatch:
+            dispatch_spec = dispatch[SWITCH] or {}
+            assert str(dispatch_spec.get("type")) == "boolean", (filename, "workflow_dispatch", dispatch_spec)
+            assert _literal_bool(dispatch_spec.get("default")) == "false", (filename, "workflow_dispatch", dispatch_spec)
+
+    # Repo-wide, not only the ci lanes: a caller outside ci.yaml (codeql-canaries.yml, a
+    # release lane) must not switch the legs back on either.
+    offenders = []
+    declaring_set = set(declaring)
+    for filename in _all_workflow_files():
+        for name, job in (_load(filename).get("jobs") or {}).items():
+            job = job or {}
+            if _uses_target(job) not in declaring_set:
+                continue
+            with_block = job.get("with") or {}
+            if SWITCH in with_block and _literal_bool(with_block[SWITCH]) != "false":
+                offenders.append(f"{filename}:{name} passes {SWITCH}={with_block[SWITCH]!r} to {_uses_target(job)}")
+    assert offenders == [], (
+        f"a caller outside the ci lanes passes the {SWITCH} switch true: " + "; ".join(offenders)
+    )

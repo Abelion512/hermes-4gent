@@ -124,6 +124,8 @@ jobs:
         if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && steps.resolve.outputs.release != 'true' }}
         with:
           ref: ${{ inputs.commit }}
+          # Nothing in this job pushes, so the read-only token stays out of .git/config.
+          persist-credentials: false
 
       - name: Detect affected areas
         id: classify
