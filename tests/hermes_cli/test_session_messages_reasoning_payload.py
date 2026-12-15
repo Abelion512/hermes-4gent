@@ -79,21 +79,40 @@ def test_history_page_ships_reasoning_once_only_when_asked(reasoning_client):
     loud_assistant = [row for row in loud["messages"] if row["role"] == "assistant"]
     assert quiet_assistant and loud_assistant
 
-    # Default page: no reasoning field of any spelling, so nothing to duplicate.
+    # Default page: no reasoning field of any spelling, so nothing to duplicate — and a marker
+    # saying the row has one, so the client can fetch it when the reader opens the block.
     for row in quiet_assistant:
         for key in ("reasoning", "reasoning_content", "reasoning_details", "display_reasoning"):
             assert key not in row
+        assert row["display_metadata"]["has_reasoning"] is True
 
-    # Opted-in page: exactly one canonical field, carrying the whole thought.
+    # Opted-in page: exactly one canonical field, carrying the whole thought, and no marker —
+    # there is nothing left to fetch.
     for row in loud_assistant:
         assert row["reasoning"] == THOUGHT
         for key in ("reasoning_content", "reasoning_details", "display_reasoning"):
             assert key not in row
+        assert "display_metadata" not in row or "has_reasoning" not in (row["display_metadata"] or {})
 
     # The saving is the point: three copies plus their envelopes leave the payload.
     quiet_bytes = len(json.dumps(quiet))
     loud_bytes = len(json.dumps(loud))
     assert quiet_bytes * 2 < loud_bytes
+
+
+def test_a_row_without_reasoning_gets_no_marker(reasoning_client):
+    """A marker on a row that has no reasoning would send the client's on-demand fetch after
+    nothing, which reads worse than no Thinking block at all."""
+    db, client = reasoning_client
+    db.messages.append_batch("reasoning-sess", [
+        NewMessage.from_live({"role": "user", "content": "hi", "timestamp": _ts(0)}),
+        NewMessage.from_live({"role": "assistant", "content": "hello", "timestamp": _ts(1)}),
+    ])
+
+    assistant = [row for row in _page(client)["messages"] if row["role"] == "assistant"]
+    assert len(assistant) == 1
+    metadata = assistant[0].get("display_metadata")
+    assert not metadata or "has_reasoning" not in metadata
 
 
 def test_details_only_row_keeps_the_one_readable_form(reasoning_client):
@@ -132,3 +151,20 @@ def test_single_message_read_keeps_reasoning_for_the_expanded_view(reasoning_cli
     message = single.json()["message"]
     assert message["reasoning"] == THOUGHT
     assert "reasoning_content" not in message and "reasoning_details" not in message
+
+
+def test_a_json_string_metadata_block_still_gets_the_marker():
+    """Older rows and some backends store ``display_metadata`` as a JSON string, a shape the client
+    parses (``parseDisplayMetadata``). Dropping the marker there loses the Thinking block entirely
+    instead of leaving one the reader can open."""
+    from hermes_cli.web_routers.sessions import _collapse_reasoning_fields
+
+    row = _collapse_reasoning_fields(
+        {"role": "assistant", "reasoning": THOUGHT, "display_metadata": '{"pinned": true}'},
+        include_reasoning=False,
+    )
+
+    metadata = row["display_metadata"]
+    assert isinstance(metadata, dict), metadata
+    assert metadata["has_reasoning"] is True
+    assert metadata["pinned"] is True
