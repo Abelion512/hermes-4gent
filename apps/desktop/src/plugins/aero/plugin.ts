@@ -9,9 +9,14 @@
  * copies, so this file only re-declares the registration shape the 4gent
  * plugin host expects.
  */
-import type { HermesPlugin, PluginContext } from '@hermes/plugin-sdk'
-import type { TranscriptDirectiveProps } from '@/lib/transcript-directives'
-import { TRANSCRIPT_DIRECTIVE_AREA, host } from '@hermes/plugin-sdk'
+import {
+  type HermesPlugin,
+  host,
+  type PluginContext,
+  TRANSCRIPT_DIRECTIVE_AREA,
+  type TranscriptDirectiveProps,
+} from '@hermes/plugin-sdk'
+
 import aero from './aero-baseline.mjs'
 import { visualCardRenderer, visualCardsRenderer } from './visual-card.mjs'
 

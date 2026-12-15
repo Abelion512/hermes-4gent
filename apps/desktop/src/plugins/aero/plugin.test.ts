@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest'
+
 import { createPluginContext } from '@/contrib/plugin'
 import { registry } from '@/contrib/registry'
 import { TRANSCRIPT_DIRECTIVE_AREA, type TranscriptDirectiveContribution } from '@/lib/transcript-directives'
+
 import plugin from './plugin'
 
 const disposers: Array<() => void> = []

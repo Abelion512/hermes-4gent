@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
-import type { TranscriptDirectiveProps } from '@/lib/transcript-directives'
+
+import type { TranscriptDirectiveProps } from '@hermes/plugin-sdk'
 
 type VisualCardProps = TranscriptDirectiveProps & { hostState?: unknown }
 

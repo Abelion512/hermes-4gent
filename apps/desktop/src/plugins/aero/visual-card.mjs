@@ -1,6 +1,6 @@
 // Bounded, informational product/place cards. Not a commerce or map API.
 // Source image previews load only after the viewer clicks the load button; no model callback or commerce action. Maps keep native provider consent.
-import React,{useState,useRef} from 'react'
+import React from 'react'
 const plain=x=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&Object.getPrototypeOf(x)===Object.prototype
 const text=(x,n)=>typeof x==='string'&&x.trim()&&x.length<=n?x.trim():null
 export function safeCardUrl(raw){
