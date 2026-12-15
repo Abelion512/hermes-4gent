@@ -165,20 +165,27 @@ def read_python_declaration(plugin_dir: Path) -> PythonDeclaration:
     native = native_manifest_file(plugin_dir)
     files = [native] if native is not None else []
     manifest = read_native_manifest(native) if native is not None else {}
+    # Fixed leaf names under a caller-chosen dir: a leaf symlink escaping the dir is not read.
+    root = plugin_dir.resolve()
     if native is None:
         portable = plugin_dir / "plugin.json"
         try:
-            portable.lstat()
+            portable.lstat()  # codeql[py/path-injection] codeql[hermes/py/path-injection]
         except FileNotFoundError:
             pass
         else:
-            from hermes_cli.agent_plugins import read_agent_plugin_manifest
+            if portable.resolve().is_relative_to(root):
+                from hermes_cli.agent_plugins import read_agent_plugin_manifest
 
-            manifest, _diagnostics = read_agent_plugin_manifest(plugin_dir)
-            files.append(portable)
+                manifest, _diagnostics = read_agent_plugin_manifest(plugin_dir)
+                files.append(portable)
     project = plugin_dir / "pyproject.toml"
     try:
-        text = project.read_text(encoding="utf-8-sig")
+        text = (
+            project.read_text(encoding="utf-8-sig")  # codeql[py/path-injection] codeql[hermes/py/path-injection]
+            if project.resolve().is_relative_to(root)
+            else None
+        )
     except FileNotFoundError:
         text = None
     if text is not None:
