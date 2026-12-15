@@ -624,8 +624,14 @@ def register_control_verbs(
             raise RuntimeError(_STILL_STARTING)
         return status, state
 
-    def webapp_status(_params, _peer):
-        return webapp_status_snapshot(runner)
+    def webapp_status(params, _peer):
+        status = webapp_status_snapshot(runner)
+        if status["state"] == "serving" and params.get("pool") is True:
+            from gateway.run_api import runtime_ready
+            from hermes_cli.pool_claim import available_claim_secret
+            if available_claim_secret() and runtime_ready(runner):
+                status["pool_claim"] = True
+        return status
 
     def webapp_launch(params, _peer):
         from hermes_cli.web_routers.webapp import LAUNCH_TICKET_TTL_SECONDS, launch_url

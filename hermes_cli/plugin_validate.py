@@ -420,13 +420,16 @@ def _probe_options(manifest: dict) -> dict:
     from hermes_cli.plugins import PluginContext
     from plugins.computer_use import _ProviderCollector as ComputerUseCollector
     from plugins.cron_providers import _ProviderCollector as CronCollector
+    from plugins.secret_store import _ProviderCollector as SecretStoreCollector
 
+    # Exclusive providers register through their family's collector, not PluginContext.
+    contexts = (PluginContext, ComputerUseCollector, CronCollector, SecretStoreCollector)
     public = [n for n in dir(PluginContext) if not n.startswith("_")]
     kind = str(manifest.get("kind") or "")
-    # Exclusive computer-use and cron-scheduler plugins are loaded with their family's collector,
-    # not PluginContext, so its registrar is part of the surface they run against. A general plugin
-    # gets only PluginContext: allowing a collector's registrar here hides a runtime AttributeError.
-    contexts = (PluginContext, ComputerUseCollector, CronCollector) if kind == "exclusive" else (PluginContext,)
+    # Exclusive computer-use, cron-scheduler and secret-store plugins are loaded with their family's
+    # collector, not PluginContext, so its registrar is part of the surface they run against. A general
+    # plugin gets only PluginContext: allowing a collector's registrar here hides a runtime AttributeError.
+    contexts = (PluginContext, ComputerUseCollector, CronCollector, SecretStoreCollector) if kind == "exclusive" else (PluginContext,)
     return {
         "kind": kind,
         "context_methods": sorted({

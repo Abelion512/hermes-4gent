@@ -105,4 +105,3 @@ jobs:
         if: ${{ inputs.lane }}
         working-directory: apps/docs
         run: npm run search:sync -- --dry-run
-
