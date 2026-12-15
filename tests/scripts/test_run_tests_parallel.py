@@ -904,7 +904,10 @@ def test_pinned_snapshot_that_arrived_empty_still_covers_every_file_once(tmp_pat
     partitions = [rtp._slice_files(files, i, 3, {}, tmp_path) for i in (1, 2, 3)]
 
     assert sorted(f for s in partitions for f in s) == sorted(files)
-    assert [len(s) for s in partitions] == [10, 10, 10]
+    # LPT on 4x64s heavies + 26x2s lights: the doubled-up slice holds just the
+    # 2 heavies (128s makespan) — count-even [10, 10, 10] would cost 144s.
+    # A count split (weights unread) puts all 4 heavies in slice 1 instead.
+    assert sorted(len(s) for s in partitions) == [2, 14, 14]
     assert sorted(sum(f.name in heavy for f in s) for s in partitions) == [1, 1, 2]
     assert "Partition on the shared duration snapshot" not in capsys.readouterr().out
 

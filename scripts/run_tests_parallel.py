@@ -57,6 +57,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor, Future
 from pathlib import Path, PurePath
 from typing import Callable, Dict, List, Optional, Tuple
@@ -1048,7 +1049,7 @@ def _slice_weights_from_logs(logs: list[str]) -> dict[str, float]:
 
 
 def _slice_durations(
-    files: list[PurePath], weights: dict[str, float], repo_root: PurePath
+    files: Sequence[PurePath], weights: dict[str, float], repo_root: PurePath
 ) -> dict[str, float]:
     """The committed *weights* as the duration map _compute_lpt_slices reads, keyed by
     the native relative path it looks each file up by. The weights file stores POSIX
@@ -1165,9 +1166,9 @@ def _slice_files(
 
     bucket_files = _compute_lpt_slices(sorted(files), slice_count, by_file, repo_root)
     target = bucket_files[slice_index - 1]
-    target_dur = sum(_estimated_duration(f, durations, repo_root) for f in target)
+    target_dur = sum(_estimated_duration(f, by_file, repo_root) for f in target)
     total_dur = sum(
-        _estimated_duration(f, durations, repo_root) for bucket in bucket_files for f in bucket
+        _estimated_duration(f, by_file, repo_root) for bucket in bucket_files for f in bucket
     )
     print(
         f"Slice {slice_index}/{slice_count}: {len(target)} files "
