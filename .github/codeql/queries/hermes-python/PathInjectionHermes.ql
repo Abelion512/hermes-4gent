@@ -64,9 +64,34 @@ class AcceptedFileManagerSource extends DataFlow::ParameterNode {
   }
 }
 
+/**
+ * ACCEPTED BY DESIGN, not sanitized. `read_python_declaration`
+ * (`pm/plugin_declarations.py`) reads the fixed-name leaves `plugin.json`
+ * and `pyproject.toml` under a caller-supplied plugin directory. Every
+ * production caller passes a directory from local, already-trusted sources:
+ * Hermes-home plugin discovery, plugin-root listings, staged installs under
+ * the dependency home, or an explicit local CLI install/validate path. No
+ * caller derives this directory from unauthenticated input, and the plugin
+ * in it is imported or executed after install consent in most flows, so
+ * reading its declaration first adds no privilege. The function also
+ * refuses a leaf symlink whose resolved target escapes the resolved
+ * directory. Named by function and parameter on purpose: a new caller
+ * feeding this from a remote source must not inherit this acceptance.
+ */
+class AcceptedPluginDeclarationSource extends DataFlow::ParameterNode {
+  AcceptedPluginDeclarationSource() {
+    exists(Function f |
+      f.getName() = "read_python_declaration" and
+      f.getLocation().getFile().getRelativePath() = "pm/plugin_declarations.py" and
+      this.getParameter() = f.getArgByName("plugin_dir")
+    )
+  }
+}
+
 from PathInjectionFlow::PathNode source, PathInjectionFlow::PathNode sink
 where
   PathInjectionFlow::flowPath(source, sink) and
-  not source.getNode() instanceof AcceptedFileManagerSource
+  not source.getNode() instanceof AcceptedFileManagerSource and
+  not source.getNode() instanceof AcceptedPluginDeclarationSource
 select sink.getNode(), source, sink, "This path depends on a $@.", source.getNode(),
   "user-provided value"
