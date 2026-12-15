@@ -133,7 +133,7 @@ describe('aero card limits', () => {
 
     expect(submit).toHaveBeenCalledTimes(1)
 
-    const prompt = submit.mock.calls[0]?.[1] as string
+    const prompt = (submit.mock.calls[0] as unknown as [string, string] | undefined)?.[1] ?? ''
 
     expect(prompt.length).toBeLessThanOrEqual(240)
     expect(prompt.startsWith('Bantu: ')).toBe(true)
