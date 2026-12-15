@@ -1,6 +1,8 @@
 # Syncing the fork with upstream
 
-Fewer conflicts on each "Reconcile: merge upstream ... into main" PR. Two tools, both local git config.
+Fewer conflicts on each reconcile PR (titled `chore: merge upstream <branch> into <base>`;
+`chore: merge upstream main into fork main` when both sides are `main`). Two tools, both
+local git config.
 
 ## One-time setup (every clone or CI job that runs the sync)
 

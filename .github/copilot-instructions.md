@@ -13,8 +13,9 @@ Every PR title is a Conventional Commit:
 - `scope` is optional, lowercase, and names the area the diff actually touches: `gateway`,
   `desktop`, `webapp`, `cli`, `cron`, `tools`, `ci`, `docs`, and so on.
 - `subject` is imperative, has no trailing period, and says what changed in one line. Write
-  it in lowercase except for names that are spelled with capitals: `Copilot`, `GitHub`,
-  `WhatsApp`, `macOS`, `Python`. Keep the whole title under 72 characters.
+  it in lowercase except for proper nouns and acronyms, such as `Copilot`, `GitHub`,
+  `WhatsApp`, `macOS`, `Python`, `Hermes`, or `API`. Keep the whole title under 72
+  characters.
 
 Take the type from the change, not from the branch name:
 
@@ -35,6 +36,9 @@ A markdown-only change inside `.github/` is `ci`, not `docs`: that file is workf
 configuration, not documentation. The `.github/` row wins over the docs row whenever both
 match.
 
+For `revert`, title it `revert: "<original subject>"` and put `This reverts commit <sha>.`
+in the body, so the reverted commit stays linked.
+
 Do not:
 
 - name one file or one commit of a larger change;
@@ -46,16 +50,19 @@ Do not:
 If a change spans unrelated things, split the PR instead of writing a title that covers
 none of them.
 
-A PR that imports upstream, meaning its head branch lives on one of his own forks
-(`Abelion512` or `belbelion`), is titled:
+A PR created solely to import an upstream ref into this fork — the reconcile PR, defined by
+that provenance and not by who owns the head branch — is titled:
 
 ```
 chore: merge upstream <branch> into <base>
-chore: merge upstream <branch>            # when the branch and the base have the same name
 ```
 
-A PR whose head branch is on someone else's fork is that person's contribution: keep their
-title, never rewrite it to the upstream form.
+Always keep both sides, even when both are named `main`: write
+`chore: merge upstream main into fork main`. This is the only form; do not use a
+`Reconcile:` title prefix.
+
+A cross-repo PR from a fork that is not upstream is that contributor's contribution: keep
+their title, never rewrite it to the upstream form.
 
 ## Pull request body
 
