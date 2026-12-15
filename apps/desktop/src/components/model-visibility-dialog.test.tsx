@@ -148,7 +148,7 @@ describe('Edit Models reset', () => {
   })
 })
 
-describe('Edit Models search and keyboard', () => {
+describe('Edit Models search', () => {
   const searchField = () => screen.getByRole('textbox', { name: /search models/i })
 
   it('filters the list and explains an empty result', async () => {
@@ -166,19 +166,6 @@ describe('Edit Models search and keyboard', () => {
     expect(screen.queryByRole('switch', { name: /qwen/i })).toBeNull()
   })
 
-  it('toggles the highlighted row from the search field', async () => {
-    renderDialog()
-    await isShown(/gpt-5\.5/i)
-
-    const field = searchField()
-    fireEvent.keyDown(field, { key: 'ArrowDown' })
-    fireEvent.keyDown(field, { key: 'Enter' })
-
-    await waitFor(() =>
-      expect(screen.getByRole('switch', { name: /gpt-5\.5/i }).getAttribute('aria-checked')).toBe('false')
-    )
-  })
-
   it('uses the shared loader while the catalog loads, not placeholder rows', () => {
     vi.mocked(requestModelOptions).mockReturnValue(new Promise(() => {}))
 
@@ -190,96 +177,8 @@ describe('Edit Models search and keyboard', () => {
   })
 })
 
-describe('Edit Models keyboard and failure paths', () => {
+describe('Edit Models failure paths', () => {
   const searchField = () => screen.getByRole('textbox', { name: /search models/i })
-  // The dialog portals out of RTL's container and `document` is lint-banned in
-  // tests; the live span sits beside the search field.
-  const liveText = () => searchField().parentElement?.querySelector('[aria-live="polite"]')?.textContent ?? ''
-
-  it('moves the highlight from the search field with Home and End', async () => {
-    renderDialog()
-    await isShown(/gpt-5\.5/i)
-
-    const field = searchField()
-    const switches = screen.getAllByRole('switch')
-    const last = switches[switches.length - 1]
-    const before = last.getAttribute('aria-checked')
-
-    fireEvent.keyDown(field, { key: 'End' })
-    fireEvent.keyDown(field, { key: 'Enter' })
-
-    await waitFor(() => expect(last.getAttribute('aria-checked')).not.toBe(before))
-  })
-
-  it('types a space into a query instead of toggling the highlighted row', async () => {
-    renderDialog()
-    await isShown(/gpt-6/i)
-
-    const field = searchField()
-    fireEvent.keyDown(field, { key: 'ArrowDown' })
-
-    const highlighted = screen.getByRole('switch', { name: /gpt-5\.5/i })
-    const before = highlighted.getAttribute('aria-checked')
-
-    fireEvent.keyDown(field, { key: ' ' })
-
-    expect(highlighted.getAttribute('aria-checked')).toBe(before)
-
-    fireEvent.change(field, { target: { value: 'openai ' } })
-
-    expect((field as HTMLInputElement).value).toBe('openai ')
-    expect(screen.getByRole('switch', { name: /gpt-5\.5/i }).getAttribute('aria-checked')).toBe(before)
-    await waitFor(() =>
-      expect(screen.getByRole('switch', { name: /gpt-6/i }).getAttribute('aria-checked')).toBe('true')
-    )
-  })
-
-  it('lets a focused provider header keep its Enter instead of toggling the highlighted row', async () => {
-    renderDialog()
-    await isShown(/gpt-6/i)
-
-    fireEvent.keyDown(searchField(), { key: 'ArrowDown' })
-
-    const highlighted = screen.getByRole('switch', { name: /gpt-5\.5/i })
-    const before = highlighted.getAttribute('aria-checked')
-
-    fireEvent.keyDown(screen.getByRole('button', { name: /openai codex/i }), { key: 'Enter' })
-
-    await waitFor(() => expect(highlighted.getAttribute('aria-checked')).toBe(before))
-  })
-
-  it('lets a focused switch keep its Space instead of toggling the highlighted row', async () => {
-    renderDialog()
-    await isShown(/gpt-6/i)
-
-    fireEvent.keyDown(searchField(), { key: 'ArrowDown' })
-
-    const highlighted = screen.getByRole('switch', { name: /gpt-5\.5/i })
-    const before = highlighted.getAttribute('aria-checked')
-    const otherRow = screen.getByRole('switch', { name: /qwen/i })
-    const otherBefore = otherRow.getAttribute('aria-checked')
-
-    fireEvent.keyDown(otherRow, { key: ' ' })
-
-    expect(highlighted.getAttribute('aria-checked')).toBe(before)
-    expect(otherRow.getAttribute('aria-checked')).toBe(otherBefore)
-  })
-
-  it('still toggles the highlighted row on Space from the list surface', async () => {
-    renderDialog()
-    await isShown(/gpt-6/i)
-
-    fireEvent.keyDown(searchField(), { key: 'ArrowDown' })
-
-    const highlighted = screen.getByRole('switch', { name: /gpt-5\.5/i })
-    const before = highlighted.getAttribute('aria-checked')
-    const rowSurface = highlighted.closest('div')
-
-    expect(rowSurface).toBeTruthy()
-    fireEvent.keyDown(rowSurface!, { key: ' ' })
-
-    await waitFor(() => expect(highlighted.getAttribute('aria-checked')).not.toBe(before))
-  })
 
   it('clears the query on Escape before it closes the dialog', async () => {
     const onOpenChange = vi.fn()
@@ -312,48 +211,6 @@ describe('Edit Models keyboard and failure paths', () => {
     fireEvent.keyDown(footerButton, { key: 'Escape' })
 
     expect(onOpenChange).toHaveBeenCalledWith(false)
-  })
-
-  it('does not move the highlight on arrows from a footer button', async () => {
-    renderDialog()
-    await isShown(/gpt-6/i)
-
-    fireEvent.keyDown(screen.getByRole('button', { name: /add provider/i }), { key: 'ArrowDown' })
-
-    expect(liveText()).toBe('')
-
-    // The same key from the search field still steps the highlight.
-    fireEvent.keyDown(searchField(), { key: 'ArrowDown' })
-    expect(liveText()).toContain('GPT-5.5, OpenAI Codex, 1/3')
-  })
-
-  it('announces the active row in the live region while stepping from the search field', async () => {
-    renderDialog()
-    await isShown(/gpt-5\.5/i)
-
-    const field = searchField()
-    fireEvent.keyDown(field, { key: 'ArrowDown' })
-
-    expect(liveText()).toMatch(/GPT-5\.5, OpenAI Codex, 1\/3/)
-    expect(
-      screen
-        .getByRole('switch', { name: /gpt-5\.5/i })
-        .closest('label')
-        ?.getAttribute('data-kb-active')
-    ).not.toBeNull()
-    // No combobox/listbox ownership to hang aria-activedescendant on; the live
-    // region above carries the announcement instead.
-    expect(field.getAttribute('aria-activedescendant')).toBeNull()
-    expect(
-      screen
-        .getByRole('switch', { name: /gpt-5\.5/i })
-        .closest('label')
-        ?.getAttribute('id')
-    ).toBeNull()
-
-    fireEvent.keyDown(field, { key: 'ArrowDown' })
-
-    expect(liveText()).toMatch(/GPT-6, OpenAI Codex, 2\/3/)
   })
 
   it('gives the switch its model name alone, without row price pollution', async () => {

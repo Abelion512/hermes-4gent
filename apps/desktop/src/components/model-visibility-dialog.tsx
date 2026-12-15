@@ -1,8 +1,7 @@
 import type { ModelOptionProvider, ModelOptionsResult, ModelPricing } from '@hermes/shared'
 import { useStore } from '@nanostores/react'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import type { KeyboardEvent } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -76,23 +75,11 @@ interface ModelVisibilityDialogProps {
   sessionId?: string | null
 }
 
-/** One switchable row, flattened out of the provider groups so the keyboard
- *  cursor can step across provider boundaries. */
-interface ModelRow {
-  key: string
-  model: string
-  provider: ModelOptionProvider
-}
-
 interface ModelGroup {
   allFamilies: ReturnType<typeof collapseModelFamilies>
   families: ReturnType<typeof collapseModelFamilies>
   provider: ModelOptionProvider
 }
-
-/** Rows are highlighted rather than DOM-focused (focus stays in the search
- *  field so typing keeps working), matching the status-bar model menu. */
-const ACTIVE_ROW = 'data-kb-active'
 
 export function ModelVisibilityDialog({
   gw,
@@ -106,8 +93,6 @@ export function ModelVisibilityDialog({
   const { t } = useI18n()
   const copy = t.modelVisibility
   const [search, setSearch] = useState('')
-  const [activeKey, setActiveKey] = useState<null | string>(null)
-  const listRef = useRef<HTMLDivElement>(null)
   const stored = useStore($visibleModels)
   const knownModels = useStore($knownModels)
   const collapsedProviders = useStore($collapsedProviders)
@@ -173,30 +158,6 @@ export function ModelVisibilityDialog({
     [providers, q]
   )
 
-  const rows = useMemo<ModelRow[]>(
-    () =>
-      groups.flatMap(({ families, provider }) =>
-        collapsedProviders.includes(provider.slug) && !q
-          ? []
-          : families.map(family => ({ key: modelVisibilityKey(provider.slug, family.id), model: family.id, provider }))
-      ),
-    [collapsedProviders, groups, q]
-  )
-
-  // Typing starts a new list, so the old cursor must not survive into it.
-  useEffect(() => {
-    setActiveKey(null)
-  }, [q])
-
-  useEffect(() => {
-    if (activeKey === null) {
-      return
-    }
-
-    // jsdom has no scrollIntoView; the highlight still moves there.
-    listRef.current?.querySelector(`[${ACTIVE_ROW}]`)?.scrollIntoView?.({ block: 'nearest' })
-  }, [activeKey])
-
   const toggle = (provider: ModelOptionProvider, model: string) => {
     setVisibleModels(toggleModelVisibility($visibleModels.get(), providers, provider.slug, model), providers)
   }
@@ -221,101 +182,6 @@ export function ModelVisibilityDialog({
   const openProviders = () => {
     onOpenChange(false)
     onOpenProviders()
-  }
-
-  const activeRowIndex = rows.findIndex(row => row.key === activeKey)
-  const activeRow = activeRowIndex === -1 ? undefined : rows[activeRowIndex]
-  const activeLabel = activeRow
-    ? `${displayModelName(activeRow.model)}, ${activeRow.provider.name}, ${activeRowIndex + 1}/${rows.length}`
-    : ''
-
-  const step = (direction: 1 | -1) => {
-    if (rows.length === 0) {
-      return
-    }
-
-    const index = rows.findIndex(row => row.key === activeKey)
-    const next = index === -1 ? (direction === 1 ? 0 : rows.length - 1) : index + direction
-
-    setActiveKey(rows[(next + rows.length) % rows.length].key)
-  }
-
-  const handleNavKeyDown = (event: KeyboardEvent<HTMLDivElement>): boolean => {
-    const inSearch = event.target instanceof HTMLInputElement
-    // Arrows/Home/End steer the list only from the search field or inside the
-    // list itself; from the footer or close button the focused control keeps
-    // its keys. (Escape stays dialog-wide below.)
-    const inList = event.target instanceof Element && Boolean(listRef.current?.contains(event.target))
-
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      if (!inSearch && !inList) {
-        return true
-      }
-
-      event.preventDefault()
-      step(event.key === 'ArrowDown' ? 1 : -1)
-
-      return true
-    }
-
-    if (event.key === 'Home' || event.key === 'End') {
-      // Home/End reach the list from the search field. A typed query keeps the caret's own
-      // Home/End, so editing a long search still works.
-      if ((!inSearch && !inList) || (inSearch && search)) {
-        return true
-      }
-
-      if (rows.length > 0) {
-        event.preventDefault()
-        setActiveKey((event.key === 'Home' ? rows[0] : rows[rows.length - 1]).key)
-      }
-
-      return true
-    }
-
-    return false
-  }
-
-  const handleActivateKeyDown = (event: KeyboardEvent<HTMLDivElement>): boolean => {
-    const inSearch = event.target instanceof HTMLInputElement
-
-    if (!(event.key === 'Enter' || (event.key === ' ' && !inSearch))) {
-      return false
-    }
-
-    // Enter acts on the highlighted row from the search field; Space only does so where a
-    // space cannot be text (a focused row), so a multi-word query keeps its spaces. A focused
-    // control (provider header button, switch, checkbox, …) keeps its own native keys — the
-    // row toggle must never steal Enter/Space from the surface that has focus.
-    const onControl =
-      event.target instanceof Element &&
-      event.target.closest('button, a, select, textarea, [role="switch"], [role="checkbox"]')
-
-    if (onControl || (event.key === 'Enter' && !inSearch)) {
-      return true
-    }
-
-    const row = rows.find(candidate => candidate.key === activeKey)
-
-    if (row) {
-      event.preventDefault()
-      toggle(row.provider, row.model)
-    }
-
-    return true
-  }
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (handleNavKeyDown(event) || handleActivateKeyDown(event)) {
-      return
-    }
-
-    if (event.key === 'Escape' && search) {
-      // First Escape clears the query, wherever focus sits in the dialog; the next one closes it.
-      event.preventDefault()
-      event.stopPropagation()
-      setSearch('')
-    }
   }
 
   // Typing an id no provider lists offers to add it — same gesture as the
@@ -365,7 +231,6 @@ export function ModelVisibilityDialog({
             setSearch('')
           }
         }}
-        onKeyDown={handleKeyDown}
       >
         <div>
           <DialogHeader className="px-3 pb-1 pt-3">
@@ -382,9 +247,6 @@ export function ModelVisibilityDialog({
               type="text"
               value={search}
             />
-            <span aria-live="polite" className="sr-only">
-              {activeLabel}
-            </span>
           </div>
 
           {refreshFailed ? (
@@ -396,7 +258,7 @@ export function ModelVisibilityDialog({
             </div>
           ) : null}
 
-          <div className="max-h-[55vh] overflow-y-auto pb-1" ref={listRef}>
+          <div className="max-h-[55vh] overflow-y-auto pb-1">
             {loading ? (
               <div className="px-3 py-5 text-center">
                 <GlyphSpinner className="mx-auto text-sm" />
@@ -454,7 +316,6 @@ export function ModelVisibilityDialog({
                         families.map(family => {
                           const { name, tag } = modelDisplayParts(family.id)
                           const key = modelVisibilityKey(provider.slug, family.id)
-                          const active = activeKey === key
                           const isCurrent =
                             Boolean(currentModel) &&
                             familyModelIds(family).includes(currentModel) &&
@@ -463,13 +324,8 @@ export function ModelVisibilityDialog({
 
                           return (
                             <label
-                              className={cn(
-                                'group flex min-h-11 cursor-pointer items-center gap-2 px-3 py-1 text-xs hover:bg-(--ui-control-active-background) sm:min-h-0',
-                                active && 'bg-(--ui-control-active-background)'
-                              )}
+                              className="group flex min-h-11 cursor-pointer items-center gap-2 px-3 py-1 text-xs hover:bg-(--ui-control-active-background) sm:min-h-0"
                               key={key}
-                              onClick={() => setActiveKey(key)}
-                              {...(active ? { [ACTIVE_ROW]: '' } : {})}
                             >
                               <span className="min-w-0 flex-1 truncate text-xs text-foreground">
                                 <HighlightMatches foldSeparators query={search} text={name} />
