@@ -76,7 +76,11 @@ export function HermesStatusBar({ sessionId }: HermesStatusBarProps) {
   const temp = typeof host?.cpu_temp_c === "number" ? `${Math.round(host.cpu_temp_c)}°C` : empty;
   const loadOne = typeof host?.load.one === "number" ? host.load.one.toFixed(2) : empty;
   const model = session?.model?.trim() || empty;
-  const tokens = formatTokenCount((session?.input_tokens ?? 0) + (session?.output_tokens ?? 0)) ?? empty;
+  // No session yet (fresh install, or a chat that never started): both slots stay empty rather
+  // than claiming a model and a token count the session does not have.
+  const tokens = session
+    ? formatTokenCount((session.input_tokens ?? 0) + (session.output_tokens ?? 0)) ?? empty
+    : empty;
 
   const items: Array<{ label: string; value: string; title?: string }> = [
     { label: labels.ram, value: ram },
