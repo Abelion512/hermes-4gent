@@ -106,6 +106,7 @@ from PathInjectionFlow::PathNode source, PathInjectionFlow::PathNode sink
 where
   PathInjectionFlow::flowPath(source, sink) and
   not source.getNode() instanceof AcceptedFileManagerSource and
-  not source.getNode() instanceof AcceptedPluginDeclarationSource
+  not source.getNode() instanceof AcceptedPluginDeclarationSource and
+  not sink.getNode() instanceof PluginDeclarationResolveSanitizer
 select sink.getNode(), source, sink, "This path depends on a $@.", source.getNode(),
   "user-provided value"
