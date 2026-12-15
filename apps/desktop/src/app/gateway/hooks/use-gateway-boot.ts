@@ -1754,17 +1754,26 @@ export function useGatewayBoot({
         // with the mint + handshake. Sessions are never boot-fatal; a failed dial drops both.
         const adopted = adoptPrimaryProfile(conn, profileLookup, selectionRevision, undefined, true)
 
-        const restReads = adopted.then(() =>
-          Promise.all([
-            callbacksRef.current.refreshHermesConfig(false, attemptLive),
-            callbacksRef.current
-              .refreshSessions(attemptLive)
-              .catch(() => setSessionsLoading(false))
-              .finally(() => attemptLive() && markDesktopBootSessionsLoaded())
-          ])
-        )
+        const startRestReads = (live: () => boolean) =>
+          adopted.then(() =>
+            Promise.all([
+              callbacksRef.current.refreshHermesConfig(false, live),
+              callbacksRef.current
+                .refreshSessions(live)
+                .catch(() => setSessionsLoading(false))
+                .finally(() => live() && markDesktopBootSessionsLoaded())
+            ])
+          )
+
+        let restReads = startRestReads(attemptLive)
 
         restReads.catch(() => undefined)
+
+        // Set when an in-place REMOTE dial attempt fails (see the dial below):
+        // that attempt's reads above are stale for the same reason a failed
+        // whole-boot attempt's are, so they stop publishing and are re-read
+        // once a retry succeeds.
+        let dialFailed = false
 
         // Seed the workspace BEFORE the gateway opens: every session-restore
         // path is gated on gatewayState === 'open', so nothing can be active yet
@@ -1804,10 +1813,16 @@ export function useGatewayBoot({
           // the boot retry uses, all inside the boot's own elapsed budget.
           await connectInitialGateway({
             connect: async (attemptWsUrl?: string, attempt = 0) => {
-              const url =
-                attemptWsUrl ?? (await mintBootGatewayWsUrl(desktop, conn, bootAbort.signal))
+              try {
+                const url =
+                  attemptWsUrl ?? (await mintBootGatewayWsUrl(desktop, conn, bootAbort.signal))
 
-              await gateway.connect(url, { timeoutMs: bootDialTimeoutMs(attempt) })
+                await gateway.connect(url, { timeoutMs: bootDialTimeoutMs(attempt) })
+              } catch (err) {
+                dialFailed = true
+                bootAttemptSeq += 1 // this attempt's in-flight reads no longer publish
+                throw err
+              }
             },
             delayForAttempt: bootDialRetryDelayMs,
             initialUrl: wsUrl,
@@ -1853,6 +1868,17 @@ export function useGatewayBoot({
         }
 
         void reportStartupLatency(desktop, (method, params) => gateway.request(method, params))
+
+        if (dialFailed) {
+          // The in-place retry succeeded after a failed dial attempt, so the
+          // reads started under that attempt (invalidated above) must not be
+          // the ones this boot awaits: re-read under a fresh generation.
+          const retryAttemptId = ++bootAttemptSeq
+          const retryLive = () => !cancelled && retryAttemptId === bootAttemptSeq
+
+          restReads = startRestReads(retryLive)
+          restReads.catch(() => undefined)
+        }
 
         await adopted // before the cwd seed
 
