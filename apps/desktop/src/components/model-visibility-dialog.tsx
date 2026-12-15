@@ -84,6 +84,7 @@ interface ModelRow {
 }
 
 interface ModelGroup {
+  allFamilies: ReturnType<typeof collapseModelFamilies>
   families: ReturnType<typeof collapseModelFamilies>
   provider: ModelOptionProvider
 }
@@ -130,7 +131,7 @@ export function ModelVisibilityDialog({
 
   useEffect(() => seedKnownModels(providers), [providers])
 
-  const visible = effectiveVisibleKeys(stored, providers)
+  const visible = useMemo(() => effectiveVisibleKeys(stored, providers), [stored, providers])
 
   // `isPending` is the first load only; a cached catalog paints at once and
   // refreshes behind the list (react-query keeps the previous data).
@@ -138,6 +139,9 @@ export function ModelVisibilityDialog({
   // A refresh that fails while a cached catalog is on screen keeps that catalog: `error` stays set
   // after a failed refetch even though `data` survived, so the failure alone is not a dead end.
   const failed = modelOptions.isError && !modelOptions.data
+  // A background refresh that fails over a cached catalog keeps the list, but
+  // the catalog is stale now — say so above it instead of silently.
+  const refreshFailed = modelOptions.isError && Boolean(modelOptions.data)
 
   const currentModel = modelOptions.data?.model || composerModel
   const currentProvider = modelOptions.data?.provider || composerProvider
@@ -150,10 +154,15 @@ export function ModelVisibilityDialog({
   const groups = useMemo<ModelGroup[]>(
     () =>
       providers
-        .map(provider => ({
-          families: collapseModelFamilies(provider).filter(family => matches(provider, family.id)),
-          provider
-        }))
+        .map(provider => {
+          const allFamilies = collapseModelFamilies(provider)
+
+          return {
+            allFamilies,
+            families: allFamilies.filter(family => matches(provider, family.id)),
+            provider
+          }
+        })
         .filter(group => group.families.length > 0),
     // `matches` closes over the query; `providers` is the other input.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -210,8 +219,11 @@ export function ModelVisibilityDialog({
     onOpenProviders()
   }
 
-  const activeRow = rows.find(row => row.key === activeKey)
-  const activeLabel = activeRow ? displayModelName(activeRow.model) : ''
+  const activeRowIndex = rows.findIndex(row => row.key === activeKey)
+  const activeRow = activeRowIndex === -1 ? undefined : rows[activeRowIndex]
+  const activeLabel = activeRow
+    ? `${displayModelName(activeRow.model)}, ${activeRow.provider.name}, ${activeRowIndex + 1}/${rows.length}`
+    : ''
 
   const step = (direction: 1 | -1) => {
     if (rows.length === 0) {
@@ -315,14 +327,28 @@ export function ModelVisibilityDialog({
 
   return (
     <Dialog onOpenChange={onOpenChange} open={open}>
-      <DialogContent bodyClassName="gap-0 overflow-hidden p-0" className="w-[calc(100vw-1.5rem)] max-w-lg">
-        <div onKeyDown={handleKeyDown}>
+      <DialogContent
+        bodyClassName="gap-0 overflow-hidden p-0"
+        className="w-[calc(100vw-1.5rem)] max-w-lg"
+        onEscapeKeyDown={event => {
+          // Radix closes on Escape from its own listener, ahead of any synthetic
+          // handler stopPropagation — holding it here is what lets the first
+          // Escape clear the query instead of closing, wherever focus sits.
+          if (search) {
+            event.preventDefault()
+            setSearch('')
+          }
+        }}
+        onKeyDown={handleKeyDown}
+      >
+        <div>
           <DialogHeader className="px-3 pb-1 pt-3">
             <DialogTitle className="text-[0.8125rem]">{copy.title}</DialogTitle>
           </DialogHeader>
           <div className="flex items-center gap-1.5 px-3 py-1.5">
             <Search className="pointer-events-none size-3.5 shrink-0 text-muted-foreground/70" />
             <input
+              aria-activedescendant={activeKey ?? undefined}
               aria-label={copy.search}
               autoFocus
               className="h-5 w-full bg-transparent text-xs text-foreground placeholder:text-(--ui-text-tertiary)"
@@ -337,6 +363,14 @@ export function ModelVisibilityDialog({
           </div>
 
           <div className="max-h-[55vh] overflow-y-auto pb-1" ref={listRef}>
+            {refreshFailed ? (
+              <div className="flex items-center justify-between gap-2 px-3 pb-1 pt-2" role="alert">
+                <span className="min-w-0 truncate text-xs text-destructive">{copy.loadFailed}</span>
+                <Button onClick={() => void modelOptions.refetch()} size="xs" type="button" variant="text">
+                  {t.common.retry}
+                </Button>
+              </div>
+            ) : null}
             {loading ? (
               <div className="px-3 py-5 text-center">
                 <GlyphSpinner className="mx-auto text-sm" />
@@ -359,8 +393,7 @@ export function ModelVisibilityDialog({
             ) : null}
 
             {!loading && !failed && hasMatches
-              ? groups.map(({ families, provider }) => {
-                  const allFamilies = collapseModelFamilies(provider)
+              ? groups.map(({ allFamilies, families, provider }) => {
                   const onCount = allFamilies.filter(family =>
                     visible.has(modelVisibilityKey(provider.slug, family.id))
                   ).length
@@ -408,6 +441,7 @@ export function ModelVisibilityDialog({
                                 'group flex min-h-11 cursor-pointer items-center gap-2 px-3 py-1 text-xs hover:bg-(--ui-control-active-background) sm:min-h-0',
                                 active && 'bg-(--ui-control-active-background)'
                               )}
+                              id={key}
                               key={key}
                               onClick={() => setActiveKey(key)}
                               {...(active ? { [ACTIVE_ROW]: '' } : {})}
@@ -447,6 +481,7 @@ export function ModelVisibilityDialog({
                                 </Button>
                               )}
                               <Switch
+                                aria-label={name}
                                 checked={visible.has(key)}
                                 onCheckedChange={() => toggle(provider, family.id)}
                                 size="xs"

@@ -1,6 +1,6 @@
 import type { ModelOptionsResult } from '@hermes/shared'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ConfirmHost } from '@/components/confirm-host'
@@ -17,7 +17,7 @@ vi.mock('@/lib/model-options', async importOriginal => ({
   requestModelOptions: vi.fn()
 }))
 
-import { requestModelOptions } from '@/lib/model-options'
+import { modelOptionsQueryKey, requestModelOptions } from '@/lib/model-options'
 
 stubResizeObserver()
 
@@ -28,17 +28,18 @@ const OPTIONS: ModelOptionsResult = {
   ]
 }
 
-function renderDialog() {
+function renderDialog(onOpenChange: (open: boolean) => void = () => {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-
-  return render(
+  const utils = render(
     <QueryClientProvider client={client}>
       <I18nProvider>
-        <ModelVisibilityDialog onOpenChange={() => {}} onOpenProviders={() => {}} open />
+        <ModelVisibilityDialog onOpenChange={onOpenChange} onOpenProviders={() => {}} open />
         <ConfirmHost />
       </I18nProvider>
     </QueryClientProvider>
   )
+
+  return { ...utils, client }
 }
 
 const isShown = async (label: RegExp) =>
@@ -208,9 +209,18 @@ describe('Edit Models keyboard and failure paths', () => {
 
     const field = searchField()
     fireEvent.keyDown(field, { key: 'ArrowDown' })
+
+    const highlighted = screen.getByRole('switch', { name: /gpt-5\.5/i })
+    const before = highlighted.getAttribute('aria-checked')
+
+    fireEvent.keyDown(field, { key: ' ' })
+
+    expect(highlighted.getAttribute('aria-checked')).toBe(before)
+
     fireEvent.change(field, { target: { value: 'openai ' } })
 
     expect((field as HTMLInputElement).value).toBe('openai ')
+    expect(screen.getByRole('switch', { name: /gpt-5\.5/i }).getAttribute('aria-checked')).toBe(before)
     await waitFor(() =>
       expect(screen.getByRole('switch', { name: /gpt-6/i }).getAttribute('aria-checked')).toBe('true')
     )
@@ -264,7 +274,8 @@ describe('Edit Models keyboard and failure paths', () => {
   })
 
   it('clears the query on Escape before it closes the dialog', async () => {
-    renderDialog()
+    const onOpenChange = vi.fn()
+    renderDialog(onOpenChange)
     await isShown(/gpt-6/i)
 
     const field = searchField()
@@ -272,6 +283,72 @@ describe('Edit Models keyboard and failure paths', () => {
     fireEvent.keyDown(field, { key: 'Escape' })
 
     expect((field as HTMLInputElement).value).toBe('')
+    expect(screen.getByRole('switch', { name: /gpt-6/i })).toBeTruthy()
+    expect(onOpenChange).not.toHaveBeenCalledWith(false)
+  })
+
+  it('clears the query on Escape from a footer button instead of closing the dialog', async () => {
+    const onOpenChange = vi.fn()
+    renderDialog(onOpenChange)
+    await isShown(/gpt-6/i)
+
+    const field = searchField()
+    fireEvent.change(field, { target: { value: 'qwen' } })
+    fireEvent.keyDown(screen.getByRole('button', { name: /add provider/i }), { key: 'Escape' })
+
+    expect((field as HTMLInputElement).value).toBe('')
+    expect(screen.getByRole('switch', { name: /gpt-6/i })).toBeTruthy()
+    expect(onOpenChange).not.toHaveBeenCalledWith(false)
+  })
+
+  it('labels the active row for assistive tech while stepping from the search field', async () => {
+    renderDialog()
+    await isShown(/gpt-5\.5/i)
+
+    const field = searchField()
+    fireEvent.keyDown(field, { key: 'ArrowDown' })
+
+    const rowLabel = screen.getByRole('switch', { name: /gpt-5\.5/i }).closest('label')
+    const rowId = rowLabel?.getAttribute('id')
+
+    expect(rowId).toBeTruthy()
+    expect(field.getAttribute('aria-activedescendant')).toBe(rowId)
+    // The dialog portals out of RTL's container; the live span sits beside the field.
+    expect(field.parentElement?.querySelector('[aria-live="polite"]')?.textContent).toContain('OpenAI Codex')
+  })
+
+  it('gives the switch its model name alone, without row price pollution', async () => {
+    vi.mocked(requestModelOptions).mockResolvedValue({
+      providers: [
+        {
+          authenticated: true,
+          models: ['gpt-5.5', 'gpt-6'],
+          name: 'OpenAI Codex',
+          pricing: { 'gpt-6': { free: false, input: '$3', output: '$15' } },
+          slug: 'openai-codex'
+        },
+        { authenticated: true, models: ['qwen3-coder'], name: 'Qwen', slug: 'qwen' }
+      ]
+    })
+
+    renderDialog()
+    expect(await isShown(/gpt-6/i)).toBe(true)
+    expect(screen.getByRole('switch', { name: 'GPT-6' })).toBeTruthy()
+  })
+
+  it('warns that a background refresh failed while keeping the cached catalog', async () => {
+    vi.mocked(requestModelOptions).mockResolvedValueOnce(OPTIONS)
+    vi.mocked(requestModelOptions).mockRejectedValue(new Error('gateway unreachable'))
+
+    const { client } = renderDialog()
+    await isShown(/gpt-6/i)
+
+    await act(async () => {
+      await client.refetchQueries({ queryKey: modelOptionsQueryKey('default', undefined, undefined) }).catch(() => {})
+    })
+
+    expect(await screen.findByText(/could not load models/i)).toBeTruthy()
+    expect(screen.getByRole('button', { name: /retry/i })).toBeTruthy()
     expect(screen.getByRole('switch', { name: /gpt-6/i })).toBeTruthy()
   })
 
