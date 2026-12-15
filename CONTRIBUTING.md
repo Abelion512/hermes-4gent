@@ -1098,10 +1098,11 @@ We use [Conventional Commits](https://www.conventionalcommits.org/):
 |------|---------|
 | `fix` | Bug fixes |
 | `feat` | New features |
-| `docs` | Documentation |
+| `docs` | Documentation outside `.github/` |
 | `test` | Tests |
 | `refactor` | Code restructuring (no behavior change) |
-| `chore` | Build, CI, dependency updates |
+| `ci` | CI and `.github/` configuration, including markdown there |
+| `chore` | Build and dependency updates |
 
 Scopes: `cli`, `gateway`, `tools`, `skills`, `agent`, `install`, `whatsapp`, `security`, etc.
 
