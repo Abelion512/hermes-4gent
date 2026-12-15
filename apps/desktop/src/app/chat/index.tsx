@@ -13,6 +13,7 @@ import { TranscriptWindowProvider } from '@/components/assistant-ui/thread/trans
 import { FreePlanLimitProvider, useFreePlanLimitOwner } from '@/components/assistant-ui/thread/use-free-plan-limit'
 import { Backdrop } from '@/components/Backdrop'
 import { ChatIdentityChip } from '@/components/chat-identity-chip'
+import { HermesStatusStrip } from '@/components/hermes-status-strip'
 import { useSetupChatView } from '@/components/onboarding/first-run/assembly'
 import { IntroCopy } from '@/components/onboarding/first-run/intro-copy'
 import { usePaneGroup, usePaneVisible } from '@/components/pane-shell/pane-visibility'
@@ -776,7 +777,7 @@ const ChatViewContent = memo(function ChatViewContent({
         </div>
         {/* Docked composers overlay their pane; the shared float escapes pane
             clipping through a stable portal host without remounting its editor. */}
-        {showChatBar && (
+        {showChatBar && (<>
           <FloatingComposerSurface>
             <Suspense fallback={<ChatBarFallback />}>
               <ChatBar
@@ -813,7 +814,7 @@ const ChatViewContent = memo(function ChatViewContent({
               />
             </Suspense>
           </FloatingComposerSurface>
-        )}
+          <HermesStatusStrip /></>)}
       </ChatRuntimeBoundary>
     </div>
   )
