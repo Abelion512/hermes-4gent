@@ -52,7 +52,7 @@ def test_every_slice_downloads_that_one_snapshot_instead_of_restoring_a_cache() 
     job = _doc()["jobs"]["test"]
     downloads = [s for s in _steps(job) if _uses(s).startswith("actions/download-artifact@")]
     assert len(downloads) == 1, [s.get("name") for s in _steps(job)]
-    assert downloads[0]["with"]["name"] == SNAPSHOT
+    assert (downloads[0].get("with") or {}).get("name") == SNAPSHOT
     assert not any("actions/cache" in _uses(s) and "save" not in _uses(s) for s in _steps(job)), (
         "a per-job cache restore is exactly the second generation the pin rules out"
     )
