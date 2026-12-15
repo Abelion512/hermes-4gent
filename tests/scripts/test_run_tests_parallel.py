@@ -869,13 +869,17 @@ def test_pinned_snapshot_splits_on_measured_walls_not_the_weights_file(tmp_path,
     for f in files:
         f.parent.mkdir(parents=True, exist_ok=True)
         f.touch()
-    slow = {f"tests/t_{i:03d}.py": 300.0 for i in range(4)}  # t_000..t_003 sort into slice 1
+    # Every fourth file, because a plain count split (LPT over equal weights)
+    # cycles the buckets in order: t_000, t_004, t_008 and t_012 all land in
+    # slice 1 there. Only the measured walls spread them.
+    heavy_names = {f"t_{i:03d}.py" for i in range(0, 16, 4)}
+    slow = {f"tests/t_{i:03d}.py": 300.0 for i in range(0, 16, 4)}
     snapshot = {**{f"tests/t_{i:03d}.py": 10.0 for i in range(48)}, **slow}
 
     partitions = [rtp._slice_files(files, i, 4, snapshot, tmp_path) for i in (1, 2, 3, 4)]
 
     assert sorted(f for s in partitions for f in s) == sorted(files)
-    assert [sum(f.name in {f"t_{i:03d}.py" for i in range(4)} for f in s) for s in partitions] == [1, 1, 1, 1]
+    assert [sum(f.name in heavy_names for f in s) for s in partitions] == [1, 1, 1, 1]
     loads = [sum(snapshot[f"tests/{f.name}"] for f in s) for s in partitions]
     assert max(loads) - min(loads) <= 10, loads
     assert "Partition on the shared duration snapshot: 48 of 48 files timed" in capsys.readouterr().out
@@ -890,11 +894,18 @@ def test_pinned_snapshot_that_arrived_empty_still_covers_every_file_once(tmp_pat
     for f in files:
         f.parent.mkdir(parents=True, exist_ok=True)
         f.touch()
+    # Clustered heavies: a count split puts every one of them in slice 1, so
+    # spreading them is only possible if the weights file was actually read.
+    heavy = {files[i].name for i in range(0, 12, 3)}  # t_000, t_003, t_006, t_009
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "run_tests_slice_weights.json").write_text(
+        json.dumps({f"tests/{name}": 64 for name in heavy}), encoding="utf-8")
 
     partitions = [rtp._slice_files(files, i, 3, {}, tmp_path) for i in (1, 2, 3)]
 
     assert sorted(f for s in partitions for f in s) == sorted(files)
     assert [len(s) for s in partitions] == [10, 10, 10]
+    assert sorted(sum(f.name in heavy for f in s) for s in partitions) == [1, 1, 2]
     assert "Partition on the shared duration snapshot" not in capsys.readouterr().out
 
 

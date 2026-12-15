@@ -12,7 +12,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
 from ruamel.yaml import YAML
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -39,7 +38,7 @@ def _run_tests_step(job: dict) -> dict:
 def test_one_job_publishes_the_snapshot_and_the_slices_wait_for_it() -> None:
     jobs = _doc()["jobs"]
     plan = jobs["durations-plan"]
-    assert [s["name"] for s in _steps(plan) if s.get("with", {}).get("name") == SNAPSHOT], (
+    assert [s.get("name") for s in _steps(plan) if (s.get("with") or {}).get("name") == SNAPSHOT], (
         "durations-plan must upload the snapshot artifact"
     )
     assert not any(_uses(s).startswith("actions/checkout@") for s in _steps(plan)), (

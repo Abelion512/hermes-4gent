@@ -324,7 +324,7 @@ disposable development home and let the test runner isolate it.
 CI splits the suite into slices (`--slice I/N`). Every slice job computes the
 same partition, longest-first, from **one** input that all six jobs read:
 
-- In CI (`HERMES_TEST_DURATIONS_PINNED=1`): the `test-durations.json` snapshot
+- In CI (`HERMES_TEST_DURATIONS_PINNED=1`): the `test_durations.json` snapshot
   the `durations-plan` job restores once from the cache and publishes as an
   artifact. The split follows the measured wall of every file, so the slices
   stay level instead of following a static table. A per-job cache restore is

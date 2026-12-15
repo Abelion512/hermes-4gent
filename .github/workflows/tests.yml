@@ -59,15 +59,35 @@ jobs:
           restore-keys: |
             test-durations-
 
-      - name: Publish the snapshot
-        # Always uploads. An empty {} is a real answer — LPT then weighs every
-        # file the same — and a slice must never have to guess whether the cache
-        # existed. A download that finds nothing fails that slice loudly instead
-        # of letting it partition on different input.
+      - name: Validate and publish the snapshot
+        # Always uploads, and this is the one place that can reject a bad cache for
+        # all six slices at once. An empty {} is a real answer: --slice then falls
+        # back to the committed weights (a plain count split), and a slice must
+        # never have to guess whether the cache existed. A corrupt or non-object
+        # file is not an answer — it makes _load_durations return {} in every slice
+        # (partition and per-file timeout scaler both silently inert) or crashes
+        # the pinned branch on .items() — so it fails here instead.
         run: |
-          [ -s test_durations.json ] || printf '{}\n' > test_durations.json
-          echo "duration entries: $(python3 -c 'import json,sys; print(len(json.load(open("test_durations.json"))))')" \
-            >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, sys
+          from pathlib import Path
+          path = Path("test_durations.json")
+          try:
+              data = json.loads(path.read_text(encoding="utf-8-sig")) if path.is_file() else {}
+          except json.JSONDecodeError as error:
+              sys.exit(f"test_durations.json is not valid JSON: {error}")
+          if not isinstance(data, dict):
+              sys.exit("test_durations.json must be a JSON object of file -> seconds")
+          bad = [key for key, value in data.items()
+                 if isinstance(value, bool) or not isinstance(value, (int, float))]
+          if bad:
+              sys.exit(f"{len(bad)} entries are not numbers, first: {bad[0]}")
+          path.write_text(json.dumps(data) + "\n", encoding="utf-8")
+          print(f"duration entries: {len(data)}")
+          PY
+          python3 -c 'import json; print("duration entries: %d" % len(json.load(open("test_durations.json"))))' \
+            >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
 
       - name: Upload the snapshot
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
