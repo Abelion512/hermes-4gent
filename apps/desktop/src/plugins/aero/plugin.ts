@@ -23,28 +23,34 @@ import { visualCardRenderer, visualCardsRenderer } from './visual-card.mjs'
 /** A wizard with fewer steps than this is not a card, it is a broken one. */
 const MIN_WIZARD_STEPS = 2
 
-const stepsOf = (attrs: Readonly<Record<string, string>>): string[] =>
-  (attrs.steps ?? '')
+/** Mirrors the baseline: `kind` is trimmed, and rows fall back from `steps` to `items`. */
+const kindOf = (attrs: Readonly<Record<string, string>>): string =>
+  typeof attrs.kind === 'string' ? attrs.kind.trim() : ''
+
+const rowsOf = (attrs: Readonly<Record<string, string>>): string[] =>
+  (attrs.steps || attrs.items || '')
     .split('|')
-    .map(step => step.trim())
+    .map(row => row.trim())
     .filter(Boolean)
 
 /**
  * An incomplete wizard used to render as a card frame with a title and nothing
  * inside. Show its words as prose instead: never the directive syntax, never an
- * empty card.
+ * empty card. A card with no words at all renders nothing.
  */
 const wizardFallback = (props: TranscriptDirectiveProps): ReactNode => {
   const title = (props.attrs.title ?? '').trim()
-  const steps = stepsOf(props.attrs)
-  const text = steps.length === 1 ? [title, steps[0]].filter(Boolean).join(': ') : title
+  const rows = rowsOf(props.attrs)
+  const text = rows.length === 1 ? [title, rows[0]].filter(Boolean).join(': ') : title
 
-  return createElement('p', { 'data-aero-fallback': 'wizard' }, text || props.source)
+  return text ? createElement('p', { 'data-aero-fallback': 'wizard' }, text) : null
 }
 
 const guardWizard = (render: (props: TranscriptDirectiveProps) => ReactNode) => {
   return (props: TranscriptDirectiveProps): ReactNode => {
-    if (props.attrs?.kind !== 'wizard' || stepsOf(props.attrs).length >= MIN_WIZARD_STEPS) {
+    // Streaming and kind validation belong to the baseline: it shows its own
+    // "Menyiapkan kartu..." and rejects unknown kinds before this guard runs.
+    if (props.streaming || kindOf(props.attrs) !== 'wizard' || rowsOf(props.attrs).length >= MIN_WIZARD_STEPS) {
       return render(props)
     }
 

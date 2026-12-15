@@ -33,7 +33,10 @@ beforeEach(() => {
 
       return () => undefined
     },
-    storage: { get: (key: string) => store.get(key) ?? null, set: (key: string, value: string) => void store.set(key, value) },
+    storage: {
+      get: (key: string) => store.get(key) ?? null,
+      set: (key: string, value: string) => void store.set(key, value),
+    },
   } as never)
 
   renderDirective = seen.get('ui')?.render as ((props: unknown) => unknown) | undefined
@@ -44,13 +47,13 @@ afterEach(() => {
   submit.mockClear()
 })
 
-const mount = (attrs: Record<string, string>) => {
+const mount = (attrs: Record<string, string>, streaming = false) => {
   const { container } = render(
     <>
       {renderDirective?.({
         attrs: { version: '1', id: 'x', ...attrs },
         source: `::ui{kind="${attrs.kind}"}`,
-        streaming: false,
+        streaming,
         sessionId: 'owner-A',
       }) as never}
     </>
@@ -80,6 +83,27 @@ describe('aero wizard fallback', () => {
     expect(container.querySelector('[data-aero-fallback="wizard"]')).toBeTruthy()
     expect(container.textContent).toContain('Rencana tanpa langkah')
     expect(container.textContent).not.toContain('::ui')
+  })
+
+  it('renders nothing, and never the directive syntax, when the wizard has no words', () => {
+    const container = mount({ kind: 'wizard' })
+
+    expect(container.textContent).toBe('')
+  })
+
+  it('leaves the streaming state to the baseline', () => {
+    const container = mount({ kind: 'wizard', title: 'Rencana', steps: 'Satu' }, true)
+
+    expect(container.textContent).toContain('Menyiapkan kartu')
+    expect(container.querySelector('[data-aero-fallback="wizard"]')).toBeNull()
+  })
+
+  it('mirrors the baseline kind trim and the items fallback', () => {
+    const spaced = mount({ kind: ' wizard ', title: 'Rencana', steps: 'Satu' })
+    const items = mount({ kind: 'wizard', title: 'Rencana', items: 'Satu|Dua' })
+
+    expect(spaced.querySelector('[data-aero-fallback="wizard"]')).toBeTruthy()
+    expect([...items.querySelectorAll('button')].some(b => b.textContent === 'Bantu')).toBe(true)
   })
 
   it('leaves other kinds alone', () => {
