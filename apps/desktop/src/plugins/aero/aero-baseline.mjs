@@ -62,7 +62,10 @@ export function normalize(attrs) {
   if ((attrs.details?.length || 0) > 2048 || (attrs.values?.length || 0) > 256) return { error: `Data ${label} terlalu panjang.` }
   if (typeof raw !== 'string' || raw.length > 2048) return { error: `Data ${label} belum lengkap. Gunakan jawaban teks.` }
   const values = raw.split('|').map(v => v.trim())
-  if (values.length < spec.min || values.length > spec.max || values.some(v => !v || v.length > 60)) {
+  // flow and table keep the card and drop the rows past their documented size, the same way a wizard
+  // drops its ninth step, instead of refusing the whole answer over one extra row.
+  const cappable = kind === 'flow' || kind === 'table'
+  if (values.length < spec.min || (!cappable && values.length > spec.max) || values.some(v => !v || v.length > ROW_MAX)) {
     return { error: `Data ${label} tidak valid. Gunakan jawaban teks.` }
   }
   if (kind === 'choice') return normalizeChoice(attrs, values)
@@ -80,7 +83,7 @@ function normalizeChoice(attrs, values) {
 function normalizeFlow(attrs, values) {
   const details = typeof attrs.details === 'string' ? attrs.details.split('|').map(v => v.trim()) : []
   if (details.length !== values.length || details.some(v => !v || v.length > 180)) return { error: 'Setiap tahap perlu penjelasan singkat.' }
-  return { kind: 'flow', nodes: values, details }
+  return { kind: 'flow', nodes: values.slice(0, catalog.flow.max), details: details.slice(0, catalog.flow.max) }
 }
 
 function normalizeChart(attrs, values) {
@@ -95,9 +98,9 @@ function normalizeTable(attrs, values) {
   if (typeof attrs.rows !== 'string' || attrs.rows.length > 2048) return { error: 'Data tabel belum lengkap. Gunakan jawaban teks.' }
   const rows = attrs.rows.split('|').map(v => v.trim())
   if (rows.some(v => v === '')) return { error: 'Data tabel tidak valid: baris kosong. Gunakan jawaban teks.' }
-  if (!rows.length || rows.length > 8) return { error: 'Data tabel tidak valid. Gunakan jawaban teks.' }
-  const cells = rows.map(row => row.split(';').map(c => c.trim()))
-  if (cells.some(r => r.length !== values.length || r.some(c => !c || c.length > 60))) return { error: 'Setiap baris tabel harus berpasangan dengan kolom.' }
+  if (!rows.length) return { error: 'Data tabel tidak valid. Gunakan jawaban teks.' }
+  const cells = rows.slice(0, TABLE_ROWS).map(row => row.split(';').map(c => c.trim()))
+  if (cells.some(r => r.length !== values.length || r.some(c => !c || c.length > ROW_MAX))) return { error: 'Setiap baris tabel harus berpasangan dengan kolom.' }
   return { kind: 'table', columns: values, rows: cells }
 }
 
@@ -121,11 +124,16 @@ function text(value, max) {
   return typeof value === 'string' ? value.trim().slice(0, max) : ''
 }
 
+// 60 characters is the authoring target, not a render cut: a longer row wraps instead of losing its
+// words, which is what a 1440px card showed before this. ROW_MAX is the safety bound, not a layout rule.
+const ROW_MAX = 160
+const TABLE_ROWS = 8
+
 function items(value, max) {
   if (typeof value !== 'string') return []
   return value.slice(0, 16384)
     .split('|')
-    .map((part) => part.trim().slice(0, 60))
+    .map((part) => part.trim().slice(0, ROW_MAX))
     .filter(Boolean)
     .slice(0, max)
 }
@@ -276,7 +284,7 @@ function renderTable(p) {
   const head = { padding: '9px 8px 9px 0', borderBottom: '1px solid var(--ui-stroke-secondary, var(--border))', textAlign: 'left', fontWeight: 600, whiteSpace: 'nowrap' }
   return [jsx('div', { key: 'table-wrap', style: { overflowX: 'auto', marginTop: 8 }, children: jsxs('table', { style: { minWidth: '100%', borderCollapse: 'collapse' }, children: [
     jsx('thead', { children: jsxs('tr', { children: model.columns.map((col, i) => jsx('th', { key: i, scope: 'col', style: head, children: col })) }) }),
-    jsx('tbody', { children: model.rows.map((row, ri) => jsxs('tr', { key: ri, children: row.map((cell, ci) => jsx('td', { key: ci, style: { ...line, textAlign: 'left', paddingRight: 8, whiteSpace: 'nowrap' }, children: cell })) })) }),
+    jsx('tbody', { children: model.rows.map((row, ri) => jsxs('tr', { key: ri, children: row.map((cell, ci) => jsx('td', { key: ci, style: { ...line, textAlign: 'left', paddingRight: 8, whiteSpace: 'normal', overflowWrap: 'anywhere' }, children: cell })) })) }),
   ] }) })]
 }
 
