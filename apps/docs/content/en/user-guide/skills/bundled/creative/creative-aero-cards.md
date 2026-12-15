@@ -62,7 +62,7 @@ Emit one directive line, alone in its own paragraph, with a blank line before an
 | `title` | at most 80 characters, plain words |
 | `steps` | two to eight rows joined by `\|`, each row around 60 characters |
 | row order | owner and running day range first when the plan has them: `Bagas, hari 6-7: Uji beban` |
-| what the renderer keeps | 8 steps, 6 flow nodes, 8 table rows; a row past 60 characters wraps onto a second line instead of being cut |
+| what the renderer keeps | 8 steps, 6 flow nodes, 8 table rows; a row past 60 characters wraps onto a second line instead of being cut, up to 160 characters |
 
 ## Procedure
 
@@ -79,7 +79,7 @@ Emit one directive line, alone in its own paragraph, with a blank line before an
   kena 25 ribu" is answered "gratis"). Give the exception its own row.
 - A schedule that lists only durations forces the reader to add them up; put the running day range in the row.
 - A wizard with fewer than two steps is not a card: the host shows its words as plain text instead.
-- Steps nine and later are dropped without a warning, and a row longer than 60 characters wraps instead of being cut.
+- Steps nine and later are dropped without a warning. A row past 60 characters wraps instead of being cut, but only up to 160 characters: past that the row is cut, and a flow or table value over 160 is refused.
 - Two directives on consecutive lines do not render; separate them with a blank line.
 - A malformed directive falls back to plain text, so a broken card loses the answer.
 

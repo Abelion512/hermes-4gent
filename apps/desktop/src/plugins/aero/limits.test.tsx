@@ -81,6 +81,62 @@ describe('aero card limits', () => {
     })
 
     expect(container.textContent).toContain(LONG_ROW)
+
+    const cell = [...container.querySelectorAll('td')].find(td => td.textContent === LONG_ROW)
+
+    expect(cell?.style.whiteSpace).toBe('normal')
+    expect(cell?.style.overflowWrap).toBe('anywhere')
+  })
+
+  it('still refuses a table with more than five columns', () => {
+    const container = mount({
+      kind: 'table',
+      title: 'Tabel',
+      columns: 'A|B|C|D|E|F',
+      rows: '1;2;3;4;5;6',
+    })
+
+    expect(container.textContent).not.toContain('Tabel')
+    expect(container.querySelector('table')).toBeNull()
+  })
+
+  it('drops an empty seventh flow node instead of refusing the card', () => {
+    const nodes = ['Satu', 'Dua', 'Tiga', 'Empat', 'Lima', 'Enam', '']
+    const container = mount({
+      kind: 'flow',
+      title: 'Alur',
+      nodes: nodes.join('|'),
+      details: nodes.map(n => `Rincian ${n || 'kosong'}`).join('|'),
+    })
+
+    expect(container.textContent).toContain('Enam')
+  })
+
+  it('drops an empty ninth table row instead of refusing the card', () => {
+    const rows = ['Satu', 'Dua', 'Tiga', 'Empat', 'Lima', 'Enam', 'Tujuh', 'Delapan', '']
+    const container = mount({
+      kind: 'table',
+      title: 'Tabel',
+      columns: 'Langkah|Catatan',
+      rows: rows.map(r => (r ? `${r};ok` : '')).join('|'),
+    })
+
+    expect(container.textContent).toContain('Delapan')
+  })
+
+  it('keeps the Bantu prompt inside the host 240-character limit', () => {
+    const longRow = 'X'.repeat(160)
+    const container = mount({ kind: 'wizard', title: 'Y'.repeat(80), steps: `Satu|${longRow}` })
+    const bantu = [...container.querySelectorAll('button')].find(b => b.textContent === 'Bantu')
+
+    bantu?.click()
+
+    expect(submit).toHaveBeenCalledTimes(1)
+
+    const prompt = submit.mock.calls[0]?.[1] as string
+
+    expect(prompt.length).toBeLessThanOrEqual(240)
+    expect(prompt.startsWith('Bantu: ')).toBe(true)
   })
 
   it('keeps the card and drops the nodes past six for a flow', () => {
