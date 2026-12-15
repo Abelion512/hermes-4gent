@@ -33,8 +33,21 @@ One line, alone in its own paragraph, with a blank line before and after:
 ## Writing the steps
 
 - One clause per step. An exception gets its own step; never fold it into another step's text ("Biaya gratis, kecuali di atas 5 kg kena 25 ribu" is read as "gratis").
-- When the steps are a schedule, put the running day range in the step, not only the duration: `Audit data (hari 1-2)`, `Siapkan server (hari 3-5)`. A reader who is asked "hari ke berapa domain dialihkan" otherwise has to add the durations up and gets it wrong.
+- When the steps are a schedule, start each step with the owner and the running day range, then the work: `Bagas, hari 6-7: Uji beban`. A reader who is asked "hari ke berapa domain dialihkan" otherwise has to add the durations up and gets it wrong, and a reader that is asked who owns a step drops the name when it sits at the end of a long line.
 - Keep the order the person must follow. If two steps can run in parallel, say so in the step text.
+
+## What the renderer keeps
+
+- A wizard shows at most eight steps. Steps nine and later are dropped without a warning, so a plan longer than eight steps must be split into two cards (or the tail written as prose).
+- A flow card rejects seven nodes or more and falls back to plain text; keep it to six. Its node details appear only after a click, so never hide the answer's key fact inside a detail.
+- A table card rejects nine rows or more; keep it to eight.
+- Keep each step short. A long step is clipped at the end of its row rather than wrapped, so the tail of the sentence disappears.
+
+## Rows and numbers, any card
+
+- The number and the name lead the row; details follow after a colon. A row that reads `7. Pasang integrasi pembayaran (hari 14-15) - Bagas; ikut bergeser 1 hari` loses its owner on a weaker reader.
+- One node, row or item per line. Never put two nodes on one line, and never join them with an arrow.
+- One number per cell. A cell holding `90% uap dari laut; 1.200 mm/tahun` gets the wrong number quoted back; split it into two rows or two columns with the unit and what the number measures.
 
 ## Pitfalls
 
