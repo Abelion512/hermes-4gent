@@ -15,6 +15,10 @@ on:
         description: Commit to test and build. Empty keeps the triggering commit.
         type: string
         default: ''
+      non_linux_lanes:
+        description: Also run the Windows install.ps1 protocol surface. This fork runs Linux only, so the job stays off unless a caller passes true.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -144,9 +148,10 @@ jobs:
 
   windows:
     # Linux only (owner decision). The job stays so a reconcile with upstream does not
-    # conflict; this condition is what stops it, on every event. The install.ps1 protocol
-    # surface is therefore not exercised by CI.
-    if: ${{ false }}
+    # conflict; the shared non_linux_lanes switch is what stops it, off by default and
+    # passed true by no caller. The install.ps1 protocol surface is therefore not
+    # exercised by CI.
+    if: ${{ inputs.non_linux_lanes }}
     name: install.ps1 protocol surface
     runs-on: blacksmith-2vcpu-windows-2025
     timeout-minutes: 10

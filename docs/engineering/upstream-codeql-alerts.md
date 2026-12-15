@@ -27,6 +27,62 @@ on inherited code, not on the reconciliation itself.
 | `tools/builtin/files/native.py:71` | `hermes/py/overly-permissive-file` | high | Overly permissive file permissions | `0a6a349847 refactor(files): move built-in file tools into tools/builtin/files/ (#167492)` |
 | `.github/workflows/install-e2e.yml:428` | `actions/untrusted-checkout/medium` | medium | Checkout of untrusted code in a non-privileged context | `008443b26a fix(install-e2e): sample baselines with the workflow's own picker` |
 
+## Accepted risks: `actions/untrusted-checkout`
+
+Two instances of this rule are assessed and accepted. Neither is dismissed and neither is
+marked fixed: #4322 (`.github/workflows/install-e2e.yml:428`, the inherited row above) stays
+open until upstream fixes the line introduced in `008443b26a`, and it is recorded here as a
+risk that has been assessed rather than a finding that was closed. `.github/workflows/docker.yml:123`
+(fork-side, from `f890999d4`) has no alert of its own - GitHub's analysis has never reported
+it; a full local run of the actions pack does - and is covered here for the same reason.
+
+What the rule detects: an `actions/checkout` step whose `ref` or `repository` comes from a
+workflow input, in a workflow whose trigger it treats as non-privileged. It warns that the
+caller chooses the code the job then runs.
+
+| Instance | Job that runs it | Ref it takes |
+|---|---|---|
+| `.github/workflows/install-e2e.yml:428` (#4322) | `prepare-inputs` ("Prepare <os> leg inputs") | `inputs.tested-commit \|\| inputs.commit` |
+| `.github/workflows/docker.yml:123` | `mode` | `inputs.commit` |
+
+Why neither is exploitable in this repository:
+
+- `permissions:` is `contents: read` at workflow level in both files. Neither job receives a
+  repository secret, a write scope, an environment, or the registry login (that belongs to
+  `publish` and `release-publish`, which are not these steps), and both checkouts now pass
+  `persist-credentials: false`, so the read-only workflow token is not written to `.git/config`
+  while code from the checked-out tree runs. A step that asks for the token still gets it:
+  `mode` passes `github.token` to `./.github/actions/detect-changes`, which is the same
+  read-only token every lane in this repository runs with.
+- The ref is gated before any job uses it, though not by one gate for every route.
+  `install-e2e.yml`'s `pick-releases` job runs "Check the dispatched commit" and refuses a
+  commit that is not on the default branch or named by a release or claim tag, plus "Check the
+  test overlay", which refuses a `tested-commit` overlay that changes anything outside
+  `tests/`; every job that checks the commit out needs `pick-releases`. That dispatched-commit
+  check runs only for a manual dispatch (`inputs.commit != '' && inputs.release != true`): a
+  stable-release or canary call passes `release: true` and rests on the caller's admission
+  instead. `pick-releases` also checks the candidate out itself, sparse and unexecuted, before
+  either check runs. `docker.yml`'s `commit` input is passed by `stable-release.yml` after its
+  `admit` job resolves and verifies the release commit.
+- Neither ref is a free-form branch name: `install-e2e.yml` takes a commit or a tests-only
+  overlay of it, and `docker.yml` takes a release commit.
+- On `pull_request` and `push`, `docker.yml` defines no inputs, so the `ref` at line 123 is
+  empty and the step checks out the event's own ref: the PR merge commit or the pushed
+  commit. Every `pull_request` lane in this repository does the same, with the same read-only
+  token, and the local action it runs afterwards (`./.github/actions/detect-changes`) is
+  repository code under review.
+
+Why the finding is not patched instead:
+
+- The inherited instance belongs upstream, per the table above (`008443b26a`).
+- The fork-side `docker.yml` line follows the contract every lane here follows: every checkout
+  is told which commit to test (`tests/ci/test_stable_release_commit_threading.py`). Dropping
+  the input-named ref breaks that contract, and naming a checkout fork instead of
+  `actions/checkout` would only hide the pattern from the rule while leaving the job exactly
+  as privileged. Both were rejected. #4322 therefore stays open on purpose until upstream
+  fixes the line introduced in `008443b26a`; this section is the record of the assessed risk,
+  not a closure.
+
 ## SonarCloud (31 alerts: 18 high, 3 medium, 10 low)
 
 | Where | Rule | Severity | Finding | Upstream commit that carries it |
