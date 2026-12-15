@@ -53,8 +53,12 @@ export function HermesStatusStrip({ className }: HermesStatusStripProps) {
 
   useEffect(() => {
     let cancelled = false
+    // Wrapped in a resolved promise: hermesApi throws synchronously when the host bridge is
+    // absent (a browser tab before the bridge mounts, and every test that renders this view), and
+    // that throw must land in the catch rather than escape the effect and blank the chat.
     const load = () => {
-      void getHostMetrics()
+      void Promise.resolve()
+        .then(() => getHostMetrics())
         .then((next) => {
           if (!cancelled) {
             setHost(next)

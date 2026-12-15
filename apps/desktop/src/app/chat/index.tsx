@@ -777,7 +777,7 @@ const ChatViewContent = memo(function ChatViewContent({
         </div>
         {/* Docked composers overlay their pane; the shared float escapes pane
             clipping through a stable portal host without remounting its editor. */}
-        {showChatBar && (
+        {showChatBar && (<>
           <FloatingComposerSurface>
             <Suspense fallback={<ChatBarFallback />}>
               <ChatBar
@@ -814,11 +814,7 @@ const ChatViewContent = memo(function ChatViewContent({
               />
             </Suspense>
           </FloatingComposerSurface>
-        )}
-        {/* Host numbers, the model this chat runs and the tokens it has spent: the same
-            status line a terminal puts under its prompt, kept below the composer so it never
-            competes with the transcript for width. */}
-        {showChatBar && <HermesStatusStrip />}
+          <HermesStatusStrip /></>)}
       </ChatRuntimeBoundary>
     </div>
   )
