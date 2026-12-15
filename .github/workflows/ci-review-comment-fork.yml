@@ -28,6 +28,10 @@ name: CI review comment (fork)
 # * ``workflow_dispatch`` checks out the ref it was dispatched on, so it is
 #   limited to the default branch (``github.ref_name``). It exists for a
 #   backfill of a specific run, not for trying a branch out.
+#
+# The PR comes from the run payload. When the pull request merged before this
+# run started, the payload no longer names it, so the resolve step asks the
+# commit which PR it belongs to.
 
 on:
   workflow_run:
@@ -129,6 +133,20 @@ jobs:
           conclusion=$(jq -r '.conclusion // ""' "$meta")
           head_repo=$(jq -r '.head_repository.full_name // ""' "$meta")
           run_pr=$(jq -r '.pull_requests[0].number // empty' "$meta")
+          if [ -z "$run_pr" ]; then
+            # A merged (or closed) pull request drops out of the run payload, so a
+            # run whose PR merged before this workflow started would skip forever.
+            # The head branch still names it; newest PR first, because one branch
+            # can have opened more than one over time. (commits/{sha}/pulls is not
+            # enough: it answers [] once the merge commit is the PR's head.)
+            head_branch=$(jq -r '.head_branch // empty' "$meta")
+            head_owner=$(jq -r '.head_repository.full_name // ""' "$meta" | cut -d/ -f1)
+            if [ -n "$head_branch" ] && [ -n "$head_owner" ]; then
+              run_pr=$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" \
+                -f state=all -f head="$head_owner:$head_branch" \
+                --jq 'sort_by(.number)|last|.number // empty' 2>/dev/null || true)
+            fi
+          fi
           skip() {
             echo "::notice::Not commenting: $1"
             echo "report=false" >> "$GITHUB_OUTPUT"
