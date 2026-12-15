@@ -391,3 +391,116 @@ def test_the_os_matrix_still_carries_upstreams_non_linux_entries():
     labels = [label.lower() for _f, _n, found in os_matrix for label in found]
     assert any("macos" in label for label in labels), labels
     assert any("windows" in label for label in labels), labels
+
+
+# ---------------------------------------------------------------------------
+# Repo-wide sweep: every workflow file, not only the lanes ci.yaml reaches.
+#
+# The ci-lane guard above covers what a pull request starts. These tests cover
+# the rest of .github/workflows, so a non-Linux job cannot appear in a release,
+# dispatch or standalone workflow either without either a stop condition or an
+# entry here that says what it ships.
+# ---------------------------------------------------------------------------
+
+#: Non-Linux jobs that stay on purpose, with the deliverable each one produces or
+#: verifies. Gating one of these would leave the release gate with nothing to
+#: ship for that platform, so they run when their own workflow asks for them.
+#: The sweep below fails on any other non-Linux job, which is what keeps this
+#: list from silently growing: a new one has to be argued for here.
+_FUNCTIONAL_NON_LINUX_JOBS = {
+    ("bootstrap-installer-build.yml", "windows-x64"): "builds and signs Hermes-Setup.exe (Windows x64)",
+    ("bootstrap-installer-build.yml", "macos-arm64"): "builds, signs and notarizes Hermes-Setup.dmg (macOS arm64)",
+    ("desktop-bundle-smoke.yml", "smoke"): "installs and chats with the bundle on the platform that built it",
+    ("desktop-bundled-release.yml", "stage-commit-win32-x64"): "stages the Windows x64 bundle built from a commit",
+    ("desktop-bundled-release.yml", "stage-commit-win32-arm64"): "stages the Windows arm64 bundle built from a commit",
+    ("desktop-bundled-release.yml", "stage-commit-darwin-arm64"): "stages the macOS arm64 bundle built from a commit",
+    ("desktop-bundled-release.yml", "assemble-win32-bundle"): "assembles the Windows installer bundle",
+    ("desktop-deps-warm.yml", "warm"): "warms the win32-arm64 dependency cache; its condition limits it to the upstream repo, so this fork never starts it",
+    ("desktop-release-publish.yml", "stable-store"): "publishes the Windows build to the Microsoft Store",
+    ("desktop-release-win32-bundle.yml", "assemble-win32-bundle"): "assembles the Windows installer bundle for a release",
+    ("install-e2e-macos-bundled.yml", "bundled-e2e"): "installs the packaged macOS app and runs its E2E",
+    ("install-e2e-macos-run.yml", "gui-e2e"): "drives the macOS desktop installer GUI E2E",
+    ("install-e2e-windows-bundled.yml", "bundled-e2e"): "installs the packaged Windows app and runs its E2E",
+    ("install-e2e-windows-run.yml", "e2e"): "drives the Windows installer E2E",
+    ("install-e2e.yml", "prepare-inputs"): "prepares each install-E2E leg's inputs (ffmpeg, ripgrep, the platform asset) on that leg's own platform",
+    ("windows-bundle-sdk.yml", "windows-bundle-tools"): "builds the cold Windows bundle SDK; its condition keeps it off pull requests",
+    ("windows-desktop-attach-e2e.yml", "attach"): "attaches a real Windows desktop and runs the attach E2E; its condition keeps it off push",
+    ("windows-install-update-e2e.yml", "install-update"): "the Windows install/update acceptance path; the ci-lane guard already holds it to manual dispatch",
+    ("windows-venv-e2e.yml", "venv-holder-e2e"): "holds a Windows venv to prove the venv path; its condition keeps it off push",
+}
+
+
+def _repo_wide_jobs():
+    for filename in _all_workflow_files():
+        for name, job in (_load(filename).get("jobs") or {}).items():
+            yield filename, name, job or {}
+
+
+def test_every_non_linux_job_repo_wide_is_stopped_or_functional():
+    """No workflow may start a macOS or Windows runner without a stop or a reason here."""
+    offenders = []
+    seen = 0
+    for filename, name, job in _repo_wide_jobs():
+        if not _job_runs_non_linux(job):
+            continue
+        seen += 1
+        if _is_stopped(job) or (filename, name) in _FUNCTIONAL_NON_LINUX_JOBS:
+            continue
+        offenders.append(
+            f"{filename}:{name} (runs-on: {_runs_on(job)}, if: {_condition(job) or '<none>'})"
+        )
+    assert seen >= 20, f"the sweep found only {seen} non-Linux jobs; it would be vacuous"
+    assert offenders == [], (
+        "these jobs can start a macOS/Windows runner with no stop condition and no "
+        "entry in _FUNCTIONAL_NON_LINUX_JOBS: " + "; ".join(offenders)
+    )
+
+
+def test_the_functional_non_linux_allowlist_is_current():
+    """Each entry still names a live, ungated, non-Linux job, and says what it ships."""
+    jobs = {(filename, name): job for filename, name, job in _repo_wide_jobs()}
+    for key, reason in _FUNCTIONAL_NON_LINUX_JOBS.items():
+        assert key in jobs, f"allowlisted {key[0]}:{key[1]} no longer exists; drop the entry"
+        job = jobs[key]
+        assert _job_runs_non_linux(job), f"{key[0]}:{key[1]} no longer runs non-Linux; drop the entry"
+        assert not _is_stopped(job), f"{key[0]}:{key[1]} is now gated; drop the allowlist entry"
+        assert len(reason.split()) >= 4, f"{key[0]}:{key[1]} needs a reason, not a label"
+
+
+def test_every_non_linux_target_leg_is_gated():
+    """CodeQL's shipped-target Rust scans run on Linux runners but analyse macOS/Windows
+    code, so the runner sweep above cannot see them. They are the same hazard: an
+    ungated reconcile would start them on every pull request."""
+    offenders = []
+    seen = 0
+    for filename, name, job in _repo_wide_jobs():
+        matrix = _matrix(job)
+        if not isinstance(matrix, dict):
+            continue
+        for entry in matrix.get("include") or []:
+            if not isinstance(entry, dict):
+                continue
+            target = str(entry.get("rust-target") or "")
+            if not _is_non_linux(target):
+                continue
+            seen += 1
+            if not _is_stopped(job):
+                offenders.append(f"{filename}:{name} ({target}, if: {_condition(job) or '<none>'})")
+    assert seen, "no non-Linux rust-target leg found; the CodeQL gate would go untested"
+    assert offenders == [], (
+        "these scans analyse macOS/Windows code with no stop condition: " + "; ".join(offenders)
+    )
+
+
+def test_every_declaring_workflow_defaults_the_switch_off_repo_wide():
+    """The switch is off everywhere it is declared, including workflows outside the ci lanes."""
+    declaring = [
+        filename
+        for filename in _all_workflow_files()
+        if SWITCH in _workflow_call_inputs(_load(filename))
+    ]
+    assert declaring, f"no workflow declares the {SWITCH} input"
+    for filename in declaring:
+        spec = _workflow_call_inputs(_load(filename))[SWITCH] or {}
+        assert str(spec.get("type")) == "boolean", (filename, spec)
+        assert _literal_bool(spec.get("default")) == "false", (filename, spec)
