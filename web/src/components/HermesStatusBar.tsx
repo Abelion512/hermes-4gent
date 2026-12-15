@@ -16,6 +16,16 @@ import { formatMegabytes, formatTokenCount, getHostMetrics, type HostMetricsResp
  * number for five seconds.
  */
 const HOST_POLL_MS = 5_000;
+
+const DEFAULT_LABELS = {
+  ariaLabel: "Hermes status",
+  ram: "RAM",
+  temp: "TEMP",
+  load: "LOAD",
+  model: "MODEL",
+  tokens: "TOKENS",
+  unavailable: "—"
+};
 const SESSION_POLL_MS = 10_000;
 
 export interface HermesStatusBarProps {
@@ -30,8 +40,12 @@ export function HermesStatusBar({ sessionId }: HermesStatusBarProps) {
 
   useEffect(() => {
     let cancelled = false;
+    // The call is wrapped in a resolved promise so a module-level throw (a host page whose
+    // `@/lib/api` is replaced wholesale, as the chat tests do) lands in the catch instead of
+    // escaping the effect and taking the whole chat view down.
     const load = () => {
-      getHostMetrics()
+      Promise.resolve()
+        .then(() => getHostMetrics())
         .then((next) => {
           if (!cancelled) setHost(next);
         })
@@ -67,7 +81,9 @@ export function HermesStatusBar({ sessionId }: HermesStatusBarProps) {
     };
   }, [sessionId]);
 
-  const labels = t.statusBar;
+  // A test or an older provider can render this without the statusBar keys; the labels are
+  // technical tokens, so fall back instead of taking the whole chat view down.
+  const labels = { ...DEFAULT_LABELS, ...(t.statusBar ?? {}) };
   const empty = labels.unavailable;
   const memory = host?.memory;
   const used = formatMegabytes(memory?.used_mb);

@@ -1880,9 +1880,7 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
             aria-label="Chat terminal"
             className="hermes-chat-xterm-host min-h-0 min-w-0 flex-1"
           />
-
           <HermesStatusBar sessionId={resumeParam} />
-
           {showReconnectOverlay && (
             <div className="absolute inset-x-3 top-3 z-20 flex justify-center sm:inset-x-auto sm:right-3 sm:justify-end">
               <div className="flex max-w-[min(28rem,calc(100vw-3rem))] flex-col items-start gap-2 border border-warning/60 bg-black/80 px-3 py-2 text-xs text-warning shadow-lg">
@@ -2042,7 +2040,6 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
     </div>
   );
 }
-
 declare global {
   interface Window {
     __HERMES_SESSION_TOKEN__?: string;
