@@ -170,7 +170,7 @@ def read_python_declaration(plugin_dir: Path) -> PythonDeclaration:
     if native is None:
         portable = plugin_dir / "plugin.json"
         try:
-            portable.lstat()  # codeql[py/path-injection] codeql[hermes/py/path-injection]
+            portable.lstat()
         except FileNotFoundError:
             pass
         else:
@@ -182,7 +182,7 @@ def read_python_declaration(plugin_dir: Path) -> PythonDeclaration:
     project = plugin_dir / "pyproject.toml"
     try:
         text = (
-            project.read_text(encoding="utf-8-sig")  # codeql[py/path-injection] codeql[hermes/py/path-injection]
+            project.read_text(encoding="utf-8-sig")
             if project.resolve().is_relative_to(root)
             else None
         )
