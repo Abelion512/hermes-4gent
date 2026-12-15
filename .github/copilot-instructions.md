@@ -12,8 +12,9 @@ Every PR title is a Conventional Commit:
   `chore`, `revert`.
 - `scope` is optional, lowercase, and names the area the diff actually touches: `gateway`,
   `desktop`, `webapp`, `cli`, `cron`, `tools`, `ci`, `docs`, and so on.
-- `subject` is lowercase, imperative, has no trailing period, and says what changed in one
-  line. Keep the whole title under 72 characters.
+- `subject` is imperative, has no trailing period, and says what changed in one line. Write
+  it in lowercase except for names that are spelled with capitals: `Copilot`, `GitHub`,
+  `WhatsApp`, `macOS`, `Python`. Keep the whole title under 72 characters.
 
 Take the type from the change, not from the branch name:
 
@@ -21,12 +22,18 @@ Take the type from the change, not from the branch name:
 |---|---|
 | adds behaviour a user can see | `feat` |
 | fixes broken behaviour | `fix` |
-| only docs or markdown | `docs` |
+| only docs or markdown outside `.github/` | `docs` |
 | only tests | `test` |
-| only `.github/` or `.circleci/` | `ci` |
+| only `.github/` or `.circleci/`, including the markdown there | `ci` |
 | only dependency manifests and lockfiles | `chore` |
 | restructures code with no behaviour change | `refactor` |
-| changes performance only | `perf` |
+| only formatting, no behaviour change | `style` |
+| only the build system or build scripts | `build` |
+| reverts an earlier commit | `revert` |
+
+A markdown-only change inside `.github/` is `ci`, not `docs`: that file is workflow
+configuration, not documentation. The `.github/` row wins over the docs row whenever both
+match.
 
 Do not:
 
@@ -39,11 +46,16 @@ Do not:
 If a change spans unrelated things, split the PR instead of writing a title that covers
 none of them.
 
-A PR that imports upstream (head branch is upstream's `main`) is titled:
+A PR that imports upstream, meaning its head branch lives on one of his own forks
+(`Abelion512` or `belbelion`), is titled:
 
 ```
 chore: merge upstream <branch> into <base>
+chore: merge upstream <branch>            # when the branch and the base have the same name
 ```
+
+A PR whose head branch is on someone else's fork is that person's contribution: keep their
+title, never rewrite it to the upstream form.
 
 ## Pull request body
 
@@ -57,8 +69,9 @@ Fill the repository template and keep the sections that apply.
 - **Type of Change**: tick exactly one box.
 - **Changes Made**: one line per area, with file paths and the reason. Not a diff dump.
 - **How to Test**: the commands you ran and their result, and plainly what you did not cover.
-- **How it works**: one real image (screenshot or diagram). Never a Mermaid block; GitHub
-  does not render it in comments.
+- **How it works**: one real image (screenshot or diagram). Never paste a Mermaid block,
+  even though GitHub can render one: attach the rendered image and keep the editable source
+  in the repo next to it.
 - **Checklist**: tick only what you actually did.
 
 Never claim a check you did not run, and never describe behaviour the diff does not have.
