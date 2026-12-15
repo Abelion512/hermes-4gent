@@ -12,6 +12,8 @@ import json
 import logging
 from typing import Any, Optional
 
+from gateway.platforms.helpers import hash_for_log
+
 logger = logging.getLogger("gateway.run")
 
 LOOP_TICK_METADATA = "loop_tick_id"
@@ -64,5 +66,5 @@ async def loop_tick_is_current(runner: Any, event: Any, session_id: str) -> bool
     if await runner._run_in_executor_with_context(owned):
         return True
     if not paused:
-        logger.info("Dropping a /loop tick whose loop was stopped or replaced before it ran (%s)", tick)
+        logger.info("Dropping a /loop tick whose loop was stopped or replaced before it ran (%s)", hash_for_log(tick))
     return False
