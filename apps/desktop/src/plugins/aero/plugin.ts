@@ -23,9 +23,9 @@ import { visualCardRenderer, visualCardsRenderer } from './visual-card.mjs'
 /** A wizard with fewer steps than this is not a card, it is a broken one. */
 const MIN_WIZARD_STEPS = 2
 
-/** Mirrors the baseline: `kind` is trimmed, and rows fall back from `steps` to `items`. */
+/** Mirrors the baseline: `kind` is trimmed, an absent kind means wizard, and rows fall back to `items`. */
 const kindOf = (attrs: Readonly<Record<string, string>>): string =>
-  typeof attrs.kind === 'string' ? attrs.kind.trim() : ''
+  typeof attrs.kind === 'string' && attrs.kind.trim() ? attrs.kind.trim() : 'wizard'
 
 const rowsOf = (attrs: Readonly<Record<string, string>>): string[] =>
   (attrs.steps || attrs.items || '')

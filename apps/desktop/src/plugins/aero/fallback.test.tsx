@@ -106,6 +106,12 @@ describe('aero wizard fallback', () => {
     expect([...items.querySelectorAll('button')].some(b => b.textContent === 'Bantu')).toBe(true)
   })
 
+  it('treats an absent kind as a wizard, as the baseline does', () => {
+    const container = mount({ title: 'Rencana', steps: 'Satu' })
+
+    expect(container.querySelector('[data-aero-fallback="wizard"]')).toBeTruthy()
+  })
+
   it('leaves other kinds alone', () => {
     const container = mount({ kind: 'status', title: 'Gate', items: 'Tes:lulus' })
 

@@ -1,7 +1,7 @@
 ---
 name: aero-cards
 description: Render a plan or checklist as a native Aero card.
-version: 0.1.0
+version: 0.2.0
 author: Abelion
 license: MIT
 platforms: [linux, macos, windows]
@@ -11,47 +11,62 @@ metadata:
     category: creative
 ---
 
-# Aero cards
+# Aero Cards Skill
+
+Turns a plain-language request for a plan or checklist into one native Aero wizard card, so the person reads
+an ordered list instead of a paragraph and never types the directive themselves. It writes one card kind only
+(wizard); it does not add new kinds, render anything itself, or act on the person's behalf.
 
 ## When to Use
 
-The person asks in plain language for a procedure, a plan, a checklist or "next steps" ("bikin rencana", "langkah-langkah", "mulai dari mana"), and the answer is an ordered list of two to six steps. They never type the directive themselves; you pick the card.
+The person asks in plain language for a procedure, a plan, a checklist or "next steps" ("bikin rencana",
+"langkah-langkah", "mulai dari mana"), and the answer is an ordered list of two to eight steps.
 
-Counter-triggers: a single fact, an explanation, or anything that is not an ordered list of steps stays prose. If the steps cannot be said in two to six short items, answer in prose.
+Counter-triggers: a single fact, an explanation, or anything that is not an ordered list of steps stays prose.
+If the steps cannot be said in two to eight short rows, answer in prose or split the plan into two cards.
 
-## Emit one directive
+## Prerequisites
 
-One line, alone in its own paragraph, with a blank line before and after:
+The surface must be one that renders Aero cards (the Hermes desktop with the Aero plugin loaded). Without the
+renderer the directive shows as text, so answer in prose instead. Nothing else is needed: no key, no network.
+
+## How to Run
+
+Emit one directive line, alone in its own paragraph, with a blank line before and after:
 
 ::ui{version="1" id="next-steps" kind="wizard" title="Next steps" steps="Review the draft|Pick one option|Confirm the result"}
 
-- `id` is a lowercase slug, unique per card in the conversation.
-- `title` is at most 80 characters of plain words.
-- `steps` holds two to six items joined by `|`. No `|`, `"`, `{`, `}` or newline inside an item; keep each item under about 80 characters.
-- Say the answer in one short sentence before the card. Never explain the syntax to the person.
+## Quick Reference
 
-## Writing the steps
+| Field | Rule |
+|---|---|
+| `version` | always `1` |
+| `id` | lowercase slug, unique per card in the conversation |
+| `title` | at most 80 characters, plain words |
+| `steps` | two to eight rows joined by `\|`, each row at most 60 characters |
+| row order | owner and running day range first when the plan has them: `Bagas, hari 6-7: Uji beban` |
+| what the renderer keeps | 8 steps, 6 flow nodes, 8 table rows; a long row is cut at 60 characters, not wrapped |
 
-- One clause per step. An exception gets its own step; never fold it into another step's text ("Biaya gratis, kecuali di atas 5 kg kena 25 ribu" is read as "gratis").
-- When the steps are a schedule, start each step with the owner and the running day range, then the work: `Bagas, hari 6-7: Uji beban`. A reader who is asked "hari ke berapa domain dialihkan" otherwise has to add the durations up and gets it wrong, and a reader that is asked who owns a step drops the name when it sits at the end of a long line.
-- Keep the order the person must follow. If two steps can run in parallel, say so in the step text.
+## Procedure
 
-## What the renderer keeps
-
-- A wizard shows at most eight steps. Steps nine and later are dropped without a warning, so a plan longer than eight steps must be split into two cards (or the tail written as prose).
-- A flow card rejects seven nodes or more and falls back to plain text; keep it to six. Its node details appear only after a click, so never hide the answer's key fact inside a detail.
-- A table card rejects nine rows or more; keep it to eight.
-- Keep each step short. A long step is clipped at the end of its row rather than wrapped, so the tail of the sentence disappears.
-
-## Rows and numbers, any card
-
-- The number and the name lead the row; details follow after a colon. A row that reads `7. Pasang integrasi pembayaran (hari 14-15) - Bagas; ikut bergeser 1 hari` loses its owner on a weaker reader.
-- One node, row or item per line. Never put two nodes on one line, and never join them with an arrow.
-- One number per cell. A cell holding `90% uap dari laut; 1.200 mm/tahun` gets the wrong number quoted back; split it into two rows or two columns with the unit and what the number measures.
+1. Decide whether the answer is an ordered list of two to eight steps. If not, answer in prose and stop.
+2. Write the rows: one clause per row, the owner and day range first when they exist, no `|`, `"`, `{`, `}` or
+   newline inside a row, and keep every row under 60 characters.
+3. Say the answer in one short sentence, then emit the directive on its own line.
+4. Never explain the syntax to the person, and never claim the steps were completed.
 
 ## Pitfalls
 
+- An exception folded into another row is read as the row's first word ("Biaya gratis, kecuali di atas 5 kg
+  kena 25 ribu" is answered "gratis"). Give the exception its own row.
+- A schedule that lists only durations forces the reader to add them up; put the running day range in the row.
+- A wizard with fewer than two steps is not a card: the host shows its words as plain text instead.
+- Steps nine and later are dropped without a warning, and a row longer than 60 characters is cut mid-sentence.
 - Two directives on consecutive lines do not render; separate them with a blank line.
-- A wizard with fewer than two steps is not a card. The host shows its words as plain text instead, so a one-step wizard loses the card and gains nothing.
-- A malformed or incomplete directive falls back to plain text, so a broken card loses the answer. If the attributes will not fit the limits, answer in prose.
-- The card only displays the steps; the person still acts. Never say the steps were completed.
+- A malformed directive falls back to plain text, so a broken card loses the answer.
+
+## Verification
+
+The card rendered when the transcript shows a numbered list with its own progress counter and the row controls.
+If the transcript shows the sentence alone, the directive did not render: check the two-step minimum, the row
+count and the 60-character row limit, then answer in prose rather than retrying blindly.
