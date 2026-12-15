@@ -1,0 +1,124 @@
+name: CI review comment (fork)
+
+# The review comment for this fork.
+#
+# ``ci-review-comment.yml`` is upstream's copy: its job checks
+# ``github.repository == 'NousResearch/hermes-agent'``, so this fork never gets
+# the comment. The comment is where the per-PR cache numbers land. ``ci.yaml``
+# already collects them: ``scripts/ci/timings_report.py`` parses the
+# actions/cache lines of every job log, uploads ``review-status-ci-timings``
+# with a "CI caches" section (hits / attempts, MiB restored, not restored), and
+# ``check_ci_budgets.py`` uploads ``review-status-ci-budgets``. The poller reads
+# those artifacts back out. Nothing in ``ci.yaml`` changes here; this file only
+# runs the existing poller (``scripts/ci/live_comment.py``) against this
+# repository.
+#
+# Trigger: ``workflow_run`` of ``CI``, ``types: [completed]``, not upstream's
+# ``in_progress``. The poller sleeps on a runner for as long as CI runs, which
+# is ~40 minutes per push here. Waiting for the completion instead costs one
+# short run per CI run, and the numbers are final when the comment appears.
+# Change the type to ``in_progress`` if the live updates are worth that.
+#
+# ``workflow_run`` always reads this file and the scripts it checks out from the
+# default branch, never from the PR head, so a PR cannot edit the job that
+# comments on it. ``workflow_dispatch`` exists for a backfill, or to report on a
+# run before this file reaches the default branch; it checks out the ref it was
+# dispatched on, so dispatch it from the default branch once this is merged.
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: CI run ID to report on
+        required: true
+      pr_number:
+        description: PR number to comment on
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: write
+
+# One poller per PR branch. A newer CI run cancels the poller of the run that
+# GitHub superseded. A dispatch has no workflow_run payload, so it groups on its
+# own ref.
+concurrency:
+  group: ci-review-comment-fork-${{ github.event.workflow_run.head_repository.full_name || github.repository }}-${{ github.event.workflow_run.head_branch || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  comment:
+    name: CI review comment
+    # Fork PRs get no comment: the write token is not available for them, and
+    # their ``pull_requests`` payload is empty. A cancelled run has no verdict
+    # worth commenting on; its successor reports instead.
+    if: >-
+      github.repository == 'Abelion512/hermes-4gent' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.conclusion != 'cancelled' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout the trusted ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.repository.default_branch || github.ref }}
+          persist-credentials: false
+
+      - name: Resolve the run and its commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PAYLOAD_RUN_ID: ${{ github.event.workflow_run.id }}
+          INPUT_RUN_ID: ${{ inputs.run_id }}
+          INPUT_PR_NUMBER: ${{ inputs.pr_number }}
+        run: |
+          run_id="$PAYLOAD_RUN_ID"
+          if [ "$EVENT_NAME" = workflow_dispatch ]; then run_id="$INPUT_RUN_ID"; fi
+          if [ -z "$run_id" ]; then
+            echo "No CI run to report on." >&2
+            exit 1
+          fi
+          # A dispatch payload carries no run metadata; read it once from the API.
+          meta="$RUNNER_TEMP/ci-run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" > "$meta"
+          pr_number="$INPUT_PR_NUMBER"
+          if [ -z "$pr_number" ]; then
+            pr_number=$(jq -r '.pull_requests[0].number // empty' "$meta")
+          fi
+          if [ -z "$pr_number" ]; then
+            echo "Run $run_id has no pull request — nothing to comment on." >&2
+            exit 1
+          fi
+          {
+            echo "CI_RUN_ID=$run_id"
+            echo "PR_NUMBER=$pr_number"
+            echo "RUN_URL=$(jq -r '.html_url' "$meta")"
+            echo "COMMIT_SHA=$(jq -r '.head_sha' "$meta")"
+            echo "COMMIT_MESSAGE=$(jq -r '.head_commit.message | split("\n")[0]' "$meta")"
+          } >> "$GITHUB_ENV"
+
+      - name: Run the review comment poller
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # The run to report on — never this run. The name must not be
+          # GITHUB_RUN_ID: the runner sets the GITHUB_* defaults itself and
+          # ignores an env: override, so that name would resolve to this run,
+          # which stays in_progress for as long as the poller runs.
+          # CI_RUN_ID comes from the step above through $GITHUB_ENV.
+          #
+          # Sibling runs for the same commit that the comment also covers, one
+          # workflow name per line (a name can contain a comma). The poller
+          # resolves each name to its runs through the API.
+          WATCH_WORKFLOWS: |
+            Docker Build, Test, and Publish
+        run: |
+          python3 -u scripts/ci/live_comment.py \
+            --interval 15 \
+            --timeout 900
