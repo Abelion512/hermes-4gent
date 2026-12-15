@@ -60,10 +60,7 @@ export function HermesStatusBar({ sessionId }: HermesStatusBarProps) {
   }, []);
 
   useEffect(() => {
-    if (!sessionId) {
-      setSession(null);
-      return;
-    }
+    if (!sessionId) return;
     let cancelled = false;
     const load = () => {
       api
@@ -91,11 +88,14 @@ export function HermesStatusBar({ sessionId }: HermesStatusBarProps) {
   const ram = used ? (total ? `${used}/${total}` : used) : empty;
   const temp = typeof host?.cpu_temp_c === "number" ? `${Math.round(host.cpu_temp_c)}°C` : empty;
   const loadOne = typeof host?.load.one === "number" ? host.load.one.toFixed(2) : empty;
-  const model = session?.model?.trim() || empty;
+  // A fetch for a session the page has since left is not this chat's model: only a row that names
+  // the current session counts, so nothing has to be cleared from inside the effect.
+  const current = sessionId && session?.id === sessionId ? session : null;
+  const model = current?.model?.trim() || empty;
   // No session yet (fresh install, or a chat that never started): both slots stay empty rather
   // than claiming a model and a token count the session does not have.
-  const tokens = session
-    ? formatTokenCount((session.input_tokens ?? 0) + (session.output_tokens ?? 0)) ?? empty
+  const tokens = current
+    ? formatTokenCount((current.input_tokens ?? 0) + (current.output_tokens ?? 0)) ?? empty
     : empty;
 
   const items: Array<{ label: string; value: string; title?: string }> = [
