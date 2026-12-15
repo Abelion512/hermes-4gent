@@ -166,9 +166,9 @@ describe('restoring the images of an edited prompt', () => {
 
     composer().actions.appendText('x')
     await pasted
-    await flush()
 
-    expect(composer().state.input).toMatch(/^\[\[ .*12 lines.* \]\]x$/s)
+    // state.input is render-derived: on a loaded CI host the commit can lag past one flush.
+    await vi.waitFor(() => expect(composer().state.input).toMatch(/^\[\[ .*12 lines.* \]\]x$/s), { timeout: 4_000 })
   })
 
   it('typing on after Enter keeps the restore going: every image lands after the typed text', async () => {
