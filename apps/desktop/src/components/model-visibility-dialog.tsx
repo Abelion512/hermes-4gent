@@ -34,6 +34,7 @@ import {
   withCustomModels
 } from '@/store/custom-models'
 import {
+  $knownModels,
   $visibleModels,
   collapseModelFamilies,
   effectiveVisibleKeys,
@@ -108,6 +109,7 @@ export function ModelVisibilityDialog({
   const [activeKey, setActiveKey] = useState<null | string>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const stored = useStore($visibleModels)
+  const knownModels = useStore($knownModels)
   const collapsedProviders = useStore($collapsedProviders)
   const customModels = useStore($customModels)
   const composerModel = useStore($currentModel)
@@ -131,7 +133,9 @@ export function ModelVisibilityDialog({
 
   useEffect(() => seedKnownModels(providers), [providers])
 
-  const visible = useMemo(() => effectiveVisibleKeys(stored, providers), [stored, providers])
+  // `knownModels` is an input, not a detail: adoption (seedKnownModels) can
+  // flip which defaults resolve visible without stored/providers changing.
+  const visible = useMemo(() => effectiveVisibleKeys(stored, providers, knownModels), [stored, providers, knownModels])
 
   // `isPending` is the first load only; a cached catalog paints at once and
   // refreshes behind the list (react-query keeps the previous data).
@@ -238,8 +242,16 @@ export function ModelVisibilityDialog({
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const inSearch = event.target instanceof HTMLInputElement
+    // Arrows/Home/End steer the list only from the search field or inside the
+    // list itself; from the footer or close button the focused control keeps
+    // its keys. (Escape stays dialog-wide below.)
+    const inList = event.target instanceof Element && Boolean(listRef.current?.contains(event.target))
 
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (!inSearch && !inList) {
+        return
+      }
+
       event.preventDefault()
       step(event.key === 'ArrowDown' ? 1 : -1)
 
@@ -249,7 +261,7 @@ export function ModelVisibilityDialog({
     if (event.key === 'Home' || event.key === 'End') {
       // Home/End reach the list from the search field. A typed query keeps the caret's own
       // Home/End, so editing a long search still works.
-      if (inSearch && search) {
+      if ((!inSearch && !inList) || (inSearch && search)) {
         return
       }
 
@@ -348,7 +360,6 @@ export function ModelVisibilityDialog({
           <div className="flex items-center gap-1.5 px-3 py-1.5">
             <Search className="pointer-events-none size-3.5 shrink-0 text-muted-foreground/70" />
             <input
-              aria-activedescendant={activeKey ?? undefined}
               aria-label={copy.search}
               autoFocus
               className="h-5 w-full bg-transparent text-xs text-foreground placeholder:text-(--ui-text-tertiary)"
@@ -362,15 +373,16 @@ export function ModelVisibilityDialog({
             </span>
           </div>
 
+          {refreshFailed ? (
+            <div className="flex items-center justify-between gap-2 px-3 pb-1 pt-2" role="alert">
+              <span className="min-w-0 truncate text-xs text-destructive">{copy.refreshFailed}</span>
+              <Button onClick={() => void modelOptions.refetch()} size="xs" type="button" variant="text">
+                {t.common.retry}
+              </Button>
+            </div>
+          ) : null}
+
           <div className="max-h-[55vh] overflow-y-auto pb-1" ref={listRef}>
-            {refreshFailed ? (
-              <div className="flex items-center justify-between gap-2 px-3 pb-1 pt-2" role="alert">
-                <span className="min-w-0 truncate text-xs text-destructive">{copy.loadFailed}</span>
-                <Button onClick={() => void modelOptions.refetch()} size="xs" type="button" variant="text">
-                  {t.common.retry}
-                </Button>
-              </div>
-            ) : null}
             {loading ? (
               <div className="px-3 py-5 text-center">
                 <GlyphSpinner className="mx-auto text-sm" />
@@ -441,7 +453,6 @@ export function ModelVisibilityDialog({
                                 'group flex min-h-11 cursor-pointer items-center gap-2 px-3 py-1 text-xs hover:bg-(--ui-control-active-background) sm:min-h-0',
                                 active && 'bg-(--ui-control-active-background)'
                               )}
-                              id={key}
                               key={key}
                               onClick={() => setActiveKey(key)}
                               {...(active ? { [ACTIVE_ROW]: '' } : {})}

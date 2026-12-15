@@ -109,6 +109,11 @@ describe('Edit Models reset', () => {
     })
     $customModels.set([{ model: 'acme/model-x', provider: 'openrouter' }])
     $visibleModels.set(new Set([modelVisibilityKey('openrouter', 'acme/model-x')]))
+    // Pre-seed the known snapshot: with it null, seedKnownModels adoption
+    // would re-admit gpt-6 as a not-yet-judged default before the reset.
+    $knownModels.set(
+      new Set([modelVisibilityKey('openrouter', 'acme/model-x'), modelVisibilityKey('openrouter', 'openai/gpt-6')])
+    )
 
     renderDialog()
 
@@ -187,6 +192,9 @@ describe('Edit Models search and keyboard', () => {
 
 describe('Edit Models keyboard and failure paths', () => {
   const searchField = () => screen.getByRole('textbox', { name: /search models/i })
+  // The dialog portals out of RTL's container and `document` is lint-banned in
+  // tests; the live span sits beside the search field.
+  const liveText = () => searchField().parentElement?.querySelector('[aria-live="polite"]')?.textContent ?? ''
 
   it('moves the highlight from the search field with Home and End', async () => {
     renderDialog()
@@ -294,27 +302,58 @@ describe('Edit Models keyboard and failure paths', () => {
 
     const field = searchField()
     fireEvent.change(field, { target: { value: 'qwen' } })
-    fireEvent.keyDown(screen.getByRole('button', { name: /add provider/i }), { key: 'Escape' })
+    const footerButton = screen.getByRole('button', { name: /add provider/i })
+    fireEvent.keyDown(footerButton, { key: 'Escape' })
 
     expect((field as HTMLInputElement).value).toBe('')
     expect(screen.getByRole('switch', { name: /gpt-6/i })).toBeTruthy()
     expect(onOpenChange).not.toHaveBeenCalledWith(false)
+
+    fireEvent.keyDown(footerButton, { key: 'Escape' })
+
+    expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 
-  it('labels the active row for assistive tech while stepping from the search field', async () => {
+  it('does not move the highlight on arrows from a footer button', async () => {
+    renderDialog()
+    await isShown(/gpt-6/i)
+
+    fireEvent.keyDown(screen.getByRole('button', { name: /add provider/i }), { key: 'ArrowDown' })
+
+    expect(liveText()).toBe('')
+
+    // The same key from the search field still steps the highlight.
+    fireEvent.keyDown(searchField(), { key: 'ArrowDown' })
+    expect(liveText()).toContain('GPT-5.5, OpenAI Codex, 1/3')
+  })
+
+  it('announces the active row in the live region while stepping from the search field', async () => {
     renderDialog()
     await isShown(/gpt-5\.5/i)
 
     const field = searchField()
     fireEvent.keyDown(field, { key: 'ArrowDown' })
 
-    const rowLabel = screen.getByRole('switch', { name: /gpt-5\.5/i }).closest('label')
-    const rowId = rowLabel?.getAttribute('id')
+    expect(liveText()).toMatch(/GPT-5\.5, OpenAI Codex, 1\/3/)
+    expect(
+      screen
+        .getByRole('switch', { name: /gpt-5\.5/i })
+        .closest('label')
+        ?.getAttribute('data-kb-active')
+    ).not.toBeNull()
+    // No combobox/listbox ownership to hang aria-activedescendant on; the live
+    // region above carries the announcement instead.
+    expect(field.getAttribute('aria-activedescendant')).toBeNull()
+    expect(
+      screen
+        .getByRole('switch', { name: /gpt-5\.5/i })
+        .closest('label')
+        ?.getAttribute('id')
+    ).toBeNull()
 
-    expect(rowId).toBeTruthy()
-    expect(field.getAttribute('aria-activedescendant')).toBe(rowId)
-    // The dialog portals out of RTL's container; the live span sits beside the field.
-    expect(field.parentElement?.querySelector('[aria-live="polite"]')?.textContent).toContain('OpenAI Codex')
+    fireEvent.keyDown(field, { key: 'ArrowDown' })
+
+    expect(liveText()).toMatch(/GPT-6, OpenAI Codex, 2\/3/)
   })
 
   it('gives the switch its model name alone, without row price pollution', async () => {
@@ -336,20 +375,51 @@ describe('Edit Models keyboard and failure paths', () => {
     expect(screen.getByRole('switch', { name: 'GPT-6' })).toBeTruthy()
   })
 
-  it('warns that a background refresh failed while keeping the cached catalog', async () => {
+  it('warns that a background refresh failed while keeping the cached catalog, and recovers on retry', async () => {
     vi.mocked(requestModelOptions).mockResolvedValueOnce(OPTIONS)
     vi.mocked(requestModelOptions).mockRejectedValue(new Error('gateway unreachable'))
 
     const { client } = renderDialog()
     await isShown(/gpt-6/i)
 
+    // refetchQueries only induces the background failure deterministically; the
+    // banner's own Retry button is the wiring under test below.
     await act(async () => {
       await client.refetchQueries({ queryKey: modelOptionsQueryKey('default', undefined, undefined) }).catch(() => {})
     })
 
-    expect(await screen.findByText(/could not load models/i)).toBeTruthy()
-    expect(screen.getByRole('button', { name: /retry/i })).toBeTruthy()
+    expect(await screen.findByText(/refresh models/i)).toBeTruthy()
     expect(screen.getByRole('switch', { name: /gpt-6/i })).toBeTruthy()
+
+    vi.mocked(requestModelOptions).mockResolvedValue(OPTIONS)
+    const before = vi.mocked(requestModelOptions).mock.calls.length
+    fireEvent.click(screen.getByRole('button', { name: /retry/i }))
+
+    await waitFor(() => expect(vi.mocked(requestModelOptions).mock.calls.length).toBeGreaterThan(before))
+    await waitFor(() => expect(screen.queryByText(/refresh models/i)).toBeNull())
+    expect(screen.getByRole('switch', { name: /gpt-6/i })).toBeTruthy()
+  })
+
+  it('reflects known-model adoption in the switches without a new stored set', async () => {
+    // Stored set curated openai-codex to gpt-5.5 only. gpt-6 is absent from
+    // stored and known, so the default rule admits it as new — until adoption
+    // records it as judged, which flips it off with stored/providers unchanged.
+    $visibleModels.set(new Set([modelVisibilityKey('openai-codex', 'gpt-5.5')]))
+    $knownModels.set(new Set([modelVisibilityKey('openai-codex', 'gpt-5.5')]))
+
+    renderDialog()
+
+    expect(await isShown(/gpt-6/i)).toBe(true)
+
+    act(() => {
+      $knownModels.set(
+        new Set([modelVisibilityKey('openai-codex', 'gpt-5.5'), modelVisibilityKey('openai-codex', 'gpt-6')])
+      )
+    })
+
+    await waitFor(() =>
+      expect(screen.getByRole('switch', { name: /gpt-6/i }).getAttribute('aria-checked')).toBe('false')
+    )
   })
 
   it('shows the shared error state and retries the catalog request', async () => {

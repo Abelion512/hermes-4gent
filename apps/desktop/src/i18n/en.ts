@@ -4379,6 +4379,7 @@ export const en: Translations = {
     noMatchesHint: 'Add the id below to use it as a custom model.',
     loadingModels: 'Loading models',
     loadFailed: 'Could not load models',
+    refreshFailed: 'Couldn’t refresh models. Showing your saved list.',
     contextTitle: 'Context window',
     priceTitle: 'Input / output price per million tokens',
     toggleProvider: (provider: string) => `Show every ${provider} model`,

@@ -934,6 +934,7 @@
   "modelVisibility.noProvidersDescription": ["ar","de","es","fr","ja","ru","zh","zh-hant"],
   "modelVisibility.noProvidersTitle": ["ar","de","es","fr","ja","ru","zh","zh-hant"],
   "modelVisibility.priceTitle": ["ar","de","es","fr","ja","ru","zh","zh-hant"],
+  "modelVisibility.refreshFailed": ["ar","de","es","fr","ja","ru","zh","zh-hant"],
   "modelVisibility.toggleProvider": ["ar","de","es","fr","ja","ru","zh","zh-hant"],
   "notifications.actions.openGateways": ["ar","ja","ru","zh","zh-hant"],
   "notifications.actions.openKeys": ["ar","ja","ru","zh","zh-hant"],

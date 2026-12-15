@@ -3805,6 +3805,7 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     noMatchesHint: string
     loadingModels: string
     loadFailed: string
+    refreshFailed: string
     contextTitle: string
     priceTitle: string
     toggleProvider: (provider: string) => string

@@ -2476,6 +2476,7 @@
     "modelVisibility.noProvidersDescription",
     "modelVisibility.noProvidersTitle",
     "modelVisibility.priceTitle",
+    "modelVisibility.refreshFailed",
     "modelVisibility.removeCustomModel",
     "modelVisibility.resetAction",
     "modelVisibility.resetConfirm",
