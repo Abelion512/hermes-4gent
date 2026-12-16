@@ -300,14 +300,16 @@ function useChipRowScroll() {
     }
 
     // A wheel with no sideways intent pans the row instead of the page under it, but only while
-    // there is something to pan to.
+    // there is something to pan to. The vertical wheel is inverted on purpose: wheel up walks the row
+    // to the right, wheel down to the left, the way the row would move under a hand pushing it. A
+    // trackpad's own horizontal gesture (deltaX) keeps its natural direction and is left alone.
     const onWheel = (event: WheelEvent) => {
       if (node.scrollWidth - node.clientWidth < 1 || Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
         return
       }
 
       event.preventDefault()
-      node.scrollLeft += event.deltaY
+      node.scrollLeft -= event.deltaY
     }
 
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(sync)

@@ -308,6 +308,51 @@ describe('right-clicking the redesign’s status bar', () => {
     ).toEqual(['ram', 'temp', 'load'])
   })
 
+  it('pans the row against the vertical wheel, and leaves a sideways gesture alone', () => {
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      addEventListener: () => {},
+      matches: false,
+      media: query,
+      removeEventListener: () => {}
+    })) as unknown as typeof window.matchMedia
+
+    render(
+      <MemoryRouter>
+        <PortalStatusBar>
+          <PortalStatusBarItems contributed={new Set()} items={[item('workspace-cwd', { label: 'project' })]} />
+        </PortalStatusBar>
+      </MemoryRouter>
+    )
+
+    const row = document.querySelector('[data-slot="portal-status-bar-items"]') as HTMLElement
+
+    // jsdom has no layout: the row has to be told it is wider than its box before it will pan.
+    Object.defineProperty(row, 'clientWidth', { configurable: true, value: 100 })
+    Object.defineProperty(row, 'scrollWidth', { configurable: true, value: 400 })
+    row.scrollLeft = 150
+
+    const wheel = (init: WheelEventInit) => {
+      const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, ...init })
+
+      row.dispatchEvent(event)
+
+      return event
+    }
+
+    // Inverted on purpose: wheel up walks the row right, wheel down walks it back left.
+    wheel({ deltaY: -50 })
+    expect(row.scrollLeft).toBe(200)
+
+    wheel({ deltaY: 50 })
+    expect(row.scrollLeft).toBe(150)
+
+    // A trackpad's own sideways gesture keeps its direction: not inverted, and not taken from it.
+    const sideways = wheel({ deltaX: 60, deltaY: 0 })
+
+    expect(sideways.defaultPrevented).toBe(false)
+    expect(row.scrollLeft).toBe(150)
+  })
+
   it('toggles a contributed item but will not hide a locked one', async () => {
     render(
       <MemoryRouter>
