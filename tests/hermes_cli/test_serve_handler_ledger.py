@@ -19,6 +19,7 @@ def test_committed_ledger_lists_every_live_handler():
     """A route or RPC method added or removed without regenerating the ledger is named here."""
     gen = _generator()
     facts = gen._facts()
+    print("HOST_ROUTES_DIAG:", [r for r in facts["routes"] if "host" in r["path"]])
     live = {row["handler"] for row in gen.rows(facts)}
     committed = gen.OUT.read_text(encoding="utf-8-sig")
     listed = [row["handler"] for row in json.loads(committed)["handlers"]]
