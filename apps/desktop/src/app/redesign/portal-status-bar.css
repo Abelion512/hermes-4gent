@@ -143,6 +143,49 @@
   min-width: 0;
 }
 
+/* The machine readouts (RAM, TEMP, LOAD) are the row's left cluster: the same line, baseline and ink
+   as the chips beside them, so the bar is one line instead of a line of numbers with a line of chips
+   under it. They keep the bar's own type step and take its primary ink, which is what stays legible
+   at 11px over the floor's translucent fill (see the chip rule below). */
+:root[data-shell='portal'] [data-slot='portal-status-bar'] [data-slot='hermes-status-strip'] {
+  flex: none;
+  height: 100%;
+  align-items: center;
+  gap: 0 0.75rem;
+  padding: 0 0.375rem;
+  overflow: clip;
+  color: var(--portal-text-primary);
+  font-family: var(--portal-font-signal);
+  font-size: var(--portal-type-micro-size);
+  font-weight: var(--portal-weight-display);
+  letter-spacing: var(--portal-tracking-ui);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* One type step for both halves of a readout here: the value's body step belongs to the standalone
+   line, where it has room, not to the bar. */
+:root[data-shell='portal'] [data-slot='portal-status-bar'] [data-slot='hermes-status-strip'] > span {
+  font-size: inherit;
+}
+
+/* Narrower than wide, the bar keeps its chips readable by dropping the readout the chat can live
+   without first. Order: LOAD (a summary of the contention RAM and TEMP already show), then TEMP, then
+   RAM — the one that predicts the freeze he actually feels. Below the compact breakpoint the bar
+   itself leaves the layout (the phone rule at the end of this file), and the chat column carries all
+   three on their own line again. */
+@media (max-width: 1023.98px) {
+  :root[data-shell='portal'] [data-slot='portal-status-bar'] [data-strip-item='load'] {
+    display: none;
+  }
+}
+
+@media (max-width: 799.98px) {
+  :root[data-shell='portal'] [data-slot='portal-status-bar'] [data-strip-item='temp'] {
+    display: none;
+  }
+}
+
 /* The toggle (Footer toggle / pixel 1265:8520): a 13px glyph at the open bar's end, on a chip like
    the readouts beside it. Figma draws it bare, in chrome ink: over the artwork nobody found it. */
 :root[data-shell='portal'] [data-slot='portal-status-bar-toggle'] {
