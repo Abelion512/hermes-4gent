@@ -18,7 +18,7 @@ import { SearchField } from '@/components/ui/search-field'
 import { Switch } from '@/components/ui/switch'
 import type { HermesGateway } from '@/hermes'
 import { useI18n } from '@/i18n'
-import { Plus, RefreshCw, X } from '@/lib/icons'
+import { Plus, X } from '@/lib/icons'
 import { catalogProviderMatches, modelOptionsQueryKey, requestModelOptions } from '@/lib/model-options'
 import { displayModelName, modelDisplayParts } from '@/lib/model-status-label'
 import { normalize } from '@/lib/text'
@@ -50,6 +50,57 @@ import { $currentModel, $currentProvider } from '@/store/session'
 import { ambientRequestFor } from '@/store/session-gone-latch'
 import { sessionOwnerIsKnown } from '@/store/session-owner-resolution'
 import { knownOwnerForSession, requestForOwnedSession } from '@/store/session-states'
+
+/** Rows older than this may be behind the gateway (the dropdown's Refresh models row is the
+ *  one control that re-asks it); the dialog only says how old they are. */
+const STALE_AFTER_MS = 15 * 60 * 1000
+
+/** The gateway's `warning` is free text written for a human. Only a line that tells
+ *  the user to do something earns space under the provider: a missing key, a sign-in
+ *  it needs, an exhausted quota. Product announcements ("free plan: paid models
+ *  unlock with a subscription") ask for nothing, so they are dropped, and a provider
+ *  whose warnings are all announcements shows none. */
+const ACTIONABLE_WARNING =
+  /\b(api[ _-]?key|access key|paste|sign[ -]?in|log[ -]?in|re-?auth\w*|authenticate|credential\w*|quota|rate[ -]?limit|exhaust\w*|expired?|top[ -]?up|out of credit\w*|add (?:your|a) key|set (?:the|your) \w+)\b/i
+
+/** An env var the user can paste (`NOUS_API_KEY`). Case-sensitive on purpose: with
+ *  `/i` every capitalized word would qualify and a plain announcement would pass. */
+const ENV_VAR_NAME = /\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b/
+
+export function providerWarning(provider: { warning?: null | string }): null | string {
+  const warning = provider.warning?.trim()
+
+  if (!warning) {
+    return null
+  }
+
+  return ACTIONABLE_WARNING.test(warning) || ENV_VAR_NAME.test(warning) ? warning : null
+}
+
+/** A colon token narrows the list by state; every other token is text, so a typo
+ *  after a colon searches for what it literally says instead of becoming a filter
+ *  that quietly empties the list. */
+export type ModelQualifier = 'free' | 'paid' | 'unavailable'
+
+const QUALIFIERS: readonly ModelQualifier[] = ['free', 'paid', 'unavailable']
+
+export function parseModelSearch(raw: string): { filters: Set<ModelQualifier>; text: string } {
+  const filters = new Set<ModelQualifier>()
+  const words: string[] = []
+
+  for (const token of normalize(raw).split(/\s+/).filter(Boolean)) {
+    const qualifier = token.startsWith(':') ? token.slice(1) : ''
+
+    if ((QUALIFIERS as readonly string[]).includes(qualifier)) {
+      filters.add(qualifier as ModelQualifier)
+      continue
+    }
+
+    words.push(token)
+  }
+
+  return { filters, text: words.join(' ') }
+}
 
 /** A session-scoped `model.options` goes to the session's OWNER: the ambient
  *  socket refuses a secondary profile's session_id and the dialog fell back to
@@ -103,6 +154,7 @@ export function ModelVisibilityDialog({
 
   const queryClient = useQueryClient()
   const [refreshedAt, setRefreshedAt] = useState<Date | null>(null)
+  const [openedAt, setOpenedAt] = useState(() => Date.now())
 
   const modelOptions = useQuery({
     queryKey: modelOptionsQueryKey(profile, sessionId, ownerConnectionId),
@@ -140,6 +192,35 @@ export function ModelVisibilityDialog({
     ? copy.lastUpdated(updatedAt.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }))
     : null
 
+  useEffect(() => {
+    if (open) {
+      setOpenedAt(Date.now())
+    }
+  }, [open])
+
+  // The dropdown's own "Refresh models" row owns the refresh call (same query key,
+  // same cache). This dialog only surfaces the age: a small text affordance appears
+  // when the rows it paints may be behind the gateway — older than 15 minutes, or
+  // still on the cached-only path (`pricing_pending` / `free_tier_pending`).
+  const catalogPending = (modelOptions.data?.providers ?? []).some(
+    provider => provider.pricing_pending || provider.free_tier_pending
+  )
+  const stale = Boolean(modelOptions.data) && (catalogPending || Boolean(updatedAt && openedAt - updatedAt.getTime() > STALE_AFTER_MS))
+
+  // The catalog as the gateway sent it, before custom ids are folded in: a custom
+  // model the provider no longer lists is kept and labelled, never dropped. While
+  // the payload is on the cached-only path we do not claim anything is gone.
+  const catalogIds = useMemo(() => {
+    const ids = new Map<string, Set<string>>()
+
+    for (const provider of modelOptions.data?.providers ?? []) {
+      ids.set(provider.slug, new Set(provider.models ?? []))
+    }
+
+    return ids
+  }, [modelOptions.data])
+  const catalogSettled = Boolean(modelOptions.data) && !catalogPending
+
   const providers = useMemo(
     () =>
       withCustomModels(
@@ -168,7 +249,8 @@ export function ModelVisibilityDialog({
   const currentModel = modelOptions.data?.model || composerModel
   const currentProvider = modelOptions.data?.provider || composerProvider
 
-  const q = normalize(search)
+  const { filters, text: q } = useMemo(() => parseModelSearch(search), [search])
+  const searching = Boolean(q) || filters.size > 0
 
   /** One field for the provider, one for the model: the token has to hit one of them.
    *  A model hit always outranks a provider hit (0 exact, 1 prefix, 2 substring, 3 the
@@ -203,15 +285,37 @@ export function ModelVisibilityDialog({
           const allFamilies = collapseModelFamilies(provider)
           // No query keeps the catalog's own order; a query ranks it (exact, prefix,
           // substring, provider) and ties fall back to the display name.
+          const unavailableIds = new Set(provider.unavailable_models ?? [])
+          // A qualifier narrows rows before ranking; a word still ranks. No text
+          // keeps the catalog's own order.
+          const selected = allFamilies.filter(family => {
+            if (filters.size === 0) {
+              return true
+            }
+
+            const price = provider.pricing?.[family.id]
+
+            return [...filters].every(filter => {
+              if (filter === 'free') {
+                return Boolean(price?.free)
+              }
+
+              if (filter === 'paid') {
+                return Boolean(price && !price.free && (price.input || price.output))
+              }
+
+              return unavailableIds.has(family.id)
+            })
+          })
           const ranked = q
-            ? allFamilies
+            ? selected
                 .map(family => ({ family, rank: rankMatch(provider, family.id) }))
                 .filter(entry => entry.rank < 99)
                 .sort(
                   (a, b) =>
                     a.rank - b.rank || displayModelName(a.family.id).localeCompare(displayModelName(b.family.id))
                 )
-            : allFamilies.map(family => ({ family, rank: 0 }))
+            : selected.map(family => ({ family, rank: 0 }))
 
           return {
             allFamilies,
@@ -220,9 +324,9 @@ export function ModelVisibilityDialog({
           }
         })
         .filter(group => group.families.length > 0),
-    // `matches` closes over the query; `providers` is the other input.
+    // `matches` and the qualifiers close over the query; `providers` is the other input.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [providers, q]
+    [providers, q, filters]
   )
 
   const toggle = (provider: ModelOptionProvider, model: string) => {
@@ -256,7 +360,8 @@ export function ModelVisibilityDialog({
   // query matches nothing, so a partial search isn't shadowed by the offer.
   const hasMatches = groups.length > 0
 
-  const customSlug = hasMatches ? null : customModelCandidate(search, providers)
+  const customSlug =
+    hasMatches || filters.size > 0 || search.trim().startsWith(':') ? null : customModelCandidate(search, providers)
 
   const renderEmpty = () => {
     if (providers.length === 0) {
@@ -300,24 +405,25 @@ export function ModelVisibilityDialog({
         }}
       >
         <div>
-          <DialogHeader className="flex flex-row items-center justify-between gap-2 px-3 pb-1 pt-3 text-left">
-            <DialogTitle className="text-[0.8125rem]">{copy.title}</DialogTitle>
-            <span className="flex items-center gap-1.5">
+          <DialogHeader className="flex flex-row items-center justify-between gap-2 px-3 pb-1 pr-9 pt-3 text-left">
+            <span className="flex min-w-0 items-baseline gap-2">
+              <DialogTitle className="text-[0.8125rem]">{copy.title}</DialogTitle>
               {updatedLabel ? (
-                <span className="text-[0.625rem] text-(--ui-text-tertiary)">{updatedLabel}</span>
+                <span className="truncate text-[0.625rem] text-(--ui-text-tertiary)">{updatedLabel}</span>
               ) : null}
+            </span>
+            {stale ? (
               <Button
-                aria-label={copy.refresh}
-                className="text-(--ui-text-tertiary)"
+                className="shrink-0 text-(--ui-text-tertiary)"
                 disabled={modelOptions.isFetching}
                 onClick={() => void refreshCatalog()}
-                size="icon-xs"
+                size="xs"
                 type="button"
-                variant="ghost"
+                variant="text"
               >
-                <RefreshCw className={cn('size-3', modelOptions.isFetching && 'animate-spin')} />
+                {copy.refresh}
               </Button>
-            </span>
+            ) : null}
           </DialogHeader>
           <div className="px-3 py-1.5">
             <SearchField
@@ -339,7 +445,7 @@ export function ModelVisibilityDialog({
             </div>
           ) : null}
 
-          <FadeScroll className="pb-2" fade="0.75rem" maxHeight="55vh" pad="0">
+          <FadeScroll className="pb-6" maxHeight="55vh" pad="0">
             {loading ? (
               <div className="px-3 py-5 text-center">
                 <GlyphSpinner className="mx-auto text-sm" />
@@ -367,10 +473,12 @@ export function ModelVisibilityDialog({
                     visible.has(modelVisibilityKey(provider.slug, family.id))
                   ).length
                   const checkState = onCount === 0 ? false : onCount === allFamilies.length ? true : 'indeterminate'
-                  const collapsed = collapsedProviders.includes(provider.slug) && !q
+                  const collapsed = collapsedProviders.includes(provider.slug) && !searching
                   // The gateway names the ids this account cannot pick; the row stays visible
                   // (the switch still records the choice) but says so and dims.
                   const unavailable = new Set(provider.unavailable_models ?? [])
+
+                  const warning = providerWarning(provider)
 
                   return (
                     <div className="pt-(--portal-space-compact) first:pt-1" key={provider.slug}>
@@ -386,7 +494,7 @@ export function ModelVisibilityDialog({
                           onClick={() => toggleCollapsedProvider(provider.slug)}
                         >
                           <span className="min-w-0 truncate text-[0.625rem] font-semibold uppercase tracking-wider text-(--ui-text-secondary)">
-                            <HighlightMatches foldSeparators query={search} text={provider.name} />
+                            <HighlightMatches foldSeparators query={q} text={provider.name} />
                           </span>
                           {provider.authenticated === false ? (
                             <span className="shrink-0 text-[0.625rem] text-(--ui-text-tertiary)">
@@ -400,9 +508,7 @@ export function ModelVisibilityDialog({
                           />
                         </RowButton>
                       </div>
-                      {provider.warning ? (
-                        <p className="px-3 pb-1 text-[0.625rem] text-(--ui-text-tertiary)">{provider.warning}</p>
-                      ) : null}
+                      {warning ? <p className="px-3 pb-1 text-[0.625rem] text-(--ui-text-tertiary)">{warning}</p> : null}
 
                       {!collapsed &&
                         families.map(family => {
@@ -414,6 +520,12 @@ export function ModelVisibilityDialog({
                             (!currentProvider || catalogProviderMatches(provider, currentProvider))
                           const priced = provider.pricing?.[family.id]
                           const blocked = unavailable.has(family.id)
+                          const custom = isCustomModel(customModels, provider.slug, family.id)
+                          const notInCatalog =
+                            custom && catalogSettled && !catalogIds.get(provider.slug)?.has(family.id)
+                          const hasPrice =
+                            Boolean(priced?.free) || Boolean(priced && (priced.input || priced.output))
+                          const note = blocked ? copy.unavailable : notInCatalog ? copy.notInCatalog : null
 
                           return (
                             <label
@@ -425,7 +537,7 @@ export function ModelVisibilityDialog({
                             >
                               <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
                                 <span className="min-w-0 truncate text-xs text-foreground">
-                                  <HighlightMatches foldSeparators query={search} text={name} />
+                                  <HighlightMatches foldSeparators query={q} text={name} />
                                   {tag ? <span className="text-(--ui-text-tertiary)"> {tag}</span> : null}
                                 </span>
                               </span>
@@ -433,12 +545,12 @@ export function ModelVisibilityDialog({
                                   price (or Free), the switch. Context lives in the model's detail,
                                   not in a list whose only job is choosing what the composer offers. */}
                               <span className="flex shrink-0 items-center justify-end gap-2">
-                                {blocked ? (
-                                  <span className="text-[0.625rem] text-(--ui-text-tertiary)">{copy.unavailable}</span>
+                                {note && hasPrice ? (
+                                  <span className="text-[0.625rem] text-(--ui-text-tertiary)">{note}</span>
                                 ) : null}
-                                <PriceTag isCurrent={isCurrent} price={priced} />
+                                <PriceTag isCurrent={isCurrent} note={hasPrice ? null : note} price={priced} />
                               </span>
-                              {isCustomModel(customModels, provider.slug, family.id) && (
+                              {custom && (
                                 <Button
                                   aria-label={copy.removeCustomModel}
                                   className="-my-1 text-(--ui-text-tertiary)"
@@ -507,9 +619,23 @@ export function ModelVisibilityDialog({
 /** One labelled price cell: a muted `in / out` caption over the two per-million
  *  figures, on one fixed width so the column does not jitter row to row. Free
  *  models wear the badge on the same right edge. */
-function PriceTag({ isCurrent, price }: { isCurrent: boolean; price?: ModelPricing }) {
+function PriceTag({
+  isCurrent,
+  note,
+  price
+}: {
+  isCurrent: boolean
+  note?: null | string
+  price?: ModelPricing
+}) {
   const { t } = useI18n()
   const copy = t.modelVisibility
+
+  // A row with nothing to price (a custom id, a model the plan locks) says its state
+  // in the same column, so the name keeps the width instead of losing it twice.
+  if (note) {
+    return <span className="flex w-32 justify-end truncate text-[0.625rem] text-(--ui-text-tertiary)">{note}</span>
+  }
 
   if (price?.free) {
     return (
