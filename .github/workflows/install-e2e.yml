@@ -409,7 +409,7 @@ jobs:
     # Its checkout runs setup-pm and saves the tools cache, so it waits for pick-releases'
     # commit check (seconds; the legs wait for generate-matrix after it anyway).
     needs: pick-releases
-    # Best effort, and green: every step is continue-on-error and the step budgets (28 min) fit
+    # Best effort, and green: every step is continue-on-error and the step budgets (30 min) fit
     # the job's, so a runner network blip leaves a warning, never a red job. A red here would
     # read as a planner red to the auto-waiver (the legs need it) and block a release whose only
     # other red is a flaky leg. The job-level continue-on-error stays as a backstop so even a
@@ -423,7 +423,7 @@ jobs:
           - { os: macos, runner: blacksmith-6vcpu-macos-latest, packages: ffmpeg, assets: 'Hermes-Setup.dmg' }
           - { os: windows, runner: blacksmith-4vcpu-windows-2025, packages: 'ffmpeg,ripgrep', assets: 'Hermes-Setup.exe AutoHotkey_2.0.19.zip' }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 32
     steps:
       # The caller names the commit (a release candidate, or a test overlay). Resolve it here,
       # against this repository only, so the checkout is handed a commit id of this repository
@@ -433,6 +433,7 @@ jobs:
       - name: Resolve the tested commit inside this repository
         id: resolve
         timeout-minutes: 2
+        continue-on-error: true
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
