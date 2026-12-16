@@ -1820,7 +1820,9 @@ export function useGatewayBoot({
                 await gateway.connect(url, { timeoutMs: bootDialTimeoutMs(attempt) })
               } catch (err) {
                 dialFailed = true
-                if (attemptLive()) bootAttemptSeq += 1 // this attempt's in-flight reads no longer publish
+                if (attemptLive()) {
+                  bootAttemptSeq += 1 // this attempt's in-flight reads no longer publish
+                }
                 throw err
               }
             },
