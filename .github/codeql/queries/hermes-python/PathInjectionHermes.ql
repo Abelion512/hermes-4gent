@@ -94,10 +94,9 @@ class AcceptedPluginDeclarationSource extends DataFlow::ParameterNode {
  * `contained()`, which returns a path only when it lands inside this root,
  * so taint from the parameter does not flow past this call.
  *
- * Bound to that one call: the receiver must be the `plugin_dir` name
- * located inside `read_python_declaration` itself (enclosing function
- * checked by location containment, like `AcceptedPluginDeclarationSource`
- * binds by function + parameter). Any
+ * Bound to that function: only `.resolve()` calls located inside
+ * `read_python_declaration`'s definition (the root resolve and the
+ * `contained()` leaf resolves) sanitize. Any
  * other `.resolve()` in the file — `_canonical_core_root` resolving a
  * caller-supplied `project_root`, for instance — is not a containment
  * proof and must keep alerting.
@@ -105,13 +104,11 @@ class AcceptedPluginDeclarationSource extends DataFlow::ParameterNode {
 class PluginDeclarationResolveSanitizer extends PathInjection::Sanitizer, DataFlow::CallCfgNode {
   PluginDeclarationResolveSanitizer() {
     this.getFunction().(DataFlow::AttrRef).getAttributeName() = "resolve" and
-    exists(Function f, Name receiverName |
+    exists(FunctionDef f |
       f.getName() = "read_python_declaration" and
       f.getLocation().getFile().getRelativePath() = "pm/plugin_declarations.py" and
-      receiverName = this.getFunction().(DataFlow::AttrRef).getObject().asExpr() and
-      receiverName.getId() = "plugin_dir" and
-      receiverName.getLocation().getStartLine() >= f.getLocation().getStartLine() and
-      receiverName.getLocation().getEndLine() <= f.getLocation().getEndLine()
+      this.getLocation().getStartLine() >= f.getLocation().getStartLine() and
+      this.getLocation().getEndLine() <= f.getLocation().getEndLine()
     )
   }
 }
