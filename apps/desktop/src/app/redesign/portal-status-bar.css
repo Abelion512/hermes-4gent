@@ -6,7 +6,9 @@
   position: fixed;
   z-index: var(--portal-layer-status-bar);
   inset-block-end: calc(var(--portal-workspace-inset-bottom) + var(--portal-status-bar-corner));
-  inset-inline-end: calc(var(--portal-workspace-inset-end) + var(--portal-page-scrollbar-gutter) + var(--portal-status-bar-corner));
+  inset-inline-end: calc(
+    var(--portal-workspace-inset-end) + var(--portal-page-scrollbar-gutter) + var(--portal-status-bar-corner)
+  );
   display: flex;
   max-width: calc(100vw - var(--global-nav-width) - 2 * var(--portal-workspace-inset-end));
   height: var(--portal-status-bar-height);
@@ -73,14 +75,65 @@
   }
 }
 
-:root[data-shell='portal'] [data-slot='portal-status-bar-items'] {
+/* The chip row is wider than the bar at narrow widths, so it pans instead of clipping: a horizontal
+   scroller with no visible scrollbar, and a mask that fades the chips out at whichever end still has
+   chips past it. A mask, not a colour laid over the bar: the bar sits on artwork, so a painted fade
+   would show its own rectangle. The readouts are outside this scroller (portal-status-bar.tsx), so
+   they stay put while the chips move. */
+:root[data-shell='portal'] [data-slot='portal-status-bar-scroll'] {
+  --portal-status-bar-fade: 1.25rem;
+
   display: flex;
+  flex: 1 1 auto;
   min-width: 0;
   height: 100%;
   align-items: center;
   justify-content: flex-end;
+}
+
+:root[data-shell='portal'] [data-slot='portal-status-bar-items'] {
+  display: flex;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  align-items: center;
   gap: var(--portal-status-bar-gap);
-  overflow-x: clip;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+:root[data-shell='portal'] [data-slot='portal-status-bar-items']::-webkit-scrollbar {
+  display: none;
+}
+
+/* `justify-content: flex-end` leaves the start of an overflowing row unreachable, so the chips are
+   pushed to the end by the first one's auto margin instead: that margin collapses once the row
+   overflows and the row then starts at its first chip. */
+:root[data-shell='portal'] [data-slot='portal-status-bar-items'] > :first-child {
+  margin-inline-start: auto;
+}
+
+:root[data-shell='portal']
+  [data-slot='portal-status-bar-scroll'][data-fade-start]
+  [data-slot='portal-status-bar-items'] {
+  mask-image: linear-gradient(to right, transparent, #000 var(--portal-status-bar-fade));
+}
+
+:root[data-shell='portal'] [data-slot='portal-status-bar-scroll'][data-fade-end] [data-slot='portal-status-bar-items'] {
+  mask-image: linear-gradient(to left, transparent, #000 var(--portal-status-bar-fade));
+}
+
+:root[data-shell='portal']
+  [data-slot='portal-status-bar-scroll'][data-fade-start][data-fade-end]
+  [data-slot='portal-status-bar-items'] {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    #000 var(--portal-status-bar-fade),
+    #000 calc(100% - var(--portal-status-bar-fade)),
+    transparent
+  );
 }
 
 /* Every item sits in its own box on the bar (portal-status-bar.tsx): the box is what a drag moves
@@ -94,7 +147,7 @@
   touch-action: none;
 }
 
-/* Inset: the strip clips on x (`overflow-x: clip` above), so an outset ring would lose its sides. */
+/* Inset: the row pans on x (`overflow-x: auto` above), so an outset ring would lose its sides. */
 :root[data-shell='portal'] [data-slot='portal-status-bar-chip']:focus-visible {
   outline: var(--portal-focus-ring-width) solid var(--portal-focus-ring-color);
   outline-offset: var(--portal-focus-ring-inset);

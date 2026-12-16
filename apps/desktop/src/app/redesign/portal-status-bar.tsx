@@ -271,6 +271,98 @@ function StaticStatusChip({ children, item }: { children: ReactNode; item: Statu
 }
 
 /** The open bar's chips, rendered where the status data lives. */
+/** The bar's chip row: a scroller with a fade on whichever end still has chips past it. The readouts
+ *  stay outside it (portal-status-bar.tsx), so panning the chips never moves the numbers. */
+export function StatusChipScroller({ children }: { children: ReactNode }) {
+  const rowRef = useChipRowScroll()
+
+  return (
+    <div data-slot="portal-status-bar-scroll">
+      <div data-slot="portal-status-bar-items" ref={rowRef}>
+        {children}
+      </div>
+    </div>
+  )
+}
+
+/** The chip row pans when the bar is narrower than its chips. The fade on each end follows what is
+ *  actually left to reach, so it shows on the side with chips past it and nowhere else. Written
+ *  straight onto the wrapper's attributes: this runs on every scroll frame, and the chips below it
+ *  are a drag surface that should not re-render for a fade. */
+function useChipRowScroll() {
+  const ref = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    const node = ref.current
+    const wrapper = node?.parentElement
+
+    if (!node || !wrapper) {
+      return
+    }
+
+    // The bar opens on its newest chips, and a row that was at its end stays there as chips arrive.
+    let pinnedToEnd = true
+
+    const sync = () => {
+      const max = node.scrollWidth - node.clientWidth
+
+      if (pinnedToEnd && max > 0) {
+        node.scrollLeft = max
+      }
+
+      wrapper.toggleAttribute('data-fade-start', node.scrollLeft > 1)
+      wrapper.toggleAttribute('data-fade-end', max > 1 && node.scrollLeft < max - 1)
+    }
+
+    const onScroll = () => {
+      pinnedToEnd = node.scrollWidth - node.clientWidth - node.scrollLeft < 2
+      sync()
+    }
+
+    // A wheel with no sideways intent pans the row instead of the page under it, but only while
+    // there is something to pan to.
+    const onWheel = (event: WheelEvent) => {
+      if (node.scrollWidth - node.clientWidth < 1 || Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
+        return
+      }
+
+      event.preventDefault()
+      pinnedToEnd = false
+      node.scrollLeft += event.deltaY
+    }
+
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(sync)
+
+    // Chips appear and disappear with the gateway, so the observed set follows the row's children.
+    const watch = () => {
+      observer?.disconnect()
+      observer?.observe(node)
+
+      for (const child of Array.from(node.children)) {
+        observer?.observe(child)
+      }
+
+      sync()
+    }
+
+    const mutation = typeof MutationObserver === 'undefined' ? null : new MutationObserver(watch)
+
+    mutation?.observe(node, { childList: true, subtree: true })
+    node.addEventListener('scroll', onScroll, { passive: true })
+    node.addEventListener('wheel', onWheel, { passive: false })
+    watch()
+
+    return () => {
+      node.removeEventListener('scroll', onScroll)
+      node.removeEventListener('wheel', onWheel)
+      observer?.disconnect()
+      mutation?.disconnect()
+    }
+  }, [])
+
+  return ref
+}
+
 export function PortalStatusBarItems(props: { contributed: ReadonlySet<string>; items: readonly StatusbarItem[] }) {
   const navigate = useNavigate()
   const hiddenIds = useStore($statusbarHiddenIds)
@@ -286,7 +378,9 @@ export function PortalStatusBarItems(props: { contributed: ReadonlySet<string>; 
   // A small travel before a press becomes a move, so a click still opens a chip's popover or runs it.
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates
+    })
   )
 
   useEffect(
@@ -372,9 +466,11 @@ export function PortalStatusBarItems(props: { contributed: ReadonlySet<string>; 
   )
 
   const chips = (
-    <div data-slot="portal-status-bar-items">
+    <StatusChipScroller>
       <DndContext
-        accessibility={{ screenReaderInstructions: { draggable: copy.reorderInstructions } }}
+        accessibility={{
+          screenReaderInstructions: { draggable: copy.reorderInstructions }
+        }}
         collisionDetection={closestCenter}
         onDragCancel={endMove}
         onDragEnd={handleDragEnd}
@@ -403,7 +499,7 @@ export function PortalStatusBarItems(props: { contributed: ReadonlySet<string>; 
         </StaticStatusChip>
       ))}
       {inFrameMenu && menu}
-    </div>
+    </StatusChipScroller>
   )
 
   // In the bar the frame is the target, so its toggle and empty space reach the menu even when
