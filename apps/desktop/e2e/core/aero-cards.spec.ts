@@ -21,7 +21,7 @@ const CARD_SHELL = 'div[style*="container-type"]'
 const STATUS =
   '::ui{version="1" id="e2e-status" kind="status" title="Gerbang rilis" items="Hook:siap|Kredensial:blocked|CI:siap"}'
 const TABLE =
-  '::ui{version="1" id="e2e-table" kind="table" title="Tiga paket" columns="Paket|Harga (Rp)|Kuota" rows="Hemat;8299000;10|Reguler;12000000;50|Besar;19000000;200"}'
+  '::ui{version="1" id="e2e-table" kind="table" title="Tiga paket" columns="Paket|Harga (Rp)|Kuota" rows="Hemat;8.299.000;10|Reguler;12.000.000;50|Besar;19.000.000;200"}'
 const WIZARD =
   '::ui{version="1" id="e2e-wizard" kind="wizard" title="Rotasi rilis" steps="OpenCode|Hermes|9router"}'
 const TRACE =
