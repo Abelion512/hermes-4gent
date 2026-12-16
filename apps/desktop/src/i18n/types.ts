@@ -3845,7 +3845,22 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
   modelVisibility: {
     title: string
     search: string
-    noAuthenticatedProviders: string
+    noProvidersTitle: string
+    noProvidersDescription: string
+    noMatchesTitle: (query: string) => string
+    noMatchesDescription: string
+    noMatchesHint: string
+    loadingModels: string
+    loadFailed: string
+    refreshFailed: string
+    contextTitle: string
+    priceTitle: string
+    priceInOut: string
+    lastUpdated: (time: string) => string
+    notInCatalog: string
+    refresh: string
+    unavailable: string
+    toggleProvider: (provider: string) => string
     addProvider: string
     addCustomModel: string
     removeCustomModel: string
