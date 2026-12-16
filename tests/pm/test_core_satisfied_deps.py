@@ -80,9 +80,9 @@ def _locked_core(tmp_path: Path, deps: list[str], wheels: Path) -> Path:
     ["cryptography>=50,<51"],
     ["httpx>=0.27,<1"],
     ["httpx>=0.27,<1", "PyJWT[crypto]>=2.8", "cryptography>=50,<51"],
-    ["fastapi>=0.104,<1", "pydantic>=2.0,<3"],
+    ["pydantic>=2.0,<3"],
     ["requests>=2.30,<3"],
-], ids=["cryptography", "httpx", "google-shape", "fastapi-pydantic", "requests"])
+], ids=["cryptography", "httpx", "google-shape", "pydantic", "requests"])
 def test_core_satisfied_pure_plugin_skips_workspace_membership(tmp_path, deps):
     plugin = _write_plugin(
         tmp_path / "satisfied",
@@ -117,6 +117,21 @@ def test_missing_package_requires_workspace_member(tmp_path):
     )
     decl = read_python_declaration(plugin)
     assert unsatisfied_requirements(decl, project_root=REPO_ROOT) == ("langfuse==4.15.2",)
+    assert needs_workspace_member(decl, project_root=REPO_ROOT) is True
+
+
+def test_web_stack_requirement_is_not_core_satisfied(tmp_path):
+    # The web server stack left core for the [web] extra, so a plugin that needs
+    # fastapi is no longer satisfied by a core install on its own.
+    plugin = _write_plugin(
+        tmp_path / "web-plug",
+        pyproject=(
+            '[project]\nname = "web-plug"\nversion = "1.0.0"\nrequires-python = ">=3.11"\n'
+            'dependencies = ["fastapi>=0.104,<1"]\n'
+        ),
+    )
+    decl = read_python_declaration(plugin)
+    assert unsatisfied_requirements(decl, project_root=REPO_ROOT) == ("fastapi>=0.104,<1",)
     assert needs_workspace_member(decl, project_root=REPO_ROOT) is True
 
 

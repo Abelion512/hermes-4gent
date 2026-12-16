@@ -16,8 +16,11 @@ async def readiness(authority, actor, params, *, runtime):
             or any(not isinstance(value, str) for value in params.values())):
         raise AuthorityRefusal('invalid_params')
     if params.get('profile'):
-        from fastapi import HTTPException
-        from hermes_cli.web_server_profiles import _resolve_profile_dir
+        try:
+            from fastapi import HTTPException
+            from hermes_cli.web_server_profiles import _resolve_profile_dir
+        except ImportError:
+            raise AuthorityRefusal('profile_mismatch') from None
         try:
             home = _resolve_profile_dir(params['profile']).resolve()
         except HTTPException:
