@@ -851,7 +851,10 @@ def _apply_row_aliases(rows: list[dict]) -> None:
     for row in rows:
         slug = str(row.get("slug", ""))
         if row.get("is_user_defined"):
-            row["aliases"] = sorted(custom_provider_aliases(str(row.get("name", "")), slug))
+            # ``config_name`` keeps the name the entry is stored under when the row shows a
+            # detected gateway label instead, so the identity aliases never depend on the label.
+            stored_name = str(row.get("config_name") or row.get("name", ""))
+            row["aliases"] = sorted(custom_provider_aliases(stored_name, slug))
         elif (profile := get_provider_profile(slug)) is not None and profile.name == slug:
             # Registration is last-writer-wins on an alias: advertise only the ones this row owns.
             owned = sorted(a for a in profile.aliases if getattr(get_provider_profile(a), "name", "") == slug)
