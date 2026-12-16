@@ -56,7 +56,7 @@ jobs:
         working-directory: apps/desktop
         run: pnpm exec playwright install --with-deps chromium
 
-      - name: Run the choice card spec under xvfb
+      - name: Run the Aero card specs under xvfb
         working-directory: apps/desktop
         env:
           CI: 'true'
@@ -65,7 +65,8 @@ jobs:
           OPENAI_API_KEY: ''
         run: |
           xvfb-run -a --server-args="-screen 0 1280x1024x24" \
-            pnpm exec playwright test -c e2e/core/playwright.config.ts e2e/core/aero-choice-card.spec.ts
+            pnpm exec playwright test -c e2e/core/playwright.config.ts \
+              e2e/core/aero-choice-card.spec.ts e2e/core/aero-cards.spec.ts
 
       - name: Keep the artifacts
         if: always()
@@ -85,12 +86,19 @@ jobs:
         continue-on-error: true
         run: |
           mkdir -p .review-shots
+          if [ -z "$(find apps/desktop/test-results -name '*.png' -print -quit)" ]; then
+            echo "no screenshots to publish"
+            exit 0
+          fi
           find apps/desktop/test-results -name '*.png' -exec cp {} .review-shots/ \;
           ls -la .review-shots
-          if [ -z "$(ls -A .review-shots)" ]; then echo "no screenshots to publish"; exit 0; fi
+          # Name what each file is, so the review does not have to guess from the pixels.
+          find apps/desktop/test-results -name '*.png' -printf '%f\n' | sort > .review-shots/MANIFEST.txt
+          echo "head=$GITHUB_SHA run=$GITHUB_RUN_ID" >> .review-shots/MANIFEST.txt
+          cat .review-shots/MANIFEST.txt
           git config user.name "aero-e2e"
           git config user.email "aero-e2e@users.noreply.github.com"
           git checkout -B aero/e2e-shots
           git add -f .review-shots
-          git commit -m "ci(aero): publish the choice card screenshots"
+          git commit -m "ci(aero): publish the card screenshots"
           git push -f origin aero/e2e-shots
