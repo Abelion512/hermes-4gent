@@ -218,38 +218,126 @@ function restoreDone(storage, storageKey, rows) {
 }
 
 function renderChoice(p) {
-  const { model, owner, title, button, line, muted, choiceName, selection, setSelection, note, setNote, setError, sentSig, setSentSig } = p
+  const { model, owner, title, muted, attrs, optionRow, choiceName, selection, setSelection, note, setNote, setError, sentSig, setSentSig } = p
   const children = []
   const labelsNow = model.options.filter((_, i) => selection.includes(i))
   const promptNow = promptWithin(`Jawaban: ${title} - `, labelsNow.join('; '), note.trim() ? '; Catatan: ' + note.trim() : '')
   const alreadySent = sentSig === promptNow
   const canChange = Boolean(sentSig) && !alreadySent && selection.length > 0
-    children.push(jsxs('fieldset', {
-      className: 'aero-choice', key: 'choices', style: { border: 0, margin: '10px 0', padding: 0, minWidth: 0 },
-      children: [
-        jsx('legend', { style: muted, children: model.multiple ? 'Pilih satu atau lebih' : 'Pilih satu' }),
-        ...model.options.map((label, index) => jsxs('label', {
-          key: index, style: { ...line, display: 'flex', alignItems: 'center', gap: 10, minHeight: 44, cursor: 'pointer' },
-          children: [jsx('input', {
-            type: model.multiple ? 'checkbox' : 'radio', name: choiceName, checked: selection.includes(index),
-            onChange: () => setSelection(prev => model.multiple ? (prev.includes(index) ? prev.filter(i => i !== index) : [...prev, index]) : [index]),
-          }), jsx('span', { children: label })],
-        })),
-      ],
+  const empty = selection.length === 0
+  const blocked = !owner || empty || alreadySent
+
+  // Where this question sits in a short series, when the answer says so. The bar measures the same
+  // thing the label names, so the card never shows two numbers for one piece of progress.
+  const stepNow = Number(attrs?.step)
+  const ofNow = Number(attrs?.of)
+  if (Number.isInteger(stepNow) && Number.isInteger(ofNow) && ofNow > 1 && stepNow >= 1 && stepNow <= ofNow) {
+    children.push(jsx('div', {
+      key: 'step',
+      'data-tone': 'wait',
+      style: { marginTop: 10, fontSize: 12, fontWeight: 600, color: 'var(--ui-text-tertiary, var(--muted-foreground))' },
+      children: `Pertanyaan ${stepNow} dari ${ofNow}`,
     }))
-    children.push(jsxs('label', { key: 'note', style: { display: 'block', ...muted }, children: [
-      jsx('span', { children: 'Catatan opsional' }),
-      jsx('input', { type: 'text', maxLength: 80, autoComplete: 'off', value: note,
-        onChange: e => setNote(e.target.value.slice(0, 80)),
-        style: { display: 'block', width: '100%', boxSizing: 'border-box', minHeight: 40, marginTop: 4, padding: 8, color: 'inherit', background: 'transparent', border: '1px solid var(--ui-stroke-secondary, var(--border))', borderRadius: 6 } }),
-    ] }))
-    children.push(jsx('button', { key: 'answer', type: 'button', disabled: !owner || selection.length === 0 || alreadySent,
-      style: { ...button, marginTop: 10, opacity: !owner || selection.length === 0 || alreadySent ? 0.5 : 1 },
-      onClick: () => {
-        if (!selection.length || alreadySent) return
-        if (send(owner, promptNow, setError, choiceName) === true) setSentSig(promptNow)
-      }, children: alreadySent ? 'Terkirim \u2713' : canChange ? 'Kirim pilihan baru' : 'Kirim jawaban' }))
-    if (alreadySent) children.push(jsx('div', { key: 'sent-hint', role: 'status', style: { ...muted, marginTop: 6 }, children: 'Ubah pilihan atau catatan untuk mengirim jawaban baru.' }))
+    children.push(jsx('div', {
+      key: 'step-bar',
+      style: { height: 3, marginTop: 8, borderRadius: 99, overflow: 'hidden', background: 'var(--ui-stroke-secondary, var(--border))' },
+      children: jsx('div', { style: { width: `${Math.round((stepNow / ofNow) * 100)}%`, height: '100%', borderRadius: 99, background: 'var(--ui-text-primary, currentColor)' } }),
+    }))
+  }
+
+  children.push(jsx('div', { key: 'hint', style: { ...muted, marginTop: 8 }, children: model.multiple ? 'Pilih satu atau lebih, lalu kirim.' : 'Pilih satu, lalu kirim.' }))
+
+  children.push(jsx('fieldset', {
+    className: 'aero-choice',
+    key: 'choices',
+    style: { border: 0, margin: '10px 0 0', padding: 0, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 8 },
+    children: model.options.map((label, index) => {
+      const picked = selection.includes(index)
+      return jsxs('label', {
+        key: index,
+        'data-tone': picked ? 'ok' : 'wait',
+        style: {
+          ...optionRow,
+          borderColor: picked ? 'var(--ui-text-primary, currentColor)' : 'var(--ui-stroke-secondary, var(--border))',
+          background: picked ? 'var(--portal-surface-row-hover, var(--ui-stroke-secondary))' : 'var(--ui-chat-surface-background, transparent)',
+        },
+        children: [
+          jsx('input', {
+            type: model.multiple ? 'checkbox' : 'radio',
+            name: choiceName,
+            checked: picked,
+            style: { position: 'absolute', width: 20, height: 20, margin: 0, opacity: 0, pointerEvents: 'none' },
+            onChange: () => setSelection(prev => model.multiple ? (prev.includes(index) ? prev.filter(i => i !== index) : [...prev, index]) : [index]),
+          }),
+          // Hollow when free, solid when taken: the filled shape is the only "yes" in the card.
+          jsx('span', {
+            'data-tone-marker': '',
+            'aria-hidden': true,
+            style: {
+              flex: '0 0 20px',
+              width: 20,
+              height: 20,
+              boxSizing: 'border-box',
+              borderRadius: model.multiple ? 6 : 99,
+              border: `1.5px solid ${picked ? 'var(--ui-text-primary, currentColor)' : 'var(--ui-stroke-secondary, var(--border))'}`,
+              background: picked ? 'var(--ui-text-primary, currentColor)' : 'transparent',
+              boxShadow: picked && !model.multiple ? 'inset 0 0 0 4px var(--portal-surface-card-inline, var(--background))' : 'none',
+              display: 'grid',
+              placeItems: 'center',
+              color: 'var(--portal-surface-card-inline, var(--background))',
+              fontSize: 12,
+              fontWeight: 700,
+              lineHeight: 1,
+            },
+            children: picked && model.multiple ? '✓' : null,
+          }),
+          jsx('span', { style: { flex: 1, minWidth: 0, fontWeight: picked ? 600 : 400, color: 'var(--ui-text-primary, var(--foreground))' }, children: label }),
+        ],
+      })
+    }),
+  }))
+
+  children.push(jsxs('label', { key: 'note', style: { display: 'block', marginTop: 12 }, children: [
+    jsx('span', { style: muted, children: 'Tambah catatan (opsional)' }),
+    jsx('input', {
+      type: 'text', maxLength: 80, autoComplete: 'off', value: note,
+      onChange: e => setNote(e.target.value.slice(0, 80)),
+      style: {
+        display: 'block', width: '100%', boxSizing: 'border-box', minHeight: 48, marginTop: 6,
+        padding: '11px 14px', color: 'inherit', background: 'var(--portal-surface-stage, transparent)', font: 'inherit',
+        fontSize: 15, border: '1px solid var(--ui-stroke-secondary, var(--border))', borderRadius: 12,
+      },
+    }),
+  ] }))
+
+  children.push(jsx('button', {
+    key: 'answer',
+    type: 'button',
+    disabled: blocked,
+    style: {
+      marginTop: 12, minHeight: 48, padding: '11px 16px', borderRadius: 12, font: 'inherit', fontSize: 14, fontWeight: 600,
+      border: '1px solid transparent',
+      background: 'var(--portal-composer-cta-fill, var(--ui-text-primary))',
+      opacity: blocked ? 0.4 : 1,
+      color: 'var(--portal-composer-cta-ink, var(--background))',
+      cursor: blocked ? 'default' : 'pointer',
+    },
+    onClick: () => {
+      if (empty || alreadySent) return
+      if (send(owner, promptNow, setError, choiceName) === true) setSentSig(promptNow)
+    },
+    children: alreadySent ? 'Jawaban terkirim' : canChange ? 'Kirim jawaban baru' : 'Kirim jawaban',
+  }))
+
+  if (alreadySent) children.push(jsx('div', { key: 'sent-hint', role: 'status', style: { ...muted, marginTop: 6 }, children: 'Ubah pilihan atau catatan untuk mengirim jawaban baru.' }))
+  // The app prints the answer back as a transcript message; the card itself only records it in one line,
+  // under the controls, the way the running app shows it.
+  if (alreadySent) children.push(jsx('div', {
+    key: 'recorded',
+    role: 'status',
+    style: { ...muted, marginTop: 8 },
+    children: `Dicatat: ${labelsNow.join(' · ')}${note.trim() ? ' · ' + note.trim() : ''}`,
+  }))
 
   return children
 }
@@ -534,6 +622,38 @@ function Card({ attrs, streaming, sessionId, storage }) {
     cursor: 'pointer',
   }
 
+  // The choice card is the first kind on the new surface: its own ground, rounded corners and air.
+  // Every colour here is a role the theme tokens resolve, so the light and the dark theme both get a
+  // surface that reads against its stage, with no hex chosen for either one. Other kinds keep the
+  // transparent shell until their own pass lands.
+  const choiceShell = {
+    ...shell,
+    maxWidth: 720,
+    padding: 16,
+    borderRadius: 18,
+    border: '1px solid var(--ui-stroke-secondary, var(--border))',
+    background: 'var(--portal-surface-card-inline, var(--card))',
+    boxShadow: '0 1px 3px rgba(0, 0, 0, 0.08)',
+    fontSize: 14,
+  }
+  const optionRow = {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 12,
+    width: '100%',
+    boxSizing: 'border-box',
+    minHeight: 52,
+    padding: '13px 14px',
+    borderRadius: 14,
+    border: '1px solid var(--ui-stroke-secondary, var(--border))',
+    background: 'var(--ui-chat-surface-background, transparent)',
+    color: 'var(--ui-text-primary, var(--foreground))',
+    font: 'inherit',
+    fontSize: 15,
+    textAlign: 'left',
+    cursor: 'pointer',
+  }
+
   const children = []
 
   children.push(
@@ -725,7 +845,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
     )
   }
 
-  const learningProps = { model, owner, title, button, line, muted, choiceName, selection, setSelection, note, setNote, setError, sentSig, setSentSig, stage, setStage, table, setTable, mapStatic, setMapStatic }
+  const learningProps = { model, owner, title, button, line, muted, optionRow, attrs, choiceName, selection, setSelection, note, setNote, setError, sentSig, setSentSig, stage, setStage, table, setTable, mapStatic, setMapStatic }
   if (kind === 'choice') children.push(...renderChoice(learningProps))
   else if (kind === 'flow') children.push(...renderFlow(learningProps))
   else if (kind === 'chart') children.push(...renderChart(learningProps))
@@ -737,7 +857,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
   if (!owner && (kind === 'wizard' || kind === 'form' || kind === 'choice' || kind === 'interview')) children.push(jsx('div', { key: 'owner', role: 'status', children: 'Chat pemilik kartu tidak tersedia. Pengiriman dinonaktifkan.' }))
   if (error) children.push(jsx('div', { key: 'err', role: 'alert', style: { ...muted, marginTop: 8 }, children: error }))
 
-  return jsx('div', { style: shell, children })
+  return jsx('div', { style: kind === 'choice' ? choiceShell : shell, children })
 }
 
 export default {

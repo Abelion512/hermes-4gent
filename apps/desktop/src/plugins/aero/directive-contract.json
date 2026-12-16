@@ -80,7 +80,9 @@
       "attrs": [
         "title",
         "options",
-        "multiple"
+        "multiple",
+        "step",
+        "of"
       ],
       "description": "Single or multiple choice interview; optional note, explicit owning-chat submit."
     },
