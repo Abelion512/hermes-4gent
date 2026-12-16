@@ -4,7 +4,7 @@ import { autoUpdater as nativeUpdater } from 'electron'
 import electronUpdater, { type UpdateCheckResult } from 'electron-updater'
 import type { AppAdapter } from 'electron-updater/out/AppAdapter'
 import type { UpdateInfoAndProvider } from 'electron-updater/out/AppUpdater'
-import { SemVer } from 'semver'
+import type { SemVer } from 'semver'
 
 import feedContract from '../../update-feed.cjs'
 
