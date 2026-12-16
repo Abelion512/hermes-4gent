@@ -81,8 +81,6 @@
    would show its own rectangle. The readouts are outside this scroller (portal-status-bar.tsx), so
    they stay put while the chips move. */
 :root[data-shell='portal'] [data-slot='portal-status-bar-scroll'] {
-  --portal-status-bar-fade: 1.25rem;
-
   display: flex;
   flex: 1 1 auto;
   min-width: 0;
@@ -117,11 +115,19 @@
 :root[data-shell='portal']
   [data-slot='portal-status-bar-scroll'][data-fade-start]
   [data-slot='portal-status-bar-items'] {
-  mask-image: linear-gradient(to right, transparent, #000 var(--portal-status-bar-fade));
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    var(--portal-raw-black) calc(var(--portal-space-compact) + var(--portal-space-tight))
+  );
 }
 
 :root[data-shell='portal'] [data-slot='portal-status-bar-scroll'][data-fade-end] [data-slot='portal-status-bar-items'] {
-  mask-image: linear-gradient(to left, transparent, #000 var(--portal-status-bar-fade));
+  mask-image: linear-gradient(
+    to left,
+    transparent,
+    var(--portal-raw-black) calc(var(--portal-space-compact) + var(--portal-space-tight))
+  );
 }
 
 :root[data-shell='portal']
@@ -130,8 +136,8 @@
   mask-image: linear-gradient(
     to right,
     transparent,
-    #000 var(--portal-status-bar-fade),
-    #000 calc(100% - var(--portal-status-bar-fade)),
+    var(--portal-raw-black) calc(var(--portal-space-compact) + var(--portal-space-tight)),
+    var(--portal-raw-black) calc(100% - var(--portal-space-compact) - var(--portal-space-tight)),
     transparent
   );
 }

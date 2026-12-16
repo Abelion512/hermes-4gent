@@ -324,7 +324,7 @@ describe('right-clicking the redesign’s status bar', () => {
       </MemoryRouter>
     )
 
-    const row = document.querySelector('[data-slot="portal-status-bar-items"]') as HTMLElement
+    const row = screen.getByText('project').closest('[data-slot="portal-status-bar-items"]') as HTMLElement
 
     // jsdom has no layout: the row has to be told it is wider than its box before it will pan.
     Object.defineProperty(row, 'clientWidth', { configurable: true, value: 100 })
