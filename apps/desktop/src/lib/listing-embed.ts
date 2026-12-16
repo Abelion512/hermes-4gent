@@ -206,7 +206,7 @@ function normalizeListing(raw: unknown, index: number): Listing | null {
     links: linkList(source.links ?? source.url),
     note: text(source.note) ?? text(source.why),
     price: text(source.price),
-    pros: stringList(source.pros),
+    pros: [...new Set(stringList(source.pros))],
     size: text(source.size) ?? text(source.sqft),
     variant: text(source.kind)?.toLowerCase() === 'product' ? 'product' : 'listing'
   }
