@@ -9,15 +9,17 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DisclosureCaret } from '@/components/ui/disclosure-caret'
 import { EmptyState } from '@/components/ui/empty-state'
+import { FadeScroll } from '@/components/ui/fade-scroll'
 import { ErrorState } from '@/components/ui/error-state'
 import { GlyphSpinner } from '@/components/ui/glyph-spinner'
 import { HighlightMatches } from '@/components/ui/highlight-matches'
 import { RowButton } from '@/components/ui/row-button'
+import { SearchField } from '@/components/ui/search-field'
 import { Switch } from '@/components/ui/switch'
 import type { HermesGateway } from '@/hermes'
 import { useI18n } from '@/i18n'
 import { contextBudgetLabel } from '@/lib/context-variant'
-import { Plus, Search, X } from '@/lib/icons'
+import { Plus, X } from '@/lib/icons'
 import { catalogProviderMatches, modelOptionsQueryKey, requestModelOptions } from '@/lib/model-options'
 import { displayModelName, modelDisplayParts } from '@/lib/model-status-label'
 import { foldIncludes, normalize } from '@/lib/text'
@@ -242,15 +244,13 @@ export function ModelVisibilityDialog({
           <DialogHeader className="px-3 pb-1 pt-3">
             <DialogTitle className="text-[0.8125rem]">{copy.title}</DialogTitle>
           </DialogHeader>
-          <div className="flex items-center gap-1.5 px-3 py-1.5">
-            <Search className="pointer-events-none size-3.5 shrink-0 text-muted-foreground/70" />
-            <input
+          <div className="px-3 py-1.5">
+            <SearchField
               aria-label={copy.search}
-              autoFocus
-              className="h-5 w-full bg-transparent text-xs text-foreground placeholder:text-(--ui-text-tertiary)"
-              onChange={event => setSearch(event.target.value)}
+              containerClassName="w-full"
+              escapeClears
+              onChange={setSearch}
               placeholder={copy.search}
-              type="text"
               value={search}
             />
           </div>
@@ -264,7 +264,7 @@ export function ModelVisibilityDialog({
             </div>
           ) : null}
 
-          <div className="max-h-[55vh] overflow-y-auto pb-1">
+          <FadeScroll className="pb-1" maxHeight="55vh" pad="0.25rem">
             {loading ? (
               <div className="px-3 py-5 text-center">
                 <GlyphSpinner className="mx-auto text-sm" />
@@ -295,11 +295,16 @@ export function ModelVisibilityDialog({
                   const collapsed = collapsedProviders.includes(provider.slug) && !q
 
                   return (
-                    <div key={provider.slug}>
-                      <div className="flex items-center gap-2 px-3 pb-0.5 pt-1">
+                    <div className="pt-(--portal-space-compact) first:pt-1" key={provider.slug}>
+                      <div className="flex items-center gap-2 px-3 pb-1">
+                        <Checkbox
+                          aria-label={copy.toggleProvider(provider.name)}
+                          checked={checkState}
+                          onCheckedChange={next => setProviderVisible(provider, next !== false)}
+                        />
                         <RowButton
                           aria-expanded={!collapsed}
-                          className="group/label flex min-h-11 min-w-0 flex-1 items-center gap-1 text-left sm:min-h-0"
+                          className="group/label flex min-h-8 min-w-0 flex-1 items-center gap-1 text-left"
                           onClick={() => toggleCollapsedProvider(provider.slug)}
                         >
                           <span className="min-w-0 truncate text-[0.625rem] font-semibold uppercase tracking-wider text-(--ui-text-secondary)">
@@ -311,11 +316,6 @@ export function ModelVisibilityDialog({
                             size="0.625rem"
                           />
                         </RowButton>
-                        <Checkbox
-                          aria-label={copy.toggleProvider(provider.name)}
-                          checked={checkState}
-                          onCheckedChange={next => setProviderVisible(provider, next !== false)}
-                        />
                       </div>
 
                       {!collapsed &&
@@ -330,7 +330,7 @@ export function ModelVisibilityDialog({
 
                           return (
                             <label
-                              className="group flex min-h-11 cursor-pointer items-center gap-2 px-3 py-1 text-xs hover:bg-(--ui-control-active-background) sm:min-h-0"
+                              className="group flex min-h-11 cursor-pointer items-center gap-3 px-3 py-2 text-xs hover:bg-(--ui-control-active-background) sm:min-h-10"
                               key={key}
                             >
                               <span className="min-w-0 flex-1 truncate text-xs text-foreground">
@@ -339,16 +339,16 @@ export function ModelVisibilityDialog({
                               </span>
                               {/* Fixed-width meta columns keep context and price aligned
                                   down the list instead of ragging with each value. */}
-                              <span className="flex shrink-0 items-center justify-end gap-2.5 sm:w-28">
+                              <span className="flex shrink-0 items-center justify-end gap-4">
                                 {typeof context === 'number' && context > 0 ? (
                                   <span
-                                    className="w-8 text-right text-[0.6875rem] tabular-nums text-(--ui-text-tertiary)"
+                                    className="w-9 text-right text-[0.6875rem] tabular-nums text-(--ui-text-tertiary)"
                                     title={copy.contextTitle}
                                   >
                                     {contextBudgetLabel(context)}
                                   </span>
                                 ) : (
-                                  <span className="w-8" />
+                                  <span className="w-9" />
                                 )}
                                 <PriceTag isCurrent={isCurrent} price={provider.pricing?.[family.id]} />
                               </span>
@@ -393,7 +393,7 @@ export function ModelVisibilityDialog({
               }}
               providers={providers}
             />
-          </div>
+          </FadeScroll>
         </div>
 
         <div className="flex items-center justify-between px-3 py-2">
@@ -418,39 +418,40 @@ export function ModelVisibilityDialog({
   )
 }
 
-/** `$3 / $15` per million tokens, or a Free tag. The current row's price sits on
- *  the highlighted surface, so it inherits that contrast. */
+/** One labelled price cell: a muted `in / out` caption over the two per-million
+ *  figures. The cell keeps one width (and `tabular-nums`) so the column reads as
+ *  a column instead of two numbers drifting per row; the Free badge sits on the
+ *  same right edge as the figures. */
 function PriceTag({ isCurrent, price }: { isCurrent: boolean; price?: ModelPricing }) {
   const { t } = useI18n()
   const copy = t.modelVisibility
 
-  if (!price) {
-    return null
-  }
-
-  if (price.free) {
+  if (price?.free) {
     return (
-      <span className="hidden w-20 justify-end sm:flex">
-        <Badge className="shrink-0" size="xs" variant="success">
+      <span className="hidden w-32 justify-end sm:flex">
+        <Badge size="xs" variant="success">
           {t.common.free}
         </Badge>
       </span>
     )
   }
 
-  if (!price.input && !price.output) {
-    return null
+  if (!price || (!price.input && !price.output)) {
+    return <span className="hidden w-32 sm:block" />
   }
 
   return (
     <span
       className={cn(
-        'hidden w-20 whitespace-nowrap text-right text-[0.6875rem] tabular-nums sm:block',
+        'hidden w-32 items-baseline justify-end gap-2 sm:flex',
         isCurrent ? 'text-foreground/70' : 'text-(--ui-text-tertiary)'
       )}
       title={copy.priceTitle}
     >
-      {price.input || '?'} / {price.output || '?'}
+      <span className="text-[0.5625rem] tracking-wide opacity-45">{copy.priceInOut}</span>
+      <span className="text-[0.6875rem] tabular-nums">
+        {price.input || '?'} / {price.output || '?'}
+      </span>
     </span>
   )
 }
