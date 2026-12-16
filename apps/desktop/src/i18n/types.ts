@@ -3855,6 +3855,7 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     refreshFailed: string
     contextTitle: string
     priceTitle: string
+    priceInOut: string
     toggleProvider: (provider: string) => string
     addProvider: string
     addCustomModel: string

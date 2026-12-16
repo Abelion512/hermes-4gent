@@ -4423,6 +4423,7 @@ export const en: Translations = {
     refreshFailed: 'Couldn’t refresh models. Showing your saved list.',
     contextTitle: 'Context window',
     priceTitle: 'Input / output price per million tokens',
+    priceInOut: 'in / out',
     toggleProvider: (provider: string) => `Show every ${provider} model`,
     addProvider: 'Add provider…',
     addCustomModel: 'Add custom model',
