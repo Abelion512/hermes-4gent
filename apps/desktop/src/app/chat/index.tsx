@@ -5,6 +5,7 @@ import type * as React from 'react'
 import { memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router'
 
+import { useStatusBarHostsReadouts } from '@/app/redesign/status-bar-presence'
 import type { SubmitTextOptions } from '@/app/session/hooks/use-prompt-actions/utils'
 import { sessionShouldHaveTranscript } from '@/app/session/hooks/use-session-actions/utils'
 import { Thread } from '@/components/assistant-ui/thread'
@@ -561,6 +562,11 @@ const ChatViewContent = memo(function ChatViewContent({
   const sessions = useStore($sessions)
   const resumeExhaustedSessionId = useStore($resumeExhaustedSessionId)
 
+  // The machine readouts live on the status bar's row wherever that bar is on screen; this column
+  // keeps them only where it is not (classic shell, Simple mode, compact widths), so they are never
+  // drawn twice and never polled twice.
+  const statusBarHostsReadouts = useStatusBarHostsReadouts()
+
   // Durable composer/queue scope (lineage root) so auto-compression tip rotation
   // does not wipe an in-progress draft or orphan /queue entries. For the
   // primary view, the route is authoritative over the store selection — the
@@ -812,7 +818,7 @@ const ChatViewContent = memo(function ChatViewContent({
               />
             </Suspense>
           </FloatingComposerSurface>
-          <HermesStatusStrip /></>)}
+          {!statusBarHostsReadouts && <HermesStatusStrip />}</>)}
       </ChatRuntimeBoundary>
     </div>
   )
