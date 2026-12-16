@@ -475,9 +475,20 @@ def _prompt_custom_api_mode_selection(base_url: str, current_api_mode: str = "")
 
 def _auto_provider_name(base_url: str) -> str:
     """Display name from a custom endpoint URL, e.g. "Local (localhost:11434)" or
-    "RunPod (xyz.runpod.io)" — the default offered during custom endpoint setup."""
+    "RunPod (xyz.runpod.io)" — the default offered during custom endpoint setup.
+
+    A local gateway that names itself is named after itself ("9Router (localhost:20128)")
+    because the port cannot tell 9Router from OmniRoute, which both ship 20128. Only
+    loopback/LAN endpoints are asked; anything unrecognised keeps the neutral label.
+    """
     import re
+
+    from hermes_cli.gateway_identity import detect_gateway_brand
+
     name = re.sub(r"/v1/?$", "", _short_url(base_url)).split("/")[0]
+    brand = detect_gateway_brand(base_url)
+    if brand:
+        return f"{brand} ({name})"
     if "localhost" in name or "127.0.0.1" in name:
         return f"Local ({name})"
     if "runpod" in name.lower():
