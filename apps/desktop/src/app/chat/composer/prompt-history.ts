@@ -1,10 +1,7 @@
 import type { HermesGateway } from '@/hermes'
-<<<<<<< HEAD
-=======
 import { gatewayActivationEpoch, gatewayRouteState } from '@/store/gateway'
 import { primaryIdentity } from '@/store/gateway-shared-route'
 import { $gatewaySocketStates } from '@/store/gateway-socket-states'
->>>>>>> upstream-main
 import type { SessionOwnerScope } from '@/store/session-request-router'
 
 import { completionOwnerKey, requestCompletion } from './hooks/completion-route'
@@ -24,11 +21,8 @@ const REFRESH_MS = 60_000
 const MAX_ENTRIES = 1000
 
 interface CacheEntry {
-<<<<<<< HEAD
-=======
   epoch?: number
   routeGeneration?: number
->>>>>>> upstream-main
   entries: string[]
   loadedAt: number
   pending?: Promise<void>
@@ -36,9 +30,6 @@ interface CacheEntry {
   sentDuringRead: string[]
 }
 
-<<<<<<< HEAD
-const cache = new Map<string, CacheEntry>()
-=======
 let socketCaches = new WeakMap<object, Map<string, CacheEntry>>()
 
 const resolving = new Map<string, { entry: CacheEntry; opened?: Map<string, CacheEntry> }>()
@@ -66,7 +57,6 @@ function cacheFor(gateway: HermesGateway | null | undefined, owner: SessionOwner
 
   return cache
 }
->>>>>>> upstream-main
 
 function cacheKey(owner: SessionOwnerScope, profile: null | string | undefined) {
   return `${completionOwnerKey(owner)}|${profile ?? ''}`
@@ -82,32 +72,6 @@ export function loadPromptHistory(
   profile: null | string | undefined
 ): void {
   const key = cacheKey(owner, profile)
-<<<<<<< HEAD
-  const hit = cache.get(key)
-
-  if (hit && (hit.pending || Date.now() - hit.loadedAt < REFRESH_MS)) {
-    return
-  }
-
-  const entry: CacheEntry = hit ?? emptyEntry()
-
-  entry.sentDuringRead = []
-  entry.pending = requestCompletion<{ entries?: unknown }>(gateway, owner, 'prompt.history.list', params(profile))
-    .then(result => {
-      const fetched = Array.isArray(result?.entries) ? result.entries.filter(e => typeof e === 'string') : []
-      entry.entries = dedupe([...entry.sentDuringRead, ...fetched])
-    })
-    .catch(() => undefined)
-    .finally(() => {
-      entry.loadedAt = Date.now()
-      entry.pending = undefined
-    })
-  cache.set(key, entry)
-}
-
-export function promptHistoryEntries(owner: SessionOwnerScope, profile: null | string | undefined): readonly string[] {
-  return cache.get(cacheKey(owner, profile))?.entries ?? []
-=======
   const cache = cacheFor(gateway, owner)
   const cold = resolving.get(key)
   const attempts = cache ?? cacheFor(gateway, null)
@@ -193,7 +157,6 @@ export function promptHistoryEntries(
   gateway: HermesGateway | null | undefined
 ): readonly string[] {
   return cacheFor(gateway, owner)?.get(cacheKey(owner, profile))?.entries ?? []
->>>>>>> upstream-main
 }
 
 /** Record a sent prompt locally (so it completes at once) and in the shared file. */
@@ -209,14 +172,9 @@ export function rememberPrompt(
     return
   }
 
-<<<<<<< HEAD
-  const key = cacheKey(owner, profile)
-  const entry = cache.get(key) ?? emptyEntry()
-=======
   const cache = cacheFor(gateway, owner)
   const key = cacheKey(owner, profile)
   const entry = (cache ? cache.get(key) : resolving.get(key)?.entry) ?? emptyEntry()
->>>>>>> upstream-main
 
   entry.entries = dedupe([trimmed, ...entry.entries])
 
@@ -224,11 +182,7 @@ export function rememberPrompt(
     entry.sentDuringRead.unshift(trimmed)
   }
 
-<<<<<<< HEAD
-  cache.set(key, entry)
-=======
   cache?.set(key, entry)
->>>>>>> upstream-main
 
   if (gateway) {
     void requestCompletion(gateway, owner, 'prompt.history.add', { ...params(profile), text: trimmed }).catch(
@@ -273,10 +227,6 @@ export function suggestFromHistory(draft: string, entries: readonly string[]): n
 }
 
 export function resetPromptHistoryCache() {
-<<<<<<< HEAD
-  cache.clear()
-=======
   resolving.clear()
   socketCaches = new WeakMap()
->>>>>>> upstream-main
 }

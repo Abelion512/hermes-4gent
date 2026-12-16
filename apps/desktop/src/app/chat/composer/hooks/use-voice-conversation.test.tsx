@@ -678,16 +678,9 @@ describe('useVoiceConversation TTS echo guard (#126708)', () => {
     await waitFor(() => expect(onTranscribeAudio).toHaveBeenCalledTimes(2))
 
     if (audioPlayed) {
-<<<<<<< HEAD
-      // resumeListening settles the loop at `idle` (the drive effect stays in the
-      // generation phase while the reply turn is still awaited), so this is the
-      // specific post-drop state — not merely "anything but speaking".
-      await waitFor(() => expect(hook.result.current.status).toBe('idle'))
-=======
       // The dropped echo resumes the loop: `idle` for one render, then the mic re-arms
       // (`listening`). Polling for the transient `idle` alone races the re-arm.
       await waitFor(() => expect(['idle', 'listening']).toContain(hook.result.current.status))
->>>>>>> upstream-main
       expect(onSubmit).not.toHaveBeenCalledWith(echo)
     } else {
       await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(echo))

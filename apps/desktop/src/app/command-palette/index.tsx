@@ -829,15 +829,7 @@ function CommandPaletteBody({ onExited }: { onExited: () => void }) {
     return liveRows.filter(session => !pinned.has(session.id)).map(toSessionEntry)
   }, [liveRows, pinnedSessions])
 
-<<<<<<< HEAD
   const archivedSessions = useMemo(() => toArchivedSessionEntries(archivedQuery.data?.sessions), [archivedQuery.data])
-=======
-  // Archived-only pages also backfill active pins; those belong in Pinned, not Archived chats.
-  const archivedSessions = useMemo(
-    () => (archivedQuery.data?.sessions ?? []).filter(session => session.archived).map(toSessionEntry),
-    [archivedQuery.data]
-  )
->>>>>>> upstream-main
 
   // Search/sub-page are local to a mount, and this component remounts per open
   // (keyed by open count), so each open starts clean without a reset effect.

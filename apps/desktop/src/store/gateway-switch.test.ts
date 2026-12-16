@@ -120,7 +120,6 @@ describe('wipeSessionListsForGatewaySwitch', () => {
     clearTranscriptTailPaging()
   })
 
-<<<<<<< HEAD
   it('drops the on-demand reasoning cache with the outgoing backend', () => {
     // A different backend recycles stored ids, so a thought cached from the previous gateway would be
     // served as the new one's row under the same scope/session/row key.
@@ -129,7 +128,8 @@ describe('wipeSessionListsForGatewaySwitch', () => {
     wipeSessionListsForGatewaySwitch()
 
     expect(clearReasoningExpansions).toHaveBeenCalledTimes(1)
-=======
+  })
+
   it('isolates new-chat history across live gateway picks and soft re-homes', async () => {
     const owner = completionOwner(null)
     const client = (text: string) =>
@@ -151,7 +151,6 @@ describe('wipeSessionListsForGatewaySwitch', () => {
     wipeSessionListsForGatewaySwitch()
     expect(promptHistoryEntries(owner, 'default', a)).toEqual([])
     expect(promptHistoryEntries(owner, 'default', b)).toEqual([])
->>>>>>> upstream-main
   })
 
   it("forgets the outgoing gateway's PR link previews", () => {

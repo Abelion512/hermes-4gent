@@ -140,16 +140,6 @@ export const HIDDEN_TRANSCRIPT_CLAMP_DELAY_MS = 2000
 export const transcriptPaneBudget = (mountedPanes: number, hidden: boolean): number =>
   hidden ? HIDDEN_TRANSCRIPT_RENDER_BUDGET : Math.ceil(RENDER_BUDGET / Math.max(1, mountedPanes))
 
-<<<<<<< HEAD
-// "Show earlier" raises renderBudget ABOVE paneBudget (one pane page per click).
-// The render-phase cap must only snap a hot-hidden pane down to its retention
-// budget — a visible pane's growth has to survive the next render or the click
-// is a no-op. Parked panes are unmounted, so they never hit this path.
-export const shouldClampTranscriptBudget = (hidden: boolean, renderBudget: number, paneBudget: number): boolean =>
-  hidden && renderBudget > paneBudget
-
-=======
->>>>>>> upstream-main
 // Units the backfill adds per committed step once the deferred first paint is
 // in (see the backfill effect). A 60-unit step produced ~10 visible prepend
 // frames after the first-paint retune (#83681). 290 fills a 600-unit page in

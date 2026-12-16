@@ -25,10 +25,7 @@ import {
 } from './parts'
 import { parsePluginCard } from './plugin-card'
 import { storedRendererId, storedRowId } from './stored-ids'
-<<<<<<< HEAD
-=======
 import { textFromUnknown } from './text-coerce'
->>>>>>> upstream-main
 import {
   applyStoredToolResult,
   applyStoredToolResultToParts,
@@ -861,15 +858,11 @@ export function toChatMessages(messages: SessionMessage[]): ChatMessage[] {
     const rawReasoning =
       message.reasoning || message.reasoning_content || reasoningTextFromDetails(message.reasoning_details)
 
-<<<<<<< HEAD
-    const reasoning = message.display_reasoning !== undefined ? message.display_reasoning : rawReasoning
-    const reasoningBlock = reasoningPartForRow(message, reasoning)
-=======
     // The gateway passes stored reasoning through as it was written, so it is made text here.
     const reasoning = textFromUnknown(
       message.display_reasoning !== undefined ? message.display_reasoning : rawReasoning
     )
->>>>>>> upstream-main
+    const reasoningBlock = reasoningPartForRow(message, reasoning)
 
     if (reasoningBlock) {
       parts.push(reasoningBlock)
