@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render } from '@testing-library/react'
+import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import aero from './aero-baseline.mjs'
@@ -40,5 +40,40 @@ describe('flow card: a blank stage does not cost the whole card', () => {
     expect(container.textContent).toContain('Kumpulkan')
     expect(container.textContent).toContain('Kirim')
     expect(styleOf(container.firstElementChild)).toContain('var(--portal-surface-card-inline')
+  })
+})
+
+describe('interview card: a blank group goes, its own options go with it', () => {
+  it('drops the blank group and keeps every other question paired with its own options', () => {
+    // The k-th question always owns g{k}_options: a blank second question does not move the third
+    // question onto the second question's options.
+    const { container } = card({ version: '1', id: 'i1', kind: 'interview', title: 'Rencana', groups: 'Untuk siapa?||Berapa orang?', g1_options: 'Keluarga|Teman', g2_options: 'Pagi|Malam', g3_options: 'Dua orang|Enam orang' })
+    const legends = [...container.querySelectorAll('legend')].map((node) => node.textContent ?? '')
+    expect(legends).toEqual(['Untuk siapa?', 'Berapa orang?'])
+    const fieldsets = [...container.querySelectorAll('fieldset')]
+    expect(fieldsets[0].textContent).toContain('Keluarga')
+    expect(fieldsets[1].textContent).toContain('Enam orang')
+    expect(container.textContent).not.toContain('Pagi')
+  })
+})
+
+describe('quiz card: a blank question goes, its options and key go with it', () => {
+  it('drops the blank question and keeps the answer keys of the rest correct', () => {
+    const { container } = card({
+      version: '1', id: 'q1', kind: 'quiz', title: 'Kuis',
+      questions: 'Berapa lama kontraknya?||Siapa penandatangan?',
+      q1_options: 'Satu tahun|Dua tahun', q1_answer: 'B',
+      q2_options: 'Pagi|Malam', q2_answer: 'A',
+      q3_options: 'Direktur|Manajer', q3_answer: 'B'
+    })
+    // Two questions survive, and the first one still owns q1_options and its own key.
+    expect(container.textContent).toMatch(/Soal 1 dari 2/)
+    expect(container.textContent).toContain('Berapa lama kontraknya?')
+    expect(container.textContent).not.toContain('Pagi')
+    fireEvent.click([...container.querySelectorAll('[data-state]')][1])
+    expect(container.textContent).toContain('Jawaban benar')
+    fireEvent.click([...container.querySelectorAll('button')].find((b) => /Berikutnya/.test(b.textContent ?? '')) as HTMLElement)
+    expect(container.textContent).toContain('Siapa penandatangan?')
+    expect(container.textContent).toContain('Direktur')
   })
 })
