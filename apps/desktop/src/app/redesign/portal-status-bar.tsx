@@ -17,7 +17,7 @@ import {
   useSortable
 } from '@dnd-kit/sortable'
 import { useStore } from '@nanostores/react'
-import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router'
 
@@ -30,9 +30,9 @@ import {
   StatusbarItemView,
   StatusbarVisibilityRows
 } from '@/app/shell/statusbar-controls'
+import { HermesStatusStrip } from '@/components/hermes-status-strip'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu'
 import { Tip, TipKeybindLabel } from '@/components/ui/tooltip'
-import { $browserShortViewport, $virtualKeyboardOpen } from '@/lib/browser-viewport'
 import { ESCAPE_PRIORITY, pushEscapeLayer } from '@/lib/escape-layers'
 import { $gateway } from '@/store/gateway'
 import { $showsAdvancedChrome } from '@/store/interface-mode'
@@ -49,6 +49,7 @@ import {
 } from '@/store/statusbar-prefs'
 
 import { usePortalStatusBarCopy } from './portal-status-bar-copy'
+import { useBarHiddenByViewport } from './status-bar-presence'
 
 /** The classic statusbar's live readouts that belong on the redesign's bar, in bar order:
  *  workspace first, then turn/cache/usage/resource readouts, then approval mode. */
@@ -75,37 +76,6 @@ const CARRIED_BY_CHROME = new Set(['command-center', 'gateway-health', 'terminal
 
 /** The frame makes room for the open bar off this attribute (portal-status-bar.css). */
 const OPEN_ATTRIBUTE = 'data-portal-status-bar'
-
-/** Must match the phone breakpoint in portal-status-bar.css, which takes the whole bar off screen. */
-const BAR_HIDDEN_QUERY = '(max-width: 639.98px), (max-height: 30rem)'
-
-/** Whether the responsive CSS has taken the bar off screen: the phone breakpoint, or a browser's
- *  short-viewport or raised-keyboard signal (lib/browser-viewport.ts). The bar's preference can still
- *  say "open" there, so the System popover has to take over everything the bar would have carried. */
-function useBarHiddenByViewport(): boolean {
-  const short = useStore($browserShortViewport)
-  const keyboard = useStore($virtualKeyboardOpen)
-
-  const [hidden, setHidden] = useState(
-    () => typeof window.matchMedia === 'function' && window.matchMedia(BAR_HIDDEN_QUERY).matches
-  )
-
-  useEffect(() => {
-    if (typeof window.matchMedia !== 'function') {
-      return
-    }
-
-    const query = window.matchMedia(BAR_HIDDEN_QUERY)
-    const sync = () => setHidden(query.matches)
-
-    sync()
-    query.addEventListener('change', sync)
-
-    return () => query.removeEventListener('change', sync)
-  }, [])
-
-  return hidden || short || keyboard
-}
 
 /** The classic approval pill fetches its mode from the statusbar surface, which the redesign only
  *  mounts while the bar is open. Read it here while the bar is collapsed, so the System popover's
@@ -205,6 +175,10 @@ export function PortalStatusBar({ children }: { children?: ReactNode }) {
   }
   const frame = (
     <div data-open={open || undefined} data-slot="portal-status-bar">
+      {/* The machine readouts open the row, so they share one line with the chips instead of holding
+          a second line under the composer. They stay while the bar is collapsed: the toggle hides
+          the chips, not the numbers that describe the machine they run on. */}
+      <HermesStatusStrip />
       <PortalStatusBarMenuContext.Provider value={open}>{children}</PortalStatusBarMenuContext.Provider>
       <Tip label={<TipKeybindLabel actionId="view.toggleStatusbar" text={label} />}>
         <button
