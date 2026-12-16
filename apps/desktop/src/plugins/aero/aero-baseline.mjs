@@ -186,7 +186,9 @@ function groupDigits(raw) {
 // A number keeps the digits it was given; the only thing added is the unit its own column declares.
 function plainNumber(value, header) {
   const raw = String(value).trim()
-  const grouped = groupDigits(raw)
+  // The digits are shown exactly as they were sent. Re-grouping them silently turned "1.2345" into
+  // "12.345", which is a different number.
+  const grouped = raw
   const declared = (/\(([^)]+)\)/.exec(header) || [])[1]
   const unit = (declared || '').trim()
   if (!unit) return grouped
@@ -407,7 +409,7 @@ function renderFlow(p) {
     children.push(jsx('style', { key: 'flow-layout', children: '@container (max-width:520px){.aero-flow{flex-direction:column}.aero-flow>li{flex:none!important;flex-direction:column}.aero-flow>li>button{width:100%}.aero-flow>li>span{transform:rotate(90deg)}}' }))
     children.push(jsx('ol', { key: 'flow', className: 'aero-flow', 'aria-label': 'Alur', style: { listStyle: 'none', margin: '10px 0', padding: 0, display: 'flex', flexWrap: 'nowrap', gap: 8 },
       children: model.nodes.map((label, index) => jsxs('li', { key: index, style: { display: 'flex', alignItems: 'center', gap: 8, flex: '1 1 0', minWidth: 0 }, children: [
-        jsx('button', { type: 'button', 'aria-pressed': stage === index, onClick: () => setStage(index), style: { ...button, flex: 1, minWidth: 0, minHeight: 64, background: stage === index ? 'var(--ui-accent-muted, #2461b412)' : 'transparent', borderColor: stage === index ? 'var(--ui-accent, var(--accent))' : 'var(--ui-stroke-secondary, var(--border))' }, children: `${index + 1}. ${label}` }),
+        jsx('button', { type: 'button', 'aria-pressed': stage === index, onClick: () => setStage(index), style: { ...button, flex: 1, minWidth: 0, minHeight: 64, background: stage === index ? 'var(--portal-surface-row-hover, var(--ui-stroke-secondary))' : 'transparent', borderColor: stage === index ? 'var(--ui-text-primary, currentColor)' : 'var(--ui-stroke-secondary, var(--border))' }, children: `${index + 1}. ${label}` }),
         index < model.nodes.length - 1 ? jsx('span', { 'aria-hidden': true, children: '→' }) : null,
       ] })),
     }))
@@ -455,10 +457,26 @@ function renderTable(p) {
   const head = { padding: '9px 8px 9px 16px', borderBottom: '1px solid var(--ui-stroke-secondary, var(--border))', textAlign: 'left', fontWeight: 600, whiteSpace: 'nowrap', height: 40, fontSize: 13, color: 'var(--ui-text-primary, var(--foreground))' }
   // The cheapest row is marked in words, so the answer is visible without comparing every number.
   const priceCol = model.columns.findIndex((column) => /harga|biaya|tarif|price|cost/i.test(column))
+  // A price is only a price when the cell holds one: digits, optionally grouped with dots and an
+  // optional decimal comma. "gratis" and "12,5 juta" are not numbers we can rank, so those rows stay
+  // out of the comparison instead of collapsing to 0 and stealing the word "termurah".
+  const price = (cell) => {
+    const raw = String(cell).trim().replace(/^(rp|idr)\s*/i, '')
+    if (!/^\d{1,3}(?:\.\d{3})*(?:,\d+)?$|^\d+(?:,\d+)?$/.test(raw)) return null
+    return Number(raw.replace(/\./g, '').replace(',', '.'))
+  }
   let best = -1
-  if (priceCol >= 0 && numeric[priceCol]) {
-    const value = (cell) => Number(String(cell).replace(/[^0-9]/g, '')) || 0
-    best = model.rows.reduce((win, row, index) => (index === 0 || value(row[priceCol]) < value(model.rows[win][priceCol]) ? index : win), 0)
+  // The column does not have to be numeric end to end: one unreadable cell does not stop the rows
+  // around it from being ranked.
+  if (priceCol >= 0) {
+    const prices = model.rows.map((row) => price(row[priceCol]))
+    const readable = prices.filter((value) => value !== null)
+    if (readable.length) {
+      const cheapest = Math.min(...readable)
+      const winners = prices.reduce((hits, value, index) => (value === cheapest ? hits.concat(index) : hits), [])
+      // Only a single cheapest row earns the word; a tie marks nobody rather than both.
+      if (winners.length === 1) best = winners[0]
+    }
   }
   return [jsx('div', { key: 'table-wrap', style: { overflowX: 'auto', margin: '8px -16px 0' }, children: jsxs('table', { style: { width: '100%', tableLayout: 'fixed', borderCollapse: 'collapse' }, children: [
     jsx('colgroup', { children: widths.map((width, index) => jsx('col', { key: index, style: { width } })) }),
@@ -596,8 +614,8 @@ function MapView({ model, muted, button, setMapStatic }) {
     jsxs('div', { key: 'grid', ref: gridRef, onPointerDown, onPointerMove, onPointerUp: endDrag, onPointerCancel: endDrag, style: { position: 'relative', aspectRatio: '1 / 1', overflow: 'hidden', borderRadius: 8, border: '1px solid var(--ui-stroke-secondary, var(--border))', touchAction: 'none', cursor: 'grab' }, children: [
       jsx('div', { key: 'tiles', style: { position: 'absolute', left: `${-(fracX / 3 * 100)}%`, top: `${-(fracY / 3 * 100)}%`, width: `${tileCols / 3 * 100}%`, height: `${tileRows / 3 * 100}%`, display: 'grid', gridTemplateColumns: `repeat(${tileCols}, 1fr)`, pointerEvents: 'none' }, children: tiles.map(t => jsx('img', { key: t.key, src: t.src, alt: '', loading: 'lazy', draggable: false, style: { width: '100%', height: 'auto', aspectRatio: '1 / 1', margin: 0, display: 'block', userSelect: 'none' } })) }),
       ...pins.map(pl => jsxs('div', { key: 'pin' + pl.i, style: { position: 'absolute', left: pl.left + '%', top: pl.top + '%', transform: 'translate(-50%, -100%)', textAlign: 'center', pointerEvents: 'none' }, children: [
-        jsx('div', { key: 'dot', style: { width: 10, height: 10, margin: '0 auto', borderRadius: '50%', background: '#000', border: '2px solid #fff' } }),
-        jsxs('div', { key: 'lbl', style: { ...muted, marginTop: 2, padding: '1px 4px', background: 'rgba(255,255,255,0.85)', borderRadius: 4, display: 'inline-block', color: '#000' }, children: pl.note ? pl.name + ' - ' + pl.note : pl.name }),
+        jsx('div', { key: 'dot', style: { width: 10, height: 10, margin: '0 auto', borderRadius: '50%', background: 'var(--ui-text-primary, currentColor)', border: '2px solid var(--portal-surface-card-inline, var(--card))' } }),
+        jsxs('div', { key: 'lbl', style: { ...muted, marginTop: 2, padding: '1px 4px', background: 'var(--portal-surface-card-inline, var(--card))', borderRadius: 4, display: 'inline-block', color: 'var(--ui-text-primary, var(--foreground))' }, children: pl.note ? pl.name + ' - ' + pl.note : pl.name }),
       ] })),
     ] }),
     jsxs('div', { key: 'controls', style: { display: 'flex', gap: 6, marginTop: 6 }, children: [
@@ -692,7 +710,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
   if (model?.error) return jsx('div', {
     role: 'status',
     style: SURFACE_KINDS.has(text(attrs.kind, 20))
-      ? { maxWidth: 720, padding: 16, borderRadius: 18, border: '1px solid var(--ui-stroke-secondary, var(--border))', background: 'var(--portal-surface-card-inline, var(--card))', boxShadow: '0 1px 3px rgba(0, 0, 0, 0.08)', fontSize: 14, color: 'var(--ui-text-primary, var(--foreground))' }
+      ? { maxWidth: 720, padding: 16, borderRadius: 18, border: '1px solid var(--ui-stroke-secondary, var(--border))', background: 'var(--portal-surface-card-inline, var(--card))', boxShadow: 'var(--portal-shadow-floating)', fontSize: 14, color: 'var(--ui-text-primary, var(--foreground))' }
       : undefined,
     children: model.error,
   })
@@ -700,7 +718,8 @@ function Card({ attrs, streaming, sessionId, storage }) {
     return jsx('div', { role: 'status', children: 'Isian kata sandi atau rahasia tidak didukung. Jangan kirim rahasia lewat chat.' })
   }
   const kind = rawKind || 'wizard'
-  const title = clip(attrs.title, TITLE_MAX) || 'Aero'
+  // No invented title: a card without one simply has none.
+  const title = clip(attrs.title, TITLE_MAX)
 
   const shell = {
     maxWidth: 760,
@@ -736,7 +755,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
     borderRadius: 18,
     border: '1px solid var(--ui-stroke-secondary, var(--border))',
     background: 'var(--portal-surface-card-inline, var(--card))',
-    boxShadow: '0 1px 3px rgba(0, 0, 0, 0.08)',
+    boxShadow: 'var(--portal-shadow-floating)',
     fontSize: 14,
   }
   const optionRow = {

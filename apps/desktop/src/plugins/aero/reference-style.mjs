@@ -33,5 +33,5 @@ export const referenceCss = `
 .hermes-visual-card .vc-attribution a{color:CanvasText}
 @media(max-width:600px){.hermes-visual-card .vc-stage{inset:58px 8px 78px}.hermes-visual-card .vc-attribution{font-size:12px}.hermes-visual-card .vc-summary,.hermes-visual-card .vc-caveat{font-size:12px}}
 .hermes-visual-card .vc-image{border-radius:18px}
-.aero-choice label{border:1px solid color-mix(in srgb,currentColor 10%,transparent)!important;border-radius:14px;padding:12px 14px!important;margin:8px 0;background:color-mix(in srgb,currentColor 5%,transparent)}.aero-choice label:has(input:checked){border-color:currentColor!important;background:color-mix(in srgb,currentColor 9%,transparent)}.aero-choice label:has(input:checked)::after{content:"\\2713";margin-left:auto}
+.aero-choice label{padding:0!important;border:0!important;background:transparent!important}.aero-choice label:has(input:checked) span{font-weight:600}
 `;

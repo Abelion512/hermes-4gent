@@ -88,3 +88,32 @@ describe('table card: it shows the numbers it was given', () => {
     expect(container.textContent).toMatch(/tidak lengkap|tidak valid/i)
   })
 })
+
+describe('table card: it never changes a number it was given', () => {
+  it('shows a price exactly as sent, even one that looks like a thousands group', () => {
+    const { container } = card({ version: '1', id: 't9', kind: 'table', title: 'Dua toko', columns: 'Toko|Harga (Rp)', rows: 'Plaza IT;1.2345|Era Blue;8.900.000' })
+    const text = container.textContent ?? ''
+    expect(text).toContain('1.2345')
+    expect(text).not.toContain('12.345')
+  })
+
+  it('keeps a decimal comma a decimal comma', () => {
+    const { container } = card({ version: '1', id: 't10', kind: 'table', title: 'Dua toko', columns: 'Toko|Harga (Rp)', rows: 'Plaza IT;12,5|Era Blue;8.900.000' })
+    expect(container.textContent).toContain('12,5')
+    expect(container.textContent).not.toContain('125')
+  })
+
+  it('never calls a row without a readable price the cheapest', () => {
+    const { container } = card({ version: '1', id: 't11', kind: 'table', title: 'Tiga toko', columns: 'Toko|Harga (Rp)', rows: 'Gratis;gratis|Era Blue;8.900.000|Tokopedia;8.299.000' })
+    const rows = bodyRows(container)
+    const free = rows.find((row) => (row.textContent ?? '').includes('Gratis'))
+    const cheapest = rows.find((row) => (row.textContent ?? '').includes('Tokopedia'))
+    expect(free?.textContent).not.toContain('termurah')
+    expect(cheapest?.textContent).toContain('termurah')
+  })
+
+  it('marks nobody when two rows tie for cheapest', () => {
+    const { container } = card({ version: '1', id: 't12', kind: 'table', title: 'Dua toko', columns: 'Toko|Harga (Rp)', rows: 'Plaza IT;8.299.000|Era Blue;8.299.000' })
+    expect(container.textContent).not.toContain('termurah')
+  })
+})

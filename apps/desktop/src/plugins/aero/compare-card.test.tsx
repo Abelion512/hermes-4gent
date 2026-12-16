@@ -57,6 +57,15 @@ describe('compare card: two sides you can read across', () => {
   })
 })
 
+describe('compare card: the pick marker speaks the same language as the choice card', () => {
+  it('marks the picked side in ink, never in the accent', () => {
+    const { container } = card({ version: '1', id: 'cp9', kind: 'compare', title: 'Dua toko', left: LEFT, right: RIGHT, pick: 'right' })
+    const marker = [...side(container, 'right')!.querySelectorAll('span')].find((node) => /dipilih/i.test(node.textContent ?? ''))
+    expect(styleOf(marker!)).toContain('var(--ui-text-primary')
+    expect(container.innerHTML).not.toContain('accent')
+  })
+})
+
 describe('compare card: it shows the numbers it was given', () => {
   it('keeps the row order on both sides', () => {
     const { container } = card({ version: '1', id: 'cp4', kind: 'compare', title: 'Dua toko', left: LEFT, right: RIGHT, pick: 'left' })
