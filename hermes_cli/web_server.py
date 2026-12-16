@@ -509,9 +509,6 @@ async def _token_auth_seam(request: Request, call_next):
     + ``token_authenticated`` so downstream gates skip enforcement. Non-token
     routes pass through untouched. ``/api/peer/`` is owned by the peer-pass check instead.
     """
-    if request.url.path == "/api/pool/claim":  # only a warm-pool slot's launch secret opens it; nothing else is tried
-        from hermes_cli.pool_claim import pool_claim_auth_middleware
-        return await pool_claim_auth_middleware(request, call_next)
     from hermes_cli.dashboard_auth.peer_pass import is_peer_path, peer_pass_middleware
     if is_peer_path(request.url.path):  # only a peer pass opens it; nothing else is tried
         return await peer_pass_middleware(request, call_next)
@@ -808,10 +805,12 @@ def _get_dashboard_plugins(force_rescan: bool = False) -> list:
 # templated siblings (e.g. /api/sessions/bulk-delete before /api/sessions/{id}).
 from hermes_cli.web_routers import (
     files as _files_routes,
+    report_export as _report_export_routes,
     git as _git_routes,
     linear as _linear_routes,
     local_models as _local_models_routes,
     status as _status_routes,
+    host_metrics as _host_metrics_routes,
     cloud as _cloud_routes,
     actions as _actions_routes,
     audio as _audio_routes,
@@ -844,7 +843,6 @@ from hermes_cli.web_routers import (
     gateway_connections_reach as _gateway_connections_reach_routes,
     webapp_relay_proxy as _webapp_relay_proxy_routes,
     peer as _peer_routes,
-    pool_claim as _pool_claim_routes,
 )
 
 import hermes_cli.web_routers.desktop_plugins as _desktop_plugin_routes
@@ -853,6 +851,7 @@ from fastapi import Depends as _Depends
 from hermes_cli.web_server_surface import private_launch, route_on as _route_on
 
 app.include_router(_files_routes.router)
+app.include_router(_report_export_routes.router)
 # The Webapp's routes exist only on the surfaces whose policy names them (404 elsewhere).
 app.include_router(_upload_routes.router, dependencies=[_Depends(_route_on("browser_files"))])
 app.include_router(_desktop_plugin_routes.router, dependencies=[_Depends(_route_on("desktop_plugins"))])
@@ -860,6 +859,7 @@ app.include_router(_git_routes.router)
 app.include_router(_linear_routes.router)
 app.include_router(_local_models_routes.router)
 app.include_router(_status_routes.router)
+app.include_router(_host_metrics_routes.router)
 app.include_router(_cloud_routes.router)
 app.include_router(_actions_routes.router)
 app.include_router(_audio_routes.router)
@@ -894,7 +894,6 @@ app.include_router(_webapp_routes.router)
 # The saved-connections proxy checks its surface per request (WebSocket routes take no Request).
 app.include_router(_webapp_relay_proxy_routes.router)
 app.include_router(_peer_routes.router)
-app.include_router(_pool_claim_routes.router)
 app.include_router(_shared_metrics_routes.router)
 app.include_router(_delegation_routes.router)
 app.include_router(_webapp_access_routes.router, dependencies=[_Depends(_route_on("web_access"))])

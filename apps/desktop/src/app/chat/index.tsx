@@ -13,6 +13,7 @@ import { TranscriptWindowProvider } from '@/components/assistant-ui/thread/trans
 import { FreePlanLimitProvider, useFreePlanLimitOwner } from '@/components/assistant-ui/thread/use-free-plan-limit'
 import { Backdrop } from '@/components/Backdrop'
 import { ChatIdentityChip } from '@/components/chat-identity-chip'
+import { HermesStatusStrip } from '@/components/hermes-status-strip'
 import { useSetupChatView } from '@/components/onboarding/first-run/assembly'
 import { IntroCopy } from '@/components/onboarding/first-run/intro-copy'
 import { usePaneGroup, usePaneVisible } from '@/components/pane-shell/pane-visibility'
@@ -681,13 +682,8 @@ const ChatViewContent = memo(function ChatViewContent({
     target: composerScope.target
   })
 
-  // While a session drag targets one of this surface's EDGES or a tab strip,
-  // the zone overlay/caret owns the visual — the link overlay stands down.
-  // It shows for the whole drag on every chat surface otherwise (the drag
-  // session's global sentinel, not a per-surface hover chain).
-  // COMPUTED booleans, never the raw `$dropHint`: the hint churns on every
-  // pointer-crossing of every drag (pane drags included), and a re-render
-  // here is the WHOLE surface — thread, composer, header — per mounted tile.
+  // Edges and tab strips own the drag visual. Subscribe to the derived booleans,
+  // not every pointer crossing in `$dropHint`: this renders the entire tile.
   const sessionDragging = useStore($sessionTileDragging)
   const sessionEdgeHover = useStore($sessionTileEdgeHover)
 
@@ -776,8 +772,11 @@ const ChatViewContent = memo(function ChatViewContent({
         </div>
         {/* Docked composers overlay their pane; the shared float escapes pane
             clipping through a stable portal host without remounting its editor. */}
-        {showChatBar && (
-          <FloatingComposerSurface>
+        {showChatBar && (<>
+          <FloatingComposerSurface
+            overlay={{ busy, focused: surfaceFocused, landing: landing.centered, sessionId: activeSessionId }}
+            suppressOverlay={routeSessionMismatch}
+          >
             <Suspense fallback={<ChatBarFallback />}>
               <ChatBar
                 busy={busy}
@@ -813,7 +812,7 @@ const ChatViewContent = memo(function ChatViewContent({
               />
             </Suspense>
           </FloatingComposerSurface>
-        )}
+          <HermesStatusStrip /></>)}
       </ChatRuntimeBoundary>
     </div>
   )

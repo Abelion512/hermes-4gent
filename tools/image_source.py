@@ -59,12 +59,17 @@ _SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.\-]*://")
 
 
 async def resolve_image_source(
-    src: str, ctx: ResolveContext, *, permitted: tuple = ("image",)) -> ResolvedImage:
+    src: str, ctx: ResolveContext, *, permitted: tuple = ("image",),
+    max_host_bytes: Optional[int] = None) -> ResolvedImage:
+    """``max_host_bytes`` overrides the cap for host-file reads AND for ``data:`` URLs, which are
+    already in memory (sandbox confinement turns host media-cache files into them). Uploaders use
+    it to take media past the 50 MiB ingest cap inline consumers need; the in-sandbox exec read
+    keeps its own cap, and the 250 MiB ceiling in ``_finalize`` still holds."""
     if not isinstance(src, str) or not src.strip():
         raise SourceNotFound("image_url is required", src=str(src))
     s = src.strip()
     if s.startswith("data:"):
-        data, mime = _resolve_data_url(s)
+        data, mime = _resolve_data_url(s, max_host_bytes or _MAX_INGEST_BYTES)
         return _finalize(data, mime, "data", s, permitted)
     if s.startswith(("http://", "https://")):
         reason = _http_block_reason(s)
@@ -93,7 +98,10 @@ async def resolve_image_source(
                 break
     if host_target is not None and host_target.is_file():
         _guard_credential_read(host_target, s)
-        data = await asyncio.to_thread(_read_host_bounded, host_target, s)
+        # Videos are never downscaled and video_analyze refuses over 50 MB of base64, so the
+        # larger host budget only helps images; videos keep the ingest cap and fail at the stat.
+        cap = max_host_bytes or (_MAX_HOST_READ_BYTES if "image" in permitted else _MAX_INGEST_BYTES)
+        data = await asyncio.to_thread(_read_host_bytes_bounded, host_target, s, cap)
         return _finalize(data, "", "file", s, permitted)
     if _is_local_terminal_backend():
         # Any path was host-readable, so a miss means the file doesn't exist.
@@ -112,28 +120,25 @@ def _cached_image_candidates(name: str) -> list[Path]:
     return out
 
 
-def _read_host_bounded(target: Path, src: str) -> bytes:
-    """Read a host file without exceeding _MAX_HOST_READ_BYTES: refuse on stat before opening, and
-    still cap the read when stat under-reports (procfs-style files). Small files are read with a
-    request sized to the file, not to the cap."""
-    cap = _MAX_HOST_READ_BYTES
-    size = max(int(target.stat().st_size or 0), 0)
+def _read_host_bytes_bounded(path: Path, src: str, cap: int) -> bytes:
+    """Read a host file with ``cap`` enforced DURING the read. ``read_bytes()`` buffered the whole
+    file before ``_finalize`` checked its size. ``read(n)`` preallocates n bytes, so the first read
+    asks for the stat'd size (not the cap); when ``st_size`` under-reports (procfs-style files) the
+    rest streams in chunks and stops past ``cap``. The honest-size check reads nothing at all."""
+    size = path.stat().st_size
     if size > cap:
         raise SourceTooLarge("media exceeds size limit", src=src, origin="file")
-    chunks: list[bytes] = []
-    total = 0
-    want = min(size + 1, cap + 1)
-    with target.open("rb") as fh:
-        while True:
-            chunk = fh.read(want)
-            chunks.append(chunk)
-            total += len(chunk)
+    with path.open("rb") as fh:
+        data = fh.read(size + 1)
+        if len(data) > size:
+            parts, total = [data], len(data)
+            while total <= cap and (chunk := fh.read(_HOST_READ_CHUNK)):
+                parts.append(chunk)
+                total += len(chunk)
             if total > cap:
                 raise SourceTooLarge("media exceeds size limit", src=src, origin="file")
-            if len(chunk) < want:
-                break
-            want = min(_HOST_READ_CHUNK, cap + 1 - total)
-    return b"".join(chunks)
+            data = b"".join(parts)
+    return data
 
 
 def _guard_credential_read(host_target: Path, src: str) -> None:
@@ -154,13 +159,13 @@ def _guard_credential_read(host_target: Path, src: str) -> None:
         raise SourceUnsafe(str(exc), src=src, origin="file")
 
 
-def _resolve_data_url(s: str) -> tuple[bytes, str]:
+def _resolve_data_url(s: str, cap: int = _MAX_INGEST_BYTES) -> tuple[bytes, str]:
     header, _, payload = s.partition(",")
     if ";base64" not in header:
         raise NotAnImage("data: URL must be base64-encoded", src=s[:64])
     declared = header[len("data:"):].split(";", 1)[0].strip() or "application/octet-stream"
     # Cheap pre-decode size gate on the encoded length (~4/3 expansion).
-    if (len(payload) * 3) // 4 > _MAX_INGEST_BYTES:
+    if (len(payload) * 3) // 4 > cap:
         raise SourceTooLarge("data: URL exceeds size limit", src=s[:64])
     try:
         data = base64.b64decode(payload, validate=True)
@@ -363,39 +368,82 @@ async def _resolve_container_fallback(
 def _finalize(
     data: bytes, declared_mime: str, origin: str, src: str, permitted: tuple = ("image",)
 ) -> ResolvedImage:
-    """Chokepoint: 50MB ingest cap + type check. Images by magic bytes; video (opt-in) by
-    extension + mp4 sniff — enough because every downstream consumer re-validates."""
+    """Chokepoint: size ceiling + type check. Images by magic bytes; video (opt-in) by
+    extension + mp4 sniff — enough because every downstream consumer re-validates. Each
+    reader enforces its own tighter cap first; this is the ceiling for all of them."""
     from tools.vision_tools_image_prep import _detect_image_mime_type_from_bytes
-    if len(data) > _MAX_INGEST_BYTES:
+    if len(data) > _MAX_HOST_READ_BYTES:
         raise SourceTooLarge("media exceeds size limit", src=src, origin=origin)
     sniffed = _detect_image_mime_type_from_bytes(data)
     if sniffed is not None:
         if "image" not in permitted:
-            raise NotAnImage("source is an image, but this argument takes a video", src=src, origin=origin)
+            raise NotAnImage(f"source is an image, but this argument takes {' or '.join(permitted)}",
+                             src=src, origin=origin)
         return ResolvedImage(data=data, mime=sniffed, origin=origin)
     if "image" in permitted and b"<svg" in data[:4096].lower():
         # Pass SVG through — call sites rasterize it to PNG before embedding.
         return ResolvedImage(data=data, mime="image/svg+xml", origin=origin)
+    if "audio" in permitted:
+        audio_mime = _detect_audio_mime(data)
+        if audio_mime is not None:
+            return ResolvedImage(data=data, mime=audio_mime, origin=origin)
+        if "video" not in permitted:
+            raise NotAnImage("source is not a recognized audio file (mp3, wav, ogg, flac or m4a expected)",
+                             src=src, origin=origin)
     if "video" in permitted:
         video_mime = _detect_video_mime(data, src)
         if video_mime is not None:
             return ResolvedImage(data=data, mime=video_mime, origin=origin)
-        raise NotAnImage("source is not a recognized video (mp4 expected)", src=src, origin=origin)
+        raise NotAnImage("source is not a recognized video (mp4, mov, webm, mkv or avi expected)", src=src, origin=origin)
     raise NotAnImage("source is not a recognized image", src=src, origin=origin)
 
 
+def _detect_audio_mime(data: bytes) -> Optional[str]:
+    """Audio MIME from magic bytes only (an extension proves nothing about an upload's content)."""
+    head = data[:12]
+    if head.startswith(b"ID3"):
+        return "audio/mpeg"
+    if len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xF6) == 0xF0:  # ADTS AAC sync, layer 0
+        return "audio/aac"
+    if len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0:  # MPEG audio frame sync
+        return "audio/mpeg"
+    if head[:4] == b"RIFF" and head[8:12] == b"WAVE":
+        return "audio/wav"
+    if head.startswith(b"OggS"):
+        return "audio/ogg"
+    if head.startswith(b"fLaC"):
+        return "audio/flac"
+    if head[4:8] == b"ftyp" and head[8:11] in (b"M4A", b"M4B"):
+        return "audio/mp4"
+    return None
+
+
+def detect_video_mime_from_bytes(data: bytes) -> Optional[str]:
+    """Video MIME from the container's magic bytes alone, for callers that must not trust an
+    extension (uploaders declare this type to the storage they write to)."""
+    head = data[:64]
+    if head[4:8] == b"ftyp":
+        brand = head[8:12]
+        if brand[:3] in (b"M4A", b"M4B", b"M4P"):  # audio-only MPEG-4
+            return None
+        return "video/quicktime" if brand == b"qt  " else "video/mp4"
+    if head.startswith(b"\x1a\x45\xdf\xa3"):  # EBML: WebM or Matroska
+        return "video/webm" if b"webm" in head else "video/x-matroska"
+    if head[:4] == b"RIFF" and head[8:12] == b"AVI ":
+        return "video/x-msvideo"
+    return None
+
+
 def _detect_video_mime(data: bytes, src: str) -> Optional[str]:
-    """Video MIME from the extension table, else the ISO base-media ``ftyp`` magic at
-    offset 4 (covers extensionless data: URLs / query-string URLs)."""
+    """Video MIME from the extension table, else the container bytes (covers extensionless files,
+    data: URLs and query-string URLs)."""
     from urllib.parse import urlsplit
     from tools.vision_tools import _detect_video_mime_type
     path_part = urlsplit(src).path if _SCHEME_RE.match(src) else src
     by_extension = _detect_video_mime_type(Path(path_part))
     if by_extension is not None:
         return by_extension
-    if len(data) > 12 and data[4:8] == b"ftyp":
-        return "video/mp4"
-    return None
+    return detect_video_mime_from_bytes(data)  # extensionless / data: URL: mp4/mov, WebM/MKV, AVI by bytes
 
 
 async def resolve_local_source_to_data_url(

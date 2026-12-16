@@ -481,7 +481,7 @@ def _webapp_reload_pending(runner) -> bool:
     return getattr(runner, "_webapp_reload_applied_seq", 0) < getattr(runner, "_webapp_reload_seq", 0)
 
 
-def webapp_status_snapshot(runner) -> dict:
+def webapp_status_snapshot(runner, *, pool: bool = False) -> dict:
     """Compute the ``webapp-status`` response payload from *runner*'s Webapp listener state."""
     if _webapp_reload_pending(runner):
         return dict(STARTING)
@@ -495,6 +495,13 @@ def webapp_status_snapshot(runner) -> dict:
         if status.get("address"):
             unavailable["address"] = status["address"]
         return unavailable
+    if status["state"] == "serving" and pool:
+        # A pool probe asks whether this slot can still be claimed: only a ready runtime that has
+        # not been claimed yet answers yes.
+        from gateway.run_api import runtime_ready
+        from hermes_cli.pool_claim import available_claim_secret
+        if available_claim_secret() and runtime_ready(runner):
+            status["pool_claim"] = True
     if status["state"] == "serving" and state is not None and getattr(state, "auth_required", False):
         # Web Access warns when the sign-in this gateway serves can admit more than one account.
         from hermes_cli.dashboard_auth.single_owner import multi_account_providers
@@ -624,8 +631,8 @@ def register_control_verbs(
             raise RuntimeError(_STILL_STARTING)
         return status, state
 
-    def webapp_status(_params, _peer):
-        return webapp_status_snapshot(runner)
+    def webapp_status(params, _peer):
+        return webapp_status_snapshot(runner, pool=params.get("pool") is True)
 
     def webapp_launch(params, _peer):
         from hermes_cli.web_routers.webapp import LAUNCH_TICKET_TTL_SECONDS, launch_url
