@@ -47,7 +47,7 @@ export const catalog = Object.freeze({
 })
 const KINDS = new Set(Object.keys(catalog))
 // The kinds that carry the card surface. The rest keep the transparent shell until their own pass lands.
-const SURFACE_KINDS = new Set(['choice', 'status', 'table', 'wizard', 'trace', 'compare', 'form', 'chart'])
+const SURFACE_KINDS = new Set(['choice', 'status', 'table', 'wizard', 'trace', 'compare', 'form', 'chart', 'interview', 'quiz'])
 
 // Normalize the new data-rich cards into a small typed representation first.
 // Legacy five-kind inputs retain their established caps and behavior.
@@ -60,12 +60,12 @@ export function normalize(attrs) {
   const spec = catalog[kind]
   const label = kind === 'table' ? 'tabel' : 'kartu'
   if (kind === 'chart' && (!attrs.labels || !attrs.values)) {
-    return { error: 'Grafik ini belum ada angkanya, jadi belum bisa digambar. Jawab pakai teks biasa saja.' }
+    return { error: 'Belum ada angka yang bisa digambar dari jawaban ini.' }
   }
   const raw = attrs[spec.input]
   // Keep allocation bounded even if a future caller bypasses the host parser.
   if ((attrs.details?.length || 0) > 2048 || (attrs.values?.length || 0) > 256) return { error: `Data ${label} terlalu panjang.` }
-  if (typeof raw !== 'string' || raw.length > 2048) return { error: `Data ${label} belum lengkap. Gunakan jawaban teks.` }
+  if (typeof raw !== 'string' || raw.length > 2048) return { error: `Data ${label} ini belum lengkap untuk ditampilkan.` }
   const values = raw.split('|').map(v => v.trim())
   // A flow keeps the card and drops the nodes past its documented size, the same way a wizard drops
   // its ninth step, instead of refusing the whole answer over one extra node. Only the nodes that will
@@ -79,7 +79,7 @@ export function normalize(attrs) {
   // A chart label that runs long is marked, not a reason to refuse the whole chart; the other kinds keep
   // the row bound.
   if (rendered.length < spec.min || (!cappable && values.length > spec.max) || rendered.some(v => !v || (kind !== 'chart' && v.length > ROW_MAX))) {
-    return { error: `Data ${label} tidak valid. Gunakan jawaban teks.` }
+    return { error: `Data ${label} ini belum bisa ditampilkan apa adanya.` }
   }
   if (kind === 'flow') return normalizeFlow(attrs, values)
   if (kind === 'table') return normalizeTable(attrs, values)
@@ -91,38 +91,38 @@ function normalizeChoice(attrs, values) {
   // A blank entry is not a choice: it is dropped instead of rendering a row that looks like a value or
   // costing the reader the options that are real.
   const options = values.map(value => value.trim()).filter(Boolean).map(value => clip(value, CHOICE_OPTION_MAX))
-  if (options.length < 2) return { error: 'Pilihan belum lengkap. Gunakan jawaban teks.' }
-  if (options.length > catalog.choice.max) return { error: 'Data kartu tidak valid. Gunakan jawaban teks.' }
-  if (new Set(options).size !== options.length) return { error: 'Pilihan harus berbeda.' }
+  if (options.length < 2) return { error: 'Pilihan di kartu ini belum lengkap.' }
+  if (options.length > catalog.choice.max) return { error: 'Data kartu ini belum bisa ditampilkan apa adanya.' }
+  if (new Set(options).size !== options.length) return { error: 'Ada pilihan yang isinya sama.' }
   return { kind: 'choice', options, multiple: attrs.multiple === 'true' }
 }
 
 function normalizeFlow(attrs, values) {
   const cap = catalog.flow.max
   const allDetails = typeof attrs.details === 'string' ? attrs.details.split('|').map(v => v.trim()) : []
-  if (allDetails.length !== values.length) return { error: 'Setiap tahap perlu penjelasan singkat.' }
+  if (allDetails.length !== values.length) return { error: 'Ada tahap yang belum ada penjelasannya.' }
   // Drop first, then validate: an extra seventh node that is empty or over-long is dropped, not a
   // reason to refuse the card the way a wizard's ninth step is not.
   const nodes = values.slice(0, cap)
   const details = allDetails.slice(0, cap)
-  if (details.some(v => !v || v.length > 180)) return { error: 'Setiap tahap perlu penjelasan singkat.' }
+  if (details.some(v => !v || v.length > 180)) return { error: 'Ada tahap yang belum ada penjelasannya.' }
   return { kind: 'flow', nodes, details }
 }
 
 function normalizeChart(attrs, values) {
   const numbers = typeof attrs.values === 'string' ? attrs.values.split('|').map(v => v.trim()) : []
   if (numbers.length !== values.length || numbers.some(v => !/^(?:0|[1-9]\d{0,8})(?:\.\d{1,4})?$/.test(v))) {
-    return { error: 'Angka grafik tidak valid. Nilai harus nonnegatif dan berpasangan dengan label.' }
+    return { error: 'Ada angka grafik yang belum berpasangan dengan labelnya.' }
   }
   return { kind: 'chart', labels: values.map(v => clip(v, ROW_MAX)), values: numbers.map(Number), unit: text(attrs.unit, 16), source: text(attrs.source, 100) }
 }
 
 function normalizeTable(attrs, values) {
-  if (typeof attrs.rows !== 'string' || attrs.rows.length > 2048) return { error: 'Data tabel belum lengkap. Gunakan jawaban teks.' }
+  if (typeof attrs.rows !== 'string' || attrs.rows.length > 2048) return { error: 'Data tabel ini belum lengkap untuk ditampilkan.' }
   // A blank row is not data: it is dropped, and the table keeps the rows that are real. A cell that has
   // to be shortened is marked, never quietly cut.
   const allRows = attrs.rows.split('|').map(v => v.trim()).filter(Boolean)
-  if (!allRows.length) return { error: 'Data tabel belum lengkap. Gunakan jawaban teks.' }
+  if (!allRows.length) return { error: 'Data tabel ini belum lengkap untuk ditampilkan.' }
   const rows = allRows.slice(0, TABLE_ROWS)
   const cells = rows.map(row => row.split(';').map(c => clip(c.trim(), ROW_MAX)))
   if (cells.some(r => r.length !== values.length || r.some(c => !c))) return { error: 'Baris tabel tidak lengkap: jumlah sel harus sama dengan jumlah kolom.' }
@@ -130,10 +130,10 @@ function normalizeTable(attrs, values) {
 }
 
 function normalizeMap(attrs) {
-  if (typeof attrs.places !== 'string' || attrs.places.length > 2048) return { error: 'Data peta belum lengkap. Gunakan jawaban teks.' }
+  if (typeof attrs.places !== 'string' || attrs.places.length > 2048) return { error: 'Data peta ini belum lengkap untuk ditampilkan.' }
   const parts = attrs.places.split('|').map(v => v.trim())
-  if (parts.some(v => v === '')) return { error: 'Data peta tidak valid: tempat kosong. Gunakan jawaban teks.' }
-  if (!parts.length || parts.length > 5) return { error: 'Data peta tidak valid. Gunakan jawaban teks.' }
+  if (parts.some(v => v === '')) return { error: 'Ada tempat yang kosong di daftar peta.' }
+  if (!parts.length || parts.length > 5) return { error: 'Data peta ini belum bisa ditampilkan apa adanya.' }
   const places = parts.map(part => {
     const f = part.split(';').map(x => x.trim())
     // Number('') is 0, so a missing coordinate must be rejected before conversion.
@@ -241,11 +241,11 @@ function send(sessionId, prompt, setError, cardKey = '') {
   try {
     const accepted = host?.composer?.submit?.(sessionId, prompt)
     if (accepted !== true) {
-      setError('Composer tidak menerima permintaan ini.')
+      setError('Pesan ini belum bisa dikirim.')
       return
     }
   } catch {
-    setError('Composer tidak menerima permintaan ini.')
+    setError('Pesan ini belum bisa dikirim.')
     return
   }
   recentSends.set(dedupeKey, { prompt, at: Date.now() })
@@ -682,7 +682,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
   }, [storage, storageKey, done, streaming, rawKind, version, rows.join('\u0000')])
 
   if (version !== VERSION || (rawKind && !KINDS.has(rawKind))) {
-    return jsx('div', { role: 'status', children: 'Kartu UI tidak didukung; gunakan jawaban teks.' })
+    return jsx('div', { role: 'status', children: 'Kartu ini belum bisa ditampilkan di sini.' })
   }
   if (streaming) {
     return jsx('div', { role: 'status', children: 'Menyiapkan kartu...' })
