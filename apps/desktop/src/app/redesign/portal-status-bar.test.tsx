@@ -274,6 +274,15 @@ describe('right-clicking the redesign’s status bar', () => {
   })
 
   it('opens its row with the machine readouts, on the same line as the chips', () => {
+    // jsdom's matchMedia answers "no" to every query; the bar carries the readouts only on a window
+    // wide enough for them (status-bar-presence.ts), so this case asks as a wide one.
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      addEventListener: () => {},
+      matches: query.includes('min-width'),
+      media: query,
+      removeEventListener: () => {}
+    })) as unknown as typeof window.matchMedia
+
     render(
       <MemoryRouter>
         <PortalStatusBar>
