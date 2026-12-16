@@ -1760,7 +1760,7 @@ export function useGatewayBoot({
               callbacksRef.current.refreshHermesConfig(false, live),
               callbacksRef.current
                 .refreshSessions(live)
-                .catch(() => setSessionsLoading(false))
+                .catch(() => live() && setSessionsLoading(false))
                 .finally(() => live() && markDesktopBootSessionsLoaded())
             ])
           )
@@ -1820,7 +1820,7 @@ export function useGatewayBoot({
                 await gateway.connect(url, { timeoutMs: bootDialTimeoutMs(attempt) })
               } catch (err) {
                 dialFailed = true
-                bootAttemptSeq += 1 // this attempt's in-flight reads no longer publish
+                if (attemptLive()) bootAttemptSeq += 1 // this attempt's in-flight reads no longer publish
                 throw err
               }
             },
