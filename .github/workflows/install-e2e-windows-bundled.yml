@@ -139,7 +139,11 @@ jobs:
       # (scripts/sandbox/generate-e2e-matrix.mjs) instead of a plain pass.
       - name: Upload known-failure receipt
         if: steps.leg.outputs.known_failure != ''
+<<<<<<< HEAD
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+=======
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+>>>>>>> upstream-main
         with:
           name: install-e2e-known-${{ steps.leg.outputs.known_failure }}--${{ inputs.leg-id }}
           path: ${{ runner.temp }}/hermes-bundled-update/proof/known-failure.json

@@ -89,7 +89,10 @@ jobs:
         working-directory: apps/docs
 
       - name: Build the Next.js docs server
+<<<<<<< HEAD
         if: ${{ inputs.lane }}
+=======
+>>>>>>> upstream-main
         # The CI build never queries Algolia or deploys its client bundle.
         env:
           NEXT_PUBLIC_ALGOLIA_APP_ID: TESTAPP
@@ -97,12 +100,20 @@ jobs:
         run: just docs-build
 
       - name: Check that translated section links name real anchors
+<<<<<<< HEAD
         if: ${{ inputs.lane }}
+=======
+>>>>>>> upstream-main
         working-directory: apps/docs
         run: node --import tsx scripts/check-fragments.mjs
 
       - name: Check the bilingual search index without publishing
+<<<<<<< HEAD
         if: ${{ inputs.lane }}
         working-directory: apps/docs
         run: npm run search:sync -- --dry-run
 
+=======
+        working-directory: apps/docs
+        run: npm run search:sync -- --dry-run
+>>>>>>> upstream-main

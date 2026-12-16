@@ -19,7 +19,10 @@
     "../provider-runtime",
     "../config-backend",
     "../programmatic-integration",
+<<<<<<< HEAD
     "../workflows-internals",
+=======
+>>>>>>> upstream-main
     "../gateway-ssh-clients"
   ]
 }

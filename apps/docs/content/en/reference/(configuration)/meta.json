@@ -1,6 +1,10 @@
 {
   "title": "Configuration Reference",
   "pages": [
+<<<<<<< HEAD
+=======
+    "../advanced-settings",
+>>>>>>> upstream-main
     "../environment-variables",
     "../mcp-config-reference",
     "../model-catalog"

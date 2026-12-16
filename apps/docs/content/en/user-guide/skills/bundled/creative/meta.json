@@ -1,7 +1,10 @@
 {
   "title": "creative",
   "pages": [
+<<<<<<< HEAD
     "creative-aero-cards",
+=======
+>>>>>>> upstream-main
     "creative-architecture-diagram",
     "creative-ascii-video",
     "creative-baoyu-infographic",

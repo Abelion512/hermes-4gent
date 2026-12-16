@@ -46,6 +46,10 @@ import {
   GOAL_STATE_ICON_CLASS,
   GOAL_STATE_LABEL_KEY,
   goalActionState,
+<<<<<<< HEAD
+=======
+  goalBudgetSpent,
+>>>>>>> upstream-main
   goalDisplayState,
   goalIdleMs,
   goalIsDismissable
@@ -186,6 +190,10 @@ export const SessionControlGoalSection = memo(function SessionControlGoalSection
       : turnsLabel
 
   const dismissGoal = () => void handleAction('goal.clear')
+<<<<<<< HEAD
+=======
+  const resumeLabel = goalResumeLabel(goal, ctrl)
+>>>>>>> upstream-main
 
   const confirmClearGoal = () => {
     setConfirmState({
@@ -256,7 +264,7 @@ export const SessionControlGoalSection = memo(function SessionControlGoalSection
         {visibleState === 'paused' && (
           <Item disabled={isBusy} onSelect={() => void handleAction('goal.resume')}>
             <Codicon name="play" size="0.8rem" />
-            <span>{ctrl.resumeGoal}</span>
+            <span>{resumeLabel}</span>
           </Item>
         )}
         {visibleState === 'waiting' && (
@@ -304,6 +312,15 @@ export const SessionControlGoalSection = memo(function SessionControlGoalSection
             <StatusSection
               accessory={
                 <span className="inline-flex items-center">
+<<<<<<< HEAD
+=======
+                  <GoalContinueButton
+                    disabled={isBusy}
+                    goal={goal}
+                    label={resumeLabel}
+                    onContinue={() => void handleAction('goal.resume')}
+                  />
+>>>>>>> upstream-main
                   {dismissable && (
                     <Tip label={ctrl.dismissGoal}>
                       <Button
@@ -370,6 +387,7 @@ export const SessionControlGoalSection = memo(function SessionControlGoalSection
                   </StatusControlRow>
                 )}
                 {!goal.wait_barrier && goal.paused_reason && <StatusControlRow>{goal.paused_reason}</StatusControlRow>}
+
                 {!goal.wait_barrier && !goal.paused_reason && goal.last_reason && (
                   <StatusControlRow>{goal.last_reason}</StatusControlRow>
                 )}
@@ -566,6 +584,53 @@ export const SessionControlGoalSection = memo(function SessionControlGoalSection
   )
 })
 
+<<<<<<< HEAD
+=======
+/** Out of turns, resuming starts a fresh round of the goal's budget, so it is named as that. */
+function goalResumeLabel(
+  goal: SessionControlGoal,
+  ctrl: { continueGoal: (turns: number) => string; resumeGoal: string }
+): string {
+  return goalBudgetSpent(goal) ? ctrl.continueGoal(goal.max_turns) : ctrl.resumeGoal
+}
+
+/** In the header, not the body: the card starts collapsed, and an out-of-turns goal otherwise
+ *  shows only "Goal paused · 50/50" with the way forward hidden in the actions menu. */
+function GoalContinueButton({
+  disabled,
+  goal,
+  label,
+  onContinue
+}: {
+  disabled: boolean
+  goal: SessionControlGoal
+  label: string
+  onContinue: () => void
+}) {
+  if (!goalBudgetSpent(goal)) {
+    return null
+  }
+
+  return (
+    <Tip label={label}>
+      <Button
+        aria-label={label}
+        className="h-6 gap-1 rounded-md px-1.5 text-[0.7rem] text-muted-foreground/80 hover:text-foreground/90"
+        data-slot="goal-continue"
+        disabled={disabled}
+        onClick={onContinue}
+        size="xs"
+        type="button"
+        variant="ghost"
+      >
+        <Codicon name="play" size="0.8rem" />
+        <span aria-hidden="true">+{goal.max_turns}</span>
+      </Button>
+    </Tip>
+  )
+}
+
+>>>>>>> upstream-main
 const HOUR_MS = 60 * 60 * 1000
 
 function goalIdleLabel(

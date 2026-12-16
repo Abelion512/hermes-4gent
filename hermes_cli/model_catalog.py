@@ -10,8 +10,11 @@ whose callers fall back to the in-repo lists on ``None``.
 
 from __future__ import annotations
 
+<<<<<<< HEAD
 import contextlib
 import contextvars
+=======
+>>>>>>> upstream-main
 import hashlib
 import json
 import logging
@@ -196,7 +199,11 @@ def _read_validator(body: dict[str, Any]) -> _Validator | None:
         if not isinstance(raw.get("url"), str) or not isinstance(raw.get("etag"), str):
             return None
         return _Validator(raw["url"], raw["etag"], float(raw["at"]))
+<<<<<<< HEAD
     except (OSError, ValueError, KeyError, TypeError, OverflowError):
+=======
+    except (OSError, ValueError, KeyError, TypeError):
+>>>>>>> upstream-main
         return None
 
 
@@ -397,6 +404,7 @@ def get_catalog(*, force_refresh: bool = False) -> dict[str, Any]:
     ttl_seconds = max(0.0, cfg["ttl_hours"] * 3600.0)
     copy = _read_disk_cache()
 
+<<<<<<< HEAD
     if catalog_reads_offline():
         # Offline scope: a cached manifest of any age is good enough, and a cold cache is
         # simply empty — no foreground fetch and no stale-while-revalidate refresh.
@@ -408,6 +416,11 @@ def get_catalog(*, force_refresh: bool = False) -> dict[str, Any]:
     if not force_refresh and copy is not None:
         disk_fresh = _is_fresh(cfg["url"], ttl_seconds, copy)
         cached = _in_process_catalog()
+=======
+    if not force_refresh and copy is not None:
+        disk_fresh = _is_fresh(cfg["url"], ttl_seconds, copy)
+        cached = _in_process_catalog()
+>>>>>>> upstream-main
         if disk_fresh and cached is not None and copy.mtime == _catalog_cache_source_mtime:
             return cached
         if not disk_fresh:
