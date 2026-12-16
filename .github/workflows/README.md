@@ -47,7 +47,8 @@ pull_request / push main
  └─ path-filtered: pm-bundle (PR/push: Linux only), termux-verify, plugin-catalog-ci, sandbox-image, windows-bundle-sdk (PR: off),
                     codeql-canaries
 
-workflow_run CI started  → ci-review-comment.yml (live PR comment)
+workflow_run CI started  → ci-review-comment.yml (live PR comment; upstream only)
+workflow_run CI finished → ci-review-comment-fork.yml (this fork's review comment: cache hits, timings, budgets)
 PR labeled run-e2e       → label-rerun.yml (reruns CI, Docker, Nix)
 PR opened/sync           → labeler.yml (path labels)
 PR opened/reopened/ready → auto-reviewers.yml (one reviewer)
@@ -141,7 +142,10 @@ did not select it. In release mode a skipped required job **fails** the gate
   `termux-verify` → `r2-provisioned`. An unprovisioned fork or environment
   stays green and does not go red. `purge-cdn` (CDN77, `CDN77_API_TOKEN` /
   `CDN77_CDN_ID`) warns and exits 0 when unprovisioned, and cannot redden a run.
-- `ci-review-comment.yml` skips PRs from forks (it needs a write token).
+- `ci-review-comment.yml` skips PRs from forks (it needs a write token), and its job
+  checks `github.repository == 'NousResearch/hermes-agent'`, so it never runs here.
+  `ci-review-comment-fork.yml` is this fork's copy of that comment: same poller,
+  gated to `Abelion512/hermes-4gent`, fired when the `CI` run finishes.
 
 ### Events created by `GITHUB_TOKEN` do not start workflows
 
@@ -379,6 +383,7 @@ branch protection.
 | `plugin-catalog-trusted-tier.yml`, **Plugin catalog trusted tier** | `workflow_run` of the relay | Posts the required `Plugin catalog trusted-tier approval` commit status on every PR head: failure while the PR adds an entry at `official`/`verified`, moves one onto those tiers or newly sets `default: true` without an approval from teknium1 or unsupportedpastels, success otherwise. Not `pull_request_target`: that event ends in `startup_failure` in this organisation. Runs the default branch's script and reads the PR only through the API, so a PR cannot edit the gate judging it. |
 | `plugin-catalog-review-relay.yml`, **Plugin catalog review relay** | `pull_request` (opened, synchronize, reopened, edited); `pull_request_review` (submitted, edited, dismissed) | No logic, no permissions: its completion wakes the trusted-tier gate so every push and review re-evaluates the status. Its run title `Relay PR <n>` tells the gate which PR to read, since `workflow_run` carries no PR for a fork. |
 | `label-rerun.yml`, **Label rerun** | `pull_request: labeled` | Only for the `run-e2e` label. Cancels the head commit's `ci.yaml`, `docker.yml` and `nix.yml` runs if they are still going, then reruns them. Their `detect` reads the live labels, so Docker and Nix build. Exits if the PR head moved. The E2E suites stay off. |
+| `ci-review-comment-fork.yml`, **CI review comment (fork)** | `workflow_run` of `CI`, `types: [completed]`; `workflow_dispatch` (`run_id`, `pr_number`) | This fork's copy of the comment above. Runs the default branch's `scripts/ci/live_comment.py` once the `CI` run finishes (and the sibling Docker run, or 50 min), then posts or updates one comment per PR: job results, `CI caches` (hits / attempts, MiB restored, not restored), `CI timings` and the execution budgets. `completed` instead of `in_progress` because a live poller holds a runner for the whole ~40-minute run. **Skips** a run that is not the `CI` workflow, not a pull request, cancelled, or from a fork — checked against the resolved run on both entry points. A dispatch reports on an older run, for a backfill; it is limited to the default branch, because it checks out the ref it was dispatched on. |
 | `labeler.yml`, **PR labeler** | `pull_request_target: opened/synchronize/reopened` | Adds labels from `.github/labeler.yml` by changed path. Skips PRs with >500 changed files and caps new labels at 4. No PR code is checked out. The PR that introduces the workflow is not labeled (base-branch config). Open PRs are not backfilled. |
 | `auto-reviewers.yml`, **auto-reviewers** | `pull_request_target: opened/reopened/ready_for_review` | Requests one reviewer: `Abelion512` when `belbelion` opened the PR, otherwise `belbelion`. Skips drafts and PRs that already have any review request. No PR code is checked out. |
 | `auto-merge.yml`, **auto-merge** | `pull_request_target` (label and head changes), `pull_request_review`, `check_suite: completed`, cron every 5 min | Only PRs with the `automerge` label. Squash-merges when: not draft, no `DO NOT MERGE` label, at least one approval, all review threads resolved, no pending/failed check runs, and no merge conflict. Skips when >100 review threads. No PR code is checked out. The cron is the real driver: `pull_request_review_thread` is not an Actions trigger, and `check_suite` does not fire for suites created by Actions. |
@@ -569,6 +574,7 @@ merge:
 | `js-autofix.yml`, **auto-fix lint issues & formatting** | `push: main` touching `*.js/cjs/mjs/ts/tsx` or npm manifests; `workflow_dispatch` | `generate-patch` (no write access) runs `oxlint --fix`. `apply-patch` (write access, never runs repo code) runs only when there are fixes. It pushes `bot/js-autofix` and opens an auto-merge PR. |
 | `archive-inputs.yml`, **Archive pinned PM inputs** | `push: main` on `pm/lock.json`, `pm/artifact-mirror.json`, `scripts/termux/runtime_libs.json`, its script, itself; `workflow_dispatch`; `workflow_call(sha)` | Verifies every pinned HTTP input and archives it to R2 (env `release-signing`). The archive step is skipped with a notice when R2 secrets are missing. |
 | `deploy-site.yml`, **Deploy Site** | `push: main` on `apps/docs/**`, `website/**`, `skills/**`, `optional-skills/**`, `plugin-catalog/**`, itself; `release: published`; `workflow_dispatch` (`skills_index_run_id`, `rebuild_skills_index`) | `deploy-docs` (GitHub Pages, upstream repo only) runs on every trigger. `deploy-vercel` (Vercel hook) runs only on `release` or dispatch, **not** on path pushes. Shared `pages` group, queued. |
+| `deploy-docs-vercel.yml`, **Deploy Docs (Vercel)** | `push: main` on `apps/docs/**`, itself; `workflow_dispatch` | Upstream `main` only (a branch dispatch is skipped before it can take the concurrency slot). Builds `apps/docs` with full history and uploads it as the `hermes-docs` production deployment (`hermesagent.com/docs`), signed in through the Vercel OIDC policy `hermes-agent-docs-main` (this repo's `main`, `hermes-docs` only). Fails when production does not serve the new deployment (usually an Instant Rollback) or the installation page does not answer 200. Job-level `docs-vercel-production` group; a newer pending run replaces an older one, since each deploys the tip of `main`. |
 | `skills-index.yml`, **Build Skills Index** | `schedule` 06:00 and 18:00 UTC; `push: main` on its script or itself; `workflow_dispatch` | `build-index` runs on the upstream repo only. `trigger-deploy` dispatches `deploy-site.yml` with the new index, and only on schedule or dispatch (not on the path push). |
 
 ---
@@ -581,7 +587,7 @@ merge:
 | `canary-release.yml` | daily 06:41 | dispatch | See [Canary](#canary-releases) |
 | `skills-index.yml` | 06:00, 18:00 | push, dispatch | See above |
 | `skills-index-freshness.yml` | every 4 h | dispatch | Upstream only. Opens an issue if `/docs/api/skills-index.json` is more than 26 h stale, missing, or a source collapsed. Also checks CORS on `/docs/api/plugins.json`. |
-| `docs-search-monitor.yml` | every 6 h at :17 | `workflow_run` after every **Deploy Site**; dispatch | Upstream only. Live Algolia and headless-browser probe of docs search. A red run is the alert. |
+| `docs-search-monitor.yml` | every 6 h at :17 | `workflow_run` after every **Deploy Site** and **Deploy Docs (Vercel)**; dispatch | Upstream only. Live Algolia and headless-browser probe of docs search. A red run is the alert. |
 | `codeql.yml` | Mondays 07:45 | dispatch; called by `codeql-canaries.yml` | CodeQL scan of Python, JS/TS, Actions and Rust. Results go to the Security tab. Then compares alert counts with the previous scan; a failed scheduled run opens an issue. Setup: `.github/codeql/README.md`. |
 | `codeql-canaries.yml` | Mondays 09:45 | PR (paths: the CodeQL setup), dispatch | Runs the `codeql.yml` scan with the detection canaries included, fails if a canary gives the wrong result, and uploads nothing. |
 | `osv-scanner.yml` | Mondays 09:00 | dispatch | OSV scan of `uv.lock`, `pnpm-lock.yaml` and the nested `package-lock.json` files. Results go to the Security tab. Advisory (does not fail on vulnerabilities). Intentionally not per-PR. |
@@ -804,16 +810,18 @@ gh workflow run windows-install-update-e2e.yml --ref <branch> -f strict_acceptan
 | `catalog-dead-repos.yml` | Catalog dead repos | cron, dispatch | none |
 | `catalog-tests.yml` | Catalog tests | R | ci |
 | `ci-review-comment.yml` | CI review comment | workflow_run(CI in_progress) | none |
+| `ci-review-comment-fork.yml` | CI review comment (fork) | workflow_run(CI completed), dispatch | none |
 | `ci.yaml` | CI | PR, main, dispatch, call | stable, canary-e2e |
 | `codeql-canaries.yml` | CodeQL canaries | cron Mon 09:45, PR (paths), dispatch | none |
 | `codeql.yml` | CodeQL | PR, main, cron Mon 07:45, dispatch, call | codeql-canaries |
+| `deploy-docs-vercel.yml` | Deploy Docs (Vercel) | main (paths), dispatch | none |
 | `deploy-site.yml` | Deploy Site | main (paths), release published, dispatch | skills-index (dispatch) |
 | `desktop-bundled-release.yml` | Desktop Bundled Release | dispatch, call | stable; commit/channel builds (dispatch) |
 | `desktop-bundle-smoke.yml` | Desktop bundle smoke | dispatch, call | desktop-bundled-release |
 | `desktop-deps-warm.yml` | Desktop dependency cache warm | cron 6 h, main (paths), dispatch | none |
 | `docker-preview.yml` | Docker preview image | issue_comment (created) | none |
 | `docker.yml` | Docker Build, Test, and Publish | PR, main, call | stable |
-| `docs-search-monitor.yml` | Docs Search Monitor | cron 6 h, workflow_run(Deploy Site), dispatch | none |
+| `docs-search-monitor.yml` | Docs Search Monitor | cron 6 h, workflow_run(Deploy Site, Deploy Docs (Vercel)), dispatch | none |
 | `docs-site-checks.yml` | Docs Site Checks | R | ci |
 | `e2e-desktop-core.yml` | E2E Desktop core | R | ci |
 | `e2e-desktop-update.yml` | E2E Desktop update | R | ci |
