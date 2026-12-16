@@ -66,12 +66,14 @@ export function normalize(attrs) {
   // its ninth step, instead of refusing the whole answer over one extra node. Only the nodes that will
   // render are validated. A table's values are its COLUMNS, so it keeps the column maximum here; its
   // extra rows are dropped in normalizeTable.
+  // The choice card validates its own labels: a blank entry is dropped and a long one is marked, so it
+  // never spends the whole card on one entry the generic row rules would refuse.
+  if (kind === 'choice') return normalizeChoice(attrs, values)
   const cappable = kind === 'flow'
   const rendered = cappable ? values.slice(0, spec.max) : values
   if (rendered.length < spec.min || (!cappable && values.length > spec.max) || rendered.some(v => !v || v.length > ROW_MAX)) {
     return { error: `Data ${label} tidak valid. Gunakan jawaban teks.` }
   }
-  if (kind === 'choice') return normalizeChoice(attrs, values)
   if (kind === 'flow') return normalizeFlow(attrs, values)
   if (kind === 'table') return normalizeTable(attrs, values)
   return normalizeChart(attrs, values)
@@ -79,8 +81,13 @@ export function normalize(attrs) {
 
 function normalizeChoice(attrs, values) {
   if (attrs.multiple !== undefined && !['true', 'false'].includes(attrs.multiple)) return { error: 'Mode pilihan tidak didukung.' }
-  if (new Set(values).size !== values.length) return { error: 'Pilihan harus berbeda.' }
-  return { kind: 'choice', options: values, multiple: attrs.multiple === 'true' }
+  // A blank entry is not a choice: it is dropped instead of rendering a row that looks like a value or
+  // costing the reader the options that are real.
+  const options = values.map(value => value.trim()).filter(Boolean).map(value => clip(value, CHOICE_OPTION_MAX))
+  if (options.length < 2) return { error: 'Pilihan belum lengkap. Gunakan jawaban teks.' }
+  if (options.length > catalog.choice.max) return { error: 'Data kartu tidak valid. Gunakan jawaban teks.' }
+  if (new Set(options).size !== options.length) return { error: 'Pilihan harus berbeda.' }
+  return { kind: 'choice', options, multiple: attrs.multiple === 'true' }
 }
 
 function normalizeFlow(attrs, values) {
@@ -139,6 +146,18 @@ function text(value, max) {
 // 60 characters is the authoring target, not a render cut: a longer row wraps instead of losing its
 // words, which is what a 1440px card showed before this. ROW_MAX is the safety bound, not a layout rule.
 const ROW_MAX = 160
+// A card that carries the model's words may not lose them quietly. Past a bound the cut is marked, so
+// the reader can tell a short answer from a shortened one.
+const CLIP_MARK = '\u2026'
+function clip(value, max) {
+  const trimmed = typeof value === 'string' ? value.trim() : ''
+  if (trimmed.length <= max) return trimmed
+  return trimmed.slice(0, Math.max(0, max - 1)).trimEnd() + CLIP_MARK
+}
+// The choice card carries a question and its options, so it takes a longer title and longer labels than
+// the one-line kinds; both still stop somewhere, and where they stop is visible.
+const CHOICE_TITLE_MAX = 200
+const CHOICE_OPTION_MAX = 2000
 const TABLE_ROWS = 8
 
 function items(value, max) {
@@ -163,7 +182,7 @@ const PROMPT_MAX = 240
 function promptWithin(prefix, body, suffix = '') {
   const room = Math.max(0, PROMPT_MAX - prefix.length - suffix.length)
   const text = typeof body === 'string' ? body : ''
-  return prefix + (text.length > room ? text.slice(0, room) : text) + suffix
+  return prefix + (text.length > room ? clip(text, room) : text) + suffix
 }
 
 function send(sessionId, prompt, setError, cardKey = '') {
@@ -597,7 +616,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
     return jsx('div', { role: 'status', children: 'Isian kata sandi atau rahasia tidak didukung. Jangan kirim rahasia lewat chat.' })
   }
   const kind = rawKind || 'wizard'
-  const title = text(attrs.title, 80) || 'Aero'
+  const title = (kind === 'choice' ? clip(attrs.title, CHOICE_TITLE_MAX) : text(attrs.title, 80)) || 'Aero'
 
   const shell = {
     maxWidth: 760,

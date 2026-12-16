@@ -140,3 +140,65 @@ describe('choice card: colour comes from the theme', () => {
     expect(styleOf(options(container)[0])).toContain('var(--ui-stroke-secondary')
   })
 })
+
+/**
+ * Fidelity: the card carries the model's words. It may never invent a value, reorder
+ * the answer, reformat a number, or quietly drop the end of a sentence.
+ */
+const LONG_SENTENCE =
+  'Menu keluarga malam ini perlu tempat yang tenang, kursi untuk enam orang, dan meja yang cukup lebar untuk dua anak kecil. ' +
+  'Kalau bisa yang dekat jendela supaya anak-anak tidak bosan, dan yang tidak terlalu berisik supaya orang tua bisa mengobrol. ' +
+  'Tolong pilih yang paling masuk untuk keadaan itu.'
+const LONG_TITLE =
+  'Makan malam keluarga besar akhir pekan ini di tempat yang tenang dan tidak berisik untuk enam orang dewasa dan dua anak'
+
+describe('choice card: it carries the words it was given', () => {
+  it('shows a long option in full, or marks where it was cut', () => {
+    const { container } = card({ version: '1', id: 'f1', kind: 'choice', title: 'Pilih', options: `Pendek|${LONG_SENTENCE}` })
+    const shown = container.textContent ?? ''
+    const whole = shown.includes(LONG_SENTENCE)
+    const marked = shown.includes(LONG_SENTENCE.slice(0, 40)) && shown.includes('\u2026')
+    expect(whole || marked, `the long option is neither shown nor marked as cut: ${shown.slice(0, 200)}`).toBe(true)
+  })
+
+  it('marks a title that does not fit instead of cutting it silently', () => {
+    const { container } = card({ version: '1', id: 'f2', kind: 'choice', title: LONG_TITLE, options: 'Satu|Dua' })
+    const shown = container.textContent ?? ''
+    const whole = shown.includes(LONG_TITLE)
+    const marked = shown.includes(LONG_TITLE.slice(0, 30)) && shown.includes('\u2026')
+    expect(whole || marked, `the long title lost its end without a mark: ${shown.slice(0, 160)}`).toBe(true)
+  })
+
+  it('drops a blank entry instead of costing the reader the real options', () => {
+    const { container } = card({ version: '1', id: 'f3', kind: 'choice', title: 'Pilih', options: 'Keluarga||Date' })
+    expect(options(container).map((row) => row.textContent?.trim())).toEqual(['Keluarga', 'Date'])
+  })
+
+  it('keeps the order the answer sent', () => {
+    const { container } = card({ version: '1', id: 'f4', kind: 'choice', title: 'Pilih', options: 'Zebra|Apel|Mangga' })
+    expect(options(container).map((row) => row.textContent?.trim())).toEqual(['Zebra', 'Apel', 'Mangga'])
+  })
+
+  it('leaves a number exactly as it was written', () => {
+    const { container } = card({ version: '1', id: 'f5', kind: 'choice', title: 'Pilih', options: 'Rp8.299.000|Rp8.450.000' })
+    const shown = container.textContent ?? ''
+    expect(shown).toContain('Rp8.299.000')
+    expect(shown).not.toContain('8299000')
+    expect(shown).not.toContain('Rp8,3jt')
+  })
+
+  it('keeps quotes, ampersands, angle brackets and emoji as text', () => {
+    const label = 'Kutip "ini" & <b>tebal</b> \u{1F35C}'
+    const { container } = card({ version: '1', id: 'f6', kind: 'choice', title: 'Pilih', options: `${label}|Dua` })
+    expect(container.textContent).toContain(label)
+    expect(container.querySelector('b')).toBeNull()
+  })
+
+  it('shows nothing it was not given', () => {
+    const { container } = card({ version: '1', id: 'f7', kind: 'choice', title: 'Pilih', options: 'Satu|Dua' })
+    const shown = container.textContent ?? ''
+    expect(shown).not.toMatch(/Pertanyaan \d+ dari \d+/)
+    expect(shown).not.toMatch(/\b0\b/)
+    expect(options(container).map((row) => row.textContent?.trim())).toEqual(['Satu', 'Dua'])
+  })
+})
