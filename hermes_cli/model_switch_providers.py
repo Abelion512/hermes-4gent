@@ -791,10 +791,20 @@ class _PickerBuild:
         self, slug: str, name: str, api_url: str, models: list, is_current: bool, native_catalog_empty: bool,
         *, source: str = "user-config", shown: list | None = None) -> None:
         """Append a user-defined endpoint row (sections 3, 3b, 4)."""
-        self.results.append({
+        from hermes_cli.gateway_identity import gateway_label
+
+        row = {
             "slug": slug, "name": name, "is_current": is_current, "is_user_defined": True,
             "models": models if shown is None else shown, "total_models": len(models), "source": source,
-            "api_url": api_url, "native_catalog_empty": native_catalog_empty})
+            "api_url": api_url, "native_catalog_empty": native_catalog_empty}
+        label = gateway_label(api_url)
+        if label:
+            # Display only: the stored name stays the identity's source, so the id, the
+            # saved model choice and every alias keep matching while the row shows the
+            # gateway's own name.
+            row["config_name"] = name
+            row["name"] = label
+        self.results.append(row)
         self.seen_slugs.add(slug.lower())
 
     def record_section3_pair(self, name: str, url_norm: str) -> bool:
