@@ -8,11 +8,6 @@ import { usePortalShell } from '@/store/shell-variant'
 /** Must match the phone breakpoint in portal-status-bar.css, which takes the whole bar off screen. */
 export const BAR_HIDDEN_QUERY = '(max-width: 639.98px), (max-height: 30rem)'
 
-/** Below this the bar is still on screen, but it has no room left for the machine readouts beside its
- *  chips: they would squeeze the workspace and approval chips until their labels clipped. Must match
- *  the TEMP drop rule in portal-status-bar.css. */
-export const READOUTS_ON_BAR_QUERY = '(min-width: 800px)'
-
 function useMediaMatches(query: string): boolean {
   const [matches, setMatches] = useState(
     () => typeof window.matchMedia === 'function' && window.matchMedia(query).matches
@@ -46,15 +41,15 @@ export function useBarHiddenByViewport(): boolean {
   return hidden || short || keyboard
 }
 
-/** Whether the portal status bar is on screen with room to carry the machine readouts (RAM, TEMP,
- *  LOAD) on its own row. False on the classic shell, in Simple mode where there is no bar, at the
- *  compact widths where the bar leaves the layout, and in the band where the bar is on screen but too
- *  narrow for them — the chat column draws them there, so exactly one of the two mounts at a time. */
+/** Whether the portal status bar is on screen to carry the machine readouts (RAM, TEMP, LOAD) on its
+ *  row. False on the classic shell, in Simple mode where there is no bar, and wherever the responsive
+ *  CSS takes the bar off screen — the chat column draws them there, so exactly one of the two mounts
+ *  at a time. Width is not a question any more: the row pans, so the numbers stay on it all the way
+ *  down to the width where the bar itself leaves the layout. */
 export function useStatusBarHostsReadouts(): boolean {
   const portal = usePortalShell()
   const advanced = useStore($showsAdvancedChrome)
   const hiddenByViewport = useBarHiddenByViewport()
-  const roomOnBar = useMediaMatches(READOUTS_ON_BAR_QUERY)
 
-  return portal && advanced && !hiddenByViewport && roomOnBar
+  return portal && advanced && !hiddenByViewport
 }

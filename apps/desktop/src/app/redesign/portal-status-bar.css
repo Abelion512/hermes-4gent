@@ -235,23 +235,6 @@
   font-weight: var(--portal-weight-display);
 }
 
-/* Narrower than wide, the bar keeps its chips readable by dropping the readout the chat can live
-   without first. Order: LOAD (a summary of the contention RAM and TEMP already show), then TEMP, then
-   RAM — the one that predicts the freeze he actually feels. Below the compact breakpoint the bar
-   itself leaves the layout (the phone rule at the end of this file), and the chat column carries all
-   three on their own line again. */
-@media (max-width: 1023.98px) {
-  :root[data-shell='portal'] [data-slot='portal-status-bar'] [data-strip-item='load'] {
-    display: none;
-  }
-}
-
-@media (max-width: 799.98px) {
-  :root[data-shell='portal'] [data-slot='portal-status-bar'] [data-strip-item='temp'] {
-    display: none;
-  }
-}
-
 /* A chip that has to give way truncates inside its own box: the box shrinks, the label ends in an
    ellipsis, and nothing paints over the chip beside it. Without this the workspace chip's text kept
    its full width while its box shrank, so it ran under Smart and the row read "p Smart". */

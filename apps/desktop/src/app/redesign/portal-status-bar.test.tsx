@@ -273,12 +273,12 @@ describe('right-clicking the redesign’s status bar', () => {
     expect(screen.getByText('workspace-cwd')).toBeTruthy()
   })
 
-  it('opens its row with the machine readouts, on the same line as the chips', () => {
-    // jsdom's matchMedia answers "no" to every query; the bar carries the readouts only on a window
-    // wide enough for them (status-bar-presence.ts), so this case asks as a wide one.
+  it('opens its row with the machine readouts, inside the same scroller as the chips', () => {
+    // jsdom's matchMedia answers "no" to every query; the bar carries the readouts wherever it is on
+    // screen (status-bar-presence.ts), so this case only has to leave the bar on screen.
     window.matchMedia = vi.fn().mockImplementation((query: string) => ({
       addEventListener: () => {},
-      matches: query.includes('min-width'),
+      matches: false,
       media: query,
       removeEventListener: () => {}
     })) as unknown as typeof window.matchMedia
@@ -291,13 +291,18 @@ describe('right-clicking the redesign’s status bar', () => {
       </MemoryRouter>
     )
 
-    const frame = screen.getByRole('status', { name: 'Hermes status' }).closest('[data-slot="portal-status-bar"]') as HTMLElement
+    const frame = screen
+      .getByRole('status', { name: 'Hermes status' })
+      .closest('[data-slot="portal-status-bar"]') as HTMLElement
     const strip = screen.getByRole('status', { name: 'Hermes status' })
 
-    // The frame is one flex row: the readouts are its first child, the chips and the toggle follow.
-    // A second line for them is exactly the bug this guards.
-    expect(frame.firstElementChild).toBe(strip)
-    expect(frame.contains(screen.getByText('project'))).toBe(true)
+    // One row, one track: the readouts open the scroller and the chips follow them inside it, so a
+    // narrow bar pans the whole line instead of dropping the numbers off it. A second line for them,
+    // or a slot of their own outside the panning row, is exactly the bug this guards.
+    const row = frame.querySelector('[data-slot="portal-status-bar-items"]') as HTMLElement
+
+    expect(row.firstElementChild).toBe(strip)
+    expect(row.contains(screen.getByText('project'))).toBe(true)
     expect(
       Array.from(strip.querySelectorAll('[data-strip-item]')).map(node => node.getAttribute('data-strip-item'))
     ).toEqual(['ram', 'temp', 'load'])
@@ -654,8 +659,11 @@ describe('reordering the redesign’s status bar', () => {
     renderBar(MENU_CHIPS)
 
     const trigger = menuTrigger('workspace-cwd')
-    const finger = (target: Element | Document, type: 'pointerDown' | 'pointerUp' | 'pointerCancel', pointerId: number) =>
-      fireEvent[type](target, { button: 0, isPrimary: pointerId === 1, pointerId, pointerType: 'touch' })
+    const finger = (
+      target: Element | Document,
+      type: 'pointerDown' | 'pointerUp' | 'pointerCancel',
+      pointerId: number
+    ) => fireEvent[type](target, { button: 0, isPrimary: pointerId === 1, pointerId, pointerType: 'touch' })
 
     // A second finger lifting does not count as the first one's release.
     finger(trigger, 'pointerDown', 1)

@@ -13,8 +13,8 @@ function Probe() {
 
 const hosted = () => screen.getByTestId('hosted').textContent
 
-/** jsdom's matchMedia always says no; the hook asks it whether the bar is on screen and wide enough,
- *  so each case answers for the width it is about. */
+/** jsdom's matchMedia always says no; the hook asks it whether the bar is on screen, so each case
+ *  answers for the width it is about. */
 function stubWidth({ wide = true }: { wide?: boolean } = {}) {
   window.matchMedia = vi.fn().mockImplementation((query: string) => ({
     addEventListener: () => {},
@@ -63,12 +63,12 @@ describe('who carries the machine readouts', () => {
     expect(hosted()).toBe('false')
   })
 
-  it('leaves them to the chat column when the bar is on screen but too narrow to hold them', () => {
+  it('keeps them on the bar at every width the bar itself is on screen, however narrow', () => {
     stubWidth({ wide: false })
 
     render(<Probe />)
 
-    expect(hosted()).toBe('false')
+    expect(hosted()).toBe('true')
   })
 
   it('leaves them to the chat column when a short viewport or a raised keyboard takes the bar away', () => {

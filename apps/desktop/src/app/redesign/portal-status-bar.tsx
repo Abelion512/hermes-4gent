@@ -159,12 +159,6 @@ export function PortalStatusBar({ children }: { children?: ReactNode }) {
   const effectiveOpen = shown && open
   const copy = usePortalStatusBarCopy()
   const label = open ? copy.collapse : copy.open
-  // The bar carries the readouts only where it is on screen with room for them. That is the same
-  // question the chat column asks (useStatusBarHostsReadouts), so asking it here too is what keeps
-  // exactly one of the two mounted: a bar that kept rendering its strip in the narrow band, or under
-  // a hidden frame, would poll the host twice and paint the numbers twice.
-  const hostsReadouts = useStatusBarHostsReadouts()
-
   useCollapsedApprovalModeSync(portal, effectiveOpen)
 
   useEffect(() => {
@@ -180,10 +174,6 @@ export function PortalStatusBar({ children }: { children?: ReactNode }) {
   }
   const frame = (
     <div data-open={open || undefined} data-slot="portal-status-bar">
-      {/* The machine readouts open the row, so they share one line with the chips instead of holding
-          a second line under the composer. They stay while the bar is collapsed: the toggle hides
-          the chips, not the numbers that describe the machine they run on. */}
-      {hostsReadouts && <HermesStatusStrip />}
       <PortalStatusBarMenuContext.Provider value={open}>{children}</PortalStatusBarMenuContext.Provider>
       <Tip label={<TipKeybindLabel actionId="view.toggleStatusbar" text={label} />}>
         <button
@@ -300,23 +290,13 @@ function useChipRowScroll() {
       return
     }
 
-    // The bar opens on its newest chips, and a row that was at its end stays there as chips arrive.
-    let pinnedToEnd = true
-
+    // The row opens at its start, where the machine numbers are: at a narrow width the chips pan off
+    // the end, and the numbers the bar exists for stay in sight.
     const sync = () => {
       const max = node.scrollWidth - node.clientWidth
 
-      if (pinnedToEnd && max > 0) {
-        node.scrollLeft = max
-      }
-
       wrapper.toggleAttribute('data-fade-start', node.scrollLeft > 1)
       wrapper.toggleAttribute('data-fade-end', max > 1 && node.scrollLeft < max - 1)
-    }
-
-    const onScroll = () => {
-      pinnedToEnd = node.scrollWidth - node.clientWidth - node.scrollLeft < 2
-      sync()
     }
 
     // A wheel with no sideways intent pans the row instead of the page under it, but only while
@@ -327,7 +307,6 @@ function useChipRowScroll() {
       }
 
       event.preventDefault()
-      pinnedToEnd = false
       node.scrollLeft += event.deltaY
     }
 
@@ -348,12 +327,12 @@ function useChipRowScroll() {
     const mutation = typeof MutationObserver === 'undefined' ? null : new MutationObserver(watch)
 
     mutation?.observe(node, { childList: true, subtree: true })
-    node.addEventListener('scroll', onScroll, { passive: true })
+    node.addEventListener('scroll', sync, { passive: true })
     node.addEventListener('wheel', onWheel, { passive: false })
     watch()
 
     return () => {
-      node.removeEventListener('scroll', onScroll)
+      node.removeEventListener('scroll', sync)
       node.removeEventListener('wheel', onWheel)
       observer?.disconnect()
       mutation?.disconnect()
@@ -465,8 +444,15 @@ export function PortalStatusBarItems(props: { contributed: ReadonlySet<string>; 
     </ContextMenuContent>
   )
 
+  // The readouts ride the same scroller as the chips: one row, one track, so a narrow bar pans the
+  // whole line instead of dropping items off it. Asked here rather than in the frame because the
+  // scroller lives here, and the question is the same one the chat column asks, so exactly one of the
+  // two mounts at a time.
+  const hostsReadouts = useStatusBarHostsReadouts()
+
   const chips = (
     <StatusChipScroller>
+      {hostsReadouts && <HermesStatusStrip />}
       <DndContext
         accessibility={{
           screenReaderInstructions: { draggable: copy.reorderInstructions }
