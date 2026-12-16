@@ -1871,10 +1871,12 @@ export function useGatewayBoot({
 
         void reportStartupLatency(desktop, (method, params) => gateway.request(method, params))
 
-        if (dialFailed) {
+        if (dialFailed && attemptLive()) {
           // The in-place retry succeeded after a failed dial attempt, so the
           // reads started under that attempt (invalidated above) must not be
-          // the ones this boot awaits: re-read under a fresh generation.
+          // the ones this boot awaits: re-read under a fresh generation. Only
+          // the sequence owner claims it; a superseded boot leaves the new
+          // attempt's generation (and its own reads) alone.
           const retryAttemptId = ++bootAttemptSeq
           const retryLive = () => !cancelled && retryAttemptId === bootAttemptSeq
 
@@ -1910,7 +1912,9 @@ export function useGatewayBoot({
         // launch is the common path, so it must warn too, not only softSwitch.
         warnIfBackendNeedsAttention()
       } catch (err) {
-        bootAttemptSeq += 1 // this attempt's in-flight reads no longer publish
+        if (attemptLive()) {
+          bootAttemptSeq += 1 // this attempt's in-flight reads no longer publish
+        }
         // A Cloud primary (refused login, asleep, waking) parks: the normal shell, no boot retry or
         // recovery overlay, no automatic redial; the user's own open is the wake (./cloud-primary).
         if (!cancelled && cloudPrimary.parkCloudPrimaryBoot(err, error => primaryReauth.recordFailure(error))) {
