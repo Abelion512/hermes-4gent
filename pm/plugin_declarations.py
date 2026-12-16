@@ -162,33 +162,40 @@ def read_python_declaration(plugin_dir: Path) -> PythonDeclaration:
     never initializes a home, discovers code, or depends on the caller's CLI
     import state.
     """
-    native = native_manifest_file(plugin_dir)
-    files = [native] if native is not None else []
-    manifest = read_native_manifest(native) if native is not None else {}
-    # Fixed leaf names under a caller-chosen dir: stat/read go through the resolved
-    # root, and a leaf symlink escaping it is not read. Reported paths stay as built.
+    # Fixed leaf names under a caller-chosen dir: every stat and read goes through the resolved
+    # root, and a leaf symlink that resolves outside it is not read at all. Reported paths stay as
+    # built, so a caller's diagnostics name the path it passed.
     root = plugin_dir.resolve()
+
+    def contained(name: str) -> Path | None:
+        """The resolved path of the fixed-name leaf *name* when it exists inside *root*.
+
+        ``None`` when it is absent or when a symlink makes it resolve outside the directory: the
+        containment proof and the read are then the same path, so a swap between them cannot
+        redirect the read. Callers read this path, never ``root / name`` again.
+        """
+        try:
+            resolved = (root / name).resolve()
+        except OSError:
+            return None
+        return resolved if resolved.is_relative_to(root) and resolved.is_file() else None
+
+    native = native_manifest_file(plugin_dir)
+    if native is not None and contained(native.name) is None:
+        raise ValueError(f"Plugin manifest {native} resolves outside {root}")
+    files = [native] if native is not None else []
+    manifest = read_native_manifest(root / native.name) if native is not None else {}
     if native is None:
         portable = plugin_dir / "plugin.json"
-        resolved_portable = root / "plugin.json"
-        try:
-            resolved_portable.lstat()
-        except FileNotFoundError:
-            pass
-        else:
-            if resolved_portable.resolve().is_relative_to(root):
-                from hermes_cli.agent_plugins import read_agent_plugin_manifest
+        if contained("plugin.json") is not None:
+            from hermes_cli.agent_plugins import read_agent_plugin_manifest
 
-                manifest, _diagnostics = read_agent_plugin_manifest(plugin_dir)
-                files.append(portable)
+            manifest, _diagnostics = read_agent_plugin_manifest(root)
+            files.append(portable)
     project = plugin_dir / "pyproject.toml"
-    resolved_project = root / "pyproject.toml"
     try:
-        text = (
-            resolved_project.read_text(encoding="utf-8-sig")
-            if resolved_project.resolve().is_relative_to(root)
-            else None
-        )
+        contained_project = contained("pyproject.toml")
+        text = contained_project.read_text(encoding="utf-8-sig") if contained_project is not None else None
     except FileNotFoundError:
         text = None
     if text is not None:
