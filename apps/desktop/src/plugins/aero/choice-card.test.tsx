@@ -202,3 +202,20 @@ describe('choice card: it carries the words it was given', () => {
     expect(options(container).map((row) => row.textContent?.trim())).toEqual(['Satu', 'Dua'])
   })
 })
+
+describe('choice card: the geometry matches the benchmark page', () => {
+  it('uses the card radius and air the benchmark draws with', () => {
+    const { container } = card({ version: '1', id: 'g1', kind: 'choice', title: 'Pilih', options: 'Satu|Dua' })
+    const style = (container.firstElementChild?.getAttribute('style') ?? '').replace(/\s+/g, '')
+    expect(style).toContain('border-radius:20px')
+    expect(style).toContain('padding:14px')
+  })
+
+  it('asks the question at the benchmark size and gives each option its own tint', () => {
+    const { container } = card({ version: '1', id: 'g2', kind: 'choice', title: 'Pilih', options: 'Satu|Dua' })
+    const at17 = [...container.querySelectorAll('[style]')].filter((node) => /font-size:\s*17px/.test(node.getAttribute('style') ?? ''))
+    expect(at17.length, 'the question reads at 17px').toBeGreaterThan(0)
+    const option = [...container.querySelectorAll('label[data-tone]')].find((node) => (node.textContent ?? '').trim() === 'Satu')
+    expect((option?.getAttribute('style') ?? '').replace(/\s+/g, '')).toContain('var(--portal-surface-stage')
+  })
+})
