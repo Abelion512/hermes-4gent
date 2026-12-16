@@ -159,6 +159,10 @@ export function PortalStatusBar({ children }: { children?: ReactNode }) {
   const effectiveOpen = shown && open
   const copy = usePortalStatusBarCopy()
   const label = open ? copy.collapse : copy.open
+  // The bar leaves the layout at the compact breakpoint (portal-status-bar.css) and the chat column
+  // takes the readouts over; mounting them here as well would poll the host twice for a strip nobody
+  // can see.
+  const hiddenByViewport = useBarHiddenByViewport()
 
   useCollapsedApprovalModeSync(portal, effectiveOpen)
 
@@ -178,7 +182,7 @@ export function PortalStatusBar({ children }: { children?: ReactNode }) {
       {/* The machine readouts open the row, so they share one line with the chips instead of holding
           a second line under the composer. They stay while the bar is collapsed: the toggle hides
           the chips, not the numbers that describe the machine they run on. */}
-      <HermesStatusStrip />
+      {!hiddenByViewport && <HermesStatusStrip />}
       <PortalStatusBarMenuContext.Provider value={open}>{children}</PortalStatusBarMenuContext.Provider>
       <Tip label={<TipKeybindLabel actionId="view.toggleStatusbar" text={label} />}>
         <button
