@@ -107,3 +107,17 @@ describe('status card: order holds inside each group', () => {
     expect(seen.indexOf('Bayar')).toBeLessThan(seen.indexOf('Email konfirmasi'))
   })
 })
+
+describe('status card: a number is never guessed at', () => {
+  it('keeps a count with no separator exactly as sent', () => {
+    const { container } = card({ version: '1', id: 'st11', kind: 'status', title: 'Cek', items: 'Sisa stok:1200|Kiriman:gagal' })
+    expect(container.textContent).toContain('1200')
+    expect(container.textContent).not.toContain('1.200')
+  })
+
+  it('does not turn a word into a number', () => {
+    const { container } = card({ version: '1', id: 'st12', kind: 'status', title: 'Cek', items: 'Harga:gratis|Kiriman:gagal' })
+    expect(container.textContent).toContain('gratis')
+    expect(container.textContent).not.toContain('0')
+  })
+})
