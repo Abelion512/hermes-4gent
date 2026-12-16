@@ -490,6 +490,13 @@ export function useGatewayBoot({
     // Bounded automatic boot retry for transient REMOTE failures (#82679).
     let bootRetryAttempt = 0
     let bootAttemptSeq = 0 // bumped per boot attempt, its failure, a soft switch: stale reads stop publishing
+    let dialBumpSeq = -1 // sequence value after this boot's dial-failure bump, when it owned the sequence
+    const invalidateReadsIfOwned = (live: () => boolean) => {
+      if (!live()) { return -1 }
+      bootAttemptSeq += 1
+      return bootAttemptSeq
+    }
+    const canRereadAfterDial = (dialFailed: boolean) => dialFailed && bootAttemptSeq === dialBumpSeq
     let bootAttemptStartedAt: number | null = null
     let bootRetryTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -1820,9 +1827,7 @@ export function useGatewayBoot({
                 await gateway.connect(url, { timeoutMs: bootDialTimeoutMs(attempt) })
               } catch (err) {
                 dialFailed = true
-                if (attemptLive()) {
-                  bootAttemptSeq += 1 // this attempt's in-flight reads no longer publish
-                }
+                dialBumpSeq = invalidateReadsIfOwned(attemptLive)
                 throw err
               }
             },
@@ -1871,12 +1876,12 @@ export function useGatewayBoot({
 
         void reportStartupLatency(desktop, (method, params) => gateway.request(method, params))
 
-        if (dialFailed && attemptLive()) {
+        if (canRereadAfterDial(dialFailed)) {
           // The in-place retry succeeded after a failed dial attempt, so the
           // reads started under that attempt (invalidated above) must not be
           // the ones this boot awaits: re-read under a fresh generation. Only
-          // the sequence owner claims it; a superseded boot leaves the new
-          // attempt's generation (and its own reads) alone.
+          // the boot that owned the sequence at its dial bump (and still does —
+          // nobody claimed it since) reclaims it here.
           const retryAttemptId = ++bootAttemptSeq
           const retryLive = () => !cancelled && retryAttemptId === bootAttemptSeq
 
@@ -1912,9 +1917,7 @@ export function useGatewayBoot({
         // launch is the common path, so it must warn too, not only softSwitch.
         warnIfBackendNeedsAttention()
       } catch (err) {
-        if (attemptLive()) {
-          bootAttemptSeq += 1 // this attempt's in-flight reads no longer publish
-        }
+        invalidateReadsIfOwned(attemptLive)
         // A Cloud primary (refused login, asleep, waking) parks: the normal shell, no boot retry or
         // recovery overlay, no automatic redial; the user's own open is the wake (./cloud-primary).
         if (!cancelled && cloudPrimary.parkCloudPrimaryBoot(err, error => primaryReauth.recordFailure(error))) {
