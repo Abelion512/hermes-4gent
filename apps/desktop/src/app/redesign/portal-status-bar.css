@@ -143,30 +143,40 @@
   min-width: 0;
 }
 
-/* The machine readouts (RAM, TEMP, LOAD) are the row's left cluster: the same line, baseline and ink
-   as the chips beside them, so the bar is one line instead of a line of numbers with a line of chips
-   under it. They keep the bar's own type step and take its primary ink, which is what stays legible
-   at 11px over the floor's translucent fill (see the chip rule below). */
+/* The machine readouts (RAM, TEMP, LOAD) are items of the bar's own row, built from the chips' own
+   tokens: the same box (surface radius, bar height), the same inner element (chip fill, surface
+   radius, 0.375rem inline padding, primary ink, the signal face, the micro type step, the display
+   weight), the same bar gap between them. No value here is new — every one is the token the chip
+   rules above already use, which is what keeps the numbers reading as part of the row instead of
+   text dropped beside it. */
 :root[data-shell='portal'] [data-slot='portal-status-bar'] [data-slot='hermes-status-strip'] {
+  display: flex;
   flex: none;
   height: 100%;
   align-items: center;
-  gap: 0 0.75rem;
+  gap: var(--portal-status-bar-gap);
+}
+
+:root[data-shell='portal'] [data-slot='portal-status-bar-readout'] {
+  display: flex;
+  flex: none;
+  height: 100%;
+  border-radius: var(--portal-radius-surface);
+}
+
+:root[data-shell='portal'] [data-slot='portal-status-bar-readout'] > * {
+  display: flex;
+  flex: none;
+  height: 100%;
+  align-items: center;
+  gap: var(--portal-space-tight);
   padding: 0 0.375rem;
-  overflow: clip;
+  border-radius: var(--portal-radius-surface);
+  background: var(--portal-status-chip-fill);
   color: var(--portal-text-primary);
   font-family: var(--portal-font-signal);
   font-size: var(--portal-type-micro-size);
   font-weight: var(--portal-weight-display);
-  letter-spacing: var(--portal-tracking-ui);
-  line-height: 1;
-  white-space: nowrap;
-}
-
-/* One type step for both halves of a readout here: the value's body step belongs to the standalone
-   line, where it has room, not to the bar. */
-:root[data-shell='portal'] [data-slot='portal-status-bar'] [data-slot='hermes-status-strip'] > span {
-  font-size: inherit;
 }
 
 /* Narrower than wide, the bar keeps its chips readable by dropping the readout the chat can live
