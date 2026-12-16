@@ -77,6 +77,30 @@ export function providerWarning(provider: { warning?: null | string }): null | s
   return ACTIONABLE_WARNING.test(warning) || ENV_VAR_NAME.test(warning) ? warning : null
 }
 
+export type ProviderSetupKind = 'needsSetup' | 'needsSignIn'
+
+/** What a provider header says at most: two words, no sentence. The method comes
+ *  from the gateway's own `auth_type` (an `oauth_*` provider is signed in, not keyed),
+ *  never from guessing at prose; the gateway's `warning` sentence moves into the
+ *  status tooltip. Wording is the settings vocabulary the toolset rows already use
+ *  (`t.settings.toolsets.needsSignIn` / `needsSetup`), not a second set of terms. */
+export function providerSetupKind(provider: {
+  auth_type?: null | string
+  authenticated?: boolean | null
+  warning?: null | string
+}): null | ProviderSetupKind {
+  if (provider.authenticated !== false && !providerWarning(provider)) {
+    return null
+  }
+
+  return (provider.auth_type ?? '').toLowerCase().startsWith('oauth_') ? 'needsSignIn' : 'needsSetup'
+}
+
+/** Fold both sides of the display/id comparison: separators and case stop matter,
+ *  so `deepseek-v4.1-flash` and `DeepSeek V4.1 Flash` compare equal and only a
+ *  genuinely dropped token makes them differ. */
+const foldText = (value: string): string => searchFold(value).replace(/\s+/g, ' ').trim()
+
 /** A colon token narrows the list by state; every other token is text, so a typo
  *  after a colon searches for what it literally says instead of becoming a filter
  *  that quietly empties the list. */
@@ -480,9 +504,11 @@ export function ModelVisibilityDialog({
 
                   const warning = providerWarning(provider)
                   // A provider that still needs setup (a key, a sign-in) cannot serve any
-                  // of its models yet: the reason is said once here and every row under it
-                  // is inert, instead of letting a switch promise something that fails.
-                  const setupNeeded = provider.authenticated === false || Boolean(warning)
+                  // of its models yet: the header wears one short status and every row under
+                  // it is inert, instead of letting a switch promise something that fails.
+                  const setupKind = providerSetupKind(provider)
+                  const setupNeeded = setupKind !== null
+                  const setupLabel = setupKind ? t.settings.toolsets[setupKind] : null
 
                   return (
                     <div className="pt-(--portal-space-compact) first:pt-1" key={provider.slug}>
@@ -500,9 +526,12 @@ export function ModelVisibilityDialog({
                           <span className="min-w-0 truncate text-[0.625rem] font-semibold uppercase tracking-wider text-(--ui-text-secondary)">
                             <HighlightMatches foldSeparators query={q} text={provider.name} />
                           </span>
-                          {provider.authenticated === false ? (
-                            <span className="shrink-0 text-[0.625rem] text-(--ui-text-tertiary)">
-                              {copy.notAuthenticated}
+                          {setupLabel ? (
+                            <span
+                              className="ml-auto shrink-0 pl-2 text-[0.625rem] font-normal normal-case tracking-normal text-(--ui-text-tertiary)"
+                              title={warning ?? undefined}
+                            >
+                              {setupLabel}
                             </span>
                           ) : null}
                           <DisclosureCaret
@@ -512,8 +541,6 @@ export function ModelVisibilityDialog({
                           />
                         </RowButton>
                       </div>
-                      {warning ? <p className="px-3 pb-1 text-[0.625rem] text-(--ui-text-tertiary)">{warning}</p> : null}
-
                       {!collapsed &&
                         families.map(family => {
                           const { name, tag } = modelDisplayParts(family.id)
@@ -531,13 +558,11 @@ export function ModelVisibilityDialog({
                             Boolean(priced?.free) || Boolean(priced && (priced.input || priced.output))
                           const note = blocked ? copy.unavailable : notInCatalog ? copy.notInCatalog : null
                           const locked = blocked || setupNeeded
-                          // The id the user typed is evidence: when the match came through the
-                          // raw id and the pretty name does not carry it, the row repeats the id
-                          // verbatim underneath, never re-cased or stripped.
-                          const rawIdHit =
-                            Boolean(q) &&
-                            searchFold(family.id).includes(searchFold(q)) &&
-                            !searchFold(name).includes(searchFold(q))
+                          // The prettifier drops things that tell two rows apart (a `bor/` prefix,
+                          // a `:free` token, a `-1017` version tag). Whenever the display text no
+                          // longer carries the whole id, the row repeats the id verbatim underneath,
+                          // never re-cased: that is what keeps 99 look-alike names distinguishable.
+                          const dropsId = foldText(`${name} ${tag}`) !== foldText(family.id)
 
                           return (
                             <label
@@ -556,7 +581,7 @@ export function ModelVisibilityDialog({
                                     {tag ? <span className="text-(--ui-text-tertiary)"> {tag}</span> : null}
                                   </span>
                                 </span>
-                                {rawIdHit ? (
+                                {dropsId ? (
                                   <span className="min-w-0 truncate font-mono text-[0.625rem] text-(--ui-text-tertiary)">
                                     {family.id}
                                   </span>
