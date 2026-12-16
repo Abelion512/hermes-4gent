@@ -18,19 +18,25 @@ function versionString(version: string | SemVer): string {
 
 type SemVerConstructor = new (version: string) => SemVer
 
-/** The semver class that produced an instance, so a replacement belongs to the same copy. */
-function semverClassOf(version: SemVer): SemVerConstructor {
-  return (version as unknown as { constructor: SemVerConstructor }).constructor
+/** True for a real `SemVer` instance, whatever semver copy produced it. */
+function isSemVerInstance(version: unknown): version is SemVer {
+  return (
+    typeof version === 'object' &&
+    version !== null &&
+    typeof (version as { version?: unknown }).version === 'string' &&
+    Array.isArray((version as { build?: unknown }).build)
+  )
 }
 
 /**
  * Build `version` with the semver copy that produced `template`. Any version handed to
  * electron-updater has to belong to its own copy, because its `semver.eq/gt/lt` reject an object
- * from another copy. A missing or string template falls back to this package's copy.
+ * from another copy. A missing, string or non-SemVer template falls back to this package's copy.
  */
 export function sameCopySemVer(template: SemVer | string | null | undefined, version: string): SemVer {
-  const SemVerOfTemplate: SemVerConstructor =
-    typeof template === 'object' && template !== null ? semverClassOf(template) : SemVer
+  const SemVerOfTemplate: SemVerConstructor = isSemVerInstance(template)
+    ? (template as unknown as { constructor: SemVerConstructor }).constructor
+    : SemVer
 
   return new SemVerOfTemplate(version)
 }
