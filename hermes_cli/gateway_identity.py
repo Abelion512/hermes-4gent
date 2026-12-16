@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from http.client import HTTPException
 from typing import Any, Optional
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
@@ -80,12 +81,11 @@ def _is_private_endpoint(origin: str) -> bool:
         return True
     try:
         from agent.model_metadata import is_local_endpoint
-    except Exception:
+    except ImportError:
+        # No model-metadata layer here (stripped install): probe nothing rather than guess.
         return False
-    try:
-        return bool(is_local_endpoint(origin))
-    except Exception:
-        return False
+    # is_local_endpoint() already answers False for a URL it cannot parse.
+    return bool(is_local_endpoint(origin))
 
 
 def _brand_from_manifest(payload: Any) -> Optional[str]:
@@ -151,7 +151,9 @@ def detect_gateway_brand(
                 return cached[1]
     try:
         brand = _brand_from_manifest(_read_manifest(origin, timeout))
-    except Exception:
+    except (OSError, ValueError, HTTPException):
+        # Unreachable, not a manifest, or a manifest this module cannot read: all mean
+        # "unnamed", never a guessed brand.
         brand = None
     if use_cache:
         with _cache_lock:

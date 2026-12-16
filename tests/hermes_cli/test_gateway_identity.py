@@ -98,7 +98,7 @@ def test_origin_drops_path_and_credentials():
 def test_auto_provider_name_uses_the_detected_brand(monkeypatch):
     from hermes_cli import main_provider_setup
 
-    brand = lambda *a, **k: "9Router"  # noqa: E731
+    brand = lambda *a, **k: "9Router"
     monkeypatch.setattr(gateway_identity, "detect_gateway_brand", brand)
     assert (
         main_provider_setup._auto_provider_name(LOCAL_V1) == "9Router (localhost:20128)"
@@ -108,7 +108,7 @@ def test_auto_provider_name_uses_the_detected_brand(monkeypatch):
 def test_auto_provider_name_stays_neutral_when_detection_fails(monkeypatch):
     from hermes_cli import main_provider_setup
 
-    brand = lambda *a, **k: None  # noqa: E731
+    brand = lambda *a, **k: None
     monkeypatch.setattr(gateway_identity, "detect_gateway_brand", brand)
     assert (
         main_provider_setup._auto_provider_name(LOCAL_V1) == "Local (localhost:20128)"
@@ -125,7 +125,7 @@ def test_gateway_label_matches_the_setup_default(monkeypatch):
     assert gateway_identity.gateway_label("http://localhost:20128/v1") is None
 
 
-def test_relabelled_row_keeps_the_stored_identity():
+def test_relabelled_row_keeps_the_stored_identity(monkeypatch):
     """A row that shows a detected label must still answer to its stored name and id."""
     from hermes_cli.inventory import _apply_row_aliases
     from hermes_cli.providers import resolve_custom_provider
