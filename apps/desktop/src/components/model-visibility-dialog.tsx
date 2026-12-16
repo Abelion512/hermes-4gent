@@ -1,6 +1,6 @@
 import type { ModelOptionProvider, ModelOptionsResult, ModelPricing } from '@hermes/shared'
 import { useStore } from '@nanostores/react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 
 import { Badge } from '@/components/ui/badge'
@@ -18,8 +18,7 @@ import { SearchField } from '@/components/ui/search-field'
 import { Switch } from '@/components/ui/switch'
 import type { HermesGateway } from '@/hermes'
 import { useI18n } from '@/i18n'
-import { contextBudgetLabel } from '@/lib/context-variant'
-import { Plus, X } from '@/lib/icons'
+import { Plus, RefreshCw, X } from '@/lib/icons'
 import { catalogProviderMatches, modelOptionsQueryKey, requestModelOptions } from '@/lib/model-options'
 import { displayModelName, modelDisplayParts } from '@/lib/model-status-label'
 import { normalize } from '@/lib/text'
@@ -102,6 +101,9 @@ export function ModelVisibilityDialog({
   const composerModel = useStore($currentModel)
   const composerProvider = useStore($currentProvider)
 
+  const queryClient = useQueryClient()
+  const [refreshedAt, setRefreshedAt] = useState<Date | null>(null)
+
   const modelOptions = useQuery({
     queryKey: modelOptionsQueryKey(profile, sessionId, ownerConnectionId),
     queryFn: (catalog): Promise<ModelOptionsResult> =>
@@ -114,6 +116,29 @@ export function ModelVisibilityDialog({
       }),
     enabled: open
   })
+
+  const catalogKey = modelOptionsQueryKey(profile, sessionId, ownerConnectionId)
+
+  // A refresh means "ask the gateway again": `refresh=1` re-reads its catalog, and the
+  // query cache is invalidated so every reader of this key (the picker included) sees
+  // the new rows instead of the ones it painted from cache.
+  const refreshCatalog = async () => {
+    await queryClient.invalidateQueries({ queryKey: catalogKey })
+    const fresh = await requestModelOptions({
+      gateway: gw,
+      profile,
+      refresh: true,
+      request: ownerModelOptionsRequest(gw, sessionId),
+      sessionId
+    })
+    queryClient.setQueryData(catalogKey, fresh)
+    setRefreshedAt(new Date())
+  }
+
+  const updatedAt = refreshedAt ?? (modelOptions.dataUpdatedAt ? new Date(modelOptions.dataUpdatedAt) : null)
+  const updatedLabel = updatedAt
+    ? copy.lastUpdated(updatedAt.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }))
+    : null
 
   const providers = useMemo(
     () =>
@@ -200,21 +225,6 @@ export function ModelVisibilityDialog({
     [providers, q]
   )
 
-  // The same model id can sit under more than one provider (one catalog, two gateways).
-  // While searching, a row that exists more than once names its provider; the default
-  // list keeps the provider group as the only label.
-  const sharedIds = useMemo(() => {
-    const seen = new Map<string, number>()
-
-    for (const group of groups) {
-      for (const family of group.families) {
-        seen.set(family.id, (seen.get(family.id) ?? 0) + 1)
-      }
-    }
-
-    return new Set([...seen].filter(([, count]) => count > 1).map(([id]) => id))
-  }, [groups])
-
   const toggle = (provider: ModelOptionProvider, model: string) => {
     setVisibleModels(toggleModelVisibility($visibleModels.get(), providers, provider.slug, model), providers)
   }
@@ -290,8 +300,24 @@ export function ModelVisibilityDialog({
         }}
       >
         <div>
-          <DialogHeader className="px-3 pb-1 pt-3">
+          <DialogHeader className="flex flex-row items-center justify-between gap-2 px-3 pb-1 pt-3 text-left">
             <DialogTitle className="text-[0.8125rem]">{copy.title}</DialogTitle>
+            <span className="flex items-center gap-1.5">
+              {updatedLabel ? (
+                <span className="text-[0.625rem] text-(--ui-text-tertiary)">{updatedLabel}</span>
+              ) : null}
+              <Button
+                aria-label={copy.refresh}
+                className="text-(--ui-text-tertiary)"
+                disabled={modelOptions.isFetching}
+                onClick={() => void refreshCatalog()}
+                size="icon-xs"
+                type="button"
+                variant="ghost"
+              >
+                <RefreshCw className={cn('size-3', modelOptions.isFetching && 'animate-spin')} />
+              </Button>
+            </span>
           </DialogHeader>
           <div className="px-3 py-1.5">
             <SearchField
@@ -313,7 +339,7 @@ export function ModelVisibilityDialog({
             </div>
           ) : null}
 
-          <FadeScroll className="pb-1" maxHeight="55vh" pad="0.25rem">
+          <FadeScroll className="pb-2" fade="0.75rem" maxHeight="55vh" pad="0">
             {loading ? (
               <div className="px-3 py-5 text-center">
                 <GlyphSpinner className="mx-auto text-sm" />
@@ -342,6 +368,9 @@ export function ModelVisibilityDialog({
                   ).length
                   const checkState = onCount === 0 ? false : onCount === allFamilies.length ? true : 'indeterminate'
                   const collapsed = collapsedProviders.includes(provider.slug) && !q
+                  // The gateway names the ids this account cannot pick; the row stays visible
+                  // (the switch still records the choice) but says so and dims.
+                  const unavailable = new Set(provider.unavailable_models ?? [])
 
                   return (
                     <div className="pt-(--portal-space-compact) first:pt-1" key={provider.slug}>
@@ -359,6 +388,11 @@ export function ModelVisibilityDialog({
                           <span className="min-w-0 truncate text-[0.625rem] font-semibold uppercase tracking-wider text-(--ui-text-secondary)">
                             <HighlightMatches foldSeparators query={search} text={provider.name} />
                           </span>
+                          {provider.authenticated === false ? (
+                            <span className="shrink-0 text-[0.625rem] text-(--ui-text-tertiary)">
+                              {copy.notAuthenticated}
+                            </span>
+                          ) : null}
                           <DisclosureCaret
                             className="shrink-0 opacity-0 transition group-hover/label:opacity-100"
                             open={!collapsed}
@@ -366,6 +400,9 @@ export function ModelVisibilityDialog({
                           />
                         </RowButton>
                       </div>
+                      {provider.warning ? (
+                        <p className="px-3 pb-1 text-[0.625rem] text-(--ui-text-tertiary)">{provider.warning}</p>
+                      ) : null}
 
                       {!collapsed &&
                         families.map(family => {
@@ -375,47 +412,29 @@ export function ModelVisibilityDialog({
                             Boolean(currentModel) &&
                             familyModelIds(family).includes(currentModel) &&
                             (!currentProvider || catalogProviderMatches(provider, currentProvider))
-                          const context = provider.capabilities?.[family.id]?.context_window
                           const priced = provider.pricing?.[family.id]
-                          const shared = Boolean(q) && sharedIds.has(family.id)
+                          const blocked = unavailable.has(family.id)
 
                           return (
                             <label
-                              className="group flex min-h-11 cursor-pointer items-center gap-3 px-3 py-2 text-xs hover:bg-(--ui-control-active-background) sm:min-h-10"
+                              className={cn(
+                                'group flex min-h-11 cursor-pointer items-center gap-3 px-3 py-2 text-xs hover:bg-(--ui-control-active-background) sm:min-h-10',
+                                blocked && 'opacity-55'
+                              )}
                               key={key}
                             >
-                              <span className="min-w-0 flex-1">
-                                <span className="flex min-w-0 items-baseline gap-1.5">
-                                  {shared ? (
-                                    <span className="shrink-0 text-[0.625rem] text-(--ui-text-tertiary)">
-                                      {provider.name}
-                                    </span>
-                                  ) : null}
-                                  <span className="min-w-0 truncate text-xs text-foreground">
-                                    <HighlightMatches foldSeparators query={search} text={name} />
-                                    {tag ? <span className="text-(--ui-text-tertiary)"> {tag}</span> : null}
-                                  </span>
-                                </span>
-                                {/* Narrower than `md` the row keeps its whole record: context and
-                                    price move under the name instead of disappearing. */}
-                                <span className="mt-0.5 flex items-center gap-2 text-[0.625rem] text-(--ui-text-tertiary) md:hidden">
-                                  {typeof context === 'number' && context > 0 ? (
-                                    <span className="tabular-nums">{contextBudgetLabel(context)}</span>
-                                  ) : null}
-                                  <PriceTag compact isCurrent={isCurrent} price={priced} />
+                              <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+                                <span className="min-w-0 truncate text-xs text-foreground">
+                                  <HighlightMatches foldSeparators query={search} text={name} />
+                                  {tag ? <span className="text-(--ui-text-tertiary)"> {tag}</span> : null}
                                 </span>
                               </span>
-                              {/* Fixed-width meta columns keep context and price aligned
-                                  down the list instead of ragging with each value. Context is
-                                  the first thing to go at tablet width; the price stays. */}
-                              <span className="hidden shrink-0 items-center justify-end gap-4 md:flex">
-                                {typeof context === 'number' && context > 0 ? (
-                                  <span
-                                    className="hidden w-9 text-right text-[0.6875rem] tabular-nums text-(--ui-text-tertiary) lg:block"
-                                    title={copy.contextTitle}
-                                  >
-                                    {contextBudgetLabel(context)}
-                                  </span>
+                              {/* The row carries the decision and nothing else: the model, its
+                                  price (or Free), the switch. Context lives in the model's detail,
+                                  not in a list whose only job is choosing what the composer offers. */}
+                              <span className="flex shrink-0 items-center justify-end gap-2">
+                                {blocked ? (
+                                  <span className="text-[0.625rem] text-(--ui-text-tertiary)">{copy.unavailable}</span>
                                 ) : null}
                                 <PriceTag isCurrent={isCurrent} price={priced} />
                               </span>
@@ -486,23 +505,15 @@ export function ModelVisibilityDialog({
 }
 
 /** One labelled price cell: a muted `in / out` caption over the two per-million
- *  figures. `compact` is the narrow-width line under a model name, where the cell
- *  sits in flow instead of holding a fixed column. */
-function PriceTag({
-  compact = false,
-  isCurrent,
-  price
-}: {
-  compact?: boolean
-  isCurrent: boolean
-  price?: ModelPricing
-}) {
+ *  figures, on one fixed width so the column does not jitter row to row. Free
+ *  models wear the badge on the same right edge. */
+function PriceTag({ isCurrent, price }: { isCurrent: boolean; price?: ModelPricing }) {
   const { t } = useI18n()
   const copy = t.modelVisibility
 
   if (price?.free) {
     return (
-      <span className={cn('flex justify-end', !compact && 'w-32')}>
+      <span className="flex w-32 justify-end">
         <Badge size="xs" variant="success">
           {t.common.free}
         </Badge>
@@ -511,14 +522,13 @@ function PriceTag({
   }
 
   if (!price || (!price.input && !price.output)) {
-    return compact ? null : <span className="w-32" />
+    return <span className="w-32" />
   }
 
   return (
     <span
       className={cn(
-        'flex items-baseline justify-end gap-2',
-        !compact && 'w-32',
+        'flex w-32 items-baseline justify-end gap-2',
         isCurrent ? 'text-foreground/70' : 'text-(--ui-text-tertiary)'
       )}
       title={copy.priceTitle}
