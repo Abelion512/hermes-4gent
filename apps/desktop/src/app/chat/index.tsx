@@ -772,16 +772,11 @@ const ChatViewContent = memo(function ChatViewContent({
         </div>
         {/* Docked composers overlay their pane; the shared float escapes pane
             clipping through a stable portal host without remounting its editor. */}
-<<<<<<< HEAD
         {showChatBar && (<>
-          <FloatingComposerSurface>
-=======
-        {showChatBar && (
           <FloatingComposerSurface
             overlay={{ busy, focused: surfaceFocused, landing: landing.centered, sessionId: activeSessionId }}
             suppressOverlay={routeSessionMismatch}
           >
->>>>>>> upstream-main
             <Suspense fallback={<ChatBarFallback />}>
               <ChatBar
                 busy={busy}

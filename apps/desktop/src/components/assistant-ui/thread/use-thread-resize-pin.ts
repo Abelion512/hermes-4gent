@@ -280,10 +280,7 @@ export function useThreadResizePin({
       // offset, this callback can run before that write's scroll event, and
       // the new scrollTop against the old height reads as "at the bottom".
       if (
-<<<<<<< HEAD
-=======
         !hold.active &&
->>>>>>> upstream-main
         liveScrollStateRef.current.kind === 'bottom' &&
         resizeShouldPinBottom(el, previousResizeMetrics, nextResizeMetrics, {
           isSelecting,

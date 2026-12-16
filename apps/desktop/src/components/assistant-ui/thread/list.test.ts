@@ -14,10 +14,6 @@ import {
   nextTranscriptBackfillBudget,
   resolveThreadScrollTarget,
   RUN_START_SNAP_THRESHOLD_PX,
-<<<<<<< HEAD
-  shouldClampTranscriptBudget,
-=======
->>>>>>> upstream-main
   shouldRePinOnTranscriptReload,
   shouldSnapOnRunStart,
   subscribeToThreadForeground,

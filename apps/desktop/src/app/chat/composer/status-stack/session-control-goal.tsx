@@ -46,10 +46,7 @@ import {
   GOAL_STATE_ICON_CLASS,
   GOAL_STATE_LABEL_KEY,
   goalActionState,
-<<<<<<< HEAD
-=======
   goalBudgetSpent,
->>>>>>> upstream-main
   goalDisplayState,
   goalIdleMs,
   goalIsDismissable
@@ -190,10 +187,7 @@ export const SessionControlGoalSection = memo(function SessionControlGoalSection
       : turnsLabel
 
   const dismissGoal = () => void handleAction('goal.clear')
-<<<<<<< HEAD
-=======
   const resumeLabel = goalResumeLabel(goal, ctrl)
->>>>>>> upstream-main
 
   const confirmClearGoal = () => {
     setConfirmState({
@@ -312,15 +306,12 @@ export const SessionControlGoalSection = memo(function SessionControlGoalSection
             <StatusSection
               accessory={
                 <span className="inline-flex items-center">
-<<<<<<< HEAD
-=======
                   <GoalContinueButton
                     disabled={isBusy}
                     goal={goal}
                     label={resumeLabel}
                     onContinue={() => void handleAction('goal.resume')}
                   />
->>>>>>> upstream-main
                   {dismissable && (
                     <Tip label={ctrl.dismissGoal}>
                       <Button
@@ -584,8 +575,6 @@ export const SessionControlGoalSection = memo(function SessionControlGoalSection
   )
 })
 
-<<<<<<< HEAD
-=======
 /** Out of turns, resuming starts a fresh round of the goal's budget, so it is named as that. */
 function goalResumeLabel(
   goal: SessionControlGoal,
@@ -630,7 +619,6 @@ function GoalContinueButton({
   )
 }
 
->>>>>>> upstream-main
 const HOUR_MS = 60 * 60 * 1000
 
 function goalIdleLabel(

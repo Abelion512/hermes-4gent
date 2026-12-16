@@ -3,10 +3,7 @@ import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useSta
 import type { HermesGateway } from '@/hermes'
 import { chatMessageText } from '@/lib/chat-messages'
 import { deriveUserHistory } from '@/store/composer-input-history'
-<<<<<<< HEAD
-=======
 import { $gatewaySocketStates } from '@/store/gateway-socket-states'
->>>>>>> upstream-main
 
 import { completionOwner } from './hooks/completion-route'
 import { loadPromptHistory, promptHistoryEntries, rememberPrompt, suggestFromHistory } from './prompt-history'
@@ -97,17 +94,6 @@ export function useHistorySuggestion({
   // Read per call: the session's owner can resolve after mount, and this chat's
   // newest prompts lead (they may not have reached the shared file yet).
   const candidates = useCallback((): readonly string[] => {
-<<<<<<< HEAD
-    const { gateway: gw, profile: p, sessionId: sid } = argsRef.current
-    const owner = completionOwner(sid)
-
-    if (gw) {
-      loadPromptHistory(gw, owner, p)
-    }
-
-    return [...deriveUserHistory(scope.$messages.get(), chatMessageText), ...promptHistoryEntries(owner, p)]
-  }, [scope])
-=======
     const owner = completionOwner(sessionId)
 
     if (gateway) {
@@ -119,7 +105,6 @@ export function useHistorySuggestion({
       ...promptHistoryEntries(owner, profile, gateway)
     ]
   }, [gateway, profile, scope, sessionId])
->>>>>>> upstream-main
 
   const remember = useCallback((text: string) => {
     const { gateway: gw, profile: p, sessionId: sid } = argsRef.current
@@ -190,14 +175,11 @@ export function HistoryGhost({
     }
 
     const observer = new MutationObserver(schedule)
-<<<<<<< HEAD
-=======
     const offSocket = $gatewaySocketStates.listen(() => {
       if (document.activeElement === editor) {
         schedule()
       }
     })
->>>>>>> upstream-main
 
     // On the editor itself, so it runs before the composer's own (root-delegated)
     // key handling, which then never sees an accepted key. The suggestion is
@@ -225,10 +207,7 @@ export function HistoryGhost({
     schedule()
 
     return () => {
-<<<<<<< HEAD
-=======
       offSocket()
->>>>>>> upstream-main
       observer.disconnect()
       editor.removeEventListener('keydown', accept)
       document.removeEventListener('selectionchange', schedule)
