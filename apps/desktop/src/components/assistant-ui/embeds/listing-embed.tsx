@@ -51,7 +51,7 @@ export default function ListingEmbed({ code, streaming }: RichFenceProps) {
 
   // `kind: "product"` on every entry opts into the compact row + detail popup;
   // anything else keeps the property cards below untouched.
-  if (isProductSet(listings)) {
+  if (listings.length === total && isProductSet(listings)) {
     return <ProductRow listings={listings} />
   }
 
