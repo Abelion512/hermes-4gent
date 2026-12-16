@@ -41,9 +41,11 @@ async def _connect_relay(runner: Any) -> None:
 
 
 async def apply_claim(runner: Any) -> dict[str, Any]:
+    """Match signed-in startup in place. Cover new services in test_pool_claim_lifecycle.py."""
     from gateway.run import _reload_runtime_env_preserving_config_authority
     from gateway.run_runtime_listener import _webapp_lifecycle_lock
     from gateway.webapp_listener import webapp_settings
+    from hermes_cli.cloud_agents import machines
     from hermes_cli.pool_claim import claim_marker
     from hermes_constants import get_process_hermes_home
 
@@ -65,6 +67,7 @@ async def apply_claim(runner: Any) -> dict[str, Any]:
     # (gateway/run_startup.py); arming it again here would spawn a second, competing sleep watcher.
     runner._start_owner_watchers()
     claim_marker().touch(mode=0o600, exist_ok=False)
+    machines.start_discovery("cloud-list-after-claim")
     # In the background: the claim's answer does not wait on the connector.
     runner._retain_background_task(asyncio.create_task(_connect_relay(runner), name="pool-claim-relay"))
     return {"applied": True}
