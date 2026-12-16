@@ -123,6 +123,19 @@ describe('product variant', () => {
     expect(isProductSet(parseListings('[{"kind":"product","title":"A"},{"address":"1 Main St"}]'))).toBe(false)
   })
 
+  it.each(['listing', 'property'])('keeps kind %s on the property card', kind => {
+    const listings = parseListings(JSON.stringify({ kind, title: 'A' }))
+
+    expect(listings[0].variant).toBe('listing')
+    expect(isProductSet(listings)).toBe(false)
+  })
+
+  it('dedupes trimmed pros in original order', () => {
+    const [listing] = parseListings(JSON.stringify({ kind: 'product', title: 'A', pros: ['Light', 'OLED', ' Light '] }))
+
+    expect(listing.pros).toEqual(['Light', 'OLED'])
+  })
+
   it('takes a single string for pros', () => {
     expect(parseListings('{"title":"A","pros":"Light"}')[0].pros).toEqual(['Light'])
   })
