@@ -21,7 +21,7 @@ import { useI18n } from '@/i18n'
 import { Plus, X } from '@/lib/icons'
 import { catalogProviderMatches, modelOptionsQueryKey, requestModelOptions } from '@/lib/model-options'
 import { displayModelName, modelDisplayParts } from '@/lib/model-status-label'
-import { normalize } from '@/lib/text'
+import { normalize, searchFold } from '@/lib/text'
 import { cn } from '@/lib/utils'
 import { confirm } from '@/store/confirm'
 import {
@@ -479,6 +479,10 @@ export function ModelVisibilityDialog({
                   const unavailable = new Set(provider.unavailable_models ?? [])
 
                   const warning = providerWarning(provider)
+                  // A provider that still needs setup (a key, a sign-in) cannot serve any
+                  // of its models yet: the reason is said once here and every row under it
+                  // is inert, instead of letting a switch promise something that fails.
+                  const setupNeeded = provider.authenticated === false || Boolean(warning)
 
                   return (
                     <div className="pt-(--portal-space-compact) first:pt-1" key={provider.slug}>
@@ -526,20 +530,37 @@ export function ModelVisibilityDialog({
                           const hasPrice =
                             Boolean(priced?.free) || Boolean(priced && (priced.input || priced.output))
                           const note = blocked ? copy.unavailable : notInCatalog ? copy.notInCatalog : null
+                          const locked = blocked || setupNeeded
+                          // The id the user typed is evidence: when the match came through the
+                          // raw id and the pretty name does not carry it, the row repeats the id
+                          // verbatim underneath, never re-cased or stripped.
+                          const rawIdHit =
+                            Boolean(q) &&
+                            searchFold(family.id).includes(searchFold(q)) &&
+                            !searchFold(name).includes(searchFold(q))
 
                           return (
                             <label
                               className={cn(
-                                'group flex min-h-11 cursor-pointer items-center gap-3 px-3 py-2 text-xs hover:bg-(--ui-control-active-background) sm:min-h-10',
-                                blocked && 'opacity-55'
+                                'group flex min-h-11 items-center gap-3 px-3 py-2 text-xs sm:min-h-10',
+                                locked
+                                  ? 'cursor-default opacity-55'
+                                  : 'cursor-pointer hover:bg-(--ui-control-active-background)'
                               )}
                               key={key}
                             >
-                              <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-                                <span className="min-w-0 truncate text-xs text-foreground">
-                                  <HighlightMatches foldSeparators query={q} text={name} />
-                                  {tag ? <span className="text-(--ui-text-tertiary)"> {tag}</span> : null}
+                              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                                <span className="flex min-w-0 items-baseline gap-1.5">
+                                  <span className="min-w-0 truncate text-xs text-foreground">
+                                    <HighlightMatches foldSeparators query={q} text={name} />
+                                    {tag ? <span className="text-(--ui-text-tertiary)"> {tag}</span> : null}
+                                  </span>
                                 </span>
+                                {rawIdHit ? (
+                                  <span className="min-w-0 truncate font-mono text-[0.625rem] text-(--ui-text-tertiary)">
+                                    {family.id}
+                                  </span>
+                                ) : null}
                               </span>
                               {/* The row carries the decision and nothing else: the model, its
                                   price (or Free), the switch. Context lives in the model's detail,
@@ -568,6 +589,7 @@ export function ModelVisibilityDialog({
                               <Switch
                                 aria-label={name}
                                 checked={visible.has(key)}
+                                disabled={locked}
                                 onCheckedChange={() => toggle(provider, family.id)}
                                 size="xs"
                               />
