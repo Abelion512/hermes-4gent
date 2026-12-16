@@ -46,6 +46,8 @@ export const catalog = Object.freeze({
   map: { input: 'places', max: 5, min: 1, event: 'local' },
 })
 const KINDS = new Set(Object.keys(catalog))
+// The kinds that carry the card surface. The rest keep the transparent shell until their own pass lands.
+const SURFACE_KINDS = new Set(['choice', 'status', 'table', 'wizard', 'trace', 'compare', 'form', 'chart', 'interview', 'quiz', 'flow', 'map'])
 
 // Normalize the new data-rich cards into a small typed representation first.
 // Legacy five-kind inputs retain their established caps and behavior.
@@ -57,21 +59,28 @@ export function normalize(attrs) {
   if (kind === 'map') return normalizeMap(attrs)
   const spec = catalog[kind]
   const label = kind === 'table' ? 'tabel' : 'kartu'
+  if (kind === 'chart' && (!attrs.labels || !attrs.values)) {
+    return { error: 'Belum ada angka yang bisa digambar dari jawaban ini.' }
+  }
   const raw = attrs[spec.input]
   // Keep allocation bounded even if a future caller bypasses the host parser.
   if ((attrs.details?.length || 0) > 2048 || (attrs.values?.length || 0) > 256) return { error: `Data ${label} terlalu panjang.` }
-  if (typeof raw !== 'string' || raw.length > 2048) return { error: `Data ${label} belum lengkap. Gunakan jawaban teks.` }
+  if (typeof raw !== 'string' || raw.length > 2048) return { error: `Data ${label} ini belum lengkap untuk ditampilkan.` }
   const values = raw.split('|').map(v => v.trim())
   // A flow keeps the card and drops the nodes past its documented size, the same way a wizard drops
   // its ninth step, instead of refusing the whole answer over one extra node. Only the nodes that will
   // render are validated. A table's values are its COLUMNS, so it keeps the column maximum here; its
   // extra rows are dropped in normalizeTable.
+  // The choice card validates its own labels: a blank entry is dropped and a long one is marked, so it
+  // never spends the whole card on one entry the generic row rules would refuse.
+  if (kind === 'choice') return normalizeChoice(attrs, values)
   const cappable = kind === 'flow'
   const rendered = cappable ? values.slice(0, spec.max) : values
-  if (rendered.length < spec.min || (!cappable && values.length > spec.max) || rendered.some(v => !v || v.length > ROW_MAX)) {
-    return { error: `Data ${label} tidak valid. Gunakan jawaban teks.` }
+  // A chart label that runs long is marked, not a reason to refuse the whole chart; the other kinds keep
+  // the row bound.
+  if (rendered.length < spec.min || (!cappable && values.length > spec.max) || rendered.some(v => (kind === 'flow' ? false : !v) || (kind !== 'chart' && v.length > ROW_MAX))) {
+    return { error: `Data ${label} ini belum bisa ditampilkan apa adanya.` }
   }
-  if (kind === 'choice') return normalizeChoice(attrs, values)
   if (kind === 'flow') return normalizeFlow(attrs, values)
   if (kind === 'table') return normalizeTable(attrs, values)
   return normalizeChart(attrs, values)
@@ -79,48 +88,57 @@ export function normalize(attrs) {
 
 function normalizeChoice(attrs, values) {
   if (attrs.multiple !== undefined && !['true', 'false'].includes(attrs.multiple)) return { error: 'Mode pilihan tidak didukung.' }
-  if (new Set(values).size !== values.length) return { error: 'Pilihan harus berbeda.' }
-  return { kind: 'choice', options: values, multiple: attrs.multiple === 'true' }
+  // A blank entry is not a choice: it is dropped instead of rendering a row that looks like a value or
+  // costing the reader the options that are real.
+  const options = values.map(value => value.trim()).filter(Boolean).map(value => clip(value, CHOICE_OPTION_MAX))
+  if (options.length < 2) return { error: 'Pilihan di kartu ini belum lengkap.' }
+  if (options.length > catalog.choice.max) return { error: 'Data kartu ini belum bisa ditampilkan apa adanya.' }
+  if (new Set(options).size !== options.length) return { error: 'Ada pilihan yang isinya sama.' }
+  return { kind: 'choice', options, multiple: attrs.multiple === 'true' }
 }
 
 function normalizeFlow(attrs, values) {
   const cap = catalog.flow.max
   const allDetails = typeof attrs.details === 'string' ? attrs.details.split('|').map(v => v.trim()) : []
-  if (allDetails.length !== values.length) return { error: 'Setiap tahap perlu penjelasan singkat.' }
+  // A blank stage is not a stage: it goes, together with its own detail, and the stages that are real
+  // keep their order.
+  const pairs = values.map((node, index) => ({ node: node.trim(), detail: (allDetails[index] || '').trim() })).filter(pair => pair.node || pair.detail)
+  const keptNodes = pairs.map(pair => pair.node)
+  const keptDetails = pairs.map(pair => pair.detail)
+  if (keptNodes.length < catalog.flow.min) return { error: 'Alur ini belum punya cukup tahap untuk ditampilkan.' }
+  if (keptDetails.length !== keptNodes.length) return { error: 'Ada tahap yang belum ada penjelasannya.' }
   // Drop first, then validate: an extra seventh node that is empty or over-long is dropped, not a
   // reason to refuse the card the way a wizard's ninth step is not.
-  const nodes = values.slice(0, cap)
-  const details = allDetails.slice(0, cap)
-  if (details.some(v => !v || v.length > 180)) return { error: 'Setiap tahap perlu penjelasan singkat.' }
+  const nodes = keptNodes.slice(0, cap)
+  const details = keptDetails.slice(0, cap)
+  if (details.some(v => !v || v.length > 180)) return { error: 'Ada tahap yang belum ada penjelasannya.' }
   return { kind: 'flow', nodes, details }
 }
 
 function normalizeChart(attrs, values) {
   const numbers = typeof attrs.values === 'string' ? attrs.values.split('|').map(v => v.trim()) : []
   if (numbers.length !== values.length || numbers.some(v => !/^(?:0|[1-9]\d{0,8})(?:\.\d{1,4})?$/.test(v))) {
-    return { error: 'Angka grafik tidak valid. Nilai harus nonnegatif dan berpasangan dengan label.' }
+    return { error: 'Ada angka grafik yang belum berpasangan dengan labelnya.' }
   }
-  return { kind: 'chart', labels: values, values: numbers.map(Number), unit: text(attrs.unit, 16), source: text(attrs.source, 100) }
+  return { kind: 'chart', labels: values.map(v => clip(v, ROW_MAX)), values: numbers.map(Number), unit: clip(text(attrs.unit, 400), 16), source: clip(text(attrs.source, 400), 100) }
 }
 
 function normalizeTable(attrs, values) {
-  if (typeof attrs.rows !== 'string' || attrs.rows.length > 2048) return { error: 'Data tabel belum lengkap. Gunakan jawaban teks.' }
-  const allRows = attrs.rows.split('|').map(v => v.trim())
-  if (!allRows.length) return { error: 'Data tabel tidak valid. Gunakan jawaban teks.' }
-  // Drop first, then validate: an empty ninth row is dropped with the rest of the overflow, not a
-  // reason to refuse the whole table.
+  if (typeof attrs.rows !== 'string' || attrs.rows.length > 2048) return { error: 'Data tabel ini belum lengkap untuk ditampilkan.' }
+  // A blank row is not data: it is dropped, and the table keeps the rows that are real. A cell that has
+  // to be shortened is marked, never quietly cut.
+  const allRows = attrs.rows.split('|').map(v => v.trim()).filter(Boolean)
+  if (!allRows.length) return { error: 'Data tabel ini belum lengkap untuk ditampilkan.' }
   const rows = allRows.slice(0, TABLE_ROWS)
-  if (rows.some(v => v === '')) return { error: 'Data tabel tidak valid: baris kosong. Gunakan jawaban teks.' }
-  const cells = rows.map(row => row.split(';').map(c => c.trim()))
-  if (cells.some(r => r.length !== values.length || r.some(c => !c || c.length > ROW_MAX))) return { error: 'Setiap baris tabel harus berpasangan dengan kolom.' }
+  const cells = rows.map(row => row.split(';').map(c => clip(c.trim(), ROW_MAX)))
+  if (cells.some(r => r.length !== values.length || r.some(c => !c))) return { error: 'Baris tabel tidak lengkap: jumlah sel harus sama dengan jumlah kolom.' }
   return { kind: 'table', columns: values, rows: cells }
 }
 
 function normalizeMap(attrs) {
-  if (typeof attrs.places !== 'string' || attrs.places.length > 2048) return { error: 'Data peta belum lengkap. Gunakan jawaban teks.' }
-  const parts = attrs.places.split('|').map(v => v.trim())
-  if (parts.some(v => v === '')) return { error: 'Data peta tidak valid: tempat kosong. Gunakan jawaban teks.' }
-  if (!parts.length || parts.length > 5) return { error: 'Data peta tidak valid. Gunakan jawaban teks.' }
+  if (typeof attrs.places !== 'string' || attrs.places.length > 2048) return { error: 'Data peta ini belum lengkap untuk ditampilkan.' }
+  const parts = attrs.places.split('|').map(v => v.trim()).filter(Boolean)
+  if (!parts.length || parts.length > 5) return { error: 'Data peta ini belum bisa ditampilkan apa adanya.' }
   const places = parts.map(part => {
     const f = part.split(';').map(x => x.trim())
     // Number('') is 0, so a missing coordinate must be rejected before conversion.
@@ -139,15 +157,61 @@ function text(value, max) {
 // 60 characters is the authoring target, not a render cut: a longer row wraps instead of losing its
 // words, which is what a 1440px card showed before this. ROW_MAX is the safety bound, not a layout rule.
 const ROW_MAX = 160
+// A card that carries the model's words may not lose them quietly. Past a bound the cut is marked, so
+// the reader can tell a short answer from a shortened one.
+const CLIP_MARK = '\u2026'
+function clip(value, max) {
+  const trimmed = typeof value === 'string' ? value.trim() : ''
+  if (trimmed.length <= max) return trimmed
+  return trimmed.slice(0, Math.max(0, max - 1)).trimEnd() + CLIP_MARK
+}
+// The choice card carries a question and its options, so it takes a longer title and longer labels than
+// the one-line kinds; both still stop somewhere, and where they stop is visible.
+const TITLE_MAX = 200
+const CHOICE_OPTION_MAX = 2000
 const TABLE_ROWS = 8
 
 function items(value, max) {
   if (typeof value !== 'string') return []
   return value.slice(0, 16384)
     .split('|')
-    .map((part) => part.trim().slice(0, ROW_MAX))
+    .map((part) => clip(part.trim(), ROW_MAX))
     .filter(Boolean)
     .slice(0, max)
+}
+
+const CURRENCY_UNIT = /^(Rp|IDR|USD|EUR|GBP|\$|\u20ac|\u00a3)$/i
+function groupDigits(raw) {
+  if (!/^[0-9][0-9.]*$/.test(raw) || raw.endsWith('.')) return raw
+  if (/^\d+\.\d{1,2}$/.test(raw)) return raw
+  const digits = raw.replace(/\./g, '')
+  if (digits.length < 4) return raw
+  return digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.')
+}
+// A number keeps the digits it was given; the only thing added is the unit its own column declares.
+function plainNumber(value, header) {
+  const raw = String(value).trim()
+  // The digits are shown exactly as they were sent. Re-grouping them silently turned "1.2345" into
+  // "12.345", which is a different number.
+  const grouped = raw
+  const declared = (/\(([^)]+)\)/.exec(header) || [])[1]
+  const unit = (declared || '').trim()
+  if (!unit) return grouped
+  return CURRENCY_UNIT.test(unit) ? `${unit}${grouped}` : `${grouped} ${unit}`
+}
+
+// A state is carried by a shape and a word, never by the accent hue.
+const TONE_OK = /^(pass|ok|allow|siap|green|lulus|selesai|done)$/
+const TONE_FAIL = /^(fail|gagal|blocked|error|merah|tolak|reject|salah)$/
+function toneOf(state) {
+  return TONE_OK.test(state) ? 'ok' : TONE_FAIL.test(state) ? 'fail' : 'wait'
+}
+function stateGlyph(tone, size = 10, key) {
+  const shared = { key, 'aria-hidden': true, 'data-tone-marker': '', flex: `0 0 ${size}px` }
+  // Filled circle = fine, hollow circle = not checked yet, filled square = stopped. One shape, one meaning.
+  if (tone === 'fail') return jsx('div', { ...shared, style: { width: size, height: size, borderRadius: 1, background: 'var(--ui-text-primary, currentColor)' } })
+  if (tone === 'ok') return jsx('div', { ...shared, style: { width: size, height: size, borderRadius: 99, background: 'var(--ui-text-primary, currentColor)' } })
+  return jsx('div', { ...shared, style: { width: size, height: size, borderRadius: 99, border: '1.5px solid var(--ui-text-tertiary, var(--muted-foreground))' } })
 }
 
 // Double-click heuristic, not an in-flight lock: the host composer.submit is synchronous (true = accepted) and exposes no
@@ -163,7 +227,7 @@ const PROMPT_MAX = 240
 function promptWithin(prefix, body, suffix = '') {
   const room = Math.max(0, PROMPT_MAX - prefix.length - suffix.length)
   const text = typeof body === 'string' ? body : ''
-  return prefix + (text.length > room ? text.slice(0, room) : text) + suffix
+  return prefix + (text.length > room ? clip(text, room) : text) + suffix
 }
 
 function send(sessionId, prompt, setError, cardKey = '') {
@@ -184,11 +248,11 @@ function send(sessionId, prompt, setError, cardKey = '') {
   try {
     const accepted = host?.composer?.submit?.(sessionId, prompt)
     if (accepted !== true) {
-      setError('Composer tidak menerima permintaan ini.')
+      setError('Pesan ini belum bisa dikirim.')
       return
     }
   } catch {
-    setError('Composer tidak menerima permintaan ini.')
+    setError('Pesan ini belum bisa dikirim.')
     return
   }
   recentSends.set(dedupeKey, { prompt, at: Date.now() })
@@ -218,38 +282,126 @@ function restoreDone(storage, storageKey, rows) {
 }
 
 function renderChoice(p) {
-  const { model, owner, title, button, line, muted, choiceName, selection, setSelection, note, setNote, setError, sentSig, setSentSig } = p
+  const { model, owner, title, muted, attrs, optionRow, choiceName, selection, setSelection, note, setNote, setError, sentSig, setSentSig } = p
   const children = []
   const labelsNow = model.options.filter((_, i) => selection.includes(i))
   const promptNow = promptWithin(`Jawaban: ${title} - `, labelsNow.join('; '), note.trim() ? '; Catatan: ' + note.trim() : '')
   const alreadySent = sentSig === promptNow
   const canChange = Boolean(sentSig) && !alreadySent && selection.length > 0
-    children.push(jsxs('fieldset', {
-      className: 'aero-choice', key: 'choices', style: { border: 0, margin: '10px 0', padding: 0, minWidth: 0 },
-      children: [
-        jsx('legend', { style: muted, children: model.multiple ? 'Pilih satu atau lebih' : 'Pilih satu' }),
-        ...model.options.map((label, index) => jsxs('label', {
-          key: index, style: { ...line, display: 'flex', alignItems: 'center', gap: 10, minHeight: 44, cursor: 'pointer' },
-          children: [jsx('input', {
-            type: model.multiple ? 'checkbox' : 'radio', name: choiceName, checked: selection.includes(index),
-            onChange: () => setSelection(prev => model.multiple ? (prev.includes(index) ? prev.filter(i => i !== index) : [...prev, index]) : [index]),
-          }), jsx('span', { children: label })],
-        })),
-      ],
+  const empty = selection.length === 0
+  const blocked = !owner || empty || alreadySent
+
+  // Where this question sits in a short series, when the answer says so. The bar measures the same
+  // thing the label names, so the card never shows two numbers for one piece of progress.
+  const stepNow = Number(attrs?.step)
+  const ofNow = Number(attrs?.of)
+  if (Number.isInteger(stepNow) && Number.isInteger(ofNow) && ofNow > 1 && stepNow >= 1 && stepNow <= ofNow) {
+    children.push(jsx('div', {
+      key: 'step',
+      'data-tone': 'wait',
+      style: { marginTop: 10, fontSize: 12, fontWeight: 600, color: 'var(--ui-text-tertiary, var(--muted-foreground))' },
+      children: `Pertanyaan ${stepNow} dari ${ofNow}`,
     }))
-    children.push(jsxs('label', { key: 'note', style: { display: 'block', ...muted }, children: [
-      jsx('span', { children: 'Catatan opsional' }),
-      jsx('input', { type: 'text', maxLength: 80, autoComplete: 'off', value: note,
-        onChange: e => setNote(e.target.value.slice(0, 80)),
-        style: { display: 'block', width: '100%', boxSizing: 'border-box', minHeight: 40, marginTop: 4, padding: 8, color: 'inherit', background: 'transparent', border: '1px solid var(--ui-stroke-secondary, var(--border))', borderRadius: 6 } }),
-    ] }))
-    children.push(jsx('button', { key: 'answer', type: 'button', disabled: !owner || selection.length === 0 || alreadySent,
-      style: { ...button, marginTop: 10, opacity: !owner || selection.length === 0 || alreadySent ? 0.5 : 1 },
-      onClick: () => {
-        if (!selection.length || alreadySent) return
-        if (send(owner, promptNow, setError, choiceName) === true) setSentSig(promptNow)
-      }, children: alreadySent ? 'Terkirim \u2713' : canChange ? 'Kirim pilihan baru' : 'Kirim jawaban' }))
-    if (alreadySent) children.push(jsx('div', { key: 'sent-hint', role: 'status', style: { ...muted, marginTop: 6 }, children: 'Ubah pilihan atau catatan untuk mengirim jawaban baru.' }))
+    children.push(jsx('div', {
+      key: 'step-bar',
+      style: { height: 3, marginTop: 8, borderRadius: 99, overflow: 'hidden', background: 'var(--ui-stroke-secondary, var(--border))' },
+      children: jsx('div', { style: { width: `${Math.round((stepNow / ofNow) * 100)}%`, height: '100%', borderRadius: 99, background: 'var(--ui-text-primary, currentColor)' } }),
+    }))
+  }
+
+  children.push(jsx('div', { key: 'hint', style: { ...muted, marginTop: 8 }, children: model.multiple ? 'Pilih satu atau lebih, lalu kirim.' : 'Pilih satu, lalu kirim.' }))
+
+  children.push(jsx('fieldset', {
+    className: 'aero-choice',
+    key: 'choices',
+    style: { border: 0, margin: '10px 0 0', padding: 0, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 8 },
+    children: model.options.map((label, index) => {
+      const picked = selection.includes(index)
+      return jsxs('label', {
+        key: index,
+        'data-tone': picked ? 'ok' : 'wait',
+        style: {
+          ...optionRow,
+          borderColor: picked ? 'var(--ui-text-primary, currentColor)' : 'var(--ui-stroke-secondary, var(--border))',
+          background: picked ? 'var(--portal-surface-row-hover, var(--ui-stroke-secondary))' : 'var(--portal-surface-stage, var(--ui-chat-surface-background, transparent))',
+        },
+        children: [
+          jsx('input', {
+            type: model.multiple ? 'checkbox' : 'radio',
+            name: choiceName,
+            checked: picked,
+            style: { position: 'absolute', width: 20, height: 20, margin: 0, opacity: 0, pointerEvents: 'none' },
+            onChange: () => setSelection(prev => model.multiple ? (prev.includes(index) ? prev.filter(i => i !== index) : [...prev, index]) : [index]),
+          }),
+          // Hollow when free, solid when taken: the filled shape is the only "yes" in the card.
+          jsx('span', {
+            'data-tone-marker': '',
+            'aria-hidden': true,
+            style: {
+              flex: '0 0 20px',
+              width: 20,
+              height: 20,
+              boxSizing: 'border-box',
+              borderRadius: model.multiple ? 6 : 99,
+              border: `1.5px solid ${picked ? 'var(--ui-text-primary, currentColor)' : 'var(--ui-stroke-secondary, var(--border))'}`,
+              background: picked ? 'var(--ui-text-primary, currentColor)' : 'transparent',
+              boxShadow: picked && !model.multiple ? 'inset 0 0 0 4px var(--portal-surface-card-inline, var(--background))' : 'none',
+              display: 'grid',
+              placeItems: 'center',
+              color: 'var(--portal-surface-card-inline, var(--background))',
+              fontSize: 12,
+              fontWeight: 700,
+              lineHeight: 1,
+            },
+            children: picked && model.multiple ? '✓' : null,
+          }),
+          jsx('span', { style: { flex: 1, minWidth: 0, fontWeight: picked ? 600 : 400, color: 'var(--ui-text-primary, var(--foreground))' }, children: label }),
+        ],
+      })
+    }),
+  }))
+
+  children.push(jsxs('label', { key: 'note', style: { display: 'block', marginTop: 12 }, children: [
+    jsx('span', { style: muted, children: 'Tambah catatan (opsional)' }),
+    jsx('input', {
+      type: 'text', maxLength: 80, autoComplete: 'off', value: note,
+      onChange: e => setNote(e.target.value.slice(0, 80)),
+      style: {
+        display: 'block', width: '100%', boxSizing: 'border-box', minHeight: 48, marginTop: 6,
+        padding: '11px 14px', color: 'inherit', background: 'var(--portal-surface-stage, transparent)', font: 'inherit',
+        fontSize: 15, border: '1px solid var(--ui-stroke-secondary, var(--border))', borderRadius: 12,
+      },
+    }),
+  ] }))
+
+  children.push(jsx('button', {
+    key: 'answer',
+    type: 'button',
+    disabled: blocked,
+    style: {
+      marginTop: 12, minHeight: 48, padding: '11px 16px', borderRadius: 12, font: 'inherit', fontSize: 14, fontWeight: 600,
+      border: '1px solid transparent',
+      background: 'var(--portal-composer-cta-fill, var(--ui-text-primary))',
+      opacity: blocked ? 0.4 : 1,
+      color: 'var(--portal-composer-cta-ink, var(--background))',
+      cursor: blocked ? 'default' : 'pointer',
+    },
+    onClick: () => {
+      if (empty || alreadySent) return
+      if (send(owner, promptNow, setError, choiceName) === true) setSentSig(promptNow)
+    },
+    children: alreadySent ? 'Jawaban terkirim' : canChange ? 'Kirim jawaban baru' : 'Kirim jawaban',
+  }))
+
+  if (alreadySent) children.push(jsx('div', { key: 'sent-hint', role: 'status', style: { ...muted, marginTop: 6 }, children: 'Ubah pilihan atau catatan untuk mengirim jawaban baru.' }))
+  // The app prints the answer back as a transcript message; the card itself only records it in one line,
+  // under the controls, the way the running app shows it.
+  if (alreadySent) children.push(jsx('div', {
+    key: 'recorded',
+    role: 'status',
+    style: { ...muted, marginTop: 8 },
+    children: `Dicatat: ${labelsNow.join(' · ')}${note.trim() ? ' · ' + note.trim() : ''}`,
+  }))
 
   return children
 }
@@ -262,7 +414,7 @@ function renderFlow(p) {
     children.push(jsx('style', { key: 'flow-layout', children: '@container (max-width:520px){.aero-flow{flex-direction:column}.aero-flow>li{flex:none!important;flex-direction:column}.aero-flow>li>button{width:100%}.aero-flow>li>span{transform:rotate(90deg)}}' }))
     children.push(jsx('ol', { key: 'flow', className: 'aero-flow', 'aria-label': 'Alur', style: { listStyle: 'none', margin: '10px 0', padding: 0, display: 'flex', flexWrap: 'nowrap', gap: 8 },
       children: model.nodes.map((label, index) => jsxs('li', { key: index, style: { display: 'flex', alignItems: 'center', gap: 8, flex: '1 1 0', minWidth: 0 }, children: [
-        jsx('button', { type: 'button', 'aria-pressed': stage === index, onClick: () => setStage(index), style: { ...button, flex: 1, minWidth: 0, minHeight: 64, background: stage === index ? 'var(--ui-accent-muted, #2461b412)' : 'transparent', borderColor: stage === index ? 'var(--ui-accent, var(--accent))' : 'var(--ui-stroke-secondary, var(--border))' }, children: `${index + 1}. ${label}` }),
+        jsx('button', { type: 'button', 'aria-pressed': stage === index, onClick: () => setStage(index), style: { ...button, flex: 1, minWidth: 0, minHeight: 64, background: stage === index ? 'var(--portal-surface-row-hover, var(--ui-stroke-secondary))' : 'transparent', borderColor: stage === index ? 'var(--ui-text-primary, currentColor)' : 'var(--ui-stroke-secondary, var(--border))' }, children: `${index + 1}. ${label}` }),
         index < model.nodes.length - 1 ? jsx('span', { 'aria-hidden': true, children: '→' }) : null,
       ] })),
     }))
@@ -282,11 +434,11 @@ function renderChart(p) {
     const max = Math.max(...model.values) || 1
     children.push(jsx('p', { key: 'chart-hint', style: muted, children: 'Bandingkan panjang batang; angka tetap ditampilkan. Pilih batang untuk fokus.' }))
     children.push(jsx('div', { key: 'bars', role: 'group', 'aria-label': 'Grafik batang', children: model.labels.map((label, index) => jsxs('button', {
-      key: index, type: 'button', 'aria-pressed': stage === index, onClick: () => setStage(index),
-      style: { ...button, display: 'block', textAlign: 'left', width: '100%', padding: '10px 8px', margin: '6px 0', color: 'var(--foreground)', borderColor: stage === index ? 'var(--ui-accent, var(--accent))' : 'var(--ui-stroke-secondary, var(--border))' },
+      key: index, type: 'button', 'data-bar': String(index), 'aria-pressed': stage === index, onClick: () => setStage(index),
+      style: { ...button, display: 'block', textAlign: 'left', width: '100%', padding: '10px 8px', margin: '6px 0', color: 'var(--ui-text-primary, var(--foreground))', borderColor: stage === index ? 'var(--ui-text-primary, currentColor)' : 'var(--ui-stroke-secondary, var(--border))' },
       children: [
         jsxs('span', { style: { display: 'flex', justifyContent: 'space-between', gap: 8 }, children: [jsx('span', { children: label }), jsx('strong', { children: `${model.values[index]}${model.unit ? ' ' + model.unit : ''}` })] }),
-        jsx('span', { 'aria-hidden': true, style: { display: 'block', height: 10, background: 'var(--ui-stroke-secondary, var(--border))', marginTop: 8, borderRadius: 3 }, children: jsx('span', { style: { display: 'block', height: '100%', width: `${100 * model.values[index] / max}%`, background: 'var(--ui-accent, var(--accent))', borderRadius: 3 } }) }),
+        jsx('span', { 'aria-hidden': true, style: { display: 'block', height: 10, background: 'var(--ui-stroke-secondary, var(--border))', marginTop: 8, borderRadius: 3 }, children: jsx('span', { 'data-bar-fill': '', style: { display: 'block', height: '100%', width: `${100 * model.values[index] / max}%`, background: 'var(--ui-text-primary, currentColor)', borderRadius: 3 } }) }),
       ],
     })) }))
     children.push(jsx('div', { key: 'focus', role: 'status', style: muted, children: `Fokus: ${model.labels[stage]} = ${model.values[stage]}${model.unit ? ' ' + model.unit : ''}` }))
@@ -302,10 +454,64 @@ function renderChart(p) {
 
 function renderTable(p) {
   const { model, line } = p
-  const head = { padding: '9px 8px 9px 0', borderBottom: '1px solid var(--ui-stroke-secondary, var(--border))', textAlign: 'left', fontWeight: 600, whiteSpace: 'normal', overflowWrap: 'anywhere' }
-  return [jsx('div', { key: 'table-wrap', style: { overflowX: 'auto', marginTop: 8 }, children: jsxs('table', { style: { minWidth: '100%', borderCollapse: 'collapse' }, children: [
-    jsx('thead', { children: jsxs('tr', { children: model.columns.map((col, i) => jsx('th', { key: i, scope: 'col', style: head, children: col })) }) }),
-    jsx('tbody', { children: model.rows.map((row, ri) => jsxs('tr', { key: ri, children: row.map((cell, ci) => jsx('td', { key: ci, style: { ...line, textAlign: 'left', paddingRight: 8, whiteSpace: 'normal', overflowWrap: 'anywhere' }, children: cell })) })) }),
+  const columns = model.columns.length
+  // Every column keeps a fixed share of the width so the grid does not move between answers, and a
+  // column whose every cell is a number is right-aligned.
+  const numeric = model.columns.map((_, index) => model.rows.every((row) => /^[0-9][0-9.,  ]*$/.test(row[index])))
+  const widths = columns === 1 ? ['100%'] : ['38%', ...Array.from({ length: columns - 1 }, () => `${(62 / (columns - 1)).toFixed(4)}%`)]
+  const head = { padding: '9px 8px 9px 16px', borderBottom: '1px solid var(--ui-stroke-secondary, var(--border))', textAlign: 'left', fontWeight: 600, whiteSpace: 'nowrap', height: 40, fontSize: 13, color: 'var(--ui-text-primary, var(--foreground))' }
+  // The cheapest row is marked in words, so the answer is visible without comparing every number.
+  const priceCol = model.columns.findIndex((column) => /harga|biaya|tarif|price|cost/i.test(column))
+  // A price is only a price when the cell holds one: digits, optionally grouped with dots and an
+  // optional decimal comma. "gratis" and "12,5 juta" are not numbers we can rank, so those rows stay
+  // out of the comparison instead of collapsing to 0 and stealing the word "termurah".
+  const price = (cell) => {
+    const raw = String(cell).trim().replace(/^(rp|idr)\s*/i, '')
+    if (!/^\d{1,3}(?:\.\d{3})*(?:,\d+)?$|^\d+(?:,\d+)?$/.test(raw)) return null
+    return Number(raw.replace(/\./g, '').replace(',', '.'))
+  }
+  let best = -1
+  // The column does not have to be numeric end to end: one unreadable cell does not stop the rows
+  // around it from being ranked.
+  if (priceCol >= 0) {
+    const prices = model.rows.map((row) => price(row[priceCol]))
+    const readable = prices.filter((value) => value !== null)
+    if (readable.length) {
+      const cheapest = Math.min(...readable)
+      const winners = prices.reduce((hits, value, index) => (value === cheapest ? hits.concat(index) : hits), [])
+      // Only a single cheapest row earns the word; a tie marks nobody rather than both.
+      if (winners.length === 1) best = winners[0]
+    }
+  }
+  return [jsx('div', { key: 'table-wrap', style: { overflowX: 'auto', margin: '8px -16px 0' }, children: jsxs('table', { style: { width: '100%', tableLayout: 'fixed', borderCollapse: 'collapse' }, children: [
+    jsx('colgroup', { children: widths.map((width, index) => jsx('col', { key: index, style: { width } })) }),
+    jsx('thead', { children: jsxs('tr', { children: model.columns.map((column, index) => jsx('th', { key: index, scope: 'col', style: { ...head, textAlign: numeric[index] ? 'right' : 'left' }, children: column })) }) }),
+    jsx('tbody', { children: model.rows.map((row, rowIndex) => jsxs('tr', {
+      key: rowIndex,
+      'data-tone': rowIndex === best ? 'ok' : undefined,
+      style: rowIndex === best ? { background: 'var(--portal-surface-row-hover, transparent)' } : undefined,
+      children: row.map((cell, cellIndex) => jsx('td', {
+        key: cellIndex,
+        style: {
+          borderTop: '1px solid var(--ui-stroke-secondary, var(--border))',
+          padding: `9px ${cellIndex === columns - 1 ? 16 : 8}px 9px ${cellIndex === 0 ? 16 : 0}px`,
+          height: 40,
+          textAlign: numeric[cellIndex] ? 'right' : 'left',
+          // A number stays on one line; a text cell wraps rather than losing its words to an ellipsis.
+          whiteSpace: numeric[cellIndex] ? 'nowrap' : 'normal',
+          overflowWrap: numeric[cellIndex] ? 'normal' : 'anywhere',
+          fontVariantNumeric: 'tabular-nums',
+          color: rowIndex === best || cellIndex === 0 ? 'var(--ui-text-primary, var(--foreground))' : 'var(--ui-text-tertiary, var(--muted-foreground))',
+          fontWeight: rowIndex === best ? 600 : 400,
+        },
+        // A shape here would be a second meaning for the status markers, so the cheapest row says it in words.
+        children: cellIndex === 0 && rowIndex === best
+          ? jsxs('span', { style: { display: 'flex', alignItems: 'baseline', gap: 6, minWidth: 0 }, children: [
+            jsx('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, children: cell }),
+            jsx('span', { style: { fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap', color: 'var(--ui-text-tertiary, var(--muted-foreground))' }, children: ' termurah' }),
+          ] })
+          : numeric[cellIndex] ? plainNumber(cell, model.columns[cellIndex]) : cell,
+      })) })) }),
   ] }) })]
 }
 
@@ -413,8 +619,8 @@ function MapView({ model, muted, button, setMapStatic }) {
     jsxs('div', { key: 'grid', ref: gridRef, onPointerDown, onPointerMove, onPointerUp: endDrag, onPointerCancel: endDrag, style: { position: 'relative', aspectRatio: '1 / 1', overflow: 'hidden', borderRadius: 8, border: '1px solid var(--ui-stroke-secondary, var(--border))', touchAction: 'none', cursor: 'grab' }, children: [
       jsx('div', { key: 'tiles', style: { position: 'absolute', left: `${-(fracX / 3 * 100)}%`, top: `${-(fracY / 3 * 100)}%`, width: `${tileCols / 3 * 100}%`, height: `${tileRows / 3 * 100}%`, display: 'grid', gridTemplateColumns: `repeat(${tileCols}, 1fr)`, pointerEvents: 'none' }, children: tiles.map(t => jsx('img', { key: t.key, src: t.src, alt: '', loading: 'lazy', draggable: false, style: { width: '100%', height: 'auto', aspectRatio: '1 / 1', margin: 0, display: 'block', userSelect: 'none' } })) }),
       ...pins.map(pl => jsxs('div', { key: 'pin' + pl.i, style: { position: 'absolute', left: pl.left + '%', top: pl.top + '%', transform: 'translate(-50%, -100%)', textAlign: 'center', pointerEvents: 'none' }, children: [
-        jsx('div', { key: 'dot', style: { width: 10, height: 10, margin: '0 auto', borderRadius: '50%', background: '#000', border: '2px solid #fff' } }),
-        jsxs('div', { key: 'lbl', style: { ...muted, marginTop: 2, padding: '1px 4px', background: 'rgba(255,255,255,0.85)', borderRadius: 4, display: 'inline-block', color: '#000' }, children: pl.note ? pl.name + ' - ' + pl.note : pl.name }),
+        jsx('div', { key: 'dot', style: { width: 10, height: 10, margin: '0 auto', borderRadius: '50%', background: 'var(--ui-text-primary, currentColor)', border: '2px solid var(--portal-surface-card-inline, var(--card))' } }),
+        jsxs('div', { key: 'lbl', style: { ...muted, marginTop: 2, padding: '1px 4px', background: 'var(--portal-surface-card-inline, var(--card))', borderRadius: 4, display: 'inline-block', color: 'var(--ui-text-primary, var(--foreground))' }, children: pl.note ? pl.name + ' - ' + pl.note : pl.name }),
       ] })),
     ] }),
     jsxs('div', { key: 'controls', style: { display: 'flex', gap: 6, marginTop: 6 }, children: [
@@ -433,7 +639,8 @@ function MapView({ model, muted, button, setMapStatic }) {
 // Sandbox omits allow-same-origin (verified by map-browser.mjs: embed loads without it); allow-scripts alone does
 // not let the embed strip its own sandbox. Coordinates go to Google when the embed renders; see docs/USAGE.md.
 const MAP_EMBED_ZOOM = 15
-function mapCoord(n) { return Number(n.toFixed(6)) }
+// A coordinate is sent exactly as it was given. Rounding it here moved the pin without saying so.
+function mapCoord(n) { return Number(n) }
 function googleEmbedUrl(pl) { return `https://www.google.com/maps?q=${mapCoord(pl.lat)},${mapCoord(pl.lon)}&z=${MAP_EMBED_ZOOM}&output=embed` }
 function googleOpenUrl(pl) { return `https://www.google.com/maps/search/?api=1&query=${mapCoord(pl.lat)},${mapCoord(pl.lon)}` }
 
@@ -499,17 +706,30 @@ function Card({ attrs, streaming, sessionId, storage }) {
   }, [storage, storageKey, done, streaming, rawKind, version, rows.join('\u0000')])
 
   if (version !== VERSION || (rawKind && !KINDS.has(rawKind))) {
-    return jsx('div', { role: 'status', children: 'Kartu UI tidak didukung; gunakan jawaban teks.' })
+    return jsx('div', { role: 'status', children: 'Kartu ini belum bisa ditampilkan di sini.' })
   }
   if (streaming) {
     return jsx('div', { role: 'status', children: 'Menyiapkan kartu...' })
   }
-  if (model?.error) return jsx('div', { role: 'status', children: model.error })
+  // No card at all when the data is not there. A box holding one sentence reads as a broken card;
+  // the model's own text answer is the answer, and the card is only for content it can actually show.
+  if (model?.error) return null
+  // The same rule for the kinds that check their own lists while rendering: not enough to show means
+  // no card, and the answer stays the model's text.
+  const earlyKind = text(attrs.kind, 20)
+  if (earlyKind === 'status' && !items(attrs.items, 8).length) return null
+  if (earlyKind === 'wizard' && !items(attrs.steps, 8).length) return null
+  if (earlyKind === 'form' && !items(attrs.fields, 6).length) return null
+  if (earlyKind === 'trace' && !items(attrs.steps || attrs.items, 8).length) return null
+  if (earlyKind === 'compare') {
+    if (items(attrs.left, 6).length < 2 || items(attrs.right, 6).length < 2) return null
+  }
   if (rawKind === 'form' && items(attrs.fields, 6).some(f => SECRET_FIELD.test(f))) {
     return jsx('div', { role: 'status', children: 'Isian kata sandi atau rahasia tidak didukung. Jangan kirim rahasia lewat chat.' })
   }
   const kind = rawKind || 'wizard'
-  const title = text(attrs.title, 80) || 'Aero'
+  // No invented title: a card without one simply has none.
+  const title = clip(attrs.title, TITLE_MAX)
 
   const shell = {
     maxWidth: 760,
@@ -530,8 +750,56 @@ function Card({ attrs, streaming, sessionId, storage }) {
     borderRadius: 6,
     border: '1px solid var(--ui-stroke-secondary, var(--border))',
     background: 'transparent',
-    color: 'var(--ui-accent, var(--accent))',
+    color: 'var(--ui-text-primary, var(--foreground))',
     cursor: 'pointer',
+  }
+
+  // The choice card is the first kind on the new surface: its own ground, rounded corners and air.
+  // Every colour here is a role the theme tokens resolve, so the light and the dark theme both get a
+  // surface that reads against its stage, with no hex chosen for either one. Other kinds keep the
+  // transparent shell until their own pass lands.
+  const cardShell = {
+    ...shell,
+    maxWidth: 720,
+    padding: 14,
+    borderRadius: 20,
+    border: '1px solid var(--ui-stroke-secondary, var(--border))',
+    background: 'var(--portal-surface-card-inline, var(--card))',
+    boxShadow: 'var(--portal-shadow-floating)',
+    fontSize: 14,
+  }
+  const optionRow = {
+    display: 'flex',
+    alignItems: 'center',
+    gap: 12,
+    width: '100%',
+    boxSizing: 'border-box',
+    minHeight: 52,
+    padding: '13px 14px',
+    borderRadius: 14,
+    border: '1px solid var(--ui-stroke-secondary, var(--border))',
+    background: 'var(--portal-surface-stage, var(--ui-chat-surface-background, transparent))',
+    color: 'var(--ui-text-primary, var(--foreground))',
+    font: 'inherit',
+    fontSize: 15,
+    textAlign: 'left',
+    cursor: 'pointer',
+  }
+
+  const stageLabel = { fontSize: 12, fontWeight: 600, color: 'var(--ui-text-tertiary, var(--muted-foreground))', letterSpacing: '-0.01em' }
+  const bar = (pct) => jsx('div', {
+    style: { height: 3, marginTop: 8, borderRadius: 99, overflow: 'hidden', background: 'var(--ui-stroke-secondary, var(--border))' },
+    children: jsx('div', { style: { width: `${pct}%`, height: '100%', borderRadius: 99, background: 'var(--ui-text-primary, currentColor)' } }),
+  })
+  const primary = {
+    ...button,
+    minHeight: 48,
+    padding: '11px 16px',
+    borderRadius: 12,
+    fontWeight: 600,
+    border: '1px solid transparent',
+    background: 'var(--portal-composer-cta-fill, var(--ui-text-primary))',
+    color: 'var(--portal-composer-cta-ink, var(--background))',
   }
 
   const children = []
@@ -542,128 +810,151 @@ function Card({ attrs, streaming, sessionId, storage }) {
       style: { display: 'flex', gap: 10, alignItems: 'baseline', flexWrap: 'wrap' },
       children: [
         jsx('div', { style: { fontSize: 17, fontWeight: 650 }, children: title }),
-        rows.length && kind === 'wizard'
-          ? jsx('div', { style: muted, children: `${done.length} / ${rows.length}` })
-          : null,
       ],
     })
   )
 
   if (kind === 'wizard') {
-    const pct = rows.length ? Math.round((done.length / rows.length) * 100) : 0
-    children.push(
-      jsx('div', {
-        key: 'bar',
-        style: {
-          height: 3,
-          margin: '10px 0',
-          borderRadius: 99,
-          overflow: 'hidden',
-          background: 'var(--ui-stroke-secondary, var(--border))',
-        },
-        children: jsx('div', {
-          style: { width: `${pct}%`, height: '100%', background: 'var(--ui-accent, var(--accent))' },
+    const total = rows.length
+    const finished = total > 0 && done.length >= total
+    const index = Math.min(done.length, Math.max(total - 1, 0))
+    const pct = total ? Math.round(((index + 1) / total) * 100) : 0
+    const question = total ? rows[index] : ''
+    children.push(jsxs('div', { key: 'wizard', style: { marginTop: 10 }, children: [
+      // One metric for every card that is part of a sequence: the label names the position and the bar
+      // measures that same position, so the two can never disagree.
+      jsx('div', { 'data-tone': finished ? 'ok' : 'wait', style: stageLabel, children: `Pertanyaan ${index + 1} dari ${total}` }),
+      bar(pct),
+      jsx('div', { style: { marginTop: 12, fontSize: 17, fontWeight: 600, lineHeight: 1.35, color: 'var(--ui-text-primary, var(--foreground))' }, children: question }),
+      jsx('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 14 }, children: [
+        jsx('button', {
+          key: 'next',
+          type: 'button',
+          style: { ...primary, opacity: !owner ? 0.4 : 1 },
+          onClick: () => {
+            if (finished) return
+            if (send(owner, promptWithin(`Langkah ${index + 1} dari ${total}: `, question), setError, cardId) === true) {
+              setDone((prev) => (prev.includes(index) ? prev : [...prev, index]))
+              setStage(index + 1)
+            }
+          },
+          children: finished ? 'Semua langkah beres' : index + 1 === total ? 'Selesai' : 'Lanjut',
         }),
-      })
-    )
-    rows.forEach((row, index) => {
-      const isDone = done.includes(index)
-      children.push(
-        jsxs('div', {
-          key: `w${index}`,
-          style: { ...line, display: 'flex', gap: 11, alignItems: 'flex-start', opacity: isDone ? 0.55 : 1 },
-          children: [
-            jsx('div', {
-              style: {
-                flex: '0 0 24px',
-                height: 24,
-                borderRadius: 99,
-                border: '1px solid var(--ui-stroke-secondary, var(--border))',
-                display: 'grid',
-                placeItems: 'center',
-                fontSize: 12,
-              },
-              children: isDone ? '✓' : String(index + 1),
-            }),
-            jsxs('div', {
-              style: { flex: 1, minWidth: 0 },
-              children: [
-                jsx('div', { children: row }),
-                jsxs('div', { style: { display: 'flex', gap: 6, marginTop: 7 }, children: [
-                  jsx('button', {
-                    type: 'button',
-                    style: button,
-                    onClick: () => send(owner, promptWithin(`Bantu: ${title} - `, row), setError, cardId),
-                    children: 'Bantu',
-                  }),
-                  jsx('button', {
-                    type: 'button',
-                    style: { ...button, color: 'var(--ui-text-secondary, var(--muted-foreground))' },
-                    onClick: () =>
-                      setDone((prev) => (prev.includes(index) ? prev.filter((n) => n !== index) : [...prev, index])),
-                    children: isDone ? 'Batal' : 'Sudah',
-                  }),
-                ] }),
-              ],
-            }),
-          ],
-        })
-      )
-    })
+        jsx('button', {
+          key: 'help',
+          type: 'button',
+          style: { ...button, minHeight: 48, padding: '11px 16px', borderRadius: 12, fontWeight: 600, color: 'var(--ui-text-primary, var(--foreground))' },
+          onClick: () => send(owner, promptWithin(`Bantu: ${title} - `, question), setError, cardId),
+          children: 'Minta bantuan',
+        }),
+      ] }),
+      done.length
+        ? jsx('div', { key: 'done', style: { ...muted, marginTop: 12 }, children: `Sudah beres: ${done.map((i) => rows[i]).filter(Boolean).join(' \u00b7 ')}` })
+        : null,
+    ] }))
   } else if (kind === 'status') {
-    rows.forEach((row, index) => {
-      const parts = row.split(':')
-      const label = text(parts[0], 60)
-      const state = text(parts.slice(1).join(':'), 24).toLowerCase()
-      const good = ['pass', 'ok', 'allow', 'siap', 'green'].includes(state)
-      children.push(
-        jsxs('div', {
-          key: `s${index}`,
-          style: { ...line, display: 'flex', gap: 10, alignItems: 'center' },
+    const graded = rows.map((rawRow) => {
+      // The state is the last colon-separated segment, so a label may keep a colon of its own
+      // ("Harga: Rp8.299.000:siap") without losing its words.
+      const at = rawRow.lastIndexOf(':')
+      const label = at < 0 ? rawRow.trim() : rawRow.slice(0, at).trim()
+      const state = (at < 0 ? '' : rawRow.slice(at + 1).trim()).toLowerCase()
+      return { label: clip(label, ROW_MAX), state: clip(state, 24) || 'belum dicek', tone: toneOf(state) }
+    })
+    const trouble = graded.filter((row) => row.tone !== 'ok')
+    const fine = graded.filter((row) => row.tone === 'ok')
+    const open = trouble.length
+    const head = !graded.length
+      ? 'Belum ada yang dicek'
+      : open === 0
+        ? `Semua ${graded.length} beres`
+        : `${open} dari ${graded.length} belum beres`
+    const renderRow = (row, key) =>
+      jsxs('div', {
+        key,
+        'data-tone': row.tone,
+        style: { ...line, display: 'flex', gap: 10, alignItems: 'center', minHeight: 40 },
+        children: [
+          stateGlyph(row.tone, 10, 'g'),
+          jsx('div', { style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--ui-text-primary, var(--foreground))' }, children: row.label }),
+          jsx('div', { style: { ...muted, fontWeight: row.tone === 'fail' ? 600 : 400, color: 'var(--ui-text-tertiary, var(--muted-foreground))' }, children: row.state }),
+        ],
+      })
+    children.push(jsx('div', {
+      key: 'count',
+      style: { marginTop: 10, fontSize: 22, fontWeight: 600, lineHeight: 1.25, letterSpacing: '-0.01em', fontVariantNumeric: 'tabular-nums', color: 'var(--ui-text-primary, var(--foreground))' },
+      children: head,
+    }))
+    children.push(jsxs('div', { key: 'rows', style: { marginTop: 8 }, children: [
+      // The rows that need attention keep the order they arrived in; the ones that are fine are
+      // summarised behind one control that names what it opens.
+      trouble.map((row, index) => renderRow(row, `t${index}`)),
+      fine.length
+        ? jsxs('button', {
+          key: 'fine',
+          type: 'button',
+          'data-tone': 'ok',
+          'aria-expanded': table,
+          onClick: () => setTable((value) => !value),
+          style: { ...line, display: 'flex', gap: 10, alignItems: 'center', width: '100%', minHeight: 40, padding: '9px 0', border: 0, borderTop: '1px solid var(--ui-stroke-secondary, var(--border))', background: 'transparent', font: 'inherit', fontSize: 13, color: 'var(--ui-text-tertiary, var(--muted-foreground))', cursor: 'pointer', textAlign: 'left' },
           children: [
-            jsx('div', {
-              style: { ...dot, background: good ? 'var(--ui-accent, var(--accent))' : 'var(--ui-text-quaternary, var(--muted-foreground))' },
-            }),
-            jsx('div', { style: { flex: 1 }, children: label }),
-            jsx('div', { style: muted, children: state || '-' }),
+            stateGlyph('ok', 10, 'g'),
+            jsx('div', { style: { padding: '3px 10px', borderRadius: 8, border: '1px solid var(--ui-stroke-secondary, var(--border))', color: 'var(--ui-text-secondary, var(--muted-foreground))', fontSize: 12, fontWeight: 600 }, children: table ? `sembunyikan ${fine.length} yang siap` : `lihat ${fine.length} yang siap` }),
           ],
         })
-      )
-    })
+        : null,
+      table ? fine.map((row, index) => renderRow(row, `o${index}`)) : null,
+    ] }))
   } else if (kind === 'compare') {
     const left = items(attrs.left, 6)
     const right = items(attrs.right, 6)
     const pick = text(attrs.pick, 6) === 'right' ? 1 : 0
-    children.push(
-      jsxs('div', {
-        key: 'cmp',
-        style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 12, marginTop: 10 },
-        children: [left, right].map((col, ci) =>
-          jsxs('div', {
-            key: `c${ci}`,
-            style: {
-              border: '1px solid var(--ui-stroke-secondary, var(--border))',
-              borderRadius: 8,
-              padding: 10,
-              outline: ci === pick ? '1px solid var(--ui-accent, var(--accent))' : 'none',
-            },
-            children: [
-              jsx('div', { style: { ...muted, marginBottom: 6 }, children: ci === 0 ? 'A' : 'B' }),
-              ...col.map((value, index) =>
-                jsx('div', {
-                  key: `v${index}`,
-                  style: { padding: '5px 0', borderTop: '1px solid var(--ui-stroke-secondary, var(--border))' },
-                  children: value,
-                })
-              ),
-            ],
-          })
-        ),
-      })
-    )
+    const shortSide = left.length < 2 ? 0 : right.length < 2 ? 1 : -1
+    if (shortSide === -1) {
+      // One grid, so row i on the left sits on the same line as row i on the right. A side that ran out
+      // of rows keeps its place and says so; it is never a blank that reads as zero.
+      const depth = Math.max(left.length, right.length)
+      const cell = (col, index, sideName) =>
+        jsx('div', {
+          key: `${sideName}${index}`,
+          'data-side': sideName,
+          'data-row': String(index),
+          style: {
+            padding: '6px 0',
+            borderTop: '1px solid var(--ui-stroke-secondary, var(--border))',
+            color: col[index] ? undefined : 'var(--ui-text-tertiary, var(--muted-foreground))',
+          },
+          children: col[index] || 'tidak ada data',
+        })
+      const head = (ci) =>
+        jsxs('div', {
+          key: `h${ci}`,
+          'data-side': ci === 0 ? 'left' : 'right',
+          style: { ...muted, display: 'flex', alignItems: 'center', gap: 6, paddingBottom: 6 },
+          children: [
+            jsx('span', { key: 'n', children: ci === 0 ? 'A' : 'B' }),
+            ci === pick
+              ? jsx('span', { key: 'p', style: { padding: '2px 8px', borderRadius: 999, border: '1px solid var(--ui-text-primary, currentColor)', color: 'var(--ui-text-primary, var(--foreground))', fontSize: 11, fontWeight: 600 }, children: 'dipilih' })
+              : null,
+          ],
+        })
+      children.push(
+        jsxs('div', {
+          key: 'cmp',
+          style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', columnGap: 12, marginTop: 10 },
+          children: [
+            head(0),
+            head(1),
+            ...Array.from({ length: depth }, (_, index) => [cell(left, index, 'left'), cell(right, index, 'right')]).flat(),
+          ],
+        })
+      )
+    }
   } else if (kind === 'form') {
     const fields = items(attrs.fields, 6)
-    const submit = text(attrs.submit, 40) || 'Kirim'
+    // A shortened label says it was shortened.
+    const submit = clip(text(attrs.submit, 400), 40) || 'Kirim'
+    // A form with no fields asks nothing. Say that in words instead of leaving a lone button.
     fields.forEach((field, index) =>
       children.push(
         jsxs('label', {
@@ -695,11 +986,11 @@ function Card({ attrs, streaming, sessionId, storage }) {
       })
       )
     )
-    children.push(
+    if (fields.length) children.push(
       jsx('button', {
         key: 'submit',
         type: 'button',
-        style: { ...button, marginTop: 10 },
+        style: { ...primary, marginTop: 10 },
         onClick: () =>
           send(
             owner,
@@ -710,22 +1001,23 @@ function Card({ attrs, streaming, sessionId, storage }) {
       })
     )
   } else if (kind === 'trace') {
-    const traceChildren = [
-      jsx('summary', { key: 'sum', children: `Kenapa - ${rows.length} node` }),
-      jsxs('div', {
-        key: 'nodes',
-        style: { borderLeft: '1px solid var(--ui-stroke-secondary, var(--border))', paddingLeft: 14, marginTop: 8 },
-        children: rows.map((row, index) =>
-          jsx('div', { key: `t${index}`, style: { marginBottom: 7 }, children: `${index + 1}. ${row}` })
-        ),
-      }),
-    ]
-    children.push(
-      jsx('details', { key: 'trace', style: { marginTop: 10, ...muted }, children: traceChildren })
-    )
+    if (rows.length) {
+      children.push(
+        jsx('details', { key: 'trace', style: { marginTop: 10, ...muted }, children: [
+          jsx('summary', { key: 'sum', children: `Kenapa: ${rows.length} langkah` }),
+          jsxs('div', {
+            key: 'nodes',
+            style: { borderLeft: '1px solid var(--ui-stroke-secondary, var(--border))', paddingLeft: 14, marginTop: 8 },
+            children: rows.map((row, index) =>
+              jsx('div', { key: `t${index}`, 'data-step': String(index), style: { marginBottom: 7 }, children: `${index + 1}. ${row}` })
+            ),
+          }),
+        ] })
+      )
+    }
   }
 
-  const learningProps = { model, owner, title, button, line, muted, choiceName, selection, setSelection, note, setNote, setError, sentSig, setSentSig, stage, setStage, table, setTable, mapStatic, setMapStatic }
+  const learningProps = { model, owner, title, button, line, muted, optionRow, attrs, choiceName, selection, setSelection, note, setNote, setError, sentSig, setSentSig, stage, setStage, table, setTable, mapStatic, setMapStatic }
   if (kind === 'choice') children.push(...renderChoice(learningProps))
   else if (kind === 'flow') children.push(...renderFlow(learningProps))
   else if (kind === 'chart') children.push(...renderChart(learningProps))
@@ -737,7 +1029,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
   if (!owner && (kind === 'wizard' || kind === 'form' || kind === 'choice' || kind === 'interview')) children.push(jsx('div', { key: 'owner', role: 'status', children: 'Chat pemilik kartu tidak tersedia. Pengiriman dinonaktifkan.' }))
   if (error) children.push(jsx('div', { key: 'err', role: 'alert', style: { ...muted, marginTop: 8 }, children: error }))
 
-  return jsx('div', { style: shell, children })
+  return jsx('div', { style: SURFACE_KINDS.has(kind) ? cardShell : shell, children })
 }
 
 export default {
