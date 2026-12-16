@@ -46,7 +46,7 @@ export function normalizeInterview(attrs) {
     if (new Set(options.map(o => o.title)).size !== options.length) return { error: 'Ada pilihan yang isinya sama.' }
     groups.push({ label: clipText(pair.label, 80), options })
   }
-  return { kind: 'interview', groups, submit: clean(attrs.submit, 40) || 'Simpan keputusan' }
+  return { kind: 'interview', groups, submit: clipText(clean(attrs.submit, 400), 40) || 'Simpan keputusan' }
 }
 
 export function normalizeQuiz(attrs) {
@@ -68,7 +68,7 @@ export function normalizeQuiz(attrs) {
     const answer = 'ABCD'.indexOf(letter)
     if (!options || !letter || answer < 0 || answer >= options.length) return { error: 'Kunci jawaban kuis ini belum lengkap.' }
     if (new Set(options).size !== options.length) return { error: 'Ada pilihan yang isinya sama.' }
-    questions.push({ q: clipText(pair.q, 160), options: options.map(o => clipText(o, 80)), answer, explain: clean(pair.explain, 180) })
+    questions.push({ q: clipText(pair.q, 160), options: options.map(o => clipText(o, 80)), answer, explain: clipText(clean(pair.explain, 400), 180) })
   }
   return { kind: 'quiz', questions }
 }
