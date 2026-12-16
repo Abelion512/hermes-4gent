@@ -34,11 +34,15 @@ describe('status card: the count leads, the trouble is listed', () => {
     expect(container.textContent).toContain('2 dari 4 belum beres')
   })
 
-  it('keeps the fine rows behind one control that names what it opens', () => {
+  // The fold was in the 19:53 decision. The audit found it reorders the list, and the newer rule is
+  // that the rows keep the order they were sent in, so the fold is gone and every row is in place.
+  it('keeps every row in place instead of folding the fine ones away', () => {
     const { container } = card({ version: '1', id: 's2', kind: 'status', title: 'Cek situs', items: 'Halaman:siap|Form:gagal|Email:siap' })
-    const control = [...container.querySelectorAll('button')].find((b) => /siap/.test(b.textContent ?? ''))
-    expect(control, 'the fine rows are reachable through a control').toBeTruthy()
-    expect(control!.textContent).toContain('lihat 2 yang siap')
+    const rows = [...container.querySelectorAll('[data-tone]')].map((node) => (node.textContent ?? '').trim())
+    expect(rows.join(' ')).toContain('Halaman')
+    expect(rows.join(' ')).toContain('Form')
+    expect(rows.join(' ')).toContain('Email')
+    expect([...container.querySelectorAll('button')].some((b) => /lihat \d+ yang siap/.test(b.textContent ?? ''))).toBe(false)
   })
 
   it('wears the theme surface and the token lines', () => {
@@ -82,5 +86,17 @@ describe('status card: it reports what it was told', () => {
     const { container } = card({ version: '1', id: 's8', kind: 'status', title: 'Cek situs', items: `${long}:gagal` })
     const shown = container.textContent ?? ''
     expect(shown.includes(long) || (shown.includes(long.slice(0, 30)) && shown.includes('\u2026'))).toBe(true)
+  })
+})
+
+describe('status card: the rows keep the order they were sent in', () => {
+  it('shows every row in place, done or not, without moving the done ones behind a fold', () => {
+    const { container } = card({ version: '1', id: 'st9', kind: 'status', title: 'Cek rilis', items: 'Halaman depan:siap|Form kontak:gagal|Pembayaran:siap|Email:siap' })
+    const labels = [...container.querySelectorAll('[data-tone]')].map((node) => (node.textContent ?? '').trim())
+    const seen = labels.join(' ')
+    expect(seen.indexOf('Halaman depan')).toBeGreaterThanOrEqual(0)
+    expect(seen.indexOf('Halaman depan')).toBeLessThan(seen.indexOf('Form kontak'))
+    expect(seen.indexOf('Form kontak')).toBeLessThan(seen.indexOf('Pembayaran'))
+    expect(seen.indexOf('Pembayaran')).toBeLessThan(seen.indexOf('Email'))
   })
 })
