@@ -56,7 +56,9 @@ test('the choice card reads at a glance and its answer reaches the chat', async 
           const markers = [...element.querySelectorAll('[data-tone-marker]')].map((marker) => {
             const style = getComputedStyle(marker)
 
-            return { background: style.backgroundColor, borderWidth: style.borderTopWidth }
+            // The card asks for a 1.5px hairline; the browser snaps a border to whole device pixels,
+            // so the assertion is "a hairline is there", not one exact snapped number.
+            return { background: style.backgroundColor, borderWidth: parseFloat(style.borderTopWidth), borderStyle: style.borderTopStyle }
           })
           const track = [...cardElement.querySelectorAll('div')].find(
             (candidate) => getComputedStyle(candidate).height === '3px'
@@ -75,7 +77,9 @@ test('the choice card reads at a glance and its answer reaches the chat', async 
       const before = await painted()
       for (const marker of before.markers) {
         expect(marker.background, 'an unpicked mark is hollow').toBe(TRANSPARENT)
-        expect(marker.borderWidth, 'the ring keeps a hairline border').toBe('1.5px')
+        expect(marker.borderStyle, 'the ring keeps a hairline border').toBe('solid')
+        expect(marker.borderWidth, 'the ring keeps a hairline border').toBeGreaterThan(0)
+        expect(marker.borderWidth, 'the ring stays a hairline').toBeLessThanOrEqual(2)
       }
 
       await expect(page.getByText('Pertanyaan 2 dari 4', { exact: true })).toBeVisible()
