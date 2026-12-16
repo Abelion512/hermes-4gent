@@ -1,13 +1,25 @@
-name: Aero choice card E2E (temporary)
+name: Aero cards E2E
 
-# TEMPORARY lane for reviewing the choice card's pull request. It mirrors the
-# steps of e2e-desktop-core.yml but runs on a GitHub-hosted runner, because the
-# shared lane is pinned to a runner label this fork does not have. Delete this
-# file once the review is done; the spec it runs stays.
+# The lane that proves the Aero cards in the running app. It mirrors the steps of
+# e2e-desktop-core.yml but runs on a GitHub-hosted runner, because the shared lane
+# is pinned to a runner label this fork does not have.
+#
+# It runs only when something the cards depend on changes: the plugin itself, its
+# two E2E specs, or this file. It can also be started by hand at any time.
 
 on:
   push:
-    branches: ['aero/choice-card-surface']
+    paths:
+      - 'apps/desktop/src/plugins/aero/**'
+      - 'apps/desktop/e2e/core/aero-choice-card.spec.ts'
+      - 'apps/desktop/e2e/core/aero-cards.spec.ts'
+      - '.github/workflows/aero-choice-e2e.yml'
+  pull_request:
+    paths:
+      - 'apps/desktop/src/plugins/aero/**'
+      - 'apps/desktop/e2e/core/aero-choice-card.spec.ts'
+      - 'apps/desktop/e2e/core/aero-cards.spec.ts'
+      - '.github/workflows/aero-choice-e2e.yml'
   workflow_dispatch:
 
 permissions:
