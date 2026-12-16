@@ -8,7 +8,10 @@ name: Aero cards E2E
 # two E2E specs, or this file. It can also be started by hand at any time.
 
 on:
+  # A branch push opens the pull_request run, so push is limited to main: one run
+  # per change, never two.
   push:
+    branches: [main]
     paths:
       - 'apps/desktop/src/plugins/aero/**'
       - 'apps/desktop/e2e/core/aero-choice-card.spec.ts'
