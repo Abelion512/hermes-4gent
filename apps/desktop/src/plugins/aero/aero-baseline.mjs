@@ -47,7 +47,7 @@ export const catalog = Object.freeze({
 })
 const KINDS = new Set(Object.keys(catalog))
 // The kinds that carry the card surface. The rest keep the transparent shell until their own pass lands.
-const SURFACE_KINDS = new Set(['choice', 'status', 'table', 'wizard', 'trace', 'compare', 'form', 'chart', 'interview', 'quiz'])
+const SURFACE_KINDS = new Set(['choice', 'status', 'table', 'wizard', 'trace', 'compare', 'form', 'chart', 'interview', 'quiz', 'flow', 'map'])
 
 // Normalize the new data-rich cards into a small typed representation first.
 // Legacy five-kind inputs retain their established caps and behavior.
@@ -78,7 +78,7 @@ export function normalize(attrs) {
   const rendered = cappable ? values.slice(0, spec.max) : values
   // A chart label that runs long is marked, not a reason to refuse the whole chart; the other kinds keep
   // the row bound.
-  if (rendered.length < spec.min || (!cappable && values.length > spec.max) || rendered.some(v => !v || (kind !== 'chart' && v.length > ROW_MAX))) {
+  if (rendered.length < spec.min || (!cappable && values.length > spec.max) || rendered.some(v => (kind === 'flow' ? false : !v) || (kind !== 'chart' && v.length > ROW_MAX))) {
     return { error: `Data ${label} ini belum bisa ditampilkan apa adanya.` }
   }
   if (kind === 'flow') return normalizeFlow(attrs, values)
@@ -100,11 +100,17 @@ function normalizeChoice(attrs, values) {
 function normalizeFlow(attrs, values) {
   const cap = catalog.flow.max
   const allDetails = typeof attrs.details === 'string' ? attrs.details.split('|').map(v => v.trim()) : []
-  if (allDetails.length !== values.length) return { error: 'Ada tahap yang belum ada penjelasannya.' }
+  // A blank stage is not a stage: it goes, together with its own detail, and the stages that are real
+  // keep their order.
+  const pairs = values.map((node, index) => ({ node: node.trim(), detail: (allDetails[index] || '').trim() })).filter(pair => pair.node || pair.detail)
+  const keptNodes = pairs.map(pair => pair.node)
+  const keptDetails = pairs.map(pair => pair.detail)
+  if (keptNodes.length < catalog.flow.min) return { error: 'Alur ini belum punya cukup tahap untuk ditampilkan.' }
+  if (keptDetails.length !== keptNodes.length) return { error: 'Ada tahap yang belum ada penjelasannya.' }
   // Drop first, then validate: an extra seventh node that is empty or over-long is dropped, not a
   // reason to refuse the card the way a wizard's ninth step is not.
-  const nodes = values.slice(0, cap)
-  const details = allDetails.slice(0, cap)
+  const nodes = keptNodes.slice(0, cap)
+  const details = keptDetails.slice(0, cap)
   if (details.some(v => !v || v.length > 180)) return { error: 'Ada tahap yang belum ada penjelasannya.' }
   return { kind: 'flow', nodes, details }
 }
@@ -131,8 +137,7 @@ function normalizeTable(attrs, values) {
 
 function normalizeMap(attrs) {
   if (typeof attrs.places !== 'string' || attrs.places.length > 2048) return { error: 'Data peta ini belum lengkap untuk ditampilkan.' }
-  const parts = attrs.places.split('|').map(v => v.trim())
-  if (parts.some(v => v === '')) return { error: 'Ada tempat yang kosong di daftar peta.' }
+  const parts = attrs.places.split('|').map(v => v.trim()).filter(Boolean)
   if (!parts.length || parts.length > 5) return { error: 'Data peta ini belum bisa ditampilkan apa adanya.' }
   const places = parts.map(part => {
     const f = part.split(';').map(x => x.trim())
@@ -634,7 +639,8 @@ function MapView({ model, muted, button, setMapStatic }) {
 // Sandbox omits allow-same-origin (verified by map-browser.mjs: embed loads without it); allow-scripts alone does
 // not let the embed strip its own sandbox. Coordinates go to Google when the embed renders; see docs/USAGE.md.
 const MAP_EMBED_ZOOM = 15
-function mapCoord(n) { return Number(n.toFixed(6)) }
+// A coordinate is sent exactly as it was given. Rounding it here moved the pin without saying so.
+function mapCoord(n) { return Number(n) }
 function googleEmbedUrl(pl) { return `https://www.google.com/maps?q=${mapCoord(pl.lat)},${mapCoord(pl.lon)}&z=${MAP_EMBED_ZOOM}&output=embed` }
 function googleOpenUrl(pl) { return `https://www.google.com/maps/search/?api=1&query=${mapCoord(pl.lat)},${mapCoord(pl.lon)}` }
 
