@@ -23,6 +23,18 @@ function semverClassOf(version: SemVer): SemVerConstructor {
   return (version as unknown as { constructor: SemVerConstructor }).constructor
 }
 
+/**
+ * Build `version` with the semver copy that produced `template`. Any version handed to
+ * electron-updater has to belong to its own copy, because its `semver.eq/gt/lt` reject an object
+ * from another copy. A missing or string template falls back to this package's copy.
+ */
+export function sameCopySemVer(template: SemVer | string | null | undefined, version: string): SemVer {
+  const SemVerOfTemplate: SemVerConstructor =
+    typeof template === 'object' && template !== null ? semverClassOf(template) : SemVer
+
+  return new SemVerOfTemplate(version)
+}
+
 /** Extract the UTC stamp from canonical `+canary.<YYYYMMDDTHHMMSSZ>` build metadata, or null. */
 export function canaryBuildStamp(version: string | SemVer): string | null {
   const parsed: SemVer | null = semverParse(versionString(version))
@@ -74,9 +86,6 @@ export function sameBaseCanaryFloorVersion(
   const floor: string = semverGt(latest, '0.0.0') ? '0.0.0' : '0.0.0-0'
 
   // The floor replaces electron-updater's own `currentVersion`, so it has to be an instance of the
-  // semver copy that produced the version it replaces: electron-updater's `semver.eq/gt/lt` reject
-  // an object from another copy. String input has no such copy, so the local class is used.
-  const SemVerOfCaller: SemVerConstructor = typeof currentVersion === 'string' ? SemVer : semverClassOf(currentVersion)
-
-  return new SemVerOfCaller(floor)
+  // semver copy that produced the version it replaces.
+  return sameCopySemVer(currentVersion, floor)
 }
