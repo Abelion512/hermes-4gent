@@ -74,24 +74,31 @@ export function HermesStatusStrip({ className }: HermesStatusStripProps) {
 
   // Left to right, most useful first: the narrow-width rule drops from the end (portal-status-bar.css),
   // so RAM is the readout that survives the longest.
-  const items: Array<{ id: 'ram' | 'temp' | 'load'; label: string; value: string }> = [
-    { id: 'ram', label: 'RAM', value: ram },
-    { id: 'temp', label: 'TEMP', value: temp },
-    { id: 'load', label: 'LOAD', value: load }
+  const items: Array<{ id: 'ram' | 'temp' | 'load'; label: string; value: string; title?: string }> = [
+    { id: 'ram', label: 'RAM', value: ram, title: 'Memory in use' },
+    { id: 'temp', label: 'TEMP', value: temp, title: 'CPU temperature' },
+    { id: 'load', label: 'LOAD', value: load, title: 'Load average, 1 minute' }
   ]
 
   return (
     <div
       aria-label="Hermes status"
-      className={cn('flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 pb-1 text-ds-micro text-ds-muted', className)}
+      className={cn('flex items-baseline gap-x-3 gap-y-1 px-3 pb-1 text-ds-micro text-ds-muted', className)}
       data-slot="hermes-status-strip"
       role="status"
     >
-      {items.map(item => (
-        <span className="flex min-w-0 items-baseline gap-1" data-strip-item={item.id} key={item.id}>
-          <span className="opacity-60">{item.label}</span>
-          <span className="truncate font-mono text-ds-body">{item.value}</span>
-        </span>
+      {items.map((item) => (
+        // Each readout is a bar item, in the same box and the same inner element the bar gives every
+        // chip: the chip rules in portal-status-bar.css name this slot too, so the fill, radius,
+        // padding, type step, ink and height are the chips' own and a machine number reads as one of
+        // the row's items rather than text dropped beside them. Off the bar (classic shell, compact
+        // widths) no chip rule matches and this is the plain line the chat column has always carried.
+        <div data-slot="portal-status-bar-readout" data-strip-item={item.id} key={item.id} title={item.title}>
+          <span className="flex items-center gap-1">
+            <span className="opacity-60">{item.label}</span>
+            <span>{item.value}</span>
+          </span>
+        </div>
       ))}
     </div>
   )
