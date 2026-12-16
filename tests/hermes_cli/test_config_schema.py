@@ -23,7 +23,6 @@ import sqlite_support
 def test_registered_sections_match_default_config_exactly():
     """Every Wave-1 SectionSchema is the single owner of its DEFAULT_CONFIG block."""
     expected = {
-<<<<<<< HEAD
         # fallback.auto_rotate / allow_paid_metered / max_rotations_per_turn / auto_exclude are
         # fork-only: they tune the fork's automatic route rotation (agent/auto_rotate_walk.py),
         # which upstream does not have. Do not "fix" this row by deleting them — the fork's
@@ -35,19 +34,12 @@ def test_registered_sections_match_default_config_exactly():
             "max_rotations_per_turn": 0,
             "auto_exclude": [],
         },
-=======
-        ("fallback", FallbackSection): {"min_switch_reset_seconds": 0},
->>>>>>> upstream-main
         ("database", DatabaseSection): {
             "journal_mode": "wal",
             "wal_autocheckpoint": None,
             "journal_size_limit": None,
         },
-<<<<<<< HEAD
-        ("runtime", RuntimeSection): {"nofile_soft_limit": 4096, "malloc_arena_max": 4},
-=======
         ("runtime", RuntimeSection): {"nofile_soft_limit": 4096, "malloc_arena_max": 4, "disk_reserve_mb": 16},
->>>>>>> upstream-main
         ("session", SessionSection): {"terminal_continue": True},
         ("attachments", AttachmentsSection): {"storage": "hermes-home"},
     }
@@ -56,7 +48,6 @@ def test_registered_sections_match_default_config_exactly():
         assert DEFAULT_CONFIG[key] == expected_defaults
 
 
-<<<<<<< HEAD
 def test_fork_fallback_fields_reject_quoted_scalars():
     """`fallback.auto_rotate: "false"` (a quoted string) must fail validation instead of passing
     cleanly: the runtime reader (agent/model_limit_buckets.py) only takes a real bool, so a
@@ -84,8 +75,6 @@ def test_fork_fallback_fields_stay_strict():
     assert FallbackSection.parse({"auto_rotate": False, "allow_paid_metered": True, "max_rotations_per_turn": 3}).problems == ()
 
 
-=======
->>>>>>> upstream-main
 def test_parse_valid_coercions_and_nullable_false_as_none():
     """Valid YAML forms coerce cleanly with zero SchemaProblems."""
     db = DatabaseSection.parse(

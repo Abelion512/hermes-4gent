@@ -829,8 +829,6 @@ def test_over_cap_snapshot_deleting_oldest_without_new_backup_is_owed_rotation(t
     assert report["ok"] is True, vus._render(report)
     assert report["rotated_config_backups"] == [
         "profiles/work/backups/config/config.yaml.good.20261207-211201"]
-<<<<<<< HEAD
-=======
 
 
 def _spared_large_good_backup(home, monkeypatch, stamp_prefix):
@@ -1049,7 +1047,6 @@ def test_real_backup_rotations_pass_and_any_further_loss_fails(earlier, during, 
         if held:
             os.remove(held[extra_loss % len(held)])
             assert vus.verify_home(str(home), taken["snap"])["ok"] is False
->>>>>>> upstream-main
 
 
 def test_deleting_newer_good_backup_out_of_order_fails(tmp_path):

@@ -37,19 +37,6 @@ Two things are deliberately NOT failed on:
   window or not, so it is advisory.
 * Rotated ``backups/config/config.yaml.good.<YYYYMMDD-HHMMSS>`` snapshots under
   a profile: ``hermes_cli.config_backups.backup_config`` keeps only the newest
-<<<<<<< HEAD
-  ``DEFAULT_KEEP`` copies per reason, so legitimate config saves and migrations
-  during an upgrade prune older ``.good.*`` copies. Such a deletion is tolerated
-  only when the same directory retains at least ``DEFAULT_KEEP`` strictly newer
-  non-empty regular ``.good.*`` copies (and no older one) AND either one of them
-  was newly added or the snapshot itself already held ``DEFAULT_KEEP`` newer
-  copies. The second case is a snapshot that walked a live process's
-  ``backup_config`` between publishing its copy and pruning the oldest: the
-  snapshot holds keep+1 copies and the owed prune lands after it, so nothing is
-  added. Losing all backups, pruning below the cap, deleting a copy that was
-  among the newest ``DEFAULT_KEEP`` at snapshot time with nothing new written,
-  modifying a backup, or deleting any other file under ``backups/`` still fails.
-=======
   ``DEFAULT_KEEP`` copies per reason (plus one older large copy it spares after a
   shrink clobber), so legitimate config saves and migrations during an upgrade
   prune older ``.good.*`` copies. The verifier replays ``_prune_backups`` over the
@@ -60,7 +47,6 @@ Two things are deliberately NOT failed on:
   them. Losing all backups, pruning below the cap, deleting a kept or the spared
   copy, modifying a backup, or deleting any other file under ``backups/`` still
   fails.
->>>>>>> upstream-main
 
 Ownership: the ``plugins/**`` trees belong to verify-plugin-preservation.py —
 that contract (nothing deleted or modified, additions tolerated) is already
@@ -440,31 +426,6 @@ def _rotated_config_backups(
     large_min = _config_backups_constant("_LARGE_BACKUP_MIN_BYTES")
     if cap is None or cap < 1 or large_min is None:
         return set()
-<<<<<<< HEAD
-    added_set = set(added)
-    before_by_dir = _good_backups_by_dir(before)
-    after_by_dir = _good_backups_by_dir(after)
-    rotated: set[str] = set()
-    for rel in deleted:
-        if before.get(rel, {}).get("kind") != "file":
-            continue
-        parsed = _good_config_backup(rel)
-        if parsed is None:
-            continue
-        backup_dir, stamp = parsed
-        surviving = after_by_dir.get(backup_dir, ())
-        if len(surviving) < cap:
-            continue
-        if not all(after_stamp > stamp for _, after_stamp in surviving):
-            continue
-        # Proof the prune was the product's: a newer copy was written in the window, OR the
-        # snapshot already held ``cap`` newer copies, so this one was past the cap and owed.
-        # The latter is the snapshot walking between backup_config's publish and its prune.
-        newer_at_snapshot = sum(1 for _, s in before_by_dir.get(backup_dir, ()) if s > stamp)
-        if newer_at_snapshot >= cap or any(after_rel in added_set for after_rel, _ in surviving):
-            rotated.add(rel)
-    return rotated
-=======
     added_by_dir = _good_backups_by_dir({rel: after[rel] for rel in added if rel in after})
     sizes = {**after, **before}
     deleted_set = set(deleted)
@@ -490,19 +451,6 @@ def _pruned_good_backups(copies: list[tuple[str, str]], entries: dict[str, dict]
     spared = _spared_good_backup(copies, entries, cap, large_min)
     ranked = sorted(copies, key=lambda copy: copy[1], reverse=True)
     return {rel for rel, _ in ranked[cap:] if rel != spared}
-
-
-def _good_backups_by_dir(entries: dict[str, dict]) -> dict[str, list[tuple[str, str]]]:
-    """Non-empty regular ``.good.<stamp>`` copies per backups dir: ``[(rel, stamp)]``."""
-    by_dir: dict[str, list[tuple[str, str]]] = {}
-    for rel, record in entries.items():
-        if record.get("kind") != "file" or record.get("size", 0) <= 0:
-            continue
-        parsed = _good_config_backup(rel)
-        if parsed is not None:
-            by_dir.setdefault(parsed[0], []).append((rel, parsed[1]))
-    return by_dir
->>>>>>> upstream-main
 
 
 def _good_backups_by_dir(entries: dict[str, dict]) -> dict[str, list[tuple[str, str]]]:
