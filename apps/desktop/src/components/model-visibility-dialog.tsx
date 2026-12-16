@@ -8,14 +8,16 @@ import {
   catalogPending,
   catalogProviders,
   catalogStale,
+  catalogUpdatedLabel,
+  currentSelection,
   customCandidateFor,
-  displayDropsId,
   parseModelSearch,
   providerCheckState,
   providerSetupKind,
   providerWarning,
   queryFlags,
-  rankFamilies
+  rankFamilies,
+  rowFacts
 } from '@/components/model-visibility-dialog/search'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -51,7 +53,6 @@ import {
   $visibleModels,
   collapseModelFamilies,
   effectiveVisibleKeys,
-  familyModelIds,
   type ModelFamily,
   modelVisibilityKey,
   seedKnownModels,
@@ -154,10 +155,7 @@ export function ModelVisibilityDialog({
     setRefreshedAt(new Date())
   }
 
-  const updatedAt = refreshedAt ?? (modelOptions.dataUpdatedAt ? new Date(modelOptions.dataUpdatedAt) : null)
-  const updatedLabel = updatedAt
-    ? copy.lastUpdated(updatedAt.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }))
-    : null
+  const updatedLabel = catalogUpdatedLabel(refreshedAt, modelOptions.dataUpdatedAt, copy.lastUpdated)
 
   useEffect(() => {
     if (open) {
@@ -170,7 +168,7 @@ export function ModelVisibilityDialog({
   // when the rows it paints may be behind the gateway — older than 15 minutes, or
   // still on the cached-only path (`pricing_pending` / `free_tier_pending`).
   const catalogIsPending = useMemo(() => catalogPending(modelOptions.data), [modelOptions.data])
-  const stale = catalogStale(updatedAt, openedAt, catalogIsPending)
+  const stale = catalogStale(refreshedAt ?? (modelOptions.dataUpdatedAt ? new Date(modelOptions.dataUpdatedAt) : null), openedAt, catalogIsPending)
 
   // The catalog as the gateway sent it, before custom ids are folded in: a custom
   // model the provider no longer lists is kept and labelled, never dropped.
@@ -194,8 +192,7 @@ export function ModelVisibilityDialog({
   // says so above it instead of turning the dialog into a dead end.
   const { failed, loading, refreshFailed } = queryFlags(modelOptions)
 
-  const currentModel = modelOptions.data?.model || composerModel
-  const currentProvider = modelOptions.data?.provider || composerProvider
+  const { currentModel, currentProvider } = currentSelection(modelOptions.data, composerModel, composerProvider)
 
   const { filters, text: q } = useMemo(() => parseModelSearch(search), [search])
   const searching = Boolean(q) || filters.size > 0
@@ -291,26 +288,7 @@ export function ModelVisibilityDialog({
         }}
       >
         <div>
-          <DialogHeader className="flex flex-row items-center justify-between gap-2 px-3 pb-1 pr-9 pt-3 text-left">
-            <span className="flex min-w-0 items-baseline gap-2">
-              <DialogTitle className="text-[0.8125rem]">{copy.title}</DialogTitle>
-              {updatedLabel ? (
-                <span className="truncate text-[0.625rem] text-(--ui-text-tertiary)">{updatedLabel}</span>
-              ) : null}
-            </span>
-            {stale ? (
-              <Button
-                className="shrink-0 text-(--ui-text-tertiary)"
-                disabled={modelOptions.isFetching}
-                onClick={() => void refreshCatalog()}
-                size="xs"
-                type="button"
-                variant="text"
-              >
-                {copy.refresh}
-              </Button>
-            ) : null}
-          </DialogHeader>
+          <DialogTitleBar copy={copy} isFetching={modelOptions.isFetching} onRefresh={refreshCatalog} stale={stale} updatedLabel={updatedLabel} />
           <div className="px-3 py-1.5">
             <SearchField
               aria-label={copy.search}
@@ -322,14 +300,7 @@ export function ModelVisibilityDialog({
             />
           </div>
 
-          {refreshFailed ? (
-            <div className="flex items-center justify-between gap-2 px-3 pb-1 pt-2" role="alert">
-              <span className="min-w-0 truncate text-xs text-destructive">{copy.refreshFailed}</span>
-              <Button onClick={() => void modelOptions.refetch()} size="xs" type="button" variant="text">
-                {t.common.retry}
-              </Button>
-            </div>
-          ) : null}
+          <RefreshFailedBanner copy={copy} onRetry={() => void modelOptions.refetch()} retry={t.common.retry} show={refreshFailed} />
 
           <FadeScroll className="pb-6" maxHeight="55vh" pad="0">
             {loading ? (
@@ -412,6 +383,71 @@ export function ModelVisibilityDialog({
         </div>
       </DialogContent>
     </Dialog>
+  )
+}
+
+/** The dialog's own bar: what it is, how old its rows are, and the one control that
+ *  appears when those rows may be behind the gateway. */
+function DialogTitleBar({
+  copy,
+  isFetching,
+  onRefresh,
+  stale,
+  updatedLabel
+}: {
+  copy: Translations['modelVisibility']
+  isFetching: boolean
+  onRefresh: () => Promise<void>
+  stale: boolean
+  updatedLabel: null | string
+}) {
+  return (
+    <DialogHeader className="flex flex-row items-center justify-between gap-2 px-3 pb-1 pr-9 pt-3 text-left">
+      <span className="flex min-w-0 items-baseline gap-2">
+        <DialogTitle className="text-[0.8125rem]">{copy.title}</DialogTitle>
+        {updatedLabel ? (
+          <span className="truncate text-[0.625rem] text-(--ui-text-tertiary)">{updatedLabel}</span>
+        ) : null}
+      </span>
+      {stale ? (
+        <Button
+          className="shrink-0 text-(--ui-text-tertiary)"
+          disabled={isFetching}
+          onClick={() => void onRefresh()}
+          size="xs"
+          type="button"
+          variant="text"
+        >
+          {copy.refresh}
+        </Button>
+      ) : null}
+    </DialogHeader>
+  )
+}
+
+/** A background refresh that failed over a cached catalog: keep the list, say so. */
+function RefreshFailedBanner({
+  copy,
+  onRetry,
+  retry,
+  show
+}: {
+  copy: Translations['modelVisibility']
+  onRetry: () => void
+  retry: string
+  show: boolean
+}) {
+  if (!show) {
+    return null
+  }
+
+  return (
+    <div className="flex items-center justify-between gap-2 px-3 pb-1 pt-2" role="alert">
+      <span className="min-w-0 truncate text-xs text-destructive">{copy.refreshFailed}</span>
+      <Button onClick={onRetry} size="xs" type="button" variant="text">
+        {retry}
+      </Button>
+    </div>
   )
 }
 
@@ -552,20 +588,21 @@ function ModelRow({
   q,
   visible
 }: ModelRowProps) {
-  const { name, tag } = modelDisplayParts(family.id)
-  const key = modelVisibilityKey(provider.slug, family.id)
-  const priced = provider.pricing?.[family.id]
-  const blocked = (provider.unavailable_models ?? []).includes(family.id)
-  const custom = isCustomModel(customModels, provider.slug, family.id)
-  const notInCatalog = custom && catalogSettled && !inCatalog
-  const hasPrice = Boolean(priced?.free) || Boolean(priced && (priced.input || priced.output))
-  const note = blocked ? copy.unavailable : notInCatalog ? copy.notInCatalog : null
-  const inert = blocked || locked
-  const dropsId = displayDropsId(family.id, name, tag)
-  const isCurrent =
-    Boolean(currentModel) &&
-    familyModelIds(family).includes(currentModel) &&
-    (!currentProvider || catalogProviderMatches(provider, currentProvider))
+  const display = modelDisplayParts(family.id)
+  const facts = rowFacts({
+    catalogSettled,
+    copy,
+    currentModel,
+    currentProvider,
+    custom: isCustomModel(customModels, provider.slug, family.id),
+    display,
+    family,
+    inCatalog,
+    locked,
+    matchesCurrentProvider: catalogProviderMatches(provider, currentProvider),
+    provider
+  })
+  const { dropsId, hasPrice, inert, isCurrent, key, name, note, price, tag } = facts
 
   return (
     <label
@@ -587,9 +624,9 @@ function ModelRow({
       </span>
       <span className="flex shrink-0 items-center justify-end gap-2">
         {note && hasPrice ? <span className="text-[0.625rem] text-(--ui-text-tertiary)">{note}</span> : null}
-        <PriceTag isCurrent={isCurrent} note={hasPrice ? null : note} price={priced} />
+        <PriceTag isCurrent={isCurrent} note={hasPrice ? null : note} price={price} />
       </span>
-      {custom && (
+      {facts.custom && (
         <Button
           aria-label={copy.removeCustomModel}
           className="-my-1 text-(--ui-text-tertiary)"
