@@ -136,7 +136,17 @@ jobs:
               echo "Could not parse the run metadata for $run_id." >&2
               exit 1
             fi
-            mapfile -t f < <(jq -r '.name // "", .event // "", .conclusion // "", .head_repository.full_name // "", (.pull_requests[0].number // "" | tostring), .html_url // "", .head_sha // "", ((.head_commit.message // "") | split("\n")[0]), (.head_branch // "")' "$meta")
+            # Capture first: process substitution hides jq's exit status, so a mid-list
+            # error would otherwise leave a short array and fail later on an unbound ${f[n]}.
+            if ! fields=$(jq -r '.name // "", .event // "", .conclusion // "", .head_repository.full_name // "", (.pull_requests[0].number // "" | tostring), .html_url // "", .head_sha // "", ((.head_commit.message // "") | split("\n")[0]), (.head_branch // "")' "$meta"); then
+              echo "Could not extract the run fields for $run_id." >&2
+              exit 1
+            fi
+            mapfile -t f <<< "$fields"
+            if [ "${#f[@]}" -ne 9 ]; then
+              echo "Run metadata for $run_id yielded ${#f[@]} fields, expected 9." >&2
+              exit 1
+            fi
             workflow=${f[0]}; event=${f[1]}; conclusion=${f[2]}; head_repo=${f[3]}
             run_pr=${f[4]}; run_url=${f[5]}; commit_sha=${f[6]}; commit_msg=${f[7]}; head_branch=${f[8]}
             [ "$workflow" = "CI" ] || skip "run $run_id is '$workflow', not the CI workflow"
