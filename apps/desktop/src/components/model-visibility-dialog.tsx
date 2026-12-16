@@ -22,7 +22,7 @@ import { contextBudgetLabel } from '@/lib/context-variant'
 import { Plus, X } from '@/lib/icons'
 import { catalogProviderMatches, modelOptionsQueryKey, requestModelOptions } from '@/lib/model-options'
 import { displayModelName, modelDisplayParts } from '@/lib/model-status-label'
-import { foldIncludes, normalize } from '@/lib/text'
+import { normalize } from '@/lib/text'
 import { cn } from '@/lib/utils'
 import { confirm } from '@/store/confirm'
 import {
@@ -145,18 +145,52 @@ export function ModelVisibilityDialog({
 
   const q = normalize(search)
 
-  const matches = (provider: ModelOptionProvider, model: string) =>
-    !q || foldIncludes(`${model} ${provider.name} ${provider.slug} ${displayModelName(model)}`, q)
+  /** One field for the provider, one for the model: the token has to hit one of them.
+   *  A model hit always outranks a provider hit (0 exact, 1 prefix, 2 substring, 3 the
+   *  provider's own name), so typing `deepseek-v4` lands on the model instead of the group
+   *  and typing `deepseek` still lists everything that provider offers. */
+  const rankMatch = (provider: ModelOptionProvider, model: string) => {
+    if (!q) {
+      return 0
+    }
+
+    const names = [model, displayModelName(model)].map(value => value.toLowerCase())
+
+    if (names.some(value => value === q)) {
+      return 0
+    }
+
+    if (names.some(value => value.startsWith(q))) {
+      return 1
+    }
+
+    if (names.some(value => value.includes(q))) {
+      return 2
+    }
+
+    return [provider.name, provider.slug].some(value => value.toLowerCase().includes(q)) ? 3 : 99
+  }
 
   const groups = useMemo<ModelGroup[]>(
     () =>
       providers
         .map(provider => {
           const allFamilies = collapseModelFamilies(provider)
+          // No query keeps the catalog's own order; a query ranks it (exact, prefix,
+          // substring, provider) and ties fall back to the display name.
+          const ranked = q
+            ? allFamilies
+                .map(family => ({ family, rank: rankMatch(provider, family.id) }))
+                .filter(entry => entry.rank < 99)
+                .sort(
+                  (a, b) =>
+                    a.rank - b.rank || displayModelName(a.family.id).localeCompare(displayModelName(b.family.id))
+                )
+            : allFamilies.map(family => ({ family, rank: 0 }))
 
           return {
             allFamilies,
-            families: allFamilies.filter(family => matches(provider, family.id)),
+            families: ranked.map(entry => entry.family),
             provider
           }
         })
@@ -165,6 +199,21 @@ export function ModelVisibilityDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [providers, q]
   )
+
+  // The same model id can sit under more than one provider (one catalog, two gateways).
+  // While searching, a row that exists more than once names its provider; the default
+  // list keeps the provider group as the only label.
+  const sharedIds = useMemo(() => {
+    const seen = new Map<string, number>()
+
+    for (const group of groups) {
+      for (const family of group.families) {
+        seen.set(family.id, (seen.get(family.id) ?? 0) + 1)
+      }
+    }
+
+    return new Set([...seen].filter(([, count]) => count > 1).map(([id]) => id))
+  }, [groups])
 
   const toggle = (provider: ModelOptionProvider, model: string) => {
     setVisibleModels(toggleModelVisibility($visibleModels.get(), providers, provider.slug, model), providers)
@@ -327,30 +376,48 @@ export function ModelVisibilityDialog({
                             familyModelIds(family).includes(currentModel) &&
                             (!currentProvider || catalogProviderMatches(provider, currentProvider))
                           const context = provider.capabilities?.[family.id]?.context_window
+                          const priced = provider.pricing?.[family.id]
+                          const shared = Boolean(q) && sharedIds.has(family.id)
 
                           return (
                             <label
                               className="group flex min-h-11 cursor-pointer items-center gap-3 px-3 py-2 text-xs hover:bg-(--ui-control-active-background) sm:min-h-10"
                               key={key}
                             >
-                              <span className="min-w-0 flex-1 truncate text-xs text-foreground">
-                                <HighlightMatches foldSeparators query={search} text={name} />
-                                {tag ? <span className="text-(--ui-text-tertiary)"> {tag}</span> : null}
+                              <span className="min-w-0 flex-1">
+                                <span className="flex min-w-0 items-baseline gap-1.5">
+                                  {shared ? (
+                                    <span className="shrink-0 text-[0.625rem] text-(--ui-text-tertiary)">
+                                      {provider.name}
+                                    </span>
+                                  ) : null}
+                                  <span className="min-w-0 truncate text-xs text-foreground">
+                                    <HighlightMatches foldSeparators query={search} text={name} />
+                                    {tag ? <span className="text-(--ui-text-tertiary)"> {tag}</span> : null}
+                                  </span>
+                                </span>
+                                {/* Narrower than `md` the row keeps its whole record: context and
+                                    price move under the name instead of disappearing. */}
+                                <span className="mt-0.5 flex items-center gap-2 text-[0.625rem] text-(--ui-text-tertiary) md:hidden">
+                                  {typeof context === 'number' && context > 0 ? (
+                                    <span className="tabular-nums">{contextBudgetLabel(context)}</span>
+                                  ) : null}
+                                  <PriceTag compact isCurrent={isCurrent} price={priced} />
+                                </span>
                               </span>
                               {/* Fixed-width meta columns keep context and price aligned
-                                  down the list instead of ragging with each value. */}
-                              <span className="flex shrink-0 items-center justify-end gap-4">
+                                  down the list instead of ragging with each value. Context is
+                                  the first thing to go at tablet width; the price stays. */}
+                              <span className="hidden shrink-0 items-center justify-end gap-4 md:flex">
                                 {typeof context === 'number' && context > 0 ? (
                                   <span
-                                    className="w-9 text-right text-[0.6875rem] tabular-nums text-(--ui-text-tertiary)"
+                                    className="hidden w-9 text-right text-[0.6875rem] tabular-nums text-(--ui-text-tertiary) lg:block"
                                     title={copy.contextTitle}
                                   >
                                     {contextBudgetLabel(context)}
                                   </span>
-                                ) : (
-                                  <span className="w-9" />
-                                )}
-                                <PriceTag isCurrent={isCurrent} price={provider.pricing?.[family.id]} />
+                                ) : null}
+                                <PriceTag isCurrent={isCurrent} price={priced} />
                               </span>
                               {isCustomModel(customModels, provider.slug, family.id) && (
                                 <Button
@@ -419,16 +486,23 @@ export function ModelVisibilityDialog({
 }
 
 /** One labelled price cell: a muted `in / out` caption over the two per-million
- *  figures. The cell keeps one width (and `tabular-nums`) so the column reads as
- *  a column instead of two numbers drifting per row; the Free badge sits on the
- *  same right edge as the figures. */
-function PriceTag({ isCurrent, price }: { isCurrent: boolean; price?: ModelPricing }) {
+ *  figures. `compact` is the narrow-width line under a model name, where the cell
+ *  sits in flow instead of holding a fixed column. */
+function PriceTag({
+  compact = false,
+  isCurrent,
+  price
+}: {
+  compact?: boolean
+  isCurrent: boolean
+  price?: ModelPricing
+}) {
   const { t } = useI18n()
   const copy = t.modelVisibility
 
   if (price?.free) {
     return (
-      <span className="hidden w-32 justify-end sm:flex">
+      <span className={cn('flex justify-end', !compact && 'w-32')}>
         <Badge size="xs" variant="success">
           {t.common.free}
         </Badge>
@@ -437,13 +511,14 @@ function PriceTag({ isCurrent, price }: { isCurrent: boolean; price?: ModelPrici
   }
 
   if (!price || (!price.input && !price.output)) {
-    return <span className="hidden w-32 sm:block" />
+    return compact ? null : <span className="w-32" />
   }
 
   return (
     <span
       className={cn(
-        'hidden w-32 items-baseline justify-end gap-2 sm:flex',
+        'flex items-baseline justify-end gap-2',
+        !compact && 'w-32',
         isCurrent ? 'text-foreground/70' : 'text-(--ui-text-tertiary)'
       )}
       title={copy.priceTitle}
