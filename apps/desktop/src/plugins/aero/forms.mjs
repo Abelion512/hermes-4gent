@@ -26,50 +26,54 @@ function split(raw, minCount, maxCount, maxLen) {
 }
 
 export function normalizeInterview(attrs) {
-  const labels = split(attrs.groups, 1, 4, 80)
-  if (!labels) return { error: 'Data wawancara tidak valid. Gunakan jawaban teks.' }
+  const labels = split(attrs.groups, 1, 4, 400)
+  if (!labels) return { error: 'Belum ada pertanyaan yang bisa ditampilkan dari jawaban ini.' }
   const groups = []
   for (let i = 0; i < labels.length; i += 1) {
-    const rows = split(attrs[`g${i + 1}_options`], 2, 6, 260)
-    if (!rows) return { error: 'Pilihan wawancara tidak valid. Gunakan jawaban teks.' }
+    const rows = split(attrs[`g${i + 1}_options`], 2, 6, 400)
+    if (!rows) return { error: 'Belum ada pilihan jawaban untuk pertanyaan ini.' }
     const options = rows.map(row => {
       const at = row.indexOf('::')
-      return at < 0 ? { title: row, desc: '' } : { title: row.slice(0, at).trim(), desc: row.slice(at + 2).trim() }
+      return at < 0 ? { title: clipText(row, 60), desc: '' } : { title: clipText(row.slice(0, at).trim(), 60), desc: clipText(row.slice(at + 2).trim(), 180) }
     })
-    if (options.some(o => !o.title || o.title.length > 60 || o.desc.length > 180)) {
-      return { error: 'Pilihan wawancara terlalu panjang. Gunakan jawaban teks.' }
-    }
+    if (options.some(o => !o.title)) return { error: 'Ada pilihan yang belum ada namanya.' }
     if (new Set(options.map(o => o.title)).size !== options.length) return { error: 'Pilihan harus berbeda.' }
-    groups.push({ label: labels[i], options })
+    groups.push({ label: clipText(labels[i], 80), options })
   }
   return { kind: 'interview', groups, submit: clean(attrs.submit, 40) || 'Simpan keputusan' }
 }
 
 export function normalizeQuiz(attrs) {
-  const texts = split(attrs.questions, 1, 5, 160)
-  if (!texts) return { error: 'Data kuis tidak valid. Gunakan jawaban teks.' }
+  const texts = split(attrs.questions, 1, 5, 400)
+  if (!texts) return { error: 'Belum ada soal yang bisa ditampilkan dari jawaban ini.' }
   const questions = []
   for (let i = 0; i < texts.length; i += 1) {
-    const options = split(attrs[`q${i + 1}_options`], 2, 4, 80)
+    const options = split(attrs[`q${i + 1}_options`], 2, 4, 200)
     const letter = clean(attrs[`q${i + 1}_answer`], 1).toUpperCase()
     const answer = 'ABCD'.indexOf(letter)
-    if (!options || !letter || answer < 0 || answer >= options.length) return { error: 'Kunci kuis tidak valid. Gunakan jawaban teks.' }
-    if (new Set(options).size !== options.length) return { error: 'Pilihan harus berbeda.' }
-    questions.push({ q: texts[i], options, answer, explain: clean(attrs[`q${i + 1}_explain`], 180) })
+    if (!options || !letter || answer < 0 || answer >= options.length) return { error: 'Kunci jawaban kuis ini belum lengkap.' }
+    if (new Set(options).size !== options.length) return { error: 'Ada pilihan yang isinya sama.' }
+    questions.push({ q: clipText(texts[i], 160), options: options.map(o => clipText(o, 80)), answer, explain: clean(attrs[`q${i + 1}_explain`], 180) })
   }
   return { kind: 'quiz', questions }
 }
+
+const clipText = (value, max) => (typeof value === 'string' && value.length > max ? value.slice(0, max - 1).trimEnd() + '\u2026' : value)
 
 export const formsCss = `
 .aero-int{border:1px solid color-mix(in srgb,currentColor 12%,transparent);border-radius:12px;padding:12px;margin:10px 18px 10px 0}
 .aero-int fieldset{border:0;margin:0;padding:0;min-width:0}
 .aero-int fieldset+fieldset{border-top:1px solid color-mix(in srgb,currentColor 12%,transparent);margin-top:12px;padding-top:12px}
 .aero-int legend{font-size:15px;font-weight:600;padding:0;margin:0 0 6px}
+.aero-tone{flex:0 0 10px;width:10px;height:10px;border-radius:1px;display:inline-block;box-sizing:border-box}
+[data-tone=ok] .aero-tone{border:1.5px solid currentColor}
+[data-tone=fail] .aero-tone{background:currentColor}
+[data-tone=wait] .aero-tone{height:2px;margin-top:4px;background:color-mix(in srgb,currentColor 45%,transparent)}
 .aero-int label{display:grid;grid-template-columns:20px minmax(0,1fr) minmax(0,2fr);gap:4px 10px;align-items:start;padding:8px 0;cursor:pointer;min-height:44px}
 .aero-int label>span:first-of-type{font-weight:600}
 .aero-int label>span+span{opacity:.82}
-.aero-int input[type=radio]{margin:3px 0 0;accent-color:#111}
-.aero-int button{width:100%;min-height:44px;border:0;border-radius:9999px;background:#111;color:#fff;font:inherit;font-size:14px;font-weight:500;cursor:pointer;margin-top:12px}
+.aero-int input[type=radio]{margin:3px 0 0}
+.aero-int button{width:100%;min-height:48px;border:0;border-radius:12px;background:var(--portal-composer-cta-fill, var(--ui-text-primary));color:var(--portal-composer-cta-ink, var(--background));font:inherit;font-size:14px;font-weight:600;cursor:pointer;margin-top:12px}
 .aero-int button:disabled{opacity:.4;cursor:default}
 @container (max-width:520px){.aero-int label{grid-template-columns:20px minmax(0,1fr)}.aero-int label>span+span{grid-column:2}}
 .aero-quiz{border:1px solid color-mix(in srgb,currentColor 12%,transparent);border-radius:14px;padding:12px;margin:10px 18px 10px 0}
@@ -81,10 +85,10 @@ export const formsCss = `
 .aero-quiz-opt:hover:not(:disabled){background:color-mix(in srgb,currentColor 6%,transparent)}
 .aero-quiz-opt:disabled{cursor:default}
 .aero-quiz-badge{flex:0 0 28px;height:28px;border-radius:99px;border:1px solid color-mix(in srgb,currentColor 25%,transparent);display:grid;place-items:center;font-size:12px;font-weight:600}
-.aero-quiz-opt[data-state=correct]{background:color-mix(in srgb,#16a34a 16%,transparent);border-color:#16a34a}
-.aero-quiz-opt[data-state=wrong]{background:color-mix(in srgb,#dc2626 14%,transparent);border-color:#dc2626}
-.aero-quiz-opt[data-state=correct] .aero-quiz-badge{background:#16a34a;color:#fff;border-color:#16a34a}
-.aero-quiz-opt[data-state=wrong] .aero-quiz-badge{background:#dc2626;color:#fff;border-color:#dc2626}
+.aero-quiz-opt[data-tone=ok]{border-color:currentColor}
+.aero-quiz-opt[data-tone=fail]{border-color:currentColor;border-style:dashed}
+.aero-quiz-opt[data-tone=ok] .aero-quiz-badge{border-color:currentColor}
+.aero-quiz-opt[data-tone=fail] .aero-quiz-badge{border-color:currentColor;border-style:dashed}
 .aero-quiz-tag{margin-left:auto;font-size:12px;font-weight:600}
 .aero-quiz-note{margin:10px 0 0;padding:10px;border-radius:10px;background:color-mix(in srgb,currentColor 6%,transparent);font-size:13px;line-height:1.5}
 .aero-quiz-next{display:block;margin:12px 0 0 auto;min-height:40px;padding:8px 16px;border-radius:9999px;border:1px solid color-mix(in srgb,currentColor 25%,transparent);background:transparent;color:inherit;font:inherit;font-size:13px;cursor:pointer}
@@ -103,8 +107,8 @@ export function InterviewView({ model, title, owner, send, setError }) {
   return h('div', { className: 'aero-int', role: 'group', 'aria-label': title }, h('style', null, formsCss),
     ...model.groups.map((g, gi) => h('fieldset', { key: gi },
       h('legend', null, g.label),
-      ...g.options.map((o, oi) => h('label', { key: oi },
-        h('input', { type: 'radio', name: `aero-int-${uid}-${gi}`, checked: picked[gi] === oi, onChange: () => setPicked(p => ({ ...p, [gi]: oi })) }),
+      ...g.options.map((o, oi) => h('label', { key: oi, 'data-tone': picked[gi] === oi ? 'ok' : 'wait' },
+        h('input', { type: 'radio', name: `aero-int-${uid}-${gi}`, 'data-tone-marker': '', checked: picked[gi] === oi, onChange: () => setPicked(p => ({ ...p, [gi]: oi })) }),
         h('span', null, (/^[A-Z][.)]/.test(o.title) ? '' : `${'ABCDEF'[oi]}. `) + o.title),
         o.desc ? h('span', null, o.desc) : null)))),
     h('button', { type: 'button', disabled: !owner || !ready, onClick: submit }, model.submit))
@@ -135,10 +139,11 @@ export function QuizView({ model, title }) {
     h('div', { className: 'aero-quiz-q' }, q.q),
     ...q.options.map((o, oi) => {
       const state = !answered ? 'idle' : oi === q.answer ? 'correct' : oi === chosen ? 'wrong' : 'idle'
+      const tone = state === 'correct' ? 'ok' : state === 'wrong' ? 'fail' : 'wait'
       return h('button', {
-        key: oi, type: 'button', className: 'aero-quiz-opt', 'data-state': state, disabled: answered, 'aria-pressed': chosen === oi,
+        key: oi, type: 'button', className: 'aero-quiz-opt', 'data-state': state, 'data-tone': tone, disabled: answered, 'aria-pressed': chosen === oi,
         onClick: () => setPicks(p => { const next = p.slice(); next[index] = oi; return next }),
-      }, h('span', { className: 'aero-quiz-badge' }, 'ABCD'[oi]), h('span', null, o),
+      }, h('span', { className: 'aero-tone', 'data-tone-marker': '', 'aria-hidden': 'true' }), h('span', { className: 'aero-quiz-badge' }, 'ABCD'[oi]), h('span', null, o),
       state === 'correct' ? h('span', { className: 'aero-quiz-tag' }, 'Jawaban benar') : state === 'wrong' ? h('span', { className: 'aero-quiz-tag' }, 'Pilihanmu') : null)
     }),
     answered && q.explain ? h('div', { className: 'aero-quiz-note', role: 'status' }, q.explain) : null,
