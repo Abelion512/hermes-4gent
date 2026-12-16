@@ -588,6 +588,10 @@ def _assistant_message_item(
     )
 
 
+# Wire item types that are a tool call the server renders: the follower message goes after them.
+_CALL_WIRE_TYPES = frozenset({"function_call", "video_metadata_call", "video_read_call"})
+
+
 class _ReplayItem(NamedTuple):
     position: int | float
     wire: dict[str, Any]
@@ -595,8 +599,9 @@ class _ReplayItem(NamedTuple):
     @classmethod
     def from_stored(cls, raw: dict[str, Any], wire: dict[str, Any]) -> _ReplayItem:
         index = raw.get("_codex_output_index")
-        # Stable sort leaves unindexed (legacy) rows in their original bucket order.
-        legacy_position = float("inf") if wire["type"] == "function_call" else -1
+        # Stable sort leaves unindexed (legacy) rows in their original bucket order. A client-side
+        # video call is a call like any other: it belongs after the turn's text, not before it.
+        legacy_position = float("inf") if wire["type"] in _CALL_WIRE_TYPES else -1
         return cls(index if type(index) is int and index >= 0 else legacy_position, wire)
 
 
@@ -889,7 +894,7 @@ def _chat_messages_to_responses_input(
         # non-empty: strict Responses-compatible providers reject "" with 400.
         if fallback is not None and not (fallback == "" and tool_items):
             follower = " " if fallback == "" else fallback
-            before_calls = next((i for i, item in enumerate(replay) if item["type"] == "function_call"), len(replay))
+            before_calls = next((i for i, item in enumerate(replay) if item["type"] in _CALL_WIRE_TYPES), len(replay))
             replay.insert(before_calls, _role_message_item("assistant", wire_content(follower), msg.get("phase")))
         emit(replay, msg)
     # The server renders nothing placed before a compaction item, so pre-checkpoint history is
