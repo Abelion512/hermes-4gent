@@ -32,8 +32,21 @@ test('the choice card reads at a glance and its answer reaches the chat', async 
 
       await send(page, `${MARKER} tolong tampilkan kartu pilihan`)
 
+      // Wait for the reply itself first, so a missing card can be told apart from a missing answer.
+      await expect
+        .poll(async () => (await renderedTranscript(page)).fullText, { timeout: 120_000, message: 'the reply arrived' })
+        .toContain('Siap')
+
+      const transcript = (await renderedTranscript(page)).fullText
+      console.log('TRANSCRIPT >>>', transcript.slice(0, 1500))
+
       const card = page.locator('fieldset.aero-choice')
-      await expect(card).toBeVisible({ timeout: 120_000 })
+      if ((await card.count()) === 0) {
+        console.log('NO CARD IN DOM >>>', (await page.locator('body').innerText()).slice(0, 2000))
+        await page.screenshot({ path: testInfo.outputPath('no-card.png'), fullPage: false })
+      }
+
+      await expect(card).toBeVisible({ timeout: 60_000 })
 
       const painted = () =>
         card.evaluate((element) => {
