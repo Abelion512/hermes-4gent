@@ -86,6 +86,28 @@ describe('ProductRow', () => {
     expect(screen.getByRole('dialog')).toBeTruthy()
   })
 
+  it('uses focused lightbox arrows to page, wraps, and resets zoom across photos', () => {
+    render(<ProductRow listings={listings} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Open image: Laptop A' }))
+
+    const dialog = within(screen.getByRole('dialog'))
+    const zoomIn = dialog.getByRole('button', { name: 'Zoom in' })
+    const image = () => dialog.getByRole('img').getAttribute('src')
+
+    expect(image()).toBe(A)
+    fireEvent.click(zoomIn)
+    expect(dialog.queryByText('100%')).toBeNull()
+    fireEvent.keyDown(zoomIn, { altKey: true, key: 'ArrowRight' })
+    expect(image()).toBe(A)
+    fireEvent.keyDown(zoomIn, { key: 'ArrowRight' })
+    expect(image()).toBe(B)
+    expect(dialog.getByText('100%')).toBeTruthy()
+    fireEvent.keyDown(zoomIn, { key: 'ArrowRight' })
+    expect(image()).toBe(A)
+    fireEvent.keyDown(zoomIn, { key: 'ArrowLeft' })
+    expect(image()).toBe(B)
+  })
+
   it('labels photo buttons distinctly and keeps images decorative for screen readers', () => {
     const { container } = render(<ProductRow listings={listings} />)
 
@@ -130,14 +152,14 @@ describe('ProductRow', () => {
     expect(hd).toContain('pr-8')
   })
 
-  it('does not autofocus the close button for a card without photos, so its tooltip stays hidden', () => {
+  it('focuses the photo-less dialog itself rather than its close button or the conversation', () => {
     render(<ProductRow listings={listings} />)
     fireEvent.click(screen.getByText('Laptop B'))
     const dialog = screen.getByRole('dialog')
     const close = dialog.querySelector<HTMLElement>('[data-slot="dialog-close-button"]')
 
     expect(close).not.toBeNull()
-    expect(dialog.ownerDocument.activeElement).not.toBe(close)
+    expect(dialog.ownerDocument.activeElement).toBe(dialog)
   })
 
   it('keeps Radix default focus inside the dialog when the card has photos', () => {
