@@ -10,12 +10,10 @@ from threading import Lock, Thread, current_thread
 from typing import TYPE_CHECKING, Any, Mapping, Optional
 from datetime import UTC
 
-<<<<<<< HEAD
 if TYPE_CHECKING:
     from agent.model_limit_buckets import LearnedEntry
-=======
+
 from agent.allowance.route import SessionUsageRoute
->>>>>>> upstream-main
 
 _pricing_prewarm_lock = Lock()
 _pricing_prewarm_threads: dict[tuple[str, tuple[tuple[str, str], ...]], Thread] = {}
@@ -279,12 +277,8 @@ def build_model_options_payload(
         non_blocking_catalogs=not refresh,
     )
     _apply_limits(payload["providers"])
-<<<<<<< HEAD
     _apply_limit_buckets(payload["providers"])
-    _apply_usage(payload["providers"])
-=======
     _apply_usage(payload["providers"], context=ctx)
->>>>>>> upstream-main
     if not refresh:
         warm_rows = payload["providers"]
         if not ctx.allow_nous_plan():
@@ -327,7 +321,6 @@ def _apply_limits(rows: list[dict]) -> None:
             row["limit"] = {"scope": "models", "models": {m: iso(at) for m, at in state["models"].items()}}
 
 
-<<<<<<< HEAD
 def _apply_limit_buckets(
     rows: list[dict], *, config: dict | None = None,
     learned: Mapping[str, LearnedEntry] | None = None, now: float | None = None,
@@ -378,8 +371,6 @@ def _apply_limit_buckets(
         row["limit_buckets"] = labels
 
 
-def _apply_usage(rows: list[dict]) -> None:
-=======
 def _session_usage(row: dict, route: SessionUsageRoute, requests: list[dict]) -> None:
     """Never fall back to a profile login when the session's route is missing or unsupported."""
     from agent.account_usage_cache import _token_identity, cached_account_usage, last_known_account_usage, snapshot_is_stale
@@ -405,7 +396,6 @@ def _session_usage(row: dict, route: SessionUsageRoute, requests: list[dict]) ->
 
 
 def _apply_usage(rows: list[dict], *, context: Optional[ConfigContext] = None) -> None:
->>>>>>> upstream-main
     """Attach ``usage`` (subscription windows: % spent + reset) to signed-in rows that can report it,
     from the cache only, and ask for a background refresh, so the picker never waits on a usage API
     and a chip can warn before the wall instead of at it.

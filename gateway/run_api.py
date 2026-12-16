@@ -14,6 +14,7 @@ process that already imported it mount it before the listener starts, exactly as
 """
 
 import asyncio
+import dataclasses
 from dataclasses import dataclass
 import errno
 import logging
@@ -88,77 +89,6 @@ class GatewayAppHost:
     def loaded(self) -> bool:
         return self.web is not None
 
-<<<<<<< HEAD
-=======
-    @property
-    def state(self):
-        """Boundary state: the dashboard app's own state once mounted (operators and tests may
-        change it there), the listener's pre-mount snapshot before."""
-        return self.web.app.state if self.web is not None else self._state
-
-    def _bind_state(self, web) -> None:
-        webapp = getattr(self._state, "webapp", None)
-        # The browser credential before any app state: one the home cannot store fails the mount
-        # with nothing set, and the gateway falls back to its private listener.
-        token = None
-        if webapp is not None:
-            from gateway.webapp_listener import browser_session_token
-            token = browser_session_token(webapp.home)
-        # Local clients authenticate with tickets minted on the owner-only control socket. The SPA
-        # session token is a bearer credential any loopback peer (any OS user) could read from
-        # GET /, so the gateway-hosted listener never publishes it.
-        web.app.state.withhold_session_token = True
-        own_url = _listener_public_url(webapp)
-        if own_url is not None:
-            web.app.state.listener_public_url = own_url
-        elif hasattr(web.app.state, "listener_public_url"):
-            delattr(web.app.state, "listener_public_url")
-        if webapp is not None:  # before the gate looks for a sign-in provider
-            from gateway.webapp_listener import use_own_sign_in
-            self._undo_own_sign_in = use_own_sign_in(webapp)
-        web._configure_auth_gate(self._state.bound_host, False, None, None)
-        web.app.state.gateway_runner = self.runner
-        web.app.state.session_authority = getattr(self.runner, "session_authority", None)
-        web.app.state.bound_host = self._state.bound_host
-        web.app.state.bound_port = self._state.bound_port
-        web.app.state.loopback_companion = getattr(self._state, "loopback_companion", None)
-        if webapp is not None:
-            # The browser-hosted Desktop: its bundle at /, its routes (launch handoff, socket tickets,
-            # host terminal) on, and the browser credential kept in the home so tabs survive a restart.
-            # The page itself still never carries the credential (the webapp surface withholds it).
-            # Preserve an explicitly provisioned HERMES_DASHBOARD_SESSION_TOKEN so loopback token
-            # clients keep working without letting browser sign-out rotate or expose it.
-            web.app.state.ui_surface = "webapp"
-            web.app.state.web_dist = webapp.dist
-            web.app.state.webapp_home = webapp.home
-            self._replaced_session_token = web._SESSION_TOKEN
-            if os.environ.get("HERMES_DASHBOARD_SESSION_TOKEN", "").strip():
-                from hermes_cli.web_server_session_token import resolve_session_token
-                web.app.state.provisioned_session_token = resolve_session_token()
-            elif hasattr(web.app.state, "provisioned_session_token"):
-                delattr(web.app.state, "provisioned_session_token")
-            web._SESSION_TOKEN = token
-
-    def _unbind_state(self) -> None:
-        undo_own_sign_in, self._undo_own_sign_in = self._undo_own_sign_in, None
-        if undo_own_sign_in is not None:  # a listener mounted next signs in with the configured client
-            undo_own_sign_in()
-        if self.web is not None:
-            self.web.app.state.gateway_runner = None
-            self.web.app.state.session_authority = None
-            self.web.app.state.withhold_session_token = False
-            self.web.app.state.loopback_companion = None  # a listener mounted next has no loopback socket
-            if hasattr(self.web.app.state, "listener_public_url"):
-                delattr(self.web.app.state, "listener_public_url")
-            if self._replaced_session_token is not None:
-                # Removed, not cleared: a listener mounted next (the private one the gateway falls back
-                # to) must find the app as main's listener does, with no surface, bundle or home set.
-                for name in ("ui_surface", "web_dist", "webapp_home", "provisioned_session_token"):
-                    if hasattr(self.web.app.state, name):
-                        delattr(self.web.app.state, name)
-                self.web._SESSION_TOKEN, self._replaced_session_token = self._replaced_session_token, None
-
->>>>>>> upstream-main
     async def ensure(self):
         """Import (off the loop), bind shared gateway state, and enter ``http_lifespan`` once."""
         global _ACTIVE_RUNNER, _ACTIVE_HOST
