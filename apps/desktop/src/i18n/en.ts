@@ -4425,7 +4425,6 @@ export const en: Translations = {
     priceTitle: 'Input / output price per million tokens',
     priceInOut: 'in / out',
     lastUpdated: (time: string) => `Updated ${time}`,
-    notAuthenticated: 'Not authenticated',
     notInCatalog: 'Not in catalog',
     refresh: 'Refresh',
     unavailable: 'Unavailable',
