@@ -4914,7 +4914,6 @@ export const frOverrides = {
   modelVisibility: {
     title: 'Modèles',
     search: 'Rechercher des modèles',
-    noAuthenticatedProviders: 'Aucun fournisseur authentifié.',
     addProvider: 'Ajouter un fournisseur…',
     addCustomModel: 'Ajouter un modèle personnalisé',
     removeCustomModel: 'Retirer le modèle personnalisé',

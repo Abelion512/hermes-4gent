@@ -2,9 +2,8 @@ import { act, cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { HostMetricsResponse } from '@/api/host-metrics'
-import { $currentModel, $currentUsage } from '@/store/session'
 
-import { formatMegabytes, formatTokenCount, HermesStatusStrip } from './hermes-status-strip'
+import { formatMegabytes, HermesStatusStrip } from './hermes-status-strip'
 
 const getHostMetrics = vi.hoisted(() => vi.fn())
 
@@ -21,21 +20,17 @@ const HOST_METRICS: HostMetricsResponse = {
 
 beforeEach(() => {
   getHostMetrics.mockReset()
-  $currentModel.set('upstage/solar-mini-4-5:free')
-  $currentUsage.set({ calls: 3, input: 10_200, output: 2_100, total: 12_300 })
 })
 
 afterEach(() => {
   cleanup()
-  $currentModel.set('')
-  $currentUsage.set({ calls: 0, input: 0, output: 0, total: 0 })
 })
 
 describe('HermesStatusStrip', () => {
-  it('renders RAM, temperature, load, model and tokens', async () => {
+  it('renders RAM, temperature and load, in that order', async () => {
     getHostMetrics.mockResolvedValue(HOST_METRICS)
 
-    render(<HermesStatusStrip />)
+    const { container } = render(<HermesStatusStrip />)
 
     await act(async () => {
       await Promise.resolve()
@@ -45,8 +40,25 @@ describe('HermesStatusStrip', () => {
     expect(screen.getByText('5.0 GB/8.0 GB')).toBeTruthy()
     expect(screen.getByText('52°C')).toBeTruthy()
     expect(screen.getByText('0.42')).toBeTruthy()
-    expect(screen.getByText('upstage/solar-mini-4-5:free')).toBeTruthy()
-    expect(screen.getByText('12.3k')).toBeTruthy()
+
+    const ids = Array.from(container.querySelectorAll('[data-strip-item]')).map(node =>
+      node.getAttribute('data-strip-item')
+    )
+    expect(ids).toEqual(['ram', 'temp', 'load'])
+  })
+
+  it('carries no model or token readout: both already sit elsewhere in the chat', async () => {
+    getHostMetrics.mockResolvedValue(HOST_METRICS)
+
+    const { container } = render(<HermesStatusStrip />)
+
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(screen.queryByText('MODEL')).toBeNull()
+    expect(screen.queryByText('TOKENS')).toBeNull()
+    expect(container.querySelectorAll('[data-strip-item]')).toHaveLength(3)
   })
 
   it('shows a dash for every slot it has no value for', async () => {
@@ -56,8 +68,6 @@ describe('HermesStatusStrip', () => {
       memory: { available_mb: null, percent: null, swap_used_mb: null, total_mb: null, used_mb: null },
       sampled_at: '2026-12-15T12:00:00+00:00'
     })
-    $currentModel.set('')
-    $currentUsage.set({ calls: 0, input: 0, output: 0, total: 0 })
 
     render(<HermesStatusStrip />)
 
@@ -65,7 +75,7 @@ describe('HermesStatusStrip', () => {
       await Promise.resolve()
     })
 
-    expect(screen.getAllByText('—')).toHaveLength(5)
+    expect(screen.getAllByText('—')).toHaveLength(3)
   })
 
   it('keeps the last good numbers when a later poll fails', async () => {
@@ -92,12 +102,5 @@ describe('status strip formatting', () => {
     expect(formatMegabytes(312)).toBe('312 MB')
     expect(formatMegabytes(1536)).toBe('1.5 GB')
     expect(formatMegabytes(null)).toBeNull()
-  })
-
-  it('formats token counts compactly', () => {
-    expect(formatTokenCount(999)).toBe('999')
-    expect(formatTokenCount(12_345)).toBe('12.3k')
-    expect(formatTokenCount(2_500_000)).toBe('2.5M')
-    expect(formatTokenCount(undefined)).toBeNull()
   })
 })

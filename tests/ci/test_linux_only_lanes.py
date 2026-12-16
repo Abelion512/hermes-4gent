@@ -50,6 +50,21 @@ SWITCH_REF = f"inputs.{SWITCH}"
 #: entry here cannot silently widen to automatic events.
 _MANUAL_DISPATCH_ALLOWLIST = {("windows-install-update-e2e.yml", "install-update")}
 
+#: The one non-Linux *target* scan allowed to start on automatic events.
+#: ``analyze-foreign-targets`` in codeql.yml runs on ``ubuntu-24.04`` (no macOS or Windows
+#: runner) and analyses the two shipped Rust targets. The code-scanning ruleset needs a
+#: CodeQL result for every configuration present on the default branch, so gating these
+#: legs off on pull_request and push leaves two results that never arrive and blocks every
+#: merge ("Code scanning is still expecting 2 results from CodeQL"). The runner guard above
+#: is unchanged: this entry excuses a target scan, never a runner.
+#: ``test_the_automatic_target_scan_allowlist_is_narrow`` re-proves those bounds.
+_AUTOMATIC_TARGET_SCAN_ALLOWLIST = {
+    ("codeql.yml", "analyze-foreign-targets"): (
+        "scans the two shipped Rust targets on ubuntu-24.04; the code-scanning ruleset "
+        "needs both results on every pull request and push"
+    ),
+}
+
 
 def _load(filename: str) -> dict:
     yaml = YAML(typ="base")
@@ -604,6 +619,8 @@ def test_every_non_linux_target_leg_is_gated():
             if not any(marker in target.lower() for marker in ("macos", "darwin", "windows")):
                 continue
             seen_targets.append(target.lower())
+            if (filename, name) in _AUTOMATIC_TARGET_SCAN_ALLOWLIST:
+                continue
             if not _is_stopped(job):
                 offenders.append(f"{filename}:{name} ({target}, if: {_condition(job) or '<none>'})")
     seen = len(seen_targets)
@@ -615,6 +632,43 @@ def test_every_non_linux_target_leg_is_gated():
     assert offenders == [], (
         "these scans analyse macOS/Windows code with no stop condition: " + "; ".join(offenders)
     )
+
+
+def test_the_automatic_target_scan_allowlist_is_narrow():
+    """The one allowed target scan stays Linux-hosted, keeps both triggers, and carries
+    exactly the two shipped targets.
+
+    An entry in ``_AUTOMATIC_TARGET_SCAN_ALLOWLIST`` excuses a target scan from the stop
+    condition; it must never excuse a non-Linux runner, a third target, or a job that
+    stopped running on pull requests (which would put the merge block straight back).
+    """
+    assert _AUTOMATIC_TARGET_SCAN_ALLOWLIST, (
+        "allowlist emptied; the generic stopped check applies again, so drop this test"
+    )
+    jobs = {(filename, name): job for filename, name, job in _repo_wide_jobs()}
+    for filename, name in sorted(_AUTOMATIC_TARGET_SCAN_ALLOWLIST):
+        job = jobs.get((filename, name))
+        assert job is not None, f"allowlisted job {filename}:{name} no longer exists; drop the entry"
+        assert not _job_runs_non_linux(job), (
+            f"{filename}:{name} now selects a non-Linux runner ({_runs_on(job)}); "
+            "the runner guard applies to it"
+        )
+        condition = _normalised_condition(job)
+        assert "github.event_name=='pull_request'" in condition, (
+            f"{filename}:{name} lost its pull_request trigger; the code-scanning rule would "
+            "block merges again"
+        )
+        assert "github.event_name=='push'" in condition, (
+            f"{filename}:{name} lost its push trigger; the default branch's results would go stale"
+        )
+        targets = [
+            str(entry.get("rust-target") or "").lower()
+            for entry in ((_matrix(job) or {}).get("include") or [])
+            if isinstance(entry, dict) and entry.get("rust-target")
+        ]
+        assert targets == ["x86_64-pc-windows-msvc", "aarch64-apple-darwin"], (
+            f"{filename}:{name} target list changed: {targets}"
+        )
 
 
 def test_every_declaring_workflow_defaults_the_switch_off_repo_wide():

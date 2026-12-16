@@ -4891,7 +4891,6 @@ export const esOverrides = {
   modelVisibility: {
     title: 'Modelos',
     search: 'Buscar modelos',
-    noAuthenticatedProviders: 'No hay proveedores autenticados.',
     addProvider: 'Añadir proveedor…',
     addCustomModel: 'Añadir modelo personalizado',
     removeCustomModel: 'Quitar modelo personalizado',
