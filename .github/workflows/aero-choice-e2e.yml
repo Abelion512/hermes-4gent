@@ -1,0 +1,78 @@
+name: Aero choice card E2E (temporary)
+
+# TEMPORARY lane for reviewing the choice card's pull request. It mirrors the
+# steps of e2e-desktop-core.yml but runs on a GitHub-hosted runner, because the
+# shared lane is pinned to a runner label this fork does not have. Delete this
+# file once the review is done; the spec it runs stays.
+
+on:
+  push:
+    branches: ['aero/choice-card-surface']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aero-choice-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  aero-choice:
+    name: Aero choice card (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies for Electron
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb libgtk-3-0 libnotify4 libnss3 libxss1 libxtst6 \
+            xdg-utils libatspi2.0-0 libdrm2 libgbm1 libasound2t64
+
+      - name: Prepare locked Desktop build and test toolchain
+        id: pm
+        uses: ./.github/actions/setup-pm
+        with:
+          toolchain: all
+          extras: '[]'
+          test-environment: 'true'
+
+      - name: Install JavaScript dependencies
+        run: just js-install
+
+      - name: Prepare locked Electron runtime
+        run: just electron-runtime
+
+      - name: Build the desktop app
+        run: just desktop-build
+
+      - name: Build the Webapp renderer
+        working-directory: apps/desktop
+        run: pnpm run build:webapp
+
+      - name: Install the Playwright browser
+        working-directory: apps/desktop
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Run the choice card spec under xvfb
+        working-directory: apps/desktop
+        env:
+          CI: 'true'
+          HERMES_E2E_PYTHON: ${{ steps.pm.outputs.python-path }}
+          OPENROUTER_API_KEY: ''
+          OPENAI_API_KEY: ''
+        run: |
+          xvfb-run -a --server-args="-screen 0 1280x1024x24" \
+            pnpm exec playwright test -c e2e/core/playwright.config.ts e2e/core/aero-choice-card.spec.ts
+
+      - name: Keep the artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aero-choice-artifacts
+          path: |
+            apps/desktop/test-results/core
+            apps/desktop/playwright-report/core
+          if-no-files-found: warn
