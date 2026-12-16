@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 async def _swap_cron_scheduler(runner: Any) -> None:
@@ -59,7 +62,13 @@ async def apply_claim(runner: Any) -> dict[str, Any]:
             # unchanged URL is not refreshed, and a failed refresh must not abort the claim here, after
             # the cron swap and before the marker and relay steps.
             if public_url and public_url != getattr(getattr(app, "state", None), "listener_public_url", None):
-                refresh(public_url)
+                try:
+                    refresh(public_url)
+                except Exception:
+                    logger.warning(
+                        "pool-claim public_url refresh failed; continuing with the current listener URL",
+                        exc_info=True,
+                    )
     await _swap_cron_scheduler(runner)
     # The scale-to-zero watcher is armed by _start_owner_watchers() itself when the slot is opted in
     # (gateway/run_startup.py); arming it again here would spawn a second, competing sleep watcher.

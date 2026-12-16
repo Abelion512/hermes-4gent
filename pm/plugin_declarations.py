@@ -170,21 +170,29 @@ def read_python_declaration(plugin_dir: Path) -> PythonDeclaration:
     def contained(name: str) -> Path | None:
         """The resolved path of the fixed-name leaf *name* when it exists inside *root*.
 
-        ``None`` when it is absent or when a symlink makes it resolve outside the directory: the
-        containment proof and the read are then the same path, so a swap between them cannot
-        redirect the read. Callers read this path, never ``root / name`` again.
+        ``None`` when it is absent; a leaf that exists but resolves outside the directory
+        raises ``ValueError`` (a malformed declaration, not an absent one). Callers read
+        this path, never ``root / name`` again, so the containment proof and the read are
+        the same path.
         """
+        leaf = root / name
+        if not (leaf.is_symlink() or leaf.exists()):
+            return None
         try:
-            resolved = (root / name).resolve()
+            resolved = leaf.resolve()
         except OSError:
             return None
-        return resolved if resolved.is_relative_to(root) and resolved.is_file() else None
+        if not resolved.is_relative_to(root):
+            raise ValueError(f"Plugin declaration {leaf} resolves outside {root}")
+        return resolved if resolved.is_file() else None
 
     native = native_manifest_file(plugin_dir)
-    if native is not None and contained(native.name) is None:
-        raise ValueError(f"Plugin manifest {native} resolves outside {root}")
     files = [native] if native is not None else []
-    manifest = read_native_manifest(root / native.name) if native is not None else {}
+    manifest: dict = {}
+    if native is not None:
+        contained_native = contained(native.name)
+        if contained_native is not None:
+            manifest = read_native_manifest(contained_native)
     if native is None:
         portable = plugin_dir / "plugin.json"
         if contained("plugin.json") is not None:
