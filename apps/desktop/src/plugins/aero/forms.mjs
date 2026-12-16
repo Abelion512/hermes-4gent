@@ -1,3 +1,5 @@
+const clipText = (value, max) => (typeof value === 'string' && value.length > max ? value.slice(0, max - 1).trimEnd() + '\u2026' : value)
+
 /**
  * Interview and quiz cards for the Aero `ui` directive (kinds `interview`, `quiz`).
  *
@@ -26,39 +28,50 @@ function split(raw, minCount, maxCount, maxLen) {
 }
 
 export function normalizeInterview(attrs) {
-  const labels = split(attrs.groups, 1, 4, 400)
-  if (!labels) return { error: 'Belum ada pertanyaan yang bisa ditampilkan dari jawaban ini.' }
+  // A blank question is not a question. Each label is paired with its own option block before anything
+  // is dropped, so removing one group never shifts another group onto the wrong options.
+  const rawLabels = typeof attrs.groups === 'string' ? attrs.groups.split('|') : []
+  const pairs = rawLabels.map((label, index) => ({ label: label.trim(), options: attrs[`g${index + 1}_options`] })).filter(pair => pair.label)
+  if (!pairs.length) return { error: 'Belum ada pertanyaan yang bisa ditampilkan dari jawaban ini.' }
+  if (pairs.length > 4) return { error: 'Pertanyaan di kartu ini lebih dari empat.' }
   const groups = []
-  for (let i = 0; i < labels.length; i += 1) {
-    const rows = split(attrs[`g${i + 1}_options`], 2, 6, 400)
+  for (const pair of pairs) {
+    const rows = split(pair.options, 2, 6, 400)
     if (!rows) return { error: 'Belum ada pilihan jawaban untuk pertanyaan ini.' }
     const options = rows.map(row => {
       const at = row.indexOf('::')
       return at < 0 ? { title: clipText(row, 60), desc: '' } : { title: clipText(row.slice(0, at).trim(), 60), desc: clipText(row.slice(at + 2).trim(), 180) }
     })
     if (options.some(o => !o.title)) return { error: 'Ada pilihan yang belum ada namanya.' }
-    if (new Set(options.map(o => o.title)).size !== options.length) return { error: 'Pilihan harus berbeda.' }
-    groups.push({ label: clipText(labels[i], 80), options })
+    if (new Set(options.map(o => o.title)).size !== options.length) return { error: 'Ada pilihan yang isinya sama.' }
+    groups.push({ label: clipText(pair.label, 80), options })
   }
   return { kind: 'interview', groups, submit: clean(attrs.submit, 40) || 'Simpan keputusan' }
 }
 
 export function normalizeQuiz(attrs) {
-  const texts = split(attrs.questions, 1, 5, 400)
-  if (!texts) return { error: 'Belum ada soal yang bisa ditampilkan dari jawaban ini.' }
+  // Same rule as the interview card: a blank question leaves together with its own options, answer key
+  // and explanation, so the keys of the questions that stay still point at their own options.
+  const rawQuestions = typeof attrs.questions === 'string' ? attrs.questions.split('|') : []
+  const pairs = rawQuestions.map((q, index) => ({
+    q: q.trim(),
+    options: attrs[`q${index + 1}_options`],
+    answer: attrs[`q${index + 1}_answer`],
+    explain: attrs[`q${index + 1}_explain`],
+  })).filter(pair => pair.q)
+  if (!pairs.length) return { error: 'Belum ada soal yang bisa ditampilkan dari jawaban ini.' }
+  if (pairs.length > 5) return { error: 'Soal di kartu ini lebih dari lima.' }
   const questions = []
-  for (let i = 0; i < texts.length; i += 1) {
-    const options = split(attrs[`q${i + 1}_options`], 2, 4, 200)
-    const letter = clean(attrs[`q${i + 1}_answer`], 1).toUpperCase()
+  for (const pair of pairs) {
+    const options = split(pair.options, 2, 4, 200)
+    const letter = clean(pair.answer, 1).toUpperCase()
     const answer = 'ABCD'.indexOf(letter)
     if (!options || !letter || answer < 0 || answer >= options.length) return { error: 'Kunci jawaban kuis ini belum lengkap.' }
     if (new Set(options).size !== options.length) return { error: 'Ada pilihan yang isinya sama.' }
-    questions.push({ q: clipText(texts[i], 160), options: options.map(o => clipText(o, 80)), answer, explain: clean(attrs[`q${i + 1}_explain`], 180) })
+    questions.push({ q: clipText(pair.q, 160), options: options.map(o => clipText(o, 80)), answer, explain: clean(pair.explain, 180) })
   }
   return { kind: 'quiz', questions }
 }
-
-const clipText = (value, max) => (typeof value === 'string' && value.length > max ? value.slice(0, max - 1).trimEnd() + '\u2026' : value)
 
 export const formsCss = `
 .aero-int{border:1px solid color-mix(in srgb,currentColor 12%,transparent);border-radius:12px;padding:12px;margin:10px 18px 10px 0}
