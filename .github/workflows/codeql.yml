@@ -208,15 +208,21 @@ jobs:
           --category "$CATEGORY" --baseline-ref "$BASELINE"
 
   # The Rust scans for the two targets the bootstrap installer ships (the only legs that
-  # analyse #[cfg(windows)] / #[cfg(target_os = "macos")] code). This fork builds and scans
-  # Linux only, so they are off: the matrix entries stay here, unchanged, and a workflow_call
-  # input turns them on. Nothing else in the repo sets it; pass `non_linux_lanes: true` from
-  # a caller to run them, which is how to check the shipped targets after a Rust change.
+  # analyse #[cfg(windows)] / #[cfg(target_os = "macos")] code). Both run on the Linux
+  # runner: `Select the Rust target` hands the extractor
+  # CODEQL_EXTRACTOR_RUST_OPTION_CARGO_TARGET, so no macOS or Windows runner is involved.
+  #
+  # They run on every pull request and every push to main, not only on request. The
+  # code-scanning ruleset requires a result for every configuration present on the default
+  # branch, and `/language:rust-windows` and `/language:rust-macos` are two of them. While
+  # this job stayed gated, that rule waited for two results that never arrive and blocked
+  # every merge ("Code scanning is still expecting 2 results from CodeQL for <sha>"), which
+  # also kept auto-merge from firing. Measured before the gate went in: 6m47s (macos) and
+  # 9m37s (windows), in parallel with the other six legs.
   analyze-foreign-targets:
-    # Static on purpose: a matrix reference in `name` renders raw while the job is skipped,
-    # which is every run unless a caller passes non_linux_lanes.
+    # Static on purpose: a matrix reference in `name` renders raw while the job is skipped.
     name: Analyze (rust, shipped targets)
-    if: ${{ inputs.non_linux_lanes }}
+    if: ${{ inputs.non_linux_lanes || github.event_name == 'pull_request' || github.event_name == 'push' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
