@@ -12,7 +12,9 @@ import { expect, test } from '@playwright/test'
 
 import { composer, renderedTranscript, send, webappLaunchLink, withWebapp } from './harness'
 
-const MARKER = 'AEROCHOICE-1'
+// The scripted provider keys a turn on a marker shaped like U<n>-<slug>; anything else gets its
+// default 'ok' reply, which is exactly how the first run failed.
+const MARKER = 'U1-aerochoice'
 const DIRECTIVE =
   '::ui{version="1" id="e2e-choice" kind="choice" title="Makan malam ini buat acara apa?" options="Keluarga|Nongkrong bareng temen|Date" step="2" of="4"}'
 const ANSWER = 'Jawaban: Makan malam ini buat acara apa? - Nongkrong bareng temen'
