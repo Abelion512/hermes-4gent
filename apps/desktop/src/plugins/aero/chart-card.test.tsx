@@ -101,14 +101,13 @@ describe('chart card: it shows the numbers it was given', () => {
     expect(container.querySelector('b')).toBeNull()
   })
 
-  it('keeps the card surface even when it has to say the numbers are missing', () => {
+  it('draws no card at all when the numbers are missing', () => {
     const { container } = card({ version: '1', id: 'ch13', kind: 'chart', title: 'Pesanan per hari' })
-    expect(styleOf(container.firstElementChild)).toContain('var(--portal-surface-card-inline')
+    expect(container.firstElementChild).toBeNull()
   })
 
-  it('says in plain words when there is nothing to chart', () => {
+  it('draws nothing to chart when the answer carries no numbers', () => {
     const { container } = card({ version: '1', id: 'ch12', kind: 'chart', title: 'Pesanan per hari', labels: '', values: '' })
-    expect(container.textContent).toMatch(/belum ada angka|belum ada data/i)
-    expect(bars(container)).toHaveLength(0)
+    expect(container.firstElementChild).toBeNull()
   })
 })

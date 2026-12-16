@@ -52,10 +52,10 @@ describe('status card: the count leads, the trouble is listed', () => {
 })
 
 describe('status card: it reports what it was told', () => {
-  it('says there is nothing to check instead of showing a made-up row', () => {
-    const { container } = card({ version: '1', id: 's4', kind: 'status', title: 'Cek situs', items: '' })
-    expect(container.textContent).toMatch(/belum ada yang dicek/i)
-    expect(rows(container)).toHaveLength(0)
+  // The "Belum ada yang dicek" line is gone: an empty status answer draws no card at all.
+  it('draws no card at all when there is nothing to check', () => {
+    const { container } = card({ version: '1', id: 's0', kind: 'status', title: 'Cek situs', items: '' })
+    expect(container.firstElementChild).toBeNull()
   })
 
   it('keeps the order the answer sent', () => {

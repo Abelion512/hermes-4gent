@@ -109,10 +109,8 @@ describe('form card: it sends what was typed, under the right label', () => {
     expect(container.querySelector('b')).toBeNull()
   })
 
-  it('says in plain words when there is nothing to fill in', () => {
+  it('draws no card at all when there is nothing to fill in', () => {
     const { container } = card({ version: '1', id: 'fm9', kind: 'form', title: 'Data pengiriman', fields: '' })
-    expect(container.textContent).toMatch(/belum ada isian/i)
-    expect(inputs(container)).toHaveLength(0)
-    expect(container.querySelector('button')).toBeNull()
+    expect(container.firstElementChild).toBeNull()
   })
 })
