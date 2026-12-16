@@ -10,12 +10,6 @@ const CHILD_TIMEOUT_MS = 30_000
 
 test('Windows packaged-update helper contracts run in the ordinary JS lane', async () => {
   const suite = fileURLToPath(new URL('../tests/install/e2e-assets/windows-bundled-helpers.test.mjs', import.meta.url))
-<<<<<<< HEAD
-  const output = execFileSync(process.execPath, ['--test', suite], { encoding: 'utf8', timeout: 30_000 })
-  expect(output).toMatch(/(?:fail 0|# fail 0)/)
-}, 30_000)
-=======
   const { stdout } = await promisify(execFile)(process.execPath, ['--test', suite], { encoding: 'utf8', timeout: CHILD_TIMEOUT_MS })
   expect(stdout).toMatch(/(?:fail 0|# fail 0)/)
 }, CHILD_TIMEOUT_MS + 10_000)
->>>>>>> upstream-main

@@ -115,13 +115,9 @@ def main_checkout(root: str, *, folders: Iterable[str] = ()) -> str:
         common_dir = (git_dir / common).resolve()
     except (OSError, ValueError, RuntimeError):
         return root
-<<<<<<< HEAD
-    common_dir = Path(common) if os.path.isabs(common) else (git_dir / common).resolve()  # NOSONAR -- reads the user's own repo commondir; result accepted only when named .git (below)
-=======
     registered = _registered_checkout(common_dir, folders)
     if registered:
         return registered
->>>>>>> upstream-main
     return str(common_dir.parent) if common_dir.name == ".git" else root
 
 

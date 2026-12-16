@@ -98,14 +98,10 @@ async def resolve_image_source(
                 break
     if host_target is not None and host_target.is_file():
         _guard_credential_read(host_target, s)
-<<<<<<< HEAD
-        data = await asyncio.to_thread(_read_host_bounded, host_target, s)
-=======
         # Videos are never downscaled and video_analyze refuses over 50 MB of base64, so the
         # larger host budget only helps images; videos keep the ingest cap and fail at the stat.
         cap = max_host_bytes or (_MAX_HOST_READ_BYTES if "image" in permitted else _MAX_INGEST_BYTES)
         data = await asyncio.to_thread(_read_host_bytes_bounded, host_target, s, cap)
->>>>>>> upstream-main
         return _finalize(data, "", "file", s, permitted)
     if _is_local_terminal_backend():
         # Any path was host-readable, so a miss means the file doesn't exist.
@@ -124,28 +120,25 @@ def _cached_image_candidates(name: str) -> list[Path]:
     return out
 
 
-def _read_host_bounded(target: Path, src: str) -> bytes:
-    """Read a host file without exceeding _MAX_HOST_READ_BYTES: refuse on stat before opening, and
-    still cap the read when stat under-reports (procfs-style files). Small files are read with a
-    request sized to the file, not to the cap."""
-    cap = _MAX_HOST_READ_BYTES
-    size = max(int(target.stat().st_size or 0), 0)
+def _read_host_bytes_bounded(path: Path, src: str, cap: int) -> bytes:
+    """Read a host file with ``cap`` enforced DURING the read. ``read_bytes()`` buffered the whole
+    file before ``_finalize`` checked its size. ``read(n)`` preallocates n bytes, so the first read
+    asks for the stat'd size (not the cap); when ``st_size`` under-reports (procfs-style files) the
+    rest streams in chunks and stops past ``cap``. The honest-size check reads nothing at all."""
+    size = path.stat().st_size
     if size > cap:
         raise SourceTooLarge("media exceeds size limit", src=src, origin="file")
-    chunks: list[bytes] = []
-    total = 0
-    want = min(size + 1, cap + 1)
-    with target.open("rb") as fh:
-        while True:
-            chunk = fh.read(want)
-            chunks.append(chunk)
-            total += len(chunk)
+    with path.open("rb") as fh:
+        data = fh.read(size + 1)
+        if len(data) > size:
+            parts, total = [data], len(data)
+            while total <= cap and (chunk := fh.read(_HOST_READ_CHUNK)):
+                parts.append(chunk)
+                total += len(chunk)
             if total > cap:
                 raise SourceTooLarge("media exceeds size limit", src=src, origin="file")
-            if len(chunk) < want:
-                break
-            want = min(_HOST_READ_CHUNK, cap + 1 - total)
-    return b"".join(chunks)
+            data = b"".join(parts)
+    return data
 
 
 def _guard_credential_read(host_target: Path, src: str) -> None:

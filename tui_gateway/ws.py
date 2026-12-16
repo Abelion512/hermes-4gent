@@ -238,23 +238,19 @@ class WSTransport:
         except RuntimeError:
             return False
 
-<<<<<<< HEAD
-    def write(self, obj: dict) -> bool:
-        return self._write(obj, wait=True)
+    @accepts_encoded
+    def write(self, obj: dict, *, encoded: str | None = None) -> bool:
+        return self._write(obj, wait=True, encoded=encoded)
 
-    def write_nowait(self, obj: dict) -> bool:
+    def write_nowait(self, obj: dict, *, encoded: str | None = None) -> bool:
         """``write`` without waiting for the loop to put the frame on the wire.
 
         For fan-out broadcasters — the change watcher sends every global event to every peer from
         its own thread — where one slow client must not hold the next event back for the others.
         The frame is queued exactly as ``write`` queues it; only the ``fut.result`` wait is skipped."""
-        return self._write(obj, wait=False)
+        return self._write(obj, wait=False, encoded=encoded)
 
-    def _write(self, obj: dict, *, wait: bool) -> bool:
-=======
-    @accepts_encoded
-    def write(self, obj: dict, *, encoded: str | None = None) -> bool:
->>>>>>> upstream-main
+    def _write(self, obj: dict, *, wait: bool, encoded: str | None = None) -> bool:
         if self._closed:
             return False
         line = encoded or serialize_frame(obj, self._peer, _log)

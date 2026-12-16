@@ -55,11 +55,8 @@ from agent.reasoning_summaries import (append_streamed_reasoning_detail, redact_
 from agent.local_prompt_progress import prompt_progress, with_prompt_progress
 from agent.repetition_guard import RunawayStreamWatch, is_repetition_dominated
 from agent.stream_single_writer import claim_stream_writer, stream_writer_is_current
-<<<<<<< HEAD
 from agent.text_tool_fallback import needs_text_fallback, text_only_messages
-=======
 from agent.stream_diag import api_timed_open, api_timing_mark, note_first_output, note_refusal
->>>>>>> upstream-main
 from terminal_backends.lifecycle import is_persistent_env
 from utils import base_url_host_matches, base_url_hostname, env_float, env_int
 from session_rules.turns import _IMAGE_PART_TYPES

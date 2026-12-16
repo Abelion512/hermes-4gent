@@ -329,11 +329,8 @@ def _iter_content_parts(content: list) -> Iterator[tuple[str, Any]]:
                 yield "image", part
             elif ptype in _AUDIO_PART_TYPES:
                 yield "audio", part
-<<<<<<< HEAD
-=======
             elif ptype == "input_video_reference":
                 yield "video_ref", part
->>>>>>> upstream-main
 
 
 def _input_image_part(part: dict[str, Any], role: str = "user", *, keep_empty_url: bool) -> Optional[dict[str, Any]]:
@@ -417,13 +414,10 @@ def _input_audio_part(part: dict[str, Any], role: str = "user") -> dict[str, Any
     return wire if wire is not None else {"type": _text_type_for(role), "text": f"[audio omitted: {reason}]"}
 
 
-<<<<<<< HEAD
-=======
 def _video_reference_part(part: dict[str, Any]) -> dict[str, Any]:
     return {"type": "input_video_reference", "execution": "client", "video_id": str(part.get("video_id") or "")}
 
 
->>>>>>> upstream-main
 def _chat_content_to_responses_parts(content: Any, *, role: str = "user") -> list[dict[str, Any]]:
     """Chat-style multimodal content → Responses API input parts ([] if not a list). Text is
     ``input_text`` (user) / ``output_text`` (assistant) — the API rejects the wrong type per role;
@@ -441,12 +435,9 @@ def _chat_content_to_responses_parts(content: Any, *, role: str = "user") -> lis
             converted.append({"type": text_type, "text": payload})
         elif kind == "audio":
             converted.append(_input_audio_part(payload, role))
-<<<<<<< HEAD
-=======
         elif kind == "video_ref":
             if role == "user":  # only the client video_read route emits these (agent.transports.video_read)
                 converted.append(_video_reference_part(payload))
->>>>>>> upstream-main
         elif (part := _input_image_part(payload, role, keep_empty_url=False)) is not None:
             converted.append(part)
     return converted
@@ -778,14 +769,10 @@ def _tool_output_items(
         return [output_item(video_calls[call_id], wire_call_id, tool_content)]
     # ``output`` may be a string or an ``input_text``/``input_image``/``input_audio`` array.
     is_parts = isinstance(tool_content, list)
-<<<<<<< HEAD
-    output_value: Any = (_chat_content_to_responses_parts(tool_content, role="tool") or "") if is_parts else str(tool_content or "")
-=======
     parts_role = "user" if tool_audio else "tool"
     output_value: Any = (
         (_chat_content_to_responses_parts(tool_content, role=parts_role) or "") if is_parts else str(tool_content or "")
     )
->>>>>>> upstream-main
     wire_call_id = wire_ids.for_output(call_id) if wire_ids else _clamp_responses_call_id(call_id)
     return [{"type": "function_call_output", "call_id": wire_call_id, "output": output_value}]
 
