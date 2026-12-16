@@ -30,6 +30,8 @@ test('the choice card reads at a glance and its answer reaches the chat', async 
     try {
       const page = await context.newPage()
       await page.goto(webappLaunchLink(sandbox))
+      // A click that cannot be honoured must fail with the element it wanted, not run the test out of time.
+      page.setDefaultTimeout(30_000)
       await expect(composer(page)).toBeVisible({ timeout: 120_000 })
 
       await send(page, `${MARKER} tolong tampilkan kartu pilihan`)
@@ -102,7 +104,8 @@ test('the choice card reads at a glance and its answer reaches the chat', async 
         contentType: 'image/png'
       })
 
-      await card.getByRole('button', { name: 'Kirim jawaban' }).click()
+      // The submit button is the card's, not the option fieldset's: the fieldset holds only the options.
+      await page.getByRole('button', { name: 'Kirim jawaban' }).click()
       await expect
         .poll(async () => (await renderedTranscript(page)).fullText, { timeout: 60_000 })
         .toContain(ANSWER)

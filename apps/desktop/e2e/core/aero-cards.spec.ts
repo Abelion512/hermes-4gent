@@ -57,6 +57,8 @@ async function cardJourney(
     try {
       const page = await context.newPage()
       await page.goto(webappLaunchLink(sandbox))
+      // A click that cannot be honoured must fail with the element it wanted, not run the test out of time.
+      page.setDefaultTimeout(30_000)
       await expect(composer(page)).toBeVisible({ timeout: 120_000 })
 
       await send(page, `${marker} tolong tampilkan kartunya`)
@@ -69,14 +71,16 @@ async function cardJourney(
       const transcript = (await renderedTranscript(page)).fullText
       console.log('TRANSCRIPT >>>', transcript.slice(0, 1500))
 
-      const shells = page.locator(CARD_SHELL)
-      if ((await shells.count()) === 0) {
+      // The reply arrives a moment before the card mounts, so give the card its own deadline and keep
+      // what the page actually said when it never comes.
+      const card = page.locator(CARD_SHELL).first()
+      try {
+        await expect(card).toBeVisible({ timeout: 60_000 })
+      } catch (error) {
         console.log('NO CARD IN DOM >>>', (await page.locator('body').innerText()).slice(0, 3000))
         await shot(page, testInfo, `no-card-${label}`)
+        throw error
       }
-
-      const card = shells.first()
-      await expect(card).toBeVisible({ timeout: 60_000 })
 
       await body(card, page)
     } finally {
