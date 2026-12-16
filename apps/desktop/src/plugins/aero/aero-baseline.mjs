@@ -47,7 +47,7 @@ export const catalog = Object.freeze({
 })
 const KINDS = new Set(Object.keys(catalog))
 // The kinds that carry the card surface. The rest keep the transparent shell until their own pass lands.
-const SURFACE_KINDS = new Set(['choice', 'status', 'table', 'wizard'])
+const SURFACE_KINDS = new Set(['choice', 'status', 'table', 'wizard', 'trace', 'compare', 'form'])
 
 // Normalize the new data-rich cards into a small typed representation first.
 // Legacy five-kind inputs retain their established caps and behavior.
@@ -867,37 +867,59 @@ function Card({ attrs, streaming, sessionId, storage }) {
     const left = items(attrs.left, 6)
     const right = items(attrs.right, 6)
     const pick = text(attrs.pick, 6) === 'right' ? 1 : 0
-    children.push(
-      jsxs('div', {
-        key: 'cmp',
-        style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', gap: 12, marginTop: 10 },
-        children: [left, right].map((col, ci) =>
-          jsxs('div', {
-            key: `c${ci}`,
-            style: {
-              border: '1px solid var(--ui-stroke-secondary, var(--border))',
-              borderRadius: 8,
-              padding: 10,
-              outline: ci === pick ? '1px solid var(--ui-accent, var(--accent))' : 'none',
-            },
-            children: [
-              jsx('div', { style: { ...muted, marginBottom: 6 }, children: ci === 0 ? 'A' : 'B' }),
-              ...col.map((value, index) =>
-                jsx('div', {
-                  key: `v${index}`,
-                  style: { padding: '5px 0', borderTop: '1px solid var(--ui-stroke-secondary, var(--border))' },
-                  children: value,
-                })
-              ),
-            ],
-          })
-        ),
-      })
-    )
+    const shortSide = left.length < 2 ? 0 : right.length < 2 ? 1 : -1
+    if (shortSide !== -1) {
+      // Two rows is the least that is still a comparison. Say which side is short instead of drawing
+      // two columns that quietly compare nothing.
+      const name = shortSide === 0 ? 'A' : 'B'
+      const have = shortSide === 0 ? left.length : right.length
+      children.push(jsx('div', { key: 'cmp-short', role: 'status', style: muted, children: `Perbandingan butuh minimal 2 baris di tiap sisi. Sisi ${name} baru punya ${have}.` }))
+    } else {
+      // One grid, so row i on the left sits on the same line as row i on the right. A side that ran out
+      // of rows keeps its place and says so; it is never a blank that reads as zero.
+      const depth = Math.max(left.length, right.length)
+      const cell = (col, index, sideName) =>
+        jsx('div', {
+          key: `${sideName}${index}`,
+          'data-side': sideName,
+          'data-row': String(index),
+          style: {
+            padding: '6px 0',
+            borderTop: '1px solid var(--ui-stroke-secondary, var(--border))',
+            color: col[index] ? undefined : 'var(--ui-text-tertiary, var(--muted-foreground))',
+          },
+          children: col[index] || 'tidak ada data',
+        })
+      const head = (ci) =>
+        jsxs('div', {
+          key: `h${ci}`,
+          'data-side': ci === 0 ? 'left' : 'right',
+          style: { ...muted, display: 'flex', alignItems: 'center', gap: 6, paddingBottom: 6 },
+          children: [
+            jsx('span', { key: 'n', children: ci === 0 ? 'A' : 'B' }),
+            ci === pick
+              ? jsx('span', { key: 'p', style: { padding: '2px 8px', borderRadius: 999, border: '1px solid var(--ui-accent, var(--accent))', color: 'var(--ui-accent, var(--accent))', fontSize: 11, fontWeight: 600 }, children: 'dipilih' })
+              : null,
+          ],
+        })
+      children.push(
+        jsxs('div', {
+          key: 'cmp',
+          style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', columnGap: 12, marginTop: 10 },
+          children: [
+            head(0),
+            head(1),
+            ...Array.from({ length: depth }, (_, index) => [cell(left, index, 'left'), cell(right, index, 'right')]).flat(),
+          ],
+        })
+      )
+    }
   } else if (kind === 'form') {
     const fields = items(attrs.fields, 6)
     const submit = text(attrs.submit, 40) || 'Kirim'
-    fields.forEach((field, index) =>
+    // A form with no fields asks nothing. Say that in words instead of leaving a lone button.
+    if (!fields.length) children.push(jsx('div', { key: 'form-empty', role: 'status', style: muted, children: 'Belum ada isian yang bisa diisi di form ini, jadi belum bisa dikirim.' }))
+    else fields.forEach((field, index) =>
       children.push(
         jsxs('label', {
         key: `f${index}`,
@@ -928,7 +950,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
       })
       )
     )
-    children.push(
+    if (fields.length) children.push(
       jsx('button', {
         key: 'submit',
         type: 'button',
@@ -943,19 +965,22 @@ function Card({ attrs, streaming, sessionId, storage }) {
       })
     )
   } else if (kind === 'trace') {
-    const traceChildren = [
-      jsx('summary', { key: 'sum', children: `Kenapa - ${rows.length} node` }),
-      jsxs('div', {
-        key: 'nodes',
-        style: { borderLeft: '1px solid var(--ui-stroke-secondary, var(--border))', paddingLeft: 14, marginTop: 8 },
-        children: rows.map((row, index) =>
-          jsx('div', { key: `t${index}`, style: { marginBottom: 7 }, children: `${index + 1}. ${row}` })
-        ),
-      }),
-    ]
-    children.push(
-      jsx('details', { key: 'trace', style: { marginTop: 10, ...muted }, children: traceChildren })
-    )
+    if (!rows.length) {
+      children.push(jsx('div', { key: 'trace-empty', role: 'status', style: muted, children: 'Belum ada langkah yang bisa ditampilkan. Jawaban ini tidak menyebut langkah kerja apa pun.' }))
+    } else {
+      children.push(
+        jsx('details', { key: 'trace', style: { marginTop: 10, ...muted }, children: [
+          jsx('summary', { key: 'sum', children: `Kenapa: ${rows.length} langkah` }),
+          jsxs('div', {
+            key: 'nodes',
+            style: { borderLeft: '1px solid var(--ui-stroke-secondary, var(--border))', paddingLeft: 14, marginTop: 8 },
+            children: rows.map((row, index) =>
+              jsx('div', { key: `t${index}`, 'data-step': String(index), style: { marginBottom: 7 }, children: `${index + 1}. ${row}` })
+            ),
+          }),
+        ] })
+      )
+    }
   }
 
   const learningProps = { model, owner, title, button, line, muted, optionRow, attrs, choiceName, selection, setSelection, note, setNote, setError, sentSig, setSentSig, stage, setStage, table, setTable, mapStatic, setMapStatic }
