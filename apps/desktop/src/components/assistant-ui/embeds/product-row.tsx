@@ -3,7 +3,7 @@
 import { type CSSProperties, type FocusEvent, type RefObject, useEffect, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogTitle, preventCloseButtonAutoFocus } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { useI18n } from '@/i18n'
 import { ExternalLink } from '@/lib/external-link'
 import { type Listing } from '@/lib/listing-embed'
@@ -163,9 +163,7 @@ function ProductCard({ listing, onOpen }: { listing: Listing; onOpen: (element: 
         type="button"
       >
         <span className={cn(TEXT_CLASS, 'block truncate font-medium text-foreground')}>{listing.address}</span>
-        {listing.price && (
-          <span className={cn(TEXT_CLASS, 'block tabular-nums text-foreground')}>{listing.price}</span>
-        )}
+        {listing.price && <span className={cn(TEXT_CLASS, 'block tabular-nums text-foreground')}>{listing.price}</span>}
         {spec && <span className={cn(META_CLASS, 'block truncate text-muted-foreground')}>{spec}</span>}
       </button>
 
@@ -174,13 +172,7 @@ function ProductCard({ listing, onOpen }: { listing: Listing; onOpen: (element: 
   )
 }
 
-function ProductDetail({
-  listing,
-  returnFocusTo
-}: {
-  listing: Listing
-  returnFocusTo: RefObject<HTMLElement | null>
-}) {
+function ProductDetail({ listing, returnFocusTo }: { listing: Listing; returnFocusTo: RefObject<HTMLElement | null> }) {
   const { t } = useI18n()
   const [broken, setBroken] = useState<string[]>([])
   const [viewAt, setViewAt] = useState<number | null>(null)
@@ -197,7 +189,13 @@ function ProductDetail({
         event.preventDefault()
         returnFocusTo.current?.focus()
       }}
-      onOpenAutoFocus={live.length === 0 ? preventCloseButtonAutoFocus : undefined}
+      onOpenAutoFocus={event => {
+        // Keep page keys in the modal even when there is no photo button to focus.
+        if (live.length === 0 && event.target instanceof HTMLElement) {
+          event.preventDefault()
+          event.target.focus({ preventScroll: true })
+        }
+      }}
       overlayClassName="backdrop-blur-md"
     >
       {live.length > 0 && (
@@ -248,15 +246,15 @@ function ProductDetail({
           <DialogTitle>{listing.address}</DialogTitle>
           {listing.price && <span className={cn(TEXT_CLASS, 'font-medium tabular-nums')}>{listing.price}</span>}
         </span>
-  
+
         {spec ? (
           <DialogDescription className={cn(META_CLASS, 'tabular-nums')}>{spec}</DialogDescription>
         ) : (
           <DialogDescription className="sr-only">{listing.address}</DialogDescription>
         )}
-  
+
         {listing.note && <span className={cn(TEXT_CLASS, 'leading-relaxed text-foreground/80')}>{listing.note}</span>}
-  
+
         {listing.pros.length > 0 && (
           <ul className={cn(TEXT_CLASS, 'list-disc space-y-0.5 pl-5 text-foreground/80')}>
             {listing.pros.map(pro => (
@@ -264,11 +262,11 @@ function ProductDetail({
             ))}
           </ul>
         )}
-  
+
         {listing.catches.length > 0 && (
           <span className={cn(META_CLASS, 'text-muted-foreground')}>{listing.catches.join(' · ')}</span>
         )}
-  
+
         {listing.links.length > 0 && (
           <span className={cn(META_CLASS, 'flex flex-wrap gap-x-3 gap-y-1')}>
             {listing.links.map(link => (
@@ -277,10 +275,7 @@ function ProductDetail({
                  * the unlayered .ref fallback paints it --dt-primary and beats
                  * any layered Tailwind override (same fight as codicon.css),
                  * so the neutral tone goes inline, the one thing that wins. */}
-                <ExternalLink
-                  href={link.url}
-                  style={{ '--ref-color': 'var(--ui-text-secondary)' } as CSSProperties}
-                >
+                <ExternalLink href={link.url} style={{ '--ref-color': 'var(--ui-text-secondary)' } as CSSProperties}>
                   {link.label}
                 </ExternalLink>
               </Button>
