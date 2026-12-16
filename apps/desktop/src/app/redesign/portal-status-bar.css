@@ -152,19 +152,22 @@
 :root[data-shell='portal'] [data-slot='portal-status-bar'] [data-slot='hermes-status-strip'] {
   display: flex;
   flex: none;
+  flex-wrap: nowrap;
   height: 100%;
   align-items: center;
   gap: var(--portal-status-bar-gap);
+  /* The component carries the standalone line's px-3 pb-1; on the bar the chips own that spacing. */
+  padding: 0;
 }
 
-:root[data-shell='portal'] [data-slot='portal-status-bar-readout'] {
+:root[data-shell='portal'] [data-slot='portal-status-bar'] [data-slot='portal-status-bar-readout'] {
   display: flex;
   flex: none;
   height: 100%;
   border-radius: var(--portal-radius-surface);
 }
 
-:root[data-shell='portal'] [data-slot='portal-status-bar-readout'] > * {
+:root[data-shell='portal'] [data-slot='portal-status-bar'] [data-slot='portal-status-bar-readout'] > * {
   display: flex;
   flex: none;
   height: 100%;
@@ -196,22 +199,16 @@
   }
 }
 
-@media (max-width: 767.98px) {
-  :root[data-shell='portal'] [data-slot='portal-status-bar'] [data-strip-item='ram'] {
-    display: none;
-  }
-}
-
 /* A chip that has to give way truncates inside its own box: the box shrinks, the label ends in an
    ellipsis, and nothing paints over the chip beside it. Without this the workspace chip's text kept
    its full width while its box shrank, so it ran under Smart and the row read "p Smart". */
 :root[data-shell='portal'] [data-slot='portal-status-bar-chip'],
-:root[data-shell='portal'] [data-slot='portal-status-bar-readout'] {
+:root[data-shell='portal'] [data-slot='portal-status-bar'] [data-slot='portal-status-bar-readout'] {
   overflow: hidden;
 }
 
 :root[data-shell='portal'] [data-slot='portal-status-bar-chip'] > *,
-:root[data-shell='portal'] [data-slot='portal-status-bar-readout'] > * {
+:root[data-shell='portal'] [data-slot='portal-status-bar'] [data-slot='portal-status-bar-readout'] > * {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
