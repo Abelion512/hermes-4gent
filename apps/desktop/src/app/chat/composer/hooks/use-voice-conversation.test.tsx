@@ -1,4 +1,5 @@
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, renderHook, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { endAudibleSpeech, markSpeechAudible } from '@/lib/voice-audible-speech'
@@ -6,6 +7,9 @@ import type { BargeMonitorCallbacks } from '@/lib/voice-barge-in'
 import { $voicePlayback } from '@/store/voice-playback'
 import { $autoSpeakReplies, $bargeInEnabled } from '@/store/voice-prefs'
 import { $voiceSpeechFailure } from '@/store/voice-speech-failure'
+
+import { ComposerScopeProvider, MAIN_COMPOSER_SCOPE } from '../scope'
+import { VoiceSpeechFailureNotice } from '../voice-speech-failure-notice'
 
 import type { MicRecording } from './use-mic-recorder'
 import { useVoiceConversation } from './use-voice-conversation'
@@ -82,8 +86,10 @@ vi.mock('./use-mic-recorder', async () => ({
 vi.mock('@/i18n', () => ({
   useI18n: () => ({
     t: {
+      composer: { voiceSettings: 'Voice settings' },
       notifications: {
         voice: {
+          speechUnavailable: 'No voice',
           configureSpeechToText: 'configure STT',
           couldNotStartSession: 'could not start',
           microphoneFailed: 'mic failed',
@@ -672,10 +678,9 @@ describe('useVoiceConversation TTS echo guard (#126708)', () => {
     await waitFor(() => expect(onTranscribeAudio).toHaveBeenCalledTimes(2))
 
     if (audioPlayed) {
-      // resumeListening settles the loop at `idle` (the drive effect stays in the
-      // generation phase while the reply turn is still awaited), so this is the
-      // specific post-drop state — not merely "anything but speaking".
-      await waitFor(() => expect(hook.result.current.status).toBe('idle'))
+      // The dropped echo resumes the loop: `idle` for one render, then the mic re-arms
+      // (`listening`). Polling for the transient `idle` alone races the re-arm.
+      await waitFor(() => expect(['idle', 'listening']).toContain(hook.result.current.status))
       expect(onSubmit).not.toHaveBeenCalledWith(echo)
     } else {
       await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(echo))
@@ -858,6 +863,52 @@ describe('useVoiceConversation honors the read-aloud toggle (#44263)', () => {
     // The mocked stream session resolves null, so the loop falls back to
     // per-sentence playback — that too is TTS for the reply.
     await waitFor(() => expect(playSpeechTextMock).toHaveBeenCalled())
+  })
+
+  it('opens Voice settings on the calling tile’s connection and profile', async () => {
+    const scope = { ...MAIN_COMPOSER_SCOPE, connectionId: 'bot-host', profile: 'research' }
+    voiceConfig.value = { stt: { mode: 'relay' }, tts: { mode: 'relay', available: false } }
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+
+    try {
+      const { result } = renderHook(
+        () => ({
+          location: useLocation(),
+          call: useVoiceConversation({
+            busy: false,
+            consumePendingResponse: vi.fn(),
+            enabled: true,
+            onSubmit: vi.fn(),
+            onTranscribeAudio: vi.fn(),
+            pendingResponse: () => null
+          })
+        }),
+        {
+          wrapper: ({ children }) => (
+            <MemoryRouter initialEntries={['/chat']}>
+              <ComposerScopeProvider value={scope}>
+                {children}
+                <VoiceSpeechFailureNotice />
+              </ComposerScopeProvider>
+            </MemoryRouter>
+          )
+        }
+      )
+
+      await act(async () => {
+        await result.current.call.start()
+      })
+      fireEvent.click(await screen.findByRole('button', { name: 'Voice settings' }))
+      expect(result.current.location.pathname).toBe('/settings')
+      expect(Object.fromEntries(new URLSearchParams(result.current.location.search))).toMatchObject({
+        tab: 'config:voice',
+        connection: scope.connectionId,
+        agentProfile: scope.profile
+      })
+    } finally {
+      voiceConfig.value = null
+      $voiceSpeechFailure.set(null)
+    }
   })
 
   it('says at call start that the agent has no voice, and answers in text without trying TTS', async () => {
