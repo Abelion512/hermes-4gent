@@ -5,7 +5,7 @@ import type * as React from 'react'
 import { memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router'
 
-import { useStatusBarHostsReadouts } from '@/app/redesign/status-bar-presence'
+import { ChatMachineReadouts } from '@/app/chat/machine-readouts'
 import type { SubmitTextOptions } from '@/app/session/hooks/use-prompt-actions/utils'
 import { sessionShouldHaveTranscript } from '@/app/session/hooks/use-session-actions/utils'
 import { Thread } from '@/components/assistant-ui/thread'
@@ -14,7 +14,6 @@ import { TranscriptWindowProvider } from '@/components/assistant-ui/thread/trans
 import { FreePlanLimitProvider, useFreePlanLimitOwner } from '@/components/assistant-ui/thread/use-free-plan-limit'
 import { Backdrop } from '@/components/Backdrop'
 import { ChatIdentityChip } from '@/components/chat-identity-chip'
-import { HermesStatusStrip } from '@/components/hermes-status-strip'
 import { useSetupChatView } from '@/components/onboarding/first-run/assembly'
 import { IntroCopy } from '@/components/onboarding/first-run/intro-copy'
 import { usePaneGroup, usePaneVisible } from '@/components/pane-shell/pane-visibility'
@@ -562,11 +561,6 @@ const ChatViewContent = memo(function ChatViewContent({
   const sessions = useStore($sessions)
   const resumeExhaustedSessionId = useStore($resumeExhaustedSessionId)
 
-  // The machine readouts live on the status bar's row wherever that bar is on screen; this column
-  // keeps them only where it is not (classic shell, Simple mode, compact widths), so they are never
-  // drawn twice and never polled twice.
-  const statusBarHostsReadouts = useStatusBarHostsReadouts()
-
   // Durable composer/queue scope (lineage root) so auto-compression tip rotation
   // does not wipe an in-progress draft or orphan /queue entries. For the
   // primary view, the route is authoritative over the store selection — the
@@ -818,7 +812,7 @@ const ChatViewContent = memo(function ChatViewContent({
               />
             </Suspense>
           </FloatingComposerSurface>
-          {!statusBarHostsReadouts && <HermesStatusStrip />}</>)}
+          <ChatMachineReadouts /></>)}
       </ChatRuntimeBoundary>
     </div>
   )
