@@ -158,7 +158,7 @@ def _drive_loop(agent, resolver):
             _preflight_compression_blocked, _last_preflight_pressure, None)
 
     state = _LoopState(
-        user_message="hi", system_message=None, moa_config=None,
+        user_message="hi", system_message=None,
         original_user_message="hi", conversation_history=[], effective_task_id="t",
         turn_id="turn", _should_review_memory=False, _plugin_user_context=None,
         _ext_prefetch_cache={}, messages=[{"role": "user", "content": "hi"}],
