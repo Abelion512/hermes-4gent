@@ -2,20 +2,6 @@ import { SemVer, eq as semverEq, gt as semverGt, parse as semverParse } from 'se
 
 const CANARY_STAMP_RE = /^\d{8}T\d{6}Z$/
 
-/**
- * Canonical string form of a version, build metadata included. Callers can hand us a `SemVer` that
- * belongs to a different semver copy (electron-updater pins its own `~7.7.3` while this package
- * declares `7.8.6`), and every semver function rejects an object that is not an instance of its own
- * class, so versions are normalized to strings before they reach one.
- */
-function versionString(version: string | SemVer): string {
-  if (typeof version === 'string') {
-    return version
-  }
-
-  return version.build.length > 0 ? `${version.version}+${version.build.join('.')}` : version.version
-}
-
 type SemVerConstructor = new (version: string) => SemVer
 
 /** True for a real `SemVer` instance, whatever semver copy produced it. */
@@ -26,6 +12,25 @@ function isSemVerInstance(version: unknown): version is SemVer {
     typeof (version as { version?: unknown }).version === 'string' &&
     Array.isArray((version as { build?: unknown }).build)
   )
+}
+
+/**
+ * Canonical string form of a version, build metadata included. Callers can hand us a `SemVer` that
+ * belongs to a different semver copy (electron-updater pins its own `~7.7.3` while this package
+ * declares `7.8.6`), and every semver function rejects an object that is not an instance of its own
+ * class, so versions are normalized to strings before they reach one. A value that is not a version
+ * becomes the empty string, which every caller then treats as unparseable.
+ */
+function versionString(version: string | SemVer): string {
+  if (typeof version === 'string') {
+    return version
+  }
+
+  if (!isSemVerInstance(version)) {
+    return ''
+  }
+
+  return version.build.length > 0 ? `${version.version}+${version.build.join('.')}` : version.version
 }
 
 /**
