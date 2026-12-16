@@ -3,6 +3,20 @@ import { useStore } from '@nanostores/react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 
+import {
+  catalogIdIndex,
+  catalogPending,
+  catalogProviders,
+  catalogStale,
+  customCandidateFor,
+  displayDropsId,
+  parseModelSearch,
+  providerCheckState,
+  providerSetupKind,
+  providerWarning,
+  queryFlags,
+  rankFamilies
+} from '@/components/model-visibility-dialog/search'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -17,17 +31,16 @@ import { RowButton } from '@/components/ui/row-button'
 import { SearchField } from '@/components/ui/search-field'
 import { Switch } from '@/components/ui/switch'
 import type { HermesGateway } from '@/hermes'
-import { useI18n } from '@/i18n'
+import { type Translations, useI18n } from '@/i18n'
 import { Plus, X } from '@/lib/icons'
 import { catalogProviderMatches, modelOptionsQueryKey, requestModelOptions } from '@/lib/model-options'
-import { displayModelName, modelDisplayParts } from '@/lib/model-status-label'
-import { normalize, searchFold } from '@/lib/text'
+import { modelDisplayParts } from '@/lib/model-status-label'
 import { cn } from '@/lib/utils'
 import { confirm } from '@/store/confirm'
 import {
   $customModels,
   addCustomModel,
-  customModelCandidate,
+  type CustomModel,
   isCustomModel,
   removeCustomModel,
   resetModelVisibilityKeepingCustoms,
@@ -39,6 +52,7 @@ import {
   collapseModelFamilies,
   effectiveVisibleKeys,
   familyModelIds,
+  type ModelFamily,
   modelVisibilityKey,
   seedKnownModels,
   setProviderVisibility,
@@ -54,77 +68,6 @@ import { knownOwnerForSession, requestForOwnedSession } from '@/store/session-st
 /** Rows older than this may be behind the gateway (the dropdown's Refresh models row is the
  *  one control that re-asks it); the dialog only says how old they are. */
 const STALE_AFTER_MS = 15 * 60 * 1000
-
-/** The gateway's `warning` is free text written for a human. Only a line that tells
- *  the user to do something earns space under the provider: a missing key, a sign-in
- *  it needs, an exhausted quota. Product announcements ("free plan: paid models
- *  unlock with a subscription") ask for nothing, so they are dropped, and a provider
- *  whose warnings are all announcements shows none. */
-const ACTIONABLE_WARNING =
-  /\b(api[ _-]?key|access key|paste|sign[ -]?in|log[ -]?in|re-?auth\w*|authenticate|credential\w*|quota|rate[ -]?limit|exhaust\w*|expired?|top[ -]?up|out of credit\w*|add (?:your|a) key|set (?:the|your) \w+)\b/i
-
-/** An env var the user can paste (`NOUS_API_KEY`). Case-sensitive on purpose: with
- *  `/i` every capitalized word would qualify and a plain announcement would pass. */
-const ENV_VAR_NAME = /\b[A-Z][A-Z0-9]*_[A-Z0-9_]+\b/
-
-export function providerWarning(provider: { warning?: null | string }): null | string {
-  const warning = provider.warning?.trim()
-
-  if (!warning) {
-    return null
-  }
-
-  return ACTIONABLE_WARNING.test(warning) || ENV_VAR_NAME.test(warning) ? warning : null
-}
-
-export type ProviderSetupKind = 'needsSetup' | 'needsSignIn'
-
-/** What a provider header says at most: two words, no sentence. The method comes
- *  from the gateway's own `auth_type` (an `oauth_*` provider is signed in, not keyed),
- *  never from guessing at prose; the gateway's `warning` sentence moves into the
- *  status tooltip. Wording is the settings vocabulary the toolset rows already use
- *  (`t.settings.toolsets.needsSignIn` / `needsSetup`), not a second set of terms. */
-export function providerSetupKind(provider: {
-  auth_type?: null | string
-  authenticated?: boolean | null
-  warning?: null | string
-}): null | ProviderSetupKind {
-  if (provider.authenticated !== false && !providerWarning(provider)) {
-    return null
-  }
-
-  return (provider.auth_type ?? '').toLowerCase().startsWith('oauth_') ? 'needsSignIn' : 'needsSetup'
-}
-
-/** Fold both sides of the display/id comparison: separators and case stop matter,
- *  so `deepseek-v4.1-flash` and `DeepSeek V4.1 Flash` compare equal and only a
- *  genuinely dropped token makes them differ. */
-const foldText = (value: string): string => searchFold(value).replace(/\s+/g, ' ').trim()
-
-/** A colon token narrows the list by state; every other token is text, so a typo
- *  after a colon searches for what it literally says instead of becoming a filter
- *  that quietly empties the list. */
-export type ModelQualifier = 'free' | 'paid' | 'unavailable'
-
-const QUALIFIERS: readonly ModelQualifier[] = ['free', 'paid', 'unavailable']
-
-export function parseModelSearch(raw: string): { filters: Set<ModelQualifier>; text: string } {
-  const filters = new Set<ModelQualifier>()
-  const words: string[] = []
-
-  for (const token of normalize(raw).split(/\s+/).filter(Boolean)) {
-    const qualifier = token.startsWith(':') ? token.slice(1) : ''
-
-    if ((QUALIFIERS as readonly string[]).includes(qualifier)) {
-      filters.add(qualifier as ModelQualifier)
-      continue
-    }
-
-    words.push(token)
-  }
-
-  return { filters, text: words.join(' ') }
-}
 
 /** A session-scoped `model.options` goes to the session's OWNER: the ambient
  *  socket refuses a secondary profile's session_id and the dialog fell back to
@@ -226,31 +169,17 @@ export function ModelVisibilityDialog({
   // same cache). This dialog only surfaces the age: a small text affordance appears
   // when the rows it paints may be behind the gateway — older than 15 minutes, or
   // still on the cached-only path (`pricing_pending` / `free_tier_pending`).
-  const catalogPending = (modelOptions.data?.providers ?? []).some(
-    provider => provider.pricing_pending || provider.free_tier_pending
-  )
-  const stale = Boolean(modelOptions.data) && (catalogPending || Boolean(updatedAt && openedAt - updatedAt.getTime() > STALE_AFTER_MS))
+  const catalogIsPending = useMemo(() => catalogPending(modelOptions.data), [modelOptions.data])
+  const stale = catalogStale(updatedAt, openedAt, catalogIsPending)
 
   // The catalog as the gateway sent it, before custom ids are folded in: a custom
-  // model the provider no longer lists is kept and labelled, never dropped. While
-  // the payload is on the cached-only path we do not claim anything is gone.
-  const catalogIds = useMemo(() => {
-    const ids = new Map<string, Set<string>>()
-
-    for (const provider of modelOptions.data?.providers ?? []) {
-      ids.set(provider.slug, new Set(provider.models ?? []))
-    }
-
-    return ids
-  }, [modelOptions.data])
-  const catalogSettled = Boolean(modelOptions.data) && !catalogPending
+  // model the provider no longer lists is kept and labelled, never dropped.
+  const catalogIds = useMemo(() => catalogIdIndex(modelOptions.data), [modelOptions.data])
+  const catalogSettled = Boolean(modelOptions.data) && !catalogIsPending
 
   const providers = useMemo(
     () =>
-      withCustomModels(
-        (modelOptions.data?.providers ?? []).filter(provider => (provider.models ?? []).length > 0),
-        customModels
-      ),
+      withCustomModels(catalogProviders(modelOptions.data), customModels),
     [modelOptions.data, customModels]
   )
 
@@ -260,15 +189,10 @@ export function ModelVisibilityDialog({
   // flip which defaults resolve visible without stored/providers changing.
   const visible = useMemo(() => effectiveVisibleKeys(stored, providers, knownModels), [stored, providers, knownModels])
 
-  // `isPending` is the first load only; a cached catalog paints at once and
-  // refreshes behind the list (react-query keeps the previous data).
-  const loading = modelOptions.isPending && !modelOptions.data
-  // A refresh that fails while a cached catalog is on screen keeps that catalog: `error` stays set
-  // after a failed refetch even though `data` survived, so the failure alone is not a dead end.
-  const failed = modelOptions.isError && !modelOptions.data
-  // A background refresh that fails over a cached catalog keeps the list, but
-  // the catalog is stale now — say so above it instead of silently.
-  const refreshFailed = modelOptions.isError && Boolean(modelOptions.data)
+  // `isPending` is the first load only; a cached catalog paints at once and refreshes
+  // behind the list. A refresh that fails over a cached catalog keeps that catalog and
+  // says so above it instead of turning the dialog into a dead end.
+  const { failed, loading, refreshFailed } = queryFlags(modelOptions)
 
   const currentModel = modelOptions.data?.model || composerModel
   const currentProvider = modelOptions.data?.provider || composerProvider
@@ -276,80 +200,19 @@ export function ModelVisibilityDialog({
   const { filters, text: q } = useMemo(() => parseModelSearch(search), [search])
   const searching = Boolean(q) || filters.size > 0
 
-  /** One field for the provider, one for the model: the token has to hit one of them.
-   *  A model hit always outranks a provider hit (0 exact, 1 prefix, 2 substring, 3 the
-   *  provider's own name), so typing `deepseek-v4` lands on the model instead of the group
-   *  and typing `deepseek` still lists everything that provider offers. */
-  const rankMatch = (provider: ModelOptionProvider, model: string) => {
-    if (!q) {
-      return 0
-    }
-
-    const names = [model, displayModelName(model)].map(value => value.toLowerCase())
-
-    if (names.some(value => value === q)) {
-      return 0
-    }
-
-    if (names.some(value => value.startsWith(q))) {
-      return 1
-    }
-
-    if (names.some(value => value.includes(q))) {
-      return 2
-    }
-
-    return [provider.name, provider.slug].some(value => value.toLowerCase().includes(q)) ? 3 : 99
-  }
-
   const groups = useMemo<ModelGroup[]>(
     () =>
       providers
         .map(provider => {
           const allFamilies = collapseModelFamilies(provider)
-          // No query keeps the catalog's own order; a query ranks it (exact, prefix,
-          // substring, provider) and ties fall back to the display name.
-          const unavailableIds = new Set(provider.unavailable_models ?? [])
-          // A qualifier narrows rows before ranking; a word still ranks. No text
-          // keeps the catalog's own order.
-          const selected = allFamilies.filter(family => {
-            if (filters.size === 0) {
-              return true
-            }
-
-            const price = provider.pricing?.[family.id]
-
-            return [...filters].every(filter => {
-              if (filter === 'free') {
-                return Boolean(price?.free)
-              }
-
-              if (filter === 'paid') {
-                return Boolean(price && !price.free && (price.input || price.output))
-              }
-
-              return unavailableIds.has(family.id)
-            })
-          })
-          const ranked = q
-            ? selected
-                .map(family => ({ family, rank: rankMatch(provider, family.id) }))
-                .filter(entry => entry.rank < 99)
-                .sort(
-                  (a, b) =>
-                    a.rank - b.rank || displayModelName(a.family.id).localeCompare(displayModelName(b.family.id))
-                )
-            : selected.map(family => ({ family, rank: 0 }))
 
           return {
             allFamilies,
-            families: ranked.map(entry => entry.family),
+            families: rankFamilies(provider, allFamilies, { filters, text: q }),
             provider
           }
         })
         .filter(group => group.families.length > 0),
-    // `matches` and the qualifiers close over the query; `providers` is the other input.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [providers, q, filters]
   )
 
@@ -384,8 +247,7 @@ export function ModelVisibilityDialog({
   // query matches nothing, so a partial search isn't shadowed by the offer.
   const hasMatches = groups.length > 0
 
-  const customSlug =
-    hasMatches || filters.size > 0 || search.trim().startsWith(':') ? null : customModelCandidate(search, providers)
+  const customSlug = customCandidateFor(search, providers, hasMatches || filters.size > 0)
 
   const renderEmpty = () => {
     if (providers.length === 0) {
@@ -492,138 +354,28 @@ export function ModelVisibilityDialog({
             ) : null}
 
             {!loading && !failed && hasMatches
-              ? groups.map(({ allFamilies, families, provider }) => {
-                  const onCount = allFamilies.filter(family =>
-                    visible.has(modelVisibilityKey(provider.slug, family.id))
-                  ).length
-                  const checkState = onCount === 0 ? false : onCount === allFamilies.length ? true : 'indeterminate'
-                  const collapsed = collapsedProviders.includes(provider.slug) && !searching
-                  // The gateway names the ids this account cannot pick; the row stays visible
-                  // (the switch still records the choice) but says so and dims.
-                  const unavailable = new Set(provider.unavailable_models ?? [])
-
-                  const warning = providerWarning(provider)
-                  // A provider that still needs setup (a key, a sign-in) cannot serve any
-                  // of its models yet: the header wears one short status and every row under
-                  // it is inert, instead of letting a switch promise something that fails.
-                  const setupKind = providerSetupKind(provider)
-                  const setupNeeded = setupKind !== null
-                  const setupLabel = setupKind ? t.settings.toolsets[setupKind] : null
-
-                  return (
-                    <div className="pt-(--portal-space-compact) first:pt-1" key={provider.slug}>
-                      <div className="flex items-center gap-2 px-3 pb-1">
-                        <Checkbox
-                          aria-label={copy.toggleProvider(provider.name)}
-                          checked={checkState}
-                          onCheckedChange={next => setProviderVisible(provider, next !== false)}
-                        />
-                        <RowButton
-                          aria-expanded={!collapsed}
-                          className="group/label flex min-h-8 min-w-0 flex-1 items-center gap-1 text-left"
-                          onClick={() => toggleCollapsedProvider(provider.slug)}
-                        >
-                          <span className="min-w-0 truncate text-[0.625rem] font-semibold uppercase tracking-wider text-(--ui-text-secondary)">
-                            <HighlightMatches foldSeparators query={q} text={provider.name} />
-                          </span>
-                          {setupLabel ? (
-                            <span
-                              className="ml-auto shrink-0 pl-2 text-[0.625rem] font-normal normal-case tracking-normal text-(--ui-text-tertiary)"
-                              title={warning ?? undefined}
-                            >
-                              {setupLabel}
-                            </span>
-                          ) : null}
-                          <DisclosureCaret
-                            className="shrink-0 opacity-0 transition group-hover/label:opacity-100"
-                            open={!collapsed}
-                            size="0.625rem"
-                          />
-                        </RowButton>
-                      </div>
-                      {!collapsed &&
-                        families.map(family => {
-                          const { name, tag } = modelDisplayParts(family.id)
-                          const key = modelVisibilityKey(provider.slug, family.id)
-                          const isCurrent =
-                            Boolean(currentModel) &&
-                            familyModelIds(family).includes(currentModel) &&
-                            (!currentProvider || catalogProviderMatches(provider, currentProvider))
-                          const priced = provider.pricing?.[family.id]
-                          const blocked = unavailable.has(family.id)
-                          const custom = isCustomModel(customModels, provider.slug, family.id)
-                          const notInCatalog =
-                            custom && catalogSettled && !catalogIds.get(provider.slug)?.has(family.id)
-                          const hasPrice =
-                            Boolean(priced?.free) || Boolean(priced && (priced.input || priced.output))
-                          const note = blocked ? copy.unavailable : notInCatalog ? copy.notInCatalog : null
-                          const locked = blocked || setupNeeded
-                          // The prettifier drops things that tell two rows apart (a `bor/` prefix,
-                          // a `:free` token, a `-1017` version tag). Whenever the display text no
-                          // longer carries the whole id, the row repeats the id verbatim underneath,
-                          // never re-cased: that is what keeps 99 look-alike names distinguishable.
-                          const dropsId = foldText(`${name} ${tag}`) !== foldText(family.id)
-
-                          return (
-                            <label
-                              className={cn(
-                                'group flex min-h-11 items-center gap-3 px-3 py-2 text-xs sm:min-h-10',
-                                locked
-                                  ? 'cursor-default opacity-55'
-                                  : 'cursor-pointer hover:bg-(--ui-control-active-background)'
-                              )}
-                              key={key}
-                            >
-                              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                                <span className="flex min-w-0 items-baseline gap-1.5">
-                                  <span className="min-w-0 truncate text-xs text-foreground">
-                                    <HighlightMatches foldSeparators query={q} text={name} />
-                                    {tag ? <span className="text-(--ui-text-tertiary)"> {tag}</span> : null}
-                                  </span>
-                                </span>
-                                {dropsId ? (
-                                  <span className="min-w-0 truncate font-mono text-[0.625rem] text-(--ui-text-tertiary)">
-                                    {family.id}
-                                  </span>
-                                ) : null}
-                              </span>
-                              {/* The row carries the decision and nothing else: the model, its
-                                  price (or Free), the switch. Context lives in the model's detail,
-                                  not in a list whose only job is choosing what the composer offers. */}
-                              <span className="flex shrink-0 items-center justify-end gap-2">
-                                {note && hasPrice ? (
-                                  <span className="text-[0.625rem] text-(--ui-text-tertiary)">{note}</span>
-                                ) : null}
-                                <PriceTag isCurrent={isCurrent} note={hasPrice ? null : note} price={priced} />
-                              </span>
-                              {custom && (
-                                <Button
-                                  aria-label={copy.removeCustomModel}
-                                  className="-my-1 text-(--ui-text-tertiary)"
-                                  onClick={event => {
-                                    event.preventDefault()
-                                    removeCustomModel(provider.slug, family.id)
-                                  }}
-                                  size="icon-xs"
-                                  type="button"
-                                  variant="ghost"
-                                >
-                                  <X className="size-3" />
-                                </Button>
-                              )}
-                              <Switch
-                                aria-label={name}
-                                checked={visible.has(key)}
-                                disabled={locked}
-                                onCheckedChange={() => toggle(provider, family.id)}
-                                size="xs"
-                              />
-                            </label>
-                          )
-                        })}
-                    </div>
-                  )
-                })
+              ? groups.map(({ allFamilies, families, provider }) => (
+                  <ProviderGroup
+                    allFamilies={allFamilies}
+                    catalogIds={catalogIds.get(provider.slug)}
+                    catalogSettled={catalogSettled}
+                    collapsed={collapsedProviders.includes(provider.slug) && !searching}
+                    copy={copy}
+                    currentModel={currentModel}
+                    currentProvider={currentProvider}
+                    customModels={customModels}
+                    families={families}
+                    key={provider.slug}
+                    onRemove={removeCustomModel}
+                    onToggle={toggle}
+                    onToggleCollapse={toggleCollapsedProvider}
+                    onToggleProvider={setProviderVisible}
+                    provider={provider}
+                    q={q}
+                    toolsets={t.settings.toolsets}
+                    visible={visible}
+                  />
+                ))
               : null}
 
             <CustomModelAddList
@@ -660,6 +412,206 @@ export function ModelVisibilityDialog({
         </div>
       </DialogContent>
     </Dialog>
+  )
+}
+
+interface ProviderGroupProps {
+  allFamilies: ReturnType<typeof collapseModelFamilies>
+  catalogIds?: Set<string>
+  catalogSettled: boolean
+  collapsed: boolean
+  copy: Translations['modelVisibility']
+  currentModel: string
+  currentProvider: string
+  customModels: readonly CustomModel[]
+  families: ReturnType<typeof collapseModelFamilies>
+  onRemove: (providerSlug: string, model: string) => void
+  onToggle: (provider: ModelOptionProvider, model: string) => void
+  onToggleCollapse: (slug: string) => void
+  onToggleProvider: (provider: ModelOptionProvider, next: boolean) => void
+  provider: ModelOptionProvider
+  q: string
+  toolsets: Translations['settings']['toolsets']
+  visible: Set<string>
+}
+
+/** One provider: a header that says at most two words about its setup state, then its
+ *  rows. Split out of the dialog so each piece keeps its own complexity budget. */
+function ProviderGroup({
+  allFamilies,
+  catalogIds,
+  catalogSettled,
+  collapsed,
+  copy,
+  currentModel,
+  currentProvider,
+  customModels,
+  families,
+  onRemove,
+  onToggle,
+  onToggleCollapse,
+  onToggleProvider,
+  provider,
+  q,
+  toolsets,
+  visible
+}: ProviderGroupProps) {
+  const checkState = providerCheckState(allFamilies, family =>
+    visible.has(modelVisibilityKey(provider.slug, family.id))
+  )
+  // The gateway's method decides the words: an OAuth provider is signed in, not keyed.
+  // The full warning sentence (often naming an env var) lives in the status tooltip.
+  const setupKind = providerSetupKind(provider)
+  const warning = providerWarning(provider)
+
+  return (
+    <div className="pt-(--portal-space-compact) first:pt-1">
+      <div className="flex items-center gap-2 px-3 pb-1">
+        <Checkbox
+          aria-label={copy.toggleProvider(provider.name)}
+          checked={checkState}
+          onCheckedChange={next => onToggleProvider(provider, next !== false)}
+        />
+        <RowButton
+          aria-expanded={!collapsed}
+          className="group/label flex min-h-8 min-w-0 flex-1 items-center gap-1 text-left"
+          onClick={() => onToggleCollapse(provider.slug)}
+        >
+          <span className="min-w-0 truncate text-[0.625rem] font-semibold uppercase tracking-wider text-(--ui-text-secondary)">
+            <HighlightMatches foldSeparators query={q} text={provider.name} />
+          </span>
+          {setupKind ? (
+            <span
+              className="ml-auto shrink-0 pl-2 text-[0.625rem] font-normal normal-case tracking-normal text-(--ui-text-tertiary)"
+              title={warning ?? undefined}
+            >
+              {toolsets[setupKind]}
+            </span>
+          ) : null}
+          <DisclosureCaret
+            className="shrink-0 opacity-0 transition group-hover/label:opacity-100"
+            open={!collapsed}
+            size="0.625rem"
+          />
+        </RowButton>
+      </div>
+
+      {!collapsed &&
+        families.map(family => (
+          <ModelRow
+            catalogSettled={catalogSettled}
+            copy={copy}
+            currentModel={currentModel}
+            currentProvider={currentProvider}
+            customModels={customModels}
+            family={family}
+            inCatalog={catalogIds ? catalogIds.has(family.id) : true}
+            key={modelVisibilityKey(provider.slug, family.id)}
+            locked={setupKind !== null}
+            onRemove={onRemove}
+            onToggle={onToggle}
+            provider={provider}
+            q={q}
+            visible={visible}
+          />
+        ))}
+    </div>
+  )
+}
+
+interface ModelRowProps {
+  catalogSettled: boolean
+  copy: Translations['modelVisibility']
+  currentModel: string
+  currentProvider: string
+  customModels: readonly CustomModel[]
+  family: ModelFamily
+  inCatalog: boolean
+  locked: boolean
+  onRemove: (providerSlug: string, model: string) => void
+  onToggle: (provider: ModelOptionProvider, model: string) => void
+  provider: ModelOptionProvider
+  q: string
+  visible: Set<string>
+}
+
+/** One model: the name (plus its variant tag), the id whenever the pretty name drops
+ *  part of it, its state in the price column, and the switch. */
+function ModelRow({
+  catalogSettled,
+  copy,
+  currentModel,
+  currentProvider,
+  customModels,
+  family,
+  inCatalog,
+  locked,
+  onRemove,
+  onToggle,
+  provider,
+  q,
+  visible
+}: ModelRowProps) {
+  const { name, tag } = modelDisplayParts(family.id)
+  const key = modelVisibilityKey(provider.slug, family.id)
+  const priced = provider.pricing?.[family.id]
+  const blocked = (provider.unavailable_models ?? []).includes(family.id)
+  const custom = isCustomModel(customModels, provider.slug, family.id)
+  const notInCatalog = custom && catalogSettled && !inCatalog
+  const hasPrice = Boolean(priced?.free) || Boolean(priced && (priced.input || priced.output))
+  const note = blocked ? copy.unavailable : notInCatalog ? copy.notInCatalog : null
+  const inert = blocked || locked
+  const dropsId = displayDropsId(family.id, name, tag)
+  const isCurrent =
+    Boolean(currentModel) &&
+    familyModelIds(family).includes(currentModel) &&
+    (!currentProvider || catalogProviderMatches(provider, currentProvider))
+
+  return (
+    <label
+      className={cn(
+        'group flex min-h-11 items-center gap-3 px-3 py-2 text-xs sm:min-h-10',
+        inert ? 'cursor-default opacity-55' : 'cursor-pointer hover:bg-(--ui-control-active-background)'
+      )}
+    >
+      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="flex min-w-0 items-baseline gap-1.5">
+          <span className="min-w-0 truncate text-xs text-foreground">
+            <HighlightMatches foldSeparators query={q} text={name} />
+            {tag ? <span className="text-(--ui-text-tertiary)"> {tag}</span> : null}
+          </span>
+        </span>
+        {dropsId ? (
+          <span className="min-w-0 truncate font-mono text-[0.625rem] text-(--ui-text-tertiary)">{family.id}</span>
+        ) : null}
+      </span>
+      <span className="flex shrink-0 items-center justify-end gap-2">
+        {note && hasPrice ? <span className="text-[0.625rem] text-(--ui-text-tertiary)">{note}</span> : null}
+        <PriceTag isCurrent={isCurrent} note={hasPrice ? null : note} price={priced} />
+      </span>
+      {custom && (
+        <Button
+          aria-label={copy.removeCustomModel}
+          className="-my-1 text-(--ui-text-tertiary)"
+          onClick={event => {
+            event.preventDefault()
+            onRemove(provider.slug, family.id)
+          }}
+          size="icon-xs"
+          type="button"
+          variant="ghost"
+        >
+          <X className="size-3" />
+        </Button>
+      )}
+      <Switch
+        aria-label={name}
+        checked={visible.has(key)}
+        disabled={inert}
+        onCheckedChange={() => onToggle(provider, family.id)}
+        size="xs"
+      />
+    </label>
   )
 }
 
