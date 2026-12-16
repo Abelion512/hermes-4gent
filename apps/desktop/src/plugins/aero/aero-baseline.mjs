@@ -47,7 +47,7 @@ export const catalog = Object.freeze({
 })
 const KINDS = new Set(Object.keys(catalog))
 // The kinds that carry the card surface. The rest keep the transparent shell until their own pass lands.
-const SURFACE_KINDS = new Set(['choice', 'status', 'table', 'wizard', 'trace', 'compare', 'form'])
+const SURFACE_KINDS = new Set(['choice', 'status', 'table', 'wizard', 'trace', 'compare', 'form', 'chart'])
 
 // Normalize the new data-rich cards into a small typed representation first.
 // Legacy five-kind inputs retain their established caps and behavior.
@@ -59,6 +59,9 @@ export function normalize(attrs) {
   if (kind === 'map') return normalizeMap(attrs)
   const spec = catalog[kind]
   const label = kind === 'table' ? 'tabel' : 'kartu'
+  if (kind === 'chart' && (!attrs.labels || !attrs.values)) {
+    return { error: 'Grafik ini belum ada angkanya, jadi belum bisa digambar. Jawab pakai teks biasa saja.' }
+  }
   const raw = attrs[spec.input]
   // Keep allocation bounded even if a future caller bypasses the host parser.
   if ((attrs.details?.length || 0) > 2048 || (attrs.values?.length || 0) > 256) return { error: `Data ${label} terlalu panjang.` }
@@ -73,7 +76,9 @@ export function normalize(attrs) {
   if (kind === 'choice') return normalizeChoice(attrs, values)
   const cappable = kind === 'flow'
   const rendered = cappable ? values.slice(0, spec.max) : values
-  if (rendered.length < spec.min || (!cappable && values.length > spec.max) || rendered.some(v => !v || v.length > ROW_MAX)) {
+  // A chart label that runs long is marked, not a reason to refuse the whole chart; the other kinds keep
+  // the row bound.
+  if (rendered.length < spec.min || (!cappable && values.length > spec.max) || rendered.some(v => !v || (kind !== 'chart' && v.length > ROW_MAX))) {
     return { error: `Data ${label} tidak valid. Gunakan jawaban teks.` }
   }
   if (kind === 'flow') return normalizeFlow(attrs, values)
@@ -109,7 +114,7 @@ function normalizeChart(attrs, values) {
   if (numbers.length !== values.length || numbers.some(v => !/^(?:0|[1-9]\d{0,8})(?:\.\d{1,4})?$/.test(v))) {
     return { error: 'Angka grafik tidak valid. Nilai harus nonnegatif dan berpasangan dengan label.' }
   }
-  return { kind: 'chart', labels: values, values: numbers.map(Number), unit: text(attrs.unit, 16), source: text(attrs.source, 100) }
+  return { kind: 'chart', labels: values.map(v => clip(v, ROW_MAX)), values: numbers.map(Number), unit: text(attrs.unit, 16), source: text(attrs.source, 100) }
 }
 
 function normalizeTable(attrs, values) {
@@ -422,11 +427,11 @@ function renderChart(p) {
     const max = Math.max(...model.values) || 1
     children.push(jsx('p', { key: 'chart-hint', style: muted, children: 'Bandingkan panjang batang; angka tetap ditampilkan. Pilih batang untuk fokus.' }))
     children.push(jsx('div', { key: 'bars', role: 'group', 'aria-label': 'Grafik batang', children: model.labels.map((label, index) => jsxs('button', {
-      key: index, type: 'button', 'aria-pressed': stage === index, onClick: () => setStage(index),
-      style: { ...button, display: 'block', textAlign: 'left', width: '100%', padding: '10px 8px', margin: '6px 0', color: 'var(--foreground)', borderColor: stage === index ? 'var(--ui-accent, var(--accent))' : 'var(--ui-stroke-secondary, var(--border))' },
+      key: index, type: 'button', 'data-bar': String(index), 'aria-pressed': stage === index, onClick: () => setStage(index),
+      style: { ...button, display: 'block', textAlign: 'left', width: '100%', padding: '10px 8px', margin: '6px 0', color: 'var(--ui-text-primary, var(--foreground))', borderColor: stage === index ? 'var(--ui-text-primary, currentColor)' : 'var(--ui-stroke-secondary, var(--border))' },
       children: [
         jsxs('span', { style: { display: 'flex', justifyContent: 'space-between', gap: 8 }, children: [jsx('span', { children: label }), jsx('strong', { children: `${model.values[index]}${model.unit ? ' ' + model.unit : ''}` })] }),
-        jsx('span', { 'aria-hidden': true, style: { display: 'block', height: 10, background: 'var(--ui-stroke-secondary, var(--border))', marginTop: 8, borderRadius: 3 }, children: jsx('span', { style: { display: 'block', height: '100%', width: `${100 * model.values[index] / max}%`, background: 'var(--ui-accent, var(--accent))', borderRadius: 3 } }) }),
+        jsx('span', { 'aria-hidden': true, style: { display: 'block', height: 10, background: 'var(--ui-stroke-secondary, var(--border))', marginTop: 8, borderRadius: 3 }, children: jsx('span', { 'data-bar-fill': '', style: { display: 'block', height: '100%', width: `${100 * model.values[index] / max}%`, background: 'var(--ui-text-primary, currentColor)', borderRadius: 3 } }) }),
       ],
     })) }))
     children.push(jsx('div', { key: 'focus', role: 'status', style: muted, children: `Fokus: ${model.labels[stage]} = ${model.values[stage]}${model.unit ? ' ' + model.unit : ''}` }))
@@ -682,7 +687,15 @@ function Card({ attrs, streaming, sessionId, storage }) {
   if (streaming) {
     return jsx('div', { role: 'status', children: 'Menyiapkan kartu...' })
   }
-  if (model?.error) return jsx('div', { role: 'status', children: model.error })
+  // A card that cannot render still answers as a card: the surface stays, and the words say what is
+  // missing. Dropping to bare text reads as a refusal.
+  if (model?.error) return jsx('div', {
+    role: 'status',
+    style: SURFACE_KINDS.has(text(attrs.kind, 20))
+      ? { maxWidth: 720, padding: 16, borderRadius: 18, border: '1px solid var(--ui-stroke-secondary, var(--border))', background: 'var(--portal-surface-card-inline, var(--card))', boxShadow: '0 1px 3px rgba(0, 0, 0, 0.08)', fontSize: 14, color: 'var(--ui-text-primary, var(--foreground))' }
+      : undefined,
+    children: model.error,
+  })
   if (rawKind === 'form' && items(attrs.fields, 6).some(f => SECRET_FIELD.test(f))) {
     return jsx('div', { role: 'status', children: 'Isian kata sandi atau rahasia tidak didukung. Jangan kirim rahasia lewat chat.' })
   }
@@ -708,7 +721,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
     borderRadius: 6,
     border: '1px solid var(--ui-stroke-secondary, var(--border))',
     background: 'transparent',
-    color: 'var(--ui-accent, var(--accent))',
+    color: 'var(--ui-text-primary, var(--foreground))',
     cursor: 'pointer',
   }
 
@@ -898,7 +911,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
           children: [
             jsx('span', { key: 'n', children: ci === 0 ? 'A' : 'B' }),
             ci === pick
-              ? jsx('span', { key: 'p', style: { padding: '2px 8px', borderRadius: 999, border: '1px solid var(--ui-accent, var(--accent))', color: 'var(--ui-accent, var(--accent))', fontSize: 11, fontWeight: 600 }, children: 'dipilih' })
+              ? jsx('span', { key: 'p', style: { padding: '2px 8px', borderRadius: 999, border: '1px solid var(--ui-text-primary, currentColor)', color: 'var(--ui-text-primary, var(--foreground))', fontSize: 11, fontWeight: 600 }, children: 'dipilih' })
               : null,
           ],
         })
@@ -954,7 +967,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
       jsx('button', {
         key: 'submit',
         type: 'button',
-        style: { ...button, marginTop: 10 },
+        style: { ...primary, marginTop: 10 },
         onClick: () =>
           send(
             owner,
