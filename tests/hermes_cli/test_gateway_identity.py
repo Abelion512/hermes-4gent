@@ -113,3 +113,38 @@ def test_auto_provider_name_stays_neutral_when_detection_fails(monkeypatch):
     assert (
         main_provider_setup._auto_provider_name(LOCAL_V1) == "Local (localhost:20128)"
     )
+
+
+def test_gateway_label_matches_the_setup_default(monkeypatch):
+    monkeypatch.setattr(gateway_identity, "detect_gateway_brand", lambda *a, **k: "9Router")
+    assert (
+        gateway_identity.gateway_label("http://localhost:20128/v1")
+        == "9Router (localhost:20128)"
+    )
+    monkeypatch.setattr(gateway_identity, "detect_gateway_brand", lambda *a, **k: None)
+    assert gateway_identity.gateway_label("http://localhost:20128/v1") is None
+
+
+def test_relabelled_row_keeps_the_stored_identity():
+    """A row that shows a detected label must still answer to its stored name and id."""
+    from hermes_cli.inventory import _apply_row_aliases
+    from hermes_cli.providers import resolve_custom_provider
+
+    stored = "Local (localhost:20128)"
+    entry = {"name": stored, "base_url": "http://localhost:20128/v1"}
+    row = {
+        "slug": "local-(localhost:20128)",
+        "name": "9Router (localhost:20128)",
+        "config_name": stored,
+        "is_user_defined": True,
+    }
+    _apply_row_aliases([row])
+
+    # Every spelling the entry has ever been stored under still matches the row.
+    assert "custom:local-(localhost:20128)" in row["aliases"]
+    assert "local-(localhost:20128)" in row["aliases"]
+
+    # The saved selection keeps resolving to the same provider, with the same id.
+    resolved = resolve_custom_provider("custom:local-(localhost:20128)", [entry])
+    assert resolved is not None
+    assert resolved.slug == "custom:local-(localhost:20128)"

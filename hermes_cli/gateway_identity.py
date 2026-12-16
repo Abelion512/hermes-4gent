@@ -159,6 +159,21 @@ def detect_gateway_brand(
     return brand
 
 
+
+def gateway_label(base_url: Any) -> Optional[str]:
+    """``"9Router (localhost:20128)"`` for a recognised gateway, else None.
+
+    The one formatting rule shared by the setup default and the picker row, so the
+    name a user is offered is the name they later see in the list.
+    """
+    brand = detect_gateway_brand(base_url)
+    if not brand:
+        return None
+    origin = _origin_of(base_url) or ""
+    host = origin.split("://", 1)[-1]
+    return f"{brand} ({host})" if host else brand
+
+
 def clear_cache() -> None:
     """Forget every verdict (tests, or a gateway replaced under the same URL)."""
     with _cache_lock:

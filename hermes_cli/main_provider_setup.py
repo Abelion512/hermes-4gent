@@ -483,12 +483,12 @@ def _auto_provider_name(base_url: str) -> str:
     """
     import re
 
-    from hermes_cli.gateway_identity import detect_gateway_brand
+    from hermes_cli.gateway_identity import gateway_label
 
+    label = gateway_label(base_url)
+    if label:
+        return label
     name = re.sub(r"/v1/?$", "", _short_url(base_url)).split("/")[0]
-    brand = detect_gateway_brand(base_url)
-    if brand:
-        return f"{brand} ({name})"
     if "localhost" in name or "127.0.0.1" in name:
         return f"Local ({name})"
     if "runpod" in name.lower():
