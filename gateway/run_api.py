@@ -496,8 +496,18 @@ class GatewayDashboardMount:
             if scope["type"] == "websocket":
                 await send({"type": "websocket.close", "code": 1011})
             else:
-                from starlette.responses import JSONResponse
-                await JSONResponse({"error": "dashboard_unavailable"}, status_code=500)(scope, receive, send)
+                body = b'{"error":"dashboard_unavailable"}'
+                await send(
+                    {
+                        "type": "http.response.start",
+                        "status": 500,
+                        "headers": [
+                            [b"content-type", b"application/json"],
+                            [b"content-length", str(len(body)).encode()],
+                        ],
+                    }
+                )
+                await send({"type": "http.response.body", "body": body})
             return
         with bind_listener_state(self.overlay):
             await web.app(scope, receive, send)
