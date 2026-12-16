@@ -42,8 +42,6 @@ function Get-KnownRelaunchFailure([string]$Message, $OldSide, $NewSide, [int]$Ol
     Write-Host "  $($receipt.explanation)"
     return $receipt
 }
-<<<<<<< HEAD
-=======
 # Every way NEW starts after the update (v1.0.4+'s waiter relaunches through Task Scheduler, a
 # Start launch goes through Explorer) gets the user's registry environment, not this process's.
 # So the sandbox goes to HKCU\Environment before the update is triggered; the raw prior values
@@ -76,7 +74,6 @@ function Restore-UserEnv {
     # One broadcast for the raw writes above: deleting a throwaway name makes .NET notify Explorer.
     [Environment]::SetEnvironmentVariable('HERMES_E2E_ENV_RESTORED', $null, 'User')
 }
->>>>>>> upstream-main
 # What a user does when Hermes did not come back after an update: open it from Start. Explorer
 # resolves the package's AppsFolder entry (AUMID = family!applicationId) as the Start menu does.
 function Open-FromStart($Side, $Installed) {
@@ -268,10 +265,7 @@ try {
     $waiterLog = Join-Path $env:TEMP 'hermes-relaunch-waiter.log'
     if (Test-Path -LiteralPath $waiterLog) { Move-Item -LiteralPath $waiterLog -Destination "$waiterLog.before-update" -Force }
     Remove-Item -LiteralPath (Join-Path $Work 'known-failure.json'), (Join-Path $Work 'known-failure-state.json') -Force -ErrorAction SilentlyContinue
-<<<<<<< HEAD
-=======
     Publish-SandboxEnv
->>>>>>> upstream-main
     $clickStart = Get-Date
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Assets 'windows-bundled-drive-update.ps1') -OldProcessId $oldProcess.ProcessId -ProofDir $Proof -ResultPath (Join-Path $Proof 'click.json')
     if ($LASTEXITCODE -ne 0) { throw 'Real in-app update trigger failed' }

@@ -813,12 +813,8 @@ gh workflow run windows-install-update-e2e.yml --ref <branch> -f strict_acceptan
 | `ci-review-comment-fork.yml` | CI review comment (fork) | workflow_run(CI completed), dispatch | none |
 | `ci.yaml` | CI | PR, main, dispatch, call | stable, canary-e2e |
 | `codeql-canaries.yml` | CodeQL canaries | cron Mon 09:45, PR (paths), dispatch | none |
-<<<<<<< HEAD
 | `codeql.yml` | CodeQL | PR, main, cron Mon 07:45, dispatch, call | codeql-canaries |
-=======
-| `codeql.yml` | CodeQL | cron Mon 07:45, dispatch, call | codeql-canaries |
 | `deploy-docs-vercel.yml` | Deploy Docs (Vercel) | main (paths), dispatch | none |
->>>>>>> upstream-main
 | `deploy-site.yml` | Deploy Site | main (paths), release published, dispatch | skills-index (dispatch) |
 | `desktop-bundled-release.yml` | Desktop Bundled Release | dispatch, call | stable; commit/channel builds (dispatch) |
 | `desktop-bundle-smoke.yml` | Desktop bundle smoke | dispatch, call | desktop-bundled-release |
