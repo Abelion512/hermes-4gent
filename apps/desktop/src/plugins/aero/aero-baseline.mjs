@@ -120,7 +120,7 @@ function normalizeChart(attrs, values) {
   if (numbers.length !== values.length || numbers.some(v => !/^(?:0|[1-9]\d{0,8})(?:\.\d{1,4})?$/.test(v))) {
     return { error: 'Ada angka grafik yang belum berpasangan dengan labelnya.' }
   }
-  return { kind: 'chart', labels: values.map(v => clip(v, ROW_MAX)), values: numbers.map(Number), unit: text(attrs.unit, 16), source: text(attrs.source, 100) }
+  return { kind: 'chart', labels: values.map(v => clip(v, ROW_MAX)), values: numbers.map(Number), unit: clip(text(attrs.unit, 400), 16), source: clip(text(attrs.source, 400), 100) }
 }
 
 function normalizeTable(attrs, values) {
@@ -954,7 +954,8 @@ function Card({ attrs, streaming, sessionId, storage }) {
     }
   } else if (kind === 'form') {
     const fields = items(attrs.fields, 6)
-    const submit = text(attrs.submit, 40) || 'Kirim'
+    // A shortened label says it was shortened.
+    const submit = clip(text(attrs.submit, 400), 40) || 'Kirim'
     // A form with no fields asks nothing. Say that in words instead of leaving a lone button.
     if (!fields.length) children.push(jsx('div', { key: 'form-empty', role: 'status', style: muted, children: 'Belum ada isian yang bisa diisi di form ini, jadi belum bisa dikirim.' }))
     else fields.forEach((field, index) =>
