@@ -2374,6 +2374,7 @@ youtube = [
 [package.dev-dependencies]
 dev = [
     { name = "debugpy" },
+    { name = "fastapi" },
     { name = "httpx2" },
     { name = "hypothesis" },
     { name = "mcp" },
@@ -2383,6 +2384,7 @@ dev = [
     { name = "setuptools" },
     { name = "starlette" },
     { name = "ty" },
+    { name = "uvicorn" },
 ]
 test = [
     { name = "anthropic" },
@@ -2559,6 +2561,7 @@ provides-extras = ["uvloop", "anthropic", "exa", "firecrawl", "parallel-web", "d
 [package.metadata.requires-dev]
 dev = [
     { name = "debugpy", specifier = "==1.8.22" },
+    { name = "fastapi", specifier = "==0.133.1" },
     { name = "httpx2", specifier = "==2.15.1" },
     { name = "hypothesis", specifier = "==6.170.29" },
     { name = "mcp", specifier = "==2.3.0" },
@@ -2568,6 +2571,7 @@ dev = [
     { name = "setuptools", specifier = "==84.1.0" },
     { name = "starlette", specifier = "==1.9.0" },
     { name = "ty", specifier = "==1.1.0" },
+    { name = "uvicorn", specifier = "==0.54.0" },
 ]
 test = [
     { name = "anthropic", specifier = "==0.125.0" },
