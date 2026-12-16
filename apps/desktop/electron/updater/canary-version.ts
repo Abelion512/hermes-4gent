@@ -2,9 +2,30 @@ import { SemVer, eq as semverEq, gt as semverGt, parse as semverParse } from 'se
 
 const CANARY_STAMP_RE = /^\d{8}T\d{6}Z$/
 
+/**
+ * Canonical string form of a version, build metadata included. Callers can hand us a `SemVer` that
+ * belongs to a different semver copy (electron-updater pins its own `~7.7.3` while this package
+ * declares `7.8.6`), and every semver function rejects an object that is not an instance of its own
+ * class, so versions are normalized to strings before they reach one.
+ */
+function versionString(version: string | SemVer): string {
+  if (typeof version === 'string') {
+    return version
+  }
+
+  return version.build.length > 0 ? `${version.version}+${version.build.join('.')}` : version.version
+}
+
+type SemVerConstructor = new (version: string) => SemVer
+
+/** The semver class that produced an instance, so a replacement belongs to the same copy. */
+function semverClassOf(version: SemVer): SemVerConstructor {
+  return (version as unknown as { constructor: SemVerConstructor }).constructor
+}
+
 /** Extract the UTC stamp from canonical `+canary.<YYYYMMDDTHHMMSSZ>` build metadata, or null. */
 export function canaryBuildStamp(version: string | SemVer): string | null {
-  const parsed: SemVer | null = typeof version === 'string' ? semverParse(version) : version
+  const parsed: SemVer | null = semverParse(versionString(version))
 
   if (!parsed || parsed.build.length !== 2 || parsed.build[0] !== 'canary') {
     return null
@@ -19,8 +40,8 @@ export function canaryBuildStamp(version: string | SemVer): string | null {
  * when both versions share the exact same SemVer precedence and carry strictly ordered canary stamps.
  */
 export function isNewerSameBaseCanary(currentVersion: string | SemVer, latestVersion: string | SemVer): boolean {
-  const current: SemVer | null = typeof currentVersion === 'string' ? semverParse(currentVersion) : currentVersion
-  const latest: SemVer | null = typeof latestVersion === 'string' ? semverParse(latestVersion) : latestVersion
+  const current: SemVer | null = semverParse(versionString(currentVersion))
+  const latest: SemVer | null = semverParse(versionString(latestVersion))
 
   if (!current || !latest || !semverEq(latest, current)) {
     return false
@@ -44,11 +65,18 @@ export function sameBaseCanaryFloorVersion(
     return null
   }
 
-  const latest: SemVer | null = typeof latestVersion === 'string' ? semverParse(latestVersion) : latestVersion
+  const latest: SemVer | null = semverParse(versionString(latestVersion))
 
   if (!latest) {
     return null
   }
 
-  return semverGt(latest, '0.0.0') ? new SemVer('0.0.0') : new SemVer('0.0.0-0')
+  const floor: string = semverGt(latest, '0.0.0') ? '0.0.0' : '0.0.0-0'
+
+  // The floor replaces electron-updater's own `currentVersion`, so it has to be an instance of the
+  // semver copy that produced the version it replaces: electron-updater's `semver.eq/gt/lt` reject
+  // an object from another copy. String input has no such copy, so the local class is used.
+  const SemVerOfCaller: SemVerConstructor = typeof currentVersion === 'string' ? SemVer : semverClassOf(currentVersion)
+
+  return new SemVerOfCaller(floor)
 }
