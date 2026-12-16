@@ -152,15 +152,11 @@ def _seed_reasoning_caps(url: str, items: Any) -> Optional[Caps]:
             modalities = _catalog_item_modalities(item)
             if modalities:
                 # Independent of the reasoning verdict: an entry may state one and not the other.
-<<<<<<< HEAD
-                caps = {**(caps or {}), "supports_vision": vision}
+                caps = {**(caps or {}), **modalities}
             params = item.get("supported_parameters")
             if url == _OPENROUTER_CATALOG_URL and isinstance(params, list) and all(isinstance(param, str) for param in params):
                 caps = {**(caps or {}), "json_mode": "response_format" in params,
                         "structured_output": "structured_outputs" in params}
-=======
-                caps = {**(caps or {}), **modalities}
->>>>>>> upstream-main
             caps_by_id[mid] = caps
     if not caps_by_id:
         return None

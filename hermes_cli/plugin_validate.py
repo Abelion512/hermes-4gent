@@ -431,11 +431,7 @@ def _probe_options(manifest: dict) -> dict:
     # gets only PluginContext: allowing a collector's registrar here hides a runtime AttributeError.
     contexts = (PluginContext, ComputerUseCollector, CronCollector) if kind == "exclusive" else (PluginContext,)
     return {
-<<<<<<< HEAD
-        "kind": kind,
-=======
         "kind": str(manifest.get("kind") or ""),
->>>>>>> upstream-main
         "context_methods": sorted({
             n for context in contexts for n in dir(context)
             if not n.startswith("_") and callable(getattr(context, n))

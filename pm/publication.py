@@ -293,36 +293,12 @@ class PluginSelection:
         return output.getvalue().encode("utf-8")
 
     def publish(self, project: Path) -> None:
-<<<<<<< HEAD
-        if selection_snapshot() != self.configs:
-            raise SelectionChanged("plugin configuration changed while preparing publication; retry")
-        current = read_bytes_or_none(self.path)  # config-reader: ok — pm publication: byte-level compare-and-swap rewrite of the local file
-        if current != self.previous:
-            # Only keys outside the selection moved meanwhile: keep them, and journal them as the
-            # bytes a crash restores.
-            self.previous, self.proposed = current, self._render(current)
-        if self.previous is None and self.path.is_symlink():
-            raise ValueError(f"refusing fresh plugin publication through dangling symlink: {self.path}")
         if self.previous is None and self._home_unresolved.is_symlink() and not self._home_unresolved.exists():
             raise ValueError(
                 f"refusing fresh plugin publication through dangling home symlink: {self._home_unresolved}"
             )
-        journal_path = install_state_dir(project) / "publication.json"
-        row = {"config": str(self.path),
-               "previous": base64.b64encode(self.previous).decode() if self.previous is not None else None,
-               "facts_before": file_digest(runtime_facts_path(project)),
-               "config_after": hashlib.sha256(self.proposed).hexdigest()}
-        durable_write_bytes(journal_path, json.dumps(row).encode())
-        if self.previous is None:
-            if not _durable_create_bytes(self.path, self.proposed):
-                journal_path.unlink(missing_ok=True)
-                raise SelectionChanged("plugin configuration appeared while publishing; retry")
-        else:
-            durable_write_bytes(self.path, self.proposed)
-=======
         publish_configs(project, self.configs, [(self.path, self.previous, self.proposed)],
                         lambda _home, current: self._render(current))
->>>>>>> upstream-main
 
 
 def _warn_acl_not_inherited(target: Path) -> None:
