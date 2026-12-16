@@ -130,7 +130,13 @@ jobs:
               if [ "$attempt" -ge 3 ]; then cat "$RUNNER_TEMP/gh-err" >&2; echo "Could not read run $run_id after $attempt attempts." >&2; exit 1; fi
               sleep $((attempt * 5)); attempt=$((attempt + 1))
             done
-            mapfile -t f < <(jq -r '.name // "", .event // "", .conclusion // "", .head_repository.full_name // "", (.pull_requests[0].number // "" | tostring), .html_url, .head_sha, (.head_commit.message | split("\n")[0]), (.head_branch // "")' "$meta")
+            # Fail here, not on an unbound ${f[n]}: a malformed response must not
+            # read as a short field list.
+            if ! jq -e . "$meta" > /dev/null 2>&1; then
+              echo "Could not parse the run metadata for $run_id." >&2
+              exit 1
+            fi
+            mapfile -t f < <(jq -r '.name // "", .event // "", .conclusion // "", .head_repository.full_name // "", (.pull_requests[0].number // "" | tostring), .html_url // "", .head_sha // "", ((.head_commit.message // "") | split("\n")[0]), (.head_branch // "")' "$meta")
             workflow=${f[0]}; event=${f[1]}; conclusion=${f[2]}; head_repo=${f[3]}
             run_pr=${f[4]}; run_url=${f[5]}; commit_sha=${f[6]}; commit_msg=${f[7]}; head_branch=${f[8]}
             [ "$workflow" = "CI" ] || skip "run $run_id is '$workflow', not the CI workflow"
@@ -139,7 +145,7 @@ jobs:
             [ "$head_repo" = "$GITHUB_REPOSITORY" ] || skip "run $run_id came from the fork $head_repo"
           else
             run_pr="${PAYLOAD_PR_NUMBER:-}"; run_url="$PAYLOAD_RUN_URL"; commit_sha="$PAYLOAD_HEAD_SHA"
-            commit_msg=$(printf '%s' "$PAYLOAD_COMMIT_MESSAGE" | head -n 1)
+            commit_msg="${PAYLOAD_COMMIT_MESSAGE%%$'\n'*}"
             head_repo="${PAYLOAD_HEAD_REPOSITORY:-}"; head_branch="${PAYLOAD_HEAD_BRANCH:-}"
           fi
           head_sha="$commit_sha"; head_owner="${head_repo%%/*}"
