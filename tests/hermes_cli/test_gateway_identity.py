@@ -147,4 +147,4 @@ def test_relabelled_row_keeps_the_stored_identity(monkeypatch):
     # The saved selection keeps resolving to the same provider, with the same id.
     resolved = resolve_custom_provider("custom:local-(localhost:20128)", [entry])
     assert resolved is not None
-    assert resolved.slug == "custom:local-(localhost:20128)"
+    assert resolved.id == "custom:local-(localhost:20128)"
