@@ -89,16 +89,24 @@ class AcceptedPluginDeclarationSource extends DataFlow::ParameterNode {
 }
 
 /**
- * A `.resolve()` call in `pm/plugin_declarations.py` sanitizes for this
- * query: `read_python_declaration` builds every path it stats or reads
- * from the single resolved root, so taint from the `plugin_dir` parameter
- * does not flow past that call. File-scoped on purpose — a resolved
- * user-supplied path is still user-supplied everywhere else.
+ * `plugin_dir.resolve()` in `read_python_declaration` sanitizes for this
+ * query. Every leaf that function stats or reads is resolved through
+ * `contained()`, which returns a path only when it lands inside this root,
+ * so taint from the parameter does not flow past this call.
+ *
+ * Bound to that one call: the receiver must be the `plugin_dir` parameter.
+ * Any other `.resolve()` in the file — `_canonical_core_root` resolving a
+ * caller-supplied `project_root`, for instance — is not a containment
+ * proof and must keep alerting.
  */
 class PluginDeclarationResolveSanitizer extends PathInjection::Sanitizer, DataFlow::CallCfgNode {
   PluginDeclarationResolveSanitizer() {
     this.getFunction().(DataFlow::AttrRef).getAttributeName() = "resolve" and
-    this.getLocation().getFile().getRelativePath() = "pm/plugin_declarations.py"
+    this.getLocation().getFile().getRelativePath() = "pm/plugin_declarations.py" and
+    exists(DataFlow::Node receiver |
+      receiver = this.getFunction().(DataFlow::AttrRef).getObject() and
+      receiver.asExpr().(Name).getId() = "plugin_dir"
+    )
   }
 }
 
