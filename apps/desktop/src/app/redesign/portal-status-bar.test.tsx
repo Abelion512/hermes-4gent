@@ -273,6 +273,27 @@ describe('right-clicking the redesign’s status bar', () => {
     expect(screen.getByText('workspace-cwd')).toBeTruthy()
   })
 
+  it('opens its row with the machine readouts, on the same line as the chips', () => {
+    render(
+      <MemoryRouter>
+        <PortalStatusBar>
+          <PortalStatusBarItems contributed={new Set()} items={[item('workspace-cwd', { label: 'project' })]} />
+        </PortalStatusBar>
+      </MemoryRouter>
+    )
+
+    const frame = screen.getByRole('status', { name: 'Hermes status' }).closest('[data-slot="portal-status-bar"]') as HTMLElement
+    const strip = screen.getByRole('status', { name: 'Hermes status' })
+
+    // The frame is one flex row: the readouts are its first child, the chips and the toggle follow.
+    // A second line for them is exactly the bug this guards.
+    expect(frame.firstElementChild).toBe(strip)
+    expect(frame.contains(screen.getByText('project'))).toBe(true)
+    expect(
+      Array.from(strip.querySelectorAll('[data-strip-item]')).map(node => node.getAttribute('data-strip-item'))
+    ).toEqual(['ram', 'temp', 'load'])
+  })
+
   it('toggles a contributed item but will not hide a locked one', async () => {
     render(
       <MemoryRouter>
