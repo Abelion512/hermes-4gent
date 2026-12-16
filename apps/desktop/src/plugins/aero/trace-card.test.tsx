@@ -84,9 +84,8 @@ describe('trace card: it keeps the words it was given', () => {
     expect(container.querySelector('b')).toBeNull()
   })
 
-  it('says in plain words when there are no steps at all', () => {
+  it('draws no card at all when there are no steps', () => {
     const { container } = card({ version: '1', id: 'tr8', kind: 'trace', title: 'Cara saya sampai ke jawaban', steps: '' })
-    expect(container.textContent).toMatch(/belum ada langkah/i)
-    expect(steps(container)).toHaveLength(0)
+    expect(container.firstElementChild).toBeNull()
   })
 })

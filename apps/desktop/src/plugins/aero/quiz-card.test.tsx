@@ -90,9 +90,8 @@ describe('quiz card: the answer and the reason are in words', () => {
     expect(container.querySelector('b')).toBeNull()
   })
 
-  it('says in plain words when there is nothing to ask', () => {
+  it('draws no card at all when there is nothing to ask', () => {
     const { container } = card({ version: '1', id: 'qz9', kind: 'quiz', title: 'Kuis singkat', questions: '' })
-    expect(container.textContent).toMatch(/belum ada soal/i)
-    expect(styleOf(container.firstElementChild)).toContain('var(--portal-surface-card-inline')
+    expect(container.firstElementChild).toBeNull()
   })
 })

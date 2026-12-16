@@ -82,10 +82,10 @@ describe('table card: it shows the numbers it was given', () => {
     expect(container.querySelector('b')).toBeNull()
   })
 
-  it('says the data is incomplete when a row has the wrong number of cells', () => {
+  // A row that cannot be shown means no card at all: a box holding one sentence reads as a broken card.
+  it('draws no card at all when a row has the wrong number of cells', () => {
     const { container } = card({ version: '1', id: 't8', kind: 'table', title: 'Toko', columns: 'Nama|Harga (Rp)', rows: 'Plaza IT' })
-    expect(container.querySelector('table')).toBeNull()
-    expect(container.textContent).toMatch(/tidak lengkap|tidak valid/i)
+    expect(container.firstElementChild).toBeNull()
   })
 })
 

@@ -711,15 +711,19 @@ function Card({ attrs, streaming, sessionId, storage }) {
   if (streaming) {
     return jsx('div', { role: 'status', children: 'Menyiapkan kartu...' })
   }
-  // A card that cannot render still answers as a card: the surface stays, and the words say what is
-  // missing. Dropping to bare text reads as a refusal.
-  if (model?.error) return jsx('div', {
-    role: 'status',
-    style: SURFACE_KINDS.has(text(attrs.kind, 20))
-      ? { maxWidth: 720, padding: 16, borderRadius: 18, border: '1px solid var(--ui-stroke-secondary, var(--border))', background: 'var(--portal-surface-card-inline, var(--card))', boxShadow: 'var(--portal-shadow-floating)', fontSize: 14, color: 'var(--ui-text-primary, var(--foreground))' }
-      : undefined,
-    children: model.error,
-  })
+  // No card at all when the data is not there. A box holding one sentence reads as a broken card;
+  // the model's own text answer is the answer, and the card is only for content it can actually show.
+  if (model?.error) return null
+  // The same rule for the kinds that check their own lists while rendering: not enough to show means
+  // no card, and the answer stays the model's text.
+  const earlyKind = text(attrs.kind, 20)
+  if (earlyKind === 'status' && !items(attrs.items, 8).length) return null
+  if (earlyKind === 'wizard' && !items(attrs.steps, 8).length) return null
+  if (earlyKind === 'form' && !items(attrs.fields, 6).length) return null
+  if (earlyKind === 'trace' && !items(attrs.steps || attrs.items, 8).length) return null
+  if (earlyKind === 'compare') {
+    if (items(attrs.left, 6).length < 2 || items(attrs.right, 6).length < 2) return null
+  }
   if (rawKind === 'form' && items(attrs.fields, 6).some(f => SECRET_FIELD.test(f))) {
     return jsx('div', { role: 'status', children: 'Isian kata sandi atau rahasia tidak didukung. Jangan kirim rahasia lewat chat.' })
   }
@@ -906,13 +910,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
     const right = items(attrs.right, 6)
     const pick = text(attrs.pick, 6) === 'right' ? 1 : 0
     const shortSide = left.length < 2 ? 0 : right.length < 2 ? 1 : -1
-    if (shortSide !== -1) {
-      // Two rows is the least that is still a comparison. Say which side is short instead of drawing
-      // two columns that quietly compare nothing.
-      const name = shortSide === 0 ? 'A' : 'B'
-      const have = shortSide === 0 ? left.length : right.length
-      children.push(jsx('div', { key: 'cmp-short', role: 'status', style: muted, children: `Perbandingan butuh minimal 2 baris di tiap sisi. Sisi ${name} baru punya ${have}.` }))
-    } else {
+    if (shortSide === -1) {
       // One grid, so row i on the left sits on the same line as row i on the right. A side that ran out
       // of rows keeps its place and says so; it is never a blank that reads as zero.
       const depth = Math.max(left.length, right.length)
@@ -957,8 +955,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
     // A shortened label says it was shortened.
     const submit = clip(text(attrs.submit, 400), 40) || 'Kirim'
     // A form with no fields asks nothing. Say that in words instead of leaving a lone button.
-    if (!fields.length) children.push(jsx('div', { key: 'form-empty', role: 'status', style: muted, children: 'Belum ada isian yang bisa diisi di form ini, jadi belum bisa dikirim.' }))
-    else fields.forEach((field, index) =>
+    fields.forEach((field, index) =>
       children.push(
         jsxs('label', {
         key: `f${index}`,
@@ -1004,9 +1001,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
       })
     )
   } else if (kind === 'trace') {
-    if (!rows.length) {
-      children.push(jsx('div', { key: 'trace-empty', role: 'status', style: muted, children: 'Belum ada langkah yang bisa ditampilkan. Jawaban ini tidak menyebut langkah kerja apa pun.' }))
-    } else {
+    if (rows.length) {
       children.push(
         jsx('details', { key: 'trace', style: { marginTop: 10, ...muted }, children: [
           jsx('summary', { key: 'sum', children: `Kenapa: ${rows.length} langkah` }),

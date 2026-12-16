@@ -97,10 +97,8 @@ describe('compare card: it shows the numbers it was given', () => {
     expect(container.querySelector('b')).toBeNull()
   })
 
-  it('says in plain words which side is too short to compare', () => {
+  it('draws no card at all when a side is too short to compare', () => {
     const { container } = card({ version: '1', id: 'cp8', kind: 'compare', title: 'Dua toko', left: LEFT, right: 'Harga: Rp8.450.000', pick: 'left' })
-    expect(container.textContent).toMatch(/minimal 2 baris/i)
-    expect(container.textContent).toMatch(/sisi b/i)
-    expect(rowsOf(container, 'left')).toHaveLength(0)
+    expect(container.firstElementChild).toBeNull()
   })
 })
