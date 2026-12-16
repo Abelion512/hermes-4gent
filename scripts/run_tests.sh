@@ -314,6 +314,10 @@ _pf86="$(awk 'BEGIN { for (name in ENVIRON) if (tolower(name) == "programfiles(x
 #   * HERMES_TEST_WORKERS / PATHS / FILE_TIMEOUT / FILE_RETRIES / SLICE are
 #     read by run_tests_parallel.py at argparse-default time — inside the
 #     stripped environment.
+#   * HERMES_TEST_DURATIONS_PINNED tells run_tests_parallel.py's --slice to
+#     partition on the run's shared duration snapshot instead of the committed
+#     weights. Stripped, the slices silently fall back to the static weights
+#     and the balance this CI change is for never happens.
 #   * HERMES_TEST_IMAGE is read by tests/docker/conftest.py to skip its
 #     session-scoped `docker build`. CI's docker.yml sets it to the image
 #     the build step just loaded; stripping it made every per-file pytest
@@ -353,6 +357,7 @@ _pf86="$(awk 'BEGIN { for (name in ENVIRON) if (tolower(name) == "programfiles(x
 TEST_ENV=()
 for _test_var in HERMES_TEST_IMAGE HERMES_TEST_WORKERS HERMES_TEST_PATHS \
   HERMES_TEST_FILE_TIMEOUT HERMES_TEST_FILE_RETRIES HERMES_TEST_SLICE HERMES_TEST_FORKSERVER \
+  HERMES_TEST_DURATIONS_PINNED \
   HERMES_TEST_POOLED HERMES_TEST_BATCH_SIZE HERMES_TEST_SHUFFLE HERMES_TEST_POOLED_STRICT \
   SSL_CERT_FILE SSL_CERT_DIR HERMES_GATEWAY_LOCK_DIR HERMES_E2E_REQUIRE_TUI CI GITHUB_ACTIONS \
   HERMES_E2E_WINDOWS_INSTALL HERMES_E2E_MACHINE_ROOT HERMES_E2E_PROFILES_ROOT HERMES_E2E_ARTIFACTS \

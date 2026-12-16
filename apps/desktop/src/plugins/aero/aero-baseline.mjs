@@ -62,7 +62,13 @@ export function normalize(attrs) {
   if ((attrs.details?.length || 0) > 2048 || (attrs.values?.length || 0) > 256) return { error: `Data ${label} terlalu panjang.` }
   if (typeof raw !== 'string' || raw.length > 2048) return { error: `Data ${label} belum lengkap. Gunakan jawaban teks.` }
   const values = raw.split('|').map(v => v.trim())
-  if (values.length < spec.min || values.length > spec.max || values.some(v => !v || v.length > 60)) {
+  // A flow keeps the card and drops the nodes past its documented size, the same way a wizard drops
+  // its ninth step, instead of refusing the whole answer over one extra node. Only the nodes that will
+  // render are validated. A table's values are its COLUMNS, so it keeps the column maximum here; its
+  // extra rows are dropped in normalizeTable.
+  const cappable = kind === 'flow'
+  const rendered = cappable ? values.slice(0, spec.max) : values
+  if (rendered.length < spec.min || (!cappable && values.length > spec.max) || rendered.some(v => !v || v.length > ROW_MAX)) {
     return { error: `Data ${label} tidak valid. Gunakan jawaban teks.` }
   }
   if (kind === 'choice') return normalizeChoice(attrs, values)
@@ -78,9 +84,15 @@ function normalizeChoice(attrs, values) {
 }
 
 function normalizeFlow(attrs, values) {
-  const details = typeof attrs.details === 'string' ? attrs.details.split('|').map(v => v.trim()) : []
-  if (details.length !== values.length || details.some(v => !v || v.length > 180)) return { error: 'Setiap tahap perlu penjelasan singkat.' }
-  return { kind: 'flow', nodes: values, details }
+  const cap = catalog.flow.max
+  const allDetails = typeof attrs.details === 'string' ? attrs.details.split('|').map(v => v.trim()) : []
+  if (allDetails.length !== values.length) return { error: 'Setiap tahap perlu penjelasan singkat.' }
+  // Drop first, then validate: an extra seventh node that is empty or over-long is dropped, not a
+  // reason to refuse the card the way a wizard's ninth step is not.
+  const nodes = values.slice(0, cap)
+  const details = allDetails.slice(0, cap)
+  if (details.some(v => !v || v.length > 180)) return { error: 'Setiap tahap perlu penjelasan singkat.' }
+  return { kind: 'flow', nodes, details }
 }
 
 function normalizeChart(attrs, values) {
@@ -93,11 +105,14 @@ function normalizeChart(attrs, values) {
 
 function normalizeTable(attrs, values) {
   if (typeof attrs.rows !== 'string' || attrs.rows.length > 2048) return { error: 'Data tabel belum lengkap. Gunakan jawaban teks.' }
-  const rows = attrs.rows.split('|').map(v => v.trim())
+  const allRows = attrs.rows.split('|').map(v => v.trim())
+  if (!allRows.length) return { error: 'Data tabel tidak valid. Gunakan jawaban teks.' }
+  // Drop first, then validate: an empty ninth row is dropped with the rest of the overflow, not a
+  // reason to refuse the whole table.
+  const rows = allRows.slice(0, TABLE_ROWS)
   if (rows.some(v => v === '')) return { error: 'Data tabel tidak valid: baris kosong. Gunakan jawaban teks.' }
-  if (!rows.length || rows.length > 8) return { error: 'Data tabel tidak valid. Gunakan jawaban teks.' }
   const cells = rows.map(row => row.split(';').map(c => c.trim()))
-  if (cells.some(r => r.length !== values.length || r.some(c => !c || c.length > 60))) return { error: 'Setiap baris tabel harus berpasangan dengan kolom.' }
+  if (cells.some(r => r.length !== values.length || r.some(c => !c || c.length > ROW_MAX))) return { error: 'Setiap baris tabel harus berpasangan dengan kolom.' }
   return { kind: 'table', columns: values, rows: cells }
 }
 
@@ -121,11 +136,16 @@ function text(value, max) {
   return typeof value === 'string' ? value.trim().slice(0, max) : ''
 }
 
+// 60 characters is the authoring target, not a render cut: a longer row wraps instead of losing its
+// words, which is what a 1440px card showed before this. ROW_MAX is the safety bound, not a layout rule.
+const ROW_MAX = 160
+const TABLE_ROWS = 8
+
 function items(value, max) {
   if (typeof value !== 'string') return []
   return value.slice(0, 16384)
     .split('|')
-    .map((part) => part.trim().slice(0, 60))
+    .map((part) => part.trim().slice(0, ROW_MAX))
     .filter(Boolean)
     .slice(0, max)
 }
@@ -136,6 +156,15 @@ function items(value, max) {
 // Rejected or thrown submits are never recorded, so a retry after a rejection always reaches the host.
 const recentSends = new Map()
 const DUPLICATE_WINDOW_MS = 2000
+
+// The host accepts a 240-character prompt. A row of up to ROW_MAX plus an 80-character title can go
+// past that, so the row is shortened to fit here instead of failing the click afterwards.
+const PROMPT_MAX = 240
+function promptWithin(prefix, body, suffix = '') {
+  const room = Math.max(0, PROMPT_MAX - prefix.length - suffix.length)
+  const text = typeof body === 'string' ? body : ''
+  return prefix + (text.length > room ? text.slice(0, room) : text) + suffix
+}
 
 function send(sessionId, prompt, setError, cardKey = '') {
   if (typeof sessionId !== 'string' || !sessionId.trim()) {
@@ -192,7 +221,7 @@ function renderChoice(p) {
   const { model, owner, title, button, line, muted, choiceName, selection, setSelection, note, setNote, setError, sentSig, setSentSig } = p
   const children = []
   const labelsNow = model.options.filter((_, i) => selection.includes(i))
-  const promptNow = `Jawaban: ${title} - ${labelsNow.join('; ')}${note.trim() ? '; Catatan: ' + note.trim() : ''}`
+  const promptNow = promptWithin(`Jawaban: ${title} - `, labelsNow.join('; '), note.trim() ? '; Catatan: ' + note.trim() : '')
   const alreadySent = sentSig === promptNow
   const canChange = Boolean(sentSig) && !alreadySent && selection.length > 0
     children.push(jsxs('fieldset', {
@@ -273,10 +302,10 @@ function renderChart(p) {
 
 function renderTable(p) {
   const { model, line } = p
-  const head = { padding: '9px 8px 9px 0', borderBottom: '1px solid var(--ui-stroke-secondary, var(--border))', textAlign: 'left', fontWeight: 600, whiteSpace: 'nowrap' }
+  const head = { padding: '9px 8px 9px 0', borderBottom: '1px solid var(--ui-stroke-secondary, var(--border))', textAlign: 'left', fontWeight: 600, whiteSpace: 'normal', overflowWrap: 'anywhere' }
   return [jsx('div', { key: 'table-wrap', style: { overflowX: 'auto', marginTop: 8 }, children: jsxs('table', { style: { minWidth: '100%', borderCollapse: 'collapse' }, children: [
     jsx('thead', { children: jsxs('tr', { children: model.columns.map((col, i) => jsx('th', { key: i, scope: 'col', style: head, children: col })) }) }),
-    jsx('tbody', { children: model.rows.map((row, ri) => jsxs('tr', { key: ri, children: row.map((cell, ci) => jsx('td', { key: ci, style: { ...line, textAlign: 'left', paddingRight: 8, whiteSpace: 'nowrap' }, children: cell })) })) }),
+    jsx('tbody', { children: model.rows.map((row, ri) => jsxs('tr', { key: ri, children: row.map((cell, ci) => jsx('td', { key: ci, style: { ...line, textAlign: 'left', paddingRight: 8, whiteSpace: 'normal', overflowWrap: 'anywhere' }, children: cell })) })) }),
   ] }) })]
 }
 
@@ -564,7 +593,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
                   jsx('button', {
                     type: 'button',
                     style: button,
-                    onClick: () => send(owner, `Bantu: ${title} - ${row}`, setError, cardId),
+                    onClick: () => send(owner, promptWithin(`Bantu: ${title} - `, row), setError, cardId),
                     children: 'Bantu',
                   }),
                   jsx('button', {

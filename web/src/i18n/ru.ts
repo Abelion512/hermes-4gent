@@ -812,4 +812,13 @@ export const ru: Translations = {
     installed: (title: string) => `${title} установлен. Введите учётные данные, чтобы подключить его.`,
     installFailed: (title: string) => `Не удалось установить ${title}`,
   },
+  statusBar: {
+    ariaLabel: "Hermes status",
+    ram: "RAM",
+    temp: "TEMP",
+    load: "LOAD",
+    model: "MODEL",
+    tokens: "TOKENS",
+    unavailable: "—",
+  },
 };

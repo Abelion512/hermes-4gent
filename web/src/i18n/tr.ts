@@ -812,4 +812,13 @@ export const tr: Translations = {
     installed: (title: string) => `${title} kuruldu. Bağlamak için kimlik bilgilerini girin.`,
     installFailed: (title: string) => `${title} kurulamadı`,
   },
+  statusBar: {
+    ariaLabel: "Hermes status",
+    ram: "RAM",
+    temp: "TEMP",
+    load: "LOAD",
+    model: "MODEL",
+    tokens: "TOKENS",
+    unavailable: "—",
+  },
 };

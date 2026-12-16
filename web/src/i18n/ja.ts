@@ -811,4 +811,13 @@ export const ja: Translations = {
     installed: (title: string) => `${title} をインストールしました。認証情報を入力して接続してください。`,
     installFailed: (title: string) => `${title} をインストールできませんでした`,
   },
+  statusBar: {
+    ariaLabel: "Hermes status",
+    ram: "RAM",
+    temp: "TEMP",
+    load: "LOAD",
+    model: "MODEL",
+    tokens: "TOKENS",
+    unavailable: "—",
+  },
 };

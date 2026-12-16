@@ -811,4 +811,13 @@ export const zhHant: Translations = {
     installed: (title: string) => `${title} 已安裝。輸入其憑證以完成連線。`,
     installFailed: (title: string) => `無法安裝 ${title}`,
   },
+  statusBar: {
+    ariaLabel: "Hermes status",
+    ram: "RAM",
+    temp: "TEMP",
+    load: "LOAD",
+    model: "MODEL",
+    tokens: "TOKENS",
+    unavailable: "—",
+  },
 };

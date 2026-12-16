@@ -140,7 +140,12 @@
   "limits": {
     "title_chars": 80,
     "row_chars": 60,
+    "row_chars_max": 160,
+    "row_wrap": "a row longer than row_chars wraps in the card; the renderer keeps its words up to row_chars_max instead of cutting it",
     "rows": 8,
+    "rows_overflow": "drop the rows past rows",
+    "flow_nodes": 6,
+    "flow_overflow": "drop the nodes past flow_nodes",
     "prompt_chars": 240,
     "field_value_chars": 160,
     "prompt_overflow": "refuse with visible error, never truncate",
@@ -159,7 +164,8 @@
     "quiz_explain_chars": 180,
     "table_columns": 5,
     "table_rows": 8,
-    "table_cell_chars": 60,
+    "table_rows_overflow": "drop the rows past table_rows",
+    "table_cell_chars": 160,
     "map_places": 5,
     "map_place_name_chars": 40,
     "map_note_chars": 60

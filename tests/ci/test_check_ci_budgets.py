@@ -25,6 +25,9 @@ _EXPR_RE = re.compile(r"\$\{\{\s*([^}]+?)\s*\}\}")
 # (the aggregator job running the budget check itself, plus heavy conditional/release E2E lanes).
 EXEMPT_CI_JOBS: tuple[str, ...] = (
     "All required checks pass (v2)",
+    # Restores the duration cache once and publishes the snapshot the slices
+    # partition on: seconds of setup, not a lane worth a wall-clock budget.
+    "Duration snapshot",
     "e2e (*/*)",
     "e2e-upgrade-plan",
     "e2e-upgrade (*)",

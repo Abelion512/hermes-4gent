@@ -57,6 +57,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor, Future
 from pathlib import Path, PurePath
 from typing import Callable, Dict, List, Optional, Tuple
@@ -158,9 +159,17 @@ _DEFAULT_FILE_TIMEOUT_SECONDS = 300.0
 _DEFAULT_FILE_RETRIES = 1
 
 # Duration cache: maps relative file paths to last-observed subprocess
-# wall-clock seconds. Used by ``--slice`` to distribute files across
-# CI jobs by estimated total time, so no one job gets all the slow files.
+# wall-clock seconds. Two readers: the per-file timeout scaler
+# (_effective_file_timeout), and ``--slice`` when the job was handed the run's
+# shared snapshot (_DURATIONS_PINNED_ENV).
 _DURATIONS_FILE = "test_durations.json"
+# ``--slice`` partitions on _DURATIONS_FILE only when this is "1": tests.yml's
+# durations-plan job restores the cache once and publishes it as one artifact,
+# and every slice downloads that same file. Without the flag (a local run, or
+# any caller that restored a cache of its own) the committed slice weights are
+# the input, because two independent cache restores can be different
+# generations and would then partition differently.
+_DURATIONS_PINNED_ENV = "HERMES_TEST_DURATIONS_PINNED"
 
 # Slice weights: the committed per-file estimates --slice partitions by (see
 # _slice_files). Coarse on purpose: only files whose CI wall reaches the floor,
@@ -1040,7 +1049,7 @@ def _slice_weights_from_logs(logs: list[str]) -> dict[str, float]:
 
 
 def _slice_durations(
-    files: list[PurePath], weights: dict[str, float], repo_root: PurePath
+    files: Sequence[PurePath], weights: dict[str, float], repo_root: PurePath
 ) -> dict[str, float]:
     """The committed *weights* as the duration map _compute_lpt_slices reads, keyed by
     the native relative path it looks each file up by. The weights file stores POSIX
@@ -1102,15 +1111,26 @@ def _slice_files(
 ) -> list[Path]:
     """Return the subset of *files* belonging to slice *slice_index*.
 
-    Every slice job computes the partition on its own, so it must come only from
-    the checkout: a duration cache restored separately per job can differ (a main
-    push saves a newer one in between) and silently drop or double-run files.
-    So LPT runs on the committed slice weights (_SLICE_WEIGHTS_FILE), never on
-    the restored cache: sorted input and a stable sort make every job compute
-    the same partition. Equal weights would make it round-robin over paths,
-    which left the slowest of 6 CI slices 20-30 s behind the mean. Stale
-    weights only unbalance the slices (regenerate with --write-slice-weights);
-    every file still runs exactly once.
+    Every slice job computes the partition on its own, so the input has to be
+    one snapshot that every job reads:
+
+    * ``HERMES_TEST_DURATIONS_PINNED=1`` (tests.yml): *durations* is the
+      ``test-durations-snapshot`` artifact that the ``durations-plan`` job
+      restored from the cache once and published for the whole run. One file,
+      six readers, so the six partitions agree by construction — and LPT then
+      runs on real per-file walls, which is what keeps the slices level. Before
+      that, the weights were static: on run 49501330140 the slowest slice took
+      2384 s against 1439 s for the fastest, and the run's whole wall was that
+      slowest slice.
+    * otherwise: the committed slice weights (_SLICE_WEIGHTS_FILE), which ship
+      with the checkout. Coarse on purpose, and still the only input a local
+      ``--slice`` can trust.
+
+    Never a per-job cache restore on its own: two jobs can restore different
+    generations (a main push saves a newer one in between) and the partitions
+    then differ, dropping files from one slice and running them twice in
+    another. Files with no measured duration weigh _DEFAULT_FILE_DURATION, so a
+    partly-filled snapshot degrades to a count split instead of skewing.
 
     ``slice_index`` is 1-indexed (1..slice_count) for ergonomics —
     ``--slice 1/4`` reads more naturally than ``--slice 0/4``.
@@ -1124,18 +1144,31 @@ def _slice_files(
         )
         sys.exit(2)
 
-    weights = _load_slice_weights(repo_root)
     root = repo_root.resolve()
-    by_file = _slice_durations([f.resolve() for f in files], weights, root)
-    bucket_files = _compute_lpt_slices(sorted(files), slice_count, by_file, repo_root)
-    if stale := sum(not (repo_root / name).is_file() for name in weights):
-        print(f"note: {stale} slice weights name files that no longer exist; "
-              "regenerate them (--write-slice-weights)", flush=True)
+    resolved = [f.resolve() for f in files]
+    if os.environ.get(_DURATIONS_PINNED_ENV) == "1" and durations:
+        # Cache keys are written by whichever runner saved them, so a Windows
+        # save stores backslashes; _slice_durations matches on the POSIX form.
+        by_file = _slice_durations(
+            resolved, {k.replace("\\", "/"): v for k, v in durations.items()}, root
+        )
+        print(
+            f"Partition on the shared duration snapshot: {len(by_file)} of "
+            f"{len(files)} files timed",
+            flush=True,
+        )
+    else:
+        weights = _load_slice_weights(repo_root)
+        by_file = _slice_durations(resolved, weights, root)
+        if stale := sum(not (repo_root / name).is_file() for name in weights):
+            print(f"note: {stale} slice weights name files that no longer exist; "
+                  "regenerate them (--write-slice-weights)", flush=True)
 
+    bucket_files = _compute_lpt_slices(sorted(files), slice_count, by_file, repo_root)
     target = bucket_files[slice_index - 1]
-    target_dur = sum(_estimated_duration(f, durations, repo_root) for f in target)
+    target_dur = sum(_estimated_duration(f, by_file, repo_root) for f in target)
     total_dur = sum(
-        _estimated_duration(f, durations, repo_root) for bucket in bucket_files for f in bucket
+        _estimated_duration(f, by_file, repo_root) for bucket in bucket_files for f in bucket
     )
     print(
         f"Slice {slice_index}/{slice_count}: {len(target)} files "

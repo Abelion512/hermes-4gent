@@ -811,4 +811,13 @@ export const ko: Translations = {
     installed: (title: string) => `${title} 설치됨. 연결하려면 자격 증명을 입력하세요.`,
     installFailed: (title: string) => `${title}을(를) 설치할 수 없습니다`,
   },
+  statusBar: {
+    ariaLabel: "Hermes status",
+    ram: "RAM",
+    temp: "TEMP",
+    load: "LOAD",
+    model: "MODEL",
+    tokens: "TOKENS",
+    unavailable: "—",
+  },
 };
