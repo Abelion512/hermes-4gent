@@ -165,7 +165,7 @@ def test_model_options_payload_gains_limit_buckets(monkeypatch):
         },
     )
     monkeypatch.setattr(inventory, "_apply_limits", lambda rows: None)
-    monkeypatch.setattr(inventory, "_apply_usage", lambda rows: None)
+    monkeypatch.setattr(inventory, "_apply_usage", lambda rows, **_: None)  # the picker passes context=
     monkeypatch.setattr(inventory, "_prewarm_pricing_async", lambda *a, **k: None)
     ctx = inventory.ConfigContext(
         current_provider="", current_model="", current_base_url="",

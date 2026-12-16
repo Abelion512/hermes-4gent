@@ -431,6 +431,9 @@ jobs:
         continue-on-error: true
         with:
           ref: ${{ inputs.tested-commit || inputs.commit }}
+          # Nothing in this job pushes, so the read-only token stays out of .git/config while
+          # the tree's own setup-pm runs.
+          persist-credentials: false
       # The legs' exact setup-pm inputs: the tools cache key is target + toolchain + packages.
       - name: Warm the driver tools cache
         id: tools

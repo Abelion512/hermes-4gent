@@ -1055,14 +1055,16 @@ def test_pool_claim_resolves_active_webapp_handle_inside_lifecycle_lock(tmp_path
 
     monkeypatch.setattr("gateway.run._reload_runtime_env_preserving_config_authority", lambda: None)
     monkeypatch.setattr("hermes_constants.get_process_hermes_home", lambda: home)
-    monkeypatch.setattr(pool_claim, "_swap_cron_scheduler", noop_async)
-    monkeypatch.setattr(pool_claim, "_connect_relay", noop_async)
+    monkeypatch.setattr("hermes_cli.pool_claim.claim_marker", lambda: home / "marker")
+    monkeypatch.setattr("gateway.pool_claim.apply._swap_cron_scheduler", noop_async)
+    monkeypatch.setattr("gateway.pool_claim.apply._connect_relay", noop_async)
 
     async def scenario():
         tasks: list[asyncio.Task] = []
         runner = types.SimpleNamespace(
             webapp_api=old_handle,
             session_api=None,
+            _start_owner_watchers=lambda: None,
             _scale_to_zero_should_arm=lambda: False,
             _retain_background_task=tasks.append,
         )
@@ -1081,6 +1083,44 @@ def test_pool_claim_resolves_active_webapp_handle_inside_lifecycle_lock(tmp_path
         assert result == {"applied": True}
         assert old_calls == []
         assert new_calls == [app_url]
+
+    asyncio.run(scenario())
+
+
+def test_pool_claim_arms_the_scale_to_zero_watcher_only_through_owner_watchers(tmp_path, monkeypatch):
+    """apply_claim must not spawn a scale_to_zero_watcher of its own: _start_owner_watchers() already
+    arms it when the slot is opted in, and a second perpetual watcher would race dormancy and suspend."""
+    from gateway import pool_claim
+
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "config.yaml").write_text("webapp:\n  public_url: https://claimed.example.com\n", encoding="utf-8")
+
+    calls: list[str] = []
+
+    async def noop_async(*_a, **_k):
+        return None
+
+    monkeypatch.setattr("gateway.run._reload_runtime_env_preserving_config_authority", lambda: None)
+    monkeypatch.setattr("hermes_constants.get_process_hermes_home", lambda: home)
+    monkeypatch.setattr("hermes_cli.pool_claim.claim_marker", lambda: home / "marker")
+    monkeypatch.setattr("gateway.pool_claim.apply._swap_cron_scheduler", noop_async)
+    monkeypatch.setattr("gateway.pool_claim.apply._connect_relay", noop_async)
+
+    async def scenario():
+        tasks: list[asyncio.Task] = []
+        runner = types.SimpleNamespace(
+            webapp_api=types.SimpleNamespace(app=types.SimpleNamespace(refresh_public_url=lambda _url: None)),
+            session_api=None,
+            _start_owner_watchers=lambda: calls.append("owner_watchers"),
+            _scale_to_zero_should_arm=lambda: True,
+            _spawn_supervised=lambda *args: calls.append(f"spawn:{args[-1]}"),
+            _retain_background_task=tasks.append,
+        )
+        result = await pool_claim.apply_claim(runner)
+        await asyncio.gather(*tasks)
+        assert result == {"applied": True}
+        assert calls == ["owner_watchers"]
 
     asyncio.run(scenario())
 
