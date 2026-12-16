@@ -94,9 +94,10 @@ class AcceptedPluginDeclarationSource extends DataFlow::ParameterNode {
  * `contained()`, which returns a path only when it lands inside this root,
  * so taint from the parameter does not flow past this call.
  *
- * Bound to that one call: the receiver must be the `plugin_dir` parameter
- * of `read_python_declaration` itself (enclosing function checked, like
- * `AcceptedPluginDeclarationSource` binds by function + parameter). Any
+ * Bound to that one call: the receiver must be the `plugin_dir` name
+ * located inside `read_python_declaration` itself (enclosing function
+ * checked by location containment, like `AcceptedPluginDeclarationSource`
+ * binds by function + parameter). Any
  * other `.resolve()` in the file — `_canonical_core_root` resolving a
  * caller-supplied `project_root`, for instance — is not a containment
  * proof and must keep alerting.
@@ -109,7 +110,8 @@ class PluginDeclarationResolveSanitizer extends PathInjection::Sanitizer, DataFl
       f.getLocation().getFile().getRelativePath() = "pm/plugin_declarations.py" and
       receiverName = this.getFunction().(DataFlow::AttrRef).getObject().asExpr() and
       receiverName.getId() = "plugin_dir" and
-      receiverName.getEnclosingFunction() = f
+      receiverName.getLocation().getStartLine() >= f.getLocation().getStartLine() and
+      receiverName.getLocation().getEndLine() <= f.getLocation().getEndLine()
     )
   }
 }
