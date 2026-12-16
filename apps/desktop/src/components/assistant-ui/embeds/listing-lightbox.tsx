@@ -1,7 +1,5 @@
 'use client'
 
-import { useEffect } from 'react'
-
 import { ImageLightbox } from '@/components/chat/zoomable-image'
 import { useImageDownload } from '@/hooks/use-image-download'
 import { useI18n } from '@/i18n'
@@ -25,35 +23,24 @@ export function ListingLightbox({
   const position = openAt === null ? 0 : Math.max(0, Math.min(openAt, images.length - 1))
   const { download, saving } = useImageDownload(images[position])
 
-  // A full-size photo is the right place to go through 40 frames, and the arrow
-  // keys are what hands reach for.
-  useEffect(() => {
-    if (openAt === null || images.length < 2) {
-      return
-    }
-
-    const onKey = (event: KeyboardEvent) => {
-      const delta = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
-
-      if (delta !== 0) {
-        event.preventDefault()
-        onOpenAt((position + delta + images.length) % images.length)
-      }
-    }
-
-    window.addEventListener('keydown', onKey)
-
-    return () => window.removeEventListener('keydown', onKey)
-  }, [images.length, onOpenAt, openAt, position])
-
   if (images.length === 0) {
     return null
   }
+
+  const gallery =
+    images.length < 2
+      ? undefined
+      : {
+          next: images[(position + 1) % images.length],
+          onStep: (src: string) => onOpenAt(images.indexOf(src)),
+          previous: images[(position - 1 + images.length) % images.length]
+        }
 
   return (
     <ImageLightbox
       alt={alt}
       copy={t.desktop}
+      gallery={gallery}
       onClick={download}
       onOpenChange={open => onOpenAt(open ? position : null)}
       open={openAt !== null}
