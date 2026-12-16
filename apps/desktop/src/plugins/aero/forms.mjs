@@ -104,7 +104,8 @@ export const formsCss = `
 .aero-quiz-opt[data-tone=fail] .aero-quiz-badge{border-color:currentColor;border-style:dashed}
 .aero-quiz-tag{margin-left:auto;font-size:12px;font-weight:600}
 .aero-quiz-note{margin:10px 0 0;padding:10px;border-radius:10px;background:color-mix(in srgb,currentColor 6%,transparent);font-size:13px;line-height:1.5}
-.aero-quiz-next{display:block;margin:12px 0 0 auto;min-height:40px;padding:8px 16px;border-radius:9999px;border:1px solid color-mix(in srgb,currentColor 25%,transparent);background:transparent;color:inherit;font:inherit;font-size:13px;cursor:pointer}
+.aero-quiz-next{display:block;margin:12px 0 0 auto;min-height:48px;padding:11px 16px;border-radius:12px;border:1px solid transparent;background:var(--portal-composer-cta-fill, var(--ui-text-primary));color:var(--portal-composer-cta-ink, var(--background));font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+.aero-quiz-next:disabled{opacity:.4;cursor:default}
 .aero-quiz-next:disabled{opacity:.4;cursor:default}
 `
 

@@ -75,3 +75,21 @@ describe('tokens: a card with no title invents none', () => {
     expect(container.textContent).not.toContain('Aero')
   })
 })
+
+describe('tokens: interview and quiz share the one filled primary', () => {
+  it('fills the interview submit with the composer CTA tokens', () => {
+    const { container } = card({ version: '1', id: 'tp1', kind: 'interview', title: 'Rencana', groups: 'Untuk siapa?', g1_options: 'Keluarga|Teman' })
+    const css = [...container.querySelectorAll('style')].map((node) => node.textContent ?? '').join('')
+    expect(css).toContain('var(--portal-composer-cta-fill')
+    expect(css).toContain('var(--portal-composer-cta-ink')
+  })
+
+  it('fills the quiz next button with the composer CTA tokens', () => {
+    const { container } = card({ version: '1', id: 'tp2', kind: 'quiz', title: 'Kuis', questions: 'Berapa?', q1_options: 'Satu|Dua', q1_answer: 'A' })
+    const css = [...container.querySelectorAll('style')].map((node) => node.textContent ?? '').join('')
+    const next = /\.aero-quiz-next\{([^}]*)\}/.exec(css)?.[1] ?? ''
+    expect(next).toContain('var(--portal-composer-cta-fill')
+    expect(next).toContain('var(--portal-composer-cta-ink')
+    expect(next).toContain('border-radius:12px')
+  })
+})
