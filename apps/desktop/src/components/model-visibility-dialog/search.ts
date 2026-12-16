@@ -3,12 +3,12 @@
  *  Everything here is pure: the dialog keeps the state, this module keeps the
  *  branches, which is what lets the component stay under the code-health
  *  complexity cap (scripts/code_health/config.py). */
-import type { ModelOptionProvider, ModelOptionsResult } from '@hermes/shared'
+import type { ModelOptionProvider, ModelOptionsResult, ModelPricing } from '@hermes/shared'
 
 import { displayModelName } from '@/lib/model-status-label'
 import { normalize, searchFold } from '@/lib/text'
 import { customModelCandidate } from '@/store/custom-models'
-import type { ModelFamily } from '@/store/model-visibility'
+import { familyModelIds, type ModelFamily } from '@/store/model-visibility'
 
 /** The gateway's `warning` is free text written for a human. Only a line that tells
  *  the user to do something earns space in the header: a missing key, a sign-in it
@@ -139,11 +139,11 @@ export function rankFamilies(
   provider: ModelOptionProvider,
   families: readonly ModelFamily[],
   search: ModelSearch
-): readonly ModelFamily[] {
+): ModelFamily[] {
   const { filters, text } = search
   const selected = filters.size
     ? families.filter(family => [...filters].every(filter => matchesQualifier(provider, family, filter)))
-    : families
+    : [...families]
 
   if (!text) {
     return selected
@@ -231,4 +231,82 @@ export function customCandidateFor(
   searching: boolean
 ): null | string {
   return searching || search.trim().startsWith(':') ? null : customModelCandidate(search, providers)
+}
+
+/** `Updated 14:20` for the header, or nothing before the first successful load. */
+export function catalogUpdatedLabel(
+  refreshedAt: Date | null,
+  dataUpdatedAt: number,
+  format: (time: string) => string
+): null | string {
+  const at = refreshedAt ?? (dataUpdatedAt ? new Date(dataUpdatedAt) : null)
+
+  return at ? format(at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })) : null
+}
+
+/** The model/provider pair the dialog marks as current: the catalog's answer wins,
+ *  the composer's store fills in before it lands. */
+export function currentSelection(
+  data: { model?: string; provider?: string } | undefined,
+  composerModel: string,
+  composerProvider: string
+): { currentModel: string; currentProvider: string } {
+  return {
+    currentModel: data?.model || composerModel,
+    currentProvider: data?.provider || composerProvider
+  }
+}
+
+export interface RowFacts {
+  blocked: boolean
+  custom: boolean
+  dropsId: boolean
+  hasPrice: boolean
+  inert: boolean
+  isCurrent: boolean
+  key: string
+  name: string
+  note: null | string
+  price?: ModelPricing
+  tag: string
+}
+
+/** Everything a row decides, so the component only paints it. `locked` is the
+ *  provider's setup state, `inCatalog` whether the settled catalog still lists the id. */
+export function rowFacts(input: {
+  catalogSettled: boolean
+  copy: { notInCatalog: string; unavailable: string }
+  currentModel: string
+  currentProvider: string
+  custom: boolean
+  display: { name: string; tag: string }
+  family: ModelFamily
+  inCatalog: boolean
+  locked: boolean
+  matchesCurrentProvider: boolean
+  provider: ModelOptionProvider
+}): RowFacts {
+  const { catalogSettled, copy, currentModel, currentProvider, custom, display, family, inCatalog, locked, provider } =
+    input
+  const price = provider.pricing?.[family.id]
+  const blocked = (provider.unavailable_models ?? []).includes(family.id)
+  const notInCatalog = custom && catalogSettled && !inCatalog
+  const hasPrice = Boolean(price?.free) || Boolean(price && (price.input || price.output))
+  const note = blocked ? copy.unavailable : notInCatalog ? copy.notInCatalog : null
+  const isCurrent =
+    Boolean(currentModel) && familyModelIds(family).includes(currentModel) && (!currentProvider || input.matchesCurrentProvider)
+
+  return {
+    blocked,
+    custom,
+    dropsId: displayDropsId(family.id, display.name, display.tag),
+    hasPrice,
+    inert: blocked || locked,
+    isCurrent,
+    key: `${provider.slug}::${family.id}`,
+    name: display.name,
+    note,
+    price,
+    tag: display.tag
+  }
 }
