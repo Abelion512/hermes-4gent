@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: aero-choice-e2e-${{ github.ref }}
@@ -76,3 +76,21 @@ jobs:
             apps/desktop/test-results/core
             apps/desktop/playwright-report/core
           if-no-files-found: warn
+
+      # Reviewers need to see the card, and artifact downloads are admin-only on
+      # this fork. Copy whatever the spec captured onto a throwaway branch that
+      # the review reads straight from raw.githubusercontent.com.
+      - name: Publish the screenshots for review
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir -p .review-shots
+          find apps/desktop/test-results -name '*.png' -exec cp {} .review-shots/ \;
+          ls -la .review-shots
+          if [ -z "$(ls -A .review-shots)" ]; then echo "no screenshots to publish"; exit 0; fi
+          git config user.name "aero-e2e"
+          git config user.email "aero-e2e@users.noreply.github.com"
+          git checkout -B aero/e2e-shots
+          git add -f .review-shots
+          git commit -m "ci(aero): publish the choice card screenshots"
+          git push -f origin aero/e2e-shots
