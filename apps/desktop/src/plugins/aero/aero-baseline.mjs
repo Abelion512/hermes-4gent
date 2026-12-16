@@ -46,6 +46,8 @@ export const catalog = Object.freeze({
   map: { input: 'places', max: 5, min: 1, event: 'local' },
 })
 const KINDS = new Set(Object.keys(catalog))
+// The kinds that carry the card surface. The rest keep the transparent shell until their own pass lands.
+const SURFACE_KINDS = new Set(['choice', 'status', 'table', 'wizard'])
 
 // Normalize the new data-rich cards into a small typed representation first.
 // Legacy five-kind inputs retain their established caps and behavior.
@@ -112,14 +114,13 @@ function normalizeChart(attrs, values) {
 
 function normalizeTable(attrs, values) {
   if (typeof attrs.rows !== 'string' || attrs.rows.length > 2048) return { error: 'Data tabel belum lengkap. Gunakan jawaban teks.' }
-  const allRows = attrs.rows.split('|').map(v => v.trim())
-  if (!allRows.length) return { error: 'Data tabel tidak valid. Gunakan jawaban teks.' }
-  // Drop first, then validate: an empty ninth row is dropped with the rest of the overflow, not a
-  // reason to refuse the whole table.
+  // A blank row is not data: it is dropped, and the table keeps the rows that are real. A cell that has
+  // to be shortened is marked, never quietly cut.
+  const allRows = attrs.rows.split('|').map(v => v.trim()).filter(Boolean)
+  if (!allRows.length) return { error: 'Data tabel belum lengkap. Gunakan jawaban teks.' }
   const rows = allRows.slice(0, TABLE_ROWS)
-  if (rows.some(v => v === '')) return { error: 'Data tabel tidak valid: baris kosong. Gunakan jawaban teks.' }
-  const cells = rows.map(row => row.split(';').map(c => c.trim()))
-  if (cells.some(r => r.length !== values.length || r.some(c => !c || c.length > ROW_MAX))) return { error: 'Setiap baris tabel harus berpasangan dengan kolom.' }
+  const cells = rows.map(row => row.split(';').map(c => clip(c.trim(), ROW_MAX)))
+  if (cells.some(r => r.length !== values.length || r.some(c => !c))) return { error: 'Baris tabel tidak lengkap: jumlah sel harus sama dengan jumlah kolom.' }
   return { kind: 'table', columns: values, rows: cells }
 }
 
@@ -156,7 +157,7 @@ function clip(value, max) {
 }
 // The choice card carries a question and its options, so it takes a longer title and longer labels than
 // the one-line kinds; both still stop somewhere, and where they stop is visible.
-const CHOICE_TITLE_MAX = 200
+const TITLE_MAX = 200
 const CHOICE_OPTION_MAX = 2000
 const TABLE_ROWS = 8
 
@@ -164,9 +165,41 @@ function items(value, max) {
   if (typeof value !== 'string') return []
   return value.slice(0, 16384)
     .split('|')
-    .map((part) => part.trim().slice(0, ROW_MAX))
+    .map((part) => clip(part.trim(), ROW_MAX))
     .filter(Boolean)
     .slice(0, max)
+}
+
+const CURRENCY_UNIT = /^(Rp|IDR|USD|EUR|GBP|\$|\u20ac|\u00a3)$/i
+function groupDigits(raw) {
+  if (!/^[0-9][0-9.]*$/.test(raw) || raw.endsWith('.')) return raw
+  if (/^\d+\.\d{1,2}$/.test(raw)) return raw
+  const digits = raw.replace(/\./g, '')
+  if (digits.length < 4) return raw
+  return digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.')
+}
+// A number keeps the digits it was given; the only thing added is the unit its own column declares.
+function plainNumber(value, header) {
+  const raw = String(value).trim()
+  const grouped = groupDigits(raw)
+  const declared = (/\(([^)]+)\)/.exec(header) || [])[1]
+  const unit = (declared || '').trim()
+  if (!unit) return grouped
+  return CURRENCY_UNIT.test(unit) ? `${unit}${grouped}` : `${grouped} ${unit}`
+}
+
+// A state is carried by a shape and a word, never by the accent hue.
+const TONE_OK = /^(pass|ok|allow|siap|green|lulus|selesai|done)$/
+const TONE_FAIL = /^(fail|gagal|blocked|error|merah|tolak|reject|salah)$/
+function toneOf(state) {
+  return TONE_OK.test(state) ? 'ok' : TONE_FAIL.test(state) ? 'fail' : 'wait'
+}
+function stateGlyph(tone, size = 10, key) {
+  const shared = { key, 'aria-hidden': true, 'data-tone-marker': '', flex: `0 0 ${size}px` }
+  // Filled circle = fine, hollow circle = not checked yet, filled square = stopped. One shape, one meaning.
+  if (tone === 'fail') return jsx('div', { ...shared, style: { width: size, height: size, borderRadius: 1, background: 'var(--ui-text-primary, currentColor)' } })
+  if (tone === 'ok') return jsx('div', { ...shared, style: { width: size, height: size, borderRadius: 99, background: 'var(--ui-text-primary, currentColor)' } })
+  return jsx('div', { ...shared, style: { width: size, height: size, borderRadius: 99, border: '1.5px solid var(--ui-text-tertiary, var(--muted-foreground))' } })
 }
 
 // Double-click heuristic, not an in-flight lock: the host composer.submit is synchronous (true = accepted) and exposes no
@@ -409,10 +442,48 @@ function renderChart(p) {
 
 function renderTable(p) {
   const { model, line } = p
-  const head = { padding: '9px 8px 9px 0', borderBottom: '1px solid var(--ui-stroke-secondary, var(--border))', textAlign: 'left', fontWeight: 600, whiteSpace: 'normal', overflowWrap: 'anywhere' }
-  return [jsx('div', { key: 'table-wrap', style: { overflowX: 'auto', marginTop: 8 }, children: jsxs('table', { style: { minWidth: '100%', borderCollapse: 'collapse' }, children: [
-    jsx('thead', { children: jsxs('tr', { children: model.columns.map((col, i) => jsx('th', { key: i, scope: 'col', style: head, children: col })) }) }),
-    jsx('tbody', { children: model.rows.map((row, ri) => jsxs('tr', { key: ri, children: row.map((cell, ci) => jsx('td', { key: ci, style: { ...line, textAlign: 'left', paddingRight: 8, whiteSpace: 'normal', overflowWrap: 'anywhere' }, children: cell })) })) }),
+  const columns = model.columns.length
+  // Every column keeps a fixed share of the width so the grid does not move between answers, and a
+  // column whose every cell is a number is right-aligned.
+  const numeric = model.columns.map((_, index) => model.rows.every((row) => /^[0-9][0-9.,  ]*$/.test(row[index])))
+  const widths = columns === 1 ? ['100%'] : ['38%', ...Array.from({ length: columns - 1 }, () => `${(62 / (columns - 1)).toFixed(4)}%`)]
+  const head = { padding: '9px 8px 9px 16px', borderBottom: '1px solid var(--ui-stroke-secondary, var(--border))', textAlign: 'left', fontWeight: 600, whiteSpace: 'nowrap', height: 40, fontSize: 13, color: 'var(--ui-text-primary, var(--foreground))' }
+  // The cheapest row is marked in words, so the answer is visible without comparing every number.
+  const priceCol = model.columns.findIndex((column) => /harga|biaya|tarif|price|cost/i.test(column))
+  let best = -1
+  if (priceCol >= 0 && numeric[priceCol]) {
+    const value = (cell) => Number(String(cell).replace(/[^0-9]/g, '')) || 0
+    best = model.rows.reduce((win, row, index) => (index === 0 || value(row[priceCol]) < value(model.rows[win][priceCol]) ? index : win), 0)
+  }
+  return [jsx('div', { key: 'table-wrap', style: { overflowX: 'auto', margin: '8px -16px 0' }, children: jsxs('table', { style: { width: '100%', tableLayout: 'fixed', borderCollapse: 'collapse' }, children: [
+    jsx('colgroup', { children: widths.map((width, index) => jsx('col', { key: index, style: { width } })) }),
+    jsx('thead', { children: jsxs('tr', { children: model.columns.map((column, index) => jsx('th', { key: index, scope: 'col', style: { ...head, textAlign: numeric[index] ? 'right' : 'left' }, children: column })) }) }),
+    jsx('tbody', { children: model.rows.map((row, rowIndex) => jsxs('tr', {
+      key: rowIndex,
+      'data-tone': rowIndex === best ? 'ok' : undefined,
+      style: rowIndex === best ? { background: 'var(--portal-surface-row-hover, transparent)' } : undefined,
+      children: row.map((cell, cellIndex) => jsx('td', {
+        key: cellIndex,
+        style: {
+          borderTop: '1px solid var(--ui-stroke-secondary, var(--border))',
+          padding: `9px ${cellIndex === columns - 1 ? 16 : 8}px 9px ${cellIndex === 0 ? 16 : 0}px`,
+          height: 40,
+          textAlign: numeric[cellIndex] ? 'right' : 'left',
+          // A number stays on one line; a text cell wraps rather than losing its words to an ellipsis.
+          whiteSpace: numeric[cellIndex] ? 'nowrap' : 'normal',
+          overflowWrap: numeric[cellIndex] ? 'normal' : 'anywhere',
+          fontVariantNumeric: 'tabular-nums',
+          color: rowIndex === best || cellIndex === 0 ? 'var(--ui-text-primary, var(--foreground))' : 'var(--ui-text-tertiary, var(--muted-foreground))',
+          fontWeight: rowIndex === best ? 600 : 400,
+        },
+        // A shape here would be a second meaning for the status markers, so the cheapest row says it in words.
+        children: cellIndex === 0 && rowIndex === best
+          ? jsxs('span', { style: { display: 'flex', alignItems: 'baseline', gap: 6, minWidth: 0 }, children: [
+            jsx('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, children: cell }),
+            jsx('span', { style: { fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap', color: 'var(--ui-text-tertiary, var(--muted-foreground))' }, children: ' termurah' }),
+          ] })
+          : numeric[cellIndex] ? plainNumber(cell, model.columns[cellIndex]) : cell,
+      })) })) }),
   ] }) })]
 }
 
@@ -616,7 +687,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
     return jsx('div', { role: 'status', children: 'Isian kata sandi atau rahasia tidak didukung. Jangan kirim rahasia lewat chat.' })
   }
   const kind = rawKind || 'wizard'
-  const title = (kind === 'choice' ? clip(attrs.title, CHOICE_TITLE_MAX) : text(attrs.title, 80)) || 'Aero'
+  const title = clip(attrs.title, TITLE_MAX) || 'Aero'
 
   const shell = {
     maxWidth: 760,
@@ -645,7 +716,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
   // Every colour here is a role the theme tokens resolve, so the light and the dark theme both get a
   // surface that reads against its stage, with no hex chosen for either one. Other kinds keep the
   // transparent shell until their own pass lands.
-  const choiceShell = {
+  const cardShell = {
     ...shell,
     maxWidth: 720,
     padding: 16,
@@ -673,6 +744,22 @@ function Card({ attrs, streaming, sessionId, storage }) {
     cursor: 'pointer',
   }
 
+  const stageLabel = { fontSize: 12, fontWeight: 600, color: 'var(--ui-text-tertiary, var(--muted-foreground))', letterSpacing: '-0.01em' }
+  const bar = (pct) => jsx('div', {
+    style: { height: 3, marginTop: 8, borderRadius: 99, overflow: 'hidden', background: 'var(--ui-stroke-secondary, var(--border))' },
+    children: jsx('div', { style: { width: `${pct}%`, height: '100%', borderRadius: 99, background: 'var(--ui-text-primary, currentColor)' } }),
+  })
+  const primary = {
+    ...button,
+    minHeight: 48,
+    padding: '11px 16px',
+    borderRadius: 12,
+    fontWeight: 600,
+    border: '1px solid transparent',
+    background: 'var(--portal-composer-cta-fill, var(--ui-text-primary))',
+    color: 'var(--portal-composer-cta-ink, var(--background))',
+  }
+
   const children = []
 
   children.push(
@@ -681,94 +768,101 @@ function Card({ attrs, streaming, sessionId, storage }) {
       style: { display: 'flex', gap: 10, alignItems: 'baseline', flexWrap: 'wrap' },
       children: [
         jsx('div', { style: { fontSize: 17, fontWeight: 650 }, children: title }),
-        rows.length && kind === 'wizard'
-          ? jsx('div', { style: muted, children: `${done.length} / ${rows.length}` })
-          : null,
       ],
     })
   )
 
   if (kind === 'wizard') {
-    const pct = rows.length ? Math.round((done.length / rows.length) * 100) : 0
-    children.push(
-      jsx('div', {
-        key: 'bar',
-        style: {
-          height: 3,
-          margin: '10px 0',
-          borderRadius: 99,
-          overflow: 'hidden',
-          background: 'var(--ui-stroke-secondary, var(--border))',
-        },
-        children: jsx('div', {
-          style: { width: `${pct}%`, height: '100%', background: 'var(--ui-accent, var(--accent))' },
+    const total = rows.length
+    const finished = total > 0 && done.length >= total
+    const index = Math.min(done.length, Math.max(total - 1, 0))
+    const pct = total ? Math.round(((index + 1) / total) * 100) : 0
+    const question = total ? rows[index] : ''
+    children.push(jsxs('div', { key: 'wizard', style: { marginTop: 10 }, children: [
+      // One metric for every card that is part of a sequence: the label names the position and the bar
+      // measures that same position, so the two can never disagree.
+      jsx('div', { 'data-tone': finished ? 'ok' : 'wait', style: stageLabel, children: `Pertanyaan ${index + 1} dari ${total}` }),
+      bar(pct),
+      jsx('div', { style: { marginTop: 12, fontSize: 16, fontWeight: 600, lineHeight: 1.35, color: 'var(--ui-text-primary, var(--foreground))' }, children: question }),
+      jsx('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 14 }, children: [
+        jsx('button', {
+          key: 'next',
+          type: 'button',
+          style: { ...primary, opacity: !owner ? 0.4 : 1 },
+          onClick: () => {
+            if (finished) return
+            if (send(owner, promptWithin(`Langkah ${index + 1} dari ${total}: `, question), setError, cardId) === true) {
+              setDone((prev) => (prev.includes(index) ? prev : [...prev, index]))
+              setStage(index + 1)
+            }
+          },
+          children: finished ? 'Semua langkah beres' : index + 1 === total ? 'Selesai' : 'Lanjut',
         }),
-      })
-    )
-    rows.forEach((row, index) => {
-      const isDone = done.includes(index)
-      children.push(
-        jsxs('div', {
-          key: `w${index}`,
-          style: { ...line, display: 'flex', gap: 11, alignItems: 'flex-start', opacity: isDone ? 0.55 : 1 },
-          children: [
-            jsx('div', {
-              style: {
-                flex: '0 0 24px',
-                height: 24,
-                borderRadius: 99,
-                border: '1px solid var(--ui-stroke-secondary, var(--border))',
-                display: 'grid',
-                placeItems: 'center',
-                fontSize: 12,
-              },
-              children: isDone ? '✓' : String(index + 1),
-            }),
-            jsxs('div', {
-              style: { flex: 1, minWidth: 0 },
-              children: [
-                jsx('div', { children: row }),
-                jsxs('div', { style: { display: 'flex', gap: 6, marginTop: 7 }, children: [
-                  jsx('button', {
-                    type: 'button',
-                    style: button,
-                    onClick: () => send(owner, promptWithin(`Bantu: ${title} - `, row), setError, cardId),
-                    children: 'Bantu',
-                  }),
-                  jsx('button', {
-                    type: 'button',
-                    style: { ...button, color: 'var(--ui-text-secondary, var(--muted-foreground))' },
-                    onClick: () =>
-                      setDone((prev) => (prev.includes(index) ? prev.filter((n) => n !== index) : [...prev, index])),
-                    children: isDone ? 'Batal' : 'Sudah',
-                  }),
-                ] }),
-              ],
-            }),
-          ],
-        })
-      )
-    })
+        jsx('button', {
+          key: 'help',
+          type: 'button',
+          style: { ...button, minHeight: 48, padding: '11px 16px', borderRadius: 12, fontWeight: 600, color: 'var(--ui-text-primary, var(--foreground))' },
+          onClick: () => send(owner, promptWithin(`Bantu: ${title} - `, question), setError, cardId),
+          children: 'Minta bantuan',
+        }),
+      ] }),
+      done.length
+        ? jsx('div', { key: 'done', style: { ...muted, marginTop: 12 }, children: `Sudah beres: ${done.map((i) => rows[i]).filter(Boolean).join(' \u00b7 ')}` })
+        : null,
+    ] }))
   } else if (kind === 'status') {
-    rows.forEach((row, index) => {
-      const parts = row.split(':')
-      const label = text(parts[0], 60)
-      const state = text(parts.slice(1).join(':'), 24).toLowerCase()
-      const good = ['pass', 'ok', 'allow', 'siap', 'green'].includes(state)
-      children.push(
-        jsxs('div', {
-          key: `s${index}`,
-          style: { ...line, display: 'flex', gap: 10, alignItems: 'center' },
+    const graded = rows.map((rawRow) => {
+      // The state is the last colon-separated segment, so a label may keep a colon of its own
+      // ("Harga: Rp8.299.000:siap") without losing its words.
+      const at = rawRow.lastIndexOf(':')
+      const label = at < 0 ? rawRow.trim() : rawRow.slice(0, at).trim()
+      const state = (at < 0 ? '' : rawRow.slice(at + 1).trim()).toLowerCase()
+      return { label: clip(label, ROW_MAX), state: clip(state, 24) || 'belum dicek', tone: toneOf(state) }
+    })
+    const trouble = graded.filter((row) => row.tone !== 'ok')
+    const fine = graded.filter((row) => row.tone === 'ok')
+    const open = trouble.length
+    const head = !graded.length
+      ? 'Belum ada yang dicek'
+      : open === 0
+        ? `Semua ${graded.length} beres`
+        : `${open} dari ${graded.length} belum beres`
+    const renderRow = (row, key) =>
+      jsxs('div', {
+        key,
+        'data-tone': row.tone,
+        style: { ...line, display: 'flex', gap: 10, alignItems: 'center', minHeight: 40 },
+        children: [
+          stateGlyph(row.tone, 10, 'g'),
+          jsx('div', { style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--ui-text-primary, var(--foreground))' }, children: row.label }),
+          jsx('div', { style: { ...muted, fontWeight: row.tone === 'fail' ? 600 : 400, color: 'var(--ui-text-tertiary, var(--muted-foreground))' }, children: row.state }),
+        ],
+      })
+    children.push(jsx('div', {
+      key: 'count',
+      style: { marginTop: 10, fontSize: 22, fontWeight: 600, lineHeight: 1.25, letterSpacing: '-0.01em', fontVariantNumeric: 'tabular-nums', color: 'var(--ui-text-primary, var(--foreground))' },
+      children: head,
+    }))
+    children.push(jsxs('div', { key: 'rows', style: { marginTop: 8 }, children: [
+      // The rows that need attention keep the order they arrived in; the ones that are fine are
+      // summarised behind one control that names what it opens.
+      trouble.map((row, index) => renderRow(row, `t${index}`)),
+      fine.length
+        ? jsxs('button', {
+          key: 'fine',
+          type: 'button',
+          'data-tone': 'ok',
+          'aria-expanded': table,
+          onClick: () => setTable((value) => !value),
+          style: { ...line, display: 'flex', gap: 10, alignItems: 'center', width: '100%', minHeight: 40, padding: '9px 0', border: 0, borderTop: '1px solid var(--ui-stroke-secondary, var(--border))', background: 'transparent', font: 'inherit', fontSize: 13, color: 'var(--ui-text-tertiary, var(--muted-foreground))', cursor: 'pointer', textAlign: 'left' },
           children: [
-            jsx('div', {
-              style: { ...dot, background: good ? 'var(--ui-accent, var(--accent))' : 'var(--ui-text-quaternary, var(--muted-foreground))' },
-            }),
-            jsx('div', { style: { flex: 1 }, children: label }),
-            jsx('div', { style: muted, children: state || '-' }),
+            stateGlyph('ok', 10, 'g'),
+            jsx('div', { style: { padding: '3px 10px', borderRadius: 8, border: '1px solid var(--ui-stroke-secondary, var(--border))', color: 'var(--ui-text-secondary, var(--muted-foreground))', fontSize: 12, fontWeight: 600 }, children: table ? `sembunyikan ${fine.length} yang siap` : `lihat ${fine.length} yang siap` }),
           ],
         })
-      )
-    })
+        : null,
+      table ? fine.map((row, index) => renderRow(row, `o${index}`)) : null,
+    ] }))
   } else if (kind === 'compare') {
     const left = items(attrs.left, 6)
     const right = items(attrs.right, 6)
@@ -876,7 +970,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
   if (!owner && (kind === 'wizard' || kind === 'form' || kind === 'choice' || kind === 'interview')) children.push(jsx('div', { key: 'owner', role: 'status', children: 'Chat pemilik kartu tidak tersedia. Pengiriman dinonaktifkan.' }))
   if (error) children.push(jsx('div', { key: 'err', role: 'alert', style: { ...muted, marginTop: 8 }, children: error }))
 
-  return jsx('div', { style: kind === 'choice' ? choiceShell : shell, children })
+  return jsx('div', { style: SURFACE_KINDS.has(kind) ? cardShell : shell, children })
 }
 
 export default {

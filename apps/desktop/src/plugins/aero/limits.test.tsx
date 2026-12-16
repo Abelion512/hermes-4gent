@@ -68,8 +68,11 @@ describe('aero card limits', () => {
   it('keeps every word of a row longer than the 60-character authoring target', () => {
     const container = mount({ kind: 'wizard', title: 'Rencana', steps: `Satu|${LONG_ROW}` })
 
+    // One question per turn: the long row is the second step, so the card advances to it.
+    fireEvent.click([...container.querySelectorAll('button')].find(b => b.textContent === 'Lanjut')!)
+
     expect(container.textContent).toContain(LONG_ROW)
-    expect([...container.querySelectorAll('button')].some(b => b.textContent === 'Bantu')).toBe(true)
+    expect([...container.querySelectorAll('button')].some(b => b.textContent === 'Minta bantuan')).toBe(true)
   })
 
   it('keeps a table cell longer than 60 characters instead of cutting it', () => {
@@ -127,7 +130,7 @@ describe('aero card limits', () => {
   it('keeps the Bantu prompt inside the host 240-character limit', () => {
     const longRow = 'X'.repeat(160)
     const container = mount({ kind: 'wizard', title: 'Y'.repeat(80), steps: `Satu|${longRow}` })
-    const bantu = [...container.querySelectorAll('button')].find(b => b.textContent === 'Bantu')
+    const bantu = [...container.querySelectorAll('button')].find(b => b.textContent === 'Minta bantuan')
 
     bantu?.click()
 

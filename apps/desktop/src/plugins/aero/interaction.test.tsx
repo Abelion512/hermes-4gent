@@ -67,17 +67,18 @@ const mount = (attrs: Record<string, string>, sessionId: string | null = 'owner-
 }
 
 describe('aero card interaction', () => {
-  it('renders the wizard rows as DOM, not as directive source', () => {
+  it('renders the wizard step as DOM, not as directive source', () => {
     const container = mount({ id: 'w', kind: 'wizard', title: 'Task', steps: 'First|Second' })
 
+    // One question per turn: the card shows where the reader is, and the step it is asking about.
     expect(container.textContent).toContain('First')
-    expect(container.textContent).toContain('Second')
+    expect(container.textContent).toContain('Pertanyaan 1 dari 2')
     expect(container.textContent).not.toContain('::ui')
   })
 
-  it('routes a Bantu click to the card owner, not the focused session', () => {
+  it('routes a help click to the card owner, not the focused session', () => {
     const container = mount({ id: 'w', kind: 'wizard', title: 'Task', steps: 'First|Second' })
-    const help = [...container.querySelectorAll('button')].find(b => b.textContent === 'Bantu')
+    const help = [...container.querySelectorAll('button')].find(b => b.textContent === 'Minta bantuan')
 
     expect(help).toBeTruthy()
     fireEvent.click(help!)
@@ -85,13 +86,14 @@ describe('aero card interaction', () => {
     expect(submit).toHaveBeenCalledWith('owner-chat', 'Bantu: Task - First')
   })
 
-  it('keeps the wizard progress local when Sudah advances a step', () => {
+  it('keeps the wizard progress local when Lanjut advances a step', () => {
     const container = mount({ id: 'w', kind: 'wizard', title: 'Task', steps: 'First|Second' })
-    const done = [...container.querySelectorAll('button')].find(b => b.textContent === 'Sudah')
+    const next = [...container.querySelectorAll('button')].find(b => b.textContent === 'Lanjut')
 
-    expect(done).toBeTruthy()
-    fireEvent.click(done!)
+    expect(next).toBeTruthy()
+    fireEvent.click(next!)
 
-    expect(container.textContent).toContain('1 / 2')
+    // The label and the bar move together, on the same metric.
+    expect(container.textContent).toContain('Pertanyaan 2 dari 2')
   })
 })
