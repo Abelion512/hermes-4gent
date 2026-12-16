@@ -882,9 +882,24 @@ function Card({ attrs, streaming, sessionId, storage }) {
       children: head,
     }))
     children.push(jsxs('div', { key: 'rows', style: { marginTop: 8 }, children: [
-      // Every row keeps the place it was sent in. Pulling the finished ones behind a fold reordered the
-      // list, and the order is part of what the card is reporting.
-      graded.map((row, index) => renderRow(row, `r${index}`)),
+      // The rows that need attention keep the order they arrived in; the ones that are fine are
+      // summarised behind one control that names what it opens.
+      trouble.map((row, index) => renderRow(row, `t${index}`)),
+      fine.length
+        ? jsxs('button', {
+          key: 'fine',
+          type: 'button',
+          'data-tone': 'ok',
+          'aria-expanded': table,
+          onClick: () => setTable((value) => !value),
+          style: { ...line, display: 'flex', gap: 10, alignItems: 'center', width: '100%', minHeight: 40, padding: '9px 0', border: 0, borderTop: '1px solid var(--ui-stroke-secondary, var(--border))', background: 'transparent', font: 'inherit', fontSize: 13, color: 'var(--ui-text-tertiary, var(--muted-foreground))', cursor: 'pointer', textAlign: 'left' },
+          children: [
+            stateGlyph('ok', 10, 'g'),
+            jsx('div', { style: { padding: '3px 10px', borderRadius: 8, border: '1px solid var(--ui-stroke-secondary, var(--border))', color: 'var(--ui-text-secondary, var(--muted-foreground))', fontSize: 12, fontWeight: 600 }, children: table ? `sembunyikan ${fine.length} yang siap` : `lihat ${fine.length} yang siap` }),
+          ],
+        })
+        : null,
+      table ? fine.map((row, index) => renderRow(row, `o${index}`)) : null,
     ] }))
   } else if (kind === 'compare') {
     const left = items(attrs.left, 6)

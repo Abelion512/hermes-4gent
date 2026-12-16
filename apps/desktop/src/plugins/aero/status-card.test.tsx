@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render } from '@testing-library/react'
+import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import aero from './aero-baseline.mjs'
@@ -34,15 +34,13 @@ describe('status card: the count leads, the trouble is listed', () => {
     expect(container.textContent).toContain('2 dari 4 belum beres')
   })
 
-  // The fold was in the 19:53 decision. The audit found it reorders the list, and the newer rule is
-  // that the rows keep the order they were sent in, so the fold is gone and every row is in place.
-  it('keeps every row in place instead of folding the fine ones away', () => {
+  // The fold is the user's 19:53 decision: two rows that need attention in front, the rest behind one
+  // control, so one glance is enough. Order applies inside each group, not across the fold.
+  it('names how many fine rows the fold holds', () => {
     const { container } = card({ version: '1', id: 's2', kind: 'status', title: 'Cek situs', items: 'Halaman:siap|Form:gagal|Email:siap' })
-    const rows = [...container.querySelectorAll('[data-tone]')].map((node) => (node.textContent ?? '').trim())
-    expect(rows.join(' ')).toContain('Halaman')
-    expect(rows.join(' ')).toContain('Form')
-    expect(rows.join(' ')).toContain('Email')
-    expect([...container.querySelectorAll('button')].some((b) => /lihat \d+ yang siap/.test(b.textContent ?? ''))).toBe(false)
+    const control = [...container.querySelectorAll('button')].find((b) => /siap/.test(b.textContent ?? ''))
+    expect(control, 'the fine rows are reachable through a control').toBeTruthy()
+    expect(control!.textContent).toContain('lihat 2 yang siap')
   })
 
   it('wears the theme surface and the token lines', () => {
@@ -89,14 +87,23 @@ describe('status card: it reports what it was told', () => {
   })
 })
 
-describe('status card: the rows keep the order they were sent in', () => {
-  it('shows every row in place, done or not, without moving the done ones behind a fold', () => {
-    const { container } = card({ version: '1', id: 'st9', kind: 'status', title: 'Cek rilis', items: 'Halaman depan:siap|Form kontak:gagal|Pembayaran:siap|Email:siap' })
-    const labels = [...container.querySelectorAll('[data-tone]')].map((node) => (node.textContent ?? '').trim())
+describe('status card: order holds inside each group', () => {
+  it('lists the rows that need attention first, in the order they were sent', () => {
+    const { container } = card({ version: '1', id: 'st9', kind: 'status', title: 'Cek rilis', items: 'Depan:siap|Form kontak:gagal|Bayar:siap|Email konfirmasi:belum dicek' })
+    const visible = [...container.querySelectorAll('[data-tone]')].filter((node) => node.tagName !== 'BUTTON').map((node) => (node.textContent ?? '').trim())
+    expect(visible[0]).toContain('Form kontak')
+    expect(visible[1]).toContain('Email konfirmasi')
+    expect(visible.join(' ')).not.toContain('Depan')
+  })
+
+  it('shows the fine rows in the order they were sent once the fold is open', () => {
+    const { container } = card({ version: '1', id: 'st10', kind: 'status', title: 'Cek rilis', items: 'Depan:siap|Form kontak:gagal|Bayar:siap|Email konfirmasi:siap' })
+    const control = [...container.querySelectorAll('button')].find((b) => /lihat 3 yang siap/.test(b.textContent ?? ''))
+    expect(control).toBeTruthy()
+    fireEvent.click(control as HTMLElement)
+    const labels = [...container.querySelectorAll('[data-tone]')].filter((node) => node.tagName !== 'BUTTON').map((node) => (node.textContent ?? '').trim())
     const seen = labels.join(' ')
-    expect(seen.indexOf('Halaman depan')).toBeGreaterThanOrEqual(0)
-    expect(seen.indexOf('Halaman depan')).toBeLessThan(seen.indexOf('Form kontak'))
-    expect(seen.indexOf('Form kontak')).toBeLessThan(seen.indexOf('Pembayaran'))
-    expect(seen.indexOf('Pembayaran')).toBeLessThan(seen.indexOf('Email'))
+    expect(seen.indexOf('Depan')).toBeLessThan(seen.indexOf('Bayar'))
+    expect(seen.indexOf('Bayar')).toBeLessThan(seen.indexOf('Email konfirmasi'))
   })
 })
