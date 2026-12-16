@@ -323,7 +323,7 @@ function renderChoice(p) {
         style: {
           ...optionRow,
           borderColor: picked ? 'var(--ui-text-primary, currentColor)' : 'var(--ui-stroke-secondary, var(--border))',
-          background: picked ? 'var(--portal-surface-row-hover, var(--ui-stroke-secondary))' : 'var(--ui-chat-surface-background, transparent)',
+          background: picked ? 'var(--portal-surface-row-hover, var(--ui-stroke-secondary))' : 'var(--portal-surface-stage, var(--ui-chat-surface-background, transparent))',
         },
         children: [
           jsx('input', {
@@ -761,8 +761,8 @@ function Card({ attrs, streaming, sessionId, storage }) {
   const cardShell = {
     ...shell,
     maxWidth: 720,
-    padding: 16,
-    borderRadius: 18,
+    padding: 14,
+    borderRadius: 20,
     border: '1px solid var(--ui-stroke-secondary, var(--border))',
     background: 'var(--portal-surface-card-inline, var(--card))',
     boxShadow: 'var(--portal-shadow-floating)',
@@ -778,7 +778,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
     padding: '13px 14px',
     borderRadius: 14,
     border: '1px solid var(--ui-stroke-secondary, var(--border))',
-    background: 'var(--ui-chat-surface-background, transparent)',
+    background: 'var(--portal-surface-stage, var(--ui-chat-surface-background, transparent))',
     color: 'var(--ui-text-primary, var(--foreground))',
     font: 'inherit',
     fontSize: 15,
@@ -825,7 +825,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
       // measures that same position, so the two can never disagree.
       jsx('div', { 'data-tone': finished ? 'ok' : 'wait', style: stageLabel, children: `Pertanyaan ${index + 1} dari ${total}` }),
       bar(pct),
-      jsx('div', { style: { marginTop: 12, fontSize: 16, fontWeight: 600, lineHeight: 1.35, color: 'var(--ui-text-primary, var(--foreground))' }, children: question }),
+      jsx('div', { style: { marginTop: 12, fontSize: 17, fontWeight: 600, lineHeight: 1.35, color: 'var(--ui-text-primary, var(--foreground))' }, children: question }),
       jsx('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 14 }, children: [
         jsx('button', {
           key: 'next',
