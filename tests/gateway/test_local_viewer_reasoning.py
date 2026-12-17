@@ -46,7 +46,7 @@ def test_completion_carries_the_turns_reasoning_only_to_local_viewers():
     assert 'reasoning' not in messaging
     blank = completion_payload(row, {'outcome': 'completed'}, 'answer', {'result': {
         'local_viewer': True, 'last_reasoning': '   '}})
-    assert 'reasoning' not in blank
+    assert blank['reasoning'] == ''
 
 
 def _wired(tmp_path, source, config, flag):

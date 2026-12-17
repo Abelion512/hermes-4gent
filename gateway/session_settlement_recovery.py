@@ -100,8 +100,14 @@ def completion_payload(row, settled, response, captured):
             complete['billing'] = captured_result['billing_block']
         if isinstance(captured_result.get('failure_reason'), str) and captured_result['failure_reason']:
             complete['failure_reason'] = captured_result['failure_reason']
-        if isinstance(captured_result.get('last_reasoning'), str) and captured_result['last_reasoning'].strip():
-            complete['reasoning'] = captured_result['last_reasoning'].strip()
+        # Always present, empty when the turn reasoned not at all: the TUI path
+        # (``tui_gateway.prompt_turn._complete_turn_payload``) already sends it on every
+        # completion, and a client that deserializes ``reasoning`` as a required field
+        # (the mobile apps) reads a missing key as a malformed response. Both turn
+        # paths must publish the same contract or a viewer sees a different frame
+        # depending on which one served the turn.
+        last_reasoning = captured_result.get('last_reasoning')
+        complete['reasoning'] = last_reasoning.strip() if isinstance(last_reasoning, str) else ''
     if complete.get('text') and captured_result.get('response_reused'):
         complete['response_reused'] = True
     # The committed row addresses of the turn: a viewer binds the streamed reply to
