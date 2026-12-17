@@ -1,11 +1,10 @@
 /*
  * Monochrome override for the OpenUI surface.
  *
- * Almost all of it re-points variables: no component class, so it can only
- * change the palette and the geometry OpenUI reads, never a component's layout.
- * The one exception is the last rule, which rounds the selected marker into a
- * pill, because the library reads a single radius token for the selected and
- * the unselected state and the design needs only the filled one rounded.
+ * Variables only: this file never names an OpenUI component class, so it can
+ * only re-point the palette and the geometry OpenUI reads, never a component's
+ * layout. The radius is left at the library's own, so this look and the library
+ * look differ only in colour and border, and the two can be compared fairly.
  *
  * Reverting this file returns the surface to OpenUI's default look and leaves
  * the integration untouched. Everything is scoped to the wrapper the surface
@@ -70,14 +69,4 @@
   --openui-shadow-xl: none;
   --openui-shadow-2xl: none;
   --openui-shadow-3xl: none;
-}
-
-/*
- * The selected marker is a pill: the owner's call after seeing the square fill.
- * Still no border, no check and no icon; the rounded fill is the whole marker.
- * The row's height does not move: the library sets the height from its padding
- * and a 999px radius clamps to half of it.
- */
-.hermes-openui-surface .openui-option-card--selected {
-  border-radius: 999px;
 }

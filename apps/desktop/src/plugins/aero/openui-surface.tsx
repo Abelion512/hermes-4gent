@@ -20,6 +20,26 @@ import { type ComponentType, createElement, type ReactNode, useEffect, useState 
  */
 export const OPENUI_FLAG_KEY = 'hermes.aero.openui'
 
+/** Which look the selected marker takes; see `openuiStyle`. */
+export const OPENUI_STYLE_KEY = 'hermes.aero.openui.style'
+
+/**
+ * Which look the surface takes. `hermes.aero.openui.style = 'library'` keeps
+ * OpenUI's own selected style (its accent and border); anything else uses the
+ * monochrome override. Read once per load, like the switch above.
+ */
+export function openuiStyle(): 'library' | 'monochrome' {
+  try {
+    if (globalThis.localStorage?.getItem(OPENUI_STYLE_KEY) === 'library') {
+      return 'library'
+    }
+  } catch {
+    // Blocked storage is not a request for the library look.
+  }
+
+  return 'monochrome'
+}
+
 export function openuiEnabled(): boolean {
   try {
     const stored = globalThis.localStorage?.getItem(OPENUI_FLAG_KEY)
@@ -48,11 +68,15 @@ let loading: Promise<OpenUiRenderer> | null = null
  */
 export function loadOpenUiSurface(): Promise<OpenUiRenderer> {
   loading ??= (async () => {
+    // Two looks are on the table, and the owner picks from pictures of both in the
+    // running app: the library's own selected style ('library'), and the monochrome
+    // override ('monochrome', the default). The switch only decides whether the
+    // override stylesheet is fetched, so the geometry is the same in both.
     const [{ Renderer }, { openuiChatLibrary }] = await Promise.all([
       import('@openuidev/react-lang'),
       import('@openuidev/react-ui/genui-lib'),
       import('@openuidev/react-ui/layered/styles/index.css'),
-      import('./openui-monochrome.css')
+      openuiStyle() === 'library' ? Promise.resolve({}) : import('./openui-monochrome.css')
     ])
 
     return (props: { lang: string }) => createElement(Renderer, { response: props.lang, library: openuiChatLibrary })
