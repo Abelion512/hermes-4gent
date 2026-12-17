@@ -2385,7 +2385,14 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
             "id", "session_id", "role", "content", "tool_call_id", "tool_calls", "tool_name",
             "timestamp", "token_count", "finish_reason", "reasoning", "reasoning_content",
             "display_kind", "content_truncated", "content_bytes", "content_chars")
-        return {key: message.get(key) for key in safe_keys if key in message}
+        payload = {key: message.get(key) for key in safe_keys if key in message}
+        # ``reasoning`` is always present on a real message row, empty when the row carries none:
+        # a client that deserializes it as a required field (the mobile apps) reads a missing key
+        # as a malformed response, and a non-reasoning model stores no reasoning text at all.
+        # Hidden compaction scaffolding keeps omitting it: that reasoning is internal.
+        if payload.get("display_kind") != "hidden":
+            payload.setdefault("reasoning", "")
+        return payload
 
     async def _read_json_body(self, request: web.Request) -> tuple[dict[str, Any], Optional[web.Response]]:
         try:
