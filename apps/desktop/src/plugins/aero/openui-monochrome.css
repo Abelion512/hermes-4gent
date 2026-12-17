@@ -3,6 +3,59 @@
  *
  * Variables only: this file never names an OpenUI component class, so it can
  * only re-point the palette and the geometry OpenUI reads, never a component's
- * layout. The integration commit ships this file empty on purpose, so the theme
- * commit can be reverted on its own without touching the integration.
+ * layout. Reverting this file returns the surface to OpenUI's default look and
+ * leaves the integration untouched.
+ *
+ * Scoped to the wrapper the surface renders, so nothing here reaches the rest
+ * of the app, and every colour is expressed in OpenUI's own tokens: the surface
+ * stays correct in light and dark without a second palette.
  */
+.hermes-openui-surface {
+  /* The blue family becomes ink on paper. The accent fill goes, so a primary
+     action is words in full ink rather than a blue block. */
+  --openui-interactive-accent-default: transparent;
+  --openui-interactive-accent-hover: var(--openui-sunk);
+  --openui-interactive-accent-pressed: var(--openui-highlight);
+  --openui-interactive-accent-disabled: transparent;
+  --openui-text-accent-primary: var(--openui-text-neutral-primary);
+  --openui-text-accent-secondary: var(--openui-text-neutral-secondary);
+  --openui-text-accent-tertiary: var(--openui-text-neutral-tertiary);
+  --openui-text-brand: var(--openui-text-neutral-primary);
+
+  /* No frame. OpenUI writes the 1px width into the rule and takes the colour
+     from here, so the colour is what goes transparent. The accent border is
+     also the focus ring, and a ring is not decoration: it becomes ink. */
+  --openui-border-interactive: transparent;
+  --openui-border-interactive-emphasis: transparent;
+  --openui-border-interactive-selected: transparent;
+  --openui-border-default: transparent;
+  --openui-border-accent: var(--openui-text-neutral-primary);
+  --openui-border-accent-emphasis: var(--openui-text-neutral-primary);
+
+  /* No radius, anywhere. */
+  --openui-radius-3xs: 0px;
+  --openui-radius-2xs: 0px;
+  --openui-radius-xs: 0px;
+  --openui-radius-s: 0px;
+  --openui-radius-m: 0px;
+  --openui-radius-l: 0px;
+  --openui-radius-xl: 0px;
+  --openui-radius-2xl: 0px;
+  --openui-radius-3xl: 0px;
+  --openui-radius-4xl: 0px;
+  --openui-radius-5xl: 0px;
+  --openui-radius-6xl: 0px;
+  --openui-radius-7xl: 0px;
+  --openui-radius-8xl: 0px;
+  --openui-radius-9xl: 0px;
+  --openui-radius-full: 0px;
+
+  /* No shadow. */
+  --openui-shadow-0: none;
+  --openui-shadow-s: none;
+  --openui-shadow-m: none;
+  --openui-shadow-l: none;
+  --openui-shadow-xl: none;
+  --openui-shadow-2xl: none;
+  --openui-shadow-3xl: none;
+}
