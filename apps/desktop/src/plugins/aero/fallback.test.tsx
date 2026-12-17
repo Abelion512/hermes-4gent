@@ -66,13 +66,13 @@ describe('aero wizard fallback', () => {
   it('renders a card when the wizard has two or more steps', () => {
     const container = mount({ kind: 'wizard', title: 'Rencana', steps: 'Satu|Dua' })
 
-    expect([...container.querySelectorAll('button')].some(b => b.textContent === 'Bantu')).toBe(true)
+    expect([...container.querySelectorAll('button')].some(b => b.textContent === 'Minta bantuan')).toBe(true)
   })
 
   it('renders prose, not a card frame, when the wizard has one step', () => {
     const container = mount({ kind: 'wizard', title: 'Rencana', steps: 'Satu' })
 
-    expect([...container.querySelectorAll('button')].some(b => b.textContent === 'Bantu')).toBe(false)
+    expect([...container.querySelectorAll('button')].some(b => b.textContent === 'Minta bantuan')).toBe(false)
     expect(container.textContent).toContain('Satu')
     expect(container.textContent).not.toContain('::ui')
   })
@@ -103,7 +103,7 @@ describe('aero wizard fallback', () => {
     const items = mount({ kind: 'wizard', title: 'Rencana', items: 'Satu|Dua' })
 
     expect(spaced.querySelector('[data-aero-fallback="wizard"]')).toBeTruthy()
-    expect([...items.querySelectorAll('button')].some(b => b.textContent === 'Bantu')).toBe(true)
+    expect([...items.querySelectorAll('button')].some(b => b.textContent === 'Minta bantuan')).toBe(true)
   })
 
   it('treats an absent kind as a wizard, as the baseline does', () => {

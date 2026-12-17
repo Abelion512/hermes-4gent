@@ -69,7 +69,7 @@ describe('aero card limits', () => {
     const container = mount({ kind: 'wizard', title: 'Rencana', steps: `Satu|${LONG_ROW}` })
 
     expect(container.textContent).toContain(LONG_ROW)
-    expect([...container.querySelectorAll('button')].some(b => b.textContent === 'Bantu')).toBe(true)
+    expect([...container.querySelectorAll('button')].some(b => b.textContent === 'Minta bantuan')).toBe(true)
   })
 
   it('keeps a table cell longer than 60 characters instead of cutting it', () => {
@@ -127,7 +127,7 @@ describe('aero card limits', () => {
   it('keeps the Bantu prompt inside the host 240-character limit', () => {
     const longRow = 'X'.repeat(160)
     const container = mount({ kind: 'wizard', title: 'Y'.repeat(80), steps: `Satu|${longRow}` })
-    const bantu = [...container.querySelectorAll('button')].find(b => b.textContent === 'Bantu')
+    const bantu = [...container.querySelectorAll('button')].find(b => b.textContent === 'Minta bantuan')
 
     bantu?.click()
 

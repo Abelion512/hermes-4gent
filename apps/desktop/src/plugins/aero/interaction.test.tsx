@@ -77,7 +77,7 @@ describe('aero card interaction', () => {
 
   it('routes a Bantu click to the card owner, not the focused session', () => {
     const container = mount({ id: 'w', kind: 'wizard', title: 'Task', steps: 'First|Second' })
-    const help = [...container.querySelectorAll('button')].find(b => b.textContent === 'Bantu')
+    const help = [...container.querySelectorAll('button')].find(b => b.textContent === 'Minta bantuan')
 
     expect(help).toBeTruthy()
     fireEvent.click(help!)
