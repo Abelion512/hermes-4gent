@@ -346,7 +346,6 @@ function renderChoice(p) {
     }))
   }
 
-  children.push(jsx('div', { key: 'hint', style: { ...muted, marginTop: 8 }, children: model.multiple ? 'Pilih satu atau lebih, lalu kirim.' : 'Pilih satu, lalu kirim.' }))
 
   children.push(jsx('fieldset', {
     className: 'aero-choice',
@@ -400,8 +399,9 @@ function renderChoice(p) {
       onChange: e => setNote(e.target.value.slice(0, 80)),
       style: {
         display: 'block', width: '100%', boxSizing: 'border-box', minHeight: ROW_HEIGHT, height: ROW_HEIGHT, marginTop: 6,
-        padding: '0 14px', color: 'inherit', background: 'var(--portal-surface-stage, transparent)', font: 'inherit',
-        fontSize: 14, border: 0, borderRadius: 0,
+        // A field reads as a field: one hairline on the transcript's own stroke role and the row corner.
+        padding: '0 12px', color: 'inherit', background: 'transparent', font: 'inherit',
+        fontSize: 14, border: '1px solid var(--ui-stroke-tertiary, var(--border))', borderRadius: ROW_RADIUS,
       },
     }),
   ] }))
@@ -415,7 +415,9 @@ function renderChoice(p) {
       // three times the 8px between rows, so the words below the list are not read as one more row.
       ...button,
       marginTop: 24,
-      opacity: blocked ? 0.4 : 1,
+      // The live action is full ink. A blocked one says so with quieter ink, not with a dimmed
+      // version of the same colour, so nothing that can be pressed ever looks dead.
+      color: blocked ? 'var(--ui-text-tertiary, var(--muted-foreground))' : 'var(--ui-text-primary, var(--foreground))',
       cursor: blocked ? 'default' : 'pointer',
     },
     onClick: () => {
@@ -944,8 +946,13 @@ function Card({ attrs, streaming, sessionId, storage }) {
             'data-aero-state': row.tone,
             style: {
               ...muted,
-              fontWeight: row.tone === 'fail' ? 600 : 500,
-              color: row.tone === 'fail' ? 'var(--ui-text-primary, var(--foreground))' : 'var(--ui-text-tertiary, var(--muted-foreground))',
+              // Failed is the heaviest word, ready sits in the middle, not-yet-checked is the lightest.
+              fontWeight: row.tone === 'fail' ? 600 : row.tone === 'ok' ? 500 : 400,
+              color: row.tone === 'fail'
+                ? 'var(--ui-text-primary, var(--foreground))'
+                : row.tone === 'ok'
+                  ? 'var(--ui-text-secondary, var(--muted-foreground))'
+                  : 'var(--ui-text-tertiary, var(--muted-foreground))',
             },
             children: row.state,
           }),
@@ -985,43 +992,38 @@ function Card({ attrs, streaming, sessionId, storage }) {
       // One grid, so row i on the left sits on the same line as row i on the right. A side that ran out
       // of rows keeps its place and says so; it is never a blank that reads as zero.
       const depth = Math.max(left.length, right.length)
-      const cell = (col, index, sideName) =>
-        jsx('div', {
-          key: `${sideName}${index}`,
-          'data-aero-row': 'compare',
-          'data-side': sideName,
-          'data-row': String(index),
-          style: {
-            minHeight: ROW_HEIGHT,
-            display: 'flex',
-            alignItems: 'center',
-            padding: '6px 0',
-            borderTop: '1px solid var(--ui-stroke-secondary, var(--border))',
-            color: col[index] ? undefined : 'var(--ui-text-tertiary, var(--muted-foreground))',
-          },
-          children: col[index] || 'tidak ada data',
-        })
-      const head = (ci) =>
-        jsxs('div', {
-          key: `h${ci}`,
-          'data-side': ci === 0 ? 'left' : 'right',
-          style: { ...muted, display: 'flex', alignItems: 'center', gap: 6, paddingBottom: 6 },
-          children: [
-            jsx('span', { key: 'n', children: ci === 0 ? 'A' : 'B' }),
-            ci === pick
-              // A pick is weight and ink, like a chosen row: no chip, no radius, no outline.
-              ? jsx('span', { key: 'p', style: { color: 'var(--ui-text-primary, var(--foreground))', fontSize: 12, fontWeight: 600 }, children: 'dipilih' })
-              : null,
-          ],
-        })
+      // The label is written once, in the first column; the second column carries only its value.
+      // A side that ran out of rows keeps its place and says so; it is never a blank that reads as zero.
+      const split = (line) => {
+        const at = line.indexOf(':')
+        return at > 0 ? [line.slice(0, at).trim(), line.slice(at + 1).trim()] : [null, line]
+      }
+      const label = (index) => split(left[index] || right[index] || '')[0]
+      const value = (col, index) => (col[index] ? split(col[index])[1] : 'tidak ada data')
+      const cellStyle = {
+        minHeight: ROW_HEIGHT,
+        display: 'flex',
+        alignItems: 'center',
+        padding: '6px 0',
+        borderTop: '1px solid var(--ui-stroke-secondary, var(--border))',
+      }
       children.push(
         jsxs('div', {
           key: 'cmp',
-          style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)', columnGap: 12, marginTop: 10 },
+          style: { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr)', columnGap: 12, marginTop: 10 },
           children: [
-            head(0),
-            head(1),
-            ...Array.from({ length: depth }, (_, index) => [cell(left, index, 'left'), cell(right, index, 'right')]).flat(),
+            jsx('div', { key: 'h0' }),
+            jsx('div', { key: 'h1', style: { ...muted, paddingBottom: 6, fontWeight: 600, color: 'var(--ui-text-primary, var(--foreground))' }, children: 'A' }),
+            jsx('div', { key: 'h2', style: { ...muted, paddingBottom: 6, fontWeight: pick === 1 ? 600 : 400, color: pick === 1 ? 'var(--ui-text-primary, var(--foreground))' : undefined }, children: 'B' }),
+            // The pick stands on its own line under the side it belongs to, not glued to the letter.
+            jsx('div', { key: 'p0' }),
+            jsx('div', { key: 'p1', 'data-aero-pick': 'left', style: { ...muted, paddingBottom: 6, color: 'var(--ui-text-primary, var(--foreground))', fontWeight: 600 }, children: pick === 0 ? 'dipilih' : null }),
+            jsx('div', { key: 'p2', 'data-aero-pick': 'right', style: { ...muted, paddingBottom: 6, color: 'var(--ui-text-primary, var(--foreground))', fontWeight: 600 }, children: pick === 1 ? 'dipilih' : null }),
+            ...Array.from({ length: depth }, (_, index) => [
+              jsx('div', { key: `l${index}`, 'data-aero-label-column': '', style: { ...cellStyle, color: 'var(--ui-text-tertiary, var(--muted-foreground))' }, children: label(index) }),
+              jsx('div', { key: `a${index}`, 'data-aero-row': 'compare', 'data-side': 'left', 'data-row': String(index), style: { ...cellStyle, color: left[index] ? undefined : 'var(--ui-text-tertiary, var(--muted-foreground))' }, children: value(left, index) }),
+              jsx('div', { key: `b${index}`, 'data-aero-row': 'compare', 'data-side': 'right', 'data-row': String(index), style: { ...cellStyle, color: right[index] ? undefined : 'var(--ui-text-tertiary, var(--muted-foreground))' }, children: value(right, index) }),
+            ]).flat(),
           ],
         })
       )

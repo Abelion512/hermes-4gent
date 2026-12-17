@@ -48,21 +48,27 @@ describe('compare card: two sides you can read across', () => {
     expect(left).toHaveLength(3)
     expect(right).toHaveLength(3)
     expect(left[1].getAttribute('data-row')).toBe(right[1].getAttribute('data-row'))
-    expect(left[1].textContent).toContain('Garansi')
-    expect(right[1].textContent).toContain('Garansi')
+    // The label is written once, in the column before the sides, and never repeated on either side.
+    const labels = [...container.querySelectorAll('[data-aero-label-column]')].map((n) => n.textContent)
+    expect(labels).toContain('Garansi')
+    expect(left[1].textContent).not.toContain('Garansi')
+    expect(right[1].textContent).not.toContain('Garansi')
   })
 
-  it('names the picked side in words instead of leaning on an outline', () => {
+  it('names the picked side in words on its own line, not glued to the column letter', () => {
     const { container } = card({ version: '1', id: 'cp3', kind: 'compare', title: 'Dua toko', left: LEFT, right: RIGHT, pick: 'right' })
-    expect(side(container, 'right')?.textContent).toMatch(/dipilih/i)
-    expect(side(container, 'left')?.textContent).not.toMatch(/dipilih/i)
+    const markers = [...container.querySelectorAll('[data-aero-pick]')].map((n) => n.textContent?.trim())
+    expect(markers).toEqual(['', 'dipilih'])
+    // it is its own element, not part of the side's rows
+    expect(side(container, 'right')?.textContent).not.toMatch(/dipilih/i)
   })
 })
 
 describe('compare card: the pick marker speaks the same language as the choice card', () => {
   it('marks the picked side in ink, never in the accent', () => {
     const { container } = card({ version: '1', id: 'cp9', kind: 'compare', title: 'Dua toko', left: LEFT, right: RIGHT, pick: 'right' })
-    const marker = [...side(container, 'right')!.querySelectorAll('span')].find((node) => /dipilih/i.test(node.textContent ?? ''))
+    const marker = container.querySelector('[data-aero-pick="right"]')
+    expect(marker?.textContent?.trim()).toBe('dipilih')
     expect(styleOf(marker!)).toContain('var(--ui-text-primary')
     expect(container.innerHTML).not.toContain('accent')
   })

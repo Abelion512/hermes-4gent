@@ -66,10 +66,12 @@ describe('geometry: every button is a 44px target with no frame', () => {
         expect(style).toContain('var(--ui-bg-quaternary')
         continue
       }
-      // no pill radius, no outline, no fill: the action is words in full ink
+      // no pill radius, no outline, no fill: the action is words. A blocked one is quiet ink; the
+      // live one is full ink, so nothing pressable ever looks dead.
       expect(style).not.toContain('999')
       expect(style).not.toContain('inset')
-      expect(style).toContain('var(--ui-text-primary')
+      // Full ink when it can be pressed, quiet ink when it cannot; never a dimmed live control.
+      expect(style).toMatch(/var\(--ui-text-(primary|tertiary)/)
     }
   })
 })

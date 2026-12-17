@@ -91,7 +91,9 @@ describe('choice card: one primary action', () => {
     const { container } = card({ version: '1', id: 'c4', kind: 'choice', title: 'Pilih', options: 'Satu|Dua' })
     const buttons = [...container.querySelectorAll('button')]
     expect(buttons).toHaveLength(1)
-    const action = styleOf(buttons[0])
+    // A blocked action is quiet ink; pick an option first so the live action is the one measured.
+    fireEvent.click(options(container)[0].querySelector('input')!)
+    const action = styleOf([...container.querySelectorAll('button')][0])
     expect(action).toContain('min-height: 44px')
     expect(action).toContain('var(--ui-text-primary')
     expect(action).toContain('border: 0px')
