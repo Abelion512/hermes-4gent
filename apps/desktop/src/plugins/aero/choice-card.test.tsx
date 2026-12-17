@@ -29,7 +29,9 @@ type RegisterArg = Parameters<typeof aero.register>[0]
 aero.register({
   storage: { get: () => null, set: () => {} },
   register: (contribution: { data: { name: string; render: (props: Directive) => unknown } }) => {
-    if (contribution.data.name === 'ui') renderDirective = contribution.data.render
+    if (contribution.data.name === 'ui') {
+      renderDirective = contribution.data.render
+    }
   },
 } as unknown as RegisterArg)
 

@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import aero from './aero-baseline.mjs'
-import { normalizeInterview, normalizeQuiz, InterviewView, QuizView } from './forms.mjs'
+import { InterviewView, normalizeInterview, normalizeQuiz, QuizView } from './forms.mjs'
 
 vi.mock('@hermes/plugin-sdk', () => ({
   TRANSCRIPT_DIRECTIVE_AREA: 'transcript.directives',
@@ -21,7 +21,9 @@ type RegisterArg = Parameters<typeof aero.register>[0]
 aero.register({
   storage: { get: () => null, set: () => {} },
   register: (contribution: { data: { name: string; render: (props: Directive) => unknown } }) => {
-    if (contribution.data.name === 'ui') renderDirective = contribution.data.render
+    if (contribution.data.name === 'ui') {
+      renderDirective = contribution.data.render
+    }
   }
 } as unknown as RegisterArg)
 
@@ -61,7 +63,9 @@ describe('geometry: every button is a 44px target with no frame', () => {
       expect(px(style, 'min-height'), `${button.textContent} min-height`).toBe(44)
       // An action is words, not a pill: no outline, no fill, no radius. An icon control
       // (the map's zoom and reset) is the one button that keeps a box, drawn as a soft fill.
-      if (button.hasAttribute('data-aero-row')) continue
+      if (button.hasAttribute('data-aero-row')) {
+        continue
+      }
       if (button.hasAttribute('aria-label')) {
         expect(style).toContain('var(--ui-bg-quaternary')
         continue
@@ -84,7 +88,9 @@ describe('geometry: every row is at least 44px tall', () => {
       const style = styleOf(row)
       // An answer row takes its height from the role the owner asked for (tokens/space.css,
       // --portal-answer-row-height: 2.75rem = 44px). Every other row states 44px itself.
-      if (style.includes('--portal-answer-row-height')) continue
+      if (style.includes('--portal-answer-row-height')) {
+        continue
+      }
       // A table row states its height on the row itself; every other row states a min-height.
       const height = Number.isNaN(px(style, 'min-height')) ? px(style, 'height') : px(style, 'min-height')
       expect(height, `${row.getAttribute('data-aero-row')} row height`).toBe(44)
@@ -127,7 +133,9 @@ describe('geometry: a status row carries no separator line', () => {
     const rows = [...container.querySelectorAll('[data-aero-row="status"]')]
 
     expect(rows.length).toBeGreaterThan(0)
-    for (const row of rows) expect(styleOf(row)).not.toContain('border-top')
+    for (const row of rows) {
+      expect(styleOf(row)).not.toContain('border-top')
+    }
   })
 
   it('keeps the line where rows are equal and need it', () => {
@@ -135,7 +143,9 @@ describe('geometry: a status row carries no separator line', () => {
     const cells = [...container.querySelectorAll('td')]
 
     expect(cells.length).toBeGreaterThan(0)
-    for (const cell of cells) expect(styleOf(cell)).toContain('border-top')
+    for (const cell of cells) {
+      expect(styleOf(cell)).toContain('border-top')
+    }
   })
 })
 
@@ -163,7 +173,7 @@ describe('geometry: interview and quiz keep the same two numbers in their styles
   }
 
   it('the interview row is 44px and its submit is a text action', () => {
-    const css = cssOf(<InterviewView model={interview} title="Rencana" owner="owner-A" send={() => true} setError={() => {}} />)
+    const css = cssOf(<InterviewView model={interview} owner="owner-A" send={() => true} setError={() => {}} title="Rencana" />)
     const label = /\.aero-int label\{([^}]*)\}/.exec(css)?.[1] ?? ''
     const submit = /\.aero-int button\{([^}]*)\}/.exec(css)?.[1] ?? ''
 

@@ -223,13 +223,6 @@ function items(value, max) {
 }
 
 const CURRENCY_UNIT = /^(Rp|IDR|USD|EUR|GBP|\$|\u20ac|\u00a3)$/i
-function groupDigits(raw) {
-  if (!/^[0-9][0-9.]*$/.test(raw) || raw.endsWith('.')) return raw
-  if (/^\d+\.\d{1,2}$/.test(raw)) return raw
-  const digits = raw.replace(/\./g, '')
-  if (digits.length < 4) return raw
-  return digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.')
-}
 // A number keeps the digits it was given; the only thing added is the unit its own column declares.
 function plainNumber(value, header) {
   const raw = String(value).trim()
@@ -248,14 +241,6 @@ const TONE_FAIL = /^(fail|gagal|blocked|error|merah|tolak|reject|salah)$/
 function toneOf(state) {
   return TONE_OK.test(state) ? 'ok' : TONE_FAIL.test(state) ? 'fail' : 'wait'
 }
-function stateGlyph(tone, size = 10, key) {
-  const shared = { key, 'aria-hidden': true, 'data-tone-marker': '', flex: `0 0 ${size}px` }
-  // Filled circle = fine, hollow circle = not checked yet, filled square = stopped. One shape, one meaning.
-  if (tone === 'fail') return jsx('div', { ...shared, style: { width: size, height: size, borderRadius: 1, background: 'var(--ui-text-primary, currentColor)' } })
-  if (tone === 'ok') return jsx('div', { ...shared, style: { width: size, height: size, borderRadius: 99, background: 'var(--ui-text-primary, currentColor)' } })
-  return jsx('div', { ...shared, style: { width: size, height: size, borderRadius: 99, border: '1.5px solid var(--ui-text-tertiary, var(--muted-foreground))' } })
-}
-
 // Double-click heuristic, not an in-flight lock: the host composer.submit is synchronous (true = accepted) and exposes no
 // pending state. An identical prompt from the same owner AND the same card (cardKey) within this window of an ACCEPTED
 // send is treated as one click. A second card with the same prompt is a different answer and always reaches the host.
@@ -487,7 +472,7 @@ function renderChart(p) {
 }
 
 function renderTable(p) {
-  const { model, line } = p
+  const { model } = p
   const columns = model.columns.length
   // Every column keeps a fixed share of the width so the grid does not move between answers, and a
   // column whose every cell is a number is right-aligned.
@@ -553,6 +538,23 @@ function renderTable(p) {
           : numeric[cellIndex] ? plainNumber(cell, model.columns[cellIndex]) : cell,
       })) })) }),
   ] }) })]
+}
+
+// The map's zoom and reset controls are icon controls, not text actions: the Button's secondary
+// variant, a soft fill and no border. Module scope because MapView renders them and MapView is not
+// the Card component, so a copy declared inside Card was out of reach here and threw the moment the
+// static map opened.
+const ICON_BUTTON = {
+  font: 'inherit',
+  fontSize: 14,
+  minWidth: ROW_HEIGHT,
+  minHeight: ROW_HEIGHT,
+  padding: 0,
+  border: 0,
+  borderRadius: 4,
+  background: 'var(--ui-bg-quaternary, var(--ui-stroke-secondary))',
+  color: 'var(--ui-text-primary, var(--foreground))',
+  cursor: 'pointer',
 }
 
 function MapView({ model, muted, button, setMapStatic }) {
@@ -664,9 +666,9 @@ function MapView({ model, muted, button, setMapStatic }) {
       ] })),
     ] }),
     jsxs('div', { key: 'controls', style: { display: 'flex', gap: 6, marginTop: 6 }, children: [
-      jsx('button', { key: 'zin', type: 'button', 'aria-label': 'Perbesar', title: 'Perbesar', style: iconButton, onClick: () => applyZoom(1), children: '+' }),
-      jsx('button', { key: 'zout', type: 'button', 'aria-label': 'Perkecil', title: 'Perkecil', style: iconButton, onClick: () => applyZoom(-1), children: '\u2212' }),
-      jsx('button', { key: 'home', type: 'button', 'aria-label': 'Atur ulang tampilan', title: 'Atur ulang tampilan', style: iconButton, onClick: () => setView(null), children: '\u2302' }),
+      jsx('button', { key: 'zin', type: 'button', 'aria-label': 'Perbesar', title: 'Perbesar', style: ICON_BUTTON, onClick: () => applyZoom(1), children: '+' }),
+      jsx('button', { key: 'zout', type: 'button', 'aria-label': 'Perkecil', title: 'Perkecil', style: ICON_BUTTON, onClick: () => applyZoom(-1), children: '\u2212' }),
+      jsx('button', { key: 'home', type: 'button', 'aria-label': 'Atur ulang tampilan', title: 'Atur ulang tampilan', style: ICON_BUTTON, onClick: () => setView(null), children: '\u2302' }),
     ] }),
     ...(setMapStatic ? [jsx('button', { key: 'gmap', type: 'button', style: { ...button, marginTop: 6 }, onClick: () => setMapStatic(false), children: 'Peta Google' })] : []),
     jsxs('div', { key: 'attr', style: { ...muted, marginTop: 4 }, children: ['Seret untuk menggeser; roda atau tombol +/\u2212 untuk zoom. © ', jsx('a', { key: 'osm', href: 'https://www.openstreetmap.org/copyright', target: '_blank', rel: 'noreferrer', children: 'OpenStreetMap contributors' })] }),
@@ -783,7 +785,6 @@ function Card({ attrs, streaming, sessionId, storage }) {
   }
   const muted = { color: 'var(--ui-text-secondary, var(--muted-foreground))', fontSize: 12 }
   const line = { borderTop: '1px solid var(--ui-stroke-secondary, var(--border))', padding: '9px 0' }
-  const dot = { width: 8, height: 8, borderRadius: 99, flex: '0 0 8px', marginTop: 4 }
   // An action is the app's Button, variant `textInk` at size `lg` (src/components/ui/button.tsx):
   // boxless words at the body size in full ink, no frame, no fill, no icon, underline only on hover.
   // This renderer is plain JS bundled outside the app, so it cannot import the component; these are
@@ -801,21 +802,6 @@ function Card({ attrs, streaming, sessionId, storage }) {
     cursor: 'pointer',
     textAlign: 'left',
   }
-  // The map's zoom and reset controls are icon controls, not text actions: the Button's secondary
-  // variant — a soft fill and no border.
-  const iconButton = {
-    font: 'inherit',
-    fontSize: 14,
-    minWidth: ROW_HEIGHT,
-    minHeight: ROW_HEIGHT,
-    padding: 0,
-    border: 0,
-    borderRadius: 4,
-    background: 'var(--ui-bg-quaternary, var(--ui-stroke-secondary))',
-    color: 'var(--ui-text-primary, var(--foreground))',
-    cursor: 'pointer',
-  }
-
   // The choice card is the first kind on the new surface: its own ground, rounded corners and air.
   // Every colour here is a role the theme tokens resolve, so the light and the dark theme both get a
   // surface that reads against its stage, with no hex chosen for either one. Other kinds keep the
@@ -855,7 +841,6 @@ function Card({ attrs, streaming, sessionId, storage }) {
     cursor: 'pointer',
   }
 
-  const stageLabel = { fontSize: 12, fontWeight: 600, color: 'var(--ui-text-tertiary, var(--muted-foreground))', letterSpacing: '-0.01em' }
   const bar = (pct) => jsx('div', {
     style: { height: 3, marginTop: 8, borderRadius: 99, overflow: 'hidden', background: 'var(--ui-stroke-secondary, var(--border))' },
     children: jsx('div', { style: { width: `${pct}%`, height: '100%', borderRadius: 99, background: 'var(--ui-text-primary, currentColor)' } }),

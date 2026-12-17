@@ -14,7 +14,7 @@ type Directive = { attrs: Record<string, string>; source: string; streaming: boo
 let renderDirective: ((props: Directive) => unknown) | undefined
 // The mock only has to satisfy the SDK's registration shape; the types are not what these tests assert.
 type RegisterArg = Parameters<typeof aero.register>[0]
-aero.register({ storage: { get: () => null, set: () => {} }, register: (c: { data: { name: string; render: (p: Directive) => unknown } }) => { if (c.data.name === 'ui') renderDirective = c.data.render } } as unknown as RegisterArg)
+aero.register({ storage: { get: () => null, set: () => {} }, register: (c: { data: { name: string; render: (p: Directive) => unknown } }) => { if (c.data.name === 'ui') { renderDirective = c.data.render } } } as unknown as RegisterArg)
 const card = (attrs: Record<string, string>) => render(<>{renderDirective!({ attrs, source: '', streaming: false, sessionId: 'owner-A' })}</>)
 const styleOf = (el: Element | null) => (el?.getAttribute('style') ?? '').replace(/\s+/g, '')
 

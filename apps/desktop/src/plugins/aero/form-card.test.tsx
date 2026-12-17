@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
+import { host } from '@hermes/plugin-sdk'
 import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-
-import { host } from '@hermes/plugin-sdk'
 
 import aero from './aero-baseline.mjs'
 
@@ -22,7 +21,9 @@ type RegisterArg = Parameters<typeof aero.register>[0]
 aero.register({
   storage: { get: () => null, set: () => {} },
   register: (contribution: { data: { name: string; render: (props: Directive) => unknown } }) => {
-    if (contribution.data.name === 'ui') renderDirective = contribution.data.render
+    if (contribution.data.name === 'ui') {
+      renderDirective = contribution.data.render
+    }
   }
 } as unknown as RegisterArg)
 
@@ -53,7 +54,9 @@ describe('form card: every box says what to put in it', () => {
 
   it('gives every box a comfortable tap height', () => {
     const { container } = card({ version: '1', id: 'fm3', kind: 'form', title: 'Data pengiriman', fields: FIELDS })
-    for (const input of inputs(container)) expect(styleOf(input)).toMatch(/min-height: (4[0-9]|[5-9][0-9])px/)
+    for (const input of inputs(container)) {
+      expect(styleOf(input)).toMatch(/min-height: (4[0-9]|[5-9][0-9])px/)
+    }
   })
 
   it('labels the button with what it does', () => {

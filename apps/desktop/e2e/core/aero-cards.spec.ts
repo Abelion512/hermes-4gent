@@ -168,7 +168,9 @@ test('every Aero card draws 44px rows and pill buttons, in the running app', asy
           expect(button.radius, `${card.kind} button "${button.label}" keeps its shape`).toBe(radius)
         }
 
-        if (card.rows === 'many') expect(measured.rows.length, `${card.kind} draws rows`).toBeGreaterThan(0)
+        if (card.rows === 'many') {
+          expect(measured.rows.length, `${card.kind} draws rows`).toBeGreaterThan(0)
+        }
 
         await root.screenshot({ path: join(out, `aero-${card.kind}.png`) })
 
