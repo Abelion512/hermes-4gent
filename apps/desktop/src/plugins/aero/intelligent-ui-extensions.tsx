@@ -74,11 +74,13 @@ export const cx = (...names: (string | false | null | undefined)[]) =>
 
 const searches = new Map<string, Promise<string[]>>()
 
-const HEADERS = { 'Api-User-Agent': 'hermes-aero-intelligent-ui (desktop app)' }
+// No custom header: Wikimedia answers a browser request as it is, and a non-safelisted
+// header would turn each fetch into a preflight this app cannot afford to lose.
+
 const SKIP = /\.svg|icon|logo|map|flag|seal|coat_of_arms|signature|diagram/i
 
 async function getJson(url: string): Promise<Record<string, unknown>> {
-  const response = await fetch(url, { headers: HEADERS })
+  const response = await fetch(url)
 
   return response.ok ? ((await response.json()) as Record<string, unknown>) : {}
 }

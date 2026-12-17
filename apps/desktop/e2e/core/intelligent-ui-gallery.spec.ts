@@ -49,6 +49,42 @@ async function shootExample(
   report: string[]
 ) {
   const example = page.locator(`[data-aero-intelligent-ui-example="${name}"]`).last()
+
+  // A photo is searched for, then fetched: wait for the component's own loaded state
+  // rather than photographing the shimmer. Fifteen seconds, then the result is written
+  // down either way — a photo that never arrives is a finding, not a flake.
+  const photos = example.locator('.iui-image')
+  const photoCount = await photos.count().catch(() => 0)
+  let photoNote = ''
+  if (photoCount > 0) {
+    await example
+      .locator('.iui-image.is-loaded')
+      .first()
+      .waitFor({ state: 'attached', timeout: 15_000 })
+      .catch(() => {})
+    photoNote = await example
+      .evaluate((node: HTMLElement) => {
+        const boxes = [...node.querySelectorAll('.iui-image')]
+        const loaded = boxes.filter(box => box.classList.contains('is-loaded'))
+        const empty = boxes.filter(box => box.querySelector('.iui-image-empty') !== null)
+        const sources = boxes
+          .map(box => (box.querySelector('img') as HTMLImageElement | null)?.src ?? '')
+          .filter(Boolean)
+          .map(src => {
+            try {
+              return `${new URL(src).host}${new URL(src).pathname.split('/').pop() ?? ''}`
+            } catch {
+              return src.slice(0, 40)
+            }
+          })
+
+        return ` photos=${boxes.length} loaded=${loaded.length} empty=${empty.length}${
+          sources.length > 0 ? ` src=${sources.slice(0, 2).join(',')}` : ''
+        }`
+      })
+      .catch(() => ' photos=unknown')
+  }
+
   const words = ((await example.textContent().catch(() => '')) ?? '').trim()
   const failures = await example
     .locator('[data-aero-intelligent-ui-example-error]')
@@ -56,7 +92,7 @@ async function shootExample(
     .catch(() => [])
 
   report.push(
-    `${config.viewport}/${config.mode} ${group}/${name}: ${words.length} chars${
+    `${config.viewport}/${config.mode} ${group}/${name}: ${words.length} chars${photoNote}${
       failures.length > 0 ? ` FAILED ${failures.join(' | ')}` : ''
     }`
   )
