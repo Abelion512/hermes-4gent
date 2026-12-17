@@ -78,20 +78,23 @@ describe('tokens: a card with no title invents none', () => {
   })
 })
 
-describe('tokens: interview and quiz share the one filled primary', () => {
-  it('fills the interview submit with the composer CTA tokens', () => {
+describe('tokens: interview and quiz share the one text action', () => {
+  it('draws the interview submit as words in full ink, with no fill', () => {
     const { container } = card({ version: '1', id: 'tp1', kind: 'interview', title: 'Rencana', groups: 'Untuk siapa?', g1_options: 'Keluarga|Teman' })
     const css = [...container.querySelectorAll('style')].map((node) => node.textContent ?? '').join('')
-    expect(css).toContain('var(--portal-composer-cta-fill')
-    expect(css).toContain('var(--portal-composer-cta-ink')
+    const submit = /\.aero-int button\{([^}]*)\}/.exec(css)?.[1] ?? ''
+    expect(submit).toContain('var(--ui-text-primary')
+    expect(submit).toContain('background:none')
+    expect(css).not.toContain('var(--portal-composer-cta-fill')
   })
 
-  it('fills the quiz next button with the composer CTA tokens', () => {
+  it('draws the quiz next button as words in full ink, with no fill', () => {
     const { container } = card({ version: '1', id: 'tp2', kind: 'quiz', title: 'Kuis', questions: 'Berapa?', q1_options: 'Satu|Dua', q1_answer: 'A' })
     const css = [...container.querySelectorAll('style')].map((node) => node.textContent ?? '').join('')
     const next = /\.aero-quiz-next\{([^}]*)\}/.exec(css)?.[1] ?? ''
-    expect(next).toContain('var(--portal-composer-cta-fill')
-    expect(next).toContain('var(--portal-composer-cta-ink')
-    expect(next).toContain('border-radius:999px')
+    expect(next).toContain('var(--ui-text-primary')
+    expect(next).toContain('background:none')
+    expect(next).toContain('border-radius:0')
+    expect(next).not.toContain('999')
   })
 })

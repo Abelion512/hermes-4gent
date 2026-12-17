@@ -158,24 +158,29 @@ describe('geometry: interview and quiz keep the same two numbers in their styles
     return [...container.querySelectorAll('style')].map((node) => node.textContent ?? '').join('')
   }
 
-  it('the interview row is 44px and its submit is a pill', () => {
+  it('the interview row is 44px and its submit is a text action', () => {
     const css = cssOf(<InterviewView model={interview} title="Rencana" owner="owner-A" send={() => true} setError={() => {}} />)
     const label = /\.aero-int label\{([^}]*)\}/.exec(css)?.[1] ?? ''
     const submit = /\.aero-int button\{([^}]*)\}/.exec(css)?.[1] ?? ''
 
     expect(label).toContain('min-height:44px')
     expect(submit).toContain('min-height:44px')
-    expect(submit).toContain('border-radius:999px')
+    // an action is words: no pill, no fill, full ink
+    expect(submit).toContain('border-radius:0')
+    expect(submit).toContain('background:none')
+    expect(submit).toContain('var(--ui-text-primary')
   })
 
-  it('the quiz option is 44px and its next button is a pill', () => {
+  it('the quiz option is 44px and its next button is a text action', () => {
     const css = cssOf(<QuizView model={quiz} title="Kuis" />)
     const option = /\.aero-quiz-opt\{([^}]*)\}/.exec(css)?.[1] ?? ''
     const next = /\.aero-quiz-next\{([^}]*)\}/.exec(css)?.[1] ?? ''
 
     expect(option).toContain('min-height:44px')
     expect(next).toContain('min-height:44px')
-    expect(next).toContain('border-radius:999px')
+    expect(next).toContain('border-radius:0')
+    expect(next).toContain('background:none')
+    expect(next).toContain('var(--ui-text-primary')
   })
 })
 
