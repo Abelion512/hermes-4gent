@@ -256,8 +256,11 @@ def mount_spa(application: FastAPI):
     @application.get("/assets/{filename}.css")
     async def serve_css(filename: str, request: Request):
         dist = web_dist()
-        css_path = dist / "assets" / f"{filename}.css"
-        if not css_path.is_file() or not css_path.resolve().is_relative_to(dist.resolve()):
+        try:
+            css_path = (dist / "assets" / f"{filename}.css").resolve(strict=True)
+        except (OSError, RuntimeError, ValueError):
+            return JSONResponse({"error": "not found"}, status_code=404)
+        if not css_path.is_relative_to(dist.resolve()) or not css_path.is_file():
             return JSONResponse({"error": "not found"}, status_code=404)
         prefix = _normalise_prefix(request.headers.get("x-forwarded-prefix"))
         css = css_path.read_text(encoding="utf-8-sig")
@@ -300,16 +303,27 @@ def mount_spa(application: FastAPI):
             return JSONResponse({"detail": f"No such API endpoint: /{full_path}"}, status_code=404)
         dist = web_dist()
         file_path = dist / full_path
-        index = dist / "index.html"
-        if (not policy(application.state).html_token and file_path.is_file() and index.is_file()
-                and file_path.samefile(index)):
-            # No spelling of the entry document may bypass bootstrap or policy.
-            return _serve_index(request, prefix)
         # Prevent path traversal via url-encoded sequences (%2e%2e/): resolve()
-        # collapses `.`/`..`/symlinks, and only paths under dist may be served.
+        # collapses `.`/`..`/symlinks, and only paths under dist may be served. The
+        # containment check comes before the entry-document check: a symlink or hardlink
+        # inside dist that points elsewhere must not be served, not even as the index.
         normalized_path = str(file_path.resolve())
         if normalized_path.startswith(str(dist.resolve()) + os.sep):
-            if full_path and await asyncio.to_thread(Path(normalized_path).is_file):
+            def _inspect() -> str:
+                path = Path(normalized_path)
+                if not path.is_file():
+                    return "missing"
+                index = dist / "index.html"
+                if (not policy(application.state).html_token and index.is_file()
+                        and path.samefile(index)):
+                    return "index"
+                return "file"
+
+            verdict = await asyncio.to_thread(_inspect) if full_path else "missing"
+            if verdict == "index":
+                # No spelling of the entry document may bypass bootstrap or policy.
+                return _serve_index(request, prefix)
+            if verdict == "file":
                 headers = _NO_STORE if full_path in NO_STORE_STATIC_FILES else None
                 return FileResponse(normalized_path, headers=headers)
         if is_static_asset_path(full_path):
