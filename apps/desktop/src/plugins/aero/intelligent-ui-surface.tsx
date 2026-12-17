@@ -54,6 +54,9 @@ export function intelligentUiMode(): 'light' | 'dark' {
   return 'dark'
 }
 
+/** The face the library's demo draws in, loaded by `intelligent-ui-font.css`. */
+export const INTELLIGENT_UI_FONT = "'Inter', system-ui, sans-serif"
+
 /** The renderer, once its chunk is here. `lang` is the program to draw. */
 type IntelligentUiRenderer = ComponentType<{ lang: string }>
 
@@ -68,14 +71,19 @@ export function loadIntelligentUiSurface(): Promise<IntelligentUiRenderer> {
   loading ??= (async () => {
     const [{ Renderer }, { ThemeProvider, library }] = await Promise.all([
       import('@openuidev/react-lang'),
-      import('@openuidev/intelligent-ui-library')
+      import('@openuidev/intelligent-ui-library'),
+      import('./intelligent-ui-font.css')
     ])
     const mode = intelligentUiMode()
+    // The one theme key we fill: the demo draws in Inter, and the library leaves
+    // this key unset so the app's face would otherwise show through. Colours,
+    // radii and spacing stay the library's own.
+    const theme = { intelligentFont: INTELLIGENT_UI_FONT }
 
     return (props: { lang: string }) =>
       createElement(
         ThemeProvider,
-        { mode },
+        { mode, lightTheme: theme, darkTheme: theme },
         createElement(Renderer, { response: props.lang, library })
       )
   })()

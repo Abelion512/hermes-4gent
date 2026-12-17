@@ -60,7 +60,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p "$AERO_E2E_OUT"
-          pnpm exec playwright test --config e2e/core/playwright.config.ts aero-cards.spec.ts openui-surface.spec.ts intelligent-ui.spec.ts 2>&1 | tee "$AERO_E2E_OUT/e2e-log.txt"
+          pnpm exec playwright test --config e2e/core/playwright.config.ts aero-cards.spec.ts openui-surface.spec.ts intelligent-ui.spec.ts intelligent-ui-stress.spec.ts 2>&1 | tee "$AERO_E2E_OUT/e2e-log.txt"
 
       - name: Run the chat layer's unit tests
         if: always()
@@ -80,31 +80,6 @@ jobs:
             [ -e "$f" ] || continue
             ffmpeg -y -loglevel error -i "$f" -c:v libx264 -pix_fmt yuv420p -crf 30 -movflags +faststart "$out/clips/$(basename "$f" .webm).mp4"
           done
-          # One frame per line of the real output, in order, nothing dropped: the unit
-          # run and the E2E run as the lane printed them, red lines included.
-          IM=$(command -v magick || command -v convert || true)
-          render() {
-            name="$1"
-            src="$2"
-            [ -s "$src" ] || return 0
-            [ -n "$IM" ] || return 0
-            sed -e 's/\x1b\[[0-9;]*m//g' "$src" | grep -v '^\s*$' | head -60 > "$out/$name.txt"
-            rm -rf "$out/frames-$name"
-            mkdir -p "$out/frames-$name"
-            total=$(wc -l < "$out/$name.txt")
-            i=0
-            while [ "$i" -lt "$total" ]; do
-              i=$((i + 1))
-              head -n "$i" "$out/$name.txt" > "$out/$name-frame.txt"
-              "$IM" -size 1280x720 xc:'#0b0e13' -font DejaVu-Sans-Mono -pointsize 14 \
-                -fill '#e8e8e8' -annotate +24+40 "@$out/$name-frame.txt" \
-                "$out/frames-$name/f_$(printf '%03d' "$i").png" || return 0
-            done
-            ffmpeg -y -loglevel error -framerate 2 -i "$out/frames-$name/f_%03d.png" \
-              -vf format=yuv420p -c:v libx264 -crf 30 -movflags +faststart "$out/clips/$name.mp4" || true
-          }
-          render intelligent-ui-unit-tests "$out/intelligent-ui-tests.txt"
-          render intelligent-ui-e2e-log "$out/e2e-log.txt"
           ls -l "$out/clips" || true
 
       # Artifacts even when the spec fails: a card that measured wrong is what the report needs.
