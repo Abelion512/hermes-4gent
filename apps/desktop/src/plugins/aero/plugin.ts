@@ -85,14 +85,6 @@ const openUiDirective = (props: TranscriptDirectiveProps): ReactNode => {
     return null
   }
 
-  // `::intelligentui{gallery="layout"}` draws the library's own gallery instead of a
-  // single card: the ported programs, unchanged, grouped the way the library groups them.
-  const group = (props.attrs.gallery ?? '').trim() as GalleryGroup
-
-  if (group) {
-    return createElement(IntelligentUiGallery, { group })
-  }
-
   const choice = openUiChoiceFromAttrs(props.attrs)
 
   if (!choice) {
@@ -113,6 +105,14 @@ const openUiDirective = (props: TranscriptDirectiveProps): ReactNode => {
 const intelligentUiDirective = (props: TranscriptDirectiveProps): ReactNode => {
   if (props.streaming) {
     return null
+  }
+
+  // `::intelligentui{gallery="layout"}` draws the library's own gallery instead of a
+  // single card: the ported programs, unchanged, grouped the way the library groups them.
+  const group = (props.attrs.gallery ?? '').trim() as GalleryGroup
+
+  if (group) {
+    return createElement(IntelligentUiGallery, { group })
   }
 
   const choice = openUiChoiceFromAttrs(props.attrs)
