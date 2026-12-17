@@ -195,12 +195,24 @@ test('the openui path draws its card in the running app', async ({}, testInfo) =
 
       // The deselected row fades its fill out over 160ms, so the moment after the click
       // two rows paint; waiting for one is waiting for the crossfade to finish.
+      // Wait for the incoming fill to reach its settled alpha, not for the count to
+      // drop to one: the count is one for a moment between the fade-out ending and
+      // the fade-in starting, and a reading taken then still catches both rows.
       await expect
-        .poll(async () => (await measurePaint()).painted.length, {
-          message: 'the phone crossfade ends with exactly one filled option',
-          timeout: 15_000
-        })
-        .toBe(1)
+        .poll(
+          async () =>
+            page.evaluate(() => {
+              const surfaceEl = [...document.querySelectorAll('[data-aero-openui="surface"]')].at(-1) as
+                | HTMLElement
+                | undefined
+              const picked = surfaceEl?.querySelector('.openui-option-card--selected') as HTMLElement | null
+              const raw = picked ? getComputedStyle(picked).backgroundColor : ''
+              const tail = raw.split('/').at(-1) ?? ''
+              return Number(tail.replace(')', '').trim()) || 0
+            }),
+          { message: 'the phone crossfade ends with the new fill settled', timeout: 15_000 }
+        )
+        .toBeGreaterThan(0.3)
 
       const phonePaint = await measurePaint()
       record('phone-after-click', phonePaint)
@@ -299,12 +311,21 @@ test('the two selected-marker looks, in every skin the owner asked for', async (
             )
             .not.toBeNull()
 
-          const numbers = await page.evaluate(() => {
-            const surfaceEl = [...document.querySelectorAll('[data-aero-openui="surface"]')].at(-1) as HTMLElement
-            const selected = surfaceEl.querySelector('.openui-option-card--selected') as HTMLElement
-            const unselected = [...surfaceEl.querySelectorAll('.openui-option-card')].find(
-              el => !el.classList.contains('openui-option-card--selected')
-            ) as HTMLElement
+          const measure = () =>
+            page.evaluate(() => {
+            const surfaceEl = [...document.querySelectorAll('[data-aero-openui="surface"]')].at(-1) as
+              | HTMLElement
+              | undefined
+            const selected = surfaceEl?.querySelector('.openui-option-card--selected') as HTMLElement | null
+            const unselected = surfaceEl
+              ? ([...surfaceEl.querySelectorAll('.openui-option-card')].find(
+                  el => !el.classList.contains('openui-option-card--selected')
+                ) as HTMLElement | undefined)
+              : undefined
+            if (!surfaceEl || !selected || !unselected) {
+              // The transcript can re-render between the click and this read; the caller retries.
+              return null
+            }
 
             const canvas = document.createElement('canvas')
             canvas.width = 1
@@ -365,6 +386,15 @@ test('the two selected-marker looks, in every skin the owner asked for', async (
               contrastSelectedVsUnselected: contrast(luminance(selectedRgb), luminance(unselectedRgb))
             }
           })
+
+          let numbers = await measure()
+          for (let attempt = 0; attempt < 20 && !numbers; attempt += 1) {
+            await page.waitForTimeout(250)
+            numbers = await measure()
+          }
+          if (!numbers) {
+            throw new Error(`the surface was not measurable for ${variant.label} in ${shot.skin}`)
+          }
 
           const row = `${variant.style}\t${shot.skin}\t${shot.viewport}\t${JSON.stringify(numbers)}`
           table.push(row)
