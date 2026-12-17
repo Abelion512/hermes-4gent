@@ -71,6 +71,10 @@ overrides:
   # GHSA-mrhx-c7xc-m3w5 (high) is fixed only in 4.6.6, and @ag-ui/core calls
   # z.nativeEnum, which zod 4 removed. So the vulnerable package can only be
   # removed by taking @ag-ui/core itself to the 1.x line, which dropped zod.
+  # react-headless imports EventType from it, and that symbol is still exported
+  # by 1.0.5. Remove this override once @openuidev/react-headless ships a
+  # release that depends on @ag-ui/core 1.x; until then it is the only way to
+  # keep zod 3 out of the tree.
   '@ag-ui/core': 1.0.5
   # Dependabot #120/#121/#122: node-semver ReDoS (GHSA-rfgr-cjwv-66j6). Patch bumps inside
   # each major, so nothing else about a consumer's range changes.

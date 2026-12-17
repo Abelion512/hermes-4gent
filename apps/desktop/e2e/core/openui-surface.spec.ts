@@ -24,6 +24,16 @@ const DIRECTIVE =
   '::openui{title="Makan malam ini buat acara apa?" options="Keluarga|Nongkrong bareng temen|Date"}'
 const OPTIONS = 3
 
+/** The alpha of a computed colour, whichever notation the browser printed. */
+const alphaOf = (color: string): number => {
+  const slash = /\/\s*([\d.]+)\s*\)/.exec(color)
+  if (slash) {
+    return Number(slash[1])
+  }
+  const rgba = /rgba?\([^)]*?,\s*([\d.]+)\s*\)$/.exec(color)
+  return rgba ? Number(rgba[1]) : 1
+}
+
 test('the openui path draws its card in the running app', async ({}, testInfo) => {
   test.setTimeout(900_000)
 
@@ -52,10 +62,17 @@ test('the openui path draws its card in the running app', async ({}, testInfo) =
       await page.screenshot({ path: join(out, 'openui-desktop.png'), fullPage: true })
 
       await options.first().click()
-      await expect(
-        page.locator('[data-aero-openui="surface"] .openui-option-card--selected').last(),
-        'the picked option reads as selected'
-      ).toBeVisible({ timeout: 60_000 })
+      const picked = page.locator('[data-aero-openui="surface"] .openui-option-card--selected').last()
+      await expect(picked, 'the picked option reads as selected').toBeVisible({ timeout: 60_000 })
+
+      // The card transitions its background over 160ms, so a computed style read the
+      // instant the class lands is still the transparent start of that transition.
+      await expect
+        .poll(async () => alphaOf(await picked.evaluate(el => getComputedStyle(el).backgroundColor)), {
+          message: 'the selected option settles on a visible fill',
+          timeout: 10_000
+        })
+        .toBeGreaterThan(0.05)
 
       // The message's action row is the row that carries the time and the icons.
       const actions = page.locator('.aui-message-actions-desktop').last()
@@ -93,10 +110,11 @@ test('the openui path draws its card in the running app', async ({}, testInfo) =
 
       // The action row follows the card in the flow; it must not sit on top of it.
       expect(gap, 'the action row starts at or below the card, never on top of it').toBeGreaterThanOrEqual(0)
-      expect(boxes.selected, 'the selected option is painted with a fill').not.toBeNull()
-      expect(boxes.selected!.background, 'the selected option carries a fill, not the page background').not.toBe(
-        'rgba(0, 0, 0, 0)'
-      )
+      expect(boxes.selected, 'the selected option was measured').not.toBeNull()
+      expect(
+        alphaOf(boxes.selected!.background),
+        'the selected option carries a fill, not the page background'
+      ).toBeGreaterThan(0.05)
 
       await page.screenshot({ path: join(out, 'openui-desktop-selected.png'), fullPage: true })
 
