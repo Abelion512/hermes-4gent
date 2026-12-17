@@ -71,13 +71,15 @@ let loading: Promise<IntelligentUiRenderer> | null = null
  */
 export function loadIntelligentUiSurface(): Promise<IntelligentUiRenderer> {
   loading ??= (async () => {
+    // Order matters: the destructuring below reads the third promise, so the module
+    // with the extensions has to be third. The two stylesheets resolve to nothing.
     const [{ Renderer }, { ThemeProvider, library }, { extendIntelligentUiLibrary, runLibraryAction }] =
       await Promise.all([
         import('@openuidev/react-lang'),
         import('@openuidev/intelligent-ui-library'),
+        import('./intelligent-ui-extensions'),
         import('./intelligent-ui-font.css'),
-        import('./intelligent-ui-extensions.css'),
-        import('./intelligent-ui-extensions')
+        import('./intelligent-ui-extensions.css')
       ])
     // The demo's app-level additions (photo search, copy action), registered the way
     // their `src/lib/library.ts` registers them.
@@ -134,9 +136,9 @@ export function loadGalleryParts() {
     const [{ Renderer }, { library }, { extendIntelligentUiLibrary, runLibraryAction }] = await Promise.all([
       import('@openuidev/react-lang'),
       import('@openuidev/intelligent-ui-library'),
+      import('./intelligent-ui-extensions'),
       import('./intelligent-ui-font.css'),
-      import('./intelligent-ui-extensions.css'),
-      import('./intelligent-ui-extensions')
+      import('./intelligent-ui-extensions.css')
     ])
     const extended = extendIntelligentUiLibrary(library as unknown as { extend: (input: unknown) => unknown })
 
