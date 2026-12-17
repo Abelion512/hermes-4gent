@@ -84,8 +84,8 @@ describe('choice card: one primary action', () => {
     const buttons = [...container.querySelectorAll('button')]
     expect(buttons).toHaveLength(1)
     const primary = styleOf(buttons[0])
-    expect(primary).toContain('min-height: 48px')
-    expect(primary).toContain('border-radius: 12px')
+    expect(primary).toContain('min-height: 44px')
+    expect(primary).toContain('border-radius: 999px')
     expect(primary).toContain('var(--portal-composer-cta-fill')
     expect(primary).toContain('var(--portal-composer-cta-ink')
   })

@@ -90,6 +90,6 @@ describe('tokens: interview and quiz share the one filled primary', () => {
     const next = /\.aero-quiz-next\{([^}]*)\}/.exec(css)?.[1] ?? ''
     expect(next).toContain('var(--portal-composer-cta-fill')
     expect(next).toContain('var(--portal-composer-cta-ink')
-    expect(next).toContain('border-radius:12px')
+    expect(next).toContain('border-radius:999px')
   })
 })

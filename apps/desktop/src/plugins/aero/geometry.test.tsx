@@ -1,0 +1,118 @@
+// @vitest-environment jsdom
+// Locks the two geometry decisions Abelion made on 17 Dec: a row is 44px tall, and a button is a
+// full pill (999). Shape only; what a card says stays in that card's own test.
+import { cleanup, render } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+
+import aero from './aero-baseline.mjs'
+import { normalizeInterview, normalizeQuiz, InterviewView, QuizView } from './forms.mjs'
+
+vi.mock('@hermes/plugin-sdk', () => ({
+  TRANSCRIPT_DIRECTIVE_AREA: 'transcript.directives',
+  haptic: () => undefined,
+  host: { composer: { submit: () => true } }
+}))
+
+type Directive = { attrs: Record<string, string>; source: string; streaming: boolean; sessionId: string }
+let renderDirective: ((props: Directive) => unknown) | undefined
+
+aero.register({
+  storage: { get: () => null, set: () => {} },
+  register: (contribution: { data: { name: string; render: (props: Directive) => unknown } }) => {
+    if (contribution.data.name === 'ui') renderDirective = contribution.data.render
+  }
+})
+
+const card = (attrs: Record<string, string>) =>
+  render(<>{renderDirective!({ attrs, source: '', streaming: false, sessionId: 'owner-A' })}</>)
+
+const styleOf = (element: Element | null) => (element?.getAttribute('style') ?? '').replace(/\s+/g, '')
+const px = (style: string, property: string) => {
+  const found = new RegExp(`(?:^|;)${property}:(-?[\\d.]+)px`).exec(style)
+  return found ? Number(found[1]) : Number.NaN
+}
+
+afterEach(() => cleanup())
+
+/** Every card kind the surface renders, with the attributes that give it content. */
+const KINDS: Array<[string, Record<string, string>]> = [
+  ['choice', { kind: 'choice', title: 'Pilih', options: 'Satu|Dua', step: '1', of: '2' }],
+  ['wizard', { kind: 'wizard', title: 'Rilis', steps: 'Satu|Dua' }],
+  ['status', { kind: 'status', title: 'Cek', items: 'Depan:siap|Kontak:gagal|Email:siap' }],
+  ['table', { kind: 'table', title: 'Toko', columns: 'Toko|Harga (Rp)', rows: 'A;8.299.000|B;8.450.000' }],
+  ['compare', { kind: 'compare', title: 'Dua', left: 'Harga: 1|Garansi: 2', right: 'Harga: 3|Garansi: 4', pick: 'left' }],
+  ['form', { kind: 'form', title: 'Data', fields: 'Nama|Alamat', submit: 'Simpan' }],
+  ['trace', { kind: 'trace', title: 'Kenapa', steps: 'Satu|Dua' }],
+  ['flow', { kind: 'flow', title: 'Alur', nodes: 'Kumpulkan|Olah|Kirim', details: 'a|b|c' }],
+  ['chart', { kind: 'chart', title: 'Harian', labels: 'Senin|Selasa', values: '12|4', unit: 'pesanan' }],
+  ['map', { kind: 'map', title: 'Toko', places: 'A|B', coords: '-7.25,112.75|-7.26,112.76' }],
+  ['empty', { kind: 'empty', title: 'Kosong' }]
+]
+
+describe('geometry: every button is a 44px pill', () => {
+  it.each(KINDS)('%s', (_name, attrs) => {
+    const { container } = card({ version: '1', id: 'g1', ...attrs })
+    const buttons = [...container.querySelectorAll('button')]
+
+    for (const button of buttons) {
+      const style = styleOf(button)
+      expect(px(style, 'min-height'), `${button.textContent} min-height`).toBe(44)
+      // A control that is itself a full-width row keeps the row's shape; a button is a pill.
+      if (button.hasAttribute('data-aero-row')) continue
+      expect(px(style, 'border-radius'), `${button.textContent} border-radius`).toBe(999)
+    }
+  })
+})
+
+describe('geometry: every row is at least 44px tall', () => {
+  it.each(KINDS)('%s', (_name, attrs) => {
+    const { container } = card({ version: '1', id: 'g2', ...attrs })
+
+    for (const row of container.querySelectorAll('[data-aero-row]')) {
+      const style = styleOf(row)
+      // A table row states its height on the row itself; every other row states a min-height.
+      const height = Number.isNaN(px(style, 'min-height')) ? px(style, 'height') : px(style, 'min-height')
+      expect(height, `${row.getAttribute('data-aero-row')} row height`).toBe(44)
+    }
+  })
+})
+
+describe('geometry: the row a card is built from is 44px, not the library default', () => {
+  const ROW_KINDS = ['choice', 'status', 'table', 'compare', 'form', 'trace', 'flow'] as const
+
+  it.each(ROW_KINDS)('%s draws at least one 44px row', (name) => {
+    const entry = KINDS.find(([kind]) => kind === name)!
+    const { container } = card({ version: '1', id: 'g3', ...entry[1] })
+    expect(container.querySelectorAll('[data-aero-row]').length).toBeGreaterThan(0)
+  })
+})
+
+describe('geometry: interview and quiz keep the same two numbers in their stylesheet', () => {
+  const interview = normalizeInterview({ groups: 'Untuk siapa?', g1_options: 'Keluarga|Teman' })
+  const quiz = normalizeQuiz({ questions: 'Berapa?', q1_options: 'Satu|Dua', q1_answer: 'A' })
+
+  const cssOf = (element: React.ReactElement) => {
+    const { container } = render(element)
+    return [...container.querySelectorAll('style')].map((node) => node.textContent ?? '').join('')
+  }
+
+  it('the interview row is 44px and its submit is a pill', () => {
+    const css = cssOf(<InterviewView model={interview} title="Rencana" owner="owner-A" send={() => true} setError={() => {}} />)
+    const label = /\.aero-int label\{([^}]*)\}/.exec(css)?.[1] ?? ''
+    const submit = /\.aero-int button\{([^}]*)\}/.exec(css)?.[1] ?? ''
+
+    expect(label).toContain('min-height:44px')
+    expect(submit).toContain('min-height:44px')
+    expect(submit).toContain('border-radius:999px')
+  })
+
+  it('the quiz option is 44px and its next button is a pill', () => {
+    const css = cssOf(<QuizView model={quiz} title="Kuis" />)
+    const option = /\.aero-quiz-opt\{([^}]*)\}/.exec(css)?.[1] ?? ''
+    const next = /\.aero-quiz-next\{([^}]*)\}/.exec(css)?.[1] ?? ''
+
+    expect(option).toContain('min-height:44px')
+    expect(next).toContain('min-height:44px')
+    expect(next).toContain('border-radius:999px')
+  })
+})
