@@ -79,9 +79,11 @@ test('the library gallery draws in our app', async ({}, testInfo) => {
           }
           await page.waitForTimeout(1500)
 
-          await page.screenshot({
+          // The gallery itself, not the window: the chat pane scrolls, so a page
+          // screenshot would show only the part that happens to be in view.
+          await gallery.screenshot({
             path: join(out, `gallery-${group}-${config.viewport}-${config.mode}.png`),
-            fullPage: true
+            animations: 'disabled'
           })
 
           // A program that crashed leaves its own line in the DOM; name it in the report
@@ -91,14 +93,41 @@ test('the library gallery draws in our app', async ({}, testInfo) => {
             report.push(`${config.viewport}/${config.mode} ${group}/${name}: FAILED ${((await failed.textContent()) ?? '').trim()}`)
           }
 
-          const examples = gallery.locator('[data-aero-intelligent-ui-example]')
-          const count = await examples.count()
-          for (let index = 0; index < count; index += 1) {
-            const example = examples.nth(index)
-            const name = (await example.getAttribute('data-aero-intelligent-ui-example')) ?? `unknown-${index}`
-            const words = ((await example.textContent()) ?? '').trim()
-            report.push(`${config.viewport}/${config.mode} ${group}/${name}: ${words.length} chars`)
-            await example.screenshot({ path: join(out, `example-${name}-${config.viewport}-${config.mode}.png`) })
+          const names = await gallery
+            .locator('[data-aero-intelligent-ui-example]')
+            .evaluateAll(nodes => nodes.map(node => node.getAttribute('data-aero-intelligent-ui-example') ?? ''))
+
+          for (const name of names) {
+            // A program that loads its own state re-renders its wrapper, so the element
+            // that was measured a moment ago can be gone. Re-query by name, and give it
+            // one second chance before calling it a miss.
+            const example = page.locator(`[data-aero-intelligent-ui-example="${name}"]`).last()
+            const words = ((await example.textContent().catch(() => '')) ?? '').trim()
+            const failures = await example
+              .locator('[data-aero-intelligent-ui-example-error]')
+              .allTextContents()
+              .catch(() => [])
+            report.push(
+              `${config.viewport}/${config.mode} ${group}/${name}: ${words.length} chars${
+                failures.length > 0 ? ` FAILED ${failures.join(' | ')}` : ''
+              }`
+            )
+
+            for (const attempt of [1, 2]) {
+              try {
+                await example.screenshot({
+                  path: join(out, `example-${name}-${config.viewport}-${config.mode}.png`),
+                  animations: 'disabled',
+                  timeout: 20_000
+                })
+                break
+              } catch (error) {
+                if (attempt === 2) {
+                  report.push(`${config.viewport}/${config.mode} ${group}/${name}: screenshot failed ${String(error)}`)
+                }
+                await page.waitForTimeout(500)
+              }
+            }
           }
         }
       } finally {
