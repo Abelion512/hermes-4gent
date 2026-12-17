@@ -57,6 +57,9 @@ async function shootExample(
   const photoCount = await photos.count().catch(() => 0)
   let photoNote = ''
   if (photoCount > 0) {
+    // The component loads its photos lazily, so a box below the fold never fetches and
+    // never reports loaded. Put it in view first; that is what a reader does too.
+    await example.scrollIntoViewIfNeeded().catch(() => {})
     await example
       .locator('.iui-image.is-loaded')
       .first()
