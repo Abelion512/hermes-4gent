@@ -1827,7 +1827,8 @@ the default non-primary look), `outline` (transparent + 1px inset ring, no
 fill/shadow), `ghost`, `floating` (a control loose from any surface — opaque
 popover fill + `shadow-md`, hover lifts the glyph only), `link`, `text`
 (boxless quiet inline — "Cancel", "Clear"), `textStrong` (bold underlined
-inline affordance — "Change", "Open logs").
+inline affordance — "Change", "Open logs"), `textInk` (boxless inline action at
+full ink, underline on hover — the one action inside a block of content).
 `grip` is the quiet, fill-free drawer handle; pair it with size `grip` for a
 48×16 hit area around a small horizontal ridge.
 
@@ -1885,6 +1886,43 @@ Notes:
   fixed heights). Only icon buttons carry the shared 4px radius.
 - SVGs inherit `size-3.5` (`size-3` at `xs`). Don't re-set icon size.
 - Polymorph with `asChild` when the button must render as a link/Slot.
+
+## Aero answer cards
+
+Aero (`src/plugins/aero/`) renders an answer's structure inline in the transcript: a
+set of choices, a comparison, a process, a small table. It is not a second design
+system, and a card is not a new surface.
+
+- **The card is the inline widget.** `WIDGET_SHELL_CLASS` (`src/components/chat/widget-shell.ts`):
+  one radius one rung above the composer, the `--ui-widget-surface-background` fill,
+  no border, no shadow. Every card kind wears it, so no kind can drift into a frame.
+- **Width is the conversation column.** A card is `min(86%, 44rem)` and no wider;
+  content wider than the column scrolls inside the card instead of compressing it.
+- **One left edge.** The question, the rows, the action and the table share the
+  card's single left edge: no child carries its own horizontal padding or indent.
+- **An action is `Button`.** `variant="textInk"` at `size="lg"`: boxless words at
+  the body size, full ink, no underline at rest, no icon, no arrow, no outline, no
+  pill. A card has one action, and it is words.
+- **A selectable row is not a button.** Borderless, flush, `--portal-touch-target`
+  (44px) tall, `--portal-radius-sheet-card` corner, no fill. The chosen row is
+  heavier (`--portal-weight-medium`) in full ink. **No tick and no checkbox:** the
+  click already says which row is chosen, and a mark repeats it. That holds for
+  single- and multi-select.
+- **A step is a line, not a count.** The 3px bar under the question is the whole
+  step indicator; no "Question 1 of 4" in words beside it.
+- **One hairline, only where it is structural.** No card frame, no line between
+  list rows, no divider between answers. A table keeps one hairline under its head,
+  because without it the columns lose their boundary. Decorative lines are gone.
+- **Black and white, no accent.** Emphasis is weight and ink; status colour stays in
+  the roles (`--ui-text-*`, `--ui-stroke-*`), never in a card fill.
+- **The comparison table is the plugin's own renderer** (`renderTable` in
+  `plugins/aero/aero-baseline.mjs`): head at `--portal-type-compact-size` (13px),
+  `--portal-touch-target` rows, one `--ui-stroke-secondary` hairline under the head.
+  The design system has no table primitive yet; until one lands, that renderer is the
+  only table a transcript card may draw, and bold marks the cell that wins its own
+  row, never a whole column.
+- **No icon set of its own.** A glyph, if one is ever needed, comes from
+  `src/lib/icons.ts` (Tabler, redrawn from Pixelarticons in the redesigned shell).
 
 ## Badges — one component
 

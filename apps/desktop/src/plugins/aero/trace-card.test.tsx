@@ -34,7 +34,7 @@ afterEach(() => cleanup())
 describe('trace card: what the agent did, in order', () => {
   it('wears the theme surface and the token lines', () => {
     const { container } = card({ version: '1', id: 'tr1', kind: 'trace', title: 'Cara saya sampai ke jawaban', steps: STEPS })
-    expect(styleOf(container.firstElementChild)).toContain('var(--portal-surface-card-inline')
+    expect(styleOf(container.firstElementChild)).toContain('var(--ui-widget-surface-background')
   })
 
   it('counts the steps in plain words, not in node jargon', () => {

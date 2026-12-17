@@ -24,10 +24,13 @@ export const ROW_HEIGHT = 44
 export const BUTTON_RADIUS = 999
 /** A row you can click is not a button: it keeps a small corner, so it never reads as one. */
 export const ROW_RADIUS = 10
-/** A one-column card stops at a reading width; the empty space stays outside it. */
-export const READING_MAX = 680
-/** Cards whose content is genuinely two columns keep the wider frame. */
-export const WIDE_MAX = 760
+/**
+ * The card is as wide as the transcript column and no wider: the app's own column
+ * (`min(86%, 44rem)`), so a card can never be a second column of its own invention.
+ */
+export const READING_MAX = 'min(86%, 44rem)'
+/** A wide kind is the same column; content wider than it scrolls inside the card. */
+export const WIDE_MAX = READING_MAX
 
 // The SDK consumes plain JS, so pass keys separately just as compiled JSX does.
 function jsx(type, props, identity) {
@@ -331,12 +334,7 @@ function renderChoice(p) {
   const stepNow = Number(attrs?.step)
   const ofNow = Number(attrs?.of)
   if (Number.isInteger(stepNow) && Number.isInteger(ofNow) && ofNow > 1 && stepNow >= 1 && stepNow <= ofNow) {
-    children.push(jsx('div', {
-      key: 'step',
-      'data-tone': 'wait',
-      style: { marginTop: 10, fontSize: 12, fontWeight: 600, color: 'var(--ui-text-tertiary, var(--muted-foreground))' },
-      children: `Pertanyaan ${stepNow} dari ${ofNow}`,
-    }))
+    // No count in words: the line under the question is the only step indicator the card draws.
     children.push(jsx('div', {
       key: 'step-bar',
       style: { height: 3, marginTop: 8, borderRadius: 99, overflow: 'hidden', background: 'var(--ui-stroke-secondary, var(--border))' },
@@ -352,14 +350,19 @@ function renderChoice(p) {
     style: { border: 0, margin: '10px 0 0', padding: 0, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 8 },
     children: model.options.map((label, index) => {
       const picked = selection.includes(index)
+      // Apple's list row: the words carry the row, and the choice is marked at the far right.
+      // A single-select card never draws a box; only a card that takes more than one answer does.
       return jsxs('label', {
         key: index,
         'data-aero-row': 'choice',
+        'data-aero-selected': picked ? 'true' : 'false',
         'data-tone': picked ? 'ok' : 'wait',
         style: {
           ...optionRow,
-          borderColor: picked ? 'var(--ui-text-primary, currentColor)' : 'var(--ui-stroke-secondary, var(--border))',
-          background: picked ? 'var(--portal-surface-row-hover, var(--ui-stroke-secondary))' : 'var(--portal-surface-stage, var(--ui-chat-surface-background, transparent))',
+          border: 0,
+          background: 'transparent',
+          padding: '0 2px',
+          borderRadius: ROW_RADIUS,
         },
         children: [
           jsx('input', {
@@ -369,29 +372,17 @@ function renderChoice(p) {
             style: { position: 'absolute', width: 20, height: 20, margin: 0, opacity: 0, pointerEvents: 'none' },
             onChange: () => setSelection(prev => model.multiple ? (prev.includes(index) ? prev.filter(i => i !== index) : [...prev, index]) : [index]),
           }),
-          // Hollow when free, solid when taken: the filled shape is the only "yes" in the card.
           jsx('span', {
-            'data-tone-marker': '',
-            'aria-hidden': true,
+            'data-aero-label': '',
             style: {
-              flex: '0 0 20px',
-              width: 20,
-              height: 20,
-              boxSizing: 'border-box',
-              borderRadius: model.multiple ? 6 : 99,
-              border: `1.5px solid ${picked ? 'var(--ui-text-primary, currentColor)' : 'var(--ui-stroke-secondary, var(--border))'}`,
-              background: picked ? 'var(--ui-text-primary, currentColor)' : 'transparent',
-              boxShadow: picked && !model.multiple ? 'inset 0 0 0 4px var(--portal-surface-card-inline, var(--background))' : 'none',
-              display: 'grid',
-              placeItems: 'center',
-              color: 'var(--portal-surface-card-inline, var(--background))',
-              fontSize: 12,
-              fontWeight: 700,
-              lineHeight: 1,
+              flex: 1,
+              minWidth: 0,
+              // The picked row is heavier, not boxed: weight and the tick are the whole difference.
+              fontWeight: picked ? 600 : 400,
+              color: picked ? 'var(--ui-text-primary, var(--foreground))' : 'var(--ui-text-secondary, var(--muted-foreground))',
             },
-            children: picked && model.multiple ? '✓' : null,
+            children: label,
           }),
-          jsx('span', { style: { flex: 1, minWidth: 0, fontWeight: picked ? 600 : 400, color: 'var(--ui-text-primary, var(--foreground))' }, children: label }),
         ],
       })
     }),
@@ -406,7 +397,7 @@ function renderChoice(p) {
       style: {
         display: 'block', width: '100%', boxSizing: 'border-box', minHeight: ROW_HEIGHT, height: ROW_HEIGHT, marginTop: 6,
         padding: '0 14px', color: 'inherit', background: 'var(--portal-surface-stage, transparent)', font: 'inherit',
-        fontSize: 15, border: '1px solid var(--ui-stroke-secondary, var(--border))', borderRadius: 12,
+        fontSize: 14, border: 0, borderRadius: 0,
       },
     }),
   ] }))
@@ -662,9 +653,9 @@ function MapView({ model, muted, button, setMapStatic }) {
       ] })),
     ] }),
     jsxs('div', { key: 'controls', style: { display: 'flex', gap: 6, marginTop: 6 }, children: [
-      jsx('button', { key: 'zin', type: 'button', 'aria-label': 'Perbesar', title: 'Perbesar', style: button, onClick: () => applyZoom(1), children: '+' }),
-      jsx('button', { key: 'zout', type: 'button', 'aria-label': 'Perkecil', title: 'Perkecil', style: button, onClick: () => applyZoom(-1), children: '\u2212' }),
-      jsx('button', { key: 'home', type: 'button', 'aria-label': 'Atur ulang tampilan', title: 'Atur ulang tampilan', style: button, onClick: () => setView(null), children: '\u2302' }),
+      jsx('button', { key: 'zin', type: 'button', 'aria-label': 'Perbesar', title: 'Perbesar', style: iconButton, onClick: () => applyZoom(1), children: '+' }),
+      jsx('button', { key: 'zout', type: 'button', 'aria-label': 'Perkecil', title: 'Perkecil', style: iconButton, onClick: () => applyZoom(-1), children: '\u2212' }),
+      jsx('button', { key: 'home', type: 'button', 'aria-label': 'Atur ulang tampilan', title: 'Atur ulang tampilan', style: iconButton, onClick: () => setView(null), children: '\u2302' }),
     ] }),
     ...(setMapStatic ? [jsx('button', { key: 'gmap', type: 'button', style: { ...button, marginTop: 6 }, onClick: () => setMapStatic(false), children: 'Peta Google' })] : []),
     jsxs('div', { key: 'attr', style: { ...muted, marginTop: 4 }, children: ['Seret untuk menggeser; roda atau tombol +/\u2212 untuk zoom. © ', jsx('a', { key: 'osm', href: 'https://www.openstreetmap.org/copyright', target: '_blank', rel: 'noreferrer', children: 'OpenStreetMap contributors' })] }),
@@ -782,15 +773,34 @@ function Card({ attrs, streaming, sessionId, storage }) {
   const muted = { color: 'var(--ui-text-secondary, var(--muted-foreground))', fontSize: 12 }
   const line = { borderTop: '1px solid var(--ui-stroke-secondary, var(--border))', padding: '9px 0' }
   const dot = { width: 8, height: 8, borderRadius: 99, flex: '0 0 8px', marginTop: 4 }
+  // An action is the app's Button, variant `textInk` at size `lg` (src/components/ui/button.tsx):
+  // boxless words at the body size in full ink, no frame, no fill, no icon, underline only on hover.
+  // This renderer is plain JS bundled outside the app, so it cannot import the component; these are
+  // that variant's values, and this comment is the link. A pill or an outline here is a fork.
   const button = {
     font: 'inherit',
-    fontSize: 12,
+    fontSize: 14,
+    fontWeight: 500,
+    lineHeight: 1.5,
     minHeight: ROW_HEIGHT,
-    height: ROW_HEIGHT,
-    padding: '0 12px',
-    borderRadius: BUTTON_RADIUS,
-    border: '1px solid var(--ui-stroke-secondary, var(--border))',
-    background: 'transparent',
+    padding: 0,
+    border: 0,
+    background: 'none',
+    color: 'var(--ui-text-primary, var(--foreground))',
+    cursor: 'pointer',
+    textAlign: 'left',
+  }
+  // The map's zoom and reset controls are icon controls, not text actions: the Button's secondary
+  // variant — a soft fill and no border.
+  const iconButton = {
+    font: 'inherit',
+    fontSize: 14,
+    minWidth: ROW_HEIGHT,
+    minHeight: ROW_HEIGHT,
+    padding: 0,
+    border: 0,
+    borderRadius: 4,
+    background: 'var(--ui-bg-quaternary, var(--ui-stroke-secondary))',
     color: 'var(--ui-text-primary, var(--foreground))',
     cursor: 'pointer',
   }
@@ -799,14 +809,18 @@ function Card({ attrs, streaming, sessionId, storage }) {
   // Every colour here is a role the theme tokens resolve, so the light and the dark theme both get a
   // surface that reads against its stage, with no hex chosen for either one. Other kinds keep the
   // transparent shell until their own pass lands.
+  // A card is the app's inline transcript widget, not a new surface: WIDGET_SHELL_CLASS in
+  // src/components/chat/widget-shell.ts — one radius one rung above the composer, the mode-derived
+  // widget fill, no border, no shadow. The surface reads on its fill alone, and every kind wears it,
+  // so no card can drift into a frame of its own.
   const cardShell = {
     ...shell,
-    maxWidth: WIDE_KINDS.has(kind) ? WIDE_MAX : READING_MAX,
-    padding: 14,
-    borderRadius: 20,
-    border: '1px solid var(--ui-stroke-secondary, var(--border))',
-    background: 'var(--portal-surface-card-inline, var(--card))',
-    boxShadow: 'var(--portal-shadow-floating)',
+    maxWidth: 'min(86%, 44rem)',
+    padding: '12px 14px',
+    borderRadius: 24,
+    border: 0,
+    background: 'var(--ui-widget-surface-background, var(--card))',
+    boxShadow: 'none',
     fontSize: 14,
   }
   const optionRow = {
@@ -818,13 +832,14 @@ function Card({ attrs, streaming, sessionId, storage }) {
     // Padding is horizontal only: a one-line option is exactly ROW_HEIGHT, and a label that wraps
     // grows past it instead of being clipped.
     minHeight: ROW_HEIGHT,
-    padding: '0 14px',
+    // Flush: a row shares the card's one left edge with the words above and the action below it.
+    padding: 0,
     borderRadius: ROW_RADIUS,
-    border: '1px solid var(--ui-stroke-secondary, var(--border))',
-    background: 'var(--portal-surface-stage, var(--ui-chat-surface-background, transparent))',
+    border: 0,
+    background: 'transparent',
     color: 'var(--ui-text-primary, var(--foreground))',
     font: 'inherit',
-    fontSize: 15,
+    fontSize: 14,
     textAlign: 'left',
     cursor: 'pointer',
   }
@@ -834,17 +849,9 @@ function Card({ attrs, streaming, sessionId, storage }) {
     style: { height: 3, marginTop: 8, borderRadius: 99, overflow: 'hidden', background: 'var(--ui-stroke-secondary, var(--border))' },
     children: jsx('div', { style: { width: `${pct}%`, height: '100%', borderRadius: 99, background: 'var(--ui-text-primary, currentColor)' } }),
   })
-  const primary = {
-    ...button,
-    minHeight: ROW_HEIGHT,
-    height: ROW_HEIGHT,
-    padding: '0 16px',
-    borderRadius: BUTTON_RADIUS,
-    fontWeight: 600,
-    border: '1px solid transparent',
-    background: 'var(--portal-composer-cta-fill, var(--ui-text-primary))',
-    color: 'var(--portal-composer-cta-ink, var(--background))',
-  }
+  // There is no filled primary in a card: the one action is the same text action as every other,
+  // and the card earns attention with its content, not with a painted pill.
+  const primary = { ...button }
 
   const children = []
 
@@ -853,7 +860,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
       key: 'head',
       style: { display: 'flex', gap: 10, alignItems: 'baseline', flexWrap: 'wrap' },
       children: [
-        subject ? jsx('div', { 'data-aero-title': '', style: { fontSize: 17, fontWeight: 650 }, children: subject }) : null,
+        subject ? jsx('div', { 'data-aero-title': '', style: { fontSize: 14, fontWeight: 600 }, children: subject }) : null,
         count ? jsx('div', { 'data-aero-count': '', style: { ...muted, fontSize: 12 }, children: count }) : null,
       ],
     })
@@ -867,10 +874,10 @@ function Card({ attrs, streaming, sessionId, storage }) {
     const question = total ? rows[index] : ''
     children.push(jsxs('div', { key: 'wizard', style: { marginTop: 10 }, children: [
       // One metric for every card that is part of a sequence: the label names the position and the bar
-      // measures that same position, so the two can never disagree.
-      jsx('div', { 'data-tone': finished ? 'ok' : 'wait', style: stageLabel, children: `Pertanyaan ${index + 1} dari ${total}` }),
+      // measures that same position, so the two can never disagree. The line carries the step; a
+      // count in words beside it is the same fact twice.
       bar(pct),
-      jsx('div', { style: { marginTop: 12, fontSize: 17, fontWeight: 600, lineHeight: 1.35, color: 'var(--ui-text-primary, var(--foreground))' }, children: question }),
+      jsx('div', { style: { marginTop: 12, fontSize: 14, fontWeight: 600, lineHeight: 1.5, color: 'var(--ui-text-primary, var(--foreground))' }, children: question }),
       jsx('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 14 }, children: [
         jsx('button', {
           key: 'next',
@@ -922,14 +929,22 @@ function Card({ attrs, streaming, sessionId, storage }) {
         // No rule between rows: the state on the right already says where one row ends.
         style: { display: 'flex', gap: 10, alignItems: 'center', minHeight: ROW_HEIGHT, padding: '9px 0' },
         children: [
-          stateGlyph(row.tone, 10, 'g'),
-          jsx('div', { style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--ui-text-primary, var(--foreground))' }, children: row.label }),
-          jsx('div', { style: { ...muted, fontWeight: row.tone === 'fail' ? 600 : 400, color: 'var(--ui-text-tertiary, var(--muted-foreground))' }, children: row.state }),
+          jsx('div', { style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: row.tone === 'fail' ? 'var(--ui-text-primary, var(--foreground))' : 'var(--ui-text-secondary, var(--muted-foreground))' }, children: row.label }),
+          // The state is a word, not a dot: weight and ink separate ready, failed and unchecked.
+          jsx('div', {
+            'data-aero-state': row.tone,
+            style: {
+              ...muted,
+              fontWeight: row.tone === 'fail' ? 600 : 500,
+              color: row.tone === 'fail' ? 'var(--ui-text-primary, var(--foreground))' : 'var(--ui-text-tertiary, var(--muted-foreground))',
+            },
+            children: row.state,
+          }),
         ],
       })
     children.push(jsx('div', {
       key: 'count',
-      style: { marginTop: 10, fontSize: 22, fontWeight: 600, lineHeight: 1.25, letterSpacing: '-0.01em', fontVariantNumeric: 'tabular-nums', color: 'var(--ui-text-primary, var(--foreground))' },
+      style: { marginTop: 10, fontSize: 20, fontWeight: 600, lineHeight: 1.25, letterSpacing: '-0.01em', fontVariantNumeric: 'tabular-nums', color: 'var(--ui-text-primary, var(--foreground))' },
       children: head,
     }))
     children.push(jsxs('div', { key: 'rows', style: { marginTop: 8 }, children: [
@@ -946,8 +961,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
           onClick: () => setTable((value) => !value),
           style: { ...line, display: 'flex', gap: 10, alignItems: 'center', width: '100%', minHeight: ROW_HEIGHT, height: ROW_HEIGHT, boxSizing: 'border-box', padding: '0', border: 0, borderTop: '1px solid var(--ui-stroke-secondary, var(--border))', background: 'transparent', font: 'inherit', fontSize: 13, color: 'var(--ui-text-tertiary, var(--muted-foreground))', cursor: 'pointer', textAlign: 'left' },
           children: [
-            stateGlyph('ok', 10, 'g'),
-            jsx('div', { style: { padding: '3px 10px', borderRadius: 8, border: '1px solid var(--ui-stroke-secondary, var(--border))', color: 'var(--ui-text-secondary, var(--muted-foreground))', fontSize: 12, fontWeight: 600 }, children: table ? `sembunyikan ${fine.length} yang siap` : `lihat ${fine.length} yang siap` }),
+            jsx('div', { style: { color: 'var(--ui-text-tertiary, var(--muted-foreground))', fontSize: 12, fontWeight: 500 }, children: table ? `sembunyikan ${fine.length} yang siap` : `lihat ${fine.length} yang siap` }),
           ],
         })
         : null,
@@ -1059,7 +1073,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
         jsx('details', { key: 'trace', style: { marginTop: 10, ...muted }, children: [
           // The caret sits on the words, not at the far edge: the label and its control read as one thing.
           jsxs('summary', { key: 'sum', style: { display: 'flex', alignItems: 'center', gap: 6, listStyle: 'none', cursor: 'pointer', width: 'fit-content' }, children: [
-            jsx('span', { key: 'caret', 'aria-hidden': true, className: 'aero-trace-caret', style: { display: 'inline-block', transition: 'transform 150ms', fontSize: 10, lineHeight: 1 }, children: '\u25B8' }),
+            jsx('span', { key: 'caret', 'aria-hidden': true, className: 'aero-trace-caret', style: { display: 'inline-block', transition: 'transform 150ms', fontSize: 11, lineHeight: 1 }, children: '\u25B8' }),
             jsx('span', { key: 'label', children: `Kenapa: ${rows.length} langkah` }),
           ] }),
           jsxs('div', {

@@ -46,7 +46,7 @@ describe('status card: the count leads, the trouble is listed', () => {
   it('wears the theme surface and the token lines', () => {
     const { container } = card({ version: '1', id: 's3', kind: 'status', title: 'Cek situs', items: 'Halaman:siap|Form:gagal' })
     const surface = container.firstElementChild as HTMLElement
-    expect(styleOf(surface)).toContain('var(--portal-surface-card-inline')
+    expect(styleOf(surface)).toContain('var(--ui-widget-surface-background')
     expect(styleOf(surface)).toContain('var(--ui-stroke-secondary')
   })
 })

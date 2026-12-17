@@ -38,7 +38,7 @@ afterEach(() => cleanup())
 describe('form card: every box says what to put in it', () => {
   it('wears the theme surface and the token lines', () => {
     const { container } = card({ version: '1', id: 'fm1', kind: 'form', title: 'Data pengiriman', fields: FIELDS })
-    expect(styleOf(container.firstElementChild)).toContain('var(--portal-surface-card-inline')
+    expect(styleOf(container.firstElementChild)).toContain('var(--ui-widget-surface-background')
   })
 
   it('puts one labelled box under every field, in the order given', () => {

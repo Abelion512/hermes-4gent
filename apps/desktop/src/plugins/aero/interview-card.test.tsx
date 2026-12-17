@@ -34,7 +34,7 @@ afterEach(() => cleanup())
 describe('interview card: the questions are readable at a glance', () => {
   it('wears the theme surface and the token lines', () => {
     const { container } = card({ version: '1', id: 'iv1', kind: 'interview', title: 'Rencana makan malam', groups: GROUPS, g1_options: G1, g2_options: G2 })
-    expect(styleOf(container.firstElementChild)).toContain('var(--portal-surface-card-inline')
+    expect(styleOf(container.firstElementChild)).toContain('var(--ui-widget-surface-background')
   })
 
   it('keeps the group order and every option under its own question', () => {

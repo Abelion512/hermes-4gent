@@ -36,7 +36,7 @@ afterEach(() => cleanup())
 describe('compare card: two sides you can read across', () => {
   it('wears the theme surface and the token lines', () => {
     const { container } = card({ version: '1', id: 'cp1', kind: 'compare', title: 'Dua toko', left: LEFT, right: RIGHT, pick: 'right' })
-    expect(styleOf(container.firstElementChild)).toContain('var(--portal-surface-card-inline')
+    expect(styleOf(container.firstElementChild)).toContain('var(--ui-widget-surface-background')
   })
 
   it('keeps the two sides aligned row for row', () => {

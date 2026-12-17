@@ -49,7 +49,7 @@ describe('table card: the answer is visible without comparing every number', () 
   it('wears the theme surface and the token lines', () => {
     const { container } = card({ version: '1', id: 't3', kind: 'table', title: 'Tiga toko', columns: COLUMNS, rows: ROWS })
     const surface = container.firstElementChild as HTMLElement
-    expect(styleOf(surface)).toContain('var(--portal-surface-card-inline')
+    expect(styleOf(surface)).toContain('var(--ui-widget-surface-background')
   })
 })
 

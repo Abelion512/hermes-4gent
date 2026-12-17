@@ -35,7 +35,7 @@ afterEach(() => cleanup())
 describe('chart card: the shape of the answer is visible', () => {
   it('wears the theme surface and the token lines', () => {
     const { container } = card({ version: '1', id: 'ch1', kind: 'chart', title: 'Pesanan per hari', labels: LABELS, values: VALUES, unit: 'pesanan' })
-    expect(styleOf(container.firstElementChild)).toContain('var(--portal-surface-card-inline')
+    expect(styleOf(container.firstElementChild)).toContain('var(--ui-widget-surface-background')
   })
 
   it('draws a bar for every label, in the order given', () => {

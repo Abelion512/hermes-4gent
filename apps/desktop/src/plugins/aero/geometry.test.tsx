@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Locks the two geometry decisions Abelion made on 17 Dec: a row is 44px tall, and a button is a
 // full pill (999). Shape only; what a card says stays in that card's own test.
-import { cleanup, render } from '@testing-library/react'
+import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import aero from './aero-baseline.mjs'
@@ -91,24 +91,14 @@ describe('geometry: a one-column card stops at a reading width', () => {
   const SINGLE = ['choice', 'status', 'wizard', 'trace', 'form', 'chart', 'flow'] as const
   const WIDE = ['table', 'compare'] as const
 
-  it.each(SINGLE)('%s keeps 640-720px', (name) => {
+  // A card is as wide as the app's own conversation column and no wider: the column decides, so a
+  // card can never be a second column of its own invention.
+  it.each([...SINGLE, ...WIDE])('%s stops at the conversation column', (name) => {
     const entry = KINDS.find(([kind]) => kind === name)!
     const { container } = card({ version: '1', id: 'gw1', ...entry[1] })
     const root = container.firstElementChild as HTMLElement
-    const width = px(styleOf(root), 'max-width')
 
-    expect(root.getAttribute('data-aero-width')).toBe('single')
-    expect(width).toBeGreaterThanOrEqual(640)
-    expect(width).toBeLessThanOrEqual(720)
-  })
-
-  it.each(WIDE)('%s keeps the wider frame', (name) => {
-    const entry = KINDS.find(([kind]) => kind === name)!
-    const { container } = card({ version: '1', id: 'gw2', ...entry[1] })
-    const root = container.firstElementChild as HTMLElement
-
-    expect(root.getAttribute('data-aero-width')).toBe('wide')
-    expect(px(styleOf(root), 'max-width')).toBeGreaterThan(720)
+    expect(styleOf(root)).toContain('max-width:min(86%,44rem)')
   })
 })
 
@@ -216,5 +206,76 @@ describe('titles: a heading names the subject, never the count', () => {
 
       expect(heading?.textContent ?? '').not.toMatch(/dua toko|satu laptop/i)
     }
+  })
+})
+
+describe('choice: a single answer is a plain row, a multiple answer is a box', () => {
+  const single = { kind: 'choice', title: 'Pilih satu', options: 'Satu|Dua|Tiga' }
+  const multiple = { kind: 'choice', title: 'Pilih beberapa', options: 'Satu|Dua|Tiga', multiple: 'true' }
+
+  it('draws no checkbox and no box for a single-select card', () => {
+    const { container } = card({ version: '1', id: 's1', ...single })
+
+    expect(container.querySelectorAll('input[type="checkbox"]').length).toBe(0)
+    expect(container.querySelectorAll('[data-aero-box]').length).toBe(0)
+  })
+
+  it('draws no box when more than one answer is allowed either', () => {
+    const { container } = card({ version: '1', id: 's2', ...multiple })
+
+    expect(container.querySelectorAll('[data-aero-box]').length).toBe(0)
+  })
+
+  // The owner's rule: the click already says which row is chosen, so a tick or a box repeats it.
+  // The chosen row is heavier and in full ink, and that is the whole difference.
+  it('marks the picked row with weight and ink, never with a tick', () => {
+    const { container } = card({ version: '1', id: 's3', ...single })
+    const rows = [...container.querySelectorAll('[data-aero-row="choice"]')]
+    fireEvent.click(rows[1].querySelector('input') as HTMLElement)
+
+    const picked = [...container.querySelectorAll('[data-aero-row="choice"]')].find(row => row.getAttribute('data-aero-selected') === 'true')
+    expect(picked).toBeTruthy()
+    expect(picked!.querySelector('[data-aero-check]')).toBeNull()
+    expect(picked!.textContent).not.toContain('\u2713')
+    const label = picked!.querySelector('[data-aero-label]') as HTMLElement
+    expect(styleOf(label)).toContain('font-weight:600')
+    expect(styleOf(picked!)).toContain('border:0')
+    expect(styleOf(picked!)).toContain('background:transparent')
+  })
+
+  it('keeps every option row unframed, picked or not', () => {
+    const { container } = card({ version: '1', id: 's4', ...single })
+
+    for (const row of container.querySelectorAll('[data-aero-row="choice"]')) {
+      expect(styleOf(row)).toContain('border:0')
+      expect(styleOf(row)).toContain('background:transparent')
+    }
+  })
+})
+
+describe('status: the count is the focus, the state is a word', () => {
+  const attrs = { kind: 'status', title: 'Cek', items: 'Depan:siap|Kontak:gagal|Bayar:belum dicek' }
+
+  it('draws no dot marker in front of a row', () => {
+    const { container } = card({ version: '1', id: 'st1', ...attrs })
+
+    expect(container.querySelectorAll('[data-tone-marker]').length).toBe(0)
+  })
+
+  it('writes the state on the right, heavier when it failed', () => {
+    const { container } = card({ version: '1', id: 'st2', ...attrs })
+    const states = [...container.querySelectorAll('[data-aero-state]')]
+
+    expect(states.length).toBeGreaterThan(0)
+    const failed = states.find(state => state.getAttribute('data-aero-state') === 'fail') as HTMLElement
+    expect(styleOf(failed)).toContain('font-weight:600')
+  })
+
+  it('keeps the big count and drops the card frame', () => {
+    const { container } = card({ version: '1', id: 'st3', ...attrs })
+    const root = container.firstElementChild as HTMLElement
+
+    expect(container.textContent).toContain('2 dari 3 belum beres')
+    expect(styleOf(root)).toContain('border:0')
   })
 })

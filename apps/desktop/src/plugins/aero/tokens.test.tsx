@@ -42,11 +42,13 @@ const SURFACE_CARDS: Array<[string, Record<string, string>]> = [
   ['quiz', { kind: 'quiz', title: 'Kuis', questions: 'Berapa?', q1_options: 'Satu|Dua', q1_answer: 'A' }]
 ]
 
-describe('tokens: one shadow role for every card on the surface', () => {
-  it.each(SURFACE_CARDS)('%s paints its shadow from --portal-shadow-floating', (_name, attrs) => {
+describe('tokens: a card is the inline widget, so no card floats', () => {
+  it.each(SURFACE_CARDS)('%s wears the widget fill and draws no shadow', (_name, attrs) => {
     const { container } = card({ version: '1', id: 'tk', ...attrs })
     const style = styleOf(container.firstElementChild)
-    expect(style).toContain('var(--portal-shadow-floating)')
+    expect(style).toContain('var(--ui-widget-surface-background')
+    expect(style).toContain('box-shadow:none')
+    expect(style).not.toContain('--portal-shadow-floating')
     expect(style).not.toMatch(/rgba\(0,\s*0,\s*0/)
   })
 })

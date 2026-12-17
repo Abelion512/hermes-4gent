@@ -43,7 +43,7 @@ afterEach(() => cleanup())
 describe('quiz card: one question at a time, readable at a glance', () => {
   it('wears the theme surface and the token lines', () => {
     const { container } = card(QUIZ)
-    expect(styleOf(container.firstElementChild)).toContain('var(--portal-surface-card-inline')
+    expect(styleOf(container.firstElementChild)).toContain('var(--ui-widget-surface-background')
   })
 
   it('shows the question with lettered options in the order given', () => {

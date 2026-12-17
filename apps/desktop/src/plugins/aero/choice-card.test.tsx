@@ -101,13 +101,13 @@ describe('choice card: one primary action', () => {
 describe('choice card: one metric for the sequence', () => {
   it('names the position and fills the bar to the same position', () => {
     const { container } = card({ version: '1', id: 'c6', kind: 'choice', title: 'Pilih', options: 'Satu|Dua', step: '2', of: '4' })
-    expect(container.textContent).toContain('Pertanyaan 2 dari 4')
+    expect(container.textContent).not.toMatch(/Pertanyaan \d+ dari \d+/)
     expect(styleOf(barFill(container))).toContain('width: 50%')
   })
 
   it('keeps the last question full rather than short of the end', () => {
     const { container } = card({ version: '1', id: 'c7', kind: 'choice', title: 'Pilih', options: 'Satu|Dua', step: '4', of: '4' })
-    expect(container.textContent).toContain('Pertanyaan 4 dari 4')
+    expect(container.textContent).not.toMatch(/Pertanyaan \d+ dari \d+/)
     expect(styleOf(barFill(container))).toContain('width: 100%')
   })
 
@@ -135,7 +135,7 @@ describe('choice card: colour comes from the theme', () => {
   it('paints the surface, the rows and the lines from token roles', () => {
     const { container } = card({ version: '1', id: 'c11', kind: 'choice', title: 'Pilih', options: 'Satu|Dua' })
     const surface = container.firstElementChild as HTMLElement
-    expect(styleOf(surface)).toContain('var(--portal-surface-card-inline')
+    expect(styleOf(surface)).toContain('var(--ui-widget-surface-background')
     expect(styleOf(surface)).toContain('var(--ui-stroke-secondary')
     expect(styleOf(options(container)[0])).toContain('var(--ui-stroke-secondary')
   })

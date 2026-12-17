@@ -39,7 +39,7 @@ describe('flow card: a blank stage does not cost the whole card', () => {
     const { container } = card({ version: '1', id: 'f1', kind: 'flow', title: 'Alur', nodes: 'Kumpulkan||Kirim', details: 'ambil berkas|kosong|kirim ke kurir' })
     expect(container.textContent).toContain('Kumpulkan')
     expect(container.textContent).toContain('Kirim')
-    expect(styleOf(container.firstElementChild)).toContain('var(--portal-surface-card-inline')
+    expect(styleOf(container.firstElementChild)).toContain('var(--ui-widget-surface-background')
   })
 })
 

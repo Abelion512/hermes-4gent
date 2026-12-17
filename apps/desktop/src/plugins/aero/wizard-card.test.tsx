@@ -36,14 +36,14 @@ afterEach(() => cleanup())
 describe('wizard card: one question, one metric', () => {
   it('names the position and fills the bar to that same position', () => {
     const { container } = card({ version: '1', id: 'w1', kind: 'wizard', title: 'Siapkan rilis', steps: STEPS })
-    expect(container.textContent).toContain('Pertanyaan 1 dari 4')
+    expect(container.textContent).not.toMatch(/Pertanyaan \d+ dari \d+/)
     expect(styleOf(barFill(container))).toContain('width: 25%')
   })
 
   it('advances the label and the bar together', () => {
     const { container } = card({ version: '1', id: 'w2', kind: 'wizard', title: 'Siapkan rilis', steps: STEPS })
     fireEvent.click([...container.querySelectorAll('button')].find((b) => b.textContent === 'Lanjut')!)
-    expect(container.textContent).toContain('Pertanyaan 2 dari 4')
+    expect(container.textContent).not.toMatch(/Pertanyaan \d+ dari \d+/)
     expect(styleOf(barFill(container))).toContain('width: 50%')
   })
 
@@ -59,7 +59,7 @@ describe('wizard card: one question, one metric', () => {
   it('wears the theme surface and the token lines', () => {
     const { container } = card({ version: '1', id: 'w4', kind: 'wizard', title: 'Siapkan rilis', steps: STEPS })
     const surface = container.firstElementChild as HTMLElement
-    expect(styleOf(surface)).toContain('var(--portal-surface-card-inline')
+    expect(styleOf(surface)).toContain('var(--ui-widget-surface-background')
     expect(styleOf(surface)).toContain('var(--ui-stroke-secondary')
   })
 })
@@ -74,7 +74,7 @@ describe('wizard card: it carries the steps it was given', () => {
 
   it('drops a blank step instead of losing the whole card', () => {
     const { container } = card({ version: '1', id: 'w6', kind: 'wizard', title: 'Siapkan rilis', steps: 'Satu||Dua' })
-    expect(container.textContent).toContain('Pertanyaan 1 dari 2')
+    expect(container.textContent).not.toMatch(/Pertanyaan \d+ dari \d+/)
     expect(container.textContent).toContain('Satu')
   })
 

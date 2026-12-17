@@ -21,7 +21,7 @@ afterEach(() => cleanup())
 describe('map card: each place keeps its own name and pin', () => {
   it('wears the theme surface and the token lines', () => {
     const { container } = card({ version: '1', id: 'mp1', kind: 'map', title: 'Lokasi', places: 'Kantor;1.2;110.3|Rumah;1.4;110.5' })
-    expect(styleOf(container.firstElementChild)).toContain('var(--portal-surface-card-inline')
+    expect(styleOf(container.firstElementChild)).toContain('var(--ui-widget-surface-background')
   })
 
   it('keeps the place order and one frame per place', () => {
