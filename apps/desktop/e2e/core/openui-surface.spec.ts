@@ -193,9 +193,17 @@ test('the openui path draws its card in the running app', async ({}, testInfo) =
         'the phone layout keeps the selected state'
       ).toBeVisible({ timeout: 60_000 })
 
+      // The deselected row fades its fill out over 160ms, so the moment after the click
+      // two rows paint; waiting for one is waiting for the crossfade to finish.
+      await expect
+        .poll(async () => (await measurePaint()).painted.length, {
+          message: 'the phone crossfade ends with exactly one filled option',
+          timeout: 15_000
+        })
+        .toBe(1)
+
       const phonePaint = await measurePaint()
       record('phone-after-click', phonePaint)
-      // A second pick moves the fill, it does not add one.
       expect(phonePaint.painted, 'one pick means one filled option, phone').toHaveLength(1)
       expect(phonePaint.chain[0]!.bgAlpha, 'the action row paints no background, phone').toBe(0)
 
@@ -213,9 +221,6 @@ const THEMES: Array<{ key: string; label: string }> = [
   { key: 'paper-warm', label: 'paper-warm' }
 ]
 
-/** `localStorage` key the app reads the skin from (src/themes/context.tsx). */
-const SKIN_KEY = 'hermes-desktop-theme-v2'
-
 test('the selected option reads against its surface in every theme', async ({}, testInfo) => {
   test.setTimeout(900_000)
 
@@ -229,15 +234,17 @@ test('the selected option reads against its surface in every theme', async ({}, 
 
     for (const theme of THEMES) {
       const context = await browser.newContext({ colorScheme: 'dark', viewport: { width: 1440, height: 900 } })
-      await context.addInitScript(
-        ([key, value]) => window.localStorage.setItem(key!, value!),
-        [SKIN_KEY, theme.key] as [string, string]
-      )
       const page = await context.newPage()
 
       try {
         await page.goto(webappLaunchLink(sandbox))
         await expect(composer(page)).toBeVisible({ timeout: 120_000 })
+
+        // The Webapp takes its skin from the gateway (`gateway.ready` / `skin.changed`),
+        // not from the desktop's localStorage, so the skin is switched the way a person
+        // switches it: the app's own /skin command.
+        await send(page, `/skin ${theme.key}`)
+        await page.waitForTimeout(2000)
 
         await send(page, `${MARKER} tampilkan kartu`)
 
