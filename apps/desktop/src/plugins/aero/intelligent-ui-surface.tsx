@@ -85,7 +85,7 @@ export function loadIntelligentUiSurface(): Promise<IntelligentUiRenderer> {
     // their `src/lib/library.ts` registers them.
     const extended = extendIntelligentUiLibrary(library as unknown as { extend: (input: unknown) => unknown })
     const onAction = (event: never) => {
-      runLibraryAction(event)
+      void runLibraryAction(event)
     }
     const mode = intelligentUiMode()
     // The one theme key we fill: the demo draws in Inter, and the library leaves
@@ -156,7 +156,7 @@ export function loadGalleryParts() {
       Renderer: Renderer as unknown as ComponentType<Record<string, unknown>>,
       library: extended,
       onAction: (event: never) => {
-        runLibraryAction(event)
+        void runLibraryAction(event)
       }
     }
   })()
@@ -178,7 +178,7 @@ export function IntelligentUiSurface({ lang, fallback }: IntelligentUiSurfacePro
   useEffect(() => {
     let alive = true
 
-    loadIntelligentUiSurface().then(
+    void loadIntelligentUiSurface().then(
       next => {
         if (alive) {
           setRenderer(() => next)
@@ -282,7 +282,7 @@ function GalleryExample({ name, code }: { name: string; code: string }): ReactNo
   useEffect(() => {
     let alive = true
 
-    loadGalleryParts().then(next => {
+    void loadGalleryParts().then(next => {
       if (alive) {
         setRenderer(() => next.Renderer)
         setLibrary(next.library)
@@ -339,7 +339,7 @@ export function IntelligentUiGallery({ group }: IntelligentUiGalleryProps): Reac
   useEffect(() => {
     let alive = true
 
-    loadIntelligentUiSurface().then(
+    void loadIntelligentUiSurface().then(
       next => {
         if (alive) {
           setRenderer(() => next)

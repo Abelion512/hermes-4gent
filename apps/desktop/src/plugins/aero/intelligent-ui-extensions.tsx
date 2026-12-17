@@ -159,7 +159,7 @@ function useImageSearch(query: string | null): string[] | undefined {
     }
     let active = true
     const timer = setTimeout(() => {
-      searchImages(query).then(images => {
+      void searchImages(query).then(images => {
         if (active) {
           setResult({ query, images })
         }
