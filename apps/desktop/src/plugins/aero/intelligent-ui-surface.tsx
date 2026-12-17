@@ -254,7 +254,9 @@ export function IntelligentUiGallery({ group }: IntelligentUiGalleryProps): Reac
     return createElement('p', { 'data-aero-intelligent-ui': 'unavailable' }, 'galeri gagal dimuat')
   }
   if (!Renderer) {
-    return null
+    // Say so instead of drawing nothing: a blank area is indistinguishable from a
+    // directive the host dropped, and the picture has to name what happened.
+    return createElement('p', { 'data-aero-intelligent-ui': 'loading' }, 'memuat renderer intelligent-ui...')
   }
 
   return createElement(
