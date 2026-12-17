@@ -2764,16 +2764,17 @@ def test_history_to_messages_preserves_tool_calls_for_resume_display():
     ]
 
     assert server._history_to_messages(history) == [
-        {"role": "user", "text": "first prompt"},
+        {"role": "user", "text": "first prompt", "reasoning": ""},
         {
             "args": {"pattern": "resume"},
             "context": "resume",
             "name": "search_files",
             "role": "tool",
             "tool_call_id": history[2]["tool_call_id"],
+            "reasoning": "",
         },
-        {"role": "assistant", "text": "first answer"},
-        {"role": "user", "text": "second prompt"},
+        {"role": "assistant", "text": "first answer", "reasoning": ""},
+        {"role": "user", "text": "second prompt", "reasoning": ""},
     ]
 
 
@@ -2814,7 +2815,7 @@ def test_history_to_messages_drops_pure_compaction_scaffolding():
             {"role": "user", "content": summary},
             {"role": "assistant", "content": "real answer"},
         ]
-    ) == [{"role": "assistant", "text": "real answer"}]
+    ) == [{"role": "assistant", "text": "real answer", "reasoning": ""}]
 
 
 def test_history_to_messages_preserves_live_ask_without_compaction_scaffolding():
@@ -2840,7 +2841,7 @@ def test_history_to_messages_preserves_live_ask_without_compaction_scaffolding()
                 "reasoning": "internal compaction reasoning",
             }
         ]
-    ) == [{"role": "user", "text": "test the browser controller"}]
+    ) == [{"role": "user", "text": "test the browser controller", "reasoning": ""}]
 
 
 def test_history_to_messages_unwraps_merged_assistant_carrier():
@@ -2870,7 +2871,7 @@ def test_history_to_messages_unwraps_merged_assistant_carrier():
                 "reasoning_details": [{"summary": "internal"}],
             }
         ]
-    ) == [{"role": "assistant", "text": "real completed answer"}]
+    ) == [{"role": "assistant", "text": "real completed answer", "reasoning": ""}]
 
 
 def test_history_to_messages_ships_full_tool_args():
@@ -2946,9 +2947,9 @@ def test_history_to_messages_keeps_reasoning_only_assistant_turn():
     ]
 
     assert server._history_to_messages(history) == [
-        {"role": "user", "text": "think about this"},
+        {"role": "user", "text": "think about this", "reasoning": ""},
         {"role": "assistant", "text": "", "reasoning": "step-by-step thoughts"},
-        {"role": "assistant", "text": "here is the answer"},
+        {"role": "assistant", "text": "here is the answer", "reasoning": ""},
     ]
 
 
@@ -2963,8 +2964,8 @@ def test_history_to_messages_still_drops_empty_assistant_without_reasoning():
     ]
 
     assert server._history_to_messages(history) == [
-        {"role": "user", "text": "hi"},
-        {"role": "assistant", "text": "real reply"},
+        {"role": "user", "text": "hi", "reasoning": ""},
+        {"role": "assistant", "text": "real reply", "reasoning": ""},
     ]
 
 
@@ -2985,8 +2986,8 @@ def test_history_to_messages_renders_multimodal_content():
     ]
 
     assert server._history_to_messages(history) == [
-        {"role": "user", "text": "look here\ndata:image/png;base64,abc"},
-        {"role": "assistant", "text": "saw it"},
+        {"role": "user", "text": "look here\ndata:image/png;base64,abc", "reasoning": ""},
+        {"role": "assistant", "text": "saw it", "reasoning": ""},
     ]
 
 
@@ -3003,8 +3004,8 @@ def test_history_to_messages_strips_legacy_discord_triggering_note():
     ]
 
     assert server._history_to_messages(history) == [
-        {"role": "user", "text": "[Replying to: hi]\nwhat is up"},
-        {"role": "assistant", "text": f"echo: {note}"},
+        {"role": "user", "text": "[Replying to: hi]\nwhat is up", "reasoning": ""},
+        {"role": "assistant", "text": f"echo: {note}", "reasoning": ""},
     ]
 
 
@@ -3034,10 +3035,10 @@ def test_history_to_messages_hides_gateway_system_markers():
     ]
 
     assert server._history_to_messages(history) == [
-        {"role": "user", "text": "first question"},
-        {"role": "assistant", "text": "first answer"},
-        {"role": "user", "text": "second question"},
-        {"role": "assistant", "text": "second answer"},
+        {"role": "user", "text": "first question", "reasoning": ""},
+        {"role": "assistant", "text": "first answer", "reasoning": ""},
+        {"role": "user", "text": "second question", "reasoning": ""},
+        {"role": "assistant", "text": "second answer", "reasoning": ""},
     ]
 
 
@@ -3072,9 +3073,9 @@ def test_history_to_messages_drops_display_hidden_scaffolding():
     projected = server._history_to_messages(history)
 
     assert projected == [
-        {"role": "user", "text": "go"},
-        {"role": "user", "text": "i love you"},
-        {"role": "assistant", "text": "Love you too"},
+        {"role": "user", "text": "go", "reasoning": ""},
+        {"role": "user", "text": "i love you", "reasoning": ""},
+        {"role": "assistant", "text": "Love you too", "reasoning": ""},
     ]
     # Server-only sidecar never crosses the wire.
     assert all("api_content" not in m for m in projected)
@@ -3105,8 +3106,9 @@ def test_history_to_messages_projects_a_skill_turn_to_its_invocation():
             "role": "user",
             "text": "/work fix the title leak",
             "display_kind": "skill_invocation",
+            "reasoning": "",
         },
-        {"role": "assistant", "text": "on it"},
+        {"role": "assistant", "text": "on it", "reasoning": ""},
     ]
 
 
@@ -3118,7 +3120,7 @@ def test_history_to_messages_projects_a_bare_skill_turn_to_the_command():
     )
 
     assert server._history_to_messages([{"role": "user", "content": scaffolded}]) == [
-        {"role": "user", "text": "/work", "display_kind": "skill_invocation"}
+        {"role": "user", "text": "/work", "display_kind": "skill_invocation", "reasoning": ""}
     ]
 
 
@@ -3346,11 +3348,12 @@ def test_history_to_messages_types_a_legacy_auto_continue_row():
     projected = server._history_to_messages(history)
 
     assert projected == [
-        {"role": "user", "text": "keep going"},
+        {"role": "user", "text": "keep going", "reasoning": ""},
         {
             "role": "user",
             "text": server._auto_continue_note("keep going"),
             "display_kind": "auto_continue",
+            "reasoning": "",
         },
     ]
 
@@ -3365,8 +3368,8 @@ def test_history_to_messages_keeps_real_user_bracket_text():
     ]
 
     assert server._history_to_messages(history) == [
-        {"role": "user", "text": "why does [System: ...] show up in my chat?"},
-        {"role": "assistant", "text": "it should not"},
+        {"role": "user", "text": "why does [System: ...] show up in my chat?", "reasoning": ""},
+        {"role": "assistant", "text": "it should not", "reasoning": ""},
     ]
 
 
@@ -3420,8 +3423,8 @@ def test_session_resume_uses_parent_lineage_for_display(monkeypatch, omit_messag
     )
 
     expected = [] if omit_messages else [
-        {"role": "user", "text": "root prompt"},
-        {"role": "assistant", "text": "root answer"},
+        {"role": "user", "text": "root prompt", "reasoning": ""},
+        {"role": "assistant", "text": "root answer", "reasoning": ""},
     ]
     assert resp["result"]["messages"] == expected
     assert resp["result"]["message_count"] == (1 if omit_messages else 2)
