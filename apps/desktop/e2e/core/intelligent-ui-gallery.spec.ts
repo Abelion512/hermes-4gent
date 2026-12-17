@@ -17,7 +17,9 @@ import { composer, send, webappLaunchLink, withWebapp } from './harness'
 
 const OUT = (fallback: string) => process.env.AERO_E2E_OUT || fallback
 
-const MARKER = 'U16-aerogallery'
+/** One marker per group: the provider's script is registered before the app starts,
+ *  so every group's answer has to be declared up front. */
+const markerFor = (group: string) => `U16-aerogallery-${group}`
 const LIBRARY_KEY = 'hermes.aero.openui.library'
 const MODE_KEY = 'hermes.aero.openui.mode'
 
@@ -34,6 +36,10 @@ test('the library gallery draws in our app', async ({}, testInfo) => {
   test.setTimeout(1_800_000)
 
   await withWebapp('aero-intelligent-ui-gallery', async (sandbox, provider, browser) => {
+    for (const group of GROUPS) {
+      provider.script(markerFor(group), [{ text: ['Galeri.', `\n::intelligentui{gallery="${group}"}\n`] }])
+    }
+
     const out = OUT(testInfo.outputPath())
     mkdirSync(out, { recursive: true })
     const report: string[] = []
@@ -57,11 +63,20 @@ test('the library gallery draws in our app', async ({}, testInfo) => {
         await expect(composer(page)).toBeVisible({ timeout: 120_000 })
 
         for (const group of GROUPS) {
-          provider.script(MARKER, [{ text: ['Galeri.', `\n::intelligentui{gallery="${group}"}\n`] }])
-          await send(page, `${MARKER} ${group}`)
+          await send(page, `${markerFor(group)} ${group}`)
 
           const gallery = page.locator(`[data-aero-intelligent-ui="gallery"][data-gallery-group="${group}"]`).last()
-          await expect(gallery, `the ${group} gallery rendered`).toBeVisible({ timeout: 120_000 })
+          try {
+            await expect(gallery, `the ${group} gallery rendered`).toBeVisible({ timeout: 120_000 })
+          } catch (error) {
+            // Keep the evidence before failing: a picture of what the app showed instead.
+            await page.screenshot({
+              path: join(out, `gallery-${group}-${config.viewport}-${config.mode}-failed.png`),
+              fullPage: true
+            })
+            report.push(`${config.viewport}/${config.mode} ${group}: GALLERY DID NOT RENDER`)
+            throw error
+          }
           await page.waitForTimeout(1500)
 
           await page.screenshot({
