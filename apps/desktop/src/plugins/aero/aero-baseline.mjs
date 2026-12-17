@@ -1000,11 +1000,13 @@ function Card({ attrs, streaming, sessionId, storage }) {
       }
       const label = (index) => split(left[index] || right[index] || '')[0]
       const value = (col, index) => (col[index] ? split(col[index])[1] : 'tidak ada data')
+      // A compare row is a 44px row: the padding that made it 58 was the cell's own, not the row's.
       const cellStyle = {
+        height: ROW_HEIGHT,
         minHeight: ROW_HEIGHT,
         display: 'flex',
         alignItems: 'center',
-        padding: '6px 0',
+        padding: 0,
         borderTop: '1px solid var(--ui-stroke-secondary, var(--border))',
       }
       children.push(
