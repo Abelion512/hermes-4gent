@@ -120,14 +120,18 @@ test('the openui path draws its card in the running app', async ({}, testInfo) =
       const picked = page.locator('[data-aero-openui="surface"] .openui-option-card--selected').last()
       await expect(picked, 'the picked option reads as selected').toBeVisible({ timeout: 60_000 })
 
-      // The card transitions its background over 160ms, so a computed style read the
-      // instant the class lands is still the transparent start of that transition.
+      // C marks a pick with weight and ink, not with a fill: the chosen label is
+      // heavier and in full ink, and the other rows are lighter and quieter.
       await expect
-        .poll(async () => alphaOf(await picked.evaluate(el => getComputedStyle(el).backgroundColor)), {
-          message: 'the selected option settles on a visible fill',
-          timeout: 10_000
-        })
-        .toBeGreaterThan(0.05)
+        .poll(
+          async () =>
+            picked.evaluate(el => {
+              const label = el.querySelector('.openui-option-card__title') as HTMLElement | null
+              return label ? getComputedStyle(label).fontWeight : ''
+            }),
+          { message: 'the chosen label settles on its weight', timeout: 10_000 }
+        )
+        .toBe('600')
 
       // The message's action row is the row that carries the time and the icons.
       const actions = page.locator('.aui-message-actions-desktop').last()
@@ -162,10 +166,7 @@ test('the openui path draws its card in the running app', async ({}, testInfo) =
       // The action row follows the card in the flow; it must not sit on top of it.
       expect(gap, 'the action row starts at or below the card, never on top of it').toBeGreaterThanOrEqual(0)
       expect(boxes.selected, 'the selected option was measured').not.toBeNull()
-      expect(
-        alphaOf(boxes.selected!.background),
-        'the selected option carries a fill, not the page background'
-      ).toBeGreaterThan(0.05)
+      expect(alphaOf(boxes.selected!.background), 'C draws no fill on the chosen row').toBe(0)
 
       const desktopPaint = await measurePaint()
       record('desktop', desktopPaint)
@@ -239,9 +240,8 @@ test('the openui path draws its card in the running app', async ({}, testInfo) =
  * and border only. Nothing here asserts which one is right: the owner picks.
  */
 
-const VARIANTS: Array<{ style: 'library' | 'monochrome'; label: string }> = [
-  { style: 'library', label: 'A: OpenUI 1:1' },
-  { style: 'monochrome', label: 'B: monochrome' }
+const VARIANTS: Array<{ style: 'monochrome'; label: string }> = [
+  { style: 'monochrome', label: 'C: weight and ink' }
 ]
 
 const SHOTS: Array<{ skin: string; viewport: 'desktop' | 'phone' }> = [
@@ -372,7 +372,27 @@ test('the two selected-marker looks, in every skin the owner asked for', async (
             const contrast = (a: number, b: number) =>
               Number(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)).toFixed(3))
 
+            const titleOf = (el: HTMLElement) => el.querySelector('.openui-option-card__title') as HTMLElement | null
+            const shapeOf = (el: HTMLElement | null) => {
+              if (!el) return null
+              const style = getComputedStyle(el)
+              return {
+                weight: style.fontWeight,
+                ink: style.color,
+                width: Math.round(el.getBoundingClientRect().width)
+              }
+            }
+            const ariaOf = (el: HTMLElement) => ({
+              role: el.getAttribute('role'),
+              ariaChecked: el.getAttribute('aria-checked'),
+              ariaSelected: el.getAttribute('aria-selected')
+            })
+
             return {
+              selectedText: shapeOf(titleOf(selected)),
+              unselectedText: shapeOf(titleOf(unselected)),
+              ariaSelected: ariaOf(selected),
+              ariaUnselected: ariaOf(unselected),
               surface: rgb(surfaceRgb),
               selected: rgb(selectedRgb),
               unselected: rgb(unselectedRgb),
