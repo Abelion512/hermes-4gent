@@ -789,8 +789,10 @@ function Card({ attrs, streaming, sessionId, storage }) {
     gap: 12,
     width: '100%',
     boxSizing: 'border-box',
+    // Padding is horizontal only: a one-line option is exactly ROW_HEIGHT, and a label that wraps
+    // grows past it instead of being clipped.
     minHeight: ROW_HEIGHT,
-    padding: '13px 14px',
+    padding: '0 14px',
     borderRadius: ROW_RADIUS,
     border: '1px solid var(--ui-stroke-secondary, var(--border))',
     background: 'var(--portal-surface-stage, var(--ui-chat-surface-background, transparent))',
