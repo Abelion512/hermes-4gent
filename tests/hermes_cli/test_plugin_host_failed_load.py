@@ -113,7 +113,11 @@ def register(ctx):
         loader = f"{plugins_loader._LOADER_THREAD_PREFIX}lateprobe"
         wait_until(lambda: not any(t.is_alive() and t.name == loader for t in plugins_loader._ABANDONED_LOADERS),
                    timeout=15, what="the abandoned first load to finish")
-        assert len(list(state.glob("attempt-*"))) == 2
+        # An abandoned load that was still waiting for the host start now returns before it
+        # sends its load (plugin_host.PluginHost.load takes the load lock and finds the key
+        # claimed by the reload), so only the reload reaches register(). Inside register()
+        # the load is already sent, so both attempts run and the late failure happens.
+        assert len(list(state.glob("attempt-*"))) == (2 if held_in == "register" else 1)
         assert json.loads(registry.dispatch("lateprobe_ping", {}, scope=manager.scope_key)) == {"pong": True}
     finally:
         (state / "go").write_text("go")

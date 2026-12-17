@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- the reconcile brought upstream's longer file; the fork must not drift further from upstream, and splitting the module is a separate change
 """plugins.isolation: host — third-party plugins run in a per-profile host process, reached only via ctx."""
 
 import json
@@ -1997,3 +1998,128 @@ def register(ctx):
         manager.unload()
         manager._plugin_host().shutdown()
     assert service.result(result["handle"]).summary == "host child done"
+
+
+@pytest.mark.platforms("any")
+@pytest.mark.parametrize("isolation", ["host", "in_process"])
+def test_failed_register_runs_its_on_unload_cleanup(tmp_path, monkeypatch, isolation):
+    # A register() that queued cleanup and then raised must have that cleanup run, in either mode.
+    marker = tmp_path / "cleaned"
+    body = f'''
+from pathlib import Path
+def register(ctx):
+    ctx.on_unload(lambda: Path({str(marker)!r}).write_text("cleaned"))
+    raise RuntimeError("register failed")
+'''
+    _home_with_plugins(tmp_path, monkeypatch, {"halfload": body}, isolation=isolation)
+    manager = PluginManager()
+    manager.discover_and_load()
+    try:
+        assert "register failed" in str(manager._plugins["halfload"].error)
+        assert marker.is_file(), "the failed load's on_unload cleanup never ran"
+    finally:
+        manager.unload()
+        if isolation == "host":
+            manager._plugin_host().shutdown()
+
+
+@pytest.mark.platforms("any")
+@pytest.mark.parametrize("cleanup", ['raise SystemExit("cleanup exit")', "import os; os._exit(7)"])
+def test_failed_hosted_load_keeps_its_error_when_cleanup_fails(tmp_path, monkeypatch, cleanup):
+    # Cleanup that raises or kills the host must not replace the register() error that is recorded.
+    body = f'''
+def register(ctx):
+    def cleanup():
+        {cleanup}
+    ctx.on_unload(cleanup)
+    raise RuntimeError("register failed")
+'''
+    _home_with_plugins(tmp_path, monkeypatch, {"halfload": body})
+    manager = PluginManager()
+    manager.discover_and_load()
+    try:
+        assert "register failed" in str(manager._plugins["halfload"].error)
+    finally:
+        manager.unload()
+        manager._plugin_host().shutdown()
+
+
+@pytest.mark.parametrize("held_in", [
+    # Held inside register() hung the Windows lane past its file timeout:
+    # https://github.com/NousResearch/hermes-agent/actions/runs/47593399012/job/145904822711
+    pytest.param("import", marks=pytest.mark.platforms("posix")),
+    pytest.param("register", marks=pytest.mark.platforms("posix")),
+    pytest.param("host_start", marks=pytest.mark.platforms("any")),
+])
+def test_late_failure_of_an_abandoned_load_leaves_the_reloaded_plugin_alone(tmp_path, monkeypatch, held_in):
+    # A hosted load abandoned at its deadline (during startup, import or register()) can fail
+    # after a reload of the same plugin succeeded. Host state is keyed by plugin, not by load, so that
+    # late failure must not unload the live load.
+    from hermes_cli import plugin_host, plugins_loader
+    from tests.waiting import wait_until
+    from tools.registry import registry
+
+    state = tmp_path / "state"
+    state.mkdir()
+    # A worker held at startup must never reach register(). If it does, it runs second.
+    failing_attempt = 2 if held_in == "host_start" else 1
+    body = f'''
+import json, time
+from pathlib import Path
+STATE = Path({str(state)!r})
+attempt = len(list(STATE.glob("attempt-*"))) + 1
+(STATE / f"attempt-{{attempt}}").write_text("x")
+def wait_for_reload():
+    while not (STATE / "go").exists():
+        time.sleep(0.05)
+if attempt == 1 and {held_in == "import"}:
+    wait_for_reload()
+def register(ctx):
+    if attempt == {failing_attempt}:
+        wait_for_reload()
+        ctx.on_unload(lambda: (STATE / "stale-cleanup").touch())
+        ctx.register_tool(name="lateprobe_stale", toolset="lateprobe", schema={{"name": "lateprobe_stale",
+            "description": "d", "parameters": {{"type": "object", "properties": {{}}}}}},
+            handler=lambda args, **kw: "stale")
+        raise RuntimeError("abandoned load failed late")
+    def ping(args, **kw):
+        ctx.on_unload(lambda: (STATE / "live-cleanup").touch())
+        return json.dumps({{"pong": True}})
+    ctx.register_tool(name="lateprobe_ping", toolset="lateprobe", schema={{"name": "lateprobe_ping",
+        "description": "d", "parameters": {{"type": "object", "properties": {{}}}}}},
+        handler=ping)
+'''
+    home = _home_with_plugins(tmp_path, monkeypatch, {"lateprobe": body})
+    (home / "config.yaml").write_text(yaml.safe_dump({"plugins": {
+        "enabled": ["lateprobe"], "isolation": "host", "load_timeout_seconds": 2}}), encoding="utf-8")
+    manager = PluginManager()
+    manager._plugin_host().ensure_started()  # outside any load deadline: a slow host start can't time out the reload
+    if held_in == "host_start":
+        start, callers = plugin_host.PluginHost.ensure_started, []
+
+        def slow_first_start(self):
+            channel = start(self)
+            callers.append(self)
+            if len(callers) == 1:
+                wait_until(lambda: (state / "go").exists(), timeout=30, what="the test to release the host start")
+            return channel
+
+        monkeypatch.setattr(plugin_host.PluginHost, "ensure_started", slow_first_start)
+    manager.discover_and_load()
+    try:
+        assert "timed out" in str(manager._plugins["lateprobe"].error)
+        manager.discover_and_load(force=True)
+        assert manager._plugins["lateprobe"].enabled
+        (state / "go").write_text("go")
+        loader = f"{plugins_loader._LOADER_THREAD_PREFIX}lateprobe"
+        wait_until(lambda: not any(t.is_alive() and t.name == loader for t in plugins_loader._ABANDONED_LOADERS),
+                   timeout=15, what="the abandoned first load to finish")
+        assert registry.get_entry("lateprobe_stale", scope=manager.scope_key) is None
+        assert len(list(state.glob("attempt-*"))) == (1 if held_in == "host_start" else 2)
+        assert json.loads(registry.dispatch("lateprobe_ping", {}, scope=manager.scope_key)) == {"pong": True}
+    finally:
+        (state / "go").write_text("go")
+        manager.unload()
+        manager._plugin_host().shutdown()
+    assert not (state / "stale-cleanup").exists()
+    assert (state / "live-cleanup").exists()

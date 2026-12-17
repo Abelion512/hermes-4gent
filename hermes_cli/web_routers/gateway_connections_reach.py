@@ -112,7 +112,7 @@ async def oauth_callback(code: str = "", state: str = "", error: str = "", error
             store.ConnectionStoreBusy):
         page = render_oauth_callback_page(
             heading="Sign-in failed.",
-            subtitle="We couldn't complete sign-in. Please try again from Hermes Agent.",
+            subtitle="Return to Hermes Agent and try signing in again.",
             status="error",
             pill="Gateway connection",
         )
