@@ -205,3 +205,155 @@ test('the openui path draws its card in the running app', async ({}, testInfo) =
     }
   })
 })
+
+/** The themes the owner asked for: the app default, and the two paper skins. */
+const THEMES: Array<{ key: string; label: string }> = [
+  { key: 'nous', label: 'nous (default dark)' },
+  { key: 'paper', label: 'paper (Paper Gray)' },
+  { key: 'paper-warm', label: 'paper-warm' }
+]
+
+/** `localStorage` key the app reads the skin from (src/themes/context.tsx). */
+const SKIN_KEY = 'hermes-desktop-theme-v2'
+
+test('the selected option reads against its surface in every theme', async ({}, testInfo) => {
+  test.setTimeout(900_000)
+
+  await withWebapp('aero-openui-themes', async (sandbox, provider, browser) => {
+    provider.script(MARKER, [{ text: ['Ini kartunya.', `\n${DIRECTIVE}\n`] }])
+
+    const out = OUT(testInfo.outputPath())
+    mkdirSync(out, { recursive: true })
+    const table: string[] = []
+
+    for (const theme of THEMES) {
+      const context = await browser.newContext({ colorScheme: 'dark', viewport: { width: 1440, height: 900 } })
+      await context.addInitScript(
+        ([key, value]) => window.localStorage.setItem(key!, value!),
+        [SKIN_KEY, theme.key] as [string, string]
+      )
+      const page = await context.newPage()
+
+      try {
+        await page.goto(webappLaunchLink(sandbox))
+        await expect(composer(page)).toBeVisible({ timeout: 120_000 })
+
+        await send(page, `${MARKER} tampilkan kartu`)
+
+        const surface = page.locator('[data-aero-openui="surface"]').last()
+        await expect(surface, `the surface rendered in ${theme.label}`).toBeVisible({ timeout: 120_000 })
+
+        const options = surface.locator('.openui-option-card')
+        await expect(options.first(), `the options drew in ${theme.label}`).toBeVisible({ timeout: 120_000 })
+        await expect(options, `one card per option in ${theme.label}`).toHaveCount(OPTIONS)
+
+        await options.first().click()
+        const picked = surface.locator('.openui-option-card--selected').last()
+        await expect(picked, `the pick registered in ${theme.label}`).toBeVisible({ timeout: 60_000 })
+
+        // Settle on two equal readings rather than on a threshold: the card transitions
+        // its background over 160ms and an early read is the transparent start of it.
+        await expect
+          .poll(
+            async () => {
+              const [first, second] = await Promise.all([
+                picked.evaluate(el => getComputedStyle(el).backgroundColor),
+                picked.evaluate(el => getComputedStyle(el).backgroundColor)
+              ])
+              return first === second ? first : null
+            },
+            { message: `the selected fill settles in ${theme.label}`, timeout: 15_000 }
+          )
+          .not.toBeNull()
+
+        const numbers = await page.evaluate(() => {
+          const surfaceEl = [...document.querySelectorAll('[data-aero-openui="surface"]')].at(-1) as HTMLElement
+          const selected = surfaceEl.querySelector('.openui-option-card--selected') as HTMLElement
+          const unselected = [...surfaceEl.querySelectorAll('.openui-option-card')].find(
+            el => !el.classList.contains('openui-option-card--selected')
+          ) as HTMLElement
+
+          // The browser converts whatever notation the theme printed into sRGB for us.
+          const canvas = document.createElement('canvas')
+          canvas.width = 1
+          canvas.height = 1
+          const ctx = canvas.getContext('2d')!
+          const toRgba = (color: string) => {
+            ctx.clearRect(0, 0, 1, 1)
+            ctx.fillStyle = color
+            ctx.fillRect(0, 0, 1, 1)
+            const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data
+            return { r: r!, g: g!, b: b!, a: a! / 255 }
+          }
+          const over = (fg: { r: number; g: number; b: number; a: number }, bg: { r: number; g: number; b: number }) => ({
+            r: fg.r * fg.a + bg.r * (1 - fg.a),
+            g: fg.g * fg.a + bg.g * (1 - fg.a),
+            b: fg.b * fg.a + bg.b * (1 - fg.a)
+          })
+          // WCAG relative luminance of an opaque sRGB colour.
+          const luminance = ({ r, g, b }: { r: number; g: number; b: number }) => {
+            const channel = (value: number) => {
+              const c = value / 255
+              return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+            }
+            return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+          }
+
+          // The card itself is transparent; the surface behind it is the first ancestor that paints.
+          let backdropEl: HTMLElement | null = surfaceEl
+          while (backdropEl && toRgba(getComputedStyle(backdropEl).backgroundColor).a < 0.9) {
+            backdropEl = backdropEl.parentElement
+          }
+          const backdrop = backdropEl ? toRgba(getComputedStyle(backdropEl).backgroundColor) : { r: 0, g: 0, b: 0, a: 1 }
+          const backdropRgb = { r: backdrop.r, g: backdrop.g, b: backdrop.b }
+
+          const surfaceOwn = toRgba(getComputedStyle(surfaceEl).backgroundColor)
+          const surfaceRgb = over(surfaceOwn, backdropRgb)
+          const selectedOwn = toRgba(getComputedStyle(selected).backgroundColor)
+          const selectedRgb = over(selectedOwn, surfaceRgb)
+          const unselectedOwn = toRgba(getComputedStyle(unselected).backgroundColor)
+          const unselectedRgb = over(unselectedOwn, surfaceRgb)
+
+          const rgb = (c: { r: number; g: number; b: number }) =>
+            `rgb(${Math.round(c.r)}, ${Math.round(c.g)}, ${Math.round(c.b)})`
+
+          return {
+            surface: rgb(surfaceRgb),
+            selected: rgb(selectedRgb),
+            unselected: rgb(unselectedRgb),
+            surfaceL: Number(luminance(surfaceRgb).toFixed(4)),
+            selectedL: Number(luminance(selectedRgb).toFixed(4)),
+            unselectedL: Number(luminance(unselectedRgb).toFixed(4)),
+            selectedVsSurface: Number(Math.abs(luminance(selectedRgb) - luminance(surfaceRgb)).toFixed(4)),
+            selectedVsUnselected: Number(Math.abs(luminance(selectedRgb) - luminance(unselectedRgb)).toFixed(4))
+          }
+        })
+
+        table.push(`${theme.key}\t${JSON.stringify(numbers)}`)
+        writeFileSync(join(out, 'openui-themes.txt'), `${table.join('\n')}\n`)
+        // eslint-disable-next-line no-console -- the job log is where these numbers are read
+        console.log(`openui theme ${theme.key}: ${JSON.stringify(numbers)}`)
+
+        await page.screenshot({ path: join(out, `openui-${theme.key}-desktop-selected.png`), fullPage: true })
+
+        if (theme.key === 'paper') {
+          await page.setViewportSize({ width: 390, height: 844 })
+          await expect(page.locator('[data-aero-openui="surface"]').last()).toBeVisible()
+          await page.screenshot({ path: join(out, `openui-${theme.key}-phone-selected.png`), fullPage: true })
+        }
+
+        // The selected row has to stand away from the surface it sits on, in every theme.
+        expect(
+          numbers.selectedVsSurface,
+          `the selected option separates from the surface in ${theme.label}`
+        ).toBeGreaterThan(0.02)
+        expect(
+          numbers.selectedVsUnselected,
+          `the selected option separates from an unselected one in ${theme.label}`
+        ).toBeGreaterThan(0.02)
+      } finally {
+        await context.close()
+      }
+    }
+  })
+})
