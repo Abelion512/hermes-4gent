@@ -1,4 +1,21 @@
-# Aero design direction
+# Aero design direction (v1)
+
+> **v1, waiting on input.** This version is written from Apple's Human Interface Guidelines
+> as the base direction and the Intelligent UI tokens as the concrete numbers. A second
+> input is still being read elsewhere: Abelion's own notes from his ChatGPT and Gemini
+> conversations. When those arrive this becomes v2, with a separate section naming which
+> line came from those conversations, which from Apple, and where they disagree, which one
+> wins. Audit and renders run against v1 in the meantime; nothing waits on v2.
+
+## Direction
+
+Apple's Human Interface Guidelines set the direction: its type scale, its spacing and
+touch targets, its motion, and the way it separates levels of information (one clear
+subject, supporting detail quieter, a single obvious action). The Intelligent UI tokens
+supply the concrete numbers where Apple leaves a choice: the 4px spacing scale, the
+6/10/12/14/20 radius scale, the 8% hairline and the ink focus ring. Where a token and
+Apple disagree, **Apple wins**, and the clash is recorded in "Conflicts" below. The
+owner's 44px row is not a conflict: it matches Apple's minimum touch target.
 
 Aero draws the answer, not the container. A card appears inside a transcript because a
 list of things, a set of choices, or a change over time is easier to read as a card than
@@ -86,6 +103,7 @@ inside it.
 
 | Conflict | Resolution |
 | --- | --- |
+| Apple's guidance and an Intelligent UI token disagree | **Apple wins**, and the clash is listed here. The tokens are concrete numbers, not the authority. |
 | The component library's row default is 28px; the owner requires 44px | **44px.** The library default is a density choice for data tables, not for a transcript card read on a phone. |
 | Intelligent UI radius scale is 6 / 10 / 12 / 14 / 20; the button is 999 | **999 wins for buttons** because the owner locked it, and it is named here rather than silently added to the scale. Rows keep 10, cards keep 20, both from the scale. |
 | The 4px spacing scale has no 14px step; the card's vertical padding is 14 | **12px or 16px** for anything new; the existing 14px is kept only where it is already shipped, and no new 14 is introduced. |
