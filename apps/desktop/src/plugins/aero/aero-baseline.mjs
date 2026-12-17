@@ -944,7 +944,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
           'data-tone': 'ok',
           'aria-expanded': table,
           onClick: () => setTable((value) => !value),
-          style: { ...line, display: 'flex', gap: 10, alignItems: 'center', width: '100%', minHeight: ROW_HEIGHT, padding: '9px 0', border: 0, borderTop: '1px solid var(--ui-stroke-secondary, var(--border))', background: 'transparent', font: 'inherit', fontSize: 13, color: 'var(--ui-text-tertiary, var(--muted-foreground))', cursor: 'pointer', textAlign: 'left' },
+          style: { ...line, display: 'flex', gap: 10, alignItems: 'center', width: '100%', minHeight: ROW_HEIGHT, height: ROW_HEIGHT, boxSizing: 'border-box', padding: '0', border: 0, borderTop: '1px solid var(--ui-stroke-secondary, var(--border))', background: 'transparent', font: 'inherit', fontSize: 13, color: 'var(--ui-text-tertiary, var(--muted-foreground))', cursor: 'pointer', textAlign: 'left' },
           children: [
             stateGlyph('ok', 10, 'g'),
             jsx('div', { style: { padding: '3px 10px', borderRadius: 8, border: '1px solid var(--ui-stroke-secondary, var(--border))', color: 'var(--ui-text-secondary, var(--muted-foreground))', fontSize: 12, fontWeight: 600 }, children: table ? `sembunyikan ${fine.length} yang siap` : `lihat ${fine.length} yang siap` }),
