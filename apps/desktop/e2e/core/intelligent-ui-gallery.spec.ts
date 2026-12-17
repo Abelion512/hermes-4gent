@@ -84,6 +84,13 @@ test('the library gallery draws in our app', async ({}, testInfo) => {
             fullPage: true
           })
 
+          // A program that crashed leaves its own line in the DOM; name it in the report
+          // rather than inferring it from a blank picture.
+          for (const failed of await gallery.locator('[data-aero-intelligent-ui-example-error]').all()) {
+            const name = (await failed.getAttribute('data-aero-intelligent-ui-example-error')) ?? 'unknown'
+            report.push(`${config.viewport}/${config.mode} ${group}/${name}: FAILED ${((await failed.textContent()) ?? '').trim()}`)
+          }
+
           const examples = gallery.locator('[data-aero-intelligent-ui-example]')
           const count = await examples.count()
           for (let index = 0; index < count; index += 1) {

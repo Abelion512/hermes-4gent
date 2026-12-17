@@ -11,7 +11,7 @@
  * Nothing here imports the package at module scope; `loadIntelligentUiSurface`
  * reaches it, so a flag-off app never downloads it.
  */
-import { type ComponentType, createElement, type ReactNode, useEffect, useState } from 'react'
+import { Component, type ComponentType, createElement, type ReactNode, useEffect, useState } from 'react'
 
 import { toolPrograms } from './intelligent-ui-gallery-programs'
 
@@ -162,6 +162,39 @@ export function IntelligentUiSurface({ lang, fallback }: IntelligentUiSurfacePro
   )
 }
 
+
+/**
+ * One program's crash must not take the page with it: each example is drawn
+ * inside this boundary, and a failure is recorded in the DOM as
+ * `data-aero-intelligent-ui-example-error` so the report can name it instead of
+ * guessing from a blank picture.
+ */
+class ExampleBoundary extends Component<
+  { children: ReactNode; name: string },
+  { message: string | null }
+> {
+  state: { message: string | null } = { message: null }
+
+  static getDerivedStateFromError(error: unknown): { message: string } {
+    return { message: error instanceof Error ? error.message : String(error) }
+  }
+
+  render(): ReactNode {
+    if (this.state.message) {
+      return createElement(
+        'p',
+        {
+          'data-aero-intelligent-ui-example-error': this.props.name,
+          style: { color: 'crimson', font: '12px ui-monospace, monospace', margin: '4px 0' }
+        },
+        `${this.props.name}: ${this.state.message}`
+      )
+    }
+
+    return this.props.children
+  }
+}
+
 /**
  * The library's own gallery, ported program for program, in the library's six
  * groups. `all` draws every program; a group name draws that group. Each program
@@ -231,7 +264,7 @@ export function IntelligentUiGallery({ group }: IntelligentUiGalleryProps): Reac
       createElement(
         'div',
         { key: program.example, 'data-aero-intelligent-ui-example': program.example },
-        createElement(Renderer, { lang: program.code })
+        createElement(ExampleBoundary, { name: program.example }, createElement(Renderer, { lang: program.code }))
       )
     )
   )
