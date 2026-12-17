@@ -1,0 +1,8 @@
+/*
+ * Monochrome override for the OpenUI surface.
+ *
+ * Variables only: this file never names an OpenUI component class, so it can
+ * only re-point the palette and the geometry OpenUI reads, never a component's
+ * layout. The integration commit ships this file empty on purpose, so the theme
+ * commit can be reverted on its own without touching the integration.
+ */
