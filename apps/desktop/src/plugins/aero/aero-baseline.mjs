@@ -381,8 +381,8 @@ function renderChoice(p) {
       type: 'text', maxLength: 80, autoComplete: 'off', value: note,
       onChange: e => setNote(e.target.value.slice(0, 80)),
       style: {
-        display: 'block', width: '100%', boxSizing: 'border-box', minHeight: ROW_HEIGHT, marginTop: 6,
-        padding: '11px 14px', color: 'inherit', background: 'var(--portal-surface-stage, transparent)', font: 'inherit',
+        display: 'block', width: '100%', boxSizing: 'border-box', minHeight: ROW_HEIGHT, height: ROW_HEIGHT, marginTop: 6,
+        padding: '0 14px', color: 'inherit', background: 'var(--portal-surface-stage, transparent)', font: 'inherit',
         fontSize: 15, border: '1px solid var(--ui-stroke-secondary, var(--border))', borderRadius: 12,
       },
     }),
