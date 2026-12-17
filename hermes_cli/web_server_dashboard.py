@@ -303,18 +303,19 @@ def mount_spa(application: FastAPI):
             return JSONResponse({"detail": f"No such API endpoint: /{full_path}"}, status_code=404)
         dist = web_dist()
         file_path = dist / full_path
-        index = dist / "index.html"
-        if (not policy(application.state).html_token and file_path.is_file() and index.is_file()
-                and file_path.samefile(index)):
-            # No spelling of the entry document may bypass bootstrap or policy.
-            return _serve_index(request, prefix)
-        # Prevent path traversal via url-encoded sequences (%2e%2e/): resolve()
-        # collapses `.`/`..`/symlinks, and only paths under dist may be served.
-        normalized_path = str(file_path.resolve())
-        if normalized_path.startswith(str(dist.resolve()) + os.sep):
-            if full_path and await asyncio.to_thread(Path(normalized_path).is_file):
-                headers = _NO_STORE if full_path in NO_STORE_STATIC_FILES else None
-                return FileResponse(normalized_path, headers=headers)
+        # Prevent path traversal via url-encoded sequences (%2e%2e/)
+        if (
+            full_path
+            and file_path.resolve().is_relative_to(dist.resolve())
+            and file_path.exists()
+            and file_path.is_file()
+        ):
+            index = dist / "index.html"
+            if not policy(application.state).html_token and index.is_file() and file_path.samefile(index):
+                # No spelling of the entry document may bypass bootstrap or policy.
+                return _serve_index(request, prefix)
+            headers = _NO_STORE if full_path in NO_STORE_STATIC_FILES else None
+            return FileResponse(file_path, headers=headers)
         if is_static_asset_path(full_path):
             font = public_font_file(dist, WEB_DIST, full_path)
             if font is not None:

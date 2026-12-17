@@ -56,7 +56,13 @@ function publish(): void {
     }
   }
 
-  const next: Record<string, ConnectionSocketState> = Object.fromEntries(merged)
+  // `socketRecord()` is the null-prototype record the atom expects: a connection id such as
+  // `__proto__` or `constructor` must stay an ordinary key, not reach Object.prototype.
+  const next = socketRecord()
+
+  for (const [connectionId, state] of merged) {
+    next[connectionId] = state
+  }
 
   const current = $connectionSockets.get()
   const keys = Object.keys(next)
