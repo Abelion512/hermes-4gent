@@ -225,6 +225,7 @@ test('the selected option reads against its surface in every theme', async ({}, 
     const out = OUT(testInfo.outputPath())
     mkdirSync(out, { recursive: true })
     const table: string[] = []
+    const failures: string[] = []
 
     for (const theme of THEMES) {
       const context = await browser.newContext({ colorScheme: 'dark', viewport: { width: 1440, height: 900 } })
@@ -342,18 +343,18 @@ test('the selected option reads against its surface in every theme', async ({}, 
           await page.screenshot({ path: join(out, `openui-${theme.key}-phone-selected.png`), fullPage: true })
         }
 
-        // The selected row has to stand away from the surface it sits on, in every theme.
-        expect(
-          numbers.selectedVsSurface,
-          `the selected option separates from the surface in ${theme.label}`
-        ).toBeGreaterThan(0.02)
-        expect(
-          numbers.selectedVsUnselected,
-          `the selected option separates from an unselected one in ${theme.label}`
-        ).toBeGreaterThan(0.02)
+        if (numbers.selectedVsSurface <= 0.02 || numbers.selectedVsUnselected <= 0.02) {
+          failures.push(
+            `${theme.label}: selected vs surface ${numbers.selectedVsSurface}, selected vs unselected ${numbers.selectedVsUnselected}`
+          )
+        }
       } finally {
         await context.close()
       }
     }
+
+    // Every skin is measured before anything is asserted, so one bad skin still leaves
+    // the other two's numbers in the artifact instead of stopping the run at the first.
+    expect(failures, 'the selected option stands away from its surface and from an unselected row').toEqual([])
   })
 })

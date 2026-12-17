@@ -23,11 +23,13 @@
   --openui-text-brand: var(--openui-text-neutral-primary);
 
   /* The selected marker. The library paints a selected option with
-     --openui-sunk, a 4% ink wash that disappears on the app's dark surface, so
-     the surface takes two steps up the library's own ladder: sunk 4% ->
-     elevated 8% -> elevated-strong 16%. Still no border, no radius, no check;
-     the fill is the whole marker, and the other tokens are untouched. */
-  --openui-sunk: var(--openui-elevated-strong);
+     --openui-sunk, a 4% ink wash that disappears on the app's dark surface. Two
+     steps up the library's ladder (16%) measured a relative-luminance step of
+     only 0.0106 against the dark surface in the running app, so the surface
+     takes the next step: sunk 4% -> elevated 8% -> elevated-strong 16% ->
+     elevated-intense 32%. Still no border, no radius, no check; the fill is the
+     whole marker, and the other tokens are untouched. */
+  --openui-sunk: var(--openui-elevated-intense);
 
   /* No frame. OpenUI writes the 1px width into the rule and takes the colour
      from here, so the colour is what goes transparent. The accent border is
