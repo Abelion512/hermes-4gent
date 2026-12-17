@@ -1,3 +1,9 @@
+# AGENTS.md
+
+**This repo is bun-only.** `bun install`; pnpm/npm/yarn are refused by `preinstall`. Use
+`scripts/bun-install.sh` (flock) instead of bare `bun install` — two at once race on `node_modules/.bun`.
+Isolated linker is required (`bunfig.toml`). Upstream sync: `scripts/bun-reconcile.sh`. Why: [BUN.md](BUN.md).
+
 # Hermes Agent - Development Guide
 
 This root file is a hub: what applies everywhere, then a routing table. Each area's `AGENTS.md`
