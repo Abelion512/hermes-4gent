@@ -416,7 +416,7 @@ function renderChoice(p) {
     type: 'button',
     disabled: blocked,
     style: {
-      marginTop: 12, minHeight: ROW_HEIGHT, padding: '11px 16px', borderRadius: BUTTON_RADIUS, font: 'inherit', fontSize: 14, fontWeight: 600,
+      marginTop: 12, minHeight: ROW_HEIGHT, height: ROW_HEIGHT, padding: '0 16px', borderRadius: BUTTON_RADIUS, font: 'inherit', fontSize: 14, fontWeight: 600,
       border: '1px solid transparent',
       background: 'var(--portal-composer-cta-fill, var(--ui-text-primary))',
       opacity: blocked ? 0.4 : 1,
@@ -786,7 +786,8 @@ function Card({ attrs, streaming, sessionId, storage }) {
     font: 'inherit',
     fontSize: 12,
     minHeight: ROW_HEIGHT,
-    padding: '8px 12px',
+    height: ROW_HEIGHT,
+    padding: '0 12px',
     borderRadius: BUTTON_RADIUS,
     border: '1px solid var(--ui-stroke-secondary, var(--border))',
     background: 'transparent',
@@ -836,7 +837,8 @@ function Card({ attrs, streaming, sessionId, storage }) {
   const primary = {
     ...button,
     minHeight: ROW_HEIGHT,
-    padding: '11px 16px',
+    height: ROW_HEIGHT,
+    padding: '0 16px',
     borderRadius: BUTTON_RADIUS,
     fontWeight: 600,
     border: '1px solid transparent',
@@ -886,7 +888,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
         jsx('button', {
           key: 'help',
           type: 'button',
-          style: { ...button, minHeight: ROW_HEIGHT, padding: '11px 16px', borderRadius: BUTTON_RADIUS, fontWeight: 600, color: 'var(--ui-text-primary, var(--foreground))' },
+          style: { ...button, minHeight: ROW_HEIGHT, height: ROW_HEIGHT, padding: '0 16px', borderRadius: BUTTON_RADIUS, fontWeight: 600, color: 'var(--ui-text-primary, var(--foreground))' },
           onClick: () => send(owner, promptWithin(`Bantu: ${title} - `, question), setError, cardId),
           children: 'Minta bantuan',
         }),

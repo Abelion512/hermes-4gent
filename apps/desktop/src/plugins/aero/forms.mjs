@@ -86,7 +86,7 @@ export const formsCss = `
 .aero-int label>span:first-of-type{font-weight:600}
 .aero-int label>span+span{opacity:.82}
 .aero-int input[type=radio]{margin:3px 0 0}
-.aero-int button{width:100%;min-height:44px;border:0;border-radius:999px;background:var(--portal-composer-cta-fill, var(--ui-text-primary));color:var(--portal-composer-cta-ink, var(--background));font:inherit;font-size:14px;font-weight:600;cursor:pointer;margin-top:12px}
+.aero-int button{width:100%;min-height:44px;height:44px;border:0;border-radius:999px;background:var(--portal-composer-cta-fill, var(--ui-text-primary));color:var(--portal-composer-cta-ink, var(--background));font:inherit;font-size:14px;font-weight:600;cursor:pointer;margin-top:12px}
 .aero-int button:disabled{opacity:.4;cursor:default}
 @container (max-width:520px){.aero-int label{grid-template-columns:20px minmax(0,1fr)}.aero-int label>span+span{grid-column:2}}
 .aero-quiz{border:1px solid color-mix(in srgb,currentColor 12%,transparent);border-radius:14px;padding:12px;margin:10px 18px 10px 0}
@@ -104,7 +104,7 @@ export const formsCss = `
 .aero-quiz-opt[data-tone=fail] .aero-quiz-badge{border-color:currentColor;border-style:dashed}
 .aero-quiz-tag{margin-left:auto;font-size:12px;font-weight:600}
 .aero-quiz-note{margin:10px 0 0;padding:10px;border-radius:10px;background:color-mix(in srgb,currentColor 6%,transparent);font-size:13px;line-height:1.5}
-.aero-quiz-next{display:block;margin:12px 0 0 auto;min-height:44px;padding:11px 16px;border-radius:999px;border:1px solid transparent;background:var(--portal-composer-cta-fill, var(--ui-text-primary));color:var(--portal-composer-cta-ink, var(--background));font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+.aero-quiz-next{display:block;margin:12px 0 0 auto;min-height:44px;height:44px;padding:0 16px;border-radius:999px;border:1px solid transparent;background:var(--portal-composer-cta-fill, var(--ui-text-primary));color:var(--portal-composer-cta-ink, var(--background));font:inherit;font-size:14px;font-weight:600;cursor:pointer}
 .aero-quiz-next:disabled{opacity:.4;cursor:default}
 .aero-quiz-next:disabled{opacity:.4;cursor:default}
 `
