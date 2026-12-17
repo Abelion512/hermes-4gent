@@ -3,7 +3,7 @@
  *
  * The unit suite locks the two geometry decisions against the component; this spec proves the same
  * numbers where a reader sees them: the Webapp boots, each directive arrives in a real transcript,
- * every row that is a row measures 44px, and every button is a full pill at 999. One screenshot per
+ * every row that is a row measures 44px, and every action is words with no pill radius. One screenshot per
  * card kind, so a card that reads wrong can be pointed at by name.
  *
  * The map card is here too: it renders from coordinates alone (no tile fetch decides its shape).
@@ -144,7 +144,9 @@ test('every Aero card draws 44px rows and pill buttons, in the running app', asy
             .map((button) => ({
               label: (button.textContent ?? '').trim().slice(0, 24),
               height: Math.round(button.getBoundingClientRect().height),
-              radius: getComputedStyle(button).borderRadius
+              radius: getComputedStyle(button).borderRadius,
+              // An icon control (the map's zoom and reset) keeps a small box; an action is words.
+              icon: button.hasAttribute('aria-label')
             }))
 
           return { rows, buttons }
@@ -156,7 +158,9 @@ test('every Aero card draws 44px rows and pill buttons, in the running app', asy
 
         for (const button of measured.buttons) {
           expect(button.height, `${card.kind} button "${button.label}" is 44px`).toBe(44)
-          expect(button.radius, `${card.kind} button "${button.label}" is a pill`).toBe('999px')
+          // An action is words in full ink, not a pill: no radius. An icon control keeps its 4px box.
+          const radius = button.icon ? '4px' : '0px'
+          expect(button.radius, `${card.kind} button "${button.label}" keeps its shape`).toBe(radius)
         }
 
         if (card.rows === 'many') expect(measured.rows.length, `${card.kind} draws rows`).toBeGreaterThan(0)
@@ -225,7 +229,9 @@ test('the same cards hold on a phone viewport', async ({}, testInfo) => {
             .map((button) => ({
               label: (button.textContent ?? '').trim().slice(0, 24),
               height: Math.round(button.getBoundingClientRect().height),
-              radius: getComputedStyle(button).borderRadius
+              radius: getComputedStyle(button).borderRadius,
+              // An icon control (the map's zoom and reset) keeps a small box; an action is words.
+              icon: button.hasAttribute('aria-label')
             }))
           const box = element.getBoundingClientRect()
 
@@ -245,7 +251,9 @@ test('the same cards hold on a phone viewport', async ({}, testInfo) => {
 
         for (const button of measured.buttons) {
           expect(button.height, `${card.kind} button "${button.label}" is 44px on a phone`).toBe(44)
-          expect(button.radius, `${card.kind} button "${button.label}" is a pill on a phone`).toBe('999px')
+          // An action is words in full ink, not a pill: no radius. An icon control keeps its 4px box.
+          const radius = button.icon ? '4px' : '0px'
+          expect(button.radius, `${card.kind} button "${button.label}" keeps its shape on a phone`).toBe(radius)
         }
 
         expect(measured.overflow, `${card.kind} does not overflow its card on a phone`).toBeLessThanOrEqual(0)
