@@ -52,7 +52,9 @@ test('the openui path draws its card in the running app', async ({}, testInfo) =
       page.evaluate(() => {
         const alpha = (color: string) => {
           const slash = /\/\s*([\d.]+)\s*\)/.exec(color)
-          if (slash) return Number(slash[1])
+          if (slash) {
+            return Number(slash[1])
+          }
           const rgba = /rgba?\([^)]*?,\s*([\d.]+)\s*\)$/.exec(color)
           return rgba ? Number(rgba[1]) : color === 'transparent' ? 0 : 1
         }
@@ -96,7 +98,6 @@ test('the openui path draws its card in the running app', async ({}, testInfo) =
 
     const record = (label: string, value: unknown) => {
       const line = `${label}: ${JSON.stringify(value)}`
-      // eslint-disable-next-line no-console -- the job log is where these numbers are read
       console.log(`openui paint audit ${line}`)
       writeFileSync(join(out, 'openui-paint-audit.txt'), `${line}\n`, { flag: 'a' })
     }
@@ -137,7 +138,9 @@ test('the openui path draws its card in the running app', async ({}, testInfo) =
       const inks = await page.evaluate(() => {
         const alpha = (color: string) => {
           const slash = /\/\s*([\d.]+)\s*\)/.exec(color)
-          if (slash) return Number(slash[1])
+          if (slash) {
+            return Number(slash[1])
+          }
           const rgba = /rgba?\([^)]*?,\s*([\d.]+)\s*\)$/.exec(color)
           return rgba ? Number(rgba[1]) : color === 'transparent' ? 0 : 1
         }
@@ -145,7 +148,9 @@ test('the openui path draws its card in the running app', async ({}, testInfo) =
         const rows = [...surfaceEl.querySelectorAll('.openui-option-card')] as HTMLElement[]
         const read = (row: HTMLElement | undefined) => {
           const label = row?.querySelector('.openui-option-card__title') as HTMLElement | null
-          if (!label) return null
+          if (!label) {
+            return null
+          }
           const style = getComputedStyle(label)
           return { weight: style.fontWeight, inkAlpha: alpha(style.color), color: style.color }
         }
@@ -189,7 +194,6 @@ test('the openui path draws its card in the running app', async ({}, testInfo) =
 
       const gap = boxes.actions.top - boxes.surface.bottom
       const line = `openui geometry: surface=${JSON.stringify(boxes.surface)} selected=${JSON.stringify(boxes.selected)} actions=${JSON.stringify(boxes.actions)} gap=${gap}`
-      // eslint-disable-next-line no-console -- the job log is where these numbers are read
       console.log(line)
       writeFileSync(join(out, 'openui-geometry.txt'), `${line}\n`)
 
@@ -401,7 +405,9 @@ test('the two selected-marker looks, in every skin the owner asked for', async (
 
             const titleOf = (el: HTMLElement) => el.querySelector('.openui-option-card__title') as HTMLElement | null
             const shapeOf = (el: HTMLElement | null) => {
-              if (!el) return null
+              if (!el) {
+                return null
+              }
               const style = getComputedStyle(el)
               return {
                 weight: style.fontWeight,
@@ -446,7 +452,6 @@ test('the two selected-marker looks, in every skin the owner asked for', async (
           const row = `${variant.style}\t${shot.skin}\t${shot.viewport}\t${JSON.stringify(numbers)}`
           table.push(row)
           writeFileSync(join(out, 'openui-variants.txt'), `${table.join('\n')}\n`)
-          // eslint-disable-next-line no-console -- the job log is where these numbers are read
           console.log(`openui variant ${variant.style} ${shot.skin} ${shot.viewport}: ${JSON.stringify(numbers)}`)
 
           await page.screenshot({

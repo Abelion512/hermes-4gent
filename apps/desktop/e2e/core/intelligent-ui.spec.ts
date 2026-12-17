@@ -90,7 +90,7 @@ test('the intelligent-ui package draws its card in the running app', async ({}, 
             return null
           }
           const box = surfaceEl.getBoundingClientRect()
-          const text = surfaceEl.innerText
+          const text = surfaceEl.textContent ?? ''
           const styles = getComputedStyle(surfaceEl)
           return {
             width: Math.round(box.width),

@@ -19,9 +19,9 @@ import { createElement, type ReactNode } from 'react'
 
 import aero from './aero-baseline.mjs'
 import {
-  IntelligentUiSurface,
   intelligentUiEnabled,
-  intelligentUiLangForChoice
+  intelligentUiLangForChoice,
+  IntelligentUiSurface
 } from './intelligent-ui-surface'
 import { type OpenUiChoice, openUiChoiceFromAttrs, openUiLangForChoice } from './openui-lang'
 import { openuiEnabled, OpenUiSurface } from './openui-surface'

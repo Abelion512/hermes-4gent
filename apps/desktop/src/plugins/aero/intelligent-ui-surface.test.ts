@@ -39,7 +39,7 @@ describe('intelligentUiLangForChoice', () => {
 
   it('keeps one row per option, in order, with the words intact', () => {
     const lines = intelligentUiLangForChoice(CHOICE).split('\n')
-    const rows = lines.filter(line => line.startsWith('o'))
+    const rows = lines.filter(line => /^o\d+ = Pressable/.test(line))
 
     expect(rows).toHaveLength(3)
     expect(rows[0]).toContain('"Keluarga"')
@@ -52,7 +52,7 @@ describe('intelligentUiLangForChoice', () => {
 
     expect(lang).toContain('"Dia bilang \\"ya\\""')
     expect(lang).toContain('"baris\\nkedua"')
-    expect(lang.split('\n').filter(line => line.startsWith('o'))).toHaveLength(2)
+    expect(lang.split('\n').filter(line => /^o\d+ = Pressable/.test(line))).toHaveLength(2)
   })
 })
 
