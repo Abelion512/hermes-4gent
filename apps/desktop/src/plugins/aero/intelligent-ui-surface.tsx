@@ -311,16 +311,15 @@ function GalleryExample({ name, code }: { name: string; code: string }): ReactNo
         )
       : null,
     Renderer && library
-      ? createElement(
-          ExampleBoundary,
-          { name },
-          createElement(Renderer as unknown as ComponentType<Record<string, unknown>>, {
+      ? createElement(ExampleBoundary, {
+          name,
+          children: createElement(Renderer as unknown as ComponentType<Record<string, unknown>>, {
             response: code,
             library,
             onAction: onAction ?? (() => undefined),
             onError
           } as Record<string, unknown>)
-        )
+        })
       : createElement('p', { 'data-aero-intelligent-ui-example-pending': name }, `${name}: memuat...`)
   )
 }
