@@ -466,7 +466,7 @@ function renderChart(p) {
     const max = Math.max(...model.values) || 1
     children.push(jsx('p', { key: 'chart-hint', style: muted, children: 'Bandingkan panjang batang; angka tetap ditampilkan. Pilih batang untuk fokus.' }))
     children.push(jsx('div', { key: 'bars', role: 'group', 'aria-label': 'Grafik batang', children: model.labels.map((label, index) => jsxs('button', {
-      key: index, type: 'button', 'data-bar': String(index), 'aria-pressed': stage === index, onClick: () => setStage(index),
+      key: index, type: 'button', 'data-aero-row': 'bar', 'data-bar': String(index), 'aria-pressed': stage === index, onClick: () => setStage(index),
       style: { ...button, display: 'block', textAlign: 'left', width: '100%', padding: '10px 8px', margin: '6px 0', color: 'var(--ui-text-primary, var(--foreground))', borderColor: stage === index ? 'var(--ui-text-primary, currentColor)' : 'var(--ui-stroke-secondary, var(--border))' },
       children: [
         jsxs('span', { style: { display: 'flex', justifyContent: 'space-between', gap: 8 }, children: [jsx('span', { children: label }), jsx('strong', { children: `${model.values[index]}${model.unit ? ' ' + model.unit : ''}` })] }),
