@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- the reconcile brought upstream's longer file; the fork must not drift further from upstream, and splitting the module is a separate change
 """Inbound message pipeline (_handle_message, text/media preparation, durable-turn markers, plugin injection) for GatewayRunner.
 
 Split out of ``gateway/run.py``; bound onto ``GatewayRunner`` via the MRO.

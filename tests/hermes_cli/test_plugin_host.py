@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- the reconcile brought upstream's longer file; the fork must not drift further from upstream, and splitting the module is a separate change
 """plugins.isolation: host — third-party plugins run in a per-profile host process, reached only via ctx."""
 
 import json

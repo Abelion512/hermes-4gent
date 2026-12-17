@@ -310,12 +310,21 @@ def mount_spa(application: FastAPI):
         normalized_path = str(file_path.resolve()) if full_path else ""
         if full_path and normalized_path.startswith(str(dist.resolve()) + os.sep):
             served = Path(normalized_path)
-            if await asyncio.to_thread(served.is_file):
-                index = dist / "index.html"
+            index = dist / "index.html"
+
+            def _classify() -> str:
+                if not served.is_file():
+                    return "missing"
                 if (not policy(application.state).html_token and index.is_file()
                         and served.samefile(index)):
-                    # No spelling of the entry document may bypass bootstrap or policy.
-                    return _serve_index(request, prefix)
+                    return "index"
+                return "file"
+
+            verdict = await asyncio.to_thread(_classify)
+            if verdict == "index":
+                # No spelling of the entry document may bypass bootstrap or policy.
+                return _serve_index(request, prefix)
+            if verdict == "file":
                 headers = _NO_STORE if full_path in NO_STORE_STATIC_FILES else None
                 return FileResponse(normalized_path, headers=headers)
         if is_static_asset_path(full_path):

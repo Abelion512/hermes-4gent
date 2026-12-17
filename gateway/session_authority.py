@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- the reconcile brought upstream's longer file; the fork must not drift further from upstream, and splitting the module is a separate change
 """Gateway-owned live sessions and canonical durable FIFO scheduling.
 
 Only the runtime bootstrap holding profile ownership may initialize this service.
