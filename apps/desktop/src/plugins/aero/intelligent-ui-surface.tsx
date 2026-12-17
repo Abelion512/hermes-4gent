@@ -294,6 +294,9 @@ export type IntelligentUiGalleryProps = {
 }
 
 export function IntelligentUiGallery({ group }: IntelligentUiGalleryProps): ReactNode {
+  // An unknown group (or none at all) draws the whole gallery rather than throwing:
+  // a thrown render takes the transcript area with it, which is worse than a wide page.
+  const resolved: GalleryGroup = group === 'all' || group in GALLERY_GROUPS ? group : 'all'
   const [Renderer, setRenderer] = useState<IntelligentUiRenderer | null>(null)
   const [failed, setFailed] = useState(false)
 
@@ -329,8 +332,12 @@ export function IntelligentUiGallery({ group }: IntelligentUiGalleryProps): Reac
 
   return createElement(
     'div',
-    { className: 'hermes-intelligent-ui-gallery', 'data-aero-intelligent-ui': 'gallery', 'data-gallery-group': group },
-    galleryPrograms(group).map(program =>
+    { className: 'hermes-intelligent-ui-gallery', 'data-aero-intelligent-ui': 'gallery', 'data-gallery-group': resolved },
+    // The group as it arrived, on screen: a directive whose attributes were dropped
+    // must say so instead of quietly drawing something else.
+    createElement('p', { 'data-aero-intelligent-ui': 'debug', style: { font: '12px ui-monospace, monospace' } },
+      `grup=${String(group)} dipakai=${resolved}`),
+    galleryPrograms(resolved).map(program =>
       createElement(GalleryExample, { key: program.example, name: program.example, code: program.code })
     )
   )
