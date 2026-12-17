@@ -1,0 +1,5 @@
+# bun for this fork: isolated linker so each package's node_modules matches
+# pnpm's isolation (no phantom dependencies). Lifecycle scripts are allowed per
+# package through "trustedDependencies" in package.json, not here.
+[install]
+linker = "isolated"

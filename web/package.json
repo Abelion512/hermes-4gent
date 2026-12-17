@@ -11,11 +11,11 @@
     "build": "node ../scripts/build/web.mjs",
     "lint": "node ../scripts/ci/oxlint-check.mjs .",
     "lint:fix": "oxlint --fix .",
-    "fix": "pnpm run lint:fix",
+    "fix": "bun run lint:fix",
     "preview": "vite preview",
     "typecheck": "node ../scripts/build/run-tsrs.mjs -b . --noEmit",
     "test": "vitest run",
-    "check": "pnpm run typecheck && pnpm run test && pnpm run lint"
+    "check": "bun run typecheck && bun run test && bun run lint"
   },
   "dependencies": {
     "@codemirror/commands": "6.11.1",

@@ -16,10 +16,10 @@
     "tauri:build": "tauri build",
     "tauri:build:debug": "tauri build --debug",
     "typecheck": "node ../../scripts/build/run-tsrs.mjs -p . --noEmit",
-    "check": "pnpm run typecheck && pnpm run lint",
+    "check": "bun run typecheck && bun run lint",
     "lint": "oxlint --deny-warnings src/",
     "lint:fix": "oxlint --fix src/",
-    "fix": "pnpm run lint:fix"
+    "fix": "bun run lint:fix"
   },
   "dependencies": {
     "@nanostores/react": "1.1.0",

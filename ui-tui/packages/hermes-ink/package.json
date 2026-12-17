@@ -8,11 +8,11 @@
   "type": "module",
   "scripts": {
     "build": "esbuild src/entry-exports.ts --bundle --platform=node --format=esm --packages=external --outdir=dist",
-    "check": "pnpm run typecheck && pnpm run lint",
+    "check": "bun run typecheck && bun run lint",
     "typecheck": "node ../../../scripts/build/run-tsrs.mjs -p . --noEmit",
     "lint": "oxlint --deny-warnings src/",
     "lint:fix": "oxlint --fix src/",
-    "fix": "pnpm run lint:fix"
+    "fix": "bun run lint:fix"
   },
   "sideEffects": true,
   "main": "./index.js",
