@@ -97,7 +97,7 @@ export function loadIntelligentUiSurface(): Promise<IntelligentUiRenderer> {
       createElement(
         ThemeProvider,
         { mode, lightTheme: theme, darkTheme: theme },
-        createElement(Renderer as ComponentType<Record<string, unknown>>, {
+        createElement(Renderer as unknown as ComponentType<Record<string, unknown>>, {
           response: props.lang,
           library: extended as never,
           onAction: onAction as never
@@ -314,12 +314,12 @@ function GalleryExample({ name, code }: { name: string; code: string }): ReactNo
       ? createElement(
           ExampleBoundary,
           { name },
-          createElement(Renderer, {
+          createElement(Renderer as unknown as ComponentType<Record<string, unknown>>, {
             response: code,
-            library: library as never,
-            onAction: (onAction ?? (() => undefined)) as never,
-            onError: onError as never
-          })
+            library,
+            onAction: onAction ?? (() => undefined),
+            onError
+          } as Record<string, unknown>)
         )
       : createElement('p', { 'data-aero-intelligent-ui-example-pending': name }, `${name}: memuat...`)
   )
