@@ -55,7 +55,7 @@ jobs:
         working-directory: apps/desktop
         env:
           AERO_E2E_OUT: ${{ runner.temp }}/aero-cards
-        run: pnpm exec playwright test --config e2e/core/playwright.config.ts aero-cards.spec.ts
+        run: pnpm exec playwright test --config e2e/core/playwright.config.ts aero-cards.spec.ts openui-surface.spec.ts
 
       # Artifacts even when the spec fails: a card that measured wrong is what the report needs.
       - name: Upload the screenshots and the measurements
