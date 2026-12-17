@@ -117,9 +117,22 @@ test('the intelligent-ui package draws its card in the running app', async ({}, 
           path: join(out, `intelligent-ui-${shot.viewport}-${shot.mode}.png`),
           fullPage: true
         })
-        await surface.screenshot({
-          path: join(out, `intelligent-ui-${shot.viewport}-${shot.mode}-card.png`)
-        })
+        // Re-resolve and retry: clicking an option re-renders the card, so a handle taken
+        // a moment earlier can be detached by the time the shutter opens.
+        for (const attempt of [1, 2]) {
+          try {
+            await page
+              .locator('[data-aero-intelligent-ui="surface"]')
+              .last()
+              .screenshot({ path: join(out, `intelligent-ui-${shot.viewport}-${shot.mode}-card.png`) })
+            break
+          } catch (error) {
+            if (attempt === 2) {
+              throw error
+            }
+            await page.waitForTimeout(500)
+          }
+        }
       } finally {
         await context.close()
       }
