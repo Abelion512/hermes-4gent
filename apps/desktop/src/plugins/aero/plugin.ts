@@ -18,6 +18,11 @@ import {
 import { createElement, type ReactNode } from 'react'
 
 import aero from './aero-baseline.mjs'
+import {
+  IntelligentUiSurface,
+  intelligentUiEnabled,
+  intelligentUiLangForChoice
+} from './intelligent-ui-surface'
 import { type OpenUiChoice, openUiChoiceFromAttrs, openUiLangForChoice } from './openui-lang'
 import { openuiEnabled, OpenUiSurface } from './openui-surface'
 import { visualCardRenderer, visualCardsRenderer } from './visual-card.mjs'
@@ -89,6 +94,31 @@ const openUiDirective = (props: TranscriptDirectiveProps): ReactNode => {
   return createElement(OpenUiSurface, { lang: openUiLangForChoice(choice), fallback: openUiProse(choice) })
 }
 
+/**
+ * `::intelligentui {title="..." options="Satu|Dua"}` — the same choice data,
+ * drawn by `@openuidev/intelligent-ui-library` with the library's own theme.
+ * Off unless `hermes.aero.openui.library = 'intelligent-ui'`, so the react-ui
+ * path above stays the one the product draws.
+ */
+const intelligentUiDirective = (props: TranscriptDirectiveProps): ReactNode => {
+  if (props.streaming) {
+    return null
+  }
+
+  const choice = openUiChoiceFromAttrs(props.attrs)
+
+  if (!choice) {
+    const title = (props.attrs.title ?? '').trim()
+
+    return title ? createElement('p', { 'data-aero-fallback': 'intelligent-ui' }, title) : null
+  }
+
+  return createElement(IntelligentUiSurface, {
+    lang: intelligentUiLangForChoice(choice),
+    fallback: openUiProse(choice)
+  })
+}
+
 /** Wraps the baseline's `ui` directive so a short wizard degrades to prose. */
 const withWizardGuard = (ctx: PluginContext): PluginContext => ({
   ...ctx,
@@ -113,6 +143,13 @@ const plugin: HermesPlugin = {
         id: 'aero.openui',
         area: TRANSCRIPT_DIRECTIVE_AREA,
         data: { name: 'openui', render: openUiDirective },
+      })
+    }
+    if (intelligentUiEnabled()) {
+      ctx.register({
+        id: 'aero.intelligent-ui',
+        area: TRANSCRIPT_DIRECTIVE_AREA,
+        data: { name: 'intelligentui', render: intelligentUiDirective },
       })
     }
     ctx.register({
