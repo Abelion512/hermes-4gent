@@ -97,7 +97,11 @@ export function loadIntelligentUiSurface(): Promise<IntelligentUiRenderer> {
       createElement(
         ThemeProvider,
         { mode, lightTheme: theme, darkTheme: theme },
-        createElement(Renderer, { response: props.lang, library: extended, onAction })
+        createElement(Renderer as ComponentType<Record<string, unknown>>, {
+          response: props.lang,
+          library: extended as never,
+          onAction: onAction as never
+        })
       )
   })()
 
@@ -129,7 +133,13 @@ export function intelligentUiLangForChoice(choice: {
 
 /** The library object itself, for the gallery: a program's parse errors are reported
  *  through `Renderer`'s `onError`, and the report needs a name for each one. */
-let parts: Promise<{ Renderer: ComponentType<Record<string, unknown>>; library: unknown }> | null = null
+type GalleryParts = {
+  Renderer: ComponentType<Record<string, unknown>>
+  library: unknown
+  onAction: (event: never) => void
+}
+
+let parts: Promise<GalleryParts> | null = null
 
 export function loadGalleryParts() {
   parts ??= (async () => {
@@ -304,7 +314,12 @@ function GalleryExample({ name, code }: { name: string; code: string }): ReactNo
       ? createElement(
           ExampleBoundary,
           { name },
-          createElement(Renderer, { response: code, library, onAction, onError: onError as never })
+          createElement(Renderer, {
+            response: code,
+            library: library as never,
+            onAction: (onAction ?? (() => undefined)) as never,
+            onError: onError as never
+          })
         )
       : createElement('p', { 'data-aero-intelligent-ui-example-pending': name }, `${name}: memuat...`)
   )
