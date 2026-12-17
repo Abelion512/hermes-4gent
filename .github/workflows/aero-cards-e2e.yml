@@ -55,7 +55,39 @@ jobs:
         working-directory: apps/desktop
         env:
           AERO_E2E_OUT: ${{ runner.temp }}/aero-cards
-        run: pnpm exec playwright test --config e2e/core/playwright.config.ts aero-cards.spec.ts
+        # The full output is kept: the clips below are rendered from this log, so a
+        # failing line reaches the owner exactly as the lane printed it.
+        run: |
+          set -o pipefail
+          mkdir -p "$AERO_E2E_OUT"
+          pnpm exec playwright test --config e2e/core/playwright.config.ts aero-cards.spec.ts openui-surface.spec.ts intelligent-ui.spec.ts intelligent-ui-stress.spec.ts intelligent-ui-gallery.spec.ts 2>&1 | tee "$AERO_E2E_OUT/e2e-log.txt"
+
+      - name: Run the chat layer's unit tests
+        if: always()
+        working-directory: apps/desktop
+        run: |
+          out="${{ runner.temp }}/aero-cards"
+          mkdir -p "$out"
+          set -o pipefail
+          pnpm exec vitest run src/plugins/aero/intelligent-ui-surface.test.ts --reporter=verbose 2>&1 | tee "$out/intelligent-ui-tests.txt"
+
+      - name: Turn the recordings into clips
+        if: always()
+        run: |
+          out="${{ runner.temp }}/aero-cards"
+          mkdir -p "$out/clips"
+          # The runner has no system ffmpeg; Playwright ships one for its own recordings.
+          FF=$(ls -d "$HOME"/.cache/ms-playwright/ffmpeg-*/ffmpeg-linux 2>/dev/null | head -1)
+          [ -n "$FF" ] || FF=$(command -v ffmpeg || true)
+          if [ -z "$FF" ]; then
+            echo "::warning::no ffmpeg found; the webm recordings are in the artifact unconverted"
+          else
+            for f in "$out"/video/*.webm; do
+              [ -e "$f" ] || continue
+              "$FF" -y -loglevel error -i "$f" -c:v libx264 -pix_fmt yuv420p -crf 30 -movflags +faststart "$out/clips/$(basename "$f" .webm).mp4" || echo "::warning::could not convert $f"
+            done
+          fi
+          ls -l "$out/clips" || true
 
       # Artifacts even when the spec fails: a card that measured wrong is what the report needs.
       - name: Upload the screenshots and the measurements
