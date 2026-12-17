@@ -1,12 +1,13 @@
 /**
  * The OpenUI path in the running app: one choice answer drawn by the real
  * OpenUI library, photographed at desktop and phone width, plus the selected
- * state and the distance from the card to the message's action row.
+ * state and the geometry around it.
  *
  * The path is on by default, so this spec sets nothing: what it photographs is
- * what a person sees. It also measures the surface box against the message
- * footer box, so "the action row sits under the card, it does not overlap it"
- * is a number in the log instead of a reading of the picture.
+ * what a person sees. It also measures, at both widths, which elements inside
+ * the card paint a fill and what the message's action row paints behind itself,
+ * so a second filled box in the picture is either explained by these numbers or
+ * fails the lane.
  */
 
 import { mkdirSync, writeFileSync } from 'node:fs'
@@ -31,7 +32,7 @@ const alphaOf = (color: string): number => {
     return Number(slash[1])
   }
   const rgba = /rgba?\([^)]*?,\s*([\d.]+)\s*\)$/.exec(color)
-  return rgba ? Number(rgba[1]) : 1
+  return rgba ? Number(rgba[1]) : color === 'transparent' ? 0 : 1
 }
 
 test('the openui path draws its card in the running app', async ({}, testInfo) => {
@@ -45,6 +46,60 @@ test('the openui path draws its card in the running app', async ({}, testInfo) =
 
     const context = await browser.newContext({ colorScheme: 'dark', viewport: { width: 1440, height: 900 } })
     const page = await context.newPage()
+
+    /** Every element inside the card that paints a fill, and the action row's own paint chain. */
+    const measurePaint = () =>
+      page.evaluate(() => {
+        const alpha = (color: string) => {
+          const slash = /\/\s*([\d.]+)\s*\)/.exec(color)
+          if (slash) return Number(slash[1])
+          const rgba = /rgba?\([^)]*?,\s*([\d.]+)\s*\)$/.exec(color)
+          return rgba ? Number(rgba[1]) : color === 'transparent' ? 0 : 1
+        }
+        const surfaceEl = [...document.querySelectorAll('[data-aero-openui="surface"]')].at(-1) as HTMLElement
+        const actionsEl = [...document.querySelectorAll('.aui-message-actions-desktop')].at(-1) as HTMLElement
+        const painted = [surfaceEl, ...surfaceEl.querySelectorAll('*')]
+          .map(el => ({ el, style: getComputedStyle(el) }))
+          .filter(({ style }) => alpha(style.backgroundColor) > 0.05)
+          .map(({ el, style }) => {
+            const box = el.getBoundingClientRect()
+            return {
+              cls: String(el.className ?? '').slice(0, 90),
+              bg: style.backgroundColor,
+              top: Math.round(box.top),
+              bottom: Math.round(box.bottom),
+              left: Math.round(box.left),
+              right: Math.round(box.right)
+            }
+          })
+        const chain: Array<Record<string, unknown>> = []
+        let node: HTMLElement | null = actionsEl
+        for (let i = 0; i < 4 && node; i += 1) {
+          const style = getComputedStyle(node)
+          const box = node.getBoundingClientRect()
+          chain.push({
+            tag: node.tagName,
+            cls: String(node.className ?? '').slice(0, 90),
+            bg: style.backgroundColor,
+            bgAlpha: alpha(style.backgroundColor),
+            border: `${style.borderTopWidth} ${style.borderTopStyle} ${style.borderTopColor}`,
+            radius: style.borderTopLeftRadius,
+            top: Math.round(box.top),
+            bottom: Math.round(box.bottom),
+            left: Math.round(box.left),
+            right: Math.round(box.right)
+          })
+          node = node.parentElement
+        }
+        return { painted, chain }
+      })
+
+    const record = (label: string, value: unknown) => {
+      const line = `${label}: ${JSON.stringify(value)}`
+      // eslint-disable-next-line no-console -- the job log is where these numbers are read
+      console.log(`openui paint audit ${line}`)
+      writeFileSync(join(out, 'openui-paint-audit.txt'), `${line}\n`, { flag: 'a' })
+    }
 
     try {
       await page.goto(webappLaunchLink(sandbox))
@@ -95,11 +150,7 @@ test('the openui path draws its card in the running app', async ({}, testInfo) =
             radius: style.borderTopLeftRadius
           }
         }
-        return {
-          surface: pick(surfaceEl),
-          selected: selected ? pick(selected) : null,
-          actions: pick(actionsEl)
-        }
+        return { surface: pick(surfaceEl), selected: selected ? pick(selected) : null, actions: pick(actionsEl) }
       })
 
       const gap = boxes.actions.top - boxes.surface.bottom
@@ -116,17 +167,38 @@ test('the openui path draws its card in the running app', async ({}, testInfo) =
         'the selected option carries a fill, not the page background'
       ).toBeGreaterThan(0.05)
 
+      const desktopPaint = await measurePaint()
+      record('desktop', desktopPaint)
+      // One option is selected, so exactly one thing inside the card may paint a fill.
+      expect(desktopPaint.painted, 'only the selected option paints a fill inside the card, desktop').toHaveLength(1)
+      // The action row is the app's own footer: it paints no background of its own.
+      expect(desktopPaint.chain[0]!.bgAlpha, 'the action row paints no background, desktop').toBe(0)
+
       await page.screenshot({ path: join(out, 'openui-desktop-selected.png'), fullPage: true })
 
       await page.setViewportSize({ width: 390, height: 844 })
       await expect(page.locator('[data-aero-openui="surface"]').last()).toBeVisible()
       await page.screenshot({ path: join(out, 'openui-phone.png'), fullPage: true })
 
+      const phonePaintBefore = await measurePaint()
+      record('phone-before-click', phonePaintBefore)
+      expect(
+        phonePaintBefore.painted,
+        'the phone layout keeps exactly the one fill the desktop selection painted'
+      ).toHaveLength(1)
+
       await page.locator('[data-aero-openui="surface"] .openui-option-card').last().click()
       await expect(
         page.locator('[data-aero-openui="surface"] .openui-option-card--selected').last(),
         'the phone layout keeps the selected state'
       ).toBeVisible({ timeout: 60_000 })
+
+      const phonePaint = await measurePaint()
+      record('phone-after-click', phonePaint)
+      // A second pick moves the fill, it does not add one.
+      expect(phonePaint.painted, 'one pick means one filled option, phone').toHaveLength(1)
+      expect(phonePaint.chain[0]!.bgAlpha, 'the action row paints no background, phone').toBe(0)
+
       await page.screenshot({ path: join(out, 'openui-phone-selected.png'), fullPage: true })
     } finally {
       await context.close()
