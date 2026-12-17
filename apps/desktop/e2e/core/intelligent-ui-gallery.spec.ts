@@ -19,7 +19,7 @@ const OUT = (fallback: string) => process.env.AERO_E2E_OUT || fallback
 
 /** One marker per group: the provider's script is registered before the app starts,
  *  so every group's answer has to be declared up front. */
-const markerFor = (group: string) => `U16-aerogallery-${group}`
+const markerFor = (group: string) => `U16-${group.replaceAll('-', '')}`
 const LIBRARY_KEY = 'hermes.aero.openui.library'
 const MODE_KEY = 'hermes.aero.openui.mode'
 
