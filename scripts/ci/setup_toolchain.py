@@ -18,8 +18,9 @@ from pm.paths import lockfile_path
 from pm.registry import walk
 from pm.store import current_target
 
-# npm stays beside pnpm: apps/docs and the sidecars are standalone npm projects.
-_ROOTS = {"python": ["uv"], "node": ["npm", "pnpm"], "all": ["npm", "pnpm", "uv"]}
+# bun replaces npm and pnpm. apps/docs still carries its own npm lockfile and is
+# installed by its own step, so npm is not provisioned here.
+_ROOTS = {"python": ["uv"], "node": ["bun"], "all": ["bun", "uv"]}
 
 
 def parse_package_list(value: str) -> list[str]:
@@ -234,6 +235,10 @@ def install(args) -> None:
             cwd=args.home.resolve(), env=environment, text=True, encoding="utf-8", timeout=60,
         ).strip()
         outputs["npm-cache-path"] = cache
+    if "bun" in names:
+        cache = args.home.resolve() / "cache" / "bun"
+        exported["BUN_INSTALL_CACHE_DIR"] = cache
+        outputs["bun-cache-path"] = str(cache)
     if "pnpm" in names:
         # pnpm hard-links from its store only within one drive and copies across
         # drives; on Windows its default store is on the profile's drive, not the

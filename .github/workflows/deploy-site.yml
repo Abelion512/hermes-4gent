@@ -75,7 +75,7 @@ jobs:
         env:
           NEXT_PUBLIC_ALGOLIA_APP_ID: ${{ vars.NEXT_PUBLIC_ALGOLIA_APP_ID }}
           ALGOLIA_WRITE_KEY: ${{ secrets.ALGOLIA_WRITE_KEY }}
-        run: npm run search:sync -- --publish
+        run: bun run search:sync -- --publish
 
   deploy-vercel:
     # Triggered automatically on release publish (production cuts) and
@@ -241,9 +241,9 @@ jobs:
           cp apps/docs/public/oauth/client-metadata.json "$pages/public/oauth/"
           (
             cd "$pages"
-            npm ci --no-audit --no-fund
+            bun install --frozen-lockfile
             python3 scripts/generate-llms-txt.py
-            npm --ignore-scripts run build
+            bun run build
             node scripts/validate-output.mjs
           )
           diff -qr apps/docs/.cache/catalogs "$pages/out/api"

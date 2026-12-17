@@ -615,7 +615,7 @@ jobs:
           path: |
             ${{ github.workspace }}/.cache/desktop-inputs/packager/builder
             ${{ github.workspace }}/.cache/desktop-inputs/pnpm/store
-          key: win32-assembly-v1-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+          key: win32-assembly-v1-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
 
       # Verified Authenticode signatures of loose payload binaries, keyed by
       # unsigned bytes + signing policy (apps/desktop/scripts/payload-sign-cache.mjs).
@@ -1940,17 +1940,17 @@ jobs:
           path: |
             ${{ github.workspace }}/.cache/desktop-inputs/packager/builder
             ${{ github.workspace }}/.cache/desktop-inputs/pnpm/store
-          key: win32-assembly-v1-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+          key: win32-assembly-v1-${{ runner.arch }}-${{ hashFiles('bun.lock') }}
 
       - name: Install the locked Windows bundle tooling
         uses: ./.github/actions/retry
         env:
           # The store restored above. A step env, because setup-pm's
           # GITHUB_ENV export would override a job-level one.
-          pnpm_config_store_dir: ${{ github.workspace }}/.cache/desktop-inputs/pnpm/store
+          BUN_INSTALL_CACHE_DIR: ${{ github.workspace }}/.cache/desktop-inputs/pnpm/store
         with:
           # No Electron/native postinstalls: only the builder's SDK downloader.
-          command: pnpm install --frozen-lockfile --filter "{./apps/desktop}..." --ignore-scripts
+          command: bun install --frozen-lockfile --filter "{./apps/desktop}..." --ignore-scripts
 
       # 1.1-2.5 min since the ranged parallel fetch (6ff9f2707a); a slow runner crawling through
       # the 8.9 GB used to hold the job to its 45-minute timeout before anyone could rerun it.
@@ -2186,7 +2186,7 @@ jobs:
         with:
           toolchain: python
           # scripts/termux/build.py installs and builds the TUI on this host with pnpm.
-          packages: pnpm
+          packages: bun
           archive-inputs: true
           cache-python: false
 
@@ -2349,7 +2349,7 @@ jobs:
         uses: ./.github/actions/setup-pm
         with:
           toolchain: python
-          packages: pnpm
+          packages: bun
           archive-inputs: false
           cache-python: false
           save-tools-cache: false

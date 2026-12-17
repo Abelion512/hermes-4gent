@@ -63,7 +63,7 @@ jobs:
           {
             echo "CARGO_HOME=$RUNNER_TEMP/cargo-home"
             echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target"
-            echo "pnpm_config_cache_dir=$RUNNER_TEMP/pnpm-cache"
+            echo "BUN_INSTALL_CACHE_DIR=$RUNNER_TEMP/pnpm-cache"
             echo "ELECTRON_BUILDER_CACHE=$RUNNER_TEMP/electron-builder-cache"
           } >> "$GITHUB_ENV"
           echo "$USERPROFILE/.cargo/bin" >> "$GITHUB_PATH"
@@ -90,9 +90,9 @@ jobs:
         shell: bash
         run: |
           rustup target add x86_64-pc-windows-msvc
-          pnpm install --frozen-lockfile --filter "{./apps/bootstrap-installer}..."
+          bun install --frozen-lockfile --filter "{./apps/bootstrap-installer}..."
           cd apps/bootstrap-installer
-          pnpm exec tauri build --target x86_64-pc-windows-msvc --no-bundle
+          bunx tauri build --target x86_64-pc-windows-msvc --no-bundle
           exe="$CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/Hermes-Setup.exe"
           mkdir -p "$RUNNER_TEMP/out"
           cp "$exe" "$RUNNER_TEMP/out/Hermes-Setup.exe"
@@ -129,7 +129,7 @@ jobs:
           AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
           AZURE_TOKEN_CREDENTIALS: prod
         run: |
-          pnpm install --frozen-lockfile --filter "{./apps/desktop}..."
+          bun install --frozen-lockfile --filter "{./apps/desktop}..."
           # shellcheck disable=SC2016 # JS template literal, not shell
           EXE="$(cygpath -w "$RUNNER_TEMP/out/Hermes-Setup.exe")" node --input-type=module -e '
             import { pathToFileURL } from "node:url"
@@ -174,7 +174,7 @@ jobs:
           {
             echo "CARGO_HOME=$RUNNER_TEMP/cargo-home"
             echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target"
-            echo "pnpm_config_cache_dir=$RUNNER_TEMP/pnpm-cache"
+            echo "BUN_INSTALL_CACHE_DIR=$RUNNER_TEMP/pnpm-cache"
           } >> "$GITHUB_ENV"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
@@ -241,9 +241,9 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
           rustup target add aarch64-apple-darwin
-          pnpm install --frozen-lockfile --filter "{./apps/bootstrap-installer}..."
+          bun install --frozen-lockfile --filter "{./apps/bootstrap-installer}..."
           cd apps/bootstrap-installer
-          pnpm exec tauri build --target aarch64-apple-darwin --bundles app,dmg
+          bunx tauri build --target aarch64-apple-darwin --bundles app,dmg
 
       - name: Sign, notarize and staple the dmg
         run: |

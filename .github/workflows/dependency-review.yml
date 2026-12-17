@@ -40,7 +40,7 @@ jobs:
             exit 0
           fi
           gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[].filename' > "$RUNNER_TEMP/changed.txt"
-          if grep -Eq '(^|/)(uv\.lock|pyproject\.toml|pnpm-lock\.yaml|package\.json)$' "$RUNNER_TEMP/changed.txt"; then
+          if grep -Eq '(^|/)(uv\.lock|pyproject\.toml|bun\.lock|package\.json)$' "$RUNNER_TEMP/changed.txt"; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"

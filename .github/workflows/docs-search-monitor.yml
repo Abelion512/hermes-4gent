@@ -47,8 +47,8 @@ jobs:
 
       - name: Install headless Chromium
         run: |
-          npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright@1.62.1
-          npx --prefix "$RUNNER_TEMP/pw" playwright install --with-deps chromium-headless-shell
+          bun add --no-save --cwd "$RUNNER_TEMP/pw" playwright@1.62.1
+          bunx playwright install --with-deps chromium-headless-shell
 
       - name: Check the deployed Algolia index, search page and dialog
         timeout-minutes: 9

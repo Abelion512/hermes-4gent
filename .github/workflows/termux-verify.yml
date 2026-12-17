@@ -103,14 +103,14 @@ jobs:
           extras: '[]'
           cache-node: false
       # tests-js builds desktop fixtures with apps/desktop's own toolchain (vite,
-      # node-pty): pnpm installs only the selected workspaces, so select it too.
+      # node-pty): the filter installs only the selected workspaces, so select it too.
       - name: Install the locked JS workspace
-        run: pnpm install --frozen-lockfile --filter "{./ui-tui}..." --filter "{./tests-js}..." --filter "{./apps/desktop}..."
+        run: bun install --frozen-lockfile --filter "{./ui-tui}..." --filter "{./tests-js}..." --filter "{./apps/desktop}..."
       - name: Check and bundle the TUI
         run: |
-          pnpm --dir tests-js run check
-          pnpm --dir ui-tui run check
-          pnpm --dir ui-tui run build
+          (cd tests-js && bun run check)
+          (cd ui-tui && bun run check)
+          (cd ui-tui && bun run build)
 
   # A job-level `if` cannot read `secrets`, so the gate is a job that exports
   # whether the release-signing environment is provisioned. Without R2 the

@@ -61,7 +61,7 @@ jobs:
         id: deploy
         working-directory: ${{ runner.temp }}/upload
         run: |
-          npx --yes "$VERCEL_CLI" deploy --prod --yes --json > "$RUNNER_TEMP/deployment.json"
+          bunx "$VERCEL_CLI" deploy --prod --yes --json > "$RUNNER_TEMP/deployment.json"
           # The CLI nests the fields under .deployment in non-interactive mode and not otherwise.
           id=$(jq -er '(.deployment // .) | select(.readyState == "READY") | .id | strings | select(length > 0)' "$RUNNER_TEMP/deployment.json")
           echo "id=$id" >> "$GITHUB_OUTPUT"
