@@ -1054,8 +1054,10 @@ def _complete_turn_payload(session: dict, st: _TurnRun, status_note: str | None,
     payload = {"text": raw, "usage": _get_usage(agent), "status": status, **_pause_mark(session, status)}
     if receipt:
         payload["persisted_turn"] = receipt
-    if last_reasoning:
-        payload["reasoning"] = last_reasoning
+    # Always present, empty when the turn reasoned not at all: a client that deserializes
+    # ``reasoning`` as a required field (the mobile apps) reads a missing key as a malformed
+    # response, and a non-reasoning model legitimately produces no reasoning text.
+    payload["reasoning"] = last_reasoning or ""
     if status_note:
         payload["warning"] = status_note
     payload.update(_unsaved_marks(result))
