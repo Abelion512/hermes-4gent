@@ -9,9 +9,15 @@
  * The map card is here too: it renders from coordinates alone (no tile fetch decides its shape).
  */
 
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+
 import { expect, test } from '@playwright/test'
 
 import { composer, send, webappLaunchLink, withWebapp } from './harness'
+
+/** The CI job points this at a directory it uploads; locally it lands in the test's output dir. */
+const OUT = (fallback: string) => process.env.AERO_E2E_OUT || fallback
 
 type Card = { kind: string; marker: string; directive: string; rows: 'many' | 'some' | 'none' }
 
@@ -110,6 +116,9 @@ test('every Aero card draws 44px rows and pill buttons, in the running app', asy
       provider.script(card.marker, [{ text: ['Ini kartunya.', `\n${card.directive}\n`] }])
     }
 
+    const out = OUT(testInfo.outputPath())
+    mkdirSync(out, { recursive: true })
+
     const context = await browser.newContext({ colorScheme: 'dark', viewport: { width: 520, height: 940 } })
     const page = await context.newPage()
 
@@ -152,7 +161,7 @@ test('every Aero card draws 44px rows and pill buttons, in the running app', asy
 
         if (card.rows === 'many') expect(measured.rows.length, `${card.kind} draws rows`).toBeGreaterThan(0)
 
-        await root.screenshot({ path: testInfo.outputPath(`aero-${card.kind}.png`) })
+        await root.screenshot({ path: join(out, `aero-${card.kind}.png`) })
 
         report.push(
           `${card.kind}: rows=${measured.rows.length} buttons=${measured.buttons.length} ` +
@@ -161,7 +170,9 @@ test('every Aero card draws 44px rows and pill buttons, in the running app', asy
         )
       }
 
-      console.log(`AERO GEOMETRY >>>\n${report.join('\n')}`)
+      const summary = report.join('\n')
+      writeFileSync(join(out, 'aero-geometry.txt'), `${summary}\n`)
+      console.log(`AERO GEOMETRY >>>\n${summary}`)
     } finally {
       await context.close()
     }
