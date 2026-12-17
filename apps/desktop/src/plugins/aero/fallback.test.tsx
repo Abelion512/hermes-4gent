@@ -1,4 +1,4 @@
-import { cleanup, render } from '@testing-library/react'
+import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createPluginContext } from '@/contrib/plugin'
@@ -66,13 +66,13 @@ describe('aero wizard fallback', () => {
   it('renders a card when the wizard has two or more steps', () => {
     const container = mount({ kind: 'wizard', title: 'Rencana', steps: 'Satu|Dua' })
 
-    expect([...container.querySelectorAll('button')].some(b => b.textContent === 'Bantu')).toBe(true)
+    expect([...container.querySelectorAll('button')].some(b => b.textContent === 'Minta bantuan')).toBe(true)
   })
 
   it('renders prose, not a card frame, when the wizard has one step', () => {
     const container = mount({ kind: 'wizard', title: 'Rencana', steps: 'Satu' })
 
-    expect([...container.querySelectorAll('button')].some(b => b.textContent === 'Bantu')).toBe(false)
+    expect([...container.querySelectorAll('button')].some(b => b.textContent === 'Minta bantuan')).toBe(false)
     expect(container.textContent).toContain('Satu')
     expect(container.textContent).not.toContain('::ui')
   })
@@ -103,7 +103,7 @@ describe('aero wizard fallback', () => {
     const items = mount({ kind: 'wizard', title: 'Rencana', items: 'Satu|Dua' })
 
     expect(spaced.querySelector('[data-aero-fallback="wizard"]')).toBeTruthy()
-    expect([...items.querySelectorAll('button')].some(b => b.textContent === 'Bantu')).toBe(true)
+    expect([...items.querySelectorAll('button')].some(b => b.textContent === 'Minta bantuan')).toBe(true)
   })
 
   it('treats an absent kind as a wizard, as the baseline does', () => {
@@ -115,8 +115,18 @@ describe('aero wizard fallback', () => {
   it('leaves other kinds alone', () => {
     const container = mount({ kind: 'status', title: 'Gate', items: 'Tes:lulus' })
 
+    // A status card is the plugin's own renderer, never the wizard fallback. The row that is fine is
+    // summarised behind the control that names it, and its words are one click away.
+    expect(container.querySelector('[data-aero-fallback]')).toBeNull()
+    expect(container.textContent).toContain('Semua 1 beres')
+    expect(container.textContent).not.toContain('lulus')
+
+    const more = [...container.querySelectorAll('button')].find(b => b.textContent === 'lihat 1 yang siap')
+
+    expect(more).toBeTruthy()
+    fireEvent.click(more!)
+
     expect(container.textContent).toContain('Tes')
     expect(container.textContent).toContain('lulus')
-    expect(container.querySelector('[data-aero-fallback]')).toBeNull()
   })
 })

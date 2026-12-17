@@ -1,4 +1,4 @@
-import { cleanup, render } from '@testing-library/react'
+import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createPluginContext } from '@/contrib/plugin'
@@ -67,9 +67,15 @@ const LONG_ROW = 'Pindahkan semua tabel ke PostgreSQL lalu jalankan uji beban pe
 describe('aero card limits', () => {
   it('keeps every word of a row longer than the 60-character authoring target', () => {
     const container = mount({ kind: 'wizard', title: 'Rencana', steps: `Satu|${LONG_ROW}` })
+    const next = [...container.querySelectorAll('button')].find(b => b.textContent === 'Lanjut')
 
+    expect(next).toBeTruthy()
+    fireEvent.click(next!)
+
+    // The long row is the second step, so it is on screen once the reader is on it, and then every
+    // word of it is there: the card shortens a label for its line, never the words it carries.
     expect(container.textContent).toContain(LONG_ROW)
-    expect([...container.querySelectorAll('button')].some(b => b.textContent === 'Bantu')).toBe(true)
+    expect([...container.querySelectorAll('button')].some(b => b.textContent === 'Minta bantuan')).toBe(true)
   })
 
   it('keeps a table cell longer than 60 characters instead of cutting it', () => {
@@ -127,7 +133,7 @@ describe('aero card limits', () => {
   it('keeps the Bantu prompt inside the host 240-character limit', () => {
     const longRow = 'X'.repeat(160)
     const container = mount({ kind: 'wizard', title: 'Y'.repeat(80), steps: `Satu|${longRow}` })
-    const bantu = [...container.querySelectorAll('button')].find(b => b.textContent === 'Bantu')
+    const bantu = [...container.querySelectorAll('button')].find(b => b.textContent === 'Minta bantuan')
 
     bantu?.click()
 
