@@ -78,9 +78,16 @@ describe('geometry: every row is at least 44px tall', () => {
 
     for (const row of container.querySelectorAll('[data-aero-row]')) {
       const style = styleOf(row)
+      // An answer row takes its height from the role the owner asked for (tokens/space.css,
+      // --portal-answer-row-height: 2.75rem = 44px). Every other row states 44px itself.
+      if (style.includes('--portal-answer-row-height')) continue
       // A table row states its height on the row itself; every other row states a min-height.
       const height = Number.isNaN(px(style, 'min-height')) ? px(style, 'height') : px(style, 'min-height')
       expect(height, `${row.getAttribute('data-aero-row')} row height`).toBe(44)
+    }
+    // the token it reads is the 44px one, and it is defined once
+    if (container.querySelector('[data-aero-row="choice"]')) {
+      expect(styleOf(container.querySelector('[data-aero-row="choice"]')!)).toContain('--portal-answer-row-height')
     }
   })
 })

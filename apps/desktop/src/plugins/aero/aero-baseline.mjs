@@ -19,9 +19,13 @@ import { useEffect, useRef, useState, useId } from 'react'
 import { TRANSCRIPT_DIRECTIVE_AREA, host, haptic } from '@hermes/plugin-sdk'
 import { normalizeInterview, normalizeQuiz, InterviewView, QuizView } from './forms.mjs'
 
-/** The two geometry decisions locked on 17 Dec: a row is 44px tall, and a button is a full pill. */
+/** One geometry decision, locked 17 Dec: a row is 44px tall. */
 export const ROW_HEIGHT = 44
-export const BUTTON_RADIUS = 999
+/**
+ * An answer row's height is its own role (tokens/space.css, `--portal-answer-row-height`), not the
+ * coarse-pointer touch target. Aero has no pill radius: its one action is a text action.
+ */
+export const ANSWER_ROW_HEIGHT = 'var(--portal-answer-row-height, 44px)'
 /** A row you can click is not a button: it keeps a small corner, so it never reads as one. */
 export const ROW_RADIUS = 10
 /**
@@ -834,7 +838,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
     boxSizing: 'border-box',
     // Padding is horizontal only: a one-line option is exactly ROW_HEIGHT, and a label that wraps
     // grows past it instead of being clipped.
-    minHeight: ROW_HEIGHT,
+    minHeight: ANSWER_ROW_HEIGHT,
     // Flush: a row shares the card's one left edge with the words above and the action below it.
     padding: 0,
     borderRadius: ROW_RADIUS,
