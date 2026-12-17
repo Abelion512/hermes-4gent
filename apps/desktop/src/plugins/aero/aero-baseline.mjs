@@ -522,7 +522,10 @@ function renderTable(p) {
       children: row.map((cell, cellIndex) => jsx('td', {
         key: cellIndex,
         style: {
-          borderTop: '1px solid var(--ui-stroke-secondary, var(--border))',
+          // A table is data, so it keeps its own structure: the head line always, and a separator
+          // between body rows only when there are more than three of them. Never a second line
+          // directly under the head.
+          borderTop: rowIndex > 0 && model.rows.length > 3 ? '1px solid var(--ui-stroke-secondary, var(--border))' : 0,
           padding: `9px ${cellIndex === columns - 1 ? 16 : 8}px 9px ${cellIndex === 0 ? 16 : 0}px`,
           height: ROW_HEIGHT,
           textAlign: numeric[cellIndex] ? 'right' : 'left',

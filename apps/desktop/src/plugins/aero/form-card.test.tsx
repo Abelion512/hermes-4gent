@@ -61,11 +61,13 @@ describe('form card: every box says what to put in it', () => {
 })
 
 describe('form card: the one action is the filled primary, like the wizard', () => {
-  it('fills the submit button with the composer CTA tokens', () => {
+  it('draws the submit as the one text action, not as a painted pill', () => {
     const { container } = card({ version: '1', id: 'fm10', kind: 'form', title: 'Data pengiriman', fields: FIELDS, submit: 'Simpan data' })
     const style = styleOf(container.querySelector('button'))
-    expect(style).toContain('var(--portal-composer-cta-fill')
-    expect(style).toContain('var(--portal-composer-cta-ink')
+    expect(style).toContain('var(--ui-text-primary')
+    expect(style).toContain('border:0')
+    expect(style).toContain('background:none')
+    expect(style).not.toContain('var(--portal-composer-cta-fill')
     expect(style).not.toContain('accent')
   })
 })

@@ -60,7 +60,9 @@ describe('wizard card: one question, one metric', () => {
     const { container } = card({ version: '1', id: 'w4', kind: 'wizard', title: 'Siapkan rilis', steps: STEPS })
     const surface = container.firstElementChild as HTMLElement
     expect(styleOf(surface)).toContain('var(--ui-widget-surface-background')
-    expect(styleOf(surface)).toContain('var(--ui-stroke-secondary')
+    // The card itself draws no line: a border belongs to a table's own structure, not to a card.
+    expect(styleOf(surface)).not.toContain('var(--ui-stroke-secondary')
+    expect(styleOf(surface)).toContain('border:0')
   })
 })
 

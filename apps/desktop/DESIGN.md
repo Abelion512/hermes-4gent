@@ -1889,38 +1889,47 @@ Notes:
 
 ## Aero answer cards
 
-Aero (`src/plugins/aero/`) renders an answer's structure inline in the transcript: a
-set of choices, a comparison, a process, a small table. It is not a second design
-system, and a card is not a new surface.
+Aero (`src/plugins/aero/`) renders an answer's structure inline in the transcript: a set
+of choices, a comparison, a process, a small table. It is not a second design system,
+and a card is not a new surface. These rules are the owner's decisions; the exceptions
+are part of the contract, not a licence to generalise one rule over another.
 
-- **The card is the inline widget.** `WIDGET_SHELL_CLASS` (`src/components/chat/widget-shell.ts`):
-  one radius one rung above the composer, the `--ui-widget-surface-background` fill,
-  no border, no shadow. Every card kind wears it, so no kind can drift into a frame.
-- **Width is the conversation column.** A card is `min(86%, 44rem)` and no wider;
-  content wider than the column scrolls inside the card instead of compressing it.
-- **One left edge.** The question, the rows, the action and the table share the
-  card's single left edge: no child carries its own horizontal padding or indent.
-- **An action is `Button`.** `variant="textInk"` at `size="lg"`: boxless words at
-  the body size, full ink, no underline at rest, no icon, no arrow, no outline, no
-  pill. A card has one action, and it is words.
-- **A selectable row is not a button.** Borderless, flush, `--portal-touch-target`
-  (44px) tall, `--portal-radius-sheet-card` corner, no fill. The chosen row is
-  heavier (`--portal-weight-medium`) in full ink. **No tick and no checkbox:** the
-  click already says which row is chosen, and a mark repeats it. That holds for
-  single- and multi-select.
-- **A step is a line, not a count.** The 3px bar under the question is the whole
-  step indicator; no "Question 1 of 4" in words beside it.
-- **One hairline, only where it is structural.** No card frame, no line between
-  list rows, no divider between answers. A table keeps one hairline under its head,
-  because without it the columns lose their boundary. Decorative lines are gone.
-- **Black and white, no accent.** Emphasis is weight and ink; status colour stays in
-  the roles (`--ui-text-*`, `--ui-stroke-*`), never in a card fill.
+### The rules
+
+- **Borderless is the base for containers, cards, list rows and answer blocks.** No card
+  frame, no line between list rows, no divider between answers. Group with space.
+- **A table is not a container.** It is data, and data keeps its own structure: a hairline
+  under the head always, and a separator between body rows when there are more than three
+  rows. Never a second line directly under the head.
+- **A chosen option is weight and ink.** No tick, no checkbox, single- and multi-select
+  alike: the click already says which row is chosen, and a mark repeats it.
+- **An action is words.** No icon, no arrow, no outline, no fill, no pill: `Button`
+  `variant="textInk"` at `size="lg"` — body size, full ink, no underline at rest.
+- **Black and white, no accent.** Emphasis is weight and ink; status colour stays in the
+  roles (`--ui-text-*`, `--ui-stroke-*`), never in a card fill.
+- **No number without a token.** Colour, radius, type size, tracking, line height and
+  spacing come from `tokens/`. A value the language lacks is added to `tokens/` in the
+  same change, never typed at the call site.
+
+### Derived rules
+
+- **The card is the inline widget.** `WIDGET_SHELL_CLASS`
+  (`src/components/chat/widget-shell.ts`): one radius one rung above the composer, the
+  `--ui-widget-surface-background` fill, no border, no shadow. Every kind wears it.
+- **Width is the conversation column.** `min(86%, 44rem)`, never a second column of the
+  card's own invention; content wider than it scrolls inside the card.
+- **One left edge.** Question, rows, action and table share the card's single left edge:
+  no child carries its own horizontal padding or indent.
+- **A step is a line, not a count.** The 3px bar is the whole step indicator; no
+  "Question 1 of 4" in words beside it.
+- **A selectable row is not a button.** Borderless, flush, `--portal-touch-target` (44px)
+  tall, `--portal-radius-sheet-card` corner, no fill; the chosen row is heavier
+  (`--portal-weight-medium`) in full ink.
+- **Bold in a table marks the cell that wins its own row**, never a whole column: a
+  recommendation may lose price and stock, and the table must not claim otherwise.
 - **The comparison table is the plugin's own renderer** (`renderTable` in
-  `plugins/aero/aero-baseline.mjs`): head at `--portal-type-compact-size` (13px),
-  `--portal-touch-target` rows, one `--ui-stroke-secondary` hairline under the head.
-  The design system has no table primitive yet; until one lands, that renderer is the
-  only table a transcript card may draw, and bold marks the cell that wins its own
-  row, never a whole column.
+  `plugins/aero/aero-baseline.mjs`). The design system has no table primitive yet; until
+  one lands, that renderer is the only table a transcript card may draw.
 - **No icon set of its own.** A glyph, if one is ever needed, comes from
   `src/lib/icons.ts` (Tabler, redrawn from Pixelarticons in the redesigned shell).
 

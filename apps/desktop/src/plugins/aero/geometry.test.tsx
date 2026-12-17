@@ -49,7 +49,7 @@ const KINDS: Array<[string, Record<string, string>]> = [
   ['empty', { kind: 'empty', title: 'Kosong' }]
 ]
 
-describe('geometry: every button is a 44px pill', () => {
+describe('geometry: every button is a 44px target with no frame', () => {
   it.each(KINDS)('%s', (_name, attrs) => {
     const { container } = card({ version: '1', id: 'g1', ...attrs })
     const buttons = [...container.querySelectorAll('button')]
@@ -57,9 +57,16 @@ describe('geometry: every button is a 44px pill', () => {
     for (const button of buttons) {
       const style = styleOf(button)
       expect(px(style, 'min-height'), `${button.textContent} min-height`).toBe(44)
-      // A control that is itself a full-width row keeps the row's shape; a button is a pill.
+      // An action is words, not a pill: no outline, no fill, no radius. An icon control
+      // (the map's zoom and reset) is the one button that keeps a box, drawn as a soft fill.
       if (button.hasAttribute('data-aero-row')) continue
-      expect(px(style, 'border-radius'), `${button.textContent} border-radius`).toBe(999)
+      if (button.hasAttribute('aria-label')) {
+        expect(style).toContain('var(--ui-bg-quaternary')
+        continue
+      }
+      expect(style).toContain('border:0')
+      expect(style).toContain('background:none')
+      expect(style).toContain('var(--ui-text-primary')
     }
   })
 })

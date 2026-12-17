@@ -47,7 +47,9 @@ describe('status card: the count leads, the trouble is listed', () => {
     const { container } = card({ version: '1', id: 's3', kind: 'status', title: 'Cek situs', items: 'Halaman:siap|Form:gagal' })
     const surface = container.firstElementChild as HTMLElement
     expect(styleOf(surface)).toContain('var(--ui-widget-surface-background')
-    expect(styleOf(surface)).toContain('var(--ui-stroke-secondary')
+    // The card itself draws no line: a border belongs to a table's own structure, not to a card.
+    expect(styleOf(surface)).not.toContain('var(--ui-stroke-secondary')
+    expect(styleOf(surface)).toContain('border:0')
   })
 })
 
