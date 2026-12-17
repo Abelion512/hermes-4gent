@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- the always-present reasoning field is a seven-line projection guard for the mobile apps reply contract; splitting this module is a separate change
 """OpenAI-compatible API server platform adapter (aiohttp).
 
 Serves /v1/chat/completions, /v1/responses, /v1/models, /v1/capabilities, /api/sessions, /v1/runs, /api/jobs and
