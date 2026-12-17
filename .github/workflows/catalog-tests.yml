@@ -33,7 +33,7 @@ concurrency:
 jobs:
   catalog-tests:
     name: Catalog tests
-    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 'ubuntu-24.04' || 'blacksmith-2vcpu-ubuntu-2404' }}
+    runs-on: ubuntu-24.04
     # The lane gate sits on each step, not on the job. A job skipped by ``if:`` never expands its
     # matrix, and a required check name carrying a raw ``${{ matrix.shard }}`` matches nothing in
     # the ruleset, so the PR would wait on a check that never arrives. With the gate on the steps,

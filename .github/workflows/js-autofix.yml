@@ -60,7 +60,7 @@ jobs:
     # Gated off on forks: this job needs a Blacksmith runner, which this fork does not have, so it
     # would sit queued forever. Runs only in the upstream repo.
     if: github.repository == 'NousResearch/hermes-agent'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       has-fixes: ${{ steps.produce-patch.outputs.has-fixes }}
@@ -139,7 +139,7 @@ jobs:
     # Skip entirely when generate-patch found no fixes — saves a runner,
     # avoids a redundant checkout/download, and keeps the job graph honest.
     if: needs.generate-patch.outputs.has-fixes == 'true'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: trusted-automation
     permissions:

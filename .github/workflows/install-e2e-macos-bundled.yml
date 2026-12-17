@@ -56,7 +56,7 @@ jobs:
     if: inputs.install-method == 'packaged-app' && inputs.update-method == 'open-app-update'
     # Stays on the fast Blacksmith Mac by default (#155283: the OLD app's 120 s update window);
     # repository variable MACOS_E2E_RUNNER moves it while that fleet is unhealthy.
-    runs-on: ${{ vars.MACOS_E2E_RUNNER || 'blacksmith-12vcpu-macos-15' }}
+    runs-on: ${{ vars.MACOS_E2E_RUNNER || 'macos-latest' }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     steps:
       - name: Reject an unsupported bundle architecture

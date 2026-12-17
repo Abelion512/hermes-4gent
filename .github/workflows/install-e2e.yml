@@ -149,7 +149,7 @@ env:
 jobs:
   pick-releases:
     name: Pick release tags
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       tags: ${{ steps.pick.outputs.tags }}
@@ -265,7 +265,7 @@ jobs:
   generate-matrix:
     name: Expand combinations
     needs: pick-releases
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       linux: ${{ steps.gen.outputs.linux }}
@@ -334,7 +334,7 @@ jobs:
       inputs.windows-bundle-manifest != ''
       || inputs.macos-bundle-manifest != ''
       || contains(fromJSON('["bundled", "windows-bundled", "macos-bundled"]'), inputs.route)
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       windows: ${{ steps.inputs.outputs.windows }}
@@ -419,9 +419,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: linux, runner: blacksmith-4vcpu-ubuntu-2404, packages: ffmpeg, assets: '' }
-          - { os: macos, runner: blacksmith-6vcpu-macos-latest, packages: ffmpeg, assets: 'Hermes-Setup.dmg' }
-          - { os: windows, runner: blacksmith-4vcpu-windows-2025, packages: 'ffmpeg,ripgrep', assets: 'Hermes-Setup.exe AutoHotkey_2.0.19.zip' }
+          - { os: linux, runner: ubuntu-24.04, packages: ffmpeg, assets: '' }
+          - { os: macos, runner: macos-latest, packages: ffmpeg, assets: 'Hermes-Setup.dmg' }
+          - { os: windows, runner: windows-latest, packages: 'ffmpeg,ripgrep', assets: 'Hermes-Setup.exe AutoHotkey_2.0.19.zip' }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 32
     steps:
@@ -629,7 +629,7 @@ jobs:
       update-ref: ${{ matrix.update_ref }}
       tag-has-desktop: ${{ matrix.tag_has_desktop }}
       leg-id: ${{ matrix.leg_id }}
-      runner: blacksmith-6vcpu-macos-latest
+      runner: macos-latest
 
   macos-gui:
     name: ${{ matrix.name }}
@@ -661,7 +661,7 @@ jobs:
   leg-player:
     name: Upload leg player
     needs: pick-releases
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
@@ -689,7 +689,7 @@ jobs:
     name: Source matrix gate
     if: always() && inputs.release == true
     needs: [generate-matrix, linux, windows, macos, macos-gui]
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Evaluate source legs
@@ -727,7 +727,7 @@ jobs:
     name: Result chart
     if: always()
     needs: [leg-player, pick-releases, linux, windows, macos, macos-gui, bundle-inputs, windows-bundled, macos-bundled]
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1

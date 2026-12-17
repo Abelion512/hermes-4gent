@@ -77,7 +77,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────
   detect:
     name: Detect affected areas
-    runs-on: ubuntu-24.04  # fork: no Blacksmith runner here (app never installed), so every event uses GitHub-hosted; 4 vCPU vs blacksmith-2vcpu, so this is never smaller
+    runs-on: ubuntu-24.04
     timeout-minutes: 3
     outputs:
       python: ${{ steps.gate-lanes.outputs.python }}
@@ -380,7 +380,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    runs-on: ubuntu-24.04  # fork: no Blacksmith runner here (app never installed), so every event uses GitHub-hosted; 4 vCPU vs blacksmith-2vcpu, so this is never smaller
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
       needs-json: ${{ steps.evaluate.outputs.needs-json }}

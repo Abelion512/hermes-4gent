@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   docs-site-checks:
-    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 'ubuntu-24.04' || 'blacksmith-2vcpu-ubuntu-2404' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     # The lane gate sits on each step, not on the job. A job skipped by ``if:`` never expands its
     # matrix, and a required check name carrying a raw ``${{ matrix.shard }}`` matches nothing in
