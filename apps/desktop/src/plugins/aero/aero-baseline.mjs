@@ -758,7 +758,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
   // no card, and the answer stays the model's text.
   const earlyKind = text(attrs.kind, 20)
   if (earlyKind === 'status' && !items(attrs.items, 8).length) return null
-  if (earlyKind === 'wizard' && !items(attrs.steps, 8).length) return null
+  if (earlyKind === 'wizard' && !items(attrs.steps || attrs.items, 8).length) return null
   if (earlyKind === 'form' && !items(attrs.fields, 6).length) return null
   if (earlyKind === 'trace' && !items(attrs.steps || attrs.items, 8).length) return null
   if (earlyKind === 'compare') {
