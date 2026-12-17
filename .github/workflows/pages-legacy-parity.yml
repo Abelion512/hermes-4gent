@@ -8,6 +8,8 @@ name: Pages legacy build parity (temporary)
 
 on:
   workflow_dispatch:
+  push:
+    branches: [fix/pages-legacy-jekyll-build]
 
 permissions:
   contents: read
