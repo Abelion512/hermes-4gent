@@ -110,6 +110,27 @@ class PluginDeclarationResolveSanitizer extends PathInjection::Sanitizer, DataFl
   }
 }
 
+/**
+ * `init_file.resolve()` in `_same_file` (`plugins/plugin_loader.py`) is only
+ * compared for equality with `Path(mod.__file__).resolve()` to tell whether a
+ * cached module came from this plugin's file. The resolved path is never
+ * opened, read, written or listed, so the call cannot carry a caller-supplied
+ * path to a filesystem access. Bound to that one call: the receiver must be
+ * the `init_file` parameter of `_same_file`; the other `resolve()` calls in
+ * the file keep alerting.
+ */
+class PluginLoaderSameFileResolveSanitizer extends PathInjection::Sanitizer, DataFlow::CallCfgNode {
+  PluginLoaderSameFileResolveSanitizer() {
+    this.getFunction().(DataFlow::AttrRef).getAttributeName() = "resolve" and
+    this.getLocation().getFile().getRelativePath() = "plugins/plugin_loader.py" and
+    this.getScope().getName() = "_same_file" and
+    exists(DataFlow::Node receiver |
+      receiver = this.getFunction().(DataFlow::AttrRef).getObject() and
+      receiver.asExpr().(Name).getId() = "init_file"
+    )
+  }
+}
+
 from PathInjectionFlow::PathNode source, PathInjectionFlow::PathNode sink
 where
   PathInjectionFlow::flowPath(source, sink) and
@@ -117,6 +138,14 @@ where
   not source.getNode() instanceof AcceptedPluginDeclarationSource and
   not exists(DataFlow::CallCfgNode san |
     san instanceof PluginDeclarationResolveSanitizer and
+    (
+      sink.getNode() = san or
+      sink.getNode() = san.getFunction() or
+      sink.getNode() = san.getFunction().(DataFlow::AttrRef).getObject()
+    )
+  ) and
+  not exists(DataFlow::CallCfgNode san |
+    san instanceof PluginLoaderSameFileResolveSanitizer and
     (
       sink.getNode() = san or
       sink.getNode() = san.getFunction() or
