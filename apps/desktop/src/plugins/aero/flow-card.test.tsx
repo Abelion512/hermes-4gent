@@ -12,7 +12,9 @@ vi.mock('@hermes/plugin-sdk', () => ({
 
 type Directive = { attrs: Record<string, string>; source: string; streaming: boolean; sessionId: string }
 let renderDirective: ((props: Directive) => unknown) | undefined
-aero.register({ storage: { get: () => null, set: () => {} }, register: (c: { data: { name: string; render: (p: Directive) => unknown } }) => { if (c.data.name === 'ui') renderDirective = c.data.render } })
+// The mock only has to satisfy the SDK's registration shape; the types are not what these tests assert.
+type RegisterArg = Parameters<typeof aero.register>[0]
+aero.register({ storage: { get: () => null, set: () => {} }, register: (c: { data: { name: string; render: (p: Directive) => unknown } }) => { if (c.data.name === 'ui') renderDirective = c.data.render } } as unknown as RegisterArg)
 const card = (attrs: Record<string, string>) => render(<>{renderDirective!({ attrs, source: '', streaming: false, sessionId: 'owner-A' })}</>)
 const styleOf = (el: Element | null) => (el?.getAttribute('style') ?? '').replace(/\s+/g, '')
 
@@ -25,7 +27,7 @@ describe('flow card: the stages read in order', () => {
   it('wears the theme surface and the token lines', () => {
     const { container } = card({ version: '1', id: 'fl1', kind: 'flow', title: 'Alur kirim', nodes: NODES, details: DETAILS })
     expect(styleOf(container.firstElementChild)).toContain('var(--ui-widget-surface-background')
-  })
+})
 
   it('keeps the stage order and shows each stage with its own explanation', () => {
     const { container } = card({ version: '1', id: 'fl2', kind: 'flow', title: 'Alur kirim', nodes: NODES, details: DETAILS })

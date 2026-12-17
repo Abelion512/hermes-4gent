@@ -14,7 +14,9 @@ vi.mock('@hermes/plugin-sdk', () => ({
 
 type Directive = { attrs: Record<string, string>; source: string; streaming: boolean; sessionId: string }
 let renderDirective: ((props: Directive) => unknown) | undefined
-aero.register({ storage: { get: () => null, set: () => {} }, register: (c: { data: { name: string; render: (p: Directive) => unknown } }) => { if (c.data.name === 'ui') renderDirective = c.data.render } })
+// The mock only has to satisfy the SDK's registration shape; the types are not what these tests assert.
+type RegisterArg = Parameters<typeof aero.register>[0]
+aero.register({ storage: { get: () => null, set: () => {} }, register: (c: { data: { name: string; render: (p: Directive) => unknown } }) => { if (c.data.name === 'ui') renderDirective = c.data.render } } as unknown as RegisterArg)
 const card = (attrs: Record<string, string>) => render(<>{renderDirective!({ attrs, source: '', streaming: false, sessionId: 'owner-A' })}</>)
 const LONG = 'Kirim sekarang juga ' + 'dengan data yang sudah lengkap '.repeat(6)
 
@@ -24,7 +26,7 @@ describe('clipping: a shortened label is marked', () => {
   it('marks a form submit label it had to shorten', () => {
     const { container } = card({ version: '1', id: 'c1', kind: 'form', title: 'Data', fields: 'Nama|Alamat', submit: LONG })
     expect(container.querySelector('button')?.textContent).toContain('\u2026')
-  })
+})
 
   it('marks an interview submit label it had to shorten', () => {
     const { container } = card({ version: '1', id: 'c2', kind: 'interview', title: 'Rencana', groups: 'Untuk siapa?', g1_options: 'Keluarga|Teman', submit: LONG })

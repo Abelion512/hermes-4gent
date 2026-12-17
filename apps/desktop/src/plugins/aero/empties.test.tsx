@@ -12,7 +12,9 @@ vi.mock('@hermes/plugin-sdk', () => ({
 
 type Directive = { attrs: Record<string, string>; source: string; streaming: boolean; sessionId: string }
 let renderDirective: ((props: Directive) => unknown) | undefined
-aero.register({ storage: { get: () => null, set: () => {} }, register: (c: { data: { name: string; render: (p: Directive) => unknown } }) => { if (c.data.name === 'ui') renderDirective = c.data.render } })
+// The mock only has to satisfy the SDK's registration shape; the types are not what these tests assert.
+type RegisterArg = Parameters<typeof aero.register>[0]
+aero.register({ storage: { get: () => null, set: () => {} }, register: (c: { data: { name: string; render: (p: Directive) => unknown } }) => { if (c.data.name === 'ui') renderDirective = c.data.render } } as unknown as RegisterArg)
 const card = (attrs: Record<string, string>) => render(<>{renderDirective!({ attrs, source: '', streaming: false, sessionId: 'owner-A' })}</>)
 const styleOf = (el: Element | null) => (el?.getAttribute('style') ?? '').replace(/\s+/g, '')
 
@@ -24,7 +26,7 @@ describe('map card: the pin sits where it was put', () => {
     const src = container.querySelector('iframe')?.getAttribute('src') ?? ''
     expect(src).toContain('1.23456789')
     expect(src).toContain('110.123456789')
-  })
+})
 
   it('drops a blank place and keeps the ones that are real', () => {
     const { container } = card({ version: '1', id: 'm2', kind: 'map', title: 'Lokasi', places: 'Kantor;1.2;110.3||Rumah;1.4;110.5' })

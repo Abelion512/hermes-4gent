@@ -12,7 +12,9 @@ vi.mock('@hermes/plugin-sdk', () => ({
 
 type Directive = { attrs: Record<string, string>; source: string; streaming: boolean; sessionId: string }
 let renderDirective: ((props: Directive) => unknown) | undefined
-aero.register({ storage: { get: () => null, set: () => {} }, register: (c: { data: { name: string; render: (p: Directive) => unknown } }) => { if (c.data.name === 'ui') renderDirective = c.data.render } })
+// The mock only has to satisfy the SDK's registration shape; the types are not what these tests assert.
+type RegisterArg = Parameters<typeof aero.register>[0]
+aero.register({ storage: { get: () => null, set: () => {} }, register: (c: { data: { name: string; render: (p: Directive) => unknown } }) => { if (c.data.name === 'ui') renderDirective = c.data.render } } as unknown as RegisterArg)
 const card = (attrs: Record<string, string>) => render(<>{renderDirective!({ attrs, source: '', streaming: false, sessionId: 'owner-A' })}</>)
 const styleOf = (el: Element | null) => (el?.getAttribute('style') ?? '').replace(/\s+/g, '')
 
@@ -22,7 +24,7 @@ describe('map card: each place keeps its own name and pin', () => {
   it('wears the theme surface and the token lines', () => {
     const { container } = card({ version: '1', id: 'mp1', kind: 'map', title: 'Lokasi', places: 'Kantor;1.2;110.3|Rumah;1.4;110.5' })
     expect(styleOf(container.firstElementChild)).toContain('var(--ui-widget-surface-background')
-  })
+})
 
   it('keeps the place order and one frame per place', () => {
     const { container } = card({ version: '1', id: 'mp2', kind: 'map', title: 'Lokasi', places: 'Kantor;1.2;110.3|Rumah;1.4;110.5|Gudang;1.6;110.7' })
