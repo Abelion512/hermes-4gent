@@ -76,10 +76,17 @@ jobs:
         run: |
           out="${{ runner.temp }}/aero-cards"
           mkdir -p "$out/clips"
-          for f in "$out"/video/*.webm; do
-            [ -e "$f" ] || continue
-            ffmpeg -y -loglevel error -i "$f" -c:v libx264 -pix_fmt yuv420p -crf 30 -movflags +faststart "$out/clips/$(basename "$f" .webm).mp4"
-          done
+          # The runner has no system ffmpeg; Playwright ships one for its own recordings.
+          FF=$(ls -d "$HOME"/.cache/ms-playwright/ffmpeg-*/ffmpeg-linux 2>/dev/null | head -1)
+          [ -n "$FF" ] || FF=$(command -v ffmpeg || true)
+          if [ -z "$FF" ]; then
+            echo "::warning::no ffmpeg found; the webm recordings are in the artifact unconverted"
+          else
+            for f in "$out"/video/*.webm; do
+              [ -e "$f" ] || continue
+              "$FF" -y -loglevel error -i "$f" -c:v libx264 -pix_fmt yuv420p -crf 30 -movflags +faststart "$out/clips/$(basename "$f" .webm).mp4" || echo "::warning::could not convert $f"
+            done
+          fi
           ls -l "$out/clips" || true
 
       # Artifacts even when the spec fails: a card that measured wrong is what the report needs.
