@@ -133,6 +133,36 @@ test('the openui path draws its card in the running app', async ({}, testInfo) =
         )
         .toBe('600')
 
+      // C's second mark is ink: the chosen label is in full ink, the other rows quieter.
+      const inks = await page.evaluate(() => {
+        const alpha = (color: string) => {
+          const slash = /\/\s*([\d.]+)\s*\)/.exec(color)
+          if (slash) return Number(slash[1])
+          const rgba = /rgba?\([^)]*?,\s*([\d.]+)\s*\)$/.exec(color)
+          return rgba ? Number(rgba[1]) : color === 'transparent' ? 0 : 1
+        }
+        const surfaceEl = [...document.querySelectorAll('[data-aero-openui="surface"]')].at(-1) as HTMLElement
+        const rows = [...surfaceEl.querySelectorAll('.openui-option-card')] as HTMLElement[]
+        const read = (row: HTMLElement | undefined) => {
+          const label = row?.querySelector('.openui-option-card__title') as HTMLElement | null
+          if (!label) return null
+          const style = getComputedStyle(label)
+          return { weight: style.fontWeight, inkAlpha: alpha(style.color), color: style.color }
+        }
+        return {
+          selected: read(rows.find(row => row.classList.contains('openui-option-card--selected'))),
+          unselected: read(rows.find(row => !row.classList.contains('openui-option-card--selected')))
+        }
+      })
+      expect(inks.selected, 'the chosen label was measured').not.toBeNull()
+      expect(inks.unselected, 'an unchosen label was measured').not.toBeNull()
+      expect(
+        Number(inks.selected!.weight),
+        'the chosen label is heavier than an unchosen one'
+      ).toBeGreaterThan(Number(inks.unselected!.weight))
+      expect(inks.selected!.inkAlpha, 'the chosen label is in full ink').toBe(1)
+      expect(inks.unselected!.inkAlpha, 'an unchosen label is quieter than full ink').toBeLessThan(1)
+
       // The message's action row is the row that carries the time and the icons.
       const actions = page.locator('.aui-message-actions-desktop').last()
       await expect(actions).toBeVisible({ timeout: 60_000 })
@@ -170,8 +200,9 @@ test('the openui path draws its card in the running app', async ({}, testInfo) =
 
       const desktopPaint = await measurePaint()
       record('desktop', desktopPaint)
-      // One option is selected, so exactly one thing inside the card may paint a fill.
-      expect(desktopPaint.painted, 'only the selected option paints a fill inside the card, desktop').toHaveLength(1)
+      // C marks a pick with weight and ink, never with a fill: nothing inside the card
+      // may paint one, selected or not.
+      expect(desktopPaint.painted, 'C paints no fill inside the card, desktop').toHaveLength(0)
       // The action row is the app's own footer: it paints no background of its own.
       expect(desktopPaint.chain[0]!.bgAlpha, 'the action row paints no background, desktop').toBe(0)
 
@@ -185,8 +216,8 @@ test('the openui path draws its card in the running app', async ({}, testInfo) =
       record('phone-before-click', phonePaintBefore)
       expect(
         phonePaintBefore.painted,
-        'the phone layout keeps exactly the one fill the desktop selection painted'
-      ).toHaveLength(1)
+        'the phone layout paints no fill either'
+      ).toHaveLength(0)
 
       await page.locator('[data-aero-openui="surface"] .openui-option-card').last().click()
       await expect(
@@ -194,11 +225,8 @@ test('the openui path draws its card in the running app', async ({}, testInfo) =
         'the phone layout keeps the selected state'
       ).toBeVisible({ timeout: 60_000 })
 
-      // The deselected row fades its fill out over 160ms, so the moment after the click
-      // two rows paint; waiting for one is waiting for the crossfade to finish.
-      // Wait for the incoming fill to reach its settled alpha, not for the count to
-      // drop to one: the count is one for a moment between the fade-out ending and
-      // the fade-in starting, and a reading taken then still catches both rows.
+      // C has no fill to wait for: the row that just became chosen settles on its
+      // weight and its full ink, and the one it replaced settles back to lighter, quieter ink.
       await expect
         .poll(
           async () =>
@@ -207,17 +235,16 @@ test('the openui path draws its card in the running app', async ({}, testInfo) =
                 | HTMLElement
                 | undefined
               const picked = surfaceEl?.querySelector('.openui-option-card--selected') as HTMLElement | null
-              const raw = picked ? getComputedStyle(picked).backgroundColor : ''
-              const tail = raw.split('/').at(-1) ?? ''
-              return Number(tail.replace(')', '').trim()) || 0
+              const label = picked?.querySelector('.openui-option-card__title') as HTMLElement | null
+              return label ? getComputedStyle(label).fontWeight : ''
             }),
-          { message: 'the phone crossfade ends with the new fill settled', timeout: 15_000 }
+          { message: 'the phone pick settles on the chosen weight', timeout: 15_000 }
         )
-        .toBeGreaterThan(0.3)
+        .toBe('600')
 
       const phonePaint = await measurePaint()
       record('phone-after-click', phonePaint)
-      expect(phonePaint.painted, 'one pick means one filled option, phone').toHaveLength(1)
+      expect(phonePaint.painted, 'a pick paints no fill on a phone either').toHaveLength(0)
       expect(phonePaint.chain[0]!.bgAlpha, 'the action row paints no background, phone').toBe(0)
 
       await page.screenshot({ path: join(out, 'openui-phone-selected.png'), fullPage: true })
