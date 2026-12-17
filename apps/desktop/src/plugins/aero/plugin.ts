@@ -19,6 +19,8 @@ import { createElement, type ReactNode } from 'react'
 
 import aero from './aero-baseline.mjs'
 import {
+  type GalleryGroup,
+  IntelligentUiGallery,
   intelligentUiEnabled,
   intelligentUiLangForChoice,
   IntelligentUiSurface
@@ -81,6 +83,14 @@ const openUiProse = (choice: OpenUiChoice): string =>
 const openUiDirective = (props: TranscriptDirectiveProps): ReactNode => {
   if (props.streaming) {
     return null
+  }
+
+  // `::intelligentui{gallery="layout"}` draws the library's own gallery instead of a
+  // single card: the ported programs, unchanged, grouped the way the library groups them.
+  const group = (props.attrs.gallery ?? '').trim() as GalleryGroup
+
+  if (group) {
+    return createElement(IntelligentUiGallery, { group })
   }
 
   const choice = openUiChoiceFromAttrs(props.attrs)

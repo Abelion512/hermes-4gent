@@ -13,6 +13,8 @@
  */
 import { type ComponentType, createElement, type ReactNode, useEffect, useState } from 'react'
 
+import { toolPrograms } from './intelligent-ui-gallery-programs'
+
 /**
  * The switch. The chat answer layer draws through this library by default; the
  * key is a kill switch, not an opt-in: `localStorage['hermes.aero.openui.library']
@@ -157,5 +159,80 @@ export function IntelligentUiSurface({ lang, fallback }: IntelligentUiSurfacePro
     'div',
     { className: 'hermes-intelligent-ui-surface', 'data-aero-intelligent-ui': 'surface' },
     createElement(Renderer, { lang })
+  )
+}
+
+/**
+ * The library's own gallery, ported program for program, in the library's six
+ * groups. `all` draws every program; a group name draws that group. Each program
+ * sits in its own wrapper carrying `data-aero-intelligent-ui-example`, so a
+ * picture can be taken of one example without cutting it out of a bigger frame.
+ */
+export const GALLERY_GROUPS = {
+  layout: ['recipe', 'bill', 'room', 'wardrobe'],
+  text: ['monty', 'savings', 'gdp'],
+  inputs: ['bicycle', 'bike-repair', 'garden'],
+  'media-data': ['clt', 'route', 'drones', 'dash-sales', 'dash-support'],
+  play: ['origami', 'game']
+} as const
+
+export type GalleryGroup = keyof typeof GALLERY_GROUPS | 'all'
+
+export function galleryPrograms(group: GalleryGroup): Array<{ example: string; code: string }> {
+  const wanted: readonly string[] =
+    group === 'all' ? Object.values(GALLERY_GROUPS).flat() : GALLERY_GROUPS[group]
+
+  return toolPrograms
+    .filter(program => wanted.includes(program.example))
+    .map(program => ({ example: program.example, code: program.code }))
+}
+
+export type IntelligentUiGalleryProps = {
+  /** Which group to draw, or `all`. */
+  group: GalleryGroup
+}
+
+export function IntelligentUiGallery({ group }: IntelligentUiGalleryProps): ReactNode {
+  const [Renderer, setRenderer] = useState<IntelligentUiRenderer | null>(null)
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    let alive = true
+
+    loadIntelligentUiSurface().then(
+      next => {
+        if (alive) {
+          setRenderer(() => next)
+        }
+      },
+      () => {
+        if (alive) {
+          setFailed(true)
+        }
+      }
+    )
+
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  if (failed) {
+    return createElement('p', { 'data-aero-intelligent-ui': 'unavailable' }, 'galeri gagal dimuat')
+  }
+  if (!Renderer) {
+    return null
+  }
+
+  return createElement(
+    'div',
+    { className: 'hermes-intelligent-ui-gallery', 'data-aero-intelligent-ui': 'gallery', 'data-gallery-group': group },
+    galleryPrograms(group).map(program =>
+      createElement(
+        'div',
+        { key: program.example, 'data-aero-intelligent-ui-example': program.example },
+        createElement(Renderer, { lang: program.code })
+      )
+    )
   )
 }
