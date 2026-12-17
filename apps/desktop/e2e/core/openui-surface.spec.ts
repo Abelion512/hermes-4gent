@@ -347,7 +347,13 @@ test('the selected option reads against its surface in every theme', async ({}, 
                 (Math.max(luminance(selectedRgb), luminance(unselectedRgb)) + 0.05) /
                 (Math.min(luminance(selectedRgb), luminance(unselectedRgb)) + 0.05)
               ).toFixed(3)
-            )
+            ),
+            // The shape of the marker, and whether rounding it moved the row.
+            selectedRadius: getComputedStyle(selected).borderTopLeftRadius,
+            selectedBorderWidth: getComputedStyle(selected).borderTopWidth,
+            selectedBorderColor: getComputedStyle(selected).borderTopColor,
+            selectedHeight: Math.round(selected.getBoundingClientRect().height),
+            unselectedHeight: Math.round(unselected.getBoundingClientRect().height)
           }
         })
 
@@ -363,6 +369,16 @@ test('the selected option reads against its surface in every theme', async ({}, 
           await expect(page.locator('[data-aero-openui="surface"]').last()).toBeVisible()
           await page.screenshot({ path: join(out, `openui-${theme.key}-phone-selected.png`), fullPage: true })
         }
+
+        // The owner's shape call: a pill marker, no border, and the 44px floor intact.
+        expect(numbers.selectedRadius, `the selected marker is a pill in ${theme.label}`).toBe('999px')
+        expect(alphaOf(numbers.selectedBorderColor), `the selected marker draws no border in ${theme.label}`).toBe(0)
+        expect(numbers.selectedHeight, `the selected row keeps the 44px floor in ${theme.label}`).toBeGreaterThanOrEqual(
+          44
+        )
+        expect(numbers.selectedHeight, `rounding the marker does not change the row height in ${theme.label}`).toBe(
+          numbers.unselectedHeight
+        )
 
         if (numbers.selectedVsSurface <= 0.02 || numbers.selectedVsUnselected <= 0.02) {
           failures.push(
