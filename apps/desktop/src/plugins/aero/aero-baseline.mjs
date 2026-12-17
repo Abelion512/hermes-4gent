@@ -320,7 +320,7 @@ function restoreDone(storage, storageKey, rows) {
 }
 
 function renderChoice(p) {
-  const { model, owner, title, muted, attrs, optionRow, choiceName, selection, setSelection, note, setNote, setError, sentSig, setSentSig } = p
+  const { model, owner, title, muted, attrs, optionRow, choiceName, selection, setSelection, note, setNote, setError, sentSig, setSentSig, button } = p
   const children = []
   const labelsNow = model.options.filter((_, i) => selection.includes(i))
   const promptNow = promptWithin(`Jawaban: ${title} - `, labelsNow.join('; '), note.trim() ? '; Catatan: ' + note.trim() : '')
@@ -407,11 +407,11 @@ function renderChoice(p) {
     type: 'button',
     disabled: blocked,
     style: {
-      marginTop: 12, minHeight: ROW_HEIGHT, height: ROW_HEIGHT, padding: '0 16px', borderRadius: BUTTON_RADIUS, font: 'inherit', fontSize: 14, fontWeight: 600,
-      border: '1px solid transparent',
-      background: 'var(--portal-composer-cta-fill, var(--ui-text-primary))',
+      // The action leaves the list rhythm: 24px (--portal-target-min, the only 24 in space.css) is
+      // three times the 8px between rows, so the words below the list are not read as one more row.
+      ...button,
+      marginTop: 24,
       opacity: blocked ? 0.4 : 1,
-      color: 'var(--portal-composer-cta-ink, var(--background))',
       cursor: blocked ? 'default' : 'pointer',
     },
     onClick: () => {
@@ -898,7 +898,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
         jsx('button', {
           key: 'help',
           type: 'button',
-          style: { ...button, minHeight: ROW_HEIGHT, height: ROW_HEIGHT, padding: '0 16px', borderRadius: BUTTON_RADIUS, fontWeight: 600, color: 'var(--ui-text-primary, var(--foreground))' },
+          style: { ...button, fontWeight: 600 },
           onClick: () => send(owner, promptWithin(`Bantu: ${title} - `, question), setError, cardId),
           children: 'Minta bantuan',
         }),

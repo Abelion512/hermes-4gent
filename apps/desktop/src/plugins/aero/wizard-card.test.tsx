@@ -62,7 +62,7 @@ describe('wizard card: one question, one metric', () => {
     expect(styleOf(surface)).toContain('var(--ui-widget-surface-background')
     // The card itself draws no line: a border belongs to a table's own structure, not to a card.
     expect(styleOf(surface)).not.toContain('var(--ui-stroke-secondary')
-    expect(styleOf(surface)).toContain('border:0')
+    expect(styleOf(surface)).toContain('border: 0px')
   })
 })
 

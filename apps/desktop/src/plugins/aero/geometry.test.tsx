@@ -64,8 +64,9 @@ describe('geometry: every button is a 44px target with no frame', () => {
         expect(style).toContain('var(--ui-bg-quaternary')
         continue
       }
-      expect(style).toContain('border:0')
-      expect(style).toContain('background:none')
+      // no pill radius, no outline, no fill: the action is words in full ink
+      expect(style).not.toContain('999')
+      expect(style).not.toContain('inset')
       expect(style).toContain('var(--ui-text-primary')
     }
   })

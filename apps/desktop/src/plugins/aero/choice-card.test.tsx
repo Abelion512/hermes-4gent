@@ -49,45 +49,55 @@ afterEach(() => {
   cleanup()
 })
 
-describe('choice card: the mark says which option is taken', () => {
-  it('draws every unpicked option as a hollow ring', () => {
+describe('choice card: the chosen option is weight and ink, and nothing is drawn beside it', () => {
+  it('draws no mark at all, picked or not', () => {
     const { container } = card({ version: '1', id: 'c1', kind: 'choice', title: 'Pilih', options: 'Satu|Dua' })
-    const drawn = marks(container)
-    expect(drawn).toHaveLength(2)
-    for (const mark of drawn) {
-      expect(styleOf(mark)).toContain('var(--ui-stroke-secondary')
-      expect(styleOf(mark)).not.toContain('background: var(--ui-text-primary')
-    }
+    expect(marks(container)).toHaveLength(0)
   })
 
-  it('fills only the option the reader picked', () => {
+  it('marks the pick with weight and full ink only', () => {
     const { container } = card({ version: '1', id: 'c2', kind: 'choice', title: 'Pilih', options: 'Satu|Dua' })
     fireEvent.click(options(container)[1].querySelector('input')!)
-    const [first, second] = marks(container)
-    expect(styleOf(first)).not.toContain('background: var(--ui-text-primary')
-    expect(styleOf(second)).toContain('background: var(--ui-text-primary')
+    const rows = [...container.querySelectorAll('[data-aero-row="choice"]')]
+    const picked = rows.find(row => row.getAttribute('data-aero-selected') === 'true') as HTMLElement
+    const other = rows.find(row => row.getAttribute('data-aero-selected') === 'false') as HTMLElement
+    const label = (row: HTMLElement) => row.querySelector('[data-aero-label]') as HTMLElement
+
+    expect(label(picked).getAttribute('style')).toContain('font-weight: 600')
+    expect(label(picked).getAttribute('style')).toContain('var(--ui-text-primary')
+    expect(label(other).getAttribute('style')).not.toContain('font-weight: 600')
+    // no frame, no ground, no box: the row itself is untouched by the pick
+    expect(styleOf(picked)).toContain('border: 0px')
+    expect(styleOf(picked)).toContain('background: transparent')
+    expect(picked.querySelector('[data-aero-box]')).toBeNull()
+    expect(picked.querySelector('[data-aero-check]')).toBeNull()
   })
 
-  it('moves the filled mark when the reader picks another option', () => {
+  it('moves the weight when the reader picks another option', () => {
     const { container } = card({ version: '1', id: 'c3', kind: 'choice', title: 'Pilih', options: 'Satu|Dua' })
     fireEvent.click(options(container)[0].querySelector('input')!)
     fireEvent.click(options(container)[1].querySelector('input')!)
-    const [first, second] = marks(container)
-    expect(styleOf(first)).not.toContain('background: var(--ui-text-primary')
-    expect(styleOf(second)).toContain('background: var(--ui-text-primary')
+    const rows = [...container.querySelectorAll('[data-aero-row="choice"]')]
+    expect(rows[0].getAttribute('data-aero-selected')).toBe('false')
+    expect(rows[1].getAttribute('data-aero-selected')).toBe('true')
+    expect(rows[1].textContent).not.toContain('\u2713')
   })
 })
 
 describe('choice card: one primary action', () => {
-  it('offers a single 48px button carrying the composer call to action', () => {
+  it('offers one 44px action that is words in full ink, with no frame and no fill', () => {
     const { container } = card({ version: '1', id: 'c4', kind: 'choice', title: 'Pilih', options: 'Satu|Dua' })
     const buttons = [...container.querySelectorAll('button')]
     expect(buttons).toHaveLength(1)
-    const primary = styleOf(buttons[0])
-    expect(primary).toContain('min-height: 44px')
-    expect(primary).toContain('border-radius: 999px')
-    expect(primary).toContain('var(--portal-composer-cta-fill')
-    expect(primary).toContain('var(--portal-composer-cta-ink')
+    const action = styleOf(buttons[0])
+    expect(action).toContain('min-height: 44px')
+    expect(action).toContain('var(--ui-text-primary')
+    expect(action).toContain('border: 0px')
+    expect(action).toContain('background: none')
+    expect(action).not.toContain('999')
+    expect(action).not.toContain('var(--portal-composer-cta-fill')
+    // out of the list rhythm: 24px from the last row, three times the 8px between rows
+    expect(action).toContain('margin-top: 24px')
   })
 
   it('sends the answer to the chat that owns the card', () => {
@@ -132,12 +142,13 @@ describe('choice card: colour comes from the theme', () => {
     }
   })
 
-  it('paints the surface, the rows and the lines from token roles', () => {
+  it('paints the surface from the widget role, and draws no line of its own', () => {
     const { container } = card({ version: '1', id: 'c11', kind: 'choice', title: 'Pilih', options: 'Satu|Dua' })
     const surface = container.firstElementChild as HTMLElement
     expect(styleOf(surface)).toContain('var(--ui-widget-surface-background')
-    expect(styleOf(surface)).toContain('var(--ui-stroke-secondary')
-    expect(styleOf(options(container)[0])).toContain('var(--ui-stroke-secondary')
+    // borderless is the base for the card and for a list row: the only line in the system is a table's
+    expect(styleOf(surface)).not.toContain('var(--ui-stroke-secondary')
+    expect(styleOf(options(container)[0])).not.toContain('var(--ui-stroke-secondary')
   })
 })
 
@@ -207,15 +218,20 @@ describe('choice card: the geometry matches the benchmark page', () => {
   it('uses the card radius and air the benchmark draws with', () => {
     const { container } = card({ version: '1', id: 'g1', kind: 'choice', title: 'Pilih', options: 'Satu|Dua' })
     const style = (container.firstElementChild?.getAttribute('style') ?? '').replace(/\s+/g, '')
-    expect(style).toContain('border-radius:20px')
-    expect(style).toContain('padding:14px')
+    // WIDGET_SHELL_CLASS: rounded-3xl, py-3 px-3.5, no border, no shadow
+    expect(style).toContain('border-radius:24px')
+    expect(style).toContain('padding:12px14px')
+    expect(style).toContain('border:0px')
+    expect(style).toContain('box-shadow:none')
   })
 
-  it('asks the question at the benchmark size and gives each option its own tint', () => {
+  it('asks the question at the body size and gives the rows no tint', () => {
     const { container } = card({ version: '1', id: 'g2', kind: 'choice', title: 'Pilih', options: 'Satu|Dua' })
     const at17 = [...container.querySelectorAll('[style]')].filter((node) => /font-size:\s*17px/.test(node.getAttribute('style') ?? ''))
-    expect(at17.length, 'the question reads at 17px').toBeGreaterThan(0)
+    expect(at17.length, 'no size without a type role').toBe(0)
     const option = [...container.querySelectorAll('label[data-tone]')].find((node) => (node.textContent ?? '').trim() === 'Satu')
-    expect((option?.getAttribute('style') ?? '').replace(/\s+/g, '')).toContain('var(--portal-surface-stage')
+    const rowStyle = (option?.getAttribute('style') ?? '').replace(/\s+/g, '')
+    expect(rowStyle).toContain('background:transparent')
+    expect(rowStyle).toContain('border:0')
   })
 })
