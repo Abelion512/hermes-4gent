@@ -94,7 +94,7 @@ export const formsCss = `
 .aero-quiz-track{height:3px;border-radius:99px;background:color-mix(in srgb,currentColor 12%,transparent);margin:2px 0 8px;overflow:hidden}
 .aero-quiz-fill{display:block;height:100%;border-radius:99px;background:currentColor;transition:width .25s}
 .aero-quiz-q{font-size:15px;font-weight:600;margin:4px 0 10px}
-.aero-quiz-opt{display:flex;align-items:center;gap:10px;width:100%;text-align:left;font:inherit;color:inherit;background:transparent;border:1px solid transparent;border-radius:12px;padding:8px;min-height:44px;cursor:pointer}
+.aero-quiz-opt{display:flex;align-items:center;gap:10px;width:100%;text-align:left;font:inherit;color:inherit;background:transparent;border:1px solid transparent;border-radius:10px;padding:0 8px;min-height:44px;height:44px;box-sizing:border-box;cursor:pointer}
 .aero-quiz-opt:hover:not(:disabled){background:color-mix(in srgb,currentColor 6%,transparent)}
 .aero-quiz-opt:disabled{cursor:default}
 .aero-quiz-badge{flex:0 0 28px;height:28px;border-radius:99px;border:1px solid color-mix(in srgb,currentColor 25%,transparent);display:grid;place-items:center;font-size:12px;font-weight:600}

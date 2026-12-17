@@ -520,7 +520,7 @@ function renderTable(p) {
       if (winners.length === 1) best = winners[0]
     }
   }
-  return [jsx('div', { key: 'table-wrap', style: { overflowX: 'auto', margin: '8px -16px 0' }, children: jsxs('table', { style: { width: '100%', tableLayout: 'fixed', borderCollapse: 'collapse' }, children: [
+  return [jsx('div', { key: 'table-wrap', style: { overflowX: 'auto', margin: '8px -14px 0' }, children: jsxs('table', { style: { width: '100%', tableLayout: 'fixed', borderCollapse: 'collapse' }, children: [
     jsx('colgroup', { children: widths.map((width, index) => jsx('col', { key: index, style: { width } })) }),
     jsx('thead', { children: jsxs('tr', { children: model.columns.map((column, index) => jsx('th', { key: index, scope: 'col', style: { ...head, textAlign: numeric[index] ? 'right' : 'left' }, children: column })) }) }),
     jsx('tbody', { children: model.rows.map((row, rowIndex) => jsxs('tr', {
