@@ -87,6 +87,63 @@ describe('geometry: the row a card is built from is 44px, not the library defaul
   })
 })
 
+describe('geometry: a one-column card stops at a reading width', () => {
+  const SINGLE = ['choice', 'status', 'wizard', 'trace', 'form', 'chart', 'flow'] as const
+  const WIDE = ['table', 'compare'] as const
+
+  it.each(SINGLE)('%s keeps 640-720px', (name) => {
+    const entry = KINDS.find(([kind]) => kind === name)!
+    const { container } = card({ version: '1', id: 'gw1', ...entry[1] })
+    const root = container.firstElementChild as HTMLElement
+    const width = px(styleOf(root), 'max-width')
+
+    expect(root.getAttribute('data-aero-width')).toBe('single')
+    expect(width).toBeGreaterThanOrEqual(640)
+    expect(width).toBeLessThanOrEqual(720)
+  })
+
+  it.each(WIDE)('%s keeps the wider frame', (name) => {
+    const entry = KINDS.find(([kind]) => kind === name)!
+    const { container } = card({ version: '1', id: 'gw2', ...entry[1] })
+    const root = container.firstElementChild as HTMLElement
+
+    expect(root.getAttribute('data-aero-width')).toBe('wide')
+    expect(px(styleOf(root), 'max-width')).toBeGreaterThan(720)
+  })
+})
+
+describe('geometry: a status row carries no separator line', () => {
+  it('lets the right-aligned state separate the rows instead', () => {
+    const { container } = card({ version: '1', id: 'gs1', kind: 'status', title: 'Cek', items: 'Depan:siap|Kontak:gagal' })
+    const rows = [...container.querySelectorAll('[data-aero-row="status"]')]
+
+    expect(rows.length).toBeGreaterThan(0)
+    for (const row of rows) expect(styleOf(row)).not.toContain('border-top')
+  })
+
+  it('keeps the line where rows are equal and need it', () => {
+    const { container } = card({ version: '1', id: 'gs2', kind: 'table', title: 'Toko', columns: 'Toko|Harga', rows: 'A;1|B;2' })
+    const cells = [...container.querySelectorAll('td')]
+
+    expect(cells.length).toBeGreaterThan(0)
+    for (const cell of cells) expect(styleOf(cell)).toContain('border-top')
+  })
+})
+
+describe('geometry: a row you can click is not a button', () => {
+  it('keeps the choice row off the pill radius the buttons use', () => {
+    const { container } = card({ version: '1', id: 'gr1', kind: 'choice', title: 'Pilih', options: 'Satu|Dua' })
+    const rows = [...container.querySelectorAll('[data-aero-row="choice"]')]
+
+    expect(rows.length).toBe(2)
+    for (const row of rows) {
+      const radius = px(styleOf(row), 'border-radius')
+      expect(radius).toBeLessThan(20)
+      expect(radius).not.toBe(999)
+    }
+  })
+})
+
 describe('geometry: interview and quiz keep the same two numbers in their stylesheet', () => {
   const interview = normalizeInterview({ groups: 'Untuk siapa?', g1_options: 'Keluarga|Teman' })
   const quiz = normalizeQuiz({ questions: 'Berapa?', q1_options: 'Satu|Dua', q1_answer: 'A' })

@@ -22,6 +22,12 @@ import { normalizeInterview, normalizeQuiz, InterviewView, QuizView } from './fo
 /** The two geometry decisions locked on 17 Dec: a row is 44px tall, and a button is a full pill. */
 export const ROW_HEIGHT = 44
 export const BUTTON_RADIUS = 999
+/** A row you can click is not a button: it keeps a small corner, so it never reads as one. */
+export const ROW_RADIUS = 10
+/** A one-column card stops at a reading width; the empty space stays outside it. */
+export const READING_MAX = 680
+/** Cards whose content is genuinely two columns keep the wider frame. */
+export const WIDE_MAX = 760
 
 // The SDK consumes plain JS, so pass keys separately just as compiled JSX does.
 function jsx(type, props, identity) {
@@ -52,6 +58,8 @@ export const catalog = Object.freeze({
 const KINDS = new Set(Object.keys(catalog))
 // The kinds that carry the card surface. The rest keep the transparent shell until their own pass lands.
 const SURFACE_KINDS = new Set(['choice', 'status', 'table', 'wizard', 'trace', 'compare', 'form', 'chart', 'interview', 'quiz', 'flow', 'map'])
+/** The two kinds whose content is genuinely two columns: they keep the wider frame. */
+const WIDE_KINDS = new Set(['table', 'compare'])
 
 // Normalize the new data-rich cards into a small typed representation first.
 // Legacy five-kind inputs retain their established caps and behavior.
@@ -767,7 +775,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
   // transparent shell until their own pass lands.
   const cardShell = {
     ...shell,
-    maxWidth: 720,
+    maxWidth: WIDE_KINDS.has(kind) ? WIDE_MAX : READING_MAX,
     padding: 14,
     borderRadius: 20,
     border: '1px solid var(--ui-stroke-secondary, var(--border))',
@@ -783,7 +791,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
     boxSizing: 'border-box',
     minHeight: ROW_HEIGHT,
     padding: '13px 14px',
-    borderRadius: BUTTON_RADIUS,
+    borderRadius: ROW_RADIUS,
     border: '1px solid var(--ui-stroke-secondary, var(--border))',
     background: 'var(--portal-surface-stage, var(--ui-chat-surface-background, transparent))',
     color: 'var(--ui-text-primary, var(--foreground))',
@@ -881,7 +889,8 @@ function Card({ attrs, streaming, sessionId, storage }) {
         key,
         'data-aero-row': 'status',
         'data-tone': row.tone,
-        style: { ...line, display: 'flex', gap: 10, alignItems: 'center', minHeight: ROW_HEIGHT },
+        // No rule between rows: the state on the right already says where one row ends.
+        style: { display: 'flex', gap: 10, alignItems: 'center', minHeight: ROW_HEIGHT, padding: '9px 0' },
         children: [
           stateGlyph(row.tone, 10, 'g'),
           jsx('div', { style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--ui-text-primary, var(--foreground))' }, children: row.label }),
@@ -1047,7 +1056,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
   if (!owner && (kind === 'wizard' || kind === 'form' || kind === 'choice' || kind === 'interview')) children.push(jsx('div', { key: 'owner', role: 'status', children: 'Chat pemilik kartu tidak tersedia. Pengiriman dinonaktifkan.' }))
   if (error) children.push(jsx('div', { key: 'err', role: 'alert', style: { ...muted, marginTop: 8 }, children: error }))
 
-  return jsx('div', { style: SURFACE_KINDS.has(kind) ? cardShell : shell, children })
+  return jsx('div', { 'data-aero-kind': kind, 'data-aero-width': WIDE_KINDS.has(kind) ? 'wide' : 'single', style: SURFACE_KINDS.has(kind) ? cardShell : shell, children })
 }
 
 export default {
