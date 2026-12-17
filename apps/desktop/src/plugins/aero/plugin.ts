@@ -20,8 +20,8 @@ import { createElement, type ReactNode } from 'react'
 import aero from './aero-baseline.mjs'
 import {
   type GalleryGroup,
-  IntelligentUiGallery,
   intelligentUiEnabled,
+  IntelligentUiGallery,
   intelligentUiLangForChoice,
   IntelligentUiSurface
 } from './intelligent-ui-surface'
