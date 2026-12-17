@@ -116,6 +116,24 @@ export function intelligentUiLangForChoice(choice: {
   return lines.join('\n')
 }
 
+/** The library object itself, for the gallery: a program's parse errors are reported
+ *  through `Renderer`'s `onError`, and the report needs a name for each one. */
+let parts: Promise<{ Renderer: ComponentType<Record<string, unknown>>; library: unknown }> | null = null
+
+export function loadGalleryParts() {
+  parts ??= (async () => {
+    const [{ Renderer }, { library }] = await Promise.all([
+      import('@openuidev/react-lang'),
+      import('@openuidev/intelligent-ui-library'),
+      import('./intelligent-ui-font.css')
+    ])
+
+    return { Renderer: Renderer as unknown as ComponentType<Record<string, unknown>>, library }
+  })()
+
+  return parts
+}
+
 export type IntelligentUiSurfaceProps = {
   /** The OpenUI Lang program, from `intelligentUiLangForChoice`. */
   lang: string
@@ -220,6 +238,56 @@ export function galleryPrograms(group: GalleryGroup): Array<{ example: string; c
     .map(program => ({ example: program.example, code: program.code }))
 }
 
+/**
+ * One ported program: drawn inside its own boundary, with the parser's own errors
+ * collected and written into the DOM. A program that will not parse says so by
+ * name instead of leaving an empty box in the picture.
+ */
+function GalleryExample({ name, code }: { name: string; code: string }): ReactNode {
+  const [Renderer, setRenderer] = useState<ComponentType<Record<string, unknown>> | null>(null)
+  const [library, setLibrary] = useState<unknown>(null)
+  const [errors, setErrors] = useState<string[]>([])
+
+  useEffect(() => {
+    let alive = true
+
+    loadGalleryParts().then(next => {
+      if (alive) {
+        setRenderer(() => next.Renderer)
+        setLibrary(next.library)
+      }
+    })
+
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  const onError = (reported: Array<{ message?: string }>) => {
+    const messages = reported.map(entry => entry.message ?? String(entry))
+    setErrors(previous => (previous.join('|') === messages.join('|') ? previous : messages))
+  }
+
+  return createElement(
+    'div',
+    { 'data-aero-intelligent-ui-example': name },
+    errors.length > 0
+      ? createElement(
+          'p',
+          { 'data-aero-intelligent-ui-example-error': name, style: { color: 'crimson', font: '12px ui-monospace, monospace' } },
+          `${name}: ${errors.join(' | ')}`
+        )
+      : null,
+    Renderer && library
+      ? createElement(
+          ExampleBoundary,
+          { name },
+          createElement(Renderer, { response: code, library, onError: onError as never })
+        )
+      : createElement('p', { 'data-aero-intelligent-ui-example-pending': name }, `${name}: memuat...`)
+  )
+}
+
 export type IntelligentUiGalleryProps = {
   /** Which group to draw, or `all`. */
   group: GalleryGroup
@@ -263,11 +331,7 @@ export function IntelligentUiGallery({ group }: IntelligentUiGalleryProps): Reac
     'div',
     { className: 'hermes-intelligent-ui-gallery', 'data-aero-intelligent-ui': 'gallery', 'data-gallery-group': group },
     galleryPrograms(group).map(program =>
-      createElement(
-        'div',
-        { key: program.example, 'data-aero-intelligent-ui-example': program.example },
-        createElement(ExampleBoundary, { name: program.example }, createElement(Renderer, { lang: program.code }))
-      )
+      createElement(GalleryExample, { key: program.example, name: program.example, code: program.code })
     )
   )
 }
