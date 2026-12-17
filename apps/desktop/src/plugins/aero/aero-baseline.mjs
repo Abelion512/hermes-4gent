@@ -57,6 +57,29 @@ export const catalog = Object.freeze({
 })
 const KINDS = new Set(Object.keys(catalog))
 // The kinds that carry the card surface. The rest keep the transparent shell until their own pass lands.
+
+/** Words that count things, and the nouns they count in a card title. */
+const COUNT_WORD = '(?:satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|sepuluh|\\d+)'
+// Any "<count> <thing>" part is a count, not a name: "tiga toko", "satu laptop", "dua layar".
+const COUNTING = new RegExp(`^${COUNT_WORD}\\s+\\S`, 'i')
+
+/**
+ * A heading names the subject. "Tiga toko, satu laptop" describes the shape of the data the rows
+ * already show, so it is never the heading: the counting part becomes a caption under the subject,
+ * and when every part counts something there is no heading at all. The card never invents a name.
+ */
+export function titleParts(raw, max) {
+  const title = typeof raw === 'string' ? raw.trim().slice(0, max) : ''
+  if (!title) return { subject: '', count: '' }
+
+  const parts = title.split(/\s*[,·—]\s*/).filter(Boolean)
+  const counted = parts.filter(part => COUNTING.test(part))
+  const named = parts.filter(part => !COUNTING.test(part))
+
+  if (!counted.length) return { subject: title, count: '' }
+  return { subject: named.join(', '), count: counted.join(', ') }
+}
+
 const SURFACE_KINDS = new Set(['choice', 'status', 'table', 'wizard', 'trace', 'compare', 'form', 'chart', 'interview', 'quiz', 'flow', 'map'])
 /** The two kinds whose content is genuinely two columns: they keep the wider frame. */
 const WIDE_KINDS = new Set(['table', 'compare'])
@@ -745,6 +768,8 @@ function Card({ attrs, streaming, sessionId, storage }) {
   const kind = rawKind || 'wizard'
   // No invented title: a card without one simply has none.
   const title = clip(attrs.title, TITLE_MAX)
+  // The heading is the subject; a count is a caption under it, never the heading itself.
+  const { subject, count } = titleParts(attrs.title, TITLE_MAX)
 
   const shell = {
     maxWidth: 760,
@@ -826,7 +851,8 @@ function Card({ attrs, streaming, sessionId, storage }) {
       key: 'head',
       style: { display: 'flex', gap: 10, alignItems: 'baseline', flexWrap: 'wrap' },
       children: [
-        jsx('div', { style: { fontSize: 17, fontWeight: 650 }, children: title }),
+        subject ? jsx('div', { 'data-aero-title': '', style: { fontSize: 17, fontWeight: 650 }, children: subject }) : null,
+        count ? jsx('div', { 'data-aero-count': '', style: { ...muted, fontSize: 12 }, children: count }) : null,
       ],
     })
   )

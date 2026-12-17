@@ -45,7 +45,7 @@ const KINDS: Array<[string, Record<string, string>]> = [
   ['trace', { kind: 'trace', title: 'Kenapa', steps: 'Satu|Dua' }],
   ['flow', { kind: 'flow', title: 'Alur', nodes: 'Kumpulkan|Olah|Kirim', details: 'a|b|c' }],
   ['chart', { kind: 'chart', title: 'Harian', labels: 'Senin|Selasa', values: '12|4', unit: 'pesanan' }],
-  ['map', { kind: 'map', title: 'Toko', places: 'A|B', coords: '-7.25,112.75|-7.26,112.76' }],
+  ['map', { kind: 'map', title: 'Toko', places: 'Kantor;1.2;110.3|Rumah;1.4;110.5' }],
   ['empty', { kind: 'empty', title: 'Kosong' }]
 ]
 
@@ -171,5 +171,50 @@ describe('geometry: interview and quiz keep the same two numbers in their styles
     expect(option).toContain('min-height:44px')
     expect(next).toContain('min-height:44px')
     expect(next).toContain('border-radius:999px')
+  })
+})
+
+describe('titles: a heading names the subject, never the count', () => {
+  it('keeps a named subject as the heading, with no count caption', () => {
+    const { container } = card({ version: '1', id: 't1', kind: 'table', title: 'MacBook Air M1', columns: 'Toko|Harga (Rp)', rows: 'Plaza IT;8.450.000|Era Blue;8.900.000' })
+    const heading = container.querySelector('[data-aero-title]')
+
+    expect(heading?.textContent).toBe('MacBook Air M1')
+    expect(container.querySelector('[data-aero-count]')).toBeNull()
+  })
+
+  // Kinds that draw a card head keep the name in the heading; the two that speak in prose (map
+  // without a card frame, empty) only have to carry the name, not promote it.
+  const WITH_HEAD = KINDS.filter(([kind]) => !['map', 'empty'].includes(kind))
+
+  it.each(WITH_HEAD)('%s keeps a named title as written', (_name, attrs) => {
+    const { container } = card({ version: '1', id: 't2', ...attrs, title: 'MacBook Air M1' })
+
+    expect(container.querySelector('[data-aero-title]')?.textContent).toBe('MacBook Air M1')
+  })
+
+  // 'empty' is the card that has no data at all: it says so in prose and never prints a title.
+  const WITH_TEXT = KINDS.filter(([kind]) => kind !== 'empty')
+
+  it.each(WITH_TEXT)('%s carries the name it was given', (_name, attrs) => {
+    const { container } = card({ version: '1', id: 't2b', ...attrs, title: 'MacBook Air M1' })
+
+    expect(container.textContent).toContain('MacBook Air M1')
+  })
+
+  it('moves a counting phrase out of the heading', () => {
+    const { container } = card({ version: '1', id: 't3', kind: 'table', title: 'Tiga toko, satu laptop', columns: 'Toko|Harga (Rp)', rows: 'Plaza IT;8.450.000|Era Blue;8.900.000' })
+
+    expect(container.querySelector('[data-aero-title]')).toBeNull()
+    expect(container.querySelector('[data-aero-count]')?.textContent).toContain('Tiga toko')
+  })
+
+  it('never lets a count read as the heading of any kind', () => {
+    for (const [, attrs] of KINDS) {
+      const { container } = card({ version: '1', id: 't4', ...attrs, title: 'Dua toko, satu laptop' })
+      const heading = container.querySelector('[data-aero-title]')
+
+      expect(heading?.textContent ?? '').not.toMatch(/dua toko|satu laptop/i)
+    }
   })
 })
