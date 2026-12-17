@@ -333,7 +333,21 @@ test('the selected option reads against its surface in every theme', async ({}, 
             selectedL: Number(luminance(selectedRgb).toFixed(4)),
             unselectedL: Number(luminance(unselectedRgb).toFixed(4)),
             selectedVsSurface: Number(Math.abs(luminance(selectedRgb) - luminance(surfaceRgb)).toFixed(4)),
-            selectedVsUnselected: Number(Math.abs(luminance(selectedRgb) - luminance(unselectedRgb)).toFixed(4))
+            selectedVsUnselected: Number(Math.abs(luminance(selectedRgb) - luminance(unselectedRgb)).toFixed(4)),
+            // WCAG contrast ratio, (lighter + 0.05) / (darker + 0.05): the same step in
+            // relative luminance reads very differently on a dark and a dim surface.
+            contrastSelectedVsSurface: Number(
+              (
+                (Math.max(luminance(selectedRgb), luminance(surfaceRgb)) + 0.05) /
+                (Math.min(luminance(selectedRgb), luminance(surfaceRgb)) + 0.05)
+              ).toFixed(3)
+            ),
+            contrastSelectedVsUnselected: Number(
+              (
+                (Math.max(luminance(selectedRgb), luminance(unselectedRgb)) + 0.05) /
+                (Math.min(luminance(selectedRgb), luminance(unselectedRgb)) + 0.05)
+              ).toFixed(3)
+            )
           }
         })
 
