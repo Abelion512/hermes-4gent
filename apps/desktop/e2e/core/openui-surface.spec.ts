@@ -1,15 +1,15 @@
 /**
- * The OpenUI path in the running app: the flag turned on at runtime, one choice
- * answer drawn by the real OpenUI library, photographed at desktop and phone
- * width, plus the selected state.
+ * The OpenUI path in the running app: one choice answer drawn by the real
+ * OpenUI library, photographed at desktop and phone width, plus the selected
+ * state and the distance from the card to the message's action row.
  *
- * The flag is read from localStorage when the plugin registers, so it is set
- * before the page loads and this lane needs no rebuild with VITE_AERO_OPENUI.
- * The renderer itself is a chunk of its own: an option card that draws is what
- * proves the chunk arrived and OpenUI drew it.
+ * The path is on by default, so this spec sets nothing: what it photographs is
+ * what a person sees. It also measures the surface box against the message
+ * footer box, so "the action row sits under the card, it does not overlap it"
+ * is a number in the log instead of a reading of the picture.
  */
 
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { expect, test } from '@playwright/test'
@@ -34,8 +34,6 @@ test('the openui path draws its card in the running app', async ({}, testInfo) =
     mkdirSync(out, { recursive: true })
 
     const context = await browser.newContext({ colorScheme: 'dark', viewport: { width: 1440, height: 900 } })
-    // The flag is read when the plugin registers, before the first render.
-    await context.addInitScript(() => window.localStorage.setItem('hermes.aero.openui', '1'))
     const page = await context.newPage()
 
     try {
@@ -58,6 +56,48 @@ test('the openui path draws its card in the running app', async ({}, testInfo) =
         page.locator('[data-aero-openui="surface"] .openui-option-card--selected').last(),
         'the picked option reads as selected'
       ).toBeVisible({ timeout: 60_000 })
+
+      // The message's action row is the row that carries the time and the icons.
+      const actions = page.locator('.aui-message-actions-desktop').last()
+      await expect(actions).toBeVisible({ timeout: 60_000 })
+
+      const boxes = await page.evaluate(() => {
+        const surfaceEl = [...document.querySelectorAll('[data-aero-openui="surface"]')].at(-1) as HTMLElement
+        const actionsEl = [...document.querySelectorAll('.aui-message-actions-desktop')].at(-1) as HTMLElement
+        const selected = surfaceEl.querySelector('.openui-option-card--selected') as HTMLElement | null
+        const pick = (el: Element) => {
+          const box = el.getBoundingClientRect()
+          const style = getComputedStyle(el)
+          return {
+            top: Math.round(box.top),
+            bottom: Math.round(box.bottom),
+            left: Math.round(box.left),
+            right: Math.round(box.right),
+            background: style.backgroundColor,
+            border: style.borderTopWidth,
+            radius: style.borderTopLeftRadius
+          }
+        }
+        return {
+          surface: pick(surfaceEl),
+          selected: selected ? pick(selected) : null,
+          actions: pick(actionsEl)
+        }
+      })
+
+      const gap = boxes.actions.top - boxes.surface.bottom
+      const line = `openui geometry: surface=${JSON.stringify(boxes.surface)} selected=${JSON.stringify(boxes.selected)} actions=${JSON.stringify(boxes.actions)} gap=${gap}`
+      // eslint-disable-next-line no-console -- the job log is where these numbers are read
+      console.log(line)
+      writeFileSync(join(out, 'openui-geometry.txt'), `${line}\n`)
+
+      // The action row follows the card in the flow; it must not sit on top of it.
+      expect(gap, 'the action row starts at or below the card, never on top of it').toBeGreaterThanOrEqual(0)
+      expect(boxes.selected, 'the selected option is painted with a fill').not.toBeNull()
+      expect(boxes.selected!.background, 'the selected option carries a fill, not the page background').not.toBe(
+        'rgba(0, 0, 0, 0)'
+      )
+
       await page.screenshot({ path: join(out, 'openui-desktop-selected.png'), fullPage: true })
 
       await page.setViewportSize({ width: 390, height: 844 })

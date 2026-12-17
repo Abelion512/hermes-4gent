@@ -12,10 +12,10 @@ import { OPENUI_FLAG_KEY, openuiEnabled } from './openui-surface'
 import plugin from './plugin'
 
 /**
- * The flag is the whole contract: off means the directive is not registered and
- * the renderer is never fetched; on means OpenUI draws the card. The OpenUI
- * packages are stubbed here so the flag tests run without them installed and
- * can count whether anything reached for them.
+ * The switch is the whole contract: on (the default) means the directive is
+ * registered and OpenUI draws the card; off means neither. The OpenUI packages
+ * are stubbed here so these tests run without them installed and can count
+ * whether anything reached for them.
  */
 const loaded = vi.hoisted(() => ({ renderer: 0, library: 0 }))
 
@@ -52,29 +52,31 @@ const directives = (): TranscriptDirectiveContribution[] =>
 
 const directive = (name: string) => directives().find(candidate => candidate.name === name)
 
-describe('openui flag', () => {
-  it('is off until someone asks for it', () => {
-    expect(openuiEnabled()).toBe(false)
+describe('openui switch', () => {
+  it('is on by default, so the path renders in the product', () => {
+    expect(openuiEnabled()).toBe(true)
   })
 
-  it('reads the flag key, and an explicit off beats the build default', () => {
-    localStorage.setItem(OPENUI_FLAG_KEY, '1')
-    expect(openuiEnabled()).toBe(true)
-
+  it('reads the switch key, and an explicit off wins', () => {
     localStorage.setItem(OPENUI_FLAG_KEY, '0')
     expect(openuiEnabled()).toBe(false)
+
+    localStorage.setItem(OPENUI_FLAG_KEY, '1')
+    expect(openuiEnabled()).toBe(true)
   })
 })
 
 describe('the openui directive', () => {
-  it('is not registered while the flag is off', () => {
+  it('is not registered when the switch is off', () => {
+    localStorage.setItem(OPENUI_FLAG_KEY, '0')
     mount()
 
     expect(directive('openui')).toBeUndefined()
     expect(directives().map(candidate => candidate.name)).toContain('ui')
   })
 
-  it('never reaches for the renderer while the flag is off', () => {
+  it('never reaches for the renderer when the switch is off', () => {
+    localStorage.setItem(OPENUI_FLAG_KEY, '0')
     const before = loaded.renderer
 
     mount()
@@ -82,8 +84,7 @@ describe('the openui directive', () => {
     expect(loaded.renderer).toBe(before)
   })
 
-  it('draws the card through OpenUI when the flag is on', async () => {
-    localStorage.setItem(OPENUI_FLAG_KEY, '1')
+  it('draws the card through OpenUI with nothing set', async () => {
     mount()
 
     const renderDirective = directive('openui')?.render
@@ -135,7 +136,7 @@ describe('the openui directive', () => {
   })
 })
 
-describe('the flag-off path keeps OpenUI out of the module graph', () => {
+describe('the switched-off path keeps OpenUI out of the module graph', () => {
   const sources = ['./openui-surface.tsx', './openui-lang.ts'].map(path => ({
     path,
     source: readFileSync(new URL(path, import.meta.url), 'utf8')
