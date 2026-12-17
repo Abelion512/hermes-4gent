@@ -339,20 +339,18 @@ test('the two selected-marker looks, in every skin the owner asked for', async (
           const picked = page.locator('[data-aero-openui="surface"] .openui-option-card--selected').last()
           await expect(picked).toBeVisible({ timeout: 30_000 })
 
-          // Settle on two equal readings rather than on a threshold: the card transitions
-          // its background over 160ms and an early read is the transparent start of it.
+          // C marks a pick with weight and ink, so what settles is the label's weight:
+          // there is no fill to wait for.
           await expect
             .poll(
-              async () => {
-                const [first, second] = await Promise.all([
-                  picked.evaluate(el => getComputedStyle(el).backgroundColor),
-                  picked.evaluate(el => getComputedStyle(el).backgroundColor)
-                ])
-                return first === second ? first : null
-              },
-              { message: `the selected fill settles for ${variant.label} in ${shot.skin}`, timeout: 15_000 }
+              async () =>
+                picked.evaluate(el => {
+                  const label = el.querySelector('.openui-option-card__title') as HTMLElement | null
+                  return label ? getComputedStyle(label).fontWeight : ''
+                }),
+              { message: `the chosen weight settles for ${variant.label} in ${shot.skin}`, timeout: 15_000 }
             )
-            .not.toBeNull()
+            .toBe('600')
 
           const measure = () =>
             page.evaluate(() => {
