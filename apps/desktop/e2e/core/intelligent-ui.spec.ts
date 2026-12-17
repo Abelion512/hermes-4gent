@@ -46,9 +46,13 @@ test('the intelligent-ui package draws its card in the running app', async ({}, 
     const notes: string[] = []
 
     for (const shot of SHOTS) {
+      // The dark desktop pass is recorded: it is the clip the owner watches, so the
+      // card is drawn and an option clicked inside it rather than photographed still.
+      const recorded = shot.mode === 'dark' && shot.viewport === 'desktop'
       const context = await browser.newContext({
         colorScheme: shot.mode,
-        viewport: shot.viewport === 'desktop' ? { width: 1440, height: 900 } : { width: 390, height: 844 }
+        viewport: shot.viewport === 'desktop' ? { width: 1440, height: 900 } : { width: 390, height: 844 },
+        ...(recorded ? { recordVideo: { dir: join(out, 'video'), size: { width: 1280, height: 720 } } } : {})
       })
       await context.addInitScript(
         ([libraryKey, modeKey, mode]) => {
@@ -102,6 +106,13 @@ test('the intelligent-ui package draws its card in the running app', async ({}, 
         expect(measured?.text ?? '', 'the card carries its three options').toContain('Keluarga')
         expect(measured?.text ?? '').toContain('Date')
 
+        if (recorded) {
+          // Click an option while the video is running: a clip of a card nobody touches
+          // does not show that the library's Pressable rows respond.
+          await surface.getByText('Nongkrong bareng temen', { exact: false }).first().click()
+          await page.waitForTimeout(1200)
+        }
+
         await page.screenshot({
           path: join(out, `intelligent-ui-${shot.viewport}-${shot.mode}.png`),
           fullPage: true
@@ -115,5 +126,93 @@ test('the intelligent-ui package draws its card in the running app', async ({}, 
     }
 
     writeFileSync(join(out, 'intelligent-ui-measured.txt'), `${notes.join('\n')}\n`)
+  })
+})
+
+/**
+ * Eight cards in one session, then a theme switch with a ninth: the numbers the
+ * owner asked for. A render time that climbs card after card, or heap that only
+ * grows, is a finding and goes in the report rather than being smoothed over.
+ */
+test('the chat layer holds under eight cards and a theme switch', async ({}, testInfo) => {
+  test.setTimeout(900_000)
+
+  await withWebapp('aero-intelligent-ui-stress', async (sandbox, provider, browser) => {
+    provider.script(MARKER, [{ text: ['Ini kartunya.', `\n${DIRECTIVE}\n`] }])
+
+    const out = OUT(testInfo.outputPath())
+    mkdirSync(out, { recursive: true })
+
+    const context = await browser.newContext({
+      colorScheme: 'dark',
+      viewport: { width: 1440, height: 900 },
+      recordVideo: { dir: join(out, 'video'), size: { width: 1280, height: 720 } }
+    })
+    await context.addInitScript(
+      ([libraryKey, modeKey]) => {
+        window.localStorage.setItem(libraryKey!, 'intelligent-ui')
+        window.localStorage.setItem(modeKey!, 'dark')
+      },
+      [LIBRARY_KEY, MODE_KEY] as [string, string]
+    )
+    const page = await context.newPage()
+
+    const heap = () =>
+      page.evaluate(() => {
+        const memory = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory
+        return memory ? memory.usedJSHeapSize : null
+      })
+
+    const renderMs: number[] = []
+    const CARD_COUNT = 8
+
+    try {
+      await page.goto(webappLaunchLink(sandbox))
+      await expect(composer(page)).toBeVisible({ timeout: 120_000 })
+
+      const before = await heap()
+
+      for (let index = 0; index < CARD_COUNT; index += 1) {
+        const started = Date.now()
+        await send(page, `${MARKER} kartu ${index + 1}`)
+        await expect(
+          page.locator('[data-aero-intelligent-ui="surface"]').nth(index),
+          `card ${index + 1} of ${CARD_COUNT} rendered`
+        ).toBeVisible({ timeout: 120_000 })
+        renderMs.push(Date.now() - started)
+      }
+
+      const after = await heap()
+
+      // A theme switch mid-session, with a card drawn after it: the layer must keep
+      // drawing once the app's own skin changes underneath it.
+      await send(page, '/skin paper')
+      await page.waitForTimeout(2000)
+      const switchStarted = Date.now()
+      await send(page, `${MARKER} setelah ganti tema`)
+      await expect(
+        page.locator('[data-aero-intelligent-ui="surface"]').nth(CARD_COUNT),
+        'the card after the theme switch rendered'
+      ).toBeVisible({ timeout: 120_000 })
+      const afterSwitchMs = Date.now() - switchStarted
+
+      const measured = {
+        cards: CARD_COUNT,
+        renderMs,
+        firstMs: renderMs[0],
+        lastMs: renderMs.at(-1),
+        driftMs: (renderMs.at(-1) ?? 0) - (renderMs[0] ?? 0),
+        heapBefore: before,
+        heapAfter: after,
+        heapDelta: before !== null && after !== null ? after - before : null,
+        afterSwitchMs
+      }
+      writeFileSync(join(out, 'intelligent-ui-stress.txt'), `${JSON.stringify(measured, null, 2)}\n`)
+
+      expect(renderMs, 'every card rendered').toHaveLength(CARD_COUNT)
+      expect(afterSwitchMs, 'a card still renders after the theme switch').toBeLessThan(120_000)
+    } finally {
+      await context.close()
+    }
   })
 })

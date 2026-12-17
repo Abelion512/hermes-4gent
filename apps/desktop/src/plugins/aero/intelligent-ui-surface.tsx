@@ -14,10 +14,10 @@
 import { type ComponentType, createElement, type ReactNode, useEffect, useState } from 'react'
 
 /**
- * The switch. Off unless `localStorage['hermes.aero.openui.library'] =
- * 'intelligent-ui'` (or `VITE_AERO_INTELLIGENT_UI=1`). Off by default: the
- * react-ui path stays the one the product draws, and this is the spike that
- * proves the package renders inside the app.
+ * The switch. The chat answer layer draws through this library by default; the
+ * key is a kill switch, not an opt-in: `localStorage['hermes.aero.openui.library']
+ * = '0'` (or `VITE_AERO_INTELLIGENT_UI=0`) stops it in a running app without a
+ * rebuild. Any other value, including an unreadable store, leaves it on.
  */
 export const INTELLIGENT_UI_FLAG_KEY = 'hermes.aero.openui.library'
 
@@ -26,14 +26,15 @@ export const INTELLIGENT_UI_MODE_KEY = 'hermes.aero.openui.mode'
 
 export function intelligentUiEnabled(): boolean {
   try {
-    if (globalThis.localStorage?.getItem(INTELLIGENT_UI_FLAG_KEY) === 'intelligent-ui') {
-      return true
+    const stored = globalThis.localStorage?.getItem(INTELLIGENT_UI_FLAG_KEY)
+    if (stored === '0' || stored === 'false') {
+      return false
     }
   } catch {
-    // Blocked storage is not an opt-in.
+    // Blocked storage is not a request to stop drawing the chat layer.
   }
 
-  return import.meta.env?.VITE_AERO_INTELLIGENT_UI === '1'
+  return import.meta.env?.VITE_AERO_INTELLIGENT_UI !== '0'
 }
 
 /**
