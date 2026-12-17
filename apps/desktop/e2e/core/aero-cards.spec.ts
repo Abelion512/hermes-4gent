@@ -178,3 +178,93 @@ test('every Aero card draws 44px rows and pill buttons, in the running app', asy
     }
   })
 })
+
+/** The cards a phone actually shows first, measured in a phone viewport rather than a desktop one. */
+const MOBILE_KINDS = ['choice', 'status', 'table']
+
+test('the same cards hold on a phone viewport', async ({}, testInfo) => {
+  test.setTimeout(900_000)
+
+  await withWebapp('aero-cards-mobile', async (sandbox, provider, browser) => {
+    for (const card of CARDS) {
+      provider.script(card.marker, [{ text: ['Ini kartunya.', `\n${card.directive}\n`] }])
+    }
+
+    const out = OUT(testInfo.outputPath())
+    mkdirSync(out, { recursive: true })
+
+    const phone = { width: 390, height: 844 }
+    const context = await browser.newContext({
+      colorScheme: 'dark',
+      viewport: phone,
+      deviceScaleFactor: 2,
+      hasTouch: true,
+      isMobile: true
+    })
+    const page = await context.newPage()
+
+    try {
+      await page.goto(webappLaunchLink(sandbox))
+      await expect(composer(page)).toBeVisible({ timeout: 120_000 })
+
+      const report: string[] = []
+
+      for (const card of CARDS.filter(entry => MOBILE_KINDS.includes(entry.kind))) {
+        await send(page, `${card.marker} tampilkan kartu`)
+
+        const root = page.locator(`[data-aero-kind="${card.kind}"]`).last()
+        await expect(root, `the ${card.kind} card rendered on a phone`).toBeVisible({ timeout: 120_000 })
+
+        const measured = await root.evaluate((element) => {
+          const rows = [...element.querySelectorAll('[data-aero-row]')].map((row) => ({
+            hook: row.getAttribute('data-aero-row') ?? '',
+            height: Math.round(row.getBoundingClientRect().height)
+          }))
+          const buttons = [...element.querySelectorAll('button')]
+            .filter((button) => !button.hasAttribute('data-aero-row'))
+            .map((button) => ({
+              label: (button.textContent ?? '').trim().slice(0, 24),
+              height: Math.round(button.getBoundingClientRect().height),
+              radius: getComputedStyle(button).borderRadius
+            }))
+          const box = element.getBoundingClientRect()
+
+          // A row that is wider than the card, or a card wider than the screen, is a finding, not a detail.
+          return {
+            rows,
+            buttons,
+            width: Math.round(box.width),
+            right: Math.round(box.right),
+            overflow: element.scrollWidth - element.clientWidth
+          }
+        })
+
+        for (const row of measured.rows) {
+          expect(row.height, `${card.kind} row ${row.hook} is 44px on a phone`).toBe(44)
+        }
+
+        for (const button of measured.buttons) {
+          expect(button.height, `${card.kind} button "${button.label}" is 44px on a phone`).toBe(44)
+          expect(button.radius, `${card.kind} button "${button.label}" is a pill on a phone`).toBe('999px')
+        }
+
+        expect(measured.overflow, `${card.kind} does not overflow its card on a phone`).toBeLessThanOrEqual(0)
+        expect(measured.right, `${card.kind} stays inside the phone viewport`).toBeLessThanOrEqual(phone.width)
+
+        await root.screenshot({ path: join(out, `aero-${card.kind}-phone.png`) })
+
+        report.push(
+          `${card.kind} @phone: width=${measured.width} right=${measured.right} overflow=${measured.overflow} ` +
+            `rows=${measured.rows.length} rowHeights=[${[...new Set(measured.rows.map((row) => row.height))].join(',')}] ` +
+            `radii=[${[...new Set(measured.buttons.map((button) => button.radius))].join(',')}]`
+        )
+      }
+
+      const summary = report.join('\n')
+      writeFileSync(join(out, 'aero-geometry-phone.txt'), `${summary}\n`)
+      console.log(`AERO GEOMETRY PHONE >>>\n${summary}`)
+    } finally {
+      await context.close()
+    }
+  })
+})
