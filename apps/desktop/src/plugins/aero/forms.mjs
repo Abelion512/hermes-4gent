@@ -155,7 +155,9 @@ export function QuizView({ model, title }) {
       const state = !answered ? 'idle' : oi === q.answer ? 'correct' : oi === chosen ? 'wrong' : 'idle'
       const tone = state === 'correct' ? 'ok' : state === 'wrong' ? 'fail' : 'wait'
       return h('button', {
-        key: oi, type: 'button', className: 'aero-quiz-opt', 'data-state': state, 'data-tone': tone, disabled: answered, 'aria-pressed': chosen === oi,
+        // A quiz option is a selectable row, not a button: it keeps the row's corner and is
+        // measured as a row.
+        key: oi, type: 'button', 'data-aero-row': 'quiz-option', className: 'aero-quiz-opt', 'data-state': state, 'data-tone': tone, disabled: answered, 'aria-pressed': chosen === oi,
         onClick: () => setPicks(p => { const next = p.slice(); next[index] = oi; return next }),
       }, h('span', { className: 'aero-tone', 'data-tone-marker': '', 'aria-hidden': 'true' }), h('span', { className: 'aero-quiz-badge' }, 'ABCD'[oi]), h('span', null, o),
       state === 'correct' ? h('span', { className: 'aero-quiz-tag' }, 'Jawaban benar') : state === 'wrong' ? h('span', { className: 'aero-quiz-tag' }, 'Pilihanmu') : null)

@@ -1900,8 +1900,8 @@ are part of the contract, not a licence to generalise one rule over another.
 - **Borderless is the base for containers, cards, list rows and answer blocks.** No card
   frame, no line between list rows, no divider between answers. Group with space.
 - **A table is not a container.** It is data, and data keeps its own structure: a hairline
-  under the head always, and a separator between body rows when there are more than three
-  rows. Never a second line directly under the head.
+  under the head always, and a separator between body rows whenever there is more than one
+  row. Never a second line directly under the head.
 - **A chosen option is weight and ink.** No tick, no checkbox, single- and multi-select
   alike: the click already says which row is chosen, and a mark repeats it.
 - **An action is words.** No icon, no arrow, no outline, no fill, no pill: `Button`

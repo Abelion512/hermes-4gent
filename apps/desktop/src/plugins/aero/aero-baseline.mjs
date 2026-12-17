@@ -529,7 +529,9 @@ function renderTable(p) {
           // A table is data, so it keeps its own structure: the head line always, and a separator
           // between body rows only when there are more than three of them. Never a second line
           // directly under the head.
-          borderTop: rowIndex > 0 && model.rows.length > 3 ? '1px solid var(--ui-stroke-secondary, var(--border))' : 0,
+          // A table is data, so it keeps its own structure: a hairline under the head, and a
+          // separator between body rows whenever there is more than one row.
+          borderTop: rowIndex > 0 ? '1px solid var(--ui-stroke-secondary, var(--border))' : 0,
           padding: `9px ${cellIndex === columns - 1 ? 16 : 8}px 9px ${cellIndex === 0 ? 16 : 0}px`,
           height: ROW_HEIGHT,
           textAlign: numeric[cellIndex] ? 'right' : 'left',
@@ -1007,7 +1009,8 @@ function Card({ attrs, streaming, sessionId, storage }) {
           children: [
             jsx('span', { key: 'n', children: ci === 0 ? 'A' : 'B' }),
             ci === pick
-              ? jsx('span', { key: 'p', style: { padding: '2px 8px', borderRadius: 999, border: '1px solid var(--ui-text-primary, currentColor)', color: 'var(--ui-text-primary, var(--foreground))', fontSize: 11, fontWeight: 600 }, children: 'dipilih' })
+              // A pick is weight and ink, like a chosen row: no chip, no radius, no outline.
+              ? jsx('span', { key: 'p', style: { color: 'var(--ui-text-primary, var(--foreground))', fontSize: 12, fontWeight: 600 }, children: 'dipilih' })
               : null,
           ],
         })
