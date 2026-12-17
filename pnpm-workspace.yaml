@@ -66,6 +66,12 @@ peerDependencyRules:
     zustand: '5'
 
 overrides:
+  # @openuidev/react-headless 0.20.6 pins @ag-ui/core 0.0.53 exactly, and every
+  # 0.0.x release of @ag-ui/core depends on zod ^3.22.4. zod has no patched 3.x:
+  # GHSA-mrhx-c7xc-m3w5 (high) is fixed only in 4.6.6, and @ag-ui/core calls
+  # z.nativeEnum, which zod 4 removed. So the vulnerable package can only be
+  # removed by taking @ag-ui/core itself to the 1.x line, which dropped zod.
+  '@ag-ui/core': 1.0.5
   # Dependabot #120/#121/#122: node-semver ReDoS (GHSA-rfgr-cjwv-66j6). Patch bumps inside
   # each major, so nothing else about a consumer's range changes.
   'semver@5': 5.7.3
