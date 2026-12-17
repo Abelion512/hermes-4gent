@@ -19,6 +19,10 @@ import { useEffect, useRef, useState, useId } from 'react'
 import { TRANSCRIPT_DIRECTIVE_AREA, host, haptic } from '@hermes/plugin-sdk'
 import { normalizeInterview, normalizeQuiz, InterviewView, QuizView } from './forms.mjs'
 
+/** The two geometry decisions locked on 17 Dec: a row is 44px tall, and a button is a full pill. */
+export const ROW_HEIGHT = 44
+export const BUTTON_RADIUS = 999
+
 // The SDK consumes plain JS, so pass keys separately just as compiled JSX does.
 function jsx(type, props, identity) {
   const { key, ...rest } = props
@@ -319,6 +323,7 @@ function renderChoice(p) {
       const picked = selection.includes(index)
       return jsxs('label', {
         key: index,
+        'data-aero-row': 'choice',
         'data-tone': picked ? 'ok' : 'wait',
         style: {
           ...optionRow,
@@ -364,10 +369,11 @@ function renderChoice(p) {
   children.push(jsxs('label', { key: 'note', style: { display: 'block', marginTop: 12 }, children: [
     jsx('span', { style: muted, children: 'Tambah catatan (opsional)' }),
     jsx('input', {
+      'data-aero-row': 'note',
       type: 'text', maxLength: 80, autoComplete: 'off', value: note,
       onChange: e => setNote(e.target.value.slice(0, 80)),
       style: {
-        display: 'block', width: '100%', boxSizing: 'border-box', minHeight: 48, marginTop: 6,
+        display: 'block', width: '100%', boxSizing: 'border-box', minHeight: ROW_HEIGHT, marginTop: 6,
         padding: '11px 14px', color: 'inherit', background: 'var(--portal-surface-stage, transparent)', font: 'inherit',
         fontSize: 15, border: '1px solid var(--ui-stroke-secondary, var(--border))', borderRadius: 12,
       },
@@ -379,7 +385,7 @@ function renderChoice(p) {
     type: 'button',
     disabled: blocked,
     style: {
-      marginTop: 12, minHeight: 48, padding: '11px 16px', borderRadius: 12, font: 'inherit', fontSize: 14, fontWeight: 600,
+      marginTop: 12, minHeight: ROW_HEIGHT, padding: '11px 16px', borderRadius: BUTTON_RADIUS, font: 'inherit', fontSize: 14, fontWeight: 600,
       border: '1px solid transparent',
       background: 'var(--portal-composer-cta-fill, var(--ui-text-primary))',
       opacity: blocked ? 0.4 : 1,
@@ -414,7 +420,7 @@ function renderFlow(p) {
     children.push(jsx('style', { key: 'flow-layout', children: '@container (max-width:520px){.aero-flow{flex-direction:column}.aero-flow>li{flex:none!important;flex-direction:column}.aero-flow>li>button{width:100%}.aero-flow>li>span{transform:rotate(90deg)}}' }))
     children.push(jsx('ol', { key: 'flow', className: 'aero-flow', 'aria-label': 'Alur', style: { listStyle: 'none', margin: '10px 0', padding: 0, display: 'flex', flexWrap: 'nowrap', gap: 8 },
       children: model.nodes.map((label, index) => jsxs('li', { key: index, style: { display: 'flex', alignItems: 'center', gap: 8, flex: '1 1 0', minWidth: 0 }, children: [
-        jsx('button', { type: 'button', 'aria-pressed': stage === index, onClick: () => setStage(index), style: { ...button, flex: 1, minWidth: 0, minHeight: 64, background: stage === index ? 'var(--portal-surface-row-hover, var(--ui-stroke-secondary))' : 'transparent', borderColor: stage === index ? 'var(--ui-text-primary, currentColor)' : 'var(--ui-stroke-secondary, var(--border))' }, children: `${index + 1}. ${label}` }),
+        jsx('button', { type: 'button', 'data-aero-row': 'flow', 'aria-pressed': stage === index, onClick: () => setStage(index), style: { ...button, flex: 1, minWidth: 0, minHeight: ROW_HEIGHT, background: stage === index ? 'var(--portal-surface-row-hover, var(--ui-stroke-secondary))' : 'transparent', borderColor: stage === index ? 'var(--ui-text-primary, currentColor)' : 'var(--ui-stroke-secondary, var(--border))' }, children: `${index + 1}. ${label}` }),
         index < model.nodes.length - 1 ? jsx('span', { 'aria-hidden': true, children: '→' }) : null,
       ] })),
     }))
@@ -459,7 +465,7 @@ function renderTable(p) {
   // column whose every cell is a number is right-aligned.
   const numeric = model.columns.map((_, index) => model.rows.every((row) => /^[0-9][0-9.,  ]*$/.test(row[index])))
   const widths = columns === 1 ? ['100%'] : ['38%', ...Array.from({ length: columns - 1 }, () => `${(62 / (columns - 1)).toFixed(4)}%`)]
-  const head = { padding: '9px 8px 9px 16px', borderBottom: '1px solid var(--ui-stroke-secondary, var(--border))', textAlign: 'left', fontWeight: 600, whiteSpace: 'nowrap', height: 40, fontSize: 13, color: 'var(--ui-text-primary, var(--foreground))' }
+  const head = { padding: '9px 8px 9px 16px', borderBottom: '1px solid var(--ui-stroke-secondary, var(--border))', textAlign: 'left', fontWeight: 600, whiteSpace: 'nowrap', height: ROW_HEIGHT, fontSize: 13, color: 'var(--ui-text-primary, var(--foreground))' }
   // The cheapest row is marked in words, so the answer is visible without comparing every number.
   const priceCol = model.columns.findIndex((column) => /harga|biaya|tarif|price|cost/i.test(column))
   // A price is only a price when the cell holds one: digits, optionally grouped with dots and an
@@ -488,14 +494,15 @@ function renderTable(p) {
     jsx('thead', { children: jsxs('tr', { children: model.columns.map((column, index) => jsx('th', { key: index, scope: 'col', style: { ...head, textAlign: numeric[index] ? 'right' : 'left' }, children: column })) }) }),
     jsx('tbody', { children: model.rows.map((row, rowIndex) => jsxs('tr', {
       key: rowIndex,
+      'data-aero-row': 'table',
       'data-tone': rowIndex === best ? 'ok' : undefined,
-      style: rowIndex === best ? { background: 'var(--portal-surface-row-hover, transparent)' } : undefined,
+      style: { height: ROW_HEIGHT, ...(rowIndex === best ? { background: 'var(--portal-surface-row-hover, transparent)' } : {}) },
       children: row.map((cell, cellIndex) => jsx('td', {
         key: cellIndex,
         style: {
           borderTop: '1px solid var(--ui-stroke-secondary, var(--border))',
           padding: `9px ${cellIndex === columns - 1 ? 16 : 8}px 9px ${cellIndex === 0 ? 16 : 0}px`,
-          height: 40,
+          height: ROW_HEIGHT,
           textAlign: numeric[cellIndex] ? 'right' : 'left',
           // A number stays on one line; a text cell wraps rather than losing its words to an ellipsis.
           whiteSpace: numeric[cellIndex] ? 'nowrap' : 'normal',
@@ -745,9 +752,9 @@ function Card({ attrs, streaming, sessionId, storage }) {
   const button = {
     font: 'inherit',
     fontSize: 12,
-    minHeight: 40,
+    minHeight: ROW_HEIGHT,
     padding: '8px 12px',
-    borderRadius: 6,
+    borderRadius: BUTTON_RADIUS,
     border: '1px solid var(--ui-stroke-secondary, var(--border))',
     background: 'transparent',
     color: 'var(--ui-text-primary, var(--foreground))',
@@ -774,9 +781,9 @@ function Card({ attrs, streaming, sessionId, storage }) {
     gap: 12,
     width: '100%',
     boxSizing: 'border-box',
-    minHeight: 52,
+    minHeight: ROW_HEIGHT,
     padding: '13px 14px',
-    borderRadius: 14,
+    borderRadius: BUTTON_RADIUS,
     border: '1px solid var(--ui-stroke-secondary, var(--border))',
     background: 'var(--portal-surface-stage, var(--ui-chat-surface-background, transparent))',
     color: 'var(--ui-text-primary, var(--foreground))',
@@ -793,9 +800,9 @@ function Card({ attrs, streaming, sessionId, storage }) {
   })
   const primary = {
     ...button,
-    minHeight: 48,
+    minHeight: ROW_HEIGHT,
     padding: '11px 16px',
-    borderRadius: 12,
+    borderRadius: BUTTON_RADIUS,
     fontWeight: 600,
     border: '1px solid transparent',
     background: 'var(--portal-composer-cta-fill, var(--ui-text-primary))',
@@ -843,7 +850,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
         jsx('button', {
           key: 'help',
           type: 'button',
-          style: { ...button, minHeight: 48, padding: '11px 16px', borderRadius: 12, fontWeight: 600, color: 'var(--ui-text-primary, var(--foreground))' },
+          style: { ...button, minHeight: ROW_HEIGHT, padding: '11px 16px', borderRadius: BUTTON_RADIUS, fontWeight: 600, color: 'var(--ui-text-primary, var(--foreground))' },
           onClick: () => send(owner, promptWithin(`Bantu: ${title} - `, question), setError, cardId),
           children: 'Minta bantuan',
         }),
@@ -872,8 +879,9 @@ function Card({ attrs, streaming, sessionId, storage }) {
     const renderRow = (row, key) =>
       jsxs('div', {
         key,
+        'data-aero-row': 'status',
         'data-tone': row.tone,
-        style: { ...line, display: 'flex', gap: 10, alignItems: 'center', minHeight: 40 },
+        style: { ...line, display: 'flex', gap: 10, alignItems: 'center', minHeight: ROW_HEIGHT },
         children: [
           stateGlyph(row.tone, 10, 'g'),
           jsx('div', { style: { flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--ui-text-primary, var(--foreground))' }, children: row.label }),
@@ -893,10 +901,11 @@ function Card({ attrs, streaming, sessionId, storage }) {
         ? jsxs('button', {
           key: 'fine',
           type: 'button',
+          'data-aero-row': 'status-more',
           'data-tone': 'ok',
           'aria-expanded': table,
           onClick: () => setTable((value) => !value),
-          style: { ...line, display: 'flex', gap: 10, alignItems: 'center', width: '100%', minHeight: 40, padding: '9px 0', border: 0, borderTop: '1px solid var(--ui-stroke-secondary, var(--border))', background: 'transparent', font: 'inherit', fontSize: 13, color: 'var(--ui-text-tertiary, var(--muted-foreground))', cursor: 'pointer', textAlign: 'left' },
+          style: { ...line, display: 'flex', gap: 10, alignItems: 'center', width: '100%', minHeight: ROW_HEIGHT, padding: '9px 0', border: 0, borderTop: '1px solid var(--ui-stroke-secondary, var(--border))', background: 'transparent', font: 'inherit', fontSize: 13, color: 'var(--ui-text-tertiary, var(--muted-foreground))', cursor: 'pointer', textAlign: 'left' },
           children: [
             stateGlyph('ok', 10, 'g'),
             jsx('div', { style: { padding: '3px 10px', borderRadius: 8, border: '1px solid var(--ui-stroke-secondary, var(--border))', color: 'var(--ui-text-secondary, var(--muted-foreground))', fontSize: 12, fontWeight: 600 }, children: table ? `sembunyikan ${fine.length} yang siap` : `lihat ${fine.length} yang siap` }),
@@ -917,9 +926,13 @@ function Card({ attrs, streaming, sessionId, storage }) {
       const cell = (col, index, sideName) =>
         jsx('div', {
           key: `${sideName}${index}`,
+          'data-aero-row': 'compare',
           'data-side': sideName,
           'data-row': String(index),
           style: {
+            minHeight: ROW_HEIGHT,
+            display: 'flex',
+            alignItems: 'center',
             padding: '6px 0',
             borderTop: '1px solid var(--ui-stroke-secondary, var(--border))',
             color: col[index] ? undefined : 'var(--ui-text-tertiary, var(--muted-foreground))',
@@ -963,6 +976,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
         children: [
           jsx('div', { children: field }),
           jsx('input', {
+            'data-aero-row': 'form',
             type: 'text',
             maxLength: 160,
             autoComplete: 'off',
@@ -978,7 +992,7 @@ function Card({ attrs, streaming, sessionId, storage }) {
               background: 'transparent',
               color: 'var(--foreground)',
               font: 'inherit',
-              minHeight: 40,
+              minHeight: ROW_HEIGHT,
               boxSizing: 'border-box',
             },
           }),
@@ -1004,12 +1018,16 @@ function Card({ attrs, streaming, sessionId, storage }) {
     if (rows.length) {
       children.push(
         jsx('details', { key: 'trace', style: { marginTop: 10, ...muted }, children: [
-          jsx('summary', { key: 'sum', children: `Kenapa: ${rows.length} langkah` }),
+          // The caret sits on the words, not at the far edge: the label and its control read as one thing.
+          jsxs('summary', { key: 'sum', style: { display: 'flex', alignItems: 'center', gap: 6, listStyle: 'none', cursor: 'pointer', width: 'fit-content' }, children: [
+            jsx('span', { key: 'caret', 'aria-hidden': true, className: 'aero-trace-caret', style: { display: 'inline-block', transition: 'transform 150ms', fontSize: 10, lineHeight: 1 }, children: '\u25B8' }),
+            jsx('span', { key: 'label', children: `Kenapa: ${rows.length} langkah` }),
+          ] }),
           jsxs('div', {
             key: 'nodes',
             style: { borderLeft: '1px solid var(--ui-stroke-secondary, var(--border))', paddingLeft: 14, marginTop: 8 },
             children: rows.map((row, index) =>
-              jsx('div', { key: `t${index}`, 'data-step': String(index), style: { marginBottom: 7 }, children: `${index + 1}. ${row}` })
+              jsx('div', { key: `t${index}`, 'data-aero-row': 'trace', 'data-step': String(index), style: { minHeight: ROW_HEIGHT, marginBottom: 7, display: 'flex', alignItems: 'center' }, children: `${index + 1}. ${row}` })
             ),
           }),
         ] })
