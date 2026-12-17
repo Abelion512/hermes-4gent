@@ -323,9 +323,21 @@ test('the two selected-marker looks, in every skin the owner asked for', async (
           await expect(options.first(), `the options drew for ${variant.label}`).toBeVisible({ timeout: 120_000 })
           await expect(options, `one card per option for ${variant.label}`).toHaveCount(OPTIONS)
 
-          await options.first().click()
-          const picked = surface.locator('.openui-option-card--selected').last()
-          await expect(picked, `the pick registered for ${variant.label}`).toBeVisible({ timeout: 60_000 })
+          // The card re-renders when the pick lands, so the click is retried against a
+          // freshly resolved row: a handle from a moment ago can already be gone.
+          await expect
+            .poll(
+              async () => {
+                const row = page.locator('[data-aero-openui="surface"] .openui-option-card').first()
+                await row.click({ timeout: 15_000 }).catch(() => {})
+                return page.locator('[data-aero-openui="surface"] .openui-option-card--selected').count()
+              },
+              { message: `the pick registered for ${variant.label}`, timeout: 60_000 }
+            )
+            .toBeGreaterThan(0)
+
+          const picked = page.locator('[data-aero-openui="surface"] .openui-option-card--selected').last()
+          await expect(picked).toBeVisible({ timeout: 30_000 })
 
           // Settle on two equal readings rather than on a threshold: the card transitions
           // its background over 160ms and an early read is the transparent start of it.

@@ -71,11 +71,20 @@ let loading: Promise<IntelligentUiRenderer> | null = null
  */
 export function loadIntelligentUiSurface(): Promise<IntelligentUiRenderer> {
   loading ??= (async () => {
-    const [{ Renderer }, { ThemeProvider, library }] = await Promise.all([
-      import('@openuidev/react-lang'),
-      import('@openuidev/intelligent-ui-library'),
-      import('./intelligent-ui-font.css')
-    ])
+    const [{ Renderer }, { ThemeProvider, library }, { extendIntelligentUiLibrary, runLibraryAction }] =
+      await Promise.all([
+        import('@openuidev/react-lang'),
+        import('@openuidev/intelligent-ui-library'),
+        import('./intelligent-ui-font.css'),
+        import('./intelligent-ui-extensions.css'),
+        import('./intelligent-ui-extensions')
+      ])
+    // The demo's app-level additions (photo search, copy action), registered the way
+    // their `src/lib/library.ts` registers them.
+    const extended = extendIntelligentUiLibrary(library as unknown as { extend: (input: unknown) => unknown })
+    const onAction = (event: never) => {
+      runLibraryAction(event)
+    }
     const mode = intelligentUiMode()
     // The one theme key we fill: the demo draws in Inter, and the library leaves
     // this key unset so the app's face would otherwise show through. Colours,
@@ -86,7 +95,7 @@ export function loadIntelligentUiSurface(): Promise<IntelligentUiRenderer> {
       createElement(
         ThemeProvider,
         { mode, lightTheme: theme, darkTheme: theme },
-        createElement(Renderer, { response: props.lang, library })
+        createElement(Renderer, { response: props.lang, library: extended, onAction })
       )
   })()
 
@@ -122,13 +131,22 @@ let parts: Promise<{ Renderer: ComponentType<Record<string, unknown>>; library: 
 
 export function loadGalleryParts() {
   parts ??= (async () => {
-    const [{ Renderer }, { library }] = await Promise.all([
+    const [{ Renderer }, { library }, { extendIntelligentUiLibrary, runLibraryAction }] = await Promise.all([
       import('@openuidev/react-lang'),
       import('@openuidev/intelligent-ui-library'),
-      import('./intelligent-ui-font.css')
+      import('./intelligent-ui-font.css'),
+      import('./intelligent-ui-extensions.css'),
+      import('./intelligent-ui-extensions')
     ])
+    const extended = extendIntelligentUiLibrary(library as unknown as { extend: (input: unknown) => unknown })
 
-    return { Renderer: Renderer as unknown as ComponentType<Record<string, unknown>>, library }
+    return {
+      Renderer: Renderer as unknown as ComponentType<Record<string, unknown>>,
+      library: extended,
+      onAction: (event: never) => {
+        runLibraryAction(event)
+      }
+    }
   })()
 
   return parts
@@ -246,6 +264,7 @@ export function galleryPrograms(group: GalleryGroup): Array<{ example: string; c
 function GalleryExample({ name, code }: { name: string; code: string }): ReactNode {
   const [Renderer, setRenderer] = useState<ComponentType<Record<string, unknown>> | null>(null)
   const [library, setLibrary] = useState<unknown>(null)
+  const [onAction, setOnAction] = useState<((event: never) => void) | null>(null)
   const [errors, setErrors] = useState<string[]>([])
 
   useEffect(() => {
@@ -255,6 +274,7 @@ function GalleryExample({ name, code }: { name: string; code: string }): ReactNo
       if (alive) {
         setRenderer(() => next.Renderer)
         setLibrary(next.library)
+        setOnAction(() => next.onAction)
       }
     })
 
@@ -282,7 +302,7 @@ function GalleryExample({ name, code }: { name: string; code: string }): ReactNo
       ? createElement(
           ExampleBoundary,
           { name },
-          createElement(Renderer, { response: code, library, onError: onError as never })
+          createElement(Renderer, { response: code, library, onAction, onError: onError as never })
         )
       : createElement('p', { 'data-aero-intelligent-ui-example-pending': name }, `${name}: memuat...`)
   )
