@@ -139,7 +139,7 @@ def _scoped_argv(argv: list[str]) -> tuple[list[str], dict]:
     cgroup-escape rule and scope builder as restart-safe workers)."""
     if not sys.platform.startswith("linux"):
         return argv, dict(os.environ)
-    from tools.process_registry import (
+    from gateway.systemd_scope import (
         _build_systemd_scope_argv, _systemd_run_user_scope_available, systemd_user_bus_env)
 
     env = systemd_user_bus_env()
