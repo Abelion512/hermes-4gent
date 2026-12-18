@@ -433,45 +433,20 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 32
     steps:
-      # The caller names the commit (a release candidate, or a test overlay). Resolve it here,
-      # against this repository only, so the checkout is handed a commit id of this repository
-      # instead of a caller-controlled ref string: a fork commit, a URL or an option-looking
-      # value never reaches actions/checkout. CodeQL's actions/untrusted-checkout (alert #4322)
-      # flags the direct `ref: ${{ inputs.* }}` form for exactly that reason.
-      - name: Resolve the tested commit inside this repository
-        id: resolve
-        timeout-minutes: 2
-        continue-on-error: true
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          REQUESTED: ${{ inputs.tested-commit || inputs.commit || github.sha }}
-        run: |
-          set -euo pipefail
-          case "$REQUESTED" in
-            ''|-*) echo "refusing '$REQUESTED': not a ref" >&2; exit 1 ;;
-          esac
-          # The commits endpoint resolves a branch, tag or SHA inside this repository and 404s
-          # for anything that only exists somewhere else (a fork's commit, for example).
-          sha=$(gh api "repos/$GH_REPO/commits/$REQUESTED" --jq .sha) || {
-            echo "refusing '$REQUESTED': it is not a commit in $GH_REPO" >&2
-            exit 1
-          }
-          case "$sha" in
-            *[!0-9a-f]*) echo "refusing '$REQUESTED': resolved to '$sha'" >&2; exit 1 ;;
-          esac
-          if [ "${#sha}" -ne 40 ]; then
-            echo "refusing '$REQUESTED': resolved to '$sha', not a full commit id" >&2
-            exit 1
-          fi
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      # This job reads three things from the tree it checks out: .github/actions/setup-pm (the
+      # driver tools cache it warms), pm/lock.json and pm/artifact-mirror.json (the pins the
+      # macOS legs copy). It never needs the caller-named overlay commit itself: an overlay must
+      # be a single-parent child of its base and may touch only tests/ (see the validate job),
+      # so those three paths are identical in the base commit and in the overlay. Checking out
+      # this workflow's own commit therefore warms the same cache under the same keys with the
+      # same pins, and actions/checkout is never handed a caller-supplied string - the shape
+      # CodeQL's actions/untrusted-checkout (alert #4322) reports.
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
         id: checkout
         timeout-minutes: 3
         continue-on-error: true
         with:
-          ref: ${{ steps.resolve.outputs.sha }}
+          ref: ${{ github.sha }}
           # Nothing in this job pushes, so the read-only token stays out of .git/config while
           # the tree's own setup-pm runs.
           persist-credentials: false
@@ -519,7 +494,8 @@ jobs:
             ls -l "$RUNNER_TEMP/e2e-inputs/$name"
           done
       # HEAD's default tools for the macOS OLD -> HEAD GUI legs (install-e2e-macos-run.yml seeds
-      # them into each leg's PM fetch cache). The candidate's own pins; the pinned mirror backs
+      # them into each leg's PM fetch cache). The base commit's pins, which are the candidate's
+      # too because an overlay may not change pm/; the pinned mirror backs
       # the upstream url, and the hash decides.
       - name: Fetch HEAD's default tool archives once for the macOS GUI legs
         id: pm-fetch
