@@ -1,0 +1,41 @@
+
+Running 9 tests using 1 worker
+
+  -  1 e2e/core/aero-cards.spec.ts:126:1 › every Aero card draws 44px rows and pill buttons, in the running app
+  -  2 e2e/core/aero-cards.spec.ts:212:1 › the same cards hold on a phone viewport
+  ✓  3 e2e/core/intelligent-ui-gallery.spec.ts:265:1 › the library gallery draws in our app (2.6m)
+  ✓  4 e2e/core/intelligent-ui-stress.spec.ts:30:1 › twenty cards and a theme switch, recorded (46.8s)
+intelligent-ui surfaces light/desktop: [65]
+intelligent-ui surfaces dark/desktop: [65]
+intelligent-ui surfaces light/phone: [65]
+intelligent-ui surfaces dark/phone: [65]
+  ✓  5 e2e/core/intelligent-ui.spec.ts:38:1 › the intelligent-ui package draws its card in the running app (32.4s)
+  ✓  6 e2e/core/openui-chat.spec.ts:123:1 › the switch off draws the baseline card and no OpenUI card at all (12.9s)
+OPENUI CHAT >>>
+switch=hermes.aero.openui (default, nothing stored)
+cards on screen: openui=12 baseline=0 loading=0 rejected=0 unavailable=0
+wizard: renderer=openui textLen=110 buttons=0 height=326 width=660
+choice: renderer=openui textLen=93 buttons=1 height=309 width=660
+status: renderer=openui textLen=97 buttons=0 height=217 width=660
+table: renderer=openui textLen=104 buttons=0 height=294 width=660
+compare: renderer=openui textLen=159 buttons=0 height=235 width=660
+form: renderer=openui textLen=64 buttons=1 height=329 width=660
+trace: renderer=openui textLen=178 buttons=1 height=264 width=660
+flow: renderer=openui textLen=104 buttons=0 height=292 width=660
+chart: renderer=openui textLen=131 buttons=0 height=543 width=660
+map: renderer=openui textLen=10 buttons=0 height=390 width=660
+interview: renderer=openui textLen=83 buttons=1 height=269 width=660
+quiz: renderer=openui textLen=52 buttons=3 height=187 width=660
+  ✓  7 e2e/core/openui-chat.spec.ts:164:1 › every ::ui kind is drawn by OpenUI in the running chat (30.5s)
+openui geometry: surface={"top":154,"bottom":240,"left":577,"right":1397,"background":"rgba(0, 0, 0, 0)","border":"0px","radius":"0px"} selected={"top":193,"bottom":239,"left":578,"right":843,"background":"rgba(0, 0, 0, 0)","border":"1px","radius":"10px"} actions={"top":240,"bottom":270,"left":1198,"right":1397,"background":"rgba(0, 0, 0, 0)","border":"0px","radius":"0px"} gap=0
+openui paint audit desktop: {"painted":[],"chain":[{"tag":"DIV","cls":"aui-message-actions-desktop flex items-center justify-end gap-1.5","bg":"rgba(0, 0, 0, 0)","bgAlpha":0,"border":"0px solid rgb(41, 41, 47)","radius":"0px","top":240,"bottom":270,"left":1198,"right":1397},{"tag":"DIV","cls":"relative flex flex-row items-center justify-end gap-1.5 py-1.5 opacity-0 pointer-events-no","bg":"rgba(0, 0, 0, 0)","bgAlpha":0,"border":"0px solid rgb(41, 41, 47)","radius":"0px","top":240,"bottom":270,"left":1198,"right":1397},{"tag":"DIV","cls":"relative flex w-full shrink-0 items-center justify-end gap-1.5","bg":"rgba(0, 0, 0, 0)","bgAlpha":0,"border":"0px solid rgb(41, 41, 47)","radius":"0px","top":240,"bottom":270,"left":577,"right":1397},{"tag":"DIV","cls":"flex min-h-6 flex-col items-end gap-1 pr-(--message-text-indent) pl-(--message-text-indent","bg":"rgba(0, 0, 0, 0)","bgAlpha":0,"border":"0px solid rgb(41, 41, 47)","radius":"0px","top":240,"bottom":270,"left":577,"right":1397}]}
+openui paint audit phone-before-click: {"painted":[],"chain":[{"tag":"DIV","cls":"aui-message-actions-desktop flex items-center justify-end gap-1.5","bg":"rgba(0, 0, 0, 0)","bgAlpha":0,"border":"0px solid rgb(41, 41, 47)","radius":"0px","top":355,"bottom":385,"left":163,"right":362},{"tag":"DIV","cls":"relative flex flex-row items-center justify-end gap-1.5 py-1.5 opacity-0 pointer-events-no","bg":"rgba(0, 0, 0, 0)","bgAlpha":0,"border":"0px solid rgb(41, 41, 47)","radius":"0px","top":355,"bottom":385,"left":163,"right":362},{"tag":"DIV","cls":"relative flex w-full shrink-0 items-center justify-end gap-1.5","bg":"rgba(0, 0, 0, 0)","bgAlpha":0,"border":"0px solid rgb(41, 41, 47)","radius":"0px","top":355,"bottom":385,"left":28,"right":362},{"tag":"DIV","cls":"flex min-h-6 flex-col items-end gap-1 pr-(--message-text-indent) pl-(--message-text-indent","bg":"rgba(0, 0, 0, 0)","bgAlpha":0,"border":"0px solid rgb(41, 41, 47)","radius":"0px","top":355,"bottom":385,"left":28,"right":362}]}
+openui paint audit phone-after-click: {"painted":[],"chain":[{"tag":"DIV","cls":"aui-message-actions-desktop flex items-center justify-end gap-1.5","bg":"rgba(0, 0, 0, 0)","bgAlpha":0,"border":"0px solid rgb(41, 41, 47)","radius":"0px","top":355,"bottom":385,"left":163,"right":362},{"tag":"DIV","cls":"relative flex flex-row items-center justify-end gap-1.5 py-1.5 opacity-0 pointer-events-no","bg":"rgba(0, 0, 0, 0)","bgAlpha":0,"border":"0px solid rgb(41, 41, 47)","radius":"0px","top":355,"bottom":385,"left":163,"right":362},{"tag":"DIV","cls":"relative flex w-full shrink-0 items-center justify-end gap-1.5","bg":"rgba(0, 0, 0, 0)","bgAlpha":0,"border":"0px solid rgb(41, 41, 47)","radius":"0px","top":355,"bottom":385,"left":28,"right":362},{"tag":"DIV","cls":"flex min-h-6 flex-col items-end gap-1 pr-(--message-text-indent) pl-(--message-text-indent","bg":"rgba(0, 0, 0, 0)","bgAlpha":0,"border":"0px solid rgb(41, 41, 47)","radius":"0px","top":355,"bottom":385,"left":28,"right":362}]}
+  ✓  8 e2e/core/openui-surface.spec.ts:38:1 › the openui path draws its card in the running app (13.5s)
+openui variant monochrome nous desktop: {"selectedText":{"weight":"600","ink":"oklch(0.985 0 89.876)","width":67},"unselectedText":{"weight":"400","ink":"oklch(0.985 0 89.876 / 0.6)","width":178},"ariaSelected":{"role":"radio","ariaChecked":"true","ariaSelected":null},"ariaUnselected":{"role":"radio","ariaChecked":"false","ariaSelected":null},"surface":"rgb(13, 16, 21)","selected":"rgb(13, 16, 21)","unselected":"rgb(13, 16, 21)","selectedBgRaw":"rgba(0, 0, 0, 0)","borderWidth":"1px","borderColor":"rgba(0, 0, 0, 0)","borderStyle":"solid","radius":"10px","selectedHeight":46,"unselectedHeight":46,"contrastSelectedVsUnselected":1}
+openui variant monochrome paper desktop: {"selectedText":{"weight":"600","ink":"oklch(0.985 0 89.876)","width":67},"unselectedText":{"weight":"400","ink":"oklch(0.985 0 89.876 / 0.6)","width":178},"ariaSelected":{"role":"radio","ariaChecked":"true","ariaSelected":null},"ariaUnselected":{"role":"radio","ariaChecked":"false","ariaSelected":null},"surface":"rgb(20, 20, 20)","selected":"rgb(20, 20, 20)","unselected":"rgb(20, 20, 20)","selectedBgRaw":"rgba(0, 0, 0, 0)","borderWidth":"1px","borderColor":"rgba(0, 0, 0, 0)","borderStyle":"solid","radius":"10px","selectedHeight":46,"unselectedHeight":46,"contrastSelectedVsUnselected":1}
+openui variant monochrome paper phone: {"selectedText":{"weight":"600","ink":"oklch(0.985 0 89.876)","width":67},"unselectedText":{"weight":"400","ink":"oklch(0.985 0 89.876 / 0.6)","width":178},"ariaSelected":{"role":"radio","ariaChecked":"true","ariaSelected":null},"ariaUnselected":{"role":"radio","ariaChecked":"false","ariaSelected":null},"surface":"rgb(20, 20, 20)","selected":"rgb(20, 20, 20)","unselected":"rgb(20, 20, 20)","selectedBgRaw":"rgba(0, 0, 0, 0)","borderWidth":"1px","borderColor":"rgba(0, 0, 0, 0)","borderStyle":"solid","radius":"10px","selectedHeight":46,"unselectedHeight":46,"contrastSelectedVsUnselected":1}
+  ✓  9 e2e/core/openui-surface.spec.ts:286:1 › the two selected-marker looks, in every skin the owner asked for (38.9s)
+
+  2 skipped
+  7 passed (5.5m)

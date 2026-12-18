@@ -396,12 +396,14 @@ function traceLang(card: TraceCard): string {
  * body is hidden until a click photographs as a row of chips.
  */
 function flowLang(card: FlowCard): string {
-  const nodes = card.nodes.map((node, index) => ({ detail: card.details[index] ?? '', label: node, n: index + 1 }))
+  const nodes = card.nodes.map((node, index) => ({ detail: card.details[index] ?? '', label: node }))
 
   return program([
     rootChildren(card.title, ['list']),
     ...heading(card.title),
-    'list = Col(@Each(nodes, "n", Row([Text(n.n + "", "xs", "muted", "semibold"), Col([Text(n.label, "sm", null, "semibold"), Caption(n.detail)], 1)], 2)), 1)',
+    // A numbered timeline is the library's own shape for an ordered process with a
+    // line under each stage, so the numbers and the stages cannot drift apart.
+    'list = List(@Each(nodes, "n", ListItem(n.label, n.detail)), "number", true)',
     dataRows('nodes', nodes)
   ])
 }
