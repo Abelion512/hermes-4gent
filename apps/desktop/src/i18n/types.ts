@@ -3886,6 +3886,11 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     windowControls: string
     paneControls: string
     appControls: string
+    cardMode: {
+      label: string
+      openui: string
+      default: string
+    }
     modelMenu: ModelMenuTranslations
     modelOptions: {
       noOptions: string

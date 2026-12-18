@@ -4480,6 +4480,11 @@ export const en: Translations = {
       daybreakFailed: 'Daybreak update failed',
       extendedContext: (size: string) => `${size} context`
     },
+    cardMode: {
+      label: 'Card mode',
+      openui: 'OpenUI',
+      default: 'Default'
+    },
     gatewayMenu: {
       connectionLabel: 'Connection',
       inferenceLabel: 'Inference',

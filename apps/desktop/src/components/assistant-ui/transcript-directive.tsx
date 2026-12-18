@@ -13,6 +13,7 @@ import {
   type TranscriptDirectiveContribution,
   type TranscriptParagraphSegment
 } from '@/lib/transcript-directives'
+import { $cardMode } from '@/store/card-mode'
 
 /** The directive name core draws itself. OpenUI is chat UI, so its claim does not
  *  depend on any plugin being installed: a plugin that registers `ui` is ignored
@@ -101,6 +102,7 @@ export const TranscriptDirectiveLeaf: FC<{ text: string; streaming?: boolean }> 
   const contributions = useContributions(TRANSCRIPT_DIRECTIVE_AREA)
 
   const segments = useMemo<TranscriptParagraphSegment[] | null>(() => segmentTranscriptDirectives(text), [text])
+  const cardMode = useStore($cardMode)
 
   const entries = useMemo<DirectiveEntryItem[]>(
     () =>
@@ -134,6 +136,10 @@ export const TranscriptDirectiveLeaf: FC<{ text: string; streaming?: boolean }> 
             parsed={entry.parsed}
             streaming={streaming ?? false}
           />
+        ) : cardMode === 'default' ? (
+          // The reader asked for plain answers: the directive stays the text the
+          // model wrote, which is what a build without the core renderer shows.
+          <span key={entry.key}>{entry.parsed.source}</span>
         ) : (
           <OpenUiCard attrs={entry.parsed.attrs} fallback={entry.parsed.source} key={entry.key} />
         )

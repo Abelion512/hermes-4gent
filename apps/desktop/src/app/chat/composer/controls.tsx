@@ -17,6 +17,7 @@ import { $wakeWord, toggleWakeWord } from '@/store/wake-word'
 
 import { ComposerSignUpLink } from '../../discovery/sign-up-link'
 
+import { CardModePill } from './card-mode-pill'
 import {
   type CompactControlsSheetState,
   ComposerCompactControlsSheet,
@@ -166,6 +167,7 @@ export function ComposerControls({
             <>
               <ModelPill compact={compactModelPill} disabled={disabled} model={state.model} />
               {compactModelPill ? null : <ReasoningPill disabled={disabled} model={state.model} />}
+              {compactModelPill ? null : <CardModePill disabled={disabled} />}
             </>
           )}
           {voiceControls}
@@ -369,6 +371,7 @@ export function ComposerModelRow({
         <>
           <ModelPill disabled={disabled} model={model} />
           <ReasoningPill disabled={disabled} model={model} />
+          <CardModePill disabled={disabled} />
         </>
       )}
     </div>

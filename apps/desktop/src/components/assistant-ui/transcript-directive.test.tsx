@@ -8,6 +8,7 @@ import { PRIMARY_SESSION_VIEW, type SessionView, SessionViewProvider } from '@/a
 import { registry } from '@/contrib/registry'
 import { TRANSCRIPT_DIRECTIVE_AREA, type TranscriptDirectiveContribution } from '@/lib/transcript-directives'
 import { composerHost } from '@/sdk/composer'
+import { $cardMode } from '@/store/card-mode'
 import { $selectedStoredSessionId, setActiveSessionId } from '@/store/session'
 
 import { paragraphPlainText, TranscriptDirectiveLeaf, useResolvedParagraph } from './transcript-directive'
@@ -91,6 +92,20 @@ describe('TranscriptDirectiveLeaf', () => {
       expect(screen.getByRole('button')).toBeTruthy()
     } finally {
       dispose()
+    }
+  })
+
+  it('leaves the directive as text when the reader picked the default card mode', async () => {
+    $cardMode.set('default')
+    const directive = '::ui{version="1" id="x" kind="table" title="Dua toko" columns="Toko|Harga" rows="A;1"}'
+
+    try {
+      const { container } = render(<TranscriptDirectiveLeaf text={directive} />)
+
+      await waitFor(() => expect(container.textContent).toContain('kind="table"'))
+      expect(container.querySelector('[data-openui]'), 'no card is mounted in default mode').toBeNull()
+    } finally {
+      $cardMode.set('openui')
     }
   })
 
