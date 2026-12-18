@@ -44,7 +44,7 @@ jobs:
         shard: [1, 2]
     # One larger runner installs one time. vitest, tsc and eslint each size
     # their own worker pool from the core count.
-    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 'ubuntu-24.04' || 'blacksmith-16vcpu-ubuntu-2404' }}
+    runs-on: ubuntu-24.04
     # Standard 4-vCPU runner on PR/push gets a 60 min budget; dispatch/release keep 30.
     timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 60 || 30 }}
     # The lane gate sits on each step, not on the job. A job skipped by ``if:`` never expands its

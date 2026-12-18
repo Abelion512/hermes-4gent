@@ -27,6 +27,7 @@ import pytest
 from persistence.sqlite import _holder, _schema
 from persistence.sqlite._holder import StoreHolder
 from persistence.sqlite.conversation._store.messages import append_message, get_messages
+from persistence.sqlite.conversation._store.search import search_messages
 from persistence.sqlite.conversation._store.sessions import create_session
 
 
@@ -236,3 +237,25 @@ def test_lock_lost_inside_fts_constructor_classifies_as_busy(tmp_path):
     assert "vtable constructor failed" in str(excinfo.value)
     assert is_transient_sqlite_error(excinfo.value)
     assert classify_persistence_error(excinfo.value) == "locked"
+
+
+def test_search_on_a_locked_store_raises_instead_of_reporting_no_matches(tmp_path, monkeypatch):
+    """A store held past the read budget is "could not search", never an empty result: session_search
+    and the Desktop sidebar both read ``[]`` as "nothing matches" and tell the user so."""
+    _use_delete_journal_mode(monkeypatch, tmp_path)
+    monkeypatch.setattr(_holder, "_READ_BUSY_TIMEOUT_S", 0.2)
+    db = StoreHolder(tmp_path / "state.db")
+    create_session(db, "s", "cli")
+    append_message(db, session_id="s", role="user", content="deploy the nimbus cluster")
+    assert len(search_messages(db, "nimbus")) == 1  # control: the hit exists
+
+    started = threading.Event()
+    holder = threading.Thread(target=_hold_exclusive, args=(tmp_path / "state.db", 3.0, started))
+    holder.start()
+    try:
+        assert started.wait(5.0)
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            search_messages(db, "nimbus")
+    finally:
+        holder.join(timeout=10.0)
+        db.close()
