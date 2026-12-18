@@ -61,7 +61,7 @@ const CARDS: Card[] = [
     kind: 'compare',
     marker: 'U20-openuicompare',
     directive:
-      '::ui{version="1" id="e2e-compare" kind="compare" title="Dua toko, satu laptop" left="Harga: Rp8.299.000|Garansi: 1 tahun|Kirim dari Surabaya: 2 hari" right="Harga: Rp8.450.000|Garansi: 2 tahun|Kirim dari Surabaya: 1 hari" pick="left"}'
+      '::ui{version="1" id="e2e-compare" kind="compare" title="Dua toko, satu laptop" leftTitle="Plaza IT" rightTitle="Era Blue" left="Harga: Rp8.299.000|Garansi: 1 tahun|Kirim dari Surabaya: 2 hari" right="Harga: Rp8.450.000|Garansi: 2 tahun|Kirim dari Surabaya: 1 hari" pick="left"}'
   },
   {
     kind: 'form',

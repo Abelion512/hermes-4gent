@@ -34,12 +34,14 @@
       "kind": "compare",
       "attrs": [
         "title",
+        "leftTitle",
+        "rightTitle",
         "left",
         "right",
         "pick"
       ],
-      "description": "Two aligned columns; pick highlights left or right.",
-      "example": "::ui{version=\"1\" id=\"banding\" kind=\"compare\" title=\"Dua toko\" left=\"Harga: Rp8.299.000|Garansi: 1 tahun\" right=\"Harga: Rp8.450.000|Garansi: 2 tahun\" pick=\"left\"}"
+      "description": "Two aligned columns; leftTitle/rightTitle name each option and are required; pick highlights left or right.",
+      "example": "::ui{version=\"1\" id=\"banding\" kind=\"compare\" title=\"Dua laptop\" leftTitle=\"Lenovo LOQ 15\" rightTitle=\"ASUS TUF A15\" left=\"Rp8.299.000|16GB|Garansi 1 tahun\" right=\"Rp8.450.000|8GB|Garansi 2 tahun\" pick=\"left\"}"
     },
     {
       "kind": "form",

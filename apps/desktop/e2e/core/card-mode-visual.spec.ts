@@ -15,7 +15,7 @@ test('the Appearance answer-cards choice switches the transcript between OpenUI 
       {
         text: [
           'Ini kartunya.',
-          '\n::ui{version="1" id="cm" kind="table" title="Tiga toko" columns="Toko|Harga (Rp)" rows="Plaza IT;8.450.000|Era Blue;8.900.000"}',
+          '\n::ui{version="1" id="cm" kind="table" title="Dua toko" columns="Toko|Harga (Rp)" rows="Plaza IT;8.450.000|Era Blue;8.900.000"}',
           '\n'
         ]
       }

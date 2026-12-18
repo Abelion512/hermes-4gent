@@ -73,6 +73,13 @@ def cards_prompt(cards: list[dict[str, Any]] | None = None) -> str:
         "preview untuk ini; itu untuk artefak atau preview yang memang diminta. Kalau datanya "
         "tidak ada, tulis prosa biasa: jangan mengarang isi kartu.",
         "",
+        "Aturan judul: `title` hanya kalau menambah informasi, tidak mengulang isi, dan tidak "
+        "menyebut jumlah yang beda dari barisnya (`Tiga toko` untuk dua baris: salah).",
+        "",
+        "`compare` wajib `leftTitle`/`rightTitle`: nama pilihannya (merek dan model, nama tempat), "
+        "bukan posisi dan bukan nama baris pertama. Benar: `leftTitle=\"Lenovo LOQ 15\"`. Salah: "
+        "`leftTitle=\"Kiri\"` atau `leftTitle=\"Budget:\"`. Tanpa nama jelas, kosongkan.",
+        "",
         "Bentuk: " + _kinds_line(entries),
         "",
         "Contoh (satu per jenis):",

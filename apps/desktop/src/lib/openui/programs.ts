@@ -122,7 +122,15 @@ export type WizardCard = { kind: 'wizard'; title: string; steps: string[] }
 export type ChoiceCard = { kind: 'choice'; title: string; options: string[]; multiple: boolean }
 export type StatusCard = { kind: 'status'; title: string; items: Array<{ label: string; state: string }> }
 export type TableCard = { kind: 'table'; title: string; columns: string[]; rows: string[][] }
-export type CompareCard = { kind: 'compare'; title: string; left: string[]; right: string[]; pick: 'left' | 'right' | '' }
+export type CompareCard = {
+  kind: 'compare'
+  title: string
+  leftTitle: string
+  rightTitle: string
+  left: string[]
+  right: string[]
+  pick: 'left' | 'right' | ''
+}
 export type FormCard = { kind: 'form'; title: string; fields: string[]; submit: string }
 export type TraceCard = { kind: 'trace'; title: string; steps: string[] }
 export type FlowCard = { kind: 'flow'; title: string; nodes: string[]; details: string[] }
@@ -220,8 +228,19 @@ const readCompare: Reader = (attrs, title) => {
   const left = rowsOf(attrs.left, 6)
   const right = rowsOf(attrs.right, 6)
   const pick = attrs.pick === 'left' || attrs.pick === 'right' ? attrs.pick : ''
+  const sideTitle = (value: unknown) => (typeof value === 'string' ? value.trim().slice(0, CARD_TITLE_MAX) : '')
 
-  return left.length || right.length ? { kind: 'compare', left, pick, right, title } : null
+  return left.length || right.length
+    ? {
+        kind: 'compare',
+        left,
+        leftTitle: sideTitle(attrs.leftTitle),
+        pick,
+        right,
+        rightTitle: sideTitle(attrs.rightTitle),
+        title
+      }
+    : null
 }
 
 const readForm: Reader = (attrs, title) => {
@@ -430,21 +449,24 @@ export function compareRowText(row: string): string {
 }
 
 /**
- * What names a side: its own first line, which is the option's name in every compare a model writes
- * ("Lenovo LOQ 15", "Kuala Lumpur", "Budget: Rp4-7 juta"). A position word says nothing a reader
- * does not already see from two columns side by side, so the fallback is the card's own title, never
- * "left"/"right".
+ * What names a side: the model's own `leftTitle`/`rightTitle`. A side with no name gets no title —
+ * an empty heading reads as "the model did not name it", while a guess from the first row ("Budget:")
+ * would read as a name and be wrong.
  */
-function compareSideTitle(rows: string[], cardTitleText: string): string {
-  const first = rows.map(compareRowText).find(row => row !== '')
-
-  return first ?? cardTitleText
+function compareSideTitle(card: CompareCard, name: 'left' | 'right'): string {
+  return name === 'left' ? card.leftTitle : card.rightTitle
 }
 
 function compareLang(card: CompareCard): string {
-  const side = (name: 'left' | 'right', rows: string[]): string[] => [
-    `${name} = Card([Col([Row([Title(${literal(compareSideTitle(rows, card.title))}, "sm"), Spacer(), ${card.pick === name ? 'Badge("Dipilih", "success")' : 'null'}], 2), List([${rows.map(row => JSON.stringify(compareRowText(row))).join(', ')}], "none")], 2)], "soft", 2, 3)`
-  ]
+  const side = (name: 'left' | 'right', rows: string[]): string[] => {
+    const title = compareSideTitle(card, name)
+    const badge = card.pick === name ? 'Badge("Dipilih", "success")' : 'null'
+    // No name, no heading: an empty row would draw a blank line, a guessed one would read as a name.
+    const head = title ? `Row([Title(${literal(title)}, "sm"), Spacer(), ${badge}], 2), ` : ''
+    const items = rows.map(row => JSON.stringify(compareRowText(row))).join(', ')
+
+    return [`${name} = Card([Col([${head}List([${items}], "none")], 2)], "soft", 2, 3)`]
+  }
 
   return program([
     rootChildren(card.title, ['sides']),

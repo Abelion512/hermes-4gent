@@ -26,7 +26,7 @@ const ATTRS: Record<string, Record<string, string>> = {
   choice: { kind: 'choice', options: 'Keluarga|Teman', title: 'Acara apa?' },
   status: { items: 'Hook:siap|Credential:gagal', kind: 'status', title: 'Gate' },
   table: { columns: 'Toko|Harga', kind: 'table', rows: 'A;1|B;2', title: 'Dua toko' },
-  compare: { kind: 'compare', left: 'Harga: 1|Garansi: 1 tahun', pick: 'left', right: 'Harga: 2|Garansi: 2 tahun', title: 'Dua' },
+  compare: { kind: 'compare', left: 'Harga: 1|Garansi: 1 tahun', leftTitle: 'Toko A', pick: 'left', right: 'Harga: 2|Garansi: 2 tahun', rightTitle: 'Toko B', title: 'Dua' },
   form: { fields: 'Nama|Nomor', kind: 'form', submit: 'Simpan', title: 'Data' },
   trace: { kind: 'trace', steps: 'Baca|Cari|Tulis', title: 'Cara' },
   flow: { details: 'Satu.|Dua.', kind: 'flow', nodes: 'Kumpul|Olah|Kirim', title: 'Alur' },
@@ -105,13 +105,19 @@ describe('openui chat: the rows keep their order and their caps', () => {
     expect(left).toContain('Kirim dari Surabaya: 2 hari')
   })
 
-  it('names each compare side by its own first line, never by its position', () => {
-    const lang = openUiProgramFor(ATTRS.compare)?.lang ?? ''
+  it('names each compare side from the model own title, never from a row or a position', () => {
+    const named = openUiProgramFor(ATTRS.compare)?.lang ?? ''
 
-    // The owner's words: everyone can see which column is which, so the title says what it holds.
-    expect(lang).not.toMatch(/\bKiri\b|\bKanan\b/)
-    expect(literals(statement(lang, 'left'))).toContain('Harga: 1')
-    expect(literals(statement(lang, 'right'))).toContain('Harga: 2')
+    expect(literals(statement(named, 'left'))).toContain('Toko A')
+    expect(literals(statement(named, 'right'))).toContain('Toko B')
+    expect(named).not.toMatch(/\bKiri\b|\bKanan\b/)
+
+    // A side the model did not name gets no heading at all: a guess would read as a name.
+    const unnamed =
+      openUiProgramFor({ kind: 'compare', left: 'Harga: 1', pick: '', right: 'Harga: 2', title: 'Dua' })?.lang ?? ''
+
+    expect(statement(unnamed, 'left')).not.toContain('Title(')
+    expect(statement(unnamed, 'right')).not.toContain('Title(')
   })
 
   it('pairs a compare side row for row, and says which side is picked', () => {
