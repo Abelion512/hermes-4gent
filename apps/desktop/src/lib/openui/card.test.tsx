@@ -40,3 +40,18 @@ describe('the core OpenUI card', () => {
     expect(document.querySelector('[data-openui="unavailable"]')).toBeTruthy()
   })
 })
+
+describe('the card is read-only in chat', () => {
+  it('leaves the library to disable its submit affordance, rather than faking a live button', async () => {
+    render(<OpenUiCard attrs={{ version: '1', id: 'x', kind: 'choice', title: 'Pilih', options: 'A|B' }} fallback="f" />)
+
+    await waitFor(() => expect(document.querySelector('[data-openui="card"]')).toBeTruthy(), { timeout: 5000 })
+
+    const submit = Array.from(document.querySelectorAll('[data-openui="card"] button')).find(button =>
+      (button.textContent ?? '').includes('Kirim')
+    ) as HTMLButtonElement | undefined
+
+    expect(submit, 'the choice card draws its submit control').toBeTruthy()
+    expect(submit?.disabled, 'and the library disables it because no action handler is wired').toBe(true)
+  })
+})

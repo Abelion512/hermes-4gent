@@ -138,7 +138,9 @@ export function OpenUiCard({ attrs, fallback, mode = 'dark' }: OpenUiCardProps) 
       { darkTheme: parts.theme, lightTheme: parts.theme, mode },
       createElement(parts.Renderer as unknown as ComponentType<Record<string, unknown>>, {
         library: parts.library,
-        onAction: (event: { type: string }) => parts.onAction(event as never),
+        // No `onAction` on purpose: a card in chat has nowhere to send an action
+        // without a plugin, and the library disables its submit affordance when the
+        // handler is absent — better than a button that looks live and does nothing.
         onError: (reported: Array<{ message?: string }>) =>
           setErrors(reported.map(entry => entry.message ?? String(entry))),
         response: program.lang
