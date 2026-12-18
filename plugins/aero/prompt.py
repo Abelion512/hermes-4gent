@@ -30,7 +30,7 @@ PROMPT_MAX_CHARS = 2_600
 @lru_cache(maxsize=1)
 def catalog() -> dict[str, Any]:
     """The card catalog as shipped, read once."""
-    return json.loads(CARDS_FILE.read_text(encoding="utf-8"))
+    return json.loads(CARDS_FILE.read_text(encoding="utf-8-sig"))
 
 
 def _kinds_line(cards: list[dict[str, Any]]) -> str:
