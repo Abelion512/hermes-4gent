@@ -37,7 +37,7 @@ def _base_url_hostname(base_url: Any) -> str:
     if not raw:
         return ""
     try:
-        parsed = urlparse(raw if "://" in raw else f"//{raw}")
+        parsed = urlparse(raw if raw.startswith("//") or "://" in raw else f"//{raw}")
         return (parsed.hostname or "").lower().rstrip(".")
     except ValueError:  # malformed bracketed host or authority
         return ""
@@ -54,7 +54,10 @@ def is_vertex_express_base_url(base_url: str) -> bool:
     The OAuth Vertex provider's ``…/endpoints/openapi`` base is OpenAI-compatible and must stay off
     the native adapter."""
     normalized = str(base_url or "").strip().lower()
-    return _base_url_hostname(base_url) == _VERTEX_EXPRESS_HOST and "/endpoints/" not in normalized
+    host = _base_url_hostname(normalized)
+    # Vertex project URLs also use {region}-aiplatform.googleapis.com.
+    vertex = host == _VERTEX_EXPRESS_HOST or host.endswith(f"-{_VERTEX_EXPRESS_HOST}")
+    return vertex and "/endpoints/" not in normalized
 
 
 def normalize_gemini_base_url(base_url: Optional[str]) -> str:
