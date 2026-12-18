@@ -86,7 +86,7 @@ describe('openui chat: the rows keep their order and their caps', () => {
     const lang =
       openUiProgramFor({
         kind: 'compare',
-        left: 'Harga: Rp8.450.000|RAM: 16GB|Garansi: 2 tahun|Skor: 87',
+        left: 'Harga: Rp8.450.000|RAM: 16GB|Garansi: 2 tahun|Skor: 87|Kirim dari Surabaya: 2 hari',
         right: 'Harga: Rp8.900.000|RAM: 8GB|Garansi: 1 tahun|Skor: 90',
         pick: 'left',
         title: 'Dua laptop'
@@ -101,6 +101,8 @@ describe('openui chat: the rows keep their order and their caps', () => {
     // A bare number keeps its label: "87" alone says nothing.
     expect(left).toContain('Skor: 87')
     expect(left.some(text => /^(Harga|RAM|Garansi):/.test(text))).toBe(false)
+    // A label that carries a condition stays: the value alone would lose where it ships from.
+    expect(left).toContain('Kirim dari Surabaya: 2 hari')
   })
 
   it('names each compare side by its own first line, never by its position', () => {

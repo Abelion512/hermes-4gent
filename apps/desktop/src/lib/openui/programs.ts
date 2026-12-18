@@ -400,8 +400,20 @@ function selfDescribingValue(value: string): boolean {
 }
 
 /**
- * One compare row as it should read: the model's "Label: value" keeps its label only when the value
- * cannot stand alone. Splits on the first colon, western or full-width.
+ * A label that only names the kind of value ("Harga", "RAM", "Garansi"): one or two words, no
+ * preposition. "Kirim dari Surabaya" is three words and carries a condition, so it stays.
+ */
+function genericLabel(label: string): boolean {
+  const words = label.trim().split(/\s+/)
+  const relational = /\b(dari|untuk|di|ke|per|dengan|tanpa|from|for|in|on|at|with|without|via)\b/i
+
+  return words.length <= 2 && !relational.test(label)
+}
+
+/**
+ * One compare row as it should read: the model's "Label: value" keeps its label only when the label
+ * says something the value does not ("Kirim dari Surabaya: 2 hari" keeps it; "Harga: Rp8.299.000"
+ * does not). Splits on the first colon, western or full-width.
  */
 export function compareRowText(row: string): string {
   const text = row.trim()
@@ -412,8 +424,9 @@ export function compareRowText(row: string): string {
   }
 
   const [, label, value] = match
+  const drop = selfDescribingValue(value) && genericLabel(label)
 
-  return selfDescribingValue(value) ? value.trim() : `${label.trim()}: ${value.trim()}`
+  return drop ? value.trim() : `${label.trim()}: ${value.trim()}`
 }
 
 /**
