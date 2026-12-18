@@ -108,7 +108,6 @@ export const MapView = defineComponent({
     "Street map fitted to its markers. route draws the road path in marker order; selected holds the clicked marker's label.",
   component: function MapComponent({ props }) {
     const container = useRef<HTMLDivElement>(null)
-    const map = useRef<{ remove: () => void } | null>(null)
     const [failed, setFailed] = useState(false)
     const [failure, setFailure] = useState<string | null>(null)
     const [ready, setReady] = useState(false)
@@ -122,6 +121,10 @@ export const MapView = defineComponent({
 
     useEffect(() => {
       let alive = true
+      // The map lives in this closure, not in a ref: a ref that mirrors the props an effect
+      // reads is exactly the stale-read the lint rule warns about, and nothing outside the
+      // effect needs the instance.
+      let instance: { remove: () => void } | null = null
       const node = container.current
       if (!node) {
         return
@@ -144,7 +147,7 @@ export const MapView = defineComponent({
             category: category || undefined
           }))
           const view = fitView(places)
-          const instance = new MapLibre({
+          instance = new MapLibre({
             container: node,
             style: { version: 8, sources: {}, layers: [{ id: 'ground', type: 'background', paint: { 'background-color': '#0d1015' } }] },
             center: view.center,
@@ -152,7 +155,6 @@ export const MapView = defineComponent({
             attributionControl: false,
             dragRotate: false
           })
-          map.current = instance
 
           if (props.route && places.length > 1) {
             instance.on('load', () => {
@@ -195,8 +197,8 @@ export const MapView = defineComponent({
 
       return () => {
         alive = false
-        map.current?.remove()
-        map.current = null
+        instance?.remove()
+        instance = null
       }
       // Rebuilding on the marker signature keeps the map in step with the program
       // without re-creating it on every render.

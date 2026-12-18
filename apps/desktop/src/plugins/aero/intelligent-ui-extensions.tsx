@@ -16,7 +16,6 @@
  * cross-origin reads. The cache is therefore per session instead of per server.
  */
 import { type ActionEvent, defineAction, defineComponent, tagSchemaId } from '@openuidev/react-lang'
-
 import { ImageIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { z } from 'zod/v4'
