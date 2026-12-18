@@ -1,0 +1,48 @@
+name: Webapp bundle
+
+# Builds the Webapp renderer once, by hand, and keeps the bundle as an artifact.
+#
+# Why it exists: the renderer build needs far more memory than a small box has — a 2 GB sandbox
+# dies inside `tsc`/vite with no swap to fall back on — so the bundle is built on a runner here and
+# downloaded where it is needed. Manual dispatch only: no push and no pull-request trigger, so this
+# workflow never queues behind a review and never spends minutes on its own.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: webapp-bundle-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bundle:
+    name: Build the Webapp renderer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+
+      - name: Prepare the locked toolchain
+        uses: ./.github/actions/setup-pm
+        with:
+          toolchain: all
+          extras: '[]'
+          test-environment: 'true'
+
+      - name: Install the locked JS workspace
+        run: just js-install
+
+      - name: Build the Webapp renderer
+        working-directory: apps/desktop
+        run: pnpm run build:webapp
+
+      - name: Upload the bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: dist-webapp
+          path: apps/desktop/dist-webapp
+          if-no-files-found: error
+          retention-days: 14
