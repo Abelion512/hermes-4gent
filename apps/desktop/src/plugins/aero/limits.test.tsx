@@ -21,6 +21,14 @@ let renderDirective: ((props: unknown) => unknown) | undefined
 beforeEach(() => {
   store.clear()
 
+  // These are the baseline card's own tests: the one switch is off, so `::ui`
+  // renders the baseline exactly as it did before OpenUI drew the chat.
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => (key === 'hermes.aero.openui' ? '0' : null),
+    removeItem: () => undefined,
+    setItem: () => undefined
+  })
+
   const ctx = createPluginContext('aero', () => undefined)
   const seen = new Map<string, TranscriptDirectiveContribution>()
 
@@ -44,6 +52,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  vi.unstubAllGlobals()
   submit.mockClear()
 })
 

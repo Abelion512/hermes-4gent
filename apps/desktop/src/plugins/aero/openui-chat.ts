@@ -172,105 +172,139 @@ const letterIndex = (value: unknown, count: number): number => {
 }
 
 /**
- * Read the directive's attributes into the card's data. Null means "not this
- * card": a required field is missing, or it holds too little to be that kind of
- * card (a wizard needs two steps, a choice two options, a table a column).
+ * Each kind's reader. One function per kind keeps every one of them small enough
+ * to read on its own, and the dispatcher below is a table lookup rather than a
+ * twelve-branch switch.
+ *
+ * A reader returns null when the card cannot be that kind: a required field is
+ * missing, or it holds too little (a wizard needs two steps, a choice two
+ * options, a table a column). The caller then draws the baseline card.
  */
+type Reader = (attrs: Readonly<Record<string, string>>, title: string) => OpenUiCard | null
+
+const readWizard: Reader = (attrs, title) => {
+  const steps = rowsOf(attrs.steps, CARD_ROWS_MAX, 2)
+
+  return steps.length ? { kind: 'wizard', steps, title } : null
+}
+
+const readChoice: Reader = (attrs, title) => {
+  const options = rowsOf(attrs.options, CARD_OPTIONS_MAX, CARD_OPTIONS_MIN)
+
+  // The same label twice is not a choice: the reader cannot tell the rows apart.
+  return options.length && new Set(options).size === options.length
+    ? { kind: 'choice', multiple: attrs.multiple === 'true', options, title }
+    : null
+}
+
+const readStatus: Reader = (attrs, title) => {
+  const items = pairsOf(attrs.items, CARD_ROWS_MAX).filter(item => item.label)
+
+  return items.length ? { items, kind: 'status', title } : null
+}
+
+const readTable: Reader = (attrs, title) => {
+  const columns = rowsOf(attrs.columns, CARD_COLUMNS_MAX, 1)
+  const rows = rowsOf(attrs.rows, CARD_ROWS_MAX).map(cellsOf).filter(cells => cells.length > 0)
+
+  return columns.length && rows.length ? { columns, kind: 'table', rows, title } : null
+}
+
+const readCompare: Reader = (attrs, title) => {
+  const left = rowsOf(attrs.left, 6)
+  const right = rowsOf(attrs.right, 6)
+  const pick = attrs.pick === 'left' || attrs.pick === 'right' ? attrs.pick : ''
+
+  return left.length || right.length ? { kind: 'compare', left, pick, right, title } : null
+}
+
+const readForm: Reader = (attrs, title) => {
+  const fields = rowsOf(attrs.fields, CARD_OPTIONS_MAX, 1)
+
+  return fields.length ? { fields, kind: 'form', submit: (attrs.submit ?? '').trim() || 'Kirim', title } : null
+}
+
+const readTrace: Reader = (attrs, title) => {
+  const steps = rowsOf(attrs.steps, CARD_ROWS_MAX, 1)
+
+  return steps.length ? { kind: 'trace', steps, title } : null
+}
+
+const readFlow: Reader = (attrs, title) => {
+  const nodes = rowsOf(attrs.nodes, 6, 2)
+  const details = rowsOf(attrs.details, 6)
+
+  return nodes.length ? { details, kind: 'flow', nodes, title } : null
+}
+
+const readChart: Reader = (attrs, title) => {
+  const labels = rowsOf(attrs.labels, 6, 1)
+  const values = rowsOf(attrs.values, 6, 1)
+    .map(value => Number(value.replace(/\./g, '').replace(',', '.')))
+    .filter(value => Number.isFinite(value))
+
+  // A bar without a label, or a label without a bar, is not a chart: it would be
+  // drawn as something the model never said.
+  return labels.length && values.length === labels.length
+    ? { kind: 'chart', labels, source: (attrs.source ?? '').trim(), title, unit: (attrs.unit ?? '').trim(), values }
+    : null
+}
+
+const readMap: Reader = (attrs, title) => {
+  const places = rowsOf(attrs.places, 5, 1).flatMap(row => {
+    const [label, lat, lng] = row.split(';').map(part => part.trim())
+    const point = { label: label ?? '', lat: Number(lat), lng: Number(lng) }
+
+    return point.label && Number.isFinite(point.lat) && Number.isFinite(point.lng) ? [point] : []
+  })
+
+  return places.length ? { kind: 'map', places, title } : null
+}
+
+const readInterview: Reader = (attrs, title) => {
+  const questions = rowsOf(attrs.groups, 4, 1)
+  const groups = questions.flatMap((question, index) => {
+    const options = rowsOf(attrs[`g${index + 1}_options`], CARD_OPTIONS_MAX, CARD_OPTIONS_MIN).map(optionOf)
+
+    return options.length ? [{ options, question }] : []
+  })
+
+  return groups.length && groups.length === questions.length
+    ? { groups, kind: 'interview', submit: (attrs.submit ?? '').trim() || 'Kirim jawaban', title }
+    : null
+}
+
+const readQuiz: Reader = (attrs, title) => {
+  const questions = rowsOf(attrs.questions, 5, 1)
+  const parsed = questions.flatMap((question, index) => {
+    const options = rowsOf(attrs[`q${index + 1}_options`], CARD_OPTIONS_MAX, CARD_OPTIONS_MIN)
+    const answer = letterIndex(attrs[`q${index + 1}_answer`], options.length)
+    const explain = (attrs[`q${index + 1}_explain`] ?? '').trim()
+
+    return options.length ? [{ answer, explain, options, question }] : []
+  })
+
+  return parsed.length && parsed.length === questions.length ? { kind: 'quiz', questions: parsed, title } : null
+}
+
+const READERS: Record<CardKind, Reader> = {
+  chart: readChart,
+  choice: readChoice,
+  compare: readCompare,
+  flow: readFlow,
+  form: readForm,
+  interview: readInterview,
+  map: readMap,
+  quiz: readQuiz,
+  status: readStatus,
+  table: readTable,
+  trace: readTrace,
+  wizard: readWizard
+}
+
+/** Read the directive's attributes into the card's data; null means "draw the baseline card". */
 export function openUiCardFromAttrs(kind: string, attrs: Readonly<Record<string, string>>): OpenUiCard | null {
-  if (!isCardKind(kind)) {
-    return null
-  }
-
-  const title = cardTitle(attrs)
-
-  switch (kind) {
-    case 'wizard': {
-      const steps = rowsOf(attrs.steps, CARD_ROWS_MAX, 2)
-
-      return steps.length ? { kind, steps, title } : null
-    }
-    case 'choice': {
-      const options = rowsOf(attrs.options, CARD_OPTIONS_MAX, CARD_OPTIONS_MIN)
-
-      // The same label twice is not a choice: the reader cannot tell the rows apart.
-      return options.length && new Set(options).size === options.length
-        ? { kind, multiple: attrs.multiple === 'true', options, title }
-        : null
-    }
-    case 'status': {
-      const items = pairsOf(attrs.items, CARD_ROWS_MAX).filter(item => item.label)
-
-      return items.length ? { items, kind, title } : null
-    }
-    case 'table': {
-      const columns = rowsOf(attrs.columns, CARD_COLUMNS_MAX, 1)
-      const rows = rowsOf(attrs.rows, CARD_ROWS_MAX).map(cellsOf).filter(cells => cells.length > 0)
-
-      return columns.length && rows.length ? { columns, kind, rows, title } : null
-    }
-    case 'compare': {
-      const left = rowsOf(attrs.left, 6)
-      const right = rowsOf(attrs.right, 6)
-      const pick = attrs.pick === 'left' || attrs.pick === 'right' ? attrs.pick : ''
-
-      return left.length || right.length ? { kind, left, pick, right, title } : null
-    }
-    case 'form': {
-      const fields = rowsOf(attrs.fields, CARD_OPTIONS_MAX, 1)
-
-      return fields.length ? { fields, kind, submit: (attrs.submit ?? '').trim() || 'Kirim', title } : null
-    }
-    case 'trace': {
-      const steps = rowsOf(attrs.steps, CARD_ROWS_MAX, 1)
-
-      return steps.length ? { kind, steps, title } : null
-    }
-    case 'flow': {
-      const nodes = rowsOf(attrs.nodes, 6, 2)
-      const details = rowsOf(attrs.details, 6)
-
-      return nodes.length ? { details, kind, nodes, title } : null
-    }
-    case 'chart': {
-      const labels = rowsOf(attrs.labels, 6, 1)
-      const raw = rowsOf(attrs.values, 6, 1).map(value => Number(value.replace(/\./g, '').replace(',', '.')))
-      const values = raw.filter(value => Number.isFinite(value))
-
-      return labels.length && values.length === labels.length ? { kind, labels, source: (attrs.source ?? '').trim(), title, unit: (attrs.unit ?? '').trim(), values } : null
-    }
-    case 'map': {
-      const places = rowsOf(attrs.places, 5, 1).flatMap(row => {
-        const [label, lat, lng] = row.split(';').map(part => part.trim())
-        const point = { label: label ?? '', lat: Number(lat), lng: Number(lng) }
-
-        return point.label && Number.isFinite(point.lat) && Number.isFinite(point.lng) ? [point] : []
-      })
-
-      return places.length ? { kind, places, title } : null
-    }
-    case 'interview': {
-      const questions = rowsOf(attrs.groups, 4, 1)
-      const groups = questions.flatMap((question, index) => {
-        const options = rowsOf(attrs[`g${index + 1}_options`], CARD_OPTIONS_MAX, 2).map(optionOf)
-
-        return options.length ? [{ options, question }] : []
-      })
-
-      return groups.length === questions.length && groups.length ? { groups, kind, submit: (attrs.submit ?? '').trim() || 'Kirim jawaban', title } : null
-    }
-    case 'quiz': {
-      const questions = rowsOf(attrs.questions, 5, 1)
-      const parsed = questions.flatMap((question, index) => {
-        const options = rowsOf(attrs[`q${index + 1}_options`], CARD_OPTIONS_MAX, 2)
-        const answer = letterIndex(attrs[`q${index + 1}_answer`], options.length)
-        const explain = (attrs[`q${index + 1}_explain`] ?? '').trim()
-
-        return options.length ? [{ answer, explain, options, question }] : []
-      })
-
-      return parsed.length === questions.length && parsed.length ? { kind, questions: parsed, title } : null
-    }
-  }
+  return isCardKind(kind) ? READERS[kind](attrs, cardTitle(attrs)) : null
 }
 
 /* ── the program ─────────────────────────────────────────────────────────── */
