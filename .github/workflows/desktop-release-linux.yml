@@ -51,7 +51,7 @@ env:
 jobs:
   validate:
     name: Verify Linux candidate claim
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     environment: release-signing
     timeout-minutes: 10
     permissions:
@@ -125,7 +125,7 @@ jobs:
       matrix:
         target:
           - label: linux-x64
-            runner: blacksmith-32vcpu-ubuntu-2404
+            runner: ubuntu-24.04
             image: ubuntu:22.04
             python: python3.11
             alsa: libasound2
@@ -321,7 +321,7 @@ jobs:
       matrix:
         target:
           - label: linux-arm64
-            runner: blacksmith-32vcpu-ubuntu-2404-arm
+            runner: ubuntu-24.04-arm
             image: ubuntu:24.04
             python: python3.12
             alsa: libasound2t64

@@ -18,6 +18,15 @@ import {
 import { createElement, type ReactNode } from 'react'
 
 import aero from './aero-baseline.mjs'
+import {
+  type GalleryGroup,
+  intelligentUiEnabled,
+  IntelligentUiGallery,
+  intelligentUiLangForChoice,
+  IntelligentUiSurface
+} from './intelligent-ui-surface'
+import { type OpenUiChoice, openUiChoiceFromAttrs, openUiLangForChoice } from './openui-lang'
+import { openuiEnabled, OpenUiSurface } from './openui-surface'
 import { visualCardRenderer, visualCardsRenderer } from './visual-card.mjs'
 
 /** A wizard with fewer steps than this is not a card, it is a broken one. */
@@ -58,6 +67,68 @@ const guardWizard = (render: (props: TranscriptDirectiveProps) => ReactNode) => 
   }
 }
 
+/**
+ * A card the OpenUI path cannot draw still has words. Show them as prose: never
+ * the directive syntax, never an empty card.
+ */
+const openUiProse = (choice: OpenUiChoice): string =>
+  [choice.title, choice.options.join(' · ')].filter(Boolean).join(': ')
+
+/**
+ * `::openui {title="..." options="Satu|Dua"}` — the same choice data the `ui`
+ * card takes, drawn by OpenUI's own components. Off unless the flag is on: with
+ * the flag off this directive is never registered, so the host folds it back
+ * into the prose it came in as, and the packages are never fetched.
+ */
+const openUiDirective = (props: TranscriptDirectiveProps): ReactNode => {
+  if (props.streaming) {
+    return null
+  }
+
+  const choice = openUiChoiceFromAttrs(props.attrs)
+
+  if (!choice) {
+    const title = (props.attrs.title ?? '').trim()
+
+    return title ? createElement('p', { 'data-aero-fallback': 'openui' }, title) : null
+  }
+
+  return createElement(OpenUiSurface, { lang: openUiLangForChoice(choice), fallback: openUiProse(choice) })
+}
+
+/**
+ * `::intelligentui {title="..." options="Satu|Dua"}` — the same choice data,
+ * drawn by `@openuidev/intelligent-ui-library` with the library's own theme.
+ * Off unless `hermes.aero.openui.library = 'intelligent-ui'`, so the react-ui
+ * path above stays the one the product draws.
+ */
+const intelligentUiDirective = (props: TranscriptDirectiveProps): ReactNode => {
+  if (props.streaming) {
+    return null
+  }
+
+  // `::intelligentui{gallery="layout"}` draws the library's own gallery instead of a
+  // single card: the ported programs, unchanged, grouped the way the library groups them.
+  const group = (props.attrs.gallery ?? '').trim() as GalleryGroup
+
+  if (group) {
+    return createElement(IntelligentUiGallery, { group })
+  }
+
+  const choice = openUiChoiceFromAttrs(props.attrs)
+
+  if (!choice) {
+    const title = (props.attrs.title ?? '').trim()
+
+    return title ? createElement('p', { 'data-aero-fallback': 'intelligent-ui' }, title) : null
+  }
+
+  return createElement(IntelligentUiSurface, {
+    lang: intelligentUiLangForChoice(choice),
+    fallback: openUiProse(choice)
+  })
+}
+
 /** Wraps the baseline's `ui` directive so a short wizard degrades to prose. */
 const withWizardGuard = (ctx: PluginContext): PluginContext => ({
   ...ctx,
@@ -77,6 +148,20 @@ const plugin: HermesPlugin = {
   name: aero.name,
   register(ctx: PluginContext) {
     aero.register(withWizardGuard(ctx))
+    if (openuiEnabled()) {
+      ctx.register({
+        id: 'aero.openui',
+        area: TRANSCRIPT_DIRECTIVE_AREA,
+        data: { name: 'openui', render: openUiDirective },
+      })
+    }
+    if (intelligentUiEnabled()) {
+      ctx.register({
+        id: 'aero.intelligent-ui',
+        area: TRANSCRIPT_DIRECTIVE_AREA,
+        data: { name: 'intelligentui', render: intelligentUiDirective },
+      })
+    }
     ctx.register({
       id: 'aero.visual-card',
       area: TRANSCRIPT_DIRECTIVE_AREA,

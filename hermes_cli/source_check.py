@@ -25,6 +25,9 @@ UPDATE_AVAILABLE_NO_COUNT = -1
 _UPDATE_CHECK_CACHE_SECONDS = 24 * 3600
 _UPDATE_CHECK_FAILURE_CACHE_SECONDS = 3600
 _RUNTIME_LOOKUP_SECONDS = 8.0
+# The compare endpoint carries every commit and file it lists: a long gap overflows any
+# fixed read. Too large is a named error, never a silently truncated body.
+_COMPARE_READ_LIMIT = 32 * 1024 * 1024
 
 
 def _quiet(fn, default=None):
@@ -141,7 +144,8 @@ def _github_compare(current_rev: str, target_rev: str, repository: str = OFFICIA
     if not (_is_full_sha(current_rev) and _is_full_sha(target_rev)):
         return None
     payload = _quiet(lambda: json.loads(_request(
-        f"https://api.github.com/repos/{repository}/compare/{current_rev}...{target_rev}")))
+        f"https://api.github.com/repos/{repository}/compare/{current_rev}...{target_rev}",
+        max_bytes=_COMPARE_READ_LIMIT)))
     return payload if isinstance(payload, dict) else None
 
 
@@ -151,7 +155,7 @@ def _github_compare_behind(current_rev: str, target_rev: str, repository: str = 
     return ahead if isinstance(ahead, int) and not isinstance(ahead, bool) and ahead >= 0 else None
 
 
-def _request(url: str, accept: str = "application/vnd.github+json") -> str:
+def _request(url: str, accept: str = "application/vnd.github+json", *, max_bytes: int = 2 * 1024 * 1024) -> str:
     """GET an api.github.com resource with the credential ladder in hermes_cli.github_api.
 
     A token GitHub rejects drops this request to anonymous rather than failing the
@@ -162,7 +166,7 @@ def _request(url: str, accept: str = "application/vnd.github+json") -> str:
 
     token = github_token()
     try:
-        return _request_with(url, accept, token)
+        return _request_with(url, accept, token, max_bytes=max_bytes)
     except urllib.error.HTTPError as exc:
         spent = exc.headers is not None and exc.headers.get("x-ratelimit-remaining") == "0"
         if token is None or exc.code not in (401, 403) or spent:
@@ -170,19 +174,23 @@ def _request(url: str, accept: str = "application/vnd.github+json") -> str:
             raise
         logger.debug("GitHub rejected the configured token; retrying anonymously")
     try:
-        return _request_with(url, accept, None)
+        return _request_with(url, accept, None, max_bytes=max_bytes)
     except urllib.error.HTTPError as exc:
         exc.hermes_authenticated = False
         raise
 
 
-def _request_with(url: str, accept: str, token: str | None) -> str:
+def _request_with(url: str, accept: str, token: str | None, max_bytes: int = 2 * 1024 * 1024) -> str:
     headers = {"Accept": accept, "User-Agent": "hermes-update-check"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=10) as response:
-        return response.read(2 * 1024 * 1024).decode("utf-8-sig").strip()
+        body = response.read(max_bytes + 1)
+    if len(body) > max_bytes:
+        # A truncated body would fail to parse and be swallowed as "no answer"; name it instead.
+        raise ValueError(f"response from {url} exceeds {max_bytes} bytes")
+    return body.decode("utf-8-sig").strip()
 
 
 def _branch_tip(repository: str | None, branch: str, root: Path, git: str,
@@ -665,17 +673,22 @@ def _unhealable_reason(co: _Checkout, branch: str) -> Optional[str]:
     return "unmerged"  # Unknown merge state keeps the branch.
 
 
-def _behind_count(co: _Checkout, target: str) -> tuple[int, list[dict]]:
-    """``(behind, commits)`` for ``target``: local ancestry first, then the GitHub compare API."""
+def _behind_count(co: _Checkout, target: str) -> tuple[int, list[dict], str | None]:
+    """``(behind, commits, reason)`` for ``target``: local ancestry first, then the GitHub compare API.
+
+    ``reason`` names why an unknown count is unknown (``repository-unresolved`` or
+    ``compare-failed``), so a caller can say it instead of showing a bare -1.
+    """
     if co.head == target or (_commit_is_local(co, target) and _git_ok(
             ["merge-base", "--is-ancestor", target, co.head], cwd=co.root, git=co.git)):
-        return 0, []
-    if co.repository:
-        payload = _github_compare(co.head, target, co.repository)
-        ahead = (payload or {}).get("ahead_by")
-        if isinstance(ahead, int) and not isinstance(ahead, bool) and ahead >= 0:
-            return ahead, (_quiet(lambda: _commits(payload), []) if ahead else [])
-    return UPDATE_AVAILABLE_NO_COUNT, []
+        return 0, [], None
+    if not co.repository:
+        return UPDATE_AVAILABLE_NO_COUNT, [], "repository-unresolved"
+    payload = _github_compare(co.head, target, co.repository)
+    ahead = (payload or {}).get("ahead_by")
+    if isinstance(ahead, int) and not isinstance(ahead, bool) and ahead >= 0:
+        return ahead, (_quiet(lambda: _commits(payload), []) if ahead else []), None
+    return UPDATE_AVAILABLE_NO_COUNT, [], "compare-failed"
 
 
 def _check_branch(result: dict, co: _Checkout, selected_branch: str, *,
@@ -701,9 +714,11 @@ def _check_branch(result: dict, co: _Checkout, selected_branch: str, *,
                       message=f"Could not resolve the remote branch tip: {failure}" if failure
                       else "Could not resolve the remote branch tip.")
         return
-    behind, commits = _behind_count(co, target)
+    behind, commits, reason = _behind_count(co, target)
     result["commits"] = commits
     result.update(targetSha=target, behind=behind, updateAvailable=behind != 0)
+    if reason:
+        result["behindReason"] = reason
 
 
 def check_for_updates(*, install_root: Path | None = None, home: Path | None = None,

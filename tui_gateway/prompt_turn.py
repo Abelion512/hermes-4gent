@@ -426,17 +426,11 @@ def _goal_followup_after_turn(
         return goal_followup
     try:
         if session.get("session_key") and (goal_mgr := _active_goal_manager(session, judging=True)) is not None:
-            _active_deleg = 0
-            try:
-                from hermes_cli.goals import count_active_delegations, gather_background_processes as _gather_bg
-                # Only THIS session's processes (TUI turns register under session_key): subagents'
-                # pollers must not park the parent's goal. Same rule as the CLI and gateway loops.
-                _bg_procs = _gather_bg(owner_task_id=session.get("session_key") or None)
-                _active_deleg = count_active_delegations(getattr(session.get("agent"), "session_id", None))
-            except Exception:
-                _bg_procs = None
+            from hermes_cli.goals import count_active_delegations
+            # Live subagents hold the goal; background processes are never a goal input (CLI/gateway rule).
             decision = goal_mgr.evaluate_after_turn(
-                raw, user_initiated=True, background_processes=_bg_procs, active_delegations=_active_deleg)
+                raw, user_initiated=True,
+                active_delegations=count_active_delegations(getattr(session.get("agent"), "session_id", None)))
             if verdict_msg := decision.get("message") or "":
                 _emit("status.update", sid, {"kind": "goal", "text": verdict_msg})
             if decision.get("should_continue") and (
@@ -1054,8 +1048,10 @@ def _complete_turn_payload(session: dict, st: _TurnRun, status_note: str | None,
     payload = {"text": raw, "usage": _get_usage(agent), "status": status, **_pause_mark(session, status)}
     if receipt:
         payload["persisted_turn"] = receipt
-    if last_reasoning:
-        payload["reasoning"] = last_reasoning
+    # Always present, empty when the turn reasoned not at all: a client that deserializes
+    # ``reasoning`` as a required field (the mobile apps) reads a missing key as a malformed
+    # response, and a non-reasoning model legitimately produces no reasoning text.
+    payload["reasoning"] = last_reasoning or ""
     if status_note:
         payload["warning"] = status_note
     payload.update(_unsaved_marks(result))

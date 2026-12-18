@@ -1078,6 +1078,7 @@ blocks'; an override under a media query (a width class, a coarse pointer) is no
 | `--portal-sheet-panel-width` | `calc(var(--portal-sheet-width) - var(--portal-rail-width) + var(--portal-rail-reserve))` | ″ | The sheet's panel past the rail: the whole sheet on medium (the rail stays in the layout), the sheet less the rail on compact (the rail rides the sheet). |
 | `--portal-sheet-panel-max-width` | `calc((100vw - 3.5rem) / var(--browser-ui-scale, 1) - var(--portal-rail-width))` | ″ | The widest a sheet's panel may be: from the rail's edge to the scrim strip. A plugin pane's sheet keeps the width the pane declares, up to this. Divided by --browser-ui-scale like the sheet width, so Webapp zoom > 100% keeps the plugin sheet and its scrim on screen. |
 | `--portal-touch-target` | `2.75rem` | ″ | The smallest hit area on a coarse pointer (WCAG 2.5.5); a control's visual may stay smaller. |
+| `--portal-answer-row-height` | `2.75rem` | ″ | The height of one answer row inside a transcript card (Aero): a row you read and pick sits at 44px at every pointer, not only on a coarse one, so it is not --portal-touch-target. |
 | `--portal-target-min` | `1.5rem` | ″ | The smallest hit area on a fine pointer (WCAG 2.5.8, HADESK-322): every icon and text control is at least 24px square, however small its glyph; a dense row keeps its rhythm with negative block margins rather than a shrunken target. |
 | `--portal-space-compact` | `0.75rem` | ″ | A phone's tighter rhythm (compact and short windows): the composer's padding and gaps, its dock's floor, and on touch its control rows, whose 44px targets overlap the padding. |
 | `--portal-space-tight` | `0.5rem` | ″ |  |
@@ -1151,7 +1152,7 @@ blocks'; an override under a media query (a width class, a coarse pointer) is no
 | `--portal-composer-dock-floor` | `1.875rem` | ″ |  |
 | `--portal-composer-dock-fade` | `1rem` | ″ |  |
 | `--portal-stage-header-height` | `0px` | ″ | Zero: the chat bar (Engineer mode) is an in-flow row at the top of the chat column, so the transcript reserves no header band. The conversation therefore starts at the column's own top edge, and nothing fades beneath a label row that no longer exists. |
-| `--portal-chat-bar-height` | `3rem` | ″ | The Engineer-mode chat bar at the top of the chat column (48px): chat tabs, the status pill, the side-panel toggle and the View menu share one row. |
+| `--portal-chat-bar-height` | `3rem` | ″ | The Engineer-mode chat bar at the top of the chat column (48px): chat tabs and their `+` (another chat tab), the status pill, the side-panel toggle and the View menu share one row. |
 | `--portal-composer-row` | `1.125rem` | ″ |  |
 | `--portal-composer-gap` | `1rem` | ″ |  |
 | `--portal-conversation-turn-gap` | `1.875rem` | ″ |  |
@@ -1827,7 +1828,8 @@ the default non-primary look), `outline` (transparent + 1px inset ring, no
 fill/shadow), `ghost`, `floating` (a control loose from any surface — opaque
 popover fill + `shadow-md`, hover lifts the glyph only), `link`, `text`
 (boxless quiet inline — "Cancel", "Clear"), `textStrong` (bold underlined
-inline affordance — "Change", "Open logs").
+inline affordance — "Change", "Open logs"), `textInk` (boxless inline action at
+full ink, underline on hover — the one action inside a block of content).
 `grip` is the quiet, fill-free drawer handle; pair it with size `grip` for a
 48×16 hit area around a small horizontal ridge.
 
@@ -1885,6 +1887,52 @@ Notes:
   fixed heights). Only icon buttons carry the shared 4px radius.
 - SVGs inherit `size-3.5` (`size-3` at `xs`). Don't re-set icon size.
 - Polymorph with `asChild` when the button must render as a link/Slot.
+
+## Aero answer cards
+
+Aero (`src/plugins/aero/`) renders an answer's structure inline in the transcript: a set
+of choices, a comparison, a process, a small table. It is not a second design system,
+and a card is not a new surface. These rules are the owner's decisions; the exceptions
+are part of the contract, not a licence to generalise one rule over another.
+
+### The rules
+
+- **Borderless is the base for containers, cards, list rows and answer blocks.** No card
+  frame, no line between list rows, no divider between answers. Group with space.
+- **A table is not a container.** It is data, and data keeps its own structure: a hairline
+  under the head always, and a separator between body rows whenever there is more than one
+  row. Never a second line directly under the head.
+- **A chosen option is weight and ink.** No tick, no checkbox, single- and multi-select
+  alike: the click already says which row is chosen, and a mark repeats it.
+- **An action is words.** No icon, no arrow, no outline, no fill, no pill: `Button`
+  `variant="textInk"` at `size="lg"` — body size, full ink, no underline at rest.
+- **Black and white, no accent.** Emphasis is weight and ink; status colour stays in the
+  roles (`--ui-text-*`, `--ui-stroke-*`), never in a card fill.
+- **No number without a token.** Colour, radius, type size, tracking, line height and
+  spacing come from `tokens/`. A value the language lacks is added to `tokens/` in the
+  same change, never typed at the call site.
+
+### Derived rules
+
+- **The card is the inline widget.** `WIDGET_SHELL_CLASS`
+  (`src/components/chat/widget-shell.ts`): one radius one rung above the composer, the
+  `--ui-widget-surface-background` fill, no border, no shadow. Every kind wears it.
+- **Width is the conversation column.** `min(86%, 44rem)`, never a second column of the
+  card's own invention; content wider than it scrolls inside the card.
+- **One left edge.** Question, rows, action and table share the card's single left edge:
+  no child carries its own horizontal padding or indent.
+- **A step is a line, not a count.** The 3px bar is the whole step indicator; no
+  "Question 1 of 4" in words beside it.
+- **A selectable row is not a button.** Borderless, flush, `--portal-touch-target` (44px)
+  tall, `--portal-radius-sheet-card` corner, no fill; the chosen row is heavier
+  (`--portal-weight-medium`) in full ink.
+- **Bold in a table marks the cell that wins its own row**, never a whole column: a
+  recommendation may lose price and stock, and the table must not claim otherwise.
+- **The comparison table is the plugin's own renderer** (`renderTable` in
+  `plugins/aero/aero-baseline.mjs`). The design system has no table primitive yet; until
+  one lands, that renderer is the only table a transcript card may draw.
+- **No icon set of its own.** A glyph, if one is ever needed, comes from
+  `src/lib/icons.ts` (Tabler, redrawn from Pixelarticons in the redesigned shell).
 
 ## Badges — one component
 

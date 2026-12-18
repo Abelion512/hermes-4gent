@@ -47,9 +47,42 @@ minimumReleaseAgeExclude:
   - tar@8.0.2  # fixes the node-tar symlink/PAX advisories; published 2026-11-28
   - glob@14.0.6  # GHSA-c6wh-w8c3-cv3g (dependabot #80): absolute ignore-pattern bypass; patched in 14.0.6
   - minimatch@11.0.10  # GHSA-3924-r96c-gp9w (dependabot #111): cache-key proto bypass; patched in 11.0.10
+  # Aero's OpenUI path (apps/desktop): react-ui 0.20.6 is the release the surface is written
+  # against and react-lang 1.3.0 is the OpenUI Lang it renders; both are inside the 14-day
+  # freshness cutoff, and react-headless is react-ui's declared peer.
+  - '@openuidev/react-headless@0.20.6'  # react-ui 0.20.6's peer range is >=0.18.2 <0.21.0
+  - '@openuidev/react-lang@1.3.0'  # OpenUI Lang 1.0 runtime, paired with react-ui 0.20.6
+  - '@openuidev/react-ui@0.20.6'  # the components and stylesheet the aero openui path draws
+  - '@openuidev/devtools@0.3.2'  # react-lang 1.3.0's dependency, published with it
+  - '@openuidev/lang-core@1.3.0'  # the OpenUI Lang parser/generator react-lang 1.3.0 sits on
+  - '@openuidev/react-components@0.0.8'  # react-headless 0.20.6's dependency
+  - '@openuidev/intelligent-ui-library@0.0.6'  # the 1:1 style package (thesysdev/open-intelligent-ui), published 2026-12-09
+  - maplibre-gl@6.22.0  # the gallery's map example: the demo's Map/MapMarker are built on it (dynamic import, not the main bundle)
   - '@nous-research/ui@0.19.2'  # 0.19.1 without the licensed font files (Collapse, Rules, Mondwest, Neuebit); same code
 
+peerDependencyRules:
+  # OpenUI's react-ui/react-headless declare zustand ^4.5.5; the app already runs zustand 5 for
+  # @assistant-ui/core. OpenUI imports only the named store API (createStore, useStore,
+  # zustand/middleware, zustand/react/shallow), which zustand 5 keeps, so one copy serves both.
+  allowedVersions:
+    zustand: '5'
+
 overrides:
+  # @openuidev/react-headless 0.20.6 pins @ag-ui/core 0.0.53 exactly, and every
+  # 0.0.x release of @ag-ui/core depends on zod ^3.22.4. zod has no patched 3.x:
+  # GHSA-mrhx-c7xc-m3w5 (high) is fixed only in 4.6.6, and @ag-ui/core calls
+  # z.nativeEnum, which zod 4 removed. So the vulnerable package can only be
+  # removed by taking @ag-ui/core itself to the 1.x line, which dropped zod.
+  # react-headless imports EventType from it, and that symbol is still exported
+  # by 1.0.5. Remove this override once @openuidev/react-headless ships a
+  # release that depends on @ag-ui/core 1.x; until then it is the only way to
+  # keep zod 3 out of the tree.
+  '@ag-ui/core': 1.0.5
+  # Dependabot #120/#121/#122: node-semver ReDoS (GHSA-rfgr-cjwv-66j6). Patch bumps inside
+  # each major, so nothing else about a consumer's range changes.
+  'semver@5': 5.7.3
+  'semver@6': 6.3.2
+  'semver@7': 7.8.6
   'minimatch@9': 11.0.10
   'minimatch@10': 11.0.10
   'minimatch@11': 11.0.10
@@ -58,6 +91,11 @@ overrides:
   'glob@13': 14.0.6
   'electron-winstaller>@electron/asar': 4.1.1
   '@electron/osx-sign>isbinaryfile': 5.0.7
+  # GHSA-rfgr-cjwv-66j6: remove when electron-builder drops ~7.7.3 (upstream #10757).
+  'app-builder-lib>semver@~7.7.3': 7.8.6
+  'electron-updater>semver@~7.7.3': 7.8.6
+  glob@^10: 14.0.6
+  glob@^13: 14.0.6
   lodash: 4.18.1
   protobufjs: '^8.7.1'
   brace-expansion: 5.0.12
@@ -78,6 +116,10 @@ overrides:
   '@vitest/mocker': 4.1.12
 
 allowBuilds:
+  # @openuidev/lang-core's postinstall sends installation telemetry to PostHog. A desktop app's
+  # dependency tree does not phone home at install time, and the package needs nothing from it:
+  # denying the script is the whole fix.
+  '@openuidev/lang-core': false
   unicode-animations: false
   esbuild@0.28.2: true
   node-pty@1.1.0: true

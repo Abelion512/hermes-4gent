@@ -36,6 +36,10 @@ export default defineConfig({
   outputDir: '../../test-results/core',
   use: {
     screenshot: 'only-on-failure',
-    trace: 'retain-on-failure'
+    trace: 'retain-on-failure',
+    // Precise heap readings: without this flag Chromium reports usedJSHeapSize in
+    // coarse buckets, so a memory measurement of the chat layer reads the same
+    // number every time and proves nothing.
+    launchOptions: { args: ['--enable-precise-memory-info'] }
   }
 })

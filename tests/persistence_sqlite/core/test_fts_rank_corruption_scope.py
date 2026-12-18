@@ -327,7 +327,15 @@ def test_a_plain_ioerr_inside_a_caller_handling_corruption_stays_an_ioerr(tmp_pa
         try:
             raise sqlite3.DatabaseError("database disk image is malformed")
         except sqlite3.DatabaseError:
-            assert search_messages(holder, "healthyword") == []
+            # Two lanes are legitimate here. A read that runs the ranked statement hits the
+            # IOERR and surfaces it (a plain IOERR is transient, never "no matches"); a lane
+            # that answers from canonical rows without the ranked statement returns []. What
+            # must never happen is the store latching as corrupt for an IOERR it cannot
+            # attribute, which is what the assertion after this block pins.
+            try:
+                assert search_messages(holder, "healthyword") == []
+            except sqlite3.OperationalError as exc:
+                assert "disk i/o error" in str(exc).lower(), exc
         assert storage_state(path) == STORAGE_OK
     finally:
         holder.close()

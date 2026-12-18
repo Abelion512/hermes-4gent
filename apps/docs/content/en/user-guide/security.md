@@ -318,6 +318,20 @@ The four options:
 - **always** — add to permanent allowlist (saved to `config.yaml`)
 - **deny** (default) — block the command
 
+#### Why you are being asked
+
+Every approval prompt in the CLI, the TUI, the desktop app and messaging platforms carries one
+line saying why it asked. It names the policy that asked (Manual mode, smart review escalating or flagging the
+command, or a kind of command that is approved one run at a time), the part of the command a
+saved approval already covers when only part of it is new, and, for recognized Git verbs and chmod modes, a summary of the closest saved
+`command_allowlist` rule that did not match. Saved targets and other arguments stay out of the prompt.
+Saved command rules never match commands joined by shell operators.
+A **session** answer covers only the chat it was given in, so the same command in another chat
+asks again; the line says so. It reads only the asking chat's and profile's own approvals:
+it never names another chat or another profile, and it never suggests a broader grant. In
+the desktop app the line links to **Settings → Safety**. On messaging platforms it follows the
+flagged reason, and a card that runs out of room shortens this line first.
+
 ### Approval Flow (Gateway/Messaging)
 
 On messaging platforms, the agent sends the dangerous command details to the chat and waits for the user to reply:
@@ -410,10 +424,11 @@ Use `hermes config edit` to review or remove patterns from your permanent allowl
 :::
 
 :::caution
-The list is read when Hermes starts. A pattern you remove while a session is
-already running stays approved in that session until it next writes the file
-(the next time you answer `always` to a prompt) or you restart Hermes. If you
-removed it for safety reasons, restart.
+Hermes re-reads `command_allowlist` before each approval check, so an entry you
+add or remove by hand applies to the next matching command in every open chat,
+with no restart. One exception: answering `always` also approves the pattern for
+the rest of the chat where you answered, so that one chat keeps running the
+pattern after you remove the entry, until the chat ends (`/new`, or close it).
 :::
 
 ### Mining Approval History (`hermes approvals suggest`)
@@ -827,7 +842,7 @@ A provider plugin that drives Claude Code itself (for example the Claude Code su
 | Sandbox | Default Filter | Passthrough Override |
 |---------|---------------|---------------------|
 | **execute_code** | Blocks vars containing `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `CREDENTIAL`, `PASSWD`, `AUTH` in name; only allows safe-prefix vars through | ✅ Passthrough vars bypass both checks |
-| **terminal** (local) | Blocks explicit Hermes infrastructure vars (provider keys, gateway tokens, tool API keys) | ✅ Passthrough vars bypass the blocklist |
+| **terminal** (local) | Blocks explicit Hermes infrastructure vars (provider keys, gateway tokens, tool API keys) and the secrets installed plugins declare (`type: secret` settings, `requires_env` entries marked `secret`/`password`) | ✅ Passthrough vars bypass the blocklist |
 | **terminal** (Docker) | No host env vars by default | ✅ Passthrough vars + `docker_forward_env` forwarded via `-e` |
 | **terminal** (SSH) | No host env vars by default | ✅ Passthrough vars forwarded via `SendEnv`; the remote `sshd_config` needs a matching `AcceptEnv` (see [SSH backend](configuration.mdx#ssh-backend)) |
 | **terminal** (Modal) | No host env/files by default | ✅ Credential files mounted; env passthrough via sync |
@@ -855,7 +870,7 @@ PATH, HOME, USER, LANG, LC_ALL, TERM, SHELL, TMPDIR
 
 Plus any `XDG_*` variables. All other environment variables (API keys, tokens, secrets) are **stripped**.
 
-Variables supplied by an [external secret source](secrets/index.md) (Bitwarden, 1Password, a command helper) are also passed, except Hermes-managed credentials: model-provider keys, tool keys Hermes uses itself, and bot, gateway and relay tokens. That covers every name Hermes reads such a credential by: the numbered rotation keys (`DEEPSEEK_API_KEY_2`), any variable a [credential pool](features/credential-pools.md) entry points at (`source: env:MY_KEY`), any variable the agent's `config.yaml` names as a provider key (`key_env` / `api_key_env` on `model`, `custom_providers`, `providers`, `auxiliary` or fallback entries, or a credential field such as `api_key` written as `${VAR}` / `${env:VAR}`), and the agent-suffixed form the active agent uses (`TELEGRAM_BOT_TOKEN_<PROFILE>`). Those are stripped wherever they are stored. If a server needs one, declare it in that server's `env` (for example `OPENAI_API_KEY: "${OPENAI_API_KEY}"`).
+Variables supplied by an [external secret source](secrets/index.md) (Bitwarden, 1Password, a command helper) are also passed, except Hermes-managed credentials: model-provider keys, tool keys Hermes uses itself, and bot, gateway and relay tokens. That covers every name Hermes reads such a credential by: the numbered rotation keys (`DEEPSEEK_API_KEY_2`), any variable a [credential pool](features/credential-pools.md) entry points at (`source: env:MY_KEY`), any variable the agent's `config.yaml` names as a provider key (`key_env` / `api_key_env` on `model`, `custom_providers`, `providers`, `auxiliary` or fallback entries, or a credential field such as `api_key` written as `${VAR}` / `${env:VAR}`), any variable a remote MCP server's `headers` reference as `${VAR}` or `${env:VAR}`, and the agent-suffixed form the active agent uses (`TELEGRAM_BOT_TOKEN_<PROFILE>`). Those are stripped wherever they are stored. If a server needs one, declare it in that server's `env` (for example `OPENAI_API_KEY: "${OPENAI_API_KEY}"`).
 
 Variables explicitly defined in the MCP server's `env` config are passed through:
 

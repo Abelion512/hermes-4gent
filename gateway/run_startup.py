@@ -16,10 +16,12 @@ import signal
 import time
 from contextlib import nullcontext, suppress
 from contextvars import copy_context
+from functools import partial
 from pathlib import Path
 from agent.i18n import t
 from gateway.config import Platform
 from gateway.delivery import looks_like_telegram_private_chat_id, prime_revived_egress
+from gateway.inbound_reply_context import record_replayed_cron, recording_cron_delivery
 from gateway.platforms.base import BasePlatformAdapter
 from gateway.platforms.event import MessageEvent, MessageType
 from gateway.relay.obligation_replay import (
@@ -39,6 +41,7 @@ from gateway.shutdown_watchdog import (
 from typing import TYPE_CHECKING, Any, Dict, Optional, Tuple
 
 if TYPE_CHECKING:
+    from gateway.config import GatewayConfig
     from gateway.session import SessionStore
     from gateway.status_report.reporter import StatusReporter
 
@@ -101,6 +104,7 @@ class GatewayStartupMixin:
     _sdk_warmup_task: Optional[asyncio.Future] = None  # best-effort SDK warm-up, retained; the gate never awaits it
 
     if TYPE_CHECKING:
+        config: GatewayConfig
         session_store: SessionStore
 
     @staticmethod
@@ -150,6 +154,9 @@ class GatewayStartupMixin:
         until it finishes, else a user message can race it)."""
         from gateway.run import _AGENT_PENDING_SENTINEL
         try:
+            from gateway.run_restored_delivery import startup_resume_superseded
+            if startup_resume_superseded(self, event, session_key):  # the finally releases our slot
+                return
             prime_revived_egress(adapter, event)
             await adapter.handle_message(event)
             session_tasks = getattr(adapter, "_session_tasks", {})
@@ -526,12 +533,14 @@ class GatewayStartupMixin:
                 content = row.get("marker", RECOVERED_MARKER) + content
             metadata = {"thread_id": row["thread_id"]} if row.get("thread_id") else None
             try:
-                if getattr(adapter, "platform", None) is Platform.RELAY and row["platform"] != "relay":
-                    result = await send_relay_obligation(self, adapter, row, content, metadata)
-                    if result is None:
-                        continue  # deferred before sending; the claim's attempt was refunded
-                else:
-                    result = await adapter.send(chat_id=row["chat_id"], content=content, metadata=metadata)
+                relay = getattr(adapter, "platform", None) is Platform.RELAY and row["platform"] != "relay"
+                send = (send_relay_obligation(self, adapter, row, content, metadata) if relay else
+                        adapter.send(chat_id=row["chat_id"], content=content, metadata=metadata))
+                if (row.get("session_key") or "").startswith("cron:"):
+                    send = recording_cron_delivery(send, partial(record_replayed_cron, row))
+                result = await send
+                if relay and result is None:
+                    continue  # deferred before sending; the claim's attempt was refunded
             except Exception as send_err:
                 logger.warning("obligation %s: redelivery send raised: %s", row["obligation_id"], send_err)
                 result = None
@@ -632,12 +641,19 @@ class GatewayStartupMixin:
         from gateway.run import (
             _AGENT_PENDING_SENTINEL, _auto_continue_freshness_window, _is_fresh_gateway_interruption,
         )
+        from gateway.run_restored_delivery import resume_interruption_token
         window = _auto_continue_freshness_window()
         candidates = self._resume_pending_candidates(platform)
         if candidates is None:
             return 0
         scheduled = 0
+        # One claim per interruption per process: resume_pending outlives a failed resume, so each
+        # adapter reconnect would otherwise replay it. A new interruption moves the marker.
+        claims = self.__dict__.setdefault("_resume_interruption_claims", {})
         for entry in candidates:
+            token = resume_interruption_token(entry)
+            if claims.get(entry.session_key) == token:
+                continue
             # Canonical admissions own restart decisions, including unknown pauses.
             # Legacy synthetic resume must not race their restored FIFO.
             from gateway.session_authorities import all_authorities, holds_admission
@@ -664,12 +680,14 @@ class GatewayStartupMixin:
             # Claim the slot *before* spawning so an inbound message arriving before the task's first
             # await queues instead of building a duplicate AIAgent.
             _resume_state = self._session_state(entry.session_key)
+            claims[entry.session_key] = token
             _resume_state.turn.agent = _AGENT_PENDING_SENTINEL
             _resume_state.turn.started_ts = time.time()
             note_running_chat_owner(self, entry.session_key, source)  # this loop runs in the launch scope
             self._persist_active_agents()
             # Empty-text internal event: the _is_resume_pending branch prepends the reason-aware note.
-            event = MessageEvent(text="", message_type=MessageType.TEXT, source=source, internal=True)
+            event = MessageEvent(text="", message_type=MessageType.TEXT, source=source, internal=True,
+                                 metadata={"resume_interruption": token})
             task = self._retain_background_task(
                 asyncio.create_task(self._run_startup_resume_event(adapter, event, entry.session_key))
             )
@@ -739,12 +757,14 @@ class GatewayStartupMixin:
         finished its turn (the marker is held until the reply is ledgered), so nothing re-runs it —
         the old 120 s recency sweep re-answered every recently active chat. Returns (resumed,
         ledgered)."""
-        from gateway.run import _float_env
+        from gateway.session_lifecycle import crash_turn_max_age
         resumed = ledgered = 0
-        max_age = max(60 * 60, int(max(1.0, _float_env("HERMES_AGENT_TIMEOUT", 1800)) * 2))
+        max_age = crash_turn_max_age()
         with _log_suppressed(logging.WARNING, "Crash-left reply recovery on startup failed: %s"):
             ledgered = await self._ledger_crash_left_replies(max_age)
         with _log_suppressed(logging.WARNING, "Exact active-turn recovery on startup failed: %s"):
+            from gateway.stuck_loop_counts import count_crash_left_turns
+            await count_crash_left_turns(self, max_age)
             resumed = await self.async_session_store.recover_interrupted_turns(max_age_seconds=max_age)
         return resumed, ledgered
 
@@ -1889,8 +1909,8 @@ class GatewayStartupMixin:
         return kind if kind in _HANDOFF_SHARED_CHAT_TYPES else "dm"
 
     def _handoff_session_key(self, dest, profile_name: Optional[str]) -> str:
-        """Destination session_key by the adapters' own rules. Thread keys omit user_id so the next
-        message shares it. Namespaced to the queuing profile (else a multiplexed gateway builds
+        """Destination session_key by the store's group and thread policy.
+        Namespaced to the queuing profile (else a multiplexed gateway builds
         ``agent:main:...`` while the profile's adapter routes on ``agent:<profile>:...``); the store
         resolver is only the root fallback. The isinstance check is load-bearing: a Mock store returns
         a truthy MagicMock."""
@@ -1913,8 +1933,9 @@ class GatewayStartupMixin:
         store = getattr(self.async_session_store, "_store", self.async_session_store)
         return build_session_key(
             dm_thread_key_source(dest.source, extra, lambda: session_db_for_source(store, dest.source)),
-            group_sessions_per_user=extra.get("group_sessions_per_user", True),
-            thread_sessions_per_user=extra.get("thread_sessions_per_user", False), profile=handoff_profile,
+            # Match SessionStore's gateway policy, not a secondary's freshly loaded platform extras.
+            group_sessions_per_user=self.config.group_sessions_per_user,
+            thread_sessions_per_user=self.config.thread_sessions_per_user, profile=handoff_profile,
         )
 
     async def _handoff_repoint(self, dest, session_key: str, cli_session_id: str):

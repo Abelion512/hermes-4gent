@@ -201,7 +201,7 @@ _LONG_HANDLERS = frozenset({
     "projects.record_repos", "projects.for_cwd", "projects.tree", "projects.project_sessions",
     "setup.runtime_check", "setup.status", "free_tier.provision", "voice.toggle", "voice.record", "voice.tts", "wake.start",
     "wake.status", "session.active_list", "session.branch", "session.compress", "session.list",
-    "session.resume", "session.save", "session.workspace.move", "shell.exec", "skills.manage", "slash.exec",
+    "session.resume", "session.save", "session.undo", "session.workspace.move", "shell.exec", "skills.manage", "slash.exec",
     # create/branch_stored persist a seeded row, resolve the project row and schedule the agent build;
     # session.workspace.move is already here for the same class of work (git subprocess probes on an
     # arbitrary, maybe slow mount). On the reader they starve approval.respond and session.interrupt.
@@ -660,7 +660,7 @@ def _approval_request_payload(data: dict | None) -> dict:
                 choices.append("always")
         payload["choices"] = choices + ["deny"]
     from gateway.run import _redact_approval_command  # description too: consent prompts carry MCP/vault text
-    payload.update({k: _redact_approval_command(payload[k]) for k in ("command", "description", "path", "host", "label", "risk") if k in payload})
+    payload.update({k: _redact_approval_command(payload[k]) for k in ("command", "description", "path", "host", "label", "risk", "why") if k in payload})
     return payload
 
 

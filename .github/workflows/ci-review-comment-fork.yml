@@ -89,22 +89,25 @@ jobs:
 
       - name: Resolve the run and its commit
         id: resolve
-        # Every check below applies to BOTH entry points: the resolved run must
-        # be a same-repository ``CI`` run for a pull request that was not
-        # cancelled. A dispatch that names a push run, a fork run or another
-        # workflow is skipped instead of commenting where the workflow_run path
-        # would not.
+        # workflow_run trusts the payload: the trigger (CI, completed) and the
+        # job `if` above already guarantee a same-repository pull-request run
+        # that was not cancelled. A dispatch names any run, so it re-validates
+        # the target through the API instead (see the dispatch branch below).
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           PAYLOAD_RUN_ID: ${{ github.event.workflow_run.id }}
+          PAYLOAD_PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+          PAYLOAD_RUN_URL: ${{ github.event.workflow_run.html_url }}
+          PAYLOAD_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          PAYLOAD_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          PAYLOAD_HEAD_REPOSITORY: ${{ github.event.workflow_run.head_repository.full_name }}
+          PAYLOAD_COMMIT_MESSAGE: ${{ github.event.workflow_run.head_commit.message }}
           INPUT_RUN_ID: ${{ inputs.run_id }}
           INPUT_PR_NUMBER: ${{ inputs.pr_number }}
         run: |
           set -eu
-          # The payload has no run id on a dispatch and the inputs are empty on
-          # a workflow_run, so both read through a default: `set -u` would fail
-          # on the variable a given event does not set.
+          # Payload id is empty on a dispatch, inputs are empty on workflow_run.
           run_id="${PAYLOAD_RUN_ID:-}"
           if [ "$EVENT_NAME" = workflow_dispatch ]; then run_id="${INPUT_RUN_ID:-}"; fi
           case "$run_id" in
@@ -114,42 +117,58 @@ jobs:
           case "$pr_input" in
             ''|*[!0-9]*) [ -z "$pr_input" ] || { echo "pr_number must be numeric, got '$pr_input'" >&2; exit 1; } ;;
           esac
-          # One retried read: a single 502 or a rate-limit blip must not cost the
-          # comment, and a dispatch payload carries no run metadata at all.
-          meta="$RUNNER_TEMP/ci-run.json"
-          attempt=1
-          while :; do
-            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" > "$meta" 2> "$RUNNER_TEMP/gh-err"; then
-              break
-            fi
-            if [ "$attempt" -ge 3 ]; then
-              cat "$RUNNER_TEMP/gh-err" >&2
-              echo "Could not read run $run_id after $attempt attempts." >&2
+          skip() {
+            echo "::notice::Not commenting: $1"
+            echo "report=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+          if [ "$EVENT_NAME" = workflow_dispatch ]; then
+            # One retried read: a single 502 must not cost the comment.
+            meta="$RUNNER_TEMP/ci-run.json"; attempt=1
+            while :; do
+              if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" > "$meta" 2> "$RUNNER_TEMP/gh-err"; then break; fi
+              if [ "$attempt" -ge 3 ]; then cat "$RUNNER_TEMP/gh-err" >&2; echo "Could not read run $run_id after $attempt attempts." >&2; exit 1; fi
+              sleep $((attempt * 5)); attempt=$((attempt + 1))
+            done
+            # Fail here, not on an unbound ${f[n]}: a malformed response must not
+            # read as a short field list.
+            if ! jq -e . "$meta" > /dev/null 2>&1; then
+              echo "Could not parse the run metadata for $run_id." >&2
               exit 1
             fi
-            sleep $((attempt * 5))
-            attempt=$((attempt + 1))
-          done
-          workflow=$(jq -r '.name // ""' "$meta")
-          event=$(jq -r '.event // ""' "$meta")
-          conclusion=$(jq -r '.conclusion // ""' "$meta")
-          head_repo=$(jq -r '.head_repository.full_name // ""' "$meta")
-          run_pr=$(jq -r '.pull_requests[0].number // empty' "$meta")
+            # Capture first: process substitution hides jq's exit status, so a mid-list
+            # error would otherwise leave a short array and fail later on an unbound ${f[n]}.
+            if ! fields=$(jq -r '.name // "", .event // "", .conclusion // "", .head_repository.full_name // "", (.pull_requests[0].number // "" | tostring), .html_url // "", .head_sha // "", ((.head_commit.message // "") | split("\n")[0]), (.head_branch // "")' "$meta"); then
+              echo "Could not extract the run fields for $run_id." >&2
+              exit 1
+            fi
+            mapfile -t f <<< "$fields"
+            if [ "${#f[@]}" -ne 9 ]; then
+              echo "Run metadata for $run_id yielded ${#f[@]} fields, expected 9." >&2
+              exit 1
+            fi
+            workflow=${f[0]}; event=${f[1]}; conclusion=${f[2]}; head_repo=${f[3]}
+            run_pr=${f[4]}; run_url=${f[5]}; commit_sha=${f[6]}; commit_msg=${f[7]}; head_branch=${f[8]}
+            [ "$workflow" = "CI" ] || skip "run $run_id is '$workflow', not the CI workflow"
+            [ "$event" = "pull_request" ] || skip "run $run_id is a '$event' run, not a pull request"
+            [ "$conclusion" != "cancelled" ] || skip "run $run_id was cancelled"
+            [ "$head_repo" = "$GITHUB_REPOSITORY" ] || skip "run $run_id came from the fork $head_repo"
+          else
+            run_pr="${PAYLOAD_PR_NUMBER:-}"; run_url="$PAYLOAD_RUN_URL"; commit_sha="$PAYLOAD_HEAD_SHA"
+            commit_msg="${PAYLOAD_COMMIT_MESSAGE%%$'\n'*}"
+            head_repo="${PAYLOAD_HEAD_REPOSITORY:-}"; head_branch="${PAYLOAD_HEAD_BRANCH:-}"
+          fi
+          head_sha="$commit_sha"; head_owner="${head_repo%%/*}"
           if [ -z "$run_pr" ]; then
             # A merged (or closed) pull request drops out of the run payload, so a
             # run whose PR merged before this workflow started would skip forever.
-            # The head branch still names it; newest PR first, because one branch
-            # can have opened more than one over time. (commits/{sha}/pulls is not
-            # enough: it answers [] once the merge commit is the PR's head.)
-            head_branch=$(jq -r '.head_branch // empty' "$meta")
-            head_sha=$(jq -r '.head_sha // empty' "$meta")
-            head_owner=$(jq -r '.head_repository.full_name // ""' "$meta" | cut -d/ -f1)
+            # The head branch still names it; the match is on the run's head SHA,
+            # not the newest number, because one branch can carry more than one PR
+            # over its life. (commits/{sha}/pulls cannot carry this: it answers []
+            # once the merge commit is the PR's head.)
             if [ -n "$head_branch" ] && [ -n "$head_sha" ] && [ -n "$head_owner" ]; then
-              # A branch can carry more than one PR over its life, so the match is
-              # on the run's head SHA, not the newest number: a PR opened from the
-              # same branch afterwards has a different head, and these numbers are
-              # not its own. per_page=100 keeps the listing off the API's default
-              # page size for a branch with a long PR history.
+              # per_page=100 keeps the listing off the API's default page size for
+              # a branch with a long PR history.
               pulls="$RUNNER_TEMP/ci-run-pulls.json"
               attempt=1
               while :; do
@@ -160,7 +179,7 @@ jobs:
                 fi
                 if [ "$attempt" -ge 3 ]; then
                   # A 502 or a rate-limit blip must not become the silent skip
-                  # this step exists to remove.
+                  # this fallback exists to remove.
                   cat "$RUNNER_TEMP/gh-err" >&2
                   echo "Could not list PRs for $head_owner:$head_branch after $attempt attempts." >&2
                   exit 1
@@ -173,35 +192,13 @@ jobs:
                 "$pulls")
             fi
           fi
-          skip() {
-            echo "::notice::Not commenting: $1"
-            echo "report=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          }
-          [ "$workflow" = "CI" ] || skip "run $run_id is '$workflow', not the CI workflow"
-          [ "$event" = "pull_request" ] || skip "run $run_id is a '$event' run, not a pull request"
-          [ "$conclusion" != "cancelled" ] || skip "run $run_id was cancelled"
-          [ "$head_repo" = "$GITHUB_REPOSITORY" ] || skip "run $run_id came from the fork $head_repo"
-          # A supplied pr_number is only accepted when the run agrees with it:
-          # with no PR on the run there is nothing to agree with, and trusting
-          # the input would overwrite another PR's single marker comment.
           [ -n "$run_pr" ] || skip "run $run_id has no pull request for ${head_branch:-?} at ${head_sha:-?}"
-          if [ -n "$pr_input" ] && [ "$pr_input" != "$run_pr" ]; then
-            echo "pr_number $pr_input does not match run $run_id's pull request #$run_pr" >&2
-            exit 1
-          fi
-          # report gates the next step through GITHUB_OUTPUT; the five values
-          # the poller reads are environment variables, so they go to
-          # GITHUB_ENV. GITHUB_OUTPUT would only expose them as
-          # steps.resolve.outputs.*, which the poller never reads.
+          # A supplied pr_number must agree with the run's PR, or it would
+          # overwrite another PR's single marker comment.
+          if [ -n "$pr_input" ] && [ "$pr_input" != "$run_pr" ]; then echo "pr_number $pr_input does not match run $run_id's pull request #$run_pr" >&2; exit 1; fi
+          # The poller reads env vars, so values go to GITHUB_ENV; report is the only output.
           echo "report=true" >> "$GITHUB_OUTPUT"
-          {
-            echo "CI_RUN_ID=$run_id"
-            echo "PR_NUMBER=$run_pr"
-            echo "RUN_URL=$(jq -r '.html_url' "$meta")"
-            echo "COMMIT_SHA=$(jq -r '.head_sha' "$meta")"
-            echo "COMMIT_MESSAGE=$(jq -r '.head_commit.message | split("\n")[0]' "$meta")"
-          } >> "$GITHUB_ENV"
+          printf 'CI_RUN_ID=%s\nPR_NUMBER=%s\nRUN_URL=%s\nCOMMIT_SHA=%s\nCOMMIT_MESSAGE=%s\n' "$run_id" "$run_pr" "$run_url" "$commit_sha" "$commit_msg" >> "$GITHUB_ENV"
 
       - name: Run the review comment poller
         if: steps.resolve.outputs.report == 'true'

@@ -67,17 +67,18 @@ const mount = (attrs: Record<string, string>, sessionId: string | null = 'owner-
 }
 
 describe('aero card interaction', () => {
-  it('renders the wizard rows as DOM, not as directive source', () => {
+  it('renders the step the wizard is on as DOM, not as directive source', () => {
     const container = mount({ id: 'w', kind: 'wizard', title: 'Task', steps: 'First|Second' })
 
     expect(container.textContent).toContain('First')
-    expect(container.textContent).toContain('Second')
+    // One step per screen: the next step's words arrive when the reader advances, never before.
+    expect(container.textContent).not.toContain('Second')
     expect(container.textContent).not.toContain('::ui')
   })
 
   it('routes a Bantu click to the card owner, not the focused session', () => {
     const container = mount({ id: 'w', kind: 'wizard', title: 'Task', steps: 'First|Second' })
-    const help = [...container.querySelectorAll('button')].find(b => b.textContent === 'Bantu')
+    const help = [...container.querySelectorAll('button')].find(b => b.textContent === 'Minta bantuan')
 
     expect(help).toBeTruthy()
     fireEvent.click(help!)
@@ -85,13 +86,18 @@ describe('aero card interaction', () => {
     expect(submit).toHaveBeenCalledWith('owner-chat', 'Bantu: Task - First')
   })
 
-  it('keeps the wizard progress local when Sudah advances a step', () => {
+  it('keeps the wizard progress local when Lanjut advances a step', () => {
     const container = mount({ id: 'w', kind: 'wizard', title: 'Task', steps: 'First|Second' })
-    const done = [...container.querySelectorAll('button')].find(b => b.textContent === 'Sudah')
+    const next = [...container.querySelectorAll('button')].find(b => b.textContent === 'Lanjut')
 
-    expect(done).toBeTruthy()
-    fireEvent.click(done!)
+    expect(next).toBeTruthy()
+    fireEvent.click(next!)
 
-    expect(container.textContent).toContain('1 / 2')
+    // The card holds the step it reached: the second step is on screen, the first is named as done,
+    // and the one action becomes the last step's word.
+    expect(container.textContent).toContain('Second')
+    expect(container.textContent).toContain('Sudah beres: First')
+    expect([...container.querySelectorAll('button')].some(b => b.textContent === 'Selesai')).toBe(true)
+    expect(submit).toHaveBeenCalledWith('owner-chat', 'Langkah 1 dari 2: First')
   })
 })

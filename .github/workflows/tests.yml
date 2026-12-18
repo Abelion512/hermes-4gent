@@ -119,7 +119,7 @@ jobs:
     # measured walls instead of a static weights file.
     needs: durations-plan
     name: Run tests (${{ matrix.slice }}/6)
-    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 'ubuntu-24.04' || 'blacksmith-16vcpu-ubuntu-2404' }}
+    runs-on: ubuntu-24.04
     # Standard 4-vCPU runner on PR/push gets a 75 min budget (shard 3 ran 59.6 min and was still
     # progressing at 92%); dispatch/release keep 30 on the 16-vCPU runner.
     timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 75 || 30 }}
@@ -225,16 +225,27 @@ jobs:
           path: /tmp/tests.log
           if-no-files-found: warn
 
+      - name: Cache rotation day
+        # A GitHub cache entry is immutable: saving an existing key is a no-op, so
+        # a literally fixed key would freeze these durations on their first save
+        # forever. A UTC day in the key keeps the entry reusable for every push
+        # that day and rotates it once per day instead of once per push, which is
+        # what turned 43 entries into the cache list in two days.
+        id: durations-day
+        run: echo "day=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+
       - name: Save per-file duration cache (main only)
         # Only green first-attempt durations are written by the runner, so
         # a hang on main cannot ratchet its own bound upward.
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && hashFiles('test_durations.json') != ''
+        # A cache save is never a reason to fail the suite.
+        continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: test_durations.json
           # Per-slice key: each slice's file keeps the restored entries for the other
           # slices' files and refreshes its own, so the cache stays complete.
-          key: test-durations-${{ github.run_id }}-${{ matrix.slice }}
+          key: test-durations-${{ steps.durations-day.outputs.day }}-${{ matrix.slice }}
 
       - name: Check the checkout is clean
         # Last step of every job (tests/ci/test_clean_worktree_check.py): a test or CI step that
@@ -253,7 +264,7 @@ jobs:
     # (the e2e files' walls included), so every slice computes the same split alone.
     name: e2e (${{ matrix.slice }}/5)
     if: inputs.e2e
-    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 'ubuntu-24.04' || 'blacksmith-8vcpu-ubuntu-2404' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -398,7 +409,7 @@ jobs:
     # carries the whole tree's wall time against the 60-minute timeout.
     # Skipping this job skips every e2e-upgrade shard with it.
     if: inputs.e2e_upgrade
-    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 'ubuntu-24.04' || 'blacksmith-2vcpu-ubuntu-2404' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
@@ -454,7 +465,7 @@ jobs:
     needs: e2e-upgrade-plan
     # 8 vCPU ran each moved shard within 13% of 16; git was already 11% slower on 16
     # than on 32 vCPU, so it was not halved again.
-    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 'ubuntu-24.04' || (matrix.shard == 'git' && 'blacksmith-16vcpu-ubuntu-2404' || 'blacksmith-8vcpu-ubuntu-2404') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false

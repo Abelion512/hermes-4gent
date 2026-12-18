@@ -1303,9 +1303,10 @@ class WhatsAppAdapter(WhatsAppBehaviorMixin, BasePlatformAdapter):
         except Exception as e:
             return SendResult(success=False, error=str(e))
 
-    async def _extract_response_content(self, response, event, session_key, *, is_ephemeral_response):
+    async def _extract_response_content(self, response, event, session_key, *, is_ephemeral_response,
+                                        cleanup=None):
         extracted = await super()._extract_response_content(
-            response, event, session_key, is_ephemeral_response=is_ephemeral_response)
+            response, event, session_key, is_ephemeral_response=is_ephemeral_response, cleanup=cleanup)
         try:
             _video_exts = {".mp4", ".mov", ".webm", ".mkv", ".avi"}
             has_video = any(Path(p).suffix.lower() in _video_exts for p, _v in extracted.media_files)

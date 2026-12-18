@@ -84,6 +84,7 @@ export interface OAuthProviderStatus {
   account_tier?: null | string
   email?: null | string
   error?: string
+  expired?: boolean
   expires_at?: null | string
   /** Nous only: true when the stored token belongs to a free-tier identity
    *  rather than a signed-in account. `logged_in` stays true either way — a
@@ -955,6 +956,7 @@ export interface SessionResumeResult {
     description?: string
     request_id?: string
     smart_denied?: boolean
+    why?: string
   }
   // Server→client requests still unanswered for this session (clarify, sudo,
   // vault prompts, …). The shared channel re-delivers them to the request

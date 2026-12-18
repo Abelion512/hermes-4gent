@@ -43,7 +43,12 @@ const buttonVariants = cva(
         text: `text-muted-foreground underline-offset-4 hover:text-foreground hover:underline ${TEXT_ACTION_ICON}`,
         // Emphasized inline-text action: bold + always-underlined link. Use for
         // the actionable affordance in a row ("Change", "Set", "Open logs", …).
-        textStrong: `font-semibold text-muted-foreground underline underline-offset-4 hover:text-foreground ${TEXT_ACTION_ICON}`
+        textStrong: `font-semibold text-muted-foreground underline underline-offset-4 hover:text-foreground ${TEXT_ACTION_ICON}`,
+        // Boxless inline action at full ink: no frame, no fill, no underline until
+        // hover. For the one action that belongs to a block of content rather than
+        // to a row or a toolbar (an answer card's submit), where `text` reads too
+        // quiet and `textStrong` reads as a link to somewhere else.
+        textInk: `text-(--ui-text-primary) underline-offset-4 hover:underline ${TEXT_ACTION_ICON}`
       },
       size: {
         default: 'px-3 py-1.5 has-[>svg]:px-2.5',
