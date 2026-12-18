@@ -233,6 +233,14 @@ function Photo(props: PhotoProps) {
           alt={alt}
           key={current}
           loading="lazy"
+          // A photo the browser already has can finish before React attaches onLoad. The
+          // ref reads the element's own state at commit, so a cached photo still reports
+          // loaded instead of shimmering until the wait gives up.
+          ref={node => {
+            if (node?.complete && node.naturalWidth > 0) {
+              setLoaded(current)
+            }
+          }}
           onError={() => setFailed(list => [...list, current])}
           onLoad={() => setLoaded(current)}
           referrerPolicy="no-referrer"
