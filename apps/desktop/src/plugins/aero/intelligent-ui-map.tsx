@@ -16,19 +16,50 @@
  * tiles come from a provider, and a screenshot that waits on one is a screenshot
  * that fails when the provider is slow. The markers and the route are real geometry.
  */
-import { defineComponent, reactive } from '@openuidev/react-lang'
-import { useEffect, useRef, useState } from 'react'
+import { defineComponent, reactive, useStateField } from '@openuidev/react-lang'
+import { useEffect, useId, useRef, useState } from 'react'
 import { z } from 'zod/v4'
 
-/** One place, as the program writes it. */
+/** One place, as the program writes it: the library's own MapMarker prop names it `label`. */
 const markerSchema = z.object({
-  name: z.string(),
+  label: z.string(),
   lat: z.number(),
   lng: z.number(),
   category: z.string().optional()
 })
 
 type Marker = z.infer<typeof markerSchema>
+
+/**
+ * The markers a parent receives are element descriptors (`{ type: 'element', props }`),
+ * not the resolved values, so the coordinates live one level down. Reading them off the
+ * item itself handed maplibre `(NaN, NaN)` and the map never drew.
+ */
+function placesOf(markers: unknown): Marker[] {
+  const items = Array.isArray(markers) ? markers.flat() : []
+  const places: Marker[] = []
+  for (const item of items) {
+    const element = item as { type?: string; props?: Record<string, unknown> } | null
+    const props = element?.props
+    if (element?.type !== 'element' || !props) {
+      continue
+    }
+    const label = typeof props.label === 'string' ? props.label.trim() : ''
+    const lat = typeof props.lat === 'number' ? props.lat : Number(props.lat)
+    const lng = typeof props.lng === 'number' ? props.lng : Number(props.lng)
+    if (!label || !Number.isFinite(lat) || !Number.isFinite(lng)) {
+      continue
+    }
+    places.push({
+      label,
+      lat,
+      lng,
+      category: typeof props.category === 'string' ? props.category : undefined
+    })
+  }
+
+  return places
+}
 
 /** How far the map zooms out for a set of points, without a projection library. */
 function fitView(markers: Marker[]): { center: [number, number]; zoom: number } {
@@ -68,9 +99,13 @@ export const MapView = defineComponent({
     const [failed, setFailed] = useState(false)
     const [failure, setFailure] = useState<string | null>(null)
     const [ready, setReady] = useState(false)
-    const markers = (props.markers ?? []) as Marker[]
+    const markers = placesOf(props.markers)
     const height = Math.min(720, Math.max(200, props.height ?? 400))
-    const signature = JSON.stringify(markers.map(marker => [marker.name, marker.lat, marker.lng]))
+    const signature = JSON.stringify(markers.map(marker => [marker.label, marker.lat, marker.lng]))
+    // `selected` is a state field, not a string: the library hands the bound value through
+    // useStateField, which is also what makes a click on a pin re-render the map.
+    const selection = useStateField(`map-${useId()}`, props.selected)
+    const selected = typeof selection.value === 'string' ? selection.value : undefined
 
     useEffect(() => {
       let alive = true
@@ -122,12 +157,10 @@ export const MapView = defineComponent({
           }
 
           for (const place of places) {
-            const pin = new Marker({ color: place.name === props.selected ? '#ffb454' : '#8ab4ff' })
+            const pin = new Marker({ color: place.label === selected ? '#ffb454' : '#8ab4ff' })
               .setLngLat([place.lng, place.lat])
               .addTo(instance)
-            if (place.name) {
-              pin.setPopup(new Popup({ closeButton: false }).setText(place.name))
-            }
+            pin.setPopup(new Popup({ closeButton: false }).setText(place.label))
           }
 
           instance.on('idle', () => setReady(true))
@@ -149,7 +182,7 @@ export const MapView = defineComponent({
       }
       // Rebuilding on the marker signature keeps the map in step with the program
       // without re-creating it on every render.
-    }, [signature, props.route, props.selected])
+    }, [signature, props.route, selected])
 
     return (
       <div
