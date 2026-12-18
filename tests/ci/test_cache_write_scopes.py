@@ -115,7 +115,9 @@ def _windows_save_runs(event: str, outputs: dict, save_python: str | None = None
 
 @pytest.mark.parametrize("event", EVENTS)
 def test_windows_openssl_cache_saves_only_when_setup_pm_saves_python(event):
-    assert _windows_save_runs(event, {}) is (event != "pull_request")
+    # setup-pm's default now declines the save on a dispatched run as well as on a pull request
+    # (its default reads both events), so the OpenSSL save follows it and saves on a push only.
+    assert _windows_save_runs(event, {}) is (event == "push")
     assert _windows_save_runs(event, {"cache-hit": "true"}) is False
     assert _windows_save_runs(event, {}, save_python="false") is False
 
