@@ -1,0 +1,24 @@
+name: Scratch Webapp build
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare the locked toolchain
+        uses: ./.github/actions/setup-pm
+        with:
+          toolchain: all
+          extras: '[]'
+          test-environment: 'true'
+      - name: Install the locked JS workspace
+        run: just js-install
+      - name: Build the Webapp renderer
+        working-directory: apps/desktop
+        run: pnpm run build:webapp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: webapp-dist
+          path: apps/desktop/dist-webapp
+          retention-days: 1
