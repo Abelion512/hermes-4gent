@@ -1,7 +1,7 @@
 # Static-analysis alerts inherited from upstream
 
 Every alert below is on code that came from `NousResearch/hermes-agent` main at
-`002cf073f7` (merged here in `da5549f60b`), not from a fork-side change. The merge
+`e74fcb0b` (merged here in `938038c0a`), not from a fork-side change. The merge
 resolved conflicts without editing any of these lines.
 
 This file exists because GitHub Issues is disabled in this repository: the PR threads
@@ -12,29 +12,44 @@ The fix belongs upstream, not in a fork-side patch. This fork keeps upstream's c
 verbatim during reconciliation so the next reconcile does not re-litigate the same
 lines; once upstream fixes an alert, the next reconcile clears it here.
 
-Two gates stay red on this PR because of these alerts: the CodeQL check and the
-SonarCloud quality gate (Reliability and Security rating on new code). They are red
-on inherited code, not on the reconciliation itself.
+The CodeQL check stays red on this PR because of these alerts. It is red on inherited
+code, not on the reconciliation itself. SonarCloud left the ruleset's code scanning tools
+on 17 December 2026, so its findings below are kept as a record for upstream and no longer
+gate a merge.
 
-## CodeQL (6 alerts: 5 high, 1 medium, 0 low)
+## CodeQL (4 alerts: 1 critical, 3 medium, 0 low)
 
 | Where | Rule | Severity | Finding | Upstream commit that carries it |
 |---|---|---|---|---|
-| `agent/turn_api_error.py:137` | `hermes/py/credential-in-output` | high | Credential written to output | `631e3030d3 fix(recovery): a connect failure still rebuilds the primary when no fallback activates` |
-| `apps/desktop/src/lib/grok-live.ts:283` | `js/unvalidated-dynamic-method-call` | high | Unvalidated dynamic method call | `a5d924dee5 fix(voice): a dropped Grok forced message no longer stalls later replies` |
-| `apps/desktop/src/store/connection-sockets.ts:49` | `js/remote-property-injection` | high | Remote property injection | `5c0757f6cf fix(desktop): a roster that deferred a gateway does not clear its socket's word` |
-| `apps/desktop/src/store/gateway.ts:796` | `js/tainted-format-string` | high | Use of externally-controlled format string | `195f6c43d4 fix(desktop): keep retrying a stall-parked machine slowly` |
-| `tools/builtin/files/native.py:71` | `hermes/py/overly-permissive-file` | high | Overly permissive file permissions | `0a6a349847 refactor(files): move built-in file tools into tools/builtin/files/ (#167492)` |
-| `.github/workflows/install-e2e.yml:428` | `actions/untrusted-checkout/medium` | medium | Checkout of untrusted code in a non-privileged context | `008443b26a fix(install-e2e): sample baselines with the workflow's own picker` |
+| `hermes_cli/web_routers/files.py:639` | `py/full-ssrf` | critical | The full URL of this request depends on a user-provided value | `5bab28cfba fix(dashboard): enforce the media proxy size cap while reading` |
+| `hermes_cli/dashboard_auth/request_utils.py:131` | `py/stack-trace-exposure` | medium | Stack trace information flows to a location that may be exposed to an external user | `dc7bd09033 fix(dashboard-auth): use the plain provider key for string enum identities` |
+| `hermes_cli/dashboard_auth/cookies.py:94` | `py/cookie-injection` | medium | Cookie is constructed from a user-supplied input | `103d7ab443 fix(dashboard-auth): over HTTPS read only the cookie name the setter writes` |
+| `hermes_cli/dashboard_auth/routes.py:330` | `py/url-redirection` | medium | Untrusted URL redirection depends on a user-provided value | `d29635d416 fix(dashboard-auth): keep the registry key through the whole sign-in and every recorded id` |
 
-## Accepted risks: `actions/untrusted-checkout`
+The fifth alert of that reconcile, `actions/untrusted-checkout/medium` at
+`.github/workflows/install-e2e.yml:469` (#4322), was closed here rather than carried: #289
+(`36f137df`) makes the `prepare-inputs` checkout take `${{ github.sha }}`, so that job never
+hands a caller-supplied ref to `actions/checkout`. The file had already been changed fork-side
+by #270 and #238, so it is the fork's line to fix, not upstream's.
 
-Two instances of this rule are assessed and accepted. Neither is dismissed and neither is
-marked fixed: #4322 (`.github/workflows/install-e2e.yml:428`, the inherited row above) stays
-open until upstream fixes the line introduced in `008443b26a`, and it is recorded here as a
-risk that has been assessed rather than a finding that was closed. `.github/workflows/docker.yml:123`
-(fork-side, from `f890999d4`) has no alert of its own - GitHub's analysis has never reported
-it; a full local run of the actions pack does - and is covered here for the same reason.
+The four `hermes_cli/` rows arrived with the `e74fcb0b` reconcile (`938038c0a`). They are
+upstream's, not ours, and are deliberately not patched in the fork:
+
+- `hermes_cli/dashboard_auth/request_utils.py`, `cookies.py` and `routes.py` are byte-identical
+  to upstream at `e74fcb0b`. Any fork-side edit would be the first divergence in those files.
+- `hermes_cli/web_routers/files.py` differs from upstream in exactly two lines, both the fork's
+  `surface=` argument near line 1101; the flagged line 639 is upstream's media proxy untouched.
+
+The fix for each belongs in a PR to `NousResearch/hermes-agent`. Patching them here would mean
+re-resolving the same lines on every reconcile, which is the cost this file exists to avoid.
+
+## Accepted risk: `actions/untrusted-checkout` on `docker.yml`
+
+`.github/workflows/docker.yml:123` has no alert of its own - GitHub's analysis has never
+reported it; a full local run of the actions pack does - and it is recorded here as a risk that
+has been assessed rather than a finding that was closed. The other instance of this rule in the
+repository, `.github/workflows/install-e2e.yml:469` (#4322), is gone: #289 stopped handing the
+`prepare-inputs` checkout a caller-supplied ref.
 
 What the rule detects: an `actions/checkout` step whose `ref` or `repository` comes from a
 workflow input, in a workflow whose trigger it treats as non-privileged. It warns that the
@@ -42,46 +57,33 @@ caller chooses the code the job then runs.
 
 | Instance | Job that runs it | Ref it takes |
 |---|---|---|
-| `.github/workflows/install-e2e.yml:428` (#4322) | `prepare-inputs` ("Prepare <os> leg inputs") | `inputs.tested-commit \|\| inputs.commit` |
 | `.github/workflows/docker.yml:123` | `mode` | `inputs.commit` |
 
-Why neither is exploitable in this repository:
+Why it is not exploitable in this repository:
 
-- `permissions:` is `contents: read` at workflow level in both files. Neither job receives a
-  repository secret, a write scope, an environment, or the registry login (that belongs to
-  `publish` and `release-publish`, which are not these steps), and both checkouts now pass
-  `persist-credentials: false`, so the read-only workflow token is not written to `.git/config`
-  while code from the checked-out tree runs. A step that asks for the token still gets it:
-  `mode` passes `github.token` to `./.github/actions/detect-changes`, which is the same
-  read-only token every lane in this repository runs with.
-- The ref is gated before any job uses it, though not by one gate for every route.
-  `install-e2e.yml`'s `pick-releases` job runs "Check the dispatched commit" and refuses a
-  commit that is not on the default branch or named by a release or claim tag, plus "Check the
-  test overlay", which refuses a `tested-commit` overlay that changes anything outside
-  `tests/`; every job that checks the commit out needs `pick-releases`. That dispatched-commit
-  check runs only for a manual dispatch (`inputs.commit != '' && inputs.release != true`): a
-  stable-release or canary call passes `release: true` and rests on the caller's admission
-  instead. `pick-releases` also checks the candidate out itself, sparse and unexecuted, before
-  either check runs. `docker.yml`'s `commit` input is passed by `stable-release.yml` after its
-  `admit` job resolves and verifies the release commit.
-- Neither ref is a free-form branch name: `install-e2e.yml` takes a commit or a tests-only
-  overlay of it, and `docker.yml` takes a release commit.
+- `permissions:` is `contents: read` at workflow level, the `mode` job receives no repository
+  secret, write scope, environment or registry login (those belong to `publish` and
+  `release-publish`), and the checkout passes `persist-credentials: false`, so the read-only
+  workflow token is not written to `.git/config` while code from the checked-out tree runs. A
+  step that asks for the token still gets it: `mode` passes `github.token` to
+  `./.github/actions/detect-changes`, the same read-only token every lane in this repository
+  runs with.
+- The ref is a release commit: `docker.yml`'s `commit` input is passed by `stable-release.yml`
+  after its `admit` job resolves and verifies the release commit, and it is never a free-form
+  branch name.
 - On `pull_request` and `push`, `docker.yml` defines no inputs, so the `ref` at line 123 is
-  empty and the step checks out the event's own ref: the PR merge commit or the pushed
-  commit. Every `pull_request` lane in this repository does the same, with the same read-only
-  token, and the local action it runs afterwards (`./.github/actions/detect-changes`) is
-  repository code under review.
+  empty and the step checks out the event's own ref: the PR merge commit or the pushed commit.
+  Every `pull_request` lane in this repository does the same, with the same read-only token, and
+  the local action it runs afterwards (`./.github/actions/detect-changes`) is repository code
+  under review.
 
-Why the finding is not patched instead:
+Why it is not patched instead:
 
-- The inherited instance belongs upstream, per the table above (`008443b26a`).
-- The fork-side `docker.yml` line follows the contract every lane here follows: every checkout
-  is told which commit to test (`tests/ci/test_stable_release_commit_threading.py`). Dropping
-  the input-named ref breaks that contract, and naming a checkout fork instead of
-  `actions/checkout` would only hide the pattern from the rule while leaving the job exactly
-  as privileged. Both were rejected. #4322 therefore stays open on purpose until upstream
-  fixes the line introduced in `008443b26a`; this section is the record of the assessed risk,
-  not a closure.
+- The line follows the contract every lane here follows: every checkout is told which commit to
+  test (`tests/ci/test_stable_release_commit_threading.py`). Dropping the input-named ref breaks
+  that contract, and naming a checkout fork instead of `actions/checkout` would only hide the
+  pattern from the rule while leaving the job exactly as privileged. Both were rejected. This
+  section is the record of the assessed risk, not a closure.
 
 ## SonarCloud (31 alerts: 18 high, 3 medium, 10 low)
 
