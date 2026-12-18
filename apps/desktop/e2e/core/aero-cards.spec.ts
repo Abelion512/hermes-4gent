@@ -19,6 +19,21 @@ import { composer, send, webappLaunchLink, withWebapp } from './harness'
 /** The CI job points this at a directory it uploads; locally it lands in the test's output dir. */
 const OUT = (fallback: string) => process.env.AERO_E2E_OUT || fallback
 
+/**
+ * Off while the Aero card vocabulary is replaced by the OpenUI one.
+ *
+ * The cards these two specs measure are the old vocabulary and are on their way out, so a red
+ * here says nothing about the change under review. The row check also reads the box before the
+ * card has settled: on a slow runner it measures 0px and fails a PR that never touched a card,
+ * which is what put other pull requests red.
+ *
+ * To run them again: `AERO_CARDS_SPECS=1 pnpm exec playwright test --config e2e/core/playwright.config.ts aero-cards.spec.ts`
+ * (or delete the two `test.skip(DISABLED, ...)` lines below).
+ */
+const DISABLED = process.env.AERO_CARDS_SPECS !== '1'
+const DISABLED_REASON =
+  'the Aero card vocabulary is being replaced by OpenUI, and the 44px row assertion measures the layout before it settles (0px on a slow runner); set AERO_CARDS_SPECS=1 to run this spec again'
+
 type Card = { kind: string; marker: string; directive: string; rows: 'many' | 'some' | 'none' }
 
 const CARDS: Card[] = [
@@ -109,6 +124,7 @@ const CARDS: Card[] = [
 ]
 
 test('every Aero card draws 44px rows and pill buttons, in the running app', async ({}, testInfo) => {
+  test.skip(DISABLED, DISABLED_REASON)
   test.setTimeout(900_000)
 
   await withWebapp('aero-cards', async (sandbox, provider, browser) => {
@@ -194,6 +210,7 @@ test('every Aero card draws 44px rows and pill buttons, in the running app', asy
 const MOBILE_KINDS = ['choice', 'status', 'table']
 
 test('the same cards hold on a phone viewport', async ({}, testInfo) => {
+  test.skip(DISABLED, DISABLED_REASON)
   test.setTimeout(900_000)
 
   await withWebapp('aero-cards-mobile', async (sandbox, provider, browser) => {
