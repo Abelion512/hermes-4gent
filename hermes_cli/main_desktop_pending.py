@@ -158,8 +158,11 @@ def spawn_promotion_waiter(desktop_dir: Path) -> Optional[int]:
         [sys.executable, "-m", "hermes_cli.main_desktop_pending", "--wait", "--desktop-dir", str(desktop_dir)])
     try:
         with open(log_dir / "desktop-promotion.log", "ab") as log:
-            proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                                    env=env, start_new_session=True, close_fds=True)
+            proc = subprocess.Popen(
+                argv, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, env=env, close_fds=True,
+                # detached-spawn: ok — the promotion waiter must outlive the update that parked the pack
+                start_new_session=True,
+            )
     except OSError as exc:
         logger.warning("could not start the deferred desktop promotion waiter: %s", exc)
         return None
