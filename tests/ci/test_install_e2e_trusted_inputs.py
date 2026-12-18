@@ -99,7 +99,9 @@ def test_preparation_only_runs_checkout_dependent_steps_for_the_workflow_revisio
                 outcome = "failure" if key == "tools" else "success"
             ctx["steps"][key] = {"outcome": outcome}
         expected = {"checkout", "tools", "tools-retry", "pm-fetch", "pm-upload"} if warm else set()
-        assert ran == expected | {"fetch", "upload"}
+        # The fork resolves the tested commit inside this repository before checkout (CodeQL #4322);
+        # that step has no condition, so it always runs.
+        assert ran == expected | {"fetch", "resolve", "upload"}
 
         # Only direct dependencies expose outputs to a reusable workflow caller.
         gui = jobs["macos-gui"]

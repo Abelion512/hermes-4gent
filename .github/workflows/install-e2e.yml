@@ -479,7 +479,7 @@ jobs:
         timeout-minutes: 3
         continue-on-error: true
         with:
-          ref: ${{ steps.resolve.outputs.sha }}
+          ref: ${{ steps.resolve.outputs.sha || github.sha }}
           # Nothing in this job pushes, so the read-only token stays out of .git/config while
           # the tree's own setup-pm runs.
           persist-credentials: false
