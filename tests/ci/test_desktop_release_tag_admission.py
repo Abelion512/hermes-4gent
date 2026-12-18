@@ -412,3 +412,13 @@ def test_shallow_release_build_checkouts_explicitly_fetch_admitted_claim_tag(tmp
             env={**base_env, "RELEASE_CLAIM_OBJECT": "f" * 40},
         )
         assert bad.returncode != 0
+
+
+def test_native_legs_stay_shut_without_the_non_linux_lane_switch():
+    """A dispatch that never opts in starts no Windows or macOS build leg."""
+    jobs = _workflow()["jobs"]
+    without_switch = {key: value for key, value in DOWNLOADABLE_DISPATCHES["candidate"].items()
+                      if key != "non_linux_lanes"}
+    needs = admitted(["validate"])
+    for (target, _mode), name in native_builds(jobs).items():
+        assert not gate(jobs[name]["if"], without_switch, needs), target

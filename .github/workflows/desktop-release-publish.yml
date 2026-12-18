@@ -3,6 +3,10 @@ name: Publish desktop release bundles
 on:
   workflow_call:
     inputs:
+      non_linux_lanes:
+        description: Run the Windows and macOS jobs. Off by default; this fork is Linux only.
+        type: boolean
+        default: false
       tag:
         description: 'Release tag to publish (e.g. v1.0.0).'
         required: true
@@ -38,7 +42,7 @@ env:
 jobs:
   validate:
     name: Verify publication claim custody
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     environment: release-signing
     timeout-minutes: 10
     permissions:
@@ -71,7 +75,7 @@ jobs:
   stable-publish:
     name: Verify published candidate files
     needs: validate
-    runs-on: blacksmith-32vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     environment: release-signing
     timeout-minutes: 90
     env:
@@ -102,11 +106,11 @@ jobs:
     # draft no customer sees, never a live build.
     needs: [validate]
     # Never a canary or commit claim: only stable submits a Store package.
-    if: inputs.skip-store != true && !startsWith(inputs.tag, 'canary.') && !startsWith(inputs.tag, 'commit.')
+    if: inputs.skip-store != true && !startsWith(inputs.tag, 'canary.') && !startsWith(inputs.tag, 'commit.') && inputs.non_linux_lanes
     # The Store is not a release gate: a failed submission leaves the release publishable
     # and the summary names the Store package for a manual Partner Center upload.
     continue-on-error: true
-    runs-on: blacksmith-32vcpu-windows-2025
+    runs-on: windows-latest
     environment: release-signing
     timeout-minutes: 60
     env:
@@ -157,7 +161,7 @@ jobs:
     name: Stable bundle publish phase completed
     if: always()
     needs: [validate, stable-publish, stable-store]
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
         with:

@@ -226,9 +226,9 @@ def test_only_auth_and_publish_use_an_environment():
         "auth": "trusted-automation", "publish": "container-publish"}
 
 
-def test_pr_code_is_built_only_on_the_blacksmith_runner():
+def test_pr_code_is_built_only_on_the_build_runner():
     runners = {name: spec.get("runs-on") for name, spec in jobs().items()}
-    assert runners.get("build") == "blacksmith-8vcpu-ubuntu-2404"
+    assert runners.get("build") == "ubuntu-24.04"
     assert runners and {name: r for name, r in runners.items() if name != "build"} == {
         name: "ubuntu-24.04" for name in runners if name != "build"}
 
@@ -843,7 +843,7 @@ def preview_section() -> str:
 @pytest.mark.parametrize("needle", [
     "`/preview`", "`trusted-automation`", "`container-publish`", "`APP_CLIENT_ID`", "`APP_PRIVATE_KEY`",
     "`DOCKERHUB_USERNAME`", "`DOCKERHUB_TOKEN`", "Members: Read-only", "`all-of-nous`",
-    "`blacksmith-8vcpu-ubuntu-2404`",
+    "`ubuntu-24.04`",
 ])
 def test_the_setup_section_names_each_thing_a_maintainer_configures(needle):
     assert needle in preview_section()
