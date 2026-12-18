@@ -40,6 +40,10 @@ name: Install & Update E2E
 on:
   workflow_dispatch:
     inputs:
+      non_linux_lanes:
+        description: Run the Windows and macOS jobs. Off by default; this fork is Linux only.
+        type: boolean
+        default: false
       # Re-run one leg after the run that failed it: dispatch this workflow from the branch
       # with the CI fix, pin the candidate here and select the leg by name in route.
       commit:
