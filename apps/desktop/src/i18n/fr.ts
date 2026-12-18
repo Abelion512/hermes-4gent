@@ -1717,6 +1717,10 @@ export const frOverrides = {
       autosaveFailed: "Échec de l'enregistrement automatique",
       imported: 'Configuration importée',
       invalidJson: 'JSON de configuration invalide',
+      importMustBeObject: 'Le fichier de configuration doit être un objet JSON',
+      importConfirmTitle: 'Importer cette configuration ?',
+      importConfirmBody:
+        'Les clés importées sont appliquées aux réglages enregistrés de ce profil. Les champs absents du fichier restent inchangés.',
       toolsetsWipeConfirm:
         "Retirer tous les ensembles d'outils activés ? Cela désactive la mémoire, le terminal, la recherche web, la délégation et la plupart des autres outils jusqu'à leur réactivation.",
       keepAwakeTitle: "Garder l'ordinateur éveillé",
@@ -3984,6 +3988,7 @@ export const frOverrides = {
     review: 'Revue',
     logs: 'Journaux',
     cronJobs: 'Tâches cron',
+    workflows: 'Flux de travail',
     groupAriaGrouped: 'Afficher les sessions en une seule liste',
     groupAriaUngrouped: 'Grouper les sessions par espace de travail',
     showProjects: 'Afficher les projets',
@@ -4920,7 +4925,6 @@ export const frOverrides = {
   modelVisibility: {
     title: 'Modèles',
     search: 'Rechercher des modèles',
-    noAuthenticatedProviders: 'Aucun fournisseur authentifié.',
     addProvider: 'Ajouter un fournisseur…',
     addCustomModel: 'Ajouter un modèle personnalisé',
     removeCustomModel: 'Retirer le modèle personnalisé',

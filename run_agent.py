@@ -220,6 +220,10 @@ class AIAgent(
 ):
     """AI Agent with tool calling capabilities."""
 
+    # Set by the gateway when a confirmed runtime lock must not refill the fallback chain for
+    # this request (gateway/platforms/api_server.py, gateway/session_execution.py).
+    _fallback_locked: bool = False
+
     _TOOL_CALL_ARGUMENTS_CORRUPTION_MARKER = (
         "[hermes-agent: tool call arguments were corrupted in this session and "
         "have been dropped to keep the conversation alive. See issue #15236.]"

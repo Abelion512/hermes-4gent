@@ -1712,6 +1712,10 @@ export const esOverrides = {
       autosaveFailed: 'Falló el autoguardado',
       imported: 'Configuración importada',
       invalidJson: 'JSON de configuración no válido',
+      importMustBeObject: 'El archivo de configuración debe ser un objeto JSON',
+      importConfirmTitle: '¿Importar esta configuración?',
+      importConfirmBody:
+        'Las claves importadas se aplican sobre la configuración guardada de este perfil. Los campos que no aparecen en el archivo se dejan intactos.',
       toolsetsWipeConfirm:
         '¿Quitar todos los conjuntos de herramientas activados? Esto desactiva la memoria, el terminal, la búsqueda web, la delegación y la mayoría de las demás herramientas hasta que los vuelvas a activar.',
       keepAwakeTitle: 'Mantener el equipo activo',
@@ -3968,6 +3972,7 @@ export const esOverrides = {
     review: 'Revisión',
     logs: 'Registros',
     cronJobs: 'Tareas cron',
+    workflows: 'Flujos de trabajo',
     groupAriaGrouped: 'Mostrar sesiones como una sola lista',
     groupAriaUngrouped: 'Agrupar sesiones por espacio de trabajo',
     showProjects: 'Mostrar proyectos',
@@ -4897,7 +4902,6 @@ export const esOverrides = {
   modelVisibility: {
     title: 'Modelos',
     search: 'Buscar modelos',
-    noAuthenticatedProviders: 'No hay proveedores autenticados.',
     addProvider: 'Añadir proveedor…',
     addCustomModel: 'Añadir modelo personalizado',
     removeCustomModel: 'Quitar modelo personalizado',

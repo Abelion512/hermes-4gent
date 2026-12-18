@@ -188,6 +188,7 @@ export const zhOverrides = {
       loadingSettings: '正在加载 Hermes 设置',
       loadingSessions: '正在加载最近会话',
       retryingRemoteBackend: '正在重新连接远程 Hermes 后端…',
+      waitingForGateway: attempt => `仍在等待网关…（第 ${attempt} 次尝试）`,
       startingDesktopConnection: '正在启动桌面连接',
       startingHermesDesktop: '正在启动 Hermes 桌面版…'
     },
@@ -1420,6 +1421,9 @@ export const zhOverrides = {
       autosaveFailed: '自动保存失败',
       imported: '配置已导入',
       invalidJson: '配置 JSON 无效',
+      importMustBeObject: '配置文件必须是 JSON 对象',
+      importConfirmTitle: '导入此配置？',
+      importConfirmBody: '导入的键会应用到此配置的现有设置上。文件中未包含的字段保持不变。',
       toolsetsWipeConfirm:
         '确定移除所有已启用的工具集吗？这将禁用记忆、终端、网络搜索、委派以及大多数其他工具，直到你重新启用它们。',
       keepAwakeTitle: '保持电脑唤醒',
@@ -3431,6 +3435,7 @@ export const zhOverrides = {
     review: '审查',
     logs: '日志',
     cronJobs: '定时任务',
+    workflows: '工作流',
     groupAriaGrouped: '以单一列表显示会话',
     groupAriaUngrouped: '按工作区分组会话',
     showProjects: '显示项目',
@@ -4305,7 +4310,6 @@ export const zhOverrides = {
   modelVisibility: {
     title: '模型',
     search: '搜索模型',
-    noAuthenticatedProviders: '没有已认证的提供方。',
     addProvider: '添加提供方…',
     addCustomModel: '添加自定义模型',
     removeCustomModel: '移除自定义模型',

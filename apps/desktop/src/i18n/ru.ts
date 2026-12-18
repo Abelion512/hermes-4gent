@@ -1096,6 +1096,10 @@ export const ruOverrides = {
       autosaveFailed: 'Не удалось сохранить автоматически',
       imported: 'Конфигурация импортирована',
       invalidJson: 'Неверный JSON конфигурации',
+      importMustBeObject: 'Файл конфигурации должен быть объектом JSON',
+      importConfirmTitle: 'Импортировать эту конфигурацию?',
+      importConfirmBody:
+        'Импортированные ключи применяются поверх сохранённых настроек этого профиля. Поля, отсутствующие в файле, остаются без изменений.',
       toolsetsWipeConfirm:
         'Удалить все включённые наборы инструментов? Это отключит память, терминал, веб-поиск, делегирование и большинство других инструментов, пока вы не включите их снова.',
       keepAwakeTitle: 'Не давать компьютеру засыпать',
@@ -2787,6 +2791,7 @@ export const ruOverrides = {
     review: 'Проверка',
     logs: 'Журналы',
     cronJobs: 'Cron-задачи',
+    workflows: 'Рабочие процессы',
     groupAriaGrouped: 'Показать сеансы одним списком',
     groupAriaUngrouped: 'Сгруппировать сеансы по рабочим пространствам',
     showProjects: 'Показать проекты',
@@ -3584,7 +3589,6 @@ export const ruOverrides = {
   modelVisibility: {
     title: 'Модели',
     search: 'Поиск моделей',
-    noAuthenticatedProviders: 'Нет провайдеров с аутентификацией.',
     addProvider: 'Добавить провайдера…',
     addCustomModel: 'Добавить свою модель',
     removeCustomModel: 'Удалить свою модель',

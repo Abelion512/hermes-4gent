@@ -1132,6 +1132,10 @@ export const jaOverrides = {
       autosaveFailed: '自動保存に失敗しました',
       imported: '設定をインポートしました',
       invalidJson: '設定 JSON が無効です',
+      importMustBeObject: '設定ファイルは JSON オブジェクトである必要があります',
+      importConfirmTitle: 'この設定をインポートしますか？',
+      importConfirmBody:
+        'インポートしたキーは、このプロファイルの保存済み設定に適用されます。ファイルにないフィールドは変更されません。',
       keepAwakeTitle: 'コンピューターをスリープさせない',
       keepAwakeDesc:
         '本体のスリープを防ぎます。「実行中のみ」はターンの実行中だけ有効になるため、夜通しの実行を継続しつつ、ノートPCを一週間つけたままにはしません。画面は暗転できます。',
@@ -2581,6 +2585,7 @@ export const jaOverrides = {
     review: 'レビュー',
     logs: 'ログ',
     cronJobs: 'Cronジョブ',
+    workflows: 'ワークフロー',
     groupAriaGrouped: 'セッションを単一リストとして表示',
     groupAriaUngrouped: 'ワークスペースごとにセッションをグループ化',
     showProjects: 'プロジェクトを表示',
@@ -3382,7 +3387,6 @@ export const jaOverrides = {
   modelVisibility: {
     title: 'モデル',
     search: 'モデルを検索',
-    noAuthenticatedProviders: '認証済みプロバイダーがありません。',
     addProvider: 'プロバイダーを追加…',
     addCustomModel: 'カスタムモデルを追加',
     removeCustomModel: 'カスタムモデルを削除',

@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 import threading
 import traceback
+from gated_mode import require_gated_mode
 
 
 class _Cdp(BaseHTTPRequestHandler):
@@ -24,7 +25,6 @@ async def probe():
     from gateway.run import GatewayRunner
     from gateway.session_authority import initialize_session_authority
     from gateway.run_api import start_gateway_api, stop_gateway_api
-    from hermes_cli import web_server
     from hermes_cli.dashboard_auth.ws_tickets import mint_ticket
     from tests.gateway.fixtures.local_recovery_probe import rpc
     import browser.session_lifecycle as lifecycle
@@ -35,7 +35,7 @@ async def probe():
     runner = GatewayRunner()
     await initialize_session_authority(runner, profile_id=str(home), instance_id='browser-scope')
     api = await start_gateway_api(runner)
-    web_server.app.state.auth_required = True
+    require_gated_mode(api)
     reaps = []
     lifecycle.cleanup_profile_browsers = reaps.append  # only this profile's browsers are closed here
     lifecycle.cleanup_all_browsers = lambda: reaps.append('ALL')  # every profile's would be

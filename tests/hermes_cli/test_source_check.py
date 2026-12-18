@@ -198,8 +198,7 @@ def test_cache_force_expiry_and_passive_opt_out(installation, monkeypatch):
     assert not raw.startswith(b"\xef\xbb\xbf")
     cache.write_bytes(b"\xef\xbb\xbf" + raw)
     responses[url] = (503, {})
-    (root / "dirty.txt").write_text("carried work")
-    assert check()["dirty"] is True
+    assert check()["currentSha"] == head
     assert requests.count(url) == 1
     assert check(force=True)["error"] == "fetch-failed"
     clock[0] += 3599
@@ -915,3 +914,88 @@ def test_a_release_whose_ledger_is_only_in_the_backend_schema_does_not_predate_t
         200, "SCHEMA_SQL = 'CREATE TABLE IF NOT EXISTS session_admissions (seq INTEGER)'\n")
 
     assert source_check._github_predates_runtime("fixture/fork", sha, home / "runtime.json") is False
+
+
+def _count_git_probes(monkeypatch):
+    """Record every git process the check spawns, without changing what they answer."""
+    from hermes_cli import source_check
+
+    calls = []
+    real = source_check._git_run
+
+    def counting(args, **kwargs):
+        calls.append(list(args))
+        return real(args, **kwargs)
+
+    monkeypatch.setattr(source_check, "_git_run", counting)
+    return calls
+
+
+def test_a_warm_cache_answers_without_a_single_git_process(installation, monkeypatch):
+    """The dashboard loads this check inside a 15 s WebSocket dial budget, and each git process
+    costs seconds on a phone: the check measured 8 s, so the dial failed and the client showed
+    "Runtime not ready". A cache whose checkout fingerprint still matches answers from disk."""
+    from hermes_cli.source_check import check_for_updates
+
+    root, _linked, home, _base, head, responses, requests, _git = installation
+    responses["/repos/fixture/fork/commits/main"] = (200, head)
+    assert check_for_updates(install_root=root, home=home)["behind"] == 0
+
+    calls = _count_git_probes(monkeypatch)
+    status = check_for_updates(install_root=root, home=home)
+
+    assert calls == []
+    assert status["behind"] == 0
+    assert status["currentSha"] == head
+    assert requests == ["/repos/fixture/fork/commits/main"]
+
+
+def test_a_moved_ref_runs_the_local_probes_again(installation, monkeypatch):
+    from hermes_cli.source_check import check_for_updates
+
+    root, _linked, home, _base, head, responses, _requests, git = installation
+    responses["/repos/fixture/fork/commits/main"] = (200, head)
+    assert check_for_updates(install_root=root, home=home)["currentSha"] == head
+    git("commit", "--allow-empty", "-m", "moved")
+    moved = git("rev-parse", "HEAD")
+    responses["/repos/fixture/fork/commits/main"] = (200, moved)
+
+    calls = _count_git_probes(monkeypatch)
+    status = check_for_updates(install_root=root, home=home)
+
+    assert calls, "a ref that moved must be re-read"
+    assert status["currentSha"] == moved
+
+
+def test_a_detached_head_invalidates_the_cache_without_any_ref_moving(installation, monkeypatch):
+    """HEAD is per worktree and changes on its own: a fingerprint that watched only refs would
+    keep reporting the branch the checkout already left."""
+    from hermes_cli.source_check import check_for_updates
+
+    root, _linked, home, _base, head, responses, _requests, git = installation
+    responses["/repos/fixture/fork/commits/main"] = (200, head)
+    assert check_for_updates(install_root=root, home=home)["currentBranch"] == "main"
+    git("checkout", "-q", "--detach")
+
+    calls = _count_git_probes(monkeypatch)
+    status = check_for_updates(install_root=root, home=home)
+
+    assert calls
+    assert status["currentBranch"] == "HEAD"
+    assert status["branch"] == "main"
+
+
+def test_a_linked_worktree_caches_against_its_own_head(installation, monkeypatch):
+    """A worktree's HEAD lives in its git dir while its refs live in the common dir; both must
+    be part of the fingerprint, or a warm cache would answer for the wrong branch."""
+    from hermes_cli.source_check import check_for_updates
+
+    _root, linked, home, _base, head, responses, _requests, _git = installation
+    responses["/repos/fixture/fork/commits/feature%2Fgui"] = (200, head)
+    assert check_for_updates(install_root=linked, home=home)["branch"] == "feature/gui"
+
+    calls = _count_git_probes(monkeypatch)
+    status = check_for_updates(install_root=linked, home=home)
+
+    assert calls == []
+    assert status["branch"] == "feature/gui"

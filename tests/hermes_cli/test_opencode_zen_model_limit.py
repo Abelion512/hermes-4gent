@@ -21,7 +21,7 @@ def test_opencode_zen_lists_all_models_while_other_providers_remain_capped(monke
     )
     monkeypatch.setattr(
         "agent.models_dev.fetch_models_dev",
-        lambda: {"opencode": {}, "deepseek": {}},
+        lambda *, allow_network=True: {"opencode": {}, "deepseek": {}},
     )
     monkeypatch.setattr(providers_mod, "HERMES_OVERLAYS", {})
     monkeypatch.setattr(

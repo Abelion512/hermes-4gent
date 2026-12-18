@@ -158,7 +158,7 @@ jobs:
       # checkout: no blobs (filter), no other files (sparse), but DO fetch
       # tags -- they are the whole input, and the default shallow checkout
       # has none.
-      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
         with:
           ref: ${{ inputs.tested-commit || inputs.commit }}
           filter: blob:none
@@ -169,7 +169,7 @@ jobs:
       # The sampling policy (which releases are still in support) comes from the
       # workflow's own revision, not the candidate: a rerun of an older candidate
       # must sample the same baselines, and its tree may predate this picker.
-      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
         with:
           ref: ${{ github.workflow_sha }}
           path: .release-picker
@@ -277,7 +277,7 @@ jobs:
       macos-legs: ${{ steps.gen.outputs.macos-legs }}
       macos-gui-legs: ${{ steps.gen.outputs.macos_gui-legs }}
     steps:
-      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
         with:
           ref: ${{ inputs.tested-commit || inputs.commit }}
           sparse-checkout: scripts/sandbox/generate-e2e-matrix.mjs
@@ -342,7 +342,7 @@ jobs:
       windows-arch: ${{ steps.inputs.outputs.windows-arch }}
       macos-arch: ${{ steps.inputs.outputs.macos-arch }}
     steps:
-      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
         with:
           ref: ${{ inputs.tested-commit || inputs.commit }}
       # The repo's engines require the locked Node (>=26); the runner's system Node is older.
@@ -409,7 +409,7 @@ jobs:
     # Its checkout runs setup-pm and saves the tools cache, so it waits for pick-releases'
     # commit check (seconds; the legs wait for generate-matrix after it anyway).
     needs: pick-releases
-    # Best effort, and green: every step is continue-on-error and the step budgets (28 min) fit
+    # Best effort, and green: every step is continue-on-error and the step budgets (30 min) fit
     # the job's, so a runner network blip leaves a warning, never a red job. A red here would
     # read as a planner red to the auto-waiver (the legs need it) and block a release whose only
     # other red is a flaky leg. The job-level continue-on-error stays as a backstop so even a
@@ -423,14 +423,50 @@ jobs:
           - { os: macos, runner: blacksmith-6vcpu-macos-latest, packages: ffmpeg, assets: 'Hermes-Setup.dmg' }
           - { os: windows, runner: blacksmith-4vcpu-windows-2025, packages: 'ffmpeg,ripgrep', assets: 'Hermes-Setup.exe AutoHotkey_2.0.19.zip' }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 32
     steps:
+      # The caller names the commit (a release candidate, or a test overlay). Resolve it here,
+      # against this repository only, so the checkout is handed a commit id of this repository
+      # instead of a caller-controlled ref string: a fork commit, a URL or an option-looking
+      # value never reaches actions/checkout. CodeQL's actions/untrusted-checkout (alert #4322)
+      # flags the direct `ref: ${{ inputs.* }}` form for exactly that reason.
+      - name: Resolve the tested commit inside this repository
+        id: resolve
+        timeout-minutes: 2
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REQUESTED: ${{ inputs.tested-commit || inputs.commit || github.sha }}
+        run: |
+          set -euo pipefail
+          case "$REQUESTED" in
+            ''|-*) echo "refusing '$REQUESTED': not a ref" >&2; exit 1 ;;
+          esac
+          # The commits endpoint resolves a branch, tag or SHA inside this repository and 404s
+          # for anything that only exists somewhere else (a fork's commit, for example).
+          sha=$(gh api "repos/$GH_REPO/commits/$REQUESTED" --jq .sha) || {
+            echo "refusing '$REQUESTED': it is not a commit in $GH_REPO" >&2
+            exit 1
+          }
+          case "$sha" in
+            *[!0-9a-f]*) echo "refusing '$REQUESTED': resolved to '$sha'" >&2; exit 1 ;;
+          esac
+          if [ "${#sha}" -ne 40 ]; then
+            echo "refusing '$REQUESTED': resolved to '$sha', not a full commit id" >&2
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
         id: checkout
         timeout-minutes: 3
         continue-on-error: true
         with:
-          ref: ${{ inputs.tested-commit || inputs.commit }}
+          ref: ${{ steps.resolve.outputs.sha }}
+          # Nothing in this job pushes, so the read-only token stays out of .git/config while
+          # the tree's own setup-pm runs.
+          persist-credentials: false
       # The legs' exact setup-pm inputs: the tools cache key is target + toolchain + packages.
       - name: Warm the driver tools cache
         id: tools
@@ -509,7 +545,7 @@ jobs:
         if: steps.pm-fetch.outcome == 'success'
         timeout-minutes: 2
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: install-e2e-pm-fetch-${{ matrix.os }}
           path: ${{ runner.temp }}/pm-fetch
@@ -520,7 +556,7 @@ jobs:
         if: steps.fetch.outcome == 'success'
         timeout-minutes: 2
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: install-e2e-inputs-${{ matrix.os }}
           path: ${{ runner.temp }}/e2e-inputs
@@ -628,12 +664,12 @@ jobs:
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 5
     steps:
-      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
         with:
           ref: ${{ inputs.tested-commit || inputs.commit }}
           sparse-checkout: tests/install/e2e-assets/playback.html
           sparse-checkout-cone-mode: false
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: install-e2e-player
           path: tests/install/e2e-assets/playback.html
@@ -694,7 +730,7 @@ jobs:
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 10
     steps:
-      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
         with:
           ref: ${{ inputs.tested-commit || inputs.commit }}
           sparse-checkout: |

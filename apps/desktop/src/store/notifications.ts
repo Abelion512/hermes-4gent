@@ -373,6 +373,30 @@ function isLaunchCredentialsRefusal(error: unknown): boolean {
   return error instanceof Error && error.message.trim() === 'launch_credentials_unavailable'
 }
 
+// Electron wraps invoke failures as "Error invoking remote method '<name>': Error: <detail>".
+// String slicing instead of a regex: the detail is library input, and a pattern over it
+// backtracks on long adversarial messages.
+function unwrappedIpcErrorDetail(raw: string, multiline: boolean): string | undefined {
+  const prefix = "Error invoking remote method '"
+  const marker = "': Error: "
+  const prefixAt = raw.indexOf(prefix)
+
+  if (prefixAt < 0) {
+    return undefined
+  }
+
+  const markerAt = raw.indexOf(marker, prefixAt + prefix.length)
+
+  if (markerAt < 0) {
+    return undefined
+  }
+
+  const start = markerAt + marker.length
+  const detail = multiline ? raw.slice(start) : raw.slice(start).split('\n', 1)[0]
+
+  return detail ? detail : undefined
+}
+
 const ENV_KEY_RE = /^[A-Z][A-Z0-9_]*$/
 
 // The backend's refusal of a vendor API key (`speech/voice/live_auth.py::KeyRejected`, sent as
@@ -451,13 +475,13 @@ export function readableError(
   if (sshGatewayAttachErrorKind(error)) {
     const message =
       decodeSshGatewayAttachIpcMessage(raw)?.message ??
-      raw.match(/Error invoking remote method '[^']+': Error: (.+)$/s)?.[1] ??
+      unwrappedIpcErrorDetail(raw, true) ??
       raw
 
     return { message, category: 'other' }
   }
 
-  const unwrapped = raw.match(/Error invoking remote method '[^']+': Error: (.+)$/)?.[1] ?? raw
+  const unwrapped = unwrappedIpcErrorDetail(raw, false) ?? raw
   const cleaned = cleanErrorText(unwrapped)
   const transport = gatewayFailureKind(error)
 
@@ -522,7 +546,7 @@ function showNotification(input: NotificationInput, errorCategory: ErrorToastCat
     persistent: input.persistent
   }
 
-  globalThis.clearTimeout(timers.get(id))
+  clearTimeout(timers.get(id))
   timers.delete(id)
   // Visual depth is capped by CardStack, not by discarding queued notifications.
   $notifications.set([notification, ...$notifications.get().filter(item => item.id !== id)])
@@ -590,7 +614,9 @@ export function notifyError(
 }
 
 export function dismissNotification(id: string) {
-  globalThis.clearTimeout(timers.get(id))
+  // Bare globals: an auto-dismiss timer can fire after the renderer context,
+  // and jsdom teardown, removed `window` and threw from the timer callback.
+  clearTimeout(timers.get(id))
   timers.delete(id)
   const dismissed = $notifications.get().find(item => item.id === id)
   $notifications.set($notifications.get().filter(item => item.id !== id))
@@ -603,7 +629,7 @@ export function clearNotifications() {
   $notifications.set(all.filter(item => item.persistent))
 
   for (const item of cleared) {
-    globalThis.clearTimeout(timers.get(item.id))
+    clearTimeout(timers.get(item.id))
     timers.delete(item.id)
     item.onDismiss?.()
   }

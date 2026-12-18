@@ -43,16 +43,26 @@ jobs:
     name: Python lints
     # A frontend-only push has nothing to check here (the ratchet is PR-only).
     if: inputs.python || inputs.event_name == 'pull_request'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }}
     timeout-minutes: 20
     steps:
       - name: Checkout code
-        uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
+        if: ${{ !(github.event_name == 'pull_request' || github.event_name == 'push') }}
+        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
         with:
           ref: ${{ inputs.commit }}
           # useblacksmith/checkout mounts a local NVMe git mirror: fetch-depth: 0 copies refs
           # locally (~5s), whereas shallow or blob:none fetches disable alternate ref discovery
           # and force a ~79s server-side pack recomputation.
+          fetch-depth: 0
+
+      - name: Checkout code
+        if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+          # Full history: the diff's merge base + base worktree, and the ratchet's HEAD^1 (the
+          # merge commit's first parent, the base branch tip).
           fetch-depth: 0
 
       - uses: ./.github/actions/setup-pm

@@ -453,7 +453,7 @@ def timed_out_request_fits_window(agent, request_tokens: int) -> bool:
     logger.warning(
         "Compression timed out but the request (~%s tokens) fits the model window (%s); "
         "sending it uncompressed this turn",
-        f"{request_tokens:,}", f"{agent.context_compressor.context_length:,}",
+        f"{int(request_tokens):,}", f"{int(agent.context_compressor.context_length or 0):,}",
     )
     return True
 
@@ -694,6 +694,9 @@ _PER_TURN_RESET_STATE: tuple[tuple[str, Any], ...] = (
     ("_run_budget_wrapup_injected", False), ("_verification_stop_nudges", 0),
     ("_pre_verify_nudges", 0), ("_lsp_turn_end_notes", 0),
     ("_finite_completion_rounds", 0), ("_finite_completion_timed_out", False), ("_finite_completion_deadline", None),
+    # Auto-rotate walk stash: a classified/needs pair from a prior turn must
+    # never steer this turn's first activation (scope/needs are per-turn).
+    ("_auto_rotate_last_classified", None), ("_auto_rotate_stashed_needs", None),
 )
 
 

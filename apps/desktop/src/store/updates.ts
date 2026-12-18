@@ -21,6 +21,8 @@ import type {
 } from '@/global'
 import { checkHermesUpdate, getActionStatus, setHermesUpdateChannel, updateHermes } from '@/hermes'
 import { translateNow } from '@/i18n'
+import { errorMessageText } from '@/lib/error-page-text'
+import { isBrowserHostedDesktop } from '@/lib/platform'
 import { persistString, storedString } from '@/lib/storage'
 import {
   $backendUpdateWait,
@@ -31,6 +33,7 @@ import {
   bumpBackendWaitCancelGeneration,
   clearBackendCancelPendingExit,
   clearBackendUpdatePreflight,
+  connectionKey,
   hasObservedBackendCancel,
   ingestBackendWaitStatus,
   invalidateBackendInstallIntent,
@@ -775,7 +778,7 @@ export function checkBackendUpdates({
     onError: error => ({
       supported: $backendUpdateStatus.get()?.supported ?? true,
       error: 'check-failed',
-      message: error instanceof Error ? error.message : String(error),
+      message: errorMessageText(error),
       fetchedAt: Date.now()
     }),
     commitError: fallback => $backendUpdateStatus.set(fallback),
@@ -821,7 +824,7 @@ export function checkUpdates({ force = false }: UpdateCheckOptions = {}): Promis
         supported: previous?.supported ?? true,
         branch: previous?.branch,
         error: 'check-failed',
-        message: error instanceof Error ? error.message : String(error),
+        message: errorMessageText(error),
         fetchedAt: Date.now()
       }
     },
@@ -1010,7 +1013,7 @@ export async function applyUpdates(opts: DesktopUpdateApplyOptions = {}): Promis
 
     return result
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
+    const message = errorMessageText(error)
     $updateApply.set({ ...$updateApply.get(), applying: false, stage: 'error', error: 'apply-failed', message })
 
     return { ok: false, error: 'apply-failed', message }
@@ -1445,7 +1448,7 @@ async function runBackendUpdate(
       return CANCELLED_RESULT
     }
 
-    const message = error instanceof Error ? error.message : String(error)
+    const message = errorMessageText(error)
     $backendUpdateApply.set({
       ...$backendUpdateApply.get(),
       applying: false,
@@ -1561,7 +1564,7 @@ export async function forceBackendUpdate(): Promise<DesktopUpdateApplyResult> {
     } catch (error) {
       if (isStillCaptured()) {
         setBackendUpdateForcing(false)
-        setBackendUpdateWaitError(error instanceof Error ? error.message : String(error))
+        setBackendUpdateWaitError(errorMessageText(error))
       }
     }
 
@@ -1839,20 +1842,6 @@ let lastConnectionKey: string | undefined
 let versionScopeUnsub: (() => void) | null = null
 let lastVersionScopeKey: string | undefined
 
-// mode alone can't tell two remote backends apart — switching directly from
-// remote profile A to remote profile B leaves mode === 'remote' both times.
-// Key on the actual backend target so a target change re-checks even when
-// the mode doesn't. Pooled profiles share a baseUrl, so the profile joins
-// the key: backend requests carry the active profile for gateway routing
-// and its own update-check cache.
-function connectionKey(conn: HermesConnection | null): string {
-  if (conn?.mode !== 'remote') {
-    return String(conn?.mode)
-  }
-
-  return conn.profile ? `remote:${conn.baseUrl}:${conn.profile}` : `remote:${conn.baseUrl}`
-}
-
 export const BACKGROUND_UPDATE_CHECK_MS = 24 * 60 * 60 * 1000
 const FOCUS_RECHECK_KEY = 'hermes.updates.last-passive-check'
 
@@ -1862,11 +1851,41 @@ function passiveCheckDue(now: number): boolean {
   return !Number.isFinite(last) || now - last >= BACKGROUND_UPDATE_CHECK_MS
 }
 
+/** Safari (the Webapp) has no requestIdleCallback; a short timer carries the same intent. */
+const PASSIVE_CHECK_IDLE_MS = 5_000
+const PASSIVE_CHECK_IDLE_FALLBACK_MS = 1_500
+
+function whenIdle(task: () => void): void {
+  if (typeof requestIdleCallback === 'function') {
+    requestIdleCallback(task, { timeout: PASSIVE_CHECK_IDLE_MS })
+
+    return
+  }
+
+  setTimeout(task, PASSIVE_CHECK_IDLE_FALLBACK_MS)
+}
+
 function runPassiveChecks(): void {
   persistString(FOCUS_RECHECK_KEY, String(Date.now()))
   void checkUpdates()
   void checkBackendUpdates()
   void refreshMachineVersions()
+}
+
+/**
+ * The boot's passive update check. In the browser host it waits for idle: on a phone checkout
+ * `GET /api/hermes/update/check` measured 8.3 s and the tab's gateway socket, which has a 15 s
+ * dial budget, lost that race and reported "Runtime not ready". Settings -> About still checks
+ * when it opens. The Electron boot is unchanged: there the check runs at mount, as before.
+ */
+function runPassiveChecksAtBoot(): void {
+  if (isBrowserHostedDesktop()) {
+    whenIdle(runPassiveChecks)
+
+    return
+  }
+
+  runPassiveChecks()
 }
 
 /** Wire up background polling + progress streaming. Idempotent. */
@@ -1883,7 +1902,7 @@ export function startUpdatePoller(): void {
 
   pollerStarted = true
   startMachineVersionWatch({ backendStatus: $backendUpdateStatus, clientStatus: $updateStatus })
-  runPassiveChecks()
+  runPassiveChecksAtBoot()
   lastVersionScopeKey = versionScopeKey()
   void refreshDesktopVersion()
   bridge.onProgress(ingestProgress)
@@ -1903,8 +1922,17 @@ export function startUpdatePoller(): void {
     lastConnectionKey = key
 
     if (conn?.mode === 'remote') {
-      void checkBackendUpdates()
-      void reattachRunningBackendUpdate()
+      const check = () => {
+        void checkBackendUpdates()
+        void reattachRunningBackendUpdate()
+      }
+
+      // The socket resolved during the boot: the browser host lets the dial settle first.
+      if (isBrowserHostedDesktop()) {
+        whenIdle(check)
+      } else {
+        check()
+      }
     }
   })
 

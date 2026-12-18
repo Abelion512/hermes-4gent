@@ -1708,6 +1708,10 @@ export const deOverrides = {
       autosaveFailed: 'Autospeichern fehlgeschlagen',
       imported: 'Konfiguration importiert',
       invalidJson: 'Ungültige Konfigurations-JSON',
+      importMustBeObject: 'Die Konfigurationsdatei muss ein JSON-Objekt sein',
+      importConfirmTitle: 'Diese Konfiguration importieren?',
+      importConfirmBody:
+        'Die importierten Schlüssel werden auf die gespeicherten Einstellungen dieses Profils angewendet. Felder, die in der Datei fehlen, bleiben unverändert.',
       toolsetsWipeConfirm:
         'Alle aktivierten Toolsets entfernen? Das deaktiviert Speicher, Terminal, Websuche, Delegation und die meisten anderen Tools, bis Sie sie wieder aktivieren.',
       keepAwakeTitle: 'Computer wach halten',
@@ -3977,6 +3981,7 @@ export const deOverrides = {
     review: 'Review',
     logs: 'Logs',
     cronJobs: 'Cron-Jobs',
+    workflows: 'Workflows',
     groupAriaGrouped: 'Sessions als einzelne Liste anzeigen',
     groupAriaUngrouped: 'Sessions nach Workspace gruppieren',
     showProjects: 'Projekte anzeigen',
@@ -4912,7 +4917,6 @@ export const deOverrides = {
   modelVisibility: {
     title: 'Modelle',
     search: 'Modelle suchen',
-    noAuthenticatedProviders: 'Keine authentifizierten Anbieter.',
     addProvider: 'Anbieter hinzufügen…',
     addCustomModel: 'Eigenes Modell hinzufügen',
     removeCustomModel: 'Eigenes Modell entfernen',

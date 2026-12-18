@@ -91,7 +91,8 @@ def pause(owner_pid: int, record: Path) -> dict:
     from hermes_cli.gateway import find_profile_gateway_processes
     from utils import atomic_json_write
 
-    record.unlink(missing_ok=True)  # an earlier attempt's record names gateways this one never paused
+    record = record.resolve()
+    record.unlink(missing_ok=True)  # NOSONAR python:S2083 -- --record is an explicit local path from the Windows updater
     own_package = package_full_name(sys.executable, os.environ)
     if own_package is None:
         return {"package": None, "gateways": []}
@@ -149,8 +150,9 @@ def cancel(record: Path) -> dict:
     already begun. The record stays until every one is settled: it is all that names them."""
     from gateway.control_socket import cancel_gateway_update_pause
 
+    record = record.resolve()
     try:
-        recorded = json.loads(record.read_text(encoding="utf-8-sig"))
+        recorded = json.loads(record.read_text(encoding="utf-8-sig"))  # NOSONAR python:S2083 -- --record is an explicit local path from the Windows updater
     except (OSError, ValueError):
         return {"gateways": []}
     # Every paused gateway hears the cancel before any wait or restart: one still draining could
@@ -167,7 +169,7 @@ def cancel(record: Path) -> dict:
                 int(entry["pid"]), entry.get("started"), Path(entry["home"]),
                 idle_exit=bool(entry.get("idle_exit")), sessions_only=bool(entry.get("sessions_only")))
         outcomes.append(outcome)
-    record.unlink(missing_ok=True)
+    record.unlink(missing_ok=True)  # NOSONAR python:S2083 -- --record is an explicit local path from the Windows updater
     return {"gateways": outcomes}
 
 

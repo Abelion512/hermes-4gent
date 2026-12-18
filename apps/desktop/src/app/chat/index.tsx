@@ -5,6 +5,7 @@ import type * as React from 'react'
 import { memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router'
 
+import { ChatMachineReadouts } from '@/app/chat/machine-readouts'
 import type { SubmitTextOptions } from '@/app/session/hooks/use-prompt-actions/utils'
 import { sessionShouldHaveTranscript } from '@/app/session/hooks/use-session-actions/utils'
 import { Thread } from '@/components/assistant-ui/thread'
@@ -771,7 +772,7 @@ const ChatViewContent = memo(function ChatViewContent({
         </div>
         {/* Docked composers overlay their pane; the shared float escapes pane
             clipping through a stable portal host without remounting its editor. */}
-        {showChatBar && (
+        {showChatBar && (<>
           <FloatingComposerSurface
             overlay={{ busy, focused: surfaceFocused, landing: landing.centered, sessionId: activeSessionId }}
             suppressOverlay={routeSessionMismatch}
@@ -811,7 +812,7 @@ const ChatViewContent = memo(function ChatViewContent({
               />
             </Suspense>
           </FloatingComposerSurface>
-        )}
+          <ChatMachineReadouts /></>)}
       </ChatRuntimeBoundary>
     </div>
   )

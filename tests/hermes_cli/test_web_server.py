@@ -1,4 +1,5 @@
 """Tests for hermes_cli.web_server and related config utilities."""
+# health: allow FILE_LINES -- legacy flat test module already over target on main; this change only compacts a poll, splitting the module is out of scope
 
 import asyncio
 import os
@@ -20,6 +21,7 @@ from tests.fixtures.storage_holder import drift_probe_seam, holder_type, raw_hol
 from tests.fixtures.storage_read import session_row, transcript_rows
 from tests.fixtures.storage_seed import seed_messages, seed_session
 from tests.gateway.fixtures.storage_handles import close_storage_handles, storage_handle
+from tests.waiting import wait_until
 import hermes_yaml as yaml
 
 from hermes_cli.config import (
@@ -3442,7 +3444,6 @@ class TestModelInfoEndpoint:
 
 
     def test_model_info_with_dict_config(self, monkeypatch):
-
         monkeypatch.setattr(_cfg_mod, "load_config", lambda: {
             "model": {
                 "default": "anthropic/claude-opus-4.6",
@@ -3452,6 +3453,9 @@ class TestModelInfoEndpoint:
         })
 
         with patch("agent.model_metadata.get_model_context_length", return_value=200000):
+            wait_until(
+                lambda: self.client.get("/api/model/info").json().get("auto_context_length") == 200000,
+                timeout=15.0, what="background context-length probe lands")
             resp = self.client.get("/api/model/info")
 
         data = resp.json()
@@ -3460,7 +3464,6 @@ class TestModelInfoEndpoint:
         assert data["auto_context_length"] == 200000
         assert data["config_context_length"] == 100000
         assert data["effective_context_length"] == 100000  # override wins
-
 
     def test_model_info_graceful_on_metadata_error(self, monkeypatch):
         """Endpoint should return zeros on import/resolution errors, not 500."""

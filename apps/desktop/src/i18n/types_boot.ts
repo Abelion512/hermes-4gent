@@ -11,6 +11,11 @@ export interface BootTranslations {
     loadingSettings: string
     loadingSessions: string
     retryingRemoteBackend: string
+    /**
+     * The retry status while the gateway has not answered yet: `attempt` counts the boots started so far,
+     * so a slow backend reads as progress instead of a frozen screen.
+     */
+    waitingForGateway: (attempt: number) => string
     startingDesktopConnection: string
     startingHermesDesktop: string
   }
