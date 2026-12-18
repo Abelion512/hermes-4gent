@@ -66,6 +66,7 @@ export const MapView = defineComponent({
     const container = useRef<HTMLDivElement>(null)
     const map = useRef<{ remove: () => void } | null>(null)
     const [failed, setFailed] = useState(false)
+    const [failure, setFailure] = useState<string | null>(null)
     const [ready, setReady] = useState(false)
     const markers = (props.markers ?? []) as Marker[]
     const height = Math.min(720, Math.max(200, props.height ?? 400))
@@ -131,9 +132,12 @@ export const MapView = defineComponent({
 
           instance.on('idle', () => setReady(true))
           setReady(true)
-        } catch {
+        } catch (error) {
+          // The reason, not just the fact: a map that fails to draw says why in the DOM,
+          // so the screenshot and the gallery report carry the cause instead of a shrug.
           if (alive) {
             setFailed(true)
+            setFailure(error instanceof Error ? `${error.name}: ${error.message}` : String(error))
           }
         }
       })()
@@ -150,13 +154,14 @@ export const MapView = defineComponent({
     return (
       <div
         data-aero-intelligent-ui="map"
+        data-map-error={failure ?? undefined}
         data-map-ready={ready ? 'true' : 'false'}
         style={{ position: 'relative', width: '100%', height: `${height}px`, borderRadius: '12px', overflow: 'hidden' }}
       >
         <div ref={container} style={{ position: 'absolute', inset: 0 }} />
         {failed ? (
           <p style={{ position: 'absolute', inset: 'auto 8px 8px', margin: 0, font: '12px ui-monospace, monospace', color: '#ff8a8a' }}>
-            map gagal dimuat
+            {failure ? `map gagal dimuat: ${failure}` : 'map gagal dimuat'}
           </p>
         ) : null}
         {!ready && !failed ? (

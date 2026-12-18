@@ -57,9 +57,13 @@ async function shootExample(
   const photoCount = await photos.count().catch(() => 0)
   let photoNote = ''
   if (photoCount > 0) {
-    // The component loads its photos lazily, so a box below the fold never fetches and
-    // never reports loaded. Put it in view first; that is what a reader does too.
-    await example.scrollIntoViewIfNeeded().catch(() => {})
+    // The component loads its photos lazily, so a box outside the viewport never fetches
+    // and never reports loaded. Scrolling the example is not enough: a card taller than
+    // the window puts its top row of photos off-screen, which is exactly what the wardrobe
+    // example did (photos=3 fetched=0). Put each photo box in view, as a reader does.
+    for (let index = 0; index < photoCount; index += 1) {
+      await photos.nth(index).scrollIntoViewIfNeeded().catch(() => {})
+    }
     await example
       .locator('.iui-image.is-loaded')
       .first()
@@ -100,13 +104,23 @@ async function shootExample(
   let mapNote = ''
   if (mapCount > 0) {
     await example.scrollIntoViewIfNeeded().catch(() => {})
+    // maplibre arrives as its own chunk and then builds a WebGL context, so the first
+    // measurement caught it mid-load (map=false markers=0 with the canvas already there).
+    // Wait for the ready flag it sets itself, then report what happened either way.
+    await page
+      .locator('[data-aero-intelligent-ui="map"][data-map-ready="true"]')
+      .last()
+      .waitFor({ state: 'attached', timeout: 30_000 })
+      .catch(() => {})
     mapNote = await map
       .first()
       .evaluate((node: HTMLElement) => {
         const canvas = node.querySelector('canvas')
         const box = node.getBoundingClientRect()
 
-        return ` map=${node.getAttribute('data-map-ready') ?? '?'} box=${Math.round(box.width)}x${Math.round(box.height)} canvas=${canvas ? `${canvas.width}x${canvas.height}` : 'none'} markers=${node.querySelectorAll('.maplibregl-marker').length}`
+        const failure = node.getAttribute('data-map-error')
+
+        return ` map=${node.getAttribute('data-map-ready') ?? '?'} box=${Math.round(box.width)}x${Math.round(box.height)} canvas=${canvas ? `${canvas.width}x${canvas.height}` : 'none'} markers=${node.querySelectorAll('.maplibregl-marker').length}${failure ? ` err=${failure}` : ''}`
       })
       .catch(() => ' map=unknown')
     if (!mapNote.includes(' map=true ')) {
