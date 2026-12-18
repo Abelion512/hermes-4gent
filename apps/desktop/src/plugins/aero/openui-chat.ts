@@ -382,36 +382,40 @@ function formLang(card: FormCard): string {
 function traceLang(card: TraceCard): string {
   return program([
     rootChildren(card.title, ['toggle', 'body']),
-    '$open = false',
+    '$open = true',
     ...heading(card.title),
-    'toggle = Button($open ? "Sembunyikan langkah" : "Lihat langkah", @Set($open, $open ? false : true), "ghost", null, "sm")',
-    `body = $open ? List([${card.steps.map(step => JSON.stringify(step)).join(', ')}], "number") : null`
+    'toggle = Button($open == false ? "Lihat langkah" : "Sembunyikan langkah", @Set($open, $open == false ? true : false), "ghost", null, "sm")',
+    `body = $open == false ? null : List([${card.steps.map(step => JSON.stringify(step)).join(', ')}], "number")`
   ])
 }
 
+/**
+ * The process, in order, with each stage's own explanation beside it. The
+ * baseline reveals an explanation when a stage is clicked; this card shows them
+ * all, because the explanation is the content a reader came for and a card whose
+ * body is hidden until a click photographs as a row of chips.
+ */
 function flowLang(card: FlowCard): string {
   const nodes = card.nodes.map((node, index) => ({ detail: card.details[index] ?? '', label: node, n: index + 1 }))
 
   return program([
-    rootChildren(card.title, ['chips', 'detail']),
-    '$stage = -1',
+    rootChildren(card.title, ['list']),
     ...heading(card.title),
-    'chips = Row(@Each(nodes, "n", Pressable([Row([Text(n.n + "", "xs", "muted", "semibold"), Text(n.label, "sm", null, "semibold")], 1)], @Set($stage, n.n - 1), $stage == n.n - 1, 2)), 1, null, null, true)',
-    'detail = $stage < 0 ? Caption("Klik satu tahap untuk penjelasannya.") : Text(nodes[$stage].detail, "sm")',
+    'list = Col(@Each(nodes, "n", Row([Text(n.n + "", "xs", "muted", "semibold"), Col([Text(n.label, "sm", null, "semibold"), Caption(n.detail)], 1)], 2)), 1)',
     dataRows('nodes', nodes)
   ])
 }
 
 function chartLang(card: ChartCard): string {
-  const values = card.labels.map((label, index) => ({ label, value: card.values[index] }))
+  const values = card.labels.map((label, index) => ({ label, Nilai: card.values[index] }))
   const unit = card.unit ? ` (${card.unit})` : ''
 
   return program([
     rootChildren(card.title, ['chart', 'table', 'source']),
     ...heading(card.title),
-    'chart = Chart("bar", data, "label", ["value"], null, false, 180)',
+    'chart = Chart("bar", data, "label", ["Nilai"], null, false, 180)',
     `table = Table([${literal('Kategori')}, ${literal(`Nilai${unit}`)}], [${values
-      .map(row => `[${JSON.stringify(row.label)}, ${JSON.stringify(`${row.value}${card.unit ? ` ${card.unit}` : ''}`)}]`)
+      .map(row => `[${JSON.stringify(row.label)}, ${JSON.stringify(`${row.Nilai}${card.unit ? ` ${card.unit}` : ''}`)}]`)
       .join(', ')}])`,
     card.source ? `source = Caption(${literal(`Sumber: ${card.source}`)})` : 'source = null',
     dataRows('data', values)
@@ -463,6 +467,9 @@ function quizLang(card: QuizCard): string {
       label: question.options[at],
       value: letter
     }))
+    const picked = letters(question.options.length)
+      .map(letter => `$q${index} == ${JSON.stringify(letter)}`)
+      .join(' || ')
     const verdict =
       question.answer < 0
         ? ''
@@ -476,7 +483,7 @@ function quizLang(card: QuizCard): string {
       result:
         question.answer < 0
           ? `r${index} = null`
-          : `r${index} = $q${index} == "" ? null : Text(${verdict}${explain}, "sm", $q${index} == ${JSON.stringify(letters(question.options.length)[question.answer])} ? "success" : "warning")`
+          : `r${index} = ${picked} ? Text(${verdict}${explain}, "sm", $q${index} == ${JSON.stringify(letters(question.options.length)[question.answer])} ? "success" : "warning") : null`
     }
   })
 

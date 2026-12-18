@@ -94,7 +94,7 @@ describe('openui chat: an empty value stays different from a zero', () => {
   it('keeps a zero bar and its label', () => {
     const lang = openUiProgramFor(ATTRS.chart)?.lang ?? ''
 
-    expect(statement(lang, 'data')).toContain('value: 0')
+    expect(statement(lang, 'data')).toContain('Nilai: 0')
     expect(literals(statement(lang, 'data'))).toContain('Selasa')
   })
 
