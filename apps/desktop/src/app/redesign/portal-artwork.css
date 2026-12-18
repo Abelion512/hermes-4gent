@@ -23,7 +23,14 @@
   --artwork-over-blend: normal;
   --artwork-image-blend: normal;
   --artwork-repeat: no-repeat;
+  /* Appearance's artwork strength: one fade layer above the art, so every painter that repeats
+     --artwork-paint dims by the same amount without touching its own background-color. */
+  --artwork-opacity: 1;
+  --artwork-fade: linear-gradient(
+    color-mix(in srgb, var(--portal-surface-canvas) calc((1 - var(--artwork-opacity)) * 100%), transparent)
+  );
   --artwork-paint:
+    var(--artwork-fade),
     var(--artwork-over),
     var(--artwork-image)
       calc(50vw + (var(--artwork-x) + var(--artwork-shift) * var(--artwork-docked) - 635) * var(--artwork-unit))

@@ -7,6 +7,7 @@ import { atom, computed } from 'nanostores'
 
 import { persistentAtom } from '@/lib/persisted'
 import { readJson, readKey, writeJson } from '@/lib/storage'
+import { $artworkOpacity } from '@/store/artwork-opacity'
 import { $portalShell } from '@/store/shell-variant'
 
 /** The cycle every theme walks, and the order "Make it yours" offers them: the picker's own order
@@ -146,7 +147,13 @@ export function installArtworkAttributes(root: HTMLElement = document.documentEl
     return launchPick
   }
 
-  return computed([$portalShell, $artworkChoice], (portal, choice) => ({ portal, choice })).subscribe(
+  // The Appearance slider's strength rides the same <html> the artwork's names do, so the CSS fade
+  // layer follows a theme flip without a repaint path of its own.
+  const stopOpacity = $artworkOpacity.subscribe(value => {
+    root.style.setProperty('--artwork-opacity', String(value))
+  })
+
+  const stopAttributes = computed([$portalShell, $artworkChoice], (portal, choice) => ({ portal, choice })).subscribe(
     ({ choice, portal }) => {
       if (!portal) {
         delete root.dataset.artworkDark
@@ -167,4 +174,9 @@ export function installArtworkAttributes(root: HTMLElement = document.documentEl
       $paintedArtwork.set(painted)
     }
   )
+
+  return () => {
+    stopAttributes()
+    stopOpacity()
+  }
 }

@@ -863,6 +863,8 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     modeOptions: Record<'light' | 'dark' | 'system', ModeOptionCopy>
     appearance: {
       answerCardsTitle: string
+      artworkOpacityTitle: string
+      artworkOpacityDesc: string
       answerCardsOpenui: string
       answerCardsDefault: string
       redesign: {

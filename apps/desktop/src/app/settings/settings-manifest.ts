@@ -390,6 +390,11 @@ export const SETTINGS_MANIFEST = {
         return { label: theme.sidebarView, description: theme.sidebarViews.cards[1] }
       }
     },
+    artworkOpacity: appearanceSetting(
+      'general',
+      ['artwork', 'opacity', 'strength', 'fade', 'background', 'wallpaper', 'dim'],
+      'artworkOpacity'
+    ),
     artwork: {
       subpage: 'general',
       keywords: ['artwork', 'art', 'background', 'wallpaper', 'canvas', 'visual', 'paint'],

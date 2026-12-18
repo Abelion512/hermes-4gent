@@ -4552,6 +4552,8 @@
     "settings.appearance.appActionsLeft",
     "settings.appearance.appActionsRight",
     "settings.appearance.appActionsTitle",
+    "settings.appearance.artworkOpacityDesc",
+    "settings.appearance.artworkOpacityTitle",
     "settings.appearance.backdropDesc",
     "settings.appearance.backdropTitle",
     "settings.appearance.chatFontDesc",

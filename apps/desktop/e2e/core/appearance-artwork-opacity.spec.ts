@@ -1,0 +1,42 @@
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { expect, test } from '@playwright/test'
+
+import { composer, webappLaunchLink, withWebapp } from './harness'
+
+/** The Appearance artwork row: pick a picture, dim it, turn it off. */
+test('the Appearance artwork row paints a picture, dims it, and turns it off', async ({}, testInfo) => {
+  test.setTimeout(600_000)
+
+  await withWebapp('artwork-opacity', async (sandbox, _provider, browser) => {
+    const out = process.env.AERO_E2E_OUT || testInfo.outputPath()
+    mkdirSync(out, { recursive: true })
+
+    const context = await browser.newContext({ colorScheme: 'dark', viewport: { width: 1280, height: 900 } })
+    const page = await context.newPage()
+    const toAppearance = () => page.evaluate(() => (window.location.hash = '#/settings?tab=config:appearance'))
+    const strength = page.getByRole('slider', { name: 'Artwork strength' })
+    const opacityOnHtml = () =>
+      page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--artwork-opacity').trim())
+
+    try {
+      await page.goto(webappLaunchLink(sandbox))
+      await expect(composer(page)).toBeVisible({ timeout: 120_000 })
+
+      await toAppearance()
+      await expect(strength).toBeVisible({ timeout: 60_000 })
+      await page.screenshot({ path: join(out, '1-artwork-full.png'), fullPage: true })
+
+      await strength.fill('0.35')
+      await expect.poll(opacityOnHtml).toBe('0.35')
+      await page.screenshot({ path: join(out, '2-artwork-dimmed.png'), fullPage: true })
+
+      await page.getByRole('switch', { name: 'Artwork' }).click()
+      await expect(strength).toBeDisabled()
+      await page.screenshot({ path: join(out, '3-artwork-off.png'), fullPage: true })
+    } finally {
+      await context.close()
+    }
+  })
+})

@@ -6,8 +6,10 @@ import { type ReactNode, useEffect, useRef } from 'react'
 
 import { LanguageSwitcher } from '@/components/language-switcher'
 import { SegmentedControl } from '@/components/ui/segmented-control'
+import { Slider } from '@/components/ui/slider'
 import { useI18n } from '@/i18n'
 import { triggerHaptic } from '@/lib/haptics'
+import { $artworkOpacity, ARTWORK_OPACITY_MIN, setArtworkOpacity } from '@/store/artwork-opacity'
 import { $chatTextScale, CHAT_TEXT_SCALE_PRESETS, setChatTextScale } from '@/store/chat-text-scale'
 import { $composerAutopredict, setComposerAutopredict } from '@/store/composer-autopredict'
 import { $edgeHoverReveal, setEdgeHoverReveal } from '@/store/edge-hover-reveal'
@@ -53,6 +55,7 @@ export function AppearanceOverview({ advanced, search }: AppearanceOverviewProps
   const toursEnabled = useStore($toursEnabled)
   const spentTips = useStore($spentTipCount)
   const artworkChoice = useStore($artworkChoice)
+  const artworkOpacity = useStore($artworkOpacity)
   const advancedRef = useRef<HTMLDetailsElement>(null)
   const pendingSetting = useSettingDeepLink('config:appearance')
   // A deep link to a row this page folds into Advanced must reveal the card
@@ -197,6 +200,22 @@ export function AppearanceOverview({ advanced, search }: AppearanceOverviewProps
                 setArtworkShown(shown)
                 recordIaAction(shown ? 'ia.theme_pick.art_default' : 'ia.theme_pick.art_none')
               }}
+            />
+            <ListRow
+              action={
+                <Slider
+                  aria-label={t.settings.appearance.artworkOpacityTitle}
+                  disabled={!ownsArtwork || artworkChoice === NO_ARTWORK}
+                  max={1}
+                  min={ARTWORK_OPACITY_MIN}
+                  onChange={event => setArtworkOpacity(Number(event.currentTarget.value))}
+                  step={0.05}
+                  value={artworkOpacity}
+                />
+              }
+              description={t.settings.appearance.artworkOpacityDesc}
+              id={settingElementId(ids.artworkOpacity)}
+              title={t.settings.appearance.artworkOpacityTitle}
             />
           </SettingsCard>
         </SettingsGroup>

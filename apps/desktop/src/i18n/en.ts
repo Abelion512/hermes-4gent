@@ -1036,6 +1036,8 @@ export const en: Translations = {
     },
     appearance: {
       answerCardsTitle: 'Answer cards',
+      artworkOpacityTitle: 'Artwork strength',
+      artworkOpacityDesc: 'How strongly the artwork shows behind the chat.',
       answerCardsOpenui: 'OpenUI, more visual',
       answerCardsDefault: 'Default, Hermes UI',
       redesign: {
