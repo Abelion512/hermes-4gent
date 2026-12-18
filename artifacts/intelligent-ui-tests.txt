@@ -1,0 +1,38 @@
+
+[1m[30m[46m RUN [49m[39m[22m [36mv4.1.12 [39m[90m/home/runner/work/hermes-4gent/hermes-4gent/apps/desktop[39m
+
+(node:9806) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:9807) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ [32m✓[39m [30m[42m ui-node [49m[39m src/plugins/aero/openui-chat.test.ts[2m > [22mopenui chat: every documented kind gets a program[2m > [22mdraws each of the twelve kinds[32m 4[2mms[22m[39m
+ [32m✓[39m [30m[42m ui-node [49m[39m src/plugins/aero/openui-chat.test.ts[2m > [22mopenui chat: every documented kind gets a program[2m > [22mroots the program in the library card and its own heading[32m 0[2mms[22m[39m
+ [32m✓[39m [30m[42m ui-node [49m[39m src/plugins/aero/openui-chat.test.ts[2m > [22mopenui chat: every documented kind gets a program[2m > [22mgives a card with no title no heading at all[32m 0[2mms[22m[39m
+ [32m✓[39m [30m[42m ui-node [49m[39m src/plugins/aero/openui-chat.test.ts[2m > [22mopenui chat: the rows keep their order and their caps[2m > [22mwrites one row per step, in the order they were sent[32m 1[2mms[22m[39m
+ [32m✓[39m [30m[42m ui-node [49m[39m src/plugins/aero/openui-chat.test.ts[2m > [22mopenui chat: the rows keep their order and their caps[2m > [22mdrops the rows past the cap instead of drawing a ninth step[32m 1[2mms[22m[39m
+ [32m✓[39m [30m[42m ui-node [49m[39m src/plugins/aero/openui-chat.test.ts[2m > [22mopenui chat: the rows keep their order and their caps[2m > [22mkeeps a table row short of cells rather than dropping it[32m 0[2mms[22m[39m
+ [32m✓[39m [30m[42m ui-node [49m[39m src/plugins/aero/openui-chat.test.ts[2m > [22mopenui chat: the rows keep their order and their caps[2m > [22mpairs a compare side row for row, and says which side is picked[32m 0[2mms[22m[39m
+ [32m✓[39m [30m[42m ui-node [49m[39m src/plugins/aero/openui-chat.test.ts[2m > [22mopenui chat: an empty value stays different from a zero[2m > [22mkeeps a zero bar and its label[32m 0[2mms[22m[39m
+ [32m✓[39m [30m[42m ui-node [49m[39m src/plugins/aero/openui-chat.test.ts[2m > [22mopenui chat: an empty value stays different from a zero[2m > [22mrefuses a chart whose labels and values disagree, instead of inventing a bar[32m 0[2mms[22m[39m
+ [32m✓[39m [30m[42m ui-node [49m[39m src/plugins/aero/openui-chat.test.ts[2m > [22mopenui chat: an empty value stays different from a zero[2m > [22mkeeps a status row whose state word is missing, and says nothing about its state[32m 0[2mms[22m[39m
+ [32m✓[39m [30m[42m ui-node [49m[39m src/plugins/aero/openui-chat.test.ts[2m > [22mopenui chat: a number keeps its unit and its source[2m > [22mnames the unit in the data table and keeps the source as a caption[32m 0[2mms[22m[39m
+ [32m✓[39m [30m[42m ui-node [49m[39m src/plugins/aero/openui-chat.test.ts[2m > [22mopenui chat: a number keeps its unit and its source[2m > [22mhas no source line when the card names none[32m 1[2mms[22m[39m
+ [32m✓[39m [30m[42m ui-node [49m[39m src/plugins/aero/openui-chat.test.ts[2m > [22mopenui chat: a hostile label survives the program[2m > [22mround-trips every label through its literal[32m 0[2mms[22m[39m
+ [32m✓[39m [30m[42m ui-node [49m[39m src/plugins/aero/openui-chat.test.ts[2m > [22mopenui chat: a hostile label survives the program[2m > [22mnever lets a label end the statement it is written in[32m 1[2mms[22m[39m
+ [32m✓[39m [30m[42m ui-node [49m[39m src/plugins/aero/openui-chat.test.ts[2m > [22mopenui chat: a card it cannot draw says so[2m > [22mrefuses an unknown kind[32m 0[2mms[22m[39m
+ [32m✓[39m [30m[42m ui-node [49m[39m src/plugins/aero/openui-chat.test.ts[2m > [22mopenui chat: a card it cannot draw says so[2m > [22mrefuses a choice with one option, a duplicate option, or no options[32m 0[2mms[22m[39m
+ [32m✓[39m [30m[42m ui-node [49m[39m src/plugins/aero/openui-chat.test.ts[2m > [22mopenui chat: a card it cannot draw says so[2m > [22mrefuses a map point without a finite coordinate[32m 0[2mms[22m[39m
+ [32m✓[39m [30m[42m ui-node [49m[39m src/plugins/aero/openui-chat.test.ts[2m > [22mopenui chat: a card it cannot draw says so[2m > [22mrefuses an empty directive rather than drawing an empty card[32m 0[2mms[22m[39m
+ [32m✓[39m [30m[42m ui-node [49m[39m src/plugins/aero/openui-chat.test.ts[2m > [22mopenui chat: a card it cannot draw says so[2m > [22mdraws the same card the baseline would refuse: a one-step wizard is prose[32m 0[2mms[22m[39m
+ [32m✓[39m [30m[42m ui-node [49m[39m src/plugins/aero/openui-chat.test.ts[2m > [22mopenui chat: the switch is not this module[2m > [22mbuilds the program whether or not it will be drawn: the caller owns the switch[32m 0[2mms[22m[39m
+ [32m✓[39m [30m[42m ui-node [49m[39m src/plugins/aero/intelligent-ui-surface.test.ts[2m > [22mintelligentUiLangForChoice[2m > [22mwrites the library vocabulary: a Card around a Col of Pressable rows[32m 2[2mms[22m[39m
+ [32m✓[39m [30m[42m ui-node [49m[39m src/plugins/aero/intelligent-ui-surface.test.ts[2m > [22mintelligentUiLangForChoice[2m > [22mkeeps one row per option, in order, with the words intact[32m 0[2mms[22m[39m
+ [32m✓[39m [30m[42m ui-node [49m[39m src/plugins/aero/intelligent-ui-surface.test.ts[2m > [22mintelligentUiLangForChoice[2m > [22msurvives a quote and a newline in an option instead of breaking the program[32m 0[2mms[22m[39m
+ [32m✓[39m [30m[42m ui-node [49m[39m src/plugins/aero/intelligent-ui-surface.test.ts[2m > [22mintelligentUiMode[2m > [22mopens dark, because the app does[32m 0[2mms[22m[39m
+ [32m✓[39m [30m[42m ui-node [49m[39m src/plugins/aero/intelligent-ui-surface.test.ts[2m > [22mintelligentUiMode[2m > [22mfollows the stored mode[32m 0[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m2 passed[39m[22m[90m (2)[39m
+[2m      Tests [22m [1m[32m25 passed[39m[22m[90m (25)[39m
+[2m   Start at [22m 03:41:42
+[2m   Duration [22m 234ms[2m (transform 113ms, setup 136ms, import 59ms, tests 23ms, environment 0ms)[22m
+

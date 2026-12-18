@@ -22,7 +22,7 @@
 import { host } from '@hermes/plugin-sdk'
 import { type ComponentType, createElement, type ReactNode, useEffect, useState } from 'react'
 
-import { loadGalleryParts } from './intelligent-ui-surface'
+import { intelligentUiMode, loadGalleryParts } from './intelligent-ui-surface'
 
 type Parts = Awaited<ReturnType<typeof loadGalleryParts>>
 
@@ -107,16 +107,24 @@ export function OpenUiChatSurface({ fallback, kind, lang, sessionId }: OpenUiCha
     }
   }
 
+  const mode = intelligentUiMode()
+
   return createElement(
     'div',
     { className: 'hermes-openui-chat', 'data-aero-openui': 'card', 'data-aero-kind': kind },
-    createElement(parts.Renderer as unknown as ComponentType<Record<string, unknown>>, {
-      library: parts.library,
-      onAction,
-      onError: (reported: Array<{ message?: string }>) =>
-        setErrors(reported.map(entry => entry.message ?? String(entry))),
-      response: lang
-    }),
+    // The theme wrapper is what keeps the library's own palette and the app's text
+    // colour from mixing: without it the card is a white panel of pale grey words.
+    createElement(
+      parts.ThemeProvider,
+      { darkTheme: parts.theme, lightTheme: parts.theme, mode },
+      createElement(parts.Renderer as unknown as ComponentType<Record<string, unknown>>, {
+        library: parts.library,
+        onAction,
+        onError: (reported: Array<{ message?: string }>) =>
+          setErrors(reported.map(entry => entry.message ?? String(entry))),
+        response: lang
+      })
+    ),
     refused
       ? createElement(
           'p',

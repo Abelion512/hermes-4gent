@@ -1,0 +1,1 @@
+openui geometry: surface={"top":154,"bottom":240,"left":577,"right":1397,"background":"rgba(0, 0, 0, 0)","border":"0px","radius":"0px"} selected={"top":193,"bottom":239,"left":578,"right":843,"background":"rgba(0, 0, 0, 0)","border":"1px","radius":"10px"} actions={"top":240,"bottom":270,"left":1198,"right":1397,"background":"rgba(0, 0, 0, 0)","border":"0px","radius":"0px"} gap=0

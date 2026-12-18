@@ -121,29 +121,45 @@ export function intelligentUiLangForChoice(choice: {
  *  through `Renderer`'s `onError`, and the report needs a name for each one. */
 type GalleryParts = {
   Renderer: ComponentType<Record<string, unknown>>
+  ThemeProvider: ComponentType<Record<string, unknown>>
   library: unknown
   onAction: (event: never) => void
+  theme: Record<string, string>
 }
 
 let parts: Promise<GalleryParts> | null = null
 
+/**
+ * The pieces a caller needs to draw one program: the renderer, the extended
+ * library, the action runner, and the theme wrapper.
+ *
+ * `ThemeProvider` is part of the bundle on purpose. Drawn without it the
+ * library's components fall back to their light palette while the text inherits
+ * the app's dark one, which is a card of pale grey words on a white panel — the
+ * first chat cards did exactly that. The wrapper carries the font the demo
+ * draws in and nothing else: colours, radii and spacing stay the library's own.
+ */
 export function loadGalleryParts() {
   parts ??= (async () => {
-    const [{ Renderer }, { library }, { extendIntelligentUiLibrary, runLibraryAction }] = await Promise.all([
-      import('@openuidev/react-lang'),
-      import('@openuidev/intelligent-ui-library'),
-      import('./intelligent-ui-extensions'),
-      import('./intelligent-ui-font.css'),
-      import('./intelligent-ui-extensions.css')
-    ])
+    const [{ Renderer }, { ThemeProvider, library }, { extendIntelligentUiLibrary, runLibraryAction }] =
+      await Promise.all([
+        import('@openuidev/react-lang'),
+        import('@openuidev/intelligent-ui-library'),
+        import('./intelligent-ui-extensions'),
+        import('./intelligent-ui-font.css'),
+        import('./intelligent-ui-extensions.css')
+      ])
     const extended = extendIntelligentUiLibrary(library as unknown as { extend: (input: unknown) => unknown })
+    const theme = { intelligentFont: INTELLIGENT_UI_FONT }
 
     return {
       Renderer: Renderer as unknown as ComponentType<Record<string, unknown>>,
+      ThemeProvider: ThemeProvider as unknown as ComponentType<Record<string, unknown>>,
       library: extended,
       onAction: (event: never) => {
         void runLibraryAction(event)
-      }
+      },
+      theme
     }
   })()
 
