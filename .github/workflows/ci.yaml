@@ -545,6 +545,13 @@ jobs:
             echo "No timings JSON this run — skipping baseline update"
           fi
 
+      - name: Timing baseline rotation day
+        # Same reason as tests.yml: an existing key cannot be overwritten, so a
+        # fixed key would pin the baseline to its first save. One UTC day in the
+        # key means one entry per day instead of one per push.
+        id: timings-day
+        run: echo "day=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+
       - name: Upload timing baseline to cache (main only)
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && hashFiles('ci-timings-baseline.json') != ''
         continue-on-error: true
@@ -552,4 +559,4 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ci-timings-baseline.json
-          key: ci-timings-baseline-${{ github.run_id }}
+          key: ci-timings-baseline-${{ steps.timings-day.outputs.day }}

@@ -225,16 +225,27 @@ jobs:
           path: /tmp/tests.log
           if-no-files-found: warn
 
+      - name: Cache rotation day
+        # A GitHub cache entry is immutable: saving an existing key is a no-op, so
+        # a literally fixed key would freeze these durations on their first save
+        # forever. A UTC day in the key keeps the entry reusable for every push
+        # that day and rotates it once per day instead of once per push, which is
+        # what turned 43 entries into the cache list in two days.
+        id: durations-day
+        run: echo "day=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+
       - name: Save per-file duration cache (main only)
         # Only green first-attempt durations are written by the runner, so
         # a hang on main cannot ratchet its own bound upward.
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && hashFiles('test_durations.json') != ''
+        # A cache save is never a reason to fail the suite.
+        continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: test_durations.json
           # Per-slice key: each slice's file keeps the restored entries for the other
           # slices' files and refreshes its own, so the cache stays complete.
-          key: test-durations-${{ github.run_id }}-${{ matrix.slice }}
+          key: test-durations-${{ steps.durations-day.outputs.day }}-${{ matrix.slice }}
 
       - name: Check the checkout is clean
         # Last step of every job (tests/ci/test_clean_worktree_check.py): a test or CI step that
