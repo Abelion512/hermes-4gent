@@ -197,13 +197,17 @@ jobs:
   lint:
     name: Python lints
     needs: detect
+    # No `if:` here on purpose. This job is the caller of a reusable workflow, so the required
+    # check is the composite "Python lints / Python lints"; skipping the caller would leave that
+    # context unreported ("Expected") and block the merge. The lane decision lives inside
+    # lint.yml, where a skipped job still reports the composite name as skipped (a success).
     # frontend too: the code-health ratchet in lint.yml also covers TypeScript.
-    if: needs.detect.outputs.python == 'true' || needs.detect.outputs.frontend == 'true'
     uses: ./.github/workflows/lint.yml
     with:
       commit: ${{ inputs.commit }}
       event_name: ${{ needs.detect.outputs.event_name }}
       python: ${{ needs.detect.outputs.python == 'true' }}
+      frontend: ${{ needs.detect.outputs.frontend == 'true' }}
 
   js-tests:
     name: JS & TS checks

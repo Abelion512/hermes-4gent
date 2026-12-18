@@ -2787,6 +2787,10 @@ def claim_job_for_fire(
         job.pop("pending_slot", None)
         if slot := extra_fire.pending_slot(job, now, manual_fire):
             extra_fire.stamp_claim(job, slot)  # off-schedule: the pending occurrence stays
+        elif keep_paused:
+            # A keep-paused run is extra even when its stored occurrence is already due: running
+            # it once must not complete a one-shot or spend a recurring job's repeat budget.
+            extra_fire.stamp_keep_paused(job)
         elif job.get("schedule", {}).get("kind") in {"cron", "interval"}:
             nxt = compute_next_run(
                 job["schedule"], now.isoformat(), timezone=job.get("timezone"))

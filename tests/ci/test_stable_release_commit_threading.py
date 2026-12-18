@@ -26,6 +26,9 @@ SKIP_COMMIT_THREADING = frozenset({"stable-release.yml", *CLAIM_ADMITTING})
 
 # Checkouts that deliberately follow the controller (default-branch) tree, with the reason.
 CONTROLLER_CHECKOUTS: dict[tuple[str, str], str] = {
+    ("install-e2e.yml", "prepare-inputs[0]"): (
+        "shared cache preparation only runs when the resolved candidate equals the controller SHA"
+    ),
     ("install-e2e.yml", "pick-releases[1]"): (
         "the baseline picker is support policy, not code under test: a rerun of an older"
         " candidate must sample the same supported releases (v1.0.0 floor) as a fresh run"
@@ -176,6 +179,7 @@ def test_no_lane_shares_a_concurrency_group_with_pushes_to_the_default_branch():
 
 # Uses of the triggering ref or SHA that are not a commit under test, with the reason each is safe.
 CONTROLLER_REFERENCES = (
+    ("needs.pick-releases.outputs.candidate == github.sha", "only warm caches for the triggering commit"),
     ("github.event_name == 'push'", "a stable run is a workflow_dispatch, so push-only steps skip"),
     ("-${{ github.sha }}", "artifact display name, unique per run"),
     ("description:", "input documentation"),
@@ -192,13 +196,36 @@ RESOLVED_REF = re.compile(r"\$\{\{\s*steps\.([A-Za-z0-9_-]+)\.outputs\.[A-Za-z0-
 REFERENCE = re.compile(r"GITHUB_SHA|github\.sha|github\.ref_name|github\.ref\b|GITHUB_REF")
 
 
+def controller_checkout_refs(name: str) -> dict[str, int]:
+    """How many times each `ref:` line of a CONTROLLER_CHECKOUTS-justified checkout may appear.
+
+    The line scan below skips exactly that many occurrences, so a second checkout that copies an
+    allowed ref into a job nobody justified still fails the test."""
+    allowed: dict[str, int] = {}
+    for job_name, job in (load(name).get("jobs") or {}).items():
+        for index, step in enumerate(job.get("steps") or []):
+            if not is_checkout(step):
+                continue
+            if (name, f"{job_name}[{index}]") not in CONTROLLER_CHECKOUTS:
+                continue
+            ref = "ref: " + str((step.get("with") or {}).get("ref", "${{ github.sha }}"))
+            allowed[ref] = allowed.get(ref, 0) + 1
+    return allowed
+
+
 def test_no_lane_uses_the_controller_commit_as_the_commit_under_test():
     for name in reachable():
         if name in SKIP_COMMIT_THREADING:
             continue
+        allowed_refs = controller_checkout_refs(name)
         for number, line in enumerate((WORKFLOWS / name).read_text(encoding="utf-8").splitlines(), 1):
             text = line.strip()
             if text.startswith(("#", "group:")) or not REFERENCE.search(text):
+                continue
+            if allowed_refs.get(text, 0) > 0:
+                # A checkout CONTROLLER_CHECKOUTS justifies, e.g. the shared-cache preparation
+                # that only runs when the resolved candidate equals the controller SHA.
+                allowed_refs[text] -= 1
                 continue
             if FALLBACK.search(text) or "inputs.commit" in text:
                 continue
