@@ -24,7 +24,7 @@ CARDS_FILE = Path(__file__).with_name("cards.json")
 
 #: The section's ceiling. One line per kind plus one example each lands near 1.9k;
 #: a change that pushes past this is a change that costs every conversation.
-PROMPT_MAX_CHARS = 2_600
+PROMPT_MAX_CHARS = 2_900
 
 
 @lru_cache(maxsize=1)
@@ -51,9 +51,12 @@ def cards_prompt(cards: list[dict[str, Any]] | None = None) -> str:
     lines = [
         f"## Kartu Aero ({directive})",
         "",
-        f"Kalau jawabanmu memuat data yang memang cocok jadi kartu, tulis satu direktif "
-        f"`::{directive}{{...}}` di barisnya sendiri, dengan baris kosong sebelum dan sesudahnya. "
-        "Kalau datanya tidak ada, tulis prosa biasa: jangan mengarang isi kartu.",
+        "Grammar-nya ada di blok ini. Jangan memanggil skill_view untuk mencari cara menulis kartu.",
+        "",
+        f"Kalau jawabanmu memuat langkah, daftar, tabel, perbandingan, atau angka yang cocok jadi "
+        f"kartu, tulis satu direktif `::{directive}{{...}}` di barisnya sendiri, dengan baris kosong "
+        "sebelum dan sesudahnya, langsung di jawaban. Jangan membuat file HTML dan jangan memakai "
+        "desktop_preview untuk ini. Kalau datanya tidak ada, tulis prosa biasa: jangan mengarang isi kartu.",
         "",
         "Bentuk: " + _kinds_line(entries),
         "",
