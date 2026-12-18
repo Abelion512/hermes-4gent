@@ -112,6 +112,7 @@ export const MapView = defineComponent({
     const [failed, setFailed] = useState(false)
     const [failure, setFailure] = useState<string | null>(null)
     const [ready, setReady] = useState(false)
+    const [route, setRoute] = useState('')
     const height = Math.min(720, Math.max(200, props.height ?? 400))
     // The markers travel as JSON, so the effect keys on that string instead of on an array
     // the library may rebuild on every render.
@@ -159,35 +160,23 @@ export const MapView = defineComponent({
           instance = created
 
           if (props.route && places.length > 1) {
-            // The pins are DOM and appear at once; the route is a canvas layer and needs a
-            // frame after load. The flag says when it is really on the map, so a screenshot
-            // taken before that is not mistaken for a route that never drew.
-            created.on('load', () => {
-              created.addSource('route', {
-                type: 'geojson',
-                data: {
-                  type: 'Feature',
-                  properties: {},
-                  geometry: { type: 'LineString', coordinates: places.map(place => [place.lng, place.lat]) }
-                }
-              })
-              created.addLayer({
-                id: 'route',
-                type: 'line',
-                source: 'route',
-                layout: { 'line-join': 'round', 'line-cap': 'round' },
-                paint: { 'line-color': '#8ab4ff', 'line-width': 3 }
-              })
-              // Adding the layer is not the same as painting it. The flag first records what the
-              // source holds (no rendering needed), then the map appends ':idle' once it has
-              // drawn, so a screenshot can tell a line that is there from one that never was.
-              node.dataset.mapRoute = `added:${created.querySourceFeatures('route').length}`
-              created.once('idle', () => {
-                node.dataset.mapRoute = `${node.dataset.mapRoute ?? 'added'}:idle`
-              })
-            })
+            // The route is drawn as an overlay from the map's own projection, not as a GeoJSON
+            // layer: in this renderer a source produces no features (the map never reaches idle
+            // and the layer paints nothing) while the background layer draws fine, so the line
+            // is projected here instead and re-projected whenever the map moves.
+            const draw = () => {
+              setRoute(
+                places
+                  .map(place => created.project([place.lng, place.lat]))
+                  .map(point => `${point.x},${point.y}`)
+                  .join(' ')
+              )
+            }
+            created.once('load', draw)
+            created.on('move', draw)
+            created.on('zoom', draw)
           } else {
-            node.dataset.mapRoute = 'off'
+            setRoute('')
           }
 
           for (const place of places) {
@@ -223,9 +212,26 @@ export const MapView = defineComponent({
         data-aero-intelligent-ui="map"
         data-map-error={failure ?? undefined}
         data-map-ready={ready ? 'true' : 'false'}
+        data-map-route={route ? `drawn:${route.split(' ').length}` : '?'}
         style={{ position: 'relative', width: '100%', height: `${height}px`, borderRadius: '12px', overflow: 'hidden' }}
       >
         <div ref={container} style={{ position: 'absolute', inset: 0 }} />
+        {route ? (
+          <svg
+            aria-hidden
+            data-aero-intelligent-ui="map-route"
+            style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }}
+          >
+            <polyline
+              fill="none"
+              points={route}
+              stroke="#8ab4ff"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={3}
+            />
+          </svg>
+        ) : null}
         {failed ? (
           <p style={{ position: 'absolute', inset: 'auto 8px 8px', margin: 0, font: '12px ui-monospace, monospace', color: '#ff8a8a' }}>
             {failure ? `map gagal dimuat: ${failure}` : 'map gagal dimuat'}
