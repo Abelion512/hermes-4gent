@@ -181,7 +181,7 @@ describe('Appearance overview artwork on a custom skin', () => {
     theme = null
   })
 
-  it('keeps the artwork picker and toggle disabled, then re-enables both when Portal returns', () => {
+  it('keeps the artwork picker and toggle live on a custom skin', () => {
     function Harness() {
       theme = useTheme()
 
@@ -211,21 +211,12 @@ describe('Appearance overview artwork on a custom skin', () => {
     const row = container.ownerDocument.getElementById(settingElementId(SETTING_IDS.appearance.artwork))!
     const artworkSwitch = within(row).getByRole('switch', { name: copy.artwork }) as HTMLButtonElement
 
+    // The artwork belongs to every theme now: a custom skin keeps the picker and the switch live.
     expect(theme?.themeName).toBe('noir')
-    expect(gallery.disabled).toBe(true)
-    expect(radios.length).toBeGreaterThan(0)
-    expect(radios.every(radio => radio.disabled)).toBe(true)
-    expect(artworkSwitch.disabled).toBe(true)
-    expect(within(row).getByText(copy.artworkDisabledNote)).not.toBeNull()
-
-    const switches = within(container).getAllByRole('button', { name: copy.switchToPortal })
-
-    expect(switches).toHaveLength(2)
-    fireEvent.click(switches[0])
-
-    expect(theme?.themeName).toBe('portal')
     expect(gallery.disabled).toBe(false)
+    expect(radios.length).toBeGreaterThan(0)
     expect(radios.every(radio => !radio.disabled)).toBe(true)
     expect(artworkSwitch.disabled).toBe(false)
+    expect(within(row).queryByText(copy.artworkDisabledNote)).toBeNull()
   })
 })

@@ -143,17 +143,14 @@ describe('installArtworkAttributes', () => {
     expect(root.dataset.artworkLight).toBe('ascend')
   })
 
-  it('leaves classic windows without artwork and without touching the rotation', () => {
+  it('paints the artwork in classic windows too, so every shell shares one painter', () => {
     $shellChoice.set(false)
     dispose = installArtworkAttributes(root)
 
-    expect(root.dataset.artworkDark).toBeUndefined()
-    expect(localStorage.getItem(ARTWORK_KEY)).toBeNull()
+    expect(root.dataset.artworkDark).toBe('ascend')
 
     $shellChoice.set(true)
     expect(root.dataset.artworkDark).toBe('ascend')
-    $shellChoice.set(false)
-    expect(root.dataset.artworkDark).toBeUndefined()
   })
 
   it('paints a chosen artwork at once, in both themes, and keeps the choice', () => {

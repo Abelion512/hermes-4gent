@@ -154,15 +154,9 @@ export function installArtworkAttributes(root: HTMLElement = document.documentEl
   })
 
   const stopAttributes = computed([$portalShell, $artworkChoice], (portal, choice) => ({ portal, choice })).subscribe(
-    ({ choice, portal }) => {
-      if (!portal) {
-        delete root.dataset.artworkDark
-        delete root.dataset.artworkLight
-        $paintedArtwork.set(null)
-
-        return
-      }
-
+    ({ choice }) => {
+      // The artwork is the person's backdrop, not a Portal feature: every shell paints the same
+      // stack, so the names are set whatever shell is running.
       const pick = choice === null || choice === ROTATE_ARTWORK ? launchArtwork() : choice
       const painted =
         pick === NO_ARTWORK

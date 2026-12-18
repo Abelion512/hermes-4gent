@@ -47,7 +47,6 @@ export function AppearanceOverview({ advanced, search }: AppearanceOverviewProps
   const copy = appearanceOverviewCopy(locale)
   const pages = useSettingsPagesCopy()
   const { defaultThemeName, setTheme, themeName } = useTheme()
-  const ownsArtwork = themeName === defaultThemeName
   const chatTextScale = useStore($chatTextScale)
   const composerAutopredict = useStore($composerAutopredict)
   const edgeHoverReveal = useStore($edgeHoverReveal)
@@ -108,8 +107,6 @@ export function AppearanceOverview({ advanced, search }: AppearanceOverviewProps
             <SidebarViewRow />
           </SettingsCard>
           <ArtworkPicker
-            disabled={!ownsArtwork}
-            disabledNote={copy.artworkDisabledNote}
             onResetTheme={() => setTheme(defaultThemeName)}
             resetThemeLabel={copy.switchToPortal}
           />
@@ -180,23 +177,11 @@ export function AppearanceOverview({ advanced, search }: AppearanceOverviewProps
               />
             </div>
             <ToggleRow
-              below={
-                !ownsArtwork && (
-                  <RowFootnoteAction onClick={() => setTheme(defaultThemeName)}>
-                    {copy.switchToPortal}
-                  </RowFootnoteAction>
-                )
-              }
-              checked={ownsArtwork && artworkChoice !== NO_ARTWORK}
-              description={ownsArtwork ? copy.artworkDescription : copy.artworkDisabledNote}
-              disabled={!ownsArtwork}
+              checked={artworkChoice !== NO_ARTWORK}
+              description={copy.artworkDescription}
               id={settingElementId(ids.artwork)}
               label={copy.artwork}
               onChange={shown => {
-                if (!ownsArtwork) {
-                  return
-                }
-
                 setArtworkShown(shown)
                 recordIaAction(shown ? 'ia.theme_pick.art_default' : 'ia.theme_pick.art_none')
               }}
@@ -205,7 +190,7 @@ export function AppearanceOverview({ advanced, search }: AppearanceOverviewProps
               action={
                 <Slider
                   aria-label={t.settings.appearance.artworkOpacityTitle}
-                  disabled={!ownsArtwork || artworkChoice === NO_ARTWORK}
+                  disabled={artworkChoice === NO_ARTWORK}
                   max={1}
                   min={ARTWORK_OPACITY_MIN}
                   onChange={event => setArtworkOpacity(Number(event.currentTarget.value))}
