@@ -34,6 +34,8 @@ on:
 
 permissions:
   contents: read
+  # The prune step below deletes older nix-* caches through the cache API.
+  actions: write
 
 # A workflow_call run (stable release) is never cancelled: its group uses
 # github.run_id so a parent rerun cannot kill this child mid-flight, and
@@ -183,7 +185,7 @@ jobs:
           # each merge until GitHub removes the entry, and the next PR then
           # gets nothing. This number is the size of the store and not the
           # size of the compressed archive.
-          gc-max-store-size-linux: 5G
+          gc-max-store-size-linux: 2G
 
           # Delete the caches that this key replaces. GitHub removes caches by
           # least recent use across the whole repository, so a Nix store that
@@ -192,6 +194,37 @@ jobs:
           purge-prefixes: nix-${{ runner.os }}-
           purge-created: 0
           purge-primary-key: never
+
+      # The action's own purge left two 1.9 GB stores behind (three live entries
+      # inside 16 hours on 2026-12-18), so the store is pruned here instead of
+      # trusted: keep the entry this run just wrote, delete every other nix-*
+      # cache for this runner OS. A cache that survives pushes out the rest of
+      # the repository's 10 GB.
+      - name: Prune older Nix store caches
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NIX_CACHE_PREFIX: nix-${{ runner.os }}-
+        run: |
+          set -euo pipefail
+          keep=$(gh cache list --key "$NIX_CACHE_PREFIX" --limit 100 \
+                   --json id,key,createdAt \
+                 | jq -r --arg p "$NIX_CACHE_PREFIX" \
+                     '[.[] | select(.key | startswith($p))]
+                      | sort_by(.createdAt) | reverse | .[0].id // empty')
+          if [ -z "$keep" ]; then
+            echo "::notice::no $NIX_CACHE_PREFIX cache found to keep; nothing pruned"
+            exit 0
+          fi
+          echo "keeping cache id $keep"
+          gh cache list --key "$NIX_CACHE_PREFIX" --limit 100 --json id,key,createdAt \
+            | jq -r --arg p "$NIX_CACHE_PREFIX" --arg keep "$keep" \
+                '.[] | select(.key | startswith($p)) | select(.id != ($keep | tonumber)) | .id' \
+            | while read -r id; do
+                echo "deleting cache id $id"
+                gh cache delete "$id" || echo "::warning::could not delete cache $id"
+              done
 
       - name: Prepare isolated release source
         if: inputs.release == true
