@@ -335,7 +335,7 @@ export const SETTINGS_MANIFEST = {
       'reactions'
     ),
     answerCards: appearanceSetting(
-      'chat-display',
+      'general',
       ['cards', 'openui', 'visual', 'answer cards', 'ui', 'default'],
       'answerCards'
     ),

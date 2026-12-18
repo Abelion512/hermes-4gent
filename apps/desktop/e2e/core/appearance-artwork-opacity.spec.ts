@@ -32,7 +32,11 @@ test('the Appearance artwork row paints a picture, dims it, and turns it off', a
       await expect(strength).toBeVisible({ timeout: 60_000 })
       await page.screenshot({ path: join(out, '1-artwork-full.png'), fullPage: true })
 
-      await strength.fill('0.35')
+      await strength.evaluate((element: HTMLInputElement) => {
+        element.value = '0.35'
+        element.dispatchEvent(new Event('input', { bubbles: true }))
+        element.dispatchEvent(new Event('change', { bubbles: true }))
+      })
       await expect.poll(opacityOnHtml).toBe('0.35')
       await page.screenshot({ path: join(out, '2-artwork-dimmed.png'), fullPage: true })
 

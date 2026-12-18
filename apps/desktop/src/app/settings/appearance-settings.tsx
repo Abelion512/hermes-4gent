@@ -18,7 +18,6 @@ import { selectableCardClass } from '@/lib/selectable-card'
 import { normalize } from '@/lib/text'
 import { cn } from '@/lib/utils'
 import { $backdrop, setBackdrop } from '@/store/backdrop'
-import { $cardMode } from '@/store/card-mode'
 import { $chatTextScale, CHAT_TEXT_SCALE_PRESETS, setChatTextScale } from '@/store/chat-text-scale'
 import { $composerAutopredict, setComposerAutopredict } from '@/store/composer-autopredict'
 import { $composerPopoutGesturesEnabled, setComposerPopoutGesturesEnabled } from '@/store/composer-popout'
@@ -1246,30 +1245,6 @@ function ComposerPopoutRow() {
   )
 }
 
-function AnswerCardsRow() {
-  const { t } = useI18n()
-  const a = t.settings.appearance
-  const mode = useStore($cardMode)
-
-  return (
-    <ListRow
-      action={
-        <SegmentedControl
-          onChange={id => $cardMode.set(id)}
-          options={[
-            { id: 'openui', label: a.answerCardsOpenui },
-            { id: 'default', label: a.answerCardsDefault }
-          ]}
-          sizing="content"
-          value={mode}
-        />
-      }
-      id={settingElementId(ids.answerCards)}
-      title={a.answerCardsTitle}
-    />
-  )
-}
-
 function ReactionsRow({ copy }: RowProps) {
   const { t } = useI18n()
   const a = t.settings.appearance
@@ -1409,7 +1384,6 @@ function AppearanceBehaviorSettings({ subpage }: AppearanceSettingsProps) {
       {show('general') && <ResumeLastSessionSetting />}
       {show('chat-display') && <ComposerAutopredictRow />}
       {show('chat-display') && <ReactionsRow />}
-      {show('chat-display') && <AnswerCardsRow />}
       {show('general') && <TipsRow />}
       {show('general') && <ToursRow />}
       {show('chat-display') && <AppearanceChatInteractionSettings />}

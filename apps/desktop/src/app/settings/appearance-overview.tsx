@@ -10,6 +10,7 @@ import { Slider } from '@/components/ui/slider'
 import { useI18n } from '@/i18n'
 import { triggerHaptic } from '@/lib/haptics'
 import { $artworkOpacity, ARTWORK_OPACITY_MIN, setArtworkOpacity } from '@/store/artwork-opacity'
+import { $cardMode } from '@/store/card-mode'
 import { $chatTextScale, CHAT_TEXT_SCALE_PRESETS, setChatTextScale } from '@/store/chat-text-scale'
 import { $composerAutopredict, setComposerAutopredict } from '@/store/composer-autopredict'
 import { $edgeHoverReveal, setEdgeHoverReveal } from '@/store/edge-hover-reveal'
@@ -55,6 +56,7 @@ export function AppearanceOverview({ advanced, search }: AppearanceOverviewProps
   const spentTips = useStore($spentTipCount)
   const artworkChoice = useStore($artworkChoice)
   const artworkOpacity = useStore($artworkOpacity)
+  const cardMode = useStore($cardMode)
   const advancedRef = useRef<HTMLDetailsElement>(null)
   const pendingSetting = useSettingDeepLink('config:appearance')
   // A deep link to a row this page folds into Advanced must reveal the card
@@ -185,6 +187,21 @@ export function AppearanceOverview({ advanced, search }: AppearanceOverviewProps
                 setArtworkShown(shown)
                 recordIaAction(shown ? 'ia.theme_pick.art_default' : 'ia.theme_pick.art_none')
               }}
+            />
+            <ListRow
+              action={
+                <SegmentedControl
+                  onChange={id => $cardMode.set(id)}
+                  options={[
+                    { id: 'openui', label: t.settings.appearance.answerCardsOpenui },
+                    { id: 'default', label: t.settings.appearance.answerCardsDefault }
+                  ]}
+                  sizing="content"
+                  value={cardMode}
+                />
+              }
+              id={settingElementId(ids.answerCards)}
+              title={t.settings.appearance.answerCardsTitle}
             />
             <ListRow
               action={
