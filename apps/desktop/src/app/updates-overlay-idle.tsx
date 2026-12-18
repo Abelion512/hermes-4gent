@@ -16,7 +16,7 @@ import { UpdateStatusCard, VersionHero } from '@/components/update-status'
 import { VersionDetails } from '@/components/version-details'
 import type { DesktopUpdateCommit, DesktopUpdateStatus, DesktopVersionInfo } from '@/global'
 import { useI18n } from '@/i18n'
-import { buildCommitChangelog, type CommitGroup, formatFullChangelogText } from '@/lib/commit-changelog'
+import { buildCommitChangelog, type CommitGroup, formatFullChangelogText, PLAIN_EMPTY_ITEM, PLAIN_UNAVAILABLE_ITEM } from '@/lib/commit-changelog'
 import { AlertCircle, ExternalLink } from '@/lib/icons'
 import { resolveUpdateCopy, rollbackRelease, type UpdateTarget } from '@/lib/update-copy'
 import { fetchUpdateNoteItems, updateNotesSource, updateNotesUrl, updateReleaseTag } from '@/lib/update-notes'
@@ -64,15 +64,21 @@ function useUpdateNotes(status: DesktopUpdateStatus | null, updateAvailable: boo
 
 type UpdateNotesView = ReturnType<typeof useUpdateNotes>
 
+/** Why the dialog has no commit rows: the list could not be read, or nothing survived the filter. */
+type CommitListState = 'empty' | 'ok' | 'unavailable'
+
 /** The dialog's change list: fetched notes when they exist, else the commit changelog; plus the onward link. */
 function UpdateChangeList({
   commitGroups,
   copyText,
+  missingNote,
   notes: fetched,
   rollback
 }: {
   commitGroups: readonly CommitGroup[]
   copyText?: () => string
+  /** Why there is nothing to list, when there is nothing: the dialog says it, never a placeholder row. */
+  missingNote: null | string
   notes: UpdateNotesView
   rollback: boolean
 }) {
@@ -88,10 +94,13 @@ function UpdateChangeList({
       : notes?.items?.length
         ? [{ id: 'new', items: notes.items, label: u.changeLogNew }]
         : commitGroups
+  // Nothing to list and no notes to explain it: say what happened, never a placeholder
+  // that reads like a changelog entry of its own.
 
   return (
     <div className="grid gap-3">
       {pending && <Loader className="mx-auto size-5" label={u.checking} type="lemniscate-bloom" />}
+      {missingNote && <p className="text-xs text-muted-foreground">{missingNote}</p>}
       {shown.map((group, index) => (
         <div key={group.id}>
           <div className="flex items-center justify-between gap-2">
@@ -303,7 +312,7 @@ interface UpdatesOverlayIdleViewProps {
   backendWait: BackendUpdateWaitState
   behind: number
   checking: boolean
-  commits: readonly DesktopUpdateCommit[]
+  commits?: readonly DesktopUpdateCommit[]
   onForceInstall?: () => void
   onInstall: () => void
   onLater: () => void
@@ -436,7 +445,7 @@ export function UpdatesOverlayIdleView({
     )
   }
 
-  const groups = buildCommitChangelog(commits, {
+  const groups = buildCommitChangelog(commits ?? [], {
     labels: {
       new: u.changeLogNew,
       fixed: u.changeLogFixed,
@@ -444,8 +453,14 @@ export function UpdatesOverlayIdleView({
       improved: u.changeLogImproved,
       other: u.changeLogOther
     },
-    fallback: { label: u.changeLogFallbackLabel, item: u.changeLogFallbackItem }
+    // No placeholder group: an empty list is a state the dialog names, not a fake entry.
+    fallback: null
   })
+  // `commits` is absent when the list could not be read; behind < 0 means the backend could not
+  // count the commits at all, so it sends no rows (`/api/hermes/update/check` only includes them
+  // when behind > 0). An empty list with a known count means nothing survived the filter.
+  const commitState: CommitListState =
+    groups.length > 0 ? 'ok' : commits === undefined || behind < 0 ? 'unavailable' : 'empty'
 
   // Notes are their own summary and link onward, so the commit count tail would mismatch them.
   const shownItems = totalItems(groups)
@@ -459,6 +474,14 @@ export function UpdatesOverlayIdleView({
   // A stable release this checkout already contains is a move back, never "a new update".
   const rollbackTag = rollbackRelease(status)
   const channelCopy = t.settings.about.channel
+  // Both sources came back empty: name why instead of printing a placeholder as a changelog row.
+  const notesPending = Boolean(notes.url) && notes.items === undefined
+  const missingNote =
+    rollbackTag || notesPending || notes.items?.length || groups.length > 0 || commitState === 'ok'
+      ? null
+      : commitState === 'unavailable'
+        ? (u.changeLogUnavailable ?? PLAIN_UNAVAILABLE_ITEM)
+        : (u.changeLogEmpty ?? PLAIN_EMPTY_ITEM)
 
   const { title, body } = rollbackTag
     ? { title: channelCopy.rollbackTitle(rollbackTag), body: channelCopy.rollbackBody(rollbackTag) }
@@ -471,7 +494,7 @@ export function UpdatesOverlayIdleView({
         copy: u
       })
 
-  const handleCopyFullLog = () => formatFullChangelogText(commits, behind, status.branch)
+  const handleCopyFullLog = () => formatFullChangelogText(commits ?? [], behind, status.branch)
   // The redesign names the machine a backend update is for, and both ends of the move.
   const pitch = portalPitchCopy(
     { body, title },
@@ -486,6 +509,7 @@ export function UpdatesOverlayIdleView({
       <PortalUpdatePitch
         body={pitch.body}
         changelog={groups.flatMap(group => group.items)}
+        emptyNote={missingNote}
         installDisabled={preflight.installDisabled}
         installLabelOverride={preflight.installLabelOverride}
         notes={notes}
@@ -510,7 +534,8 @@ export function UpdatesOverlayIdleView({
 
       <UpdateChangeList
         commitGroups={groups}
-        copyText={commits.length > 0 ? handleCopyFullLog : undefined}
+        copyText={commits && commits.length > 0 ? handleCopyFullLog : undefined}
+        missingNote={missingNote}
         notes={notes}
         rollback={Boolean(rollbackTag)}
       />
