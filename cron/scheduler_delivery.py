@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- the reconcile brought upstream's longer file; the fork must not drift further from upstream, and splitting the module is a separate change
 """Cron delivery: target resolution (origin/home/explicit/bot-chat/room), transcript mirroring and
 session seeding, live-adapter / relay / standalone send lanes, and ``_deliver_result``.
 
@@ -657,7 +658,9 @@ def _resolve_single_delivery_target(
     token (``all``) rather than written by the user; broadcast expansions carry no mirror
     provenance (fan-out is never continuable), while a user-written bare platform token is a
     deliberate home-channel address and gets the ``home`` tag. ``skipped`` collects the error of
-    each saved home the origin fallback passed over because its platform plugin is not loaded."""
+    each saved home the origin fallback passed over because its platform plugin is not loaded.
+    Control characters are stripped from the target before it reaches logs or run results."""
+    deliver_value = deliver_value.replace("\r", " ").replace("\n", " ")
     origin = _resolve_origin(job)
     if deliver_value == "local":
         return None
@@ -1123,16 +1126,17 @@ def _cron_delivery_notify_enabled(cfg: Optional[dict]) -> bool:
 
 
 def _record_delivery_verification(job: dict, unverified_targets: list) -> None:
-    """Persist ``last_delivery_unverified``: list of ``platform:chat_id[:thread_id]`` targets acked with no
-    evidence, or None, alongside queued Bot Chat receipts and ``last_delivery_reached_none`` (from the
-    transient ``_delivery_reached_none``: no target received a failed delivery). Never raises."""
+    """Persist targets acked without evidence, queued Bot Chat receipts and which execution
+    failed to reach any target, so a later manual run cannot inherit that result. Never raises."""
     new_value = list(unverified_targets) or None
     queued = {target: receipt for target, receipt in
               job.get("_bot_chat_delivery_receipts", {}).items()
               if receipt["status"] in ("queued", "claimed")} or None
+    reached_none = job.pop("_delivery_reached_none", None) or None
     values = {key: value for key, value in {
         "last_delivery_unverified": new_value, "last_delivery_queued": queued,
-        "last_delivery_reached_none": job.pop("_delivery_reached_none", None) or None,
+        "last_delivery_reached_none": reached_none,
+        "last_delivery_reached_none_execution_id": job.get("execution_id") if reached_none else None,
     }.items() if (job.get(key) or None) != value}
     if not values:
         return
@@ -1608,8 +1612,7 @@ def _deliver_via_live_adapter(
 def _deliver_standalone(
     t: _TargetDelivery, content: str, media_files: list, target_errors: list, delivery_errors: list,
 ) -> Optional[bool]:
-    """Standalone fallback for a target the live lane did not deliver; True once the text was sent,
-    in full or in part (a split send that failed after a chunk landed)."""
+    """True when the text landed (even partially), may have landed or is queued for replay."""
     job = t.job
     if t.is_relay:
         # Relay owns the destination and credential; a native retry could duplicate — fail closed.
@@ -1645,7 +1648,7 @@ def _deliver_standalone(
         else:
             # A satellite profile's worker has no platform token, so standalone cannot stand in
             # for a live adapter that is only waiting to reconnect: keep the payload for that adapter.
-            _queue_for_live_reconnect(t, content, media_files, delivery_errors)
+            return _queue_for_live_reconnect(t, content, media_files, delivery_errors)
         # A partial send's head is on screen at this target, so the run did reach someone; so may
         # a send whose answer was lost (explicit ``uncertain``, or no result at all: timeout, raise).
         return partial or (t.standalone_in_flight and (result is None or result.get("delivery") == "uncertain"))
@@ -1791,9 +1794,11 @@ def _unresolved_delivery_outcome(job: dict, for_failure: bool, skipped: list) ->
             # so failing here would make every CLI `deliver=origin` (or auto-detect) job emit a spurious "no
             # delivery target resolved" error on every run (#43014). The output is still persisted in
             # last_output for `cron list`/resume.
+            # Job name falls back to the prompt prefix (cron/jobs.py::_normalize_job_record), so the
+            # id is the only safe identifier to log here.
             "Job '%s': deliver=origin but no origin or home channels — "
             "skipping delivery (output saved in last_output)",
-            job.get("name", job.get("id", "?")))
+            job.get("id", "?"))
         return None
     msg = "; ".join([f"no delivery target resolved for deliver={deliver_value}", *skipped])
     logger.warning("Job '%s': %s", job["id"], msg)
@@ -1839,9 +1844,10 @@ def _deliver_result(
     if (external_execution and adapters is None
             and external_execution == str(job.get("execution_id") or "")
             and any(target["platform"] not in (BOT_CHAT_PLATFORM, ROOM_PLATFORM, _inbox.INBOX_PLATFORM) for target in targets)):
-        from cron.delivery_queue import enqueue_and_wait, get_status
+        from cron.delivery_queue import enqueue_worker_delivery, get_status
         _record_delivery_verification(job, [])
-        error = enqueue_and_wait(external_execution, job, content, for_failure=for_failure)
+        error = enqueue_worker_delivery(
+            external_execution, job, content, for_failure=for_failure, target_count=len(targets))
         delivery_status = get_status(external_execution)
         if delivery_status and delivery_status["status"] == "suppressed":
             job["_notification_all_targets_suppressed"] = True
@@ -1918,7 +1924,7 @@ def _deliver_result(
         return msg
 
     for error in skipped:
-        logger.warning("Job '%s': %s", job["id"], error)
+        logger.warning("Job %r: %r", job["id"], error)
     delivery_errors = list(skipped)
     reached = 0  # targets that received the text (bot chat / room / local count when error-free)
     suppressed_targets = 0  # local: `job` is snapshotted into durable deferred records mid-loop
@@ -1969,9 +1975,8 @@ def _deliver_result(
         t.force_document = "[[as_document]]" in content  # the job output, never the wrapped job name
         t.run_session_id = None if for_failure else job.get("_run_session_id")  # a notice is not the run's text
         target_errors: list = []
-        delivered = t.live_adapter_ready and _deliver_via_live_adapter(
-            t, cleaned_delivery_content, media_files, target_errors=target_errors,
-            delivery_errors=delivery_errors, unverified_targets=unverified_targets)
+        delivered = t.live_adapter_ready and _deliver_via_live_adapter(t, cleaned_delivery_content, media_files,
+            target_errors=target_errors, delivery_errors=delivery_errors, unverified_targets=unverified_targets)
         reached += bool(delivered or _deliver_standalone(t, cleaned_delivery_content, media_files, target_errors, delivery_errors))
 
     # Filter-time drops apply to every target; report them once. A run whose every target was

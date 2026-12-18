@@ -1,0 +1,286 @@
+/**
+ * What the Intelligent UI demo's own app adds on top of the published package,
+ * ported from thesysdev/open-intelligent-ui (MIT):
+ *
+ *  - `SearchImage`, the app's own photo component (`src/lib/components/search-image.tsx`)
+ *  - `CopyToClipboard`, the app's own action (`src/lib/actions.ts`)
+ *
+ * The demo's third addition, the map, is not here: it needs `maplibre-gl`
+ * (30,475,264 bytes unpacked, 799 files, 19 transitive dependencies) and a street
+ * routing endpoint this app does not have. That cost is reported before it is added.
+ *
+ * One deliberate difference from the original, stated because it is not cosmetic:
+ * the demo fetches photos through two of its own Next.js server routes
+ * (`/api/wiki`, `/api/image-search`). This app has no server, so the same lookups
+ * run from the renderer against Wikipedia and Wikimedia directly, which allow
+ * cross-origin reads. The cache is therefore per session instead of per server.
+ */
+import { type ActionEvent, defineAction, defineComponent, tagSchemaId } from '@openuidev/react-lang'
+import { ImageIcon } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { z } from 'zod/v4'
+
+/* ── style helpers, from src/lib/components/style.ts ───────────────────────── */
+
+function protocolOf(value: string): string | null {
+  try {
+    return new URL(value.trim()).protocol
+  } catch {
+    return null
+  }
+}
+
+/** An absolute http(s) URL, or null. Relative URLs would resolve against this app. */
+export function webUrl(value: unknown): string | null {
+  if (typeof value !== 'string') {
+    return null
+  }
+  const protocol = protocolOf(value)
+
+  return protocol === 'http:' || protocol === 'https:' ? value.trim() : null
+}
+
+export const radiusSchema = z.union([z.enum(['sm', 'md', 'lg', 'xl', 'full']), z.number()])
+tagSchemaId(radiusSchema, 'Radius')
+
+export function size(value: unknown): string | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return `${Math.max(0, value)}px`
+  }
+  if (typeof value !== 'string') {
+    return undefined
+  }
+  if (/^\d+(\.\d+)?$/.test(value.trim())) {
+    return `${value.trim()}px`
+  }
+
+  return /^\d+(\.\d+)?(px|%|em|rem|vh|vw|fr)$|^auto$/.test(value.trim()) ? value.trim() : undefined
+}
+
+const RADIUS: Record<string, string> = {
+  sm: 'var(--openui-intelligent-radius-sm)',
+  md: 'var(--openui-intelligent-radius-md)',
+  lg: 'var(--openui-intelligent-radius-lg)',
+  xl: 'var(--openui-intelligent-radius-xl)',
+  full: '999px'
+}
+
+export const radius = (value: unknown) => (typeof value === 'string' ? RADIUS[value] : size(value))
+
+export const cx = (...names: (string | false | null | undefined)[]) =>
+  names.filter(Boolean).join(' ') || undefined
+
+/* ── photo search, from src/app/api/wiki and src/app/api/image-search ──────── */
+
+const searches = new Map<string, Promise<string[]>>()
+
+const HEADERS = { 'Api-User-Agent': 'hermes-aero-intelligent-ui (desktop app)' }
+const SKIP = /\.svg|icon|logo|map|flag|seal|coat_of_arms|signature|diagram/i
+
+async function getJson(url: string): Promise<Record<string, unknown>> {
+  const response = await fetch(url, { headers: HEADERS })
+
+  return response.ok ? ((await response.json()) as Record<string, unknown>) : {}
+}
+
+const urls = (value: unknown) =>
+  Array.isArray(value) ? value.flatMap(u => (webUrl(u) ? [u as string] : [])) : []
+
+type Page = {
+  index?: number
+  title?: string
+  thumbnail?: { source?: string }
+  imageinfo?: { thumburl?: string; url?: string; mime?: string }[]
+}
+
+/** Wikipedia and Commons pages for a query, the article with that exact title first. */
+async function searchImages(query: string): Promise<string[]> {
+  let request = searches.get(query)
+  if (!request) {
+    const title = encodeURIComponent(query.replace(/ /g, '_'))
+    request = Promise.all([
+      getJson(`https://en.wikipedia.org/api/rest_v1/page/summary/${title}`).catch(
+        (): Record<string, unknown> => ({})
+      ),
+      getJson(
+        `https://en.wikipedia.org/w/api.php?${new URLSearchParams({
+          action: 'query',
+          format: 'json',
+          formatversion: '2',
+          origin: '*',
+          generator: 'search',
+          gsrsearch: query,
+          gsrlimit: '4',
+          prop: 'pageimages',
+          pithumbsize: '960'
+        })}`
+      ).catch((): Record<string, unknown> => ({}))
+    ]).then(([summary, found]) => {
+      const all: string[] = []
+      const add = (url: unknown) => {
+        const clean = webUrl(url)
+        if (clean && !SKIP.test(clean) && !all.includes(clean)) {
+          all.push(clean)
+        }
+      }
+
+      add((summary as { thumbnail?: { source?: string } }).thumbnail?.source)
+      const pages = ((found as { query?: { pages?: Page[] } }).query?.pages ?? []).sort(
+        (a, b) => (a.index ?? 0) - (b.index ?? 0)
+      )
+      for (const page of pages) {
+        add(page.thumbnail?.source)
+      }
+      if (!all.length) {
+        searches.delete(query)
+      }
+
+      return [...new Set(all)]
+    })
+    if (searches.size > 200) {
+      const oldest = searches.keys().next().value
+      if (oldest) {
+        searches.delete(oldest)
+      }
+    }
+    searches.set(query, request)
+  }
+
+  return request
+}
+
+/** Search results for `query`, or undefined while waiting. The query settles first: it may still be streaming. */
+function useImageSearch(query: string | null): string[] | undefined {
+  const [result, setResult] = useState<{ query: string; images: string[] } | null>(null)
+
+  useEffect(() => {
+    if (!query) {
+      return
+    }
+    let active = true
+    const timer = setTimeout(() => {
+      void searchImages(query).then(images => {
+        if (active) {
+          setResult({ query, images })
+        }
+      })
+    }, 500)
+
+    return () => {
+      active = false
+      clearTimeout(timer)
+    }
+  }, [query])
+
+  return query && result?.query === query ? result.images : undefined
+}
+
+type PhotoProps = {
+  query: string
+  aspectRatio?: number | null
+  radius?: unknown
+  fit?: string | null
+}
+
+/** The best search result for query, moving on to the next when one fails to load. */
+function Photo(props: PhotoProps) {
+  const alt = typeof props.query === 'string' ? props.query.trim() : ''
+  const [failed, setFailed] = useState<string[]>([])
+  const [loaded, setLoaded] = useState<string | null>(null)
+  const needSearch = alt.length > 2
+  const found = useImageSearch(needSearch ? alt : null)
+  const current = found?.find(url => !failed.includes(url))
+  const settled = !current && (!needSearch || found !== undefined)
+  const ratio =
+    typeof props.aspectRatio === 'number' && props.aspectRatio > 0.2 && props.aspectRatio < 5
+      ? props.aspectRatio
+      : 1.5
+
+  return (
+    <div
+      className={cx('iui-image', props.fit === 'contain' && 'is-contain', loaded === current && 'is-loaded')}
+      style={{ aspectRatio: String(ratio), borderRadius: radius(props.radius) }}
+    >
+      {current ? (
+        <img
+          alt={alt}
+          key={current}
+          loading="lazy"
+          onError={() => setFailed(list => [...list, current])}
+          onLoad={() => setLoaded(current)}
+          referrerPolicy="no-referrer"
+          src={current}
+        />
+      ) : settled ? (
+        <ImageIcon aria-hidden className="iui-image-empty" strokeWidth={1.5} />
+      ) : null}
+    </div>
+  )
+}
+
+const fit = z.enum(['cover', 'contain']).optional()
+
+export const SearchImage = defineComponent({
+  name: 'SearchImage',
+  props: z.object({
+    query: z.string(),
+    aspectRatio: z.number().optional(),
+    radius: radiusSchema.optional(),
+    fit
+  }),
+  description:
+    'A real photo the app finds for query; it needs no URL and no tool. Name the exact thing in 2 to 4 words: "Belém Tower Lisbon", "iPhone 17", "pastel de nata". Use one for every place, dish, product or thing with a look.',
+  component: ({ props }) => <Photo {...props} />
+})
+
+/* ── the copy action, from src/lib/actions.ts ──────────────────────────────── */
+
+export const CopyToClipboard = defineAction({
+  name: 'CopyToClipboard',
+  description: 'Copy text to the clipboard, e.g. a shopping list built with @Join',
+  params: z.object({ text: z.string() })
+})
+
+export const actions = [CopyToClipboard]
+
+async function copy(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text)
+
+    return true
+  } catch {
+    // Clipboard API refused (no focus, insecure origin): the textarea route still works.
+    const area = document.createElement('textarea')
+    area.value = text
+    area.setAttribute('readonly', '')
+    area.style.cssText = 'position:fixed;opacity:0;pointer-events:none'
+    document.body.append(area)
+    area.select()
+    const ok = document.execCommand('copy')
+    area.remove()
+
+    return ok
+  }
+}
+
+/**
+ * Runs this app's custom actions. Returns a promise of whether it worked, or null
+ * when the event is not one of them (a built-in step the host handles).
+ */
+export function runLibraryAction(event: ActionEvent): Promise<boolean> | null {
+  if (event.type === CopyToClipboard.name) {
+    const text = (event.params as { text?: unknown }).text
+
+    return typeof text === 'string' ? copy(text) : Promise.resolve(false)
+  }
+
+  return null
+}
+
+/** The package's own library plus these two, the way the demo's `src/lib/library.ts` does it. */
+export function extendIntelligentUiLibrary<L extends { extend: (input: unknown) => unknown }>(library: L): L {
+  return library.extend({
+    components: { add: [SearchImage] },
+    actions: { add: [CopyToClipboard] }
+  }) as L
+}

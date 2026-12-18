@@ -240,6 +240,17 @@ class WSTransport:
 
     @accepts_encoded
     def write(self, obj: dict, *, encoded: str | None = None) -> bool:
+        return self._write(obj, wait=True, encoded=encoded)
+
+    def write_nowait(self, obj: dict, *, encoded: str | None = None) -> bool:
+        """``write`` without waiting for the loop to put the frame on the wire.
+
+        For fan-out broadcasters — the change watcher sends every global event to every peer from
+        its own thread — where one slow client must not hold the next event back for the others.
+        The frame is queued exactly as ``write`` queues it; only the ``fut.result`` wait is skipped."""
+        return self._write(obj, wait=False, encoded=encoded)
+
+    def _write(self, obj: dict, *, wait: bool, encoded: str | None = None) -> bool:
         if self._closed:
             return False
         line = encoded or serialize_frame(obj, self._peer, _log)
@@ -271,6 +282,8 @@ class WSTransport:
             if fut is None:
                 self._closed = True
                 return False
+        if not wait:
+            return not self._closed
         try:
             fut.result(timeout=_WS_WRITE_TIMEOUT_S)
             return not self._closed
@@ -957,7 +970,7 @@ async def handle_ws(ws: Any, *, auth_identity: dict | None = None, subprotocol: 
         ready_payload: dict = {
             "skin": skin_payload, "skin_etag": transport.skin_etag, "change_events": True, "heartbeat": True,
             "replay_epoch": replay_epoch(), "resumed_handshake": transport.has_session_authority,
-            **({"session_authority": True} if authority_connection is not None else {}),
+            **({"session_authority": True, "reply_surface": True} if authority_connection is not None else {}),
         }
         if transport.host_scoped:
             # ``skin`` is the socket's own scope home: the launch home, or a Webapp ticket's profile.

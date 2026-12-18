@@ -3,9 +3,11 @@ import { BROWSER_NATIVE_DIAL, buildHermesWebSocketUrl, cloudSignInIpcFacts, norm
 import { cloudMachinesCopy } from '@/app/settings/cloud-machines-copy'
 import type { HermesApiRequest } from '@/global'
 import { getRuntimeI18nLocale } from '@/i18n/runtime'
+import { ImportReplyLost, TransferTargetChanged } from '@/lib/agent-transfer'
 import { readWebappSession, webappSignInRequired } from '@/lib/browser-launch-session'
 import { announceCloudSignIn } from '@/lib/cloud-signin-refusal'
 import { type BrowserHostGlobals, hasBrowserHostBootstrap } from '@/lib/platform'
+import { isBackgroundRead, runRead, runSharedRead, waitForBootDial } from '@/lib/request-priority'
 
 export interface BrowserBootstrap {
   authRequired: boolean
@@ -421,6 +423,14 @@ export async function browserFetch(
     try {
       text = await response.text()
     } catch (error) {
+      if (
+        response.status === 200 && !response.redirected && request.method === 'POST' &&
+        (request.path === '/api/ops/transfer/restore' || request.path === '/api/ops/import') &&
+        new Headers(request.headers).has('X-Hermes-Transfer-Url') &&
+        response.headers.get('content-type')?.startsWith('application/json')
+      ) {
+        throw new ImportReplyLost('Import accepted but reply lost', { cause: error })
+      }
       throw classifyFetchError(error, request, abort.didTimeout())
     }
 
@@ -517,13 +527,56 @@ export function isMachineAsleep(error: unknown): boolean {
   }
 }
 
+/**
+ * Every browser REST call, under the tab's connection budget: a background read (boot, status,
+ * cadence polls) waits for one of the background slots, and everything else — a transcript, a
+ * session, a send — starts at once instead of queueing behind a boot read that may hang for 30 s.
+ */
 export async function browserApi<T>(
+  bootstrap: BrowserBootstrap,
+  request: HermesApiRequest,
+  options?: { signal?: AbortSignal }
+): Promise<T> {
+  if (options?.signal?.aborted) {
+    throw new DOMException('aborted', 'AbortError')
+  }
+
+  const background = isBackgroundRead(request)
+
+  const bootDial = background ? waitForBootDial(request) : null
+
+  if (bootDial) {
+    await bootDial
+  }
+
+  const run = () => runRead(background, () => browserApiNow<T>(bootstrap, request, options))
+
+  if (!background || (request.method || 'GET').toUpperCase() !== 'GET') {
+    return run()
+  }
+
+  // One read per background GET: several parts of the shell ask for health, status and preferences
+  // at boot, and they should share the answer that is already on its way.
+  return runSharedRead(
+    `${bootstrap.basePath}\u0000${request.connectionId ?? ''}\u0000${request.profile ?? ''}\u0000${request.path}`,
+    run
+  )
+}
+
+async function browserApiNow<T>(
   bootstrap: BrowserBootstrap,
   request: HermesApiRequest,
   options?: { signal?: AbortSignal }
 ): Promise<T> {
   const headers = new Headers()
   let body: BodyInit | undefined
+
+  if (request.expectedTransferUrl !== undefined) {
+    if (!request.connectionId || !bootstrap.basePath.endsWith(`/api/relay/${encodeURIComponent(request.connectionId)}`)) {
+      throw new TransferTargetChanged()
+    }
+    headers.set('X-Hermes-Transfer-Url', request.expectedTransferUrl)
+  }
 
   if (request.upload) {
     const form = new FormData()
@@ -562,6 +615,9 @@ export async function browserApi<T>(
   })
 
   if (!response.ok) {
+    if (response.status === 409 && response.headers.get(RELAY_REFUSAL_HEADER) === 'transfer_target_changed') {
+      throw new TransferTargetChanged()
+    }
     const refusal = cloudSignInRefusal(response, text, !request.passive)
 
     if (refusal) {

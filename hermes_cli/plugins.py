@@ -217,11 +217,17 @@ VALID_HOOKS: set[str] = {
     # post_curator_run: after a curator pass wrote logs/curator/<run>/ (run.json + REPORT.md). Kwargs:
     # run_dir, run_json_path, report_md_path, dry_run. Observer; returns ignored.
     "post_curator_run",
+    # pre_background_review: once per AUTOMATIC memory/skill review (never /refine), after the fork is
+    # built and before its first request. Kwargs: model, provider (the fork's resolved runtime; no
+    # fallback chain), routed, parent_model, parent_provider, review_memory, session_id, platform.
+    # Return {"action": "skip_skills"} to skip a skill-only review or run a memory/combined one
+    # memory-only (skill_manage undispatchable). Fail-open.
+    "pre_background_review",
 }
 
 # Hooks whose directive the shell-hook response parser has no channel for. VALID_HOOKS doubles as
 # the shell-hook allow-list, so these are refused loudly instead of having output silently ignored.
-SHELL_UNSUPPORTED_HOOKS: set[str] = {"transform_api_error_classification"}
+SHELL_UNSUPPORTED_HOOKS: set[str] = {"transform_api_error_classification", "pre_background_review"}
 
 _env_enabled = env_var_enabled  # imported by plugins/memory
 
@@ -857,6 +863,8 @@ def _clear_plugin_submodules(manager: Optional[PluginManager]) -> None:
     """
     if manager is None:
         return
+    # Snapshot: the teardown reset runs while a test's own background thread may still be
+    # registering directory plugins, and mutating the dict mid-iteration raised RuntimeError.
     for loaded in list(getattr(manager, "_plugins", {}).values()):  # tolerates test-double managers
         module_name = getattr(getattr(loaded, "module", None), "__name__", None)
         if not module_name or not module_name.startswith(f"{_NS_PARENT}."):

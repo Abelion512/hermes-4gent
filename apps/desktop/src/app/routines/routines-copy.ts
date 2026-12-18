@@ -83,6 +83,7 @@ export interface RoutinesCopy {
     weekdays: string
     weekly: string
     monthly: string
+    return: string
     custom: string
   }
   at: string
@@ -97,6 +98,9 @@ export interface RoutinesCopy {
   noChannels: string
   instructionRequired: string
   scheduleRequired: string
+  /** Label before the away-time choice of a "When I come back" routine. */
+  awayAtLeast: string
+  awayFor: (minutes: number) => string
   schedule: {
     once: (date: string, time: string) => string
     hourly: string
@@ -108,6 +112,7 @@ export interface RoutinesCopy {
     everyMinutes: (count: number) => string
     everyHours: (count: number) => string
     everyDays: (count: number) => string
+    onReturn: (away: string) => string
     custom: string
   }
   askInChatPrompt: string
@@ -117,6 +122,8 @@ export interface RoutinesCopy {
   lastRan: string
   nextRunLabel: string
   notScheduled: string
+  /** Next run of a When I come back routine. */
+  nextOnReturn: string
   missedRunsHint: string
   /** The accessible name of a field's info button, whose tooltip holds its description. */
   aboutField: (label: string) => string
@@ -147,6 +154,13 @@ export interface RoutinesCopy {
   firstRun: (when: string) => string
   runsOnce: (when: string) => string
   createInChat: string
+  /** Create a new routine already paused, in its one create request. */
+  savePaused: string
+  savePausedHint: string
+  pauseUnconfirmed: string
+  pausedTargetChanged: string
+  /** The created toast's line for a routine saved paused. */
+  savedPaused: string
   saveRoutine: string
   agentRoutinesHint: string
   openRoutines: string
@@ -248,6 +262,7 @@ const en: RoutinesCopy = {
     weekdays: 'Weekdays',
     weekly: 'Every week',
     monthly: 'Every month',
+    return: 'When I come back',
     custom: 'Custom'
   },
   at: 'at',
@@ -262,6 +277,8 @@ const en: RoutinesCopy = {
   noChannels: 'No messaging channel is connected to this agent yet.',
   instructionRequired: 'Tell the agent what to do.',
   scheduleRequired: 'Choose when it runs.',
+  awayAtLeast: 'after',
+  awayFor: m => (m % 60 === 0 ? `${m / 60} ${plural(m / 60, 'hour', 'hours')}` : `${m} minutes`),
   schedule: {
     once: (date, time) => `Once, on ${date} at ${time}`,
     hourly: 'Every hour',
@@ -273,6 +290,7 @@ const en: RoutinesCopy = {
     everyMinutes: count => `Every ${count} ${plural(count, 'minute', 'minutes')}`,
     everyHours: count => `Every ${count} ${plural(count, 'hour', 'hours')}`,
     everyDays: count => `Every ${count} ${plural(count, 'day', 'days')}`,
+    onReturn: away => `When you come back after ${away} away`,
     custom: 'On a custom schedule'
   },
   askInChatPrompt: 'Set up a routine that ',
@@ -282,6 +300,7 @@ const en: RoutinesCopy = {
   lastRan: 'Last ran',
   nextRunLabel: 'Next run',
   notScheduled: 'Not scheduled',
+  nextOnReturn: 'Next time you come back',
   missedRunsHint: 'What to do with runs missed while Hermes was not running.',
   aboutField: label => `About ${label}`,
   runColumns: { when: 'When', duration: 'Duration', outcome: 'Outcome' },
@@ -310,6 +329,11 @@ const en: RoutinesCopy = {
   firstRun: when => `First run: ${when}`,
   runsOnce: when => `Runs once: ${when}`,
   createInChat: 'Create in chat',
+  savePaused: 'Save paused',
+  savePausedHint: 'Create it without arming it, then check it before it runs',
+  pauseUnconfirmed: 'Could not confirm the paused save. Check Routines before making changes.',
+  pausedTargetChanged: 'Switch back to the original machine to retry this save.',
+  savedPaused: 'Paused until you resume it',
   saveRoutine: 'Save & update routine',
   agentRoutinesHint: 'Routines are created and changed on the Routines page.',
   openRoutines: 'Open Routines',
@@ -408,6 +432,7 @@ const fr: RoutinesCopy = {
     weekdays: 'En semaine',
     weekly: 'Chaque semaine',
     monthly: 'Chaque mois',
+    return: 'À mon retour',
     custom: 'Personnalisé'
   },
   at: 'à',
@@ -422,6 +447,8 @@ const fr: RoutinesCopy = {
   noChannels: 'Aucune messagerie n’est encore connectée à cet agent.',
   instructionRequired: 'Dites à l’agent quoi faire.',
   scheduleRequired: 'Choisissez quand elle s’exécute.',
+  awayAtLeast: 'après',
+  awayFor: m => (m % 60 === 0 ? `${m / 60} ${plural(m / 60, 'heure', 'heures')}` : `${m} minutes`),
   schedule: {
     once: (date, time) => `Une fois, le ${date} à ${time}`,
     hourly: 'Toutes les heures',
@@ -433,6 +460,7 @@ const fr: RoutinesCopy = {
     everyMinutes: count => `Toutes les ${count} minutes`,
     everyHours: count => (count === 1 ? 'Toutes les heures' : `Toutes les ${count} heures`),
     everyDays: count => (count === 1 ? 'Tous les jours' : `Tous les ${count} jours`),
+    onReturn: away => `À votre retour après ${away} d’absence`,
     custom: 'Selon un horaire personnalisé'
   },
   askInChatPrompt: 'Crée une routine qui ',
@@ -442,6 +470,7 @@ const fr: RoutinesCopy = {
   lastRan: 'Dernière exécution',
   nextRunLabel: 'Prochaine exécution',
   notScheduled: 'Non planifiée',
+  nextOnReturn: 'À votre prochain retour',
   missedRunsHint: 'Que faire des exécutions manquées pendant que Hermes ne tournait pas.',
   aboutField: label => `À propos : ${label}`,
   runColumns: { when: 'Quand', duration: 'Durée', outcome: 'Résultat' },
@@ -470,6 +499,11 @@ const fr: RoutinesCopy = {
   firstRun: when => `Première exécution : ${when}`,
   runsOnce: when => `Une seule exécution : ${when}`,
   createInChat: 'Créer dans une discussion',
+  savePaused: 'Enregistrer en pause',
+  savePausedHint: 'La créer sans l’activer, pour la vérifier avant qu’elle ne s’exécute',
+  pauseUnconfirmed: 'Enregistrement en pause non confirmé. Vérifiez les routines avant toute modification.',
+  pausedTargetChanged: 'Revenez à la machine d’origine pour réessayer.',
+  savedPaused: 'En pause jusqu’à ce que vous la repreniez',
   saveRoutine: 'Enregistrer la routine',
   agentRoutinesHint: 'Les routines se créent et se modifient sur la page Routines.',
   openRoutines: 'Ouvrir Routines',
@@ -568,6 +602,7 @@ const de: RoutinesCopy = {
     weekdays: 'Werktags',
     weekly: 'Wöchentlich',
     monthly: 'Monatlich',
+    return: 'Wenn ich zurückkomme',
     custom: 'Benutzerdefiniert'
   },
   at: 'um',
@@ -582,6 +617,8 @@ const de: RoutinesCopy = {
   noChannels: 'Mit diesem Agenten ist noch kein Messaging-Kanal verbunden.',
   instructionRequired: 'Sag dem Agenten, was er tun soll.',
   scheduleRequired: 'Wähle, wann sie läuft.',
+  awayAtLeast: 'nach',
+  awayFor: m => (m % 60 === 0 ? `${m / 60} ${plural(m / 60, 'Stunde', 'Stunden')}` : `${m} Minuten`),
   schedule: {
     once: (date, time) => `Einmal, am ${date} um ${time}`,
     hourly: 'Jede Stunde',
@@ -593,6 +630,7 @@ const de: RoutinesCopy = {
     everyMinutes: count => `Alle ${count} ${plural(count, 'Minute', 'Minuten')}`,
     everyHours: count => `Alle ${count} ${plural(count, 'Stunde', 'Stunden')}`,
     everyDays: count => `Alle ${count} ${plural(count, 'Tag', 'Tage')}`,
+    onReturn: away => `Wenn du nach ${away} Abwesenheit zurückkommst`,
     custom: 'Nach eigenem Zeitplan'
   },
   askInChatPrompt: 'Richte eine Routine ein, die ',
@@ -602,6 +640,7 @@ const de: RoutinesCopy = {
   lastRan: 'Zuletzt gelaufen',
   nextRunLabel: 'Nächster Lauf',
   notScheduled: 'Nicht geplant',
+  nextOnReturn: 'Wenn du das nächste Mal zurückkommst',
   missedRunsHint: 'Was mit Läufen geschieht, die verpasst wurden, während Hermes nicht lief.',
   aboutField: label => `Über „${label}“`,
   runColumns: { when: 'Wann', duration: 'Dauer', outcome: 'Ergebnis' },
@@ -630,6 +669,11 @@ const de: RoutinesCopy = {
   firstRun: when => `Erster Lauf: ${when}`,
   runsOnce: when => `Läuft einmal: ${when}`,
   createInChat: 'Im Chat erstellen',
+  savePaused: 'Pausiert speichern',
+  savePausedHint: 'Erstellen, ohne sie zu aktivieren, und vor dem ersten Lauf prüfen',
+  pauseUnconfirmed: 'Speichern als pausiert nicht bestätigt. Prüfe vor Änderungen die Routinen.',
+  pausedTargetChanged: 'Wechsle zum ursprünglichen Rechner zurück, um es erneut zu versuchen.',
+  savedPaused: 'Pausiert, bis du sie fortsetzt',
   saveRoutine: 'Routine speichern',
   agentRoutinesHint: 'Routinen werden auf der Seite Routinen erstellt und geändert.',
   openRoutines: 'Routinen öffnen',
@@ -728,6 +772,7 @@ const es: RoutinesCopy = {
     weekdays: 'Entre semana',
     weekly: 'Cada semana',
     monthly: 'Cada mes',
+    return: 'Cuando vuelva',
     custom: 'Personalizado'
   },
   at: 'a las',
@@ -742,6 +787,8 @@ const es: RoutinesCopy = {
   noChannels: 'Este agente aún no tiene ningún canal de mensajería conectado.',
   instructionRequired: 'Dile al agente qué hacer.',
   scheduleRequired: 'Elige cuándo se ejecuta.',
+  awayAtLeast: 'tras',
+  awayFor: m => (m % 60 === 0 ? `${m / 60} ${plural(m / 60, 'hora', 'horas')}` : `${m} minutos`),
   schedule: {
     once: (date, time) => `Una vez, el ${date} a las ${time}`,
     hourly: 'Cada hora',
@@ -753,6 +800,7 @@ const es: RoutinesCopy = {
     everyMinutes: count => `Cada ${count} ${plural(count, 'minuto', 'minutos')}`,
     everyHours: count => `Cada ${count} ${plural(count, 'hora', 'horas')}`,
     everyDays: count => `Cada ${count} ${plural(count, 'día', 'días')}`,
+    onReturn: away => `Cuando vuelvas tras ${away} fuera`,
     custom: 'Con un horario personalizado'
   },
   askInChatPrompt: 'Configura una rutina que ',
@@ -762,6 +810,7 @@ const es: RoutinesCopy = {
   lastRan: 'Última ejecución',
   nextRunLabel: 'Próxima ejecución',
   notScheduled: 'Sin programar',
+  nextOnReturn: 'La próxima vez que vuelvas',
   missedRunsHint: 'Qué hacer con las ejecuciones perdidas mientras Hermes no estaba en marcha.',
   aboutField: label => `Acerca de «${label}»`,
   runColumns: { when: 'Cuándo', duration: 'Duración', outcome: 'Resultado' },
@@ -790,6 +839,11 @@ const es: RoutinesCopy = {
   firstRun: when => `Primera ejecución: ${when}`,
   runsOnce: when => `Se ejecuta una vez: ${when}`,
   createInChat: 'Crear en un chat',
+  savePaused: 'Guardar en pausa',
+  savePausedHint: 'Crearla sin activarla y revisarla antes de que se ejecute',
+  pauseUnconfirmed: 'No se pudo confirmar el guardado en pausa. Revisa las rutinas antes de hacer cambios.',
+  pausedTargetChanged: 'Vuelve al equipo original para volver a intentarlo.',
+  savedPaused: 'En pausa hasta que la reanudes',
   saveRoutine: 'Guardar rutina',
   agentRoutinesHint: 'Las rutinas se crean y se cambian en la página Rutinas.',
   openRoutines: 'Abrir Rutinas',
@@ -888,6 +942,7 @@ const ja: RoutinesCopy = {
     weekdays: '平日',
     weekly: '毎週',
     monthly: '毎月',
+    return: '戻ったとき',
     custom: 'カスタム'
   },
   at: '時刻',
@@ -902,6 +957,8 @@ const ja: RoutinesCopy = {
   noChannels: 'このエージェントにはまだメッセージチャンネルが接続されていません。',
   instructionRequired: 'エージェントにしてほしいことを書いてください。',
   scheduleRequired: '実行タイミングを選んでください。',
+  awayAtLeast: '離席',
+  awayFor: m => (m % 60 === 0 ? `${m / 60} 時間` : `${m} 分`),
   schedule: {
     once: (date, time) => `1 回だけ、${date} ${time}`,
     hourly: '毎時',
@@ -913,6 +970,7 @@ const ja: RoutinesCopy = {
     everyMinutes: count => `${count} 分ごと`,
     everyHours: count => `${count} 時間ごと`,
     everyDays: count => `${count} 日ごと`,
+    onReturn: away => `${away}以上離れてから戻ったとき`,
     custom: 'カスタムスケジュール'
   },
   askInChatPrompt: '次のことをするルーティンを作って：',
@@ -922,6 +980,7 @@ const ja: RoutinesCopy = {
   lastRan: '前回の実行',
   nextRunLabel: '次回の実行',
   notScheduled: '予定なし',
+  nextOnReturn: '次に戻ったとき',
   missedRunsHint: 'Hermes が起動していなかった間に実行できなかった分の扱いです。',
   aboutField: label => `${label} について`,
   runColumns: { when: '日時', duration: '所要時間', outcome: '結果' },
@@ -950,6 +1009,11 @@ const ja: RoutinesCopy = {
   firstRun: when => `初回の実行: ${when}`,
   runsOnce: when => `1回だけ実行: ${when}`,
   createInChat: 'チャットで作成',
+  savePaused: '一時停止で保存',
+  savePausedHint: '有効にせずに作成し、実行前に確認します',
+  pauseUnconfirmed: '一時停止での保存を確認できませんでした。変更する前にルーティンを確認してください。',
+  pausedTargetChanged: '元のマシンに戻って保存を再試行してください。',
+  savedPaused: '再開するまで一時停止中',
   saveRoutine: 'ルーティンを保存',
   agentRoutinesHint: 'ルーティンの作成と変更はルーティンページで行います。',
   openRoutines: 'ルーティンを開く',
@@ -1048,6 +1112,7 @@ const zh: RoutinesCopy = {
     weekdays: '工作日',
     weekly: '每周',
     monthly: '每月',
+    return: '我回来时',
     custom: '自定义'
   },
   at: '时间',
@@ -1062,6 +1127,8 @@ const zh: RoutinesCopy = {
   noChannels: '这个智能体还没有连接任何消息渠道。',
   instructionRequired: '请告诉智能体要做什么。',
   scheduleRequired: '请选择运行时间。',
+  awayAtLeast: '离开至少',
+  awayFor: m => (m % 60 === 0 ? `${m / 60} 小时` : `${m} 分钟`),
   schedule: {
     once: (date, time) => `仅一次，${date} ${time}`,
     hourly: '每小时',
@@ -1073,6 +1140,7 @@ const zh: RoutinesCopy = {
     everyMinutes: count => `每 ${count} 分钟`,
     everyHours: count => `每 ${count} 小时`,
     everyDays: count => `每 ${count} 天`,
+    onReturn: away => `离开 ${away} 后回来时`,
     custom: '自定义计划'
   },
   askInChatPrompt: '帮我设置一个例行任务：',
@@ -1082,6 +1150,7 @@ const zh: RoutinesCopy = {
   lastRan: '上次运行',
   nextRunLabel: '下次运行',
   notScheduled: '未安排',
+  nextOnReturn: '下次回来时',
   missedRunsHint: 'Hermes 未运行期间错过的运行如何处理。',
   aboutField: label => `关于“${label}”`,
   runColumns: { when: '时间', duration: '耗时', outcome: '结果' },
@@ -1110,6 +1179,11 @@ const zh: RoutinesCopy = {
   firstRun: when => `首次运行：${when}`,
   runsOnce: when => `仅运行一次：${when}`,
   createInChat: '在对话中创建',
+  savePaused: '保存为已暂停',
+  savePausedHint: '先创建但不启用，运行前可先检查',
+  pauseUnconfirmed: '无法确认是否已暂停保存。修改前请先检查例行任务。',
+  pausedTargetChanged: '请切换回原来的机器再重试保存。',
+  savedPaused: '已暂停，恢复后才会运行',
   saveRoutine: '保存例行任务',
   agentRoutinesHint: '例行任务在“例行任务”页面创建和修改。',
   openRoutines: '打开例行任务',
@@ -1208,6 +1282,7 @@ const zhHant: RoutinesCopy = {
     weekdays: '平日',
     weekly: '每週',
     monthly: '每月',
+    return: '我回來時',
     custom: '自訂'
   },
   at: '時間',
@@ -1222,6 +1297,8 @@ const zhHant: RoutinesCopy = {
   noChannels: '這個智慧體還沒有連接任何訊息管道。',
   instructionRequired: '請告訴智慧體要做什麼。',
   scheduleRequired: '請選擇執行時間。',
+  awayAtLeast: '離開至少',
+  awayFor: m => (m % 60 === 0 ? `${m / 60} 小時` : `${m} 分鐘`),
   schedule: {
     once: (date, time) => `僅一次，${date} ${time}`,
     hourly: '每小時',
@@ -1233,6 +1310,7 @@ const zhHant: RoutinesCopy = {
     everyMinutes: count => `每 ${count} 分鐘`,
     everyHours: count => `每 ${count} 小時`,
     everyDays: count => `每 ${count} 天`,
+    onReturn: away => `離開 ${away} 後回來時`,
     custom: '自訂排程'
   },
   askInChatPrompt: '幫我設定一個例行任務：',
@@ -1242,6 +1320,7 @@ const zhHant: RoutinesCopy = {
   lastRan: '上次執行',
   nextRunLabel: '下次執行',
   notScheduled: '未安排',
+  nextOnReturn: '下次回來時',
   missedRunsHint: 'Hermes 未執行期間錯過的執行如何處理。',
   aboutField: label => `關於「${label}」`,
   runColumns: { when: '時間', duration: '耗時', outcome: '結果' },
@@ -1270,6 +1349,11 @@ const zhHant: RoutinesCopy = {
   firstRun: when => `首次執行：${when}`,
   runsOnce: when => `只執行一次：${when}`,
   createInChat: '在對話中建立',
+  savePaused: '儲存為已暫停',
+  savePausedHint: '先建立但不啟用，執行前可先檢查',
+  pauseUnconfirmed: '無法確認是否已暫停儲存。修改前請先檢查例行任務。',
+  pausedTargetChanged: '請切換回原來的機器再重試儲存。',
+  savedPaused: '已暫停，恢復後才會執行',
   saveRoutine: '儲存例行任務',
   agentRoutinesHint: '例行任務在「例行任務」頁面建立和修改。',
   openRoutines: '開啟例行任務',
@@ -1384,6 +1468,7 @@ const ru: RoutinesCopy = {
     weekdays: 'По будням',
     weekly: 'Каждую неделю',
     monthly: 'Каждый месяц',
+    return: 'Когда я вернусь',
     custom: 'Своё'
   },
   at: 'в',
@@ -1398,6 +1483,11 @@ const ru: RoutinesCopy = {
   noChannels: 'К этому агенту пока не подключён ни один мессенджер.',
   instructionRequired: 'Напишите, что должен сделать агент.',
   scheduleRequired: 'Выберите, когда запускать.',
+  awayAtLeast: 'после',
+  awayFor: m =>
+    m % 60 === 0
+      ? `${m / 60} ${RU_PLURAL(m / 60, 'часа', 'часов', 'часов')}`
+      : `${m} ${RU_PLURAL(m, 'минуты', 'минут', 'минут')}`,
   schedule: {
     once: (date, time) => `Один раз, ${date} в ${time}`,
     hourly: 'Каждый час',
@@ -1409,6 +1499,7 @@ const ru: RoutinesCopy = {
     everyMinutes: count => `Каждые ${count} ${RU_PLURAL(count, 'минуту', 'минуты', 'минут')}`,
     everyHours: count => `Каждые ${count} ${RU_PLURAL(count, 'час', 'часа', 'часов')}`,
     everyDays: count => `Каждые ${count} ${RU_PLURAL(count, 'день', 'дня', 'дней')}`,
+    onReturn: away => `Когда вы вернётесь после ${away} отсутствия`,
     custom: 'По своему расписанию'
   },
   askInChatPrompt: 'Настрой регулярную задачу, которая ',
@@ -1419,6 +1510,7 @@ const ru: RoutinesCopy = {
   lastRan: 'Последний запуск',
   nextRunLabel: 'Следующий запуск',
   notScheduled: 'Не запланирован',
+  nextOnReturn: 'Когда вы вернётесь в следующий раз',
   missedRunsHint: 'Что делать с запусками, пропущенными, пока Hermes не работал.',
   aboutField: label => `Подробнее: ${label}`,
   runColumns: { when: 'Когда', duration: 'Длительность', outcome: 'Результат' },
@@ -1447,6 +1539,11 @@ const ru: RoutinesCopy = {
   firstRun: when => `Первый запуск: ${when}`,
   runsOnce: when => `Один запуск: ${when}`,
   createInChat: 'Создать в чате',
+  savePaused: 'Сохранить на паузе',
+  savePausedHint: 'Создать, не включая, и проверить перед первым запуском',
+  pauseUnconfirmed: 'Не удалось подтвердить сохранение на паузе. Проверьте задачи перед изменением.',
+  pausedTargetChanged: 'Чтобы повторить сохранение, вернитесь на исходную машину.',
+  savedPaused: 'На паузе, пока вы её не возобновите',
   saveRoutine: 'Сохранить задачу',
   agentRoutinesHint: 'Регулярные задачи создаются и меняются на странице «Регулярные задачи».',
   openRoutines: 'Открыть регулярные задачи',
@@ -1545,6 +1642,7 @@ const ar: RoutinesCopy = {
     weekdays: 'أيام العمل',
     weekly: 'كل أسبوع',
     monthly: 'كل شهر',
+    return: 'عندما أعود',
     custom: 'مخصص'
   },
   at: 'في',
@@ -1559,6 +1657,8 @@ const ar: RoutinesCopy = {
   noChannels: 'لا توجد قناة مراسلة متصلة بهذا الوكيل بعد.',
   instructionRequired: 'أخبر الوكيل بما يفعله.',
   scheduleRequired: 'اختر وقت التشغيل.',
+  awayAtLeast: 'بعد غياب',
+  awayFor: m => (m % 60 === 0 ? `${m / 60} ساعة` : `${m} دقيقة`),
   schedule: {
     once: (date, time) => `مرة واحدة، ${date} في ${time}`,
     hourly: 'كل ساعة',
@@ -1570,6 +1670,7 @@ const ar: RoutinesCopy = {
     everyMinutes: count => `كل ${count} دقيقة`,
     everyHours: count => `كل ${count} ساعة`,
     everyDays: count => `كل ${count} يوم`,
+    onReturn: away => `عند عودتك بعد غياب ${away}`,
     custom: 'وفق جدول مخصص'
   },
   askInChatPrompt: 'أعدّ لي مهمة روتينية ',
@@ -1579,6 +1680,7 @@ const ar: RoutinesCopy = {
   lastRan: 'آخر تشغيل',
   nextRunLabel: 'التشغيل التالي',
   notScheduled: 'غير مجدول',
+  nextOnReturn: 'عند عودتك في المرة القادمة',
   missedRunsHint: 'ما يحدث لمرات التشغيل الفائتة أثناء توقف Hermes.',
   aboutField: label => `حول ${label}`,
   runColumns: { when: 'الوقت', duration: 'المدة', outcome: 'النتيجة' },
@@ -1607,6 +1709,11 @@ const ar: RoutinesCopy = {
   firstRun: when => `أول تشغيل: ${when}`,
   runsOnce: when => `تشغيل مرة واحدة: ${when}`,
   createInChat: 'الإنشاء في محادثة',
+  savePaused: 'حفظ متوقفًا مؤقتًا',
+  savePausedHint: 'أنشئها دون تفعيلها، وراجعها قبل أن تعمل',
+  pauseUnconfirmed: 'تعذّر تأكيد الحفظ في وضع الإيقاف المؤقت. راجع المهام الروتينية قبل إجراء تغييرات.',
+  pausedTargetChanged: 'عُد إلى الجهاز الأصلي لإعادة محاولة الحفظ.',
+  savedPaused: 'متوقفة مؤقتًا حتى تستأنفها',
   saveRoutine: 'حفظ المهمة الروتينية',
   agentRoutinesHint: 'تُنشأ المهام الروتينية وتُعدَّل في صفحة المهام الروتينية.',
   openRoutines: 'فتح المهام الروتينية',

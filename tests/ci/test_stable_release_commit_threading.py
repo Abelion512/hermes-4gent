@@ -109,7 +109,25 @@ def test_every_checkout_follows_the_commit_input():
                 if (name, f"{job_name}[{index}]") in CONTROLLER_CHECKOUTS:
                     continue
                 ref = (step.get("with") or {}).get("ref", "")
-                assert f"inputs.{key}" in ref, f"{name}:{job_name}[{index}] checks out {ref or 'the default sha'}"
+                if f"inputs.{key}" in ref:
+                    continue
+                # A checkout may take a commit id resolved earlier in the same job, as long as the
+                # step that resolves it reads the commit input: install-e2e.yml resolves the
+                # tested ref against this repository before checking it out, so the guarantee
+                # (the checkout follows the commit input, never an arbitrary ref) still holds.
+                resolved = RESOLVED_REF.fullmatch(ref.strip())
+                assert resolved, f"{name}:{job_name}[{index}] checks out {ref or 'the default sha'}"
+                producer = next(
+                    (s for s in job.get("steps") or [] if s.get("id") == resolved.group(1)),
+                    None,
+                )
+                assert producer is not None, (
+                    f"{name}:{job_name}[{index}] checks out {ref} from a step that is not in the job"
+                )
+                producer_env = " ".join(str(value) for value in (producer.get("env") or {}).values())
+                assert f"inputs.{key}" in producer_env, (
+                    f"{name}:{job_name}[{index}] resolves {ref} without reading inputs.{key}"
+                )
 
 
 OVERLAY = "${{ needs.admit.outputs.test-commit || needs.admit.outputs.commit }}"
@@ -169,6 +187,8 @@ CONTROLLER_REFERENCES = (
     ("cancel-in-progress: ${{ inputs.release != true &&", "only decides whether a side-branch dispatch supersedes its predecessor; a stable run short-circuits on inputs.release"),
 )
 FALLBACK = re.compile(r"inputs\.(commit|ref|sha) \|\|")
+# A checkout ref produced by an earlier step of the same job (`${{ steps.<id>.outputs.<name> }}`).
+RESOLVED_REF = re.compile(r"\$\{\{\s*steps\.([A-Za-z0-9_-]+)\.outputs\.[A-Za-z0-9_-]+\s*\}\}")
 REFERENCE = re.compile(r"GITHUB_SHA|github\.sha|github\.ref_name|github\.ref\b|GITHUB_REF")
 
 

@@ -14,6 +14,7 @@ import { liftMediaHints } from '@/lib/media-attachments'
 import { isTodoToolName } from '@/lib/todos'
 import type { MessageReaction, SessionMessage } from '@/types/hermes'
 
+import { startsHiddenTurn } from './hidden-turn'
 import {
   assistantTextPart,
   chatMessageText,
@@ -290,6 +291,27 @@ function parseDisplayMetadata(metadata: SessionMessage['display_metadata']): nul
   return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null
 }
 
+// A history page drops a row's reasoning unless the caller asked for it, and marks the rows that had
+// some (`display_metadata.has_reasoning`): the block renders collapsed with an empty body, and opening
+// it fetches that one row (store/reasoning-expansion).
+function rowKeepsReasoningOnDemand(message: SessionMessage): boolean {
+  return parseDisplayMetadata(message.display_metadata)?.has_reasoning === true
+}
+
+// The reasoning part a row contributes: its text when the page carried one, otherwise the empty
+// on-demand block, otherwise nothing.
+function reasoningPartForRow(message: SessionMessage, reasoning: string | undefined): ChatMessagePart | undefined {
+  if (message.role !== 'assistant') {
+    return undefined
+  }
+
+  if (reasoning) {
+    return reasoningPart(reasoning, message.timestamp)
+  }
+
+  return rowKeepsReasoningOnDemand(message) ? reasoningPart('', message.timestamp, { onDemand: true }) : undefined
+}
+
 // A micro-compaction merge (`display_metadata.model_only`) is the model's copy of prompts whose originals
 // the history shows: the owner's resume snapshot keeps it as an undo target, and it is never painted.
 function isPainted(message: SessionMessage): boolean {
@@ -560,7 +582,10 @@ function timelineDisplayContent(message: SessionMessage, content: string): strin
   return content
 }
 
-/** Each text part keeps the stored row it came from, its session, and whether compaction archived it. */
+/** Each text or reasoning part keeps the stored row it came from, its session, and whether
+ *  compaction archived it. The reasoning part needs the row as much as a text part does: a history
+ *  page drops the thought and leaves an empty on-demand block, and opening that block fetches the
+ *  row through the `sourceRowId` the renderer reads off the reasoning part. */
 function stampSourceRow(parts: ChatMessagePart[], message: SessionMessage, rowId: number | undefined) {
   if (rowId === undefined) {
     return
@@ -570,7 +595,7 @@ function stampSourceRow(parts: ChatMessagePart[], message: SessionMessage, rowId
   const session = typeof message.session_id === 'string' && message.session_id ? message.session_id : undefined
 
   for (const part of parts) {
-    if (part.type === 'text') {
+    if (part.type === 'text' || part.type === 'reasoning') {
       part.sourceRowId = rowId
 
       if (archived) {
@@ -660,6 +685,7 @@ export function toChatMessages(messages: SessionMessage[]): ChatMessage[] {
   // prompt), it was not stopped for the reader: the mark comes off. A visible user or system
   // row (the user writing next, the "resumed interrupted turn" notice) keeps it.
   let stoppedBubble: ChatMessage | null = null
+  let hiddenTurn = false
 
   /** `bubble` takes output that continues the reply, so a stopped bubble before it did not end there. */
   const wentOn = (bubble: ChatMessage) => {
@@ -667,7 +693,12 @@ export function toChatMessages(messages: SessionMessage[]): ChatMessage[] {
       delete stoppedBubble.interrupted
     }
 
+    if (hiddenTurn) {
+      bubble.afterHiddenPrompt = true
+    }
+
     stoppedBubble = bubble.interrupted ? bubble : null
+    hiddenTurn = false
   }
 
   /** A row drawn on its own: assistant output goes on with the reply, anything else stands between. */
@@ -676,6 +707,7 @@ export function toChatMessages(messages: SessionMessage[]): ChatMessage[] {
       wentOn(bubble)
     } else {
       stoppedBubble = null
+      hiddenTurn = false
     }
   }
 
@@ -838,9 +870,10 @@ export function toChatMessages(messages: SessionMessage[]): ChatMessage[] {
     const reasoning = textFromUnknown(
       message.display_reasoning !== undefined ? message.display_reasoning : rawReasoning
     )
+    const reasoningBlock = reasoningPartForRow(message, reasoning)
 
-    if (reasoning && message.role === 'assistant') {
-      parts.push(reasoningPart(reasoning, message.timestamp))
+    if (reasoningBlock) {
+      parts.push(reasoningBlock)
     }
 
     const reply = message.display_content !== undefined ? displayContent : displayContent || codexText?.reply
@@ -879,6 +912,7 @@ export function toChatMessages(messages: SessionMessage[]): ChatMessage[] {
       } else {
         flushPendingTools(index)
         activeAssistantIndex = null
+        hiddenTurn = startsHiddenTurn(rawDisplayContent, content, stoppedBubble, hiddenTurn)
         emptyRow(message)
       }
 

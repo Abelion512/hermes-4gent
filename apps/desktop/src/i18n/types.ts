@@ -496,6 +496,12 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       openaiTtsNeedsKey: string
       codeSkewRestartRequired: string
       rpcOutOfSync: string
+      gatewayNoReply: string
+      gatewayDisconnected: string
+      gatewayConnectionChanged: string
+      gatewayNotConnected: string
+      gatewayUnreachable: string
+      gatewayRestarting: string
       restartHermesFailed: string
     }
     actions: {
@@ -503,6 +509,7 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       openKeys: string
       openGateways: string
       openMaintenance: string
+      undoArchive: string
     }
     voice: {
       configureSpeechToText: string
@@ -820,6 +827,7 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       saving: string
       updated: string
       keepSecretPlaceholder: string
+      editOutdated: string
       editUnsupported: string
       otpField: string
       otpPlaceholder: string
@@ -923,6 +931,8 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       }
       backdropTitle: string
       backdropDesc: string
+      edgeHoverRevealTitle: string
+      edgeHoverRevealDesc: string
       userBubbleTitle: string
       userBubbleDesc: string
       textDirectionTitle: string
@@ -1085,6 +1095,9 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       autosaveFailed: string
       imported: string
       invalidJson: string
+      importMustBeObject: string
+      importConfirmTitle: string
+      importConfirmBody: string
       toolsetsWipeConfirm: string
       keepAwakeTitle: string
       keepAwakeDesc: string
@@ -1141,6 +1154,28 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       active: string
       takenBy: string
       invalidShortcut: string
+      ask: string
+      disconnected: string
+      sendTo: string
+      targetSession: string
+      currentChat: string
+      newSession: string
+      captureExpired: string
+      unconfirmed: string
+      sendFailed: string
+      wrongChat: string
+      attachWindow: string
+      windowSearch: string
+      windowNone: string
+      windowRemove: string
+      windowCaptureFailed: string
+      windowExpired: string
+      windowPermission: string
+      windowOwnerUnavailable: string
+      windowX11FrameUnavailable: string
+      windowX11Unavailable: string
+      windowListFailed: string
+      windowReattach: string
     }
     credentials: {
       pasteKey: string
@@ -3019,6 +3054,7 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     review: string
     logs: string
     cronJobs: string
+    workflows: string
     groupAriaGrouped: string
     groupAriaUngrouped: string
     showProjects: string
@@ -3816,7 +3852,22 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
   modelVisibility: {
     title: string
     search: string
-    noAuthenticatedProviders: string
+    noProvidersTitle: string
+    noProvidersDescription: string
+    noMatchesTitle: (query: string) => string
+    noMatchesDescription: string
+    noMatchesHint: string
+    loadingModels: string
+    loadFailed: string
+    refreshFailed: string
+    contextTitle: string
+    priceTitle: string
+    priceInOut: string
+    lastUpdated: (time: string) => string
+    notInCatalog: string
+    refresh: string
+    unavailable: string
+    toggleProvider: (provider: string) => string
     addProvider: string
     addCustomModel: string
     removeCustomModel: string
@@ -3846,6 +3897,7 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       xhigh: string
       max: string
       ultra: string
+      persistent: string
       /** The CLI's `/reasoning` clamp note, e.g. "sends Max on this route". */
       sendsOnRoute: (level: string) => string
       updateFailed: string
@@ -3874,6 +3926,8 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       messagingPlatforms: string
       machineStatus: (machine: string, status: string) => string
       address: string
+      /** The machine name's tooltip on a Hermes Cloud machine. */
+      cloudMachine: string
       deviceActions: (device: string) => string
       expandAgentsFor: (device: string) => string
       collapseAgentsFor: (device: string) => string
@@ -3987,6 +4041,16 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
         toggle: string
       }
       contextUsagePanel: {
+        allowance: {
+          failed: (when: string) => string
+          freshChat: string
+          lastRead: (ago: string) => string
+          resetsIn: (when: string) => string
+          throttled: (when: string) => string
+          title: string
+          unavailable: string
+          used: (percent: string) => string
+        }
         categories: {
           conversation: string
           mcp: string
@@ -4149,6 +4213,35 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       vaultFillFailed: string
       vaultLoadFailed: string
       vaultPageNotReady: string
+    }
+    /** The Markdown preview's Export menu (one approved snapshot to Markdown, Word and PDF). */
+    reportExport: {
+      button: string
+      tip: string
+      title: string
+      snapshotNote: string
+      checking: string
+      formats: { md: string; docx: string; pdf: string }
+      reasons: {
+        documents_env_missing: string
+        python_docx_missing: string
+        needs_word: string
+        libreoffice_missing: string
+        remote_workspace: string
+        not_written: string
+      }
+      unsupported: string
+      preflightFailed: string
+      exportAction: (count: number) => string
+      exporting: string
+      doneTitle: string
+      doneMessage: (files: string, folder: string) => string
+      skipped: (items: string) => string
+      unverified: (formats: string) => string
+      openPdf: string
+      openCopy: string
+      showInFolder: string
+      failedTitle: string
     }
   }
 
@@ -4335,6 +4428,12 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       errorChooseModelLink: string
       errorRetryAtResetShort: (time: string) => string
       errorRateLimitResetBody: (provider: string, time: string) => string
+      /** A rate limit that names its reset (Retry-After / resets_at) is a usage quota, not a busy moment. */
+      errorRateLimitQuotaTitle: (provider: string) => string
+      /** Quota card once its named reset has already passed: Retry works now. */
+      errorRateLimitQuotaResetBody: (provider: string) => string
+      /** One muted line for an error a later reply in the same chat already got past (history, not a live card). */
+      errorResolvedNote: (title: string) => string
       /** Stands in for the provider name when the descriptor carries none. */
       errorGenericProvider: string
       /** Global toast title for a mid-turn gateway `error` event. */
@@ -4581,6 +4680,7 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     newChatsProfile: (name: string) => string
     setProfileFailed: string
     sttDisabled: string
+    sttCheckFailed: string
     stopFailed: string
     stopRetry: string
     regenerateFailed: string

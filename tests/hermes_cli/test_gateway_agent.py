@@ -100,6 +100,17 @@ def test_streamed_reply_reaches_stream_delta_callback(make_agent):
     assert [m["content"] for m in result["messages"]] == ["old", "hi", "Hello"]
     submit = dict(client.calls)["prompt.submit"]
     assert submit["text"] == "hi" and submit["session_id"] == SID
+    assert "surface" not in submit  # Older gateway.
+
+
+def test_cli_declares_its_reply_format_to_a_capable_gateway(make_agent):
+    agent, client = make_agent([frame("message.complete", {"text": "ok", "status": "complete"})])
+    client.reply_surface_supported = True
+    agent.run_conversation("hello")
+    assert dict(client.calls)["prompt.submit"]["surface"] == "cli"
+    agent.connection.call("prompt.replace_queued", session_id=SID, admission_id="queued",
+                          submission_id="edited", text="revised")
+    assert dict(client.calls)["prompt.replace_queued"]["surface"] == "cli"
 
 
 def test_tool_events_drive_progress_and_complete_callbacks(make_agent):
@@ -287,6 +298,18 @@ def test_turn_end_reads_session_stats_cumulative(make_agent):
     agent.run_conversation("q")
     assert agent.session_input_tokens == 500 and agent.session_api_calls == 5
     assert agent.get_rate_limit_state().has_data and agent.get_rate_limit_state().requests_min.limit == 10
+
+
+def test_rate_limit_state_rebuild_keeps_remaining_present():
+    from hermes_cli.gateway_agent import _rate_limit_state
+
+    state = _rate_limit_state({
+        "tokens_min": {"limit": 100, "remaining": 0, "remaining_present": True, "reset_seconds": 60.0},
+        "tokens_hour": {"limit": 1000, "remaining": 5, "remaining_present": False, "reset_seconds": 300.0},
+        "captured_at": 5.0, "provider": "p",
+    })
+    assert state.tokens_min.remaining_present is True
+    assert state.tokens_hour.remaining_present is False
 
 
 def test_status_bar_context_is_the_gateways_anchored_figure_with_mains_estimate_marker(make_agent):

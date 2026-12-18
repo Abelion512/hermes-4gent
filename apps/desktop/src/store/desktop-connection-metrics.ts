@@ -236,9 +236,8 @@ export function releaseConnectionScope(next: 'drop' | 'hold'): void {
   activeScope = null
   between = next
 
-  if (next === 'drop') {
-    held = []
-  }
+  // Each publication starts a fresh queue: its consent cannot authorize the previous scope's outcomes.
+  held = []
 }
 
 /** The published scope's consent read failed: nobody vouches for what waited on it. */
@@ -415,7 +414,7 @@ async function sendFinishedDays(request: SharedMetricsRequester, through: string
 
   const today = utcDay(now)
 
-  for (const day of Object.keys(read().days).filter(entry => entry < today).sort()) {
+  for (const day of Object.keys(read().days).filter(entry => entry < today).sort((a, b) => a.localeCompare(b, 'en'))) {
     const claim: { params?: SharedMetricsDesktopConnectionsParams } = {}
 
     // Claim and acknowledge under the write lock; the request runs outside it, so no window's

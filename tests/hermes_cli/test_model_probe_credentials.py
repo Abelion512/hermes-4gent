@@ -7,6 +7,7 @@ llama-server with ``--api-key``) answers 401 without it.
 """
 from __future__ import annotations
 
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -21,6 +22,44 @@ def keyed(monkeypatch):
     monkeypatch.setenv("LAB_LLAMA_KEY", "lab-key")
     from hermes_cli.config import save_config
     save_config({"model": dict(MODEL_BLOCK)})
+
+
+@pytest.fixture(autouse=True)
+def _fresh_model_info_cache():
+    """Every test here probes the same endpoint, and the route caches one context length per
+    (provider, model, base_url) for the life of the process: a value left by an earlier test makes
+    the next one answer from the cache without probing at all. Start each test with it empty."""
+    from hermes_cli.web_routers import models as route
+
+    def clear():
+        with route._model_info_cache_lock:
+            route._model_info_cache.clear()
+            route._model_info_inflight.clear()
+
+    clear()
+    yield
+    clear()
+
+
+def _model_info_after_probe(route, *, timeout=15.0, **kwargs):
+    """``get_model_info`` answers from its cache and fills it from a background probe.
+
+    ``_cached_context_length_or_probe`` never waits on the probe: the first call reports 0
+    ("auto-detected: unknown") and starts the worker that fills the cache. Read until the probed
+    value lands, then hand the last answer back, so the assertion still judges what the probe sent.
+    """
+    deadline = time.monotonic() + timeout
+    info = route.get_model_info(**kwargs)
+    while not info.get("auto_context_length") and time.monotonic() < deadline:
+        time.sleep(0.02)
+        info = route.get_model_info(**kwargs)
+    # Fail here, naming the probe that never landed. Returning the last answer would let a caller
+    # that discards it (``_main_endpoint_probe_keys``) die later with an opaque
+    # ``KeyError: 'api_key'`` that says nothing about the cause.
+    assert info.get("auto_context_length"), (
+        f"the context-length probe never landed within {timeout}s: {info!r}"
+    )
+    return info
 
 
 def test_model_block_key_is_bound_to_its_own_base_url(monkeypatch):
@@ -44,7 +83,7 @@ def test_model_info_probes_context_length_with_the_configured_key(keyed, monkeyp
         return 262144
 
     monkeypatch.setattr("agent.model_metadata.get_model_context_length", probe)
-    info = route.get_model_info()
+    info = _model_info_after_probe(route)
     assert seen["api_key"] == "lab-key" and seen["config_context_length"] is None
     assert info["auto_context_length"] == 262144 and info["config_context_length"] == 65536
 
@@ -199,7 +238,7 @@ def _main_endpoint_probe_keys(monkeypatch, provider):
         return 1
 
     monkeypatch.setattr("agent.model_metadata.get_model_context_length", probe)
-    route.get_model_info()
+    _model_info_after_probe(route)
     monkeypatch.setattr(image_routing, "_runtime_main", lambda key: "")
     keys = {
         "runtime": resolve_runtime_provider(requested=provider)["api_key"],
@@ -247,6 +286,23 @@ def test_a_credential_pool_owning_the_endpoint_beats_the_model_block_on_every_pr
     assert set(keys.values()) == {"pool-key-5678"}, keys
 
 
+def test_pool_lookup_failure_keeps_endpoint_and_error_out_of_debug_log(monkeypatch, caplog):
+    from hermes_cli import runtime_provider
+    from hermes_cli.runtime_provider_custom import main_endpoint_key_for
+
+    def unreadable(*args, **kwargs):
+        raise OSError("private-store-detail")
+
+    monkeypatch.setattr(runtime_provider, "custom_provider_pool_key_candidates", unreadable)
+    url = "https://example.invalid/v1?token=private-endpoint-detail"
+    model = {"provider": "custom", "base_url": url, "api_key": "model-fallback"}
+    with caplog.at_level("DEBUG", logger="hermes_cli.runtime_provider"):
+        assert main_endpoint_key_for(model, url) == "model-fallback"
+    assert "Custom pool lookup" in caplog.text
+    assert "private-endpoint-detail" not in caplog.text
+    assert "private-store-detail" not in caplog.text
+
+
 def test_an_unavailable_config_backend_leaves_the_vision_probe_keyless(keyed, monkeypatch):
     """Resolving the endpoint's credential reads config; the backend's outage is a SystemExit on
     purpose, so it must not escape an optional probe and abort the image turn."""
@@ -263,6 +319,22 @@ def test_an_unavailable_config_backend_leaves_the_vision_probe_keyless(keyed, mo
     monkeypatch.setattr(runtime_provider, "load_config", unavailable)
     monkeypatch.setattr(image_routing, "_runtime_main", lambda key: "")
     assert image_routing._resolve_inference_api_key(cfg, "custom") == ""
+
+
+def test_keyless_probe_does_not_log_endpoint_details(monkeypatch, caplog):
+    from hermes_cli import runtime_provider
+    from hermes_cli.config_backend import ConfigBackendUnavailable
+    from hermes_cli.runtime_provider_custom import main_endpoint_probe_selection
+
+    def unavailable():
+        raise ConfigBackendUnavailable("remote config unavailable")
+
+    monkeypatch.setattr(runtime_provider, "load_config", unavailable)
+    url = "https://lab.invalid/v1?token=probe-marker"
+    with caplog.at_level("DEBUG", logger="hermes_cli.runtime_provider"):
+        assert main_endpoint_probe_selection({**MODEL_BLOCK, "base_url": url}, url) is None
+    assert "Config backend unavailable" in caplog.text
+    assert "probe-marker" not in caplog.text
 
 
 def test_probes_read_the_pool_without_rotating_it(monkeypatch):
@@ -402,7 +474,7 @@ def test_model_info_probes_a_named_profile_with_that_profiles_key(tmp_path, monk
     seen = {}
     monkeypatch.setattr("agent.model_metadata.get_model_context_length",
                         lambda **kwargs: seen.update(kwargs) or 4096)
-    info = route.get_model_info(profile="studio")
+    info = _model_info_after_probe(route, profile="studio")
     assert seen["api_key"] == "studio-key" and info["auto_context_length"] == 4096
 
 
@@ -426,7 +498,9 @@ def test_model_info_probes_a_task_local_home_override_with_that_homes_key(monkey
                         lambda **kwargs: seen.append(kwargs["api_key"]) or 4096)
     token = set_hermes_home_override(str(studio))
     try:
-        info = route.get_model_info()
+        # model info answers from its cache and fills it from a background probe, so read
+        # until the probe lands instead of expecting the first call to have probed.
+        info = _model_info_after_probe(route)
     finally:
         reset_hermes_home_override(token)
     assert seen == ["studio-key"] and info["auto_context_length"] == 4096

@@ -14,6 +14,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -153,10 +154,26 @@ def _found(job):
     return job
 
 
+def _label_workflow_jobs(jobs: list[dict], profile: str) -> list[dict]:
+    """Resolve generated launcher destinations in the owning profile only."""
+    if not any(job.get("no_agent") and str(job.get("script") or "").startswith("hermes-workflow-")
+               for job in jobs if isinstance(job, dict)):
+        return jobs
+    from hermes_cli.web_server_profiles import _resolve_profile_dir
+    from hermes_cli.workflows.schedule import launcher_targets
+
+    targets = launcher_targets(_resolve_profile_dir(profile))
+    return [
+        {**job, "workflow_target": targets[job["script"]]}
+        if isinstance(job, dict) and job.get("no_agent") and job.get("script") in targets else job
+        for job in jobs
+    ]
+
+
 def _list_cron_jobs_sync(profile: str = "all"):
     requested = (profile or "all").strip()
     if requested.lower() != "all":
-        return _call_cron_for_profile(requested, "list_jobs", True)
+        return _label_workflow_jobs(_call_cron_for_profile(requested, "list_jobs", True), requested)
 
     # Aggregating across profiles can surface the SAME job id more than once —
     # e.g. a job copied into a second profile's cron/jobs.json during profile
@@ -170,7 +187,7 @@ def _list_cron_jobs_sync(profile: str = "all"):
         if not name:
             continue
         try:
-            all_jobs.extend(_call_cron_for_profile(name, "list_jobs", True))
+            all_jobs.extend(_label_workflow_jobs(_call_cron_for_profile(name, "list_jobs", True), name))
         except Exception:
             _log.exception("Failed to list cron jobs for profile %s", name)
 
@@ -827,6 +844,39 @@ async def list_cron_job_runs(job_id: str, profile: Optional[str] = None, limit: 
 @router.post("/api/cron/jobs")
 async def create_cron_job(body: CronJobCreate, profile: Optional[str] = None):
     return await _run_cron_dashboard_io(_create_cron_job_sync, body, profile)
+
+
+def _paused_route(profile: str) -> dict[str, str]:
+    from hermes_cli.install_identity import get_install_id
+
+    if not profile.strip():
+        raise HTTPException(status_code=400, detail="Paused creation requires a profile.")
+    name, _home = _cron_profile_home(profile)
+    install_id = get_install_id()
+    if not install_id:
+        raise HTTPException(status_code=503, detail="Cannot verify the target installation.")
+    return {"install_id": install_id, "profile": name}
+
+
+@router.get("/api/cron/jobs/paused/{draft_id}")
+async def paused_cron_target(draft_id: UUID, profile: str):
+    """Resolve the backend's actual profile after Desktop has translated any routing alias."""
+    return await _run_cron_dashboard_io(_paused_route, profile)
+
+
+@router.post("/api/cron/jobs/paused/{draft_id}")
+async def create_paused_cron_job(
+    draft_id: UUID, body: CronJobCreate, profile: str,
+    expected_profile: Optional[str] = None, expected_install: Optional[str] = None,
+):
+    """A separate route: an older server can ignore unknown create fields and arm the job."""
+    if not profile.strip() or not body.paused:
+        raise HTTPException(status_code=400, detail="Paused creation requires a profile and paused=true.")
+    if expected_profile is not None or expected_install is not None:
+        target = await _run_cron_dashboard_io(_paused_route, profile)
+        if target != {"profile": expected_profile, "install_id": expected_install}:
+            raise HTTPException(status_code=409, detail="The target machine or profile has changed.")
+    return await _run_cron_dashboard_io(_create_cron_job_sync, body, profile, str(draft_id))
 
 
 @router.get("/api/cron/delivery-targets")

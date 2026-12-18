@@ -187,9 +187,14 @@ def load_picker_servers() -> tuple[PickerServer, ...]:
     return tuple(items)
 
 
-def load_server_tools(server_name: str) -> tuple[tuple[PickerTool, ...], str | None]:
+def load_server_tools(
+    server_name: str, *, read_tools: Callable[[str, float], dict] | None = None,
+) -> tuple[tuple[PickerTool, ...], str | None]:
     """Read live-first tools for ``server_name`` overlaid with current include/exclude filters."""
-    from hermes_cli.mcp_config import _get_mcp_servers, probe_or_live_mcp_server, server_configs_with_sources
+    from hermes_cli.mcp_config import (
+        PROBE_GRACE_SECONDS, _get_mcp_servers, probe_connect_timeout,
+        probe_or_live_mcp_server, server_configs_with_sources,
+    )
     from tools.mcp.schema import matches_name_filter
 
     servers_cfg, _plugins = server_configs_with_sources(_get_mcp_servers())
@@ -197,7 +202,10 @@ def load_server_tools(server_name: str) -> tuple[tuple[PickerTool, ...], str | N
     if not isinstance(cfg, dict):
         return (), f"Server '{server_name}' not found."
     try:
-        res = probe_or_live_mcp_server(server_name, cfg, refresh=False)
+        if read_tools is not None:
+            res = read_tools(server_name, probe_connect_timeout(cfg) + PROBE_GRACE_SECONDS)
+        else:
+            res = probe_or_live_mcp_server(server_name, cfg)
     except Exception as exc:
         logger.debug("MCP picker tool probe failed for '%s'", server_name, exc_info=True)
         return (), sanitize_display_text(str(exc), max_chars=120) or f"Could not read tools for '{server_name}'."
@@ -206,7 +214,8 @@ def load_server_tools(server_name: str) -> tuple[tuple[PickerTool, ...], str | N
             str(res.get("error") or f"Could not read tools for '{server_name}'."),
             max_chars=120,
         )
-    tools_cfg = cfg.get("tools") if isinstance(cfg.get("tools"), dict) else {}
+    raw_tools_cfg = cfg.get("tools")
+    tools_cfg: dict = raw_tools_cfg if isinstance(raw_tools_cfg, dict) else {}
     include_raw = tools_cfg.get("include")
     exclude_raw = tools_cfg.get("exclude")
     include_set = {str(p) for p in include_raw} if isinstance(include_raw, list) else None
@@ -482,7 +491,7 @@ def run_mcp_picker(
         desc = f"-> {sanitize_display_text(status_line, max_chars=120)}" if status_line else None
         picked = radio(
             "MCP servers (configured & plugin)",
-            rows,
+            [tuple(row) for row in rows],
             selected=selected_idx,
             cancel_returns=-1,
             description=desc,

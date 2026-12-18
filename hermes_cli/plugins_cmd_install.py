@@ -790,9 +790,12 @@ def cmd_install(
     from pm.workspace import enabled_plugin_dirs
 
     was_active = {path.resolve() for path in enabled_plugin_dirs()}
+    from hermes_cli.observability.shared_metrics.install_origin import install_origin
+
     try:
-        target, installed_manifest, installed_name = recorded_install(
-            _install, catalog_name=entry.name if entry is not None else None, identifier=identifier)
+        with install_origin("user"):  # `hermes plugins install` (or setup's import step): a person asked
+            target, installed_manifest, installed_name = recorded_install(
+                _install, catalog_name=entry.name if entry is not None else None, identifier=identifier)
     except _pc().PluginOperationError as e:
         # The message quotes plugin and catalog text (findings, a reviewed reason): never parsed as markup.
         _pc()._fail(console, f"[red]{'Blocked' if isinstance(e, _pc().PluginScanBlocked) else 'Error'}:[/red] "
@@ -1080,8 +1083,13 @@ def dashboard_install_plugin(
     entry, identifier, warnings, error = _resolve_source(identifier, catalog_name)
     if error is not None:
         return error
-    placed = _place_tree(entry, identifier, force=force, ref=ref, assume_deps_consent=assume_deps_consent, step=step,
-                         inspected_sha=inspected_sha, scan_notes=warnings, capability_consent=capability_consent)
+    from hermes_cli.observability.shared_metrics.install_origin import install_origin
+
+    # A click (dashboard, Desktop, TUI) is a user's install; an unattended one is named by its caller.
+    with nullcontext() if unattended else install_origin("user"):
+        placed = _place_tree(entry, identifier, force=force, ref=ref, assume_deps_consent=assume_deps_consent,
+                             step=step, inspected_sha=inspected_sha, scan_notes=warnings,
+                             capability_consent=capability_consent)
     if isinstance(placed, dict):
         return placed
     target, _, _ = placed
@@ -1129,6 +1137,7 @@ def _finish_dashboard_install(placed: tuple, *, entry, warnings: list, step, ena
     deps = _pc()._python_dependency_summary(target, warnings)
     needs_python_sync = False
     if deps:
+        from pm.package import InstallError
         from pm.plugin_declarations import needs_workspace_member, read_python_declaration
         from pm.workspace import enabled_member_dirs
 
@@ -1137,7 +1146,7 @@ def _finish_dashboard_install(placed: tuple, *, entry, warnings: list, step, ena
             needs_python_sync = needs_workspace_member(decl) or (
                 decl.installs_packages and bool(enabled_member_dirs())
             )
-        except (OSError, ValueError):
+        except (OSError, ValueError, InstallError):
             needs_python_sync = True
     kept_disabled = False
     if enable:

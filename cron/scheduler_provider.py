@@ -12,7 +12,7 @@ import threading
 import time
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
 
@@ -71,7 +71,7 @@ def _profile_entry(entry) -> tuple:
     return entry if isinstance(entry, tuple) else (None, entry)
 
 
-def _existing_profile_homes(profile_homes: list) -> list:
+def _existing_profile_homes(profile_homes: list | Callable[[], list]) -> list:
     """Drop homes no longer on disk: ticking/heartbeating a deleted home would recreate its
     ``cron/`` workspace and silently resurrect the profile.
 
@@ -493,10 +493,13 @@ def cron_registry_profile_count(ticked=()) -> int:
     """How many profiles one external provider's registry would hold: the *ticked* ones and the active
     one, plus the profiles a plugin runs elsewhere, which are not ticked here but whose backend may arm
     its jobs in that registry. By name, as a union: a standalone launch profile is ticked but not
-    listed, a marked default the reverse."""
+    listed, a marked default the reverse. Standalone and parked profiles count too, so every process on
+    the host gets the same answer: a standalone sibling's gateway counting two would otherwise disarm
+    the triggers of a default gateway counting one and still running the external provider."""
     from hermes_cli.profiles import get_active_profile_name, profiles_to_serve
     try:
-        listed = profiles_to_serve(multiplex=True, include_run_elsewhere=True)
+        listed = profiles_to_serve(multiplex=True, include_standalone=True, include_parked=True,
+                                   include_run_elsewhere=True)
     except OSError:
         listed = []
     return len({name for name, _home in [*ticked, *listed, (get_active_profile_name() or "default", None)]})
@@ -517,6 +520,7 @@ def disarm_external_schedules(provider: CronScheduler, homes) -> None:
     to the built-in ticker (which now fires them). Best-effort and idempotent: one failure never stops
     the rest."""
     from cron.jobs import load_jobs
+    from tui_gateway.launch_profile_policy import launch_body, launch_profile_scope_if_multiplexed
     job_ids: set[str] = set()
     for name, home in homes:
         try:
@@ -525,12 +529,16 @@ def disarm_external_schedules(provider: CronScheduler, homes) -> None:
         except Exception:
             logger.warning("cron: could not read profile %s's jobs to disarm them", name, exc_info=True)
     failed = 0
-    for job_id in job_ids:
-        try:
-            provider.unregister_job(job_id)
-        except Exception:
-            failed += 1
-            logger.debug("cron.provider '%s' failed to disarm %s", provider.name, job_id, exc_info=True)
+    # A bare thread has no scope, and under multiplex an unscoped secret read fails closed. The provider
+    # was resolved from the launch profile's config, so its cancels use that profile's credentials;
+    # ``launch_body`` covers a gateway that starts multiplexing while the cancels run.
+    with launch_body(), launch_profile_scope_if_multiplexed():
+        for job_id in job_ids:
+            try:
+                provider.unregister_job(job_id)
+            except Exception:
+                failed += 1
+                logger.debug("cron.provider '%s' failed to disarm %s", provider.name, job_id, exc_info=True)
     logger.info("cron.provider '%s': disarmed %d of %d job trigger(s); the built-in ticker fires them",
                 provider.name, len(job_ids) - failed, len(job_ids))
 

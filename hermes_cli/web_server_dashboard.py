@@ -151,7 +151,7 @@ def mount_spa(application: FastAPI):
     """
     from hermes_cli.web_server import WEB_DIST, _DASHBOARD_EMBEDDED_CHAT_ENABLED
     from hermes_cli.web_deps import _server
-    from hermes_cli.web_server_surface import policy
+    from hermes_cli.web_server_surface import dashboard_workflows_enabled, policy
     from hermes_cli.web_server_static_assets import (
         NO_STORE_STATIC_FILES, is_static_asset_path, public_font_file,
     )
@@ -212,9 +212,10 @@ def mount_spa(application: FastAPI):
         # local account, or a sandbox reaching host loopback, can fetch this page. The
         # gateway-hosted listener (gateway/run_api.py) never publishes it either: local clients
         # use tickets.
+        from hermes_cli.web_server_surface import session_token_for
         withheld = (gated or bool(getattr(_server().app.state, "withhold_session_token", False))
                     or not policy(application.state).html_token)
-        token_js = "" if withheld else f'window.__HERMES_SESSION_TOKEN__="{_server()._SESSION_TOKEN}";'
+        token_js = "" if withheld else f'window.__HERMES_SESSION_TOKEN__="{session_token_for(application.state)}";'
         # Launcher-preselected profile (``--open-profile``): the SPA's fallback scope when the URL
         # omits ``?profile=`` (#73085). ``</`` escaped so a hostile name cannot close the script tag.
         initial_profile_js = json.dumps(str(getattr(application.state, "initial_profile", "") or "")).replace("</", "<\\/")
@@ -229,6 +230,7 @@ def mount_spa(application: FastAPI):
         bootstrap_script = (
             f"<script>{token_js}"
             f"window.__HERMES_DASHBOARD_EMBEDDED_CHAT__={chat_js};"
+            f"window.__HERMES_DASHBOARD_WORKFLOWS__={json.dumps(dashboard_workflows_enabled(application.state))};"
             f'window.__HERMES_BASE_PATH__="{prefix}";'
             f"window.__HERMES_AUTH_REQUIRED__={'true' if gated else 'false'};"
             f"window.__HERMES_INITIAL_PROFILE__={initial_profile_js};"
@@ -254,8 +256,11 @@ def mount_spa(application: FastAPI):
     @application.get("/assets/{filename}.css")
     async def serve_css(filename: str, request: Request):
         dist = web_dist()
-        css_path = dist / "assets" / f"{filename}.css"
-        if not css_path.is_file() or not css_path.resolve().is_relative_to(dist.resolve()):
+        try:
+            css_path = (dist / "assets" / f"{filename}.css").resolve(strict=True)
+        except (OSError, RuntimeError, ValueError):
+            return JSONResponse({"error": "not found"}, status_code=404)
+        if not css_path.is_relative_to(dist.resolve()) or not css_path.is_file():
             return JSONResponse({"error": "not found"}, status_code=404)
         prefix = _normalise_prefix(request.headers.get("x-forwarded-prefix"))
         css = css_path.read_text(encoding="utf-8-sig")
@@ -298,20 +303,29 @@ def mount_spa(application: FastAPI):
             return JSONResponse({"detail": f"No such API endpoint: /{full_path}"}, status_code=404)
         dist = web_dist()
         file_path = dist / full_path
-        index = dist / "index.html"
-        if (not policy(application.state).html_token and file_path.is_file() and index.is_file()
-                and file_path.samefile(index)):
-            # No spelling of the entry document may bypass bootstrap or policy.
-            return _serve_index(request, prefix)
-        # Prevent path traversal via url-encoded sequences (%2e%2e/)
-        if (
-            full_path
-            and file_path.resolve().is_relative_to(dist.resolve())
-            and file_path.exists()
-            and file_path.is_file()
-        ):
-            headers = _NO_STORE if full_path in NO_STORE_STATIC_FILES else None
-            return FileResponse(file_path, headers=headers)
+        # Prevent path traversal via url-encoded sequences (%2e%2e/): resolve()
+        # collapses `.`/`..`/symlinks, and only paths under dist may be served. The
+        # containment check comes before the entry-document check: a symlink or hardlink
+        # inside dist that points elsewhere must not be served, not even as the index.
+        normalized_path = str(file_path.resolve())
+        if normalized_path.startswith(str(dist.resolve()) + os.sep):
+            def _inspect() -> str:
+                path = Path(normalized_path)
+                if not path.is_file():
+                    return "missing"
+                index = dist / "index.html"
+                if (not policy(application.state).html_token and index.is_file()
+                        and path.samefile(index)):
+                    return "index"
+                return "file"
+
+            verdict = await asyncio.to_thread(_inspect) if full_path else "missing"
+            if verdict == "index":
+                # No spelling of the entry document may bypass bootstrap or policy.
+                return _serve_index(request, prefix)
+            if verdict == "file":
+                headers = _NO_STORE if full_path in NO_STORE_STATIC_FILES else None
+                return FileResponse(normalized_path, headers=headers)
         if is_static_asset_path(full_path):
             font = public_font_file(dist, WEB_DIST, full_path)
             if font is not None:

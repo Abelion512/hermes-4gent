@@ -19,6 +19,17 @@ from providers import register_provider
 from providers.base import ProviderProfile
 from tests.waiting import wait_until
 
+@pytest.fixture(autouse=True)
+def _fresh_provider_catalog():
+    """provider_catalog() caches its descriptors: a catalog built by an earlier test hides the
+    provider this test registers, and the route then answers 400 "Unknown provider"."""
+    from hermes_cli.provider_catalog import invalidate_provider_catalog_cache
+
+    invalidate_provider_catalog_cache()
+    yield
+    invalidate_provider_catalog_cache()
+
+
 # A stand-in for an agent CLI's `auth login`, shaped like Claude Code's: it hands $BROWSER a loopback URL,
 # prints a manual one, then reads codes from a prompt with no newline. "bad" is refused and it keeps waiting;
 # "good#code" signs the directory in and exits 0; "fail" exits 3 after a line of its own.
@@ -125,6 +136,34 @@ def test_added_account_signs_in_through_the_cli_and_joins_the_pool(cli_app):
 
     assert client.delete(f"/api/providers/oauth/{name}/accounts/row001").json()["ok"] is True
     assert not login_dir.exists()
+
+
+@pytest.mark.platforms("posix")
+def test_cancel_while_waiting_for_profile_scope_discards_the_new_account(cli_app, monkeypatch):
+    from hermes_cli.web_routers import oauth_cli_login
+    from hermes_cli.web_server_oauth import _oauth_sessions, _oauth_sessions_lock
+    from hermes_cli.web_server_profiles import _profile_scope
+
+    client, name, added = cli_app
+    sid = client.post(f"/api/providers/oauth/{name}/start", json={"account": "new"}).json()["session_id"]
+    _wait(client, name, sid, lambda s: s.get("auth_url"))
+    with _oauth_sessions_lock:
+        session = _oauth_sessions[sid]
+    waiting = threading.Event()
+
+    def enter_scope(profile):
+        waiting.set()
+        return _profile_scope(profile)
+
+    monkeypatch.setattr(oauth_cli_login, "_profile_scope", enter_scope)
+    with _profile_scope(None):
+        client.post(f"/api/providers/oauth/{name}/submit", json={"session_id": sid, "code": "good#code"})
+        assert waiting.wait(timeout=20)
+        assert client.delete(f"/api/providers/oauth/sessions/{sid}").json()["ok"] is True
+
+    wait_until(lambda: session["status"] != "pending", timeout=20.0)
+    assert not added
+    assert not Path(session["_login_dir"]).exists()
 
 
 @pytest.mark.platforms("posix")
