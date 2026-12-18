@@ -480,8 +480,8 @@ export function UpdatesOverlayIdleView({
     rollbackTag || notesPending || notes.items?.length || groups.length > 0 || commitState === 'ok'
       ? null
       : commitState === 'unavailable'
-        ? (u.changeLogUnavailable ?? PLAIN_UNAVAILABLE_ITEM)
-        : (u.changeLogEmpty ?? PLAIN_EMPTY_ITEM)
+        ? PLAIN_UNAVAILABLE_ITEM
+        : PLAIN_EMPTY_ITEM
 
   const { title, body } = rollbackTag
     ? { title: channelCopy.rollbackTitle(rollbackTag), body: channelCopy.rollbackBody(rollbackTag) }
