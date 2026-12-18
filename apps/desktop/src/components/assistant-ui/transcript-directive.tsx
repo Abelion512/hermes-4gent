@@ -181,7 +181,12 @@ export function useResolvedParagraph(text: string | null): ResolvedParagraphSegm
     let claimed = false
 
     for (const segment of segments) {
-      const isCard = segment.kind === 'directive' && claimFor(contributions, segment.directive.name) !== undefined
+      // Core answers `ui` itself, so the paragraph resolves to a card with no
+      // plugin installed; everything else still needs a plugin's claim.
+      const isCard =
+        segment.kind === 'directive' &&
+        (segment.directive.name === CORE_OPENUI_DIRECTIVE ||
+          claimFor(contributions, segment.directive.name) !== undefined)
 
       if (isCard) {
         claimed = true
