@@ -17,6 +17,18 @@ on:
     branches: ["main"]
   pull_request:
     branches: ["main"]
+    # A pull request that only touches prose or repository bookkeeping cannot add a scan
+    # finding, and the scan is expensive (python alone runs ~14 minutes, the whole matrix ~41
+    # runner-minutes), so those diffs skip it. This is an ignore list of exact inert paths on
+    # purpose, not a directory filter: docs/ and website/ carry real code and stay scanned, and
+    # any mixed, code, workflow or unknown path still triggers every leg. push, schedule and
+    # workflow_dispatch are untouched, so the default branch keeps its full coverage.
+    paths-ignore:
+      - "**.md"
+      - ".mailmap"
+      - ".gitignore"
+      - ".github/CODEOWNERS"
+      - "LICENSE"
   schedule:
     # Mondays, 07:45 UTC.
     - cron: '45 7 * * 1'
