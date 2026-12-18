@@ -197,7 +197,7 @@ function OverlayBody({
       backendWait={backendWait}
       behind={behind}
       checking={checking}
-      commits={status?.commits ?? []}
+      commits={status?.commits}
       onForceInstall={isBackend ? onForceInstall : undefined}
       onInstall={onInstall}
       onLater={onClose}
