@@ -862,6 +862,9 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     searchPlaceholder: Record<'about' | 'config' | 'gateway' | 'keys' | 'mcp' | 'sessions', string>
     modeOptions: Record<'light' | 'dark' | 'system', ModeOptionCopy>
     appearance: {
+      answerCardsTitle: string
+      answerCardsOpenui: string
+      answerCardsDefault: string
       redesign: {
         toolViewTitle: string
         toolViewDesc: string
@@ -3886,11 +3889,6 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     windowControls: string
     paneControls: string
     appControls: string
-    cardMode: {
-      label: string
-      openui: string
-      default: string
-    }
     modelMenu: ModelMenuTranslations
     modelOptions: {
       noOptions: string

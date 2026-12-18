@@ -334,6 +334,11 @@ export const SETTINGS_MANIFEST = {
       'reactions',
       'reactions'
     ),
+    answerCards: appearanceSetting(
+      'chat-display',
+      ['cards', 'openui', 'visual', 'answer cards', 'ui', 'default'],
+      'answerCards'
+    ),
     vibeHearts: {
       ...redesignedAppearanceSetting(
         'chat-display',

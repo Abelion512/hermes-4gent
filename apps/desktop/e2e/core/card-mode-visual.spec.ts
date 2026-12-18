@@ -5,8 +5,8 @@ import { expect, test } from '@playwright/test'
 
 import { composer, send, webappLaunchLink, withWebapp } from './harness'
 
-/** Local proof for the composer card-mode pill: OpenUI -> Default -> OpenUI. */
-test('the composer card-mode pill switches the transcript between OpenUI and default', async ({}, testInfo) => {
+/** Local proof for the Appearance answer-cards choice: OpenUI -> Default -> OpenUI. */
+test('the Appearance answer-cards choice switches the transcript between OpenUI and default', async ({}, testInfo) => {
   test.setTimeout(900_000)
 
   await withWebapp('card-mode', async (sandbox, provider, browser) => {
@@ -26,6 +26,10 @@ test('the composer card-mode pill switches the transcript between OpenUI and def
 
     const context = await browser.newContext({ colorScheme: 'dark', viewport: { width: 1280, height: 900 } })
     const page = await context.newPage()
+    const toAppearance = () => page.evaluate(() => (window.location.hash = '#/settings?tab=config:appearance'))
+    const toChat = () => page.evaluate(() => (window.location.hash = '#/'))
+    const openui = page.getByRole('button', { name: 'OpenUI, more visual' })
+    const fallback = page.getByRole('button', { name: 'Default, Hermes UI' })
 
     try {
       await page.goto(webappLaunchLink(sandbox))
@@ -35,19 +39,22 @@ test('the composer card-mode pill switches the transcript between OpenUI and def
       await expect(page.locator('[data-openui="card"]').last()).toBeVisible({ timeout: 120_000 })
       await page.screenshot({ path: join(out, '1-openui-mode.png'), fullPage: true })
 
-      const pill = page.getByTestId('card-mode-pill')
-      await expect(pill).toBeVisible()
-      await pill.click()
-      await expect(page.getByTestId('card-mode-default')).toBeVisible()
-      await page.screenshot({ path: join(out, '2-mode-menu.png'), fullPage: true })
+      await toAppearance()
+      await expect(openui).toBeVisible({ timeout: 60_000 })
+      await expect(fallback).toBeVisible()
+      await page.screenshot({ path: join(out, '2-appearance-choice.png'), fullPage: true })
 
-      await page.getByTestId('card-mode-default').click()
+      await fallback.click()
+      await expect(fallback).toHaveAttribute('aria-pressed', 'true')
+      await toChat()
       await expect(page.locator('[data-openui="card"]')).toHaveCount(0, { timeout: 30_000 })
       await page.screenshot({ path: join(out, '3-default-mode.png'), fullPage: true })
 
-      await pill.click()
-      await page.getByTestId('card-mode-openui').click()
-      await expect(page.locator('[data-openui="card"]').last()).toBeVisible({ timeout: 30_000 })
+      await toAppearance()
+      await openui.click()
+      await expect(openui).toHaveAttribute('aria-pressed', 'true')
+      await toChat()
+      await expect(page.locator('[data-openui="card"]').last()).toBeVisible({ timeout: 60_000 })
       await page.screenshot({ path: join(out, '4-back-to-openui.png'), fullPage: true })
     } finally {
       await context.close()

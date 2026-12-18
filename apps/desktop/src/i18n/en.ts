@@ -1035,6 +1035,9 @@ export const en: Translations = {
       system: { label: 'Auto', description: 'Follow OS appearance' }
     },
     appearance: {
+      answerCardsTitle: 'Answer cards',
+      answerCardsOpenui: 'OpenUI, more visual',
+      answerCardsDefault: 'Default, Hermes UI',
       redesign: {
         toolViewTitle: 'Tool calls',
         toolViewDesc: 'Simple hides raw tool payloads; Technical shows full input/output.',
@@ -4479,11 +4482,6 @@ export const en: Translations = {
       daybreak: 'Daybreak',
       daybreakFailed: 'Daybreak update failed',
       extendedContext: (size: string) => `${size} context`
-    },
-    cardMode: {
-      label: 'Card mode',
-      openui: 'OpenUI',
-      default: 'Default'
     },
     gatewayMenu: {
       connectionLabel: 'Connection',
