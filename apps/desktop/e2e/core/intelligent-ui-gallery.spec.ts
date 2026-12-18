@@ -49,6 +49,102 @@ async function shootExample(
   report: string[]
 ) {
   const example = page.locator(`[data-aero-intelligent-ui-example="${name}"]`).last()
+
+  // A photo is searched for, then fetched: wait for the component's own loaded state
+  // rather than photographing the shimmer. Fifteen seconds, then the result is written
+  // down either way — a photo that never arrives is a finding, not a flake.
+  const photos = example.locator('.iui-image')
+  const photoCount = await photos.count().catch(() => 0)
+  let photoNote = ''
+  if (photoCount > 0) {
+    // The component loads its photos lazily, so a box outside the viewport never fetches
+    // and never reports loaded. Scrolling the example is not enough: a card taller than
+    // the window puts its top row of photos off-screen, which is exactly what the wardrobe
+    // example did (photos=3 fetched=0). Put each photo box in view, as a reader does.
+    for (let index = 0; index < photoCount; index += 1) {
+      await photos.nth(index).scrollIntoViewIfNeeded().catch(() => {})
+    }
+    await example
+      .locator('.iui-image.is-loaded')
+      .first()
+      .waitFor({ state: 'attached', timeout: 15_000 })
+      .catch(() => {})
+    photoNote = await example
+      .evaluate((node: HTMLElement) => {
+        const boxes = [...node.querySelectorAll('.iui-image')]
+        const loaded = boxes.filter(box => box.classList.contains('is-loaded'))
+        const empty = boxes.filter(box => box.querySelector('.iui-image-empty') !== null)
+        const fetched = boxes.filter(box => {
+          const img = box.querySelector('img') as HTMLImageElement | null
+          return img !== null && img.complete && img.naturalWidth > 0
+        })
+        const sources = boxes
+          .map(box => (box.querySelector('img') as HTMLImageElement | null)?.src ?? '')
+          .filter(Boolean)
+          .map(src => {
+            try {
+              return `${new URL(src).host}${new URL(src).pathname.split('/').pop() ?? ''}`
+            } catch {
+              return src.slice(0, 40)
+            }
+          })
+
+        return ` photos=${boxes.length} loaded=${loaded.length} fetched=${fetched.length} empty=${empty.length}${
+          sources.length > 0 ? ` src=${sources.slice(0, 2).join(',')}` : ''
+        }`
+      })
+      .catch(() => ' photos=unknown')
+  }
+
+  // A map is the one example whose picture is a canvas, so its text alone proves nothing.
+  // Report what the DOM says (ready flag, box, canvas pixels, marker count) and photograph
+  // the map on its own: the markers and the route line are the evidence.
+  const map = example.locator('[data-aero-intelligent-ui="map"]')
+  const mapCount = await map.count().catch(() => 0)
+  let mapNote = ''
+  if (mapCount > 0) {
+    await example.scrollIntoViewIfNeeded().catch(() => {})
+    // maplibre arrives as its own chunk and then builds a WebGL context, so the first
+    // measurement caught it mid-load (map=false markers=0 with the canvas already there).
+    // Wait for the ready flag it sets itself, then report what happened either way.
+    await page
+      .locator('[data-aero-intelligent-ui="map"][data-map-ready="true"]')
+      .last()
+      .waitFor({ state: 'attached', timeout: 30_000 })
+      .catch(() => {})
+    // The route is a canvas layer drawn one frame after load, so wait for the map's own
+    // flag that says the line is on it before the shutter opens.
+    await page
+      .locator('[data-aero-intelligent-ui="map"][data-map-route]:not([data-map-route="?"])')
+      .last()
+      .waitFor({ state: 'attached', timeout: 15_000 })
+      .catch(() => {})
+    mapNote = await map
+      .first()
+      .evaluate((node: HTMLElement) => {
+        const canvas = node.querySelector('canvas')
+        const box = node.getBoundingClientRect()
+
+        const failure = node.getAttribute('data-map-error')
+
+        return ` map=${node.getAttribute('data-map-ready') ?? '?'} route=${node.getAttribute('data-map-route') ?? '?'} box=${Math.round(box.width)}x${Math.round(box.height)} canvas=${canvas ? `${canvas.width}x${canvas.height}` : 'none'} markers=${node.querySelectorAll('.maplibregl-marker').length}${failure ? ` err=${failure}` : ''}`
+      })
+      .catch(() => ' map=unknown')
+    if (!mapNote.includes(' map=true ')) {
+      report.push(`${config.viewport}/${config.mode} ${group}/${name}: MAP NOT READY${mapNote}`)
+    }
+    await map
+      .first()
+      .screenshot({
+        path: join(out, `example-${name}-map-${config.viewport}-${config.mode}.png`),
+        animations: 'disabled',
+        timeout: 20_000
+      })
+      .catch(() => {
+        report.push(`${config.viewport}/${config.mode} ${group}/${name}: MAP SCREENSHOT FAILED`)
+      })
+  }
+
   const words = ((await example.textContent().catch(() => '')) ?? '').trim()
   const failures = await example
     .locator('[data-aero-intelligent-ui-example-error]')
@@ -56,7 +152,7 @@ async function shootExample(
     .catch(() => [])
 
   report.push(
-    `${config.viewport}/${config.mode} ${group}/${name}: ${words.length} chars${
+    `${config.viewport}/${config.mode} ${group}/${name}: ${words.length} chars${photoNote}${mapNote}${
       failures.length > 0 ? ` FAILED ${failures.join(' | ')}` : ''
     }`
   )
@@ -96,10 +192,26 @@ async function shootGroup(page: Parameters<typeof send>[0], out: string, config:
   }
 
   await page.waitForTimeout(1500)
-  await gallery.screenshot({
-    path: join(out, `gallery-${group}-${config.viewport}-${config.mode}.png`),
-    animations: 'disabled'
-  })
+  // The card re-renders while the message settles, so a handle taken a moment earlier can be
+  // detached by the time the shutter opens. Re-query and try once more, like the example shot.
+  for (const attempt of [1, 2]) {
+    try {
+      await page
+        .locator(`[data-aero-intelligent-ui="gallery"][data-gallery-group="${group}"]`)
+        .last()
+        .screenshot({
+          path: join(out, `gallery-${group}-${config.viewport}-${config.mode}.png`),
+          animations: 'disabled',
+          timeout: 20_000
+        })
+      break
+    } catch (error) {
+      if (attempt === 2) {
+        report.push(`${config.viewport}/${config.mode} ${group}: gallery screenshot failed ${String(error)}`)
+      }
+      await page.waitForTimeout(500)
+    }
+  }
 
   const names = await gallery
     .locator('[data-aero-intelligent-ui-example]')
@@ -124,6 +236,14 @@ async function shootConfig({ browser, sandbox, out, config }: Shot, report: stri
     [LIBRARY_KEY, MODE_KEY, config.mode] as [string, string, string]
   )
   const page = await context.newPage()
+  // Errors the renderer reports while the gallery draws. A map that fails silently says why
+  // here, and the report carries it instead of leaving the next reader to guess.
+  const consoleErrors: string[] = []
+  page.on('console', message => {
+    if (message.type() === 'error') {
+      consoleErrors.push(message.text().slice(0, 200))
+    }
+  })
 
   try {
     await page.goto(webappLaunchLink(sandbox))
@@ -132,6 +252,11 @@ async function shootConfig({ browser, sandbox, out, config }: Shot, report: stri
     for (const group of GROUPS) {
       await shootGroup(page, out, config, group, report)
     }
+    report.push(
+      `${config.viewport}/${config.mode}: console errors ${consoleErrors.length}${
+        consoleErrors.length > 0 ? ` :: ${consoleErrors.slice(0, 3).join(' | ')}` : ''
+      }`
+    )
   } finally {
     await context.close()
   }

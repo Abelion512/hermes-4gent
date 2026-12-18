@@ -142,6 +142,7 @@
     "js-yaml": "4.3.2",
     "katex": "0.19.0",
     "lucide-react": "0.577.0",
+    "maplibre-gl": "6.22.0",
     "motion": "12.43.0",
     "nanostores": "1.4.2",
     "node-pty": "1.1.0",

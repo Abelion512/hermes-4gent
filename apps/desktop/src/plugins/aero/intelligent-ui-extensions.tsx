@@ -5,9 +5,9 @@
  *  - `SearchImage`, the app's own photo component (`src/lib/components/search-image.tsx`)
  *  - `CopyToClipboard`, the app's own action (`src/lib/actions.ts`)
  *
- * The demo's third addition, the map, is not here: it needs `maplibre-gl`
- * (30,475,264 bytes unpacked, 799 files, 19 transitive dependencies) and a street
- * routing endpoint this app does not have. That cost is reported before it is added.
+ * The demo's third addition, the map, lives in `intelligent-ui-map.tsx`: it needs
+ * `maplibre-gl` (30,475,264 bytes unpacked, 799 files, 19 transitive dependencies),
+ * which is imported inside the component so it stays out of the chat bundle.
  *
  * One deliberate difference from the original, stated because it is not cosmetic:
  * the demo fetches photos through two of its own Next.js server routes
@@ -19,6 +19,8 @@ import { type ActionEvent, defineAction, defineComponent, tagSchemaId } from '@o
 import { ImageIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { z } from 'zod/v4'
+
+import { MapMarker, MapView } from './intelligent-ui-map'
 
 /* ── style helpers, from src/lib/components/style.ts ───────────────────────── */
 
@@ -74,11 +76,13 @@ export const cx = (...names: (string | false | null | undefined)[]) =>
 
 const searches = new Map<string, Promise<string[]>>()
 
-const HEADERS = { 'Api-User-Agent': 'hermes-aero-intelligent-ui (desktop app)' }
+// No custom header: Wikimedia answers a browser request as it is, and a non-safelisted
+// header would turn each fetch into a preflight this app cannot afford to lose.
+
 const SKIP = /\.svg|icon|logo|map|flag|seal|coat_of_arms|signature|diagram/i
 
 async function getJson(url: string): Promise<Record<string, unknown>> {
-  const response = await fetch(url, { headers: HEADERS })
+  const response = await fetch(url)
 
   return response.ok ? ((await response.json()) as Record<string, unknown>) : {}
 }
@@ -114,8 +118,25 @@ async function searchImages(query: string): Promise<string[]> {
           prop: 'pageimages',
           pithumbsize: '960'
         })}`
+      ).catch((): Record<string, unknown> => ({})),
+      // Commons files as a second pool: one broken thumbnail then still has a next
+      // candidate, which is what a single-source search kept running out of.
+      getJson(
+        `https://commons.wikimedia.org/w/api.php?${new URLSearchParams({
+          action: 'query',
+          format: 'json',
+          formatversion: '2',
+          origin: '*',
+          generator: 'search',
+          gsrsearch: query,
+          gsrnamespace: '6',
+          gsrlimit: '6',
+          prop: 'imageinfo',
+          iiprop: 'url',
+          iiurlwidth: '960'
+        })}`
       ).catch((): Record<string, unknown> => ({}))
-    ]).then(([summary, found]) => {
+    ]).then(([summary, found, commons]) => {
       const all: string[] = []
       const add = (url: unknown) => {
         const clean = webUrl(url)
@@ -130,6 +151,12 @@ async function searchImages(query: string): Promise<string[]> {
       )
       for (const page of pages) {
         add(page.thumbnail?.source)
+      }
+      const files = ((commons as { query?: { pages?: Page[] } }).query?.pages ?? []).sort(
+        (a, b) => (a.index ?? 0) - (b.index ?? 0)
+      )
+      for (const file of files) {
+        add(file.thumbnail?.source ?? file.imageinfo?.[0]?.thumburl)
       }
       if (!all.length) {
         searches.delete(query)
@@ -208,6 +235,14 @@ function Photo(props: PhotoProps) {
           loading="lazy"
           onError={() => setFailed(list => [...list, current])}
           onLoad={() => setLoaded(current)}
+          // A photo the browser already has can finish before React attaches onLoad. The
+          // ref reads the element's own state at commit, so a cached photo still reports
+          // loaded instead of shimmering until the wait gives up.
+          ref={node => {
+            if (node?.complete && node.naturalWidth > 0) {
+              setLoaded(current)
+            }
+          }}
           referrerPolicy="no-referrer"
           src={current}
         />
@@ -280,7 +315,7 @@ export function runLibraryAction(event: ActionEvent): Promise<boolean> | null {
 /** The package's own library plus these two, the way the demo's `src/lib/library.ts` does it. */
 export function extendIntelligentUiLibrary<L extends { extend: (input: unknown) => unknown }>(library: L): L {
   return library.extend({
-    components: { add: [SearchImage] },
+    components: { add: [SearchImage, MapView, MapMarker] },
     actions: { add: [CopyToClipboard] }
   }) as L
 }

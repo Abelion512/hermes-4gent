@@ -82,6 +82,16 @@ test('the intelligent-ui package draws its card in the running app', async ({}, 
           `the library drew the first option in ${shot.mode}`
         ).toBeVisible({ timeout: 60_000 })
 
+        // Every surface in the DOM, with the length of its words: when the measured text
+        // comes back empty the log says whether the card was blank or whether a second,
+        // empty surface had been appended after the one that drew.
+        const surfaces = await page.evaluate(() =>
+          [...document.querySelectorAll('[data-aero-intelligent-ui="surface"]')].map(
+            node => (node.textContent ?? '').length
+          )
+        )
+        console.log(`intelligent-ui surfaces ${shot.mode}/${shot.viewport}: ${JSON.stringify(surfaces)}`)
+
         const measured = await page.evaluate(() => {
           const surfaceEl = [...document.querySelectorAll('[data-aero-intelligent-ui="surface"]')].at(-1) as
             | HTMLElement
