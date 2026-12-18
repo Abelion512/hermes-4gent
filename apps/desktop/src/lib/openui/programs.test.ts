@@ -82,6 +82,15 @@ describe('openui chat: the rows keep their order and their caps', () => {
     expect(statement(lang, 'table')).toContain('["satu", "", ""]')
   })
 
+  it('names each compare side by its own first line, never by its position', () => {
+    const lang = openUiProgramFor(ATTRS.compare)?.lang ?? ''
+
+    // The owner's words: everyone can see which column is which, so the title says what it holds.
+    expect(lang).not.toMatch(/\bKiri\b|\bKanan\b/)
+    expect(literals(statement(lang, 'left'))).toContain('Harga: 1')
+    expect(literals(statement(lang, 'right'))).toContain('Harga: 2')
+  })
+
   it('pairs a compare side row for row, and says which side is picked', () => {
     const lang = openUiProgramFor(ATTRS.compare)?.lang ?? ''
 

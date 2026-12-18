@@ -374,17 +374,29 @@ function tableLang(card: TableCard): string {
   ])
 }
 
+/**
+ * What names a side: its own first line, which is the option's name in every compare a model writes
+ * ("Lenovo LOQ 15", "Kuala Lumpur", "Budget: Rp4-7 juta"). A position word says nothing a reader
+ * does not already see from two columns side by side, so the fallback is the card's own title, never
+ * "left"/"right".
+ */
+function compareSideTitle(rows: string[], cardTitleText: string): string {
+  const first = rows.map(row => row.trim()).find(row => row !== '')
+
+  return first ?? cardTitleText
+}
+
 function compareLang(card: CompareCard): string {
-  const side = (name: 'left' | 'right', label: string, rows: string[]): string[] => [
-    `${name} = Card([Col([Row([Title(${literal(label)}, "sm"), Spacer(), ${card.pick === name ? 'Badge("Dipilih", "success")' : 'null'}], 2), List([${rows.map(row => JSON.stringify(row)).join(', ')}], "none")], 2)], "soft", 2, 3)`
+  const side = (name: 'left' | 'right', rows: string[]): string[] => [
+    `${name} = Card([Col([Row([Title(${literal(compareSideTitle(rows, card.title))}, "sm"), Spacer(), ${card.pick === name ? 'Badge("Dipilih", "success")' : 'null'}], 2), List([${rows.map(row => JSON.stringify(row)).join(', ')}], "none")], 2)], "soft", 2, 3)`
   ]
 
   return program([
     rootChildren(card.title, ['sides']),
     ...heading(card.title),
     'sides = Grid([left, right], 2, 200, 3)',
-    ...side('left', 'Kiri', card.left),
-    ...side('right', 'Kanan', card.right)
+    ...side('left', card.left),
+    ...side('right', card.right)
   ])
 }
 
