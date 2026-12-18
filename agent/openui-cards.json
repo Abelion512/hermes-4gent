@@ -115,15 +115,6 @@
       ],
       "description": "Headered data table; columns pipe-separated, rows pipe-separated with cells semicolon-separated.",
       "example": "::ui{version=\"1\" id=\"toko\" kind=\"table\" title=\"Dua toko\" columns=\"Toko|Harga\" rows=\"Plaza IT;8.450.000|Tokopedia;8.299.000\"}"
-    },
-    {
-      "kind": "map",
-      "attrs": [
-        "title",
-        "places"
-      ],
-      "description": "Default: one keyless Google Maps embed iframe per place (renderer-built from validated coordinates only; coordinates and viewer IP go to Google when the card renders; undocumented endpoint may change), each with a 'Buka di Google Maps' link. The 'Peta statis' toggle switches to an interactive OpenStreetMap pan/zoom fallback with labeled pins (no Google request). places are name;lat;lon;note rows.",
-      "example": "::ui{version=\"1\" id=\"titik\" kind=\"map\" title=\"Dua titik\" places=\"Kantor;-6.2;106.8|Rumah;-6.3;106.9\"}"
     }
   ]
 }

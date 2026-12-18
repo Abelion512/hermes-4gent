@@ -46,7 +46,7 @@ def test_every_kind_is_named_with_its_own_attributes() -> None:
     kinds = {card["kind"]: card for card in openui_cards.catalog()["kinds"]}
     text = openui_cards.cards_prompt()
 
-    assert len(kinds) == 12
+    assert len(kinds) == 11
     for kind, card in kinds.items():
         assert kind in text
         assert f"{kind}({', '.join(card['attrs'])})" in text

@@ -1,6 +1,8 @@
+import { readFile } from 'node:fs/promises'
+
 import { describe, expect, it } from 'vitest'
 
-import { CARD_ROWS_MAX, openUiCardFromAttrs, openUiLangForCard, openUiProgramFor } from './programs'
+import { CARD_KINDS, CARD_ROWS_MAX, openUiCardFromAttrs, openUiLangForCard, openUiProgramFor } from './programs'
 
 /**
  * The program's shape and its fidelity to the card the model sent, written
@@ -29,13 +31,12 @@ const ATTRS: Record<string, Record<string, string>> = {
   trace: { kind: 'trace', steps: 'Baca|Cari|Tulis', title: 'Cara' },
   flow: { details: 'Satu.|Dua.', kind: 'flow', nodes: 'Kumpul|Olah|Kirim', title: 'Alur' },
   chart: { kind: 'chart', labels: 'Senin|Selasa', source: 'Rekap', title: 'Pesanan', unit: 'pesanan', values: '12|0' },
-  map: { kind: 'map', places: 'Kantor;1.2;110.3|Rumah;1.4;110.5', title: 'Titik' },
   interview: { g1_options: 'Keluarga|Teman', g2_options: 'Sehari|Dua hari', groups: 'Untuk siapa?|Berapa lama?', kind: 'interview', title: 'Rencana' },
   quiz: { kind: 'quiz', q1_answer: 'A', q1_explain: 'Ibu kotanya Surabaya.', q1_options: 'Surabaya|Malang', questions: 'Ibu kota Jawa Timur?', title: 'Kuis' }
 }
 
 describe('openui chat: every documented kind gets a program', () => {
-  it('draws each of the twelve kinds', () => {
+  it('draws each of the eleven kinds the grammar documents', () => {
     for (const [kind, attrs] of Object.entries(ATTRS)) {
       const built = openUiProgramFor(attrs)
 
@@ -161,8 +162,10 @@ describe('openui chat: a card it cannot draw says so', () => {
     expect(openUiProgramFor({ kind: 'choice' })).toBeNull()
   })
 
-  it('refuses a map point without a finite coordinate', () => {
-    expect(openUiProgramFor({ kind: 'map', places: 'Kantor;abc;110.3' })).toBeNull()
+  it('leaves a map directive without a program, so its own text is drawn', () => {
+    // The pinned library has no Map component, so the grammar no longer names the
+    // kind; an older directive still falls back to the paragraph's text.
+    expect(openUiProgramFor({ kind: 'map', places: 'Kantor;1.2;110.3', title: 'Titik' })).toBeNull()
   })
 
   it('refuses an empty directive rather than drawing an empty card', () => {
@@ -177,5 +180,18 @@ describe('openui chat: a card it cannot draw says so', () => {
 describe('openui chat: the switch is not this module', () => {
   it('builds the program whether or not it will be drawn: the caller owns the switch', () => {
     expect(openUiLangForCard({ kind: 'trace', steps: ['Satu'], title: '' })).toContain('List(["Satu"], "number")')
+  })
+})
+
+describe('openui chat: the grammar names exactly the kinds this module draws', () => {
+  it('keeps agent/openui-cards.json and CARD_KINDS the same list', async () => {
+    // The prompt the model reads is generated from that catalog, so a kind the
+    // renderer cannot draw would be a promise the chat breaks: `map` was one,
+    // because the pinned library ships no Map component.
+    const catalog = JSON.parse(
+      await readFile(new URL('../../../../../agent/openui-cards.json', import.meta.url), 'utf8')
+    ) as { kinds: Array<{ kind: string }> }
+
+    expect(catalog.kinds.map(card => card.kind).sort()).toEqual([...CARD_KINDS].sort())
   })
 })

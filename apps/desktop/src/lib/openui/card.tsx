@@ -15,13 +15,14 @@
  *  - The DOM says who drew the card (`data-openui`), so a screenshot test can count
  *    cards against fallbacks without guessing.
  */
-import { type ComponentType, createElement, type ReactNode, useEffect, useState } from 'react'
-
 // The library's own look: its demo face and the styles its photo placeholder needs.
 // Core owns these copies so a card draws the same with every plugin disabled; the
 // relative font path is the same depth as the Aero copy's, so nothing else moves.
 import './library-font.css'
 import './library-extensions.css'
+
+import { type ComponentType, createElement, type ReactNode, useEffect, useState } from 'react'
+
 import { openUiProgramFor } from './programs'
 
 type Parts = {

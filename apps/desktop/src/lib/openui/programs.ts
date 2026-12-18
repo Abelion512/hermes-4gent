@@ -33,7 +33,16 @@ export const CARD_OPTIONS_MAX = 6
 export const CARD_OPTIONS_MIN = 2
 export const CARD_COLUMNS_MAX = 5
 
-/** Every kind the `::ui` directive documents (directive-contract.json). */
+/** Every kind the `::ui` directive documents (directive-contract.json).
+ *
+ * `map` is deliberately absent: the library this renderer draws with
+ * (`@openuidev/intelligent-ui-library` 0.0.6) ships no `Map` or `MapMarker`
+ * component, so a `map` program could never become a card. Leaving the kind out
+ * here keeps the grammar equal to what the renderer can draw, and a `map`
+ * directive that a model still sends falls back to its own text (`unavailable`)
+ * instead of waiting on a card that never arrives. Aero draws its own map card
+ * from its own contract; that is untouched.
+ */
 export const CARD_KINDS = [
   'wizard',
   'choice',
@@ -44,7 +53,6 @@ export const CARD_KINDS = [
   'trace',
   'flow',
   'chart',
-  'map',
   'interview',
   'quiz'
 ] as const
@@ -119,7 +127,6 @@ export type FormCard = { kind: 'form'; title: string; fields: string[]; submit: 
 export type TraceCard = { kind: 'trace'; title: string; steps: string[] }
 export type FlowCard = { kind: 'flow'; title: string; nodes: string[]; details: string[] }
 export type ChartCard = { kind: 'chart'; title: string; labels: string[]; values: number[]; unit: string; source: string }
-export type MapCard = { kind: 'map'; title: string; places: Array<{ label: string; lat: number; lng: number }> }
 export type InterviewCard = {
   kind: 'interview'
   title: string
@@ -142,7 +149,6 @@ export type OpenUiCard =
   | TraceCard
   | FlowCard
   | ChartCard
-  | MapCard
   | InterviewCard
   | QuizCard
 
@@ -174,7 +180,7 @@ const letterIndex = (value: unknown, count: number): number => {
 /**
  * Each kind's reader. One function per kind keeps every one of them small enough
  * to read on its own, and the dispatcher below is a table lookup rather than a
- * twelve-branch switch.
+ * branch per kind.
  *
  * A reader returns null when the card cannot be that kind: a required field is
  * missing, or it holds too little (a wizard needs two steps, a choice two
@@ -250,17 +256,6 @@ const readChart: Reader = (attrs, title) => {
     : null
 }
 
-const readMap: Reader = (attrs, title) => {
-  const places = rowsOf(attrs.places, 5, 1).flatMap(row => {
-    const [label, lat, lng] = row.split(';').map(part => part.trim())
-    const point = { label: label ?? '', lat: Number(lat), lng: Number(lng) }
-
-    return point.label && Number.isFinite(point.lat) && Number.isFinite(point.lng) ? [point] : []
-  })
-
-  return places.length ? { kind: 'map', places, title } : null
-}
-
 const readInterview: Reader = (attrs, title) => {
   const questions = rowsOf(attrs.groups, 4, 1)
   const groups = questions.flatMap((question, index) => {
@@ -294,7 +289,6 @@ const READERS: Record<CardKind, Reader> = {
   flow: readFlow,
   form: readForm,
   interview: readInterview,
-  map: readMap,
   quiz: readQuiz,
   status: readStatus,
   table: readTable,
@@ -458,18 +452,6 @@ function chartLang(card: ChartCard): string {
   ])
 }
 
-function mapLang(card: MapCard): string {
-  return program([
-    rootChildren(card.title, ['map']),
-    ...heading(card.title),
-    `map = Map([${card.places.map((_, index) => `m${index}`).join(', ')}], false, null, 320)`,
-    ...card.places.map(
-      (place, index) =>
-        `m${index} = MapMarker(${literal(place.label)}, ${place.lat}, ${place.lng}, null)`
-    )
-  ])
-}
-
 function interviewLang(card: InterviewCard): string {
   const names = card.groups.map((_, index) => `$g${index}`)
   const groups = card.groups.map(
@@ -555,8 +537,6 @@ export function openUiLangForCard(card: OpenUiCard): string | null {
       return flowLang(card)
     case 'chart':
       return chartLang(card)
-    case 'map':
-      return mapLang(card)
     case 'interview':
       return interviewLang(card)
     case 'quiz':

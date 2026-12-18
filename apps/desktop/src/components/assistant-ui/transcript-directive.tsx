@@ -53,6 +53,11 @@ function claimFor(contributions: readonly Contribution[], name: string) {
   return contributions.find(c => (c.data as TranscriptDirectiveContribution | undefined)?.name === name)
 }
 
+/** One directive in a paragraph: core's own card, or a plugin's claimed contribution. */
+type DirectiveEntryItem =
+  | { key: string; match: Contribution; parsed: ParsedTranscriptDirective }
+  | { key: string; parsed: ParsedTranscriptDirective }
+
 const DirectiveEntry: FC<{
   contribution: Contribution
   parsed: ParsedTranscriptDirective
@@ -97,9 +102,9 @@ export const TranscriptDirectiveLeaf: FC<{ text: string; streaming?: boolean }> 
 
   const segments = useMemo<TranscriptParagraphSegment[] | null>(() => segmentTranscriptDirectives(text), [text])
 
-  const entries = useMemo(
+  const entries = useMemo<DirectiveEntryItem[]>(
     () =>
-      (segments ?? []).flatMap(segment => {
+      (segments ?? []).flatMap<DirectiveEntryItem>(segment => {
         if (segment.kind !== 'directive') {
           return []
         }
@@ -122,7 +127,7 @@ export const TranscriptDirectiveLeaf: FC<{ text: string; streaming?: boolean }> 
   return (
     <>
       {entries.map(entry =>
-        entry.match ? (
+        'match' in entry ? (
           <DirectiveEntry
             contribution={entry.match}
             key={entry.key}

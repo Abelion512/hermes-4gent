@@ -3,14 +3,18 @@
  * installed: OpenUI is core chat UI, so nothing here turns a plugin on and no
  * switch decides whether a card exists.
  *
- * Two passes, and the pictures are the point of both:
+ * Three passes, and the pictures are the point of all of them:
  *
  *  - a plain answer draws no card at all: the text stays the text it was, which is
  *    the Markdown fallback a reader gets when the model writes prose;
- *  - every one of the twelve `::ui` kinds is drawn by
+ *  - every one of the eleven `::ui` kinds the grammar names is drawn by
  *    `@openuidev/intelligent-ui-library`, measured and photographed full-page, and
  *    the report counts OpenUI cards against fallbacks and against the two failure
- *    states (`rejected`, `unavailable`).
+ *    states (`rejected`, `unavailable`). A kind that never arrives is recorded and
+ *    the pass carries on, so one gap cannot hide the kinds behind it;
+ *  - a `map` directive, which the grammar no longer names because the pinned
+ *    library ships no Map component, falls back to its own text instead of waiting
+ *    on a card that never comes.
  *
  * The unit suite locks the program each kind becomes; this spec is the only place
  * that proves the library draws it where a reader sees it.
@@ -27,7 +31,7 @@ const OUT = (fallback: string) => process.env.AERO_E2E_OUT || fallback
 
 type Card = { kind: string; marker: string; directive: string }
 
-/** The same twelve cards the baseline spec measures, so the two pictures are of one vocabulary. */
+/** The eleven cards core draws; the baseline spec still measures twelve, `map` included. */
 const CARDS: Card[] = [
   {
     kind: 'wizard',
@@ -82,11 +86,6 @@ const CARDS: Card[] = [
     marker: 'U20-openuichart',
     directive:
       '::ui{version="1" id="e2e-chart" kind="chart" title="Pesanan per hari" labels="Senin|Selasa|Rabu" values="12|4|0" unit="pesanan" source="Rekap toko 14 Des"}'
-  },
-  {
-    kind: 'map',
-    marker: 'U20-openuimap',
-    directive: '::ui{version="1" id="e2e-map" kind="map" title="Tiga titik" places="Kantor;1.2;110.3|Rumah;1.4;110.5"}'
   },
   {
     kind: 'interview',
@@ -173,6 +172,7 @@ test('every ::ui kind is drawn by OpenUI in the running chat', async ({}, testIn
       await expect(composer(page)).toBeVisible({ timeout: 120_000 })
 
       const report: string[] = []
+      const failures: string[] = []
 
       for (const card of CARDS) {
         await send(page, `${card.marker} tampilkan kartu`)
@@ -180,7 +180,17 @@ test('every ::ui kind is drawn by OpenUI in the running chat', async ({}, testIn
         // The wrapper appears first (`loading`) and turns into the library's own
         // subtree; waiting on `card` is waiting on the library having drawn it.
         const drawn = page.locator(`[data-openui="card"][data-openui-kind="${card.kind}"]`).last()
-        await expect(drawn, `${card.kind} is drawn by OpenUI`).toBeVisible({ timeout: 120_000 })
+
+        try {
+          await expect(drawn, `${card.kind} is drawn by OpenUI`).toBeVisible({ timeout: 120_000 })
+        } catch (error) {
+          // One kind that never arrives must not hide the kinds after it: record it,
+          // photograph what the reader got, and keep going, so the report still
+          // covers the whole vocabulary and every missing kind is named at the end.
+          failures.push(`${card.kind}: not drawn by OpenUI — ${(error as Error).message.split('\n')[0]}`)
+          await page.screenshot({ path: join(out, `openui-chat-${card.kind}-missing.png`), fullPage: true })
+          continue
+        }
 
         const measured = await drawn.evaluate(element => {
           const box = element.getBoundingClientRect()
@@ -210,18 +220,64 @@ test('every ::ui kind is drawn by OpenUI in the running chat', async ({}, testIn
       const summary = [
         'aero plugin: not installed in this build',
         `cards on screen: openui=${counts.openui} baseline=${counts.baseline} loading=${counts.loading} rejected=${counts.rejected} unavailable=${counts.unavailable}`,
-        ...report
+        ...report,
+        ...(failures.length > 0 ? ['missing kinds:', ...failures] : [])
       ].join('\n')
+
+      // Written before the assertions so the artifact lands even when a kind failed.
+      writeFileSync(join(out, 'openui-chat-report.txt'), `${summary}\n`)
+      console.log(`OPENUI CHAT >>>\n${summary}`)
+
+      expect(failures, `every ::ui kind is drawn by OpenUI (${failures.join(' | ')})`).toEqual([])
 
       // Every card still mounted was drawn by OpenUI and none fell back. The loop
       // above is the per-kind proof; this is the count of what the transcript holds
-      // on screen at the end, which a virtualised thread may keep below twelve.
+      // on screen at the end, which a virtualised thread may keep below eleven.
       expect(counts.openui, 'the cards on screen are OpenUI cards').toBeGreaterThan(0)
       expect(counts.baseline, 'no card fell back to the baseline').toBe(0)
       expect(counts.rejected + counts.unavailable, 'the library rejected nothing').toBe(0)
+    } finally {
+      await context.close()
+    }
+  })
+})
 
-      writeFileSync(join(out, 'openui-chat-report.txt'), `${summary}\n`)
-      console.log(`OPENUI CHAT >>>\n${summary}`)
+test('a map directive falls back to its own text, because the library draws no map', async ({}, testInfo) => {
+  test.setTimeout(600_000)
+
+  await withWebapp('openui-chat-map', async (sandbox, provider, browser) => {
+    const marker = 'U20-openuimap'
+    const directive =
+      '::ui{version="1" id="e2e-map" kind="map" title="Tiga titik" places="Kantor;1.2;110.3|Rumah;1.4;110.5"}'
+    provider.script(marker, [{ text: ['Ini kartunya.', `\n${directive}\n`] }])
+
+    const out = OUT(testInfo.outputPath())
+    mkdirSync(out, { recursive: true })
+
+    const context = await browser.newContext({ colorScheme: 'dark', viewport: { width: 1280, height: 900 } })
+    const page = await context.newPage()
+
+    try {
+      await page.goto(webappLaunchLink(sandbox))
+      await expect(composer(page)).toBeVisible({ timeout: 120_000 })
+
+      await send(page, `${marker} tampilkan kartu`)
+
+      // The grammar no longer names `map`: the pinned library has no Map component,
+      // so the directive draws no card and the reader keeps the words it came with.
+      const fallback = page.locator('[data-openui="unavailable"]').last()
+      await expect(fallback, 'the map directive falls back to its own text').toBeVisible({ timeout: 60_000 })
+      await expect(fallback, 'the map directive keeps its attributes on screen').toContainText('places="Kantor')
+
+      const counts = await countCards(page)
+      expect(counts.openui, 'no OpenUI card is drawn for a map').toBe(0)
+      expect(counts.rejected + counts.unavailable, 'the map directive is the one that fell back').toBe(1)
+
+      await page.screenshot({ path: join(out, 'openui-chat-map-fallback.png'), fullPage: true })
+      writeFileSync(
+        join(out, 'openui-chat-map.txt'),
+        `openui=${counts.openui} baseline=${counts.baseline} rejected=${counts.rejected} unavailable=${counts.unavailable}\n`
+      )
     } finally {
       await context.close()
     }
