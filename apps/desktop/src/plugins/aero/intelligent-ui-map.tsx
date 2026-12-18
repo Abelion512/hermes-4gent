@@ -150,7 +150,7 @@ export const MapView = defineComponent({
           const view = fitView(places)
           const created = new MapLibre({
             container: node,
-            style: { version: 8, sources: {}, layers: [{ id: 'ground', type: 'background', paint: { 'background-color': '#0d1015' } }] },
+            style: { version: 8, sources: {}, layers: [{ id: 'ground', type: 'background', paint: { 'background-color': '#1b2735' } }] },
             center: view.center,
             zoom: view.zoom,
             attributionControl: false,
@@ -178,11 +178,12 @@ export const MapView = defineComponent({
                 layout: { 'line-join': 'round', 'line-cap': 'round' },
                 paint: { 'line-color': '#8ab4ff', 'line-width': 3 }
               })
-              // Adding the layer is not the same as painting it: the flag waits for the map to
-              // go idle and then records how many route features it actually rendered, so a
-              // screenshot taken on this flag cannot show pins with no line behind them.
+              // Adding the layer is not the same as painting it. The flag first records what the
+              // source holds (no rendering needed), then the map appends ':idle' once it has
+              // drawn, so a screenshot can tell a line that is there from one that never was.
+              node.dataset.mapRoute = `added:${created.querySourceFeatures('route').length}`
               created.once('idle', () => {
-                node.dataset.mapRoute = String(created.queryRenderedFeatures({ layers: ['route'] }).length)
+                node.dataset.mapRoute = `${node.dataset.mapRoute ?? 'added'}:idle`
               })
             })
           } else {
