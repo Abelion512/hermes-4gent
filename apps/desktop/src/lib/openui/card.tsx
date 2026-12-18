@@ -17,6 +17,11 @@
  */
 import { type ComponentType, createElement, type ReactNode, useEffect, useState } from 'react'
 
+// The library's own look: its demo face and the styles its photo placeholder needs.
+// Core owns these copies so a card draws the same with every plugin disabled; the
+// relative font path is the same depth as the Aero copy's, so nothing else moves.
+import './library-font.css'
+import './library-extensions.css'
 import { openUiProgramFor } from './programs'
 
 type Parts = {
@@ -108,7 +113,11 @@ export function OpenUiCard({ attrs, fallback, mode = 'dark' }: OpenUiCardProps) 
 
   return createElement(
     'div',
-    { className: 'hermes-openui-chat', 'data-openui': 'card', 'data-openui-kind': program.kind },
+    {
+      className: 'hermes-openui-chat hermes-intelligent-ui-surface',
+      'data-openui': 'card',
+      'data-openui-kind': program.kind
+    },
     createElement(
       parts.ThemeProvider,
       { darkTheme: parts.theme, lightTheme: parts.theme, mode },
