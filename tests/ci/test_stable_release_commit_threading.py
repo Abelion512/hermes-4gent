@@ -196,13 +196,36 @@ RESOLVED_REF = re.compile(r"\$\{\{\s*steps\.([A-Za-z0-9_-]+)\.outputs\.[A-Za-z0-
 REFERENCE = re.compile(r"GITHUB_SHA|github\.sha|github\.ref_name|github\.ref\b|GITHUB_REF")
 
 
+def controller_checkout_refs(name: str) -> dict[str, int]:
+    """How many times each `ref:` line of a CONTROLLER_CHECKOUTS-justified checkout may appear.
+
+    The line scan below skips exactly that many occurrences, so a second checkout that copies an
+    allowed ref into a job nobody justified still fails the test."""
+    allowed: dict[str, int] = {}
+    for job_name, job in (load(name).get("jobs") or {}).items():
+        for index, step in enumerate(job.get("steps") or []):
+            if not is_checkout(step):
+                continue
+            if (name, f"{job_name}[{index}]") not in CONTROLLER_CHECKOUTS:
+                continue
+            ref = "ref: " + str((step.get("with") or {}).get("ref", "${{ github.sha }}"))
+            allowed[ref] = allowed.get(ref, 0) + 1
+    return allowed
+
+
 def test_no_lane_uses_the_controller_commit_as_the_commit_under_test():
     for name in reachable():
         if name in SKIP_COMMIT_THREADING:
             continue
+        allowed_refs = controller_checkout_refs(name)
         for number, line in enumerate((WORKFLOWS / name).read_text(encoding="utf-8").splitlines(), 1):
             text = line.strip()
             if text.startswith(("#", "group:")) or not REFERENCE.search(text):
+                continue
+            if allowed_refs.get(text, 0) > 0:
+                # A checkout CONTROLLER_CHECKOUTS justifies, e.g. the shared-cache preparation
+                # that only runs when the resolved candidate equals the controller SHA.
+                allowed_refs[text] -= 1
                 continue
             if FALLBACK.search(text) or "inputs.commit" in text:
                 continue
