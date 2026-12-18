@@ -192,7 +192,7 @@ class CronScheduler(ABC):
 
     def fire_due(
         self, job_id: str, *, adapters: Any = None, loop: Any = None, force: bool = False,
-        manual: bool = False,
+        manual: bool = False, keep_paused: bool = False,
     ) -> bool:
         """Run one job NOW (inbound fire webhook entry). Store CAS claim (multi-machine
         at-most-once) then shared ``run_one_job``. True if THIS caller claimed and processed the
@@ -201,14 +201,23 @@ class CronScheduler(ABC):
         ``next_run_at`` as the occurrence, or that slot is skipped when it arrives. Webhook and
         misfire fires arriving at/after the due instant run that slot and keep the stamp; a fire
         arriving BEFORE the stored instant is off-tick like ``manual`` and stays occurrence-free
-        (it cannot be the tick that owns a future slot)."""
-        claimed_job = self.claim_fire(job_id, force=force, manual=manual)
+        (it cannot be the tick that owns a future slot). ``keep_paused`` with ``force``: one extra
+        run of a paused job that leaves it paused."""
+        claim_kwargs: dict[str, Any] = {"force": force, "manual": manual}
+        if keep_paused:
+            if not provider_claim_fire_accepts(self, "keep_paused"):
+                raise TypeError(
+                    f"Cron provider '{getattr(self, 'name', type(self).__name__)}' cannot run a "
+                    "paused job without resuming it (claim_fire predates keep_paused)")
+            claim_kwargs["keep_paused"] = True
+        claimed_job = self.claim_fire(job_id, **claim_kwargs)
         if claimed_job is None:
             return False
         return self.fire_claimed(claimed_job, adapters=adapters, loop=loop)
 
     def claim_fire(
         self, job_id: str, *, force: bool = False, manual: bool = False, occurrence: str | None = None,
+        keep_paused: bool = False,
     ) -> dict | None:
         """Durably claim one fire + create its audit attempt. Transports call this synchronously
         before acknowledging, then pass the exact snapshot to ``fire_claimed`` off-thread. Nothing
@@ -224,11 +233,13 @@ class CronScheduler(ABC):
             return None
 
         execution = create_execution(job_id, source=self.name)
-        claim_kwargs = {"return_job": True}
+        claim_kwargs: dict[str, Any] = {"return_job": True}
         if force:
             claim_kwargs["force"] = True
         if manual:
             claim_kwargs["manual"] = True
+        if keep_paused:
+            claim_kwargs["keep_paused"] = True
         if occurrence:
             claim_kwargs["occurrence"] = occurrence
         try:
@@ -268,10 +279,9 @@ def provider_supports_force_fire(provider: Any) -> bool:
     return provider_fire_due_accepts(provider, "force")
 
 
-def provider_fire_due_accepts(provider: Any, name: str) -> bool:
-    """Whether ``provider.fire_due`` takes keyword ``name`` (third-party providers may predate it)."""
+def _callable_accepts_keyword(func: Any, name: str) -> bool:
     try:
-        parameters = inspect.signature(provider.fire_due).parameters.values()
+        parameters = inspect.signature(func).parameters.values()
     except (TypeError, ValueError):
         return False
     return any(
@@ -282,6 +292,25 @@ def provider_fire_due_accepts(provider: Any, name: str) -> bool:
         )
         for p in parameters
     )
+
+
+def provider_fire_due_accepts(provider: Any, name: str) -> bool:
+    """Whether ``provider.fire_due`` takes keyword ``name`` (third-party providers may predate it)."""
+    return _callable_accepts_keyword(provider.fire_due, name)
+
+
+def provider_claim_fire_accepts(provider: Any, name: str) -> bool:
+    """Whether ``provider.claim_fire`` takes keyword ``name``: a provider may inherit
+    ``fire_due`` yet override ``claim_fire`` with a signature that predates the keyword."""
+    return _callable_accepts_keyword(provider.claim_fire, name)
+
+
+def provider_supports_keep_paused(provider: Any) -> bool:
+    """Whether the method this provider's fire actually runs accepts ``keep_paused``: the split
+    path calls ``claim_fire``, the legacy single-phase path calls ``fire_due``."""
+    if provider_supports_split_fire(provider):
+        return provider_claim_fire_accepts(provider, "keep_paused")
+    return provider_fire_due_accepts(provider, "keep_paused")
 
 
 def provider_claim_fire_kwargs(provider: Any, *, occurrence: Any) -> dict[str, Any]:

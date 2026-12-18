@@ -1112,6 +1112,9 @@ export const en: Translations = {
       backdropDesc: 'The faint statue image behind the conversation.',
       edgeHoverRevealTitle: 'Reveal Hidden Sidebars on Edge Hover',
       edgeHoverRevealDesc: 'Pressing the pointer against a window edge slides in a hidden sidebar or files pane. Off keeps them closed until you use its toggle or shortcut.',
+      composerAutopredictTitle: 'Composer autopredict',
+      composerAutopredictDesc:
+        'Show inline ghost-text completions from past prompts and next-message suggestions while typing.',
       userBubbleTitle: 'Message Bubble',
       userBubbleDesc: 'How see-through your own messages are. Solid at 0; only the outline remains at 100.',
       textDirectionTitle: 'Text direction',
@@ -3452,6 +3455,7 @@ export const en: Translations = {
     searchPlaceholder: 'Search sessions…',
     clearSearch: 'Clear search',
     noMatch: query => `No sessions match “${query}”.`,
+    searchFailed: 'Search is unavailable right now. Try again in a moment.',
     results: 'Results',
     pinned: 'Pinned',
     resizePinned: 'Resize Pinned (double-click to reset)',
@@ -3584,6 +3588,7 @@ export const en: Translations = {
     placeholderStarting: 'Starting Hermes...',
     placeholderReconnecting: 'Reconnecting to Hermes…',
     placeholderFollowUp: 'Send follow-up',
+    useSuggestion: 'Use suggestion',
     browseAllSessions: 'Browse all sessions…',
     newSessionPlaceholders: [
       'What are we building?',
@@ -5211,10 +5216,8 @@ export const en: Translations = {
     promptFailed: 'Prompt failed',
     providerCredentialRequired: 'Add a provider credential before sending your first message.',
     emptySlashCommand: 'empty slash command',
-    slashCommandIgnoredTitle: 'Command not sent',
-    slashCommandIgnoredBody:
-      'Slash commands cannot be combined with attachments. Remove the attachment or send the command separately.',
-    steerAttachmentsIgnoredBody: "Steer can't carry attachments; use /queue or send it after the turn.",
+    slashCommandIgnoredTitle: 'Attachments not sent',
+    slashCommandIgnoredBody: 'This command didn’t send your attachments. They’re still in the composer.',
     desktopCommands: 'Desktop commands',
     skillCommandsAvailable: count => `${count} skill commands available.`,
     warningLine: message => `warning: ${message}`,

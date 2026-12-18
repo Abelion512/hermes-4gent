@@ -650,10 +650,20 @@ _NIX_LANE_PATHS = (*_NIX_PATHS, *_NIX_FILES, *_DEP_MANIFESTS, *_NPM_MANIFESTS)
 # A pull request with this label runs every slow lane, whatever it touches.
 RUN_E2E_LABEL = "run-e2e"
 
+#: Root prose that no Python test reads: a change here is a docs change even though
+#: the name carries no extension the docs test recognises.
+_ROOT_PROSE = (".mailmap", "CODEOWNERS")
+
+
 def _is_docs(p: str) -> bool:
     if p.startswith(("skills/", "optional-skills/")):
         return False
-    return p.endswith((".md", ".mdx")) or p.startswith("docs/") or p.startswith("LICENSE")
+    return (
+        p.endswith((".md", ".mdx"))
+        or p.startswith("docs/")
+        or p.startswith("LICENSE")
+        or p in _ROOT_PROSE
+    )
 
 
 def _is_nix(p: str) -> bool:
