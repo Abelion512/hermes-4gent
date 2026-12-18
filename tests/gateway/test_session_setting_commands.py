@@ -112,7 +112,7 @@ def test_local_session_settings_run_the_messaging_handlers_and_read_back_through
         _exec('voice on', 'voice on'), _exec('voice status', 'voice status'), _exec('voice off', 'voice off'),
         _exec('approvals smart', 'approvals smart'), _get('get approvals', 'approvals.mode'),
         _exec('personality', 'personality'), _exec('personality concise', 'personality concise'),
-        _exec('codex-runtime', 'codex-runtime'), _exec('fast', 'fast'),
+        _exec('codex-runtime', 'model --runtime'), _exec('fast', 'fast'),
     ]
     out, home, config = _run(tmp_path, steps)
     saved = _yaml(home)
@@ -169,7 +169,7 @@ def test_config_set_serves_the_settings_desktop_and_ink_write_through_the_same_h
         _set('bad approvals', 'approvals.mode', 'nope'),
         _set('zap on', 'yolo', '1', scope='global'), _get('get approvals zap', 'approvals.mode'),
         _set('zap off', 'yolo', '0', scope='global'),
-        _set('tips', 'display.in_app_tips', 'false'), _set('engine', 'voice.voice_chat_mode', 'gpt-live'),
+        _set('tips', 'display.in_app_tips', 'false'), _set('engine', 'voice.voice_chat_mode', 'gemini-live'),
         _set('bad engine', 'voice.voice_chat_mode', 'loud'),
     ]
     out, home, _ = _run(tmp_path, steps)
@@ -182,5 +182,5 @@ def test_config_set_serves_the_settings_desktop_and_ink_write_through_the_same_h
     assert isinstance(out['zap on'], dict) and out['zap on']['value'] == '1', out['zap on']
     assert out['get approvals zap']['value'] == 'off', out['get approvals zap']
     assert out['zap off']['value'] == '0' and saved['approvals']['mode'] == 'manual', out
-    assert saved['display']['in_app_tips'] is False and saved['voice']['voice_chat_mode'] == 'gpt-live'
+    assert saved['display']['in_app_tips'] is False and saved['voice']['voice_chat_mode'] == 'gemini-live'
     assert out['bad engine'] == 'ERR:invalid_params', out['bad engine']

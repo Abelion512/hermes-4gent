@@ -6,17 +6,17 @@ from pathlib import Path
 import sys
 import traceback
 import weakref
+from gated_mode import require_gated_mode
 
 
 async def probe():
     from gateway.run import GatewayRunner
     from gateway.session_authority import initialize_session_authority
     from gateway.run_api import start_gateway_api, stop_gateway_api
-    from hermes_cli import web_server
     from hermes_cli.dashboard_auth.ws_tickets import mint_ticket
     from tests.gateway.fixtures.local_recovery_probe import rpc
-    from tools.delegate_tool_child_run import _register_child
-    from tools.delegate_tool_registry import _close_subagent_steering, _unregister_subagent
+    from agent.subagents.child_run import _register_child
+    from agent.subagents.registry import _close_subagent_steering, _unregister_subagent
     from websockets.asyncio.client import connect
 
     home = Path(os.environ['HERMES_HOME'])
@@ -24,7 +24,7 @@ async def probe():
     runner = GatewayRunner()
     authority = await initialize_session_authority(runner, profile_id=str(home), instance_id='subagent-controls')
     api = await start_gateway_api(runner)
-    web_server.app.state.auth_required = True
+    require_gated_mode(api)
     receipt = {}
 
     class Agent:

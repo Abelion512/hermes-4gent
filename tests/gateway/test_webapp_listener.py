@@ -1,8 +1,8 @@
 """The browser-hosted Desktop on the gateway's own listener: config, bind address and browser credential.
 
 ``webapp.enabled`` in the gateway home's ``config.yaml`` turns it on; the gateway then binds its one HTTP
-listener to ``webapp.port`` on a loopback or wildcard ``webapp.host``, and native clients keep dialling a
-loopback address.
+listener to ``webapp.port`` on a loopback, wildcard or one specific ``webapp.host`` address, and native
+clients keep dialling a loopback address.
 """
 import asyncio
 import errno
@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import pytest
 
 from gateway import webapp_listener as webapp
+from tests.loopback_ports import listen_port
 
 
 def _home(tmp_path, config=None):
@@ -37,13 +38,99 @@ def test_an_enabled_webapp_binds_its_configured_address(tmp_path):
     assert default.bind == ("127.0.0.1", webapp.DEFAULT_PORT)
 
 
+def test_an_enabled_webapp_binds_its_environment_expanded_port(tmp_path, monkeypatch):
+    home = _home(tmp_path, "webapp:\n  enabled: true\n  port: ${WEBAPP_PORT}\n")
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    monkeypatch.setenv("WEBAPP_PORT", "9555")
+    assert webapp.webapp_settings(home).bind == ("127.0.0.1", 9555)
+
+
+@pytest.mark.parametrize("template", ["${WEBAPP_PORT}", "${env:WEBAPP_PORT}"])
+def test_an_enabled_webapp_expands_port_from_dotenv_end_to_end(tmp_path, monkeypatch, template):
+    from hermes_cli.env_loader import load_hermes_dotenv
+
+    home = _home(tmp_path, f"webapp:\n  enabled: true\n  port: {template}\n")
+    (home / ".env").write_text("WEBAPP_PORT=9555\n", encoding="utf-8")
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    monkeypatch.setenv("WEBAPP_PORT", "")
+    os.environ.pop("WEBAPP_PORT", None)
+    load_hermes_dotenv(hermes_home=home, load_external_secrets=False)
+    settings = webapp.webapp_settings(home)
+    assert (settings.enabled, settings.bind, settings.reason) == (True, ("127.0.0.1", 9555), None)
+
+
+def test_an_unexpanded_port_env_var_keeps_the_webapp_off(tmp_path, monkeypatch):
+    home = _home(tmp_path, "webapp:\n  enabled: true\n  port: ${WEBAPP_PORT}\n")
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    monkeypatch.delenv("WEBAPP_PORT", raising=False)
+    settings = webapp.webapp_settings(home)
+    assert (settings.enabled, settings.bind) == (False, ("127.0.0.1", 0))
+    assert settings.reason and "webapp.port" in settings.reason
+
+
+@pytest.mark.parametrize(("raw_port", "expected"), [
+    (1, 1),
+    (9120, 9120),
+    (65535, 65535),
+    ("1", 1),
+    ("9555", 9555),
+    ("65535", 65535),
+    ("09120", 9120),
+    ("000009120", 9120),
+])
+def test_valid_integer_and_ascii_decimal_ports_are_accepted(tmp_path, raw_port, expected):
+    settings = webapp.webapp_settings(tmp_path, document={"webapp": {"enabled": True, "port": raw_port}})
+    assert (settings.enabled, settings.bind, settings.reason) == (True, ("127.0.0.1", expected), None)
+
+
+@pytest.mark.parametrize("raw_port", [
+    True,
+    False,
+    None,
+    0,
+    -1,
+    65536,
+    9120.0,
+    "",
+    "   ",
+    "0",
+    "00000",
+    "65536",
+    "100000",
+    "000000100000",
+    "+9120",
+    "-1",
+    "-9120",
+    "9120.0",
+    "9_120",
+    "0x23a0",
+    " 9120 ",
+    " 9120",
+    "9120 ",
+    "\t9120\n",
+    "9120\n",
+    "${WEBAPP_PORT}",
+    "${env:WEBAPP_PORT}",
+    "\u00b2",          # superscript two (str.isdigit() is True)
+    "\u0661\u0662\u0663",  # Arabic-Indic digits
+    "\uff19\uff11\uff12\uff10",  # fullwidth digits
+])
+def test_invalid_or_non_ascii_ports_keep_the_webapp_off(tmp_path, raw_port):
+    settings = webapp.webapp_settings(tmp_path, document={"webapp": {"enabled": True, "port": raw_port}})
+    assert (settings.enabled, settings.bind) == (False, ("127.0.0.1", 0))
+    assert settings.reason and "webapp.port" in settings.reason
+
+
 @pytest.mark.parametrize("block", [
     "webapp: yes\n",
     "webapp:\n  enabled: true\n  port: 70000\n",
     "webapp:\n  enabled: true\n  port: http\n",
+    "webapp:\n  enabled: true\n  port: true\n",
+    "webapp:\n  enabled: true\n  port: '0'\n",
+    "webapp:\n  enabled: true\n  port: '65536'\n",
     "webapp:\n  enabled: true\n  host: ''\n",
     "webapp:\n  enabled: 'true'\n",
-    "webapp:\n  enabled: true\n  host: 192.168.1.20\n",
+    "webapp:\n  enabled: true\n  host: 127.0.0.2\n",
     "webapp:\n  enabled: true\n  host: hermes.example.net\n",
 ])
 def test_a_malformed_webapp_block_keeps_the_listener_private(tmp_path, block):
@@ -101,7 +188,7 @@ def test_a_credential_the_browser_would_refuse_is_replaced(tmp_path, stored):
 def _start_runtime_api(monkeypatch, tmp_path, config, *, busy=False, refuse=None, while_starting=None):
     """Start the runtime's listener for *config* with the listener itself stood in; *while_starting*
     (a list) records what each Webapp verb answers while the Webapp's listener starts."""
-    from gateway import run_api, run_runtime
+    from gateway import run_api, run_runtime_listener
     home = _home(tmp_path, config)
     monkeypatch.setenv("HERMES_HOME", str(home))
     calls = []
@@ -120,7 +207,7 @@ def _start_runtime_api(monkeypatch, tmp_path, config, *, busy=False, refuse=None
     from gateway.control_socket import GatewayControlServer
     runner = SimpleNamespace(session_runtime_descriptor={}, session_authorities=[],
                              session_control_server=GatewayControlServer(home))
-    asyncio.run(run_runtime.start_gateway_runtime_api(runner))
+    asyncio.run(run_runtime_listener.start_gateway_runtime_api(runner))
     return runner, calls, home
 
 
@@ -169,7 +256,8 @@ def test_the_gateway_registers_the_webapp_verbs_before_its_control_socket_answer
 
 def test_the_gateway_listens_on_the_webapp_port_when_enabled(monkeypatch, tmp_path):
     runner, calls, home = _start_runtime_api(monkeypatch, tmp_path, "webapp:\n  enabled: true\n  port: 9555\n")
-    [(host, port, mount)] = calls
+    [(priv_host, priv_port, priv_mount), (host, port, mount)] = calls
+    assert (priv_host, priv_port, priv_mount) == ("127.0.0.1", 0, None)
     assert (host, port) == ("127.0.0.1", 9555)
     assert (mount.home, mount.dist.name) == (home, "dist-webapp")
     assert runner.webapp_status == {"state": "serving", "url": "http://127.0.0.1:9555", "reason": None}
@@ -178,8 +266,8 @@ def test_the_gateway_listens_on_the_webapp_port_when_enabled(monkeypatch, tmp_pa
 def test_a_busy_webapp_port_still_leaves_native_clients_a_listener(monkeypatch, tmp_path):
     runner, calls, _ = _start_runtime_api(
         monkeypatch, tmp_path, "webapp:\n  enabled: true\n  port: 9555\n", busy=True)
-    assert [(host, port) for host, port, _ in calls] == [("127.0.0.1", 9555), ("127.0.0.1", 0)]
-    assert calls[1][2] is None
+    assert [(host, port) for host, port, _ in calls] == [("127.0.0.1", 0), ("127.0.0.1", 9555)]
+    assert calls[0][2] is None
     assert runner.session_runtime_descriptor["api_origin"] == "http://127.0.0.1:50001"
     assert runner.webapp_status["state"] == "unavailable"
     assert "127.0.0.1:9555" in runner.webapp_status["reason"]
@@ -248,6 +336,18 @@ def test_behind_the_dashboard_sign_in_the_launcher_gets_the_webapp_address(monke
     assert result == {"url": "http://127.0.0.1:9555/?profile=work", "private": False,
                       "expires_in_seconds": None, "sign_in": True}
     assert not getattr(state, "webapp_window_tickets", None)
+
+
+@pytest.mark.parametrize("bound", ["0.0.0.0", "127.0.0.1"])
+def test_the_status_names_the_host_the_webapps_listener_bound(monkeypatch, tmp_path, bound):
+    """``address`` names only a specific address; ``bind_host`` names loopback and wildcard binds too,
+    so hermes webapp can tell a gateway on 0.0.0.0 from one on 127.0.0.1 on the same port."""
+    runner, _, _ = _start_runtime_api(monkeypatch, tmp_path, f"webapp:\n  enabled: true\n  host: '{bound}'\n")
+    runner.session_api.app = SimpleNamespace(web=SimpleNamespace(app=SimpleNamespace(
+        state=SimpleNamespace(bound_host=bound))))
+    status = _ask(runner, "webapp-status")["result"]
+    assert (status["state"], status["bind_host"]) == ("serving", bound)
+    assert "address" not in status
 
 
 LAN = "192.168.1.20"
@@ -356,7 +456,7 @@ def test_a_launch_link_refuses_a_malformed_profile_name(monkeypatch, tmp_path, p
 def test_a_webapp_listener_that_cannot_start_still_leaves_native_clients_a_listener(monkeypatch, tmp_path, refusal):
     runner, calls, _ = _start_runtime_api(
         monkeypatch, tmp_path, "webapp:\n  enabled: true\n  host: 0.0.0.0\n", refuse=refusal)
-    assert [(host, port) for host, port, _ in calls] == [("0.0.0.0", webapp.DEFAULT_PORT), ("127.0.0.1", 0)]
+    assert [(host, port) for host, port, _ in calls] == [("127.0.0.1", 0), ("0.0.0.0", webapp.DEFAULT_PORT)]
     assert runner.webapp_status["state"] == "unavailable"
     assert str(refusal) in runner.webapp_status["reason"]
     assert runner.session_runtime_descriptor["api_origin"] == "http://127.0.0.1:50001"
@@ -428,9 +528,7 @@ def test_a_fixed_port_binds_again_while_the_last_gateways_connections_linger():
     import socket
 
     from gateway import run_api
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
+    port = listen_port()
     first = run_api._listener_socket(socket.AF_INET, socket.SOCK_STREAM, 0, port)
     first.bind(("127.0.0.1", port))
     first.listen()

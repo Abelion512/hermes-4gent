@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 // A failed search request is "could not search", never "no matches": the hook
 // used to swallow the error and keep the previous query's hits under the new
 // query, which the sidebar then rendered as results (or as "No sessions match").

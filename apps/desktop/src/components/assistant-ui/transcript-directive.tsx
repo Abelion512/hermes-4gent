@@ -1,6 +1,6 @@
 import { useStore } from '@nanostores/react'
 import type { FC, ReactNode } from 'react'
-import { useMemo } from 'react'
+import { isValidElement, useMemo } from 'react'
 
 import { useSessionView } from '@/app/chat/session-view'
 import { type Contribution, useContributions } from '@/contrib'
@@ -25,14 +25,18 @@ import {
  */
 
 /** Extract the paragraph's text when it is text-only — directives never carry
- *  inline markup, so any non-string child disqualifies the paragraph. */
+ *  inline markup, so any non-string child disqualifies the paragraph. The one
+ *  exception is the `<br>` a soft line break becomes: it reads back as `\n`, so
+ *  a directive on the second line of a paragraph is still claimed. */
 export function paragraphPlainText(children: ReactNode): string | null {
   if (typeof children === 'string') {
     return children
   }
 
-  if (Array.isArray(children) && children.length > 0 && children.every(child => typeof child === 'string')) {
-    return children.join('')
+  const isText = (child: ReactNode) => typeof child === 'string' || (isValidElement(child) && child.type === 'br')
+
+  if (Array.isArray(children) && children.length > 0 && children.every(isText)) {
+    return children.map(child => (typeof child === 'string' ? child : '\n')).join('')
   }
 
   return null
@@ -117,6 +121,24 @@ export const TranscriptDirectiveLeaf: FC<{ text: string; streaming?: boolean }> 
       ))}
     </>
   )
+}
+
+/** A directive given as data rather than text: a plugin's card row
+ *  (`ctx.post_card`). Renders the same contribution an assistant's `::name{...}`
+ *  would, or nothing when no plugin claims the name (the caller shows the text). */
+export const ClaimedDirective: FC<{ name: string; attrs: Readonly<Record<string, string>> }> = ({ name, attrs }) => {
+  const contributions = useContributions(TRANSCRIPT_DIRECTIVE_AREA)
+  const match = claimFor(contributions, name)
+  const parsed = useMemo<ParsedTranscriptDirective>(() => ({ attrs: { ...attrs }, name, source: '' }), [attrs, name])
+
+  return match ? <DirectiveEntry contribution={match} parsed={parsed} streaming={false} /> : null
+}
+
+/** True when a plugin claims directive `name` right now. */
+export function useDirectiveClaimed(name: string | undefined): boolean {
+  const contributions = useContributions(TRANSCRIPT_DIRECTIVE_AREA)
+
+  return name !== undefined && claimFor(contributions, name) !== undefined
 }
 
 /** A paragraph resolved against the registry: the prose to keep as prose, and

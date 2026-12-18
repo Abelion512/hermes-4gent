@@ -1,0 +1,185 @@
+/**
+ * Aero — Intelligent UI. Native transcript cards rendered inline through the
+ * plugin transcript-directive area.
+ *
+ * Ported from the Stellarium plugin (`plugins/aero/desktop/src`); the bundled
+ * core (`aero-baseline.mjs`) and the card modules are copies of that source, so
+ * this file only declares the registration shape the 4gent plugin host expects
+ * plus the fallback guard described below.
+ */
+import {
+  type HermesPlugin,
+  host,
+  type PluginContext,
+  TRANSCRIPT_DIRECTIVE_AREA,
+  type TranscriptDirectiveContribution,
+  type TranscriptDirectiveProps,
+} from '@hermes/plugin-sdk'
+import { createElement, type ReactNode } from 'react'
+
+import aero from './aero-baseline.mjs'
+import {
+  type GalleryGroup,
+  intelligentUiEnabled,
+  IntelligentUiGallery,
+  intelligentUiLangForChoice,
+  IntelligentUiSurface
+} from './intelligent-ui-surface'
+import { type OpenUiChoice, openUiChoiceFromAttrs, openUiLangForChoice } from './openui-lang'
+import { openuiEnabled, OpenUiSurface } from './openui-surface'
+import { visualCardRenderer, visualCardsRenderer } from './visual-card.mjs'
+
+/** A wizard with fewer steps than this is not a card, it is a broken one. */
+const MIN_WIZARD_STEPS = 2
+
+/** Mirrors the baseline: `kind` is trimmed, an absent kind means wizard, and rows fall back to `items`. */
+const kindOf = (attrs: Readonly<Record<string, string>>): string =>
+  typeof attrs.kind === 'string' && attrs.kind.trim() ? attrs.kind.trim() : 'wizard'
+
+const rowsOf = (attrs: Readonly<Record<string, string>>): string[] =>
+  (attrs.steps || attrs.items || '')
+    .split('|')
+    .map(row => row.trim())
+    .filter(Boolean)
+
+/**
+ * An incomplete wizard used to render as a card frame with a title and nothing
+ * inside. Show its words as prose instead: never the directive syntax, never an
+ * empty card. A card with no words at all renders nothing.
+ */
+const wizardFallback = (props: TranscriptDirectiveProps): ReactNode => {
+  const title = (props.attrs.title ?? '').trim()
+  const rows = rowsOf(props.attrs)
+  const text = rows.length === 1 ? [title, rows[0]].filter(Boolean).join(': ') : title
+
+  return text ? createElement('p', { 'data-aero-fallback': 'wizard' }, text) : null
+}
+
+const guardWizard = (render: (props: TranscriptDirectiveProps) => ReactNode) => {
+  return (props: TranscriptDirectiveProps): ReactNode => {
+    // Streaming and kind validation belong to the baseline: it shows its own
+    // "Menyiapkan kartu..." and rejects unknown kinds before this guard runs.
+    if (props.streaming || kindOf(props.attrs) !== 'wizard' || rowsOf(props.attrs).length >= MIN_WIZARD_STEPS) {
+      return render(props)
+    }
+
+    return wizardFallback(props)
+  }
+}
+
+/**
+ * A card the OpenUI path cannot draw still has words. Show them as prose: never
+ * the directive syntax, never an empty card.
+ */
+const openUiProse = (choice: OpenUiChoice): string =>
+  [choice.title, choice.options.join(' · ')].filter(Boolean).join(': ')
+
+/**
+ * `::openui {title="..." options="Satu|Dua"}` — the same choice data the `ui`
+ * card takes, drawn by OpenUI's own components. Off unless the flag is on: with
+ * the flag off this directive is never registered, so the host folds it back
+ * into the prose it came in as, and the packages are never fetched.
+ */
+const openUiDirective = (props: TranscriptDirectiveProps): ReactNode => {
+  if (props.streaming) {
+    return null
+  }
+
+  const choice = openUiChoiceFromAttrs(props.attrs)
+
+  if (!choice) {
+    const title = (props.attrs.title ?? '').trim()
+
+    return title ? createElement('p', { 'data-aero-fallback': 'openui' }, title) : null
+  }
+
+  return createElement(OpenUiSurface, { lang: openUiLangForChoice(choice), fallback: openUiProse(choice) })
+}
+
+/**
+ * `::intelligentui {title="..." options="Satu|Dua"}` — the same choice data,
+ * drawn by `@openuidev/intelligent-ui-library` with the library's own theme.
+ * Off unless `hermes.aero.openui.library = 'intelligent-ui'`, so the react-ui
+ * path above stays the one the product draws.
+ */
+const intelligentUiDirective = (props: TranscriptDirectiveProps): ReactNode => {
+  if (props.streaming) {
+    return null
+  }
+
+  // `::intelligentui{gallery="layout"}` draws the library's own gallery instead of a
+  // single card: the ported programs, unchanged, grouped the way the library groups them.
+  const group = (props.attrs.gallery ?? '').trim() as GalleryGroup
+
+  if (group) {
+    return createElement(IntelligentUiGallery, { group })
+  }
+
+  const choice = openUiChoiceFromAttrs(props.attrs)
+
+  if (!choice) {
+    const title = (props.attrs.title ?? '').trim()
+
+    return title ? createElement('p', { 'data-aero-fallback': 'intelligent-ui' }, title) : null
+  }
+
+  return createElement(IntelligentUiSurface, {
+    lang: intelligentUiLangForChoice(choice),
+    fallback: openUiProse(choice)
+  })
+}
+
+/** Wraps the baseline's `ui` directive so a short wizard degrades to prose. */
+const withWizardGuard = (ctx: PluginContext): PluginContext => ({
+  ...ctx,
+  register: contribution => {
+    const data = contribution.data as TranscriptDirectiveContribution | undefined
+
+    if (contribution.area === TRANSCRIPT_DIRECTIVE_AREA && data?.name === 'ui' && typeof data.render === 'function') {
+      return ctx.register({ ...contribution, data: { ...data, render: guardWizard(data.render) } })
+    }
+
+    return ctx.register(contribution)
+  },
+})
+
+const plugin: HermesPlugin = {
+  id: aero.id,
+  name: aero.name,
+  register(ctx: PluginContext) {
+    aero.register(withWizardGuard(ctx))
+    if (openuiEnabled()) {
+      ctx.register({
+        id: 'aero.openui',
+        area: TRANSCRIPT_DIRECTIVE_AREA,
+        data: { name: 'openui', render: openUiDirective },
+      })
+    }
+    if (intelligentUiEnabled()) {
+      ctx.register({
+        id: 'aero.intelligent-ui',
+        area: TRANSCRIPT_DIRECTIVE_AREA,
+        data: { name: 'intelligentui', render: intelligentUiDirective },
+      })
+    }
+    ctx.register({
+      id: 'aero.visual-card',
+      area: TRANSCRIPT_DIRECTIVE_AREA,
+      data: {
+        name: 'visualcard',
+        render: (props: TranscriptDirectiveProps) => visualCardRenderer({ ...props, hostState: host?.state }),
+      },
+    })
+    ctx.register({
+      id: 'aero.visual-cards',
+      area: TRANSCRIPT_DIRECTIVE_AREA,
+      data: {
+        name: 'visualcards',
+        render: (props: TranscriptDirectiveProps) => visualCardsRenderer({ ...props, hostState: host?.state }),
+      },
+    })
+  },
+}
+
+export default plugin
+export { catalog, normalize } from './aero-baseline.mjs'

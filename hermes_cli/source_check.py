@@ -57,12 +57,37 @@ def source_git_env() -> dict[str, str]:
 
 _GIT_TEXT_KW = {"text": True, "encoding": "utf-8", "errors": "replace"}
 
+# One deadline for the downgrade guard's git probes, not one timeout each (#148759, #155862).
+# The probes outlived the callers that run this check (`hermes --version` 15 s, Desktop's
+# hermes:api 30 s). What they cannot answer inside the budget stays unknown — the guard's documented
+# "a target it cannot read is never a reason to refuse" — and the caller falls through to the GitHub
+# verdict it already consults.
+_GUARD_BUDGET_SECONDS = 5.0
+_MIN_PROBE_SECONDS = 0.25  # below this a spawn is a guaranteed kill: answer "unknown" instead
 
-def _git_run(args: list[str], *, cwd: Optional[Path] = None, timeout: int = 5, text: bool = True,
+
+def _guard_probe_run(argv, *, timeout: float, cwd=None, env=None) -> Optional[subprocess.CompletedProcess]:
+    """Run one guard probe: its ``CompletedProcess``, or ``None`` for "unknown".
+
+    `bounded_probe_run`'s contract is what makes the budget mean something: a ``CompletedProcess``
+    when the child finished inside *timeout* (any exit code), ``None`` on timeout, spawn failure or
+    an unusable git, never raising. The guard reads ``None`` as unknown, its own documented "a target
+    it cannot read is never a reason to refuse". A killed probe must never look like a definite
+    "not an ancestor". Owned: a caller that exits mid-probe (Desktop kills a `--version` it gave
+    up on) takes git with it instead of leaving it walking packs under init.
+    """
+    from hermes_cli._subprocess_compat import bounded_probe_run
+
+    return bounded_probe_run(argv, timeout=timeout, cwd=cwd, env=env, owned=True)
+
+
+def _git_run(args: list[str], *, cwd: Optional[Path] = None, timeout: float = 5, text: bool = True,
              git: str = "git"):
     """Read Git state without prompts, optional index writes, or inherited targeting."""
-    from hermes_cli._subprocess_compat import windows_hide_flags
+    from hermes_cli._subprocess_compat import _git_argv0_unusable, windows_hide_flags
 
+    if _git_argv0_unusable([git], cwd=cwd):
+        return None
     kwargs: dict = {"creationflags": windows_hide_flags(), "env": source_git_env(), "stdin": subprocess.DEVNULL}
     try:
         return subprocess.run(
@@ -70,6 +95,20 @@ def _git_run(args: list[str], *, cwd: Optional[Path] = None, timeout: int = 5, t
             **(_GIT_TEXT_KW if text else {}), **kwargs, check=False)
     except Exception:
         return None
+
+
+def remote_git_run(argv: list[str], *, cwd, timeout: float) -> Optional[subprocess.CompletedProcess]:
+    """A git command that talks to a remote, or None when it timed out (spawn failure raises).
+
+    ``ls-remote`` forks ``git remote-https``. The passive update check runs it from a daemon
+    thread, so over a slow network a plain ``subprocess.run`` child outlived the CLI on ``/exit``
+    together with its helper, and a timeout killed only ``git``. Owned (``bounded_probe_run``),
+    the group dies with this process however it exits, and a timeout kills all of it.
+    """
+    from hermes_cli._subprocess_compat import bounded_probe_run
+
+    return bounded_probe_run(argv, timeout=timeout, cwd=str(cwd) if cwd is not None else None,
+                             env=source_git_env(), raise_on_spawn_failure=True, owned=True)
 
 
 def _git_stdout(args: list[str], *, cwd: Path, timeout: int = 5, git: str = "git") -> Optional[str]:
@@ -167,8 +206,11 @@ def _branch_tip(repository: str | None, branch: str, root: Path, git: str,
             failure = "api.github.com returned no commit for the branch."
         if branch == "main" and remote == "origin":
             return None, False, failure
-    result = _git_run(["ls-remote", "--exit-code", "--heads", remote, f"refs/heads/{branch}"],
-                      cwd=root, git=git, timeout=10)
+    try:
+        result = remote_git_run([git, "ls-remote", "--exit-code", "--heads", remote, f"refs/heads/{branch}"],
+                                cwd=root, timeout=10)
+    except OSError:
+        result = None
     if result is None:
         return None, False, failure or f"`git ls-remote {remote}` could not run."
     sha = result.stdout.split()[0] if result.returncode == 0 and result.stdout else None
@@ -206,7 +248,6 @@ class _Checkout:
     current_branch: Optional[str]
     origin: str
     repository: Optional[str]
-    dirty: bool
 
 
 def _read_json(path: Path):
@@ -247,14 +288,20 @@ def _installed_git(git: str) -> str:
 
 
 def _read_checkout(root: Path, git: str, embedded: Optional[str]) -> _Checkout:
+    """The checkout's identity: three git processes, paid only when the cache cannot answer.
+
+    ``git status`` is deliberately absent. Nothing reads a worktree-dirty flag from this check
+    (``hermes update`` has its own gate in ``update_cmd_git``), and on a slow filesystem the
+    untracked scan is the most expensive probe of the three: measured over 15 s on a phone, for
+    a field the version check never reports.
+    """
     # An embedded revision has no checkout to ask: it always tracks the official repository.
     head = embedded or _git_stdout(["rev-parse", "HEAD"], cwd=root, git=git)
     current_branch = None if embedded else _git_stdout(["rev-parse", "--abbrev-ref", "HEAD"], cwd=root, git=git)
     origin = "" if embedded else (_git_stdout(["remote", "get-url", "origin"], cwd=root, git=git) or "")
     match = _GITHUB_ORIGIN.fullmatch(origin)
     repository = OFFICIAL_REPOSITORY if embedded else (match[1] if match else None)
-    dirty = False if embedded else bool(_git_stdout(["status", "--porcelain"], cwd=root, git=git))
-    return _Checkout(root, git, embedded, head, current_branch, origin, repository, dirty)
+    return _Checkout(root, git, embedded, head, current_branch, origin, repository)
 
 
 def _configured_branch(desktop_config) -> Optional[str]:
@@ -267,28 +314,109 @@ def _checked_out_branch(current_branch: Optional[str], fallback: Optional[str]) 
     return current_branch if current_branch and current_branch != "HEAD" else fallback
 
 
-def _cached_status(cache_file: Path, identity: dict, now: float) -> Optional[dict]:
-    """A still-fresh supported status cached for exactly this identity, else None.
+_STAMP_TEXT_BYTES = 4096
 
+
+def _git_state_dirs(root: Path) -> Optional[tuple[Path, Path]]:
+    """``(git dir, common dir)`` for *root*, read from disk: no git process.
+
+    ``.git`` is the directory itself or a ``gitdir:`` pointer (linked worktree, submodule).
+    HEAD belongs to the worktree and lives in the git dir; refs, packed-refs and config live in
+    the common dir that ``commondir`` names.
+    """
+    dot = root / ".git"
+    try:
+        if dot.is_dir():
+            git_dir = dot
+        elif dot.is_file():
+            text = dot.read_text(encoding="utf-8-sig", errors="replace").strip()
+            if not text.startswith("gitdir:"):
+                return None
+            git_dir = Path(os.path.normpath(root / text[len("gitdir:"):].strip()))
+        else:
+            return None
+        commondir = git_dir / "commondir"
+        common_dir = (Path(os.path.normpath(git_dir / commondir.read_text(encoding="utf-8-sig", errors="replace").strip()))
+                      if commondir.is_file() else git_dir)
+    except OSError:
+        return None
+    return git_dir, common_dir
+
+
+def _checkout_stamp(root: Path, embedded: Optional[str]) -> Optional[dict]:
+    """A cheap fingerprint of the checkout's Git state: stats and small reads, never a git process.
+
+    The cache below answers only while this fingerprint is unchanged, so the local probes run
+    again when HEAD, a ref, packed-refs or the remote config actually changed. That is the real
+    reason to re-read the checkout: a TTL would either report a stale HEAD for the rest of the
+    day or keep paying for probes that cannot have learned anything. A phone-sized checkout
+    spends seconds per git process, and four of them sat inside the dashboard's 15 s dial budget.
+    """
+    if embedded:
+        return {"embedded": embedded}
+    dirs = _git_state_dirs(root)
+    if dirs is None:
+        return None
+    git_dir, common_dir = dirs
+    paths = [git_dir / "HEAD", git_dir / "config.worktree", common_dir / "packed-refs", common_dir / "config"]
+    refs = common_dir / "refs"
+    if refs.is_dir():
+        paths.extend(sorted(path for path in refs.rglob("*") if path.is_file()))
+    entries = []
+    for path in paths:
+        try:
+            stat = path.stat()
+            # The text makes a loose ref exact: a rewritten ref of the same length within one
+            # timestamp tick would otherwise look unchanged. Larger files fall back to the stat.
+            text = (path.read_text(encoding="utf-8-sig", errors="replace").strip()
+                    if stat.st_size <= _STAMP_TEXT_BYTES else "")
+        except OSError:
+            continue
+        entries.append([str(path), stat.st_mtime_ns, stat.st_size, text])
+    return {"gitDir": str(git_dir), "files": entries}
+
+
+def _cached_record(cache_file: Path, request: dict, stamp: Optional[dict], now: float) -> Optional[dict]:
+    """The still-fresh cache record for exactly this request and checkout state, else None.
+
+    A hit answers without a single git process: *request* holds the facts this call supplies
+    (root, home, channel, branch overrides) and *stamp* says whether the checkout moved since the
+    record was written. The record's own identity must agree with those facts too, so a status
+    written under another channel protocol or another branch selection is never served.
     Failures expire sooner so a transient network error does not hide updates for a day.
     """
     cached = _read_json(cache_file)
-    if not (isinstance(cached, dict) and cached.get("identity") == identity
+    identity = cached.get("identity") if isinstance(cached, dict) else None
+    if not (isinstance(cached, dict) and cached.get("request") == request and cached.get("stamp") == stamp
+            and isinstance(identity, dict)
+            and all(identity.get(key) == value for key, value in request.items() if key in identity)
             and isinstance(cached.get("status"), dict) and cached["status"].get("supported") is True):
         return None
     status = cached.get("status", {})
     ttl = _UPDATE_CHECK_FAILURE_CACHE_SECONDS if status.get("error") else _UPDATE_CHECK_CACHE_SECONDS
     ts = cached.get("ts")
-    return status if isinstance(ts, (float, int)) and 0 <= now - ts < ttl else None
+    return cached if isinstance(ts, (float, int)) and 0 <= now - ts < ttl else None
 
 
-def _write_cache(cache_file: Path, identity: dict, now: float, result: dict) -> None:
+def _cached_checkout(root: Path, git: str, embedded: Optional[str], record: dict) -> _Checkout:
+    """The checkout facts a cache hit already holds, rebuilt without reading the checkout."""
+    identity, status = record.get("identity") or {}, record.get("status") or {}
+    origin = str(identity.get("origin") or "")
+    match = _GITHUB_ORIGIN.fullmatch(origin)
+    return _Checkout(root, git, embedded, identity.get("head"), status.get("currentBranch"), origin,
+                     OFFICIAL_REPOSITORY if embedded else (match[1] if match else None))
+
+
+def _write_cache(cache_file: Path, identity: dict, request: dict, stamp: dict, now: float, result: dict) -> None:
     try:
         from utils import atomic_json_write
         cache_file.parent.mkdir(parents=True, exist_ok=True)
-        atomic_json_write(cache_file, {"identity": identity, "ts": now, "status": result})
+        atomic_json_write(cache_file, {"identity": identity, "request": request, "stamp": stamp,
+                                       "ts": now, "status": result})
     except OSError as exc:
-        logger.debug("Could not cache source check: %s", exc)
+        # A cache that cannot be written is why the next check pays the probes again: it belongs
+        # in the gateway log, not in a debug line nobody reads.
+        logger.warning("Could not cache source check: %s", exc)
 
 
 def _list_directory(directory: str, listed: dict, root_listing, listing) -> bool:
@@ -324,7 +452,7 @@ def _read_runtime_verdict(repository: str, sha: str) -> Optional[bool]:
     from queue import Empty, Queue
     from threading import Thread
 
-    from hermes_cli.update_downgrade_guard import STATE_MODULES, defines_runtime
+    from hermes_cli.update_downgrade_guard import SCHEMA_SOURCES, defines_runtime
 
     deadline = time.monotonic() + _RUNTIME_LOOKUP_SECONDS
     replies: Queue[Optional[str]] = Queue()
@@ -350,15 +478,16 @@ def _read_runtime_verdict(repository: str, sha: str) -> Optional[bool]:
         return entries if isinstance(entries, list) else None
 
     try:
-        # Only the directories STATE_MODULES names, one small listing each (a recursive listing of a
-        # release is several MiB): the root today, src/hermes_agent/ and its hermes_state/ after the move.
+        # Only the directories SCHEMA_SOURCES names, one small listing each (a recursive listing of a
+        # release is several MiB): the root today, hermes_agent/ and its hermes_state/ after the move,
+        # and the SQLite backend's folder.
         listed: dict[str, list] = {}
-        for directory in dict.fromkeys(pattern.rpartition("/")[0] for pattern in STATE_MODULES):
+        for directory in dict.fromkeys(pattern.rpartition("/")[0] for pattern in SCHEMA_SOURCES):
             if not _list_directory(directory, listed, lambda: listing(sha), listing):
                 return None
         paths = [f"{prefix}/{e['path']}".lstrip("/") for prefix, entries in listed.items() for e in entries
                  if isinstance(e, dict) and e.get("type") == "blob" and isinstance(e.get("path"), str)]
-        paths = [path for path in paths if any(fnmatchcase(path, p) for p in STATE_MODULES)]
+        paths = [path for path in paths if any(fnmatchcase(path, p) for p in SCHEMA_SOURCES)]
         if not paths:
             return None  # not a recognised Hermes tree: no claim either way
         urls = iter(f"https://raw.githubusercontent.com/{repository}/{sha}/{quote(path)}" for path in paths)
@@ -412,14 +541,46 @@ def _update_refuses(co: _Checkout, target: str, home: Path) -> bool:
         return False
     from hermes_cli.update_downgrade_guard import would_refuse
 
+    # The budget covers git only: it starts on the first probe, not before would_refuse's ledger
+    # scan, which opens session stores and can take seconds on a large home.
+    deadline: Optional[float] = None
+
+    def run(args: list[str]) -> Optional[subprocess.CompletedProcess]:
+        nonlocal deadline
+        now = time.monotonic()
+        if deadline is None:
+            deadline = now + _GUARD_BUDGET_SECONDS
+        remaining = deadline - now
+        if remaining < _MIN_PROBE_SECONDS:
+            return None  # unknown: spawning git would only be killed
+        # bounded_probe_run, not subprocess.run: on Windows `run()`'s post-timeout cleanup calls an
+        # unbounded communicate(), and a descendant git.exe holding the captured handles keeps the
+        # pipes open — measured 10.1 s of wall time for a 2 s timeout. The guard's budget only means
+        # something if the kill is bounded too.
+        return _guard_probe_run([co.git, *args], timeout=remaining, cwd=co.root, env=source_git_env())
+
     def git(*args: str) -> int:
-        result = _git_run(list(args), cwd=co.root, git=co.git, text=False, timeout=20)
+        result = run(list(args))
         return -1 if result is None else result.returncode
 
     def remote(sha: str) -> Optional[bool]:
         return _github_predates_runtime(co.repository or OFFICIAL_REPOSITORY, sha,
                                         home / "source-checks" / "release-runtime.json")
-    return would_refuse(co.root, target, home, git=git, remote=remote)
+    return would_refuse(co.root, target, home, git=git, remote=remote, read=lambda args: _stdout(run(args)))
+
+
+def _stdout(result: Optional[subprocess.CompletedProcess]) -> Optional[str]:
+    return result.stdout if result is not None and result.returncode == 0 else None
+
+
+def _commit_is_local(co: _Checkout, sha: str) -> bool:
+    """Whether ``sha``'s commit is in this clone, asked without the promisor walk a lookup of a
+    missing commit costs a partial clone (see ``local_presence``). Ancestry probes ask this first."""
+    from hermes_cli.update_downgrade_guard import local_presence
+
+    def read(args: list[str]) -> Optional[str]:
+        return _stdout(_guard_probe_run([co.git, *args], timeout=5, cwd=co.root, env=source_git_env()))
+    return not co.embedded and local_presence(read, sha, ()) != "absent"
 
 
 def _hold_refused_release(result: dict, co: _Checkout, home: Path) -> None:
@@ -450,12 +611,14 @@ def _resolve_channel(result: dict, channel: str, co: _Checkout, *, forward_only:
         result.update(channel=channel, targetSha=target, updateAvailable=co.head != target,
                       behind=0 if co.head == target else UPDATE_AVAILABLE_NO_COUNT,
                       sourceVersion=source_target.version, buildId=source_target.build_id)
-        # Forward-only pins the target to this checkout's own HEAD, newer than the release.
-        # Always present: Desktop names the release only on an explicit False.
-        result["aheadOfRelease"] = bool(getattr(source_target, "ahead", False))
+        # Forward-only pins the target to this checkout's own HEAD, newer than the release or of an
+        # unknown relation to it. Always present: Desktop names the release only on an explicit
+        # False and calls the checkout ahead only on True; a pin nobody proved is None.
+        proven = bool(getattr(source_target, "ahead_proven", False))
+        result["aheadOfRelease"] = (proven or None) if getattr(source_target, "ahead", False) else False
         # A release HEAD already contains moves the checkout back: Desktop names it a rollback,
         # not a new update. Local ancestry only; an unknown relation stays an update.
-        result["rollback"] = bool(co.head and co.head != target and not co.embedded and _git_ok(
+        result["rollback"] = bool(co.head and co.head != target and _commit_is_local(co, target) and _git_ok(
             ["merge-base", "--is-ancestor", target, co.head], cwd=co.root, git=co.git))
         if source_target.retired:
             result["retirement"] = {"destination": source_target.channel, "sourceOnly": True}
@@ -504,7 +667,7 @@ def _unhealable_reason(co: _Checkout, branch: str) -> Optional[str]:
 
 def _behind_count(co: _Checkout, target: str) -> tuple[int, list[dict]]:
     """``(behind, commits)`` for ``target``: local ancestry first, then the GitHub compare API."""
-    if co.head == target or (not co.embedded and _git_ok(
+    if co.head == target or (_commit_is_local(co, target) and _git_ok(
             ["merge-base", "--is-ancestor", target, co.head], cwd=co.root, git=co.git)):
         return 0, []
     if co.repository:
@@ -555,42 +718,66 @@ def check_for_updates(*, install_root: Path | None = None, home: Path | None = N
     """
     from hermes_cli.config import get_project_root, require_readable_config_before_write
     from hermes_cli.steward import read_install_stamp
-    from hermes_cli.update_channel import channel_record, install_id, resolve_update_channel, rides_default_channel
+    from hermes_cli.update_channel import (
+        channel_config_path,
+        channel_record,
+        install_id,
+        read_channel_config,
+        resolve_update_channel,
+        rides_default_channel,
+    )
     from hermes_cli.release_channels import validate_name
 
     embedded = (os.environ.get("HERMES_REVISION") or None) if install_root is None else None
     root = Path(install_root if install_root is not None else get_project_root()).resolve()
-    home = Path(home if home is not None else get_hermes_home()).resolve()
+    raw_home = Path(home if home is not None else get_hermes_home())
+    root_cfg_path = channel_config_path(raw_home)
+    home = raw_home.resolve()
     result = {"supported": False, "hermesRoot": str(root), "behind": None, "commits": []}
     unsupported = _unsupported_reason(read_install_stamp(root), root,
                                       explicit_root=install_root is not None, embedded=embedded)
     if unsupported:
         return {**result, **unsupported}
-    config = require_readable_config_before_write(home / "config.yaml")
-    if passive and (config.get("updates") or {}).get("check") is False:
-        return {**result, "reason": "disabled"}
-    channel = resolve_update_channel(config, root) if channel is None else validate_name(channel)
-    forward_only = rides_default_channel(channel_record(config, root), channel, root)
-    co = _read_checkout(root, _installed_git(git), embedded)
+    profile_config: dict | None = None
+    if passive:
+        profile_config = require_readable_config_before_write(home / "config.yaml")
+        if (profile_config.get("updates") or {}).get("check") is False:
+            return {**result, "reason": "disabled"}
+    if profile_config is not None and home == root_cfg_path.parent.resolve():
+        channel_config = profile_config
+    else:
+        channel_config = read_channel_config(raw_home)
+    channel = resolve_update_channel(channel_config, root) if channel is None else validate_name(channel)
+    forward_only = rides_default_channel(channel_record(channel_config, root), channel, root)
+    git = _installed_git(git)
     desktop_config = _read_json(branch_config_path) if branch_config_path else None
     configured_branch = _configured_branch(desktop_config)
+    cache_file = Path(cache_path) if cache_path is not None else home / "source-checks" / f"{install_id(root)}.json"
+    now = time.time()
+    # Answer from the cache BEFORE reading the checkout: the fingerprint proves the cached HEAD is
+    # still this checkout's HEAD, so the probes below run only when HEAD or a ref really moved.
+    # Reading the checkout first made every cached check pay for three git processes, measured
+    # 8 s on a phone inside the dashboard's 15 s WebSocket dial budget, which then failed.
+    request = {"root": str(root), "home": str(home), "requestedBranch": branch, "configuredBranch": configured_branch,
+               "channel": channel, "embedded": embedded, "branchOverride": branch is not None,
+               "channelProtocol": 4, "forwardOnly": forward_only}
+    stamp = _checkout_stamp(root, embedded)
+    record = None if force or stamp is None else _cached_record(cache_file, request, stamp, now)
+    if record is not None:
+        cached = dict(record["status"])
+        if cached.get("channel"):
+            _hold_refused_release(cached, _cached_checkout(root, git, embedded, record), home)
+        return cached
+    co = _read_checkout(root, git, embedded)
     selected_branch = branch or configured_branch or _checked_out_branch(co.current_branch, "main")
-    result.update(supported=True, currentSha=co.head, currentBranch=co.current_branch, dirty=co.dirty)
+    result.update(supported=True, currentSha=co.head, currentBranch=co.current_branch)
     if channel != "main":
         result["channel"] = channel
     else:
         result["branch"] = selected_branch
     identity = {"root": str(root), "home": str(home), "head": co.head, "origin": co.origin, "branch": selected_branch,
-                "channel": channel, "embedded": embedded, "branchOverride": branch is not None, "channelProtocol": 3,
+                "channel": channel, "embedded": embedded, "branchOverride": branch is not None, "channelProtocol": 4,
                 "forwardOnly": forward_only}
-    cache_file = Path(cache_path) if cache_path is not None else home / "source-checks" / f"{install_id(root)}.json"
-    now = time.time()
-    cached = None if force else _cached_status(cache_file, identity, now)
-    if cached is not None:
-        cached = {**cached, "dirty": co.dirty, "currentBranch": co.current_branch}
-        if cached.get("channel"):
-            _hold_refused_release(cached, co, home)
-        return cached
     result["fetchedAt"] = int(now * 1000)
     source_target = None
     if not _is_full_sha(co.head):
@@ -605,13 +792,39 @@ def check_for_updates(*, install_root: Path | None = None, home: Path | None = N
         heal = branch_config_path and not branch and configured_branch == selected_branch
         _check_branch(result, co, selected_branch,
                       heal=(branch_config_path, desktop_config) if heal else None)
-    _write_cache(cache_file, identity, now, result)
+    _write_cache(cache_file, identity, request, stamp, now, result)
     if result.get("channel"):
         _hold_refused_release(result, co, home)
     return result
 
 
+def _load_home_dotenv(home: Path) -> None:
+    """Load *home*'s ``.env`` into this probe process before the credential ladder reads it.
+
+    This entry point is the Desktop's update probe: a bare interpreter that never imports
+    ``hermes_cli.main`` (whose import loads the dotenv) and inherits the Electron
+    environment, which carries no ``GITHUB_TOKEN``. Without the load the check ran on the
+    anonymous 60/hour quota and failed with 403s while the token sat in ``.env`` (#139087).
+    A load that fails keeps the anonymous check: the probe must still report a status.
+    External secret sources stay off: a slow password-manager helper must not stall a
+    background update check that only needs the home ``.env``.
+    """
+    from hermes_cli.env_loader import load_hermes_dotenv
+
+    try:
+        load_hermes_dotenv(hermes_home=home, load_external_secrets=False)
+    except Exception:
+        logger.debug("home dotenv unavailable to the update probe", exc_info=True)
+
+
 def main() -> None:
+    # Desktop runs this by path when the install has no launcher, so no entry point applied
+    # hermes_bootstrap's switch: without it, Windows looks for the bare ``git`` in the checkout
+    # before PATH. Set only the switch; the bootstrap's launch work does not belong in a passive check.
+    from hermes_platform.host.facts import os_family
+
+    if os_family() == "win32":
+        os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")
     import argparse
     import contextlib
     import sys
@@ -629,11 +842,12 @@ def main() -> None:
                         help="Persist this install's channel (the Desktop selector), then report as usual.")
     args = parser.parse_args()
     with contextlib.redirect_stdout(sys.stderr):
+        _load_home_dotenv(args.home)
         if args.set_channel:
             from hermes_constants import set_hermes_home_override
             from hermes_cli.update_channel import set_install_channel
 
-            # The record belongs in the --home profile's config.yaml, as the check reads it.
+            # The record belongs in the root config.yaml of --home's Hermes root, as the check reads it.
             set_hermes_home_override(args.home)
             set_install_channel(args.set_channel, args.install_root)
             args.force = True

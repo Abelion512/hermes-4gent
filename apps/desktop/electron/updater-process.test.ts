@@ -132,6 +132,34 @@ test('spawnUpdaterProcess preserves updater options off Windows', () => {
   assert.deepEqual(capturedOptions, { detached: true, stdio: 'ignore' })
 })
 
+test('spawnUpdaterProcess starts a POSIX updater inside its own user scope, setsid alone without one (#129366)', () => {
+  const calls: Array<{ args: string[]; command: string }> = []
+
+  const spawnProcess = (command: string, args: string[]) => {
+    calls.push({ args, command })
+
+    return { pid: 7, unref: () => {} }
+  }
+
+  const scope = ['/usr/bin/systemd-run', '--user', '--scope', '--quiet', '--collect', '--unit', 'u.scope', '--']
+
+  spawnUpdaterProcess('/bin/bash', ['posix.sh', '--desktop-pid', '1'], { detached: true, stdio: 'ignore' }, {
+    isWindows: false,
+    spawnProcess,
+    userScopePrefix: () => scope
+  })
+  spawnUpdaterProcess('/bin/bash', ['posix.sh'], { detached: true, stdio: 'ignore' }, {
+    isWindows: false,
+    spawnProcess,
+    userScopePrefix: () => null
+  })
+
+  assert.deepEqual(calls, [
+    { command: '/usr/bin/systemd-run', args: [...scope.slice(1), '/bin/bash', 'posix.sh', '--desktop-pid', '1'] },
+    { command: '/bin/bash', args: ['posix.sh'] }
+  ])
+})
+
 test('resolveStagedUpdaterBinary hands Windows the staged installer it finds', () => {
   const home = 'C:\\Users\\hermes\\AppData\\Local\\hermes'
   const staged = path.join(home, 'hermes-setup.exe')
@@ -558,3 +586,26 @@ async function writeLauncher(dir: string, body: string): Promise<string> {
 
   return file
 }
+
+test.skipIf(process.platform === 'win32')(
+  'the ticket-minting launcher probe honours HERMES_PROBE_TIMEOUT_MS',
+  async (): Promise<void> => {
+    // The ticket path and the usability path must share one budget knob: a
+    // stalled machine must not time out ticket minting (which forgets the
+    // canonical endpoint) while the runtime probe itself still succeeds.
+    const dir: string = await realpathMkdtemp('launcher-budget-')
+    const launcher: string = await writeLauncher(dir, 'sleep 30')
+    vi.stubEnv('HERMES_PROBE_TIMEOUT_MS', '300')
+
+    try {
+      const started: number = Date.now()
+      assert.equal(launcherInstallDirectory(launcher), null)
+      assert.ok(
+        Date.now() - started < 5_000,
+        'the ticket probe must honour the configured budget instead of a hardcoded one'
+      )
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  }
+)

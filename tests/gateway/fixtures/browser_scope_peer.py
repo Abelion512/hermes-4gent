@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 import threading
 import traceback
+from gated_mode import require_gated_mode
 
 
 class _Cdp(BaseHTTPRequestHandler):
@@ -24,10 +25,9 @@ async def probe():
     from gateway.run import GatewayRunner
     from gateway.session_authority import initialize_session_authority
     from gateway.run_api import start_gateway_api, stop_gateway_api
-    from hermes_cli import web_server
     from hermes_cli.dashboard_auth.ws_tickets import mint_ticket
     from tests.gateway.fixtures.local_recovery_probe import rpc
-    import tools.browser_session_lifecycle as lifecycle
+    import browser.session_lifecycle as lifecycle
     from websockets.asyncio.client import connect
 
     home = Path(os.environ['HERMES_HOME'])
@@ -35,7 +35,7 @@ async def probe():
     runner = GatewayRunner()
     await initialize_session_authority(runner, profile_id=str(home), instance_id='browser-scope')
     api = await start_gateway_api(runner)
-    web_server.app.state.auth_required = True
+    require_gated_mode(api)
     reaps = []
     lifecycle.cleanup_profile_browsers = reaps.append  # only this profile's browsers are closed here
     lifecycle.cleanup_all_browsers = lambda: reaps.append('ALL')  # every profile's would be
@@ -45,7 +45,7 @@ async def probe():
     (bee / 'config.yaml').write_text('browser:\n  cdp_url: ws://bee.invalid/devtools/browser/PROFILE-B\n')
     from gateway.run import _profile_runtime_scope
     from hermes_constants import hermes_home_key
-    from tools import browser_session_cdp
+    from browser import session_cdp as browser_session_cdp
 
     def resolved(profile):
         with _profile_runtime_scope(profile, hydrate_secrets=False):

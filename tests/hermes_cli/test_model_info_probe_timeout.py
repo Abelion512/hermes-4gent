@@ -11,6 +11,27 @@ from __future__ import annotations
 
 import time
 
+import pytest
+
+from tests.waiting import wait_until
+
+
+@pytest.fixture(autouse=True)
+def _fresh_model_info_cache():
+    """model info caches one context length per (provider, model, base_url) and answers 0 for an
+    unknown one for a minute: without a clean cache the next test reads the previous test's answer
+    and never probes."""
+    from hermes_cli.web_routers import models as router
+
+    def clear():
+        with router._model_info_cache_lock:
+            router._model_info_cache.clear()
+            router._model_info_inflight.clear()
+
+    clear()
+    yield
+    clear()
+
 
 def _config(model: str, provider: str, base_url: str) -> dict:
     return {"model": {"default": model, "provider": provider, "base_url": base_url}}
@@ -60,8 +81,57 @@ def test_model_info_surfaces_the_context_value_when_the_probe_is_fast(monkeypatc
 
     monkeypatch.setattr(metadata, "get_model_context_length", _fast_probe)
 
+    # model info answers from its cache and fills it from a background probe: wait until
+    # the probed value lands instead of expecting the first call to have waited for it.
+    wait_until(lambda: router.get_model_info()["auto_context_length"],
+               timeout=10.0, what="model-info probe lands")
     info = router.get_model_info()
 
     assert info["model"] == "some-model"
     assert info["auto_context_length"] == 131072
     assert info["effective_context_length"] == 131072
+
+
+def test_model_info_bounds_the_endpoint_key_lookup_behind_a_held_auth_lock(monkeypatch):
+    """Resolving the probe key loads the endpoint's credential pool, which persists config-seeded rows
+    to auth.json and waits for its lock (an OAuth refresh holds it across a network call). That wait
+    is inside the route's budget, not in front of it."""
+    import threading
+
+    from hermes_cli.auth import _auth_store_lock
+    from hermes_cli.config import save_config
+    from hermes_cli.web_routers import models as router
+
+    base = "http://127.0.0.1:47970/v1"
+    save_config({"model": {"default": "qwen-lab", "provider": "custom", "base_url": base},
+                 "providers": {"lab": {"base_url": base, "api_key": "entry-key-1234"}}})
+    monkeypatch.setattr(router, "_MODEL_INFO_PROBE_BUDGET_S", 0.3)
+    monkeypatch.setattr("agent.model_metadata.get_model_context_length", lambda **kwargs: 131072)
+    held, release = threading.Event(), threading.Event()
+
+    def hold():
+        with _auth_store_lock():
+            held.set()
+            release.wait(5)
+
+    holder = threading.Thread(target=hold, daemon=True)
+    holder.start()
+    assert held.wait(5)
+    try:
+        started = time.monotonic()
+        info = router.get_model_info()
+        elapsed = time.monotonic() - started
+    finally:
+        release.set()
+        holder.join(5)
+    assert info["auto_context_length"] == 0
+    assert elapsed < 1.0
+
+
+def test_model_info_backend_budget_stays_below_the_desktop_request_deadline():
+    """The Desktop app waits 10 s for /api/model/info (apps/desktop/src/api/models.ts,
+    MODEL_INFO_REQUEST_TIMEOUT_MS). The backend's probe budget must stay strictly
+    below it so the backend's fallback answer always arrives before the client gives up."""
+    from hermes_cli.web_routers import models as router
+
+    assert 0 < router._MODEL_INFO_PROBE_BUDGET_S < 10.0

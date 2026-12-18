@@ -23,7 +23,7 @@ class LeaseHolder(WireEnum):
 
 
 class DisplayLease(Result):
-    """``tools/bot_desktop/lease.py::Lease`` as clients may see it: the holder's viewer id is a
+    """``bots/desktop/lease.py::Lease`` as clients may see it: the holder's viewer id is a
     capability and never leaves the gateway; ``viewer_hash`` lets the holder recognise itself."""
 
     holder: LeaseHolder
@@ -43,7 +43,7 @@ class DisplayImageSwitch(Result):
 
 
 class DisplayStatus(Result):
-    """``tools/bot_desktop/runtime.py::DesktopStatus`` plus the lease and the profile it speaks for."""
+    """``bots/desktop/runtime.py::DesktopStatus`` plus the lease and the profile it speaks for."""
 
     profile: str
     supported: bool
@@ -155,6 +155,19 @@ class DisplayLeaseReleaseParams(ProfileParams):
 
 method("display.lease.release", params=DisplayLeaseReleaseParams, result=DisplayLeaseResult,
        doc="Hand back. Without a viewer id the release is refused while a human holds unless force.")
+
+
+class DisplayClipboardReadParams(ProfileParams):
+    viewer_id: str
+
+
+class DisplayClipboardReadResult(Result):
+    text: str | None = None
+    reason: str | None = None  # why text is null: empty | too_large | unavailable | not_running
+
+
+method("display.clipboard.read", params=DisplayClipboardReadParams, result=DisplayClipboardReadResult,
+       doc="Copy out: the screen's X CLIPBOARD text, only for the viewer that holds the lease.")
 
 
 # ── server → client ───────────────────────────────────────────────────────────────────────────

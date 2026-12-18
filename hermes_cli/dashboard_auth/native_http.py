@@ -64,7 +64,8 @@ async def _check_profile_scope(request, profile_id):
     # including repeated query keys, rather than normalizing away a disagreement.
     path = request.url.path.rstrip('/')
     current = not path.startswith(('/api/profiles/', '/api/cron/jobs', '/api/sessions',
-                                   '/api/fs/download', '/api/fs/read-data-url'))
+                                   '/api/fs/download', '/api/fs/read-data-url', '/api/fs/stat',
+                                   '/api/fs/rename'))
     for value in request.query_params.getlist('profile'):
         _own_profile(value, profile_id, current=current)
     content_type = request.headers.get('content-type', '').split(';', 1)[0].strip().lower()
@@ -197,7 +198,8 @@ def _native_store(conn, tickets):
     authorities = all_authorities(runner)
     store = getattr(runner, 'session_ticket_store', None)
     peer = conn.scope.get('hermes.gateway_socket_peer')
-    if (len(tickets) != 1 or 'origin' in conn.headers or not peer
+    if (conn.scope.get('hermes.native_disabled')
+            or len(tickets) != 1 or 'origin' in conn.headers or not peer
             or peer[0] not in {'127.0.0.1', '::1'}
             or descriptor.get('state') != 'ready'
             # A restart's after-turn wait still serves the reads that open a parked prompt (#139041).

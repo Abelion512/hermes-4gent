@@ -151,6 +151,15 @@ def _packaged_desktop_current_for_head(desktop_dir: Path, project_root: Path) ->
     return not _desktop_build_needed(desktop_dir, project_root, source_mode=False)
 
 
+def _desktop_build_needed_unless_parked(desktop_dir: Path, project_root: Path, *, source_mode: bool) -> bool:
+    """``_desktop_build_needed`` for a launch holding the build lock, after first installing (or,
+    while the app still runs, keeping) an update parked for a running Desktop."""
+    from hermes_cli.main_desktop_pending import settle_pending_desktop_update
+    if not source_mode and settle_pending_desktop_update(desktop_dir, project_root):
+        return False
+    return _desktop_build_needed(desktop_dir, project_root, source_mode=source_mode)
+
+
 def _desktop_packaged_executable(desktop_dir: Path) -> Optional[Path]:
     """Return the current platform's unpacked Electron app executable."""
     return _desktop_packaged_executable_in(desktop_dir / "release")
@@ -507,20 +516,13 @@ def _desktop_ancestor_in(desktop_dir: Path) -> Optional[int]:
     return None
 
 
-def _stop_desktop_processes_locking_build(desktop_dir: Path, *, also_posix: bool = False) -> list[int]:
-    """Terminate a running desktop app whose exe lives INSIDE this build's ``release`` tree.
-
-    Windows needs it everywhere: the exe lock makes the pack die with ``Access is denied``.
-    POSIX can rename a running app's files away, so the pack itself needs no stop — but a
-    renderer left alive through the stage-and-swap promotion keeps fetching its OLD hashed
-    chunks by path after the swap and dies on the next lazy import (#109643), so the swap
-    point passes ``also_posix=True``. Never raises; returns the PIDs asked to stop."""
-    if sys.platform != "win32" and not also_posix:
-        return []
+def _desktop_processes_from_build(desktop_dir: Path) -> list:
+    """Running processes whose exe lives INSIDE this build's ``release`` tree, sparing the
+    Desktop that drives this process and its helpers (see below). Never raises."""
     try:
         import psutil
         release_dir = (desktop_dir / "release").resolve()
-    except Exception:
+    except Exception:  # health: allow BLE001 -- moved from _stop_desktop_processes_locking_build: a scan never fails an update
         return []
     if not release_dir.is_dir():
         return []
@@ -547,7 +549,7 @@ def _stop_desktop_processes_locking_build(desktop_dir: Path, *, also_posix: bool
     spared: set[int] = set()
     try:
         ancestors = list(psutil.Process(me).parents())
-    except Exception:
+    except Exception:  # health: allow BLE001 -- moved from _stop_desktop_processes_locking_build: a scan never fails an update
         ancestors = []
     for parent in ancestors:
         spared.add(parent.pid)
@@ -560,7 +562,7 @@ def _stop_desktop_processes_locking_build(desktop_dir: Path, *, also_posix: bool
     victims = []
     try:
         proc_iter = psutil.process_iter(["pid", "exe"])
-    except Exception:
+    except Exception:  # health: allow BLE001 -- moved from _stop_desktop_processes_locking_build: a scan never fails an update
         return []
     for proc in proc_iter:
         try:
@@ -570,11 +572,25 @@ def _stop_desktop_processes_locking_build(desktop_dir: Path, *, also_posix: bool
             if not exe or pid is None or pid == me or pid in spared:
                 continue
             exe_path = Path(exe).resolve()
-        except Exception:
+        except Exception:  # health: allow BLE001 -- moved from _stop_desktop_processes_locking_build: a scan never fails an update
             continue
         if release_dir in exe_path.parents:
             victims.append(proc)
+    return victims
 
+
+def _stop_desktop_processes_locking_build(desktop_dir: Path, *, also_posix: bool = False) -> list[int]:
+    """Terminate a running desktop app whose exe lives INSIDE this build's ``release`` tree.
+
+    Windows needs it everywhere: the exe lock makes the pack die with ``Access is denied``.
+    POSIX can rename a running app's files away, so the pack itself needs no stop — but a
+    renderer left alive through the stage-and-swap promotion keeps fetching its OLD hashed
+    chunks by path after the swap and dies on the next lazy import (#109643), so the swap
+    point passes ``also_posix=True``; a POSIX update parks its build instead of reaching it
+    while a Desktop runs (main_desktop_pending). Never raises; returns the PIDs asked to stop."""
+    if sys.platform != "win32" and not also_posix:
+        return []
+    victims = _desktop_processes_from_build(desktop_dir)
     stopped: list[int] = []
     for proc in victims:
         try:
@@ -585,6 +601,7 @@ def _stop_desktop_processes_locking_build(desktop_dir: Path, *, also_posix: bool
     if stopped:
         # Wait for the handles (and thus the file locks) to actually release.
         with contextlib.suppress(Exception):
+            import psutil
             _, alive = psutil.wait_procs(victims, timeout=5)
             killed = []
             for proc in alive:
@@ -1173,7 +1190,7 @@ def _desktop_linux_needs_no_sandbox() -> bool:
     """True when Electron should run ``--no-sandbox``: Ubuntu 23.10+ ``apparmor_restrict_unprivileged_userns``
     breaks the userns sandbox without a root-owned 4755 helper. Deliberately NOT True for root —
     Electron as root without a sandbox must stay an explicit choice."""
-    if os.environ.get("ELECTRON_DISABLE_SANDBOX", 0) == "1":
+    if os.environ.get("ELECTRON_DISABLE_SANDBOX") == "1":
         return True
 
     if sys.platform != "linux":
@@ -1407,8 +1424,9 @@ def _register_linux_desktop_entry(defer: bool = False):
 def _promote_staged_desktop_app(
     desktop_dir: Path, staging_dir: Path, *,
     integrity_check: Optional[Callable[[Path], Optional[str]]] = None,
-) -> Path:
-    """Sign and verify before swapping; the default integrity check is Windows PE validation."""
+) -> Optional[Path]:
+    """Sign and verify before swapping; the default integrity check is Windows PE validation.
+    None when a running POSIX Desktop made the swap wait for its quit (main_desktop_pending)."""
     staged_executable = _desktop_packaged_executable_in(staging_dir)
     # Locally-built apps are ad-hoc signed; make them relaunchable after an
     # in-place self-update. Signs the STAGED bundle so the live app is never
@@ -1439,6 +1457,9 @@ def _promote_staged_desktop_app(
             print(f"✗ The built {staged_executable.name} failed its integrity check: {error}\n"
                   f"    at: {staged_executable}")
         raise RuntimeError(f"Desktop build produced no launchable app. {_PREVIOUS_APP_KEPT}")
+    from hermes_cli.main_desktop_pending import defer_promotion_while_desktop_runs
+    if defer_promotion_while_desktop_runs(desktop_dir, staging_dir):
+        return None
     held_by: list = []
     packaged_executable = _swap_staged_desktop_app(desktop_dir, staging_dir, held_by=held_by)
     if packaged_executable is None and held_by:
@@ -1763,7 +1784,7 @@ def cmd_gui(args: argparse.Namespace):
             sys.exit(2)
 
     needs_build = not skip_build and (
-        force_build or _desktop_build_needed(desktop_dir, PROJECT_ROOT, source_mode=source_mode)
+        force_build or _desktop_build_needed_unless_parked(desktop_dir, PROJECT_ROOT, source_mode=source_mode)
     )
     pnpm = None
     try:
@@ -1777,7 +1798,7 @@ def cmd_gui(args: argparse.Namespace):
             )
         elif needs_build:
             prepare_source_dependencies(PROJECT_ROOT, ("ui-tui", "web", "apps/desktop"), env=build_env,
-                                        explicit=force_build or getattr(args, "build_only", False))
+                                        explicit=force_build or getattr(args, "build_only", False), reinstall=force_build)
             built = build_prepared_desktop(desktop_dir, source_mode=source_mode, pnpm=pnpm, env=build_env)
             if not source_mode:
                 # None only when the build was skipped under its own Desktop: reopen the app it kept.
@@ -1872,34 +1893,12 @@ def cmd_gui(args: argparse.Namespace):
         # macOS/Linux keep the foreground run below: those launches are
         # expected to stay attached to the terminal, and the desktop_console
         # drain is a Windows-only concern.
-        from hermes_cli._subprocess_compat import (
-            windows_detach_flags,
-            windows_detach_flags_without_breakaway,
-        )
+        from hermes_cli._subprocess_compat import popen_detached
 
-        popen_kwargs = dict(
-            cwd=desktop_dir,
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            close_fds=True,
-        )
-        try:
-            subprocess.Popen(launch_command, creationflags=windows_detach_flags(), **popen_kwargs)
-        except OSError as exc:
-            # Only recover from a denied job breakaway (the parent's job object
-            # lacks JOB_OBJECT_LIMIT_BREAKAWAY_OK), which surfaces as
-            # ERROR_ACCESS_DENIED (winerror == 5). Re-raise every other spawn
-            # failure (bad argv/env, missing exe) so it stays a clear, single
-            # error instead of being masked by a doomed second attempt.
-            if getattr(exc, "winerror", None) != 5:
-                raise
-            subprocess.Popen(
-                launch_command,
-                creationflags=windows_detach_flags_without_breakaway(),
-                **popen_kwargs,
-            )
+        # A job that forbids breakaway is retried without it; any other refusal propagates.
+        # detached-spawn: ok — the Desktop launch outlives the shell that started it
+        popen_detached(launch_command, cwd=desktop_dir, env=env, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
         if deferred_entry is not None:
             deferred_entry.finish()
         desktop_launch_notice("✓ Hermes Desktop launched in a detached window; you can close this shell.")
@@ -1975,14 +1974,26 @@ def _launch_bundled_desktop(
         sys.exit(1)
 
     if layout.launcher is None:
+        if layout.problem:
+            print(f"✗ Cannot start Hermes Desktop: {layout.problem}.")
+            print("  Launch the Hermes AppImage directly, or reinstall Hermes from the website.")
+            sys.exit(1)
         print(f"✗ Found no Hermes Desktop launcher in {layout.app_root}.")
         print("  The install is damaged — reinstall Hermes from the website.")
         sys.exit(1)
 
-    launch_command = _packaged_desktop_launch_command(layout.launcher)
+    # An AppImage is started exactly as a double-click would start it: its own
+    # runtime mounts the image and its sandbox helper lives inside that mount,
+    # so the unpacked-tree sandbox fixup has nothing beside the file to check.
+    if layout.appimage:
+        launch_command = [str(layout.launcher)]
+    else:
+        launch_command = _packaged_desktop_launch_command(layout.launcher)
     launch_command.extend(electron_flags)
     launch_command.extend(_explicit_profile_args())
-    pid = launch_detached(launch_command, env=env, cwd=layout.app_root)
+    # An AppImage runs from beside its own file, never from the shared store.
+    launch_cwd = layout.launcher.parent if layout.appimage else layout.app_root
+    pid = launch_detached(launch_command, env=env, cwd=launch_cwd)
     print(f"→ Launched Hermes Desktop: {' '.join(launch_command)} (pid {pid})")
     sys.exit(0)
 

@@ -178,12 +178,14 @@ def _branch_head_suffix(git_cmd=None, cwd=None) -> str:
 def _assess_parked_branch_switch(git_cmd: list[str], cwd: Path, current_branch: str, target_branch: str) -> tuple[bool, str]:
     """Decide whether a parked feature branch may be auto-switched back to the update target.
 
-    - (True, "") — tree clean and every parked commit is in ``origin/<target>`` (no ``git cherry +``).
-    - (True, "unmerged:<n>") — tree clean but commits not in target; switching is safe (checkout keeps
+    - (True, "") — tracked tree clean and every parked commit is in ``origin/<target>`` (no ``git cherry +``).
+    - (True, "unmerged:<n>") — tracked tree clean but commits not in target; switching is safe (checkout keeps
       committed work) but caller must print a LOUD notice. Non-interactive callers (desktop, gateway
       /update, cron) can't resolve a skip, so a clean checkout must reach target.
-    - (False, "disabled"|"dirty"|"unverifiable") — caller must NOT touch the branch. Dirty is the
-      genuinely unsafe case: uncommitted work riding an autostash across branches.
+    - (False, "disabled"|"dirty"|"unverifiable") — caller must NOT touch the branch. Dirty means
+      tracked uncommitted work riding an autostash across branches. Untracked files alone do NOT
+      block: the later stash scan leaves non-colliding files in place and stashes colliding ones,
+      exactly as it already does when the checkout is on the target branch.
     A config read failure must not disable the safety checks: fall through with the default."""
     from hermes_cli.update_cmd_git import _git_run
     try:
@@ -193,10 +195,18 @@ def _assess_parked_branch_switch(git_cmd: list[str], cwd: Path, current_branch: 
             return False, "disabled"
     except Exception as exc:
         logger.debug("Could not read updates.auto_switch_parked_branch: %s", exc)
-    status = _git_run(git_cmd, ["status", "--porcelain"], cwd)
-    if status.returncode != 0:
+    # Only tracked changes block the switch. Untracked files alone do not
+    # (explicit mode also defeats a user ``status.showUntrackedFiles`` config):
+    # the stash scan that follows leaves non-colliding files in place and
+    # stashes colliding ones, exactly as on the target branch.
+    # Fork exception: their scan is unscoped (untracked_targets=() in
+    # _prepare_checkout_for_update, because the upstream-sync ref is fetched only
+    # later), so on a fork every untracked file rides the autostash.
+    tracked = _git_run(
+        git_cmd, ["status", "--porcelain", "--untracked-files=no"], cwd)
+    if tracked.returncode != 0:
         return False, "unverifiable"
-    if status.stdout.strip():
+    if tracked.stdout.strip():
         return False, "dirty"
     # Count parked-only commits from the commit graph first: rev-list needs no trees,
     # so a treeless (tree:0) partial clone answers from local objects. `git cherry`'s
@@ -463,7 +473,7 @@ def _sync_with_upstream_if_needed(git_cmd: list[str], cwd: Path, *, assume_yes: 
         # Not the commit the debt was armed for (O3's check, here): owed for the HEAD it is on, or
         # handed back at the run's start commit; the caller's HEAD check refuses the update.
         _commit.disarm_commit_obligations()
-        print(f"  ✗ HEAD is on {(landed or '?')[:10]} after the upstream merge, not {upstream[:10]}.")
+        print(f"  ✗ HEAD is on {(landed or '?')[:10]} after the upstream merge, not {(upstream or '?')[:10]}.")
         return False
     print("  ✓ Updated from upstream")
     # The fork push waits for a validated update: ``_push_synced_fork`` after the syntax guard.
@@ -524,6 +534,20 @@ def _checkout_rejected_by_git(stderr: str, git_cmd, root: Path) -> bool:
     top = _git_run(git_cmd, ["rev-parse", "--show-toplevel"], cwd=root)
     return top.returncode != 0 or os.path.normcase(os.path.realpath(top.stdout.strip())) != os.path.normcase(
         os.path.realpath(root))
+
+
+def _enclosing_repo_of_checkout(git_cmd, root: Path) -> Optional[str]:
+    """The other repository git resolves *root* to, or None when git sees *root* itself (or cannot run).
+
+    With a damaged ``.git`` git walks up to the nearest enclosing repository (a git-managed home
+    directory), and every stash, reset and clean would then run on the user's files there (#146032).
+    """
+    top = _git_run(git_cmd, ["rev-parse", "--show-toplevel"], cwd=root)
+    found = top.stdout.strip()
+    if top.returncode != 0 or not found:
+        return None
+    same = os.path.normcase(os.path.realpath(found)) == os.path.normcase(os.path.realpath(root))
+    return None if same else found
 
 
 # Ordered (predicate, diagnosis): curl reports HTTP errors as ``unable to access '<url>': ... error: 429``,
@@ -593,24 +617,36 @@ def _git_is_trampoline(git_cmd: list) -> bool:
     report False so a probe failure can't block an update.
 
     Git for Windows ships two ~46KB shims (``bin\\git.exe``, ``cmd\\git.exe``) that re-exec the real
-    ``mingw64\\libexec\\git-core\\git.exe``. See #87876.
+    ``<prefix>\\libexec\\git-core\\git.exe`` (``ucrt64`` from 2.56 on x64, ``mingw64`` before). See #87876.
     """
     return _probe_fork_bomb(git_cmd) is True
 
 
 def _portable_git_candidates() -> list:
-    """PortableGit candidates: shared root first (where the managed tree actually lives, not the
-    profile-scoped HERMES_HOME), then profile home as a fallback for custom layouts.
+    """PortableGit candidates: legacy ``<root>/git`` trees (shared root first, then profile home), then
+    the pm store entries ``<store>/git-<version>-<target>/`` newest first, each under every MSYS2 prefix.
 
-    The Hermes-managed PortableGit tree lives under the SHARED root (``<root>/git/...``), not the
-    profile-scoped HERMES_HOME (``<root>/profiles/<name>``), so a profile-scoped ``hermes update`` must look
-    there (monerostar review, #87876).
+    Pre-pm trees lived under the SHARED root (``<root>/git/...``), not the profile-scoped HERMES_HOME
+    (``<root>/profiles/<name>``), so a profile-scoped ``hermes update`` must look there (monerostar
+    review, #87876). install.ps1 (``Get-PinnedGit``) and pm stage the managed tree in the store.
     """
     from hermes_constants import get_default_hermes_root, get_hermes_home
-    candidates = []
+    trees = []
     with suppress(Exception):
-        candidates += [root / "git" / "mingw64" / "libexec" / "git-core" / "git.exe" for root in (get_default_hermes_root(), Path(get_hermes_home()))]
-    return candidates
+        trees += [root / "git" for root in (get_default_hermes_root(), Path(get_hermes_home()))]
+    with suppress(Exception):  # install.ps1 and pm stage it at <store>/git-<version>-<target>/
+        import re
+        from pm.paths import store_root
+        trees += sorted(
+            store_root().glob("git-*-win32-*"),
+            key=lambda entry: [int(n) for n in re.findall(r"\d+", entry.name)],  # 2.56.10 before 2.56.9
+            reverse=True,
+        )
+    return [
+        tree / prefix / "libexec" / "git-core" / "git.exe"
+        for tree in trees
+        for prefix in ("ucrt64", "clangarm64", "mingw64")
+    ]
 
 
 def _locate_real_git() -> Optional[Path]:
@@ -625,7 +661,7 @@ def _locate_real_git() -> Optional[Path]:
     candidates = [
         Path(base) / "Git" / arch / "libexec" / "git-core" / "git.exe"
         for base in (r"C:\Program Files", r"C:\Program Files (x86)")
-        for arch in ("clangarm64", "mingw64", "mingw32")
+        for arch in ("clangarm64", "ucrt64", "mingw64", "mingw32")
     ] + _portable_git_candidates()
     return next((c for c in candidates if c.exists() and _probe_fork_bomb([str(c)]) is False), None)
 

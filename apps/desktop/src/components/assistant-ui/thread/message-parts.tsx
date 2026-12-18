@@ -7,7 +7,7 @@ import {
   useMessagePartText
 } from '@assistant-ui/react'
 import { useStore } from '@nanostores/react'
-import { type ComponentProps, type FC, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import { type ComponentProps, type FC, type ReactNode, use, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useSessionView } from '@/app/chat/session-view'
 import { CatalogInstallTool } from '@/components/assistant-ui/catalog-install-tool'
@@ -19,7 +19,10 @@ import { SetupBeatTool } from '@/components/assistant-ui/setup-beat/setup-beat-t
 import { setThemeCall } from '@/components/assistant-ui/theme-picker/args'
 import { ThemeTool } from '@/components/assistant-ui/theme-picker/theme-tool'
 import { AgentDeliveryNotice, deliveryTargetFromCommand } from '@/components/assistant-ui/thread/agent-delivery'
+import { rememberDisclosure, rememberedDisclosure } from '@/components/assistant-ui/thread/reasoning-disclosure-memory'
+import { TranscriptRowKeysContext } from '@/components/assistant-ui/thread/row-keys'
 import { TimelineTimestamp } from '@/components/assistant-ui/thread/timeline-timestamp'
+import { useTextPartFolded, useWorkFolded } from '@/components/assistant-ui/thread/turn-work-fold'
 import { DelegateTool } from '@/components/assistant-ui/tool/delegate'
 import { ToolFallback, ToolGroupSlot } from '@/components/assistant-ui/tool/fallback'
 import { parseMaybeObject, toolCallFailed } from '@/components/assistant-ui/tool/fallback-model'
@@ -30,15 +33,33 @@ import { SCAFFOLD_LABEL_CLASS, SCAFFOLD_META_CLASS, ScaffoldRow } from '@/compon
 import { useI18n } from '@/i18n'
 import { mcpTargets, toolLabels } from '@/lib/connector-tools'
 import { generatedImageFromResult } from '@/lib/generated-images'
-import { separateGluedReasoningBlocks } from '@/lib/reasoning-blocks'
+import { hasReadableReasoning, reasoningDisplayText } from '@/lib/reasoning-blocks'
 import { isTodoToolName } from '@/lib/todos'
 import { type CardToolName, isCardTool, isCardToolName } from '@/lib/tool-render-class'
 import { useEnterAnimation } from '@/lib/use-enter-animation'
+import { useStoreSelector } from '@/lib/use-session-slice'
 import { cn } from '@/lib/utils'
 import { onboardingChatStore } from '@/store/onboarding-session'
 import { $reasoningCollapsedByDefault, $showReasoning } from '@/store/reasoning-disclosure'
+import {
+  $reasoningExpansion,
+  loadRowReasoning,
+  reasoningExpansionKey
+} from '@/store/reasoning-expansion'
+import {
+  $cronSessions,
+  $messagingSessions,
+  $sessionOwnerHintsVersion,
+  $sessions,
+  $unlistedSessionOwnerRows
+} from '@/store/session'
+import { $sessionTiles } from '@/store/session-states'
+import { $setupGuideOnboarding } from '@/store/shell-policy'
 import { useForcedTextDirection } from '@/store/text-direction'
 import { $showToolActivity } from '@/store/tool-activity'
+import { $transcriptTailBySessionId } from '@/store/transcript-tail'
+
+import { resolveReasoningOwner, rowOwnerProfileFor, tailProfileFor, tileOwnerRouteFor } from './reasoning-owner'
 
 type TimelineToolCallProps = ToolCallMessagePartProps & { completedAt?: number; timestamp?: number }
 
@@ -207,10 +228,13 @@ type TimelineTextPartProps = TextMessagePartProps & { completedAt?: number; time
 
 const TimelineMarkdownText: FC<TimelineTextPartProps> = ({ completedAt, timestamp }) => {
   const { text } = useMessagePartText()
+  const messageId = useAuiState(s => s.message.id)
+  // What the agent said between steps is part of the work a finished turn folds away.
+  const folded = useTextPartFolded(messageId)
 
   // assistant-ui adds an empty continuation after a tool starts. It is not
   // prose yet and must not create paragraph spacing above pending approvals.
-  if (!text.trim()) {
+  if (!text.trim() || folded) {
     return null
   }
 
@@ -227,19 +251,36 @@ const ThinkingDisclosure: FC<{
   completedAt?: number
   messageRunning?: boolean
   pending?: boolean
+  /** One line of the thought itself, trailing the label so the row says what is being thought about. */
+  snippet?: string
   timestamp?: number
   // Required: the block's duration is remembered against this key, so a
   // component that mounts after the block finished can still report it.
   timerKey: string
-}> = ({ children, completedAt, messageRunning = false, pending = false, timestamp, timerKey }) => {
+  /** The reader opened this block: a body whose text the page left out loads now. */
+  onOpen?: () => void
+  /** The fetch target an open block should report, or null while the fetch cannot start. */
+  reportKey?: null | string
+}> = ({
+  children,
+  completedAt,
+  messageRunning = false,
+  onOpen,
+  pending = false,
+  reportKey = null,
+  snippet,
+  timestamp,
+  timerKey
+}) => {
   const { t } = useI18n()
+  const setupGuide = useStore($setupGuideOnboarding)
   const sessionId = useStore(useSessionView().$runtimeId)
   const onboardingChat = useStore(useMemo(() => onboardingChatStore(sessionId), [sessionId]))
-  // The first-run chat rests reasoning collapsed: its cards and short replies carry the run.
-  const reasoningCollapsedByDefault = useStore($reasoningCollapsedByDefault) || onboardingChat
+  // Classic setup rests reasoning collapsed; redesigned chat follows the user's preference.
+  const reasoningCollapsedByDefault = useStore($reasoningCollapsedByDefault) || (!setupGuide && onboardingChat)
   // `null` = no explicit user toggle yet. Live reasoning remains visible by
   // default, unless the user opts into the low-jitter collapsed presentation.
-  const [userOpen, setUserOpen] = useState<boolean | null>(null)
+  const [userOpen, setUserOpenState] = useState<boolean | null>(() => rememberedDisclosure(timerKey).userOpen)
   const elapsed = useElapsedSeconds(pending, timerKey)
   const thoughtFor = useMeasuredDuration(pending, timerKey)
   const scrollRef = useRef<HTMLDivElement | null>(null)
@@ -248,19 +289,46 @@ const ThinkingDisclosure: FC<{
   // A live preview that later settles must not unmount its body — that is the
   // "turn settled and everything jumped" shift. Latch that we showed one so
   // the clip stays. Groups that mount already complete (earlier thoughts in
-  // a still-running turn) never latch, so they stay collapsed.
-  const [sawLivePreview, setSawLivePreview] = useState(false)
+  // a still-running turn) never latch, so they stay collapsed. The latch and
+  // the reader's own toggle outlive a remount (the turn re-read under its
+  // stored ids as it settles) through the block key.
+  const [sawLivePreview, setSawLivePreview] = useState(() => rememberedDisclosure(timerKey).sawLivePreview)
 
   // Not while collapsed: a block that never showed a preview must not open when the preference lifts.
   if (pending && !sawLivePreview && !reasoningCollapsedByDefault) {
     setSawLivePreview(true)
   }
 
+  useEffect(() => {
+    if (sawLivePreview) {
+      rememberDisclosure(timerKey, { sawLivePreview: true })
+    }
+  }, [sawLivePreview, timerKey])
+
   // The collapsed-by-default preference outranks the latch: it opts out of
   // live previews entirely, so there is nothing to hold open.
   const showPreview = !reasoningCollapsedByDefault && (pending || sawLivePreview)
   const open = userOpen ?? showPreview
   const isPreview = userOpen === null && showPreview
+
+  const setUserOpen = (value: boolean) => {
+    rememberDisclosure(timerKey, { userOpen: value })
+    setUserOpenState(value)
+  }
+
+  // Report the open state itself, not the click that produced it. A block the reader opened before
+  // renders open on its next mount (the disclosure remembers it, keyed by the message and the block),
+  // and there is no click to report then: the body sat on Loading with no fetch in flight.
+  const [reportedKey, setReportedKey] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!open || reportKey === null || reportedKey === reportKey) {
+      return
+    }
+
+    setReportedKey(reportKey)
+    onOpen?.()
+  }, [onOpen, open, reportKey, reportedKey])
 
   // Three ways a finished block can report itself. With a measured duration it
   // says so, unless the timer's whole seconds round it to "0s" — accurate and
@@ -344,7 +412,8 @@ const ThinkingDisclosure: FC<{
           </span>
         }
       >
-        <span className={cn(SCAFFOLD_LABEL_CLASS, pending && 'shimmer')}>{thoughtLabel}</span>
+        <span className={cn(SCAFFOLD_LABEL_CLASS, 'shrink-0', pending && 'shimmer')}>{thoughtLabel}</span>
+        {snippet && !open && <ThinkingSnippet live={pending} snippet={snippet} />}
       </ScaffoldRow>
       {open && (
         <div
@@ -367,6 +436,18 @@ const ThinkingDisclosure: FC<{
   )
 }
 
+// Live, the snippet is the newest words: clip the row's START, not its end, so a narrow pane still
+// shows the tokens that just arrived (rtl box, ltr-isolated text).
+const ThinkingSnippet: FC<{ live: boolean; snippet: string }> = ({ live, snippet }) => (
+  <span
+    className={cn(SCAFFOLD_LABEL_CLASS, 'min-w-0 truncate')}
+    data-slot="aui_thinking-snippet"
+    dir={live ? 'rtl' : undefined}
+  >
+    {live ? <bdi dir="ltr">{snippet}</bdi> : snippet}
+  </span>
+)
+
 // Self-gate "Thinking…" on this message's own reasoning parts. Reading
 // `thread.isRunning` directly would flicker shimmer/timer on every old
 // assistant whenever the external-store runtime clears+reimports its
@@ -378,6 +459,11 @@ const ReasoningAccordionGroup: FC<{ children?: ReactNode; endIndex: number; star
 }) => {
   const showReasoning = useStore($showReasoning)
   const messageId = useAuiState(s => s.message.id)
+  // The turn's list key, not its id: settling re-reads the turn under its stored
+  // ids, and the block's measured duration and played entrance must carry over.
+  const messageKey = use(TranscriptRowKeysContext).keyFor(messageId)
+  // Row ids are per profile database, so the block's registries key on the session too.
+  const runtimeId = useStore(useSessionView().$runtimeId)
   const messageRunning = useAuiState(s => s.message.status?.type === 'running')
 
   const pending = useAuiState(
@@ -389,17 +475,97 @@ const ReasoningAccordionGroup: FC<{ children?: ReactNode; endIndex: number; star
         .some(p => p?.type === 'reasoning' && p.status?.type !== 'complete')
   )
 
-  // A reasoning group with no actual text is pure noise — drop the whole
+  // A reasoning group with no readable text is pure noise — drop the whole
   // "Thinking" disclosure rather than leave an empty header eating a row. This
   // applies live too: encrypted/spinner-coerced reasoning (Opus reasoning max)
   // never carries visible text, and the bottom-of-thread loader already signals
   // "thinking", so an empty header is never wanted. Real reasoning surfaces the
-  // instant its first token lands.
+  // instant its first token lands. Readable is what the body renders: a part
+  // holding only `<think>` tags or zero-width characters would expand to nothing.
   const hasContent = useAuiState(s =>
     s.message.parts
       .slice(Math.max(0, startIndex), endIndex + 1)
-      .some(p => p?.type === 'reasoning' && typeof p.text === 'string' && p.text.trim().length > 0)
+      .some(p => p?.type === 'reasoning' && typeof p.text === 'string' && hasReadableReasoning(p.text))
   )
+
+  // A history page leaves reasoning out (the gateway drops it) and marks the rows that have
+  // some, so the block renders collapsed with an empty body and opening it fetches that one row.
+  const onDemand = useAuiState(s =>
+    s.message.parts
+      .slice(Math.max(0, startIndex), endIndex + 1)
+      .some(part => part?.type === 'reasoning' && (part as { reasoningOnDemand?: true }).reasoningOnDemand === true)
+  )
+
+  const sourceRowId = useAuiState(s => {
+    // A bubble can merge two rows and carry a reasoning part from each. Follow the part the page
+    // flagged as on demand; only fall back to the first reasoning part when none is flagged, so the
+    // fetch reads the row the block is about and not a neighbour's.
+    const candidates = s.message.parts
+      .slice(Math.max(0, startIndex), endIndex + 1)
+      .filter(candidate => candidate?.type === 'reasoning')
+    const part =
+      candidates.find(candidate => (candidate as { reasoningOnDemand?: true }).reasoningOnDemand === true) ??
+      candidates[0]
+
+    return part ? (part as { sourceRowId?: number }).sourceRowId : undefined
+  })
+
+  const { $storedId, $transcriptStoredId } = useSessionView()
+  const transcriptStoredId = useStoreSelector($transcriptStoredId ?? $storedId, id => id)
+  const selectedStoredId = useStoreSelector($storedId, id => id)
+  const storedSessionId = transcriptStoredId ?? selectedStoredId
+
+  // The owner this transcript was read from, so the row is fetched from the backend that served it.
+  // Both owner sources land asynchronously and a block must not keep answering from the snapshot it
+  // rendered with. Subscribe to just this session's slice of each (`reasoning-owner.ts`), so an
+  // unrelated session's tile or tail does not re-render every reasoning group in the transcript.
+  const ownerRoute = useStoreSelector($sessionTiles, tiles => tileOwnerRouteFor(tiles, storedSessionId, runtimeId))
+  const tailProfile = useStoreSelector($transcriptTailBySessionId, tails => tailProfileFor(tails, storedSessionId))
+  // The resolver also reads the session lists and the owner hints, which land on their own schedule.
+  // Each list contributes the profile its row for this stored id names - a value, not a size, because
+  // a list can change in place at the same length - and the hint version is a bare trigger. A change
+  // to any of them re-renders this block, and the resolution below picks the owner up.
+  const sessionRowProfile = useStoreSelector($sessions, rows => rowOwnerProfileFor(rows, storedSessionId))
+  const cronRowProfile = useStoreSelector($cronSessions, rows => rowOwnerProfileFor(rows, storedSessionId))
+  const messagingRowProfile = useStoreSelector($messagingSessions, rows => rowOwnerProfileFor(rows, storedSessionId))
+  const unlistedRowProfile = useStoreSelector($unlistedSessionOwnerRows, rows =>
+    rowOwnerProfileFor(rows, storedSessionId)
+  )
+  // A hint landing is a separate event from a row changing, and it carries no value to compare.
+  useStore($sessionOwnerHintsVersion)
+  // Which owner this transcript was read from. Without one there is no scope: the fetch would go to
+  // whichever gateway is active - a 404 at best, another profile's same-id row at worst - and the
+  // cache entry would be shared across owners, so the block fails closed instead of guessing.
+  // Resolved per render rather than memoised on [onDemand, runtimeId, storedSessionId]: a tile that
+  // lands without changing those three would otherwise leave a cached "no owner" answer behind.
+  const { ownerKnown, scope: reasoningScope } = resolveReasoningOwner({
+    onDemand,
+    rowProfiles: [sessionRowProfile, cronRowProfile, messagingRowProfile, unlistedRowProfile],
+    runtimeId,
+    storedSessionId,
+    tailProfile,
+    tileOwnerRoute: ownerRoute
+  })
+
+  const ownerUnresolved = onDemand && !ownerKnown
+
+  const reasoningKey =
+    onDemand && !ownerUnresolved && sourceRowId !== undefined && storedSessionId
+      ? reasoningExpansionKey(storedSessionId, sourceRowId, reasoningScope)
+      : null
+  const reasoningAtom = useMemo(() => $reasoningExpansion(reasoningKey), [reasoningKey])
+  const storedExpansion = useStore(reasoningAtom)
+  const reasoningExpansion = ownerUnresolved
+    ? { error: 'the transcript owner could not be resolved', status: 'error' as const }
+    : storedExpansion
+
+  const loadReasoning = () => {
+    if (!onDemand || ownerUnresolved || sourceRowId === undefined || !storedSessionId) {
+      return
+    }
+
+    void loadRowReasoning(storedSessionId, sourceRowId, reasoningScope).catch(() => undefined)
+  }
 
   const timestamp = useAuiState(s =>
     s.message.parts.slice(Math.max(0, startIndex), endIndex + 1).reduce<number | undefined>((earliest, part) => {
@@ -417,7 +583,21 @@ const ReasoningAccordionGroup: FC<{ children?: ReactNode; endIndex: number; star
     }, undefined)
   )
 
-  if (!hasContent || !showReasoning) {
+  // Live, the newest line of the thought; settled, its opening line.
+  const snippet = useAuiState(s => {
+    const text = s.message.parts
+      .slice(Math.max(0, startIndex), endIndex + 1)
+      .map(part => (part.type === 'reasoning' && typeof part.text === 'string' ? reasoningDisplayText(part.text) : ''))
+      .join('\n')
+
+    return reasoningSnippet(text, pending)
+  })
+
+  const folded = useWorkFolded(messageId, startIndex)
+  const textDirection = useForcedTextDirection()
+  const { t } = useI18n()
+
+  if ((!hasContent && !onDemand) || !showReasoning || folded) {
     return null
   }
 
@@ -429,13 +609,120 @@ const ReasoningAccordionGroup: FC<{ children?: ReactNode; endIndex: number; star
     <ThinkingDisclosure
       completedAt={completedAt}
       messageRunning={messageRunning}
+      onOpen={loadReasoning}
       pending={pending}
-      timerKey={`reasoning:${messageId}:${startIndex}`}
+      reportKey={reasoningKey}
+      snippet={snippet}
+      timerKey={`reasoning:${runtimeId ?? ''}:${messageKey}:${startIndex}`}
       timestamp={timestamp}
     >
-      {children}
+      {onDemand ? (
+        reasoningExpansion?.status === 'loaded' ? (
+          reasoningExpansion.text ? (
+            <MarkdownTextContent
+              containerClassName="text-xs leading-snug text-muted-foreground/85"
+              containerProps={{ 'data-slot': 'aui_reasoning-text' } as ComponentProps<'div'>}
+              isRunning={false}
+              scratchpad
+              text={reasoningDisplayText(reasoningExpansion.text)}
+              textDirection={textDirection}
+            />
+          ) : null
+        ) : reasoningExpansion?.status === 'error' ? (
+          <span className="flex items-center gap-2 text-xs text-muted-foreground/85" data-slot="aui_reasoning-error">
+            {t.common.failed}
+            {/* The stored detail, so a timeout, a missing row and an auth failure do not read the
+                same to the reader deciding whether to retry. */}
+            <span className="truncate" data-slot="aui_reasoning-error-detail" title={reasoningExpansion.error}>
+              {reasoningExpansion.error}
+            </span>
+            <button
+              className="underline decoration-dotted underline-offset-2 hover:text-foreground"
+              data-slot="aui_reasoning-retry"
+              onClick={loadReasoning}
+              type="button"
+            >
+              {t.common.retry}
+            </button>
+          </span>
+        ) : (
+          <span className="text-xs text-muted-foreground/85" data-slot="aui_reasoning-loading">
+            {t.common.loading}
+          </span>
+        )
+      ) : (
+        children
+      )}
     </ThinkingDisclosure>
   )
+}
+
+const SNIPPET_MAX_CHARS = 160
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+// At most `max` UTF-16 units from one end, cut between graphemes: a plain slice can split a
+// surrogate pair (an emoji, a rare CJK character) and leave a lone half in the snippet. Only a
+// window a little wider than the cut is segmented, never the whole line: this runs per streamed
+// token. The window's far edge may split a cluster, but that piece always lies past the cut.
+const CLIP_WINDOW_SLACK = 32
+
+function clipGraphemes(text: string, max: number, end: 'head' | 'tail'): string {
+  if (end === 'head') {
+    let cut = 0
+
+    for (const { index, segment } of graphemes.segment(text.slice(0, max + CLIP_WINDOW_SLACK))) {
+      if (index + segment.length > max) {
+        break
+      }
+
+      cut = index + segment.length
+    }
+
+    return text.slice(0, cut)
+  }
+
+  const window = text.slice(Math.max(0, text.length - max - CLIP_WINDOW_SLACK))
+
+  for (const { index } of graphemes.segment(window)) {
+    if (window.length - index <= max) {
+      return window.slice(index)
+    }
+  }
+
+  return ''
+}
+
+
+/** One readable line of reasoning: markdown markers stripped. Settled, the opening of its first
+ *  line; live, the TAIL of its newest line, so a model reasoning in one long paragraph visibly
+ *  moves as tokens stream instead of freezing on that paragraph's first words. */
+export function reasoningSnippet(text: string, live: boolean): string {
+  const lines = text
+    .split('\n')
+    .map(line =>
+      line
+        .replace(/^[\s#>*\-•]+/, '')
+        .replace(/[*_`]+/g, '')
+        .trim()
+    )
+    .filter(hasReadableReasoning)
+
+  const line = (live ? lines.at(-1) : lines[0]) ?? ''
+
+  if (line.length <= SNIPPET_MAX_CHARS) {
+    return line
+  }
+
+  if (!live) {
+    return `${clipGraphemes(line, SNIPPET_MAX_CHARS, 'head')}…`
+  }
+
+  // Start the tail on a word boundary when one is near, never mid-word.
+  const tail = clipGraphemes(line, SNIPPET_MAX_CHARS, 'tail')
+  const boundary = tail.search(/\s\S/)
+
+  return `…${boundary >= 0 && boundary < 24 ? tail.slice(boundary + 1) : tail}`
 }
 
 // Read the part from context, same contract as MarkdownText's
@@ -461,7 +748,7 @@ const ReasoningTextPart: ReasoningMessagePartComponent = () => {
       containerProps={{ 'data-slot': 'aui_reasoning-text' } as ComponentProps<'div'>}
       isRunning={status.type === 'running' || messageRunning}
       scratchpad
-      text={separateGluedReasoningBlocks(text.trimStart())}
+      text={reasoningDisplayText(text)}
       textDirection={textDirection}
     />
   )

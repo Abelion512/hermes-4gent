@@ -7,6 +7,9 @@ import shlex
 import sys
 import traceback
 import weakref
+from tests.fixtures.storage_holder import raw_holder
+from tests.fixtures.storage_read import transcript_rows
+from gated_mode import require_gated_mode
 
 
 async def probe(mode):
@@ -14,7 +17,6 @@ async def probe(mode):
     from gateway.session_authority import initialize_session_authority
     from gateway.run_api import start_gateway_api, stop_gateway_api
     from gateway.session_contract import SessionRef
-    from hermes_cli import web_server
     from hermes_cli.dashboard_auth.ws_tickets import mint_ticket
     from tests.gateway.fixtures.local_recovery_probe import rpc
     from websockets.asyncio.client import connect
@@ -24,7 +26,7 @@ async def probe(mode):
     runner = GatewayRunner()
     authority = await initialize_session_authority(runner, profile_id=str(home), instance_id='ancillary')
     api = await start_gateway_api(runner)
-    web_server.app.state.auth_required = True
+    require_gated_mode(api)
 
     def socket(actor='owner'):
         ticket = mint_ticket(user_id=actor, provider='fixture')
@@ -60,9 +62,9 @@ async def probe(mode):
                 loop = LoopState('OWNER_LOOP', status='paused', created_at=20, route={'token': 'PRIVATE_ROUTE'})
                 heartbeat = HeartbeatState('OWNER_HEARTBEAT', 600, status='paused', created_at=30)
                 for key, state in [('goal', goal), ('loop', loop), ('heartbeat', heartbeat)]:
-                    authority.db.set_meta(key + ':' + sid, state.to_json())
-                    authority.db.set_meta(key + ':' + live.route, state.to_json().replace('OWNER_', 'WRONG_ROUTE_'))
-                before = authority.db._conn.total_changes
+                    authority.persistence.state_meta.set(key + ':' + sid, state.to_json())
+                    authority.persistence.state_meta.set(key + ':' + live.route, state.to_json().replace('OWNER_', 'WRONG_ROUTE_'))
+                before = raw_holder(authority.persistence)._conn.total_changes
                 responses = [await rpc(ws, 'session.control.read', session_id=sid) for _ in range(2)]
                 assert 'result' in responses[0], responses
                 snap = responses[0]['result']['control']
@@ -71,22 +73,22 @@ async def probe(mode):
                 assert snap['heartbeat']['prompt'] == 'OWNER_HEARTBEAT' and snap['updated_at'] == 30
                 assert snap['goal']['wait_barrier']['target'] == 99999999
                 assert 'PRIVATE_' not in json.dumps(snap) and len(snap['revision']) == 64
-                assert authority.db._conn.total_changes == before
+                assert raw_holder(authority.persistence)._conn.total_changes == before
                 for method, expected in [('process.list', {'processes': []}),
                                          ('subagent.list', {'subagents': [], 'delegations': []})]:
                     result = await rpc(ws, method, session_id=sid)
                     assert result.get('result') == expected, result
                 assert authority.agent(ref) is None
-                assert not authority.db.get_messages(sid)
+                assert not transcript_rows(authority.persistence, sid)
                 authority.sessions.pop(sid)
                 result = await rpc(ws, 'session.control.read', session_id=sid)
                 assert result.get('error', {}).get('message') == 'not_found', result
                 assert sid not in authority.sessions, 'read restored a cold session'
                 authority.sessions[sid] = live
             else:
-                from tools.process_registry import process_registry
-                from tools.delegate_tool_child_run import _register_child
-                from tools.delegate_tool_registry import _unregister_subagent
+                from terminal_backends.process_registry import process_registry
+                from agent.subagents.child_run import _register_child
+                from agent.subagents.registry import _unregister_subagent
                 class Agent:
                     pass
                 parent, old_parent, other_parent = Agent(), Agent(), Agent()

@@ -3,13 +3,12 @@ import { bracketMatching, indentOnInput, LanguageDescription } from '@codemirror
 import { languages } from '@codemirror/language-data'
 import { Compartment, EditorState } from '@codemirror/state'
 import { Decoration, drawSelection, EditorView, keymap, lineNumbers } from '@codemirror/view'
+import { githubEditorTheme } from '@hermes/shared/code-editor-theme'
 import { type RefObject, useEffect, useRef } from 'react'
 
 import { tryFormatJson } from '@/lib/json-format'
 import { cn } from '@/lib/utils'
 import { useTheme } from '@/themes/context'
-
-import { githubEditorTheme } from './code-editor-theme'
 
 type FormatOutcome = { ok: true } | { ok: false; error: string }
 
@@ -33,12 +32,16 @@ function applyFormatJson(view: EditorView, onError?: (error: string) => void): F
 /** Imperative surface for callers that drive selection from outside (e.g. a
  *  config list focusing its block in the document). */
 export interface CodeEditorApi {
+  focus: () => void
   formatJson: () => FormatOutcome
   setCursor: (pos: number) => void
 }
 
 interface CodeEditorProps {
   apiRef?: RefObject<CodeEditorApi | null>
+  ariaLabel?: string
+  /** Leave focus with the caller when the editor opens or restores a buffer. */
+  autoFocus?: boolean
   className?: string
   /** Read-only: block edits (e.g. while a save is in flight) without unmounting. */
   disabled?: boolean
@@ -176,6 +179,8 @@ const FRAMED_THEME = EditorView.theme({
 // light/dark mode is followed live without losing the cursor.
 export function CodeEditor({
   apiRef,
+  ariaLabel,
+  autoFocus = true,
   className,
   disabled = false,
   formatJson = false,
@@ -209,7 +214,7 @@ export function CodeEditor({
   onSaveRef.current = onSave
   formatJsonRef.current = formatJson
 
-  // eslint-disable-next-line no-restricted-syntax -- legitimate non-atom ref write (see eslint rule comment)
+  // eslint-disable-next-line hermes-desktop/no-atom-mirrored-ref -- legitimate non-atom ref write (see eslint rule comment)
   useEffect(() => {
     const host = hostRef.current
 
@@ -241,6 +246,7 @@ export function CodeEditor({
         // Gutter only outside framed mode — framed prose reads better flush.
         ...(framed ? [] : [lineNumbers()]),
         history(),
+        ...(ariaLabel ? [EditorView.contentAttributes.of({ 'aria-label': ariaLabel })] : []),
         drawSelection(),
         indentOnInput(),
         bracketMatching(),
@@ -290,6 +296,7 @@ export function CodeEditor({
 
     if (apiRef) {
       apiRef.current = {
+        focus: () => viewRef.current?.focus(),
         formatJson: () => {
           const view = viewRef.current
 
@@ -309,7 +316,7 @@ export function CodeEditor({
 
     // Focus on mount so entering edit mode (button or double-click) lands the
     // caret in the buffer ready to type, no extra click required.
-    view.focus()
+    if (autoFocus) {view.focus()}
 
     return () => {
       view.destroy()

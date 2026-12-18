@@ -2,11 +2,16 @@
 import json
 from types import SimpleNamespace
 
-from tools import bot_mode_dm, bot_mode_probe, bot_relay
+from bots import dm_delivery as bot_mode_dm, roster_probe as bot_mode_probe, relay as bot_relay
+from tools.message_agent_tool import message_agent_tool
 
 
 def test_named_sender_uses_own_remote_roster_and_outbox(tmp_path, monkeypatch):
     root = tmp_path / 'state'
+    root.mkdir()
+    # A Hermes home carries a marker; the profile-path confinement refuses a profiles root
+    # whose parent has none.
+    (root / 'config.yaml').touch()
     sender = root / 'profiles' / 'sender'
     sender.mkdir(parents=True)
     (sender / 'profile.yaml').write_text('ui_meta:\n  hermes-bots:\n    shape: cloud\n')
@@ -14,12 +19,12 @@ def test_named_sender_uses_own_remote_roster_and_outbox(tmp_path, monkeypatch):
     other = dict(profile='remote', handle='remote', connection_id='foreign', title='Foreign remote')
     bot_relay.write_remote_roster(sender, [own])
     bot_relay.write_remote_roster(root, [other])
-    agent = SimpleNamespace(_session_db=SimpleNamespace(db_path=str(sender / 'state.db')),
+    agent = SimpleNamespace(persistence=SimpleNamespace(scope=SimpleNamespace(profile_dir=sender)),
                             _session_title_hint='Bot Chat')
     commands = []
     monkeypatch.setattr(bot_mode_dm, '_spawn_delivery', lambda command, *a, **kw:
                         commands.append(command) or json.dumps({'status': 'sent'}))
-    result = json.loads(bot_mode_dm.message_agent_tool('remote', 'hello', agent=agent))
+    result = json.loads(message_agent_tool('remote', 'hello', agent=agent))
     assert result['status'] == 'sent'
     envelopes = bot_relay.claim_pending_envelopes(sender)
     assert len(envelopes) == 1 and envelopes[0]['target_connection'] == 'own'

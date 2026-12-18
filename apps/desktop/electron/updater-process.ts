@@ -29,6 +29,7 @@ export function resolveVenvDir(updateRoot: string): string {
   return path.join(updateRoot, 'venv')
 }
 
+import { resolveProbeTimeoutMs } from './backend-probes'
 import { platformDefaultHermesHome } from './data-paths'
 import { hiddenWindowsChildOptions } from './windows-child-options'
 
@@ -38,19 +39,41 @@ export function resolveInstallationLauncher(
   isWindows: boolean = process.platform === 'win32',
   hermesHome: string = process.env.HERMES_HOME ?? ''
 ): string | null {
+  return resolveInstallationLauncherIdentity(updateRoot, isWindows, hermesHome).launcher
+}
+
+export interface InstallationLauncherIdentity {
+  launcher: string | null
+  /** A historical launcher whose identity `--version` timed out: unknown, not absent (#79087). */
+  timedOut: string | null
+}
+
+/** resolveInstallationLauncher, keeping "a candidate did not answer in time" visible. */
+export function resolveInstallationLauncherIdentity(
+  updateRoot: string,
+  isWindows: boolean = process.platform === 'win32',
+  hermesHome: string = process.env.HERMES_HOME ?? ''
+): InstallationLauncherIdentity {
   const staged: string | null = stagedInstallationLauncher(updateRoot, isWindows)
 
   if (staged) {
-    return staged
+    return { launcher: staged, timedOut: null }
   }
 
-  for (const candidate of historicalLauncherCandidates(updateRoot, isWindows, hermesHome)) {
-    if (launcherTargetsInstallation(candidate, updateRoot)) {
-      return candidate
+  const realRoot: string | null = realpathOrNull(updateRoot)
+  let timedOut: string | null = null
+
+  for (const candidate of realRoot ? historicalLauncherCandidates(updateRoot, isWindows, hermesHome) : []) {
+    const probe: LauncherDirectoryProbe = probeLauncherInstallDirectory(candidate, updateRoot)
+
+    if (probe.root === realRoot) {
+      return { launcher: candidate, timedOut: null }
     }
+
+    timedOut ??= probe.timedOut ? candidate : null
   }
 
-  return legacyInstallationLauncher(updateRoot, isWindows)
+  return { launcher: legacyInstallationLauncher(updateRoot, isWindows), timedOut }
 }
 
 /**
@@ -144,15 +167,33 @@ export function userLauncherInstallRoot(
   isWindows: boolean = process.platform === 'win32',
   hermesHome: string = process.env.HERMES_HOME ?? ''
 ): { launcher: string; root: string } | null {
-  for (const launcher of userBinLaunchers(isWindows, hermesHome)) {
-    const root: string | null = launcherInstallDirectory(launcher)
+  return discoverUserLauncherInstall(isWindows, hermesHome).found
+}
 
-    if (root && existsSync(path.join(root, 'hermes_cli', 'main.py'))) {
-      return { launcher, root }
+export interface UserLauncherDiscovery {
+  found: { launcher: string; root: string } | null
+  /** A published launcher whose `--version` timed out: its install is unknown, not absent (#79087). */
+  timedOut: string | null
+}
+
+/** userLauncherInstallRoot, keeping "a launcher exists but did not answer in time" visible. */
+export function discoverUserLauncherInstall(
+  isWindows: boolean = process.platform === 'win32',
+  hermesHome: string = process.env.HERMES_HOME ?? ''
+): UserLauncherDiscovery {
+  let timedOut: string | null = null
+
+  for (const launcher of userBinLaunchers(isWindows, hermesHome)) {
+    const probe: LauncherDirectoryProbe = probeLauncherInstallDirectory(launcher)
+
+    if (probe.root && existsSync(path.join(probe.root, 'hermes_cli', 'main.py'))) {
+      return { found: { launcher, root: probe.root }, timedOut: null }
     }
+
+    timedOut ??= probe.timedOut ? launcher : null
   }
 
-  return null
+  return { found: null, timedOut }
 }
 
 export function launcherTargetsInstallation(launcher: string, root: string): boolean {
@@ -189,6 +230,7 @@ export function launcherInstallRoot(launcher: string): Promise<string | undefine
   const cached = launcherInstallRoots.get(launcher)
 
   if (cached) {return cached}
+
   const flight = launcherInstallDirectoryAsync(launcher).then(root => {
     if (root === null) {
       launcherInstallRoots.delete(launcher)
@@ -225,7 +267,9 @@ function launcherVersionProbe(launcher: string, root?: string): LauncherVersionP
     args: viaCmd ? ['/d', '/s', '/c', `""${launcher}" --version"`] : ['--version'],
     options: {
       cwd: root,
-      timeout: 15000,
+      // Same knob as the usability probe: a stalled machine must not be able to
+      // time out ticket minting while the runtime probe still succeeds.
+      timeout: resolveProbeTimeoutMs(),
       windowsHide: true,
       windowsVerbatimArguments: viaCmd,
       env: root ? { ...process.env, HERMES_INSTALL_ROOT: root } : process.env
@@ -239,18 +283,28 @@ function reportedInstallDirectory(stdout: string): string | null {
   return reported ? realpathSync(reported) : null
 }
 
-/** The real install directory a launcher's `--version` reports, or null. */
-export function launcherInstallDirectory(launcher: string, root?: string): string | null {
+interface LauncherDirectoryProbe {
+  root: string | null
+  timedOut: boolean
+}
+
+function probeLauncherInstallDirectory(launcher: string, root?: string): LauncherDirectoryProbe {
   try {
     const probe: LauncherVersionProbe | null = launcherVersionProbe(launcher, root)
 
-    if (!probe) {return null}
+    if (!probe) {return { root: null, timedOut: false }}
     const result: SpawnSyncReturns<string> = spawnSync(probe.command, probe.args, { ...probe.options, encoding: 'utf8' })
+    const timedOut: boolean = (result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT'
 
-    return result.error || result.status !== 0 ? null : reportedInstallDirectory(result.stdout)
+    return { root: result.error || result.status !== 0 ? null : reportedInstallDirectory(result.stdout), timedOut }
   } catch {
-    return null
+    return { root: null, timedOut: false }
   }
+}
+
+/** The real install directory a launcher's `--version` reports, or null. */
+export function launcherInstallDirectory(launcher: string, root?: string): string | null {
+  return probeLauncherInstallDirectory(launcher, root).root
 }
 
 /** launcherInstallDirectory without blocking the caller's event loop. */
@@ -645,6 +699,61 @@ export function repairMacUpdaterHelper(
 export interface SpawnUpdaterProcessDeps {
   isWindows?: boolean
   spawnProcess?: (command: string, args: string[], options: SpawnOptions) => UpdaterChild
+  /** `systemd-run --user --scope` argv prefix for a detached Linux spawn, or null (setsid only). */
+  userScopePrefix?: (options: SpawnOptions) => string[] | null
+}
+
+const SYSTEMD_RUN_CANDIDATES = ['/usr/bin/systemd-run', '/bin/systemd-run', '/run/current-system/sw/bin/systemd-run']
+
+let userScopeFlags: string[] | null | undefined
+
+/**
+ * Leave the Desktop's own cgroup, not just its process group. `detached` gives
+ * the hand-off its own session, but a Linux Desktop runs in a systemd scope
+ * (app-*.scope, a terminal's scope, or a `systemd-run --user --scope` launch),
+ * and stopping that scope signals every member however it was detached: a
+ * second Desktop instance's teardown or a session manager killed the updater
+ * mid-build with exit 143 (#129366). A transient user scope of its own makes
+ * the updater a sibling of the app under the user manager. The probe runs once
+ * per process; no reachable user manager (containers, no D-Bus) keeps setsid.
+ * `--expand-environment=no` keeps argv byte-identical where systemd supports it.
+ */
+export function systemdUserScopePrefix(options: SpawnOptions): string[] | null {
+  if (process.platform !== 'linux' || !options.detached) {
+    return null
+  }
+
+  const binary = SYSTEMD_RUN_CANDIDATES.find(candidate => existsSync(candidate))
+
+  if (!binary) {
+    return null
+  }
+
+  if (userScopeFlags === undefined) {
+    userScopeFlags = null
+
+    for (const flags of [['--expand-environment=no'], []]) {
+      const probe = spawnSync(binary, ['--user', '--scope', '--quiet', '--collect', ...flags, '--', '/bin/sh', '-c', 'exit 0'], {
+        env: options.env ?? process.env,
+        stdio: 'ignore',
+        timeout: 3000
+      })
+
+      if (probe.status === 0) {
+        userScopeFlags = flags
+
+        break
+      }
+    }
+  }
+
+  if (userScopeFlags === null) {
+    return null
+  }
+
+  const unit = `hermes-desktop-update-${process.pid}-${Date.now()}.scope`
+
+  return [binary, '--user', '--scope', '--quiet', '--collect', ...userScopeFlags, '--unit', unit, '--']
 }
 
 /**
@@ -660,10 +769,12 @@ export function spawnUpdaterProcess(
 ): UpdaterChild {
   const isWindows = deps.isWindows ?? process.platform === 'win32'
   const spawnOptions = hiddenWindowsChildOptions(options, isWindows) as SpawnOptions
+  // systemd-run --scope execs the command in place: same pid and process group,
+  // so killHandoffTree and the claim watch see the updater itself.
+  const scope = isWindows ? null : (deps.userScopePrefix ?? systemdUserScopePrefix)(spawnOptions)
+  const [command, ...args] = scope ? [...scope, updater, ...updaterArgs] : [updater, ...updaterArgs]
 
-  const child = deps.spawnProcess
-    ? deps.spawnProcess(updater, updaterArgs, spawnOptions)
-    : spawn(updater, updaterArgs, spawnOptions)
+  const child = deps.spawnProcess ? deps.spawnProcess(command, args, spawnOptions) : spawn(command, args, spawnOptions)
 
   child.unref()
 
@@ -854,7 +965,7 @@ export function observeUpdaterHandoff(
 
     const timer = setTimeoutFn(() => finish({ ok: true }), settleMs)
 
-    observable.once('error', onError)
-    observable.once('exit', onExit)
+    observable.once?.('error', onError)
+    observable.once?.('exit', onExit)
   })
 }

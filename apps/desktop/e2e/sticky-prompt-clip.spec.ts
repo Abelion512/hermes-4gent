@@ -1,19 +1,6 @@
-import fs from 'node:fs'
-import path from 'node:path'
-
 import { type NoProviderFixture, setupNoProvider } from './fixtures'
+import { rendererCss } from './renderer-css'
 import { expect, test } from './test'
-
-function rendererCss(): string {
-  const assetsDir = path.resolve(import.meta.dirname, '..', 'dist', 'assets')
-  const stylesheet = fs.readdirSync(assetsDir).find(file => /^index-.*\.css$/.test(file))
-
-  if (!stylesheet) {
-    throw new Error(`Desktop renderer stylesheet not found in ${assetsDir}`)
-  }
-
-  return fs.readFileSync(path.join(assetsDir, stylesheet), 'utf8')
-}
 
 let fixture: NoProviderFixture | null = null
 
@@ -33,7 +20,7 @@ test('the sticky-prompt clip applies to its host without inheriting into the tur
 
   await page.setContent(`
     <style>${rendererCss()}</style>
-    <div data-sticky-prompt-clip data-testid="host" style="--sticky-prompt-clip: 24px">
+    <div data-sticky-prompt-clip data-testid="host" style="--sticky-prompt-clip: 24">
       <p data-testid="child">covered turn content</p>
     </div>
   `)
@@ -44,5 +31,5 @@ test('the sticky-prompt clip applies to its host without inheriting into the tur
   }))
 
   expect(styles.hostClipPath).toBe('inset(24px 0px 0px)')
-  expect(styles.childClip).toBe('0px')
+  expect(styles.childClip).toBe('0')
 })

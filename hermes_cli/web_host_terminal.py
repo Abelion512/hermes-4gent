@@ -5,22 +5,24 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 META_PREFIX = "\0HERMES_TERMINAL_META:"
 
 
-def request_allowed() -> bool:
+def request_allowed(state: Any = None) -> bool:
     """Allow host shells only for Webapp on loopback or behind authentication."""
-    from hermes_cli.web_server import app
     from hermes_cli.web_server_chat import _LOOPBACK_HOSTS
     from hermes_cli.web_server_surface import policy
 
-    if not policy(app.state).host_terminal:
+    if state is None:
+        from hermes_cli.web_server import app
+        state = app.state
+    if not policy(state).host_terminal:
         return False
-    if getattr(app.state, "auth_required", False):
+    if getattr(state, "auth_required", False):
         return True
-    return (getattr(app.state, "bound_host", "") or "").strip().lower() in _LOOPBACK_HOSTS
+    return (getattr(state, "bound_host", "") or "").strip().lower() in _LOOPBACK_HOSTS
 
 
 def shell_command(candidate: str) -> Optional[str]:
@@ -108,8 +110,8 @@ def resolve_argv(
         get_process_hermes_home, reset_hermes_home_override, set_hermes_home_override,
     )
     from hermes_platform.host.facts import os_family
-    from tools.environments.local import build_subprocess_env, served_profile_child_env
-    from tools.terminal_scope import enforce_no_refusal, get_terminal_scope
+    from terminal_backends.local import build_subprocess_env, served_profile_child_env
+    from terminal_backends.terminal_scope import enforce_no_refusal, get_terminal_scope
     from tui_gateway.launch_profile_policy import (
         activate_multi_profile_hosting, launch_profile_runtime_scope,
     )

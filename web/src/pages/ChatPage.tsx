@@ -42,6 +42,10 @@ import { copyTextToClipboard } from "@/lib/clipboard";
 import { normalizeSessionTitle } from "@/lib/chat-title";
 import { createPtyCompositionForwarder } from "@/lib/pty-composition";
 import { shouldRestoreTerminalFocus } from "@/lib/pty-focus";
+import {
+  createChatPtyCoalescer,
+  type PtyFrameCoalescer,
+} from "@/lib/pty-frame-coalescer";
 import { PtyResumeSanitizer } from "@/lib/pty-resume-sanitizer";
 import {
   PTY_CONNECTING_TIMEOUT_MS,
@@ -99,6 +103,8 @@ import {
 } from "@/lib/terminal-font-refit";
 import { generateChannelId } from "@/lib/chat-channel-id";
 import { sendCopyLastCommand } from "@/lib/chat-copy-last";
+import { isUserInitiatedTerminalInput } from "@/lib/learn-handoff";
+import { useLearnHandoff } from "@/lib/use-learn-handoff";
 import { CopyLastButton } from "@/lib/chat-copy-last-button";
 import {
   probeWebglSupport,
@@ -119,6 +125,7 @@ import { useTheme } from "@/themes";
 import { useProfileScope } from "@/contexts/useProfileScope";
 import { errorMessage } from "@/lib/api-error";
 import { SGR_MOUSE_RE } from "@/lib/pty-mouse-report";
+import { HermesStatusBar } from "@/components/HermesStatusBar";
 
 // Per-tab keep-alive identity (`?attach=`): lives in pty-attach-token.ts so a
 // second tab — including a Chrome "Duplicate tab" — gets its own PTY instead of
@@ -138,7 +145,7 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
   // Exposed to the main metrics-sync effect so it can refit the terminal
   // the moment `isActive` flips back to true (display:none → display:flex
   // collapses the host's box, so ResizeObserver never fires on return).
-  const syncMetricsRef = useRef<(() => void) | null>(null);
+  const syncMetricsRef = useRef<(() => void) | null>(null), ptyWriteCoalescerRef = useRef<PtyFrameCoalescer | null>(null);
   // NS-434 follow-up: the keyboard-inset sync + reset closures from the main
   // PTY effect, exposed to the visibility-gated listener effect below.
   // ChatPage stays mounted (hidden) on every dashboard route, so the
@@ -357,6 +364,7 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
     () => generateChannelId(`${resumeParam ?? ""}\0${scopedProfile}`),
     [resumeParam, scopedProfile],
   );
+  const learnHandoff = useLearnHandoff(isActive, channel);
   const titleScope = `${channel}\0${reconnectNonce}`;
   const sessionTitle =
     sessionTitleState.scope === titleScope ? sessionTitleState.title : null;
@@ -1282,25 +1290,7 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
       // the bottom so the latest output is in view; released once the user
       // scrolls up (#59591).
       if (resumeParam) stickToBottomRef.current = true;
-      // One-shot: a ?learn=<text> param (set by the Skills page "Learn a
-      // skill" panel) is typed into the composer as a /learn command once the
-      // PTY is up. /learn resolves via command.dispatch → a normal agent turn,
-      // so this reuses the existing composer path — no special PTY protocol.
-      const learnSeed = searchParams.get("learn");
-      if (learnSeed) {
-        const next = new URLSearchParams(searchParams);
-        next.delete("learn");
-        setSearchParams(next, { replace: true });
-        const cmd = `/learn ${learnSeed}`.trim();
-        // Delay so Ink's composer has mounted and grabbed focus before input.
-        setTimeout(() => {
-          try {
-            wsRef.current?.send(cmd + "\r");
-          } catch {
-            /* PTY not ready / closed — user can retype */
-          }
-        }, 800);
-      }
+      learnHandoff.onSocketOpen(ws);
     };
 
     // Session resume: Ink's two-pass virtual scroll floods the PTY with
@@ -1309,6 +1299,14 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
     // in-place redraws through untouched. See pty-resume-sanitizer.ts.
     const decoder = new TextDecoder();
     const sanitizer = new PtyResumeSanitizer();
+    const frameCoalescer = createChatPtyCoalescer({
+      ref: ptyWriteCoalescerRef,
+      write: (text, followScroll) => term.write(text, followScroll), scrollToBottom: () => termRef.current?.scrollToBottom(),
+      shouldFollowScroll: () => shouldFollowPtyOutput(effectiveResume, stickToBottomRef.current),
+      onWritten: noteResumePtyChunk, getWebglAddon: () => webglAddon, clearWebglAddon: () => { webglAddon = null; },
+      needsDomShaping: textNeedsDomShaping,
+      isActive: () => isActiveRef.current,
+    });
     const beginResumeReplay = () => {
       stickToBottomRef.current = true;
       if (!eraseSuppressionTimer) {
@@ -1356,30 +1354,7 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
       // resume frame into "" (pty-resume-sanitizer.ts); keying off raw `text`
       // would hide the wait notice while the terminal is still blank.
       const rendered = effectiveResume ? sanitizer.next(text) : text;
-      // Resume replay lands over many write chunks; pin the viewport to the
-      // bottom as each chunk COMMITS (xterm write callback) instead of
-      // guessing with a fixed delay, and release the pin the moment the user
-      // scrolls up to read the backlog (#59591).
-      const followScroll = shouldFollowPtyOutput(
-        effectiveResume,
-        stickToBottomRef.current,
-      )
-        ? () => termRef.current?.scrollToBottom()
-        : undefined;
-      // Complex scripts (Bengali conjuncts etc.) cannot be drawn from a
-      // per-glyph atlas — the first such payload swaps to the DOM renderer,
-      // whose text shaping renders them properly (#58685). Disposing the
-      // addon makes xterm fall back and redraw on its own.
-      if (webglAddon && textNeedsDomShaping(text)) {
-        try {
-          webglAddon.dispose();
-        } catch {
-          /* already gone */
-        }
-        webglAddon = null;
-      }
-      term.write(rendered, followScroll);
-      noteResumePtyChunk(rendered);
+      frameCoalescer.push(rendered);
     };
 
     ws.onclose = (ev) => {
@@ -1390,12 +1365,13 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
       if (effectiveResume) {
         clearEraseSuppressionTimer();
         try {
-          term.write(sanitizer.flush());
-        } catch {
-          /* ignore */
-        }
+          const tail = sanitizer.flush();
+          if (tail) { frameCoalescer.push(tail); }
+        } catch { /* ignore */ }
       }
+      if (!unmounting) { try { frameCoalescer.flushNow(); } catch { /* ignore */ } }
       wsRef.current = null;
+      learnHandoff.onSocketClose(ws);
       connectInFlightRef.current = false;
       clearConnectingTimer();
       if (unmounting) {
@@ -1506,6 +1482,7 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
           useMobileReplacement && Date.now() <= mobileReplacementInputUntilRef.current,
         );
         ptyInputLineRef.current = normalized.nextLine;
+        if (isUserInitiatedTerminalInput(normalized.data)) learnHandoff.onUserInput();
         if (normalized.normalized) {
           mobileReplacementInputUntilRef.current = 0;
         }
@@ -1547,6 +1524,7 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
       unmounting = true;
       imageUploadDisposed = true;
       syncMetricsRef.current = null;
+      ptyWriteCoalescerRef.current?.dispose(); ptyWriteCoalescerRef.current = null;
       clearEraseSuppressionTimer();
       clearResumeLoadingTimers();
       setResumeHydrating(false);
@@ -1583,6 +1561,7 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
       // the ticket fetch resolves and ``wsRef.current`` was never assigned.
       wsRef.current?.close();
       wsRef.current = null;
+      learnHandoff.onTransportTeardown();
       host.removeEventListener("keydown", _imeCompositionGuard, true);
       // Every reconnect rebuilds this terminal; the WebGL addon leaves its GL
       // context alive on dispose, so a reconnect storm hits the browser's
@@ -1601,12 +1580,8 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
       }
     };
   }, [
-    hasActivated,
-    channel,
-    clearReconnectTimer,
-    resumeParam,
-    scopedProfile,
-    reconnectNonce,
+    hasActivated, channel, clearReconnectTimer, learnHandoff,
+    resumeParam, scopedProfile, reconnectNonce,
   ]);
 
   // NS-434 follow-up: attach the visualViewport keyboard-inset listeners
@@ -1663,6 +1638,7 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
       raf2 = requestAnimationFrame(() => {
         raf2 = 0;
         syncMetricsRef.current?.();
+        ptyWriteCoalescerRef.current?.requestFlush();
         const active = typeof document !== "undefined"
           ? document.activeElement
           : null;
@@ -1904,7 +1880,7 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
             aria-label="Chat terminal"
             className="hermes-chat-xterm-host min-h-0 min-w-0 flex-1"
           />
-
+          <HermesStatusBar sessionId={resumeParam} />
           {showReconnectOverlay && (
             <div className="absolute inset-x-3 top-3 z-20 flex justify-center sm:inset-x-auto sm:right-3 sm:justify-end">
               <div className="flex max-w-[min(28rem,calc(100vw-3rem))] flex-col items-start gap-2 border border-warning/60 bg-black/80 px-3 py-2 text-xs text-warning shadow-lg">
@@ -2064,7 +2040,6 @@ export default function ChatPage({ isActive = true }: { isActive?: boolean }) {
     </div>
   );
 }
-
 declare global {
   interface Window {
     __HERMES_SESSION_TOKEN__?: string;

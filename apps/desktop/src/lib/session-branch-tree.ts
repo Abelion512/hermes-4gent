@@ -26,6 +26,10 @@ const recency = (session: SessionInfo): number => session.last_active || session
  * (and legacy forks minted before the marker) only have `parent_session_id`.
  */
 export function forkParentId(session: SessionInfo): string | undefined {
+  if (session.source === 'subagent' || session.is_internal_child) {
+    return undefined
+  }
+
   if (session._reset_from?.trim()) {
     return undefined
   }
@@ -37,6 +41,64 @@ export function forkParentId(session: SessionInfo): string | undefined {
   }
 
   return session.parent_session_id?.trim() || undefined
+}
+
+/** Preserve client-captured branch metadata across session page refreshes. */
+export function carrySessionBranchMeta(
+  session: SessionInfo,
+  prev: SessionInfo | undefined,
+  updates: { connection_id?: string; last_active: number; title: null | string }
+): SessionInfo {
+  const first_branch_message = session.first_branch_message ?? prev?.first_branch_message
+  const fork_after_row_id = session.fork_after_row_id ?? prev?.fork_after_row_id
+  const fork_message_count =
+    fork_after_row_id != null ? undefined : (session.fork_message_count ?? prev?.fork_message_count)
+
+  if (
+    updates.last_active === session.last_active &&
+    updates.title === session.title &&
+    updates.connection_id === session.connection_id &&
+    first_branch_message === session.first_branch_message &&
+    fork_after_row_id === session.fork_after_row_id &&
+    fork_message_count === session.fork_message_count
+  ) {
+    return session
+  }
+
+  return {
+    ...session,
+    last_active: updates.last_active,
+    title: updates.title,
+    ...(updates.connection_id ? { connection_id: updates.connection_id } : {}),
+    ...(first_branch_message !== undefined ? { first_branch_message } : {}),
+    ...(fork_after_row_id !== undefined ? { fork_after_row_id } : {}),
+    ...(fork_message_count !== undefined ? { fork_message_count } : {})
+  }
+}
+
+/** Stamp a branch's first new user message once, without overwriting it on later turns. */
+export function touchBranchSessionPreview(
+  session: SessionInfo,
+  last_active: number,
+  preview: string | undefined
+): SessionInfo | null {
+  const firstBranchMessage =
+    preview && !session.first_branch_message && forkParentId(session) ? preview : session.first_branch_message
+
+  if (
+    last_active === session.last_active &&
+    (!preview || preview === session.preview) &&
+    firstBranchMessage === session.first_branch_message
+  ) {
+    return null
+  }
+
+  return {
+    ...session,
+    last_active,
+    ...(preview ? { preview } : {}),
+    ...(firstBranchMessage !== undefined ? { first_branch_message: firstBranchMessage } : {})
+  }
 }
 
 // Profile-qualified compression lineage, same key as mergeSessionPage (store/session.ts). The
@@ -104,14 +166,21 @@ export function flattenSessionsWithBranches(
     }
   }
 
-  // A collapsed stale tip still names its conversation: its /branch children nest under the survivor.
-  const survivorByLineage = new Map(sessions.map(session => [lineageKey(session), session]))
+  // Only a collapsed row can leave a branch pointing at an absent tip.
+  // In the usual case every input id is already in byVisibleId.
+  if (sessions.length < input.length) {
+    const survivorByLineage = new Map(sessions.map(session => [lineageKey(session), session]))
 
-  for (const session of input) {
-    const survivor = survivorByLineage.get(lineageKey(session))
+    for (const session of input) {
+      if (byVisibleId.has(session.id)) {
+        continue
+      }
 
-    if (survivor && !byVisibleId.has(session.id)) {
-      byVisibleId.set(session.id, survivor)
+      const survivor = survivorByLineage.get(lineageKey(session))
+
+      if (survivor) {
+        byVisibleId.set(session.id, survivor)
+      }
     }
   }
 

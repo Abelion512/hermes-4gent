@@ -6,7 +6,10 @@ Extracted from ``hermes_cli.web_server``; helpers/state that tests monkeypatch o
 
 import asyncio
 import concurrent.futures
+import contextvars
 import logging
+import threading
+import time
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException
@@ -16,11 +19,12 @@ from hermes_cli.web_server_config import (
     _AUX_TASK_SLOTS, _UNSET, _apply_model_assignment_sync, _dashboard_code_skew_guard,
     _plugin_aux_tasks, _prepare_main_assignment,
 )
-from agent.model_metadata import is_local_endpoint
+from agent.process_transport import is_local_server
 from starlette.concurrency import run_in_threadpool
 from hermes_cli.web_models import ModelAssignment, MoaConfigPayload, MoaModelSlot
 from hermes_cli.config_backend import CONFIG_MUTATION_LOCK
-from hermes_cli.web_routers._common import config_write_scope, http_failure
+from hermes_cli.config_worker_save import merge_partial_save
+from hermes_cli.web_routers._common import config_write_allowed_or_409, config_write_scope, http_failure
 
 _log = logging.getLogger("hermes_cli.web_server")
 router = APIRouter()
@@ -38,7 +42,8 @@ _EMPTY_MODEL_INFO: dict = {
     "effective_context_length": 0, "capabilities": {},
 }
 _CAPABILITY_FIELDS = ("supports_tools", "supports_vision", "supports_reasoning", "context_window",
-                      "max_output_tokens", "model_family")
+                      "max_output_tokens", "model_family", "supports_structured_output",
+                      "supports_json_mode", "supports_streaming")
 
 
 def _main_model_fields(model_cfg) -> tuple[str, str]:
@@ -53,28 +58,130 @@ def _load_config_scoped(profile: Optional[str]) -> dict:
         return load_config()
 
 
-# Blocking budget for /api/model/info's context-length resolution. The resolver
-# chain (agent.model_metadata.get_model_context_length) runs several sequential
-# provider probes, each with its own multi-second timeout, so an unreachable or
-# blackholed model.base_url can hold this response for tens of seconds — and the
-# Desktop Model Settings page waits on it (#63214).
-_MODEL_INFO_PROBE_BUDGET_S = 5.0
+def _free_tier_pins_main_model(profile: Optional[str]) -> bool:
+    """On the free tier's route the agent build pins ``nous/welcome`` whatever ``model.default``
+    says (``anon_auth.pin_model_for_route``). A fresh install keeps the example config's
+    ``model.default``, so reporting that name painted a model no new session runs on."""
+    from hermes_cli.anon_auth import free_tier_route
+
+    with _config_profile_scope(profile):
+        return free_tier_route()
 
 
-def _bounded_context_length_probe(model: str, base_url: str, provider: str) -> int:
-    """``get_model_context_length`` with the route's blocking budget.
+# Budget for the context-length probe when it runs on its own worker. It is off the response path
+# now (see _cached_context_length_or_probe), so this only bounds how long an abandoned probe may live.
+_MODEL_INFO_PROBE_BUDGET_S = 2.0
+#: How long a resolved context length is trusted. A route's context window does not move often, and
+#: the value is only a display default the user can override.
+_MODEL_INFO_CACHE_TTL_S = 6 * 3600.0
+#: An "unknown" answer is retried sooner: the endpoint may simply have been unreachable.
+_MODEL_INFO_UNKNOWN_TTL_S = 60.0
+
+_model_info_cache: dict[tuple[str, str, str], tuple[float, int]] = {}
+_model_info_inflight: set[tuple[str, str, str]] = set()
+_model_info_cache_lock = threading.Lock()
+
+
+def _context_length_cache_key(model: str, provider: str, base_url: str) -> tuple[str, str, str]:
+    return (str(provider or ""), str(model or ""), str(base_url or ""))
+
+
+def _cached_context_length(key: tuple[str, str, str]) -> Optional[int]:
+    """The cached answer for *key*, or None when there is none worth serving."""
+    with _model_info_cache_lock:
+        entry = _model_info_cache.get(key)
+    if entry is None:
+        return None
+    recorded_at, value = entry
+    ttl = _MODEL_INFO_CACHE_TTL_S if value > 0 else _MODEL_INFO_UNKNOWN_TTL_S
+    return value if (time.monotonic() - recorded_at) < ttl else None
+
+
+def _store_context_length(key: tuple[str, str, str], value: int) -> None:
+    with _model_info_cache_lock:
+        _model_info_cache[key] = (time.monotonic(), int(value or 0))
+
+
+def _start_context_length_probe(key: tuple[str, str, str], model: str, model_cfg, base_url: str,
+                                provider: str, profile: Optional[str]) -> None:
+    """Fill the cache for *key* on a daemon thread; never blocks the caller and never runs twice."""
+    with _model_info_cache_lock:
+        if key in _model_info_inflight:
+            return
+        _model_info_inflight.add(key)
+
+    # Carry the caller's context onto the worker. A task-local hermes-home override
+    # (another profile's) is context-local, so without this the probe would resolve its
+    # credential from the process home while probing the overridden endpoint's model.
+    probe_context = contextvars.copy_context()
+
+    def _fill() -> None:
+        try:
+            value = probe_context.run(
+                _bounded_context_length_probe, model, model_cfg, base_url, provider, profile)
+        except Exception:  # health: allow BLE001 -- a failed probe caches "unknown", never raises
+            _log.debug("context-length probe failed for %r at %s", model, base_url or "<default>", exc_info=True)
+            value = 0
+        finally:
+            with _model_info_cache_lock:
+                _model_info_inflight.discard(key)
+        _store_context_length(key, value)
+
+    threading.Thread(target=_fill, name="model-info-probe", daemon=True).start()
+
+
+def _cached_context_length_or_probe(model: str, model_cfg, base_url: str, provider: str,
+                                    profile: Optional[str]) -> int:
+    """/api/model/info's auto context length, never waiting on the probe.
+
+    Measured on a phone over a tunnel: the probe to the provider endpoint blew the old 5 s budget on
+    every boot and answered "unknown" anyway, so every boot paid 5 s for nothing. The webapp asks for
+    this while it boots. A cached answer goes out; otherwise the response says unknown (0, which the
+    UI already renders as "auto-detected: unknown") and the probe fills the cache behind it.
+    """
+    key = _context_length_cache_key(model, provider, base_url)
+    cached = _cached_context_length(key)
+    if cached is not None:
+        return cached
+    _start_context_length_probe(key, model, model_cfg, base_url, provider, profile)
+    return 0
+
+
+def _context_length_with_endpoint_key(model: str, model_cfg, base_url: str, provider: str,
+                                      profile: Optional[str]) -> int:
+    """The auto context length, probed with the key the runtime sends to ``model.base_url``.
+
+    Runs on the probe worker, so it binds the request's profile itself: ``key_env`` reads that
+    profile's secrets and the credential pools live in its ``auth.json``.
+    """
+    from agent.model_metadata import get_model_context_length
+    from hermes_cli.runtime_provider_custom import main_endpoint_key_for
+
+    with _config_profile_scope(profile):
+        api_key = main_endpoint_key_for(model_cfg, base_url)
+        return get_model_context_length(model=model, base_url=base_url, provider=provider, api_key=api_key,
+                                        config_context_length=None)
+
+
+def _bounded_context_length_probe(model: str, model_cfg, base_url: str, provider: str,
+                                  profile: Optional[str]) -> int:
+    """:func:`_context_length_with_endpoint_key` with the route's blocking budget.
+
+    The key lookup is inside the budget: loading a credential pool can persist ``auth.json``
+    and wait up to ``AUTH_LOCK_TIMEOUT_SECONDS`` for its lock, which an OAuth refresh holds
+    across its network call.
 
     On timeout the abandoned probe keeps running in its worker thread (bounded
     by its own per-request timeouts) while the response degrades to
     ``auto_context_length = 0`` ("auto-detected: unknown").
     """
-    from agent.model_metadata import get_model_context_length
-
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="model-info-probe")
     try:
+        # copy_context: an unnamed profile is the request's effective home, which may be a
+        # task-local override the bare worker thread would not see.
         return pool.submit(
-            get_model_context_length, model=model, base_url=base_url, provider=provider,
-            config_context_length=None
+            contextvars.copy_context().run, _context_length_with_endpoint_key, model, model_cfg, base_url,
+            provider, profile,
         ).result(timeout=_MODEL_INFO_PROBE_BUDGET_S)
     except concurrent.futures.TimeoutError:
         _log.warning(
@@ -90,13 +197,17 @@ def _bounded_context_length_probe(model: str, base_url: str, provider: str) -> i
 
 @router.get("/api/model/info")
 def get_model_info(profile: Optional[str] = None):
-    """Resolved metadata for the configured model: auto-detected vs configured
+    """Resolved metadata for the model a new session runs on: auto-detected vs configured
     context length (so the UI can show "Auto-detected: 200K" beside the
     override) plus models.dev capabilities when available."""
     try:
-        model_cfg = _load_config_scoped(profile).get("model", "")
+        cfg = _load_config_scoped(profile)
+        model_cfg = cfg.get("model", "")
         model_name, provider = _main_model_fields(model_cfg)
         base_url = model_cfg.get("base_url", "") if isinstance(model_cfg, dict) else ""
+        if _free_tier_pins_main_model(profile):
+            from hermes_cli.anon_auth import GUEST_MODEL
+            model_name, provider, base_url = GUEST_MODEL, "nous", ""
         config_ctx = model_cfg.get("context_length") if isinstance(model_cfg, dict) else None
 
         if not model_name:
@@ -106,7 +217,7 @@ def get_model_info(profile: Optional[str] = None):
             # config_context_length=None: ignore the override — we want the auto value.
             # Bounded: the resolver's provider probes can hang for tens of seconds
             # when model.base_url is unreachable (#63214).
-            auto_ctx = _bounded_context_length_probe(model_name, base_url, provider)
+            auto_ctx = _cached_context_length_or_probe(model_name, model_cfg, base_url, provider, profile)
         except Exception:
             auto_ctx = 0
 
@@ -115,7 +226,8 @@ def get_model_info(profile: Optional[str] = None):
         caps = {}
         try:
             from agent.models_dev import get_model_capabilities
-            mc = get_model_capabilities(provider=provider, model=model_name)
+            with _config_profile_scope(profile):
+                mc = get_model_capabilities(provider=provider, model=model_name, config=cfg)
             if mc is not None:
                 caps = {name: getattr(mc, name) for name in _CAPABILITY_FIELDS}
         except Exception:
@@ -142,6 +254,7 @@ async def get_model_options(
     refresh: bool = False,
     include_unconfigured: bool = False,
     explicit_only: bool = False,
+    picker_usage: bool = False,
 ):
     """Authenticated providers + curated model lists — REST twin of the ``model.options``
     JSON-RPC on tui_gateway, same response shape so ``ModelPickerDialog`` shares the types.
@@ -163,7 +276,7 @@ async def get_model_options(
             # that starves concurrent /api/config and freezes the server.
             with _config_profile_scope(profile):
                 return build_model_options_payload(
-                    load_picker_context(), explicit_only=bool(explicit_only),
+                    load_picker_context(), explicit_only=bool(explicit_only), picker_usage=picker_usage is True,
                     include_unconfigured=bool(include_unconfigured), refresh=bool(refresh))
 
         return await run_in_threadpool(_build_payload_scoped)
@@ -234,37 +347,38 @@ def get_auxiliary_models(profile: Optional[str] = None):
     with http_failure("GET /api/model/auxiliary failed", 500, detail="Failed to read auxiliary config"):
         with _profile_scope(profile):
             cfg = load_config()
-            # Inside the scope on purpose: plugin discovery and the resolver key on the same
-            # context-local home, so profile B's rows come from B's plugins and B's config.
+            # Inside the scope on purpose: plugin discovery, the resolver and ``is_local_server``'s
+            # provider lookup key on the same context-local home, so profile B's rows are B's.
             plugin_tasks = _plugin_aux_tasks()
             effective = {entry["key"]: _get_auxiliary_task_config(entry["key"])
                          for entry in plugin_tasks if entry.get("inherit_from")}
-        aux_cfg = cfg.get("auxiliary", {})
-        if not isinstance(aux_cfg, dict):
-            aux_cfg = {}
+            aux_cfg = cfg.get("auxiliary", {})
+            if not isinstance(aux_cfg, dict):
+                aux_cfg = {}
 
-        def _row(slot: str) -> dict:
-            slot_cfg = aux_cfg.get(slot, {}) if isinstance(aux_cfg.get(slot), dict) else {}
-            base_url = str(slot_cfg.get("base_url", "") or "")
-            return {
-                "task": slot, "provider": str(slot_cfg.get("provider", "auto") or "auto"),
-                "model": str(slot_cfg.get("model", "") or ""), "base_url": base_url,
-                "reasoning_effort": str(slot_cfg.get("reasoning_effort") or "") or None,
-                # Lets the UI tell a free local/LAN pin from a forgotten paid-provider pin.
-                "local_endpoint": is_local_endpoint(base_url),
-            }
+            def _row(slot: str) -> dict:
+                slot_cfg = aux_cfg.get(slot, {}) if isinstance(aux_cfg.get(slot), dict) else {}
+                base_url = str(slot_cfg.get("base_url", "") or "")
+                provider = str(slot_cfg.get("provider", "auto") or "auto")
+                return {
+                    "task": slot, "provider": provider,
+                    "model": str(slot_cfg.get("model", "") or ""), "base_url": base_url,
+                    "reasoning_effort": str(slot_cfg.get("reasoning_effort") or "") or None,
+                    # Lets the UI tell a free local/LAN pin from a forgotten paid-provider pin.
+                    "local_endpoint": is_local_server(base_url, provider),
+                }
 
-        tasks = [_row(slot) for slot in _AUX_TASK_SLOTS]
-        tasks.extend({
-            **_row(entry["key"]),
-            "label": str(entry.get("display_name") or entry["key"]),
-            "hint": str(entry.get("description") or ""),
-            "plugin": str(entry.get("plugin") or ""),
-            "inherit_from": entry.get("inherit_from") or None,
-            **({"effective": {field: str(effective[entry["key"]].get(field) or "")
-                              for field in ("provider", "model", "base_url")}}
-               if entry["key"] in effective else {}),
-        } for entry in plugin_tasks)
+            tasks = [_row(slot) for slot in _AUX_TASK_SLOTS]
+            tasks.extend({
+                **_row(entry["key"]),
+                "label": str(entry.get("display_name") or entry["key"]),
+                "hint": str(entry.get("description") or ""),
+                "plugin": str(entry.get("plugin") or ""),
+                "inherit_from": entry.get("inherit_from") or None,
+                **({"effective": {field: str(effective[entry["key"]].get(field) or "")
+                                  for field in ("provider", "model", "base_url")}}
+                   if entry["key"] in effective else {}),
+            } for entry in plugin_tasks)
 
         model, provider = _main_model_fields(cfg.get("model", {}))
         return {"tasks": tasks, "main": {"provider": str(provider or ""), "model": str(model or "")}}
@@ -311,6 +425,7 @@ def set_moa_models(body: MoaConfigPayload, profile: Optional[str] = None):
         # Serialize the full RMW with dashboard autosaves and with non-HTTP
         # save_config callers, which only hold the config module's reentrant lock.
         with config_write_scope(body.profile or profile), config_mod._CONFIG_LOCK:
+            config_write_allowed_or_409("save MoA config")
             legacy_flat_update = not body.presets
             if not legacy_flat_update:
                 raw = {
@@ -362,9 +477,9 @@ def set_moa_models(body: MoaConfigPayload, profile: Optional[str] = None):
                     existing_active = existing_moa.get("active_preset")
                     if isinstance(existing_active, str) and existing_active in existing_presets:
                         normalized["active_preset"] = existing_active
-            updated = config_mod._merge_partial_save(raw_cfg, {"moa": normalized})
+            updated = merge_partial_save(raw_cfg, {"moa": normalized})
             if not legacy_flat_update:
-                # ``_merge_partial_save`` retains undeclared metadata on surviving presets;
+                # ``merge_partial_save`` retains undeclared metadata on surviving presets;
                 # filter after that merge so omitted names are authoritative deletions.
                 merged_presets = updated["moa"]["presets"]
                 updated["moa"]["presets"] = {
@@ -418,6 +533,10 @@ async def set_model_assignment(body: ModelAssignment, profile: Optional[str] = N
             # catalog fetches / endpoint probes are network I/O, so they run BEFORE the lock;
             # only load→apply→save holds it.
             with _profile_scope(body.profile or profile):
+                # A managed install would silently skip save_config() below — including the
+                # auxiliary `__reset__` path — and still answer ok. Refuse inside the target
+                # profile's scope before preparing or writing anything.
+                config_write_allowed_or_409("save model assignment")
                 prepared = (_prepare_main_assignment(load_config(), provider, model, base_url, api_key)
                             if scope == "main" else None)
                 with CONFIG_MUTATION_LOCK:
