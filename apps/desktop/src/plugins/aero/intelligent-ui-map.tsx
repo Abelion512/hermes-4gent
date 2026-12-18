@@ -157,6 +157,9 @@ export const MapView = defineComponent({
           })
 
           if (props.route && places.length > 1) {
+            // The pins are DOM and appear at once; the route is a canvas layer and needs a
+            // frame after load. The flag says when it is really on the map, so a screenshot
+            // taken before that is not mistaken for a route that never drew.
             instance.on('load', () => {
               instance.addSource('route', {
                 type: 'geojson',
@@ -173,7 +176,10 @@ export const MapView = defineComponent({
                 layout: { 'line-join': 'round', 'line-cap': 'round' },
                 paint: { 'line-color': '#8ab4ff', 'line-width': 3 }
               })
+              node.dataset.mapRoute = 'true'
             })
+          } else {
+            node.dataset.mapRoute = 'off'
           }
 
           for (const place of places) {
