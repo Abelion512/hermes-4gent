@@ -16,28 +16,14 @@ import { Component, type ComponentType, createElement, type ReactNode, useEffect
 import { toolPrograms } from './intelligent-ui-gallery-programs'
 
 /**
- * The switch. The chat answer layer draws through this library by default; the
- * key is a kill switch, not an opt-in: `localStorage['hermes.aero.openui.library']
- * = '0'` (or `VITE_AERO_INTELLIGENT_UI=0`) stops it in a running app without a
- * rebuild. Any other value, including an unreadable store, leaves it on.
+ * Whether the library is used at all is not this module's question: the one
+ * switch is `openuiEnabled()` (`openui-surface.tsx`), and it covers the chat
+ * cards, the `::openui` choice and the gallery together. What is left here is
+ * the look the library is asked for.
  */
-export const INTELLIGENT_UI_FLAG_KEY = 'hermes.aero.openui.library'
 
 /** Which colour scheme the library's ThemeProvider is given. */
 export const INTELLIGENT_UI_MODE_KEY = 'hermes.aero.openui.mode'
-
-export function intelligentUiEnabled(): boolean {
-  try {
-    const stored = globalThis.localStorage?.getItem(INTELLIGENT_UI_FLAG_KEY)
-    if (stored === '0' || stored === 'false') {
-      return false
-    }
-  } catch {
-    // Blocked storage is not a request to stop drawing the chat layer.
-  }
-
-  return import.meta.env?.VITE_AERO_INTELLIGENT_UI !== '0'
-}
 
 /**
  * The mode the library is asked for. Default `dark`, because the app opens in a
