@@ -35,10 +35,10 @@ test('the Appearance answer-cards choice switches the transcript between OpenUI 
       await page.evaluate(() => (window.location.hash = '#/settings?tab=config:appearance'))
       await expect(openui).toBeVisible({ timeout: 60_000 })
     }
+    // Back to the conversation that is already open: the card's presence is the caller's assertion.
     const backToChat = async () => {
       await page.goBack()
       await expect(composer(page)).toBeVisible({ timeout: 60_000 })
-      await expect(card).toBeVisible({ timeout: 60_000 })
     }
 
     try {
@@ -64,6 +64,7 @@ test('the Appearance answer-cards choice switches the transcript between OpenUI 
       await openui.click()
       await expect(openui).toHaveAttribute('aria-pressed', 'true')
       await backToChat()
+      await expect(card).toBeVisible({ timeout: 60_000 })
       await page.screenshot({ path: join(out, '4-back-to-openui.png'), fullPage: true })
     } finally {
       await context.close()

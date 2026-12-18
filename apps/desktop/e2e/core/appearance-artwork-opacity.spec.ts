@@ -46,8 +46,8 @@ test('the Appearance artwork row paints a picture, dims it, and turns it off', a
     try {
       await page.goto(webappLaunchLink(sandbox))
       await expect(composer(page)).toBeVisible({ timeout: 120_000 })
-      await send(page, `${marker} halo`)
 
+      // Appearance first, while no turn is running: a route change mid-stream is not this test's subject.
       await toAppearance()
       await page.screenshot({ path: join(out, '1-artwork-full.png'), fullPage: true })
 
@@ -57,6 +57,8 @@ test('the Appearance artwork row paints a picture, dims it, and turns it off', a
       await page.screenshot({ path: join(out, '3-paper-artwork-on.png'), fullPage: true })
 
       await backToChat()
+      await send(page, `${marker} halo`)
+      await expect(page.getByText('Baik, ini jawabannya.').last()).toBeVisible({ timeout: 120_000 })
       await page.screenshot({ path: join(out, '4-paper-chat-artwork.png'), fullPage: true })
 
       await toAppearance()
