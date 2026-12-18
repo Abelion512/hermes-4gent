@@ -1097,6 +1097,11 @@ export const esOverrides = {
       }
     },
     appearance: {
+      answerCardsTitle: 'Tarjetas de respuesta',
+      answerCardsOpenui: 'OpenUI, more visual',
+      answerCardsDefault: 'Default, Hermes UI',
+      artworkOpacityTitle: 'Intensidad del artwork',
+      artworkOpacityDesc: 'Con qué fuerza se ve el artwork detrás del chat.',
       redesign: {
         toolViewTitle: 'Llamadas a herramientas',
         toolViewDesc:

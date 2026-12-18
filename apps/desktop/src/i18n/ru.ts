@@ -578,6 +578,11 @@ export const ruOverrides = {
       system: { label: 'Авто', description: 'Следовать настройкам ОС' }
     },
     appearance: {
+      answerCardsTitle: 'Карточки ответов',
+      answerCardsOpenui: 'OpenUI, more visual',
+      answerCardsDefault: 'Default, Hermes UI',
+      artworkOpacityTitle: 'Яркость арта',
+      artworkOpacityDesc: 'Насколько сильно арт проявляется за чатом.',
       redesign: {
         toolViewTitle: 'Вызовы инструментов',
         toolViewDesc:

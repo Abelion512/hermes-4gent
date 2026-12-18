@@ -367,6 +367,11 @@ export const arSettings = {
       }
     },
     appearance: {
+      answerCardsTitle: 'بطاقات الإجابة',
+      answerCardsOpenui: 'OpenUI, more visual',
+      answerCardsDefault: 'Default, Hermes UI',
+      artworkOpacityTitle: 'قوة الخلفية',
+      artworkOpacityDesc: 'مدى ظهور الخلفية خلف المحادثة.',
       redesign: {
         toolViewTitle: 'استدعاءات الأدوات',
         toolViewDesc: 'يخفي الوضع المبسط بيانات الأدوات الخام؛ ويعرض الوضع التقني المدخلات والمخرجات كاملة.',

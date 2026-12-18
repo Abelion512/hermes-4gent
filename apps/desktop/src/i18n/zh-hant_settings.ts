@@ -334,6 +334,11 @@ export const zhHantSettings = {
       system: { label: '自動', description: '跟隨作業系統外觀' }
     },
     appearance: {
+      answerCardsTitle: '回答卡片',
+      answerCardsOpenui: 'OpenUI, more visual',
+      answerCardsDefault: 'Default, Hermes UI',
+      artworkOpacityTitle: '背景圖強度',
+      artworkOpacityDesc: '背景圖在聊天後方的顯示強度。',
       redesign: {
         toolViewTitle: '工具呼叫',
         toolViewDesc: '簡潔模式會隱藏原始工具資料；技術模式會顯示完整輸入/輸出。',

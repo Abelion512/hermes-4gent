@@ -623,6 +623,11 @@ export const jaOverrides = {
       system: { label: '自動', description: 'OS の外観に合わせる' }
     },
     appearance: {
+      answerCardsTitle: '回答カード',
+      answerCardsOpenui: 'OpenUI, more visual',
+      answerCardsDefault: 'Default, Hermes UI',
+      artworkOpacityTitle: 'アートワークの濃さ',
+      artworkOpacityDesc: 'チャットの背景にアートワークをどのくらい表示するか。',
       redesign: {
         toolViewTitle: 'ツール呼び出し',
         toolViewDesc: 'シンプル表示はツールの生データを隠し、テクニカル表示は入出力をすべて表示します。',

@@ -1094,6 +1094,11 @@ export const deOverrides = {
       }
     },
     appearance: {
+      answerCardsTitle: 'Antwortkarten',
+      answerCardsOpenui: 'OpenUI, more visual',
+      answerCardsDefault: 'Default, Hermes UI',
+      artworkOpacityTitle: 'Stärke des Artworks',
+      artworkOpacityDesc: 'Wie stark das Artwork hinter dem Chat erscheint.',
       redesign: {
         toolViewTitle: 'Tool-Aufrufe',
         toolViewDesc: 'Einfach blendet rohe Tool-Payloads aus; Technisch zeigt die vollständige Ein-/Ausgabe.',

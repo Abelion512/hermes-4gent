@@ -1096,6 +1096,11 @@ export const frOverrides = {
       }
     },
     appearance: {
+      answerCardsTitle: 'Cartes de réponse',
+      answerCardsOpenui: 'OpenUI, more visual',
+      answerCardsDefault: 'Default, Hermes UI',
+      artworkOpacityTitle: 'Intensité de l’illustration',
+      artworkOpacityDesc: 'Force avec laquelle l’illustration apparaît derrière le chat.',
       redesign: {
         toolViewTitle: "Appels d'outils",
         toolViewDesc:

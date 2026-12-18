@@ -834,6 +834,11 @@ export const zhOverrides = {
       system: { label: '自动', description: '跟随系统外观' }
     },
     appearance: {
+      answerCardsTitle: '回答卡片',
+      answerCardsOpenui: 'OpenUI, more visual',
+      answerCardsDefault: 'Default, Hermes UI',
+      artworkOpacityTitle: '背景图强度',
+      artworkOpacityDesc: '背景图在聊天后面的显示强度。',
       redesign: {
         toolViewTitle: '工具调用',
         toolViewDesc: '简洁模式隐藏原始工具数据；技术模式显示完整输入/输出。',
