@@ -70,6 +70,10 @@ async function shootExample(
         const boxes = [...node.querySelectorAll('.iui-image')]
         const loaded = boxes.filter(box => box.classList.contains('is-loaded'))
         const empty = boxes.filter(box => box.querySelector('.iui-image-empty') !== null)
+        const fetched = boxes.filter(box => {
+          const img = box.querySelector('img') as HTMLImageElement | null
+          return img !== null && img.complete && img.naturalWidth > 0
+        })
         const sources = boxes
           .map(box => (box.querySelector('img') as HTMLImageElement | null)?.src ?? '')
           .filter(Boolean)
@@ -81,11 +85,43 @@ async function shootExample(
             }
           })
 
-        return ` photos=${boxes.length} loaded=${loaded.length} empty=${empty.length}${
+        return ` photos=${boxes.length} loaded=${loaded.length} fetched=${fetched.length} empty=${empty.length}${
           sources.length > 0 ? ` src=${sources.slice(0, 2).join(',')}` : ''
         }`
       })
       .catch(() => ' photos=unknown')
+  }
+
+  // A map is the one example whose picture is a canvas, so its text alone proves nothing.
+  // Report what the DOM says (ready flag, box, canvas pixels, marker count) and photograph
+  // the map on its own: the markers and the route line are the evidence.
+  const map = example.locator('[data-aero-intelligent-ui="map"]')
+  const mapCount = await map.count().catch(() => 0)
+  let mapNote = ''
+  if (mapCount > 0) {
+    await example.scrollIntoViewIfNeeded().catch(() => {})
+    mapNote = await map
+      .first()
+      .evaluate((node: HTMLElement) => {
+        const canvas = node.querySelector('canvas')
+        const box = node.getBoundingClientRect()
+
+        return ` map=${node.getAttribute('data-map-ready') ?? '?'} box=${Math.round(box.width)}x${Math.round(box.height)} canvas=${canvas ? `${canvas.width}x${canvas.height}` : 'none'} markers=${node.querySelectorAll('.maplibregl-marker').length}`
+      })
+      .catch(() => ' map=unknown')
+    if (!mapNote.includes(' map=true ')) {
+      report.push(`${config.viewport}/${config.mode} ${group}/${name}: MAP NOT READY${mapNote}`)
+    }
+    await map
+      .first()
+      .screenshot({
+        path: join(out, `example-${name}-map-${config.viewport}-${config.mode}.png`),
+        animations: 'disabled',
+        timeout: 20_000
+      })
+      .catch(() => {
+        report.push(`${config.viewport}/${config.mode} ${group}/${name}: MAP SCREENSHOT FAILED`)
+      })
   }
 
   const words = ((await example.textContent().catch(() => '')) ?? '').trim()
@@ -95,7 +131,7 @@ async function shootExample(
     .catch(() => [])
 
   report.push(
-    `${config.viewport}/${config.mode} ${group}/${name}: ${words.length} chars${photoNote}${
+    `${config.viewport}/${config.mode} ${group}/${name}: ${words.length} chars${photoNote}${mapNote}${
       failures.length > 0 ? ` FAILED ${failures.join(' | ')}` : ''
     }`
   )
