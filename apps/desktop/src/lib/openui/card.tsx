@@ -25,30 +25,45 @@ import './library-extensions.css'
 import { openUiProgramFor } from './programs'
 
 type Parts = {
+  /** The Lang interpreter, from `@openuidev/react-lang`. */
   Renderer: ComponentType<Record<string, unknown>>
+  /** The theme wrapper, from `@openuidev/intelligent-ui-library`. */
   ThemeProvider: ComponentType<Record<string, unknown>>
+  /** The component library the program draws with. */
   library: unknown
+  /** Cards are read-only in chat: an action has nowhere to go without a plugin. */
   onAction: (event: never) => void
+  /** The library's own theme; only the face is ours. */
   theme: unknown
 }
 
 let partsPromise: Promise<Parts> | null = null
 
-/** The renderer, its theme and the library, fetched once and shared by every card. */
+/** The renderer, its theme and the library, fetched once and shared by every card.
+ *
+ * Two packages, and each exports one half: \`Renderer\` comes from
+ * \`@openuidev/react-lang\` (the Lang interpreter), while \`ThemeProvider\` and the
+ * component \`library\` come from \`@openuidev/intelligent-ui-library\`. Reading
+ * \`Renderer\` off the library package — which does not export one — is what made an
+ * earlier version of this card mount a wrapper around \`undefined\` and draw nothing.
+ */
 function loadParts(): Promise<Parts> {
   partsPromise ??= (async () => {
-    const [intelligentUi] = await Promise.all([
-      import('@openuidev/intelligent-ui-library'),
-      import('@openuidev/react-lang')
+    const [lang, intelligentUi] = await Promise.all([
+      import('@openuidev/react-lang'),
+      import('@openuidev/intelligent-ui-library')
     ])
-    const lib = intelligentUi as unknown as Parts & { darkTheme?: unknown }
+    const lib = intelligentUi as unknown as {
+      ThemeProvider: ComponentType<Record<string, unknown>>
+      library: unknown
+    }
 
     return {
-      Renderer: lib.Renderer,
+      Renderer: (lang as unknown as { Renderer: ComponentType<Record<string, unknown>> }).Renderer,
       ThemeProvider: lib.ThemeProvider,
       library: lib.library,
-      onAction: lib.onAction,
-      theme: lib.darkTheme ?? lib.theme
+      onAction: () => {},
+      theme: { intelligentFont: 'Inter' }
     }
   })()
 
