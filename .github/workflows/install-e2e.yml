@@ -161,6 +161,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       tags: ${{ steps.pick.outputs.tags }}
+      candidate: ${{ inputs.tested-commit || steps.check.outputs.sha || steps.pick.outputs.sha }}
     steps:
       # This job only reads tag names and trees, so take the cheap
       # checkout: no blobs (filter), no other files (sparse), but DO fetch
@@ -190,6 +191,7 @@ jobs:
       # default branch or be named by a release or claim tag. A stable-release or canary call
       # (release: true) passes its admitted candidate.
       - name: Check the dispatched commit
+        id: check
         if: inputs.commit != '' && inputs.release != true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -198,6 +200,7 @@ jobs:
         run: |
           set -euo pipefail
           sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT" --jq .sha)"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
           status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$DEFAULT_BRANCH...$sha" --jq .status)"
           if [ "$status" = behind ] || [ "$status" = identical ]; then
             echo "$COMMIT ($sha) is on $DEFAULT_BRANCH"; exit 0
@@ -266,6 +269,8 @@ jobs:
             echo "{\"ref\":\"$t\",\"desktop\":$d}"
           done | jq -sc .)"
           echo "Annotated: $enriched"
+          # For callers without a dispatch check, use the resolved checkout, not a mutable ref.
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "tags=$enriched" >> "$GITHUB_OUTPUT"
 
   # Expand the support matrix against the picked tags: one leg per
@@ -433,45 +438,23 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 32
     steps:
-      # The caller names the commit (a release candidate, or a test overlay). Resolve it here,
-      # against this repository only, so the checkout is handed a commit id of this repository
-      # instead of a caller-controlled ref string: a fork commit, a URL or an option-looking
-      # value never reaches actions/checkout. CodeQL's actions/untrusted-checkout (alert #4322)
-      # flags the direct `ref: ${{ inputs.* }}` form for exactly that reason.
-      - name: Resolve the tested commit inside this repository
-        id: resolve
-        timeout-minutes: 2
-        continue-on-error: true
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          REQUESTED: ${{ inputs.tested-commit || inputs.commit || github.sha }}
-        run: |
-          set -euo pipefail
-          case "$REQUESTED" in
-            ''|-*) echo "refusing '$REQUESTED': not a ref" >&2; exit 1 ;;
-          esac
-          # The commits endpoint resolves a branch, tag or SHA inside this repository and 404s
-          # for anything that only exists somewhere else (a fork's commit, for example).
-          sha=$(gh api "repos/$GH_REPO/commits/$REQUESTED" --jq .sha) || {
-            echo "refusing '$REQUESTED': it is not a commit in $GH_REPO" >&2
-            exit 1
-          }
-          case "$sha" in
-            *[!0-9a-f]*) echo "refusing '$REQUESTED': resolved to '$sha'" >&2; exit 1 ;;
-          esac
-          if [ "${#sha}" -ne 40 ]; then
-            echo "refusing '$REQUESTED': resolved to '$sha', not a full commit id" >&2
-            exit 1
-          fi
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      # This job reads three things from the tree it checks out: .github/actions/setup-pm (the
+      # driver tools cache it warms), pm/lock.json and pm/artifact-mirror.json (the pins the
+      # macOS legs copy). It never needs the caller-named overlay commit itself: an overlay must
+      # be a single-parent child of its base and may touch only tests/ (see the validate job),
+      # so those three paths are identical in the base commit and in the overlay. Checking out
+      # this workflow's own commit therefore warms the same cache under the same keys with the
+      # same pins, and actions/checkout is never handed a caller-supplied string - the shape
+      # CodeQL's actions/untrusted-checkout (alert #4322) reports.
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
         id: checkout
+        # Only the workflow revision may warm shared caches. Off-revision legs fetch their
+        # own pins; published installers and AutoHotkey need no checkout.
+        if: needs.pick-releases.outputs.candidate == github.sha
         timeout-minutes: 3
         continue-on-error: true
         with:
-          ref: ${{ steps.resolve.outputs.sha }}
+          ref: ${{ github.sha }}
           # Nothing in this job pushes, so the read-only token stays out of .git/config while
           # the tree's own setup-pm runs.
           persist-credentials: false
@@ -519,7 +502,8 @@ jobs:
             ls -l "$RUNNER_TEMP/e2e-inputs/$name"
           done
       # HEAD's default tools for the macOS OLD -> HEAD GUI legs (install-e2e-macos-run.yml seeds
-      # them into each leg's PM fetch cache). The candidate's own pins; the pinned mirror backs
+      # them into each leg's PM fetch cache). The base commit's pins, which are the candidate's
+      # too because an overlay may not change pm/; the pinned mirror backs
       # the upstream url, and the hash decides.
       - name: Fetch HEAD's default tool archives once for the macOS GUI legs
         id: pm-fetch
@@ -572,7 +556,7 @@ jobs:
           if-no-files-found: error
       - name: Say what the legs fetch themselves
         if: >-
-          steps.checkout.outcome != 'success' || steps.fetch.outcome == 'failure' || steps.upload.outcome == 'failure'
+          steps.checkout.outcome == 'failure' || steps.fetch.outcome == 'failure' || steps.upload.outcome == 'failure'
           || steps.pm-fetch.outcome == 'failure' || steps.pm-upload.outcome == 'failure'
           || (steps.tools.outcome == 'failure' && steps.tools-retry.outcome != 'success')
         shell: bash
@@ -642,7 +626,7 @@ jobs:
   macos-gui:
     name: ${{ matrix.name }}
     if: ${{ !cancelled() && needs.generate-matrix.result == 'success' && needs.generate-matrix.outputs.macos-gui-legs != '0' && inputs.non_linux_lanes }}
-    needs: [generate-matrix, prepare-inputs]
+    needs: [pick-releases, generate-matrix, prepare-inputs]
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.generate-matrix.outputs.macos-gui) }}
@@ -651,7 +635,7 @@ jobs:
       commit: ${{ inputs.commit }}
       tested-commit: ${{ inputs.tested-commit }}
       inputs-artifact: install-e2e-inputs-macos
-      pm-fetch-artifact: install-e2e-pm-fetch-macos
+      pm-fetch-artifact: ${{ needs.pick-releases.outputs.candidate == github.sha && 'install-e2e-pm-fetch-macos' || '' }}
       install-method: ${{ matrix.install_method }}
       update-method: ${{ matrix.update_method }}
       install-ref: ${{ matrix.install_ref }}
