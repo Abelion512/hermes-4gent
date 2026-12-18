@@ -29,10 +29,9 @@ A change to the stock system prompt or `tools[]` fails `tests/ci/test_prompt_sur
 
 ## Contribution rubric
 
-Moved to `CONTRIBUTING.md` § Contribution rubric (verbatim) — the project's intent layer, for
-contributors and for the triage sweeper (which may only close on `implemented_on_main`,
-`cannot_reproduce` or `incoherent`; taste-based closes are a maintainer's call, and when in
-doubt a PR stays open). Long form with examples:
+Moved to `CONTRIBUTING.md` § Contribution rubric — the project's intent layer, for contributors
+and the triage sweeper (it may close only on `implemented_on_main`, `cannot_reproduce` or
+`incoherent`; taste is a maintainer's call). Long form:
 `apps/docs/content/en/developer-guide/contributing.md` § Contribution rubric.
 
 ## Development Environment
@@ -116,6 +115,8 @@ per variant and a name → variant table (`terminal_backends/`, its table still 
 - **A new config key or slash command ships with its docs** (`tests/ci/test_docs_drift.py`).
 - **Commits and PRs:** rebase onto `main` before merging (a squash from a stale branch silently
   reverts newer fixes); 1–2 invariant tests per fix, proven red on the base.
+- **Commit identity:** Instinct commits as `Abelion512 <agen.salva@gmail.com>`; other agents as
+  `belbelion <chrysler2530@gmail.com>`. Never another person's name or email; `.mailmap` maps aliases.
 - **Tests:** always `scripts/run_tests.sh`, never bare `pytest`; behaviour contracts (and
   Hypothesis for property/stateful contracts), never change-detectors or source-reading tests;
   OS-specific code runs on that OS via `@pytest.mark.platforms(...)`, never by faking
