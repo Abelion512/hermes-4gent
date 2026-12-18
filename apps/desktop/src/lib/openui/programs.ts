@@ -375,20 +375,62 @@ function tableLang(card: TableCard): string {
 }
 
 /**
+ * A value that explains itself: a currency, a unit, or words of its own. The owner's rule for a
+ * compare row — "everyone already knows it is a price without being told 'price'" — so a label in
+ * front of one of these is dropped and the value stands alone ("Rp8.450.000", "16GB", "2 tahun").
+ * A bare number keeps its label, because "1" alone says nothing.
+ */
+function selfDescribingValue(value: string): boolean {
+  const text = value.trim()
+
+  if (!text) {
+    return false
+  }
+
+  if (/^(rp|idr|usd|sgd|myr|\$|€|¥|£)/i.test(text)) {
+    return true
+  }
+
+  if (/\d\s*(%|gb|tb|mb|ghz|mhz|mp|fps|w|kwh|tahun|bulan|minggu|hari|jam|menit|kg|gr|mm|cm|inch|in)\b/i.test(text)) {
+    return true
+  }
+
+  // More than one word: the row already says what it is.
+  return /\s/.test(text)
+}
+
+/**
+ * One compare row as it should read: the model's "Label: value" keeps its label only when the value
+ * cannot stand alone. Splits on the first colon, western or full-width.
+ */
+export function compareRowText(row: string): string {
+  const text = row.trim()
+  const match = /^([^:：]{1,32})[:：]\s*(.+)$/.exec(text)
+
+  if (!match) {
+    return text
+  }
+
+  const [, label, value] = match
+
+  return selfDescribingValue(value) ? value.trim() : `${label.trim()}: ${value.trim()}`
+}
+
+/**
  * What names a side: its own first line, which is the option's name in every compare a model writes
  * ("Lenovo LOQ 15", "Kuala Lumpur", "Budget: Rp4-7 juta"). A position word says nothing a reader
  * does not already see from two columns side by side, so the fallback is the card's own title, never
  * "left"/"right".
  */
 function compareSideTitle(rows: string[], cardTitleText: string): string {
-  const first = rows.map(row => row.trim()).find(row => row !== '')
+  const first = rows.map(compareRowText).find(row => row !== '')
 
   return first ?? cardTitleText
 }
 
 function compareLang(card: CompareCard): string {
   const side = (name: 'left' | 'right', rows: string[]): string[] => [
-    `${name} = Card([Col([Row([Title(${literal(compareSideTitle(rows, card.title))}, "sm"), Spacer(), ${card.pick === name ? 'Badge("Dipilih", "success")' : 'null'}], 2), List([${rows.map(row => JSON.stringify(row)).join(', ')}], "none")], 2)], "soft", 2, 3)`
+    `${name} = Card([Col([Row([Title(${literal(compareSideTitle(rows, card.title))}, "sm"), Spacer(), ${card.pick === name ? 'Badge("Dipilih", "success")' : 'null'}], 2), List([${rows.map(row => JSON.stringify(compareRowText(row))).join(', ')}], "none")], 2)], "soft", 2, 3)`
   ]
 
   return program([

@@ -82,6 +82,27 @@ describe('openui chat: the rows keep their order and their caps', () => {
     expect(statement(lang, 'table')).toContain('["satu", "", ""]')
   })
 
+  it('drops a row label whose value already says what it is', () => {
+    const lang =
+      openUiProgramFor({
+        kind: 'compare',
+        left: 'Harga: Rp8.450.000|RAM: 16GB|Garansi: 2 tahun|Skor: 87',
+        right: 'Harga: Rp8.900.000|RAM: 8GB|Garansi: 1 tahun|Skor: 90',
+        pick: 'left',
+        title: 'Dua laptop'
+      })?.lang ?? ''
+
+    const left = literals(statement(lang, 'left'))
+
+    // The owner's rule: no label in front of a value that carries its own unit.
+    expect(left).toContain('Rp8.450.000')
+    expect(left).toContain('16GB')
+    expect(left).toContain('2 tahun')
+    // A bare number keeps its label: "87" alone says nothing.
+    expect(left).toContain('Skor: 87')
+    expect(left.some(text => /^(Harga|RAM|Garansi):/.test(text))).toBe(false)
+  })
+
   it('names each compare side by its own first line, never by its position', () => {
     const lang = openUiProgramFor(ATTRS.compare)?.lang ?? ''
 
@@ -96,7 +117,7 @@ describe('openui chat: the rows keep their order and their caps', () => {
 
     expect(statement(lang, 'left')).toContain('Badge("Dipilih", "success")')
     expect(statement(lang, 'right')).not.toContain('Badge(')
-    expect(literals(statement(lang, 'left'))).toEqual(expect.arrayContaining(['Harga: 1', 'Garansi: 1 tahun']))
+    expect(literals(statement(lang, 'left'))).toEqual(expect.arrayContaining(['Harga: 1', '1 tahun']))
   })
 })
 
