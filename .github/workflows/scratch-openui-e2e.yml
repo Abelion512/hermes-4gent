@@ -1,0 +1,35 @@
+name: Scratch OpenUI E2E
+on: [push, workflow_dispatch]
+jobs:
+  openui:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare the locked toolchain
+        uses: ./.github/actions/setup-pm
+        with:
+          toolchain: all
+          extras: '[]'
+          test-environment: 'true'
+      - name: Install the locked JS workspace
+        run: just js-install
+      - name: Build the Webapp renderer
+        working-directory: apps/desktop
+        run: pnpm run build:webapp
+      - name: Install Chromium for Playwright
+        working-directory: apps/desktop
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Run the core OpenUI chat spec (scripted provider, no model)
+        working-directory: apps/desktop
+        env:
+          AERO_E2E_OUT: ${{ runner.temp }}/openui-chat
+        run: |
+          mkdir -p "$AERO_E2E_OUT"
+          pnpm exec playwright test --config e2e/core/playwright.config.ts openui-chat.spec.ts 2>&1 | tee "$AERO_E2E_OUT/e2e-log.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: openui-chat
+          path: ${{ runner.temp }}/openui-chat
+          retention-days: 2
