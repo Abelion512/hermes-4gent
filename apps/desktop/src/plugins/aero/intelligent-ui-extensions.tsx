@@ -5,9 +5,9 @@
  *  - `SearchImage`, the app's own photo component (`src/lib/components/search-image.tsx`)
  *  - `CopyToClipboard`, the app's own action (`src/lib/actions.ts`)
  *
- * The demo's third addition, the map, is not here: it needs `maplibre-gl`
- * (30,475,264 bytes unpacked, 799 files, 19 transitive dependencies) and a street
- * routing endpoint this app does not have. That cost is reported before it is added.
+ * The demo's third addition, the map, lives in `intelligent-ui-map.tsx`: it needs
+ * `maplibre-gl` (30,475,264 bytes unpacked, 799 files, 19 transitive dependencies),
+ * which is imported inside the component so it stays out of the chat bundle.
  *
  * One deliberate difference from the original, stated because it is not cosmetic:
  * the demo fetches photos through two of its own Next.js server routes
@@ -16,6 +16,8 @@
  * cross-origin reads. The cache is therefore per session instead of per server.
  */
 import { type ActionEvent, defineAction, defineComponent, tagSchemaId } from '@openuidev/react-lang'
+
+import { MapMarker, MapView } from './intelligent-ui-map'
 import { ImageIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { z } from 'zod/v4'
@@ -282,7 +284,7 @@ export function runLibraryAction(event: ActionEvent): Promise<boolean> | null {
 /** The package's own library plus these two, the way the demo's `src/lib/library.ts` does it. */
 export function extendIntelligentUiLibrary<L extends { extend: (input: unknown) => unknown }>(library: L): L {
   return library.extend({
-    components: { add: [SearchImage] },
+    components: { add: [SearchImage, MapView, MapMarker] },
     actions: { add: [CopyToClipboard] }
   }) as L
 }

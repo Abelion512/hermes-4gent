@@ -253,13 +253,7 @@ export const GALLERY_GROUPS = {
   layout: ['recipe', 'bill', 'room', 'wardrobe'],
   text: ['monty', 'savings', 'gdp'],
   inputs: ['bicycle', 'bike-repair', 'garden'],
-  // 'route' is left out on purpose. Its program is built on `Map(markers, interactive,
-  // selected, height)` and `MapMarker(name, lat, lng, kind)`, which the demo's own app
-  // provides with maplibre-gl: 30,475,264 bytes unpacked, 799 files, 19 dependencies, plus
-  // a street-routing server route this app does not have. A static-tile stand-in would be
-  // a new map component with its own tile-provider policy, not a port of theirs, so the
-  // example stays out until the map is a decision of its own.
-  'media-data': ['clt', 'drones', 'dash-sales', 'dash-support'],
+  'media-data': ['clt', 'route', 'drones', 'dash-sales', 'dash-support'],
   play: ['origami', 'game']
 } as const
 
