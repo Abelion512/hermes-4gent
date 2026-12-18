@@ -17,7 +17,7 @@ code, not on the reconciliation itself. SonarCloud left the ruleset's code scann
 on 17 December 2026, so its findings below are kept as a record for upstream and no longer
 gate a merge.
 
-## CodeQL (5 alerts: 1 critical, 4 medium, 0 low)
+## CodeQL (4 alerts: 1 critical, 3 medium, 0 low)
 
 | Where | Rule | Severity | Finding | Upstream commit that carries it |
 |---|---|---|---|---|
@@ -25,7 +25,12 @@ gate a merge.
 | `hermes_cli/dashboard_auth/request_utils.py:131` | `py/stack-trace-exposure` | medium | Stack trace information flows to a location that may be exposed to an external user | `dc7bd09033 fix(dashboard-auth): use the plain provider key for string enum identities` |
 | `hermes_cli/dashboard_auth/cookies.py:94` | `py/cookie-injection` | medium | Cookie is constructed from a user-supplied input | `103d7ab443 fix(dashboard-auth): over HTTPS read only the cookie name the setter writes` |
 | `hermes_cli/dashboard_auth/routes.py:330` | `py/url-redirection` | medium | Untrusted URL redirection depends on a user-provided value | `d29635d416 fix(dashboard-auth): keep the registry key through the whole sign-in and every recorded id` |
-| `.github/workflows/install-e2e.yml:469` | `actions/untrusted-checkout/medium` | medium | Checkout of untrusted code in a non-privileged context | `008443b26a fix(install-e2e): sample baselines with the workflow's own picker` |
+
+The fifth alert of that reconcile, `actions/untrusted-checkout/medium` at
+`.github/workflows/install-e2e.yml:469` (#4322), was closed here rather than carried: #289
+(`36f137df`) makes the `prepare-inputs` checkout take `${{ github.sha }}`, so that job never
+hands a caller-supplied ref to `actions/checkout`. The file had already been changed fork-side
+by #270 and #238, so it is the fork's line to fix, not upstream's.
 
 The four `hermes_cli/` rows arrived with the `e74fcb0b` reconcile (`938038c0a`). They are
 upstream's, not ours, and are deliberately not patched in the fork:
@@ -40,10 +45,11 @@ re-resolving the same lines on every reconcile, which is the cost this file exis
 
 ## Accepted risks: `actions/untrusted-checkout`
 
-Two instances of this rule are assessed and accepted. Neither is dismissed and neither is
-marked fixed: #4322 (`.github/workflows/install-e2e.yml:428`, the inherited row above) stays
-open until upstream fixes the line introduced in `008443b26a`, and it is recorded here as a
-risk that has been assessed rather than a finding that was closed. `.github/workflows/docker.yml:123`
+One instance of this rule is assessed and accepted. It is not dismissed and not marked
+fixed: `.github/workflows/docker.yml:123` has no alert of its own - GitHub's analysis has never
+reported it; a full local run of the actions pack does - and it is covered here as a risk that
+has been assessed rather than a finding that was closed. The `install-e2e.yml` instance (#4322)
+left this section when #289 fixed it. `.github/workflows/docker.yml:123`
 (fork-side, from `f890999d4`) has no alert of its own - GitHub's analysis has never reported
 it; a full local run of the actions pack does - and is covered here for the same reason.
 
