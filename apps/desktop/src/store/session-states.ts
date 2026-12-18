@@ -1,3 +1,4 @@
+// health: allow FILE_LINES -- required 3-line profile-scope hook: run reviews join migrateTilesForProfile and dropTilesForProfile (apps/desktop/AGENTS.md); splitting this legacy multi-store file is a separate change
 /**
  * MULTI-SESSION VIEW STATE — the reactive face of the per-runtime session
  * cache (`sessionStateByRuntimeIdRef` in use-session-state-cache).
@@ -21,6 +22,7 @@ import { atom, computed } from 'nanostores'
 
 import { ambientOwnerConnectionId, setSessionOwnerResolver } from '@/api/client'
 import { routeSessionId } from '@/app/routes'
+import { dropRunReviewedForProfile, migrateRunReviewedForProfile } from '@/app/routines/run-review'
 import type { SubmitTextOptions } from '@/app/session/hooks/use-prompt-actions/utils'
 import type { ClientSessionState } from '@/app/types'
 import { findGroupOfPane } from '@/components/pane-shell/tree/model'
@@ -2711,6 +2713,7 @@ export function dropTilesForProfile(
   dropAgentSidebarPreferences(droppedOwner)
   dropPortalAgentProjects(droppedOwner)
   dropDesktopMetricsForProfile(name, (route ? routeConnection : ambientConnection) || LOCAL_CONNECTION_ID)
+  dropRunReviewedForProfile(droppedOwner.profile, droppedOwner.connectionId)
 
   const ownerMatches = (owner: SessionProfileRoute | undefined): boolean => {
     if (!owner) {
@@ -2854,6 +2857,7 @@ export async function migrateTilesForProfile(oldProfile: string, newProfile: str
   // renamed profile opens with an empty project list while the old name keeps them.
   rekeyPortalAgentProjects({ connectionId: null, profile: from }, { connectionId: null, profile: to })
   migrateQueuedLaunchPicksForProfile(from, to)
+  migrateRunReviewedForProfile(from, to)
 }
 
 /** ⌘⇧T — reopen the most recently closed tab where it was, then focus it.

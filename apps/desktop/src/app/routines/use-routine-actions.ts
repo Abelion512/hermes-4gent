@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 
+import { resolveOwnerNow } from '@/api/client'
 import {
   cancelCronJobRun,
   type CronJob,
@@ -10,6 +11,7 @@ import {
   triggerCronJob
 } from '@/hermes'
 import { useI18n } from '@/i18n'
+import { isUnroutedRestPath } from '@/lib/gateway-rpc'
 import { notify, notifyError } from '@/store/notifications'
 
 import { truncateText } from '../cron/job-state'
@@ -18,6 +20,7 @@ import { useCronTriggerController } from '../cron/use-cron-trigger-controller'
 
 import { routinePaused, routineTitle } from './routine-model'
 import type { RoutineSource } from './routine-source'
+import { useRoutinesCopy } from './routines-copy'
 import { routineKey } from './routines-store'
 import { needsRunReview, rememberReviewed, reviewedDigest, reviewKey } from './run-review'
 
@@ -29,6 +32,8 @@ const LIVE_RUN_POLL_MS = 1500
 export interface RunReview {
   job: CronJob
   preview: CronRunPreview
+  /** The machine the review was prepared on; a review never runs after a switch. */
+  connectionId: null | string
 }
 
 export interface RoutineActions {
@@ -77,6 +82,7 @@ const title = (job: CronJob) => truncateText(routineTitle(job), 60)
 export function useRoutineActions(source: RoutineSource): RoutineActions {
   const { t } = useI18n()
   const c = t.cron
+  const words = useRoutinesCopy()
   // One guard per mounted surface: a second click on a routine already starting is ignored.
   const { triggerControllerRef, triggeringJobKeys: triggering } = useCronTriggerController()
   const [busy, setBusy] = useKeySet()
@@ -84,20 +90,41 @@ export function useRoutineActions(source: RoutineSource): RoutineActions {
   const [review, setReview] = useState<null | RunReview>(null)
   const { connectionId, mutate, refresh, scopeFor } = source
 
+  // The machine a request from this source lands on, resolved when read: a switch while a preview
+  // is pending must not carry the old routine's job id to the new backend.
+  const machineNow = () => resolveOwnerNow({ connectionId }).connectionId
+
   async function runNow(job: CronJob) {
+    const machine = machineNow()
     let preview: CronRunPreview
 
     try {
       preview = await getCronRunPreview(job.id, scopeFor(job))
-    } catch {
-      // An older backend has no preview to show: Run now behaves as it always did there.
-      return fire(job, false)
+    } catch (err) {
+      if (machineNow() !== machine) {
+        return
+      }
+
+      // Only a backend that predates the preview route keeps the old behavior: Run now starts at
+      // once there. A timeout or a server error is not a capability verdict, and never starts a run
+      // the person did not review.
+      if (isUnroutedRestPath(err)) {
+        return fire(job, false)
+      }
+
+      notifyError(err, words.runReview.previewFailed)
+
+      return
     }
 
-    const key = reviewKey(connectionId, job)
+    if (machineNow() !== machine) {
+      return
+    }
+
+    const key = reviewKey(machine, job)
 
     if (needsRunReview(preview, reviewedDigest(key))) {
-      setReview({ job, preview })
+      setReview({ connectionId: machine, job, preview })
 
       return
     }
@@ -112,8 +139,12 @@ export function useRoutineActions(source: RoutineSource): RoutineActions {
 
     setReview(null)
 
+    if (machineNow() !== review.connectionId) {
+      return
+    }
+
     if (review.preview.manifest) {
-      rememberReviewed(reviewKey(connectionId, review.job), review.preview.manifest.digest)
+      rememberReviewed(reviewKey(review.connectionId, review.job), review.preview.manifest.digest)
     }
 
     void fire(review.job, review.preview.paused)

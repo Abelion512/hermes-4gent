@@ -53,9 +53,15 @@ def stamp_claim(job: dict[str, Any], slot: str) -> None:
     job.pop(RESTORE_KEY, None)
 
 
+def stamp_keep_paused(job: dict[str, Any]) -> None:
+    """Mark a keep-paused fire extra without moving ``next_run_at``: its stored occurrence may
+    already be due, and running once must neither spend it nor complete the job."""
+    job["fire_claim"][_CLAIM_KEY] = job.get("next_run_at")
+
+
 def is_extra(job: dict[str, Any]) -> bool:
     claim = job.get("fire_claim")
-    return isinstance(claim, dict) and bool(claim.get(_CLAIM_KEY))
+    return isinstance(claim, dict) and _CLAIM_KEY in claim
 
 
 _MARKERS = ("manual_run_at", RESTORE_KEY, "manual_run_prompt")

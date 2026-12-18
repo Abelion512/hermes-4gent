@@ -206,7 +206,7 @@ def _run_now(runner: Any, loop: Any, params: dict, profile: Optional[str], recei
     """The dashboard's Run now, claimed with the in-process path's own keywords
     (``hermes_cli.web_server_cron._fire_cron_job_for_profile``) and run detached like a fire."""
     from cron.scheduler_provider import (provider_fire_due_accepts, provider_supports_force_fire,
-                                         provider_supports_split_fire)
+                                         provider_supports_keep_paused, provider_supports_split_fire)
     job_id, force = params.get("job_id"), params.get("force") is True
     if not job_id or not isinstance(job_id, str):
         return _answer(400, error="missing job_id")
@@ -220,7 +220,7 @@ def _run_now(runner: Any, loop: Any, params: dict, profile: Optional[str], recei
         # Off-tick: never stamp next_run_at as the occurrence (#104790).
         claim = {"force": True} if force else {"manual": True} if provider_fire_due_accepts(provider, "manual") else {}
         if force and params.get("keep_paused") is True:
-            if not provider_fire_due_accepts(provider, "keep_paused"):
+            if not provider_supports_keep_paused(provider):
                 return _answer(409, error=f"Cron provider '{getattr(provider, 'name', 'custom')}' "
                                           "cannot run a paused job without resuming it")
             claim["keep_paused"] = True

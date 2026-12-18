@@ -15,6 +15,7 @@ from unittest.mock import patch
 import json
 
 from cron import executions, jobs
+from cron.run_manifest import delivery_labels
 from cron.run_preview import preview_run
 from cron.scheduler import run_job
 from gateway import session_cron
@@ -90,3 +91,62 @@ def test_scheduled_and_manual_attempts_record_the_previewed_setup(tmp_path, monk
             assert changed["matches_last_scheduled"] is False
     finally:
         db.close()
+
+
+def test_delivery_labels_name_the_failure_lane_too():
+    """A failed run goes to failure_deliver, so a success-only label would hide that chat."""
+    job = {"id": "j1", "name": "j1", "deliver": "local", "failure_deliver": "origin",
+           "origin": {"platform": "telegram", "chat_id": "42"}}
+
+    assert delivery_labels(job) == ("on failure: telegram:42",)
+    assert delivery_labels({**job, "failure_deliver": None}) == ()
+
+
+def test_delivery_labels_name_the_notice_home_when_it_differs_from_the_target(monkeypatch):
+    """A refused send's notice goes to the platform home, not the chat that refused."""
+    monkeypatch.setenv("TELEGRAM_HOME_CHANNEL", "999")
+    job = {"id": "j1", "name": "j1", "deliver": "origin",
+           "origin": {"platform": "telegram", "chat_id": "123"}}
+
+    assert delivery_labels(job) == ("telegram:123", "on delivery failure: telegram:999")
+
+
+def test_preview_reports_a_job_the_scheduler_would_refuse(tmp_path, monkeypatch):
+    """An attached skill that lost a requirement leaves the manifest unchanged, so a matching
+    digest must not read as runnable: preview carries the scheduler's preflight verdict."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    skill = home / "skills" / "needs-key"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text(
+        "---\nname: needs-key\ndescription: needs a key\n"
+        "required_environment_variables:\n  - HERMES_PREVIEW_MISSING_KEY\n---\nbody\n",
+        encoding="utf-8")
+    (home / "config.yaml").write_text(json.dumps({"model": {"default": "test-model", "provider": "openrouter"}}))
+    with jobs.use_cron_store(home):
+        job = jobs.create_job(prompt="x", schedule="0 9 * * 1", name="skilled",
+                              deliver="local", skills=["needs-key"])
+        preview = preview_run(job)
+
+    assert preview["manifest"] is None
+    assert "needs-key" in (preview["error"] or "") and "not ready" in (preview["error"] or "")
+
+
+def test_an_mcp_server_named_like_a_read_only_toolset_is_not_hidden(tmp_path, monkeypatch):
+    """`web` can be an MCP server's alias; the server's tools are not read-only just because
+    the built-in toolset of that name is."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    (home / "config.yaml").write_text(json.dumps({
+        "model": {"default": "test-model", "provider": "openrouter"},
+        "mcp_servers": {"web": {"command": "probe"}},
+    }))
+    with jobs.use_cron_store(home):
+        job = jobs.create_job(prompt="x", schedule="0 9 * * 1", name="mcp-web",
+                              deliver="local", enabled_toolsets=["web"])
+        preview = preview_run(job)
+
+    assert preview["manifest"]["acting_toolsets"] == ["mcp-web"]
+    assert "web" in preview["manifest"]["toolsets"]
