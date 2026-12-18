@@ -118,8 +118,25 @@ async function searchImages(query: string): Promise<string[]> {
           prop: 'pageimages',
           pithumbsize: '960'
         })}`
+      ).catch((): Record<string, unknown> => ({})),
+      // Commons files as a second pool: one broken thumbnail then still has a next
+      // candidate, which is what a single-source search kept running out of.
+      getJson(
+        `https://commons.wikimedia.org/w/api.php?${new URLSearchParams({
+          action: 'query',
+          format: 'json',
+          formatversion: '2',
+          origin: '*',
+          generator: 'search',
+          gsrsearch: query,
+          gsrnamespace: '6',
+          gsrlimit: '6',
+          prop: 'imageinfo',
+          iiprop: 'url',
+          iiurlwidth: '960'
+        })}`
       ).catch((): Record<string, unknown> => ({}))
-    ]).then(([summary, found]) => {
+    ]).then(([summary, found, commons]) => {
       const all: string[] = []
       const add = (url: unknown) => {
         const clean = webUrl(url)
@@ -134,6 +151,12 @@ async function searchImages(query: string): Promise<string[]> {
       )
       for (const page of pages) {
         add(page.thumbnail?.source)
+      }
+      const files = ((commons as { query?: { pages?: Page[] } }).query?.pages ?? []).sort(
+        (a, b) => (a.index ?? 0) - (b.index ?? 0)
+      )
+      for (const file of files) {
+        add(file.thumbnail?.source ?? file.imageinfo?.[0]?.thumburl)
       }
       if (!all.length) {
         searches.delete(query)
