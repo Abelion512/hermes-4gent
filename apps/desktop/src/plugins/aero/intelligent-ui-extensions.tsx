@@ -17,10 +17,11 @@
  */
 import { type ActionEvent, defineAction, defineComponent, tagSchemaId } from '@openuidev/react-lang'
 
-import { MapMarker, MapView } from './intelligent-ui-map'
 import { ImageIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { z } from 'zod/v4'
+
+import { MapMarker, MapView } from './intelligent-ui-map'
 
 /* ── style helpers, from src/lib/components/style.ts ───────────────────────── */
 
@@ -233,6 +234,8 @@ function Photo(props: PhotoProps) {
           alt={alt}
           key={current}
           loading="lazy"
+          onError={() => setFailed(list => [...list, current])}
+          onLoad={() => setLoaded(current)}
           // A photo the browser already has can finish before React attaches onLoad. The
           // ref reads the element's own state at commit, so a cached photo still reports
           // loaded instead of shimmering until the wait gives up.
@@ -241,8 +244,6 @@ function Photo(props: PhotoProps) {
               setLoaded(current)
             }
           }}
-          onError={() => setFailed(list => [...list, current])}
-          onLoad={() => setLoaded(current)}
           referrerPolicy="no-referrer"
           src={current}
         />

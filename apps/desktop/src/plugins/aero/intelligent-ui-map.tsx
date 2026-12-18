@@ -16,8 +16,8 @@
  * tiles come from a provider, and a screenshot that waits on one is a screenshot
  * that fails when the provider is slow. The markers and the route are real geometry.
  */
-import { defineComponent, reactive, useStateField } from '@openuidev/react-lang'
-import { useEffect, useId, useRef, useState } from 'react'
+import { defineComponent, reactive } from '@openuidev/react-lang'
+import { useEffect, useRef, useState } from 'react'
 import { z } from 'zod/v4'
 
 /** One place, as the program writes it: the library's own MapMarker prop names it `label`. */
@@ -29,6 +29,19 @@ const markerSchema = z.object({
 })
 
 type Marker = z.infer<typeof markerSchema>
+
+/** A marker as it survives the trip through the program's own JSON: plain numbers and strings. */
+type Place = [label: string, lat: number, lng: number, category: string]
+
+/** The library hands a bound prop over as a state field, not a string: read its current value. */
+function selectedLabel(value: unknown): string | undefined {
+  if (typeof value === 'string') {
+    return value
+  }
+  const field = value as { value?: unknown } | null
+
+  return typeof field?.value === 'string' ? field.value : undefined
+}
 
 /**
  * The markers a parent receives are element descriptors (`{ type: 'element', props }`),
@@ -99,13 +112,13 @@ export const MapView = defineComponent({
     const [failed, setFailed] = useState(false)
     const [failure, setFailure] = useState<string | null>(null)
     const [ready, setReady] = useState(false)
-    const markers = placesOf(props.markers)
     const height = Math.min(720, Math.max(200, props.height ?? 400))
-    const signature = JSON.stringify(markers.map(marker => [marker.label, marker.lat, marker.lng]))
-    // `selected` is a state field, not a string: the library hands the bound value through
-    // useStateField, which is also what makes a click on a pin re-render the map.
-    const selection = useStateField(`map-${useId()}`, props.selected)
-    const selected = typeof selection.value === 'string' ? selection.value : undefined
+    // The markers travel as JSON, so the effect keys on that string instead of on an array
+    // the library may rebuild on every render.
+    const signature = JSON.stringify(
+      placesOf(props.markers).map(place => [place.label, place.lat, place.lng, place.category ?? ''])
+    )
+    const selected = selectedLabel(props.selected)
 
     useEffect(() => {
       let alive = true
@@ -124,7 +137,12 @@ export const MapView = defineComponent({
             return
           }
 
-          const places = markers
+          const places = (JSON.parse(signature) as Place[]).map(([label, lat, lng, category]) => ({
+            label,
+            lat,
+            lng,
+            category: category || undefined
+          }))
           const view = fitView(places)
           const instance = new MapLibre({
             container: node,
