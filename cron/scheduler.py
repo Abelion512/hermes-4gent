@@ -1547,25 +1547,25 @@ def _load_cron_job_config(job: dict, job_id: str, job_name: str) -> _CronJobConf
     try:
         from hermes_cli.config_backend import config_exists
         from hermes_cli.config_effective import load_user_config_effective
-        _cfg_path = str(_get_hermes_home() / "config.yaml")
-        if config_exists(_cfg_path):
-            _cfg = load_user_config_effective(Path(_cfg_path))
+        _cfg_path = _get_hermes_home() / "config.yaml"
+        has_user_config = config_exists(_cfg_path)
+        if _cfg := load_user_config_effective(_cfg_path):
             # Coerce null to {} so a falsy default never clobbers a resolved env value.
             _model_cfg = _cfg.get("model") or {}
             _cron_cfg_for_model = _cfg.get("cron") or {}
             _cron_default_model = ""
             if isinstance(_cron_cfg_for_model, dict):
+                # Match plugin_api.agent_scheduling_allowed: only this opt-in needs a user file.
+                if not has_user_config:
+                    _cron_cfg_for_model.pop("allow_agent_scheduling", None)
                 _cron_default_model = str(_cron_cfg_for_model.get("model") or "").strip()
                 _cron_default_provider = str(_cron_cfg_for_model.get("model_provider") or "").strip()
             if not job.get("model"):
-                if _cron_default_model:
-                    model = _cron_default_model
-                else:
-                    # The main agent model: ``model: <name>`` shorthand or ``model.default``.
-                    _main = _model_cfg if isinstance(_model_cfg, str) else (
-                        _model_cfg.get("default") or _model_cfg.get("model") or _model_cfg.get("name")
-                        if isinstance(_model_cfg, dict) else "")
-                    model = str(_main or "").strip() or model
+                # The main agent model: ``model: <name>`` shorthand or ``model.default``.
+                _main = _model_cfg if isinstance(_model_cfg, str) else (
+                    _model_cfg.get("default") or _model_cfg.get("model") or _model_cfg.get("name")
+                    if isinstance(_model_cfg, dict) else "")
+                model = _cron_default_model or str(_main or "").strip() or model
     except Exception as e:  # ConfigBackendUnavailable is not one: run_job fails this fire, never defaults
         logger.warning("Job '%s': failed to load config.yaml, using defaults: %s", job_id, e)
     model = (model if isinstance(model, str) else "").strip() or trial_model()
@@ -2411,9 +2411,7 @@ def run_job(
     cancel_event: Optional[_CancelEventLike] = None, execution_id: Optional[str] = None,
 ) -> tuple[bool, str, str, Optional[str]]:
     """Execute a single cron job. Returns (success, full_output_doc, final_response, error).
-    ``defer_agent_teardown``: if a list, the live agent is appended instead of torn down; the caller
-    MUST call ``_teardown_cron_agent(agent)`` AFTER delivery (a torn-down async client can't
-    deliver). ``extra_prompt``: per-fire context, never persisted.
+    The setup the agent gets is recorded on the attempt's ledger row (``cron/run_manifest.py``).
 
     ``defer_agent_teardown``: when a caller passes a list, ``run_job`` skips the agent's async-resource
     teardown (``agent.close()`` + ``cleanup_stale_async_clients()``) in its ``finally`` block and instead
@@ -2468,7 +2466,8 @@ def run_job(
         if setup.blocked is not None:
             return setup.blocked
         model = setup.model
-
+        _run_manifest.record_run(execution_id or job.get("execution_id"), job, jc, workdir=scope.workdir,
+                                 enabled=_resolve_cron_enabled_toolsets(job, _cfg), withheld=_resolve_cron_disabled_toolsets(_cfg))
         # Open state.db only after every early-return gate has passed.
         _session_db = _open_cron_session_db(job)
         agent = _construct_cron_agent(AIAgent, job, _cfg, setup, workdir=scope.workdir, session_id=_cron_session_id,
@@ -4239,6 +4238,7 @@ from cron.scheduler_preflight import (
     _empty_requested_mcp_toolsets, _is_transient_provider_resolve_error, _preflight_job_config,
     prepare_no_agent_delivery,
 )
+from cron import run_manifest as _run_manifest
 
 
 # `python -m cron.scheduler` entry: MUST stay below the split-module imports so the worker /

@@ -1042,10 +1042,12 @@ def _verify_auth_providers_registered(host: str, *, listener_public_url: Optiona
         if gaps:
             message += "\n\nA restart may register a provider:\n" + "\n".join(f"  • {gap}" for gap in gaps)
         raise DashboardAuthRefusal(message, retryable=bool(gaps))
+    from hermes_cli.dashboard_auth.registry import list_provider_entries
+
     _log.info(
         "Dashboard binding to %s with auth gate enabled. Providers: %s",
         host,
-        ", ".join(p.name for p in list_providers()),
+        ", ".join(entry.name for entry in list_provider_entries()),
     )
     from hermes_cli.dashboard_auth.single_owner import multi_account_providers, multi_account_warning
     if multi_account := multi_account_providers():

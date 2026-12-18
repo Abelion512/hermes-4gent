@@ -170,19 +170,42 @@ def _normalised_condition(job: dict) -> str:
     return re.sub(r"\s+", "", raw).lower()
 
 
+def _top_level_conjuncts(norm: str) -> list[str]:
+    """Split a condition on the ``&&`` operators that sit at paren depth zero."""
+    terms: list[str] = []
+    depth = 0
+    start = 0
+    i = 0
+    while i < len(norm):
+        char = norm[i]
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        elif depth == 0 and norm.startswith("&&", i):
+            terms.append(norm[start:i].strip())
+            i += 2
+            start = i
+            continue
+        i += 1
+    terms.append(norm[start:].strip())
+    return terms
+
+
 def _is_switch_gated(job: dict) -> bool:
     """True only for a positive switch conjunct: ``inputs.non_linux_lanes`` as a whole ``&&`` term.
 
     Substring presence is not proof: ``!inputs.non_linux_lanes``, ``== false`` and
-    ``|| true`` all mention the switch yet run with it off. Any ``||`` fails closed
-    (a disjunct could fire while the switch is off), as does any term that merely
-    contains the reference without being exactly it.
+    ``|| true`` all mention the switch yet run with it off. A term that is a
+    disjunction is never the switch on its own, so only an exact top-level
+    ``inputs.non_linux_lanes`` conjunct counts; the other conjuncts may carry
+    their own ``||`` inside parentheses, because the switch still has to be true
+    for the whole condition to be.
     """
     norm = _normalised_condition(job)
-    if not norm or "||" in norm:
+    if not norm:
         return False
-    terms = [term.strip("()") for term in norm.split("&&")]
-    return SWITCH_REF in terms
+    return any(term.strip().strip("()").strip() == SWITCH_REF for term in _top_level_conjuncts(norm))
 
 
 def _is_exactly_false(job: dict) -> bool:
@@ -434,18 +457,7 @@ _FUNCTIONAL_NON_LINUX_JOBS = {
     ("bootstrap-installer-build.yml", "windows-x64"): "builds and signs Hermes-Setup.exe (Windows x64)",
     ("bootstrap-installer-build.yml", "macos-arm64"): "builds, signs and notarizes Hermes-Setup.dmg (macOS arm64)",
     ("desktop-bundle-smoke.yml", "smoke"): "installs and chats with the bundle on the platform that built it",
-    ("desktop-bundled-release.yml", "build-win32-x64-release"): "builds the Windows x64 release bundle on its own runner",
-    ("desktop-bundled-release.yml", "build-win32-arm64-release"): "builds the Windows arm64 release bundle on its own runner",
-    ("desktop-bundled-release.yml", "build-win32-x64-commit"): "builds the Windows x64 bundle for a commit",
-    ("desktop-bundled-release.yml", "build-win32-arm64-commit"): "builds the Windows arm64 bundle for a commit",
-    ("desktop-bundled-release.yml", "build-darwin-arm64-release"): "builds the macOS arm64 release bundle on its own runner",
-    ("desktop-bundled-release.yml", "build-darwin-arm64-commit"): "builds the macOS arm64 bundle for a commit",
-    ("desktop-bundled-release.yml", "stage-commit-win32-x64"): "stages the Windows x64 bundle built from a commit",
-    ("desktop-bundled-release.yml", "stage-commit-win32-arm64"): "stages the Windows arm64 bundle built from a commit",
-    ("desktop-bundled-release.yml", "stage-commit-darwin-arm64"): "stages the macOS arm64 bundle built from a commit",
-    ("desktop-bundled-release.yml", "assemble-win32-bundle"): "assembles the Windows installer bundle",
     ("desktop-deps-warm.yml", "warm"): "warms the win32-arm64 dependency cache; its condition limits it to the upstream repo, so this fork never starts it",
-    ("desktop-release-publish.yml", "stable-store"): "publishes the Windows build to the Microsoft Store",
     ("desktop-release-win32-bundle.yml", "assemble-win32-bundle"): "assembles the Windows installer bundle for a release",
     ("install-e2e-macos-bundled.yml", "bundled-e2e"): "installs the packaged macOS app and runs its E2E",
     ("install-e2e-macos-run.yml", "gui-e2e"): "drives the macOS desktop installer GUI E2E",
@@ -576,8 +588,6 @@ def _desktop_darwin_commit_bundle_follows_validate() -> bool:
 _UNREADABLE_ENTRY_BOUNDS = {
     ("pm-bundle.yml", "bundle"): _pm_bundle_pr_path_is_linux_only,
     ("install-e2e-run.yml", "e2e"): _install_e2e_run_is_call_only,
-    ("desktop-bundled-release.yml", "build-darwin-arm64-release"): _desktop_darwin_release_is_candidate_call_only,
-    ("desktop-bundled-release.yml", "build-darwin-arm64-commit"): _desktop_darwin_commit_bundle_follows_validate,
 }
 
 

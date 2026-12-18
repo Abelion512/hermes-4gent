@@ -2730,7 +2730,7 @@ def _machine_id() -> str:
 
 def claim_job_for_fire(
     job_id: str, *, claim_ttl_seconds: int = FIRE_CLAIM_TTL_SECONDS, force: bool = False,
-    manual: bool = False, return_job: bool = False, occurrence: Optional[str] = None,
+    manual: bool = False, return_job: bool = False, occurrence: Optional[str] = None, keep_paused: bool = False,
 ) -> bool | dict[str, Any]:
     """Atomically claim a job for one external 'fire' (multi-machine at-most-once); True iff THIS
     caller won (``CronScheduler.fire_due``: exactly one of N replicas runs a job). Under the
@@ -2740,7 +2740,7 @@ def claim_job_for_fire(
     resume: no occurrence stamp, so the still-pending ``next_run_at`` slot is not skipped. Lose if a claim younger than
     ``claim_ttl_seconds`` exists (the TTL lets another fire reclaim after a crash; mark_job_run
     clears the claim). Otherwise stamp ``fire_claim`` and, for recurring jobs, advance
-    ``next_run_at``; a re-delivery naming a slot a run already took (``occurrence``) loses too."""
+    ``next_run_at``; a re-delivery naming a slot a run already took (``occurrence``) loses too. ``keep_paused``: ``force`` without the resume."""
     def apply(jobs, _i, job):
         if is_terminal_job(job) and not _is_recoverable_error_job(job):
             return False
@@ -2778,7 +2778,7 @@ def claim_job_for_fire(
                     job["next_run_at"] = nxt
                     save_jobs(jobs)
             return False
-        if force:
+        if force and not keep_paused:
             _activate_job_record(job)
         # Per-acquisition token: a process may legitimately reclaim its own stale lease, and the
         # previous runner must not heartbeat the new claim merely because hostname + PID match.
@@ -2787,6 +2787,10 @@ def claim_job_for_fire(
         job.pop("pending_slot", None)
         if slot := extra_fire.pending_slot(job, now, manual_fire):
             extra_fire.stamp_claim(job, slot)  # off-schedule: the pending occurrence stays
+        elif keep_paused:
+            # A keep-paused run is extra even when its stored occurrence is already due: running
+            # it once must not complete a one-shot or spend a recurring job's repeat budget.
+            extra_fire.stamp_keep_paused(job)
         elif job.get("schedule", {}).get("kind") in {"cron", "interval"}:
             nxt = compute_next_run(
                 job["schedule"], now.isoformat(), timezone=job.get("timezone"))

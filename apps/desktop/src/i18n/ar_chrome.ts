@@ -209,6 +209,7 @@ export const arChrome = {
     searchPlaceholder: 'البحث في الجلسات...',
     clearSearch: 'مسح البحث',
     noMatch: query => `لا توجد جلسات تطابق "${query}"`,
+    searchFailed: 'البحث غير متاح حاليًا. حاول مرة أخرى بعد قليل.',
     results: 'النتائج',
     pinned: 'المثبتة',
     resizePinned: 'تغيير حجم المثبتة (انقر نقرًا مزدوجًا لإعادة الضبط)',
