@@ -91,7 +91,8 @@ def test_node_modules_tree_is_saved_outside_prs_from_the_install_not_the_checks(
     for event in EVENTS:
         # A complete miss leaves cache-hit unset; only an exact hit sets 'true'.
         for outputs, miss in (({}, True), ({"cache-hit": ""}, True), ({"cache-hit": "true"}, False)):
-            ctx = {"github": {"event_name": event}, "steps": {"node-modules-cache": {"outputs": outputs}}}
+            ctx = {"github": {"event_name": event}, "inputs": {"lane": True},
+                   "steps": {"node-modules-cache": {"outputs": outputs}}}
             assert gha.condition(save["if"], ctx) is (event != "pull_request" and miss), (event, outputs)
 
 
