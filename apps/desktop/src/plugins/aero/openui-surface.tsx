@@ -16,8 +16,9 @@ import { type ComponentType, createElement, type ReactNode, useEffect, useState 
  * chat's `::ui` cards, the `::openui` choice, and the library's own gallery.
  * It is on by default — the product draws through OpenUI, not only a test —
  * and `localStorage['hermes.aero.openui'] = '0'` (or `'false'`) turns all of
- * them off in a running app without a rebuild, so a bad release can be stopped
- * without waiting for a patch. There is deliberately no second flag and no
+ * them off on the next load of the running app, without a rebuild, so a bad
+ * release can be stopped without waiting for a patch. (`::ui` reads it at every
+ * draw, so it stops on the spot; the two directives are registered at boot.) There is deliberately no second flag and no
  * build-time twin: one switch to find, one switch to flip. Blocked storage is
  * not an opt-out.
  */

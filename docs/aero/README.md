@@ -39,7 +39,7 @@ components:
 - `apps/desktop/src/plugins/aero/plugin.ts` wires the `::ui` directive to it.
 
 **One switch.** `localStorage['hermes.aero.openui'] = '0'` (or `'false'`) turns every
-OpenUI surface off in a running app — the chat's `::ui` cards, the `::openui` choice
+OpenUI surface off on the next load — the chat's `::ui` cards, the `::openui` choice
 and the library's gallery — with no rebuild. There is no second flag and no
 build-time twin. Any other value, and an unreadable store, leaves it on.
 

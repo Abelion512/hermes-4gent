@@ -22,7 +22,6 @@
 import { host } from '@hermes/plugin-sdk'
 import { type ComponentType, createElement, type ReactNode, useEffect, useState } from 'react'
 
-import { runLibraryAction } from './intelligent-ui-extensions'
 import { loadGalleryParts } from './intelligent-ui-surface'
 
 type Parts = Awaited<ReturnType<typeof loadGalleryParts>>
@@ -90,16 +89,14 @@ export function OpenUiChatSurface({ fallback, kind, lang, sessionId }: OpenUiCha
     return createElement('div', { 'data-aero-openui': 'loading', 'data-aero-kind': kind })
   }
 
+  // Everything that is not the assistant hand-off belongs to the library's own
+  // action runner (the copy action, and whatever the package ships next), which
+  // `loadGalleryParts` already wraps: this module never imports the packages
+  // itself, so a flag-off app never loads them.
   const onAction = (event: { humanFriendlyMessage?: string; params?: Record<string, unknown>; type: string }) => {
-    const handled = runLibraryAction(event as never)
-
-    if (handled) {
-      void handled
-
-      return
-    }
-
     if (event.type !== 'continue_conversation') {
+      parts.onAction(event as never)
+
       return
     }
 
