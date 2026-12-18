@@ -192,10 +192,26 @@ async function shootGroup(page: Parameters<typeof send>[0], out: string, config:
   }
 
   await page.waitForTimeout(1500)
-  await gallery.screenshot({
-    path: join(out, `gallery-${group}-${config.viewport}-${config.mode}.png`),
-    animations: 'disabled'
-  })
+  // The card re-renders while the message settles, so a handle taken a moment earlier can be
+  // detached by the time the shutter opens. Re-query and try once more, like the example shot.
+  for (const attempt of [1, 2]) {
+    try {
+      await page
+        .locator(`[data-aero-intelligent-ui="gallery"][data-gallery-group="${group}"]`)
+        .last()
+        .screenshot({
+          path: join(out, `gallery-${group}-${config.viewport}-${config.mode}.png`),
+          animations: 'disabled',
+          timeout: 20_000
+        })
+      break
+    } catch (error) {
+      if (attempt === 2) {
+        report.push(`${config.viewport}/${config.mode} ${group}: gallery screenshot failed ${String(error)}`)
+      }
+      await page.waitForTimeout(500)
+    }
+  }
 
   const names = await gallery
     .locator('[data-aero-intelligent-ui-example]')
