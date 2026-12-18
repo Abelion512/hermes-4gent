@@ -179,6 +179,7 @@ export interface RoutinesCopy {
     changedSinceScheduled: string
     staysPaused: string
     wouldFail: string
+    previewFailed: string
     confirm: string
   }
 }
@@ -351,6 +352,7 @@ const en: RoutinesCopy = {
     changedSinceScheduled: 'The setup changed since its last scheduled run.',
     staysPaused: 'Runs once. The routine stays paused.',
     wouldFail: 'This run would not start:',
+    previewFailed: 'Couldn’t check what this run would do. Nothing was started.',
     confirm: 'Run once'
   }
 }
@@ -521,6 +523,7 @@ const fr: RoutinesCopy = {
     changedSinceScheduled: 'La configuration a changé depuis sa dernière exécution planifiée.',
     staysPaused: 'Une seule exécution. La routine reste en pause.',
     wouldFail: 'Cette exécution ne démarrerait pas :',
+    previewFailed: 'Impossible de vérifier ce que ferait cette exécution. Rien n’a été lancé.',
     confirm: 'Exécuter une fois'
   }
 }
@@ -691,6 +694,7 @@ const de: RoutinesCopy = {
     changedSinceScheduled: 'Die Einrichtung hat sich seit der letzten geplanten Ausführung geändert.',
     staysPaused: 'Läuft einmal. Die Routine bleibt pausiert.',
     wouldFail: 'Diese Ausführung würde nicht starten:',
+    previewFailed: 'Es konnte nicht geprüft werden, was dieser Lauf tun würde. Es wurde nichts gestartet.',
     confirm: 'Einmal ausführen'
   }
 }
@@ -861,6 +865,7 @@ const es: RoutinesCopy = {
     changedSinceScheduled: 'La configuración cambió desde su última ejecución programada.',
     staysPaused: 'Se ejecuta una vez. La rutina sigue en pausa.',
     wouldFail: 'Esta ejecución no empezaría:',
+    previewFailed: 'No se pudo comprobar qué haría esta ejecución. No se inició nada.',
     confirm: 'Ejecutar una vez'
   }
 }
@@ -1031,6 +1036,7 @@ const ja: RoutinesCopy = {
     changedSinceScheduled: '前回の予定実行から設定が変わっています。',
     staysPaused: '1回だけ実行します。ルーティンは一時停止のままです。',
     wouldFail: 'この実行は開始されません:',
+    previewFailed: 'この実行の内容を確認できませんでした。何も開始していません。',
     confirm: '1回実行'
   }
 }
@@ -1201,6 +1207,7 @@ const zh: RoutinesCopy = {
     changedSinceScheduled: '自上次定时运行以来设置已更改。',
     staysPaused: '只运行一次。例行任务保持暂停。',
     wouldFail: '此次运行无法开始:',
+    previewFailed: '无法检查此次运行会做什么。未启动任何运行。',
     confirm: '运行一次'
   }
 }
@@ -1371,6 +1378,7 @@ const zhHant: RoutinesCopy = {
     changedSinceScheduled: '自上次排程執行以來設定已變更。',
     staysPaused: '只執行一次。例行任務保持暫停。',
     wouldFail: '此次執行無法開始:',
+    previewFailed: '無法檢查此次執行會做什麼。未啟動任何執行。',
     confirm: '執行一次'
   }
 }
@@ -1561,6 +1569,7 @@ const ru: RoutinesCopy = {
     changedSinceScheduled: 'Настройка изменилась после последнего запуска по расписанию.',
     staysPaused: 'Запустится один раз. Задача останется на паузе.',
     wouldFail: 'Этот запуск не начнётся:',
+    previewFailed: 'Не удалось проверить, что сделает этот запуск. Ничего не запущено.',
     confirm: 'Запустить один раз'
   }
 }
@@ -1731,6 +1740,7 @@ const ar: RoutinesCopy = {
     changedSinceScheduled: 'تغيّر الإعداد منذ آخر تشغيل مجدول.',
     staysPaused: 'يعمل مرة واحدة. تبقى المهمة الروتينية متوقفة مؤقتًا.',
     wouldFail: 'لن يبدأ هذا التشغيل:',
+    previewFailed: 'تعذّر التحقق مما سيفعله هذا التشغيل. لم يبدأ أي شيء.',
     confirm: 'تشغيل مرة واحدة'
   }
 }

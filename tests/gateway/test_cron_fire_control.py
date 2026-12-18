@@ -167,6 +167,35 @@ def test_fire_uses_the_started_scheduler_and_the_target_profiles_bot(monkeypatch
     assert provider.fired_with["adapters"] is runner._profile_adapters["worker"]
 
 
+def test_run_now_refuses_keep_paused_when_claim_fire_predates_it():
+    """Run once on a paused job must not reach a claim_fire that cannot keep it paused: the
+    split path calls claim_fire, so the check reads that method, not the inherited fire_due."""
+    from cron.scheduler_provider import CronScheduler
+    from gateway.cron_fire import _run_now
+
+    class LegacyClaim(CronScheduler):
+        @property
+        def name(self):
+            return "legacy"
+
+        def start(self, stop_event, **kwargs):
+            return None
+
+        def claim_fire(self, job_id, *, force=False, manual=False, occurrence=None):
+            raise AssertionError("keep_paused must be refused before claiming")
+
+        def fire_claimed(self, claimed_job, **kwargs):
+            return True
+
+    runner = _Runner()
+    runner._cron_provider = LegacyClaim()
+    answer = _run_now(runner, None, {"job_id": "job1", "force": True, "keep_paused": True},
+                      None, time.monotonic())
+
+    assert answer == {"status": 409, "body": {
+        "error": "Cron provider 'legacy' cannot run a paused job without resuming it"}}
+
+
 def test_gateway_refuses_a_fire_its_provider_does_not_verify(monkeypatch):
     provider = _Provider()
     answer, _ = _forward_through_real_socket(monkeypatch, provider, "Bearer forged")
