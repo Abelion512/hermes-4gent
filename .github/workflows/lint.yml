@@ -30,6 +30,12 @@ on:
         description: Python changed. A frontend-only PR runs just the code-health ratchet (TS).
         type: boolean
         default: true
+      frontend:
+        description: >-
+          TypeScript/JavaScript changed. The code-health ratchet reads TS too, so a frontend-only
+          PR still needs this job. Defaults to true so a caller that says nothing fails open.
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -41,8 +47,11 @@ concurrency:
 jobs:
   lint:
     name: Python lints
-    # A frontend-only push has nothing to check here (the ratchet is PR-only).
-    if: inputs.python || inputs.event_name == 'pull_request'
+    # Lane-gated, not event-gated: this job is the required check
+    # "Python lints / Python lints", so it must REPORT on every PR, but it only has work
+    # when Python or TypeScript changed. A docs-only PR skips it, and a skipped job still
+    # satisfies the required check while spending no runner minutes.
+    if: inputs.python || inputs.frontend
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
