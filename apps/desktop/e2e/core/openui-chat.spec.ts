@@ -183,37 +183,49 @@ test('every ::ui kind is drawn by OpenUI in the running chat', async ({}, testIn
 
         try {
           await expect(drawn, `${card.kind} is drawn by OpenUI`).toBeVisible({ timeout: 120_000 })
+
+          // The thread skips layout for off-screen turns (`content-visibility:auto`
+          // on every row), and a skipped row reports a zero box for everything
+          // inside it — text intact, height 0. Bring the card on screen, then wait
+          // until the very element this pass measures has a real body.
+          await drawn.scrollIntoViewIfNeeded()
+          await expect
+            .poll(async () => Math.round((await drawn.boundingBox())?.height ?? 0), {
+              message: `${card.kind} has a laid-out body`,
+              timeout: 30_000
+            })
+            .toBeGreaterThan(24)
+
+          const measured = await drawn.evaluate(element => {
+            const box = element.getBoundingClientRect()
+
+            return {
+              buttons: element.querySelectorAll('button').length,
+              height: Math.round(box.height),
+              text: (element.textContent ?? '').trim().length,
+              width: Math.round(box.width)
+            }
+          })
+
+          // A card that carries no words is a drawing failure the wrapper cannot see.
+          expect(measured.text, `${card.kind} carries its words`).toBeGreaterThan(0)
+          expect(measured.height, `${card.kind} has a body`).toBeGreaterThan(24)
+
+          await page.screenshot({ path: join(out, `openui-chat-${card.kind}.png`), fullPage: true })
+          await drawn.screenshot({ path: join(out, `openui-chat-${card.kind}-card.png`) })
+
+          report.push(
+            `${card.kind}: renderer=openui textLen=${measured.text} buttons=${measured.buttons} ` +
+              `height=${measured.height} width=${measured.width}`
+          )
         } catch (error) {
-          // One kind that never arrives must not hide the kinds after it: record it,
-          // photograph what the reader got, and keep going, so the report still
-          // covers the whole vocabulary and every missing kind is named at the end.
-          failures.push(`${card.kind}: not drawn by OpenUI — ${(error as Error).message.split('\n')[0]}`)
+          // One kind that cannot be drawn, laid out or measured must not hide the
+          // kinds after it: record it, photograph what the reader got, and keep
+          // going, so the report still covers the whole vocabulary and every gap is
+          // named at the end.
+          failures.push(`${card.kind}: ${(error as Error).message.split('\n')[0]}`)
           await page.screenshot({ path: join(out, `openui-chat-${card.kind}-missing.png`), fullPage: true })
-          continue
         }
-
-        const measured = await drawn.evaluate(element => {
-          const box = element.getBoundingClientRect()
-
-          return {
-            buttons: element.querySelectorAll('button').length,
-            height: Math.round(box.height),
-            text: (element.textContent ?? '').trim().length,
-            width: Math.round(box.width)
-          }
-        })
-
-        // A card that carries no words is a drawing failure the wrapper cannot see.
-        expect(measured.text, `${card.kind} carries its words`).toBeGreaterThan(0)
-        expect(measured.height, `${card.kind} has a body`).toBeGreaterThan(24)
-
-        await page.screenshot({ path: join(out, `openui-chat-${card.kind}.png`), fullPage: true })
-        await drawn.screenshot({ path: join(out, `openui-chat-${card.kind}-card.png`) })
-
-        report.push(
-          `${card.kind}: renderer=openui textLen=${measured.text} buttons=${measured.buttons} ` +
-            `height=${measured.height} width=${measured.width}`
-        )
       }
 
       const counts = await countCards(page)

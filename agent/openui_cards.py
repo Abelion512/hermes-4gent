@@ -69,8 +69,8 @@ def cards_prompt(cards: list[dict[str, Any]] | None = None) -> str:
         "",
         f"Kalau jawabanmu memuat langkah, daftar, tabel, perbandingan, atau angka yang cocok jadi "
         f"kartu, tulis satu direktif `::{directive}{{...}}` di barisnya sendiri, dengan baris kosong "
-        "sebelum dan sesudahnya, langsung di jawaban. Jangan membuat file HTML dan jangan memakai "
-        "desktop_preview untuk ini; itu untuk artefak atau preview yang memang diminta. Kalau datanya "
+        "sebelum dan sesudahnya, langsung di jawaban. Jangan membuat file HTML dan jangan membuka "
+        "preview untuk ini; itu untuk artefak atau preview yang memang diminta. Kalau datanya "
         "tidak ada, tulis prosa biasa: jangan mengarang isi kartu.",
         "",
         "Bentuk: " + _kinds_line(entries),
