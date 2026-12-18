@@ -70,17 +70,19 @@ def test_one_example_per_kind_and_each_is_a_directive() -> None:
 
 def test_an_empty_catalog_advertises_nothing() -> None:
     assert openui_cards.cards_prompt([]) == ""
-    assert openui_cards.prompt_suffix(["aero.cards"]) == ""
     assert openui_cards.prompt_suffix(["openui.cards"]) == ""
 
 
-def test_a_plugin_that_registered_the_grammar_suppresses_the_core_copy() -> None:
-    assert openui_cards.prompt_suffix(()) == "\n\n" + openui_cards.cards_prompt()
-    assert (
-        openui_cards.prompt_suffix(["unrelated.section"])
-        == "\n\n" + openui_cards.cards_prompt()
-    )
-    assert openui_cards.prompt_suffix(["aero.cards"]) == ""
+def test_only_a_plugin_speaking_this_protocol_suppresses_the_core_copy() -> None:
+    core = "\n\n" + openui_cards.cards_prompt()
+
+    # Nothing registered, or a plugin with its own card language: core still speaks.
+    assert openui_cards.prompt_suffix(()) == core
+    assert openui_cards.prompt_suffix(["unrelated.section"]) == core
+    assert openui_cards.prompt_suffix(["aero.cards"]) == core
+
+    # A plugin that registered OpenUI's own grammar is the same protocol: one copy.
+    assert openui_cards.prompt_suffix(["openui.cards"]) == ""
 
 
 def test_an_unreadable_catalog_is_an_empty_catalog(tmp_path, monkeypatch) -> None:

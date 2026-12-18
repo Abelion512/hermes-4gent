@@ -5,6 +5,7 @@ import { isValidElement, useMemo } from 'react'
 import { useSessionView } from '@/app/chat/session-view'
 import { type Contribution, useContributions } from '@/contrib'
 import { ContribBoundary } from '@/contrib/react/boundary'
+import { OpenUiCard } from '@/lib/openui/card'
 import {
   type ParsedTranscriptDirective,
   segmentTranscriptDirectives,
@@ -12,6 +13,11 @@ import {
   type TranscriptDirectiveContribution,
   type TranscriptParagraphSegment
 } from '@/lib/transcript-directives'
+
+/** The directive name core draws itself. OpenUI is chat UI, so its claim does not
+ *  depend on any plugin being installed: a plugin that registers `ui` is ignored
+ *  here rather than silently deciding whether the capability exists. */
+const CORE_OPENUI_DIRECTIVE = 'ui'
 
 /**
  * The transcript's directive slot. Given text, renders the plugin component
@@ -98,6 +104,10 @@ export const TranscriptDirectiveLeaf: FC<{ text: string; streaming?: boolean }> 
           return []
         }
 
+        if (segment.directive.name === CORE_OPENUI_DIRECTIVE) {
+          return [{ key: `core:${segment.directive.source}`, parsed: segment.directive }]
+        }
+
         const match = claimFor(contributions, segment.directive.name)
 
         return match ? [{ key: `${match.id}:${segment.directive.source}`, match, parsed: segment.directive }] : []
@@ -111,14 +121,18 @@ export const TranscriptDirectiveLeaf: FC<{ text: string; streaming?: boolean }> 
 
   return (
     <>
-      {entries.map(entry => (
-        <DirectiveEntry
-          contribution={entry.match}
-          key={entry.key}
-          parsed={entry.parsed}
-          streaming={streaming ?? false}
-        />
-      ))}
+      {entries.map(entry =>
+        entry.match ? (
+          <DirectiveEntry
+            contribution={entry.match}
+            key={entry.key}
+            parsed={entry.parsed}
+            streaming={streaming ?? false}
+          />
+        ) : (
+          <OpenUiCard attrs={entry.parsed.attrs} fallback={entry.parsed.source} key={entry.key} />
+        )
+      )}
     </>
   )
 }

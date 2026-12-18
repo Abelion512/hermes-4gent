@@ -29,9 +29,10 @@ CATALOG_FILE = Path(__file__).with_name("openui-cards.json")
 #: near 2.5k; a change past this costs every conversation, so it fails a test.
 PROMPT_MAX_CHARS = 2_900
 
-#: Section ids a plugin may register for the same grammar. When one is present the
-#: core block steps aside, so a conversation never carries the grammar twice.
-PLUGIN_SECTION_IDS = ("aero.cards", "openui.cards")
+#: Section ids that mean a plugin already speaks *this* protocol. Only then does the
+#: core block step aside. A plugin with its own card language (Aero's ``aero.cards``)
+#: is a separate feature: it must never switch OpenUI off, so its id is not here.
+PLUGIN_SECTION_IDS = ("openui.cards",)
 
 
 @lru_cache(maxsize=1)
