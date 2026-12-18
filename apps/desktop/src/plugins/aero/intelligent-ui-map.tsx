@@ -178,7 +178,12 @@ export const MapView = defineComponent({
                 layout: { 'line-join': 'round', 'line-cap': 'round' },
                 paint: { 'line-color': '#8ab4ff', 'line-width': 3 }
               })
-              node.dataset.mapRoute = 'true'
+              // Adding the layer is not the same as painting it: the flag waits for the map to
+              // go idle and then records how many route features it actually rendered, so a
+              // screenshot taken on this flag cannot show pins with no line behind them.
+              created.once('idle', () => {
+                node.dataset.mapRoute = String(created.queryRenderedFeatures({ layers: ['route'] }).length)
+              })
             })
           } else {
             node.dataset.mapRoute = 'off'
