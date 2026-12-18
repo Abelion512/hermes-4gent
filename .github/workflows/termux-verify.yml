@@ -113,22 +113,14 @@ jobs:
           pnpm --dir ui-tui run build
 
   # A job-level `if` cannot read `secrets`, so the gate is a job that exports
-  # whether R2 is provisioned. Without R2 the bionic verification below cannot
-  # fetch its pinned inputs; skipping it keeps a fork or an unprovisioned main
-  # green instead of red.
-  #
-  # This job carries no `environment:` on purpose. It only reads one secret to
-  # decide a boolean, and a job that names an environment records a deployment
-  # every time it runs: the fork's deployments page collected 22 "release-signing"
-  # deployments from this check alone, none of which deployed anything. The
-  # repository holds no R2 secret at repository level and the environment holds
-  # none either, so the reading is identical with or without the environment.
-  # The job that actually consumes the credentials (native-runtime) keeps its
-  # `environment: release-signing`.
+  # whether the release-signing environment is provisioned. Without R2 the
+  # bionic verification below cannot fetch its pinned inputs; skipping it
+  # keeps a fork or an unprovisioned main green instead of red.
   r2-provisioned:
     name: Detect R2 credentials
     if: github.event_name != 'pull_request' && github.event_name != 'pull_request_target'
     runs-on: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }}
+    environment: release-signing
     timeout-minutes: 5
     outputs:
       configured: ${{ steps.check.outputs.configured }}
