@@ -2,7 +2,7 @@
  "counts": {
   "http": {
    "keep-host-wide": 1,
-   "undecided": 377
+   "undecided": 378
   },
   "rpc": {
    "authority": 125,
@@ -71,6 +71,7 @@
   {"current_path": "hermes_cli.web_routers.cron:get_cron_delivery_targets", "decision": "undecided", "handler": "GET /api/cron/delivery-targets", "kind": "http", "ref": ""},
   {"current_path": "hermes_cli.web_routers.cron:list_cron_jobs", "decision": "undecided", "handler": "GET /api/cron/jobs", "kind": "http", "ref": ""},
   {"current_path": "hermes_cli.web_routers.cron:get_cron_job", "decision": "undecided", "handler": "GET /api/cron/jobs/{job_id}", "kind": "http", "ref": ""},
+  {"current_path": "hermes_cli.web_routers.cron:preview_cron_job_run", "decision": "undecided", "handler": "GET /api/cron/jobs/{job_id}/run-preview", "kind": "http", "ref": ""},
   {"current_path": "hermes_cli.web_routers.cron:list_cron_job_runs", "decision": "undecided", "handler": "GET /api/cron/jobs/{job_id}/runs", "kind": "http", "ref": ""},
   {"current_path": "hermes_cli.web_routers.status:get_curator_status", "decision": "undecided", "handler": "GET /api/curator", "kind": "http", "ref": ""},
   {"current_path": "hermes_cli.web_routers.dashboard_ui:get_dashboard_font", "decision": "undecided", "handler": "GET /api/dashboard/font", "kind": "http", "ref": ""},

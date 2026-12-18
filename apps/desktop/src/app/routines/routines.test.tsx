@@ -176,7 +176,9 @@ beforeEach(() => {
   api.getCronJobs.mockResolvedValue([brief, failing, paused])
   api.getCronJobRuns.mockResolvedValue([])
   // A backend without the run preview (older gateway): Run now starts at once, as it always did.
-  api.getCronRunPreview.mockRejectedValue(new Error('404 Not Found'))
+  api.getCronRunPreview.mockRejectedValue(
+    new Error('404: {"detail":"No such API endpoint: /api/cron/jobs/job-brief/run-preview"}')
+  )
   api.getAutomationBlueprints.mockResolvedValue({ blueprints: [workday, inbox] })
   api.getOwnerCronDeliveryTargets.mockResolvedValue([
     { home_env_var: null, home_target_set: true, id: 'local', name: 'Local (save only)' },

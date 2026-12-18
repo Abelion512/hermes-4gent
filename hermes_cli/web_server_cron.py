@@ -361,7 +361,8 @@ def _fire_cron_job_for_profile(profile: str, job_id: str, *, force: bool = False
     (with ``force``): run a paused job once and leave it paused.
     """
     _profile_name, home = _cron_profile_home(profile)
-    from cron.scheduler_provider import effective_cron_scheduler, provider_fire_due_accepts, provider_supports_force_fire
+    from cron.scheduler_provider import (effective_cron_scheduler, provider_fire_due_accepts,
+                                         provider_supports_force_fire, provider_supports_keep_paused)
     with _cron_store_scope(home):
         provider = effective_cron_scheduler()
         if force:
@@ -372,7 +373,7 @@ def _fire_cron_job_for_profile(profile: str, job_id: str, *, force: bool = False
                         f"Cron provider '{getattr(provider, 'name', 'custom')}' "
                         "does not support atomic forced firing of paused jobs"))
             if keep_paused:
-                if not provider_fire_due_accepts(provider, "keep_paused"):
+                if not provider_supports_keep_paused(provider):
                     raise HTTPException(status_code=409, detail=(
                         f"Cron provider '{getattr(provider, 'name', 'custom')}' "
                         "cannot run a paused job without resuming it"))
