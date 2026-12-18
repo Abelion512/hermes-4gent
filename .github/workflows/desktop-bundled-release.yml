@@ -89,6 +89,10 @@ name: Desktop Bundled Release
 on:
   workflow_call:
     inputs:
+      non_linux_lanes:
+        description: Run the Windows and macOS jobs. Off by default; this fork is Linux only.
+        type: boolean
+        default: false
       tag:
         required: true
         type: string
@@ -160,6 +164,10 @@ on:
         description: True when a commit claim built a pre-contract tree through the tagless path
   workflow_dispatch:
     inputs:
+      non_linux_lanes:
+        description: Run the Windows and macOS jobs. Off by default; this fork is Linux only.
+        type: boolean
+        default: false
       tag:
         description: 'Release tag to bundle (vX.Y.Z or canary.YYYYMMDDTHHMMSSZ-vX.Y.Z). Must exist on the repo.'
         required: false
@@ -443,7 +451,7 @@ jobs:
       needs.validate.outputs.win32-x64 == 'true'
       && inputs.release-phase == 'candidate'
       && inputs.build_commit == '' && inputs.channel == ''
-      && !startsWith(inputs.tag, 'commit.') && !startsWith(inputs.tag, 'channel.')
+      && !startsWith(inputs.tag, 'commit.') && !startsWith(inputs.tag, 'channel.') && inputs.non_linux_lanes
     needs: [validate]
     runs-on: ${{ matrix.target.runner }}
     environment: release-signing
@@ -860,7 +868,7 @@ jobs:
       needs.validate.outputs.win32-arm64 == 'true'
       && inputs.release-phase == 'candidate'
       && inputs.build_commit == '' && inputs.channel == ''
-      && !startsWith(inputs.tag, 'commit.') && !startsWith(inputs.tag, 'channel.')
+      && !startsWith(inputs.tag, 'commit.') && !startsWith(inputs.tag, 'channel.') && inputs.non_linux_lanes
     needs: [validate]
     runs-on: ${{ matrix.target.runner }}
     environment: release-signing
@@ -881,7 +889,7 @@ jobs:
       !cancelled() && needs.validate.result == 'success'
       && needs.validate.outputs.win32-x64 == 'true'
       && (inputs.release-phase == '' || inputs.release-phase == 'candidate')
-      && (inputs.build_commit != '' || inputs.channel != '' || startsWith(inputs.tag, 'commit.') || startsWith(inputs.tag, 'channel.'))
+      && (inputs.build_commit != '' || inputs.channel != '' || startsWith(inputs.tag, 'commit.') || startsWith(inputs.tag, 'channel.')) && inputs.non_linux_lanes
     needs: [validate]
     runs-on: ${{ matrix.target.runner }}
     environment: release-signing
@@ -902,7 +910,7 @@ jobs:
       !cancelled() && needs.validate.result == 'success'
       && needs.validate.outputs.win32-arm64 == 'true'
       && (inputs.release-phase == '' || inputs.release-phase == 'candidate')
-      && (inputs.build_commit != '' || inputs.channel != '' || startsWith(inputs.tag, 'commit.') || startsWith(inputs.tag, 'channel.'))
+      && (inputs.build_commit != '' || inputs.channel != '' || startsWith(inputs.tag, 'commit.') || startsWith(inputs.tag, 'channel.')) && inputs.non_linux_lanes
     needs: [validate]
     runs-on: ${{ matrix.target.runner }}
     environment: release-signing
@@ -924,7 +932,7 @@ jobs:
       !cancelled() && needs.validate.result == 'success'
       && needs.validate.outputs.win32-x64 == 'true'
       && inputs.release-phase == 'candidate' && startsWith(inputs.tag, 'commit.')
-      && needs.build-win32-x64-commit.result == 'success'
+      && needs.build-win32-x64-commit.result == 'success' && inputs.non_linux_lanes
     runs-on: windows-latest
     environment: release-signing
     cache-mode: read
@@ -1027,7 +1035,7 @@ jobs:
       !cancelled() && needs.validate.result == 'success'
       && needs.validate.outputs.win32-arm64 == 'true'
       && inputs.release-phase == 'candidate' && startsWith(inputs.tag, 'commit.')
-      && needs.build-win32-arm64-commit.result == 'success'
+      && needs.build-win32-arm64-commit.result == 'success' && inputs.non_linux_lanes
     runs-on: windows-latest
     environment: release-signing
     cache-mode: read
@@ -1098,7 +1106,7 @@ jobs:
       needs.validate.outputs.darwin-arm64 == 'true'
       && inputs.release-phase == 'candidate'
       && inputs.build_commit == '' && inputs.channel == ''
-      && !startsWith(inputs.tag, 'commit.') && !startsWith(inputs.tag, 'channel.')
+      && !startsWith(inputs.tag, 'commit.') && !startsWith(inputs.tag, 'channel.') && inputs.non_linux_lanes
     needs: [validate]
     runs-on: ${{ matrix.target.runner }}
     environment: release-signing
@@ -1597,7 +1605,7 @@ jobs:
       !cancelled() && needs.validate.result == 'success'
       && needs.validate.outputs.darwin-arm64 == 'true'
       && (inputs.release-phase == '' || inputs.release-phase == 'candidate')
-      && (inputs.build_commit != '' || inputs.channel != '' || startsWith(inputs.tag, 'commit.') || startsWith(inputs.tag, 'channel.'))
+      && (inputs.build_commit != '' || inputs.channel != '' || startsWith(inputs.tag, 'commit.') || startsWith(inputs.tag, 'channel.')) && inputs.non_linux_lanes
     needs: [validate]
     runs-on: ${{ matrix.target.runner }}
     environment: release-signing
@@ -1668,7 +1676,7 @@ jobs:
       !cancelled() && needs.validate.result == 'success'
       && needs.validate.outputs.darwin-arm64 == 'true'
       && inputs.release-phase == 'candidate' && startsWith(inputs.tag, 'commit.')
-      && needs.build-darwin-arm64-commit.result == 'success'
+      && needs.build-darwin-arm64-commit.result == 'success' && inputs.non_linux_lanes
     runs-on: macos-latest
     environment: release-signing
     cache-mode: read
@@ -1760,7 +1768,7 @@ jobs:
       && (inputs.release-phase != 'candidate' || needs.stage-receipt-darwin-arm64.result == 'success')
       && (inputs.release-phase == '' || inputs.release-phase == 'candidate')
       && (inputs.upload_release == true || inputs.release-phase == 'candidate' || inputs.build_commit != '' || inputs.channel != '')
-      && inputs.skip-tests != true && inputs.skip-smoke != true
+      && inputs.skip-tests != true && inputs.skip-smoke != true && inputs.non_linux_lanes
     permissions:
       contents: read
     strategy:
@@ -1800,7 +1808,7 @@ jobs:
       && (inputs.release-phase == '' || inputs.release-phase == 'candidate')
       && (inputs.upload_release == true || inputs.release-phase == 'candidate' || inputs.build_commit != '' || inputs.channel != '')
       && inputs.skip-tests != true && inputs.skip-smoke != true
-      && inputs.skip-signed != true
+      && inputs.skip-signed != true && inputs.non_linux_lanes
     permissions:
       contents: read
     uses: ./.github/workflows/desktop-bundle-smoke.yml
@@ -1833,7 +1841,7 @@ jobs:
       && (inputs.release-phase == '' || inputs.release-phase == 'candidate')
       && (inputs.upload_release == true || inputs.release-phase == 'candidate' || inputs.build_commit != '' || inputs.channel != '')
       && inputs.skip-tests != true && inputs.skip-smoke != true
-      && inputs.skip-signed != true
+      && inputs.skip-signed != true && inputs.non_linux_lanes
     permissions:
       contents: read
     uses: ./.github/workflows/desktop-bundle-smoke.yml
@@ -1866,7 +1874,7 @@ jobs:
       && (needs.validate.outputs.win32-x64 != 'true' || needs.build-win32-x64.result == 'success')
       && (needs.validate.outputs.win32-arm64 != 'true' || needs.build-win32-arm64.result == 'success')
       && (inputs.release-phase == '' || inputs.release-phase == 'candidate')
-      && (inputs.upload_release == true || inputs.release-phase == 'candidate' || inputs.build_commit != '' || inputs.channel != '')
+      && (inputs.upload_release == true || inputs.release-phase == 'candidate' || inputs.build_commit != '' || inputs.channel != '') && inputs.non_linux_lanes
     runs-on: windows-latest
     environment: release-signing
     cache-mode: read

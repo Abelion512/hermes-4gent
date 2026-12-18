@@ -19,6 +19,10 @@ run-name: ${{ startsWith(inputs.tag, 'canary.') && 'Canary' || startsWith(inputs
 on:
   workflow_dispatch:
     inputs:
+      non_linux_lanes:
+        description: Run the Windows and macOS jobs. Off by default; this fork is Linux only.
+        type: boolean
+        default: false
       tag:
         description: Exact annotated claim tag (rc.N-vX.Y.Z), or a canary tag (canary.<stamp>-vX.Y.Z). Admission resolves it to the commit under test
         required: true
@@ -189,7 +193,7 @@ jobs:
 
   windows-live:
     needs: admit
-    if: fromJSON(needs.admit.outputs.jobs)['windows-live']
+    if: fromJSON(needs.admit.outputs.jobs)['windows-live'] && inputs.non_linux_lanes
     uses: ./.github/workflows/windows-venv-e2e.yml
     with:
       commit: ${{ needs.admit.outputs.test-commit || needs.admit.outputs.commit }}
@@ -245,7 +249,7 @@ jobs:
     if: >-
       !cancelled() && needs.admit.result == 'success'
       && (needs.archive-inputs.result == 'success' || contains(fromJSON(needs.admit.outputs.reused), 'archive-inputs'))
-      && fromJSON(needs.admit.outputs.jobs)['candidates-darwin-arm64']
+      && fromJSON(needs.admit.outputs.jobs)['candidates-darwin-arm64'] && inputs.non_linux_lanes
     permissions:
       contents: write
       actions: read
@@ -271,7 +275,7 @@ jobs:
     if: >-
       !cancelled() && needs.admit.result == 'success'
       && (needs.archive-inputs.result == 'success' || contains(fromJSON(needs.admit.outputs.reused), 'archive-inputs'))
-      && fromJSON(needs.admit.outputs.jobs)['candidates-win32-arm64']
+      && fromJSON(needs.admit.outputs.jobs)['candidates-win32-arm64'] && inputs.non_linux_lanes
     permissions:
       contents: write
       actions: read
@@ -299,7 +303,7 @@ jobs:
     if: >-
       !cancelled() && needs.admit.result == 'success'
       && (needs.archive-inputs.result == 'success' || contains(fromJSON(needs.admit.outputs.reused), 'archive-inputs'))
-      && fromJSON(needs.admit.outputs.jobs)['candidates-win32-x64']
+      && fromJSON(needs.admit.outputs.jobs)['candidates-win32-x64'] && inputs.non_linux_lanes
     permissions:
       contents: write
       actions: read
@@ -327,7 +331,7 @@ jobs:
     if: >-
       !cancelled() && needs.admit.result == 'success' && fromJSON(needs.admit.outputs.jobs)['candidates-win32-bundle']
       && (needs.candidates-win32-arm64.result == 'success' || contains(fromJSON(needs.admit.outputs.reused), 'candidates-win32-arm64'))
-      && (needs.candidates-win32-x64.result == 'success' || contains(fromJSON(needs.admit.outputs.reused), 'candidates-win32-x64'))
+      && (needs.candidates-win32-x64.result == 'success' || contains(fromJSON(needs.admit.outputs.reused), 'candidates-win32-x64')) && inputs.non_linux_lanes
     permissions:
       contents: write
       actions: read
@@ -379,7 +383,7 @@ jobs:
     if: >-
       !cancelled() && needs.admit.result == 'success'
       && fromJSON(needs.admit.outputs.jobs)['smoke-darwin-arm64']
-      && (needs.candidates-darwin-arm64.result == 'success' || contains(fromJSON(needs.admit.outputs.reused), 'candidates-darwin-arm64'))
+      && (needs.candidates-darwin-arm64.result == 'success' || contains(fromJSON(needs.admit.outputs.reused), 'candidates-darwin-arm64')) && inputs.non_linux_lanes
     permissions:
       contents: read
     strategy:
@@ -410,7 +414,7 @@ jobs:
     if: >-
       !cancelled() && needs.admit.result == 'success'
       && fromJSON(needs.admit.outputs.jobs)['smoke-win32-x64']
-      && (needs.candidates-win32-x64.result == 'success' || contains(fromJSON(needs.admit.outputs.reused), 'candidates-win32-x64'))
+      && (needs.candidates-win32-x64.result == 'success' || contains(fromJSON(needs.admit.outputs.reused), 'candidates-win32-x64')) && inputs.non_linux_lanes
     permissions:
       contents: read
     uses: ./.github/workflows/desktop-bundle-smoke.yml
@@ -438,7 +442,7 @@ jobs:
     if: >-
       !cancelled() && needs.admit.result == 'success'
       && fromJSON(needs.admit.outputs.jobs)['smoke-win32-arm64']
-      && (needs.candidates-win32-arm64.result == 'success' || contains(fromJSON(needs.admit.outputs.reused), 'candidates-win32-arm64'))
+      && (needs.candidates-win32-arm64.result == 'success' || contains(fromJSON(needs.admit.outputs.reused), 'candidates-win32-arm64')) && inputs.non_linux_lanes
     permissions:
       contents: read
     uses: ./.github/workflows/desktop-bundle-smoke.yml
@@ -656,7 +660,7 @@ jobs:
     needs: [admit, windows-baseline]
     # Without a published stable baseline there is no OLD package to upgrade from, and an OLD
     # without the package-update drain (#168133) cannot update in-app (not-applicable).
-    if: fromJSON(needs.admit.outputs.jobs)['windows-packaged'] && !contains(fromJSON('["none", "not-applicable"]'), needs.windows-baseline.outputs.baseline)
+    if: fromJSON(needs.admit.outputs.jobs)['windows-packaged'] && !contains(fromJSON('["none", "not-applicable"]'), needs.windows-baseline.outputs.baseline) && inputs.non_linux_lanes
     permissions:
       contents: read
       actions: read
@@ -724,7 +728,7 @@ jobs:
     # implicit success() would inherit and skip this test with.
     if: >-
       !cancelled() && needs.admit.result == 'success' && needs.transitions-darwin-arm64.result == 'success'
-      && fromJSON(needs.admit.outputs.jobs)['macos-packaged-arm64'] && needs.transitions-darwin-arm64.outputs.baseline != 'none'
+      && fromJSON(needs.admit.outputs.jobs)['macos-packaged-arm64'] && needs.transitions-darwin-arm64.outputs.baseline != 'none' && inputs.non_linux_lanes
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.transitions-darwin-arm64.outputs.macos) }}

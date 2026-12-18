@@ -88,6 +88,10 @@ on:
     # manual dispatch — a source (non-bundle) release run passes route=all
     # with empty manifests and gets the source install/update matrix only.
     inputs:
+      non_linux_lanes:
+        description: Run the Windows and macOS jobs. Off by default; this fork is Linux only.
+        type: boolean
+        default: false
       commit:
         description: Commit to test and build. Empty keeps the triggering commit.
         type: string
@@ -363,7 +367,7 @@ jobs:
 
   windows-bundled:
     name: ${{ matrix.name }}
-    if: inputs.windows-bundle-manifest != '' && contains(fromJSON('["all", "bundled", "windows-bundled"]'), inputs.route)
+    if: inputs.windows-bundle-manifest != '' && contains(fromJSON('["all", "bundled", "windows-bundled"]'), inputs.route) && inputs.non_linux_lanes
     needs: bundle-inputs
     strategy:
       fail-fast: false
@@ -381,7 +385,7 @@ jobs:
 
   macos-bundled:
     name: ${{ matrix.name }}
-    if: inputs.macos-bundle-manifest != '' && contains(fromJSON('["all", "bundled", "macos-bundled"]'), inputs.route)
+    if: inputs.macos-bundle-manifest != '' && contains(fromJSON('["all", "bundled", "macos-bundled"]'), inputs.route) && inputs.non_linux_lanes
     needs: bundle-inputs
     strategy:
       fail-fast: false
@@ -595,7 +599,7 @@ jobs:
 
   windows:
     name: ${{ matrix.name }}
-    if: ${{ !cancelled() && needs.generate-matrix.result == 'success' && needs.generate-matrix.outputs.windows-legs != '0' }}
+    if: ${{ !cancelled() && needs.generate-matrix.result == 'success' && needs.generate-matrix.outputs.windows-legs != '0' && inputs.non_linux_lanes }}
     needs: [generate-matrix, prepare-inputs]
     strategy:
       fail-fast: false
@@ -614,7 +618,7 @@ jobs:
 
   macos:
     name: ${{ matrix.name }}
-    if: ${{ !cancelled() && needs.generate-matrix.result == 'success' && needs.generate-matrix.outputs.macos-legs != '0' }}
+    if: ${{ !cancelled() && needs.generate-matrix.result == 'success' && needs.generate-matrix.outputs.macos-legs != '0' && inputs.non_linux_lanes }}
     needs: [generate-matrix, prepare-inputs]
     strategy:
       fail-fast: false
@@ -633,7 +637,7 @@ jobs:
 
   macos-gui:
     name: ${{ matrix.name }}
-    if: ${{ !cancelled() && needs.generate-matrix.result == 'success' && needs.generate-matrix.outputs.macos-gui-legs != '0' }}
+    if: ${{ !cancelled() && needs.generate-matrix.result == 'success' && needs.generate-matrix.outputs.macos-gui-legs != '0' && inputs.non_linux_lanes }}
     needs: [generate-matrix, prepare-inputs]
     strategy:
       fail-fast: false
