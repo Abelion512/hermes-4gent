@@ -96,15 +96,22 @@ def test_preparation_only_runs_checkout_dependent_steps_for_the_workflow_revisio
                 if key == "checkout":
                     ref = step.get("with", {}).get("ref", "${{ github.sha }}")
                     assert gha.render(ref, ctx) == workflow
+                    assert "inputs." not in str(ref), (
+                        "the preparation checkout warms caches for the workflow's own revision; "
+                        "a caller-supplied ref must never reach it (#289)"
+                    )
                 outcome = "failure" if key == "tools" else "success"
             ctx["steps"][key] = {"outcome": outcome}
         expected = {"checkout", "tools", "tools-retry", "pm-fetch", "pm-upload"} if warm else set()
-        # The fork resolves the tested commit inside this repository before checkout (CodeQL #4322);
-        # that step has no condition, so it always runs.
-        assert ran == expected | {"fetch", "resolve", "upload"}
+        # Preparation warms caches for the workflow's own revision only, so there is no step that
+        # resolves a caller's commit for the checkout (#289 removed it).
+        assert ran == expected | {"fetch", "upload"}
 
         # Only direct dependencies expose outputs to a reusable workflow caller.
         gui = jobs["macos-gui"]
         ctx["needs"] = {key: ctx["needs"].get(key, {}) for key in gui["needs"]}
         archive = gha.render(gui["with"]["pm-fetch-artifact"], ctx)
         assert archive == ("install-e2e-pm-fetch-macos" if "pm-upload" in ran else "")
+
+    # Nothing in the job may reintroduce a resolved-from-input ref for the checkout to take.
+    assert "resolve" not in {step.get("id") for step in jobs["prepare-inputs"]["steps"]}
