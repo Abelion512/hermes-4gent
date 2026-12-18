@@ -17,6 +17,7 @@
  * that fails when the provider is slow. The markers and the route are real geometry.
  */
 import { defineComponent, reactive } from '@openuidev/react-lang'
+import type { Map as MapLibreMap } from 'maplibre-gl'
 import { useEffect, useRef, useState } from 'react'
 import { z } from 'zod/v4'
 
@@ -124,7 +125,7 @@ export const MapView = defineComponent({
       // The map lives in this closure, not in a ref: a ref that mirrors the props an effect
       // reads is exactly the stale-read the lint rule warns about, and nothing outside the
       // effect needs the instance.
-      let instance: { remove: () => void } | null = null
+      let instance: MapLibreMap | null = null
       const node = container.current
       if (!node) {
         return
@@ -147,7 +148,7 @@ export const MapView = defineComponent({
             category: category || undefined
           }))
           const view = fitView(places)
-          instance = new MapLibre({
+          const created = new MapLibre({
             container: node,
             style: { version: 8, sources: {}, layers: [{ id: 'ground', type: 'background', paint: { 'background-color': '#0d1015' } }] },
             center: view.center,
@@ -155,13 +156,14 @@ export const MapView = defineComponent({
             attributionControl: false,
             dragRotate: false
           })
+          instance = created
 
           if (props.route && places.length > 1) {
             // The pins are DOM and appear at once; the route is a canvas layer and needs a
             // frame after load. The flag says when it is really on the map, so a screenshot
             // taken before that is not mistaken for a route that never drew.
-            instance.on('load', () => {
-              instance.addSource('route', {
+            created.on('load', () => {
+              created.addSource('route', {
                 type: 'geojson',
                 data: {
                   type: 'Feature',
@@ -169,7 +171,7 @@ export const MapView = defineComponent({
                   geometry: { type: 'LineString', coordinates: places.map(place => [place.lng, place.lat]) }
                 }
               })
-              instance.addLayer({
+              created.addLayer({
                 id: 'route',
                 type: 'line',
                 source: 'route',
@@ -185,11 +187,11 @@ export const MapView = defineComponent({
           for (const place of places) {
             const pin = new Marker({ color: place.label === selected ? '#ffb454' : '#8ab4ff' })
               .setLngLat([place.lng, place.lat])
-              .addTo(instance)
+              .addTo(created)
             pin.setPopup(new Popup({ closeButton: false }).setText(place.label))
           }
 
-          instance.on('idle', () => setReady(true))
+          created.on('idle', () => setReady(true))
           setReady(true)
         } catch (error) {
           // The reason, not just the fact: a map that fails to draw says why in the DOM,

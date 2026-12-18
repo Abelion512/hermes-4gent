@@ -115,7 +115,7 @@ async function shootExample(
     // The route is a canvas layer drawn one frame after load, so wait for the map's own
     // flag that says the line is on it before the shutter opens.
     await page
-      .locator('[data-aero-intelligent-ui="map"][data-map-route]')
+      .locator('[data-aero-intelligent-ui="map"] [data-map-route]')
       .last()
       .waitFor({ state: 'attached', timeout: 15_000 })
       .catch(() => {})
@@ -127,7 +127,7 @@ async function shootExample(
 
         const failure = node.getAttribute('data-map-error')
 
-        return ` map=${node.getAttribute('data-map-ready') ?? '?'} route=${node.getAttribute('data-map-route') ?? '?'} box=${Math.round(box.width)}x${Math.round(box.height)} canvas=${canvas ? `${canvas.width}x${canvas.height}` : 'none'} markers=${node.querySelectorAll('.maplibregl-marker').length}${failure ? ` err=${failure}` : ''}`
+        return ` map=${node.getAttribute('data-map-ready') ?? '?'} route=${node.querySelector('[data-map-route]')?.getAttribute('data-map-route') ?? '?'} box=${Math.round(box.width)}x${Math.round(box.height)} canvas=${canvas ? `${canvas.width}x${canvas.height}` : 'none'} markers=${node.querySelectorAll('.maplibregl-marker').length}${failure ? ` err=${failure}` : ''}`
       })
       .catch(() => ' map=unknown')
     if (!mapNote.includes(' map=true ')) {
