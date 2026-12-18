@@ -87,6 +87,28 @@ def test_every_example_is_a_directive_the_renderer_can_draw() -> None:
         assert used, kind
 
 
+def test_an_empty_catalog_adds_nothing_to_the_prompt() -> None:
+    assert card_prompt.cards_prompt([]) == ""
+
+    registered: list[str] = []
+
+    class Ctx:
+        def register_system_prompt_section(
+            self, section_id: str, content: str, **_: object
+        ) -> None:
+            registered.append(section_id)
+
+    from plugins.aero import register
+
+    register.__globals__["cards_prompt"] = lambda: ""
+    try:
+        register(Ctx())
+    finally:
+        register.__globals__["cards_prompt"] = card_prompt.cards_prompt
+
+    assert registered == []
+
+
 def test_the_section_registers_under_its_own_id() -> None:
     seen: dict[str, object] = {}
 

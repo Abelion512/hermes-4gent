@@ -43,6 +43,11 @@ def cards_prompt(cards: list[dict[str, Any]] | None = None) -> str:
     entries = cards if cards is not None else catalog()["kinds"]
     directive = catalog()["directive"]
 
+    # An empty catalog is an empty block, not a heading with nothing under it: a
+    # section that advertises no kind is a section that only spends context.
+    if not entries:
+        return ""
+
     lines = [
         f"## Kartu Aero ({directive})",
         "",

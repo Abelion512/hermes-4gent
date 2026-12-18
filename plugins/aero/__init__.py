@@ -17,10 +17,20 @@ __all__ = ["register"]
 
 
 def register(ctx) -> None:
-    """Contribute the card grammar to the system prompt of every new session."""
+    """Contribute the card grammar to the system prompt of every new session.
+
+    Nothing to advertise is nothing to register: with an empty catalog the block is
+    empty and the section is not registered at all, so a broken or emptied catalog
+    costs no context and cannot leave a heading with no kinds under it.
+    """
+    content = cards_prompt()
+
+    if not content:
+        return
+
     ctx.register_system_prompt_section(
         "aero.cards",
-        cards_prompt(),
+        content,
         position="after_memory",
         max_chars=PROMPT_MAX_CHARS,
     )
