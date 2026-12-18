@@ -184,7 +184,7 @@ import { buildSessionByAnyId, resolvePinnedSessions } from './session-index'
 import { SidebarSessionsSection, VIRTUALIZE_THRESHOLD } from './sessions-section'
 import { CONTEXT_SPLIT_KIT, SplitSubmenu } from './split-submenu'
 import { useEnteredProjectSessions } from './use-entered-project-sessions'
-import { useServerSessionSearch } from './use-server-session-search'
+import { searchEmptyLabel, useServerSessionSearch } from './use-server-session-search'
 import { mergeWithProjectShelf, useClassicMessagingFilter } from './use-sidebar-messaging'
 import { isWorkflowSession, recentsSpace } from './workflow-sessions'
 
@@ -657,7 +657,7 @@ export function ChatSidebar({
     [isHiddenRow, isWorkflowSession, isPinnedSession, filtersNarrow, sessionMatchesFilters]
   )
 
-  const { searchPending, serverMatches } = useServerSessionSearch(trimmedQuery, searchScope)
+  const { searchFailed, searchPending, serverMatches } = useServerSessionSearch(trimmedQuery, searchScope)
 
   const searchResults = useMemo(
     () => filterRows(mergeSearchResults(sortedSessions, trimmedQuery, serverMatches, sessionByAnyId, searchPending)),
@@ -1594,7 +1594,7 @@ export function ChatSidebar({
                     <SidebarSessionSkeletons />
                   ) : (
                     <div className="wrap-anywhere grid min-h-24 place-items-center rounded-lg px-2 text-center text-xs text-(--ui-text-tertiary)">
-                      {s.noMatch(trimmedQuery)}
+                      {searchEmptyLabel(s, trimmedQuery, searchFailed)}
                     </div>
                   )
                 }
