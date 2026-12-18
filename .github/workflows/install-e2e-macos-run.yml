@@ -70,7 +70,7 @@ on:
         type: string
         default: ''
       bundle-arch:
-        description: 'Architecture of the bundled pair. Only arm64 (blacksmith-12vcpu-macos-15) runs: there is no Intel macOS leg.'
+        description: 'Architecture of the bundled pair. Only arm64 (macos-latest) runs: there is no Intel macOS leg.'
         required: false
         type: string
         default: arm64
@@ -109,7 +109,7 @@ jobs:
     if: >-
       inputs.install-method == 'desktop-installer@latest' && inputs.tag-has-desktop
       && contains(fromJSON('["open-app-update", "hermes-desktop-app-update", "hermes-update", "installer-script", "installer-script+desktop"]'), inputs.update-method)
-    runs-on: blacksmith-12vcpu-macos-latest
+    runs-on: macos-latest
     timeout-minutes: ${{ inputs.timeout-minutes }}
 
     steps:

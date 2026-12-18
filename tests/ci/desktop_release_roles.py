@@ -203,13 +203,16 @@ def credential_gate(job: dict) -> dict:
 
 
 # Dispatch shapes that produce downloadable artifacts, keyed by trust branch.
+# non_linux_lanes is the switch the Windows and macOS legs wait behind. Every
+# downloadable dispatch opts in, so the legs keep running in these fixtures; the
+# default-off case has its own test.
 DOWNLOADABLE_DISPATCHES = {
     "candidate": {"tag": "v0.28.0", "upload_release": False, "build_commit": "", "channel": "",
-                  "release-phase": "candidate", "jobs": ",".join(JOB_GROUPS)},
+                  "release-phase": "candidate", "jobs": ",".join(JOB_GROUPS), "non_linux_lanes": True},
     "commit": {"tag": "", "upload_release": False, "build_commit": SHA, "channel": "",
-               "release-phase": "", "jobs": ",".join(JOB_GROUPS)},
+               "release-phase": "", "jobs": ",".join(JOB_GROUPS), "non_linux_lanes": True},
     "channel": {"tag": "", "upload_release": False, "build_commit": SHA, "channel": "preview",
-                "release-phase": "", "jobs": ",".join(JOB_GROUPS)},
+                "release-phase": "", "jobs": ",".join(JOB_GROUPS), "non_linux_lanes": True},
 }
 # A dry build: nothing leaves the runner.
 DRY_DISPATCH = {"tag": "v0.28.0", "upload_release": False, "build_commit": "", "channel": "",

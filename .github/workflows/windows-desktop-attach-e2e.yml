@@ -27,7 +27,7 @@ jobs:
     name: Desktop attach to a running local gateway (Windows)
     # Temporarily off on push (`wine2e-desktop/**`); dispatch keeps it.
     if: github.event_name != 'push'
-    runs-on: blacksmith-32vcpu-windows-2025
+    runs-on: windows-latest
     timeout-minutes: 60
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1

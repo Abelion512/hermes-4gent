@@ -37,7 +37,7 @@ concurrency:
 jobs:
   tag:
     name: Tag, draft, and start the canary build
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     permissions:
       contents: write # tag push + release create
       actions: write # release.py dispatches the Stable Release pipeline on the canary tag
@@ -72,7 +72,7 @@ jobs:
 
   prune:
     name: Prune canaries older than 14 days
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     permissions:
       contents: write # release create/delete for prune
     needs: tag

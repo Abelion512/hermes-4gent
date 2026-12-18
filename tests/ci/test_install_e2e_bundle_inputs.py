@@ -105,7 +105,8 @@ def test_downstream_jobs_handle_skipped_bundle_inputs_and_manifest_rehearsals():
 
     win_inputs = _typed_inputs(
         "workflow_dispatch",
-        {"route": "all", "windows-bundle-manifest": "https://example.invalid/win.json"},
+        {"route": "all", "windows-bundle-manifest": "https://example.invalid/win.json",
+         "non_linux_lanes": True},
     )
     assert _job_runs(jobs["bundle-inputs"], win_inputs)
     assert _job_runs(jobs["windows-bundled"], win_inputs)
@@ -113,8 +114,21 @@ def test_downstream_jobs_handle_skipped_bundle_inputs_and_manifest_rehearsals():
 
     mac_inputs = _typed_inputs(
         "workflow_dispatch",
-        {"route": "all", "macos-bundle-manifest": "https://example.invalid/mac.json"},
+        {"route": "all", "macos-bundle-manifest": "https://example.invalid/mac.json",
+         "non_linux_lanes": True},
     )
     assert _job_runs(jobs["bundle-inputs"], mac_inputs)
     assert not _job_runs(jobs["windows-bundled"], mac_inputs)
     assert _job_runs(jobs["macos-bundled"], mac_inputs)
+
+    # non_linux_lanes is off by default: the same dispatch without it starts no
+    # Windows or macOS leg, and leaves the bundle inputs alone.
+    default_inputs = _typed_inputs(
+        "workflow_dispatch",
+        {"route": "all", "windows-bundle-manifest": "https://example.invalid/win.json",
+         "macos-bundle-manifest": "https://example.invalid/mac.json"},
+    )
+    assert default_inputs["non_linux_lanes"] is False
+    assert _job_runs(jobs["bundle-inputs"], default_inputs)
+    assert not _job_runs(jobs["windows-bundled"], default_inputs)
+    assert not _job_runs(jobs["macos-bundled"], default_inputs)

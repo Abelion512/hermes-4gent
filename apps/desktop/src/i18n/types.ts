@@ -3045,6 +3045,7 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     searchPlaceholder: string
     clearSearch: string
     noMatch: (query: string) => string
+    searchFailed: string
     results: string
     pinned: string
     resizePinned: string
