@@ -22,11 +22,11 @@ const wizard = {
 
 describe('the core OpenUI card', () => {
   it('draws the card with the library, and the card carries its words', async () => {
-    render(<OpenUiCard attrs={wizard} fallback="::ui{...}" />)
+    const { container } = render(<OpenUiCard attrs={wizard} fallback="::ui{...}" />)
 
     await waitFor(() => expect(screen.getByText('Siapkan rilis')).toBeTruthy(), { timeout: 5000 })
 
-    const wrapper = document.querySelector('[data-openui="card"]')
+    const wrapper = container.querySelector('[data-openui="card"]')
     expect(wrapper, 'the wrapper says a card was drawn').toBeTruthy()
     expect(wrapper?.textContent ?? '', 'the card carries its steps').toContain('Jalankan tes')
     expect(wrapper?.getAttribute('data-openui-kind')).toBe('wizard')
@@ -34,20 +34,22 @@ describe('the core OpenUI card', () => {
 
   it('keeps the paragraph text when the kind is not one it can draw', () => {
     const source = '::ui{kind="tidak-ada"}'
-    render(<OpenUiCard attrs={{ kind: 'tidak-ada' }} fallback={source} />)
+    const { container } = render(<OpenUiCard attrs={{ kind: 'tidak-ada' }} fallback={source} />)
 
     expect(screen.getByText(source)).toBeTruthy()
-    expect(document.querySelector('[data-openui="unavailable"]')).toBeTruthy()
+    expect(container.querySelector('[data-openui="unavailable"]')).toBeTruthy()
   })
 })
 
 describe('the card is read-only in chat', () => {
   it('leaves the library to disable its submit affordance, rather than faking a live button', async () => {
-    render(<OpenUiCard attrs={{ version: '1', id: 'x', kind: 'choice', title: 'Pilih', options: 'A|B' }} fallback="f" />)
+    const { container } = render(
+      <OpenUiCard attrs={{ version: '1', id: 'x', kind: 'choice', title: 'Pilih', options: 'A|B' }} fallback="f" />
+    )
 
-    await waitFor(() => expect(document.querySelector('[data-openui="card"]')).toBeTruthy(), { timeout: 5000 })
+    await waitFor(() => expect(container.querySelector('[data-openui="card"]')).toBeTruthy(), { timeout: 5000 })
 
-    const submit = Array.from(document.querySelectorAll('[data-openui="card"] button')).find(button =>
+    const submit = Array.from(container.querySelectorAll('[data-openui="card"] button')).find(button =>
       (button.textContent ?? '').includes('Kirim')
     ) as HTMLButtonElement | undefined
 
