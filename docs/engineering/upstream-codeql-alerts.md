@@ -1,7 +1,7 @@
 # Static-analysis alerts inherited from upstream
 
 Every alert below is on code that came from `NousResearch/hermes-agent` main at
-`002cf073f7` (merged here in `da5549f60b`), not from a fork-side change. The merge
+`e74fcb0b` (merged here in `938038c0a`), not from a fork-side change. The merge
 resolved conflicts without editing any of these lines.
 
 This file exists because GitHub Issues is disabled in this repository: the PR threads
@@ -12,20 +12,31 @@ The fix belongs upstream, not in a fork-side patch. This fork keeps upstream's c
 verbatim during reconciliation so the next reconcile does not re-litigate the same
 lines; once upstream fixes an alert, the next reconcile clears it here.
 
-Two gates stay red on this PR because of these alerts: the CodeQL check and the
-SonarCloud quality gate (Reliability and Security rating on new code). They are red
-on inherited code, not on the reconciliation itself.
+The CodeQL check stays red on this PR because of these alerts. It is red on inherited
+code, not on the reconciliation itself. SonarCloud left the ruleset's code scanning tools
+on 17 December 2026, so its findings below are kept as a record for upstream and no longer
+gate a merge.
 
-## CodeQL (6 alerts: 5 high, 1 medium, 0 low)
+## CodeQL (5 alerts: 1 critical, 4 medium, 0 low)
 
 | Where | Rule | Severity | Finding | Upstream commit that carries it |
 |---|---|---|---|---|
-| `agent/turn_api_error.py:137` | `hermes/py/credential-in-output` | high | Credential written to output | `631e3030d3 fix(recovery): a connect failure still rebuilds the primary when no fallback activates` |
-| `apps/desktop/src/lib/grok-live.ts:283` | `js/unvalidated-dynamic-method-call` | high | Unvalidated dynamic method call | `a5d924dee5 fix(voice): a dropped Grok forced message no longer stalls later replies` |
-| `apps/desktop/src/store/connection-sockets.ts:49` | `js/remote-property-injection` | high | Remote property injection | `5c0757f6cf fix(desktop): a roster that deferred a gateway does not clear its socket's word` |
-| `apps/desktop/src/store/gateway.ts:796` | `js/tainted-format-string` | high | Use of externally-controlled format string | `195f6c43d4 fix(desktop): keep retrying a stall-parked machine slowly` |
-| `tools/builtin/files/native.py:71` | `hermes/py/overly-permissive-file` | high | Overly permissive file permissions | `0a6a349847 refactor(files): move built-in file tools into tools/builtin/files/ (#167492)` |
-| `.github/workflows/install-e2e.yml:428` | `actions/untrusted-checkout/medium` | medium | Checkout of untrusted code in a non-privileged context | `008443b26a fix(install-e2e): sample baselines with the workflow's own picker` |
+| `hermes_cli/web_routers/files.py:639` | `py/full-ssrf` | critical | The full URL of this request depends on a user-provided value | `5bab28cfba fix(dashboard): enforce the media proxy size cap while reading` |
+| `hermes_cli/dashboard_auth/request_utils.py:131` | `py/stack-trace-exposure` | medium | Stack trace information flows to a location that may be exposed to an external user | `dc7bd09033 fix(dashboard-auth): use the plain provider key for string enum identities` |
+| `hermes_cli/dashboard_auth/cookies.py:94` | `py/cookie-injection` | medium | Cookie is constructed from a user-supplied input | `103d7ab443 fix(dashboard-auth): over HTTPS read only the cookie name the setter writes` |
+| `hermes_cli/dashboard_auth/routes.py:330` | `py/url-redirection` | medium | Untrusted URL redirection depends on a user-provided value | `d29635d416 fix(dashboard-auth): keep the registry key through the whole sign-in and every recorded id` |
+| `.github/workflows/install-e2e.yml:469` | `actions/untrusted-checkout/medium` | medium | Checkout of untrusted code in a non-privileged context | `008443b26a fix(install-e2e): sample baselines with the workflow's own picker` |
+
+The four `hermes_cli/` rows arrived with the `e74fcb0b` reconcile (`938038c0a`). They are
+upstream's, not ours, and are deliberately not patched in the fork:
+
+- `hermes_cli/dashboard_auth/request_utils.py`, `cookies.py` and `routes.py` are byte-identical
+  to upstream at `e74fcb0b`. Any fork-side edit would be the first divergence in those files.
+- `hermes_cli/web_routers/files.py` differs from upstream in exactly two lines, both the fork's
+  `surface=` argument near line 1101; the flagged line 639 is upstream's media proxy untouched.
+
+The fix for each belongs in a PR to `NousResearch/hermes-agent`. Patching them here would mean
+re-resolving the same lines on every reconcile, which is the cost this file exists to avoid.
 
 ## Accepted risks: `actions/untrusted-checkout`
 
@@ -42,7 +53,7 @@ caller chooses the code the job then runs.
 
 | Instance | Job that runs it | Ref it takes |
 |---|---|---|
-| `.github/workflows/install-e2e.yml:428` (#4322) | `prepare-inputs` ("Prepare <os> leg inputs") | `inputs.tested-commit \|\| inputs.commit` |
+| `.github/workflows/install-e2e.yml:469` (#4322) | `prepare-inputs` ("Prepare <os> leg inputs") | `inputs.tested-commit \|\| inputs.commit`, until #289 lands |
 | `.github/workflows/docker.yml:123` | `mode` | `inputs.commit` |
 
 Why neither is exploitable in this repository:
