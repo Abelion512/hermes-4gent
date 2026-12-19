@@ -143,9 +143,17 @@ jobs:
           values = json.loads(os.environ['CLASSIFIED'])
           release = os.environ['RELEASE'] == 'true'
           e2e_allowed = release or os.environ['EVENT_NAME'] == 'workflow_dispatch'
+          push = os.environ['EVENT_NAME'] == 'push'
+          # The main gate: lanes that are a pull-request decision (a docs preview, a
+          # flake build, a backend smoke, an installer run) are forced off on a push to
+          # main. Forced here rather than in each caller, so the callers keep the plain
+          # `lane: needs.detect.outputs.X == 'true'` form their own tests require.
+          main_gate_off = ('site', 'rust', 'remote_backends', 'bootstrap')
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
               for lane, value in values.items():
                   if lane.startswith('e2e') and not e2e_allowed:
+                      value = 'false'
+                  elif push and not release and lane in main_gate_off:
                       value = 'false'
                   elif release and value in ('true', 'false'):
                       value = 'true'
@@ -168,11 +176,14 @@ jobs:
   # tests, JS & TS, Catalog tests, Repository guards — plus this gate's own
   # aggregate. Everything else is a pull_request lane: CodeQL, Docker, Nix,
   # Termux and the E2E/OS lanes live in their own workflows and no longer
-  # trigger on push to main; Python lints, Docs Site, Rust tests, Remote
-  # terminal backends and the Bootstrap installer keep their caller here but
-  # pass a false lane on push, so their required check names still exist while
-  # no runner does real work. Pull-request behaviour is untouched: every lane
-  # still runs exactly as the classifier selects it.
+  # trigger on push to main. In ci.yaml the detect step forces `site`, `rust`,
+  # `remote_backends` and `bootstrap` to false on a push (the `main_gate_off`
+  # list), so the Rust, Remote-backend and Bootstrap callers skip on their own
+  # condition and Docs Site still runs its caller with an unselected lane.
+  # Python lints is the one lane whose flag is shared with Python tests, so it
+  # carries the push guard on its own `python`/`frontend` inputs.
+  # Pull-request behaviour is untouched: every lane still runs exactly as the
+  # classifier selects it.
   # ─────────────────────────────────────────────────────────────────────
   tests:
     name: Python tests
@@ -247,8 +258,7 @@ jobs:
     needs: detect
     # Only for PRs that touch a Rust crate. `.rs` is under apps/, so these
     # changes used to run the TypeScript matrix and nothing that compiles them.
-    # Not on a push to main: the main gate is the lanes that protect main.
-    if: github.event_name != 'push' && needs.detect.outputs.rust == 'true'
+    if: needs.detect.outputs.rust == 'true'
     uses: ./.github/workflows/rust-tests.yml
     with:
       commit: ${{ inputs.commit }}
@@ -274,8 +284,8 @@ jobs:
     # The SSH and Docker terminal backends against a real sshd container and the
     # runner's Docker daemon. Only PRs that touch the backends / terminal tool /
     # their real tests start it; it runs in parallel with the other lanes and is
-    # required whenever detect selects it. Not on a push to main.
-    if: github.event_name != 'push' && needs.detect.outputs.remote_backends == 'true'
+    # required whenever detect selects it.
+    if: needs.detect.outputs.remote_backends == 'true'
     uses: ./.github/workflows/remote-backends.yml
     with:
       commit: ${{ inputs.commit }}
@@ -285,9 +295,8 @@ jobs:
     needs: detect
     # The bootstrap-installer path: install.sh, the pin fragments it embeds,
     # and the version stamp it ships. The PowerShell installer's native tests
-    # are platforms("windows") pytest files and run in tests-os. Not on a push
-    # to main: install.sh is covered by the PR lane before the merge.
-    if: github.event_name != 'push' && needs.detect.outputs.bootstrap == 'true'
+    # are platforms("windows") pytest files and run in tests-os.
+    if: needs.detect.outputs.bootstrap == 'true'
     uses: ./.github/workflows/bootstrap-installer.yml
     with:
       commit: ${{ inputs.commit }}
@@ -330,7 +339,7 @@ jobs:
     uses: ./.github/workflows/docs-site-checks.yml
     with:
       commit: ${{ inputs.commit }}
-      lane: ${{ github.event_name != 'push' && needs.detect.outputs.site == 'true' }}
+      lane: ${{ needs.detect.outputs.site == 'true' }}
 
   # Every cheap repository guard (infographics, profile archives, case collisions, large blobs,
   # lazy_deps imports, stale icons, unrelated histories, contributor attribution, uv.lock,
