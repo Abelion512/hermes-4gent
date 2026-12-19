@@ -729,6 +729,8 @@ _OUTPUT_LANES = {
 _classifier_spec = importlib.util.spec_from_file_location(
     "classify_changes_for_codeql", ROOT / "scripts" / "ci" / "classify_changes.py"
 )
+if _classifier_spec is None or _classifier_spec.loader is None:
+    raise RuntimeError("cannot load scripts/ci/classify_changes.py")
 _classifier = importlib.util.module_from_spec(_classifier_spec)
 _classifier_spec.loader.exec_module(_classifier)
 classify = _classifier.classify
