@@ -75,6 +75,48 @@ function placesOf(markers: unknown): Marker[] {
   return places
 }
 
+/**
+ * THE BASEMAP. One constant, because swapping the provider has to be one line and
+ * because the style and its attribution travel together: the attribution is what
+ * the reader is shown, so a style replaced without its line is a licence bug.
+ *
+ * OpenFreeMap serves OpenMapTiles vector tiles with no key and no account.
+ * Esri's raster service is the documented alternative; it is not wired here, and
+ * a provider that answers with nothing must NOT fall back to it silently — the
+ * card says `background` and the run reports it.
+ */
+const BASEMAP = {
+  attribution: 'OpenFreeMap © OpenMapTiles · Data from OpenStreetMap',
+  style: {
+    version: 8,
+    glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+    sources: {
+      tiles: { type: 'vector', url: 'https://tiles.openfreemap.org/planet', attribution: 'OpenFreeMap © OpenMapTiles · Data from OpenStreetMap' }
+    },
+    layers: [
+      { id: 'ground', type: 'background', paint: { 'background-color': '#1b2735' } },
+      { id: 'water', type: 'fill', source: 'tiles', 'source-layer': 'water', paint: { 'fill-color': '#16303f' } },
+      { id: 'parks', type: 'fill', source: 'tiles', 'source-layer': 'park', paint: { 'fill-color': '#1d2a20' } },
+      {
+        id: 'roads',
+        type: 'line',
+        source: 'tiles',
+        'source-layer': 'transportation',
+        paint: { 'line-color': '#3a4452', 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 0.4, 14, 2, 17, 6] }
+      },
+      {
+        id: 'labels',
+        type: 'symbol',
+        source: 'tiles',
+        'source-layer': 'place',
+        minzoom: 9,
+        layout: { 'text-field': ['coalesce', ['get', 'name_en'], ['get', 'name']], 'text-font': ['Noto Sans Regular'], 'text-size': 12 },
+        paint: { 'text-color': '#b9c2cc', 'text-halo-color': '#101820', 'text-halo-width': 1.2 }
+      }
+    ]
+  }
+} as const
+
 /** How far the map zooms out for a set of points, without a projection library. */
 function fitView(markers: Marker[]): { center: [number, number]; zoom: number } {
   if (markers.length === 0) {
@@ -112,6 +154,10 @@ export const MapView = defineComponent({
     const [failed, setFailed] = useState(false)
     const [failure, setFailure] = useState<string | null>(null)
     const [ready, setReady] = useState(false)
+    // Which basemap the reader is looking at, said in the DOM: 'background' until a
+    // tile has actually arrived, 'tiles' once one has. A map whose tiles never come
+    // keeps the plain background and never pretends to be a street map.
+    const [basemap, setBasemap] = useState<'background' | 'tiles'>('background')
     const [route, setRoute] = useState('')
     const height = Math.min(720, Math.max(200, props.height ?? 400))
     // The markers travel as JSON, so the effect keys on that string instead of on an array
@@ -151,13 +197,37 @@ export const MapView = defineComponent({
           const view = fitView(places)
           const created = new MapLibre({
             container: node,
-            style: { version: 8, sources: {}, layers: [{ id: 'ground', type: 'background', paint: { 'background-color': '#1b2735' } }] },
+            style: BASEMAP.style as never,
             center: view.center,
             zoom: view.zoom,
-            attributionControl: false,
+            attributionControl: { compact: true },
             dragRotate: false
           })
           instance = created
+
+          // The basemap is the only thing here that depends on an outside service, so
+          // it reports itself: `tiles` only after the source says it is loaded, and
+          // `background` (the ground layer, always drawn) if the provider fails.
+          let tilesSeen = false
+          const firstTile = () => {
+            if (!alive || tilesSeen) {
+              return
+            }
+
+            tilesSeen = true
+            setBasemap('tiles')
+          }
+
+          created.on('sourcedata', event => {
+            if (event.sourceId === 'tiles' && created.isSourceLoaded('tiles')) {
+              firstTile()
+            }
+          })
+          created.on('error', () => {
+            if (alive && !tilesSeen) {
+              setBasemap('background')
+            }
+          })
 
           if (props.route && places.length > 1) {
             // The route is drawn as an overlay from the map's own projection, not as a GeoJSON
@@ -210,6 +280,8 @@ export const MapView = defineComponent({
     return (
       <div
         data-aero-intelligent-ui="map"
+        data-map-attribution={BASEMAP.attribution}
+        data-map-basemap={basemap}
         data-map-error={failure ?? undefined}
         data-map-ready={ready ? 'true' : 'false'}
         data-map-route={route ? `drawn:${route.split(' ').length}` : '?'}
