@@ -205,3 +205,92 @@ test('a second chat pane draws its own card through the one switch', async ({}, 
     }
   })
 })
+
+/**
+ * What the map card actually draws, and how long its basemap took to arrive.
+ *
+ * The first pass photographed pins on an empty panel and read it as "no basemap";
+ * that picture was taken the moment the card mounted. The map now says which
+ * basemap it is showing (`data-map-basemap`), so this pass waits for the map's own
+ * word, times the first tile, and photographs the card after that word — not after
+ * "the card is visible". A map that never gets a tile stays `background`, and the
+ * run reports that instead of a picture that could pass for a street map.
+ */
+const MAP: Card = {
+  directive: '::ui{version="1" id="areas-map" kind="map" title="Tiga titik" places="Kantor;1.2;110.3|Rumah;1.4;110.5"}',
+  kind: 'map',
+  marker: 'U21-areasmap'
+}
+
+test('the map card says which basemap it drew, and how long the first tile took', async ({}, testInfo) => {
+  test.setTimeout(900_000)
+
+  await withWebapp('openui-map', async (sandbox, provider, browser) => {
+    provider.script(MAP.marker, [{ text: ['Ini kartunya.', `\n${MAP.directive}\n`] }])
+
+    const out = OUT(testInfo.outputPath())
+    mkdirSync(out, { recursive: true })
+
+    const context = await browser.newContext({ colorScheme: 'dark', viewport: { width: 1280, height: 900 } })
+    await context.addInitScript((key: string) => window.localStorage.setItem(key, '1'), SWITCH)
+    const page = await context.newPage()
+
+    try {
+      await page.goto(webappLaunchLink(sandbox))
+      await expect(composer(page)).toBeVisible({ timeout: 180_000 })
+
+      const started = Date.now()
+      await send(page, `${MAP.marker} tampilkan kartu`)
+
+      const card = page.locator(`[data-aero-openui="card"][data-aero-kind="${MAP.kind}"]`).last()
+      await expect(card, 'the map card is drawn by OpenUI').toBeVisible({ timeout: 120_000 })
+
+      const map = card.locator('[data-map-basemap]').first()
+      await expect(map, 'the map says which basemap it drew').toBeVisible({ timeout: 60_000 })
+
+      // Bounded: a provider that never answers must not hold the lane. The
+      // answer is recorded either way, and `background` is a real answer.
+      await page
+        .waitForFunction(
+          () => document.querySelector('[data-map-basemap="tiles"]') !== null,
+          undefined,
+          { timeout: 45_000 }
+        )
+        .catch(() => undefined)
+
+      const firstTileMs = Date.now() - started
+      const evidence = await map.evaluate(element => {
+        const box = element.getBoundingClientRect()
+
+        return {
+          attribution: element.getAttribute('data-map-attribution') ?? '',
+          basemap: element.getAttribute('data-map-basemap') ?? '',
+          canvases: element.querySelectorAll('canvas').length,
+          error: element.getAttribute('data-map-error') ?? '',
+          height: Math.round(box.height),
+          width: Math.round(box.width)
+        }
+      })
+
+      // Attribution is part of the basemap, never an afterthought: a card that
+      // claims tiles must also carry the credit for them.
+      if (evidence.basemap === 'tiles') {
+        expect(evidence.attribution, 'a tiled basemap carries its attribution').toContain('OpenStreetMap')
+      }
+
+      await page.screenshot({ path: join(out, 'openui-areas-map.png'), fullPage: true })
+      await card.screenshot({ path: join(out, 'openui-areas-map-card.png') })
+
+      const summary = [
+        `kind=map openui=1 basemap=${evidence.basemap} firstTileMs=${firstTileMs} width=${evidence.width} height=${evidence.height}`,
+        `canvases=${evidence.canvases} error="${evidence.error}"`,
+        `attribution="${evidence.attribution}"`
+      ].join('\n')
+
+      writeFileSync(join(out, 'openui-areas-map.txt'), `${summary}\n`)
+      console.log(`OPENUI MAP >>>\n${summary}`)
+    } finally {
+      await context.close()
+    }
+  })
+})
