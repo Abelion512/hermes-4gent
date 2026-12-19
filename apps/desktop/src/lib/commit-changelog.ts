@@ -38,8 +38,9 @@ interface BuildOptions {
   /** Per-group display labels (e.g. localized). A group without an entry
    *  keeps its English default. */
   labels?: Partial<Record<CommitGroupId, string>>
-  /** Label + item for the empty-state fallback group. */
-  fallback?: { label: string; item: string }
+  /** Label + item for the empty-state fallback group. ``null`` returns no groups at all, so a
+   * caller can say why the list is empty instead of printing a placeholder as if it were one. */
+  fallback?: { label: string; item: string } | null
 }
 
 const GROUP_META: Record<CommitGroupId, { label: string; order: number }> = {
@@ -82,6 +83,9 @@ const HIDDEN_TYPES = new Set([
 ])
 
 export const PLAIN_FALLBACK_ITEM = 'Improvements and fixes'
+/** Honest stand-ins for the two empty states: what happened, never a changelog that isn't one. */
+export const PLAIN_UNAVAILABLE_ITEM = 'Could not load what changed in this update'
+export const PLAIN_EMPTY_ITEM = 'No user-facing changes to list in this update'
 
 const FALLBACK_GROUP: CommitGroup = { id: 'other', items: [PLAIN_FALLBACK_ITEM], label: 'In this update' }
 
@@ -253,6 +257,10 @@ export function buildCommitChangelog(
 
   if (result.length === 0) {
     const fallback = options.fallback
+
+    if (fallback === null) {
+      return []
+    }
 
     return [
       {

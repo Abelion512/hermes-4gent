@@ -3593,6 +3593,9 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     changeLogOther: string
     changeLogFallbackLabel: string
     changeLogFallbackItem: string
+    /** Optional: a locale may omit these and the dialog falls back to the English line. */
+    changeLogUnavailable?: string
+    changeLogEmpty?: string
     wait: UpdateWaitCopy
     applyStatus: {
       preparing: string
@@ -4816,4 +4819,4 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       toggle: (open: boolean) => string
     }
   }
-}
+        }
