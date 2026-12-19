@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { useWindowMachineLabel } from '@/app/settings/machine-version'
 import { type MachineVersionCopy, useMachineVersionCopy } from '@/app/settings/machine-version-copy'
