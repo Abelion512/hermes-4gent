@@ -19,7 +19,7 @@ import { join } from 'node:path'
 
 import { expect, test } from '@playwright/test'
 
-import { composer, send, webappLaunchLink, withWebapp } from './harness'
+import { composer, send, shootElement, webappLaunchLink, withWebapp } from './harness'
 
 const OUT = (fallback: string) => process.env.AERO_E2E_OUT || fallback
 
@@ -205,7 +205,7 @@ test('every ::ui kind is drawn by OpenUI in the running chat', async ({}, testIn
         expect(measured.height, `${card.kind} has a body`).toBeGreaterThan(24)
 
         await page.screenshot({ path: join(out, `openui-chat-${card.kind}.png`), fullPage: true })
-        await drawn.screenshot({ path: join(out, `openui-chat-${card.kind}-card.png`) })
+        await shootElement(drawn, join(out, `openui-chat-${card.kind}-card.png`))
 
         report.push(
           `${card.kind}: renderer=openui textLen=${measured.text} buttons=${measured.buttons} ` +
