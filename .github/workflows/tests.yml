@@ -30,10 +30,13 @@ on:
 permissions:
   contents: read
 
-# Cancel in-progress runs for the same ref
+# Cancel a superseded run of the same pull request. A push to main keeps a group of its own
+# commit and never cancels: a merge landing inside the runner queue used to wipe the six
+# Python slices of the merge before it, so that merge had no test evidence at all. Tags and
+# callers that pin a commit keep a unique group per run and are never cancelled either.
 concurrency:
-  group: tests-${{ (github.ref_type == 'tag' || inputs.commit != '') && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.ref_type != 'tag' && inputs.commit == '' }}
+  group: tests-${{ (github.ref_type == 'tag' || inputs.commit != '') && github.run_id || (github.event_name == 'push' && format('push-{0}', github.sha)) || github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' && inputs.commit == '' && github.event_name != 'push' }}
 
 jobs:
   durations-plan:
