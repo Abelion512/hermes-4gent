@@ -1,14 +1,8 @@
 name: Termux verification
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'scripts/termux/**'
-      - 'pm/**'
-      - '!pm/**/*.md'
-      - 'tests/scripts/test_termux*'
-      - '.github/workflows/termux-verify.yml'
+  # No push trigger: a merge to main is verified by the main gate in ci.yaml.
+  # The Termux lane still runs on every pull_request that touches these paths.
   pull_request:
     paths:
       - 'scripts/termux/**'

@@ -700,6 +700,10 @@ def test_the_path_gated_target_scan_allowlist_is_narrow():
         assert "inputs.canaries" in condition, (
             f"{filename}:{name} skips a canary run, so the canaries stop covering it"
         )
+        assert "github.event_name!='push'" in condition, (
+            f"{filename}:{name} runs the shipped-target scan on a push to main again; those "
+            "legs are off on push, and the weekly schedule keeps their categories current"
+        )
         target = str((job.get("with") or {}).get("rust-target") or "").lower()
         assert target in shipped, f"{filename}:{name} target changed: {target!r}"
 

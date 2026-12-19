@@ -86,7 +86,9 @@ def test_scheduled_and_main_r2_consumers_skip_without_credentials():
     assert r2_steps and all(needs_r2_credentials(s) for s in r2_steps)
 
     termux = load("termux-verify.yml")
-    assert termux["on"]["push"]["branches"] == ["main"] and "pull_request" in termux["on"]
+    # A merge to main is verified by the main gate in ci.yaml, so the lane runs on
+    # pull requests only; the release callers below still reach it.
+    assert "push" not in termux["on"] and "pull_request" in termux["on"]
     native = termux["jobs"]["native-runtime"]
     probe = termux["jobs"][native["needs"]]
     assert probe["environment"] == "release-signing"

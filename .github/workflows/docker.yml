@@ -27,8 +27,9 @@ on:
       - ".github/**"
       - "LICENSE*"
       - ".gitignore"
-  push:
-    branches: [main]
+  # No push trigger: a merge to main is verified by the main gate in ci.yaml.
+  # The image still builds on every pull_request that can change it (the
+  # paths-ignore list above) and on the release callers below.
   workflow_call:
     inputs:
       commit:
