@@ -236,8 +236,11 @@ jobs:
       commit: ${{ inputs.commit }}
       event_name: ${{ needs.detect.outputs.event_name }}
       # The caller must still run on main (its composite name is a required
-      # check), so the lane is switched off here instead of skipping the job.
-      python: ${{ github.event_name != 'push' && needs.detect.outputs.python == 'true' }}
+      # check), so a lane is switched off here instead of skipping the job.
+      # Python runs on a push to main too: it is the only check that catches a lint error
+      # that reached main through a merge whose pull-request lane had not finished, and it
+      # costs about a minute. The expensive lanes stay off on push (see the header).
+      python: ${{ needs.detect.outputs.python == 'true' }}
       frontend: ${{ github.event_name != 'push' && needs.detect.outputs.frontend == 'true' }}
 
   js-tests:
