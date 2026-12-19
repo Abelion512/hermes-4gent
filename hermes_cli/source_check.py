@@ -129,9 +129,9 @@ def _git_ok(args: list[str], **kw) -> bool:
     return result is not None and result.returncode == 0
 
 
-def _git_count(args: list[str], *, cwd: Path) -> Optional[int]:
+def _git_count(args: list[str], *, cwd: Path, git: str = "git") -> Optional[int]:
     """``int`` of a successful ``git rev-list --count``-style command, else None."""
-    result = _git_run(args, cwd=cwd)
+    result = _git_run(args, cwd=cwd, git=git)
     if result is not None and result.returncode == 0:
         return _quiet(lambda: int(result.stdout.strip()))
     return None
