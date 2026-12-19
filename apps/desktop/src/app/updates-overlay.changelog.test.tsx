@@ -72,6 +72,24 @@ it('says the list could not be loaded instead of pretending it is a changelog', 
   expect(screen.queryByText('No user-facing changes to list in this update')).toBeNull()
 })
 
+it('says the list could not be read when the backend names a failed compare', async () => {
+  // What a compare that failed looks like after mapping: no count, no rows, and the reason.
+  await openWith({ behind: null, behindReason: 'compare-failed', commits: [] })
+
+  expect(screen.getByText('Could not load what changed in this update')).toBeTruthy()
+  expect(screen.queryByText('No user-facing changes to list in this update')).toBeNull()
+  expect(screen.queryByText(placeholder)).toBeNull()
+})
+
+it('says nothing has been read yet when no check produced a list', async () => {
+  await openWith({ behind: null, commits: [] })
+
+  expect(screen.getByText('This update has not been checked yet')).toBeTruthy()
+  expect(screen.queryByText('Could not load what changed in this update')).toBeNull()
+  expect(screen.queryByText('No user-facing changes to list in this update')).toBeNull()
+  expect(screen.queryByText(placeholder)).toBeNull()
+})
+
 it('says nothing is listable when every commit is filtered out', async () => {
   await openWith({ behind: 1, commits: [{ sha: 'b'.repeat(40), summary: 'chore: bump deps', author: 'ada', at: 1734566400000 }] })
 

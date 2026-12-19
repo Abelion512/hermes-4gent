@@ -86,6 +86,8 @@ export const PLAIN_FALLBACK_ITEM = 'Improvements and fixes'
 /** Honest stand-ins for the two empty states: what happened, never a changelog that isn't one. */
 export const PLAIN_UNAVAILABLE_ITEM = 'Could not load what changed in this update'
 export const PLAIN_EMPTY_ITEM = 'No user-facing changes to list in this update'
+/** No check has produced a list yet: not "nothing changed", just "nothing read". */
+export const PLAIN_NOT_CHECKED_ITEM = 'This update has not been checked yet'
 
 const FALLBACK_GROUP: CommitGroup = { id: 'other', items: [PLAIN_FALLBACK_ITEM], label: 'In this update' }
 

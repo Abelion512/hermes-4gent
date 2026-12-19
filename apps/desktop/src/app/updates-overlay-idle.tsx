@@ -16,7 +16,14 @@ import { UpdateStatusCard, VersionHero } from '@/components/update-status'
 import { VersionDetails } from '@/components/version-details'
 import type { DesktopUpdateCommit, DesktopUpdateStatus, DesktopVersionInfo } from '@/global'
 import { useI18n } from '@/i18n'
-import { buildCommitChangelog, type CommitGroup, formatFullChangelogText, PLAIN_EMPTY_ITEM, PLAIN_UNAVAILABLE_ITEM } from '@/lib/commit-changelog'
+import {
+  buildCommitChangelog,
+  type CommitGroup,
+  formatFullChangelogText,
+  PLAIN_EMPTY_ITEM,
+  PLAIN_NOT_CHECKED_ITEM,
+  PLAIN_UNAVAILABLE_ITEM
+} from '@/lib/commit-changelog'
 import { AlertCircle, ExternalLink } from '@/lib/icons'
 import { resolveUpdateCopy, rollbackRelease, type UpdateTarget } from '@/lib/update-copy'
 import { fetchUpdateNoteItems, updateNotesSource, updateNotesUrl, updateReleaseTag } from '@/lib/update-notes'
@@ -64,8 +71,9 @@ function useUpdateNotes(status: DesktopUpdateStatus | null, updateAvailable: boo
 
 type UpdateNotesView = ReturnType<typeof useUpdateNotes>
 
-/** Why the dialog has no commit rows: the list could not be read, or nothing survived the filter. */
-type CommitListState = 'empty' | 'ok' | 'unavailable'
+/** Why the dialog has no commit rows: nothing survived the filter, the list could not be read,
+ *  or no check has produced a list yet. Three states, because they are three different facts. */
+type CommitListState = 'empty' | 'never' | 'ok' | 'unavailable'
 
 /** The dialog's change list: fetched notes when they exist, else the commit changelog; plus the onward link. */
 function UpdateChangeList({
@@ -312,13 +320,25 @@ function portalPitchCopy(
 function commitListState(
   groups: readonly CommitGroup[],
   commits: readonly DesktopUpdateCommit[] | undefined,
-  behind: number
+  behind: DesktopUpdateStatus['behind'],
+  behindReason?: DesktopUpdateStatus['behindReason']
 ): CommitListState {
   if (groups.length > 0) {
     return 'ok'
   }
 
-  return commits === undefined || behind < 0 ? 'unavailable' : 'empty'
+  // The backend names why it could not count (`compare-failed`, `repository-unresolved`): the
+  // list exists, it just could not be read, and saying "nothing changed" here would be a lie.
+  if (behindReason) {
+    return 'unavailable'
+  }
+
+  if (commits === undefined) {
+    return 'unavailable'
+  }
+
+  // No count and no reason: no check has produced a list for this status yet.
+  return behind === null || behind === undefined ? 'never' : 'empty'
 }
 
 /** The one line that says why there is no changelog to show, or null when there is one to show. */
@@ -334,7 +354,11 @@ function commitListNote(
     return null
   }
 
-  return state === 'unavailable' ? PLAIN_UNAVAILABLE_ITEM : PLAIN_EMPTY_ITEM
+  if (state === 'unavailable') {
+    return PLAIN_UNAVAILABLE_ITEM
+  }
+
+  return state === 'never' ? PLAIN_NOT_CHECKED_ITEM : PLAIN_EMPTY_ITEM
 }
 
 /** The About-style version block, with the channel link only where Settings offers a selector. */
@@ -501,10 +525,10 @@ export function UpdatesOverlayIdleView({
     // No placeholder group: an empty list is a state the dialog names, not a fake entry.
     fallback: null
   })
-  // `commits` is absent when the list could not be read; behind < 0 means the backend could not
+  // `commits` is absent when the list could not be read; `behindReason` says the backend could not
   // count the commits at all, so it sends no rows (`/api/hermes/update/check` only includes them
   // when behind > 0). An empty list with a known count means nothing survived the filter.
-  const commitState = commitListState(groups, commits, behind)
+  const commitState = commitListState(groups, commits, status.behind, status.behindReason)
 
   // Notes are their own summary and link onward, so the commit count tail would mismatch them.
   const shownItems = totalItems(groups)
