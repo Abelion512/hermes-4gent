@@ -4,20 +4,33 @@ name: CodeQL
 # one category per language. Tests are excluded: everything under tests/ and tests-js/
 # (not shipped code).
 #
-# Two language sets, because a pull request does not need all eight configurations:
-#   * pull request, push, canary run: actions, javascript-typescript, python. These are
-#     the areas this fork ships (linux x64, webapp, WhatsApp, Telegram).
-#   * weekly schedule, manual dispatch, canary run: the three above plus cpp, csharp,
-#     rust (analyze-weekly) and the two shipped Rust targets (analyze-foreign-targets).
-#     Nothing is dropped from the scan; the five legs stop running on every pull
-#     request, which is five jobs fewer queued behind each one.
+# What a pull request scans follows its diff. The `detect` job classifies the changed
+# files with the same composite action ci.yaml uses (`.github/actions/detect-changes`,
+# `scripts/ci/classify_changes.py`), and each language below runs only when the diff
+# touches it:
+#
+#   actions                -> the `workflows` lane    (.github/**)
+#   javascript-typescript  -> the `javascript` lane   (.ts/.tsx/.js/.mjs/.cjs/.jsx)
+#   python                 -> the `python_prod` lane  (Python outside tests/)
+#   cpp                    -> the `cpp` lane          (.c/.cc/.cpp/.h/.hpp, ...)
+#   csharp                 -> the `csharp` lane       (.cs)
+#   rust, rust-windows, rust-macos -> the `rust` lane (the Tauri crate, Cargo files)
+#
+# A docs-only pull request runs no scan at all; a Rust change runs the three Rust legs.
+# No configuration leaves the workflow: every push to main and every scheduled scan
+# classifies with no diff, so the classifier fails open and all eight run. A diff that
+# touches `.github/` or another CI-config file also runs all eight, because the classifier
+# fails open for CI config (a workflow edit can break any lane) - see classify_changes.py.
+#
+# One configuration's scan body lives in codeql-scan.yml, called once per language here.
 #
 # After a scheduled or dispatched scan, the `drift` job compares each category's alert
 # counts with the scan before it and flags large moves (scripts/ci/codeql_alert_drift.py).
 #
-# codeql-canaries.yml calls this file with `canaries: true`. That run also scans the
-# detection canaries in .github/codeql/canaries, checks each one, compares its counts with
-# main, and uploads nothing. How the pieces fit: .github/codeql/README.md.
+# codeql-canaries.yml calls this file with `canaries: true`. That run scans every
+# configuration whatever the diff (it tests the setup, not the change), checks each
+# canary, compares its counts with main, and uploads nothing. How the pieces fit:
+# .github/codeql/README.md.
 
 on:
   push:
@@ -56,340 +69,233 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
-  analyze:
-    name: Analyze (${{ matrix.language }}${{ matrix.category-suffix }})
-    runs-on: ubuntu-24.04  # fork: Blacksmith pool stalled 2026-12-08 (runs queued 1h+, repo idle); GitHub-hosted until it recovers
-    # The slowest leg (Python) takes ~13 min on this repo; a hung extractor would otherwise bill the 6 h default.
-    timeout-minutes: 45
-    permissions:
-      actions: read
-      contents: read
-      security-events: write
-
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # custom-queries is substituted into the config below at column 0, so it must be a
-          # whole top-level key.
-          - language: actions
-            custom-queries: |-
-              queries:
-                - uses: ./.github/codeql/suites/actions-extra.qls
-          - language: javascript-typescript
-            custom-queries: |-
-              queries:
-                - uses: ./.github/codeql/suites/javascript-extra.qls
-          # The Rust legs, and the two Rust legs for the targets the bootstrap installer
-          # ships, live in the weekly jobs below. They stay in this file so an upstream
-          # sync cannot bring them back into the pull-request scan by accident.
-          - language: python
-            custom-queries: |-
-              queries:
-                - uses: ./.github/codeql/suites/python-extra.qls
-                - uses: ./.github/codeql/queries/hermes-python
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # Read by the Rust extractor; the other languages have no target.
-      - name: Select the Rust target
-        if: matrix.rust-target
-        env:
-          RUST_TARGET: ${{ matrix.rust-target }}
-        run: |
-          rustup target add "$RUST_TARGET"
-          echo "CODEQL_EXTRACTOR_RUST_OPTION_CARGO_TARGET=$RUST_TARGET" >> "$GITHUB_ENV"
-
-      # On a pull request the action reports many queries only on changed lines
-      # (diff-informed analysis). The canaries are rarely among them, so a canary run
-      # needs the whole tree analysed.
-      - name: Analyse the whole tree, not only the pull request's changes
-        if: inputs.canaries
-        run: echo "CODEQL_ACTION_DIFF_INFORMED_QUERIES=false" >> "$GITHUB_ENV"
-
-      # The Actions canary is a workflow, and CodeQL reads workflows only from .github/workflows.
-      - name: Put the Actions canary where CodeQL reads workflows
-        if: inputs.canaries && matrix.language == 'actions'
-        run: cp .github/codeql/canaries/actions/*.yml .github/workflows/
-
-      - name: Init CodeQL
-        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
-        with:
-          languages: ${{ matrix.language }}
-          build-mode: none
-          # paths-ignore and query-filters are config-file keys, not action inputs.
-          config: |
-            paths-ignore:
-              - 'tests/**'
-              - 'tests-js/**'
-              # Tests that sit next to the code they test.
-              - '**/*.test.ts'
-              - '**/*.test.tsx'
-              - '**/*.test.mjs'
-              - '**/*.spec.ts'
-              - '**/__tests__/**'
-              # Developer evaluation harnesses; not part of the shipped package.
-              - 'evals/**'
-              # Contributor email mappings, one file per address. Some addresses end in a
-              # source-file extension (.rs, .sh); they are data, not code.
-              - 'contributors/**'
-              # Detection canaries are flagged on purpose. A canary run swaps this entry for a
-              # path that matches nothing, so the canaries are scanned there and only there.
-              - '${{ inputs.canaries && '.github/codeql/no-canaries-ignored-in-this-run' || '.github/codeql/canaries/**' }}'
-              # Committed build output; the source is scanned instead.
-              - 'plugins/*/dashboard/dist/**'
-            ${{ matrix.custom-queries }}
-            query-filters:
-              - exclude:
-                  id:
-                    # Replaced by hermes/py/credential-in-output in the local query pack.
-                    - py/clear-text-logging-sensitive-data
-                    # Replaced by hermes/py/credential-in-storage in the local query pack.
-                    - py/clear-text-storage-sensitive-data
-                    # Replaced by hermes/py/path-injection in the local query pack.
-                    - py/path-injection
-                    # Replaced by hermes/py/weak-sensitive-data-hashing in the local query pack.
-                    - py/weak-sensitive-data-hashing
-
-      - name: CodeQL Analysis
-        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
-        with:
-          category: ${{ matrix.category || format('/language:{0}{1}', matrix.language, matrix.category-suffix) }}
-          # A canary run reports canaries as alerts by design, so it must never upload.
-          upload: ${{ inputs.canaries && 'never' || 'always' }}
-          # `upload: never` covers alerts only. On the default branch the action would still
-          # store the run's CodeQL database, replacing the weekly scan's with one that
-          # contains the canaries.
-          upload-database: ${{ !inputs.canaries }}
-          output: ${{ runner.temp }}/codeql-sarif
-
-      - name: Check the canaries
-        # Languages without canary cases (cpp, csharp, plain rust) have
-        # nothing to check; the checker fails on an empty case set.
-        if: >-
-          inputs.canaries &&
-          matrix.language != 'cpp' && matrix.language != 'csharp' &&
-          (matrix.language != 'rust' || matrix.category-suffix)
-        env:
-          LANGUAGE: ${{ matrix.language }}
-          VARIANT: ${{ matrix.category-suffix }}
-        run: python3 scripts/ci/check_codeql_canaries.py --language "$LANGUAGE" --variant="$VARIANT" "$RUNNER_TEMP/codeql-sarif"
-
-      # Advisory. A change to the CodeQL setup is meant to move counts; the summary shows
-      # by how much, so an exclusion that hides more than intended is seen in review.
-      - name: Compare alert counts with the default branch
-        if: ${{ !cancelled() && inputs.canaries }}
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CATEGORY: '/language:${{ matrix.language }}${{ matrix.category-suffix }}'
-          # A schedule event carries no repository object; its ref is the default branch.
-          BASELINE: refs/heads/${{ github.event.repository.default_branch || github.ref_name }}
-        run: >-
-          python3 scripts/ci/codeql_alert_drift.py --sarif "$RUNNER_TEMP/codeql-sarif"
-          --category "$CATEGORY" --baseline-ref "$BASELINE"
-
-  # The languages this fork does not ship on every pull request. They still run: once a
-  # week, on a manual dispatch, and on a canary run so the canaries are checked in them
-  # too. A pull request scans only the three languages `analyze` carries, so these five
-  # legs stop holding a queue slot behind every pull request.
-  analyze-weekly:
-    # Static on purpose: a matrix reference in `name` renders raw while the job is skipped.
-    name: Analyze (native, weekly)
-    if: ${{ inputs.canaries || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+  # Which configurations this diff can affect. Same classifier as ci.yaml, so the paths that
+  # decide a scan are the paths that decide every other lane.
+  detect:
+    name: Detect the languages this diff touches
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      actions: ${{ steps.languages.outputs.actions }}
+      javascript: ${{ steps.languages.outputs.javascript }}
+      python: ${{ steps.languages.outputs.python }}
+      cpp: ${{ steps.languages.outputs.cpp }}
+      csharp: ${{ steps.languages.outputs.csharp }}
+      rust: ${{ steps.languages.outputs.rust }}
+      scan_any: ${{ steps.languages.outputs.scan_any }}
+      # False when the classifier could not read the diff (compare API failed, or the list
+      # hit its 300-file cap). Every scan job then runs: an unknown answer is never read as
+      # "this PR touches nothing".
+      known: ${{ steps.languages.outputs.known }}
+    steps:
+      # A depth-1 blobless sparse fetch of what the classifier reads, as ci.yaml does.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/detect-changes
+            scripts/ci/classify_changes.py
+            hermes_agent/__init__.py
+            hermes_agent/compat/
+          sparse-checkout-cone-mode: false
+      - name: Classify the changed files
+        id: classify
+        uses: ./.github/actions/detect-changes
+        with:
+          github-token: ${{ github.token }}
+      - name: Map the lanes to CodeQL configurations
+        id: languages
+        env:
+          CLASSIFIED: ${{ toJSON(steps.classify.outputs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+
+          lanes = {k: v == 'true' for k, v in json.loads(os.environ['CLASSIFIED']).items()}
+          known = lanes.get('changed_files_known', False)
+          mapping = {
+              # The Actions scan reads .github/workflows.
+              'actions': lanes.get('workflows', False),
+              # TypeScript/JavaScript the fork ships. Narrower than `frontend`: that lane
+              # also matches apps/, so a Rust-only change would drag the JS scan in.
+              'javascript': lanes.get('javascript', False),
+              # Python outside tests/: CodeQL's paths-ignore drops tests/, so the wider
+              # `python` lane would run the scan for a diff it cannot report on.
+              'python': lanes.get('python_prod', False),
+              'cpp': lanes.get('cpp', False),
+              'csharp': lanes.get('csharp', False),
+              'rust': lanes.get('rust', False),
+          }
+          if not known:
+              # Fail open: a diff the classifier could not read runs every configuration,
+              # exactly like a failed detect job.
+              mapping = dict.fromkeys(mapping, True)
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+              for key, value in mapping.items():
+                  output.write(f'{key}={"true" if value else "false"}\n')
+              output.write(f'scan_any={"true" if any(mapping.values()) else "false"}\n')
+              output.write(f'known={"true" if known else "false"}\n')
+          PY
+
+  analyze-actions:
+    name: CodeQL (actions)
+    needs: detect
+    # Fail open: a detect job that fails, or one that reports it could not read the
+    # diff, runs this scan. Only a successful detect that names the language as
+    # untouched skips it.
+    if: ${{ !cancelled() && (inputs.canaries || needs.detect.result != 'success' || needs.detect.outputs.known != 'true' || needs.detect.outputs.actions == 'true') }}
     permissions:
       actions: read
       contents: read
       security-events: write
+    uses: ./.github/workflows/codeql-scan.yml
+    with:
+      language: actions
+      canaries: ${{ inputs.canaries }}
+      custom-queries: |-
+        queries:
+          - uses: ./.github/codeql/suites/actions-extra.qls
 
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # Plain-language legs for the default-setup categories on main
-          # (/language:c-cpp, /language:csharp, /language:rust). None of them carries a
-          # custom suite: the suites in .github/codeql/suites cover the shipped languages.
-          # /language:c-cpp keeps the default setup's category name.
-          - language: cpp
-            category: '/language:c-cpp'
-            custom-queries: ''
-          - language: csharp
-            custom-queries: ''
-          - language: rust
-            custom-queries: ''
+  analyze-javascript:
+    name: CodeQL (javascript-typescript)
+    needs: detect
+    # Fail open: a detect job that fails, or one that reports it could not read the
+    # diff, runs this scan. Only a successful detect that names the language as
+    # untouched skips it.
+    if: ${{ !cancelled() && (inputs.canaries || needs.detect.result != 'success' || needs.detect.outputs.known != 'true' || needs.detect.outputs.javascript == 'true') }}
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/codeql-scan.yml
+    with:
+      language: javascript-typescript
+      canaries: ${{ inputs.canaries }}
+      custom-queries: |-
+        queries:
+          - uses: ./.github/codeql/suites/javascript-extra.qls
 
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+  analyze-python:
+    name: CodeQL (python)
+    needs: detect
+    # Fail open: a detect job that fails, or one that reports it could not read the
+    # diff, runs this scan. Only a successful detect that names the language as
+    # untouched skips it.
+    if: ${{ !cancelled() && (inputs.canaries || needs.detect.result != 'success' || needs.detect.outputs.known != 'true' || needs.detect.outputs.python == 'true') }}
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/codeql-scan.yml
+    with:
+      language: python
+      canaries: ${{ inputs.canaries }}
+      custom-queries: |-
+        queries:
+          - uses: ./.github/codeql/suites/python-extra.qls
+          - uses: ./.github/codeql/queries/hermes-python
 
-      # On a pull request the action reports many queries only on changed lines; a canary
-      # run needs the whole tree.
-      - name: Analyse the whole tree, not only the pull request's changes
-        if: inputs.canaries
-        run: echo "CODEQL_ACTION_DIFF_INFORMED_QUERIES=false" >> "$GITHUB_ENV"
+  analyze-cpp:
+    name: CodeQL (cpp)
+    needs: detect
+    # Fail open: a detect job that fails, or one that reports it could not read the
+    # diff, runs this scan. Only a successful detect that names the language as
+    # untouched skips it.
+    if: ${{ !cancelled() && (inputs.canaries || needs.detect.result != 'success' || needs.detect.outputs.known != 'true' || needs.detect.outputs.cpp == 'true') }}
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/codeql-scan.yml
+    with:
+      language: cpp
+      category: '/language:c-cpp'
+      canaries: ${{ inputs.canaries }}
 
-      # The same scan as the analyze job above. Keep the two config blocks in step: a
-      # paths-ignore or query-filter added there belongs here too.
-      - name: Init CodeQL
-        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
-        with:
-          languages: ${{ matrix.language }}
-          build-mode: none
-          config: |
-            paths-ignore:
-              - 'tests/**'
-              - 'tests-js/**'
-              - '**/*.test.ts'
-              - '**/*.test.tsx'
-              - '**/*.test.mjs'
-              - '**/*.spec.ts'
-              - '**/__tests__/**'
-              - 'evals/**'
-              - 'contributors/**'
-              - '${{ inputs.canaries && '.github/codeql/no-canaries-ignored-in-this-run' || '.github/codeql/canaries/**' }}'
-              - 'plugins/*/dashboard/dist/**'
-            query-filters:
-              - exclude:
-                  id:
-                    - py/clear-text-logging-sensitive-data
-                    - py/clear-text-storage-sensitive-data
-                    - py/path-injection
-                    - py/weak-sensitive-data-hashing
+  analyze-csharp:
+    name: CodeQL (csharp)
+    needs: detect
+    # Fail open: a detect job that fails, or one that reports it could not read the
+    # diff, runs this scan. Only a successful detect that names the language as
+    # untouched skips it.
+    if: ${{ !cancelled() && (inputs.canaries || needs.detect.result != 'success' || needs.detect.outputs.known != 'true' || needs.detect.outputs.csharp == 'true') }}
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/codeql-scan.yml
+    with:
+      language: csharp
+      canaries: ${{ inputs.canaries }}
 
-      - name: CodeQL Analysis
-        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
-        with:
-          category: ${{ matrix.category || format('/language:{0}{1}', matrix.language, matrix.category-suffix) }}
-          upload: ${{ inputs.canaries && 'never' || 'always' }}
-          upload-database: ${{ !inputs.canaries }}
-          output: ${{ runner.temp }}/codeql-sarif
-
-      # No canary step here on purpose: there are no canary cases for cpp, csharp or plain
-      # rust (scripts/ci/check_codeql_canaries.py fails on an empty case set). The two
-      # shipped Rust targets, which do have cases, are checked in analyze-foreign-targets.
-
-  # The Rust scans for the two targets the bootstrap installer ships (the only legs that
-  # analyse #[cfg(windows)] / #[cfg(target_os = "macos")] code). Both run on the Linux
-  # runner: `Select the Rust target` hands the extractor
+  # The plain Rust scan and the two targets the bootstrap installer ships (the only legs
+  # that analyse #[cfg(windows)] / #[cfg(target_os = "macos")] code). All three run on the
+  # Linux runner: `Select the Rust target` hands the extractor
   # CODEQL_EXTRACTOR_RUST_OPTION_CARGO_TARGET, so no macOS or Windows runner is involved.
-  # Measured: 6m47s (macos) and 9m37s (windows).
-  #
-  # Weekly only, like analyze-weekly: a pull request scans the three shipped languages.
-  #
-  # These legs ran on every pull request and push until 2026-12-19, because the code-scanning
-  # ruleset then required a result for every configuration present on the default branch
-  # ("Code scanning is still expecting 2 results from CodeQL for <sha>"). That rule is off
-  # (Settings > Rulesets, 2026-12-19: "Require code scanning results" unchecked, and no
-  # Analyze check in the required status checks), so a pull request no longer has to produce
-  # a result for a configuration it does not scan. If the rule is turned back on, these legs
-  # come back onto pull requests in the same change, or every merge waits for five results
-  # that never arrive.
-  analyze-foreign-targets:
-    # Static on purpose: a matrix reference in `name` renders raw while the job is skipped.
-    name: Analyze (rust, shipped targets)
-    if: ${{ inputs.canaries || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
+  # Measured: 6m47s (macos) and 9m37s (windows). They follow the same `rust` lane, so a
+  # Rust change gets all three and every other diff gets none.
+  analyze-rust:
+    name: CodeQL (rust)
+    needs: detect
+    # Fail open: a detect job that fails, or one that reports it could not read the
+    # diff, runs this scan. Only a successful detect that names the language as
+    # untouched skips it.
+    if: ${{ !cancelled() && (inputs.canaries || needs.detect.result != 'success' || needs.detect.outputs.known != 'true' || needs.detect.outputs.rust == 'true') }}
     permissions:
       actions: read
       contents: read
       security-events: write
+    uses: ./.github/workflows/codeql-scan.yml
+    with:
+      language: rust
+      canaries: ${{ inputs.canaries }}
 
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # CodeQL analyses one target per database and skips code gated to any other
-          # (#[cfg(windows)], #[cfg(target_os = "macos")]), so each shipped target gets its
-          # own scan. The runner's own Linux target analyses neither, which is why these two
-          # are separate from the plain `rust` leg above.
-          - language: rust
-            rust-target: x86_64-pc-windows-msvc
-            category-suffix: '-windows'
-            custom-queries: ''
-          - language: rust
-            rust-target: aarch64-apple-darwin
-            category-suffix: '-macos'
-            custom-queries: ''
+  analyze-rust-windows:
+    name: CodeQL (rust, shipped windows target)
+    needs: detect
+    # Fail open: a detect job that fails, or one that reports it could not read the
+    # diff, runs this scan. Only a successful detect that names the language as
+    # untouched skips it.
+    if: ${{ !cancelled() && (inputs.canaries || needs.detect.result != 'success' || needs.detect.outputs.known != 'true' || needs.detect.outputs.rust == 'true') }}
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/codeql-scan.yml
+    with:
+      language: rust
+      category-suffix: '-windows'
+      rust-target: x86_64-pc-windows-msvc
+      canaries: ${{ inputs.canaries }}
 
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Select the Rust target
-        env:
-          RUST_TARGET: ${{ matrix.rust-target }}
-        run: |
-          rustup target add "$RUST_TARGET"
-          echo "CODEQL_EXTRACTOR_RUST_OPTION_CARGO_TARGET=$RUST_TARGET" >> "$GITHUB_ENV"
-
-      # On a pull request the action reports many queries only on changed lines; a canary run
-      # needs the whole tree. Mirrors the analyze job so this job can take part in a canary run
-      # instead of scanning the canaries unchecked.
-      - name: Analyse the whole tree, not only the pull request's changes
-        if: inputs.canaries
-        run: echo "CODEQL_ACTION_DIFF_INFORMED_QUERIES=false" >> "$GITHUB_ENV"
-
-      # The same scan as the analyze job above, for the two shipped targets. Keep the two
-      # config blocks in step: a paths-ignore or query-filter added there belongs here too.
-      - name: Init CodeQL
-        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
-        with:
-          languages: ${{ matrix.language }}
-          build-mode: none
-          config: |
-            paths-ignore:
-              - 'tests/**'
-              - 'tests-js/**'
-              - '**/*.test.ts'
-              - '**/*.test.tsx'
-              - '**/*.test.mjs'
-              - '**/*.spec.ts'
-              - '**/__tests__/**'
-              - 'evals/**'
-              - 'contributors/**'
-              - '${{ inputs.canaries && '.github/codeql/no-canaries-ignored-in-this-run' || '.github/codeql/canaries/**' }}'
-              - 'plugins/*/dashboard/dist/**'
-            ${{ matrix.custom-queries }}
-            query-filters:
-              - exclude:
-                  id:
-                    - py/clear-text-logging-sensitive-data
-                    - py/clear-text-storage-sensitive-data
-                    - py/path-injection
-                    - py/weak-sensitive-data-hashing
-
-      - name: CodeQL Analysis
-        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
-        with:
-          category: ${{ matrix.category || format('/language:{0}{1}', matrix.language, matrix.category-suffix) }}
-          upload: ${{ inputs.canaries && 'never' || 'always' }}
-          upload-database: ${{ !inputs.canaries }}
-          output: ${{ runner.temp }}/codeql-sarif
-
-      - name: Check the canaries
-        if: inputs.canaries
-        env:
-          LANGUAGE: ${{ matrix.language }}
-          VARIANT: ${{ matrix.category-suffix }}
-        run: python3 scripts/ci/check_codeql_canaries.py --language "$LANGUAGE" --variant="$VARIANT" "$RUNNER_TEMP/codeql-sarif"
+  analyze-rust-macos:
+    name: CodeQL (rust, shipped macos target)
+    needs: detect
+    # Fail open: a detect job that fails, or one that reports it could not read the
+    # diff, runs this scan. Only a successful detect that names the language as
+    # untouched skips it.
+    if: ${{ !cancelled() && (inputs.canaries || needs.detect.result != 'success' || needs.detect.outputs.known != 'true' || needs.detect.outputs.rust == 'true') }}
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/codeql-scan.yml
+    with:
+      language: rust
+      category-suffix: '-macos'
+      rust-target: aarch64-apple-darwin
+      canaries: ${{ inputs.canaries }}
 
   # Scheduled and dispatched scans only: compares what was just uploaded with the scan before.
+  # Skipped when the diff ran no scan at all, so it never compares an empty run with main.
   drift:
     name: Alert-count drift
-    needs: [analyze, analyze-weekly, analyze-foreign-targets]
-    if: ${{ !cancelled() && !inputs.canaries }}
-    runs-on: ubuntu-24.04  # fork: Blacksmith pool stalled 2026-12-08 (see analyze job)
+    needs: [detect, analyze-actions, analyze-javascript, analyze-python, analyze-cpp, analyze-csharp, analyze-rust, analyze-rust-windows, analyze-rust-macos]
+    if: ${{ !cancelled() && !inputs.canaries && needs.detect.outputs.scan_any == 'true' }}
+    runs-on: ubuntu-24.04  # fork: Blacksmith pool stalled 2026-12-08 (see codeql-scan.yml)
     timeout-minutes: 10
     permissions:
       contents: read
@@ -410,9 +316,9 @@ jobs:
   # A manual run does the same when dispatched with `notify`, which is how to test this job.
   notify:
     name: Report a failed run
-    needs: [analyze, analyze-weekly, analyze-foreign-targets, drift]
+    needs: [analyze-actions, analyze-javascript, analyze-python, analyze-cpp, analyze-csharp, analyze-rust, analyze-rust-windows, analyze-rust-macos, drift]
     if: ${{ failure() && (github.event_name == 'schedule' || inputs.notify) }}
-    runs-on: ubuntu-24.04  # fork: Blacksmith pool stalled 2026-12-08 (see analyze job)
+    runs-on: ubuntu-24.04  # fork: Blacksmith pool stalled 2026-12-08 (see codeql-scan.yml)
     timeout-minutes: 5
     permissions:
       contents: read
@@ -430,8 +336,10 @@ jobs:
           CODEQL_NOTIFY_TEAM: ${{ vars.CODEQL_NOTIFY_TEAM }}
           REASON: >-
             ${{ inputs.canaries && 'The CodeQL canary run failed' ||
-            (needs.analyze.result == 'failure' && 'The CodeQL scan failed' ||
-            (needs.analyze-foreign-targets.result == 'failure' && 'The shipped-target CodeQL scan failed' ||
-            'The CodeQL scan reported alert-count drift')) }}
+            ((needs.analyze-actions.result == 'failure' || needs.analyze-javascript.result == 'failure' ||
+            needs.analyze-python.result == 'failure' || needs.analyze-cpp.result == 'failure' ||
+            needs.analyze-csharp.result == 'failure' || needs.analyze-rust.result == 'failure' ||
+            needs.analyze-rust-windows.result == 'failure' || needs.analyze-rust-macos.result == 'failure')
+            && 'The CodeQL scan failed' || 'The CodeQL scan reported alert-count drift') }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 scripts/ci/codeql_maintenance_issue.py --reason "$REASON" --run-url "$RUN_URL"

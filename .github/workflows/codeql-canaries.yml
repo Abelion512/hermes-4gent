@@ -14,6 +14,7 @@ on:
     paths:
       - '.github/codeql/**'
       - '.github/workflows/codeql.yml'
+      - '.github/workflows/codeql-scan.yml'
       - '.github/workflows/codeql-canaries.yml'
       - 'scripts/ci/check_codeql_canaries.py'
       - 'scripts/ci/codeql_alert_drift.py'

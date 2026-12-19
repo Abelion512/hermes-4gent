@@ -1,0 +1,156 @@
+name: CodeQL scan
+
+# One CodeQL configuration. codeql.yml calls this once per language, so a language can be
+# gated on the paths a pull request touches without the scan body being copied eight times.
+# Everything a scan needs that is not the language itself arrives as an input: the category
+# name, the Rust target, the custom queries, and whether this is a canary run.
+
+on:
+  workflow_call:
+    inputs:
+      language:
+        description: The CodeQL language to analyse (actions, javascript-typescript, python, cpp, csharp, rust).
+        required: true
+        type: string
+      category:
+        description: The code-scanning category. Defaults to /language:<language><category-suffix>.
+        required: false
+        type: string
+        default: ''
+      category-suffix:
+        description: Appended to the default category, and names the variant in the job.
+        required: false
+        type: string
+        default: ''
+      rust-target:
+        description: Cargo target for the Rust extractor. Empty for every other language.
+        required: false
+        type: string
+        default: ''
+      custom-queries:
+        description: YAML fragment that adds this language's query suites. Empty for a language without one.
+        required: false
+        type: string
+        default: ''
+      canaries:
+        description: Scan and check the detection canaries, and upload nothing.
+        required: false
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  analyze:
+    name: Analyze (${{ inputs.language }}${{ inputs.category-suffix }})
+    runs-on: ubuntu-24.04  # fork: Blacksmith pool stalled 2026-12-08 (runs queued 1h+, repo idle); GitHub-hosted until it recovers
+    # The slowest leg (Python) takes ~13 min on this repo; a hung extractor would otherwise bill the 6 h default.
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Read by the Rust extractor; the other languages have no target.
+      - name: Select the Rust target
+        if: inputs.rust-target != ''
+        env:
+          RUST_TARGET: ${{ inputs.rust-target }}
+        run: |
+          rustup target add "$RUST_TARGET"
+          echo "CODEQL_EXTRACTOR_RUST_OPTION_CARGO_TARGET=$RUST_TARGET" >> "$GITHUB_ENV"
+
+      # On a pull request the action reports many queries only on changed lines
+      # (diff-informed analysis). The canaries are rarely among them, so a canary run
+      # needs the whole tree analysed.
+      - name: Analyse the whole tree, not only the pull request's changes
+        if: inputs.canaries
+        run: echo "CODEQL_ACTION_DIFF_INFORMED_QUERIES=false" >> "$GITHUB_ENV"
+
+      # The Actions canary is a workflow, and CodeQL reads workflows only from .github/workflows.
+      - name: Put the Actions canary where CodeQL reads workflows
+        if: inputs.canaries && inputs.language == 'actions'
+        run: cp .github/codeql/canaries/actions/*.yml .github/workflows/
+
+      - name: Init CodeQL
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: ${{ inputs.language }}
+          build-mode: none
+          # paths-ignore and query-filters are config-file keys, not action inputs.
+          config: |
+            paths-ignore:
+              - 'tests/**'
+              - 'tests-js/**'
+              # Tests that sit next to the code they test.
+              - '**/*.test.ts'
+              - '**/*.test.tsx'
+              - '**/*.test.mjs'
+              - '**/*.spec.ts'
+              - '**/__tests__/**'
+              # Developer evaluation harnesses; not part of the shipped package.
+              - 'evals/**'
+              # Contributor email mappings, one file per address. Some addresses end in a
+              # source-file extension (.rs, .sh); they are data, not code.
+              - 'contributors/**'
+              # Detection canaries are flagged on purpose. A canary run swaps this entry for a
+              # path that matches nothing, so the canaries are scanned there and only there.
+              - '${{ inputs.canaries && '.github/codeql/no-canaries-ignored-in-this-run' || '.github/codeql/canaries/**' }}'
+              # Committed build output; the source is scanned instead.
+              - 'plugins/*/dashboard/dist/**'
+            ${{ inputs.custom-queries }}
+            query-filters:
+              - exclude:
+                  id:
+                    # Replaced by hermes/py/credential-in-output in the local query pack.
+                    - py/clear-text-logging-sensitive-data
+                    # Replaced by hermes/py/credential-in-storage in the local query pack.
+                    - py/clear-text-storage-sensitive-data
+                    # Replaced by hermes/py/path-injection in the local query pack.
+                    - py/path-injection
+                    # Replaced by hermes/py/weak-sensitive-data-hashing in the local query pack.
+                    - py/weak-sensitive-data-hashing
+
+      - name: CodeQL Analysis
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          category: ${{ inputs.category || format('/language:{0}{1}', inputs.language, inputs.category-suffix) }}
+          # A canary run reports canaries as alerts by design, so it must never upload.
+          upload: ${{ inputs.canaries && 'never' || 'always' }}
+          # `upload: never` covers alerts only. On the default branch the action would still
+          # store the run's CodeQL database, replacing the weekly scan's with one that
+          # contains the canaries.
+          upload-database: ${{ !inputs.canaries }}
+          output: ${{ runner.temp }}/codeql-sarif
+
+      - name: Check the canaries
+        # Languages without canary cases (cpp, csharp, plain rust) have
+        # nothing to check; the checker fails on an empty case set.
+        if: >-
+          inputs.canaries &&
+          inputs.language != 'cpp' && inputs.language != 'csharp' &&
+          (inputs.language != 'rust' || inputs.category-suffix != '')
+        env:
+          LANGUAGE: ${{ inputs.language }}
+          VARIANT: ${{ inputs.category-suffix }}
+        run: python3 scripts/ci/check_codeql_canaries.py --language "$LANGUAGE" --variant="$VARIANT" "$RUNNER_TEMP/codeql-sarif"
+
+      # Advisory. A change to the CodeQL setup is meant to move counts; the summary shows
+      # by how much, so an exclusion that hides more than intended is seen in review.
+      - name: Compare alert counts with the default branch
+        if: ${{ !cancelled() && inputs.canaries }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CATEGORY: '/language:${{ inputs.language }}${{ inputs.category-suffix }}'
+          # A schedule event carries no repository object; its ref is the default branch.
+          BASELINE: refs/heads/${{ github.event.repository.default_branch || github.ref_name }}
+        run: >-
+          python3 scripts/ci/codeql_alert_drift.py --sarif "$RUNNER_TEMP/codeql-sarif"
+          --category "$CATEGORY" --baseline-ref "$BASELINE"
