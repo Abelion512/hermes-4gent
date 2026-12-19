@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 
 import { useSessionView } from '@/app/chat/session-view'
 import { useI18n } from '@/i18n'
+import { logBrowserClientLine } from '@/lib/browser-client-logs'
 import { chatMessageText, collectUnspokenTurnSpeech, lastTextPartText } from '@/lib/chat-messages'
 import { triggerHaptic } from '@/lib/haptics'
 import {
@@ -56,7 +57,7 @@ import type { ChatBarProps } from '../types'
 import { useAutoSpeakReplies } from './use-auto-speak-replies'
 import { useVoiceConversation } from './use-voice-conversation'
 import { useVoiceLiveConversation } from './use-voice-live-conversation'
-import { chatLiveHistory } from './use-voice-live-prewarm'
+import { chatLiveHistory, chatLiveSeedIds } from './use-voice-live-prewarm'
 import { useVoiceRecorder } from './use-voice-recorder'
 import { useVoiceSpokenLineBinding } from './use-voice-spoken-line-binding'
 
@@ -275,7 +276,16 @@ export function useComposerVoice({
   }
 
   /** Recent text turns of this chat, as the live voice model's startup history. */
-  const seedLiveHistory = () => chatLiveHistory($messages.get())
+  const seedLiveHistory = () => {
+    const messages = $messages.get()
+    const history = chatLiveHistory(messages)
+
+    // Which turns rode into the live session's system instruction. Ids only, never text: this
+    // line is the record of the seed when a call answers with an unrelated thread's content.
+    logBrowserClientLine(`[voice-live-seed] turns=${history.length} ids=${chatLiveSeedIds(messages).join(',')}`)
+
+    return history
+  }
 
   /** The tool Hermes is running right now, for quiet progress in the voice. */
   const activeTool = (): null | VoiceToolActivity => {

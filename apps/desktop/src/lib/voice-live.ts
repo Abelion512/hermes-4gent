@@ -454,35 +454,67 @@ export function chunkForCommentary(text: string, limit = APPEND_CHAR_LIMIT): str
   return chunks
 }
 
+/** Indexes of `texts` that a live session's seed keeps, oldest first. */
+function keptLiveTurnIndexes(texts: string[], maxMessages: number, maxChars: number): number[] {
+  const kept: number[] = []
+  let budget = maxChars
+
+  for (let index = texts.length - 1; index >= 0; index -= 1) {
+    const text = texts[index].replace(/\s+/g, ' ').trim().slice(0, 1_200)
+
+    if (!text) {
+      continue
+    }
+
+    if (kept.length >= maxMessages || budget - text.length < 0) {
+      break
+    }
+
+    budget -= text.length
+    kept.unshift(index)
+  }
+
+  return kept
+}
+
+/** The ids of the turns the seed keeps, for the seed log: which chat messages a live session
+ *  starts from, never their text. */
+export function liveSeedIds(
+  turns: Array<{ id?: string; role: 'assistant' | 'user'; text: string }>,
+  maxMessages = 24,
+  maxChars = 6_000
+): string[] {
+  return keptLiveTurnIndexes(
+    turns.map(turn => turn.text),
+    maxMessages,
+    maxChars
+  )
+    .map(index => turns[index].id)
+    .filter((id): id is string => typeof id === 'string' && id.length > 0)
+}
+
 /** Seed history for a new Live session from the chat transcript (text turns only). */
 export function toLiveHistory(
   turns: Array<{ role: 'assistant' | 'user'; text: string }>,
   maxMessages = 24,
   maxChars = 6_000
 ): LiveHistoryMessage[] {
-  const out: LiveHistoryMessage[] = []
-  let budget = maxChars
+  const kept = keptLiveTurnIndexes(
+    turns.map(turn => turn.text),
+    maxMessages,
+    maxChars
+  )
 
-  for (const turn of [...turns].reverse()) {
+  return kept.map(index => {
+    const turn = turns[index]
     const text = turn.text.replace(/\s+/g, ' ').trim().slice(0, 1_200)
 
-    if (!text) {
-      continue
-    }
-
-    if (out.length >= maxMessages || budget - text.length < 0) {
-      break
-    }
-
-    budget -= text.length
-    out.unshift({
+    return {
       content: [{ text, type: turn.role === 'assistant' ? 'output_text' : 'input_text' }],
       role: turn.role,
       type: 'message'
-    })
-  }
-
-  return out
+    }
+  })
 }
 
 async function waitForIceGathering(connection: RTCPeerConnection): Promise<void> {
