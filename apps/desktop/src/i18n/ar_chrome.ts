@@ -636,6 +636,7 @@ export const arChrome = {
     terminalGatewayTooOldBody: 'إصدار Hermes على هذه البوابة قديم جدًا ولا يدعم الطرفيات البعيدة. حدّث Hermes هناك، ثم افتح طرفية جديدة.',
     terminalGatewayUnresolvedBody: 'تعذّر على Desktop تحميل البوابات المحفوظة، لذا لا يمكن فتح هذه الطرفية بعد. ستُفتح بمجرد تحميلها.',
     terminalDisconnectedBody: 'انقطع اتصال الطرفية. اضغط Enter لبدء صدفة جديدة؛ يُحفظ سجل التمرير.',
+    terminalExitedBody: (status: string) => `انتهت الصدفة (${status}). اضغط Enter لبدء صدفة جديدة؛ يُحفظ سجل التمرير.`,
     addToChat: 'إضافة للمحادثة'
   },
   zones: {
