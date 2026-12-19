@@ -790,7 +790,6 @@ describe('a Webapp on a machine with saved gateway connections', () => {
       connectionKind: 'remote',
       connectionLabel: 'Mini'
     })
-    // The landing machine's own row carries the saved connection's label, so its default agent reads "Hub".
     expect(roster.agents.find(agent => agent.connectionId === 'local')).toMatchObject({ connectionKind: 'local', connectionLabel: 'Hub' })
   })
 
