@@ -1,10 +1,7 @@
 import { type ReactNode, useEffect, useState } from 'react'
 
-import { SETTINGS_ROUTE } from '@/app/routes'
 import { useWindowMachineLabel } from '@/app/settings/machine-version'
 import { type MachineVersionCopy, useMachineVersionCopy } from '@/app/settings/machine-version-copy'
-import { SETTING_IDS } from '@/app/settings/settings-manifest'
-import { settingsSearchTargetQuery } from '@/app/settings/settings-search'
 import { BrandMark } from '@/components/brand-mark'
 import { SyncStatusCard } from '@/components/sync-status-card'
 import { Button } from '@/components/ui/button'
@@ -12,21 +9,28 @@ import { CopyButton } from '@/components/ui/copy-button'
 import { DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { ErrorIcon } from '@/components/ui/error-state'
 import { Loader } from '@/components/ui/loader'
-import { UpdateStatusCard, VersionHero } from '@/components/update-status'
-import { VersionDetails } from '@/components/version-details'
 import type { DesktopUpdateCommit, DesktopUpdateStatus, DesktopVersionInfo } from '@/global'
 import { useI18n } from '@/i18n'
-import { buildCommitChangelog, type CommitGroup, formatFullChangelogText, PLAIN_EMPTY_ITEM, PLAIN_UNAVAILABLE_ITEM } from '@/lib/commit-changelog'
-import { AlertCircle, ExternalLink } from '@/lib/icons'
+import {
+  buildCommitChangelog,
+  type CommitGroup,
+  formatFullChangelogText,
+  PLAIN_EMPTY_ITEM,
+  PLAIN_NOT_CHECKED_ITEM,
+  PLAIN_STALE_LIST_NOTE,
+  PLAIN_UNAVAILABLE_ITEM,
+  plainListAsOf
+} from '@/lib/commit-changelog'
+import { ExternalLink } from '@/lib/icons'
 import { resolveUpdateCopy, rollbackRelease, type UpdateTarget } from '@/lib/update-copy'
 import { fetchUpdateNoteItems, updateNotesSource, updateNotesUrl, updateReleaseTag } from '@/lib/update-notes'
 import { shortVersion } from '@/lib/version-label'
 import type { BackendUpdateWaitState } from '@/store/backend-update-wait'
 import { usePortalShell } from '@/store/shell-variant'
-import { retryBackendUpdatePreflight, setUpdateOverlayOpen } from '@/store/updates'
-import { sourceUpdateChannel } from '@/store/updates-channel'
+import { retryBackendUpdatePreflight } from '@/store/updates'
 
 import { BackendUpdatePreflightNotice } from './backend-update-wait-panel'
+import { UpdatesUnavailableView, updateUnavailableKind } from './updates-overlay/unavailable'
 import { PortalUpdatePitch } from './updates-portal-views'
 
 function totalItems(groups: readonly CommitGroup[]) {
@@ -64,23 +68,30 @@ function useUpdateNotes(status: DesktopUpdateStatus | null, updateAvailable: boo
 
 type UpdateNotesView = ReturnType<typeof useUpdateNotes>
 
-/** Why the dialog has no commit rows: the list could not be read, or nothing survived the filter. */
-type CommitListState = 'empty' | 'ok' | 'unavailable'
+/** Why the dialog has no commit rows: nothing survived the filter, the list could not be read,
+ *  or no check has produced a list yet. Three states, because they are three different facts. */
+type CommitListState = 'empty' | 'never' | 'ok' | 'unavailable'
 
 /** The dialog's change list: fetched notes when they exist, else the commit changelog; plus the onward link. */
 function UpdateChangeList({
   commitGroups,
   copyText,
+  listAsOf,
   missingNote,
   notes: fetched,
-  rollback
+  rollback,
+  staleNote
 }: {
   commitGroups: readonly CommitGroup[]
   copyText?: () => string
+  /** When the rows on screen were read, so a stale list cannot pass for the newest one. */
+  listAsOf?: null | string
   /** Why there is nothing to list, when there is nothing: the dialog says it, never a placeholder row. */
   missingNote: null | string
   notes: UpdateNotesView
   rollback: boolean
+  /** Said beside rows from an earlier read: the newest read failed. */
+  staleNote?: null | string
 }) {
   const { t } = useI18n()
   const u = t.updates
@@ -129,6 +140,8 @@ function UpdateChangeList({
           </ul>
         </div>
       ))}
+      {staleNote && <p className="text-xs text-muted-foreground">{staleNote}</p>}
+      {listAsOf && <p className="text-[0.625rem] text-muted-foreground">{listAsOf}</p>}
       {notes?.url && (
         <a
           className="inline-flex items-center gap-1 text-xs text-primary underline-offset-2 hover:underline"
@@ -191,58 +204,6 @@ function idleInstallLabel(
   }
 
   return readyToRestart ? restartToUpdate : updateNow
-}
-
-function BackendPreflightStatusFallback({
-  backendWait,
-  onForceInstall,
-  onInstall,
-  onLater,
-  target
-}: {
-  backendWait: BackendUpdateWaitState
-  onForceInstall?: () => void
-  onInstall: () => void
-  onLater: () => void
-  target: UpdateTarget
-}) {
-  const { t } = useI18n()
-
-  const hasError = Boolean(backendWait.preflightError)
-
-  if (
-    target !== 'backend' ||
-    !backendWait.preflightInstallPending ||
-    (!hasError && backendWait.preflightWork.length === 0) ||
-    !onForceInstall
-  ) {
-    return null
-  }
-
-  return (
-    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
-      <BackendUpdatePreflightNotice
-        error={backendWait.preflightError}
-        forcing={backendWait.forcing}
-        items={backendWait.preflightWork}
-        loading={backendWait.preflightLoading}
-        onForceUpdate={onForceInstall}
-        onRetry={retryBackendUpdatePreflight}
-        owner={backendWait.preflightOwner}
-        ownerMode={backendWait.preflightOwnerMode}
-      />
-      <div className="grid gap-2">
-        {!hasError && (
-          <Button className="font-semibold" disabled={backendWait.preflightLoading} onClick={onInstall} size="lg">
-            {t.updates.wait.updateWhenIdle}
-          </Button>
-        )}
-        <Button className="font-medium" onClick={onLater} type="button" variant="text">
-          {t.updates.maybeLater}
-        </Button>
-      </div>
-    </div>
-  )
 }
 
 function CenteredStatus({
@@ -312,13 +273,25 @@ function portalPitchCopy(
 function commitListState(
   groups: readonly CommitGroup[],
   commits: readonly DesktopUpdateCommit[] | undefined,
-  behind: number
+  behind: DesktopUpdateStatus['behind'],
+  behindReason?: DesktopUpdateStatus['behindReason']
 ): CommitListState {
   if (groups.length > 0) {
     return 'ok'
   }
 
-  return commits === undefined || behind < 0 ? 'unavailable' : 'empty'
+  // The backend names why it could not count (`compare-failed`, `repository-unresolved`): the
+  // list exists, it just could not be read, and saying "nothing changed" here would be a lie.
+  if (behindReason) {
+    return 'unavailable'
+  }
+
+  if (commits === undefined) {
+    return 'unavailable'
+  }
+
+  // No count and no reason: no check has produced a list for this status yet.
+  return behind === null || behind === undefined ? 'never' : 'empty'
 }
 
 /** The one line that says why there is no changelog to show, or null when there is one to show. */
@@ -334,32 +307,11 @@ function commitListNote(
     return null
   }
 
-  return state === 'unavailable' ? PLAIN_UNAVAILABLE_ITEM : PLAIN_EMPTY_ITEM
-}
-
-/** The About-style version block, with the channel link only where Settings offers a selector. */
-function IdleVersionDetails({
-  channelAction,
-  status,
-  target,
-  version
-}: {
-  channelAction: ReactNode
-  status: DesktopUpdateStatus
-  target: UpdateTarget
-  version: DesktopVersionInfo | null
-}) {
-  if (!version) {
-    return null
+  if (state === 'unavailable') {
+    return PLAIN_UNAVAILABLE_ITEM
   }
 
-  return (
-    <VersionDetails
-      channelAction={sourceUpdateChannel(status, target) ? channelAction : undefined}
-      target={target}
-      version={version}
-    />
-  )
+  return state === 'never' ? PLAIN_NOT_CHECKED_ITEM : PLAIN_EMPTY_ITEM
 }
 
 interface UpdatesOverlayIdleViewProps {
@@ -421,72 +373,21 @@ export function UpdatesOverlayIdleView({
     )
   }
 
-  // The channel is chosen in Settings (with its confirm step); here it is named, with a way there.
-  const changeChannel = (
-    <button
-      className="text-primary underline-offset-2 hover:underline"
-      onClick={() => {
-        setUpdateOverlayOpen(false)
-        window.location.hash = `#${SETTINGS_ROUTE}?${settingsSearchTargetQuery({ view: 'about', setting: SETTING_IDS.about.updates })}`
-      }}
-      type="button"
-    >
-      {t.settings.about.channel.change}
-    </button>
-  )
+  const unavailableKind = updateUnavailableKind(status, updateAvailable)
 
-  // App-installer check-unknown (OS checker unavailable): NOT "no updates"
-  // and NOT a generic error — the OS also installs updates automatically on
-  // restart (it re-reads the .appinstaller feed on every launch), so the
-  // honest view names that path. Only this mechanism gets it.
-  if (status.mechanism === 'app-installer' && status.error && !status.updateAvailable) {
+  if (unavailableKind) {
     return (
-      <div className="grid gap-4 px-6 pb-6 pt-1 pr-8">
-        <VersionHero
-          renderHeading={heading => (
-            <DialogTitle className="text-lg font-semibold tracking-tight">{heading}</DialogTitle>
-          )}
-          target={target}
-          version={version}
-        />
-        <div className="flex flex-col items-center gap-2 text-center">
-          <AlertCircle className="size-6 text-muted-foreground" />
-          <p className="text-sm font-medium">{u.checkUnknownTitleAppInstaller}</p>
-          <p className="max-w-prose text-sm leading-5 text-muted-foreground">{u.checkUnknownBodyAppInstaller}</p>
-        </div>
-        <Button onClick={onRetryCheck} size="sm">
-          {u.tryAgain}
-        </Button>
-        <IdleVersionDetails channelAction={changeChannel} status={status} target={target} version={version} />
-      </div>
-    )
-  }
-
-  // Everything that is NOT the install pitch — unsupported, check error, and
-  // already-latest — is exactly the About page's state: render the shared
-  // hero + status card so the two surfaces cannot drift. The card owns the
-  // check/retry actions (its "Check now" covers the old Try-again button).
-  if (!status.supported || status.error || !updateAvailable) {
-    return (
-      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 px-6 pb-6 pt-1 pr-8">
-        <VersionHero
-          renderHeading={heading => (
-            <DialogTitle className="text-lg font-semibold tracking-tight">{heading}</DialogTitle>
-          )}
-          target={target}
-          version={version}
-        />
-        <UpdateStatusCard target={target} version={version} />
-        <BackendPreflightStatusFallback
-          backendWait={backendWait}
-          onForceInstall={onForceInstall}
-          onInstall={onInstall}
-          onLater={onLater}
-          target={target}
-        />
-        <SyncStatusCard />
-        <IdleVersionDetails channelAction={changeChannel} status={status} target={target} version={version} />
-      </div>
+      <UpdatesUnavailableView
+        backendWait={backendWait}
+        kind={unavailableKind}
+        onForceInstall={onForceInstall}
+        onInstall={onInstall}
+        onLater={onLater}
+        onRetryCheck={onRetryCheck}
+        status={status}
+        target={target}
+        version={version}
+      />
     )
   }
 
@@ -501,10 +402,10 @@ export function UpdatesOverlayIdleView({
     // No placeholder group: an empty list is a state the dialog names, not a fake entry.
     fallback: null
   })
-  // `commits` is absent when the list could not be read; behind < 0 means the backend could not
+  // `commits` is absent when the list could not be read; `behindReason` says the backend could not
   // count the commits at all, so it sends no rows (`/api/hermes/update/check` only includes them
   // when behind > 0). An empty list with a known count means nothing survived the filter.
-  const commitState = commitListState(groups, commits, behind)
+  const commitState = commitListState(groups, commits, status.behind, status.behindReason)
 
   // Notes are their own summary and link onward, so the commit count tail would mismatch them.
   const shownItems = totalItems(groups)
@@ -574,9 +475,11 @@ export function UpdatesOverlayIdleView({
       <UpdateChangeList
         commitGroups={groups}
         copyText={commits?.length ? handleCopyFullLog : undefined}
+        listAsOf={commitState === 'ok' ? plainListAsOf(status.listReadAt ?? status.fetchedAt) : null}
         missingNote={missingNote}
         notes={notes}
         rollback={Boolean(rollbackTag)}
+        staleNote={commitState === 'ok' && status.listFailedAt ? PLAIN_STALE_LIST_NOTE : null}
       />
 
       {preflight.notice}

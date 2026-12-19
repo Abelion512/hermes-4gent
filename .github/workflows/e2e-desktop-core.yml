@@ -216,13 +216,14 @@ jobs:
           NOUS_API_KEY: ''
           ANTHROPIC_API_KEY: ''
 
-      # update-changelog-shot.spec.ts writes the update dialog with its changelog; that
-      # PNG is proof a reviewer reads on the PR, so it uploads on success too.
-      - name: Upload the update-dialog screenshot
+      # The update-dialog specs (update-changelog-shot, update-changelog-reopen,
+      # update-after-success) write the dialog with its changelog; those PNGs are the proof a
+      # reviewer reads on the PR, so they upload on success too.
+      - name: Upload the update-dialog screenshots
         if: always() && matrix.shard == 1
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: update-changelog-shot-${{ inputs.commit || github.sha }}
+          name: update-dialog-shots-${{ inputs.commit || github.sha }}
           path: apps/desktop/test-results/core/shots
           retention-days: 14
           overwrite: true

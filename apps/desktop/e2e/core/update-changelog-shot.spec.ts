@@ -53,6 +53,12 @@ async function stubUpdateCheck(page: Page): Promise<void> {
   await page.route('**/api/hermes/update/check*', route =>
     route.fulfill({ body: JSON.stringify(FAILED_COMPARE_CHECK), contentType: 'application/json', status: 200 })
   )
+  // The rows below are the stubbed payload's. Public GitHub answers the dialog's release-note /
+  // PR-title fetch too, and when it is reachable it replaces them, so the assertions only held on
+  // a runner that could not reach GitHub.
+  await page.route('https://api.github.com/**', route =>
+    route.fulfill({ body: '[]', contentType: 'application/json', status: 200 })
+  )
   await page.route('**/api/hermes/update/active-work*', route =>
     route.fulfill({ body: JSON.stringify({ active_work: [], count: 0 }), contentType: 'application/json', status: 200 })
   )

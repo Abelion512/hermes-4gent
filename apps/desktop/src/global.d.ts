@@ -1155,6 +1155,13 @@ export interface DesktopUpdateStatus {
   held?: 'downgrade'
   targetSha?: string
   commits?: DesktopUpdateCommit[]
+  /** Why the count is unknown: the backend could not read the list (`compare-failed`) or could
+   *  not resolve the repository. A list that could not be read is not an empty list. */
+  behindReason?: 'compare-failed' | 'repository-unresolved'
+  /** Set when a re-read failed and `commits` still holds the last list that was read. */
+  listFailedAt?: number
+  /** When the rows in `commits` were read, so a stale list cannot pass for the newest one. */
+  listReadAt?: number
   dirty?: boolean
   fetchedAt?: number
 }
