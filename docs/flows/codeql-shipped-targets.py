@@ -3,7 +3,7 @@
 import os
 from PIL import Image, ImageDraw, ImageFont
 
-W, H = 1500, 690
+W, H = 1500, 820
 im = Image.new("RGB", (W, H), "#0f1420")
 d = ImageDraw.Draw(im)
 
@@ -19,71 +19,69 @@ def font(names, size):
 
 REG = ["DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "Arial.ttf"]
 BOLD = ["DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "Arial Bold.ttf"]
-t = font(BOLD, 34)
-h = font(BOLD, 22)
-b = font(BOLD, 20)
-s = font(REG, 18)
+t = font(BOLD, 32)
+h = font(BOLD, 21)
+b = font(BOLD, 19)
+s = font(REG, 17)
 G = "#9fb0cc"
 
-d.text((40, 24), "How it works: the CodeQL shipped-target scans", font=t, fill="#ffffff")
-d.text((40, 70), "The code-scanning ruleset needs a result for every CodeQL configuration present on main. "
-                "Two of the eight exist only if analyze-foreign-targets runs.", font=s, fill=G)
+d.text((40, 22), "How it works: CodeQL scans what the pull request touches", font=t, fill="#ffffff")
+d.text((40, 64), "One detect job classifies the diff with the same classifier ci.yaml uses "
+                 "(.github/actions/detect-changes).", font=s, fill=G)
+d.text((40, 88), "Each language below runs only when the diff touches it. No configuration "
+                 "leaves the workflow.", font=s, fill=G)
 
 
 def box(x, y, w, hh, title, lines, col):
     d.rounded_rectangle((x, y, x + w, y + hh), radius=16, fill="#18202f", outline=col, width=3)
     d.text((x + 18, y + 12), title, font=b, fill=col)
     for i, line in enumerate(lines):
-        d.text((x + 18, y + 44 + i * 25), line, font=s, fill="#dbe4f5")
+        d.text((x + 18, y + 42 + i * 24), line, font=s, fill="#dbe4f5")
 
 
-def arrow(x1, y, x2, col=G):
-    d.line((x1, y, x2, y), fill=col, width=4)
-    d.polygon([(x2, y), (x2 - 14, y - 9), (x2 - 14, y + 9)], fill=col)
+d.text((40, 128), "THE GATE:  diff -> classifier lane -> configuration", font=h, fill="#6ea8ff")
+box(40, 164, 690, 300, "detect  (codeql.yml)", [
+    "actions                <- workflows   (.github/**)",
+    "javascript-typescript  <- javascript  (.ts .tsx .js .mjs .cjs .jsx)",
+    "python                 <- python_prod (Python outside tests/)",
+    "cpp                    <- cpp         (.c .cc .cpp .h .hpp ...)",
+    "csharp                 <- csharp      (.cs)",
+    "rust / rust-windows / rust-macos <- rust (.rs, Cargo.*)",
+    "",
+    "renames count under both names; a deleted file still",
+    "counts; a new file counts by its extension",
+], "#6ea8ff")
 
-
-CONFIGS = [
-    "actions", "c-cpp", "csharp", "javascript-typescript",
-    "python", "rust", "rust-windows  <- missing", "rust-macos  <- missing",
-]
-
-d.text((40, 120), "BEFORE  (job gated on every pull request and push)", font=h, fill="#ff8a8a")
-box(40, 158, 400, 248, "main: 8 CodeQL configurations", CONFIGS, "#6ea8ff")
-arrow(440, 282, 500, "#ff8a8a")
-box(500, 158, 400, 248, "analyze-foreign-targets", [
-    "if: inputs.non_linux_lanes",
-    "empty on pull_request and push",
-    "-> job skipped",
-    "0 results uploaded",
+box(760, 164, 700, 300, "what runs per pull request", [
+    "docs-only PR ............ 0 scans (detect only)",
+    "js/ts PR ................ 1 scan  (javascript-typescript)",
+    "python PR ............... 1 scan  (python)",
+    "cpp or csharp PR ........ 1 scan  (that language)",
+    "rust PR ................. 3 scans (rust, windows, macos)",
+    "",
+    "push to main, dispatch .. all 8",
+    "   (no diff -> classifier fails open)",
 ], "#ffd36e")
-arrow(900, 282, 960, "#ff8a8a")
-box(960, 158, 500, 248, "ruleset: code_scanning", [
-    "expects 8, sees 6",
-    "merge blocked:",
-    "\"Code scanning is still expecting",
-    " 2 results from CodeQL for <sha>\"",
-    "auto-merge never fires",
+
+d.text((40, 492), "FAIL OPEN:  an unknown answer is never read as \"touches nothing\"", font=h, fill="#ff8a8a")
+box(40, 528, 690, 150, "when every scan runs", [
+    "detect job failed or was cancelled",
+    "classifier could not read the diff (compare API failed)",
+    "file list reached GitHub's 300-file cap",
+    "a canary run (it tests the setup, not the change)",
 ], "#ff8a8a")
 
-d.text((40, 432), "AFTER  (job runs on pull request and push, still on the Linux runner)", font=h, fill="#7ee0a1")
-box(40, 470, 400, 185, "main: 8 CodeQL configurations", [
-    "actions, c-cpp, csharp,",
-    "javascript-typescript, python, rust,",
-    "rust-windows, rust-macos",
-], "#6ea8ff")
-arrow(440, 562, 500, "#7ee0a1")
-box(500, 470, 400, 185, "analyze-foreign-targets", [
-    "runs on pull_request + push",
-    "ubuntu-24.04, cargo target env",
-    "6m47s macos / 9m37s windows",
-    "no macOS or Windows runner",
+box(760, 528, 700, 150, "what never changes", [
+    "all 8 configurations stay in the workflow",
+    "each keeps its category, query suite and severity",
+    "a .github/ change fails open: every scan runs",
+    "results still land in the Security tab",
 ], "#7ee0a1")
-arrow(900, 562, 960, "#7ee0a1")
-box(960, 470, 500, 185, "ruleset satisfied", [
-    "8 of 8 results uploaded",
-    "merge box clean",
-    "auto-merge can merge without --admin",
-], "#7ee0a1")
+
+d.text((40, 700), "The scan body lives in codeql-scan.yml, called once per language; "
+                  "codeql-canaries.yml calls it with canaries: true and scans all 8.", font=s, fill=G)
+d.text((40, 726), "codeql-canaries.yml is triggered by the CodeQL paths themselves "
+                  "(.github/codeql/**, codeql.yml, codeql-scan.yml), so a setup change is always canaried.", font=s, fill=G)
 
 out = os.path.join(os.path.dirname(__file__), "..", "assets", "codeql-shipped-targets.png")
 im.save(os.path.abspath(out))

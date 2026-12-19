@@ -49,6 +49,16 @@ Lanes:
   set of tests reads, so a one-entry PR need not run 23k tests on three OSes.
   ``plugin-catalog/README.md`` is not entry data (a docs page mirrors it), and
   any other file in the diff brings the full Python suite back.
+* ``cpp``          — C and C++ sources (``.c``, ``.cc``, ``.cpp``, ``.h``, ``.hpp``, ...).
+  The CodeQL ``cpp`` configuration reads them; today they are the desktop's native
+  helpers under ``apps/desktop/electron/native/``.
+* ``csharp``       — C# sources (``.cs``), the same way.
+* ``javascript``   — TypeScript/JavaScript sources (``.ts``, ``.tsx``, ``.js``, ``.mjs``,
+  ``.cjs``, ``.jsx``): the CodeQL ``javascript-typescript`` configuration. Narrower than
+  ``frontend`` on purpose: ``frontend`` also covers the desktop build and matches
+  ``apps/``, so a Rust-only change would drag the JS scan in with it.
+* ``workflows``    — anything under ``.github/``: the CodeQL ``actions`` configuration
+  reads the workflows, and the CodeQL canary run is triggered by the same paths.
 * ``remote_backends`` — the SSH and Docker terminal backends against a real
   sshd container and the runner's Docker daemon (remote-backends.yml). Every
   other test of those backends is mocked, so a change to the backends, the
@@ -250,6 +260,13 @@ _FIXTURE_CONSUMER_LANES = ("python", "rust", "frontend", "desktop_updater")
 # and the crate's unit tests had never executed in CI at all.
 _RUST_PATHS = ("apps/bootstrap-installer/src-tauri/",)
 _RUST_FILENAMES = {"Cargo.toml", "Cargo.lock"}
+
+# C, C++ and C# sources. The only ones today are the desktop's native helpers under
+# apps/desktop/electron/native/, but the lanes match by extension so a new tree cannot
+# escape the CodeQL scan that reads it.
+_CPP_EXTS = (".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx")
+_CSHARP_EXTS = (".cs",)
+_JS_EXTS = (".ts", ".tsx", ".js", ".mjs", ".cjs", ".jsx")
 
 # The real SSH/Docker backend lane: the backends, the terminal tool that drives
 # them, the tests it runs, the sshd it starts, and the runner's env allowlist
@@ -771,6 +788,10 @@ def classify(files: list[str], run_e2e: bool = False) -> dict[str, bool]:
         "desktop_updater": any(_is_desktop_updater(f) for f in files),
         "windows_arm64": any(f.startswith(_WINDOWS_ARM64_PATHS) for f in files),
         "rust": any(_is_rust(f) for f in files),
+        "cpp": any(f.endswith(_CPP_EXTS) for f in files),
+        "csharp": any(f.endswith(_CSHARP_EXTS) for f in files),
+        "javascript": any(f.endswith(_JS_EXTS) for f in files),
+        "workflows": any(f.startswith(".github/") for f in files),
         "remote_backends": any(f.startswith(_REMOTE_BACKEND_PATHS) for f in files),
         "catalog": catalog,
         **{lane: run_e2e or on for lane, on in _slow_lanes(files).items()},
@@ -794,6 +815,10 @@ def classify(files: list[str], run_e2e: bool = False) -> dict[str, bool]:
         ret["desktop_updater"] = True
         ret["windows_arm64"] = True
         ret["rust"] = True
+        ret["cpp"] = True
+        ret["csharp"] = True
+        ret["javascript"] = True
+        ret["workflows"] = True
         ret["remote_backends"] = True
         ret["catalog"] = True
         ret.update(dict.fromkeys(_slow_lanes([]), True))
@@ -907,6 +932,11 @@ def main() -> int:
             lines = recovered
     files = changed_paths(lines)
     lanes = classify(files, run_e2e=RUN_E2E_LABEL in pull_request_labels())
+    # Whether the changed-file list is complete. Empty means the compare API failed or the
+    # list reached its 300-file cap, and `classify` has already failed open; a consumer that
+    # gates work on one lane reads this so that "does not know" is never taken for "touches
+    # nothing".
+    lanes["changed_files_known"] = bool(files)
     out = "\n".join(f"{key}={str(value).lower()}" for key, value in lanes.items())
     if dest := os.environ.get("GITHUB_OUTPUT"):
         with open(dest, "a", encoding="utf-8") as fh:

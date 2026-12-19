@@ -49,6 +49,10 @@ DEFAULT = {
     "desktop_updater": True,
     "windows_arm64": True,
     "rust": True,
+    "cpp": True,
+    "csharp": True,
+    "javascript": True,
+    "workflows": True,
     "remote_backends": True,
     "catalog": True,
 }
@@ -56,7 +60,7 @@ DEFAULT = {
 SLOW_LANES = {"docker", "nix", "e2e", "e2e_upgrade", "e2e_desktop_core", "e2e_desktop_update"}
 
 
-def _lanes(python=False, frontend=False, site=False, scan=False, deps=False, uv_lock=False, npm_lock=False, bootstrap=False, desktop_updater=False, windows_arm64=False, rust=False, docker_meta=False, python_prod=None, nix=False, docker=None, e2e=False, e2e_upgrade=False, e2e_desktop_core=False, e2e_desktop_update=False, remote_backends=False, catalog=False) -> dict[str, bool]:
+def _lanes(python=False, frontend=False, site=False, scan=False, deps=False, uv_lock=False, npm_lock=False, bootstrap=False, desktop_updater=False, windows_arm64=False, rust=False, docker_meta=False, python_prod=None, nix=False, docker=None, e2e=False, e2e_upgrade=False, e2e_desktop_core=False, e2e_desktop_update=False, remote_backends=False, catalog=False, cpp=False, csharp=False, javascript=False, workflows=False) -> dict[str, bool]:
     # python_prod tracks python except for tests-only diffs; default it to
     # python so the majority of cases don't need to spell it out.
     #
@@ -85,6 +89,10 @@ def _lanes(python=False, frontend=False, site=False, scan=False, deps=False, uv_
         "desktop_updater": desktop_updater,
         "windows_arm64": windows_arm64,
         "rust": rust,
+        "cpp": cpp,
+        "csharp": csharp,
+        "javascript": javascript,
+        "workflows": workflows,
         "remote_backends": remote_backends,
         "catalog": catalog,
     }
@@ -95,7 +103,7 @@ CASES = {
     # through the same compilers (tests/ci/test_update_ci_routing.py).
     "shared JS builder → frontend + both update suites": (
         ["scripts/build/web.mjs"],
-        _lanes(python=True, frontend=True, e2e_upgrade=True, e2e_desktop_update=True, docker=True),
+        _lanes(javascript=True, python=True, frontend=True, e2e_upgrade=True, e2e_desktop_update=True, docker=True),
     ),
     # The desktop build imports it and its JS tests judge every pattern RegExp compiles.
     "shared build data → frontend + both update suites": (
@@ -106,12 +114,12 @@ CASES = {
     # The image builds the Webapp through this recipe; Desktop sources do not route to docker.
     "webapp build recipe → docker": (
         ["apps/desktop/scripts/build-webapp.mjs"],
-        _lanes(frontend=True, e2e_upgrade=True, e2e_desktop_core=True, e2e_desktop_update=True, docker=True),
+        _lanes(javascript=True, frontend=True, e2e_upgrade=True, e2e_desktop_core=True, e2e_desktop_update=True, docker=True),
     ),
-    "root JS tests → frontend": (["tests-js/product-builders.test.mjs"], _lanes(python=True, frontend=True)),
+    "root JS tests → frontend": (["tests-js/product-builders.test.mjs"], _lanes(javascript=True, python=True, frontend=True)),
     # The bridge's node --test suites run in the JS & TS job (js-tests.yml).
     "whatsapp bridge → frontend": (
-        ["scripts/whatsapp-bridge/bridge_helpers.js"], _lanes(python=True, frontend=True),
+        ["scripts/whatsapp-bridge/bridge_helpers.js"], _lanes(javascript=True, python=True, frontend=True),
     ),
     "whatsapp adapter → frontend": (
         ["plugins/platforms/whatsapp/adapter.py"], _lanes(python=True, frontend=True, scan=True),
@@ -127,8 +135,8 @@ CASES = {
         _lanes(python=True, scan=True, deps=True, uv_lock=True, desktop_updater=True, windows_arm64=True, docker=True, nix=True, e2e_upgrade=True),
     ),
     "uv.lock → python": (["uv.lock"], _lanes(python=True, uv_lock=True, windows_arm64=True, docker=True, nix=True, e2e_upgrade=True)),
-    "ts package → frontend": (["apps/desktop/src/app.tsx"], _lanes(frontend=True)),
-    "ui-tui → frontend": (["ui-tui/src/entry.ts"], _lanes(frontend=True)),
+    "ts package → frontend": (["apps/desktop/src/app.tsx"], _lanes(javascript=True, frontend=True)),
+    "ui-tui → frontend": (["ui-tui/src/entry.ts"], _lanes(javascript=True, frontend=True)),
     # Lockfile bump shifts every TS package's tree, but not the Python suite.
     "root lockfile → frontend, not python": (["pnpm-lock.yaml"], _lanes(frontend=True, npm_lock=True, docker=True, nix=True)),
     # The workspace config (overrides, release-age policy) shifts the same trees.
@@ -142,10 +150,10 @@ CASES = {
     # apps/ — that lane builds desktop/TUI/web and cannot fail on a docs change.
     "docs app source → site, not frontend": (
         ["apps/docs/src/components/CatalogFilters.tsx"],
-        _lanes(site=True),
+        _lanes(javascript=True, site=True),
     ),
     # A docs app file the Python suite cannot read stays site-only.
-    "docs app config → site": (["apps/docs/next.config.mjs"], _lanes(site=True)),
+    "docs app config → site": (["apps/docs/next.config.mjs"], _lanes(javascript=True, site=True)),
     # Both published model catalogs are pinned byte-for-byte by the Python
     # consumer contract, so either copy changing must run that suite.
     "legacy model catalog copy → python + site": (
@@ -168,12 +176,12 @@ CASES = {
         ["apps/docs/content/en/developer-guide/plugins/index.md"],
         _lanes(python=True, site=True),
     ),
-    "frontend → no uv_lock": (["apps/desktop/src/store/profile.ts"], _lanes(frontend=True)),
+    "frontend → no uv_lock": (["apps/desktop/src/store/profile.ts"], _lanes(javascript=True, frontend=True)),
     # Cross-language contract JSON under apps/: the pytest that pins it against
     # the Python side must run even when nothing else in the PR is Python.
     "generated gateway contract → python + frontend": (
         ["apps/shared/src/gateway-contract.generated.ts"],
-        _lanes(python=True, frontend=True, e2e_desktop_core=True),
+        _lanes(javascript=True, python=True, frontend=True, e2e_desktop_core=True),
     ),
     "gateway OpenRPC document → python + frontend": (
         ["apps/shared/src/gateway-contract.openrpc.json"],
@@ -189,7 +197,7 @@ CASES = {
     ),
     "desktop card-tool names → python + frontend": (
         ["apps/desktop/src/lib/tool-render-class.ts"],
-        _lanes(python=True, frontend=True),
+        _lanes(javascript=True, python=True, frontend=True),
     ),
     # The published CIMD document is asserted about by the Python suite, so a
     # lone edit there must not skip the lane that would catch a bad edit.
@@ -266,7 +274,7 @@ CASES = {
     ),
     "updater-process.ts → desktop_updater": (
         ["apps/desktop/electron/updater-process.ts"],
-        _lanes(frontend=True, desktop_updater=True, e2e_desktop_update=True),
+        _lanes(javascript=True, frontend=True, desktop_updater=True, e2e_desktop_update=True),
     ),
     "python source alone → no desktop_updater lane": (["gateway/run.py"], _lanes(python=True, scan=True)),
     # `.rs` lives under apps/, so it matches `frontend` too. That lane builds
@@ -287,12 +295,12 @@ CASES = {
     ),
     "ts source alone → no rust lane": (
         ["apps/bootstrap-installer/src/main.tsx"],
-        _lanes(frontend=True, bootstrap=True),
+        _lanes(javascript=True, frontend=True, bootstrap=True),
     ),
     # Unknown top-level file keeps Python on rather than risk a silent skip.
     "unknown toplevel → python": (["Makefile"], _lanes(python=True)),
     "mixed docs+python → python": (["README.md", "agent/x.py"], _lanes(python=True, scan=True)),
-    "mixed docs+frontend → frontend": (["README.md", "apps/x.tsx"], _lanes(frontend=True)),
+    "mixed docs+frontend → frontend": (["README.md", "apps/x.tsx"], _lanes(javascript=True, frontend=True)),
     # tests-only diffs: pytest lanes stay ON, product jobs (Desktop E2E,
     # Docker) gate on python_prod and skip.
     "tests-only → python without python_prod": (
@@ -340,11 +348,11 @@ CASES = {
     # Files CODEOWNERS owns carry no lane of their own: they only route as code.
     "oxlint config → frontend": (
         ["apps/desktop/oxlint.config.ts"],
-        _lanes(frontend=True),
+        _lanes(javascript=True, frontend=True),
     ),
     "desktop oxlint plugin → frontend": (
         ["apps/desktop/oxlint-plugins/desktop-rules.mjs"],
-        _lanes(frontend=True),
+        _lanes(javascript=True, frontend=True),
     ),
     "shared oxlint config → frontend": (
         ["oxlint.config.shared.mts"],
@@ -352,23 +360,23 @@ CASES = {
     ),
     "oxlint diff-warning wrapper → python + frontend": (
         ["scripts/ci/oxlint-check.mjs"],
-        _lanes(python=True, frontend=True),
+        _lanes(javascript=True, python=True, frontend=True),
     ),
     "ui-tui oxlint config → frontend": (
         ["ui-tui/oxlint.config.ts"],
-        _lanes(frontend=True),
+        _lanes(javascript=True, frontend=True),
     ),
     "web oxlint config → frontend": (
         ["web/oxlint.config.ts"],
-        _lanes(frontend=True),
+        _lanes(javascript=True, frontend=True),
     ),
     "shared package oxlint config → frontend": (
         ["apps/shared/oxlint.config.ts"],
-        _lanes(frontend=True),
+        _lanes(javascript=True, frontend=True),
     ),
     "bootstrap-installer oxlint config → frontend + bootstrap": (
         ["apps/bootstrap-installer/oxlint.config.ts"],
-        _lanes(frontend=True, bootstrap=True),
+        _lanes(javascript=True, frontend=True, bootstrap=True),
     ),
     "oxfmt config → python": (
         [".oxfmtrc.json"],
@@ -398,7 +406,7 @@ CASES = {
     ),
     "desktop src → frontend only": (
         ["apps/desktop/src/app.tsx"],
-        _lanes(frontend=True),
+        _lanes(javascript=True, frontend=True),
     ),
     # Slow lanes on a pull request: an ordinary product change starts none of
     # them; the suite, its harness, or the code it guards starts its own.
@@ -421,7 +429,7 @@ CASES = {
         ["scripts/ci/test_sshd_container_setup.sh"], _lanes(python=True, remote_backends=True)),
     "other tool → no remote_backends": (["tools/builtin/files/tool.py"], _lanes(python=True, scan=True)),
     "gateway python → no slow lane": (["gateway/run.py", "agent/x.py"], _lanes(python=True, scan=True)),
-    "desktop renderer → no slow lane": (["apps/desktop/src/app/chat/composer.tsx"], _lanes(frontend=True)),
+    "desktop renderer → no slow lane": (["apps/desktop/src/app/chat/composer.tsx"], _lanes(javascript=True, frontend=True)),
     "python e2e suite → e2e only": (
         ["tests/e2e/core/sqlite/test_torture.py"],
         _lanes(python=True, python_prod=False, scan=True, e2e=True),
@@ -455,40 +463,40 @@ CASES = {
     ),
     "electron main → desktop update": (
         ["apps/desktop/electron/main.ts"],
-        _lanes(frontend=True, e2e_desktop_update=True),
+        _lanes(javascript=True, frontend=True, e2e_desktop_update=True),
     ),
     "handoff result reader → desktop_updater + desktop update": (
         ["apps/desktop/electron/handoff-result.ts"],
-        _lanes(frontend=True, desktop_updater=True, e2e_desktop_update=True),
+        _lanes(javascript=True, frontend=True, desktop_updater=True, e2e_desktop_update=True),
     ),
     "desktop backend spawn → desktop core": (
         ["apps/desktop/electron/backend-child.ts"],
-        _lanes(frontend=True, e2e_desktop_core=True),
+        _lanes(javascript=True, frontend=True, e2e_desktop_core=True),
     ),
     "desktop session resume → desktop core": (
         ["apps/desktop/src/app/session/hooks/use-session-actions/index.ts"],
-        _lanes(frontend=True, e2e_desktop_core=True),
+        _lanes(javascript=True, frontend=True, e2e_desktop_core=True),
     ),
     "desktop core spec → desktop core": (
         ["apps/desktop/e2e/core/transcript-integrity.spec.ts"],
-        _lanes(frontend=True, e2e_desktop_core=True),
+        _lanes(javascript=True, frontend=True, e2e_desktop_core=True),
     ),
     "desktop queue panel (lost-turn card) → desktop core": (
         ["apps/desktop/src/app/chat/composer/queue-panel.tsx"],
-        _lanes(frontend=True, e2e_desktop_core=True),
+        _lanes(javascript=True, frontend=True, e2e_desktop_core=True),
     ),
     "desktop profile rail → desktop core": (
         ["apps/desktop/src/app/chat/sidebar/profile-switcher.tsx"],
-        _lanes(frontend=True, e2e_desktop_core=True),
+        _lanes(javascript=True, frontend=True, e2e_desktop_core=True),
     ),
     "desktop update spec → desktop update, not core": (
         ["apps/desktop/e2e/update/app-update.spec.ts"],
-        _lanes(frontend=True, e2e_desktop_update=True),
+        _lanes(javascript=True, frontend=True, e2e_desktop_update=True),
     ),
     # The update suite runs on the core suite's harness.
     "desktop core harness → both desktop suites": (
         ["apps/desktop/e2e/core/harness.ts"],
-        _lanes(frontend=True, e2e_desktop_core=True, e2e_desktop_update=True),
+        _lanes(javascript=True, frontend=True, e2e_desktop_core=True, e2e_desktop_update=True),
     ),
     "image tests → docker": (
         ["tests/docker/test_image_smoke.py"],
