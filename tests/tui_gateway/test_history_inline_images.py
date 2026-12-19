@@ -46,7 +46,7 @@ def test_history_to_messages_honors_the_switch():
     inlined_off = history_to_messages(IMAGE_TURN, image_urls=False)
     assert "[image]" in inlined_off[0]["text"]
     assert DATA_URI not in inlined_off[0]["text"]
-    assert inlined_off[1] == default[1] == {"role": "assistant", "text": "a chart"}
+    assert inlined_off[1] == default[1] == {"role": "assistant", "text": "a chart", "reasoning": ""}
 
 
 def test_resume_cold_carries_the_switch(tmp_path, monkeypatch):
