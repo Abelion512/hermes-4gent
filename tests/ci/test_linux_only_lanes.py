@@ -25,11 +25,16 @@ gated. The one deliberate exception is the manual-dispatch entry point in
 
 from __future__ import annotations
 
+import importlib.util
+import io
 import re
+import sys
 from pathlib import Path
 
 import pytest
 from ruamel.yaml import YAML
+
+from tests.ci import _gha_expr as gha
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
@@ -50,16 +55,20 @@ SWITCH_REF = f"inputs.{SWITCH}"
 #: entry here cannot silently widen to automatic events.
 _MANUAL_DISPATCH_ALLOWLIST = {("windows-install-update-e2e.yml", "install-update")}
 
-#: The one non-Linux *target* scan allowed outside the stop condition.
-#: ``analyze-foreign-targets`` in codeql.yml runs on ``ubuntu-24.04`` (no macOS or Windows
-#: runner) and analyses the two shipped Rust targets, on the weekly scan and a manual
-#: dispatch only. The runner guard above is unchanged: this entry excuses a target scan,
-#: never a runner. ``test_the_weekly_target_scan_allowlist_is_narrow`` re-proves those
-#: bounds, including that the job has not drifted back onto pull requests.
-_WEEKLY_TARGET_SCAN_ALLOWLIST = {
-    ("codeql.yml", "analyze-foreign-targets"): (
-        "scans the two shipped Rust targets on ubuntu-24.04; weekly scan and manual "
-        "dispatch only, so a pull request stays at three languages"
+#: Non-Linux *target* scans allowed outside the stop condition: the two shipped Rust
+#: targets. Both analyse #[cfg(windows)] / #[cfg(target_os = "macos")] code on a Linux
+#: runner (``codeql-scan.yml``), and both are gated on the classifier's ``rust`` lane, so a
+#: pull request that does not touch Rust runs neither. The runner guard above still applies
+#: to the job itself: this entry excuses a target scan, never a runner.
+#: ``test_the_path_gated_target_scan_allowlist_is_narrow`` re-proves those bounds.
+_PATH_GATED_TARGET_SCAN_ALLOWLIST = {
+    ("codeql.yml", "analyze-rust-windows"): (
+        "analyses x86_64-pc-windows-msvc on ubuntu-24.04 through codeql-scan.yml, "
+        "gated on the rust lane so a non-Rust pull request runs no shipped-target scan"
+    ),
+    ("codeql.yml", "analyze-rust-macos"): (
+        "analyses aarch64-apple-darwin on ubuntu-24.04 through codeql-scan.yml, "
+        "gated on the rust lane for the same reason"
     ),
 }
 
@@ -610,27 +619,39 @@ def test_the_functional_non_linux_allowlist_is_current():
     assert stale == [], f"a pinned bound names an entry that is not allowlisted: {stale}"
 
 
+def _rust_target_legs():
+    """(filename, job name, job, target) for every job that scans a non-Linux Rust target.
+
+    The legs are a ``with:`` input of a reusable-workflow call, not a matrix entry, so both
+    shapes are read: the call's ``with.rust-target`` and a matrix ``rust-target``.
+    """
+    for filename, name, job in _repo_wide_jobs():
+        targets = []
+        with_block = job.get("with")
+        if isinstance(with_block, dict) and with_block.get("rust-target"):
+            targets.append(str(with_block["rust-target"]))
+        matrix = _matrix(job)
+        if isinstance(matrix, dict):
+            for entry in (matrix.get("include") or []):
+                if isinstance(entry, dict) and entry.get("rust-target"):
+                    targets.append(str(entry["rust-target"]))
+        for target in targets:
+            if any(marker in target.lower() for marker in ("macos", "darwin", "windows")):
+                yield filename, name, job, target
+
+
 def test_every_non_linux_target_leg_is_gated():
     """CodeQL's shipped-target Rust scans run on Linux runners but analyse macOS/Windows
     code, so the runner sweep above cannot see them. They are the same hazard: an
     ungated reconcile would start them on every pull request."""
     offenders = []
     seen_targets: list[str] = []
-    for filename, name, job in _repo_wide_jobs():
-        matrix = _matrix(job)
-        if not isinstance(matrix, dict):
+    for filename, name, job, target in _rust_target_legs():
+        seen_targets.append(target.lower())
+        if (filename, name) in _PATH_GATED_TARGET_SCAN_ALLOWLIST:
             continue
-        for entry in matrix.get("include") or []:
-            if not isinstance(entry, dict):
-                continue
-            target = str(entry.get("rust-target") or "")
-            if not any(marker in target.lower() for marker in ("macos", "darwin", "windows")):
-                continue
-            seen_targets.append(target.lower())
-            if (filename, name) in _WEEKLY_TARGET_SCAN_ALLOWLIST:
-                continue
-            if not _is_stopped(job):
-                offenders.append(f"{filename}:{name} ({target}, if: {_condition(job) or '<none>'})")
+        if not _is_stopped(job):
+            offenders.append(f"{filename}:{name} ({target}, if: {_condition(job) or '<none>'})")
     seen = len(seen_targets)
     assert seen, "no non-Linux rust-target leg found; the CodeQL gate would go untested"
     assert any("windows" in target for target in seen_targets), seen_targets
@@ -642,103 +663,258 @@ def test_every_non_linux_target_leg_is_gated():
     )
 
 
-def test_the_weekly_target_scan_allowlist_is_narrow():
-    """The one allowed target scan stays Linux-hosted, keeps both shipped targets, and
-    runs only where the weekly scan runs.
+def test_the_path_gated_target_scan_allowlist_is_narrow():
+    """Each allowed target scan stays Linux-hosted, carries one shipped target, and runs
+    only when the diff touches Rust.
 
-    An entry in ``_WEEKLY_TARGET_SCAN_ALLOWLIST`` excuses a target scan from the stop
-    condition; it must never excuse a non-Linux runner or a third target. The schedule and
-    dispatch conjuncts are pinned for the opposite reason: a pull request that starts the
-    shipped-target scans again changes what every pull request pays for, so it has to be
-    made on purpose rather than by a reconcile.
+    An entry in ``_PATH_GATED_TARGET_SCAN_ALLOWLIST`` excuses a target scan from the stop
+    condition; it must never excuse a non-Linux runner or a third target. The gate is pinned
+    for the opposite reason: a target scan that starts on every pull request again is a
+    change to what each PR pays for, and it has to be made on purpose rather than by a
+    reconcile.
     """
-    assert _WEEKLY_TARGET_SCAN_ALLOWLIST, (
+    assert _PATH_GATED_TARGET_SCAN_ALLOWLIST, (
         "allowlist emptied; the generic stopped check applies again, so drop this test"
     )
     jobs = {(filename, name): job for filename, name, job in _repo_wide_jobs()}
-    for filename, name in sorted(_WEEKLY_TARGET_SCAN_ALLOWLIST):
+    shipped = {"x86_64-pc-windows-msvc", "aarch64-apple-darwin"}
+    callee = (_load("codeql-scan.yml").get("jobs") or {}).get("analyze") or {}
+    for filename, name in sorted(_PATH_GATED_TARGET_SCAN_ALLOWLIST):
         job = jobs.get((filename, name))
         assert job is not None, f"allowlisted job {filename}:{name} no longer exists; drop the entry"
         assert not _job_runs_non_linux(job), (
             f"{filename}:{name} now selects a non-Linux runner ({_runs_on(job)}); "
             "the runner guard applies to it"
         )
+        assert str(job.get("uses") or "").endswith("codeql-scan.yml"), (
+            f"{filename}:{name} no longer calls codeql-scan.yml: {job.get('uses')!r}"
+        )
+        assert "ubuntu" in _runs_on(callee), (
+            f"codeql-scan.yml no longer runs on a Linux runner: {_runs_on(callee)!r}"
+        )
         condition = _normalised_condition(job)
-        assert "github.event_name=='schedule'" in condition, (
-            f"{filename}:{name} no longer runs on the weekly scan"
+        assert "needs.detect.outputs.rust=='true'" in condition, (
+            f"{filename}:{name} lost its rust-lane gate; every pull request would run it: "
+            f"{_condition(job)!r}"
         )
-        assert "github.event_name=='workflow_dispatch'" in condition, (
-            f"{filename}:{name} no longer runs on a manual dispatch"
+        assert "inputs.canaries" in condition, (
+            f"{filename}:{name} skips a canary run, so the canaries stop covering it"
         )
-        for automatic in ("pull_request", "push"):
-            assert f"github.event_name=='{automatic}'" not in condition, (
-                f"{filename}:{name} runs on {automatic} again; a pull request would queue the "
-                "shipped-target scans the weekly split took off it"
-            )
-        targets = [
-            str(entry.get("rust-target") or "").lower()
-            for entry in ((_matrix(job) or {}).get("include") or [])
-            if isinstance(entry, dict) and entry.get("rust-target")
-        ]
-        assert targets == ["x86_64-pc-windows-msvc", "aarch64-apple-darwin"], (
-            f"{filename}:{name} target list changed: {targets}"
-        )
+        target = str((job.get("with") or {}).get("rust-target") or "").lower()
+        assert target in shipped, f"{filename}:{name} target changed: {target!r}"
 
 
-def _matrix_languages(job: dict) -> list[str]:
-    """The ``language`` of every matrix leg in a job, in file order."""
-    return [
-        str(entry.get("language") or "")
-        for entry in ((_matrix(job) or {}).get("include") or [])
-        if isinstance(entry, dict)
-    ]
+#: The lane that decides each CodeQL configuration, as codeql.yml wires it.
+_SCAN_GATES = {
+    "analyze-actions": "actions",
+    "analyze-javascript": "javascript",
+    "analyze-python": "python",
+    "analyze-cpp": "cpp",
+    "analyze-csharp": "csharp",
+    "analyze-rust": "rust",
+    "analyze-rust-windows": "rust",
+    "analyze-rust-macos": "rust",
+}
+
+#: The classifier lane behind each of those detect outputs (codeql.yml's detect job).
+_OUTPUT_LANES = {
+    "actions": "workflows",
+    "javascript": "javascript",
+    "python": "python_prod",
+    "cpp": "cpp",
+    "csharp": "csharp",
+    "rust": "rust",
+}
+
+_classifier_spec = importlib.util.spec_from_file_location(
+    "classify_changes_for_codeql", ROOT / "scripts" / "ci" / "classify_changes.py"
+)
+_classifier = importlib.util.module_from_spec(_classifier_spec)
+_classifier_spec.loader.exec_module(_classifier)
+classify = _classifier.classify
 
 
-#: What a pull request scans: the areas this fork ships (linux x64, webapp, WhatsApp,
-#: Telegram). Anything added here is a job queued behind every pull request.
-PR_SCAN_LANGUAGES = ["actions", "javascript-typescript", "python"]
+def test_every_codeql_scan_is_gated_on_the_paths_its_language_lives_in():
+    """A scan job runs only when the diff touches its language, and the gate names the
+    output that language's lane feeds.
 
-#: What only the weekly scan, a manual dispatch and a canary run scan.
-WEEKLY_SCAN_LANGUAGES = ["cpp", "csharp", "rust"]
-
-
-def test_the_pull_request_scan_carries_only_the_shipped_languages():
-    """A pull request scans three CodeQL configurations; the other five wait for the
-    weekly scan.
-
-    The split is the whole point of the workflow: ``analyze`` runs on every trigger and
-    must carry exactly the three shipped languages, ``analyze-weekly`` carries the rest and
-    must stay off pull requests and pushes. A leg added to ``analyze`` (or an event added
-    to ``analyze-weekly``) puts the queue back, so it fails here.
+    All eight configurations stay in the workflow; what changes is the trigger. A scan that
+    is ungated runs on every pull request again, which is the queue cost this replaced.
     """
-    doc = _load("codeql.yml")
-    jobs = doc.get("jobs") or {}
-    analyze = jobs.get("analyze") or {}
-    assert _matrix_languages(analyze) == PR_SCAN_LANGUAGES, (
-        "the pull-request scan changed languages: " + str(_matrix_languages(analyze))
+    jobs = (_load("codeql.yml").get("jobs") or {})
+    offenders = []
+    for job_name, output in _SCAN_GATES.items():
+        job = jobs.get(job_name)
+        if not job:
+            offenders.append(f"{job_name} is gone")
+            continue
+        condition = _normalised_condition(job)
+        if f"needs.detect.outputs.{output}=='true'" not in condition:
+            offenders.append(
+                f"{job_name} is not gated on needs.detect.outputs.{output}: {_condition(job)!r}"
+            )
+        if "inputs.canaries" not in condition:
+            offenders.append(f"{job_name} skips a canary run, so the canaries stop covering it")
+        if not str(job.get("uses") or "").endswith("codeql-scan.yml"):
+            offenders.append(f"{job_name} does not call codeql-scan.yml")
+    assert offenders == [], "; ".join(offenders)
+    detect_outputs = (jobs.get("detect") or {}).get("outputs") or {}
+    assert set(detect_outputs) == set(_OUTPUT_LANES) | {"scan_any", "known"}, detect_outputs
+
+
+def test_the_codeql_gates_follow_the_classifier():
+    """The gates are only worth what the classifier says about a diff: a docs-only pull
+    request turns every one of them off, and each language turns on only its own."""
+    docs = classify(["README.md", "docs/guide.md"])
+    assert not any(docs[lane] for lane in _OUTPUT_LANES.values()), docs
+
+    rust = classify(["apps/bootstrap-installer/src-tauri/src/lib.rs"])
+    assert rust["rust"], rust
+    assert not any(rust[lane] for lane in ("cpp", "csharp", "python_prod", "javascript")), rust
+
+    js = classify(["apps/desktop/src/app.tsx"])
+    assert js["javascript"], js
+    assert not any(js[lane] for lane in ("rust", "cpp", "csharp", "python_prod")), js
+
+    cpp = classify(["apps/desktop/electron/native/hud-modifier-monitor-x11.c"])
+    assert cpp["cpp"], cpp
+    assert not any(cpp[lane] for lane in ("csharp", "rust", "python_prod")), cpp
+
+    csharp = classify(["apps/desktop/electron/native/hud-modifier-gesture.cs"])
+    assert csharp["csharp"], csharp
+    assert not csharp["cpp"], csharp
+
+
+def _gate(name: str) -> str:
+    return _condition((_load("codeql.yml").get("jobs") or {})[name])
+
+
+def _detect_ctx(result: str = "success", known: str = "true", lanes: dict[str, str] | None = None,
+                canaries: bool = False) -> dict:
+    """The context a scan job's ``if:`` is evaluated in, as the Actions runner sees it."""
+    outputs = dict(lanes or {})
+    outputs["known"] = known
+    return {
+        "needs": {"detect": {"result": result, "outputs": outputs}},
+        "inputs": {"canaries": canaries},
+        "__status__": {"cancelled": False},
+    }
+
+
+def _lanes_ctx(lanes: dict[str, bool]) -> dict[str, str]:
+    return {output: ("true" if lanes[lane] else "false") for output, lane in _OUTPUT_LANES.items()}
+
+
+@pytest.mark.parametrize("result,known", [
+    ("failure", ""),
+    ("failure", "false"),
+    ("success", ""),
+    ("success", "false"),
+])
+def test_a_detect_job_that_fails_or_does_not_know_runs_every_scan(result, known):
+    """Fail open (A, B): a detect job that failed, or that reported it could not read the
+    diff (compare API failed, or the list reached its 300-file cap), must run every
+    configuration. Reading "unknown" as "this PR touches nothing" would drop the scan
+    silently, which is the one failure this gate must not have."""
+    ctx = _detect_ctx(result=result, known=known, lanes={})
+    for name in _SCAN_GATES:
+        assert gha.condition(_gate(name), ctx), f"{name} skipped with detect {result}/{known!r}"
+
+
+def test_a_detect_job_that_names_no_language_skips_every_scan():
+    """The other side of the same gate: a successful detect that knows the diff and reports
+    no language is the only case that runs no scan at all (F)."""
+    ctx = _detect_ctx(lanes=_lanes_ctx(classify(["README.md", "docs/guide.md"])))
+    for name in _SCAN_GATES:
+        assert not gha.condition(_gate(name), ctx), f"{name} ran for a docs-only diff"
+
+
+@pytest.mark.parametrize("files,expected", [
+    (["apps/desktop/src/app.tsx"], {"analyze-javascript"}),
+    (["apps/bootstrap-installer/src-tauri/src/lib.rs"],
+     {"analyze-rust", "analyze-rust-windows", "analyze-rust-macos"}),
+    (["apps/desktop/electron/native/hud-modifier-monitor-x11.c"], {"analyze-cpp"}),
+    (["apps/desktop/electron/native/hud-modifier-gesture.cs"], {"analyze-csharp"}),
+    (["gateway/run.py"], {"analyze-python"}),
+    ([".github/workflows/ci.yaml"], set(_SCAN_GATES)),  # CI config fails open: every scan
+])
+def test_a_known_diff_scans_exactly_the_languages_it_touches(files, expected):
+    """Each language's gate follows the classifier for that diff (C, D, E, F)."""
+    ctx = _detect_ctx(lanes=_lanes_ctx(classify(files)))
+    ran = {name for name in _SCAN_GATES if gha.condition(_gate(name), ctx)}
+    assert ran == expected, f"{files}: {sorted(ran)}"
+
+
+def test_a_canary_run_ignores_the_diff():
+    """G: the canary run tests the setup, not the change, so every configuration scans."""
+    ctx = _detect_ctx(lanes=_lanes_ctx(classify(["README.md"])), canaries=True)
+    for name in _SCAN_GATES:
+        assert gha.condition(_gate(name), ctx), f"{name} skipped on a canary run"
+
+
+def test_a_change_to_the_codeql_setup_still_runs_the_canaries():
+    """G: the canary workflow is triggered by the paths it tests, including the new scan body."""
+    paths = ((_on(_load("codeql-canaries.yml")).get("pull_request") or {}).get("paths") or [])
+    for expected in (".github/workflows/codeql.yml", ".github/workflows/codeql-scan.yml"):
+        assert expected in paths, f"codeql-canaries.yml no longer triggers on {expected}: {paths}"
+
+
+def test_push_and_dispatch_are_never_filtered():
+    """H: only a pull request computes a diff. Every other event leaves the list empty, which
+    the classifier reads as fail-open, so a push to main and a dispatch scan everything."""
+    action = (ROOT / ".github" / "actions" / "detect-changes" / "action.yml").read_text(encoding="utf-8")
+    assert 'if [ "$EVENT_NAME" = "pull_request" ]' in action, (
+        "the composite action now computes a diff on another event; a push or dispatch would "
+        "be filtered instead of scanning everything"
     )
-    assert not _condition(analyze).strip(), (
-        "analyze is gated, so a pull request would upload fewer than its three "
-        f"configurations: if: {_condition(analyze)!r}"
+    assert all(classify([]).values()), "an empty diff no longer fails open"
+
+
+def test_renamed_deleted_and_new_sources_pick_their_language():
+    """C, D, E: the compare API reports a rename as ``new<TAB>old`` and a deletion as the
+    removed path. Both names count, and a new file counts by extension, so a language is
+    never missed because its file moved, went away, or just appeared."""
+    for language, new, old in (
+        ("rust", "apps/bootstrap-installer/src-tauri/src/new.rs", "apps/bootstrap-installer/src-tauri/src/old.rs"),
+        ("cpp", "apps/desktop/electron/native/new.c", "apps/desktop/electron/native/old.c"),
+        ("csharp", "apps/desktop/electron/native/new.cs", "apps/desktop/electron/native/old.cs"),
+    ):
+        renamed = _classifier.changed_paths([f"{new}\t{old}"])
+        assert {new, old} <= set(renamed), renamed
+        assert classify(renamed)[language], f"a rename of {new} lost the {language} lane"
+        assert classify([old])[language], f"deleting {old} lost the {language} lane"
+        assert classify([new])[language], f"adding {new} lost the {language} lane"
+
+
+def _run_main(monkeypatch, capsys, stdin: str) -> str:
+    monkeypatch.setattr(_classifier, "pull_request_changed_files", list)
+    monkeypatch.setattr(sys, "stdin", io.StringIO(stdin))
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    assert _classifier.main() == 0
+    return capsys.readouterr().out
+
+
+def test_the_compare_file_cap_fails_open(monkeypatch, capsys):
+    """B: GitHub's compare API returns at most 300 files. A list at the cap may be cut
+    short, and the one Rust file could be past it, so the classifier reports the list as
+    unknown and turns every lane on."""
+    paths = [f"docs/page{i}.md" for i in range(299)] + ["apps/bootstrap-installer/src-tauri/src/lib.rs"]
+    out = _run_main(monkeypatch, capsys, "\n".join(paths) + "\n")
+    assert "changed_files_known=false" in out, out
+    assert "rust=true" in out and "python=true" in out and "frontend=true" in out, out
+    assert classify(_classifier.changed_paths(paths)) == classify([]), (
+        "a capped list must classify exactly like an unknown one"
     )
-    weekly = jobs.get("analyze-weekly") or {}
-    assert _matrix_languages(weekly) == WEEKLY_SCAN_LANGUAGES, (
-        "the weekly scan changed languages: " + str(_matrix_languages(weekly))
-    )
-    condition = _normalised_condition(weekly)
-    assert "github.event_name=='pull_request'" not in condition, (
-        f"analyze-weekly runs on pull requests again: if: {_condition(weekly)!r}"
-    )
-    assert "inputs.canaries" in condition, (
-        "analyze-weekly no longer runs on a canary run, so the canaries stop covering "
-        "cpp, csharp and rust"
-    )
-    triggers = _on(doc)
-    assert "pull_request" in triggers, "codeql.yml lost its pull_request trigger"
-    assert "schedule" in triggers, "codeql.yml lost its weekly schedule"
-    assert "canaries" in _workflow_call_inputs(doc), (
-        "codeql.yml no longer accepts a canary call, which codeql-canaries.yml needs"
-    )
+
+
+def test_a_complete_list_is_reported_as_known(monkeypatch, capsys):
+    """The complement: under the cap, the answer is known and only the touched language is
+    on, so the fail-open above does not fire for ordinary PRs."""
+    paths = [f"docs/page{i}.md" for i in range(290)] + ["apps/desktop/src/app.tsx"]
+    out = _run_main(monkeypatch, capsys, "\n".join(paths) + "\n")
+    assert "changed_files_known=true" in out, out
+    assert "javascript=true" in out, out
+    assert "rust=false" in out and "cpp=false" in out and "csharp=false" in out, out
 
 
 def test_every_declaring_workflow_defaults_the_switch_off_repo_wide():
