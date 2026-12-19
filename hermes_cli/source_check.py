@@ -28,6 +28,8 @@ _RUNTIME_LOOKUP_SECONDS = 8.0
 # The compare endpoint carries every commit and file it lists: a long gap overflows any
 # fixed read. Too large is a named error, never a silently truncated body.
 _COMPARE_READ_LIMIT = 32 * 1024 * 1024
+# One page of the commits feed, the fallback list when the compare cannot be read.
+_RECENT_COMMITS_LIMIT = 20
 
 
 def _quiet(fn, default=None):
@@ -231,10 +233,10 @@ def _branch_tip(repository: str | None, branch: str, root: Path, git: str,
                                     else f"`git ls-remote {remote}` returned no tip.")
 
 
-def _commits(payload: dict | None) -> list[dict]:
+def _commit_rows(entries) -> list[dict]:
+    """Commit rows in the order the payload lists them: ``{sha, summary, author, at}``."""
     from datetime import datetime
     rows = []
-    entries = (payload or {}).get("commits", [])
     for entry in entries if isinstance(entries, list) else []:
         if not isinstance(entry, dict) or not isinstance(entry.get("sha"), str):
             continue
@@ -243,7 +245,29 @@ def _commits(payload: dict | None) -> list[dict]:
         at = _quiet(lambda: int(datetime.fromisoformat(when).timestamp() * 1000), 0)
         rows.append({"sha": entry["sha"], "summary": str(commit.get("message", "")).split("\n", 1)[0],
                      "author": str((commit.get("author") or {}).get("name", "")), "at": at})
-    return rows[::-1]
+    return rows
+
+
+def _commits(payload: dict | None) -> list[dict]:
+    """Newest-first rows from a compare payload, which lists its commits oldest first."""
+    return _commit_rows((payload or {}).get("commits"))[::-1]
+
+
+def _recent_commits(repository: str | None, branch: str | None,
+                    limit: int = _RECENT_COMMITS_LIMIT) -> list[dict]:
+    """Newest-first rows from the commits feed: the fallback when the compare cannot be read.
+
+    The compare endpoint answers the exact "what am I missing" list, but its body grows with the
+    gap: a checkout that sat unupdated for weeks is hundreds of commits and tens of megabytes, and
+    a read that fails there leaves the update overlay with no rows at all. The commits feed is one
+    small page naming the same newest changes, so the overlay lists them instead of nothing.
+    """
+    if not repository or not branch:
+        return []
+    url = (f"https://api.github.com/repos/{repository}/commits"
+           f"?sha={quote(branch, safe='')}&per_page={limit}")
+    payload = _quiet(lambda: json.loads(_request(url)))
+    return _commit_rows(payload)[:limit]
 
 
 @dataclass(frozen=True)
@@ -673,11 +697,12 @@ def _unhealable_reason(co: _Checkout, branch: str) -> Optional[str]:
     return "unmerged"  # Unknown merge state keeps the branch.
 
 
-def _behind_count(co: _Checkout, target: str) -> tuple[int, list[dict], str | None]:
+def _behind_count(co: _Checkout, target: str, branch: str | None = None) -> tuple[int, list[dict], str | None]:
     """``(behind, commits, reason)`` for ``target``: local ancestry first, then the GitHub compare API.
 
     ``reason`` names why an unknown count is unknown (``repository-unresolved`` or
-    ``compare-failed``), so a caller can say it instead of showing a bare -1.
+    ``compare-failed``), so a caller can say it instead of showing a bare -1. A count that could
+    not be read still carries the newest commits: the overlay shows the changes either way.
     """
     if co.head == target or (_commit_is_local(co, target) and _git_ok(
             ["merge-base", "--is-ancestor", target, co.head], cwd=co.root, git=co.git)):
@@ -688,7 +713,8 @@ def _behind_count(co: _Checkout, target: str) -> tuple[int, list[dict], str | No
     ahead = (payload or {}).get("ahead_by")
     if isinstance(ahead, int) and not isinstance(ahead, bool) and ahead >= 0:
         return ahead, (_quiet(lambda: _commits(payload), []) if ahead else []), None
-    return UPDATE_AVAILABLE_NO_COUNT, [], "compare-failed"
+    fallback = _recent_commits(co.repository, branch or co.current_branch or "main")
+    return UPDATE_AVAILABLE_NO_COUNT, fallback, "compare-failed"
 
 
 def _check_branch(result: dict, co: _Checkout, selected_branch: str, *,
@@ -714,7 +740,7 @@ def _check_branch(result: dict, co: _Checkout, selected_branch: str, *,
                       message=f"Could not resolve the remote branch tip: {failure}" if failure
                       else "Could not resolve the remote branch tip.")
         return
-    behind, commits, reason = _behind_count(co, target)
+    behind, commits, reason = _behind_count(co, target, selected_branch)
     result["commits"] = commits
     result.update(targetSha=target, behind=behind, updateAvailable=behind != 0)
     if reason:

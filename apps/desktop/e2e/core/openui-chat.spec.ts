@@ -19,7 +19,7 @@ import { join } from 'node:path'
 
 import { expect, type Locator, test } from '@playwright/test'
 
-import { composer, send, webappLaunchLink, withWebapp } from './harness'
+import { composer, send, shootElement, webappLaunchLink, withWebapp } from './harness'
 
 const OUT = (fallback: string) => process.env.AERO_E2E_OUT || fallback
 
@@ -62,7 +62,10 @@ async function settledCard(drawn: Locator, path: string): Promise<void> {
     )
     .toBe(true)
 
-  await drawn.screenshot({ path })
+  // The poll proves the card settled; it cannot stop the library from swapping the
+  // node one last time. Capture through the retrying helper so a swap between the
+  // poll and the shot is a second attempt, not a dead lane.
+  await shootElement(drawn, path)
 }
 
 const CARDS: Card[] = [
