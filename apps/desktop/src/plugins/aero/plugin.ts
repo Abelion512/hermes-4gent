@@ -17,7 +17,6 @@ import {
 } from '@hermes/plugin-sdk'
 import { createElement, type ReactNode } from 'react'
 
-import aero from './aero-baseline.mjs'
 import {
   type GalleryGroup,
   IntelligentUiGallery,
@@ -28,6 +27,8 @@ import { openUiProgramFor } from '../../openui/openui-chat'
 import { OpenUiChatSurface } from '../../openui/openui-chat-surface'
 import { type OpenUiChoice, openUiChoiceFromAttrs, openUiLangForChoice } from '../../openui/openui-lang'
 import { openuiEnabled, OpenUiSurface } from '../../openui/openui-surface'
+
+import aero from './aero-baseline.mjs'
 import { visualCardRenderer, visualCardsRenderer } from './visual-card.mjs'
 
 /** A wizard with fewer steps than this is not a card, it is a broken one. */
