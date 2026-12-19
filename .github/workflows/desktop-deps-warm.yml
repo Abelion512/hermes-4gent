@@ -18,21 +18,9 @@ on:
     # Runner images roll weekly; four warms a day keep a release at most ~6 h
     # behind a new image or toolchain.
     - cron: '23 */6 * * *'
-  push:
-    branches: [main]
-    paths:
-      - 'uv.lock'
-      - 'pyproject.toml'
-      - 'pnpm-lock.yaml'
-      - 'pm/lock.json'
-      - 'pm/uv.lock'
-      - 'pm/pyproject.toml'
-      - 'scripts/windows-build-deps.ps1'
-      - 'scripts/build/windows-deps.ps1'
-      - 'scripts/bundles/desktop_toolchain.py'
-      - 'scripts/ci/desktop_build_cache.py'
-      - '.github/actions/desktop-build-cache/**'
-      - '.github/workflows/desktop-deps-warm.yml'
+  # No push trigger: the warm job is gated to the upstream repository
+  # (`github.repository == 'NousResearch/hermes-agent'`), so a merge here only
+  # ever produced a skipped check. The schedule and dispatch still warm.
   workflow_dispatch:
 
 permissions:
