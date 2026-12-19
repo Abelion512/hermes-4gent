@@ -10,7 +10,8 @@
 |---|---|---|
 | #145 - interim assistant commentary when `display.streaming` is off (#147037) | done | merged into `main` as `335ace737415d49f672d454bee4c3957cdd4c045`; five files |
 | #134 - same change on an older branch | closed | that branch carried 104 files of merged upstream history; content moved to #145 and the branch was left in place |
-| #42 - `.github/AGENTS.md` lessons | blocked | repo ruleset: "Code scanning is still expecting 2 results from CodeQL for df90e36 or dfaf1eb". Nothing in the code causes it, and the ruleset is not to be worked around |
+| #42 - `.github/AGENTS.md` lessons | re-check | blocked by the ruleset message "Code scanning is still expecting 2 results from CodeQL for df90e36 or dfaf1eb". That message comes from the "Require code scanning results" rule, which is off (Settings > Rulesets, 2026-12-19); the PR needs a re-run, not a workaround |
+| CodeQL: three languages on a pull request, all eight on the weekly scan (branch `ci/codeql-pr-languages`) | in review | `analyze` keeps `actions`, `javascript-typescript`, `python`; the new `analyze-weekly` job carries `cpp`, `csharp`, `rust` and `analyze-foreign-targets` keeps the two shipped Rust targets, both on the schedule, a manual dispatch and a canary run. No language leaves the scan |
 | Fork sync against upstream `main` | waiting on upstream | see "Fork sync: reconcile first" in `AGENTS.md` |
 | OpenUI draws the chat's `::ui` cards | in review | `openui-chat.ts` writes the program per kind, `openui-chat-surface.tsx` draws it with the baseline as fallback, `plugin.ts` wires the directive; one switch, `hermes.aero.openui`. Proof: `e2e/core/openui-chat.spec.ts` (before/after pictures + card counts) in the `aero-cards-e2e` lane. Desktop and the live tab are untouched. |
 
@@ -21,9 +22,10 @@
 - **A failed print is logged, not swallowed.** `except (OSError, UnicodeEncodeError, ValueError)` with `logger.exception(...)`: the health guard rejects `except Exception: pass`, and the agent's callback boundary already treats a raising callback as a dropped commentary line.
 - **The chat-harness stub keeps the flag off.** `_prepare_for_chat` carries no interim-message printer, so `True` makes `_init_agent` raise; the wiring itself is covered by `tests/hermes_cli/test_interim_assistant_messages.py`.
 - **Fixes to upstream files go upstream.** The fork does not carry patches to upstream code; see `AGENTS.md`.
+- **The CodeQL language split is cadence, not scope.** All eight configurations stay in `codeql.yml` with their category, query suite and severity. Only the trigger moves: a pull request scans the three shipped languages, the weekly scan, a manual dispatch and a canary run scan all eight. The legs that ran per pull request were there because the ruleset's "Require code scanning results" rule then demanded a result for every configuration on the default branch; that rule is off (checked 2026-12-19), and no CodeQL check is in the required status checks, so the merge gate does not depend on the language set.
 
 ## Next
 
-1. `#42`: re-check whether the CodeQL analyses for `df90e36`/`dfaf1eb` ever publish. If the ruleset still expects them, that is a decision for Abelion, not a workaround.
+1. `#42`: re-run its checks. The rule that produced "Code scanning is still expecting 2 results" is off, so a fresh run should publish what the rule wanted; if it does not, that is a decision for Abelion, not a workaround.
 2. When upstream `main` moves: one reconcile PR, per `AGENTS.md`.
 3. Keep this file current - a finished or blocked item that is not in the table is invisible to the next agent.
