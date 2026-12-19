@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 
 import { SETTINGS_ROUTE } from '@/app/routes'
 import { useWindowMachineLabel } from '@/app/settings/machine-version'
@@ -308,6 +308,60 @@ function portalPitchCopy(
   return { body: named?.body ?? generic.body, title: named?.title ?? generic.title }
 }
 
+/** Which kind of empty the commit list is: read and empty, or never read at all. */
+function commitListState(
+  groups: readonly CommitGroup[],
+  commits: readonly DesktopUpdateCommit[] | undefined,
+  behind: number
+): CommitListState {
+  if (groups.length > 0) {
+    return 'ok'
+  }
+
+  return commits === undefined || behind < 0 ? 'unavailable' : 'empty'
+}
+
+/** The one line that says why there is no changelog to show, or null when there is one to show. */
+function commitListNote(
+  state: CommitListState,
+  shown: { groups: readonly CommitGroup[]; notes: UpdateNotesView; rollback: boolean }
+): null | string {
+  if (shown.rollback || shown.notes.items?.length || shown.groups.length > 0 || state === 'ok') {
+    return null
+  }
+
+  if (Boolean(shown.notes.url) && shown.notes.items === undefined) {
+    return null
+  }
+
+  return state === 'unavailable' ? PLAIN_UNAVAILABLE_ITEM : PLAIN_EMPTY_ITEM
+}
+
+/** The About-style version block, with the channel link only where Settings offers a selector. */
+function IdleVersionDetails({
+  channelAction,
+  status,
+  target,
+  version
+}: {
+  channelAction: ReactNode
+  status: DesktopUpdateStatus
+  target: UpdateTarget
+  version: DesktopVersionInfo | null
+}) {
+  if (!version) {
+    return null
+  }
+
+  return (
+    <VersionDetails
+      channelAction={sourceUpdateChannel(status, target) ? channelAction : undefined}
+      target={target}
+      version={version}
+    />
+  )
+}
+
 interface UpdatesOverlayIdleViewProps {
   backendWait: BackendUpdateWaitState
   behind: number
@@ -381,15 +435,6 @@ export function UpdatesOverlayIdleView({
     </button>
   )
 
-  // Only where Settings shows a selector: a custom branch or an older runtime gets the label alone.
-  const details = version ? (
-    <VersionDetails
-      channelAction={sourceUpdateChannel(status, target) ? changeChannel : undefined}
-      target={target}
-      version={version}
-    />
-  ) : null
-
   // App-installer check-unknown (OS checker unavailable): NOT "no updates"
   // and NOT a generic error — the OS also installs updates automatically on
   // restart (it re-reads the .appinstaller feed on every launch), so the
@@ -412,7 +457,7 @@ export function UpdatesOverlayIdleView({
         <Button onClick={onRetryCheck} size="sm">
           {u.tryAgain}
         </Button>
-        {details}
+        <IdleVersionDetails channelAction={changeChannel} status={status} target={target} version={version} />
       </div>
     )
   }
@@ -440,7 +485,7 @@ export function UpdatesOverlayIdleView({
           target={target}
         />
         <SyncStatusCard />
-        {details}
+        <IdleVersionDetails channelAction={changeChannel} status={status} target={target} version={version} />
       </div>
     )
   }
@@ -459,8 +504,7 @@ export function UpdatesOverlayIdleView({
   // `commits` is absent when the list could not be read; behind < 0 means the backend could not
   // count the commits at all, so it sends no rows (`/api/hermes/update/check` only includes them
   // when behind > 0). An empty list with a known count means nothing survived the filter.
-  const commitState: CommitListState =
-    groups.length > 0 ? 'ok' : commits === undefined || behind < 0 ? 'unavailable' : 'empty'
+  const commitState = commitListState(groups, commits, behind)
 
   // Notes are their own summary and link onward, so the commit count tail would mismatch them.
   const shownItems = totalItems(groups)
@@ -475,13 +519,7 @@ export function UpdatesOverlayIdleView({
   const rollbackTag = rollbackRelease(status)
   const channelCopy = t.settings.about.channel
   // Both sources came back empty: name why instead of printing a placeholder as a changelog row.
-  const notesPending = Boolean(notes.url) && notes.items === undefined
-  const missingNote =
-    rollbackTag || notesPending || notes.items?.length || groups.length > 0 || commitState === 'ok'
-      ? null
-      : commitState === 'unavailable'
-        ? PLAIN_UNAVAILABLE_ITEM
-        : PLAIN_EMPTY_ITEM
+  const missingNote = commitListNote(commitState, { groups, notes, rollback: Boolean(rollbackTag) })
 
   const { title, body } = rollbackTag
     ? { title: channelCopy.rollbackTitle(rollbackTag), body: channelCopy.rollbackBody(rollbackTag) }
@@ -534,7 +572,7 @@ export function UpdatesOverlayIdleView({
 
       <UpdateChangeList
         commitGroups={groups}
-        copyText={commits && commits.length > 0 ? handleCopyFullLog : undefined}
+        copyText={commits?.length ? handleCopyFullLog : undefined}
         missingNote={missingNote}
         notes={notes}
         rollback={Boolean(rollbackTag)}
