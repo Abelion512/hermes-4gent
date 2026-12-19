@@ -18,9 +18,16 @@ name: CodeQL
 #
 # A docs-only pull request runs no scan at all; a Rust change runs the three Rust legs.
 # No configuration leaves the workflow: every push to main and every scheduled scan
-# classifies with no diff, so the classifier fails open and all eight run. A diff that
-# touches `.github/` or another CI-config file also runs all eight, because the classifier
-# fails open for CI config (a workflow edit can break any lane) - see classify_changes.py.
+# classifies with no diff, so the classifier still fails open and marks all eight languages
+# touched. A diff that touches `.github/` or another CI-config file does the same, because
+# the classifier fails open for CI config (a workflow edit can break any lane) - see
+# classify_changes.py.
+#
+# What a push to main then runs is the three cheap configurations - actions,
+# javascript-typescript, python. The five expensive legs (cpp, csharp, rust, rust-windows,
+# rust-macos) are gated off on push: a merge already passed the same scan on its pull
+# request, and the weekly schedule keeps those categories on the default branch current.
+# A merge therefore keeps its own verification without paying for an eight-way re-scan.
 #
 # One configuration's scan body lives in codeql-scan.yml, called once per language here.
 #
@@ -59,14 +66,15 @@ on:
 
 permissions: {}
 
-# Cancel a superseded run of the same pull request, and a superseded push to main: a merge
-# train leaves one scan per commit queued behind the others, and the default branch results
-# are read from the newest commit. Scheduled, dispatched and canary runs keep a unique group
-# per run, so they are never cancelled or replaced by another run. The canaries call runs in
-# its own group: it must not cancel (or be cancelled by) the PR's own scan.
+# Cancel a superseded run of the same pull request. A push to main keeps a group of its own
+# commit and never cancels: every merge keeps its own verification, and a merge landing inside
+# the runner queue no longer wipes the run before it. Scheduled, dispatched and canary runs
+# keep a unique group per run, so they are never cancelled or replaced by another run. The
+# canaries call runs in its own group: it must not cancel (or be cancelled by) the PR's own
+# scan.
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('codeql-pr-{0}-{1}', github.event.pull_request.number, inputs.canaries) || (github.event_name == 'push' && format('codeql-push-{0}', github.ref) || format('codeql-run-{0}', github.run_id)) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+  group: ${{ github.event_name == 'pull_request' && format('codeql-pr-{0}-{1}', github.event.pull_request.number, inputs.canaries) || (github.event_name == 'push' && format('codeql-push-{0}', github.sha) || format('codeql-run-{0}', github.run_id)) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Which configurations this diff can affect. Same classifier as ci.yaml, so the paths that
@@ -204,7 +212,8 @@ jobs:
     # Fail open: a detect job that fails, or one that reports it could not read the
     # diff, runs this scan. Only a successful detect that names the language as
     # untouched skips it.
-    if: ${{ !cancelled() && (inputs.canaries || needs.detect.result != 'success' || needs.detect.outputs.known != 'true' || needs.detect.outputs.cpp == 'true') }}
+    # Off on a push to main: a merge runs the three cheap configurations only.
+    if: ${{ !cancelled() && github.event_name != 'push' && (inputs.canaries || needs.detect.result != 'success' || needs.detect.outputs.known != 'true' || needs.detect.outputs.cpp == 'true') }}
     permissions:
       actions: read
       contents: read
@@ -221,7 +230,8 @@ jobs:
     # Fail open: a detect job that fails, or one that reports it could not read the
     # diff, runs this scan. Only a successful detect that names the language as
     # untouched skips it.
-    if: ${{ !cancelled() && (inputs.canaries || needs.detect.result != 'success' || needs.detect.outputs.known != 'true' || needs.detect.outputs.csharp == 'true') }}
+    # Off on a push to main: a merge runs the three cheap configurations only.
+    if: ${{ !cancelled() && github.event_name != 'push' && (inputs.canaries || needs.detect.result != 'success' || needs.detect.outputs.known != 'true' || needs.detect.outputs.csharp == 'true') }}
     permissions:
       actions: read
       contents: read
@@ -243,7 +253,8 @@ jobs:
     # Fail open: a detect job that fails, or one that reports it could not read the
     # diff, runs this scan. Only a successful detect that names the language as
     # untouched skips it.
-    if: ${{ !cancelled() && (inputs.canaries || needs.detect.result != 'success' || needs.detect.outputs.known != 'true' || needs.detect.outputs.rust == 'true') }}
+    # Off on a push to main: a merge runs the three cheap configurations only.
+    if: ${{ !cancelled() && github.event_name != 'push' && (inputs.canaries || needs.detect.result != 'success' || needs.detect.outputs.known != 'true' || needs.detect.outputs.rust == 'true') }}
     permissions:
       actions: read
       contents: read
@@ -259,7 +270,8 @@ jobs:
     # Fail open: a detect job that fails, or one that reports it could not read the
     # diff, runs this scan. Only a successful detect that names the language as
     # untouched skips it.
-    if: ${{ !cancelled() && (inputs.canaries || needs.detect.result != 'success' || needs.detect.outputs.known != 'true' || needs.detect.outputs.rust == 'true') }}
+    # Off on a push to main: a merge runs the three cheap configurations only.
+    if: ${{ !cancelled() && github.event_name != 'push' && (inputs.canaries || needs.detect.result != 'success' || needs.detect.outputs.known != 'true' || needs.detect.outputs.rust == 'true') }}
     permissions:
       actions: read
       contents: read
@@ -277,7 +289,8 @@ jobs:
     # Fail open: a detect job that fails, or one that reports it could not read the
     # diff, runs this scan. Only a successful detect that names the language as
     # untouched skips it.
-    if: ${{ !cancelled() && (inputs.canaries || needs.detect.result != 'success' || needs.detect.outputs.known != 'true' || needs.detect.outputs.rust == 'true') }}
+    # Off on a push to main: a merge runs the three cheap configurations only.
+    if: ${{ !cancelled() && github.event_name != 'push' && (inputs.canaries || needs.detect.result != 'success' || needs.detect.outputs.known != 'true' || needs.detect.outputs.rust == 'true') }}
     permissions:
       actions: read
       contents: read
