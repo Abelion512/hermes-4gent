@@ -42,7 +42,7 @@ F_NOTE = font(SANS, 19)
 
 
 def panel(draw, box, label, label_ink):
-    x0, y0 = box[0], box[1]
+    x0, y0, _, _ = box
     draw.rounded_rectangle(box, radius=14, fill=PANEL, outline=BORDER, width=2)
     draw.text((x0 + 26, y0 + 20), label, font=F_LABEL, fill=label_ink)
     return y0 + 58
