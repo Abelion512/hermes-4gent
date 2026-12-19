@@ -33,8 +33,10 @@ const GUIDANCE_SEEN = {
 const SHOT = path.resolve('test-results/core/shots/update-after-success.png')
 
 interface MockState {
-  completed: boolean
+  /** Exit code the update action reports for the attempt being run. */
+  exitCode: number
   running: boolean
+  started: number
 }
 
 const UPDATE_AVAILABLE_CHECK = {
@@ -57,7 +59,9 @@ async function installRoutes(page: Page, state: MockState): Promise<void> {
   await page.route('**/api/hermes/update/check*', route =>
     route.fulfill({
       body: JSON.stringify(
-        state.completed ? { ...UPDATE_AVAILABLE_CHECK, behind: 0, commits: [], update_available: false } : UPDATE_AVAILABLE_CHECK
+        state.exitCode === 0 && !state.running
+          ? { ...UPDATE_AVAILABLE_CHECK, behind: 0, commits: [], update_available: false }
+          : UPDATE_AVAILABLE_CHECK
       ),
       contentType: 'application/json',
       status: 200
@@ -74,6 +78,7 @@ async function installRoutes(page: Page, state: MockState): Promise<void> {
       }
 
       state.running = true
+      state.started += 1
 
       return route.fulfill({
         body: JSON.stringify({ action_id: 'act-e2e-success', name: 'hermes-update', ok: true, pid: 4242 }),
@@ -102,10 +107,10 @@ async function installRoutes(page: Page, state: MockState): Promise<void> {
 
     return route.fulfill({
       body: JSON.stringify({
-        action_id: state.completed ? 'act-e2e-success' : undefined,
+        action_id: 'act-e2e-success',
         can_cancel: false,
-        exit_code: state.completed ? 0 : null,
-        lines: state.completed ? ['✓ Update complete!'] : [],
+        exit_code: state.exitCode,
+        lines: state.exitCode === 0 ? ['✓ Update complete!'] : ['✗ Update failed'],
         name: 'hermes-update',
         pid: null,
         running: false,
@@ -138,7 +143,7 @@ test('an update that succeeded closes the dialog and leaves no failure text behi
 
     try {
       const page = await context.newPage()
-      const state: MockState = { completed: false, running: false }
+      const state: MockState = { exitCode: 0, running: false, started: 0 }
 
       await installRoutes(page, state)
       await page.goto(webappLaunchLink(sandbox))
@@ -157,7 +162,6 @@ test('an update that succeeded closes the dialog and leaves no failure text behi
       // Start the install, then let the action finish cleanly: the update landed.
       await dialog.getByRole('button', { name: /^update/i }).first().click()
       state.running = false
-      state.completed = true
 
       // The dialog closes itself on success.
       await expect(dialog).toBeHidden({ timeout: 60_000 })
@@ -172,6 +176,63 @@ test('an update that succeeded closes the dialog and leaves no failure text behi
       fs.mkdirSync(path.dirname(SHOT), { recursive: true })
       await page.screenshot({ path: SHOT })
       expect(fs.statSync(SHOT).size, 'the after-success screenshot was written').toBeGreaterThan(10_000)
+    } finally {
+      await context.close()
+    }
+  })
+})
+
+test('a failed attempt that is retried and succeeds leaves no failure behind', async () => {
+  await withWebapp('update-retry-success', async (sandbox, _provider, browser) => {
+    seedUiPreferences(
+      sandbox.hermesHome,
+      {
+        ...DISCOVERY_SPLASHES_SEEN,
+        'hermes.desktop.guidance.v1': JSON.stringify(GUIDANCE_SEEN),
+        'hermes-desktop-mode-v1': 'dark',
+        'hermes-desktop-tips-enabled-v1': 'false'
+      },
+      { overwrite: true }
+    )
+
+    const context = await browser.newContext({
+      colorScheme: 'dark',
+      reducedMotion: 'reduce',
+      viewport: { width: 1280, height: 860 }
+    })
+
+    try {
+      const page = await context.newPage()
+      // First attempt exits non-zero, the retry exits clean.
+      const state: MockState = { exitCode: 1, running: false, started: 0 }
+
+      await installRoutes(page, state)
+      await page.goto(webappLaunchLink(sandbox))
+      await expect(composer(page)).toBeVisible({ timeout: 120_000 })
+      await expect(page.locator('html')).toHaveAttribute('data-shell', 'portal', { timeout: 60_000 })
+
+      const railUpdate = page.getByRole('button', { name: 'Update available' }).first()
+
+      await expect(railUpdate).toBeVisible({ timeout: 60_000 })
+      await railUpdate.click()
+
+      const dialog = page.getByRole('dialog')
+
+      await expect(dialog.getByText(/update available/i).first()).toBeVisible({ timeout: 30_000 })
+      await dialog.getByRole('button', { name: /^update/i }).first().click()
+      state.running = false
+
+      // The failure is on screen, with the retry the user reported seeing.
+      await expect(dialog.getByText('Update didn’t finish')).toBeVisible({ timeout: 60_000 })
+
+      state.exitCode = 0
+      await dialog.getByRole('button', { name: 'Try again' }).click()
+
+      // The retry lands: the dialog closes itself and the failure goes with it.
+      await expect(dialog).toBeHidden({ timeout: 60_000 })
+      await expect(page.getByText('Update didn’t finish')).toHaveCount(0)
+      await expect(page.getByText('Backend update failed.')).toHaveCount(0)
+      expect(state.started).toBe(2)
     } finally {
       await context.close()
     }
