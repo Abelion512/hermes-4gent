@@ -11,6 +11,8 @@ the engine's persona promises. It is the Python twin of the Desktop renderer's d
   the task only when it handed off without a word.
 * A finished turn is spoken verbatim (cleaned for speech and cut when long), then the voice gets a
   silent note that the task is done and what it said, so "how far along?" is answered honestly.
+* A turn that FAILED is never reported as done: the voice hears that nothing was finished and gets
+  the matching silent note, so it cannot claim work the failed turn never produced.
 * Tool progress reaches the voice as silent status notes, never as spoken lines.
 
 From Jaaneek's supervisor controller in #163685, moved onto the shared hand-off tools.
@@ -41,6 +43,13 @@ STATUS_NOTE_INTERVAL_S = 12.0
 # spoken whole); the cut keeps about SPOKEN_KEEP_WORDS and the question the reply ends on.
 SPOKEN_WORD_CAP = 90
 SPOKEN_KEEP_WORDS = 60
+# A failed turn produced no result: the voice says so in its own words, and the note below keeps it
+# from reporting the turn as done (the desktop path does the same in lib/voice-progress.ts).
+FAILED_TASK_SPEECH = "That didn't go through. Nothing was finished. Want me to try again?"
+FAILED_TASK_NOTE = (
+    "Status (do not read out): the task failed before producing a result, so nothing was "
+    "completed. Say it did not go through, never that it is done."
+)
 FULL_ANSWER_POINTER = "The full answer is in the chat."
 _SENTENCE = re.compile(r"[^.!?\n]+(?:[.!?]+|\n+|$)")
 
@@ -259,10 +268,12 @@ class LiveDelegationController:
             task.started = True
             return True
 
-    def on_turn_complete(self, message: Any, response: str, *, interrupted: bool = False) -> bool:
+    def on_turn_complete(self, message: Any, response: str, *, interrupted: bool = False,
+                         failed: bool = False) -> bool:
         """A turn finished. True → it was the task's turn and is consumed (the surface must not
         speak or post it). An interrupted turn of a live task is the steer's predecessor: its
-        partial output is never the result, so the task stays tracked."""
+        partial output is never the result, so the task stays tracked. A ``failed`` turn is
+        consumed too, and spoken as a failure: its output is not a result."""
         with self._lock:
             task = self._task
             if task is None or not self.owns_turn(message) or (interrupted and not task.cancelled):
@@ -272,6 +283,11 @@ class LiveDelegationController:
             return True
         if not self._session.alive:
             return False
+        if failed:
+            if not self._session.speak_verbatim(FAILED_TASK_SPEECH):
+                return False  # the session ended: the surface delivers the failure its own way
+            self._session.system_note(FAILED_TASK_NOTE)
+            return True
         spoken = spoken_reply(response) or "That's done."
         if not self._session.speak_verbatim(spoken):
             return False  # the session ended: the surface delivers the answer its own way

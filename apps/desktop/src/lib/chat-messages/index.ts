@@ -24,6 +24,7 @@ export {
   transcriptTipSession
 } from './parts'
 export type { UnspokenTurnSpeech } from './parts'
+export { lastTurnFailed } from './failed-turn'
 export { parsePluginCard } from './plugin-card'
 export {
   branchGroupForUser,

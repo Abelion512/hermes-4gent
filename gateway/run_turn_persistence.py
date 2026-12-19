@@ -840,7 +840,9 @@ class GatewayTurnPersistenceMixin:
                 # drained in-band, ``agent_result`` is the follow-up's (not interrupted) while
                 # ``event.text`` is still the original task — the controller matches both.
                 _rt_consumed = _rt_controller.on_turn_complete(
-                    event.text, response, interrupted=bool(agent_result.get("interrupted")))
+                    event.text, response,
+                    interrupted=bool(agent_result.get("interrupted")),
+                    failed=bool(agent_result.get("failed")))
             except Exception:
                 logger.warning("realtime consult completion failed", exc_info=True)
         if _rt_consumed:

@@ -984,6 +984,7 @@ export function toChatMessages(messages: SessionMessage[]): ChatMessage[] {
         foldedId ?? storedRendererId(message, displayRole) ?? `${message.timestamp || Date.now()}-${index}-${displayRole}`,
       role: displayRole,
       parts,
+      ...(message.display_kind && isMachineNotice(message.display_kind) ? { displayKind: message.display_kind } : {}),
       ...(message.role === 'assistant' && durableComplete !== undefined ? { durableComplete } : {}),
       ...(message.display_kind === 'async_delegation_complete' || message.display_kind === 'process_complete'
         ? { asyncResult: asyncResultBody(displayContentForMessage(message.role, message.content || content)) }

@@ -112,9 +112,20 @@ const GIST_MAX_CHARS = 220
 
 /** The quiet note a live voice gets once the task is over, so a later "how far along are you?" is
  *  answered "That's done: …" instead of from the last progress note. `result` is what was (or, with
- *  `said` false, is about to be) said: a status question can land as the result arrives. */
-export function voiceFinishedNote(result: null | string, said = true): string {
+ *  `said` false, is about to be) said: a status question can land as the result arrives. `failed`
+ *  is a turn that ended as a failed turn, not a finished one. */
+export function voiceFinishedNote(result: null | string, said = true, failed = false): string {
   const clean = result?.replace(/\s+/g, ' ').trim() ?? ''
+
+  // Hermes closes a failed turn with a boundary row that is a system notice, never a spoken
+  // result, so the voice used to hear "no result to say" for a turn that never finished and
+  // reported work nobody did. A failure is its own state: say it failed and say nothing is done.
+  if (failed) {
+    return (
+      `${NOTE_LABEL} the task did NOT finish: it failed before producing a result, so nothing was ` +
+      'completed. Say it did not go through, never that it is done, and offer to try again.'
+    )
+  }
 
   if (!clean) {
     return `${NOTE_LABEL} the task is finished; there was no result to say. If asked how it is going, say it is done.`

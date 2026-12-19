@@ -24,6 +24,7 @@ interface LiveFinishedNoteOptions {
 
 interface PendingNote {
   delegationId: string
+  failed: boolean
   result: null | string
   session: VoiceLiveTransport
 }
@@ -34,10 +35,11 @@ export class LiveFinishedNote {
 
   constructor(private readonly options: LiveFinishedNoteOptions) {}
 
-  /** Task `delegationId` on `session` settled with `result` (null: nothing to say). */
-  schedule(session: VoiceLiveTransport, delegationId: string, result: null | string): void {
+  /** Task `delegationId` on `session` settled with `result` (null: nothing to say). `failed` is a
+   *  turn that ended as a failed turn: the note then says so, never "finished". */
+  schedule(session: VoiceLiveTransport, delegationId: string, result: null | string, failed = false): void {
     this.cancel()
-    this.pending = { delegationId, result, session }
+    this.pending = { delegationId, failed, result, session }
     const settledAt = Date.now()
 
     this.timer = window.setInterval(() => {
@@ -61,7 +63,7 @@ export class LiveFinishedNote {
     this.cancel()
 
     if (pending && this.options.session() === pending.session && !this.options.delegating()) {
-      pending.session.think(pending.delegationId, voiceFinishedNote(pending.result))
+      pending.session.think(pending.delegationId, voiceFinishedNote(pending.result, true, pending.failed))
     }
   }
 

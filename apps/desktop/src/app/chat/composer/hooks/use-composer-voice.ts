@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 
 import { useSessionView } from '@/app/chat/session-view'
 import { useI18n } from '@/i18n'
-import { chatMessageText, collectUnspokenTurnSpeech, lastTextPartText } from '@/lib/chat-messages'
+import { chatMessageText, collectUnspokenTurnSpeech, lastTextPartText, lastTurnFailed } from '@/lib/chat-messages'
 import { triggerHaptic } from '@/lib/haptics'
 import {
   adoptSpokenReplySession,
@@ -234,6 +234,10 @@ export function useComposerVoice({
       { turnRunning: busyRef.current }
     )
   }
+
+  /** The turn that just settled closed as a failed turn: its boundary row is a system notice, so
+   *  the speech collector never sees it and "no reply" would otherwise read as a finished turn. */
+  const turnFailed = () => lastTurnFailed($messages.get())
 
   const consumePendingResponse = () => {
     const messages = $messages.get()
@@ -526,6 +530,7 @@ export function useComposerVoice({
     beginSpokenLine,
     onSubmit: submitLiveDelegation,
     pendingResponse: pendingTurnResponse,
+    turnFailed,
     seedHistory: seedLiveHistory
   })
 

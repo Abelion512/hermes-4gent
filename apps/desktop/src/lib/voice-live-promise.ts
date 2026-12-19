@@ -47,3 +47,38 @@ export function promisesWork(reply: string): boolean {
 
   return PROMISE_RE.test(text)
 }
+
+/** The persona hands the work to Hermes and reports its result; a line that says work is already
+ *  finished is only true when a result came back in this call. A turn that failed produces none,
+ *  so the claim is checked like a promise: the words are the only signal a live engine gives. */
+const CLAIM_MAX_WORDS = 24
+
+/** Not a claim: a question back ("Is it done?") or a plain negation ("It's not done yet"). */
+const NOT_A_CLAIM_RE = /\b(?:not|isn'?t|aren'?t|wasn'?t|won'?t|belum|nggak|tidak|gagal)\b/i
+
+const DONE_RE = new RegExp(
+  [
+    // "I've prepared three options", "I already sent it", "I just fixed that"
+    String.raw`\b(?:i'?ve|i have|i already|i just)\s+(?:\w+\s+){0,3}?(?:done|finished|completed|prepared|set ?up|created|written|drafted|saved|scheduled|booked|sent|added|fixed|updated|changed|switched|made|put)\b`,
+    // "It's done", "That's all done", "Everything is ready"
+    String.raw`\b(?:it'?s|it is|that'?s|that is|this is|everything'?s)\s+(?:all\s+|now\s+)?(?:done|finished|complete|completed|ready|set)\b`,
+    // "Done." / "All finished." as the whole line
+    String.raw`^(?:all\s+)?(?:done|finished|completed)[.!]?$`,
+    // Indonesian: "sudah selesai", "sudah saya siapkan", "tugasnya beres"
+    String.raw`\bsudah\s+(?:saya\s+|aku\s+)?(?:selesai|beres|siap|siapkan|menyiapkan|disiapkan|buat|dibuat|dikerjakan|diperbaiki|diubah|dipasang)\b`,
+    String.raw`\b(?:tugasnya|semuanya|semua)\s+(?:sudah\s+)?(?:selesai|beres)\b`
+  ].join('|'),
+  'i'
+)
+
+/** Does `reply` report work as already finished? ("Tugasnya sudah selesai, saya sudah menyiapkan
+ *  beberapa pilihan suara baru." — a completion claim with nothing behind it.) */
+export function claimsWorkDone(reply: string): boolean {
+  const text = reply.replace(/\s+/g, ' ').trim().replace(/[’‘]/g, "'")
+
+  if (!text || text.split(' ').length > CLAIM_MAX_WORDS || text.endsWith('?') || NOT_A_CLAIM_RE.test(text)) {
+    return false
+  }
+
+  return DONE_RE.test(text)
+}

@@ -94,6 +94,10 @@ export type ChatMessage = {
   resolvedError?: { error: string; surface?: ErrorSurface }
   branchGroupId?: string
   hidden?: boolean
+  /** Backend `display_kind` of the transcript row this message was hydrated from. A machine notice
+   *  keeps its kind here (`'failed_turn'`, `'content_refused'`, …): the row renders as a system
+   *  line, and voice paths read the kind to tell a failed turn from a finished one. */
+  displayKind?: SessionMessage['display_kind']
   /** Sealed mid-turn commentary (`message.interim`) — rendered without the
    *  action footer so only the turn's final reply carries copy/refresh, and
    *  the live view matches rehydration (which merges the turn into one bubble). */

@@ -527,7 +527,8 @@ class CLIVoiceRealtimeMixin:
         interrupted turn (steer) never completes the hand-off."""
         ctrl = getattr(self, "_voice_rt_ctrl", None)
         interrupted = bool(turn.result and turn.result.get("interrupted"))
-        if ctrl is not None and ctrl.on_turn_complete(turn.message, response, interrupted=interrupted):
+        failed = bool(turn.result and turn.result.get("failed"))
+        if ctrl is not None and ctrl.on_turn_complete(turn.message, response, interrupted=interrupted, failed=failed):
             return True
         return self._voice_realtime_supervisor_active()
 

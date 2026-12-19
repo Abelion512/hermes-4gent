@@ -8,7 +8,13 @@ import json
 
 import pytest
 
-from speech.voice.live_delegation import FULL_ANSWER_POINTER, SPOKEN_WORD_CAP, LiveDelegationController
+from speech.voice.live_delegation import (
+    FAILED_TASK_NOTE,
+    FAILED_TASK_SPEECH,
+    FULL_ANSWER_POINTER,
+    SPOKEN_WORD_CAP,
+    LiveDelegationController,
+)
 
 
 class _Session:
@@ -77,6 +83,18 @@ def test_ask_runs_a_turn_and_its_answer_is_spoken_verbatim(call):
     assert ctrl.on_turn_complete("list the files here", "There are **two** files: `a.txt` and b.md.")
     assert session.spoken == ["There are two files: a.txt and b.md."]
     assert session.notes and session.notes[-1].startswith("Status (do not read out): the task is finished")
+    assert not ctrl.consult_active
+
+
+def test_a_failed_turn_is_spoken_as_a_failure_never_as_done(call):
+    ctrl, session, runner, tool = call
+    tool("ask_hermes", "c1", request="siapkan beberapa pilihan suara baru")
+    assert runner.submitted == ["siapkan beberapa pilihan suara baru"]
+
+    # The turn ended as a failed turn: its text is not a result, and the voice must not call it done.
+    assert ctrl.on_turn_complete("siapkan beberapa pilihan suara baru", "This turn did not complete.", failed=True)
+    assert session.spoken == [FAILED_TASK_SPEECH]
+    assert session.notes == [FAILED_TASK_NOTE]
     assert not ctrl.consult_active
 
 

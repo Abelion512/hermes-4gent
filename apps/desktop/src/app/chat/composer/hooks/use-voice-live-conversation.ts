@@ -28,6 +28,7 @@ import { useComposerScope } from '../scope'
 import { createLiveMicFeed, type LiveMicFeed } from './live-mic-feed'
 import { LiveAskedCard } from './live-voice-asked-card'
 import { LiveVoiceCaptions } from './live-voice-captions'
+import { LiveClaimGuard } from './live-voice-claim-guard'
 import { LiveVoiceCorrections, type PendingVoiceResponse } from './live-voice-corrections'
 import { LiveFinishedNote } from './live-voice-finished-note'
 import { answeredByVoice, delegationPrompt, delegationTurn, requestKey } from './live-voice-prompt'
@@ -82,6 +83,9 @@ interface VoiceLiveConversationOptions {
   beginSpokenLine?: () => null | VoiceSpokenLineSink
   pendingResponse: () => PendingVoiceResponse | null
   consumePendingResponse: () => void
+  /** The turn that just settled closed as a failed turn (`display_kind: 'failed_turn'`): nothing it
+   *  produced is a result, so the voice hears that instead of "finished". */
+  turnFailed?: () => boolean
   /** Text turns to seed the live model with when the session opens. */
   seedHistory: () => LiveHistoryMessage[]
   /** How far the running turn has got (quiet progress for the voice). */
@@ -148,6 +152,7 @@ export function useVoiceLiveConversation({
   beginSpokenLine,
   pendingResponse,
   consumePendingResponse,
+  turnFailed,
   seedHistory,
   turnProgress,
   voicePrompts,
@@ -240,6 +245,10 @@ export function useVoiceLiveConversation({
   // The card asked aloud and the user's spoken answer to it.
   const [askedCard] = useState(() => new LiveAskedCard(() => latest.current.voicePrompts))
   const wasEnabledRef = useRef(enabled)
+  // The delegation a result (or part of one) reached the voice for: a completion claim is then the
+  // voice's own to make, and one without it is an invented result.
+  const resultForRef = useRef<null | string>(null)
+  const [claimGuard] = useState(() => new LiveClaimGuard())
   // The settled delegation's "finished" note, waiting for a quiet moment.
   const [finishedNote] = useState(
     () =>
@@ -554,6 +563,14 @@ export function useVoiceLiveConversation({
       onTranscript: whileCurrent(fragment => {
         if (fragment.speaker !== 'user') {
           spokenLines.voiceSaid(fragment)
+
+          // "Tugasnya sudah selesai" with no result behind it: say so once, so the claim is withdrawn.
+          const hasResult = delegationRef.current !== null && resultForRef.current === delegationRef.current
+          const claim = claimGuard.check(fragment.text, delegationRef.current, hasResult)
+
+          if (claim) {
+            session.think(delegationRef.current, claim)
+          }
 
           return
         }
@@ -916,7 +933,7 @@ export function useVoiceLiveConversation({
       // The voice may be asked how it is going before it says the answer: from now on it is done.
       if (final && doneNotedRef.current !== delegationId) {
         doneNotedRef.current = delegationId
-        session.think(delegationId, voiceFinishedNote(response.text, false))
+        session.think(delegationId, voiceFinishedNote(response.text, false, latest.current.turnFailed?.() === true))
       }
 
       // A long answer: its start is spoken, the rest stays in the chat (closed by wrapUp below).
@@ -929,6 +946,7 @@ export function useVoiceLiveConversation({
       const mayRelease = resultFlowingRef.current ? !floorRef.current.userTalking(now) : floorRef.current.free(now)
 
       if (unsaid.length > 0 && mayRelease) {
+        resultForRef.current = delegationId
         session.speak(delegationId, unsaid.join(' '))
         ledger.mark(unsaid)
         resultFlowingRef.current = true
@@ -982,7 +1000,7 @@ export function useVoiceLiveConversation({
       if (response) {
         if (driveReply(response, now, idleSettled)) {
           setDelegation(null)
-          finishedNote.schedule(session, delegationId, response.text)
+          finishedNote.schedule(session, delegationId, response.text, latest.current.turnFailed?.() === true)
           refreshStatus()
         }
 
@@ -992,11 +1010,13 @@ export function useVoiceLiveConversation({
       // The submit ack lags: give the turn time to be seen running before
       // reading "idle and no reply" as a finished turn.
       if (idleSettled && (turnObservedRef.current || now - submittedAtRef.current > SUBMIT_SETTLE_GRACE_MS)) {
-        // Turn settled without a speakable reply (tool-only, error, interrupted).
+        // Turn settled without a speakable reply (tool-only, error, interrupted). A failed turn
+        // says so: its boundary row is a system notice the speech collector never sees, so this is
+        // the only place the voice can learn the turn did not finish.
         setDelegation(null)
 
         if (ledger.empty) {
-          finishedNote.schedule(session, delegationId, null)
+          finishedNote.schedule(session, delegationId, null, latest.current.turnFailed?.() === true)
         }
 
         refreshStatus()

@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { type VoiceLiveHandlers, VoiceLiveSession } from './voice-live'
-import { promisesWork } from './voice-live-promise'
+import { claimsWorkDone, promisesWork } from './voice-live-promise'
 
 // GPT-Live sometimes says its hand-off line ("Sure, I'll check that.") and never opens the
 // delegation (live take a914m: no `session.delegation.created` for 150 s, the call sat silent).
@@ -372,5 +372,37 @@ describe('promisesWork', () => {
 
   it.each(ANSWERS)('reads %j as the voice answering itself', reply => {
     expect(promisesWork(reply)).toBe(false)
+  })
+})
+
+// Work reported as already finished. The voice can only know it from a result Hermes handed it in
+// this call, so a claim with nothing behind it is an invented result (live take, 19 Dec 2026).
+const CLAIMS = [
+  'Tugasnya sudah selesai, saya sudah menyiapkan beberapa pilihan suara baru untuk Anda.',
+  'Saya sudah siapkan beberapa pilihan suara baru.',
+  'Sudah selesai.',
+  "I've prepared three new voices for you.",
+  'I already sent it.',
+  "It's done.",
+  'That is all finished.',
+  'Done.'
+]
+
+const NOT_CLAIMS = [
+  'Is it done?',
+  "It's not done yet.",
+  'Belum selesai.',
+  "I'll prepare a few options for you.",
+  'Which voice would you like?',
+  'The task failed before producing a result.'
+]
+
+describe('claimsWorkDone', () => {
+  it.each(CLAIMS)('reads %j as a claim that work is finished', reply => {
+    expect(claimsWorkDone(reply)).toBe(true)
+  })
+
+  it.each(NOT_CLAIMS)('reads %j as no claim', reply => {
+    expect(claimsWorkDone(reply)).toBe(false)
   })
 })
