@@ -70,12 +70,14 @@ import {
 } from '@/store/updates/backend-apply-rules'
 import {
   discontinuedDismissKey,
+  GUI_SKEW_TOAST_SNOOZE_KEY,
   isGuiSkewToastSnoozed,
   isInstallMethodToastSnoozed,
   isSkewToastSnoozed,
   isUpdateToastSnoozed,
   snoozeGuiSkewToast,
   snoozeInstallMethodToast,
+  SKEW_TOAST_SNOOZE_KEY,
   snoozeSkewToast,
   snoozeUpdateToast
 } from '@/store/updates/toast-snooze'
