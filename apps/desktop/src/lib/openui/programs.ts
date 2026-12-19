@@ -121,7 +121,14 @@ export function statusLook(state: string): { icon: string; color: string } {
 export type WizardCard = { kind: 'wizard'; title: string; steps: string[] }
 export type ChoiceCard = { kind: 'choice'; title: string; options: string[]; multiple: boolean }
 export type StatusCard = { kind: 'status'; title: string; items: Array<{ label: string; state: string }> }
-export type TableCard = { kind: 'table'; title: string; columns: string[]; rows: string[][] }
+export type TableCard = {
+  kind: 'table'
+  title: string
+  columns: string[]
+  /** Columns the model sent beyond the card's width; named in a caption instead of vanishing. */
+  droppedColumns: string[]
+  rows: string[][]
+}
 export type CompareCard = {
   kind: 'compare'
   title: string
@@ -170,12 +177,15 @@ export type OpenUiCard =
   | InterviewCard
   | QuizCard
 
-/** `a;b;c` cells. A row keeps its cells; a short row is padded by the caller, never by dropping it. */
+/**
+ * `a;b;c` cells. A row keeps its cells; a short row is padded by the caller, never by dropping it.
+ *
+ * A model that separates cells with `|` — the grammar's separator between rows — wrote cells, not
+ * one long value, so a row with no `;` but a `|` is read as cells too. `|` inside a row has no other
+ * meaning: `rowsOf` already split the rows.
+ */
 const cellsOf = (row: string): string[] =>
-  row
-    .split(';')
-    .map(cell => cell.trim())
-    .slice(0, CARD_COLUMNS_MAX)
+  (row.includes(';') || !row.includes('|') ? row.split(';') : row.split('|')).map(cell => cell.trim())
 
 /** `label::explanation`, the interview's option form. */
 const optionOf = (raw: string): { label: string; description: string } => {
@@ -228,10 +238,13 @@ const readStatus: Reader = (attrs, title) => {
 }
 
 const readTable: Reader = (attrs, title) => {
-  const columns = rowsOf(attrs.columns, CARD_COLUMNS_MAX, 1)
+  const allColumns = rowsOf(attrs.columns, CARD_COLUMNS_MAX * 2, 1)
+  const columns = allColumns.slice(0, CARD_COLUMNS_MAX)
   const rows = rowsOf(attrs.rows, CARD_ROWS_MAX).map(cellsOf).filter(cells => cells.length > 0)
 
-  return columns.length && rows.length ? { columns, kind: 'table', rows, title } : null
+  return columns.length && rows.length
+    ? { columns, droppedColumns: allColumns.slice(CARD_COLUMNS_MAX), kind: 'table', rows, title }
+    : null
 }
 
 const readCompare: Reader = (attrs, title) => {
@@ -410,11 +423,18 @@ function statusLang(card: StatusCard): string {
 
 function tableLang(card: TableCard): string {
   const rows = card.rows.map(cells => `[${card.columns.map((_, index) => JSON.stringify(cells[index] ?? '')).join(', ')}]`)
+  const dropped = card.droppedColumns
+  // The card cannot draw a sixth column at a readable width, so it says what it left out instead of
+  // dropping it in silence.
+  const note = dropped.length
+    ? `note = Caption(${literal(`Kolom lain tidak ditampilkan: ${dropped.join(', ')}`)})`
+    : 'note = null'
 
   return program([
-    rootChildren(card.title, ['table']),
+    rootChildren(card.title, ['table', 'note']),
     ...heading(card.title),
-    `table = Table([${card.columns.map(column => JSON.stringify(column)).join(', ')}], [${rows.join(', ')}])`
+    `table = Table([${card.columns.map(column => JSON.stringify(column)).join(', ')}], [${rows.join(', ')}])`,
+    note
   ])
 }
 

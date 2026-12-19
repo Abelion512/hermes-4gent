@@ -129,6 +129,45 @@ describe('openui chat: the rows keep their order and their caps', () => {
   })
 })
 
+describe('openui chat: a table says what it cannot draw', () => {
+  it('names the columns past the card width instead of dropping them in silence', () => {
+    const lang =
+      openUiProgramFor({
+        columns: 'Siklus|ATH|Bottom|Turun (%)|Naik (%)|Catatan',
+        kind: 'table',
+        rows: '2017|19666|3215|-84|2100|puncak Desember',
+        title: 'Siklus BTC'
+      })?.lang ?? ''
+
+    // Five columns drawn, the sixth named in a caption — and the kept cells stay in their columns.
+    expect(literals(statement(lang, 'table'))).toContain('Naik (%)')
+    expect(literals(statement(lang, 'table'))).not.toContain('Catatan')
+    expect(statement(lang, 'note')).toContain('Catatan')
+    expect(literals(statement(lang, 'table'))).toContain('-84')
+  })
+
+  it('draws no caption when every column fits', () => {
+    const lang = openUiProgramFor(ATTRS.table)?.lang ?? ''
+
+    expect(statement(lang, 'note')).toBe('note = null')
+  })
+
+  it('reads a row whose cells are separated by the row separator as cells', () => {
+    const lang =
+      openUiProgramFor({
+        columns: 'Toko|Harga|Stok',
+        kind: 'table',
+        rows: 'Plaza IT|8.450.000|12|Era Blue|8.900.000|3',
+        title: 'Stok'
+      })?.lang ?? ''
+
+    // One row, three cells: '|' inside a row is a cell separator, not a new row.
+    expect(literals(statement(lang, 'table'))).toEqual(
+      expect.arrayContaining(['Toko', 'Harga', 'Stok', 'Plaza IT', '8.450.000', '12'])
+    )
+  })
+})
+
 describe('openui chat: a chart can carry a second series', () => {
   it('draws both series on the same labels, and names them', () => {
     const lang =
