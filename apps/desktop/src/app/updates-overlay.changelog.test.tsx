@@ -63,6 +63,32 @@ it('lists the real commits when the commit list loads', async () => {
   expect(screen.queryByText('No user-facing changes to list in this update')).toBeNull()
 })
 
+it('lists the newest commits even when the count could not be read', async () => {
+  // What the backend answers when the compare read failed but the commits feed answered:
+  // the count is unknown (-1), the rows are real. The dialog must show them, not a note.
+  const rows = [
+    { sha: 'a'.repeat(40), summary: 'fix: keep the changelog list on a failed compare', author: 'ada', at: 1 },
+    { sha: 'b'.repeat(40), summary: 'fix: name the row the user can read', author: 'ada', at: 2 },
+    { sha: 'c'.repeat(40), summary: 'fix: stop the placeholder from standing in', author: 'ada', at: 3 },
+    { sha: 'd'.repeat(40), summary: 'fix: show the changes while the count is unknown', author: 'ada', at: 4 },
+    { sha: 'e'.repeat(40), summary: 'feat: read the commits feed when the compare fails', author: 'ada', at: 5 }
+  ]
+  // The dialog drops the conventional-commit type and capitalizes the subject.
+  const title = (summary: string): string => {
+    const subject = summary.replace(/^[a-z]+(\([^)]*\))?!?:\s*/, '')
+    return subject.charAt(0).toUpperCase() + subject.slice(1)
+  }
+
+  await openWith({ behind: -1, commits: rows })
+
+  for (const row of rows) {
+    expect(screen.getByText(title(row.summary))).toBeTruthy()
+  }
+  expect(screen.queryByText('Could not load what changed in this update')).toBeNull()
+  expect(screen.queryByText('No user-facing changes to list in this update')).toBeNull()
+  expect(screen.queryByText(placeholder)).toBeNull()
+})
+
 it('says the list could not be loaded instead of pretending it is a changelog', async () => {
   // What the backend answers when it cannot count the commits: behind -1 and no rows.
   await openWith({ behind: -1 })

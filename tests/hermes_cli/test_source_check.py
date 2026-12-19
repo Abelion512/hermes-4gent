@@ -508,6 +508,39 @@ def test_malformed_optional_changelog_and_cache_do_not_hide_the_update(installat
                         f"/repos/fixture/fork/compare/{head}...{'a' * 40}"] * 2
 
 
+def test_a_failed_compare_still_lists_the_newest_commits(installation):
+    """The changelog request fails; the update check still answers with a list of changes.
+
+    The compare read is the one request that grows with the gap, and a checkout that sat unupdated
+    for weeks overflows it. The check used to answer "update available" with no commits at all, so
+    the overlay had nothing to show. The commits feed is one small page: the list survives.
+    """
+    from hermes_cli.source_check import check_for_updates
+    root, _linked, home, _base, head, responses, requests, _git = installation
+    target = "a" * 40
+    responses["/repos/fixture/fork/commits/main"] = (200, target)
+    responses[f"/repos/fixture/fork/compare/{head}...{target}"] = (500, {})
+    responses["/repos/fixture/fork/commits?sha=main&per_page=20"] = (200, [
+        {"sha": "c" * 40, "commit": {"message": "fix: the modal lists the changes\n\nbody",
+                                        "author": {"name": "A"},
+                                        "committer": {"date": "2026-12-19T04:00:00Z"}}},
+        {"sha": "d" * 40, "commit": {"message": "feat: a second row",
+                                        "author": {"name": "B"},
+                                        "committer": {"date": "2026-12-18T04:00:00Z"}}},
+    ])
+
+    status = check_for_updates(install_root=root, home=home)
+
+    assert status["behind"] == -1
+    assert status["behindReason"] == "compare-failed"
+    assert status["updateAvailable"] is True
+    assert [row["summary"] for row in status["commits"]] == [
+        "fix: the modal lists the changes", "feat: a second row"]
+    assert requests == ["/repos/fixture/fork/commits/main",
+                        f"/repos/fixture/fork/compare/{head}...{target}",
+                        "/repos/fixture/fork/commits?sha=main&per_page=20"]
+
+
 @pytest.mark.parametrize("repository,heals", [("NousResearch/hermes-agent", True), ("fixture/fork", False)])
 def test_official_ssh_healing_uses_public_https_without_retargeting_forks(installation, monkeypatch, repository, heals):
     from hermes_cli.source_check import check_for_updates
