@@ -29,11 +29,11 @@ the app draws them through `@openuidev/intelligent-ui-library` — the same pack
 and the same ported programs, as the gallery — instead of the baseline's own
 components:
 
-- `apps/desktop/src/plugins/aero/openui-chat.ts` reads a directive into the card's
+- `apps/desktop/src/openui/openui-chat.ts` reads a directive into the card's
   data and writes the OpenUI Lang program for it, one builder per kind. It is pure:
   no package import, so a build without the packages still compiles and the
   flag-off path never fetches them.
-- `apps/desktop/src/plugins/aero/openui-chat-surface.tsx` draws that program and
+- `apps/desktop/src/openui/openui-chat-surface.tsx` draws that program and
   keeps the baseline card as the fallback: a kind with no program, a chunk that
   fails, or a program the library rejects still shows the answer.
 - `apps/desktop/src/plugins/aero/plugin.ts` wires the `::ui` directive to it.
