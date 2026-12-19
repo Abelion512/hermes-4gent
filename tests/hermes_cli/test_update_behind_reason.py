@@ -57,7 +57,26 @@ def test_behind_carries_the_reason_when_it_cannot_count(monkeypatch):
     assert source_check._behind_count(_checkout(None), "b" * 40) == (-1, [], "repository-unresolved")
 
     monkeypatch.setattr(source_check, "_github_compare", lambda *a, **k: None)
+    monkeypatch.setattr(source_check, "_recent_commits", lambda *a, **k: [])
     assert source_check._behind_count(_checkout("Abelion512/hermes-4gent"), "b" * 40) == (-1, [], "compare-failed")
+
+
+def test_an_unreadable_compare_still_carries_the_newest_commits(monkeypatch):
+    """The count is unknown, but the overlay still gets a list: one feed page, newest first."""
+    monkeypatch.setattr(source_check, "_commit_is_local", lambda *a, **k: False)
+    monkeypatch.setattr(source_check, "_github_compare", lambda *a, **k: None)
+    seen = []
+
+    def feed(repository, branch, limit=source_check._RECENT_COMMITS_LIMIT):
+        seen.append((repository, branch, limit))
+        return [{"sha": "c" * 40, "summary": "fix: the modal lists the changes", "author": "A", "at": 0}]
+
+    monkeypatch.setattr(source_check, "_recent_commits", feed)
+    behind, commits, reason = source_check._behind_count(
+        _checkout("Abelion512/hermes-4gent"), "b" * 40, "main")
+    assert (behind, reason) == (-1, "compare-failed")
+    assert [row["summary"] for row in commits] == ["fix: the modal lists the changes"]
+    assert seen == [("Abelion512/hermes-4gent", "main", source_check._RECENT_COMMITS_LIMIT)]
 
     payload = {"ahead_by": 492, "commits": [{"sha": "c" * 40, "commit": {"message": "fix: x"}}]}
     monkeypatch.setattr(source_check, "_github_compare", lambda *a, **k: payload)
