@@ -307,7 +307,10 @@ jobs:
   drift:
     name: Alert-count drift
     needs: [detect, analyze-actions, analyze-javascript, analyze-python, analyze-cpp, analyze-csharp, analyze-rust, analyze-rust-windows, analyze-rust-macos]
-    if: ${{ !cancelled() && !inputs.canaries && needs.detect.outputs.scan_any == 'true' }}
+    # Push, scheduled and dispatched scans only. A pull request's analyses on the same ref
+    # can include one left by a cancelled run, whose empty upload reads as zero alerts, and
+    # comparing that with a real scan reports drift no change caused.
+    if: ${{ !cancelled() && !inputs.canaries && github.event_name != 'pull_request' && needs.detect.outputs.scan_any == 'true' }}
     runs-on: ubuntu-24.04  # fork: Blacksmith pool stalled 2026-12-08 (see codeql-scan.yml)
     timeout-minutes: 10
     permissions:
@@ -356,3 +359,4 @@ jobs:
             && 'The CodeQL scan failed' || 'The CodeQL scan reported alert-count drift') }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 scripts/ci/codeql_maintenance_issue.py --reason "$REASON" --run-url "$RUN_URL"
+
