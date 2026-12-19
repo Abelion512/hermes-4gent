@@ -2336,6 +2336,8 @@ export const zhOverrides = {
       loadFailed: '无法加载 agent 插件',
       toggleFailed: (name: string) => `无法切换 ${name}`,
       restartRequired: '需要重启',
+      folderIdWarning: (id: string, folder: string) =>
+        `文件夹“${folder}”导出的 ID 为“${id}”。开关设置按文件夹保存。`,
       restartRequiredTip: '重启 Hermes 后此插件才会生效。',
       restartRequiredToast: (name: string) => `${name} 已开启。重启 Hermes 后生效。`,
       restartRequiredBanner: (count: number, names: string) =>
@@ -4586,6 +4588,7 @@ export const zhOverrides = {
     terminalGatewayTooOldBody: '此网关上的 Hermes 版本太旧，不支持远程终端。请在那里更新 Hermes，然后打开新终端。',
     terminalGatewayUnresolvedBody: 'Desktop 未能加载已保存的网关，此终端暂时无法打开。加载完成后会自动打开。',
     terminalDisconnectedBody: '终端已断开。按 Enter 启动新的 shell；滚动记录会保留。',
+    terminalExitedBody: (status: string) => `Shell 已结束（${status}）。按 Enter 启动新的 shell；滚动记录会保留。`,
     addToChat: '添加到对话'
   },
 

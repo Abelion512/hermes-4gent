@@ -790,6 +790,7 @@ describe('a Webapp on a machine with saved gateway connections', () => {
       connectionKind: 'remote',
       connectionLabel: 'Mini'
     })
+    expect(roster.agents.find(agent => agent.connectionId === 'local')).toMatchObject({ connectionKind: 'local', connectionLabel: 'Hub' })
   })
 
   it('reaches only its own gateway where the host serves no saved connections', async () => {

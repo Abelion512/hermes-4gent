@@ -2299,6 +2299,8 @@ export const en: Translations = {
       loadFailed: 'Could not load agent plugins',
       toggleFailed: (name: string) => `Could not toggle ${name}`,
       restartRequired: 'Restart required',
+      folderIdWarning: (id: string, folder: string) =>
+        `Exports id "${id}" from folder "${folder}"; its on/off choice follows the folder.`,
       restartRequiredTip: 'Restart Hermes for this plugin to take effect.',
       restartRequiredToast: (name: string) => `${name} is on. Restart Hermes for it to take effect.`,
       restartRequiredBanner: (count: number, names: string) =>
@@ -4717,6 +4719,7 @@ export const en: Translations = {
     terminalGatewayTooOldBody: 'This gateway\'s Hermes is too old for remote terminals. Update Hermes there, then open a new terminal.',
     terminalGatewayUnresolvedBody: "Desktop couldn't load its saved gateways, so this terminal can't open yet. It opens once they load.",
     terminalDisconnectedBody: 'Terminal disconnected. Press Enter to start a new shell; scrollback is preserved.',
+    terminalExitedBody: (status: string) => `Shell ended (${status}). Press Enter to start a new shell; scrollback is preserved.`,
     terminalDropUploadFailed: name => `Could not upload ${name}`,
     terminalDropTooLargeTitle: 'Too large to upload',
     terminalDropTooLarge: (names, limit) => `Each file can be up to ${limit}. Not uploaded: ${names}`,

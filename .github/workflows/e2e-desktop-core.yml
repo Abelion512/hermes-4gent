@@ -216,7 +216,8 @@ jobs:
           NOUS_API_KEY: ''
           ANTHROPIC_API_KEY: ''
 
-      # The update-dialog specs write the dialog with its changelog; those PNGs are the proof a
+      # The update-dialog specs (update-changelog-shot, update-changelog-reopen,
+      # update-after-success) write the dialog with its changelog; those PNGs are the proof a
       # reviewer reads on the PR, so they upload on success too.
       - name: Upload the update-dialog screenshots
         if: always() && matrix.shard == 1

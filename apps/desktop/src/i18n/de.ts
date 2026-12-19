@@ -2744,6 +2744,8 @@ export const deOverrides = {
       loadFailed: 'Agent-Plugins konnten nicht geladen werden',
       toggleFailed: name => `${name} konnte nicht umgeschaltet werden`,
       restartRequired: 'Neustart erforderlich',
+      folderIdWarning: (id: string, folder: string) =>
+        `Der Ordner „${folder}“ exportiert die ID „${id}“. Die Ein/Aus-Einstellung gilt für den Ordner.`,
       restartRequiredTip: 'Starten Sie Hermes neu, damit dieses Plugin wirksam wird.',
       restartRequiredToast: (name: string) => `${name} ist aktiviert. Starten Sie Hermes neu, damit es wirksam wird.`,
       restartRequiredBanner: (count: number, names: string) =>
@@ -5190,6 +5192,7 @@ export const deOverrides = {
     terminalGatewayUnresolvedBody: 'Desktop konnte seine gespeicherten Gateways nicht laden, daher kann dieses Terminal noch nicht öffnen. Es öffnet sich, sobald sie geladen sind.',
     terminalDisconnectedBody:
       'Terminal getrennt. Drücke Enter, um eine neue Shell zu starten; der Verlauf bleibt erhalten.',
+    terminalExitedBody: (status: string) => `Shell beendet (${status}). Drücke Enter, um eine neue Shell zu starten; der Verlauf bleibt erhalten.`,
     addToChat: 'Zum Chat hinzufügen'
   },
   preview: {
