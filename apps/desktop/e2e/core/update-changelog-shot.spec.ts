@@ -56,6 +56,18 @@ async function stubUpdateCheck(page: Page): Promise<void> {
   await page.route('**/api/hermes/update/active-work*', route =>
     route.fulfill({ body: JSON.stringify({ active_work: [], count: 0 }), contentType: 'application/json', status: 200 })
   )
+  // The dialog's Update button starts the install; the sandbox must not run one.
+  await page.route(
+    url => url.pathname === '/api/hermes/update',
+    route =>
+      route.request().method() === 'POST'
+        ? route.fulfill({
+            body: JSON.stringify({ action_id: 'act-shot', name: 'hermes-update', ok: true, pid: 4242 }),
+            contentType: 'application/json',
+            status: 200
+          })
+        : route.continue()
+  )
 }
 
 test('the update dialog lists the newest commits when the compare failed', async () => {
@@ -85,18 +97,19 @@ test('the update dialog lists the newest commits when the compare failed', async
       await expect(composer(page)).toBeVisible({ timeout: 120_000 })
       await expect(page.locator('html')).toHaveAttribute('data-shell', 'portal', { timeout: 60_000 })
 
-      const bell = page.getByRole('button', { name: 'Notifications' })
-      await expect(bell).toBeVisible({ timeout: 30_000 })
-      await bell.click()
-
-      const tray = page.getByRole('dialog', { name: 'Notifications' })
-      await expect(tray.getByText('Update available')).toBeVisible({ timeout: 30_000 })
-      await tray.getByRole('button', { name: 'Update' }).click()
+      // Settings -> About carries the host's own Update button; it opens the dialog the
+      // notification tray opens, without depending on the tray's own layout.
+      await page.evaluate(() => {
+        window.location.hash = '#/settings?tab=about'
+      })
+      const hostUpdate = page.getByRole('button', { exact: true, name: 'Update' })
+      await expect(hostUpdate).toBeVisible({ timeout: 60_000 })
+      await hostUpdate.click()
 
       const dialog = page.getByRole('dialog')
-      // The title names the machine the update is for; the rows are the point of this shot.
-      await expect(dialog.getByText(/update available/i).first()).toBeVisible({ timeout: 30_000 })
+      // The rows are the point of this shot; the title only proves the dialog is the one.
       await expect(dialog.getByText('The card grammar is in the system prompt')).toBeVisible({ timeout: 30_000 })
+      await expect(dialog.getByText(/update available/i).first()).toBeVisible({ timeout: 30_000 })
       await expect(dialog.getByText('A transcript row always carries the reasoning field')).toBeVisible()
       await expect(dialog.getByText('A table names the columns it cannot draw')).toBeVisible()
       // The two empty states must not stand in for a list that exists.
