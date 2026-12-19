@@ -216,6 +216,18 @@ jobs:
           NOUS_API_KEY: ''
           ANTHROPIC_API_KEY: ''
 
+      # The update-dialog specs write the dialog with its changelog; those PNGs are the proof a
+      # reviewer reads on the PR, so they upload on success too.
+      - name: Upload the update-dialog screenshots
+        if: always() && matrix.shard == 1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: update-dialog-shots-${{ inputs.commit || github.sha }}
+          path: apps/desktop/test-results/core/shots
+          retention-days: 14
+          overwrite: true
+          if-no-files-found: ignore
+
       - name: Upload failure artifacts
         if: failure() || cancelled() || steps.run.outputs.flaky == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
