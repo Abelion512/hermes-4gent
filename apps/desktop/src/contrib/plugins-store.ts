@@ -24,6 +24,10 @@ export interface PluginRecord {
   status: PluginStatus
   /** One-liner from the plugin's own metadata (what it adds). */
   description?: string
+  /** Disk decision key, known before the module exports its runtime id. */
+  folder?: string
+  /** Grant lookup for a provisional row (last known export or legacy folder name), not an id claim. */
+  grantId?: null | string
   /** Sensitive doors the plugin declared (`HermesPlugin.capabilities`). */
   capabilities?: string[]
   /** Load/registration failure message (status 'error'). */
@@ -121,7 +125,7 @@ export const $bundledPluginDecisions = persistentAtom<Record<string, boolean>>(
 export function pluginActive(id: string, defaultEnabled = true): boolean {
   const decisions = $pluginDecisions.get()
 
-  return id in decisions ? decisions[id] : defaultEnabled
+  return Object.hasOwn(decisions, id) ? decisions[id] : defaultEnabled
 }
 
 /** A BUNDLED plugin's switch: the machine-wide choice first (the desktop app and its Webapp answer
@@ -129,7 +133,7 @@ export function pluginActive(id: string, defaultEnabled = true): boolean {
 export function bundledPluginActive(id: string, defaultEnabled = true): boolean {
   const shared = $bundledPluginDecisions.get()
 
-  return id in shared ? shared[id] : pluginActive(id, defaultEnabled)
+  return Object.hasOwn(shared, id) ? shared[id] : pluginActive(id, defaultEnabled)
 }
 
 /** The single decision view SDK readers see: a bundled plugin answers with the machine's switch
@@ -181,7 +185,35 @@ function saveBundledDecision(id: string, enabled: boolean) {
   $pluginDecisions.set({ ...$pluginDecisions.get(), [id]: enabled })
 }
 
+// Inert folders cannot be imported to reconstruct the id that owns their grants after restart.
+export function diskGrantId(file: string, update?: null | string): null | string {
+  const key = `hermes.desktop.pluginGrantId.v1:${file}`
+
+  if (update === undefined) {
+    return readKey(key)
+  }
+
+  // Through the persistence choke point like every other stored choice; a null write removes it.
+  writeKey(key, update)
+
+  return update ?? null
+}
+
 export const $pluginRecords = atom<Record<string, PluginRecord>>({})
+
+/** A cached export is for revocation, never a claim on a different plugin's grants. */
+export function pluginGrantId(row?: null | Pick<PluginRecord, 'grantId' | 'id'>): null | string {
+  if (!row || row.grantId === null) {
+    return null
+  }
+  if (row.grantId === undefined) {
+    return row.id
+  }
+
+  const owner = $pluginRecords.get()[row.grantId]
+
+  return owner && owner.id !== row.id && owner.grantId === undefined ? null : row.grantId
+}
 
 /** Loader-owned lifecycle controls for a plugin (activate/deactivate). */
 interface PluginHandle {
@@ -197,6 +229,15 @@ const handles = new Map<string, PluginHandle>()
 
 /** Publish/refresh a plugin's record + its activate/deactivate handles. */
 export function publishPlugin(record: PluginRecord, handle?: PluginHandle): void {
+  // A file has one row even when an enable replaces a provisional key with an exported id.
+  if (record.file && $pluginRecords.get()[record.id]?.file !== record.file) {
+    const prior = Object.values($pluginRecords.get()).find(row => row.file === record.file)
+
+    if (prior) {
+      dropPlugin(prior.id)
+    }
+  }
+
   $pluginRecords.set({ ...$pluginRecords.get(), [record.id]: record })
 
   if (handle) {
@@ -258,11 +299,12 @@ async function enableDesktopPlugins(matches: (record: PluginRecord) => boolean, 
   const decisions = $pluginDecisions.get()
 
   for (const record of Object.values($pluginRecords.get())) {
-    if (!matches(record) || record.status !== 'disabled') {
+    // An error row is retried: its toggle loads the file as it is now.
+    if (!matches(record) || record.status === 'loaded') {
       continue
     }
 
-    if (!keepUserChoice || !(record.id in decisions)) {
+    if (!keepUserChoice || !Object.hasOwn(decisions, record.folder ?? record.id)) {
       await setPluginEnabled(record.id, true)
     }
   }
@@ -276,7 +318,10 @@ export async function setPluginEnabled(id: string, enabled: boolean): Promise<vo
   if (bundled) {
     saveBundledDecision(id, enabled)
   } else {
-    $pluginDecisions.set({ ...$pluginDecisions.get(), [id]: enabled })
+    // A disk plugin is decided by its folder: that key survives a restart the module id may not.
+    const key = $pluginRecords.get()[id]?.folder ?? id
+
+    $pluginDecisions.set({ ...$pluginDecisions.get(), [key]: enabled })
   }
 
   const handle = handles.get(id)
