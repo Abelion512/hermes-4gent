@@ -83,6 +83,11 @@ async function stubUpdateCheck(page: Page, answer: (call: number) => unknown): P
 
     return route.fulfill({ body: JSON.stringify(answer(calls)), contentType: 'application/json', status: 200 })
   })
+  // The dialog's other source is public GitHub: release notes or merged PR titles. Left live, a
+  // reachable GitHub replaces the stubbed rows and the assertions below would test the network.
+  await page.route('https://api.github.com/**', route =>
+    route.fulfill({ body: '[]', contentType: 'application/json', status: 200 })
+  )
   await page.route('**/api/hermes/update/active-work*', route =>
     route.fulfill({ body: JSON.stringify({ active_work: [], count: 0 }), contentType: 'application/json', status: 200 })
   )
