@@ -422,8 +422,8 @@ def test_session_activate_returns_inflight_stream_before_completion(monkeypatch)
         assert completed["result"].get("inflight") is None
         assert completed["result"]["turn_started_at"] is None
         assert completed["result"]["messages"] == [
-            {"role": "user", "text": "write a long answer"},
-            {"role": "assistant", "text": "partial answer complete"},
+            {"role": "user", "text": "write a long answer", "reasoning": ""},
+            {"role": "assistant", "text": "partial answer complete", "reasoning": ""},
         ]
     finally:
         release.set()
@@ -500,8 +500,8 @@ def test_session_activate_switches_live_session_without_closing_siblings(monkeyp
         assert resp["result"]["status"] == "working"
         assert resp["result"]["info"] == {"model": "model-b"}
         assert resp["result"]["messages"] == [
-            {"role": "user", "text": "new prompt"},
-            {"role": "assistant", "text": "new answer"},
+            {"role": "user", "text": "new prompt", "reasoning": ""},
+            {"role": "assistant", "text": "new answer", "reasoning": ""},
         ]
     finally:
         server._sessions.pop("sid-a", None)
