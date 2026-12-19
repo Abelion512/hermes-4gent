@@ -6,9 +6,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
-  INTELLIGENT_UI_FLAG_KEY,
   INTELLIGENT_UI_MODE_KEY,
-  intelligentUiEnabled,
   intelligentUiLangForChoice,
   intelligentUiMode
 } from './intelligent-ui-surface'
@@ -53,28 +51,6 @@ describe('intelligentUiLangForChoice', () => {
     expect(lang).toContain('"Dia bilang \\"ya\\""')
     expect(lang).toContain('"baris\\nkedua"')
     expect(lang.split('\n').filter(line => /^o\d+ = Pressable/.test(line))).toHaveLength(2)
-  })
-})
-
-describe('intelligentUiEnabled', () => {
-  it('draws the chat layer when nothing is stored', () => {
-    store({})
-
-    expect(intelligentUiEnabled()).toBe(true)
-  })
-
-  it('stops on the kill switch', () => {
-    store({ [INTELLIGENT_UI_FLAG_KEY]: '0' })
-    expect(intelligentUiEnabled()).toBe(false)
-
-    store({ [INTELLIGENT_UI_FLAG_KEY]: 'false' })
-    expect(intelligentUiEnabled()).toBe(false)
-  })
-
-  it('stays on for a value it does not know', () => {
-    store({ [INTELLIGENT_UI_FLAG_KEY]: 'intelligent-ui' })
-
-    expect(intelligentUiEnabled()).toBe(true)
   })
 })
 

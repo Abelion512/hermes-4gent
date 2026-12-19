@@ -12,6 +12,7 @@
 | #134 - same change on an older branch | closed | that branch carried 104 files of merged upstream history; content moved to #145 and the branch was left in place |
 | #42 - `.github/AGENTS.md` lessons | blocked | repo ruleset: "Code scanning is still expecting 2 results from CodeQL for df90e36 or dfaf1eb". Nothing in the code causes it, and the ruleset is not to be worked around |
 | Fork sync against upstream `main` | waiting on upstream | see "Fork sync: reconcile first" in `AGENTS.md` |
+| OpenUI draws the chat's `::ui` cards | in review | `openui-chat.ts` writes the program per kind, `openui-chat-surface.tsx` draws it with the baseline as fallback, `plugin.ts` wires the directive; one switch, `hermes.aero.openui`. Proof: `e2e/core/openui-chat.spec.ts` (before/after pictures + card counts) in the `aero-cards-e2e` lane. Desktop and the live tab are untouched. |
 
 ## Decisions
 

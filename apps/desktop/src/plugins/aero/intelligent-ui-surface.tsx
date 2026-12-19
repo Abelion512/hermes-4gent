@@ -16,28 +16,14 @@ import { Component, type ComponentType, createElement, type ReactNode, useEffect
 import { toolPrograms } from './intelligent-ui-gallery-programs'
 
 /**
- * The switch. The chat answer layer draws through this library by default; the
- * key is a kill switch, not an opt-in: `localStorage['hermes.aero.openui.library']
- * = '0'` (or `VITE_AERO_INTELLIGENT_UI=0`) stops it in a running app without a
- * rebuild. Any other value, including an unreadable store, leaves it on.
+ * Whether the library is used at all is not this module's question: the one
+ * switch is `openuiEnabled()` (`openui-surface.tsx`), and it covers the chat
+ * cards, the `::openui` choice and the gallery together. What is left here is
+ * the look the library is asked for.
  */
-export const INTELLIGENT_UI_FLAG_KEY = 'hermes.aero.openui.library'
 
 /** Which colour scheme the library's ThemeProvider is given. */
 export const INTELLIGENT_UI_MODE_KEY = 'hermes.aero.openui.mode'
-
-export function intelligentUiEnabled(): boolean {
-  try {
-    const stored = globalThis.localStorage?.getItem(INTELLIGENT_UI_FLAG_KEY)
-    if (stored === '0' || stored === 'false') {
-      return false
-    }
-  } catch {
-    // Blocked storage is not a request to stop drawing the chat layer.
-  }
-
-  return import.meta.env?.VITE_AERO_INTELLIGENT_UI !== '0'
-}
 
 /**
  * The mode the library is asked for. Default `dark`, because the app opens in a
@@ -135,29 +121,45 @@ export function intelligentUiLangForChoice(choice: {
  *  through `Renderer`'s `onError`, and the report needs a name for each one. */
 type GalleryParts = {
   Renderer: ComponentType<Record<string, unknown>>
+  ThemeProvider: ComponentType<Record<string, unknown>>
   library: unknown
   onAction: (event: never) => void
+  theme: Record<string, string>
 }
 
 let parts: Promise<GalleryParts> | null = null
 
+/**
+ * The pieces a caller needs to draw one program: the renderer, the extended
+ * library, the action runner, and the theme wrapper.
+ *
+ * `ThemeProvider` is part of the bundle on purpose. Drawn without it the
+ * library's components fall back to their light palette while the text inherits
+ * the app's dark one, which is a card of pale grey words on a white panel — the
+ * first chat cards did exactly that. The wrapper carries the font the demo
+ * draws in and nothing else: colours, radii and spacing stay the library's own.
+ */
 export function loadGalleryParts() {
   parts ??= (async () => {
-    const [{ Renderer }, { library }, { extendIntelligentUiLibrary, runLibraryAction }] = await Promise.all([
-      import('@openuidev/react-lang'),
-      import('@openuidev/intelligent-ui-library'),
-      import('./intelligent-ui-extensions'),
-      import('./intelligent-ui-font.css'),
-      import('./intelligent-ui-extensions.css')
-    ])
+    const [{ Renderer }, { ThemeProvider, library }, { extendIntelligentUiLibrary, runLibraryAction }] =
+      await Promise.all([
+        import('@openuidev/react-lang'),
+        import('@openuidev/intelligent-ui-library'),
+        import('./intelligent-ui-extensions'),
+        import('./intelligent-ui-font.css'),
+        import('./intelligent-ui-extensions.css')
+      ])
     const extended = extendIntelligentUiLibrary(library as unknown as { extend: (input: unknown) => unknown })
+    const theme = { intelligentFont: INTELLIGENT_UI_FONT }
 
     return {
       Renderer: Renderer as unknown as ComponentType<Record<string, unknown>>,
+      ThemeProvider: ThemeProvider as unknown as ComponentType<Record<string, unknown>>,
       library: extended,
       onAction: (event: never) => {
         void runLibraryAction(event)
-      }
+      },
+      theme
     }
   })()
 

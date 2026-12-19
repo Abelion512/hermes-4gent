@@ -60,7 +60,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p "$AERO_E2E_OUT"
-          pnpm exec playwright test --config e2e/core/playwright.config.ts aero-cards.spec.ts openui-surface.spec.ts intelligent-ui.spec.ts intelligent-ui-stress.spec.ts intelligent-ui-gallery.spec.ts 2>&1 | tee "$AERO_E2E_OUT/e2e-log.txt"
+          pnpm exec playwright test --config e2e/core/playwright.config.ts aero-cards.spec.ts openui-surface.spec.ts openui-chat.spec.ts intelligent-ui.spec.ts intelligent-ui-stress.spec.ts intelligent-ui-gallery.spec.ts openui-phone.spec.ts appearance-artwork-switch.spec.ts 2>&1 | tee "$AERO_E2E_OUT/e2e-log.txt"
 
       - name: Run the chat layer's unit tests
         if: always()
@@ -69,7 +69,7 @@ jobs:
           out="${{ runner.temp }}/aero-cards"
           mkdir -p "$out"
           set -o pipefail
-          pnpm exec vitest run src/plugins/aero/intelligent-ui-surface.test.ts --reporter=verbose 2>&1 | tee "$out/intelligent-ui-tests.txt"
+          pnpm exec vitest run src/plugins/aero/intelligent-ui-surface.test.ts src/plugins/aero/openui-chat.test.ts --reporter=verbose 2>&1 | tee "$out/intelligent-ui-tests.txt"
 
       - name: Turn the recordings into clips
         if: always()

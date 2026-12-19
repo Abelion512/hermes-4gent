@@ -150,7 +150,10 @@ def test_nested_reusable_workflow_job_names_match_budgets(tmp_path):
                 "name": "Release / Full CI pipeline / Python tests / Run tests (1/6)",
                 "workflow_name": "Stable Release",
                 "conclusion": "success",
-                "duration_s": 450.0,
+                # Over the Run tests budget (2600 s on the GitHub-hosted runner the lane runs
+                # on), which is what makes this fixture a breach: the numbers only have to be
+                # above or below the configured ceiling, not realistic.
+                "duration_s": 2700.0,
             },
             {
                 "name": "Full CI pipeline / Repository guards / Repository guards",
