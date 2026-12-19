@@ -63,15 +63,18 @@ test('every OpenUI kind fits a phone', async ({}, testInfo) => {
         // card only has a real body once it is on screen.
         // Did the answer itself arrive? That separates "the card never drew" from "the turn never
         // came back", and it is the only way to read a red lane without the screenshots.
+        // `isVisible()` answers about right now, so both checks wait explicitly: an answer that
+        // has not come back yet is not a card that failed to draw.
         const answered = await page
           .getByText('Ini kartunya.')
           .last()
-          .isVisible({ timeout: 45_000 })
+          .waitFor({ state: 'visible', timeout: 45_000 })
+          .then(() => true)
           .catch(() => false)
         const drawn = page.locator(`[data-openui-kind="${card.kind}"][data-openui="card"]`).last()
         const onScreen = await drawn
-          .scrollIntoViewIfNeeded({ timeout: 20_000 })
-          .then(() => drawn.isVisible().catch(() => false))
+          .waitFor({ state: 'visible', timeout: 45_000 })
+          .then(() => drawn.scrollIntoViewIfNeeded({ timeout: 20_000 }).then(() => true))
           .catch(() => false)
 
         if (!onScreen) {

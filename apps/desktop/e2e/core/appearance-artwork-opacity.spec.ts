@@ -37,12 +37,25 @@ test('the Appearance artwork row paints a picture, dims it, and turns it off', a
       for (let attempt = 0; attempt < 5; attempt += 1) {
         await page.evaluate(() => (window.location.hash = '#/settings?tab=config:appearance'))
 
-        if (await strength.isVisible({ timeout: 15_000 }).catch(() => false)) {
+        if (
+          await strength
+            .waitFor({ state: 'visible', timeout: 15_000 })
+            .then(() => true)
+            .catch(() => false)
+        ) {
           return
         }
       }
 
       await expect(strength, 'the Appearance artwork row answered').toBeVisible({ timeout: 15_000 })
+    }
+
+    // Back to the chat without the launch link: that link is one-use, so `goBack()` re-requests a
+    // spent ticket and the app never mounts. A hash change keeps the renderer alive and opens the
+    // chat surface the artwork sits behind.
+    const backToChat = async () => {
+      await page.evaluate(() => (window.location.hash = '#/'))
+      await expect(composer(page)).toBeVisible({ timeout: 120_000 })
     }
 
     // A range input ignores fill(); React listens on the native setter, so drive it that way.
@@ -68,8 +81,7 @@ test('the Appearance artwork row paints a picture, dims it, and turns it off', a
       await page.screenshot({ path: join(out, '2-artwork-dimmed.png'), fullPage: true })
       await page.screenshot({ path: join(out, '3-paper-artwork-on.png'), fullPage: true })
 
-      await page.goBack()
-      await expect(composer(page)).toBeVisible({ timeout: 120_000 })
+      await backToChat()
       await send(page, `${marker} halo`)
       await expect(page.getByText('Baik, ini jawabannya.').last()).toBeVisible({ timeout: 120_000 })
       await page.screenshot({ path: join(out, '4-paper-chat-artwork.png'), fullPage: true })
@@ -80,8 +92,7 @@ test('the Appearance artwork row paints a picture, dims it, and turns it off', a
       await expect(strength).toBeDisabled({ timeout: 30_000 })
       await page.screenshot({ path: join(out, '5-paper-artwork-off.png'), fullPage: true })
 
-      await page.goBack()
-      await expect(composer(page)).toBeVisible({ timeout: 120_000 })
+      await backToChat()
       await page.screenshot({ path: join(out, '6-paper-chat-no-artwork.png'), fullPage: true })
     } finally {
       await context.close()
