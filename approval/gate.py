@@ -1685,24 +1685,31 @@ def _unattended_code_decision(ctx: _Unattended, pattern_key: str, description: s
     return _approved()
 
 
-def _whole_script_decision(gate: _GateSpec, pattern_key: str, description: str, code: str, smart: bool, *,
+def _whole_script_decision(gate: _GateSpec, pattern_key: str, description: str,
+                           code: str | Callable[[], str], smart: bool, *,
                            approval_callback, is_cli: bool, is_gateway: bool, is_ask: bool) -> dict:
-    """One-shot approval of a whole script; *pattern_key* is also the tool name shown."""
+    """One-shot approval of a whole script; *pattern_key* is also the tool name shown. ``code`` may be a
+    callable that builds the text to assess and show (browser_exec's code plus the workspace files its harness
+    loads): it is built only where someone is asked, never under an earlier grant, and may raise to refuse the
+    call (#157913)."""
     session_key = get_current_session_key()
     # Without this, "Approve session" / "Always" choices are stored but never
     # consulted, so every call re-prompts (#39275).
     if is_approved(session_key, pattern_key):
         return _approved()
 
+    # Built only past the grant check: a configured decision that reviews nothing must not read the workspace.
+    script = code if isinstance(code, str) else code()
+
     # Smart mode: an APPROVE only suppresses the redundant whole-script prompt; the per-call terminal() guards still
     # run independently. The gateway renders the pending payload to Discord/Slack, so the script body is redacted for
     # display; the raw code is what gets assessed and run.
     return _human_decision(
-        gate, command=f"{pattern_key} <<'PY'\n{code}\nPY", description=description, pattern_key=pattern_key,
+        gate, command=f"{pattern_key} <<'PY'\n{script}\nPY", description=description, pattern_key=pattern_key,
         pattern_keys=[pattern_key], session_key=session_key,
         approval_callback=approval_callback, is_cli=is_cli, is_gateway=is_gateway, is_ask=is_ask,
         smart=smart,
-        pending_body=lambda: f"**Code:**\n```python\n{redact_approval_display(code)}\n```",
+        pending_body=lambda: f"**Code:**\n```python\n{redact_approval_display(script)}\n```",
     )
 
 
@@ -1771,7 +1778,7 @@ def check_browser_exec_guard(script: Callable[[], str]) -> dict:
     if (not is_gateway and not is_ask) or _is_local_viewer_turn():
         return _approved()
     return _whole_script_decision(
-        _BROWSER_EXEC_GATE, "browser_exec", _BROWSER_EXEC_DESCRIPTION, script(), approval_mode == "smart",
+        _BROWSER_EXEC_GATE, "browser_exec", _BROWSER_EXEC_DESCRIPTION, script, approval_mode == "smart",
         approval_callback=approval_callback, is_cli=is_cli, is_gateway=is_gateway, is_ask=is_ask)
 
 
