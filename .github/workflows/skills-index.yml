@@ -5,11 +5,9 @@ on:
     # Run twice daily: 6 AM and 6 PM UTC
     - cron: "0 6,18 * * *"
   workflow_dispatch: # Manual trigger
-  push:
-    branches: [main]
-    paths:
-      - "scripts/build_skills_index.py"
-      - ".github/workflows/skills-index.yml"
+  # No push trigger: build-index is gated to the upstream repository
+  # (`github.repository == 'NousResearch/hermes-agent'`), so a merge here only
+  # ever produced a skipped check. The twice-daily schedule still builds.
 
 permissions:
   contents: read
