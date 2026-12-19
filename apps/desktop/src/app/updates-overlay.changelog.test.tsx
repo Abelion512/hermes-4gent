@@ -55,7 +55,7 @@ async function openWith(status: Partial<DesktopUpdateStatus>): Promise<void> {
 const placeholder = 'Improvements and fixes'
 
 it('lists the real commits when the commit list loads', async () => {
-  await openWith({ commits: [{ sha: 'a'.repeat(40), summary: 'feat: add the changelog' }] })
+  await openWith({ commits: [{ sha: 'a'.repeat(40), summary: 'feat: add the changelog', author: 'ada', at: 1734566400000 }] })
 
   expect(screen.getByText('Add the changelog')).toBeTruthy()
   expect(screen.queryByText(placeholder)).toBeNull()
@@ -73,7 +73,7 @@ it('says the list could not be loaded instead of pretending it is a changelog', 
 })
 
 it('says nothing is listable when every commit is filtered out', async () => {
-  await openWith({ behind: 1, commits: [{ sha: 'b'.repeat(40), summary: 'chore: bump deps' }] })
+  await openWith({ behind: 1, commits: [{ sha: 'b'.repeat(40), summary: 'chore: bump deps', author: 'ada', at: 1734566400000 }] })
 
   expect(screen.getByText('No user-facing changes to list in this update')).toBeTruthy()
   expect(screen.queryByText(placeholder)).toBeNull()
