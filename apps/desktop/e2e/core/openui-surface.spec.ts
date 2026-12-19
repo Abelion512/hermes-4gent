@@ -456,11 +456,15 @@ test('the two selected-marker looks, in every skin the owner asked for', async (
           // mounted at the moment, so a card caught mid-re-render failed the whole spec on a
           // build that was fine. Poll until two consecutive readings agree and keep that
           // one: only a card that has stopped moving has numbers worth recording.
-          const settleDeadline = Date.now() + 120_000
+          const settleDeadline = Date.now() + 20_000
           let numbers: Awaited<ReturnType<typeof measure>> = null
           let previousReading: string | null = null
+          let scrolled = false
           while (Date.now() < settleDeadline) {
-            await picked.scrollIntoViewIfNeeded().catch(() => undefined)
+            if (!scrolled) {
+              await picked.scrollIntoViewIfNeeded().catch(() => undefined)
+              scrolled = true
+            }
             const reading = await measure()
             if (reading) {
               const stamp = JSON.stringify(reading)
@@ -471,6 +475,8 @@ test('the two selected-marker looks, in every skin the owner asked for', async (
               previousReading = stamp
             } else {
               previousReading = null
+              // A card that is gone was probably scrolled away with it.
+              scrolled = false
             }
             await page.waitForTimeout(250)
           }
