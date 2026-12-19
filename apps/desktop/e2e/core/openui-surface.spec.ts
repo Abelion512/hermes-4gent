@@ -127,7 +127,7 @@ test('the openui path draws its card in the running app', async ({}, testInfo) =
         .poll(
           async () =>
             picked.evaluate(el => {
-              const label = el.querySelector('.openui-option-card__title') as HTMLElement | null
+              const label = el.querySelector('.openui-option-card__title, .openui-option-cards-title') as HTMLElement | null
               return label ? getComputedStyle(label).fontWeight : ''
             }),
           { message: 'the chosen label settles on its weight', timeout: 10_000 }
@@ -147,7 +147,7 @@ test('the openui path draws its card in the running app', async ({}, testInfo) =
         const surfaceEl = [...document.querySelectorAll('[data-aero-openui="surface"]')].at(-1) as HTMLElement
         const rows = [...surfaceEl.querySelectorAll('.openui-option-card')] as HTMLElement[]
         const read = (row: HTMLElement | undefined) => {
-          const label = row?.querySelector('.openui-option-card__title') as HTMLElement | null
+          const label = row?.querySelector('.openui-option-card__title, .openui-option-cards-title') as HTMLElement | null
           if (!label) {
             return null
           }
@@ -239,7 +239,7 @@ test('the openui path draws its card in the running app', async ({}, testInfo) =
                 | HTMLElement
                 | undefined
               const picked = surfaceEl?.querySelector('.openui-option-card--selected') as HTMLElement | null
-              const label = picked?.querySelector('.openui-option-card__title') as HTMLElement | null
+              const label = picked?.querySelector('.openui-option-card__title, .openui-option-cards-title') as HTMLElement | null
               return label ? getComputedStyle(label).fontWeight : ''
             }),
           { message: 'the phone pick settles on the chosen weight', timeout: 15_000 }
@@ -294,50 +294,77 @@ test('the two selected-marker looks, in every skin the owner asked for', async (
     const table: string[] = []
 
     for (const variant of VARIANTS) {
-      for (const shot of SHOTS) {
-        const context = await browser.newContext({
-          colorScheme: 'dark',
-          viewport: shot.viewport === 'desktop' ? { width: 1440, height: 900 } : { width: 390, height: 844 }
-        })
-        await context.addInitScript(
-          ([key, value]) => window.localStorage.setItem(key!, value!),
-          [STYLE_KEY, variant.style] as [string, string]
-        )
-        const page = await context.newPage()
+      // One app launch for the three skins. A context per skin meant three Chromium
+      // launches and three Webapp boots for pictures that differ only in tokens, and on
+      // a loaded 4 vCPU runner those launches alone outlasted this test's budget. The
+      // skin still comes from the gateway's own /skin command, and the viewport is
+      // switched the way a person resizes the window.
+      const context = await browser.newContext({ colorScheme: 'dark', viewport: { width: 1440, height: 900 } })
+      await context.addInitScript(
+        ([key, value]) => window.localStorage.setItem(key!, value!),
+        [STYLE_KEY, variant.style] as [string, string]
+      )
+      const page = await context.newPage()
 
-        try {
-          await page.goto(webappLaunchLink(sandbox))
-          await expect(composer(page)).toBeVisible({ timeout: 120_000 })
+      try {
+        await page.goto(webappLaunchLink(sandbox))
+        await expect(composer(page)).toBeVisible({ timeout: 120_000 })
+
+        for (const shot of SHOTS) {
+          // Per-phase clock. This test sits at its 900 s ceiling, and the only way to tell a
+          // slow launch from a wait that never comes true is to print how long each phase took
+          // and what it waited for. The lane log keeps these lines next to the failure.
+          let phase = Date.now()
+          const mark = (label: string) => {
+            const now = Date.now()
+            console.log(`AERO PHASE ${shot.skin}/${shot.viewport} ${label} ${now - phase}ms`)
+            phase = now
+          }
+
+          await page.setViewportSize(
+            shot.viewport === 'desktop' ? { width: 1440, height: 900 } : { width: 390, height: 844 }
+          )
+          mark('viewport')
 
           // The Webapp takes its skin from the gateway, so it is switched the way a
           // person switches it: the app's own /skin command.
           await send(page, `/skin ${shot.skin}`)
+          mark('skin-command')
           await page.waitForTimeout(2000)
+          mark('skin-wait')
 
           await send(page, `${MARKER} tampilkan kartu`)
+          mark('marker-sent')
 
           const surface = page.locator('[data-aero-openui="surface"]').last()
           await expect(surface, `the surface rendered for ${variant.label}`).toBeVisible({ timeout: 120_000 })
+          mark('surface-visible')
 
           const options = surface.locator('.openui-option-card')
           await expect(options.first(), `the options drew for ${variant.label}`).toBeVisible({ timeout: 120_000 })
+          mark('options-visible')
           await expect(options, `one card per option for ${variant.label}`).toHaveCount(OPTIONS)
+          mark('option-count')
 
           // The card re-renders when the pick lands, so the click is retried against a
           // freshly resolved row: a handle from a moment ago can already be gone.
           await expect
             .poll(
               async () => {
-                const row = page.locator('[data-aero-openui="surface"] .openui-option-card').first()
+                // Scoped to this shot's surface: the transcript keeps the cards of the
+                // earlier skins, and the first row in the document belongs to one of them.
+                const row = surface.locator('.openui-option-card').first()
                 await row.click({ timeout: 15_000 }).catch(() => {})
-                return page.locator('[data-aero-openui="surface"] .openui-option-card--selected').count()
+                return surface.locator('.openui-option-card--selected').count()
               },
               { message: `the pick registered for ${variant.label}`, timeout: 60_000 }
             )
             .toBeGreaterThan(0)
+          mark('pick-registered')
 
-          const picked = page.locator('[data-aero-openui="surface"] .openui-option-card--selected').last()
+          const picked = surface.locator('.openui-option-card--selected').last()
           await expect(picked).toBeVisible({ timeout: 30_000 })
+          mark('picked-visible')
 
           // C marks a pick with weight and ink, so what settles is the label's weight:
           // there is no fill to wait for.
@@ -345,12 +372,18 @@ test('the two selected-marker looks, in every skin the owner asked for', async (
             .poll(
               async () =>
                 picked.evaluate(el => {
-                  const label = el.querySelector('.openui-option-card__title') as HTMLElement | null
-                  return label ? getComputedStyle(label).fontWeight : ''
+                  // The label element is the one carrying the weight; when a skin renders
+                  // the title under another name, the failure names what it did find.
+                  const label = el.querySelector('.openui-option-card__title, .openui-option-cards-title') as
+                    | HTMLElement
+                    | null
+
+                  return label ? getComputedStyle(label).fontWeight : `no-label:${(el.textContent ?? '').trim().slice(0, 40)}`
                 }),
               { message: `the chosen weight settles for ${variant.label} in ${shot.skin}`, timeout: 15_000 }
             )
             .toBe('600')
+          mark('weight-settled')
 
           const measure = () =>
             page.evaluate(() => {
@@ -413,7 +446,7 @@ test('the two selected-marker looks, in every skin the owner asked for', async (
             const contrast = (a: number, b: number) =>
               Number(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)).toFixed(3))
 
-            const titleOf = (el: HTMLElement) => el.querySelector('.openui-option-card__title') as HTMLElement | null
+            const titleOf = (el: HTMLElement) => el.querySelector('.openui-option-card__title, .openui-option-cards-title') as HTMLElement | null
             const shapeOf = (el: HTMLElement | null) => {
               if (!el) {
                 return null
@@ -450,13 +483,39 @@ test('the two selected-marker looks, in every skin the owner asked for', async (
             }
           })
 
-          let numbers = await measure()
-          for (let attempt = 0; attempt < 20 && !numbers; attempt += 1) {
+          // The transcript re-renders while the answer streams and again when the skin
+          // changes, and a re-render detaches the cards this reads: `measure()` answers null
+          // for that frame. Twenty 250 ms retries measured whichever DOM happened to be
+          // mounted at the moment, so a card caught mid-re-render failed the whole spec on a
+          // build that was fine. Poll until two consecutive readings agree and keep that
+          // one: only a card that has stopped moving has numbers worth recording.
+          const settleDeadline = Date.now() + 20_000
+          let numbers: Awaited<ReturnType<typeof measure>> = null
+          let previousReading: string | null = null
+          let scrolled = false
+          while (Date.now() < settleDeadline) {
+            if (!scrolled) {
+              await picked.scrollIntoViewIfNeeded().catch(() => undefined)
+              scrolled = true
+            }
+            const reading = await measure()
+            if (reading) {
+              const stamp = JSON.stringify(reading)
+              if (stamp === previousReading) {
+                numbers = reading
+                break
+              }
+              previousReading = stamp
+            } else {
+              previousReading = null
+              // A card that is gone was probably scrolled away with it.
+              scrolled = false
+            }
             await page.waitForTimeout(250)
-            numbers = await measure()
           }
+          mark('measured')
           if (!numbers) {
-            throw new Error(`the surface was not measurable for ${variant.label} in ${shot.skin}`)
+            throw new Error(`the surface never settled to a measurable card for ${variant.label} in ${shot.skin}`)
           }
 
           const row = `${variant.style}\t${shot.skin}\t${shot.viewport}\t${JSON.stringify(numbers)}`
@@ -468,12 +527,13 @@ test('the two selected-marker looks, in every skin the owner asked for', async (
             path: join(out, `openui-${variant.style}-${shot.skin}-${shot.viewport}-selected.png`),
             fullPage: true
           })
+          mark('screenshot')
 
           // The one rule both looks keep: the row never drops below the 44px floor.
           expect(numbers.selectedHeight, `the row keeps the 44px floor in ${variant.label}`).toBeGreaterThanOrEqual(44)
-        } finally {
-          await context.close()
         }
+      } finally {
+        await context.close()
       }
     }
   })

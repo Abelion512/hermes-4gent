@@ -1797,6 +1797,6 @@ def test_session_compress_returns_compute_host_history(monkeypatch):
         "turn_isolation": True,
         "host_ack": {key: value for key, value in ack.items() if key != "messages"},
         "info": {"usage": {"total": 42}},
-        "messages": [{"role": "user", "text": "compressed context"}],
+        "messages": [{"role": "user", "text": "compressed context", "reasoning": ""}],
         "usage": {"total": 42},
     }
