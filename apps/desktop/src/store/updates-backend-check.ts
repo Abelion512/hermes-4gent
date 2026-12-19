@@ -41,6 +41,8 @@ export function mapBackendCheck(res: BackendUpdateCheckResponse): DesktopUpdateS
     targetSha: res.update_available ? `backend:${res.current_version}` : undefined,
     commits: res.commits,
     behindReason: res.behindReason,
+    listFailedAt: res.listFailedAt,
+    listReadAt: res.listReadAt,
     fetchedAt: Date.now()
   }
 }

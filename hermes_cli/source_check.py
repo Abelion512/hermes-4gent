@@ -23,7 +23,9 @@ from hermes_cli.source_releases import OFFICIAL_REPOSITORY, _GITHUB_ORIGIN, reso
 logger = logging.getLogger(__name__)
 UPDATE_AVAILABLE_NO_COUNT = -1
 _UPDATE_CHECK_CACHE_SECONDS = 24 * 3600
-_UPDATE_CHECK_FAILURE_CACHE_SECONDS = 3600
+# A failed check retries soon: the changelog it could not read is one fetch away, and a stale
+# failure must not outlive the moment that caused it.
+_UPDATE_CHECK_FAILURE_CACHE_SECONDS = 5 * 60
 _RUNTIME_LOOKUP_SECONDS = 8.0
 # The compare endpoint carries every commit and file it lists: a long gap overflows any
 # fixed read. Too large is a named error, never a silently truncated body.
@@ -419,6 +421,37 @@ def _cached_checkout(root: Path, git: str, embedded: Optional[str], record: dict
                      OFFICIAL_REPOSITORY if embedded else (match[1] if match else None))
 
 
+def _keep_last_good(result: dict, cache_file: Path, request: dict, stamp: Optional[dict], now: float) -> dict:
+    """A read that failed must not erase the list the last good read produced.
+
+    The stored success keeps its rows and the moment they were read (``listReadAt``); this failure
+    adds its reason and its own timestamp (``listFailedAt``) so the dialog can show the last real
+    changelog with its time and say the newest read failed. The merged record still expires on the
+    failure TTL, so the next check retries soon instead of serving the old list for a day.
+    """
+    if stamp is None or not (result.get("error") or result.get("behindReason")):
+        return result
+    record = _read_json(cache_file)
+    previous = record.get("status") if isinstance(record, dict) else None
+    if not (isinstance(record, dict) and isinstance(previous, dict)
+            and record.get("request") == request and record.get("stamp") == stamp
+            and previous.get("supported") is True and not previous.get("error")
+            and isinstance(previous.get("commits"), list) and previous["commits"]):
+        return result
+    merged = dict(previous)
+    for key in ("behind", "updateAvailable", "targetSha", "branch", "channel"):
+        if key in result:
+            merged[key] = result[key]
+    merged["listFailedAt"] = int(now * 1000)
+    merged["listReadAt"] = previous.get("fetchedAt")
+    merged["fetchedAt"] = int(now * 1000)
+    if result.get("behindReason"):
+        merged["behindReason"] = result["behindReason"]
+    if result.get("error"):
+        merged["error"] = result["error"]
+    return merged
+
+
 def _write_cache(cache_file: Path, identity: dict, request: dict, stamp: dict, now: float, result: dict) -> None:
     try:
         from utils import atomic_json_write
@@ -677,22 +710,45 @@ def _unhealable_reason(co: _Checkout, branch: str) -> Optional[str]:
     return "unmerged"  # Unknown merge state keeps the branch.
 
 
-def _behind_count(co: _Checkout, target: str) -> tuple[int, list[dict], str | None]:
-    """``(behind, commits, reason)`` for ``target``: local ancestry first, then the GitHub compare API.
+def _local_behind(co: _Checkout, branch: str, remote: str) -> Optional[int]:
+    """How many commits HEAD is behind the branch's remote-tracking ref, from git alone.
 
-    ``reason`` names why an unknown count is unknown (``repository-unresolved`` or
-    ``compare-failed``), so a caller can say it instead of showing a bare -1.
+    This answers "is there an update" without GitHub: no compare request, no read cap, no rate
+    limit, so a bad minute on api.github.com can never hide an update. It is as fresh as the last
+    fetch, which is the same thing the user's own `git status` reports.
+    """
+    if co.embedded or not _is_full_sha(co.head):
+        return None
+    ref = f"refs/remotes/{remote}/{branch}"
+    if not _git_ok(["rev-parse", "--verify", "--quiet", ref], cwd=co.root, git=co.git):
+        return None
+    return _git_count(["rev-list", "--count", f"HEAD..{ref}"], cwd=co.root, git=co.git)
+
+
+def _behind_count(co: _Checkout, target: str, branch: str | None = None,
+                  remote: str = "origin") -> tuple[int, list[dict], str | None]:
+    """``(behind, commits, reason)`` for ``target``: the count from git, the rows from GitHub.
+
+    The two questions are answered by different sources on purpose. "Is there an update" is local
+    git, which cannot be rate limited or capped. "What changed" is the compare payload, which can
+    fail; when it does, the count still stands and ``reason`` says the rows are missing.
     """
     if co.head == target or (_commit_is_local(co, target) and _git_ok(
             ["merge-base", "--is-ancestor", target, co.head], cwd=co.root, git=co.git)):
         return 0, [], None
+    local = _local_behind(co, branch, remote) if branch else None
     if not co.repository:
-        return UPDATE_AVAILABLE_NO_COUNT, [], "repository-unresolved"
+        return (local if local else UPDATE_AVAILABLE_NO_COUNT), [], (
+            None if local else "repository-unresolved")
     payload = _github_compare(co.head, target, co.repository)
     ahead = (payload or {}).get("ahead_by")
     if isinstance(ahead, int) and not isinstance(ahead, bool) and ahead >= 0:
-        return ahead, (_quiet(lambda: _commits(payload), []) if ahead else []), None
-    return UPDATE_AVAILABLE_NO_COUNT, [], "compare-failed"
+        # The remote tip knows about commits a stale fetch cannot: take the larger count.
+        count = max(ahead, local or 0)
+        return count, (_quiet(lambda: _commits(payload), []) if count else []), None
+    # The compare failed. The local count still says whether there is an update, and the rows
+    # are simply absent this time: the caller keeps the last list it could read.
+    return (local if local else UPDATE_AVAILABLE_NO_COUNT), [], "compare-failed"
 
 
 def _check_branch(result: dict, co: _Checkout, selected_branch: str, *,
@@ -718,7 +774,7 @@ def _check_branch(result: dict, co: _Checkout, selected_branch: str, *,
                       message=f"Could not resolve the remote branch tip: {failure}" if failure
                       else "Could not resolve the remote branch tip.")
         return
-    behind, commits, reason = _behind_count(co, target)
+    behind, commits, reason = _behind_count(co, target, selected_branch, remote)
     result["commits"] = commits
     result.update(targetSha=target, behind=behind, updateAvailable=behind != 0)
     if reason:
@@ -811,6 +867,7 @@ def check_for_updates(*, install_root: Path | None = None, home: Path | None = N
         heal = branch_config_path and not branch and configured_branch == selected_branch
         _check_branch(result, co, selected_branch,
                       heal=(branch_config_path, desktop_config) if heal else None)
+    result = _keep_last_good(result, cache_file, request, stamp, now)
     _write_cache(cache_file, identity, request, stamp, now, result)
     if result.get("channel"):
         _hold_refused_release(result, co, home)

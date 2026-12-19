@@ -1160,6 +1160,8 @@ export interface DesktopUpdateStatus {
   behindReason?: 'compare-failed' | 'repository-unresolved'
   /** Set when a re-read failed and `commits` still holds the last list that was read. */
   listFailedAt?: number
+  /** When the rows in `commits` were read, so a stale list cannot pass for the newest one. */
+  listReadAt?: number
   dirty?: boolean
   fetchedAt?: number
 }

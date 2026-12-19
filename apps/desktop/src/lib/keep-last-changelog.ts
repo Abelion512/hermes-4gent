@@ -25,5 +25,11 @@ export function keepLastGoodList(
     return next
   }
 
-  return { ...next, behind: previous.behind ?? next.behind, commits: previous.commits, listFailedAt: next.fetchedAt }
+  return {
+    ...next,
+    behind: previous.behind ?? next.behind,
+    commits: previous.commits,
+    listFailedAt: next.fetchedAt,
+    listReadAt: previous.listReadAt ?? previous.fetchedAt
+  }
 }

@@ -1,19 +1,20 @@
 /**
- * The update dialog's changelog across a close and a second open.
+ * The update dialog's changelog when the newest read failed.
  *
  * The report this pins: the dialog showed the real changelog, the user closed it, reopened it, and
- * the list was gone (a placeholder row in older builds, an empty state in newer ones). Two causes
- * are covered here, one test each:
+ * the list was gone (a placeholder row in older builds, an empty state in newer ones). The design
+ * splits the two questions the dialog asks:
  *
- * 1. Opening the dialog used to force a fresh check every time. A check whose GitHub compare fails
- *    answers with no rows, so the second open had nothing to draw. Opening is not a request for a
- *    network round trip, and a failed re-read keeps the rows the last good check read
- *    (`store/updates.ts`, `lib/keep-last-changelog.ts`).
- * 2. A list that could not be read is not an empty list. The dialog now says the read failed
- *    (`lib/commit-changelog.ts: PLAIN_UNAVAILABLE_ITEM`) instead of "no user-facing changes".
+ * 1. "Is there an update" comes from local git (`git rev-list --count HEAD..origin/<branch>`), so a
+ *    failing GitHub compare can never hide the badge or the update button.
+ * 2. "What changed" comes from the compare, and has its own failure path: the last list a check
+ *    could read stays on screen with the time it was read, plus one line saying the newest read
+ *    failed (`hermes_cli/source_check.py: _keep_last_good`, `lib/keep-last-changelog.ts`).
  *
- * The merge itself (previous rows survive a failed re-read) is unit-tested in
- * `src/lib/keep-last-changelog.test.ts`; these specs pin what a user sees.
+ * Two specs, one for each half of what the user saw:
+ * - closing and reopening keeps the list, and the update is still offered;
+ * - a payload whose newest read failed still shows rows, their time and the failure line, and never
+ *   the template row or "no user-facing changes".
  *
  * Like the other core specs this drives the browser-hosted renderer, so it needs
  * `pnpm run build:webapp` (the core lane builds it). Shots land in
@@ -44,18 +45,21 @@ const ROWS = [
   'A table names the columns it cannot draw'
 ]
 
+/** The rows a check read, as `/api/hermes/update/check` reports them. */
+const COMMITS = ROWS.map((summary, index) => ({
+  at: 1_765_320_000 - index * 60,
+  author: 'Abelion512',
+  sha: `01ced1${index}`,
+  summary
+}))
+
 /** A check that read the changelog: a known count and its rows. */
 const READ_OK = {
   behind: 3,
   branch: 'main',
   can_apply: true,
   channel_selectable: true,
-  commits: ROWS.map((summary, index) => ({
-    at: 1_765_320_000 - index * 60,
-    author: 'Abelion512',
-    sha: `01ced1${index}`,
-    summary
-  })),
+  commits: COMMITS,
   current_version: '1.0.5+1051.g196e7f4.dirty',
   install_method: 'git',
   message: null,
@@ -63,8 +67,13 @@ const READ_OK = {
   update_command: 'hermes update'
 }
 
-/** What `/api/hermes/update/check` answers when the GitHub compare could not be read. */
-const READ_FAILED = { ...READ_OK, behind: -1, behindReason: 'compare-failed', commits: [] }
+/** What the backend answers when the newest read failed: the last list, its time, and the reason. */
+const READ_FAILED_WITH_LAST_LIST = {
+  ...READ_OK,
+  behindReason: 'compare-failed',
+  listFailedAt: 1_765_320_000_000,
+  listReadAt: 1_765_260_000_000
+}
 
 async function stubUpdateCheck(page: Page, answer: (call: number) => unknown): Promise<void> {
   let calls = 0
@@ -91,13 +100,30 @@ async function stubUpdateCheck(page: Page, answer: (call: number) => unknown): P
   )
 }
 
-async function openDialog(page: Page) {
-  // The rail's foot carries the "Update available" row; it opens the Updates window, where the
-  // dialog shows what the update contains.
-  const railUpdate = page.getByRole('button', { name: 'Update available' }).first()
+async function launch(page: Page, sandbox: Parameters<typeof webappLaunchLink>[0]): Promise<void> {
+  seedUiPreferences(
+    sandbox.hermesHome,
+    {
+      ...DISCOVERY_SPLASHES_SEEN,
+      'hermes.desktop.guidance.v1': JSON.stringify(GUIDANCE_SEEN),
+      'hermes-desktop-mode-v1': 'dark',
+      'hermes-desktop-tips-enabled-v1': 'false'
+    },
+    { overwrite: true }
+  )
+  await page.goto(webappLaunchLink(sandbox))
+  await expect(composer(page)).toBeVisible({ timeout: 120_000 })
+  await expect(page.locator('html')).toHaveAttribute('data-shell', 'portal', { timeout: 60_000 })
+}
 
-  await expect(railUpdate).toBeVisible({ timeout: 60_000 })
-  await railUpdate.click()
+/** The rail's foot carries the "Update available" row; it opens the Updates window. */
+function updateRail(page: Page) {
+  return page.getByRole('button', { name: 'Update available' }).first()
+}
+
+async function openDialog(page: Page) {
+  await expect(updateRail(page)).toBeVisible({ timeout: 60_000 })
+  await updateRail(page).click()
 
   const dialog = page.getByRole('dialog')
 
@@ -106,19 +132,8 @@ async function openDialog(page: Page) {
   return dialog
 }
 
-test('closing and reopening the dialog keeps the changelog it already read', async () => {
+test('closing and reopening the dialog keeps the changelog and still offers the update', async () => {
   await withWebapp('update-changelog-reopen', async (sandbox, _provider, browser) => {
-    seedUiPreferences(
-      sandbox.hermesHome,
-      {
-        ...DISCOVERY_SPLASHES_SEEN,
-        'hermes.desktop.guidance.v1': JSON.stringify(GUIDANCE_SEEN),
-        'hermes-desktop-mode-v1': 'dark',
-        'hermes-desktop-tips-enabled-v1': 'false'
-      },
-      { overwrite: true }
-    )
-
     const context = await browser.newContext({
       colorScheme: 'dark',
       reducedMotion: 'reduce',
@@ -128,12 +143,10 @@ test('closing and reopening the dialog keeps the changelog it already read', asy
     try {
       const page = await context.newPage()
 
-      // The first check reads the list; every later one comes back unusable, which is the state a
+      // The first check reads the list; every later one comes back unusable, which is what a
       // rate-limited or slow GitHub leaves behind on the second open.
-      await stubUpdateCheck(page, call => (call === 1 ? READ_OK : READ_FAILED))
-      await page.goto(webappLaunchLink(sandbox))
-      await expect(composer(page)).toBeVisible({ timeout: 120_000 })
-      await expect(page.locator('html')).toHaveAttribute('data-shell', 'portal', { timeout: 60_000 })
+      await stubUpdateCheck(page, call => (call === 1 ? READ_OK : READ_FAILED_WITH_LAST_LIST))
+      await launch(page, sandbox)
 
       const dialog = await openDialog(page)
 
@@ -144,10 +157,12 @@ test('closing and reopening the dialog keeps the changelog it already read', asy
 
       const reopened = await openDialog(page)
 
-      // The rows are still there, and nothing pretends the update is empty.
       for (const row of ROWS) {
         await expect(reopened.getByText(row)).toBeVisible()
       }
+      // The update is still offered: the badge is not the changelog's hostage.
+      await expect(updateRail(page)).toBeVisible()
+      // And nothing pretends the update is empty.
       await expect(reopened.getByText('Could not load what changed in this update')).toHaveCount(0)
       await expect(reopened.getByText('No user-facing changes to list in this update')).toHaveCount(0)
       await expect(reopened.getByText('Improvements and fixes')).toHaveCount(0)
@@ -160,19 +175,8 @@ test('closing and reopening the dialog keeps the changelog it already read', asy
   })
 })
 
-test('a list that could not be read says so instead of naming an empty update', async () => {
+test('a failed read shows the last list with its time, never a template row', async () => {
   await withWebapp('update-changelog-read-failed', async (sandbox, _provider, browser) => {
-    seedUiPreferences(
-      sandbox.hermesHome,
-      {
-        ...DISCOVERY_SPLASHES_SEEN,
-        'hermes.desktop.guidance.v1': JSON.stringify(GUIDANCE_SEEN),
-        'hermes-desktop-mode-v1': 'dark',
-        'hermes-desktop-tips-enabled-v1': 'false'
-      },
-      { overwrite: true }
-    )
-
     const context = await browser.newContext({
       colorScheme: 'dark',
       reducedMotion: 'reduce',
@@ -182,20 +186,18 @@ test('a list that could not be read says so instead of naming an empty update', 
     try {
       const page = await context.newPage()
 
-      await stubUpdateCheck(page, () => READ_FAILED)
-      await page.goto(webappLaunchLink(sandbox))
-      await expect(composer(page)).toBeVisible({ timeout: 120_000 })
-      await expect(page.locator('html')).toHaveAttribute('data-shell', 'portal', { timeout: 60_000 })
+      await stubUpdateCheck(page, () => READ_FAILED_WITH_LAST_LIST)
+      await launch(page, sandbox)
 
-      const railUpdate = page.getByRole('button', { name: 'Update available' }).first()
+      const dialog = await openDialog(page)
 
-      await expect(railUpdate).toBeVisible({ timeout: 60_000 })
-      await railUpdate.click()
-
-      const dialog = page.getByRole('dialog')
-
-      // The failure is named as a failure: the rows exist, this check could not read them.
-      await expect(dialog.getByText('Could not load what changed in this update')).toBeVisible({ timeout: 30_000 })
+      // The rows survive, and they say when they were read.
+      for (const row of ROWS) {
+        await expect(dialog.getByText(row)).toBeVisible()
+      }
+      await expect(dialog.getByText(/Changes as of \d{4}-\d{2}-\d{2} \d{2}:\d{2}/)).toBeVisible()
+      // One line names the failure instead of claiming there is nothing to show.
+      await expect(dialog.getByText(/newest changes could not be read/i)).toBeVisible()
       await expect(dialog.getByText('No user-facing changes to list in this update')).toHaveCount(0)
       await expect(dialog.getByText('Improvements and fixes')).toHaveCount(0)
 

@@ -22,7 +22,9 @@ import {
   formatFullChangelogText,
   PLAIN_EMPTY_ITEM,
   PLAIN_NOT_CHECKED_ITEM,
-  PLAIN_UNAVAILABLE_ITEM
+  PLAIN_STALE_LIST_NOTE,
+  PLAIN_UNAVAILABLE_ITEM,
+  plainListAsOf
 } from '@/lib/commit-changelog'
 import { AlertCircle, ExternalLink } from '@/lib/icons'
 import { resolveUpdateCopy, rollbackRelease, type UpdateTarget } from '@/lib/update-copy'
@@ -79,16 +81,22 @@ type CommitListState = 'empty' | 'never' | 'ok' | 'unavailable'
 function UpdateChangeList({
   commitGroups,
   copyText,
+  listAsOf,
   missingNote,
   notes: fetched,
-  rollback
+  rollback,
+  staleNote
 }: {
   commitGroups: readonly CommitGroup[]
   copyText?: () => string
+  /** When the rows on screen were read, so a stale list cannot pass for the newest one. */
+  listAsOf?: null | string
   /** Why there is nothing to list, when there is nothing: the dialog says it, never a placeholder row. */
   missingNote: null | string
   notes: UpdateNotesView
   rollback: boolean
+  /** Said beside rows from an earlier read: the newest read failed. */
+  staleNote?: null | string
 }) {
   const { t } = useI18n()
   const u = t.updates
@@ -137,6 +145,8 @@ function UpdateChangeList({
           </ul>
         </div>
       ))}
+      {staleNote && <p className="text-xs text-muted-foreground">{staleNote}</p>}
+      {listAsOf && <p className="text-[0.625rem] text-muted-foreground">{listAsOf}</p>}
       {notes?.url && (
         <a
           className="inline-flex items-center gap-1 text-xs text-primary underline-offset-2 hover:underline"
@@ -597,9 +607,11 @@ export function UpdatesOverlayIdleView({
       <UpdateChangeList
         commitGroups={groups}
         copyText={commits?.length ? handleCopyFullLog : undefined}
+        listAsOf={commitState === 'ok' ? plainListAsOf(status.listReadAt ?? status.fetchedAt) : null}
         missingNote={missingNote}
         notes={notes}
         rollback={Boolean(rollbackTag)}
+        staleNote={commitState === 'ok' && status.listFailedAt ? PLAIN_STALE_LIST_NOTE : null}
       />
 
       {preflight.notice}

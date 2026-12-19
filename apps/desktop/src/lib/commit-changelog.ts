@@ -88,6 +88,21 @@ export const PLAIN_UNAVAILABLE_ITEM = 'Could not load what changed in this updat
 export const PLAIN_EMPTY_ITEM = 'No user-facing changes to list in this update'
 /** No check has produced a list yet: not "nothing changed", just "nothing read". */
 export const PLAIN_NOT_CHECKED_ITEM = 'This update has not been checked yet'
+/** Said beside rows that came from an earlier read: the newest read failed. */
+export const PLAIN_STALE_LIST_NOTE =
+  'The newest changes could not be read, so this list is from the last check that could'
+
+/** When the rows on screen were read, so a stale list cannot pass for the newest one. */
+export function plainListAsOf(readAt: number | undefined): string | null {
+  if (!readAt) {
+    return null
+  }
+
+  const when = new Date(readAt)
+  const pad = (value: number): string => String(value).padStart(2, '0')
+
+  return `Changes as of ${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())} ${pad(when.getHours())}:${pad(when.getMinutes())}`
+}
 
 const FALLBACK_GROUP: CommitGroup = { id: 'other', items: [PLAIN_FALLBACK_ITEM], label: 'In this update' }
 

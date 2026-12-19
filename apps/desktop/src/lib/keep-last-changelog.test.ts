@@ -36,6 +36,7 @@ it('keeps the last list it read when the new check could not read one', () => {
   expect(kept.behind).toBe(2)
   expect(kept.behindReason).toBe('compare-failed')
   expect(kept.listFailedAt).toBe(2_000)
+  expect(kept.listReadAt).toBe(1_000)
 })
 
 it('replaces the list when the new check did read one', () => {

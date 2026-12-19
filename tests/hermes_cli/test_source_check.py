@@ -215,6 +215,66 @@ def test_cache_force_expiry_and_passive_opt_out(installation, monkeypatch):
     assert check(passive=True)["behind"] is None
 
 
+def test_the_count_comes_from_git_when_the_compare_is_unreachable(installation):
+    """"Is there an update" must not depend on api.github.com.
+
+    The count is `git rev-list --count HEAD..origin/<branch>` on the remote-tracking ref, so a
+    rate limit, a read cap or a 500 on the compare cannot hide an update. The rows still come from
+    the compare, and their absence is named instead of being reported as "no changes".
+    """
+    from hermes_cli import source_check
+
+    root, _linked, home, _base, head, responses, requests, git = installation
+    for _ in range(3):
+        git("commit", "--allow-empty", "-m", "upstream work")
+    tip = git("rev-parse", "HEAD")
+    git("update-ref", "refs/remotes/origin/main", tip)
+    git("reset", "--hard", head)
+    responses["/repos/fixture/fork/commits/main"] = (200, "\ufeff" + tip)
+
+    status = source_check.check_for_updates(install_root=root, home=home)
+
+    assert status["behind"] == 3, status
+    assert status["updateAvailable"] is True
+    assert status["commits"] == []
+    assert status["behindReason"] == "compare-failed"
+    assert not any("/compare/" in path for path in requests), requests
+
+
+def test_a_failed_read_keeps_the_rows_the_last_good_read_produced(installation, monkeypatch):
+    """A later failure must not erase a stored success: the dialog shows the last real list."""
+    from hermes_cli import source_check
+
+    root, _linked, home, _base, head, responses, requests, _git = installation
+    clock = [1000000.0]
+    monkeypatch.setattr(source_check.time, "time", lambda: clock[0])
+    tip = "b" * 40
+    responses["/repos/fixture/fork/commits/main"] = (200, tip)
+    responses[f"/repos/fixture/fork/compare/{head}...{tip}"] = (200, "\ufeff" + json.dumps({
+        "ahead_by": 2,
+        "commits": [{"sha": "c" * 40, "commit": {"author": {"name": "Abelion512"},
+                                                 "committer": {"date": "2026-12-19T05:00:00Z"},
+                                                 "message": "feat(aero): a card"}}]
+    }))
+    check = lambda: source_check.check_for_updates(install_root=root, home=home)
+
+    first = check()
+    assert first["behind"] == 2
+    assert [row["summary"] for row in first["commits"]] == ["feat(aero): a card"]
+
+    # The compare is gone now, but the local count still says there is an update.
+    del responses[f"/repos/fixture/fork/compare/{head}...{tip}"]
+    clock[0] += 60
+    later = check(force=True)
+
+    assert later["behind"] == 2, later
+    assert later["updateAvailable"] is True
+    assert [row["summary"] for row in later["commits"]] == ["feat(aero): a card"]
+    assert later["behindReason"] == "compare-failed"
+    assert later["listFailedAt"] == int(clock[0] * 1000)
+    assert later["listReadAt"] == first["fetchedAt"]
+
+
 def test_a_failed_compare_expires_on_the_failure_ttl(installation, monkeypatch):
     """An unreadable compare is a failure, not an empty changelog.
 

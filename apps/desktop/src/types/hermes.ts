@@ -1784,6 +1784,10 @@ export interface BackendUpdateCheckResponse {
   /** Why `behind` is -1 when the backend could not count: `compare-failed` (the GitHub compare
    *  request failed) or `repository-unresolved`. Absent when the count is known. */
   behindReason?: 'compare-failed' | 'repository-unresolved'
+  /** When the newest read of the list failed; the rows above are the last ones it could read. */
+  listFailedAt?: number
+  /** When the rows above were read. */
+  listReadAt?: number
 }
 
 export interface AuxiliaryTaskAssignment {
