@@ -23,7 +23,7 @@ import { join } from 'node:path'
 
 import { expect, type Locator, test } from '@playwright/test'
 
-import { composer, send, webappLaunchLink, withWebapp } from './harness'
+import { composer, send, shootElement, webappLaunchLink, withWebapp } from './harness'
 
 const OUT = (fallback: string) => process.env.AERO_E2E_OUT || fallback
 
@@ -189,8 +189,8 @@ test('a second chat pane draws its own card through the one switch', async ({}, 
       expect(counts.openui, 'every card on screen was drawn by OpenUI').toBe(counts.all)
 
       await page.screenshot({ path: join(out, 'openui-areas-two-panes.png'), fullPage: true })
-      await page.locator('[data-chat-surface]').nth(firstPane).screenshot({ path: join(out, 'openui-areas-pane-1.png') })
-      await secondPane.screenshot({ path: join(out, 'openui-areas-pane-2.png') })
+      await shootElement(page.locator('[data-chat-surface]').nth(firstPane), join(out, 'openui-areas-pane-1.png'))
+      await shootElement(secondPane, join(out, 'openui-areas-pane-2.png'))
 
       const summary = [
         `switch=${SWITCH}=1 panes=${counts.panes} cards=${counts.all} openui=${counts.openui}`,
@@ -279,7 +279,7 @@ test('the map card says which basemap it drew, and how long the first tile took'
       }
 
       await page.screenshot({ path: join(out, 'openui-areas-map.png'), fullPage: true })
-      await card.screenshot({ path: join(out, 'openui-areas-map-card.png') })
+      await shootElement(card, join(out, 'openui-areas-map-card.png'))
 
       const summary = [
         `kind=map openui=1 basemap=${evidence.basemap} firstTileMs=${firstTileMs} width=${evidence.width} height=${evidence.height}`,
