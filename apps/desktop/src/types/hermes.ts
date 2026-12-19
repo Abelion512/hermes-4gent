@@ -1781,6 +1781,9 @@ export interface BackendUpdateCheckResponse {
   update_command: string | null
   message: string | null
   commits?: BackendUpdateCommit[]
+  /** Why `behind` is -1 when the backend could not count: `compare-failed` (the GitHub compare
+   *  request failed) or `repository-unresolved`. Absent when the count is known. */
+  behindReason?: 'compare-failed' | 'repository-unresolved'
 }
 
 export interface AuxiliaryTaskAssignment {

@@ -22,6 +22,7 @@ import type {
 import { checkHermesUpdate, getActionStatus, setHermesUpdateChannel, updateHermes } from '@/hermes'
 import { translateNow } from '@/i18n'
 import { errorMessageText } from '@/lib/error-page-text'
+import { keepLastGoodList } from '@/lib/keep-last-changelog'
 import { isBrowserHostedDesktop } from '@/lib/platform'
 import { persistString, storedString } from '@/lib/storage'
 import {
@@ -168,6 +169,9 @@ export const setUpdateOverlayOpen = (open: boolean) => {
   $updateOverlayOpen.set(open)
 }
 
+/** How long an opened dialog trusts the check it already holds before asking the backend again. */
+const OPEN_CHECK_MAX_AGE_MS = 5 * 60_000
+
 export const openUpdateOverlayFor = (target: UpdateTarget): void => {
   if (cloudOwnsUpdates(target)) {
     return
@@ -175,7 +179,16 @@ export const openUpdateOverlayFor = (target: UpdateTarget): void => {
 
   $updateOverlayTarget.set(target)
   $updateOverlayOpen.set(true)
-  void (target === 'backend' ? checkBackendUpdates({ force: true }) : checkUpdates({ force: true }))
+
+  // Opening the dialog is not a request for a fresh network round trip: a check that landed
+  // moments ago is what the dialog is meant to show. Re-checking on every open is what turned a
+  // transient compare failure into an empty changelog on the second open.
+  const held = target === 'backend' ? $backendUpdateStatus.get() : $updateStatus.get()
+  const fresh = Boolean(held) && Date.now() - (held?.fetchedAt ?? 0) < OPEN_CHECK_MAX_AGE_MS
+
+  if (!fresh) {
+    void (target === 'backend' ? checkBackendUpdates() : checkUpdates())
+  }
 
   if (target === 'backend' && !$backendUpdateApply.get().applying) {
     void refreshBackendUpdatePreflight()
@@ -772,8 +785,10 @@ export function checkBackendUpdates({
     stillOnKey: () => backendStatusScopeKey() === requestKey,
     execute: async () => mapBackendCheck(await checkHermesUpdate(force)),
     commit: status => {
-      $backendUpdateStatus.set(status)
-      maybeNotifyUpdateAvailable(status, 'backend')
+      const kept = keepLastGoodList($backendUpdateStatus.get(), status)
+
+      $backendUpdateStatus.set(kept)
+      maybeNotifyUpdateAvailable(kept, 'backend')
     },
     onError: error => ({
       supported: $backendUpdateStatus.get()?.supported ?? true,
@@ -781,7 +796,7 @@ export function checkBackendUpdates({
       message: errorMessageText(error),
       fetchedAt: Date.now()
     }),
-    commitError: fallback => $backendUpdateStatus.set(fallback),
+    commitError: fallback => $backendUpdateStatus.set(keepLastGoodList($backendUpdateStatus.get(), fallback)),
     readCached: () => $backendUpdateStatus.get(),
     onSettle: () => {
       $backendUpdateChecking.set(false)
@@ -810,11 +825,13 @@ export function checkUpdates({ force = false }: UpdateCheckOptions = {}): Promis
     stillOnKey: () => true,
     execute: () => bridge.check({ force }),
     commit: status => {
-      $updateStatus.set(status)
-      if (status.retirement) {
-        maybeNotifyDiscontinued(status.retirement)
+      const kept = keepLastGoodList($updateStatus.get(), status)
+
+      $updateStatus.set(kept)
+      if (kept.retirement) {
+        maybeNotifyDiscontinued(kept.retirement)
       }
-      maybeNotifyUpdateAvailable(status, 'client')
+      maybeNotifyUpdateAvailable(kept, 'client')
       void refreshDesktopVersion()
     },
     onError: error => {
@@ -828,7 +845,7 @@ export function checkUpdates({ force = false }: UpdateCheckOptions = {}): Promis
         fetchedAt: Date.now()
       }
     },
-    commitError: fallback => $updateStatus.set(fallback),
+    commitError: fallback => $updateStatus.set(keepLastGoodList($updateStatus.get(), fallback)),
     readCached: () => $updateStatus.get(),
     onSettle: () => $updateChecking.set(false),
     retry: () => checkUpdates({ force })
