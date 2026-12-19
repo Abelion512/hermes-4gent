@@ -1,0 +1,6 @@
+name: aero
+version: 1.0.0
+description: "Aero card grammar in the system prompt, generated from the card catalog the desktop renderer obeys. No tool, no action: one bounded section so a model can draw a card without loading a skill first."
+author: "Abelion"
+provides_system_prompt_sections:
+  - aero.cards
