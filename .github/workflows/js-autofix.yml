@@ -35,16 +35,9 @@ name: auto-fix lint issues & formatting
 #      on the current state.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - '**/*.js'
-      - '**/*.cjs'
-      - '**/*.mjs'
-      - '**/*.ts'
-      - '**/*.tsx'
-      - 'package.json'
-      - 'pnpm-lock.yaml'
+  # No push trigger: the patch generator is gated to the upstream repository
+  # (`github.repository == 'NousResearch/hermes-agent'`), so a merge here only
+  # ever produced a skipped check.
   workflow_dispatch:
 
 permissions:

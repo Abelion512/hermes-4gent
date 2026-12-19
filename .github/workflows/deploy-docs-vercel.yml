@@ -6,11 +6,9 @@ name: Deploy Docs (Vercel)
 # The upload has no Git history, so pages show no "last updated" date.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'apps/docs/**'
-      - '.github/workflows/deploy-docs-vercel.yml'
+  # No push trigger: the deploy job is gated to the upstream repository
+  # (`github.repository == 'NousResearch/hermes-agent'`), so a merge here only
+  # ever produced a skipped check.
   workflow_dispatch:
 
 permissions:
