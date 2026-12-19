@@ -311,23 +311,40 @@ test('the two selected-marker looks, in every skin the owner asked for', async (
         await expect(composer(page)).toBeVisible({ timeout: 120_000 })
 
         for (const shot of SHOTS) {
+          // Per-phase clock. This test sits at its 900 s ceiling, and the only way to tell a
+          // slow launch from a wait that never comes true is to print how long each phase took
+          // and what it waited for. The lane log keeps these lines next to the failure.
+          let phase = Date.now()
+          const mark = (label: string) => {
+            const now = Date.now()
+            console.log(`AERO PHASE ${shot.skin}/${shot.viewport} ${label} ${now - phase}ms`)
+            phase = now
+          }
+
           await page.setViewportSize(
             shot.viewport === 'desktop' ? { width: 1440, height: 900 } : { width: 390, height: 844 }
           )
+          mark('viewport')
 
           // The Webapp takes its skin from the gateway, so it is switched the way a
           // person switches it: the app's own /skin command.
           await send(page, `/skin ${shot.skin}`)
+          mark('skin-command')
           await page.waitForTimeout(2000)
+          mark('skin-wait')
 
           await send(page, `${MARKER} tampilkan kartu`)
+          mark('marker-sent')
 
           const surface = page.locator('[data-aero-openui="surface"]').last()
           await expect(surface, `the surface rendered for ${variant.label}`).toBeVisible({ timeout: 120_000 })
+          mark('surface-visible')
 
           const options = surface.locator('.openui-option-card')
           await expect(options.first(), `the options drew for ${variant.label}`).toBeVisible({ timeout: 120_000 })
+          mark('options-visible')
           await expect(options, `one card per option for ${variant.label}`).toHaveCount(OPTIONS)
+          mark('option-count')
 
           // The card re-renders when the pick lands, so the click is retried against a
           // freshly resolved row: a handle from a moment ago can already be gone.
@@ -343,9 +360,11 @@ test('the two selected-marker looks, in every skin the owner asked for', async (
               { message: `the pick registered for ${variant.label}`, timeout: 60_000 }
             )
             .toBeGreaterThan(0)
+          mark('pick-registered')
 
           const picked = surface.locator('.openui-option-card--selected').last()
           await expect(picked).toBeVisible({ timeout: 30_000 })
+          mark('picked-visible')
 
           // C marks a pick with weight and ink, so what settles is the label's weight:
           // there is no fill to wait for.
@@ -359,6 +378,7 @@ test('the two selected-marker looks, in every skin the owner asked for', async (
               { message: `the chosen weight settles for ${variant.label} in ${shot.skin}`, timeout: 15_000 }
             )
             .toBe('600')
+          mark('weight-settled')
 
           const measure = () =>
             page.evaluate(() => {
@@ -488,6 +508,7 @@ test('the two selected-marker looks, in every skin the owner asked for', async (
             }
             await page.waitForTimeout(250)
           }
+          mark('measured')
           if (!numbers) {
             throw new Error(`the surface never settled to a measurable card for ${variant.label} in ${shot.skin}`)
           }
@@ -501,6 +522,7 @@ test('the two selected-marker looks, in every skin the owner asked for', async (
             path: join(out, `openui-${variant.style}-${shot.skin}-${shot.viewport}-selected.png`),
             fullPage: true
           })
+          mark('screenshot')
 
           // The one rule both looks keep: the row never drops below the 44px floor.
           expect(numbers.selectedHeight, `the row keeps the 44px floor in ${variant.label}`).toBeGreaterThanOrEqual(44)
