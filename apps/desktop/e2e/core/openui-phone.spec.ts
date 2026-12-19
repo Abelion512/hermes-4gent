@@ -6,11 +6,14 @@ import { expect, test } from '@playwright/test'
 import { composer, send, webappLaunchLink, withWebapp } from './harness'
 
 /**
- * Every OpenUI kind on a phone. The desktop lane proves the card draws; this proves it fits a
+ * Every OpenUI kind on a phone. The desktop pass proves the card draws; this proves it fits a
  * 390×844 screen without spilling out of the transcript — the width a reader actually has.
  *
  * The directives come from `agent/openui-cards.json`, the same file the grammar advertises, so a
  * kind that gains an attribute is measured here without editing the spec.
+ *
+ * One kind's trouble must not hide the other ten: every kind is measured, the numbers go to
+ * `openui-phone.txt`, and the assertions run once at the end over the whole table.
  */
 const CATALOG = JSON.parse(readFileSync(new URL('../../../../agent/openui-cards.json', import.meta.url), 'utf8')) as {
   kinds: Array<{ example: string; kind: string }>
@@ -19,7 +22,7 @@ const CATALOG = JSON.parse(readFileSync(new URL('../../../../agent/openui-cards.
 const PHONE = { width: 390, height: 844 }
 
 test('every OpenUI kind fits a phone', async ({}, testInfo) => {
-  test.setTimeout(1_500_000)
+  test.setTimeout(2_700_000)
 
   await withWebapp('openui-phone', async (sandbox, provider, browser) => {
     for (const card of CATALOG.kinds) {
@@ -38,6 +41,8 @@ test('every OpenUI kind fits a phone', async ({}, testInfo) => {
     })
     const page = await context.newPage()
     const report: string[] = []
+    const broken: string[] = []
+    const undrawn: string[] = []
 
     try {
       await page.goto(webappLaunchLink(sandbox))
@@ -46,12 +51,46 @@ test('every OpenUI kind fits a phone', async ({}, testInfo) => {
       for (const card of CATALOG.kinds) {
         await send(page, `U20-phone-${card.kind} tampilkan kartu`)
 
-        const root = page.locator('[data-openui="card"]').last()
-        await expect(root, `the ${card.kind} card rendered on a phone`).toBeVisible({ timeout: 120_000 })
+        // The wrapper mounts as `loading` and turns into the library's own subtree; the
+        // thread also skips layout for off-screen rows (`content-visibility:auto`), so a
+        // card only has a real body once it is on screen.
+        const drawn = page.locator(`[data-openui-kind="${card.kind}"][data-openui="card"]`).last()
+        let onScreen = false
 
-        const measured = await root.evaluate(element => {
+        for (let attempt = 0; attempt < 3 && !onScreen; attempt += 1) {
+          try {
+            await expect(drawn).toBeVisible({ timeout: 120_000 })
+            await drawn.scrollIntoViewIfNeeded({ timeout: 15_000 })
+            onScreen = true
+          } catch {
+            onScreen = false
+          }
+        }
+
+        if (!onScreen) {
+          const state = await page.evaluate(kind => {
+            const all = [...document.querySelectorAll(`[data-openui-kind="${kind}"]`)].map(node =>
+              node.getAttribute('data-openui')
+            )
+
+            return all.length ? all.join(',') : 'absent'
+          }, card.kind)
+
+          report.push(`${card.kind}@phone NOT DRAWN (${state})`)
+          undrawn.push(`${card.kind}: ${state}`)
+
+          continue
+        }
+
+        await expect
+          .poll(async () => Math.round((await drawn.boundingBox())?.height ?? 0), {
+            message: `${card.kind} has a laid-out body`,
+            timeout: 30_000
+          })
+          .toBeGreaterThan(24)
+
+        const measured = await drawn.evaluate(element => {
           const box = element.getBoundingClientRect()
-          // Anything wider than the card, or text that had to be clipped, is the finding.
           const widest = [...element.querySelectorAll('*')].reduce(
             (worst, node) => {
               const inner = node.getBoundingClientRect()
@@ -64,25 +103,39 @@ test('every OpenUI kind fits a phone', async ({}, testInfo) => {
           return {
             clipped: [...element.querySelectorAll('*')].filter(node => node.scrollWidth > node.clientWidth + 1).length,
             height: Math.round(box.height),
-            overflow: element.scrollWidth - element.clientWidth,
-            right: Math.round(box.right),
+            innerOverflow: element.scrollWidth - element.clientWidth,
+            pageWidth: Math.round(document.documentElement.scrollWidth),
             widest,
             width: Math.round(box.width)
           }
         })
 
-        await root.screenshot({ path: join(out, `openui-${card.kind}-phone.png`) })
+        await drawn.screenshot({ path: join(out, `openui-${card.kind}-phone.png`) })
         report.push(
-          `${card.kind}@phone width=${measured.width} right=${measured.right} overflow=${measured.overflow} ` +
-            `clipped=${measured.clipped} height=${measured.height} widest=${measured.widest.tag}:${measured.widest.width}`
+          `${card.kind}@phone width=${measured.width} height=${measured.height} ` +
+            `innerOverflow=${measured.innerOverflow} clipped=${measured.clipped} pageWidth=${measured.pageWidth} ` +
+            `widest=${measured.widest.tag}:${measured.widest.width}`
         )
 
-        expect(measured.right, `${card.kind} stays inside the phone viewport`).toBeLessThanOrEqual(PHONE.width)
-        expect(measured.overflow, `${card.kind} does not overflow its own box`).toBeLessThanOrEqual(0)
+        if (measured.width > PHONE.width) {
+          broken.push(`${card.kind}: card is ${measured.width}px wide on a ${PHONE.width}px screen`)
+        }
+
+        if (measured.innerOverflow > 0) {
+          broken.push(`${card.kind}: overflows its own box by ${measured.innerOverflow}px`)
+        }
+
+        if (measured.pageWidth > PHONE.width + 1) {
+          broken.push(`${card.kind}: the page scrolls sideways to ${measured.pageWidth}px`)
+        }
       }
 
       writeFileSync(join(out, 'openui-phone.txt'), `${report.join('\n')}\n`)
       console.log(`OPENUI PHONE >>>\n${report.join('\n')}`)
+
+      expect(report, 'every kind was measured on a phone').toHaveLength(CATALOG.kinds.length)
+      expect(undrawn, 'every kind reached the screen').toEqual([])
+      expect(broken, 'every kind fits a phone').toEqual([])
     } finally {
       await context.close()
     }

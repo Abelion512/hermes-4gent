@@ -28,6 +28,23 @@ test('the Appearance artwork row paints a picture, dims it, and turns it off', a
       page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--artwork-opacity').trim())
     const paintedArtwork = () => page.evaluate(() => document.documentElement.dataset.artworkDark ?? '')
 
+    // The renderer mounts after the launch page loads, and it boots onto the chat: a hash set
+    // before the router exists is overwritten by the default route, which leaves the settings page
+    // unreachable for the rest of the pass. Wait for the app, then re-ask until the row answers.
+    const openAppearance = async () => {
+      await expect(composer(page)).toBeVisible({ timeout: 180_000 })
+
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        await page.evaluate(() => (window.location.hash = '#/settings?tab=config:appearance'))
+
+        if (await strength.isVisible({ timeout: 15_000 }).catch(() => false)) {
+          return
+        }
+      }
+
+      await expect(strength, 'the Appearance artwork row answered').toBeVisible({ timeout: 15_000 })
+    }
+
     // A range input ignores fill(); React listens on the native setter, so drive it that way.
     const setStrength = (value: string) =>
       strength.evaluate((element: HTMLInputElement, next: string) => {
@@ -40,8 +57,7 @@ test('the Appearance artwork row paints a picture, dims it, and turns it off', a
       // Settings first, and its own row is the readiness signal: the app paints a boot splash over
       // the chat, so waiting for the composer alone can photograph the splash.
       await page.goto(webappLaunchLink(sandbox))
-      await page.evaluate(() => (window.location.hash = '#/settings?tab=config:appearance'))
-      await expect(strength).toBeVisible({ timeout: 180_000 })
+      await openAppearance()
       // The sandbox starts on "No background": pick a picture the way a reader would.
       await page.locator('label.discovery-artwork[data-artwork="forest"]').click()
       await expect.poll(paintedArtwork, { timeout: 30_000 }).not.toBe('none')
@@ -58,8 +74,7 @@ test('the Appearance artwork row paints a picture, dims it, and turns it off', a
       await expect(page.getByText('Baik, ini jawabannya.').last()).toBeVisible({ timeout: 120_000 })
       await page.screenshot({ path: join(out, '4-paper-chat-artwork.png'), fullPage: true })
 
-      await page.evaluate(() => (window.location.hash = '#/settings?tab=config:appearance'))
-      await expect(strength).toBeVisible({ timeout: 60_000 })
+      await openAppearance()
       await artworkSwitch.click()
       await expect.poll(paintedArtwork, { timeout: 30_000 }).toBe('none')
       await expect(strength).toBeDisabled({ timeout: 30_000 })

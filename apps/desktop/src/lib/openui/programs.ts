@@ -581,8 +581,18 @@ function chartLang(card: ChartCard): string {
   const series = second ? `["Nilai", ${literal(second)}]` : '["Nilai"]'
   const withUnit = (value: number) => `${value}${card.unit ? ` ${card.unit}` : ''}`
   const headers = [literal('Kategori'), literal(`Nilai${unit}`), ...(second ? [literal(`${second}${unit}`)] : [])]
-  const rows = values
-    .map(row => `[${[JSON.stringify(row.label), JSON.stringify(withUnit(row.Nilai)), ...(second ? [JSON.stringify(withUnit(row[second]))] : [])].join(', ')}]`)
+  // Read the numbers from the card, not back out of the row object: a computed second-series key
+  // is a `string` at runtime, and indexing by it would leave the cell untyped.
+  const rows = card.labels
+    .map((label, index) => {
+      const cells = [JSON.stringify(label), JSON.stringify(withUnit(card.values[index]))]
+
+      if (second) {
+        cells.push(JSON.stringify(withUnit(card.values2[index])))
+      }
+
+      return `[${cells.join(', ')}]`
+    })
     .join(', ')
 
   return program([
