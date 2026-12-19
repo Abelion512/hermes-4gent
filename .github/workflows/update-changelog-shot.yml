@@ -78,12 +78,18 @@ jobs:
           xvfb-run -a --server-args="-screen 0 1280x1024x24" \
             pnpm exec playwright test -c e2e/core/playwright.config.ts e2e/core/update-changelog-shot.spec.ts
 
+      - name: The screenshot was written
+        working-directory: apps/desktop
+        run: test -s test-results/core/shots/update-changelog-fallback.png
+
+      # The whole output dir, not just the shot: a failure carries its own screenshot,
+      # trace and error context, which is how this lane gets fixed without a re-run guess.
       - name: Keep the screenshot
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: update-changelog-shot
-          path: apps/desktop/test-results/core/shots
+          path: apps/desktop/test-results/core
           retention-days: 30
           overwrite: true
-          if-no-files-found: error
+          if-no-files-found: ignore

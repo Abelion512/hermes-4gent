@@ -95,7 +95,7 @@ test('the update dialog lists the newest commits when the compare failed', async
 
       const dialog = page.getByRole('dialog')
       // The title names the machine the update is for; the rows are the point of this shot.
-      await expect(dialog.getByText('update available', { exact: false })).toBeVisible({ timeout: 30_000 })
+      await expect(dialog.getByText(/update available/i).first()).toBeVisible({ timeout: 30_000 })
       await expect(dialog.getByText('The card grammar is in the system prompt')).toBeVisible({ timeout: 30_000 })
       await expect(dialog.getByText('A transcript row always carries the reasoning field')).toBeVisible()
       await expect(dialog.getByText('A table names the columns it cannot draw')).toBeVisible()
