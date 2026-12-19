@@ -184,9 +184,13 @@ export const openUpdateOverlayFor = (target: UpdateTarget): void => {
   // moments ago is what the dialog is meant to show. Re-checking on every open is what turned a
   // transient compare failure into an empty changelog on the second open.
   const held = target === 'backend' ? $backendUpdateStatus.get() : $updateStatus.get()
-  const fresh = Boolean(held) && Date.now() - (held?.fetchedAt ?? 0) < OPEN_CHECK_MAX_AGE_MS
+  const apply = target === 'backend' ? $backendUpdateApply.get() : $updateApply.get()
+  const settled = Boolean(held) && !held?.error && Date.now() - (held?.fetchedAt ?? 0) < OPEN_CHECK_MAX_AGE_MS
+  // A dialog opening onto a failure asks again: the failure may already be over, and a stale one
+  // must not outlive the update that ended it.
+  const failed = apply.stage === 'error'
 
-  if (!fresh) {
+  if (!settled || failed) {
     void (target === 'backend' ? checkBackendUpdates() : checkUpdates())
   }
 
@@ -206,6 +210,40 @@ export const resetUpdateApplyState = (target?: UpdateTarget) => {
     $backendUpdateApply.set(IDLE)
     resetBackendUpdateWait()
   }
+}
+
+/**
+ * The update happened, so a failure left over from an earlier attempt is stale.
+ *
+ * The path that produces it: the apply commits, the gateway is slow to come back, the follow
+ * loop gives up and writes "Backend update failed." into the apply state. The update is in, but
+ * the dialog keeps showing the failure until something clears it. A check that now reports the
+ * build is current proves the failure is over, so the failure state is discarded whole (stage,
+ * message, error, log and the wait it came with), never partially overwritten.
+ *
+ * Returns true when it cleared something.
+ */
+export function reconcileApplyAfterStatus(target: UpdateTarget, status: DesktopUpdateStatus): boolean {
+  const apply = target === 'backend' ? $backendUpdateApply.get() : $updateApply.get()
+
+  if (apply.applying || apply.stage !== 'error' || status.error) {
+    return false
+  }
+
+  // Still an update to install: the failure describes the attempt, not the state, and the
+  // dialog's retry belongs on screen.
+  if (status.updateAvailable || (status.behind ?? 0) > 0) {
+    return false
+  }
+
+  if (target === 'backend') {
+    $backendUpdateApply.set(IDLE)
+    resetBackendUpdateWait()
+  } else {
+    $updateApply.set(IDLE)
+  }
+
+  return true
 }
 
 const UPDATE_TOAST_ID = 'desktop-update-available'
@@ -788,6 +826,7 @@ export function checkBackendUpdates({
       const kept = keepLastGoodList($backendUpdateStatus.get(), status)
 
       $backendUpdateStatus.set(kept)
+      reconcileApplyAfterStatus('backend', kept)
       maybeNotifyUpdateAvailable(kept, 'backend')
     },
     onError: error => ({
@@ -828,6 +867,7 @@ export function checkUpdates({ force = false }: UpdateCheckOptions = {}): Promis
       const kept = keepLastGoodList($updateStatus.get(), status)
 
       $updateStatus.set(kept)
+      reconcileApplyAfterStatus('client', kept)
       if (kept.retirement) {
         maybeNotifyDiscontinued(kept.retirement)
       }
