@@ -188,7 +188,18 @@ describe('the update dialog after a successful update', () => {
   it('never clears a failure while the status itself is failing', () => {
     $backendUpdateApply.set({ ...FAILED_APPLY } as never)
 
-    expect(reconcileApplyAfterStatus('backend', { ...CAUGHT_UP, error: 'check-failed' } as never)).toBe(false)
+    // Spelled out rather than spread from `CAUGHT_UP`: that constant is typed `never` for the
+    // store's sake, and a `never` cannot be spread (TS2698).
+    const failingStatus = {
+      behind: 0,
+      commits: [],
+      fetchedAt: Date.now(),
+      supported: true,
+      updateAvailable: false,
+      error: 'check-failed'
+    } as never
+
+    expect(reconcileApplyAfterStatus('backend', failingStatus)).toBe(false)
     expect($backendUpdateApply.get().stage).toBe('error')
   })
 })

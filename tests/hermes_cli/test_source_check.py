@@ -186,7 +186,7 @@ def test_counts_are_honest_without_fetch(installation, tip_kind, compare, expect
 
 def test_cache_force_expiry_and_passive_opt_out(installation, monkeypatch):
     from hermes_cli import source_check
-    root, _linked, home, _base, head, responses, requests, git = installation
+    root, _linked, home, _base, head, responses, requests, _git = installation
     clock = [1000000.0]
     monkeypatch.setattr(source_check.time, "time", lambda: clock[0])
     url = "/repos/fixture/fork/commits/main"
@@ -201,9 +201,11 @@ def test_cache_force_expiry_and_passive_opt_out(installation, monkeypatch):
     assert check()["currentSha"] == head
     assert requests.count(url) == 1
     assert check(force=True)["error"] == "fetch-failed"
-    clock[0] += 3599
+    # A failure is cached on the failure TTL, not for a day: inside it the answer is served.
+    clock[0] += source_check._UPDATE_CHECK_FAILURE_CACHE_SECONDS - 1
     assert check()["error"] == "fetch-failed"
     assert requests.count(url) == 2
+    # One second past it the check reads again, and a success then holds for a day.
     clock[0] += 2
     responses[url] = (200, head)
     assert check()["behind"] == 0
@@ -238,17 +240,25 @@ def test_the_count_comes_from_git_when_the_compare_is_unreachable(installation):
     assert status["updateAvailable"] is True
     assert status["commits"] == []
     assert status["behindReason"] == "compare-failed"
-    assert not any("/compare/" in path for path in requests), requests
+    # The count is git's, but the rows are still the compare's to answer: it is tried once, and
+    # when it fails the feed is the fallback source. Neither decides the count.
+    assert [path for path in requests if "/compare/" in path] == [f"/repos/fixture/fork/compare/{head}...{tip}"]
+    assert any("commits?sha=main" in path for path in requests), requests
 
 
 def test_a_failed_read_keeps_the_rows_the_last_good_read_produced(installation, monkeypatch):
     """A later failure must not erase a stored success: the dialog shows the last real list."""
     from hermes_cli import source_check
 
-    root, _linked, home, _base, head, responses, requests, _git = installation
+    root, _linked, home, _base, head, responses, _requests, git = installation
     clock = [1000000.0]
     monkeypatch.setattr(source_check.time, "time", lambda: clock[0])
-    tip = "b" * 40
+    # The gap exists in git too, so the count survives the compare failing (the count is git's).
+    for _ in range(2):
+        git("commit", "--allow-empty", "-m", "upstream work")
+    tip = git("rev-parse", "HEAD")
+    git("update-ref", "refs/remotes/origin/main", tip)
+    git("reset", "--hard", head)
     responses["/repos/fixture/fork/commits/main"] = (200, tip)
     responses[f"/repos/fixture/fork/compare/{head}...{tip}"] = (200, "\ufeff" + json.dumps({
         "ahead_by": 2,
@@ -256,7 +266,7 @@ def test_a_failed_read_keeps_the_rows_the_last_good_read_produced(installation, 
                                                  "committer": {"date": "2026-12-19T05:00:00Z"},
                                                  "message": "feat(aero): a card"}}]
     }))
-    check = lambda: source_check.check_for_updates(install_root=root, home=home)
+    check = lambda **kw: source_check.check_for_updates(install_root=root, home=home, **kw)
 
     first = check()
     assert first["behind"] == 2
@@ -284,7 +294,7 @@ def test_a_failed_compare_expires_on_the_failure_ttl(installation, monkeypatch):
     """
     from hermes_cli import source_check
 
-    root, _linked, home, _base, head, responses, requests, _git = installation
+    root, _linked, home, _base, head, responses, requests, git = installation
     clock = [1000000.0]
     monkeypatch.setattr(source_check.time, "time", lambda: clock[0])
     url = "/repos/fixture/fork/commits/main"
@@ -310,12 +320,14 @@ def test_a_failed_compare_expires_on_the_failure_ttl(installation, monkeypatch):
     assert refreshed["behind"] == 3, refreshed
     assert "behindReason" not in refreshed
     assert requests.count(url) == 2
-    assert check()["behind"] == 0
-    assert requests.count(url) == 4
+    # A success is served from the cache: no new read, and the reason stays gone.
+    assert check()["behind"] == 3
+    assert requests.count(url) == 2
+    # A moved checkout is a new fingerprint, so the next check reads instead of trusting the cache.
     git("commit", "--allow-empty", "-m", "moved")
     responses[url] = (200, git("rev-parse", "HEAD"))
     assert check()["behind"] == 0
-    assert requests.count(url) == 5
+    assert requests.count(url) == 3
 
 
 def test_explicit_and_current_branch_heal_only_after_confirmed_absence(installation, monkeypatch):

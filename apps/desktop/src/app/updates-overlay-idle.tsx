@@ -1,10 +1,7 @@
 import { type ReactNode, useEffect, useState } from 'react'
 
-import { SETTINGS_ROUTE } from '@/app/routes'
 import { useWindowMachineLabel } from '@/app/settings/machine-version'
 import { type MachineVersionCopy, useMachineVersionCopy } from '@/app/settings/machine-version-copy'
-import { SETTING_IDS } from '@/app/settings/settings-manifest'
-import { settingsSearchTargetQuery } from '@/app/settings/settings-search'
 import { BrandMark } from '@/components/brand-mark'
 import { SyncStatusCard } from '@/components/sync-status-card'
 import { Button } from '@/components/ui/button'
@@ -12,8 +9,6 @@ import { CopyButton } from '@/components/ui/copy-button'
 import { DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { ErrorIcon } from '@/components/ui/error-state'
 import { Loader } from '@/components/ui/loader'
-import { UpdateStatusCard, VersionHero } from '@/components/update-status'
-import { VersionDetails } from '@/components/version-details'
 import type { DesktopUpdateCommit, DesktopUpdateStatus, DesktopVersionInfo } from '@/global'
 import { useI18n } from '@/i18n'
 import {
@@ -26,16 +21,16 @@ import {
   PLAIN_UNAVAILABLE_ITEM,
   plainListAsOf
 } from '@/lib/commit-changelog'
-import { AlertCircle, ExternalLink } from '@/lib/icons'
+import { ExternalLink } from '@/lib/icons'
 import { resolveUpdateCopy, rollbackRelease, type UpdateTarget } from '@/lib/update-copy'
 import { fetchUpdateNoteItems, updateNotesSource, updateNotesUrl, updateReleaseTag } from '@/lib/update-notes'
 import { shortVersion } from '@/lib/version-label'
 import type { BackendUpdateWaitState } from '@/store/backend-update-wait'
 import { usePortalShell } from '@/store/shell-variant'
-import { retryBackendUpdatePreflight, setUpdateOverlayOpen } from '@/store/updates'
-import { sourceUpdateChannel } from '@/store/updates-channel'
+import { retryBackendUpdatePreflight } from '@/store/updates'
 
 import { BackendUpdatePreflightNotice } from './backend-update-wait-panel'
+import { UpdatesUnavailableView, updateUnavailableKind } from './updates-overlay/unavailable'
 import { PortalUpdatePitch } from './updates-portal-views'
 
 function totalItems(groups: readonly CommitGroup[]) {
@@ -211,58 +206,6 @@ function idleInstallLabel(
   return readyToRestart ? restartToUpdate : updateNow
 }
 
-function BackendPreflightStatusFallback({
-  backendWait,
-  onForceInstall,
-  onInstall,
-  onLater,
-  target
-}: {
-  backendWait: BackendUpdateWaitState
-  onForceInstall?: () => void
-  onInstall: () => void
-  onLater: () => void
-  target: UpdateTarget
-}) {
-  const { t } = useI18n()
-
-  const hasError = Boolean(backendWait.preflightError)
-
-  if (
-    target !== 'backend' ||
-    !backendWait.preflightInstallPending ||
-    (!hasError && backendWait.preflightWork.length === 0) ||
-    !onForceInstall
-  ) {
-    return null
-  }
-
-  return (
-    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3">
-      <BackendUpdatePreflightNotice
-        error={backendWait.preflightError}
-        forcing={backendWait.forcing}
-        items={backendWait.preflightWork}
-        loading={backendWait.preflightLoading}
-        onForceUpdate={onForceInstall}
-        onRetry={retryBackendUpdatePreflight}
-        owner={backendWait.preflightOwner}
-        ownerMode={backendWait.preflightOwnerMode}
-      />
-      <div className="grid gap-2">
-        {!hasError && (
-          <Button className="font-semibold" disabled={backendWait.preflightLoading} onClick={onInstall} size="lg">
-            {t.updates.wait.updateWhenIdle}
-          </Button>
-        )}
-        <Button className="font-medium" onClick={onLater} type="button" variant="text">
-          {t.updates.maybeLater}
-        </Button>
-      </div>
-    </div>
-  )
-}
-
 function CenteredStatus({
   action,
   body,
@@ -371,31 +314,6 @@ function commitListNote(
   return state === 'never' ? PLAIN_NOT_CHECKED_ITEM : PLAIN_EMPTY_ITEM
 }
 
-/** The About-style version block, with the channel link only where Settings offers a selector. */
-function IdleVersionDetails({
-  channelAction,
-  status,
-  target,
-  version
-}: {
-  channelAction: ReactNode
-  status: DesktopUpdateStatus
-  target: UpdateTarget
-  version: DesktopVersionInfo | null
-}) {
-  if (!version) {
-    return null
-  }
-
-  return (
-    <VersionDetails
-      channelAction={sourceUpdateChannel(status, target) ? channelAction : undefined}
-      target={target}
-      version={version}
-    />
-  )
-}
-
 interface UpdatesOverlayIdleViewProps {
   backendWait: BackendUpdateWaitState
   behind: number
@@ -455,72 +373,21 @@ export function UpdatesOverlayIdleView({
     )
   }
 
-  // The channel is chosen in Settings (with its confirm step); here it is named, with a way there.
-  const changeChannel = (
-    <button
-      className="text-primary underline-offset-2 hover:underline"
-      onClick={() => {
-        setUpdateOverlayOpen(false)
-        window.location.hash = `#${SETTINGS_ROUTE}?${settingsSearchTargetQuery({ view: 'about', setting: SETTING_IDS.about.updates })}`
-      }}
-      type="button"
-    >
-      {t.settings.about.channel.change}
-    </button>
-  )
+  const unavailableKind = updateUnavailableKind(status, updateAvailable)
 
-  // App-installer check-unknown (OS checker unavailable): NOT "no updates"
-  // and NOT a generic error — the OS also installs updates automatically on
-  // restart (it re-reads the .appinstaller feed on every launch), so the
-  // honest view names that path. Only this mechanism gets it.
-  if (status.mechanism === 'app-installer' && status.error && !status.updateAvailable) {
+  if (unavailableKind) {
     return (
-      <div className="grid gap-4 px-6 pb-6 pt-1 pr-8">
-        <VersionHero
-          renderHeading={heading => (
-            <DialogTitle className="text-lg font-semibold tracking-tight">{heading}</DialogTitle>
-          )}
-          target={target}
-          version={version}
-        />
-        <div className="flex flex-col items-center gap-2 text-center">
-          <AlertCircle className="size-6 text-muted-foreground" />
-          <p className="text-sm font-medium">{u.checkUnknownTitleAppInstaller}</p>
-          <p className="max-w-prose text-sm leading-5 text-muted-foreground">{u.checkUnknownBodyAppInstaller}</p>
-        </div>
-        <Button onClick={onRetryCheck} size="sm">
-          {u.tryAgain}
-        </Button>
-        <IdleVersionDetails channelAction={changeChannel} status={status} target={target} version={version} />
-      </div>
-    )
-  }
-
-  // Everything that is NOT the install pitch — unsupported, check error, and
-  // already-latest — is exactly the About page's state: render the shared
-  // hero + status card so the two surfaces cannot drift. The card owns the
-  // check/retry actions (its "Check now" covers the old Try-again button).
-  if (!status.supported || status.error || !updateAvailable) {
-    return (
-      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 px-6 pb-6 pt-1 pr-8">
-        <VersionHero
-          renderHeading={heading => (
-            <DialogTitle className="text-lg font-semibold tracking-tight">{heading}</DialogTitle>
-          )}
-          target={target}
-          version={version}
-        />
-        <UpdateStatusCard target={target} version={version} />
-        <BackendPreflightStatusFallback
-          backendWait={backendWait}
-          onForceInstall={onForceInstall}
-          onInstall={onInstall}
-          onLater={onLater}
-          target={target}
-        />
-        <SyncStatusCard />
-        <IdleVersionDetails channelAction={changeChannel} status={status} target={target} version={version} />
-      </div>
+      <UpdatesUnavailableView
+        backendWait={backendWait}
+        kind={unavailableKind}
+        onForceInstall={onForceInstall}
+        onInstall={onInstall}
+        onLater={onLater}
+        onRetryCheck={onRetryCheck}
+        status={status}
+        target={target}
+        version={version}
+      />
     )
   }
 

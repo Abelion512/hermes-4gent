@@ -3,7 +3,6 @@
  * surfaces it as an ambient pill, and orchestrates the apply flow.
  */
 
-import { updateDebt } from '@hermes/shared'
 import { atom } from 'nanostores'
 
 import { CANONICAL_GATEWAY_PROTOCOL } from '@/api/canonical-protocol'
@@ -60,7 +59,27 @@ import { $connection } from '@/store/session'
 import { createUpdateCheckLane, mapBackendCheck } from '@/store/updates-backend-check'
 import type { SourceUpdateChannel } from '@/store/updates-channel'
 import { runEverythingFanOut } from '@/store/updates-everything-fanout'
-import type { BackendUpdateCheckResponse, UpdateReceiptSummary } from '@/types/hermes'
+import {
+  buildIsCurrent,
+  completedAfterRestart,
+  explicitOwner,
+  isBackendFollowCancelled,
+  legacyBackendReachedTarget,
+  owedMessage,
+  receiptProvesOutcome
+} from '@/store/updates/backend-apply-rules'
+import {
+  discontinuedDismissKey,
+  isGuiSkewToastSnoozed,
+  isInstallMethodToastSnoozed,
+  isSkewToastSnoozed,
+  isUpdateToastSnoozed,
+  snoozeGuiSkewToast,
+  snoozeInstallMethodToast,
+  snoozeSkewToast,
+  snoozeUpdateToast
+} from '@/store/updates/toast-snooze'
+import type { UpdateReceiptSummary } from '@/types/hermes'
 
 /** Keyed per retired-channel revision: a new retirement (or a revision bump on
  *  the same channel) re-shows the notice, a plain re-check never does. */
@@ -260,19 +279,6 @@ const UPDATE_TOAST_ID = 'desktop-update-available'
 // a day, so a "don't show this exact sha again" guard re-popped the toast on
 // every new commit. We instead suppress the toast for a cooldown window that
 // (re)starts whenever the user closes it.
-const UPDATE_TOAST_SNOOZE_KEY = 'hermes:update-toast-snooze-until'
-const UPDATE_TOAST_COOLDOWN_MS = 24 * 60 * 60 * 1000
-
-function snoozeUpdateToast(): void {
-  persistString(UPDATE_TOAST_SNOOZE_KEY, String(Date.now() + UPDATE_TOAST_COOLDOWN_MS))
-}
-
-function isUpdateToastSnoozed(): boolean {
-  const until = Number(storedString(UPDATE_TOAST_SNOOZE_KEY) || 0)
-
-  return Number.isFinite(until) && Date.now() < until
-}
-
 // Must match tui_gateway's DESKTOP_BACKEND_CONTRACT that this build was written
 // against. Legacy backends report their own value in session runtime info; a
 // lower value (or none — a pre-GUI checkout) means the backend is older than
@@ -299,48 +305,11 @@ const GUI_SKEW_TOAST_ID = 'gui-contract-skew'
 // right after they closed it. Mirror the update toast: persist a cooldown when
 // the user dismisses it. It still reminds again after the window if the skew
 // persists, and clears immediately once the two sides align.
-const SKEW_TOAST_SNOOZE_KEY = 'hermes:backend-skew-toast-snooze-until'
-const GUI_SKEW_TOAST_SNOOZE_KEY = 'hermes:gui-skew-toast-snooze-until'
-const SKEW_TOAST_COOLDOWN_MS = 24 * 60 * 60 * 1000
-
-function snoozeSkewToast(): void {
-  persistString(SKEW_TOAST_SNOOZE_KEY, String(Date.now() + SKEW_TOAST_COOLDOWN_MS))
-}
-
-function isSkewToastSnoozed(): boolean {
-  const until = Number(storedString(SKEW_TOAST_SNOOZE_KEY) || 0)
-
-  return Number.isFinite(until) && Date.now() < until
-}
-
-function snoozeGuiSkewToast(): void {
-  persistString(GUI_SKEW_TOAST_SNOOZE_KEY, String(Date.now() + SKEW_TOAST_COOLDOWN_MS))
-}
-
-function isGuiSkewToastSnoozed(): boolean {
-  const until = Number(storedString(GUI_SKEW_TOAST_SNOOZE_KEY) || 0)
-
-  return Number.isFinite(until) && Date.now() < until
-}
-
 const INSTALL_METHOD_TOAST_ID = 'install-method-not-supported'
 // Same time-based snooze pattern as the update/skew toasts: the warning is
 // re-derived from every session.info (session.create/resume/activate all
 // route through applyRuntimeInfo), so without a snooze it would re-pop on
 // every session switch even right after the user dismissed it.
-const INSTALL_METHOD_TOAST_SNOOZE_KEY = 'hermes:install-method-toast-snooze-until'
-const INSTALL_METHOD_TOAST_COOLDOWN_MS = 24 * 60 * 60 * 1000
-
-function snoozeInstallMethodToast(): void {
-  persistString(INSTALL_METHOD_TOAST_SNOOZE_KEY, String(Date.now() + INSTALL_METHOD_TOAST_COOLDOWN_MS))
-}
-
-function isInstallMethodToastSnoozed(): boolean {
-  const until = Number(storedString(INSTALL_METHOD_TOAST_SNOOZE_KEY) || 0)
-
-  return Number.isFinite(until) && Date.now() < until
-}
-
 /**
  * Guard against GUI<->backend contract skew in either direction. A backend
  * that predates this GUI's contract (e.g. a bb/gui-built app pointed at a
@@ -520,11 +489,6 @@ export function maybeNotifyUpdateAvailable(status: DesktopUpdateStatus | null, t
     onDismiss: () => snoozeUpdateToast(),
     title: translateNow('notifications.updateReadyTitle')
   })
-}
-
-/** Which retired-channel revision the discontinued notice was dismissed for. */
-function discontinuedDismissKey(retirement: NonNullable<DesktopUpdateStatus['retirement']>): string {
-  return `${retirement.destination}@${retirement.version}`
 }
 
 /** Persist the dismissal so plain re-checks never nag; a new retirement re-shows. */
@@ -1099,28 +1063,11 @@ const UPDATE_LOG_LINES = 300
 // every owed step of THIS action's committed run whatever the exit: follow-ups
 // with the rerun remedy, a user action with the producer's own instruction,
 // verbatim (a rerun does not restore a parked stash).
-function owedMessage(receipt: UpdateReceiptSummary | undefined, actionId: string | undefined): string | null {
-  const debt = updateDebt(receipt, actionId)
-
-  if (!debt) {
-    return null
-  }
-
-  return [debt.followups && translateNow('updates.applyStatus.owed', debt.followups), debt.userAction]
-    .filter(Boolean)
-    .join(' ')
-}
-
 /**
  * Set once the apply is settled as a success, so a follow loop that gives up later cannot
  * overwrite a finished update with "Backend update failed.".
  */
 let backendApplySettledAsSuccess = false
-
-/** The build a check reports as current: the evidence that an update already landed. */
-function buildIsCurrent(status: DesktopUpdateStatus | null): boolean {
-  return Boolean(status) && !status?.error && !status?.updateAvailable && (status?.behind ?? 0) === 0
-}
 
 /**
  * Finish the apply as a success on evidence rather than on the follow loop's patience.
@@ -1226,74 +1173,12 @@ function ingestBackendActionStatus(status: Awaited<ReturnType<typeof getActionSt
   })
 }
 
-function completedAfterRestart(
-  status: Awaited<ReturnType<typeof getActionStatus>>,
-  actionId: string | undefined
-): boolean {
-  return !!actionId && status.lines.some(line => line === `=== hermes-update completed ${actionId} ===`)
-}
-
-/** Whether the durable update receipt attached to the status proves the
- *  outcome of THIS apply (#91277 bullet 3). Only a finished receipt whose
- *  run started at-or-after we kicked the update off counts — an older
- *  receipt describes a previous update, and a still-running one proves
- *  nothing yet. The 60s slack absorbs client/backend clock skew. */
-function receiptProvesOutcome(
-  status: Awaited<ReturnType<typeof getActionStatus>>,
-  applyStartedAtMs: number,
-  actionId: string | undefined
-): boolean {
-  const receipt = status.receipt
-
-  if (!receipt || !receipt.finished_at || !receipt.started_at) {
-    return false
-  }
-
-  if (receipt.outcome !== 'success' && receipt.outcome !== 'partial' && receipt.outcome !== 'failed') {
-    return false
-  }
-
-  // A backend that records the writing action (null for a CLI run) proves
-  // identity directly: another action's success cannot certify this one.
-  if (actionId && receipt.action_id !== undefined) {
-    return receipt.action_id === actionId
-  }
-
-  const startedMs = Date.parse(receipt.started_at)
-
-  return Number.isFinite(startedMs) && startedMs >= applyStartedAtMs - 60_000
-}
-
-function legacyBackendReachedTarget(
-  status: BackendUpdateCheckResponse,
-  targetSha: string | undefined,
-  previousVersion: string | undefined
-): boolean {
-  if (status.behind === 0) {
-    return true
-  }
-
-  if (previousVersion && status.current_version !== previousVersion) {
-    return true
-  }
-
-  return !!targetSha && !!status.commits?.length && !status.commits.some(commit => commit.sha === targetSha)
-}
-
 let backendUpdateInFlight: Promise<DesktopUpdateApplyResult> | null = null
 let backendUpdateOwner: ResolvedOwner | null = null
 let backendUpdateMeta: { connectionId: string | null; ownerMode: BackendUpdateOwnerMode } | null = null
 let backendUpdateCancelWake: (() => void) | null = null
 
 const CANCELLED_RESULT: DesktopUpdateApplyResult = { ok: false, error: 'cancelled', message: 'Backend update cancelled.' }
-
-function isBackendFollowCancelled(cancelGen: number): boolean {
-  return backendWaitCancelGeneration() !== cancelGen
-}
-
-function explicitOwner(owner?: ResolvedOwner): ResolvedOwner | undefined {
-  return owner && (owner.connectionId !== null || owner.profile !== null) ? owner : undefined
-}
 
 function releaseBackendUpdateInFlight(run: Promise<DesktopUpdateApplyResult>): void {
   if (backendUpdateInFlight === run) {
