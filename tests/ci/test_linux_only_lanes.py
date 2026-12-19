@@ -764,6 +764,23 @@ def test_every_codeql_scan_is_gated_on_the_paths_its_language_lives_in():
     assert set(detect_outputs) == set(_OUTPUT_LANES) | {"scan_any", "known"}, detect_outputs
 
 
+def test_every_scan_call_passes_the_canaries_flag_as_a_boolean():
+    """`codeql-scan.yml` takes `canaries` as a boolean, and a pull request has no
+    `inputs.canaries` at all: the bare expression evaluates to '' and Actions rejects the
+    call ("Unexpected value ''"), which failed every analyze job in run 50476418421 while
+    detect itself succeeded. The call must evaluate to a real boolean on every event.
+    """
+    jobs = (_load("codeql.yml").get("jobs") or {})
+    offenders = []
+    for job_name, job in jobs.items():
+        if not str(job.get("uses") or "").endswith("codeql-scan.yml"):
+            continue
+        value = str((job.get("with") or {}).get("canaries", "")).strip()
+        if re.fullmatch(r"\$\{\{\s*inputs\.canaries\s*==\s*true\s*\}\}", value) is None:
+            offenders.append(f"{job_name} passes canaries={value!r}")
+    assert offenders == [], offenders
+
+
 def test_the_codeql_gates_follow_the_classifier():
     """The gates are only worth what the classifier says about a diff: a docs-only pull
     request turns every one of them off, and each language turns on only its own."""
