@@ -179,3 +179,33 @@ describe('openui chat: the switch is not this module', () => {
     expect(openUiLangForCard({ kind: 'trace', steps: ['Satu'], title: '' })).toContain('List(["Satu"], "number")')
   })
 })
+
+describe('openui chat: a table says what it cannot draw', () => {
+  it('reads cells that use the row separator as a grid, not one value per line', () => {
+    const lang =
+      openUiProgramFor({
+        columns: 'Toko|Harga (Rp)|Stok (unit)',
+        kind: 'table',
+        rows: 'Plaza IT|8.450.000|12|Era Blue|8.900.000|3',
+        title: 'Stok'
+      })?.lang ?? ''
+
+    expect(statement(lang, 'table')).toBe(
+      'table = Table(["Toko", "Harga (Rp)", "Stok (unit)"], [["Plaza IT", "8.450.000", "12"], ["Era Blue", "8.900.000", "3"]])'
+    )
+  })
+
+  it('names the columns past the card width instead of dropping them in silence', () => {
+    const lang = openUiProgramFor({ columns: 'A|B|C|D|E|F', kind: 'table', rows: '1;2;3;4;5;6', title: 'Enam' })?.lang ?? ''
+
+    expect(literals(statement(lang, 'table'))).toEqual(['A', 'B', 'C', 'D', 'E', '1', '2', '3', '4', '5'])
+    expect(statement(lang, 'note')).toBe('note = Caption("Kolom lain tidak ditampilkan: F")')
+  })
+
+  it('draws no caption when every column fits', () => {
+    const lang = openUiProgramFor(ATTRS.table)?.lang ?? ''
+
+    expect(statement(lang, 'note')).toBe('note = null')
+    expect(literals(statement(lang, 'table'))).toEqual(['Toko', 'Harga', 'A', '1', 'B', '2'])
+  })
+})

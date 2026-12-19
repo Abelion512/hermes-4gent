@@ -113,7 +113,14 @@ export function statusLook(state: string): { icon: string; color: string } {
 export type WizardCard = { kind: 'wizard'; title: string; steps: string[] }
 export type ChoiceCard = { kind: 'choice'; title: string; options: string[]; multiple: boolean }
 export type StatusCard = { kind: 'status'; title: string; items: Array<{ label: string; state: string }> }
-export type TableCard = { kind: 'table'; title: string; columns: string[]; rows: string[][] }
+export type TableCard = {
+  kind: 'table'
+  title: string
+  columns: string[]
+  /** The columns past the card's width. Named in a caption, never dropped in silence. */
+  droppedColumns: string[]
+  rows: string[][]
+}
 export type CompareCard = { kind: 'compare'; title: string; left: string[]; right: string[]; pick: 'left' | 'right' | '' }
 export type FormCard = { kind: 'form'; title: string; fields: string[]; submit: string }
 export type TraceCard = { kind: 'trace'; title: string; steps: string[] }
@@ -147,11 +154,36 @@ export type OpenUiCard =
   | QuizCard
 
 /** `a;b;c` cells. A row keeps its cells; a short row is padded by the caller, never by dropping it. */
-const cellsOf = (row: string): string[] =>
-  row
-    .split(';')
-    .map(cell => cell.trim())
-    .slice(0, CARD_COLUMNS_MAX)
+const cellsOf = (row: string): string[] => row.split(';').map(cell => cell.trim())
+
+/**
+ * A table whose `rows` never uses `;` but does use `|`: the model treated the directive's own row
+ * separator as the cell separator, and reading it row-by-row draws one value per line. When the
+ * tokens divide evenly into the declared width, the grid the model meant is rebuilt; otherwise the
+ * attribute is left to the normal reader.
+ */
+const gridOf = (value: unknown, width: number): string[][] | null => {
+  if (typeof value !== 'string' || value.includes(';') || !value.includes('|') || width < 2) {
+    return null
+  }
+
+  const tokens = value
+    .split('|')
+    .map(token => token.trim())
+    .filter(Boolean)
+
+  if (tokens.length < width * 2 || tokens.length % width !== 0) {
+    return null
+  }
+
+  const rows: string[][] = []
+
+  for (let at = 0; at < tokens.length; at += width) {
+    rows.push(tokens.slice(at, at + width))
+  }
+
+  return rows.slice(0, CARD_ROWS_MAX)
+}
 
 /** `label::explanation`, the interview's option form. */
 const optionOf = (raw: string): { label: string; description: string } => {
@@ -204,10 +236,17 @@ const readStatus: Reader = (attrs, title) => {
 }
 
 const readTable: Reader = (attrs, title) => {
-  const columns = rowsOf(attrs.columns, CARD_COLUMNS_MAX, 1)
-  const rows = rowsOf(attrs.rows, CARD_ROWS_MAX).map(cellsOf).filter(cells => cells.length > 0)
+  // Read past the cap so the card can say which columns it cannot draw; the extra ones are only
+  // ever named, never rendered.
+  const allColumns = rowsOf(attrs.columns, CARD_COLUMNS_MAX * 2, 1)
+  const columns = allColumns.slice(0, CARD_COLUMNS_MAX)
+  const rows = (
+    gridOf(attrs.rows, columns.length) ?? rowsOf(attrs.rows, CARD_ROWS_MAX).map(cellsOf)
+  ).filter(cells => cells.length > 0)
 
-  return columns.length && rows.length ? { columns, kind: 'table', rows, title } : null
+  return columns.length && rows.length
+    ? { columns, droppedColumns: allColumns.slice(CARD_COLUMNS_MAX), kind: 'table', rows, title }
+    : null
 }
 
 const readCompare: Reader = (attrs, title) => {
@@ -372,11 +411,16 @@ function statusLang(card: StatusCard): string {
 
 function tableLang(card: TableCard): string {
   const rows = card.rows.map(cells => `[${card.columns.map((_, index) => JSON.stringify(cells[index] ?? '')).join(', ')}]`)
+  // Only a card that really lost a column pays for a caption.
+  const note = card.droppedColumns.length
+    ? `Caption(${JSON.stringify(`Kolom lain tidak ditampilkan: ${card.droppedColumns.join(', ')}`)})`
+    : 'null'
 
   return program([
-    rootChildren(card.title, ['table']),
+    rootChildren(card.title, ['table', 'note']),
     ...heading(card.title),
-    `table = Table([${card.columns.map(column => JSON.stringify(column)).join(', ')}], [${rows.join(', ')}])`
+    `table = Table([${card.columns.map(column => JSON.stringify(column)).join(', ')}], [${rows.join(', ')}])`,
+    `note = ${note}`
   ])
 }
 
