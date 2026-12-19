@@ -75,9 +75,9 @@ import {
   isInstallMethodToastSnoozed,
   isSkewToastSnoozed,
   isUpdateToastSnoozed,
+  SKEW_TOAST_SNOOZE_KEY,
   snoozeGuiSkewToast,
   snoozeInstallMethodToast,
-  SKEW_TOAST_SNOOZE_KEY,
   snoozeSkewToast,
   snoozeUpdateToast
 } from '@/store/updates/toast-snooze'
