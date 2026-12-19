@@ -401,7 +401,11 @@ def _cached_record(cache_file: Path, request: dict, stamp: Optional[dict], now: 
             and isinstance(cached.get("status"), dict) and cached["status"].get("supported") is True):
         return None
     status = cached.get("status", {})
-    ttl = _UPDATE_CHECK_FAILURE_CACHE_SECONDS if status.get("error") else _UPDATE_CHECK_CACHE_SECONDS
+    # A compare that failed is a failure even though it carries no ``error``: the count is unknown
+    # (``behindReason``) and the rows are missing. Serving that for a day would hide a changelog the
+    # next check could read, so it expires on the failure TTL like any other failed check.
+    failed = bool(status.get("error") or status.get("behindReason"))
+    ttl = _UPDATE_CHECK_FAILURE_CACHE_SECONDS if failed else _UPDATE_CHECK_CACHE_SECONDS
     ts = cached.get("ts")
     return cached if isinstance(ts, (float, int)) and 0 <= now - ts < ttl else None
 

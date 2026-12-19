@@ -213,6 +213,43 @@ def test_cache_force_expiry_and_passive_opt_out(installation, monkeypatch):
     assert requests.count(url) == 4
     (home / "config.yaml").write_text("updates: {check: false}")
     assert check(passive=True)["behind"] is None
+
+
+def test_a_failed_compare_expires_on_the_failure_ttl(installation, monkeypatch):
+    """An unreadable compare is a failure, not an empty changelog.
+
+    It carries no ``error`` (the count is simply unknown), so the cache used to treat it as a
+    success and serve it for a day: one transient GitHub failure hid every changelog until the
+    checkout moved. It must expire on the failure TTL instead.
+    """
+    from hermes_cli import source_check
+
+    root, _linked, home, _base, head, responses, requests, _git = installation
+    clock = [1000000.0]
+    monkeypatch.setattr(source_check.time, "time", lambda: clock[0])
+    url = "/repos/fixture/fork/commits/main"
+    target = "b" * 40
+    responses[url] = (200, target)
+    check = lambda: source_check.check_for_updates(install_root=root, home=home)
+
+    first = check()
+    assert first["behind"] == -1, first
+    assert first["behindReason"] == "compare-failed", first
+    assert first["commits"] == []
+    assert requests.count(url) == 1
+
+    # Still inside the failure TTL: the cached answer serves, and it still names the reason.
+    clock[0] += source_check._UPDATE_CHECK_FAILURE_CACHE_SECONDS - 1
+    assert check()["behindReason"] == "compare-failed"
+    assert requests.count(url) == 1
+
+    # One second past it, the check reads again: the compare is reachable this time.
+    clock[0] += 2
+    responses[f"/repos/fixture/fork/compare/{head}...{target}"] = (200, "\ufeff" + json.dumps({"ahead_by": 3}))
+    refreshed = check()
+    assert refreshed["behind"] == 3, refreshed
+    assert "behindReason" not in refreshed
+    assert requests.count(url) == 2
     assert check()["behind"] == 0
     assert requests.count(url) == 4
     git("commit", "--allow-empty", "-m", "moved")
