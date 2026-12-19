@@ -12,6 +12,12 @@ Lanes:
 * ``python``      — pytest / ruff / ty / footguns.
 * ``python_prod`` — Python changes OUTSIDE tests/. A tests-only PR keeps
   ``python`` (pytest must run) while this stays off.
+* ``docs_content`` — the diff is docs prose only (``docs/``, ``apps/docs/content/``,
+  ``*.md``, ``*.mdx``, ``*.txt``). The six Python slices are the wrong lane for
+  prose: ``tests/docs_site/`` is the only Python surface that reads docs
+  content, and ci.yaml runs it as one small job instead. Any other path in the
+  diff (a skill page, a generator script, a workflow) turns this lane off and
+  leaves ``python`` on, exactly as before.
 * ``docker_meta`` — Dockerfiles etc.
 * ``docker``      — the image build: docker meta, the dependency manifests, PM,
   and the image's own tests.
@@ -671,6 +677,34 @@ RUN_E2E_LABEL = "run-e2e"
 #: the name carries no extension the docs test recognises.
 _ROOT_PROSE = (".mailmap", "CODEOWNERS")
 
+#: Prose-only diffs. A diff made only of these runs ci.yaml's docs-content job
+#: (``tests/docs_site``) instead of the six Python slices: on a 4-vCPU runner a
+#: single docs page otherwise costs ~21 runner-minutes per slice, and the only
+#: Python surface that reads docs content is ``tests/docs_site/``.
+_DOCS_CONTENT_PREFIXES = ("apps/docs/content/", "docs/")
+_DOCS_CONTENT_EXTS = (".md", ".mdx", ".txt")
+#: Binary assets no Python test opens. A screenshot or a font in a PR is not a
+#: Python change; the lanes that do read them (frontend, site) keep their own
+#: path rules.
+_ASSET_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".avif", ".ico",
+               ".woff", ".woff2", ".ttf", ".otf", ".mp4", ".webm", ".pdf")
+
+
+def _is_docs_content(p: str) -> bool:
+    """Is ``p`` docs prose, and nothing that another Python test reads?
+
+    ``skills/`` and ``optional-skills/`` are excluded for the same reason
+    ``_is_docs`` excludes them: their SKILL.md files are read by the skill-doc
+    tests, so a doc-looking edit there is a Python change. The cross-language
+    contract files are excluded too: ``plugin-catalog/README.md`` and
+    ``plugins/AGENTS.md`` read like prose but a pytest pins them.
+    """
+    if p.startswith(("skills/", "optional-skills/")):
+        return False
+    if p in _PY_RELEVANT_CONTRACT_FILES:
+        return False
+    return p.startswith(_DOCS_CONTENT_PREFIXES) or p.endswith(_DOCS_CONTENT_EXTS)
+
 
 def _is_docs(p: str) -> bool:
     if p.startswith(("skills/", "optional-skills/")):
@@ -692,6 +726,7 @@ def _py_irrelevant(p: str) -> bool:
         return False
     return (
         _is_docs(p)
+        or p.endswith(_ASSET_EXTS)
         or p in _ROOT_NPM
         or p.startswith(_PY_SKIP)
         or p.startswith(_DOCKER_META)
@@ -758,8 +793,12 @@ def classify(files: list[str], run_e2e: bool = False) -> dict[str, bool]:
     files = [original_path(f.strip()) for f in files if f.strip()]
     catalog = any(_is_catalog_data(f) for f in files)
     code = [f for f in files if not _is_catalog_data(f)]
-    python = any(not _py_irrelevant(f) for f in code)
-    python_prod = any(not _py_irrelevant(f) and not _py_test_only(f) for f in code)
+    # Prose-only diffs take the docs-content job (tests/docs_site) instead of
+    # the six Python slices. Every other lane keeps its own rules.
+    docs_content = bool(files) and all(_is_docs_content(f) for f in files)
+    python = any(not _py_irrelevant(f) for f in code) and not docs_content
+    python_prod = (any(not _py_irrelevant(f) and not _py_test_only(f) for f in code)
+                   and not docs_content)
     frontend = any(
         (f.startswith(_FRONTEND) or f in _ROOT_NPM or f in _FRONTEND_FILES
          or f.startswith(("tests-js/",) + _WHATSAPP_BRIDGE)
@@ -775,6 +814,7 @@ def classify(files: list[str], run_e2e: bool = False) -> dict[str, bool]:
     ret = {
         "python": python,
         "python_prod": python_prod,
+        "docs_content": docs_content,
         "docker_meta": docker_meta,
         "frontend": frontend,
         "site": any(f.startswith(_SITE) for f in files),
@@ -803,6 +843,7 @@ def classify(files: list[str], run_e2e: bool = False) -> dict[str, bool]:
             ret[lane] = ret[lane] or inherited[lane]
     if not files or any(f.startswith(".github/") or f in _CI_CONFIG_FILES for f in files):
         ret["python"] = True
+        ret["docs_content"] = False
         ret["python_prod"] = True
         ret["docker_meta"] = True
         ret["frontend"] = True

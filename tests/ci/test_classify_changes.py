@@ -32,6 +32,7 @@ main = _mod.main
 DEFAULT = {
     "python": True,
     "python_prod": True,
+    "docs_content": False,
     "frontend": True,
     "docker": True,
     "docker_meta": True,
@@ -60,7 +61,7 @@ DEFAULT = {
 SLOW_LANES = {"docker", "nix", "e2e", "e2e_upgrade", "e2e_desktop_core", "e2e_desktop_update"}
 
 
-def _lanes(python=False, frontend=False, site=False, scan=False, deps=False, uv_lock=False, npm_lock=False, bootstrap=False, desktop_updater=False, windows_arm64=False, rust=False, docker_meta=False, python_prod=None, nix=False, docker=None, e2e=False, e2e_upgrade=False, e2e_desktop_core=False, e2e_desktop_update=False, remote_backends=False, catalog=False, cpp=False, csharp=False, javascript=False, workflows=False) -> dict[str, bool]:
+def _lanes(python=False, frontend=False, site=False, scan=False, deps=False, uv_lock=False, npm_lock=False, bootstrap=False, desktop_updater=False, windows_arm64=False, rust=False, docker_meta=False, python_prod=None, nix=False, docker=None, e2e=False, e2e_upgrade=False, e2e_desktop_core=False, e2e_desktop_update=False, remote_backends=False, catalog=False, cpp=False, csharp=False, javascript=False, workflows=False, docs_content=False) -> dict[str, bool]:
     # python_prod tracks python except for tests-only diffs; default it to
     # python so the majority of cases don't need to spell it out.
     #
@@ -72,6 +73,7 @@ def _lanes(python=False, frontend=False, site=False, scan=False, deps=False, uv_
     return {
         "python": python,
         "python_prod": _python_prod,
+        "docs_content": docs_content,
         "docker": docker_meta if docker is None else docker,
         "nix": nix,
         "e2e": e2e,
@@ -124,8 +126,9 @@ CASES = {
     "whatsapp adapter → frontend": (
         ["plugins/platforms/whatsapp/adapter.py"], _lanes(python=True, frontend=True, scan=True),
     ),
-    "docs-only → nothing heavy": (["README.md", "docs/guide.md"], _lanes()),
+    "docs-only → nothing heavy": (["README.md", "docs/guide.md"], _lanes(docs_content=True)),
     "python source → python": (["run_agent.py"], _lanes(python=True, scan=True)),
+    "image only → no python": (["docs/assets/diagram.png"], _lanes(docs_content=True)),
     # pyproject.toml declares the pytest markers the OS lanes select on, so it
     # also re-arms the desktop_updater integration tests (fail-open).
     # The dependency manifests are inputs to the image, the flake and every
@@ -174,7 +177,7 @@ CASES = {
     # otherwise shows up as a blocking "uv.lock out of sync" red X.
     "docs → no uv_lock": (
         ["apps/docs/content/en/developer-guide/plugins/index.md"],
-        _lanes(python=True, site=True),
+        _lanes(python=False, site=True, docs_content=True),
     ),
     "frontend → no uv_lock": (["apps/desktop/src/store/profile.ts"], _lanes(javascript=True, frontend=True)),
     # Cross-language contract JSON under apps/: the pytest that pins it against
@@ -205,9 +208,27 @@ CASES = {
         ["apps/docs/public/oauth/client-metadata.json"],
         _lanes(python=True, site=True),
     ),
-    # tests/docs_site/ reads docs pages and the scripts that generate them.
-    "docs page → python + site": (
+    # tests/docs_site/ reads docs pages; a prose-only diff runs that suite as its
+    # own job instead of the six Python slices.
+    "docs page → docs_content + site": (
         ["apps/docs/content/en/user-guide/bot-mode.md"],
+        _lanes(python=False, site=True, docs_content=True),
+    ),
+    "root markdown → docs_content": (
+        ["README.md"],
+        _lanes(python=False, docs_content=True),
+    ),
+    "plain text → docs_content": (
+        ["notes/upstream.txt"],
+        _lanes(python=False, docs_content=True),
+    ),
+    # One non-prose path anywhere in the diff puts the Python slices back.
+    "docs page + a python file → python, no docs_content": (
+        ["apps/docs/content/en/user-guide/bot-mode.md", "hermes_agent/cli.py"],
+        _lanes(python=True, site=True, scan=True),
+    ),
+    "docs page + a skill page → python, no docs_content": (
+        ["apps/docs/content/en/user-guide/bot-mode.md", "skills/github/SKILL.md"],
         _lanes(python=True, site=True),
     ),
     "docs generator → python + site": (
@@ -238,7 +259,7 @@ CASES = {
         _lanes(python=True, python_prod=False, scan=True),
     ),
     # Prose cannot change the closure or the binary.
-    "docs-only → no nix": (["README.md"], _lanes()),
+    "docs-only → no nix": (["README.md"], _lanes(docs_content=True)),
     # install.ps1 and its PowerShell suites are exercised by platforms("windows")
     # pytest files, so they must turn on python (which gates tests-os). It picks
     # native ARM64 Python, which only the Windows ARM64 slices exercise.

@@ -20,6 +20,13 @@ on:
         type: boolean
         required: false
         default: true
+      docs_content:
+        description: >-
+          The diff is docs prose only. Runs tests/docs_site as one job instead of the six
+          Python slices; every other job stays gated on the caller's own lanes.
+        type: boolean
+        required: false
+        default: false
       strict_acceptance:
         description: >-
           Acceptance runs only: known_failure owners whose gaps FAIL this run instead of xfailing ('upd-txn', a comma list, or '1' for every gap). Sets HERMES_E2E_STRICT_ACCEPTANCE for the E2E suites (tests/e2e/core/_pending_fixes.py).
@@ -39,6 +46,27 @@ concurrency:
   cancel-in-progress: ${{ github.ref_type != 'tag' && inputs.commit == '' && github.event_name != 'push' }}
 
 jobs:
+  docs-content-tests:
+    # Docs prose is read by exactly one Python surface, tests/docs_site/, so a
+    # docs-only PR runs that suite in one job instead of paying for the six
+    # slices (each ~21 runner-minutes on a 4-vCPU runner). Same pinned
+    # toolchain as the slices: this is a real test run, not a smoke check.
+    if: inputs.docs_content
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+      - name: Set up locked Python and test dependencies
+        uses: ./.github/actions/setup-pm
+        with:
+          extras: '["all"]'
+          test-environment: 'true'
+          prune-python-cache: true
+      - name: Run the docs-site tests
+        run: just test tests/docs_site
+
   durations-plan:
     # One duration snapshot per run, for every slice. --slice partitions on the
     # real per-file walls in test_durations.json, so the six slices only agree

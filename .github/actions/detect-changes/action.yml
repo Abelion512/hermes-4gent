@@ -24,6 +24,11 @@ outputs:
   python_prod:
     description: Python changes outside tests/.
     value: ${{ steps.classify.outputs.python_prod }}
+  docs_content:
+    description: >-
+      The diff is docs prose only (docs/, apps/docs/content/, *.md, *.mdx, *.txt). The
+      full Python suite is replaced by the docs-content job that runs tests/docs_site.
+    value: ${{ steps.classify.outputs.docs_content }}
   frontend:
     description: Run the TypeScript testing matrix + desktop build.
     value: ${{ steps.classify.outputs.frontend }}
