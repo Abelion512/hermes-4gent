@@ -294,20 +294,26 @@ test('the two selected-marker looks, in every skin the owner asked for', async (
     const table: string[] = []
 
     for (const variant of VARIANTS) {
-      for (const shot of SHOTS) {
-        const context = await browser.newContext({
-          colorScheme: 'dark',
-          viewport: shot.viewport === 'desktop' ? { width: 1440, height: 900 } : { width: 390, height: 844 }
-        })
-        await context.addInitScript(
-          ([key, value]) => window.localStorage.setItem(key!, value!),
-          [STYLE_KEY, variant.style] as [string, string]
-        )
-        const page = await context.newPage()
+      // One app launch for the three skins. A context per skin meant three Chromium
+      // launches and three Webapp boots for pictures that differ only in tokens, and on
+      // a loaded 4 vCPU runner those launches alone outlasted this test's budget. The
+      // skin still comes from the gateway's own /skin command, and the viewport is
+      // switched the way a person resizes the window.
+      const context = await browser.newContext({ colorScheme: 'dark', viewport: { width: 1440, height: 900 } })
+      await context.addInitScript(
+        ([key, value]) => window.localStorage.setItem(key!, value!),
+        [STYLE_KEY, variant.style] as [string, string]
+      )
+      const page = await context.newPage()
 
-        try {
-          await page.goto(webappLaunchLink(sandbox))
-          await expect(composer(page)).toBeVisible({ timeout: 120_000 })
+      try {
+        await page.goto(webappLaunchLink(sandbox))
+        await expect(composer(page)).toBeVisible({ timeout: 120_000 })
+
+        for (const shot of SHOTS) {
+          await page.setViewportSize(
+            shot.viewport === 'desktop' ? { width: 1440, height: 900 } : { width: 390, height: 844 }
+          )
 
           // The Webapp takes its skin from the gateway, so it is switched the way a
           // person switches it: the app's own /skin command.
@@ -328,15 +334,17 @@ test('the two selected-marker looks, in every skin the owner asked for', async (
           await expect
             .poll(
               async () => {
-                const row = page.locator('[data-aero-openui="surface"] .openui-option-card').first()
+                // Scoped to this shot's surface: the transcript keeps the cards of the
+                // earlier skins, and the first row in the document belongs to one of them.
+                const row = surface.locator('.openui-option-card').first()
                 await row.click({ timeout: 15_000 }).catch(() => {})
-                return page.locator('[data-aero-openui="surface"] .openui-option-card--selected').count()
+                return surface.locator('.openui-option-card--selected').count()
               },
               { message: `the pick registered for ${variant.label}`, timeout: 60_000 }
             )
             .toBeGreaterThan(0)
 
-          const picked = page.locator('[data-aero-openui="surface"] .openui-option-card--selected').last()
+          const picked = surface.locator('.openui-option-card--selected').last()
           await expect(picked).toBeVisible({ timeout: 30_000 })
 
           // C marks a pick with weight and ink, so what settles is the label's weight:
@@ -496,9 +504,9 @@ test('the two selected-marker looks, in every skin the owner asked for', async (
 
           // The one rule both looks keep: the row never drops below the 44px floor.
           expect(numbers.selectedHeight, `the row keeps the 44px floor in ${variant.label}`).toBeGreaterThanOrEqual(44)
-        } finally {
-          await context.close()
         }
+      } finally {
+        await context.close()
       }
     }
   })
