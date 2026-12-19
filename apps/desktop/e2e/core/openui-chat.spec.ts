@@ -17,7 +17,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { expect, test } from '@playwright/test'
+import { expect, type Locator, test } from '@playwright/test'
 
 import { composer, send, webappLaunchLink, withWebapp } from './harness'
 
@@ -29,6 +29,42 @@ const SWITCH = 'hermes.aero.openui'
 type Card = { kind: string; marker: string; directive: string }
 
 /** The same twelve cards the baseline spec measures, so the two pictures are of one vocabulary. */
+/**
+ * Photograph one card, but only after it has stopped being redrawn.
+ *
+ * The library swaps its subtree while a card settles (fonts, theme, the next
+ * frame's layout), so a node that passed `toBeVisible` can be gone by the time
+ * the screenshot scrolls it into view: "Node is either not visible or not an
+ * HTMLElement", the failure that took the whole lane down. Poll the same
+ * locator until two reads agree that the node is attached and holds the same
+ * box, then take the picture of that node.
+ */
+async function settledCard(drawn: Locator, path: string): Promise<void> {
+  await drawn.scrollIntoViewIfNeeded()
+
+  let previous = ''
+
+  await expect
+    .poll(
+      async () => {
+        const now = await drawn.evaluate(element => {
+          const box = element.getBoundingClientRect()
+
+          return `${element.isConnected}:${Math.round(box.width)}x${Math.round(box.height)}@${Math.round(box.top)}`
+        })
+
+        const settled = now === previous
+        previous = now
+
+        return settled
+      },
+      { intervals: [200, 200, 400, 800], message: 'the card stopped being redrawn', timeout: 30_000 }
+    )
+    .toBe(true)
+
+  await drawn.screenshot({ path })
+}
+
 const CARDS: Card[] = [
   {
     kind: 'wizard',
@@ -204,8 +240,10 @@ test('every ::ui kind is drawn by OpenUI in the running chat', async ({}, testIn
         expect(measured.text, `${card.kind} carries its words`).toBeGreaterThan(0)
         expect(measured.height, `${card.kind} has a body`).toBeGreaterThan(24)
 
+        // The card first: a full-page capture scrolls the thread and can virtualise
+        // the node away before the card's own picture is taken.
+        await settledCard(drawn, join(out, `openui-chat-${card.kind}-card.png`))
         await page.screenshot({ path: join(out, `openui-chat-${card.kind}.png`), fullPage: true })
-        await drawn.screenshot({ path: join(out, `openui-chat-${card.kind}-card.png`) })
 
         report.push(
           `${card.kind}: renderer=openui textLen=${measured.text} buttons=${measured.buttons} ` +
