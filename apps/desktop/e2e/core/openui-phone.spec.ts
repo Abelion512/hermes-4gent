@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import { expect, test } from '@playwright/test'
 
-import { composer, send, webappLaunchLink, withWebapp } from './harness'
+import { composer, send, shootElement, webappLaunchLink, withWebapp } from './harness'
 
 /**
  * Every OpenUI kind on a phone. The desktop pass proves the card draws; this proves it fits a
@@ -189,7 +189,7 @@ test('every OpenUI kind fits a phone', async ({}, testInfo) => {
           }
         })
 
-        await drawn.screenshot({ path: join(out, `openui-${card.kind}-phone.png`) })
+        await shootElement(drawn, join(out, `openui-${card.kind}-phone.png`))
         note(
           `${card.kind}@phone width=${measured.width} height=${measured.height} ` +
             `innerOverflow=${measured.innerOverflow} clipped=${measured.clipped} pageWidth=${measured.pageWidth} ` +
