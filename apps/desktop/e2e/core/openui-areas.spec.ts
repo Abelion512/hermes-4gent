@@ -98,7 +98,7 @@ async function sendIn(pane: Locator, text: string): Promise<void> {
 
         return 'pending'
       },
-      { interval: 1_000, timeout: 120_000 }
+      { intervals: [1_000, 2_000, 4_000], timeout: 120_000 }
     )
     .toBe('accepted')
 }
