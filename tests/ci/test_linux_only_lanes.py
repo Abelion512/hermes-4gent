@@ -50,18 +50,16 @@ SWITCH_REF = f"inputs.{SWITCH}"
 #: entry here cannot silently widen to automatic events.
 _MANUAL_DISPATCH_ALLOWLIST = {("windows-install-update-e2e.yml", "install-update")}
 
-#: The one non-Linux *target* scan allowed to start on automatic events.
+#: The one non-Linux *target* scan allowed outside the stop condition.
 #: ``analyze-foreign-targets`` in codeql.yml runs on ``ubuntu-24.04`` (no macOS or Windows
-#: runner) and analyses the two shipped Rust targets. The code-scanning ruleset needs a
-#: CodeQL result for every configuration present on the default branch, so gating these
-#: legs off on pull_request and push leaves two results that never arrive and blocks every
-#: merge ("Code scanning is still expecting 2 results from CodeQL"). The runner guard above
-#: is unchanged: this entry excuses a target scan, never a runner.
-#: ``test_the_automatic_target_scan_allowlist_is_narrow`` re-proves those bounds.
-_AUTOMATIC_TARGET_SCAN_ALLOWLIST = {
+#: runner) and analyses the two shipped Rust targets, on the weekly scan and a manual
+#: dispatch only. The runner guard above is unchanged: this entry excuses a target scan,
+#: never a runner. ``test_the_weekly_target_scan_allowlist_is_narrow`` re-proves those
+#: bounds, including that the job has not drifted back onto pull requests.
+_WEEKLY_TARGET_SCAN_ALLOWLIST = {
     ("codeql.yml", "analyze-foreign-targets"): (
-        "scans the two shipped Rust targets on ubuntu-24.04; the code-scanning ruleset "
-        "needs both results on every pull request and push"
+        "scans the two shipped Rust targets on ubuntu-24.04; weekly scan and manual "
+        "dispatch only, so a pull request stays at three languages"
     ),
 }
 
@@ -629,7 +627,7 @@ def test_every_non_linux_target_leg_is_gated():
             if not any(marker in target.lower() for marker in ("macos", "darwin", "windows")):
                 continue
             seen_targets.append(target.lower())
-            if (filename, name) in _AUTOMATIC_TARGET_SCAN_ALLOWLIST:
+            if (filename, name) in _WEEKLY_TARGET_SCAN_ALLOWLIST:
                 continue
             if not _is_stopped(job):
                 offenders.append(f"{filename}:{name} ({target}, if: {_condition(job) or '<none>'})")
@@ -644,19 +642,21 @@ def test_every_non_linux_target_leg_is_gated():
     )
 
 
-def test_the_automatic_target_scan_allowlist_is_narrow():
-    """The one allowed target scan stays Linux-hosted, keeps both triggers, and carries
-    exactly the two shipped targets.
+def test_the_weekly_target_scan_allowlist_is_narrow():
+    """The one allowed target scan stays Linux-hosted, keeps both shipped targets, and
+    runs only where the weekly scan runs.
 
-    An entry in ``_AUTOMATIC_TARGET_SCAN_ALLOWLIST`` excuses a target scan from the stop
-    condition; it must never excuse a non-Linux runner, a third target, or a job that
-    stopped running on pull requests (which would put the merge block straight back).
+    An entry in ``_WEEKLY_TARGET_SCAN_ALLOWLIST`` excuses a target scan from the stop
+    condition; it must never excuse a non-Linux runner or a third target. The schedule and
+    dispatch conjuncts are pinned for the opposite reason: a pull request that starts the
+    shipped-target scans again changes what every pull request pays for, so it has to be
+    made on purpose rather than by a reconcile.
     """
-    assert _AUTOMATIC_TARGET_SCAN_ALLOWLIST, (
+    assert _WEEKLY_TARGET_SCAN_ALLOWLIST, (
         "allowlist emptied; the generic stopped check applies again, so drop this test"
     )
     jobs = {(filename, name): job for filename, name, job in _repo_wide_jobs()}
-    for filename, name in sorted(_AUTOMATIC_TARGET_SCAN_ALLOWLIST):
+    for filename, name in sorted(_WEEKLY_TARGET_SCAN_ALLOWLIST):
         job = jobs.get((filename, name))
         assert job is not None, f"allowlisted job {filename}:{name} no longer exists; drop the entry"
         assert not _job_runs_non_linux(job), (
@@ -664,13 +664,17 @@ def test_the_automatic_target_scan_allowlist_is_narrow():
             "the runner guard applies to it"
         )
         condition = _normalised_condition(job)
-        assert "github.event_name=='pull_request'" in condition, (
-            f"{filename}:{name} lost its pull_request trigger; the code-scanning rule would "
-            "block merges again"
+        assert "github.event_name=='schedule'" in condition, (
+            f"{filename}:{name} no longer runs on the weekly scan"
         )
-        assert "github.event_name=='push'" in condition, (
-            f"{filename}:{name} lost its push trigger; the default branch's results would go stale"
+        assert "github.event_name=='workflow_dispatch'" in condition, (
+            f"{filename}:{name} no longer runs on a manual dispatch"
         )
+        for automatic in ("pull_request", "push"):
+            assert f"github.event_name=='{automatic}'" not in condition, (
+                f"{filename}:{name} runs on {automatic} again; a pull request would queue the "
+                "shipped-target scans the weekly split took off it"
+            )
         targets = [
             str(entry.get("rust-target") or "").lower()
             for entry in ((_matrix(job) or {}).get("include") or [])
@@ -679,6 +683,62 @@ def test_the_automatic_target_scan_allowlist_is_narrow():
         assert targets == ["x86_64-pc-windows-msvc", "aarch64-apple-darwin"], (
             f"{filename}:{name} target list changed: {targets}"
         )
+
+
+def _matrix_languages(job: dict) -> list[str]:
+    """The ``language`` of every matrix leg in a job, in file order."""
+    return [
+        str(entry.get("language") or "")
+        for entry in ((_matrix(job) or {}).get("include") or [])
+        if isinstance(entry, dict)
+    ]
+
+
+#: What a pull request scans: the areas this fork ships (linux x64, webapp, WhatsApp,
+#: Telegram). Anything added here is a job queued behind every pull request.
+PR_SCAN_LANGUAGES = ["actions", "javascript-typescript", "python"]
+
+#: What only the weekly scan, a manual dispatch and a canary run scan.
+WEEKLY_SCAN_LANGUAGES = ["cpp", "csharp", "rust"]
+
+
+def test_the_pull_request_scan_carries_only_the_shipped_languages():
+    """A pull request scans three CodeQL configurations; the other five wait for the
+    weekly scan.
+
+    The split is the whole point of the workflow: ``analyze`` runs on every trigger and
+    must carry exactly the three shipped languages, ``analyze-weekly`` carries the rest and
+    must stay off pull requests and pushes. A leg added to ``analyze`` (or an event added
+    to ``analyze-weekly``) puts the queue back, so it fails here.
+    """
+    doc = _load("codeql.yml")
+    jobs = doc.get("jobs") or {}
+    analyze = jobs.get("analyze") or {}
+    assert _matrix_languages(analyze) == PR_SCAN_LANGUAGES, (
+        "the pull-request scan changed languages: " + str(_matrix_languages(analyze))
+    )
+    assert not _condition(analyze).strip(), (
+        "analyze is gated, so a pull request would upload fewer than its three "
+        f"configurations: if: {_condition(analyze)!r}"
+    )
+    weekly = jobs.get("analyze-weekly") or {}
+    assert _matrix_languages(weekly) == WEEKLY_SCAN_LANGUAGES, (
+        "the weekly scan changed languages: " + str(_matrix_languages(weekly))
+    )
+    condition = _normalised_condition(weekly)
+    assert "github.event_name=='pull_request'" not in condition, (
+        f"analyze-weekly runs on pull requests again: if: {_condition(weekly)!r}"
+    )
+    assert "inputs.canaries" in condition, (
+        "analyze-weekly no longer runs on a canary run, so the canaries stop covering "
+        "cpp, csharp and rust"
+    )
+    triggers = _on(doc)
+    assert "pull_request" in triggers, "codeql.yml lost its pull_request trigger"
+    assert "schedule" in triggers, "codeql.yml lost its weekly schedule"
+    assert "canaries" in _workflow_call_inputs(doc), (
+        "codeql.yml no longer accepts a canary call, which codeql-canaries.yml needs"
+    )
 
 
 def test_every_declaring_workflow_defaults_the_switch_off_repo_wide():
