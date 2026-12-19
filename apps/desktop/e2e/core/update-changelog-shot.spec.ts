@@ -97,14 +97,12 @@ test('the update dialog lists the newest commits when the compare failed', async
       await expect(composer(page)).toBeVisible({ timeout: 120_000 })
       await expect(page.locator('html')).toHaveAttribute('data-shell', 'portal', { timeout: 60_000 })
 
-      // Settings -> About carries the host's own Update button; it opens the dialog the
-      // notification tray opens, without depending on the tray's own layout.
-      await page.evaluate(() => {
-        window.location.hash = '#/settings?tab=about'
-      })
-      const hostUpdate = page.getByRole('button', { exact: true, name: 'Update' })
-      await expect(hostUpdate).toBeVisible({ timeout: 60_000 })
-      await hostUpdate.click()
+      // The rail's foot carries the "Update available" row; it opens the Updates window,
+      // where the dialog shows what the update contains. Update buttons elsewhere start
+      // the install instead of showing it.
+      const railUpdate = page.getByRole('button', { name: 'Update available' }).first()
+      await expect(railUpdate).toBeVisible({ timeout: 60_000 })
+      await railUpdate.click()
 
       const dialog = page.getByRole('dialog')
       // The rows are the point of this shot; the title only proves the dialog is the one.
