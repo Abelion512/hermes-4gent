@@ -12,11 +12,15 @@
 import { type ComponentType, createElement, type ReactNode, useEffect, useState } from 'react'
 
 /**
- * The switch. The path is on by default: a `::openui` answer renders through
- * OpenUI in the product, not only in a test. `localStorage['hermes.aero.openui']
- * = '0'` turns it off in a running app without a rebuild, and
- * `VITE_AERO_OPENUI=0` does the same for a build, so a bad release can be
- * stopped without waiting for a patch. Blocked storage is not an opt-out.
+ * THE switch. Every OpenUI surface in the app reads it and nothing else: the
+ * chat's `::ui` cards, the `::openui` choice, and the library's own gallery.
+ * It is on by default — the product draws through OpenUI, not only a test —
+ * and `localStorage['hermes.aero.openui'] = '0'` (or `'false'`) turns all of
+ * them off on the next load of the running app, without a rebuild, so a bad
+ * release can be stopped without waiting for a patch. (`::ui` reads it at every
+ * draw, so it stops on the spot; the two directives are registered at boot.) There is deliberately no second flag and no
+ * build-time twin: one switch to find, one switch to flip. Blocked storage is
+ * not an opt-out.
  */
 export const OPENUI_FLAG_KEY = 'hermes.aero.openui'
 
@@ -53,7 +57,7 @@ export function openuiEnabled(): boolean {
     // Blocked storage (privacy mode, sandboxed frame) is not an opt-out.
   }
 
-  return import.meta.env?.VITE_AERO_OPENUI !== '0'
+  return true
 }
 
 /** The renderer, once its chunk is here. `lang` is the program to draw. */

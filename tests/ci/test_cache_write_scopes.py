@@ -91,7 +91,8 @@ def test_node_modules_tree_is_saved_outside_prs_from_the_install_not_the_checks(
     for event in EVENTS:
         # A complete miss leaves cache-hit unset; only an exact hit sets 'true'.
         for outputs, miss in (({}, True), ({"cache-hit": ""}, True), ({"cache-hit": "true"}, False)):
-            ctx = {"github": {"event_name": event}, "steps": {"node-modules-cache": {"outputs": outputs}}}
+            ctx = {"github": {"event_name": event}, "inputs": {"lane": True},
+                   "steps": {"node-modules-cache": {"outputs": outputs}}}
             assert gha.condition(save["if"], ctx) is (event != "pull_request" and miss), (event, outputs)
 
 
@@ -114,7 +115,9 @@ def _windows_save_runs(event: str, outputs: dict, save_python: str | None = None
 
 @pytest.mark.parametrize("event", EVENTS)
 def test_windows_openssl_cache_saves_only_when_setup_pm_saves_python(event):
-    assert _windows_save_runs(event, {}) is (event != "pull_request")
+    # setup-pm's default now declines the save on a dispatched run as well as on a pull request
+    # (its default reads both events), so the OpenSSL save follows it and saves on a push only.
+    assert _windows_save_runs(event, {}) is (event == "push")
     assert _windows_save_runs(event, {"cache-hit": "true"}) is False
     assert _windows_save_runs(event, {}, save_python="false") is False
 

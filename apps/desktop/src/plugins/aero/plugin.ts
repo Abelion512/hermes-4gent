@@ -20,11 +20,12 @@ import { createElement, type ReactNode } from 'react'
 import aero from './aero-baseline.mjs'
 import {
   type GalleryGroup,
-  intelligentUiEnabled,
   IntelligentUiGallery,
   intelligentUiLangForChoice,
   IntelligentUiSurface
 } from './intelligent-ui-surface'
+import { openUiProgramFor } from './openui-chat'
+import { OpenUiChatSurface } from './openui-chat-surface'
 import { type OpenUiChoice, openUiChoiceFromAttrs, openUiLangForChoice } from './openui-lang'
 import { openuiEnabled, OpenUiSurface } from './openui-surface'
 import { visualCardRenderer, visualCardsRenderer } from './visual-card.mjs'
@@ -99,8 +100,8 @@ const openUiDirective = (props: TranscriptDirectiveProps): ReactNode => {
 /**
  * `::intelligentui {title="..." options="Satu|Dua"}` — the same choice data,
  * drawn by `@openuidev/intelligent-ui-library` with the library's own theme.
- * Off unless `hermes.aero.openui.library = 'intelligent-ui'`, so the react-ui
- * path above stays the one the product draws.
+ * Registered under the one switch (`openuiEnabled`), like every other OpenUI
+ * surface: turning OpenUI off turns all of them off.
  */
 const intelligentUiDirective = (props: TranscriptDirectiveProps): ReactNode => {
   if (props.streaming) {
@@ -129,14 +130,42 @@ const intelligentUiDirective = (props: TranscriptDirectiveProps): ReactNode => {
   })
 }
 
-/** Wraps the baseline's `ui` directive so a short wizard degrades to prose. */
-const withWizardGuard = (ctx: PluginContext): PluginContext => ({
+/**
+ * `::ui` drawn by OpenUI when the switch is on, with the baseline card as the
+ * fallback: a card the library cannot draw (a kind with no program yet, a chunk
+ * that will not load, a program it rejects) still reaches the reader, drawn the
+ * way it always was. Streaming stays with the baseline, which owns the
+ * "Menyiapkan kartu..." state and the not-yet-a-card text.
+ */
+const openUiFirst = (render: (props: TranscriptDirectiveProps) => ReactNode) => {
+  return (props: TranscriptDirectiveProps): ReactNode => {
+    if (props.streaming || !openuiEnabled()) {
+      return render(props)
+    }
+
+    const built = openUiProgramFor(props.attrs)
+
+    if (!built) {
+      return render(props)
+    }
+
+    return createElement(OpenUiChatSurface, {
+      fallback: render(props),
+      kind: built.kind,
+      lang: built.lang,
+      sessionId: props.sessionId
+    })
+  }
+}
+
+/** Wraps the baseline's `ui` directive: the OpenUI path, and a short wizard's prose. */
+const withChatCard = (ctx: PluginContext): PluginContext => ({
   ...ctx,
   register: contribution => {
     const data = contribution.data as TranscriptDirectiveContribution | undefined
 
     if (contribution.area === TRANSCRIPT_DIRECTIVE_AREA && data?.name === 'ui' && typeof data.render === 'function') {
-      return ctx.register({ ...contribution, data: { ...data, render: guardWizard(data.render) } })
+      return ctx.register({ ...contribution, data: { ...data, render: openUiFirst(guardWizard(data.render)) } })
     }
 
     return ctx.register(contribution)
@@ -147,7 +176,7 @@ const plugin: HermesPlugin = {
   id: aero.id,
   name: aero.name,
   register(ctx: PluginContext) {
-    aero.register(withWizardGuard(ctx))
+    aero.register(withChatCard(ctx))
     if (openuiEnabled()) {
       ctx.register({
         id: 'aero.openui',
@@ -155,7 +184,7 @@ const plugin: HermesPlugin = {
         data: { name: 'openui', render: openUiDirective },
       })
     }
-    if (intelligentUiEnabled()) {
+    if (openuiEnabled()) {
       ctx.register({
         id: 'aero.intelligent-ui',
         area: TRANSCRIPT_DIRECTIVE_AREA,
