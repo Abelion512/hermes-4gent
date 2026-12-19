@@ -364,6 +364,9 @@ importers:
       react-arborist:
         specifier: 3.16.0
         version: 3.16.0(@types/node@22.20.5)(@types/react@19.3.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      react-colorful:
+        specifier: 5.9.0
+        version: 5.9.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       react-dnd-html5-backend:
         specifier: 14.1.0
         version: 14.1.0
@@ -5928,8 +5931,8 @@ packages:
       react: '>= 16.14'
       react-dom: '>= 16.14'
 
-  react-colorful@5.8.1:
-    resolution: {integrity: sha512-oz68bhsnFWnpDf1ZR8daiQbYpXUnM2h2J6hl9Zg2rTpM/DU6vCqe1E+CpqmqLnJucMZetHZeifSAfJ+geN9lcA==}
+  react-colorful@5.9.0:
+    resolution: {integrity: sha512-EAAw6DWt6ZbF+s2xZThTOce1KFvr6tKHoQ7UA1WmJmlfISWYPtOnwqteYRYxY1p8gEb11ieM40/mqArDSk8SPQ==}
     peerDependencies:
       react: '>=16.8.0'
       react-dom: '>=16.8.0'
@@ -11526,7 +11529,7 @@ snapshots:
       dequal: 2.0.3
       merge-value: 1.0.0
       react: 19.3.0
-      react-colorful: 5.8.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      react-colorful: 5.9.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       react-dom: 19.3.0(react@19.3.0)
       react-dropzone: 12.1.0(react@19.3.0)
       v8n: 1.5.1
@@ -12676,7 +12679,7 @@ snapshots:
       - '@types/node'
       - '@types/react'
 
-  react-colorful@5.8.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0):
+  react-colorful@5.9.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0):
     dependencies:
       react: 19.3.0
       react-dom: 19.3.0(react@19.3.0)
