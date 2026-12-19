@@ -526,6 +526,7 @@ export function UpdatesOverlayIdleView({
     : resolveUpdateCopy({
         target,
         shownItems,
+        behind,
         channel: status?.channel === 'stable' ? 'stable' : 'main',
         latestTag: updateReleaseTag(status),
         mechanism: status?.mechanism,
