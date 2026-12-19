@@ -23,11 +23,11 @@ import {
   IntelligentUiGallery,
   intelligentUiLangForChoice,
   IntelligentUiSurface
-} from '../openui/intelligent-ui-surface'
-import { openUiProgramFor } from '../openui/openui-chat'
-import { OpenUiChatSurface } from '../openui/openui-chat-surface'
-import { type OpenUiChoice, openUiChoiceFromAttrs, openUiLangForChoice } from '../openui/openui-lang'
-import { openuiEnabled, OpenUiSurface } from '../openui/openui-surface'
+} from '../../openui/intelligent-ui-surface'
+import { openUiProgramFor } from '../../openui/openui-chat'
+import { OpenUiChatSurface } from '../../openui/openui-chat-surface'
+import { type OpenUiChoice, openUiChoiceFromAttrs, openUiLangForChoice } from '../../openui/openui-lang'
+import { openuiEnabled, OpenUiSurface } from '../../openui/openui-surface'
 import { visualCardRenderer, visualCardsRenderer } from './visual-card.mjs'
 
 /** A wizard with fewer steps than this is not a card, it is a broken one. */
