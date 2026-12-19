@@ -69,7 +69,7 @@ jobs:
           out="${{ runner.temp }}/aero-cards"
           mkdir -p "$out"
           set -o pipefail
-          pnpm exec vitest run src/plugins/aero/intelligent-ui-surface.test.ts src/plugins/aero/openui-chat.test.ts --reporter=verbose 2>&1 | tee "$out/intelligent-ui-tests.txt"
+          pnpm exec vitest run src/openui/intelligent-ui-surface.test.ts src/openui/openui-chat.test.ts --reporter=verbose 2>&1 | tee "$out/intelligent-ui-tests.txt"
 
       - name: Turn the recordings into clips
         if: always()

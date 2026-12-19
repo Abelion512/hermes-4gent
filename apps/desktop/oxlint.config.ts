@@ -43,6 +43,14 @@ export default defineConfig(
         rules: { 'no-restricted-imports': 'off' }
       },
       {
+        // The aero plugin entry is still the thing that registers the transcript directives, and
+        // the OpenUI renderer it registers is core UI now (src/openui), not plugin code. The fence
+        // stays for the rest of the plugin; this entry keeps its imports until the registration
+        // itself moves to core, at which point this exemption goes with it.
+        files: ['src/plugins/aero/plugin.ts'],
+        rules: { 'no-restricted-imports': 'off' }
+      },
+      {
         // Redesign-only markup (mixed files with a classic branch are not judged yet).
         files: [
           'src/app/redesign/**/*.tsx',
