@@ -1,9 +1,16 @@
 name: CodeQL
 
-# Weekly CodeQL scan of main (and on manual dispatch), plus PR/push scans on
-# this fork. Findings land in the Security tab (Code scanning > CodeQL), one
-# category per language.
-# Tests are excluded: everything under tests/ and tests-js/ (not shipped code).
+# CodeQL scan of this fork. Findings land in the Security tab (Code scanning > CodeQL),
+# one category per language. Tests are excluded: everything under tests/ and tests-js/
+# (not shipped code).
+#
+# Two language sets, because a pull request does not need all eight configurations:
+#   * pull request, push, canary run: actions, javascript-typescript, python. These are
+#     the areas this fork ships (linux x64, webapp, WhatsApp, Telegram).
+#   * weekly schedule, manual dispatch, canary run: the three above plus cpp, csharp,
+#     rust (analyze-weekly) and the two shipped Rust targets (analyze-foreign-targets).
+#     Nothing is dropped from the scan; the five legs stop running on every pull
+#     request, which is five jobs fewer queued behind each one.
 #
 # After a scheduled or dispatched scan, the `drift` job compares each category's alert
 # counts with the scan before it and flags large moves (scripts/ci/codeql_alert_drift.py).
@@ -26,10 +33,6 @@ on:
         description: Report a failure of this run in the maintenance issue, as a scheduled run does. For testing the notification.
         type: boolean
         default: false
-      non_linux_lanes:
-        description: Also scan the Rust code the bootstrap installer ships for Windows and macOS. Off by default; this fork builds and scans Linux only.
-        type: boolean
-        default: false
   workflow_call:
     inputs:
       canaries:
@@ -38,10 +41,6 @@ on:
         default: false
       notify:
         description: Report a failure in the maintenance issue even when the run is not scheduled.
-        type: boolean
-        default: false
-      non_linux_lanes:
-        description: Also scan the Rust code the bootstrap installer ships for Windows and macOS. This fork builds and scans Linux only, so the two shipped-target scans stay off unless a caller passes true.
         type: boolean
         default: false
 
@@ -81,27 +80,14 @@ jobs:
             custom-queries: |-
               queries:
                 - uses: ./.github/codeql/suites/javascript-extra.qls
-          # The two Rust scans for the targets the bootstrap installer ships live in
-          # `analyze-foreign-targets` below, gated off by default. They stay in this file so
-          # an upstream sync cannot bring them back by accident; the note there says how to
-          # turn them on.
+          # The Rust legs, and the two Rust legs for the targets the bootstrap installer
+          # ships, live in the weekly jobs below. They stay in this file so an upstream
+          # sync cannot bring them back into the pull-request scan by accident.
           - language: python
             custom-queries: |-
               queries:
                 - uses: ./.github/codeql/suites/python-extra.qls
                 - uses: ./.github/codeql/queries/hermes-python
-          # Plain-language legs for the default-setup categories on main
-          # (/language:c-cpp, /language:csharp, /language:rust). The
-          # code-scanning ruleset expects a result for every configuration
-          # present on the default branch; PR merge refs otherwise never
-          # produce these three and merges stay blocked.
-          - language: cpp
-            category: '/language:c-cpp'
-            custom-queries: ''
-          - language: csharp
-            custom-queries: ''
-          - language: rust
-            custom-queries: ''
 
     steps:
       - name: Checkout
@@ -207,22 +193,109 @@ jobs:
           python3 scripts/ci/codeql_alert_drift.py --sarif "$RUNNER_TEMP/codeql-sarif"
           --category "$CATEGORY" --baseline-ref "$BASELINE"
 
+  # The languages this fork does not ship on every pull request. They still run: once a
+  # week, on a manual dispatch, and on a canary run so the canaries are checked in them
+  # too. A pull request scans only the three languages `analyze` carries, so these five
+  # legs stop holding a queue slot behind every pull request.
+  analyze-weekly:
+    # Static on purpose: a matrix reference in `name` renders raw while the job is skipped.
+    name: Analyze (native, weekly)
+    if: ${{ inputs.canaries || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Plain-language legs for the default-setup categories on main
+          # (/language:c-cpp, /language:csharp, /language:rust). None of them carries a
+          # custom suite: the suites in .github/codeql/suites cover the shipped languages.
+          # /language:c-cpp keeps the default setup's category name.
+          - language: cpp
+            category: '/language:c-cpp'
+            custom-queries: ''
+          - language: csharp
+            custom-queries: ''
+          - language: rust
+            custom-queries: ''
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # On a pull request the action reports many queries only on changed lines; a canary
+      # run needs the whole tree.
+      - name: Analyse the whole tree, not only the pull request's changes
+        if: inputs.canaries
+        run: echo "CODEQL_ACTION_DIFF_INFORMED_QUERIES=false" >> "$GITHUB_ENV"
+
+      # The same scan as the analyze job above. Keep the two config blocks in step: a
+      # paths-ignore or query-filter added there belongs here too.
+      - name: Init CodeQL
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          config: |
+            paths-ignore:
+              - 'tests/**'
+              - 'tests-js/**'
+              - '**/*.test.ts'
+              - '**/*.test.tsx'
+              - '**/*.test.mjs'
+              - '**/*.spec.ts'
+              - '**/__tests__/**'
+              - 'evals/**'
+              - 'contributors/**'
+              - '${{ inputs.canaries && '.github/codeql/no-canaries-ignored-in-this-run' || '.github/codeql/canaries/**' }}'
+              - 'plugins/*/dashboard/dist/**'
+            query-filters:
+              - exclude:
+                  id:
+                    - py/clear-text-logging-sensitive-data
+                    - py/clear-text-storage-sensitive-data
+                    - py/path-injection
+                    - py/weak-sensitive-data-hashing
+
+      - name: CodeQL Analysis
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          category: ${{ matrix.category || format('/language:{0}{1}', matrix.language, matrix.category-suffix) }}
+          upload: ${{ inputs.canaries && 'never' || 'always' }}
+          upload-database: ${{ !inputs.canaries }}
+          output: ${{ runner.temp }}/codeql-sarif
+
+      # No canary step here on purpose: there are no canary cases for cpp, csharp or plain
+      # rust (scripts/ci/check_codeql_canaries.py fails on an empty case set). The two
+      # shipped Rust targets, which do have cases, are checked in analyze-foreign-targets.
+
   # The Rust scans for the two targets the bootstrap installer ships (the only legs that
   # analyse #[cfg(windows)] / #[cfg(target_os = "macos")] code). Both run on the Linux
   # runner: `Select the Rust target` hands the extractor
   # CODEQL_EXTRACTOR_RUST_OPTION_CARGO_TARGET, so no macOS or Windows runner is involved.
+  # Measured: 6m47s (macos) and 9m37s (windows).
   #
-  # They run on every pull request and every push to main, not only on request. The
-  # code-scanning ruleset requires a result for every configuration present on the default
-  # branch, and `/language:rust-windows` and `/language:rust-macos` are two of them. While
-  # this job stayed gated, that rule waited for two results that never arrive and blocked
-  # every merge ("Code scanning is still expecting 2 results from CodeQL for <sha>"), which
-  # also kept auto-merge from firing. Measured before the gate went in: 6m47s (macos) and
-  # 9m37s (windows), in parallel with the other six legs.
+  # Weekly only, like analyze-weekly: a pull request scans the three shipped languages.
+  #
+  # These legs ran on every pull request and push until 2026-12-19, because the code-scanning
+  # ruleset then required a result for every configuration present on the default branch
+  # ("Code scanning is still expecting 2 results from CodeQL for <sha>"). That rule is off
+  # (Settings > Rulesets, 2026-12-19: "Require code scanning results" unchecked, and no
+  # Analyze check in the required status checks), so a pull request no longer has to produce
+  # a result for a configuration it does not scan. If the rule is turned back on, these legs
+  # come back onto pull requests in the same change, or every merge waits for five results
+  # that never arrive.
   analyze-foreign-targets:
     # Static on purpose: a matrix reference in `name` renders raw while the job is skipped.
     name: Analyze (rust, shipped targets)
-    if: ${{ inputs.non_linux_lanes || github.event_name == 'pull_request' || github.event_name == 'push' }}
+    if: ${{ inputs.canaries || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -314,7 +387,7 @@ jobs:
   # Scheduled and dispatched scans only: compares what was just uploaded with the scan before.
   drift:
     name: Alert-count drift
-    needs: analyze
+    needs: [analyze, analyze-weekly, analyze-foreign-targets]
     if: ${{ !cancelled() && !inputs.canaries }}
     runs-on: ubuntu-24.04  # fork: Blacksmith pool stalled 2026-12-08 (see analyze job)
     timeout-minutes: 10
@@ -337,7 +410,7 @@ jobs:
   # A manual run does the same when dispatched with `notify`, which is how to test this job.
   notify:
     name: Report a failed run
-    needs: [analyze, analyze-foreign-targets, drift]
+    needs: [analyze, analyze-weekly, analyze-foreign-targets, drift]
     if: ${{ failure() && (github.event_name == 'schedule' || inputs.notify) }}
     runs-on: ubuntu-24.04  # fork: Blacksmith pool stalled 2026-12-08 (see analyze job)
     timeout-minutes: 5
