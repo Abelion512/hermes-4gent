@@ -450,13 +450,32 @@ test('the two selected-marker looks, in every skin the owner asked for', async (
             }
           })
 
-          let numbers = await measure()
-          for (let attempt = 0; attempt < 20 && !numbers; attempt += 1) {
+          // The transcript re-renders while the answer streams and again when the skin
+          // changes, and a re-render detaches the cards this reads: `measure()` answers null
+          // for that frame. Twenty 250 ms retries measured whichever DOM happened to be
+          // mounted at the moment, so a card caught mid-re-render failed the whole spec on a
+          // build that was fine. Poll until two consecutive readings agree and keep that
+          // one: only a card that has stopped moving has numbers worth recording.
+          const settleDeadline = Date.now() + 120_000
+          let numbers: Awaited<ReturnType<typeof measure>> = null
+          let previousReading: string | null = null
+          while (Date.now() < settleDeadline) {
+            await picked.scrollIntoViewIfNeeded().catch(() => undefined)
+            const reading = await measure()
+            if (reading) {
+              const stamp = JSON.stringify(reading)
+              if (stamp === previousReading) {
+                numbers = reading
+                break
+              }
+              previousReading = stamp
+            } else {
+              previousReading = null
+            }
             await page.waitForTimeout(250)
-            numbers = await measure()
           }
           if (!numbers) {
-            throw new Error(`the surface was not measurable for ${variant.label} in ${shot.skin}`)
+            throw new Error(`the surface never settled to a measurable card for ${variant.label} in ${shot.skin}`)
           }
 
           const row = `${variant.style}\t${shot.skin}\t${shot.viewport}\t${JSON.stringify(numbers)}`
