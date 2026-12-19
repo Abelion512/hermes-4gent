@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { expect, test } from '@playwright/test'
@@ -22,7 +22,7 @@ const CATALOG = JSON.parse(readFileSync(new URL('../../../../agent/openui-cards.
 const PHONE = { width: 390, height: 844 }
 
 test('every OpenUI kind fits a phone', async ({}, testInfo) => {
-  test.setTimeout(2_700_000)
+  test.setTimeout(1_800_000)
 
   await withWebapp('openui-phone', async (sandbox, provider, browser) => {
     for (const card of CATALOG.kinds) {
@@ -31,6 +31,13 @@ test('every OpenUI kind fits a phone', async ({}, testInfo) => {
 
     const out = process.env.AERO_E2E_OUT || testInfo.outputPath()
     mkdirSync(out, { recursive: true })
+    // Written line by line: a pass that runs out of time still leaves the numbers it took.
+    const table = join(out, 'openui-phone.txt')
+    writeFileSync(table, '')
+    const note = (line: string) => {
+      report.push(line)
+      appendFileSync(table, `${line}\n`)
+    }
 
     const context = await browser.newContext({
       colorScheme: 'dark',
@@ -54,18 +61,18 @@ test('every OpenUI kind fits a phone', async ({}, testInfo) => {
         // The wrapper mounts as `loading` and turns into the library's own subtree; the
         // thread also skips layout for off-screen rows (`content-visibility:auto`), so a
         // card only has a real body once it is on screen.
+        // Did the answer itself arrive? That separates "the card never drew" from "the turn never
+        // came back", and it is the only way to read a red lane without the screenshots.
+        const answered = await page
+          .getByText('Ini kartunya.')
+          .last()
+          .isVisible({ timeout: 45_000 })
+          .catch(() => false)
         const drawn = page.locator(`[data-openui-kind="${card.kind}"][data-openui="card"]`).last()
-        let onScreen = false
-
-        for (let attempt = 0; attempt < 3 && !onScreen; attempt += 1) {
-          try {
-            await expect(drawn).toBeVisible({ timeout: 120_000 })
-            await drawn.scrollIntoViewIfNeeded({ timeout: 15_000 })
-            onScreen = true
-          } catch {
-            onScreen = false
-          }
-        }
+        const onScreen = await drawn
+          .scrollIntoViewIfNeeded({ timeout: 20_000 })
+          .then(() => drawn.isVisible().catch(() => false))
+          .catch(() => false)
 
         if (!onScreen) {
           const state = await page.evaluate(kind => {
@@ -76,7 +83,7 @@ test('every OpenUI kind fits a phone', async ({}, testInfo) => {
             return all.length ? all.join(',') : 'absent'
           }, card.kind)
 
-          report.push(`${card.kind}@phone NOT DRAWN (${state})`)
+          note(`${card.kind}@phone NOT DRAWN (answer=${answered ? 'yes' : 'no'} states=${state})`)
           undrawn.push(`${card.kind}: ${state}`)
 
           continue
@@ -111,7 +118,7 @@ test('every OpenUI kind fits a phone', async ({}, testInfo) => {
         })
 
         await drawn.screenshot({ path: join(out, `openui-${card.kind}-phone.png`) })
-        report.push(
+        note(
           `${card.kind}@phone width=${measured.width} height=${measured.height} ` +
             `innerOverflow=${measured.innerOverflow} clipped=${measured.clipped} pageWidth=${measured.pageWidth} ` +
             `widest=${measured.widest.tag}:${measured.widest.width}`
@@ -130,7 +137,6 @@ test('every OpenUI kind fits a phone', async ({}, testInfo) => {
         }
       }
 
-      writeFileSync(join(out, 'openui-phone.txt'), `${report.join('\n')}\n`)
       console.log(`OPENUI PHONE >>>\n${report.join('\n')}`)
 
       expect(report, 'every kind was measured on a phone').toHaveLength(CATALOG.kinds.length)
