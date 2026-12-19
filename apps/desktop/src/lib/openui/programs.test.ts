@@ -129,6 +129,39 @@ describe('openui chat: the rows keep their order and their caps', () => {
   })
 })
 
+describe('openui chat: a chart can carry a second series', () => {
+  it('draws both series on the same labels, and names them', () => {
+    const lang =
+      openUiProgramFor({
+        kind: 'chart',
+        labels: '2013|2017|2021',
+        series2: 'Bottom',
+        title: 'BTC tiap siklus',
+        unit: 'USD',
+        values: '1163|19666|69000',
+        values2: '152|3215|15476'
+      })?.lang ?? ''
+
+    expect(statement(lang, 'chart')).toContain('["Nilai", "Bottom"]')
+    expect(literals(statement(lang, 'table'))).toContain('Bottom (USD)')
+    expect(literals(statement(lang, 'table'))).toContain('15476 USD')
+  })
+
+  it('drops a second series that does not line up with the labels', () => {
+    const lang =
+      openUiProgramFor({
+        kind: 'chart',
+        labels: '2013|2017',
+        series2: 'Bottom',
+        title: 'BTC',
+        values: '1163|19666',
+        values2: '152'
+      })?.lang ?? ''
+
+    expect(statement(lang, 'chart')).not.toContain('Bottom')
+  })
+})
+
 describe('openui chat: an empty value stays different from a zero', () => {
   it('keeps a zero bar and its label', () => {
     const lang = openUiProgramFor(ATTRS.chart)?.lang ?? ''

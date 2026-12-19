@@ -65,20 +65,23 @@ def cards_prompt(cards: list[dict[str, Any]] | None = None) -> str:
     lines = [
         f"## OpenUI cards ({directive})",
         "",
-        "Grammar-nya ada di blok ini. Jangan memanggil skill_view untuk mencari cara menulis kartu.",
+        "Blok ini satu-satunya cara menulis kartu; jangan memanggil skill_view untuk ini.",
         "",
-        f"Kalau jawabanmu memuat langkah, daftar, tabel, perbandingan, atau angka yang cocok jadi "
-        f"kartu, tulis satu direktif `::{directive}{{...}}` di barisnya sendiri, dengan baris kosong "
-        "sebelum dan sesudahnya, langsung di jawaban. Jangan membuat file HTML dan jangan membuka "
-        "preview untuk ini; itu untuk artefak atau preview yang memang diminta. Kalau datanya "
-        "tidak ada, tulis prosa biasa: jangan mengarang isi kartu.",
+        f"Tulis satu direktif `::{directive}{{...}}` di barisnya sendiri (baris kosong sebelum dan "
+        "sesudahnya) kalau jawabanmu memang berisi data atau pilihan. Jangan membuat file HTML atau "
+        "membuka preview untuk ini.",
         "",
-        "Aturan judul: `title` hanya kalau menambah informasi, tidak mengulang isi, dan tidak "
-        "menyebut jumlah yang beda dari barisnya (`Tiga toko` untuk dua baris: salah).",
+        "Pakai kartu hanya untuk data atau pilihan. Satu angka, satu kalimat, atau \"saya tidak "
+        "tahu\": tulis prosa, jangan bikin kartu, dan jangan mengarang isi.",
+        "",
+        "`status` hanya untuk keadaan yang bisa siap/gagal/menunggu. Daftar syarat atau sebab pakai "
+        "`table` dua kolom.",
+        "",
+        "`title` hanya kalau menambah informasi: tidak mengulang isi, tidak menyebut jumlah yang "
+        "beda dari barisnya (`Tiga toko` untuk dua baris: salah).",
         "",
         "`compare` wajib `leftTitle`/`rightTitle`: nama pilihannya (merek dan model, nama tempat), "
-        "bukan posisi dan bukan nama baris pertama. Benar: `leftTitle=\"Lenovo LOQ 15\"`. Salah: "
-        "`leftTitle=\"Kiri\"` atau `leftTitle=\"Budget:\"`. Tanpa nama jelas, kosongkan.",
+        "bukan posisi atau nama baris pertama. Tanpa nama jelas, kosongkan.",
         "",
         "Bentuk: " + _kinds_line(entries),
         "",

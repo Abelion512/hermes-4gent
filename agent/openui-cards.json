@@ -80,10 +80,12 @@
         "labels",
         "values",
         "unit",
-        "source"
+        "source",
+        "values2",
+        "series2"
       ],
-      "description": "Nonnegative numeric bars, visible values, focus and equivalent data table.",
-      "example": "::ui{version=\"1\" id=\"harian\" kind=\"chart\" title=\"Pesanan per hari\" labels=\"Senin|Selasa|Rabu\" values=\"12|4|0\" unit=\"pesanan\"}"
+      "description": "Bars per label; values2 + series2 add a second series on the same labels (e.g. ATH vs bottom).",
+      "example": "::ui{version=\"1\" id=\"siklus\" kind=\"chart\" title=\"BTC tiap siklus\" labels=\"2013|2017|2021\" values=\"1163|19666|69000\" values2=\"152|3215|15476\" series2=\"Bottom\" unit=\"USD\"}"
     },
     {
       "kind": "interview",

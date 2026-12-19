@@ -134,7 +134,17 @@ export type CompareCard = {
 export type FormCard = { kind: 'form'; title: string; fields: string[]; submit: string }
 export type TraceCard = { kind: 'trace'; title: string; steps: string[] }
 export type FlowCard = { kind: 'flow'; title: string; nodes: string[]; details: string[] }
-export type ChartCard = { kind: 'chart'; title: string; labels: string[]; values: number[]; unit: string; source: string }
+export type ChartCard = {
+  kind: 'chart'
+  title: string
+  labels: string[]
+  values: number[]
+  /** A second series on the same labels ("ATH" vs "Bottom"); empty when the model sent one. */
+  values2: number[]
+  series2: string
+  unit: string
+  source: string
+}
 export type InterviewCard = {
   kind: 'interview'
   title: string
@@ -264,15 +274,30 @@ const readFlow: Reader = (attrs, title) => {
 
 const readChart: Reader = (attrs, title) => {
   const labels = rowsOf(attrs.labels, 6, 1)
-  const values = rowsOf(attrs.values, 6, 1)
-    .map(value => Number(value.replace(/\./g, '').replace(',', '.')))
-    .filter(value => Number.isFinite(value))
+  const numbers = (raw: unknown) =>
+    rowsOf(raw, 6, 1)
+      .map(value => Number(value.replace(/\./g, '').replace(',', '.')))
+      .filter(value => Number.isFinite(value))
+  const values = numbers(attrs.values)
+  const values2 = numbers(attrs.values2)
 
   // A bar without a label, or a label without a bar, is not a chart: it would be
-  // drawn as something the model never said.
-  return labels.length && values.length === labels.length
-    ? { kind: 'chart', labels, source: (attrs.source ?? '').trim(), title, unit: (attrs.unit ?? '').trim(), values }
-    : null
+  // drawn as something the model never said. A second series counts only when it
+  // lines up with the same labels.
+  if (!labels.length || values.length !== labels.length) {
+    return null
+  }
+
+  return {
+    kind: 'chart',
+    labels,
+    series2: values2.length === labels.length ? (attrs.series2 ?? '').trim().slice(0, CARD_TITLE_MAX) : '',
+    source: (attrs.source ?? '').trim(),
+    title,
+    unit: (attrs.unit ?? '').trim(),
+    values,
+    values2: values2.length === labels.length ? values2 : []
+  }
 }
 
 const readInterview: Reader = (attrs, title) => {
@@ -526,16 +551,25 @@ function flowLang(card: FlowCard): string {
 }
 
 function chartLang(card: ChartCard): string {
-  const values = card.labels.map((label, index) => ({ label, Nilai: card.values[index] }))
+  const second = card.values2.length > 0 ? card.series2 || 'Nilai 2' : ''
   const unit = card.unit ? ` (${card.unit})` : ''
+  const values = card.labels.map((label, index) => ({
+    label,
+    Nilai: card.values[index],
+    ...(second ? { [second]: card.values2[index] } : {})
+  }))
+  const series = second ? `["Nilai", ${literal(second)}]` : '["Nilai"]'
+  const withUnit = (value: number) => `${value}${card.unit ? ` ${card.unit}` : ''}`
+  const headers = [literal('Kategori'), literal(`Nilai${unit}`), ...(second ? [literal(`${second}${unit}`)] : [])]
+  const rows = values
+    .map(row => `[${[JSON.stringify(row.label), JSON.stringify(withUnit(row.Nilai)), ...(second ? [JSON.stringify(withUnit(row[second]))] : [])].join(', ')}]`)
+    .join(', ')
 
   return program([
     rootChildren(card.title, ['chart', 'table', 'source']),
     ...heading(card.title),
-    'chart = Chart("bar", data, "label", ["Nilai"], null, false, 180)',
-    `table = Table([${literal('Kategori')}, ${literal(`Nilai${unit}`)}], [${values
-      .map(row => `[${JSON.stringify(row.label)}, ${JSON.stringify(`${row.Nilai}${card.unit ? ` ${card.unit}` : ''}`)}]`)
-      .join(', ')}])`,
+    `chart = Chart("bar", data, "label", ${series}, null, false, 180)`,
+    `table = Table([${headers.join(', ')}], [${rows}])`,
     card.source ? `source = Caption(${literal(`Sumber: ${card.source}`)})` : 'source = null',
     dataRows('data', values)
   ])
