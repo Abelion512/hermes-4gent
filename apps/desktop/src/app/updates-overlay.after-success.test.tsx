@@ -149,6 +149,42 @@ describe('the update dialog after a successful update', () => {
     expect(screen.queryByText('Backend update failed.')).toBeNull()
   })
 
+  it('settles a restart that never reports back once the build is current', () => {
+    // The stage the user sat in front of: the update installed, the action endpoint never said so.
+    $backendUpdateApply.set({
+      ...FAILED_APPLY,
+      applying: true,
+      error: null,
+      message: 'Restarting Hermes…',
+      stage: 'restart'
+    } as never)
+
+    expect(reconcileApplyAfterStatus('backend', CAUGHT_UP)).toBe(true)
+    expect($backendUpdateApply.get().stage).toBe('idle')
+    expect($updateOverlayOpen.get()).toBe(false)
+
+    cleanup()
+    $updateOverlayOpen.set(true)
+    renderOverlay()
+
+    expect(screen.queryByText('Restarting Hermes…')).toBeNull()
+    expect(screen.queryByText('Update didn’t finish')).toBeNull()
+  })
+
+  it('keeps waiting in the restart stage while the update is still not installed', () => {
+    $backendUpdateApply.set({
+      ...FAILED_APPLY,
+      applying: true,
+      error: null,
+      message: 'Restarting Hermes…',
+      stage: 'restart'
+    } as never)
+
+    expect(reconcileApplyAfterStatus('backend', UPDATE_WAITING)).toBe(false)
+    expect($backendUpdateApply.get().stage).toBe('restart')
+    expect($updateOverlayOpen.get()).toBe(true)
+  })
+
   it('never clears a failure while the status itself is failing', () => {
     $backendUpdateApply.set({ ...FAILED_APPLY } as never)
 

@@ -226,6 +226,15 @@ export const resetUpdateApplyState = (target?: UpdateTarget) => {
 export function reconcileApplyAfterStatus(target: UpdateTarget, status: DesktopUpdateStatus): boolean {
   const apply = target === 'backend' ? $backendUpdateApply.get() : $updateApply.get()
 
+  // A restart that never reports back is not a failure when the build it was installing is the
+  // one now running: the update landed, so the dialog closes as a success instead of sitting in
+  // "Restarting Hermes…" until the follow loop gives up.
+  if (target === 'backend' && apply.applying && apply.stage === 'restart' && buildIsCurrent(status)) {
+    settleBackendApplyAsSuccess()
+
+    return true
+  }
+
   if (apply.applying || apply.stage !== 'error' || status.error) {
     return false
   }
@@ -1102,6 +1111,32 @@ function owedMessage(receipt: UpdateReceiptSummary | undefined, actionId: string
     .join(' ')
 }
 
+/**
+ * Set once the apply is settled as a success, so a follow loop that gives up later cannot
+ * overwrite a finished update with "Backend update failed.".
+ */
+let backendApplySettledAsSuccess = false
+
+/** The build a check reports as current: the evidence that an update already landed. */
+function buildIsCurrent(status: DesktopUpdateStatus | null): boolean {
+  return Boolean(status) && !status?.error && !status?.updateAvailable && (status?.behind ?? 0) === 0
+}
+
+/**
+ * Finish the apply as a success on evidence rather than on the follow loop's patience.
+ *
+ * The restart stage used to stay "applying" until the loop ran out of its return window, which is
+ * the "Restarting Hermes…" the user sat in front of. When a check reports the build is current the
+ * update has landed, whatever the action endpoint still says, so the dialog closes as a success.
+ */
+export function settleBackendApplyAsSuccess(): void {
+  backendApplySettledAsSuccess = true
+  $backendUpdateApply.set(IDLE)
+  resetBackendUpdateWait()
+  setUpdateOverlayOpen(false)
+  void checkBackendUpdates()
+}
+
 // A failed apply whose receipt still proves a committed partial run (exit 1)
 // names what that run owes instead of only "failed" / "did not come back".
 function failBackendApply(
@@ -1109,6 +1144,10 @@ function failBackendApply(
   status: { receipt?: UpdateReceiptSummary } | null,
   actionId: string | undefined
 ): DesktopUpdateApplyResult {
+  if (backendApplySettledAsSuccess) {
+    return { ok: true, message: 'Backend update applied.' }
+  }
+
   const owed = owedMessage(status?.receipt, actionId)
   const message = owed ? `${translateNow('updates.applyStatus.failed')} ${owed}` : fallback.shown
 
@@ -1130,6 +1169,7 @@ function finishBackendApply(
   actionId?: string
 ): DesktopUpdateApplyResult {
   if (returned) {
+    backendApplySettledAsSuccess = true
     $backendUpdateApply.set(IDLE)
     resetBackendUpdateWait()
     setUpdateOverlayOpen(false)
@@ -1386,6 +1426,20 @@ async function followBackendUpdate(
         deadline = Date.now() + BACKEND_RETURN_MAX_MS
         setBackendApplyStage('restart', 'updates.applyStatus.restarting')
       }
+
+      // The gateway is not answering the action endpoint. Ask the update check instead: a build
+      // that is already current is proof the update landed, and the dialog can close as a success
+      // instead of sitting in "Restarting Hermes…" until the window runs out.
+      const evidence = await checkBackendUpdates()
+
+      if (isBackendFollowCancelled(cancelGen)) { return CANCELLED_RESULT }
+
+      if (buildIsCurrent(evidence)) {
+        settleBackendApplyAsSuccess()
+
+        return { ok: true, message: 'Backend update applied.' }
+      }
+
       continue
     }
 
@@ -1481,6 +1535,7 @@ async function runBackendUpdate(
       return { ok: false, error: 'manual', manual: true, message, command: command ?? undefined }
     }
 
+    backendApplySettledAsSuccess = false
     setBackendUpdateActionId(started.action_id ?? null)
     $backendUpdateApply.set({
       ...IDLE,
@@ -1650,6 +1705,17 @@ export async function reattachRunningBackendUpdate(): Promise<boolean> {
     const status = await getActionStatus('hermes-update', 200, undefined, owner)
 
     if (!status.running || backendUpdateInFlight || backendStatusScopeKey() !== requestKey) {
+      return false
+    }
+
+    // A finished run is not a running one, whatever the running flag still says: following it
+    // again after a reload is how a successful update came back as "update didn't finish".
+    if (status.exit_code !== null && status.exit_code !== undefined) {
+      return false
+    }
+
+    // And a build that is already current has nothing left to follow.
+    if (buildIsCurrent($backendUpdateStatus.get())) {
       return false
     }
 
