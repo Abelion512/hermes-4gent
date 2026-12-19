@@ -89,7 +89,7 @@ def main():
     left = (56, 148, 800, 800)
     panel(d, left)
     d.text((80, 172), "BEFORE", font=F_HEAD, fill=INK)
-    d.text((80, 206), "apps/desktop/src/plugins/aero/    49 files", font=F_SMALL, fill=MUTED)
+    d.text((80, 206), "apps/desktop/src/plugins/aero/    48 files", font=F_SMALL, fill=MUTED)
     d.text((80, 236), "one folder, two jobs", font=F_SMALL, fill=MUTED)
 
     d.text((80, 286), "OpenUI renderer, 16 files:", font=F_SMALL, fill=OPENUI)
@@ -101,11 +101,11 @@ def main():
 
     d.line((80, 566, 776, 566), fill=BORDER, width=2)
 
-    d.text((80, 592), "Aero itself, 33 files, untouched:", font=F_SMALL, fill=AERO)
+    d.text((80, 592), "Aero itself, 32 files, untouched:", font=F_SMALL, fill=AERO)
     d.text((80, 624), "plugin.ts / plugin.test.ts", font=F_SMALL, fill=AERO)
     d.text((80, 650), "aero-baseline.mjs, forms.mjs, visual-card.mjs", font=F_SMALL, fill=AERO)
     d.text((80, 676), "reference-card.mjs, reference-style.mjs", font=F_SMALL, fill=AERO)
-    d.text((80, 702), "directive-contract.json, 20 card tests", font=F_SMALL, fill=AERO)
+    d.text((80, 702), "directive-contract.json, plugin.test.ts, 20 card tests", font=F_SMALL, fill=AERO)
 
     d.text(
         (80, 748),
@@ -129,7 +129,7 @@ def main():
 
     d.line((880, 512, W - 88, 512), fill=BORDER, width=2)
 
-    d.text((880, 536), "apps/desktop/src/plugins/aero/    33 files, the plugin", font=F_SMALL, fill=AERO)
+    d.text((880, 536), "apps/desktop/src/plugins/aero/    32 files, the plugin", font=F_SMALL, fill=AERO)
     y = 578
     for a, b, why in STAYS:
         d.text((880, y), a, font=F_SMALL, fill=AERO)
