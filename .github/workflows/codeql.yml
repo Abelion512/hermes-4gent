@@ -154,7 +154,7 @@ jobs:
     uses: ./.github/workflows/codeql-scan.yml
     with:
       language: actions
-      canaries: ${{ inputs.canaries }}
+      canaries: ${{ inputs.canaries == true }}
       custom-queries: |-
         queries:
           - uses: ./.github/codeql/suites/actions-extra.qls
@@ -173,7 +173,7 @@ jobs:
     uses: ./.github/workflows/codeql-scan.yml
     with:
       language: javascript-typescript
-      canaries: ${{ inputs.canaries }}
+      canaries: ${{ inputs.canaries == true }}
       custom-queries: |-
         queries:
           - uses: ./.github/codeql/suites/javascript-extra.qls
@@ -192,7 +192,7 @@ jobs:
     uses: ./.github/workflows/codeql-scan.yml
     with:
       language: python
-      canaries: ${{ inputs.canaries }}
+      canaries: ${{ inputs.canaries == true }}
       custom-queries: |-
         queries:
           - uses: ./.github/codeql/suites/python-extra.qls
@@ -213,7 +213,7 @@ jobs:
     with:
       language: cpp
       category: '/language:c-cpp'
-      canaries: ${{ inputs.canaries }}
+      canaries: ${{ inputs.canaries == true }}
 
   analyze-csharp:
     name: CodeQL (csharp)
@@ -229,7 +229,7 @@ jobs:
     uses: ./.github/workflows/codeql-scan.yml
     with:
       language: csharp
-      canaries: ${{ inputs.canaries }}
+      canaries: ${{ inputs.canaries == true }}
 
   # The plain Rust scan and the two targets the bootstrap installer ships (the only legs
   # that analyse #[cfg(windows)] / #[cfg(target_os = "macos")] code). All three run on the
@@ -251,7 +251,7 @@ jobs:
     uses: ./.github/workflows/codeql-scan.yml
     with:
       language: rust
-      canaries: ${{ inputs.canaries }}
+      canaries: ${{ inputs.canaries == true }}
 
   analyze-rust-windows:
     name: CodeQL (rust, shipped windows target)
@@ -269,7 +269,7 @@ jobs:
       language: rust
       category-suffix: '-windows'
       rust-target: x86_64-pc-windows-msvc
-      canaries: ${{ inputs.canaries }}
+      canaries: ${{ inputs.canaries == true }}
 
   analyze-rust-macos:
     name: CodeQL (rust, shipped macos target)
@@ -287,7 +287,7 @@ jobs:
       language: rust
       category-suffix: '-macos'
       rust-target: aarch64-apple-darwin
-      canaries: ${{ inputs.canaries }}
+      canaries: ${{ inputs.canaries == true }}
 
   # Scheduled and dispatched scans only: compares what was just uploaded with the scan before.
   # Skipped when the diff ran no scan at all, so it never compares an empty run with main.
