@@ -14,7 +14,7 @@ import { translateNow } from '@/i18n'
 import { backendWaitCancelGeneration } from '@/store/backend-update-wait'
 import type { BackendUpdateCheckResponse, UpdateReceiptSummary } from '@/types/hermes'
 
-function owedMessage(receipt: UpdateReceiptSummary | undefined, actionId: string | undefined): string | null {
+export function owedMessage(receipt: UpdateReceiptSummary | undefined, actionId: string | undefined): string | null {
   const debt = updateDebt(receipt, actionId)
 
   if (!debt) {
@@ -27,11 +27,11 @@ function owedMessage(receipt: UpdateReceiptSummary | undefined, actionId: string
 }
 
 /** The build a check reports as current: the evidence that an update already landed. */
-function buildIsCurrent(status: DesktopUpdateStatus | null): boolean {
+export function buildIsCurrent(status: DesktopUpdateStatus | null): boolean {
   return Boolean(status) && !status?.error && !status?.updateAvailable && (status?.behind ?? 0) === 0
 }
 
-function completedAfterRestart(
+export function completedAfterRestart(
   status: Awaited<ReturnType<typeof getActionStatus>>,
   actionId: string | undefined
 ): boolean {
@@ -43,7 +43,7 @@ function completedAfterRestart(
  *  run started at-or-after we kicked the update off counts — an older
  *  receipt describes a previous update, and a still-running one proves
  *  nothing yet. The 60s slack absorbs client/backend clock skew. */
-function receiptProvesOutcome(
+export function receiptProvesOutcome(
   status: Awaited<ReturnType<typeof getActionStatus>>,
   applyStartedAtMs: number,
   actionId: string | undefined
@@ -69,7 +69,7 @@ function receiptProvesOutcome(
   return Number.isFinite(startedMs) && startedMs >= applyStartedAtMs - 60_000
 }
 
-function legacyBackendReachedTarget(
+export function legacyBackendReachedTarget(
   status: BackendUpdateCheckResponse,
   targetSha: string | undefined,
   previousVersion: string | undefined
@@ -85,11 +85,11 @@ function legacyBackendReachedTarget(
   return !!targetSha && !!status.commits?.length && !status.commits.some(commit => commit.sha === targetSha)
 }
 
-function isBackendFollowCancelled(cancelGen: number): boolean {
+export function isBackendFollowCancelled(cancelGen: number): boolean {
   return backendWaitCancelGeneration() !== cancelGen
 }
 
-function explicitOwner(owner?: ResolvedOwner): ResolvedOwner | undefined {
+export function explicitOwner(owner?: ResolvedOwner): ResolvedOwner | undefined {
   return owner && (owner.connectionId !== null || owner.profile !== null) ? owner : undefined
 }
 
