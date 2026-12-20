@@ -999,7 +999,8 @@ export const frRedesign: RedesignOverlay = {
     sessionExported: 'Discussion exportée',
     sessionExportFailed: 'Impossible d’exporter la discussion',
     yoloSystem: active => `YOLO ${active ? 'on' : 'off'} pour cette discussion`,
-    sessionOpenFailed: 'Impossible d’ouvrir cette discussion'
+    sessionOpenFailed: 'Impossible d’ouvrir cette discussion',
+    sessionReconnectFailed: 'Impossible de reconnecter cette discussion'
   },
   tips: {
     items: {

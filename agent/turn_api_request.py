@@ -114,6 +114,18 @@ def _fire_pre_api_request_hook(
         pass
 
 
+def build_planned_kwargs(agent, api_messages, tools_for_api):
+    """Build and scrub the planned request for a loop turn or its iteration-limit summary."""
+    if tools_for_api == agent.tools:
+        api_kwargs = agent._build_api_kwargs(api_messages)
+    else:
+        api_kwargs = agent._build_api_kwargs(api_messages, tools_for_api=tools_for_api)
+    # This walk covers the non-message parts of the payload (tool descriptions,
+    # extra_body, kwargs strings) — see sanitize_outbound_kwargs for the #50959 rationale.
+    sanitize_outbound_kwargs(agent, api_kwargs)
+    return api_kwargs
+
+
 def build_request_payload(
     agent: Any, *, api_messages: Any, _moa_prepared_request: Any, tools_for_api: Any,
     system_message: Any, api_call_count: Any, api_request_id: Any, effective_task_id: Any,
@@ -150,13 +162,7 @@ def build_request_payload(
         request_messages = text_only_messages(api_messages, todo_read=text_tool_mode)
         wire_tools = []
     observe_request_tools(agent, wire_tools)
-    if wire_tools == agent.tools:
-        api_kwargs = agent._build_api_kwargs(request_messages)
-    else:
-        api_kwargs = agent._build_api_kwargs(request_messages, tools_for_api=wire_tools)
-    # Messages were scrubbed above; this walk covers the rest of the payload (tool descriptions,
-    # extra_body, kwargs strings) — see sanitize_outbound_kwargs for the #50959 rationale.
-    sanitize_outbound_kwargs(agent, api_kwargs)
+    api_kwargs = build_planned_kwargs(agent, request_messages, wire_tools)
     if agent.api_mode == "codex_responses":
         from agent.codex_responses_adapter import drops_replay_item_ids
 

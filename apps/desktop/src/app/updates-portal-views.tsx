@@ -110,11 +110,11 @@ export function PortalUpdatePitch(props: PortalUpdatePitchProps) {
       )}
       {preflight}
       <div className="discovery-welcome-actions">
-        <Button className="discovery-welcome-action" disabled={installDisabled} onClick={onInstall}>
-          {installLabel}
-        </Button>
         <Button className="discovery-welcome-action" onClick={onLater} variant="secondary">
           {t.updates.maybeLater}
+        </Button>
+        <Button className="discovery-welcome-action" disabled={installDisabled} onClick={onInstall}>
+          {installLabel}
         </Button>
       </div>
       {notesUrl && (

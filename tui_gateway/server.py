@@ -206,7 +206,7 @@ _LONG_HANDLERS = frozenset({
     # session.workspace.move is already here for the same class of work (git subprocess probes on an
     # arbitrary, maybe slow mount). On the reader they starve approval.respond and session.interrupt.
     "session.create", "session.branch_stored",
-    "subagent.list", "subagent.tail",
+    "subagent.list", "subagent.tail", "subagent.interrupt",
     "onboarding.start", "onboarding.state", "onboarding.set_run", "subagent.roster",
     "command.dispatch",  # /goal draft invokes the auxiliary model; never block the RPC reader
     "shared_metrics.set",  # consent reconcile waits on the metrics store's write lock
