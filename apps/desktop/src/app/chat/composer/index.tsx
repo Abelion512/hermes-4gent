@@ -1,5 +1,4 @@
 import { ComposerPrimitive } from '@assistant-ui/react'
-import { isRedoShortcut, isUndoShortcut } from '@hermes/shared/undo-shortcuts'
 import { useStore } from '@nanostores/react'
 import {
   type ClipboardEvent,
@@ -132,6 +131,7 @@ import { extractClipboardImageBlobs, openDirectiveScope } from './text-utils'
 import { composerTextEntryProps, touchTapFocusHandlers } from './touch-text-entry'
 import { ComposerTriggerPopover } from './trigger-popover'
 import type { ChatBarProps } from './types'
+import { isRedoShortcut, isUndoShortcut } from './undo-history'
 import { UrlDialog } from './url-dialog'
 import {
   chipTypedUrlOnSpace,
@@ -609,10 +609,9 @@ export function ChatBar({
   const historySuggest = useHistorySuggestion({ enabled: composerAutopredict, gateway, profile, sessionId })
 
   const { t } = useI18n()
+  const connectionUnusable = composerConnectionUnusable(connection)
   const { backendTransition, disabled, inputDisabled, reconnecting } = useComposerConnection(
-    gatewayDisabled,
-    profile,
-    composerConnectionUnusable(connection)
+    gatewayDisabled, profile, connectionUnusable
   )
   // Runtime-bound controls (send, model/effort switch, queue actions) stay off
   // while the next chat's runtime is still coming up: the props beside them are

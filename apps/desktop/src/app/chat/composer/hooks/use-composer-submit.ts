@@ -61,12 +61,8 @@ export const refusesExternalSubmit = (
   inputDisabled ||
   (backendTransition === 'restarting' ? false : disabled || changesBackend(backendTransition))
 
-// Whether `scope`'s stashed draft is still the message just sent. By the time
-// the send is accepted the user may have typed the next one and the debounce
-// saved it there; that draft is not the sent one and stays.
-function stashStillHoldsSent(scope: string | null, text: string, attachments: ComposerAttachment[]): boolean {
-  const stashed = takeSessionDraft(scope)
-
+// Saved text may still contain rich references that were expanded for transport.
+function stashStillHoldsSent(stashed: SessionDraft, text: string, attachments: ComposerAttachment[]): boolean {
   return (
     (stashed.text === text || pathifyRefs(stashed.text) === text) &&
     stashed.attachments.every(attachment => attachments.some(sent => sameOccurrence(sent, attachment)))
@@ -678,7 +674,7 @@ export function useComposerSubmit({
     if (retry) {
       queueRetry(retry)
     } else {
-      void queueCurrentDraft()
+      queueCurrentDraft()
     }
 
     refocusAfterSend(editorHadFocus)
