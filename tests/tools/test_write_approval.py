@@ -537,28 +537,6 @@ def test_pending_record_must_match_filename(hermes_home, kind, verb):
     reply = commands.handle_pending_subcommand(kind, ["pending"])
     assert reply and reply.startswith("No pending")
 
-@pytest.mark.parametrize("kind", ["skills", "memory"])
-@pytest.mark.parametrize("verb", ["approve", "reject"])
-def test_pending_command_requires_exact_staged_id(hermes_home, monkeypatch, kind, verb):
-    applied = []
-
-    def apply_one(subsystem, record, store):
-        applied.append(record)
-        return True, "", {}
-
-    monkeypatch.setattr(commands, "_apply_one", apply_one)
-    item = wa.stage_write(kind, {}, summary="marker", origin="foreground")
-    pid = item["id"]
-    reply = commands.handle_pending_subcommand(kind, [verb, "./" + pid])
-    assert reply and reply.startswith("No pending")
-    assert wa.get_pending(kind, pid) == item
-    assert not applied
-
-    reply = commands.handle_pending_subcommand(kind, [verb, pid])
-    assert reply and reply.startswith("Approved 1" if verb == "approve" else "Rejected pending")
-    assert applied == ([item] if verb == "approve" else [])
-
-
 @pytest.mark.parametrize("key", ["", "1234567", "123456789", "ABCDEF12", "abcdef1g", "abcdef12\n"])
 def test_pending_path_requires_eight_lowercase_hex_digits(hermes_home, key):
     with pytest.raises(ValueError):

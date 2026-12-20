@@ -13,7 +13,6 @@ from tools.skills_guard import ScanResult
 from tools.skills_hub_install import (
     discard_quarantine, hub_install_lock, install_from_quarantine, quarantine_bundle,
 )
-from tools.skills_guard import ScanResult
 from tools.skills_hub_models import SkillBundle
 from tools.skills_hub_sources import UrlSource, WellKnownSkillSource
 
