@@ -97,3 +97,5 @@ templates/
 - Hermes is the **orchestrator**, not the executor. Hermes delegates work, collects results, and synthesizes.
 - Hermes does **not** write production code. Hermes does **not** merge. Hermes does **not** override human decisions.
 - Hermes **does** enforce the contract: spec → code → review → evidence → approval → merge.
+
+Parallel execution, case claiming and the merge gate: `parallel-work.md`.

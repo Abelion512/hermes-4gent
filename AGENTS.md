@@ -115,6 +115,7 @@ per variant and a name → variant table (`terminal_backends/`, its table still 
 - **A new config key or slash command ships with its docs** (`tests/ci/test_docs_drift.py`).
 - **Commits and PRs:** rebase onto `main` before merging (a squash from a stale branch silently
   reverts newer fixes); 1–2 invariant tests per fix, proven red on the base.
+- **Parallel work:** claim the case, one writer per branch, one merge gate: `docs/engineering/parallel-work.md`.
 - **Commit identity:** Instinct commits as `Abelion512 <agen.salva@gmail.com>`; other agents as
   `belbelion <chrysler2530@gmail.com>`. Never another person's name or email; `.mailmap` maps aliases.
 - **Tests:** always `scripts/run_tests.sh`, never bare `pytest`; behaviour contracts (and
@@ -133,10 +134,8 @@ per variant and a name → variant table (`terminal_backends/`, its table still 
 
 Verified retrospective findings; new entries come from completed evaluations.
 
-- **Batch fixes into one push per PR.** Every push to a PR branch restarts the full CodeQL
-  run (~21 min on this fork's queue) plus the CI matrix. Collect all review fixes, push once.
-- **Re-fetch before quoting counts when rate-limited:** a 429 body once read as "10 workflows
-  without top-level permissions"; the real number was 3. A short fetch is not a successful fetch.
+- **Batch fixes into one push per PR.** Every push restarts CodeQL (~21 min) and the CI matrix.
+- **Re-fetch before quoting counts when rate-limited.** A 429 body once read as "10 workflows"; it was 3.
 
 Three earlier lessons are now checks, deleted from this list: required check names
 (`.github/scripts/ci_required_checks.py`), pinned action SHA verification
