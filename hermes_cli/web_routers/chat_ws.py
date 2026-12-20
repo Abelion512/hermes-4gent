@@ -24,6 +24,7 @@ from hermes_cli.web_server_chat import (
     _build_sidecar_url, _close_stalled_pty_input, _get_console_executor, _legacy_pump, _pty_fail, _ws_auth_ok,
     _ws_close_reason, _ws_gate, _ws_request_is_allowed,
 )
+from hermes_cli.web_server_boundary import _GATEWAY_WS_PROTOCOL
 from hermes_cli.web_session_sockets import GATEWAY_SOCKET
 
 _log = logging.getLogger("hermes_cli.web_server")
@@ -761,7 +762,11 @@ async def _accept_channel_ws(ws: WebSocket, *, allow_internal: bool = False) -> 
     if not channel:
         await ws.close(code=4400)
         return None
-    await ws.accept()
+    # The child dials with the gateway subprotocol beside its credential subprotocol, and a client
+    # that offered subprotocols fails the upgrade when the server selects none.
+    offered = [value.strip() for value in
+               str(ws.headers.get("sec-websocket-protocol", "") or "").split(",") if value.strip()]
+    await ws.accept(subprotocol=_GATEWAY_WS_PROTOCOL if _GATEWAY_WS_PROTOCOL in offered else None)
     return channel
 
 
