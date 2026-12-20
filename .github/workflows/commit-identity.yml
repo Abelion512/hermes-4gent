@@ -13,17 +13,19 @@ name: Commit identity
 # one, because their commits are not an agent choosing an identity and a dependabot PR has to stay
 # mergeable: never a "*[bot]" pattern, which would be a hole.
 #
-# A reconcile or sync pull request carries upstream's commits, so it passes: by title or branch
-# name (upstream, sync, reconcile), or when the commits outside the four are upstream's own, meaning
-# upstream's own refs contain them: an ancestor of upstream's main, or of the same-named upstream
-# branch, so comparing any upstream branch passes. The commit endpoints cannot decide that: the fork
-# network answers 200 for a commit that only exists in this fork.
+# A reconcile or sync pull request carries upstream's commits, so it passes when the commits outside
+# the four are upstream's own: upstream's refs contain them, either upstream's main or the same-named
+# upstream branch. The title and the branch name never decide it: "fix: sync button" is not a
+# reconcile. Neither does a merge commit's second parent, which is a commit on this pull request, so
+# comparing it against itself would pass it as upstream's. The commit endpoints cannot decide it
+# either: the fork network answers 200 for a commit that only exists in this fork.
 #
 # No checkout, no build, no test run: a handful of API reads on a stock runner, about ten seconds.
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    # No `edited`: the title no longer decides anything, so renaming a pull request changes no verdict.
+    types: [opened, synchronize, reopened]
 
 permissions:
   contents: read
@@ -47,7 +49,6 @@ jobs:
           GITHUB_API_URL: ${{ github.api_url }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
-          TITLE: ${{ github.event.pull_request.title }}
           BRANCH: ${{ github.event.pull_request.head.ref }}
           UPSTREAM: NousResearch/hermes-agent
         run: |
@@ -60,11 +61,12 @@ jobs:
           summary() { { echo "### Commit identity"; echo; echo "$1"; echo; } >>"${GITHUB_STEP_SUMMARY:-/dev/null}"; }
 
           allowed='{"agen.salva@gmail.com":"Abelion512","chrysler2530@gmail.com":"belbelion","ihsanuddin20250200128@sibermu.ac.id":"abeliondev","ihsanuddin151@sma.belajar.id":"Ch4oyue"}'
-          # Bot identities, named one by one: a dependency bot's commit is not an agent choosing an identity,
-          # and a dependabot PR has to stay mergeable. Never a "*[bot]" pattern; that would be a hole. The name
-          # alone is not enough either: a person can set user.name to a bot's, so the email has to be GitHub's
-          # own noreply address for that account as well.
-          bots='["dependabot[bot]","github-actions[bot]","renovate[bot]"]'
+          # Bot identities, named one by one with the exact noreply address of that account: a dependency bot's
+          # commit is not an agent choosing an identity, and a dependabot PR has to stay mergeable. Never a
+          # "*[bot]" pattern, and never a bare "@users.noreply.github.com" suffix either: any GitHub account can
+          # set user.name to a bot's and pass its own noreply address. The id in each address is the account's
+          # own (GET /users/<login>), so the pair cannot be worn by anyone else.
+          bots='{"dependabot[bot]":"49699333+dependabot[bot]@users.noreply.github.com","github-actions[bot]":"41898282+github-actions[bot]@users.noreply.github.com","renovate[bot]":"29139614+renovate[bot]@users.noreply.github.com"}'
 
           # 1. Every commit on the pull request, through the API. No checkout: this reads the PR, not the tree.
           commits='[]'
@@ -90,7 +92,7 @@ jobs:
             | (($x.who.email // "") | ascii_downcase) as $email
             | (($x.who.name // "") | ascii_downcase) as $name
             | if $x.field == "committer" and $email == "noreply@github.com" and $name == "github" then empty
-              elif ($bots | index($name)) and ($email | endswith("@users.noreply.github.com")) then empty
+              elif ($bots[$name] // "") == $email then empty
               elif ($allowed | has($email) | not) then
                 [$c.sha, $x.field, $x.who.name, $x.who.email, "not one of the four allowed accounts"] | @tsv
               elif ($allowed[$email] | ascii_downcase) != $name then
@@ -114,8 +116,8 @@ jobs:
             exit 0
           fi
 
-          # 3. A reconcile or sync pull request carries upstream's commits: recognised by its title or
-          #    branch name, or by those commits being upstream's own.
+          # 3. A reconcile or sync pull request carries upstream's commits: recognised only by those
+          #    commits being upstream's own, never by what the pull request calls itself.
           offending=$(cut -f1 <<<"$violations" | sort -u)
           local_only=0
           cmpfile=$(mktemp)
@@ -129,41 +131,35 @@ jobs:
             if [ "$code" = "200" ]; then upstream_head=$(jq -r '.commit.sha // empty' "$cmpfile" 2>/dev/null || true); fi
           fi
 
-          # Upstream refs this pull request can legitimately carry commits from: upstream's main, the
-          # same-named upstream branch, and the second parent of every merge commit (a reconcile merges an
-          # upstream branch into ours, so its head is that merge's other parent).
+          # Upstream refs this pull request can legitimately carry commits from: upstream's main and the
+          # same-named upstream branch. A merge commit's second parent is deliberately not one of them: it is
+          # a commit on this pull request, and comparing it against itself reports "identical".
           refs="main"
           [ -n "$upstream_head" ] && refs="$refs $upstream_head"
-          merge_parents=$(jq -r '.[] | select((.parents // []) | length > 1) | .parents[1:][] | .sha' <<<"$commits" \
-            | sort -u | head -20 | tr '\n' ' ')
-          [ -n "${merge_parents// /}" ] && refs="$refs $merge_parents"
 
-          if grep -Eiq '(^|[^a-z])(upstream|sync|reconcile)' <<<"$TITLE $BRANCH"; then
-            carried=$(wc -l <<<"$offending")
-          else
-            carried=0
-            while read -r sha; do
-              [ -z "$sha" ] && continue
-              # A commit is upstream's when upstream's own refs contain it. The commit endpoints cannot decide
-              # this: the fork network answers 200 for a commit that only exists in this fork.
-              in_upstream=0
-              for ref in $refs; do
-                code=$(curl -sS -o "$cmpfile" -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" \
-                  -H 'Accept: application/vnd.github+json' "$GITHUB_API_URL/repos/$UPSTREAM/compare/$sha...$ref" || true)
-                status=$(jq -r '.status // empty' "$cmpfile" 2>/dev/null || true)
-                if [ "$code" = "200" ] && { [ "$status" = "ahead" ] || [ "$status" = "identical" ]; }; then
-                  in_upstream=1
-                  break
-                fi
-              done
-              if [ "$in_upstream" = 1 ]; then carried=$((carried + 1)); else local_only=$((local_only + 1)); fi
-            done <<<"$offending"
-          fi
+          # Every offending commit is checked against upstream's refs. Nothing about the pull request's own
+          # name skips this: a title or a branch that merely says "sync" is not evidence that its commits are
+          # upstream's, and a commit is upstream's only when upstream's refs contain it.
+          carried=0
+          while read -r sha; do
+            [ -z "$sha" ] && continue
+            in_upstream=0
+            for ref in $refs; do
+              code=$(curl -sS -o "$cmpfile" -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" \
+                -H 'Accept: application/vnd.github+json' "$GITHUB_API_URL/repos/$UPSTREAM/compare/$sha...$ref" || true)
+              status=$(jq -r '.status // empty' "$cmpfile" 2>/dev/null || true)
+              if [ "$code" = "200" ] && { [ "$status" = "ahead" ] || [ "$status" = "identical" ]; }; then
+                in_upstream=1
+                break
+              fi
+            done
+            if [ "$in_upstream" = 1 ]; then carried=$((carried + 1)); else local_only=$((local_only + 1)); fi
+          done <<<"$offending"
 
           if [ "$local_only" -eq 0 ]; then
             authors=$(cut -f3 <<<"$violations" | sort -u | paste -sd', ' -)
-            echo "Reconcile/sync pull request: $carried commit(s) outside the four accounts, all upstream's own. Upstream authors: $authors"
-            summary "Reconcile/sync pull request: $carried commit(s) outside the four accounts, all upstream's own. Upstream authors: $authors"
+            echo "Upstream commits: $carried commit(s) outside the four accounts, all upstream's own. Upstream authors: $authors"
+            summary "Upstream commits: $carried commit(s) outside the four accounts, all upstream's own. Upstream authors: $authors"
             clear_comment
             exit 0
           fi
@@ -189,7 +185,7 @@ jobs:
             '' \
             'Allowed: `Abelion512 <agen.salva@gmail.com>`, `belbelion <chrysler2530@gmail.com>`, `abeliondev <ihsanuddin20250200128@sibermu.ac.id>`, `Ch4oyue <ihsanuddin151@sma.belajar.id>`.' \
             '' \
-            "Rewrite the identity of $list (\`git commit --amend --author=...\` or \`git rebase\`) and push again. A reconcile or sync pull request that carries upstream's own commits passes.")
+            "Rewrite the identity of $list (\`git commit --amend --author=...\` or \`git rebase\`) and push again. A commit upstream's own refs contain passes without a rewrite; a title or branch name that says \"sync\" does not make it upstream's.")
 
           id=$(api "$GITHUB_API_URL/repos/$REPO/issues/$PR/comments?per_page=100" \
             | jq -r '[.[] | select(.body | startswith("<!-- commit-identity-check -->"))][0].id // empty')
