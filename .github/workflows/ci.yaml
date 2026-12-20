@@ -196,7 +196,11 @@ jobs:
     with:
       commit: ${{ inputs.commit }}
       # A docs-prose-only diff keeps the docs tests and drops the six slices.
-      docs_content: ${{ needs.detect.outputs.docs_content == 'true' }}
+      # `docs_content` alone is not that: an empty diff (a push, or a file list that
+      # failed to compute) turns every lane on, docs_content and python together, and
+      # tests.yml reads this input as "skip the slices". Requiring python to be off as
+      # well keeps the fail-open a run-everything path.
+      docs_content: ${{ needs.detect.outputs.docs_content == 'true' && needs.detect.outputs.python != 'true' }}
       e2e: ${{ needs.detect.outputs.e2e == 'true' }}
       e2e_upgrade: ${{ needs.detect.outputs.e2e_upgrade == 'true' }}
       strict_acceptance: ${{ inputs.strict_acceptance || '' }}

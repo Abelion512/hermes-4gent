@@ -981,3 +981,38 @@ def test_every_tests_os_job_is_stopped_on_every_event():
     )
     for job in _tests_os_jobs():
         assert _reached(release_run, "tests-os", job) is None, f"release reached tests-os/{job}"
+
+
+def test_a_docs_prose_only_diff_takes_the_docs_job_instead_of_the_slices():
+    """The caller passes docs_content into tests.yml; the slices must honour it.
+
+    Without the gate the workflow is called for a docs-only diff and every slice
+    still runs, which is the 6 x 21 runner-minutes the docs lane exists to avoid.
+    """
+    doc = _yaml(".github/workflows/tests.yml")
+    slices = doc["jobs"]["test"]
+    docs_job = doc["jobs"]["docs-content-tests"]
+    assert gha.condition(slices["if"], {"inputs": {"docs_content": False}})
+    assert not gha.condition(slices["if"], {"inputs": {"docs_content": True}})
+    assert gha.condition(docs_job["if"], {"inputs": {"docs_content": True}})
+    assert not gha.condition(docs_job["if"], {"inputs": {"docs_content": False}})
+
+
+@pytest.mark.parametrize("event_name", ["push", "workflow_dispatch"])
+def test_a_fail_open_diff_still_reaches_the_slices(event_name):
+    """An empty diff turns every lane on, docs_content and python together.
+
+    A push, or a file list that failed to compute, lands there. tests.yml skips the
+    slices on docs_content, so the caller has to pass "docs prose only", never the
+    fail-open: otherwise a push runs no Python tests at all, tests/docs_site included.
+    """
+    lanes = cc.classify([])
+    assert lanes["docs_content"] and lanes["python"], "the fail-open no longer sets both"
+
+    run = _ci_run(lanes, event_name=event_name)
+    assert _reached(run, "tests", "test") is not None, f"{event_name}: the six slices were skipped"
+
+    docs_only = cc.classify(["docs/guide.md"])
+    run = _ci_run(docs_only)
+    assert _reached(run, "tests", "test") is None, "a docs-only diff ran the six slices"
+    assert _reached(run, "tests", "docs-content-tests") is not None, "a docs-only diff lost its docs job"

@@ -156,6 +156,13 @@ jobs:
     # publishes once, so every slice agrees on the split and the split follows the
     # measured walls instead of a static weights file.
     needs: durations-plan
+    # A docs-prose-only diff takes the docs-content job below instead: the slices
+    # are 21 runner-minutes each and tests/docs_site is the only Python surface
+    # that reads docs prose. Without this gate the caller's docs_content reaches
+    # the workflow but every slice still runs. The caller only sets docs_content
+    # when python is off too (classify_changes.py's empty-diff fail-open sets both),
+    # so a push or an unread file list still runs every slice.
+    if: ${{ !inputs.docs_content }}
     name: Run tests (${{ matrix.slice }}/6)
     runs-on: ubuntu-24.04
     # Standard 4-vCPU runner on PR/push gets a 75 min budget (shard 3 ran 59.6 min and was still
