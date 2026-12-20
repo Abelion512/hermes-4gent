@@ -94,6 +94,13 @@ describe('buildCommitChangelog', () => {
 
   it('rewrites only raw-HTML titles about error text, and hides future dependency bumps generically', () => {
     expect(plainUserTitle('Raw HTML export for reports')).toBe('Raw HTML export for reports')
+    // The update dialog's error surface, when the title says which plumbing it belongs to.
+    expect(plainUserTitle('Update error message when the proxy is down')).toBe(
+      'Update error messages are clearer when something goes wrong'
+    )
+    // A plain error-message fix is not that title: it keeps its own words.
+    expect(plainUserTitle('Fix login error message typo')).toBe('Fix login error message typo')
+    expect(plainUserTitle('Show the error box after a failed save')).toBe('Show the error box after a failed save')
     expect(plainUserTitle('Stop raw proxy HTML from filling the settings page')).toBe(
       'Update errors no longer show confusing technical text'
     )
