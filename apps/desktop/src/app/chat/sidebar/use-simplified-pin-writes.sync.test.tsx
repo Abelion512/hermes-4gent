@@ -14,6 +14,7 @@ vi.mock('@/hermes', async importOriginal => ({
 }))
 
 import { $pinnedSessionIds } from '@/store/layout'
+import { readPinIntents, updatePinIntent } from '@/store/pinned-sessions'
 import { $sessions, setConnection } from '@/store/session'
 import { $unconfirmedPinWrites, resetSessionPinMirror, watchSessionPins } from '@/store/session-pin-sync'
 

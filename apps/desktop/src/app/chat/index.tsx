@@ -5,7 +5,6 @@ import type * as React from 'react'
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router'
 
-import { ChatMachineReadouts } from '@/app/chat/machine-readouts'
 import type { SubmitTextOptions } from '@/app/session/hooks/use-prompt-actions/utils'
 import { sessionShouldHaveTranscript } from '@/app/session/hooks/use-session-actions/utils'
 import { Thread } from '@/components/assistant-ui/thread'
@@ -108,7 +107,7 @@ interface ChatViewProps extends Omit<React.ComponentProps<'div'>, 'onSubmit'> {
   requestModelOptionsForOwner?: <T>(method: string, params?: Record<string, unknown>) => Promise<T>
   onToggleSelectedPin: () => void
   onDeleteSelectedSession: () => void
-  onCancel: () => Promise<void> | void
+  onCancel: (intent?: 'advance') => Promise<void> | void
   onChangeCwd?: (cwd: string, sessionId?: string) => Promise<void>
   onAddContextRef: (refText: string, label?: string, detail?: string) => void
   onAddUrl: (url: string) => void
@@ -136,6 +135,7 @@ interface ChatViewProps extends Omit<React.ComponentProps<'div'>, 'onSubmit'> {
   /** A painted tile's latched resume failure: the transcript stays mounted and the
    *  composer shows it inline instead of the pane collapsing into an error wall. */
   resumeError?: string
+  resumePending?: boolean
 }
 
 interface ChatRuntimeBoundaryProps {
@@ -540,7 +540,8 @@ const ChatViewContent = memo(function ChatViewContent({
   onRetryResume,
   onTranscribeAudio,
   onDismissError,
-  resumeError
+  resumeError,
+  resumePending
 }: ChatViewProps) {
   const location = useLocation()
   // The view this surface renders: the primary route-driven session (global
@@ -666,16 +667,14 @@ const ChatViewContent = memo(function ChatViewContent({
 
   const chatOwner = useFreeTierChatSurface(isPrimary, selectedSessionId, composerScope.connectionId)
   const { ownerConnectionId, readOnly: readOnlyByFreeTier, routeOwner, writable } = chatOwner
+  const awaitingBinding = awaitingRuntime(resumePending, isRoutedSessionView, routeSessionMismatch, messagesEmpty, activeSessionId)
   const connection = useChatConnectionStatus({
     connectionId: composerScope.connectionId, hasPaintedTranscript: !messagesEmpty, isPrimary, onRetryResume,
     ownerConnectionId, ownerRoute: routeOwner, profile: composerScope.profile,
-    resumeError, resumeId: routedSessionId
+    resumeError, resumeId: routedSessionId, resumePending: awaitingBinding
   })
 
-  const routedHasHistory = Boolean(
-    routedSessionId &&
-    sessions.some(session => sessionMatchesStoredId(session, routedSessionId) && sessionShouldHaveTranscript(session))
-  )
+  const routedHasHistory = sessionHasHistory(sessions, routedSessionId)
 
   // Session is still loading if the route references a session we haven't
   // resumed yet. Brand-new routed drafts are empty on purpose once a runtime
@@ -847,7 +846,6 @@ const ChatViewContent = memo(function ChatViewContent({
                 state={chatBarState}
               />
             </FloatingComposerSurface>
-            <ChatMachineReadouts />
           </ComposerSlot>
         )}
       </ChatRuntimeBoundary>
