@@ -16,7 +16,7 @@ import {
 import { atom, map, type MapStore } from 'nanostores'
 
 import type { HermesApiRequest, HermesConnection } from '@/global'
-import { desktopClientIdentity } from '@/lib/client-identity'
+import { desktopClientIdentity, desktopClientIdentitySync } from '@/lib/client-identity'
 import { ReadBackoffError, readBackoffGate, readBackoffKey } from '@/lib/read-backoff'
 import { $connectionsRegistry } from '@/store/connection-registry-state'
 import { deviceDeclaration, registerDeviceDeclarer } from '@/store/user-device'
@@ -470,6 +470,10 @@ export class HermesGateway extends JsonRpcGatewayClient {
 
   protected override isDesktopLocal(): boolean {
     return this.desktopLocal
+  }
+
+  protected override clientIdentitySync(): CanonicalClientIdentity {
+    return desktopClientIdentitySync()
   }
 
   protected override clientIdentity(): Promise<CanonicalClientIdentity> {
