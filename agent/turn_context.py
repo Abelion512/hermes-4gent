@@ -22,7 +22,10 @@ from agent.iteration_budget import IterationBudget
 from agent.wire_projection import project_tool_calls
 from agent.memory_context import build_memory_context_block, sanitize_context
 from agent.memory_provider import is_trivial_prompt
-from session_rules.turns import PRE_LLM_BLOCK_WITHHELD_PROMPT, VOICE_ASIDE_DISPLAY_METADATA_KEY, flatten_message_text, message_uid_or_none
+from session_rules.turns import (
+    PRE_LLM_BLOCK_WITHHELD_PROMPT, VOICE_ASIDE_DISPLAY_METADATA_KEY, flatten_message_text, message_uid_or_none,
+    stamp_message_uid,
+)
 from agent.lsp.deferred import forward_to_agent as forward_lsp_verdicts
 from agent.plugin_live_notes import pop_plugin_notices
 from agent.skills_index_delta import stage_skills_index_note
@@ -30,9 +33,9 @@ from agent.stream_diag import turn_trace_mark
 from agent.prompt_refresh import refresh_warm_prompt
 from agent.prompt_cache_lifecycle.tier import maybe_upgrade_cache_tier
 from agent.message_metadata import (
-    PERSISTENCE_ONLY_MESSAGE_FIELDS, append_message, stamp_message_timestamp,
+    PERSISTENCE_ONLY_MESSAGE_FIELDS, append_message, begin_turn_token, stamp_message_timestamp,
     TYPED_ASK, stamp_typed_ask, typed_ask_fields, typed_ask_text, REQUEST_REASONING_TOKENS, stamped_reasoning_tokens,
-    data_use_requirement, stamp_message_uid,
+    data_use_requirement, MERGED_TURN_PREFIX,
 )
 from agent.model_metadata import (
     estimate_messages_tokens_rough,
@@ -497,7 +500,7 @@ def timed_out_request_fits_window(agent, request_tokens: int) -> bool:
     logger.warning(
         "Compression timed out but the request (~%s tokens) fits the model window (%s); "
         "sending it uncompressed this turn",
-        f"{int(request_tokens):,}", f"{int(agent.context_compressor.context_length or 0):,}",
+        f"{request_tokens:,}", f"{agent.context_compressor.context_length:,}",
     )
     return True
 
@@ -741,9 +744,6 @@ _PER_TURN_RESET_STATE: tuple[tuple[str, Any], ...] = (
     ("_run_budget_wrapup_injected", False), ("_verification_stop_nudges", 0),
     ("_pre_verify_nudges", 0), ("_lsp_turn_end_notes", 0),
     ("_finite_completion_rounds", 0), ("_finite_completion_timed_out", False), ("_finite_completion_deadline", None),
-    # Auto-rotate walk stash: a classified/needs pair from a prior turn must
-    # never steer this turn's first activation (scope/needs are per-turn).
-    ("_auto_rotate_last_classified", None), ("_auto_rotate_stashed_needs", None),
 )
 
 
@@ -1155,24 +1155,26 @@ def _previous_user_message_text(conversation_history: Optional[list[Any]]) -> st
 
     Read before the turn appends its own message or turn-start compaction rebinds the history: in-place
     compaction hands back a list that already ends in this turn's message, and rotation hands back none.
-    Flagged scaffolding is skipped first (the canonical view cannot see flags), then the gateway timestamp
-    comes off (replay renders one on every user row, scaffolding included) and a /steer row is matched by
+    Remove gateway timestamps before checking the merge boundary. A snapshot that absorbed a later
+    request is no longer pure scaffolding. A /steer row is matched by
     its marker (replay drops its type). A compaction carrier yields the ask it wraps; an image-only turn ends
     the search with ``""``. A multimodal turn's injected context sits in its parts, so its ask is read from
     the ``TYPED_ASK`` stamp; an older row without one has only the memory fence stripped."""
     from agent.context_compressor import user_originated_turn_view
-    from agent.conversation_compression_scaffolding import has_scaffolding_flag, is_user_role_scaffolding
+    from agent.conversation_compression_scaffolding import is_user_role_scaffolding, without_merged_todo_snapshot
     from agent.prompt_builder import STEER_MARKER_OPEN
     from gateway.message_timestamps import strip_leading_message_timestamps
 
     for message in reversed(conversation_history or []):
         if not isinstance(message, dict) or message.get("role") != "user":
             continue
-        if has_scaffolding_flag(message):
-            continue
         content = message.get("content")
         if isinstance(content, str) and (clean := strip_leading_message_timestamps(content)[0]) != content:
             message = {**message, "content": clean}
+            # Stripping the timestamp also consumes leading whitespace from the first request.
+            if isinstance(prefix := message.get(MERGED_TURN_PREFIX), str):
+                message[MERGED_TURN_PREFIX] = strip_leading_message_timestamps(prefix)[0].lstrip()
+        message = without_merged_todo_snapshot(message)
         if flatten_message_text(message.get("content")).lstrip().startswith(STEER_MARKER_OPEN):
             continue
         if not is_user_role_scaffolding(message) and (live_view := user_originated_turn_view(message)) is not None:
