@@ -387,13 +387,16 @@ class MemoryStore:
         return self._consolidation_failure(
             _error(message, "over_budget", current_entries=self._entries_for(target), usage=self._usage(target)))
 
+    def _oversized_entry_error(self, target: str, size: int, limit: int) -> dict[str, Any]:
+        return self._consolidation_failure(_error(
+            _oversized_entry_message(size, limit), "over_budget", usage=self._usage(target)))
+
     def _add_overflow(self, target: str, content: str, limit: int) -> dict[str, Any]:
         """A lone add over budget, legacy or one-item batch: the model has not consolidated yet,
         so the live entries come back (its prompt snapshot may predate other sessions' writes)."""
         over = len(ENTRY_DELIMITER.join(self._entries_for(target) + [content])) - limit
         if len(content) > limit:
-            return self._consolidation_failure(_error(_oversized_entry_message(len(content), limit),
-                                                      "over_budget", usage=self._usage(target)))
+            return self._oversized_entry_error(target, len(content), limit)
         return self._failure_with_entries(target, (
             f"Memory at {self._char_count(target):,}/{limit:,} chars; adding this entry ({len(content)} chars) "
             f"would exceed the limit by {over:,} chars. Retry as ONE 'operations' batch that "
@@ -519,6 +522,8 @@ class MemoryStore:
             after, message, failure_class = _patch_entry(before, old_text, new_text)
             if after is None:
                 return _error(message, failure_class)
+            if len(after) > limit:
+                return self._oversized_entry_error(target, len(after), limit)
             patched = entries[:idx] + [after] + entries[idx + 1:]
             new_total = len(ENTRY_DELIMITER.join(patched))
             if new_total > limit:
@@ -571,6 +576,8 @@ class MemoryStore:
             replaced = entries[:idx] + ([] if new_content is None else [new_content]) + entries[idx + 1:]
             if new_content is None:
                 return replaced, "Entry removed.", {"removed_entry": entries[idx]}
+            if len(new_content) > limit:
+                return self._oversized_entry_error(target, len(new_content), limit)
             new_total = len(ENTRY_DELIMITER.join(replaced))
             if new_total > limit:
                 return self._failure_with_entries(target, (
@@ -659,6 +666,11 @@ class MemoryStore:
             scan_error = op.get("action") in {"add", "replace"} and op.get("content") and _scan_memory_content(op["content"])
             if scan_error:
                 return _error(f"Operation {i + 1}: {scan_error}", "scan_blocked")
+            if op.get("action") in {"add", "replace"}:
+                content = (op.get("content") or op.get("new_text") or "").strip()
+                limit = self._char_limit(target)
+                if content and len(content) > limit:
+                    return self._oversized_entry_error(target, len(content), limit)
 
         def _apply(entries, limit):
             working = list(entries)  # only committed if the whole batch validates
@@ -677,6 +689,8 @@ class MemoryStore:
                     op.get("matched_entry"), bool(op.get("must_create")))
                 if msg:  # a failed op's second value is its closest_entries (or None)
                     return self._batch_failure(target, msg, failure_class, closest_entries=previous_content)
+                if after is not None and len(after) > limit:
+                    return self._oversized_entry_error(target, len(after), limit)
                 matched.append(previous_content)
                 if after is not None:
                     produced[i + 1] = after
