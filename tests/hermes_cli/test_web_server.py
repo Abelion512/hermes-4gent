@@ -4557,13 +4557,24 @@ def test_resolve_chat_argv_injects_gateway_ws_url(monkeypatch):
     )
     monkeypatch.setattr(ws.app.state, "bound_host", "127.0.0.1", raising=False)
     monkeypatch.setattr(ws.app.state, "bound_port", 9119, raising=False)
+    # The child env is built from the current process environment, so a runner or developer
+    # shell that already exports HERMES_TUI_GATEWAY_AUTH would let the credential assertion
+    # below pass even if _resolve_chat_argv() stopped wiring it -- the exact regression this
+    # test guards. Clear it first.
+    monkeypatch.delenv("HERMES_TUI_GATEWAY_AUTH", raising=False)
 
     _argv, _cwd, env = _web_server_chat._resolve_chat_argv()
 
     assert env is not None
     gateway_url = env.get("HERMES_TUI_GATEWAY_URL", "")
-    assert gateway_url.startswith("ws://127.0.0.1:9119/api/ws?")
-    assert "token=" in gateway_url
+    # The attach URL is credential-free on purpose: the child presents the credential in its
+    # ``hermes-gateway-internal.`` subprotocol (HERMES_TUI_GATEWAY_AUTH), so a logged, proxied or
+    # dumped URL never hands out a live one.
+    assert gateway_url.startswith("ws://127.0.0.1:9119/api/ws")
+    assert gateway_url == "ws://127.0.0.1:9119/api/ws"
+    # The credential the child presents in its ``hermes-gateway-internal.`` subprotocol is the
+    # server's own process-lifetime one, not merely "something non-empty".
+    assert env.get("HERMES_TUI_GATEWAY_AUTH") == _web_server_chat._server_internal_ws_auth()
 
 
 class TestDashboardPluginStaticAssetAllowlist:
