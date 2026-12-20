@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-import json
 import logging
 import os
 import shlex
@@ -1763,6 +1762,13 @@ class GatewayShutdownMixin(GatewaySessionEndMixin, GatewayHomeShutdownNoticeMixi
             "interrupting remaining work.", ctx.drain_elapsed, self._running_agent_count(),
             self._active_cron_job_count(), self._active_api_run_count(), ctx.deferred_count(),
         )
+        stuck_keys = list(self._snapshot_running_agents())  # ty: ignore[missing-attribute]  # GatewayRunner mixin
+        ctx.stuck_strikes = dict.fromkeys(stuck_keys)
+        if stuck_keys:  # must never abort the teardown; a bare key still counts, just undeduplicated
+            from gateway.session_lifecycle import crash_turn_max_age
+            with _log_suppressed(logging.DEBUG, "Stuck-turn snapshot failed: %s"):
+                ctx.stuck_strikes.update(await self.async_session_store.turn_strikes(  # ty: ignore[missing-attribute]  # GatewayRunner mixin
+                    crash_turn_max_age(), keys=stuck_keys))
         # Mark resume_pending BEFORE interrupting so the next message auto-resumes (stuck sessions
         # still escalate via .restart_failure_counts). CURRENT _running_agents, not the drain snapshot.
         stuck_keys = list(self._snapshot_running_agents())  # ty: ignore[missing-attribute]  # GatewayRunner mixin

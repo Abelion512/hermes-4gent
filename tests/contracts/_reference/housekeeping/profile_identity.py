@@ -10,7 +10,9 @@ import dataclasses
 import time
 from typing import Any, Mapping, Optional
 
-from persistence.housekeeping.profile_identity import ProfileIdentityCollision, ProfilePurgeCounts, ProfileRekeyCounts, profile_namespace
+from persistence.housekeeping.profile_identity import (
+    ProfileIdentityCollision, ProfilePurgeCounts, ProfileRekeyCounts, profile_namespace, rehome_text,
+)
 
 from .._authority import authority_state
 from ..authority.bindings_lineage import RECEIPT_PREFIX, decode
@@ -42,6 +44,41 @@ def _rekeyed_receipt(raw: Any, old: str, new: str, old_ns: str, new_ns: str) -> 
         if isinstance(origin, dict) and origin.get("profile") == old:
             origin["profile"], changed = new, True
     return receipt if changed else None
+
+
+def _strings_replaced(value: Any, pairs: list[tuple[str, str]]) -> Any:
+    """*value* (a message's decoded content: text or structured parts) with each pair replaced in every string."""
+    if isinstance(value, str):
+        return rehome_text(value, pairs)
+    if isinstance(value, list):
+        return [_strings_replaced(item, pairs) for item in value]
+    if isinstance(value, dict):
+        return {key: _strings_replaced(item, pairs) for key, item in value.items()}
+    return value
+
+
+def _rebound_receipt(raw: Any, moved: list[tuple[str, str]]) -> Optional[dict[str, Any]]:
+    """*raw* with a frozen config credential reference of a departed home (``home`` and ``profile``) pointed at its new home, or None when nothing changed."""
+    import json
+
+    from gateway.session_policy_credentials import PREFIX
+    try:
+        receipt = copy.deepcopy(decode(raw))
+    except (TypeError, ValueError):
+        return None
+    policy = receipt.get("policy") if isinstance(receipt, dict) else None
+    ref = policy.get("config_secret_ref") if isinstance(policy, dict) else None
+    if not isinstance(ref, str) or not ref.startswith(PREFIX):
+        return None
+    try:
+        source = json.loads(ref[len(PREFIX):])
+    except ValueError:
+        return None
+    for old, new in moved:
+        if isinstance(source, dict) and source.get("home") == old and source.get("profile") == old:
+            policy["config_secret_ref"] = PREFIX + json.dumps(dict(source, home=new, profile=new), sort_keys=True)
+            return receipt
+    return None
 
 
 def _rekey_stored(table: dict[str, Any], keys: list[str], *names: str) -> int:
@@ -202,7 +239,7 @@ class InMemoryProfileIdentityRepository:
             row.update(state="abandoned", updated_at=now)
         return {"delivery_obligations": len(unfinished)}
 
-    def purge_profile(self, profile: str) -> ProfilePurgeCounts:
+    def purge_profile(self, profile: str, *, routes_only: bool = False) -> ProfilePurgeCounts:
         name = (profile or "").strip()
         if not name:
             return ProfilePurgeCounts()
@@ -212,6 +249,8 @@ class InMemoryProfileIdentityRepository:
             for key in [k for k in entries if k.startswith(ns)]:
                 del entries[key]
                 routed += 1
+        if routes_only:
+            return ProfilePurgeCounts(gateway_routing=routed, **self._purge_topics(name, ns))
         heartbeats = self._table("gateway_heartbeats")
         beats = [key for key, row in heartbeats.items() if row.get("profile") == name]
         for key in beats:

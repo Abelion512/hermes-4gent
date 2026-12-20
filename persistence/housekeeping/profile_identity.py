@@ -5,13 +5,14 @@ A profile is an identity inside a store. The store carries that identity in two 
 Both verbs are one write transaction:
 
 - Names are stripped. An empty name, or a rekey whose stripped names are equal, returns empty counts without touching the store. The built-in ``default`` profile is not refused here; the callers refuse it first.
-- ``rekey_profile`` checks collisions BEFORE any write and fails the whole call with :class:`ProfileIdentityCollision` (a routing entry already stored under the target key in the same routing scope; a topic-mode or topic-binding row already owned by the target name for the same chat or thread). Matching is exact: ``agent:<old>:`` as a literal prefix, owner tags by equality, no case folding.
+- ``rekey_profile`` checks collisions BEFORE any write and fails the whole call with :class:`ProfileIdentityCollision` (a routing entry already stored under the target key in the same routing scope; a topic-mode or topic-binding row already owned by the target name for the same chat or thread). Matching is exact: :func:`profile_namespace` of the old name as a literal prefix, owner tags by equality, no case folding.
 - ``purge_profile`` hard-deletes routing entries under the namespace, heartbeat rows and topic-mode rows by owner tag, and topic bindings by owner tag OR key namespace; it TERMINALIZES pending delivery obligations (``abandoned``, delivered history untouched) and never touches session rows.
 - A facet whose table or column the store lacks (the lazily created telegram topic tables, the delivery ledger and its ``adapter_profile`` column) is skipped: its count is ``None`` and ``as_dict()`` leaves its key out.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, fields
 from typing import Mapping, Optional, Protocol, runtime_checkable
 
@@ -23,12 +24,33 @@ __all__ = [
     "ProfilePurgeCounts",
     "ProfileRekeyCounts",
     "profile_namespace",
+    "rehome_text",
 ]
+
+#: What may come right before a path: anything but a character of a longer path.
+_START = r"(?<![\w.~-])"
+
+
+def rehome_text(text: str, pairs: list[tuple[str, str]]) -> str:
+    """*text* with each occurrence of a pair's old text replaced by its new one, in one pass, the
+    longest match winning (a nested media directory, or a single file, is never split by its parent).
+    An old text only matches where a path starts (``file://<old home>`` too), never inside a longer
+    one (``/mnt/mirror<old home>/...`` stays). Nothing past a match is guessed at: a caller moving
+    paths between separators names each file (see ``hermes_cli.profile_transfer_receive``)."""
+    live = sorted(((old, new) for old, new in pairs if old in text), key=lambda pair: -len(pair[0]))
+    if not live:
+        return text
+    targets = dict(live)
+    pattern = re.compile(_START + "(?:" + "|".join(re.escape(old) for old, _new in live) + ")")
+    return pattern.sub(lambda match: targets[match.group(0)], text)
 
 
 def profile_namespace(profile: str) -> str:
-    """The key namespace a profile owns: ``agent:<profile>:`` over the stripped name."""
-    return f"agent:{(profile or '').strip()}:"
+    """The key namespace a profile owns, as the gateway writes it (``gateway.session._session_key_namespace``
+    plus ``:``) over the stripped name: ``agent:main:`` for ``default``, ``agent:main~:`` for a profile
+    named ``main``, else ``agent:<profile>:``."""
+    from gateway.session import _session_key_namespace
+    return _session_key_namespace((profile or "").strip()) + ":"
 
 
 class ProfileIdentityCollision(Conflict, ValueError):

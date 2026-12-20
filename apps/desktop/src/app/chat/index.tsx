@@ -500,6 +500,18 @@ export const ChatView = memo(function ChatView(props: ChatViewProps) {
   )
 })
 
+function awaitingRuntime(pending: boolean | undefined, routed: boolean, mismatch: boolean, empty: boolean, runtime: null | string) {
+  return pending ?? (routed && !mismatch && !empty && !runtime)
+}
+
+function holdComposer(loading: boolean, awaitingBinding: boolean, unusable: boolean) {
+  return loading || (awaitingBinding && unusable)
+}
+
+function sessionHasHistory(sessions: ReturnType<typeof $sessions.get>, id: null | string) {
+  return Boolean(id && sessions.some(row => sessionMatchesStoredId(row, id) && sessionShouldHaveTranscript(row)))
+}
+
 const ChatViewContent = memo(function ChatViewContent({
   className,
   gateway,
@@ -706,7 +718,6 @@ const ChatViewContent = memo(function ChatViewContent({
   const { dragKind, dropHandlers } = useConversationFileDrop({
     cwd: currentCwd,
     enabled: composerAcceptsDrops(showChatBar, readOnlyByFreeTier),
-    onAttachDroppedItems,
     target: composerScope.target
   })
 
@@ -832,7 +843,7 @@ const ChatViewContent = memo(function ChatViewContent({
                 profile={modelOptionsProfile || activeGatewayProfile}
                 queueSessionKey={queueSessionKey}
                 sessionId={activeSessionId}
-                sessionLoading={loadingSession}
+                sessionLoading={holdComposer(loadingSession, awaitingBinding, connection.connectionUnusable)}
                 state={chatBarState}
               />
             </FloatingComposerSurface>

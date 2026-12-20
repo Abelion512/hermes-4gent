@@ -9562,6 +9562,31 @@
         "title": "CanonicalCreateParams",
         "type": "object"
       },
+      "CanonicalDetachedHold": {
+        "additionalProperties": false,
+        "description": "Epoch seconds and time left on the owner clock. Expiry ends checks, not the hold.",
+        "properties": {
+          "first_detected_at": {
+            "title": "First Detected At",
+            "type": "number"
+          },
+          "check_deadline_at": {
+            "title": "Check Deadline At",
+            "type": "number"
+          },
+          "remaining_s": {
+            "title": "Remaining S",
+            "type": "number"
+          }
+        },
+        "required": [
+          "first_detected_at",
+          "check_deadline_at",
+          "remaining_s"
+        ],
+        "title": "CanonicalDetachedHold",
+        "type": "object"
+      },
       "CanonicalEventsParams": {
         "additionalProperties": false,
         "properties": {
@@ -9853,6 +9878,64 @@
         "title": "CanonicalInterruptParams",
         "type": "object"
       },
+      "CanonicalInterruptResult": {
+        "additionalProperties": false,
+        "description": "``session.interrupt``'s handle. ``hold_stored`` is ``false`` only when a Stop's ``hold_queue``\nheld queued input but the owner could not store that hold: the turn is stopped and this owner keeps\nthe queue paused, but an owner restart releases it. Absent otherwise.",
+        "properties": {
+          "ref": {
+            "$ref": "#/components/schemas/CanonicalSessionRef"
+          },
+          "instance_id": {
+            "title": "Instance Id",
+            "type": "string"
+          },
+          "authority_epoch": {
+            "title": "Authority Epoch",
+            "type": "integer"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "execution_generation": {
+            "title": "Execution Generation",
+            "type": "integer"
+          },
+          "execution_state": {
+            "enum": [
+              "idle",
+              "running",
+              "waiting",
+              "unknown",
+              "terminal"
+            ],
+            "title": "Execution State",
+            "type": "string"
+          },
+          "hold_stored": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Hold Stored"
+          }
+        },
+        "required": [
+          "ref",
+          "instance_id",
+          "authority_epoch",
+          "revision",
+          "execution_generation",
+          "execution_state"
+        ],
+        "title": "CanonicalInterruptResult",
+        "type": "object"
+      },
       "CanonicalListParams": {
         "additionalProperties": false,
         "properties": {
@@ -10070,6 +10153,17 @@
             ],
             "title": "Execution Generation"
           },
+          "detached_hold": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CanonicalDetachedHold"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "input_id": {
             "title": "Input Id",
             "type": "string"
@@ -10259,17 +10353,53 @@
             "default": null,
             "title": "Timeout S"
           },
-          "why": {
+          "created_at": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "number"
               },
               {
                 "type": "null"
               }
             ],
             "default": null,
-            "title": "Why"
+            "title": "Created At"
+          },
+          "deadline_at": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Deadline At"
+          },
+          "remaining_s": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Remaining S"
+          },
+          "restored": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Restored"
           }
         },
         "required": [
@@ -12644,6 +12774,18 @@
             "default": null,
             "title": "Api Text"
           },
+          "goal_resume": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Goal Resume"
+          },
           "model_override": {
             "anyOf": [
               {
@@ -13643,6 +13785,18 @@
             ],
             "default": null,
             "title": "Notice"
+          },
+          "goal_resume": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Goal Resume"
           },
           "display": {
             "anyOf": [
@@ -37239,6 +37393,25 @@
         "title": "PromptReceiptResult",
         "type": "object"
       },
+      "PromptRecheckDetachedHoldResult": {
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "enum": [
+              "alive",
+              "dead",
+              "unverified"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "PromptRecheckDetachedHoldResult",
+        "type": "object"
+      },
       "PromptResolveUnknownParams": {
         "additionalProperties": false,
         "properties": {
@@ -37309,6 +37482,18 @@
           "text": {
             "default": "",
             "title": "Text"
+          },
+          "goal_resume": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Goal Resume"
           },
           "display_kind": {
             "anyOf": [
@@ -37640,7 +37825,8 @@
           "streaming",
           "queued",
           "steered",
-          "redirected"
+          "redirected",
+          "cancelled"
         ],
         "title": "PromptSubmitStatus",
         "type": "string"
@@ -41701,8 +41887,20 @@
       },
       "SessionControlArgs": {
         "additionalProperties": false,
-        "description": "``subgoal.add`` reads ``text``; ``subgoal.remove`` reads the 1-based ``index``.",
+        "description": "Goal edits compare the original title before applying text; subgoal indices are 1-based.",
         "properties": {
+          "expected_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Expected Title"
+          },
           "text": {
             "anyOf": [
               {
@@ -41891,6 +42089,18 @@
           },
           "dispatch": {
             "$ref": "#/components/schemas/SessionControlDispatch"
+          },
+          "goal_resume": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Goal Resume"
           }
         },
         "required": [
@@ -46605,7 +46815,7 @@
       },
       "SharedMetricsDesktopConnectionInventory": {
         "additionalProperties": false,
-        "description": "Counts read from the saved-connection registry when the day is reported; no label, host, URL or id.",
+        "description": "Saved connection counts and optional layout at report time; no label, host, URL or id.",
         "properties": {
           "saved_ssh": {
             "default": 0,
@@ -46673,6 +46883,72 @@
             "default": 0,
             "title": "Access Headers",
             "type": "integer"
+          },
+          "sidebar_style": {
+            "anyOf": [
+              {
+                "enum": [
+                  "cards",
+                  "slim",
+                  "rows"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sidebar Style"
+          },
+          "portal_density": {
+            "anyOf": [
+              {
+                "enum": [
+                  "comfortable",
+                  "compact"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Portal Density"
+          },
+          "session_list_density": {
+            "anyOf": [
+              {
+                "enum": [
+                  "compact",
+                  "comfortable",
+                  "detailed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Session List Density"
+          },
+          "shell": {
+            "anyOf": [
+              {
+                "enum": [
+                  "redesign",
+                  "classic"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Shell"
           }
         },
         "title": "SharedMetricsDesktopConnectionInventory",
@@ -48183,6 +48459,18 @@
             ],
             "default": null,
             "title": "Notice"
+          },
+          "goal_resume": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Goal Resume"
           },
           "display": {
             "anyOf": [
@@ -55802,6 +56090,24 @@
       }
     },
     {
+      "name": "prompt.recheck_detached_hold",
+      "summary": "Check a held execution after automatic checks end. Never discard or retry its input.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/PromptResolveUnknownParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/PromptRecheckDetachedHoldResult"
+        }
+      }
+    },
+    {
       "name": "prompt.replace_queued",
       "summary": "Cancel a still-queued admission and admit the edited prompt as a new admission at the back of the FIFO, in one write bound to the replaced admission. Refusals: admission_started, admission_conflict (the submission_id replaced another admission), queue_full, unsupported_control, not_found.",
       "params": [
@@ -56067,7 +56373,7 @@
       "result": {
         "name": "result",
         "schema": {
-          "$ref": "#/components/schemas/CanonicalSessionHandle"
+          "$ref": "#/components/schemas/CanonicalInterruptResult"
         }
       }
     },

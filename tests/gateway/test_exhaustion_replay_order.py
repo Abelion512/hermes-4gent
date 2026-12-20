@@ -130,7 +130,7 @@ async def test_exhausted_request_is_parked_only_where_an_adapter_task_drains_it(
 ):
     """The retry goes in the adapter's pending slot, which only the adapter task awaiting the native
     waiter drains after the turn. A relay or restart-recovered row has no such task: a retry parked
-    there would sit until some unrelated later turn, so it keeps the resend notice instead."""
+    there would sit until some unrelated later turn. A queued follow-up cannot use the opening event."""
     native = native_fifo
     runner, authority, adapter = native.runner, native.authority, native.adapter
     _event, admission = await _admit(native, "plan my week")
@@ -153,4 +153,7 @@ async def test_exhausted_request_is_parked_only_where_an_adapter_task_drains_it(
     monkeypatch.setattr(runner, "_handle_message_with_agent", turn)
     await authority._drain(admission.ref)
     parked = queued_after_reset[0]
-    assert (parked is not None and parked.text == "plan my week") is live_waiter, parked
+    if live_waiter and not terminal:
+        assert parked is not None and parked.text == "plan my week"
+    else:
+        assert parked is None

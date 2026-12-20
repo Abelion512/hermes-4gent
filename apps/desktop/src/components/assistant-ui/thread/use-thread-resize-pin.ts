@@ -1,4 +1,4 @@
-import { type RefObject, useEffect } from 'react'
+import { type RefObject, useEffect, useRef } from 'react'
 import type { StickToBottomInstance, StickToBottomState } from 'use-stick-to-bottom'
 
 import {
@@ -11,6 +11,7 @@ import {
   threadScrollTargetTop
 } from '@/store/thread-scroll'
 
+import { captureReadingAnchor, readingAnchorTop } from './reading-anchor'
 import type { ReaderHold } from './use-reader-hold'
 
 /** The timeline rail: pressing a tick, or Enter/Space on one, jumps the transcript. */
@@ -200,6 +201,7 @@ export interface UseThreadResizePinOptions {
   liveScrollStateRef: RefObject<ThreadScrollState>
   loadSettledRef: RefObject<boolean>
   paneVisible: boolean
+  restoringReply?: () => boolean
   stick: Pick<StickToBottomInstance, 'contentRef' | 'scrollRef' | 'scrollToBottom' | 'state'>
 }
 
@@ -224,8 +226,10 @@ export function useThreadResizePin({
   liveScrollStateRef,
   loadSettledRef,
   paneVisible,
+  restoringReply,
   stick
-}: UseThreadResizePinOptions): void {
+}: UseThreadResizePinOptions) {
+  const foldReader = useRef<() => HTMLElement | null>(() => null)
   const { contentRef, scrollRef, scrollToBottom, state: stickState } = stick
   // eslint-disable-next-line hermes-desktop/no-atom-mirrored-ref -- DOM-event cache (scroll/ResizeObserver callbacks), not an atom mirror
   useEffect(() => {
@@ -431,6 +435,7 @@ export function useThreadResizePin({
       }
 
       lastTop = top
+      lastScrollInput = readerInput.get(el)
 
       const isStaleOwnPin =
         ownPinnedScrollTop !== null &&
@@ -461,13 +466,28 @@ export function useThreadResizePin({
       previousResizeMetrics = nextResizeMetrics
       // Reuse this tick's geometry and the scrollTop already read above: re-reading either from
       // `el` laid the DOM out a second time per scroll event (HADESK-1008).
-      liveScrollStateRef.current = threadScrollStateFromMetrics(
+      // A programmatic restore scroll is not a new reading position. Once
+      // settled, record fresh intent (including the absence of an anchor).
+      const state = threadScrollStateFromMetrics(
         { ...nextResizeMetrics, scrollTop: top },
-        hold.active ? 1 : undefined
+        hold.active ? 1 : undefined,
+        loadSettledRef.current ? undefined : liveScrollStateRef.current
       )
+      if (state.kind === 'offset' && hold.active && !isHistorical && loadSettledRef.current) {
+        state.anchor = captureReadingAnchor(el)
+      }
+      liveScrollStateRef.current = state
     }
 
+    const shouldRefreshAnchor = (state: ThreadScrollState, settled: boolean, next: ThreadScrollRestoreResizeMetrics) =>
+      hold.active &&
+      !restoringReply?.() &&
+      shouldReapplyFrozenThreadScrollOffset(state, settled, previousResizeMetrics, next)
+
     const onResize = () => {
+      const width = el.clientWidth
+      const reflowed = previousWidth !== width
+      previousWidth = width
       const nextResizeMetrics = resizeMetrics()
       const settledLive = loadSettledRef.current && !isHistorical
       // The one read of the frame, taken before any write below. Every comparison and the final
@@ -517,10 +537,23 @@ export function useThreadResizePin({
         }
       }
 
-      previousResizeMetrics = nextResizeMetrics
-      liveScrollStateRef.current = threadScrollStateFromMetrics(
+      // Opening a dock rewraps earlier turns without moving scrollTop. Correct
+      // only a stationary reader, before paint. A pending scroll, a drag or a
+      // jump owns the view; ordinary stream growth needs no scroll correction.
+      if (reflowed && settledLive && stationaryReader(top, nextResizeMetrics)) {
+        const anchored = readingAnchorTop(el, liveScrollStateRef.current)
+        if (anchored !== undefined && Math.abs(top - anchored) > 1) {
+          const maxTop = nextResizeMetrics.scrollHeight - nextResizeMetrics.clientHeight
+          resolvedTop = Math.max(0, Math.min(anchored, maxTop))
+          el.scrollTop = resolvedTop
+          lastTop = resolvedTop
+        }
+      }
+
+      const state = threadScrollStateFromMetrics(
         { ...nextResizeMetrics, scrollTop: resolvedTop },
-        hold.active ? 1 : undefined
+        hold.active ? 1 : undefined,
+        liveScrollStateRef.current
       )
 
       if (settledLive) {
@@ -576,8 +609,11 @@ export function useThreadResizePin({
     liveScrollStateRef,
     loadSettledRef,
     paneVisible,
+    restoringReply,
     scrollRef,
     scrollToBottom,
     stickState
   ])
+
+  return foldReader
 }

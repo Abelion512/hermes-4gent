@@ -652,8 +652,11 @@ export function SessionTilePane({ storedSessionId }: { storedSessionId: string }
 
     resumingRef.current = true
 
-    delegate
-      .resumeTile(storedSessionId)
+    const resume = hasMessages
+      ? delegate.resumeTile(storedSessionId, { requireTranscript: true })
+      : delegate.resumeTile(storedSessionId)
+
+    resume
       .then(id => patchSessionTile(storedSessionId, { error: undefined, runtimeId: id }))
       .catch(async (err: unknown) => {
         const message = err instanceof Error ? err.message : String(err)
@@ -1196,7 +1199,13 @@ export function SessionTileTabLead({ storedSessionId }: { storedSessionId: strin
     )
   }
 
-  return <SessionStatusDot session={tileStoredRow(storedSessionId)} storedSessionId={storedSessionId} />
+  return (
+    <SessionStatusDot
+      botChatTab={canonicalBotChat}
+      session={tileStoredRow(storedSessionId)}
+      storedSessionId={storedSessionId}
+    />
+  )
 }
 
 /** The spoken twin of `SessionTileTabLead` — only a Portal chat's tab, never a

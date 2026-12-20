@@ -1,5 +1,6 @@
 import { useCallback } from 'react'
 
+import { getApiRequestProfile } from '@/api/client'
 import type { SessionInfo } from '@/hermes'
 import { setSessionArchived } from '@/hermes'
 import { translateNow, useI18n } from '@/i18n'
@@ -200,6 +201,14 @@ export function useArchiveActions({
       const archivedPinId = archived ? sessionPinId(archived) : storedSessionId
       const archivedIds = [storedSessionId, archived?.id, archived?._lineage_root_id]
 
+      const archiveRoute = sessionOwnerRouteFromRow(archived)
+      const archivePinEdits = capturePinEdits({
+        ...archived,
+        connection_id: archiveRoute?.connectionId ?? archived?.connection_id,
+        id: storedSessionId,
+        profile: archiveRoute?.profile ?? (profile || getApiRequestProfile() || undefined)
+      } as SessionInfo)
+
       // Soft-hide: drop from every sidebar slice immediately, keep the data.
       dropListedSession(storedSessionId)
       tombstoneSessions(archivedIds, archived ?? profile)
@@ -213,7 +222,7 @@ export function useArchiveActions({
       }
 
       try {
-        await setSessionArchived(storedSessionId, true, sessionOwnerRouteFromRow(archived) ?? profile)
+        await setSessionArchived(storedSessionId, true, archiveRoute ?? profile)
 
         // A gateway switch during the RPC already wiped every binding to the
         // outgoing backend; this archive's continuation stays silent on the

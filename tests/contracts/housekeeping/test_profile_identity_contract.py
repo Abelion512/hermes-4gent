@@ -303,6 +303,19 @@ def test_purge_abandons_unfinished_replies_and_leaves_delivered_history(backend,
     assert store_a.profile_identity.purge_profile(OLD).delivery_obligations == 0
 
 
+def test_a_routes_only_purge_leaves_replies_and_heartbeats_that_name_the_profile(backend, scope_a):
+    store_a = backend.open(scope_a)
+    seed_profile(backend, scope_a, OLD, "t1")
+    record_reply(store_a, "reply-pending", f"{NS}:dm:42", OLD)  # another agent's reply sent through OLD
+    store_a.maintenance.register_backend_heartbeat(backend_id="hb-old", pid=1, started_at=time.time(), profile=OLD)
+    counts = store_a.profile_identity.purge_profile(OLD, routes_only=True)
+    # CONTRACT: only what a rekey onto the name collides with goes: routing and topic rows.
+    assert (counts.gateway_routing, counts.telegram_dm_topic_bindings) == (2, 1)
+    assert not counts.delivery_obligations and not counts.gateway_heartbeats
+    assert recovered(store_a) == {"reply-pending": (f"{NS}:dm:42", OLD)}
+    assert store_a.maintenance.clear_backend_heartbeat("hb-old") is True
+
+
 def test_profile_identity_is_scope_isolated(backend, scope_a, scope_b):
     store_a = backend.open(scope_a)
     store_b = backend.open(scope_b)
