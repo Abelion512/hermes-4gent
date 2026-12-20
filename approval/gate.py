@@ -18,7 +18,7 @@ import importlib
 import logging
 import os
 import threading
-from typing import Any, Callable, Iterable, Optional
+from typing import Any, Callable, Iterable, Optional, cast
 
 from utils import env_var_enabled, is_truthy_value
 from agent.i18n import t
@@ -1639,7 +1639,7 @@ def check_execute_code_guard(code: str | Callable[[], str], env_type: str, has_h
     # Upstream routes browser_exec's harness script through this same entry point with tool="browser_exec";
     # the fork's browser guard owns that path (it decides the unattended and gateway cases itself).
     if tool == "browser_exec":
-        script: Callable[[], str] = code if callable(code) else (lambda: code)
+        script = cast(Callable[[], str], code if callable(code) else (lambda: code))
         return check_browser_exec_guard(script)
 
     pattern_key = "execute_code"

@@ -2316,10 +2316,13 @@ def _build_media_placeholder(event) -> str:
 
 
 def _build_document_context_note(
-    display_name: str, agent_path: str, mtype: str, *, content_inlined: bool = True) -> str:
+    display_name: str, agent_path: str | None, mtype: str, *, content_inlined: bool = True) -> str:
     """Context note prepended to a user turn when they attach a document.
     ``content_inlined=False`` = cached without content, so tell the agent to read it. Binary docs must
     say *extract* the text; "ask the user" made it punt."""
+    if agent_path is None:
+        inline = " Its content has been included below." if content_inlined else ""
+        return f"[The user sent a document: '{display_name}'. File unavailable in this sandbox.{inline}]"
     if mtype.startswith("text/") and content_inlined:
         return (
             f"[The user sent a text document: '{display_name}'. Its content has been included below. "
