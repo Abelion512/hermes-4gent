@@ -138,10 +138,15 @@ describe('the openui directive', () => {
 })
 
 describe('the switched-off path keeps OpenUI out of the module graph', () => {
-  const sources = ['./openui-surface.tsx', './openui-lang.ts'].map(path => ({
+  const sources = ['./openui-surface.tsx', './openui-lang.ts', './intelligent-ui-surface.tsx'].map(path => ({
     path,
     source: readFileSync(new URL(path, import.meta.url), 'utf8')
   }))
+  // Read at collection time, like the sources above, and through a variable: a
+  // literal inside `new URL(..., import.meta.url)` is rewritten by the bundler
+  // into a dev-server URL, which readFileSync rejects as "not a file: scheme".
+  const targetStylesheet = './openui-touch-targets.css'
+  const cssSource = readFileSync(new URL(targetStylesheet, import.meta.url), 'utf8')
 
   for (const { path, source } of sources) {
     it(`${path} imports no OpenUI package at module scope`, () => {
@@ -157,5 +162,33 @@ describe('the switched-off path keeps OpenUI out of the module graph', () => {
     expect(source).toContain("import('@openuidev/react-ui/genui-lib')")
     expect(source).toContain("import('@openuidev/react-ui/layered/styles/index.css')")
     expect(source).toContain("import('./openui-monochrome.css')")
+  })
+
+  it('sets the 44px target on both surfaces, and only the target and the shape', () => {
+    const source = sources[0].source
+    const css = cssSource
+
+    // Unconditional: the target is an accessibility floor, not part of a look.
+    expect(source).toContain("import('./openui-touch-targets.css')")
+    expect(source).not.toContain("openuiStyle() === 'library' ? Promise.resolve({}) : import('./openui-touch-targets.css')")
+
+    // Both wrappers: the directive surface and the chat cards.
+    expect(css).toContain('.hermes-openui-surface button')
+    expect(css).toContain('.hermes-openui-chat button.openui-button')
+    expect(css).toContain('min-height: 44px')
+
+    // And both loaders: the directive surface, and the two gallery/chat entry points
+    // that draw the chat cards. Removing either one would take the chat cards back to
+    // 32px with no test failing.
+    const chatLoader = sources.find(entry => entry.path === './intelligent-ui-surface.tsx')!.source
+    expect(chatLoader.match(/import\('\.\/openui-touch-targets\.css'\)/g) ?? []).toHaveLength(2)
+
+    // The shape the aero contract states: an action has no radius, an icon control 4px.
+    expect(css).toContain('border-radius: 0;')
+    expect(css).toContain('border-radius: 4px;')
+
+    // Nothing else rides along: the declarations, with the commentary stripped.
+    const declarations = css.replace(/\/\*[\s\S]*?\*\//g, '')
+    expect(declarations).not.toMatch(/\bcolor:|background|font-|padding|margin|border-width|opacity/)
   })
 })

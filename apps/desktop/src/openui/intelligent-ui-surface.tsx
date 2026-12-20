@@ -65,7 +65,8 @@ export function loadIntelligentUiSurface(): Promise<IntelligentUiRenderer> {
         import('@openuidev/intelligent-ui-library'),
         import('./intelligent-ui-extensions'),
         import('./intelligent-ui-font.css'),
-        import('./intelligent-ui-extensions.css')
+        import('./intelligent-ui-extensions.css'),
+        import('./openui-touch-targets.css')
       ])
     // The demo's app-level additions (photo search, copy action), registered the way
     // their `src/lib/library.ts` registers them.
@@ -147,7 +148,8 @@ export function loadGalleryParts() {
         import('@openuidev/intelligent-ui-library'),
         import('./intelligent-ui-extensions'),
         import('./intelligent-ui-font.css'),
-        import('./intelligent-ui-extensions.css')
+        import('./intelligent-ui-extensions.css'),
+        import('./openui-touch-targets.css')
       ])
     const extended = extendIntelligentUiLibrary(library as unknown as { extend: (input: unknown) => unknown })
     const theme = { intelligentFont: INTELLIGENT_UI_FONT }

@@ -80,6 +80,8 @@ export function loadOpenUiSurface(): Promise<OpenUiRenderer> {
       import('@openuidev/react-lang'),
       import('@openuidev/react-ui/genui-lib'),
       import('@openuidev/react-ui/layered/styles/index.css'),
+      // The 44px target is not a look, so it loads in both styles.
+      import('./openui-touch-targets.css'),
       openuiStyle() === 'library' ? Promise.resolve({}) : import('./openui-monochrome.css')
     ])
 
