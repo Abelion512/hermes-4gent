@@ -7,8 +7,10 @@ proposes a change.
 
 The rule the inventory tests: **one switch** decides all of them —
 `localStorage['hermes.aero.openui']`, read by `openuiEnabled()` in
-`apps/desktop/src/plugins/aero/openui-surface.tsx`. `'0'` or `'false'` turns
-every OpenUI surface off; anything else (including nothing stored) leaves it on.
+`apps/desktop/src/openui/openui-surface.tsx`. `'0'` or `'false'` turns every
+OpenUI surface off; anything else (including nothing stored) leaves it on. The
+reader's door to the same key is Settings ▸ Plugins ▸ Aero ▸ Visual mode
+(`visual-mode-setting.tsx`): OpenUI or Default, applied at once and remembered.
 
 ## The one tree
 

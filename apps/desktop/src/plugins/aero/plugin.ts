@@ -26,7 +26,8 @@ import {
 import { openUiProgramFor } from '../../openui/openui-chat'
 import { OpenUiChatSurface } from '../../openui/openui-chat-surface'
 import { type OpenUiChoice, openUiChoiceFromAttrs, openUiLangForChoice } from '../../openui/openui-lang'
-import { openuiEnabled, OpenUiSurface } from '../../openui/openui-surface'
+import { openuiEnabled, OpenUiGate, OpenUiSurface } from '../../openui/openui-surface'
+import { VisualModeSetting } from '../../openui/visual-mode-setting'
 
 import aero from './aero-baseline.mjs'
 import { visualCardRenderer, visualCardsRenderer } from './visual-card.mjs'
@@ -87,15 +88,22 @@ const openUiDirective = (props: TranscriptDirectiveProps): ReactNode => {
     return null
   }
 
+  // The switch is off: the directive is the text it was written as, exactly what
+  // an unregistered `::openui` would be.
+  const off = createElement('p', { 'data-aero-fallback': 'openui' }, props.source)
   const choice = openUiChoiceFromAttrs(props.attrs)
 
   if (!choice) {
     const title = (props.attrs.title ?? '').trim()
 
-    return title ? createElement('p', { 'data-aero-fallback': 'openui' }, title) : null
+    return title ? createElement('p', { 'data-aero-fallback': 'openui' }, title) : off
   }
 
-  return createElement(OpenUiSurface, { lang: openUiLangForChoice(choice), fallback: openUiProse(choice) })
+  return createElement(
+    OpenUiGate,
+    { off },
+    createElement(OpenUiSurface, { lang: openUiLangForChoice(choice), fallback: openUiProse(choice) })
+  )
 }
 
 /**
@@ -109,12 +117,15 @@ const intelligentUiDirective = (props: TranscriptDirectiveProps): ReactNode => {
     return null
   }
 
+  // The switch is off: the directive's own words, the way an unregistered one reads.
+  const off = createElement('p', { 'data-aero-fallback': 'intelligent-ui' }, props.source)
+
   // `::intelligentui{gallery="layout"}` draws the library's own gallery instead of a
   // single card: the ported programs, unchanged, grouped the way the library groups them.
   const group = (props.attrs.gallery ?? '').trim() as GalleryGroup
 
   if (group) {
-    return createElement(IntelligentUiGallery, { group })
+    return createElement(OpenUiGate, { off }, createElement(IntelligentUiGallery, { group }))
   }
 
   const choice = openUiChoiceFromAttrs(props.attrs)
@@ -122,13 +133,17 @@ const intelligentUiDirective = (props: TranscriptDirectiveProps): ReactNode => {
   if (!choice) {
     const title = (props.attrs.title ?? '').trim()
 
-    return title ? createElement('p', { 'data-aero-fallback': 'intelligent-ui' }, title) : null
+    return title ? createElement('p', { 'data-aero-fallback': 'intelligent-ui' }, title) : off
   }
 
-  return createElement(IntelligentUiSurface, {
-    lang: intelligentUiLangForChoice(choice),
-    fallback: openUiProse(choice)
-  })
+  return createElement(
+    OpenUiGate,
+    { off },
+    createElement(IntelligentUiSurface, {
+      lang: intelligentUiLangForChoice(choice),
+      fallback: openUiProse(choice)
+    })
+  )
 }
 
 /**
@@ -140,22 +155,30 @@ const intelligentUiDirective = (props: TranscriptDirectiveProps): ReactNode => {
  */
 const openUiFirst = (render: (props: TranscriptDirectiveProps) => ReactNode) => {
   return (props: TranscriptDirectiveProps): ReactNode => {
-    if (props.streaming || !openuiEnabled()) {
-      return render(props)
+    const baseline = render(props)
+
+    if (props.streaming) {
+      return baseline
     }
 
     const built = openUiProgramFor(props.attrs)
 
     if (!built) {
-      return render(props)
+      return baseline
     }
 
-    return createElement(OpenUiChatSurface, {
-      fallback: render(props),
-      kind: built.kind,
-      lang: built.lang,
-      sessionId: props.sessionId
-    })
+    // The switch is the gate, not this check: flipping it to Default puts the Aero
+    // card back on screen on the spot, without waiting for a reload.
+    return createElement(
+      OpenUiGate,
+      { off: baseline },
+      createElement(OpenUiChatSurface, {
+        fallback: baseline,
+        kind: built.kind,
+        lang: built.lang,
+        sessionId: props.sessionId
+      })
+    )
   }
 }
 
@@ -178,6 +201,13 @@ const plugin: HermesPlugin = {
   name: aero.name,
   register(ctx: PluginContext) {
     aero.register(withChatCard(ctx))
+    ctx.registerSettingsPage({
+      id: 'visual-mode',
+      title: 'Visual mode',
+      icon: 'symbol-color',
+      order: 10,
+      render: () => createElement(VisualModeSetting),
+    })
     if (openuiEnabled()) {
       ctx.register({
         id: 'aero.openui',

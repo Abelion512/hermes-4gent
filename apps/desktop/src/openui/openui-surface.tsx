@@ -1,7 +1,8 @@
 /**
  * The OpenUI surface: a transcript card drawn by the real OpenUI library
- * (`@openuidev/react-lang` + `@openuidev/react-ui`), behind a flag that is off
- * by default.
+ * (`@openuidev/react-lang` + `@openuidev/react-ui`), behind one switch the
+ * reader can flip in Settings (Visual mode), and that a support note can flip
+ * in `localStorage` without a rebuild.
  *
  * Nothing in this module imports an OpenUI package at module scope. The
  * packages and their stylesheet are reached through `loadOpenUiSurface`, so a
@@ -9,20 +10,33 @@
  * dist, it is just not on the load path, and the flag-off tests need no
  * packages installed.
  */
+import { useStore } from '@nanostores/react'
+import { atom } from 'nanostores'
 import { type ComponentType, createElement, type ReactNode, useEffect, useState } from 'react'
 
 /**
  * THE switch. Every OpenUI surface in the app reads it and nothing else: the
  * chat's `::ui` cards, the `::openui` choice, and the library's own gallery.
- * It is on by default — the product draws through OpenUI, not only a test —
- * and `localStorage['hermes.aero.openui'] = '0'` (or `'false'`) turns all of
- * them off on the next load of the running app, without a rebuild, so a bad
- * release can be stopped without waiting for a patch. (`::ui` reads it at every
- * draw, so it stops on the spot; the two directives are registered at boot.) There is deliberately no second flag and no
+ * It is on by default — the product draws through OpenUI, not only a test.
+ *
+ * Two ways to flip it, both landing in the same key: Settings ▸ Plugins ▸
+ * Aero's Visual mode drop-down (`setOpenuiEnabled`, the reader's way), and
+ * `localStorage['hermes.aero.openui'] = '0'` (or `'false'`) written by hand, so
+ * a bad release can be stopped without a patch. Flipping it stops every mounted
+ * surface on the spot through `OpenUiGate`; `::openui` and `::intelligentui`
+ * are also not registered at boot while it is off, so an off app leaves their
+ * text as the prose it is. There is deliberately no second flag and no
  * build-time twin: one switch to find, one switch to flip. Blocked storage is
  * not an opt-out.
  */
 export const OPENUI_FLAG_KEY = 'hermes.aero.openui'
+
+/**
+ * What the switch was last set to, for a storage that refuses to keep it. It
+ * stays null whenever storage took the write: there, storage is the truth, and a
+ * leftover copy would outvote a later clear (and leak between tests).
+ */
+let unpersisted: boolean | null = null
 
 /** Which look the selected marker takes; see `openuiStyle`. */
 export const OPENUI_STYLE_KEY = 'hermes.aero.openui.style'
@@ -57,7 +71,63 @@ export function openuiEnabled(): boolean {
     // Blocked storage (privacy mode, sandboxed frame) is not an opt-out.
   }
 
-  return true
+  // Storage is the truth across reloads; this is what the switch was last set to
+  // in a session whose storage refused to keep it.
+  return unpersisted ?? true
+}
+
+/** Bumped on every flip, so a mounted surface asks the switch again. */
+export const $openuiSwitch = atom(0)
+
+/**
+ * Flip the switch for good: storage first (so a reload agrees), then every
+ * mounted surface. Settings ▸ Plugins ▸ Aero's drop-down is the one caller.
+ */
+export function setOpenuiEnabled(on: boolean): void {
+  const storage = globalThis.localStorage
+
+  if (!storage) {
+    // No storage at all: this session's answer is the only copy there is.
+    unpersisted = on
+  } else {
+    try {
+      storage.setItem(OPENUI_FLAG_KEY, on ? '1' : '0')
+      unpersisted = null
+    } catch {
+      // Storage refused the write; the session's answer still stands.
+      unpersisted = on
+    }
+  }
+
+  $openuiSwitch.set($openuiSwitch.get() + 1)
+}
+
+/**
+ * The switch, live: a surface that calls this re-renders when it is flipped.
+ *
+ * The counter is the subscription and the state is the answer, because the
+ * answer itself comes from storage: reading it inside the render would leave
+ * the compiler with nothing that changes to re-render on.
+ */
+export function useOpenuiEnabled(): boolean {
+  const flip = useStore($openuiSwitch)
+  const [enabled, setEnabled] = useState(() => openuiEnabled())
+
+  useEffect(() => {
+    setEnabled(openuiEnabled())
+  }, [flip])
+
+  return enabled
+}
+
+/**
+ * The one door every OpenUI surface goes through. `off` is what the reader gets
+ * when the switch is off, and it is a real alternative — the Aero card for
+ * `::ui`, the directive's own words for the OpenUI-only ones — never an empty
+ * slot.
+ */
+export function OpenUiGate({ children, off }: { children?: ReactNode; off: ReactNode }): ReactNode {
+  return useOpenuiEnabled() ? children : off
 }
 
 /** The renderer, once its chunk is here. `lang` is the program to draw. */

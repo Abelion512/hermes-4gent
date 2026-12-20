@@ -51,13 +51,18 @@ describe('aero plugin', () => {
       sessionId: 'owner-A',
       source: '::ui{kind="wizard"}',
       streaming: false
-    }) as unknown as { props: { kind?: string; lang?: string }; type: unknown }
+    }) as unknown as {
+      props: { children?: { props: { kind?: string; lang?: string } }; off?: unknown }
+      type: unknown
+    }
 
-    // The element the directive returns is the OpenUI surface, carrying the program
-    // for the card — not the baseline card the switch-off tests assert on.
+    // The directive returns the switch's gate; inside it is the OpenUI surface
+    // carrying the program for the card, and `off` is the baseline card the switch
+    // puts back — not the baseline card the switch-off tests assert on.
     expect(typeof element.type).toBe('function')
-    expect(element.props.kind).toBe('wizard')
-    expect(element.props.lang).toContain('root = Card(')
+    expect(element.props.children?.props.kind).toBe('wizard')
+    expect(element.props.children?.props.lang).toContain('root = Card(')
+    expect(element.props.off).toBeTruthy()
   })
 
   it('unregisters every directive when the plugin is disposed', () => {
