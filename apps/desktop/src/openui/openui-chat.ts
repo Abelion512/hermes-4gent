@@ -27,7 +27,9 @@
  */
 
 /** The caps the baseline applies, kept identical so both renderers read one card the same way. */
-export const CARD_TITLE_MAX = 80
+export const CARD_TITLE_MAX = 200
+/** A title that had to be cut says so, the same marker the baseline card uses. */
+const CLIP_MARK = '\u2026'
 export const CARD_ROWS_MAX = 8
 export const CARD_OPTIONS_MAX = 6
 export const CARD_OPTIONS_MIN = 2
@@ -60,12 +62,20 @@ export function literal(value: string): string {
     .replace(/\u2029/g, '\\u2029')
 }
 
-/** The card's title, trimmed and capped; empty when the model sent none. */
+/**
+ * The card's title, trimmed and capped; empty when the model sent none. The cap is the baseline's
+ * 200 characters, not a smaller one of this path's own: the reader's card keeps those words, and a
+ * heading cut at 80 used to lose the end of a real title with nothing on screen to show for it.
+ */
 export function cardTitle(attrs: Readonly<Record<string, string>>): string {
   const raw = typeof attrs.title === 'string' ? attrs.title.trim() : ''
 
-  return raw.slice(0, CARD_TITLE_MAX)
+  return raw.length <= CARD_TITLE_MAX ? raw : `${raw.slice(0, CARD_TITLE_MAX - 1).trimEnd()}${CLIP_MARK}`
 }
+
+/** How many rows the attribute carried, before the card's own cap. */
+const countRows = (value: unknown): number =>
+  typeof value === 'string' ? value.split('|').map(row => row.trim()).filter(Boolean).length : 0
 
 /** A `a|b|c` attribute as rows: trimmed, blanks dropped, capped. */
 export function rowsOf(value: unknown, max: number, min = 0): string[] {
@@ -139,7 +149,7 @@ export type QuizCard = {
   questions: Array<{ question: string; options: string[]; answer: number; explain: string }>
 }
 
-export type OpenUiCard =
+export type OpenUiCard = (
   | WizardCard
   | ChoiceCard
   | StatusCard
@@ -152,6 +162,13 @@ export type OpenUiCard =
   | MapCard
   | InterviewCard
   | QuizCard
+) & {
+  /**
+   * Rows the answer carried that the card has no room for. The cap stays; the count is what lets the
+   * program say so, so a card never reads as the whole answer when it is not.
+   */
+  dropped?: number
+}
 
 /** `a;b;c` cells. A row keeps its cells; a short row is padded by the caller, never by dropping it. */
 const cellsOf = (row: string): string[] => row.split(';').map(cell => cell.trim())
@@ -217,7 +234,7 @@ type Reader = (attrs: Readonly<Record<string, string>>, title: string) => OpenUi
 const readWizard: Reader = (attrs, title) => {
   const steps = rowsOf(attrs.steps, CARD_ROWS_MAX, 2)
 
-  return steps.length ? { kind: 'wizard', steps, title } : null
+  return steps.length ? { dropped: countRows(attrs.steps) - steps.length, kind: 'wizard', steps, title } : null
 }
 
 const readChoice: Reader = (attrs, title) => {
@@ -225,14 +242,14 @@ const readChoice: Reader = (attrs, title) => {
 
   // The same label twice is not a choice: the reader cannot tell the rows apart.
   return options.length && new Set(options).size === options.length
-    ? { kind: 'choice', multiple: attrs.multiple === 'true', options, title }
+    ? { dropped: countRows(attrs.options) - options.length, kind: 'choice', multiple: attrs.multiple === 'true', options, title }
     : null
 }
 
 const readStatus: Reader = (attrs, title) => {
   const items = pairsOf(attrs.items, CARD_ROWS_MAX).filter(item => item.label)
 
-  return items.length ? { items, kind: 'status', title } : null
+  return items.length ? { dropped: countRows(attrs.items) - items.length, items, kind: 'status', title } : null
 }
 
 const readTable: Reader = (attrs, title) => {
@@ -240,12 +257,14 @@ const readTable: Reader = (attrs, title) => {
   // ever named, never rendered.
   const allColumns = rowsOf(attrs.columns, CARD_COLUMNS_MAX * 2, 1)
   const columns = allColumns.slice(0, CARD_COLUMNS_MAX)
-  const rows = (
-    gridOf(attrs.rows, columns.length) ?? rowsOf(attrs.rows, CARD_ROWS_MAX).map(cellsOf)
-  ).filter(cells => cells.length > 0)
+  const grid = gridOf(attrs.rows, columns.length)
+  const rows = (grid ?? rowsOf(attrs.rows, CARD_ROWS_MAX).map(cellsOf)).filter(cells => cells.length > 0)
+  // The rebuilt grid is already capped when it is read, so only the plain row list can say how many
+  // rows it started with; the grid path reports what it shows rather than a guessed total.
+  const given = grid ? rows.length : countRows(attrs.rows)
 
   return columns.length && rows.length
-    ? { columns, droppedColumns: allColumns.slice(CARD_COLUMNS_MAX), kind: 'table', rows, title }
+    ? { columns, dropped: given - rows.length, droppedColumns: allColumns.slice(CARD_COLUMNS_MAX), kind: 'table', rows, title }
     : null
 }
 
@@ -254,26 +273,30 @@ const readCompare: Reader = (attrs, title) => {
   const right = rowsOf(attrs.right, 6)
   const pick = attrs.pick === 'left' || attrs.pick === 'right' ? attrs.pick : ''
 
-  return left.length || right.length ? { kind: 'compare', left, pick, right, title } : null
+  return left.length || right.length
+    ? { dropped: countRows(attrs.left) - left.length + (countRows(attrs.right) - right.length), kind: 'compare', left, pick, right, title }
+    : null
 }
 
 const readForm: Reader = (attrs, title) => {
   const fields = rowsOf(attrs.fields, CARD_OPTIONS_MAX, 1)
 
-  return fields.length ? { fields, kind: 'form', submit: (attrs.submit ?? '').trim() || 'Kirim', title } : null
+  return fields.length
+    ? { dropped: countRows(attrs.fields) - fields.length, fields, kind: 'form', submit: (attrs.submit ?? '').trim() || 'Kirim', title }
+    : null
 }
 
 const readTrace: Reader = (attrs, title) => {
   const steps = rowsOf(attrs.steps, CARD_ROWS_MAX, 1)
 
-  return steps.length ? { kind: 'trace', steps, title } : null
+  return steps.length ? { dropped: countRows(attrs.steps) - steps.length, kind: 'trace', steps, title } : null
 }
 
 const readFlow: Reader = (attrs, title) => {
   const nodes = rowsOf(attrs.nodes, 6, 2)
   const details = rowsOf(attrs.details, 6)
 
-  return nodes.length ? { details, kind: 'flow', nodes, title } : null
+  return nodes.length ? { details, dropped: countRows(attrs.nodes) - nodes.length, kind: 'flow', nodes, title } : null
 }
 
 const readChart: Reader = (attrs, title) => {
@@ -285,7 +308,7 @@ const readChart: Reader = (attrs, title) => {
   // A bar without a label, or a label without a bar, is not a chart: it would be
   // drawn as something the model never said.
   return labels.length && values.length === labels.length
-    ? { kind: 'chart', labels, source: (attrs.source ?? '').trim(), title, unit: (attrs.unit ?? '').trim(), values }
+    ? { dropped: countRows(attrs.labels) - labels.length, kind: 'chart', labels, source: (attrs.source ?? '').trim(), title, unit: (attrs.unit ?? '').trim(), values }
     : null
 }
 
@@ -297,7 +320,7 @@ const readMap: Reader = (attrs, title) => {
     return point.label && Number.isFinite(point.lat) && Number.isFinite(point.lng) ? [point] : []
   })
 
-  return places.length ? { kind: 'map', places, title } : null
+  return places.length ? { dropped: countRows(attrs.places) - places.length, kind: 'map', places, title } : null
 }
 
 const readInterview: Reader = (attrs, title) => {
@@ -309,7 +332,7 @@ const readInterview: Reader = (attrs, title) => {
   })
 
   return groups.length && groups.length === questions.length
-    ? { groups, kind: 'interview', submit: (attrs.submit ?? '').trim() || 'Kirim jawaban', title }
+    ? { dropped: countRows(attrs.groups) - groups.length, groups, kind: 'interview', submit: (attrs.submit ?? '').trim() || 'Kirim jawaban', title }
     : null
 }
 
@@ -323,7 +346,9 @@ const readQuiz: Reader = (attrs, title) => {
     return options.length ? [{ answer, explain, options, question }] : []
   })
 
-  return parsed.length && parsed.length === questions.length ? { kind: 'quiz', questions: parsed, title } : null
+  return parsed.length && parsed.length === questions.length
+    ? { dropped: countRows(attrs.questions) - parsed.length, kind: 'quiz', questions: parsed, title }
+    : null
 }
 
 const READERS: Record<CardKind, Reader> = {
@@ -355,9 +380,16 @@ const program = (lines: string[]): string => `${lines.join('\n')}\n`
 const heading = (title: string): string[] =>
   title ? ['head = Col([Title(' + literal(title) + ', "md")], 1)'] : []
 
-/** The card's first children: the heading when there is one. */
-const rootChildren = (title: string, rest: string[]): string =>
-  `root = Card([${[...(title ? ['head'] : []), ...rest].join(', ')}], null, 3, 4)`
+/** The card's first children: the heading when there is one, and the note when it left rows out. */
+const rootChildren = (title: string, rest: string[], dropped = 0): string =>
+  `root = Card([${[...(title ? ['head'] : []), ...rest, ...(dropped > 0 ? ['more'] : [])].join(', ')}], null, 3, 4)`
+
+/**
+ * The one line a card pays for leaving rows out. The same words as the baseline card's, so a reader
+ * who has met one card knows what the other means.
+ */
+const overflowNote = (dropped: number): string[] =>
+  dropped > 0 ? [`more = Caption(${literal(`${dropped} lainnya tidak ditampilkan`)})`] : []
 
 /** An array of plain objects, the shape the Lang reads back as data rows. */
 const dataRows = (name: string, rows: Array<Record<string, string | number>>): string =>
@@ -369,22 +401,23 @@ const messageOf = (pairs: Array<[string, string]>): string =>
     .map(([label, value]) => `${literal(`${label}: `)} + ${value}`)
     .join(' + "\\n" + ')
 
-function wizardLang(card: WizardCard): string {
+function wizardLang(card: WizardCard, dropped = 0): string {
   return program([
-    rootChildren(card.title, ['bar', 'list']),
+    rootChildren(card.title, ['bar', 'list'], dropped),
     '$done = []',
     ...heading(card.title),
     'bar = Text(@Count($done) + " dari " + @Count(steps) + " langkah selesai", "xs", "muted")',
     'list = Col(@Each(steps, "s", Pressable([Row([Icon(@Includes($done, s.n) ? "check-circle" : "circle", "sm", @Includes($done, s.n) ? "success" : "muted"), Text(s.t, "sm", null, null, false, @Includes($done, s.n)), Spacer(), Caption(s.n + "")], 2)], @Set($done, @Toggle($done, s.n)), @Includes($done, s.n), 2)), 1)',
-    dataRows('steps', card.steps.map((step, index) => ({ n: index + 1, t: step })))
+    dataRows('steps', card.steps.map((step, index) => ({ n: index + 1, t: step }))),
+    ...overflowNote(dropped)
   ])
 }
 
-function choiceLang(card: ChoiceCard): string {
+function choiceLang(card: ChoiceCard, dropped = 0): string {
   const select = card.multiple ? '@Set($picked, @Toggle($picked, c.label))' : '@Set($picked, [c.label])'
 
   return program([
-    rootChildren(card.title || 'Pilih', ['opts', 'submit']),
+    rootChildren(card.title || 'Pilih', ['opts', 'submit'], dropped),
     '$picked = []',
     'head = Col([Title(' +
       literal(card.title || 'Pilih') +
@@ -393,23 +426,25 @@ function choiceLang(card: ChoiceCard): string {
       ' : "Terpilih: " + @Join($picked, ", "))], 1)',
     `opts = Col(@Each(choices, "c", Pressable([Row([Icon(@Includes($picked, c.label) ? "check-circle" : "circle", "sm", @Includes($picked, c.label) ? "success" : "muted"), Text(c.label, "sm", null, "semibold")], 2)], ${select}, @Includes($picked, c.label), 2)), 1)`,
     'submit = Button("Kirim pilihan", @ToAssistant(@Join($picked, ", ")), "solid", null, "sm", null, @Count($picked) == 0)',
-    dataRows('choices', card.options.map(option => ({ label: option })))
+    dataRows('choices', card.options.map(option => ({ label: option }))),
+    ...overflowNote(dropped)
   ])
 }
 
-function statusLang(card: StatusCard): string {
+function statusLang(card: StatusCard, dropped = 0): string {
   return program([
-    rootChildren(card.title, ['rows']),
+    rootChildren(card.title, ['rows'], dropped),
     ...heading(card.title),
     'rows = Col(@Each(items, "i", Row([Icon(i.icon, "sm", i.color), Text(i.label, "sm"), Spacer(), Caption(i.state)], 2)), 1)',
     dataRows(
       'items',
       card.items.map(item => ({ ...statusLook(item.state), label: item.label, state: item.state }))
-    )
+    ),
+    ...overflowNote(dropped)
   ])
 }
 
-function tableLang(card: TableCard): string {
+function tableLang(card: TableCard, dropped = 0): string {
   const rows = card.rows.map(cells => `[${card.columns.map((_, index) => JSON.stringify(cells[index] ?? '')).join(', ')}]`)
   // Only a card that really lost a column pays for a caption.
   const note = card.droppedColumns.length
@@ -417,28 +452,30 @@ function tableLang(card: TableCard): string {
     : 'null'
 
   return program([
-    rootChildren(card.title, ['table', 'note']),
+    rootChildren(card.title, ['table', 'note'], dropped),
     ...heading(card.title),
     `table = Table([${card.columns.map(column => JSON.stringify(column)).join(', ')}], [${rows.join(', ')}])`,
-    `note = ${note}`
+    `note = ${note}`,
+    ...overflowNote(dropped)
   ])
 }
 
-function compareLang(card: CompareCard): string {
+function compareLang(card: CompareCard, dropped = 0): string {
   const side = (name: 'left' | 'right', label: string, rows: string[]): string[] => [
     `${name} = Card([Col([Row([Title(${literal(label)}, "sm"), Spacer(), ${card.pick === name ? 'Badge("Dipilih", "success")' : 'null'}], 2), List([${rows.map(row => JSON.stringify(row)).join(', ')}], "none")], 2)], "soft", 2, 3)`
   ]
 
   return program([
-    rootChildren(card.title, ['sides']),
+    rootChildren(card.title, ['sides'], dropped),
     ...heading(card.title),
     'sides = Grid([left, right], 2, 200, 3)',
     ...side('left', 'Kiri', card.left),
-    ...side('right', 'Kanan', card.right)
+    ...side('right', 'Kanan', card.right),
+    ...overflowNote(dropped)
   ])
 }
 
-function formLang(card: FormCard): string {
+function formLang(card: FormCard, dropped = 0): string {
   const names = card.fields.map((_, index) => `$f${index}`)
   const inputs = card.fields.map(
     (field, index) =>
@@ -448,22 +485,24 @@ function formLang(card: FormCard): string {
   const empty = names.map(name => `${name} == ""`).join(' && ')
 
   return program([
-    rootChildren(card.title, ['form']),
+    rootChildren(card.title, ['form'], dropped),
     ...names.map(name => `${name} = ""`),
     ...heading(card.title),
     `form = Col([${[...card.fields.map((_, index) => `f${index}`), 'submit'].join(', ')}], 2)`,
     ...inputs,
-    `submit = Button(${literal(card.submit)}, @ToAssistant(${message}), "solid", null, "sm", null, ${empty})`
+    `submit = Button(${literal(card.submit)}, @ToAssistant(${message}), "solid", null, "sm", null, ${empty})`,
+    ...overflowNote(dropped)
   ])
 }
 
-function traceLang(card: TraceCard): string {
+function traceLang(card: TraceCard, dropped = 0): string {
   return program([
-    rootChildren(card.title, ['toggle', 'body']),
+    rootChildren(card.title, ['toggle', 'body'], dropped),
     '$open = true',
     ...heading(card.title),
     'toggle = Button($open == false ? "Lihat langkah" : "Sembunyikan langkah", @Set($open, $open == false ? true : false), "ghost", null, "sm")',
-    `body = $open == false ? null : List([${card.steps.map(step => JSON.stringify(step)).join(', ')}], "number")`
+    `body = $open == false ? null : List([${card.steps.map(step => JSON.stringify(step)).join(', ')}], "number")`,
+    ...overflowNote(dropped)
   ])
 }
 
@@ -473,48 +512,51 @@ function traceLang(card: TraceCard): string {
  * all, because the explanation is the content a reader came for and a card whose
  * body is hidden until a click photographs as a row of chips.
  */
-function flowLang(card: FlowCard): string {
+function flowLang(card: FlowCard, dropped = 0): string {
   const nodes = card.nodes.map((node, index) => ({ detail: card.details[index] ?? '', label: node }))
 
   return program([
-    rootChildren(card.title, ['list']),
+    rootChildren(card.title, ['list'], dropped),
     ...heading(card.title),
     // A numbered timeline is the library's own shape for an ordered process with a
     // line under each stage, so the numbers and the stages cannot drift apart.
     'list = List(@Each(nodes, "n", ListItem(n.label, n.detail)), "number", true)',
-    dataRows('nodes', nodes)
+    dataRows('nodes', nodes),
+    ...overflowNote(dropped)
   ])
 }
 
-function chartLang(card: ChartCard): string {
+function chartLang(card: ChartCard, dropped = 0): string {
   const values = card.labels.map((label, index) => ({ label, Nilai: card.values[index] }))
   const unit = card.unit ? ` (${card.unit})` : ''
 
   return program([
-    rootChildren(card.title, ['chart', 'table', 'source']),
+    rootChildren(card.title, ['chart', 'table', 'source'], dropped),
     ...heading(card.title),
     'chart = Chart("bar", data, "label", ["Nilai"], null, false, 180)',
     `table = Table([${literal('Kategori')}, ${literal(`Nilai${unit}`)}], [${values
       .map(row => `[${JSON.stringify(row.label)}, ${JSON.stringify(`${row.Nilai}${card.unit ? ` ${card.unit}` : ''}`)}]`)
       .join(', ')}])`,
     card.source ? `source = Caption(${literal(`Sumber: ${card.source}`)})` : 'source = null',
-    dataRows('data', values)
+    dataRows('data', values),
+    ...overflowNote(dropped)
   ])
 }
 
-function mapLang(card: MapCard): string {
+function mapLang(card: MapCard, dropped = 0): string {
   return program([
-    rootChildren(card.title, ['map']),
+    rootChildren(card.title, ['map'], dropped),
     ...heading(card.title),
     `map = Map([${card.places.map((_, index) => `m${index}`).join(', ')}], false, null, 320)`,
     ...card.places.map(
       (place, index) =>
         `m${index} = MapMarker(${literal(place.label)}, ${place.lat}, ${place.lng}, null)`
-    )
+    ),
+    ...overflowNote(dropped)
   ])
 }
 
-function interviewLang(card: InterviewCard): string {
+function interviewLang(card: InterviewCard, dropped = 0): string {
   const names = card.groups.map((_, index) => `$g${index}`)
   const groups = card.groups.map(
     (group, index) =>
@@ -535,11 +577,12 @@ function interviewLang(card: InterviewCard): string {
     ...heading(card.title),
     `form = Col([${[...card.groups.map((_, index) => `g${index}`), 'submit'].join(', ')}], 3)`,
     ...groups,
-    `submit = Button(${literal(card.submit)}, @ToAssistant(${message}), "solid", null, "sm", null, ${empty})`
+    `submit = Button(${literal(card.submit)}, @ToAssistant(${message}), "solid", null, "sm", null, ${empty})`,
+    ...overflowNote(dropped)
   ])
 }
 
-function quizLang(card: QuizCard): string {
+function quizLang(card: QuizCard, dropped = 0): string {
   const letters = (count: number) => 'ABCDE'.slice(0, count).split('')
 
   const questions = card.questions.map((question, index) => {
@@ -570,41 +613,45 @@ function quizLang(card: QuizCard): string {
   return program([
     rootChildren(
       card.title,
-      card.questions.flatMap((_, index) => [`q${index}`, `r${index}`])
+      card.questions.flatMap((_, index) => [`q${index}`, `r${index}`]),
+      dropped
     ),
     ...card.questions.map((_, index) => `$q${index} = ""`),
     ...heading(card.title),
-    ...questions.flatMap(entry => [entry.radio, entry.result])
+    ...questions.flatMap(entry => [entry.radio, entry.result]),
+    ...overflowNote(dropped)
   ])
 }
 
 /** The program the library draws for this card. Null when the kind has no program yet. */
 export function openUiLangForCard(card: OpenUiCard): string | null {
+  const dropped = card.dropped ?? 0
+
   switch (card.kind) {
     case 'wizard':
-      return wizardLang(card)
+      return wizardLang(card, dropped)
     case 'choice':
-      return choiceLang(card)
+      return choiceLang(card, dropped)
     case 'status':
-      return statusLang(card)
+      return statusLang(card, dropped)
     case 'table':
-      return tableLang(card)
+      return tableLang(card, dropped)
     case 'compare':
-      return compareLang(card)
+      return compareLang(card, dropped)
     case 'form':
-      return formLang(card)
+      return formLang(card, dropped)
     case 'trace':
-      return traceLang(card)
+      return traceLang(card, dropped)
     case 'flow':
-      return flowLang(card)
+      return flowLang(card, dropped)
     case 'chart':
-      return chartLang(card)
+      return chartLang(card, dropped)
     case 'map':
-      return mapLang(card)
+      return mapLang(card, dropped)
     case 'interview':
-      return interviewLang(card)
+      return interviewLang(card, dropped)
     case 'quiz':
-      return quizLang(card)
+      return quizLang(card, dropped)
   }
 }
 

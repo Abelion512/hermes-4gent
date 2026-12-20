@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { CARD_ROWS_MAX, openUiCardFromAttrs, openUiLangForCard, openUiProgramFor } from './openui-chat'
+import { CARD_ROWS_MAX, CARD_TITLE_MAX, openUiCardFromAttrs, openUiLangForCard, openUiProgramFor } from './openui-chat'
 
 /**
  * The program's shape and its fidelity to the card the model sent, written
@@ -207,5 +207,129 @@ describe('openui chat: a table says what it cannot draw', () => {
 
     expect(statement(lang, 'note')).toBe('note = null')
     expect(literals(statement(lang, 'table'))).toEqual(['Toko', 'Harga', 'A', '1', 'B', '2'])
+  })
+})
+
+/** n rows joined by the directive's separator, numbered from 1 so a row is easy to point at. */
+const rows = (count: number, make: (index: number) => string) =>
+  Array.from({ length: count }, (_, index) => make(index + 1)).join('|')
+const nine = (make: (index: number) => string) => rows(9, make)
+const seven = (make: (index: number) => string) => rows(7, make)
+const six = (make: (index: number) => string) => rows(6, make)
+
+describe('openui chat: a card says what it left out', () => {
+  /**
+   * One row past the cap, per kind. The cap itself stays (the library card has a height); what the
+   * card may not do is read as the whole answer when the model sent more.
+   */
+  const OVERFLOWING: Record<string, { attrs: Record<string, string>; dropped: number }> = {
+    wizard: { attrs: { kind: 'wizard', steps: nine(i => `Langkah ${i}`), title: 'Rilis' }, dropped: 1 },
+    choice: { attrs: { kind: 'choice', options: seven(i => `Pilihan ${i}`), title: 'Acara apa?' }, dropped: 1 },
+    status: { attrs: { items: nine(i => `Baris ${i}:siap`), kind: 'status', title: 'Gate' }, dropped: 1 },
+    table: {
+      attrs: { columns: 'Toko|Harga', kind: 'table', rows: nine(i => `Toko ${i};${i}`), title: 'Toko dan harga' },
+      dropped: 1
+    },
+    compare: {
+      attrs: {
+        kind: 'compare',
+        left: seven(i => `Baris ${i}: kiri`),
+        right: seven(i => `Baris ${i}: kanan`),
+        title: 'Dua sisi'
+      },
+      dropped: 2
+    },
+    form: { attrs: { fields: seven(i => `Isian ${i}`), kind: 'form', title: 'Data' }, dropped: 1 },
+    trace: { attrs: { kind: 'trace', steps: nine(i => `Bukti ${i}`), title: 'Cara' }, dropped: 1 },
+    flow: {
+      attrs: { details: seven(i => `Detail ${i}`), kind: 'flow', nodes: seven(i => `Tahap ${i}`), title: 'Alur' },
+      dropped: 1
+    },
+    chart: {
+      attrs: { kind: 'chart', labels: seven(i => `Hari ${i}`), title: 'Pesanan', values: seven(i => String(i)) },
+      dropped: 1
+    },
+    map: { attrs: { kind: 'map', places: six(i => `Titik ${i};1.${i};110.${i}`), title: 'Peta' }, dropped: 1 },
+    interview: {
+      attrs: {
+        g1_options: 'Satu|Dua',
+        g2_options: 'Satu|Dua',
+        g3_options: 'Satu|Dua',
+        g4_options: 'Satu|Dua',
+        g5_options: 'Satu|Dua',
+        groups: 'a|b|c|d|e',
+        kind: 'interview',
+        title: 'Rencana'
+      },
+      dropped: 1
+    },
+    quiz: {
+      attrs: {
+        kind: 'quiz',
+        q1_answer: 'A',
+        q1_options: 'Satu|Dua',
+        q2_answer: 'A',
+        q2_options: 'Satu|Dua',
+        q3_answer: 'A',
+        q3_options: 'Satu|Dua',
+        q4_answer: 'A',
+        q4_options: 'Satu|Dua',
+        q5_answer: 'A',
+        q5_options: 'Satu|Dua',
+        q6_answer: 'A',
+        q6_options: 'Satu|Dua',
+        questions: 'a|b|c|d|e|f',
+        title: 'Kuis'
+      },
+      dropped: 1
+    }
+  }
+
+  for (const [kind, { attrs, dropped }] of Object.entries(OVERFLOWING)) {
+    it(`${kind}: names the rows the card could not show`, () => {
+      const lang = openUiProgramFor(attrs)?.lang ?? ''
+
+      expect(lang, `${kind} still draws`).not.toBe('')
+      expect(literals(lang)).toContain(`${dropped} lainnya tidak ditampilkan`)
+    })
+  }
+
+  it('says nothing about rows it did not drop', () => {
+    const lang = openUiProgramFor(ATTRS.wizard)?.lang ?? ''
+
+    expect(lang).not.toContain('lainnya tidak ditampilkan')
+  })
+
+  it('names the columns it cannot draw, in a caption', () => {
+    const lang = openUiProgramFor({ columns: 'A|B|C|D|E|F', kind: 'table', rows: '1;2;3;4;5;6' })?.lang ?? ''
+
+    expect(literals(statement(lang, 'note'))).toEqual(['Kolom lain tidak ditampilkan: F'])
+  })
+})
+
+describe('openui chat: a title it had to shorten is marked', () => {
+  it('keeps a title that fits, exactly as sent', () => {
+    const lang = openUiProgramFor({ items: 'Hook:siap', kind: 'status', title: 'Gate' })?.lang ?? ''
+
+    expect(statement(lang, 'head')).toContain('Title("Gate", "md")')
+  })
+
+  it('does not shorten a title the baseline would show in full', () => {
+    // The baseline reads a title up to 200 characters; a shorter cap here would cut words the
+    // reader's own card keeps, and nothing about the library card needs that.
+    const title = 'x'.repeat(CARD_TITLE_MAX)
+    const lang = openUiProgramFor({ items: 'Hook:siap', kind: 'status', title })?.lang ?? ''
+
+    expect(CARD_TITLE_MAX).toBe(200)
+    expect(literals(statement(lang, 'head'))).toContain(title)
+  })
+
+  it('marks a title it had to shorten instead of cutting it quietly', () => {
+    const title = 'y'.repeat(CARD_TITLE_MAX + 60)
+    const lang = openUiProgramFor({ items: 'Hook:siap', kind: 'status', title })?.lang ?? ''
+    const shown = literals(statement(lang, 'head'))[0] ?? ''
+
+    expect(shown.endsWith('\u2026')).toBe(true)
+    expect(shown).toHaveLength(CARD_TITLE_MAX)
   })
 })
