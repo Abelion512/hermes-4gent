@@ -33,6 +33,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # min_switch_reset_seconds: opt-in (0 = off). When a rate-limited primary declares a reset
     # sooner than this many seconds, stay on it (the retry backoff rides out the window) instead
     # of switching the turn to a fallback model.
+    # auto_rotate / allow_paid_metered / max_rotations_per_turn / auto_exclude (fork-only): the
+    # automatic rotation between fallback routes when the primary hits a limit
+    # (agent/model_limit_buckets.py). auto_rotate=false restores the legacy chain.
     "fallback": FallbackSection.defaults(),
     "credential_pool_strategies": {},
     "toolsets": ["hermes-cli"],
@@ -115,12 +118,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # SDK also retries (max_retries=2). Set 1 for fast failover to fallbacks; raise for longer hiccups.
         "api_max_retries": 3,
         "codex_request_compression": True,  # zstd to official Codex; a bare-400 frame resends as JSON
-        # Once api_max_retries AND the fallback chain are spent on a transient outage (5xx,
-        # overloaded/529, connect/read timeouts) with nothing delivered yet, wait and retry this many
-        # more cycles (jittered 15/30/60/60/60s; a provider Retry-After wins up to 120s) with a
-        # visible "retrying automatically" countdown instead of ending the turn. Esc/interrupt stops
-        # the wait; auth/format/billing/policy errors never enter. 0 disables.
+        # Once api_max_retries AND the fallback chain are spent on a transient outage (5xx, 529, timeouts)
+        # with nothing delivered yet, retry this many more cycles (15/30/60/60/60s, Retry-After up to 120s)
+        # with a visible countdown; Esc stops it, auth/format/billing/policy never enter. 0 disables.
         "auto_recovery_cycles": 5,
+        "offline_wait_minutes": 360,  # this machine can't reach the provider: wait, then continue. 0 = off
         # Seconds the Codex/Responses stream may keep reading after its terminal frame so the relay
         # finalizer can run. Relays that never close the SSE socket after response.completed would
         # otherwise wedge the turn until the idle watchdog discards the already-billed response
@@ -276,7 +278,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # non-positive poll) warn and fall back to defaults. See agent/turn_liveness.py.
         "turn_liveness": {"timeout_s": 600.0, "poll_s": 15.0},
     },
-
     "terminal": {
         "backend": "local",
         "modal_mode": "auto",
@@ -370,8 +371,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # SSH: carry exported env vars between commands (cwd always carries). false = every command
         # starts from the login env, profile functions included. Local: TERMINAL_LOCAL_PERSISTENT.
         "persistent_shell": True,
+        "ssh_sync_files": True,
+        "ssh_passthrough_env": True,
     },
-
     "web": {
         "backend": "",           # shared fallback — applies to both search and extract
         "search_backend": "",    # per-capability override for web_search (e.g. "searxng")
@@ -632,10 +634,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # silence before the summary request itself would time out.
         "context_timeout_seconds": 120,
         # Absolute cap on the *pre-commit* compress_context wait (summary/stream phase) even while
-        # tokens move. Clamped >= context_timeout_seconds when that is > 0. A started SessionDB
-        # commit is never abandoned: past the ceiling it is logged (WARNING, then ERROR) and
-        # surfaced on the warning channel while the host keeps waiting.
-        "context_total_ceiling_seconds": 600,
+        # tokens move. Clamped >= context_timeout_seconds when that is > 0. A started SessionDB commit is
+        # never abandoned: past the ceiling it is logged (WARNING, then ERROR) and surfaced while the host
+        # waits. context_hard_ceiling_seconds: opt-in limit prompt reading can't extend (0 = off).
+        "context_total_ceiling_seconds": 600, "context_hard_ceiling_seconds": 0,
         # Non-system head messages always kept verbatim, in ADDITION to the (always protected)
         # system prompt. 0 = pin nothing but system prompt + summary + tail.
         "protect_first_n": 3,
@@ -975,8 +977,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     },
     "webapp": {"enabled": False, "host": "127.0.0.1", "port": 9120, "public_url": ""},  # gateway/webapp_listener.py
     "dashboard": {
-        # Visual theme: "default" | "midnight" | "ember" | "mono" | "cyberpunk" | "rose"
-        "theme": "default",
+        "theme": "default",  # default | midnight | ember | mono | cyberpunk | rose
+        "workflows": False,  # Enables host-local script authoring in the standalone Dashboard.
         # Process-isolation rollout controls. Read via the raw config loader, so tui_gateway.server
         # also owns explicit defaults.
         "turn_isolation": False,
@@ -1985,10 +1987,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # providers: {openrouter: {url: https://example.com/my-curation.json}}.
         "providers": {},
     },
-    # Per-model metadata overrides. Fields: context_window, supports_tools,
-    # supports_vision, supports_reasoning, model_family. <provider>.<model_id> wins over
-    # models.dev/OpenRouter/hardcoded defaults for the fields it sets (chain order in
-    # agent/model_metadata.py). <provider>._default and top-level _default fill gaps ONLY for models
+    # Per-model metadata overrides: context_window, supports_tools, supports_vision, supports_reasoning,
+    # supports_json_mode, supports_structured_output, supports_streaming, model_family.
+    # Exact <provider>.<model_id> fields win over models.dev/OpenRouter/hardcoded defaults.
+    # <provider>._default and top-level _default fill gaps ONLY for models
     # the catalog does not know, so they never clamp known models. Unknown ids start from safe
     # defaults (200K context, tools on) and get patched; supports_vision / supports_reasoning stay
     # UNKNOWN (fail-open) unless the override sets them — a context_window-only entry must not turn
@@ -2304,10 +2306,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # stay in a git stash). discard = stash and drop after the pull (stash-and-drop, not reset
         # --hard + clean -fd, so ignored paths like node_modules/venv are never touched).
         "non_interactive_local_changes": "stash",
-        # If the checkout is parked on a feature branch and the tree is clean, switch to the update
-        # target (commits stay on the branch; a loud notice names it) so non-interactive updates
-        # keep working. A DIRTY tree blocks the switch and the code update is SKIPPED with a loud
-        # warning. False = never auto-switch.
+        # If the checkout is parked on a feature branch and the tracked tree is clean, switch to
+        # the update target (commits stay on the branch; a loud notice names it) so non-interactive
+        # updates keep working; untracked files alone no longer block — on non-fork installs only
+        # colliding ones ride the autostash (all of them on forks, whose scan is unscoped). A DIRTY tracked tree blocks the switch and the update is SKIPPED; False = never auto-switch.
         "auto_switch_parked_branch": True,
         # Clean parked branch with unmerged commits: switch = move to the update target, commits
         # stay on the branch (never conflicts). update_in_place = for a maintained custom branch:

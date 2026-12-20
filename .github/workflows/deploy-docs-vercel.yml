@@ -6,11 +6,9 @@ name: Deploy Docs (Vercel)
 # The upload has no Git history, so pages show no "last updated" date.
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'apps/docs/**'
-      - '.github/workflows/deploy-docs-vercel.yml'
+  # No push trigger: the deploy job is gated to the upstream repository
+  # (`github.repository == 'NousResearch/hermes-agent'`), so a merge here only
+  # ever produced a skipped check.
   workflow_dispatch:
 
 permissions:
@@ -31,7 +29,7 @@ jobs:
       group: docs-vercel-production
       # A pending run replaced by a newer one is fine: every run deploys the tip of main.
       cancel-in-progress: false
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1

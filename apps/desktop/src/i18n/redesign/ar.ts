@@ -25,6 +25,7 @@ export const arRedesign: RedesignOverlay = {
   boot: {
     steps: {
       connectingGateway: 'جار الاتصال بالجهاز',
+      waitingForGateway: attempt => `ما زلنا ننتظر الجهاز… (المحاولة ${attempt})`,
       loadingSessions: 'جار تحميل المحادثات الأخيرة'
     },
     errors: {
@@ -696,7 +697,8 @@ export const arRedesign: RedesignOverlay = {
     sessionBusy: 'المحادثة مشغولة',
     sessionExported: 'تم تصدير المحادثة',
     sessionExportFailed: 'فشل تصدير المحادثة',
-    sessionOpenFailed: 'تعذّر فتح هذه المحادثة'
+    sessionOpenFailed: 'تعذّر فتح هذه المحادثة',
+    sessionReconnectFailed: 'تعذّر إعادة الاتصال بهذه المحادثة'
   },
   tips: {
     items: {

@@ -64,8 +64,8 @@ def _resolve_lock_install_path(install_path: str, skill_name: str) -> Path:
 def quarantine_bundle(bundle: SkillBundle) -> Path:
     """Write a skill bundle to the quarantine directory for scanning."""
     from tools.skills_hub import _quarantine_dir, ensure_hub_dirs
-    ensure_hub_dirs()
     skill_name = _validate_skill_name(bundle.name)
+    ensure_hub_dirs()
     # Validate every path before touching disk so a bad member aborts cleanly.
     validated_files = [(_validate_bundle_rel_path(rel_path), content) for rel_path, content in bundle.files.items()]
     quarantine_dir = _quarantine_dir()
@@ -194,6 +194,16 @@ def _refuse_bundle_symlinks(quarantine_path: Path, quarantine_resolved: Path) ->
             except ValueError:
                 rel = entry
             raise ValueError(f"Installed skill contains symlinks, which is not allowed: {rel}")
+
+
+def resolve_install_dir(skill_name: str, category: str) -> Path:
+    """The directory an install of ``skill_name`` into ``category`` replaces."""
+    safe_skill_name = _validate_skill_name(skill_name)
+    safe_category = _validate_install_parent_path(category) if category else ""
+    install_rel_path = f"{safe_category}/{safe_skill_name}" if safe_category else safe_skill_name
+    # Same validator the uninstaller uses, so a lock entry can never point at a
+    # symlink-redirected target.
+    return _resolve_lock_install_path(install_rel_path, safe_skill_name)
 
 
 def install_from_quarantine(

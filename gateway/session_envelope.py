@@ -33,7 +33,7 @@ _CONTEXT_FIELDS = ('auto_skill', 'channel_prompt', 'channel_context', 'reply_exp
 _WHATSAPP_METADATA = frozenset({'whatsapp_native_type', 'whatsapp_native', 'whatsapp_from_owner'})
 # Top-level ``nativeMetadata`` keys the bridge emits (scripts/whatsapp-bridge/bridge_helpers.js).
 _WHATSAPP_NATIVE_KEYS = frozenset({'video', 'audio', 'sticker', 'location', 'contact', 'contacts',
-                                   'reaction', 'poll', 'pollUpdate'})
+                                   'reaction', 'poll', 'pollUpdate', 'buttonResponse'})
 _WHATSAPP_NATIVE_MAX_BYTES = 16 * 1024
 _MEDIA_FIELDS = ('media_urls', 'media_types', 'media_text_inlined', 'media_filenames')
 # A Grok Voice hand-off (``gateway/run_voice.py``): the queued turn must still hand its answer back to
@@ -378,6 +378,7 @@ def restore_native(payload, runner=None):
         event.metadata.update(automation_display_metadata(envelope['automation']))
         from gateway.session_automation import restore_origin
         restore_origin(event, envelope['automation'])
+    event._restored_native_input = not event.internal and not event.inherit_channel_pin
     return event
 
 

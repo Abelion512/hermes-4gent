@@ -701,6 +701,8 @@ export const jaOverrides = {
       backdropDesc: '会話の背後に表示される淡い彫像の画像。',
       edgeHoverRevealTitle: 'ウィンドウ端のホバーで隠れたサイドバーを表示',
       edgeHoverRevealDesc: 'ウィンドウの端にポインターを合わせると、非表示のサイドバーやファイルペインがスライド表示されます。オフにすると、切り替えボタンやショートカットを使うまで開きません。',
+      composerAutopredictTitle: '入力欄の自動予測',
+      composerAutopredictDesc: '入力中に、過去のプロンプトからの続きと次のメッセージの候補をゴーストテキストで表示します。',
       userBubbleTitle: 'メッセージの吹き出し',
       userBubbleDesc: '自分のメッセージの透け具合。0 で不透明、100 で枠線だけが残ります。',
       textDirectionTitle: 'テキストの方向',
@@ -1132,6 +1134,10 @@ export const jaOverrides = {
       autosaveFailed: '自動保存に失敗しました',
       imported: '設定をインポートしました',
       invalidJson: '設定 JSON が無効です',
+      importMustBeObject: '設定ファイルは JSON オブジェクトである必要があります',
+      importConfirmTitle: 'この設定をインポートしますか？',
+      importConfirmBody:
+        'インポートしたキーは、このプロファイルの保存済み設定に適用されます。ファイルにないフィールドは変更されません。',
       keepAwakeTitle: 'コンピューターをスリープさせない',
       keepAwakeDesc:
         '本体のスリープを防ぎます。「実行中のみ」はターンの実行中だけ有効になるため、夜通しの実行を継続しつつ、ノートPCを一週間つけたままにはしません。画面は暗転できます。',
@@ -1488,9 +1494,28 @@ export const jaOverrides = {
       clearDirFailed: 'デフォルトディレクトリをクリアできませんでした'
     },
     backup: {
-      restoreUnknown:
-        '復元が完了したか確認できませんでした。エージェントは引き続き予約されています。「再確認」では復元を再開せず、状態のみを確認します。',
       sourceChanged: '転送元のアドレスが変更されたか、確認できませんでした。最初からやり直して、転送前に転送元を確認してください。',
+      allowAccessTitle: 'Hermes Cloud マシンへのアクセスを許可',
+      allowAccessHelp: 'Nous Portal にはサインイン済みです。この Hermes が Hermes Cloud マシンを開くことを一度許可すると、ここに表示されます。',
+      allowAccess: 'Hermes Cloud マシンへのアクセスを許可',
+      machinesNotListed: 'クラウドマシンの一覧をまだ取得できません。',
+      newAgentTitle: '新しいクラウドマシン',
+      pitchTitle: 'Hermes Cloud に移す理由',
+      pitchPoints: [
+        '常に稼働：このコンピューターがスリープ中や電源オフでも、エージェントは作業し、返信し、ルーチンを実行し続けます。',
+        'モバイルアプリでもシームレス：スマホから、履歴も含めて同じエージェントとチャットできます。',
+        'どこでも同じエージェント：デスクトップ、Web、モバイルがすべて同じ場所につながります。',
+        'このコンピューターはそのまま：エージェントをコピーするだけで、ここから移動はしません。'
+      ],
+      agentsTitle: 'コピーするエージェント',
+      collision: (cloud, name) => `${cloud} にはすでに ${name} という名前のエージェントがあります。このエージェントの新しい名前を選んでください。`,
+      invalidName: '小文字、数字、- と _ を使ってください（「default」は不可）。',
+      duplicateName: 'ここにある別のエージェントがすでにこの名前になっています。',
+      renameLabel: agent => `${agent} の新しい名前`,
+      copyAgents: (count, cloud) => `${count} 件のエージェントを ${cloud} にコピー`,
+      doneAgents: (count, cloud) => `${count} 件のエージェントが、既存のエージェントと並んで ${cloud} に追加されました。`,
+      signInsAgain: (providers, cloud) => `${cloud} で ${providers} に再度サインインしてください。サインイン情報はこのコンピューターから出ません。`,
+      notAdded: (name, error) => `追加されませんでした：${name}。${error}`,
       unavailableHere:
         'このエージェントでは使用できません。設定はマシン上の設定ファイルではなくリモート構成に保存されており、バックアップと転送はそのファイルをコピーするためです。'
     },
@@ -2570,6 +2595,7 @@ export const jaOverrides = {
     searchPlaceholder: 'セッションを検索…',
     clearSearch: '検索をクリア',
     noMatch: query => `"${query}" に一致するセッションがありません。`,
+    searchFailed: '現在検索を利用できません。しばらくしてからもう一度お試しください。',
     results: '結果',
     pinned: 'ピン留め',
     resizePinned: 'ピン留めのサイズを変更（ダブルクリックでリセット）',
@@ -2581,6 +2607,7 @@ export const jaOverrides = {
     review: 'レビュー',
     logs: 'ログ',
     cronJobs: 'Cronジョブ',
+    workflows: 'ワークフロー',
     groupAriaGrouped: 'セッションを単一リストとして表示',
     groupAriaUngrouped: 'ワークスペースごとにセッションをグループ化',
     showProjects: 'プロジェクトを表示',
@@ -3383,7 +3410,6 @@ export const jaOverrides = {
   modelVisibility: {
     title: 'モデル',
     search: 'モデルを検索',
-    noAuthenticatedProviders: '認証済みプロバイダーがありません。',
     addProvider: 'プロバイダーを追加…',
     addCustomModel: 'カスタムモデルを追加',
     removeCustomModel: 'カスタムモデルを削除',
@@ -3640,6 +3666,7 @@ export const jaOverrides = {
     terminalGatewayUnresolvedBody: 'Desktop が保存済みのゲートウェイを読み込めなかったため、このターミナルはまだ開けません。読み込まれると開きます。',
     terminalDisconnectedBody:
       'ターミナルが切断されました。Enter キーで新しいシェルを開始します。スクロールバックは保持されます。',
+    terminalExitedBody: (status: string) => `シェルが終了しました (${status})。Enter キーで新しいシェルを開始します。スクロールバックは保持されます。`,
     addToChat: 'チャットに追加'
   },
 
@@ -3874,6 +3901,11 @@ export const jaOverrides = {
       moreActions: 'その他のアクション',
       branchNewChat: '新しいチャットでブランチ',
       react: 'リアクション',
+      reply: '返信',
+      replyingTo: author => `${author}への返信`,
+      replyTargetUser: 'あなた',
+      replyTargetAgent: 'Hermes',
+      cancelReply: '返信をキャンセル',
       dismissError: 'エラーを閉じる',
       errorGenericProvider: 'AI サービス',
       ...jaErrorCard,
@@ -4225,6 +4257,8 @@ export const jaOverrides = {
     readOnlyTranscriptBody:
       'この古いチャットを所有するバックエンドがまだ接続されていないため、読み取り専用のトランスクリプトとして開きました。履歴は無事です。バックエンドが所有を認識するまで送信は無効です。',
     readOnlyTranscriptSendBlocked: 'このチャットは読み取り専用トランスクリプトとして開いています。送信は無効です。',
+    machineUnreachable: machine => (machine ? `${machine} に接続できません` : 'マシンに接続できません'),
+    sessionReconnectFailed: 'このセッションに再接続できませんでした',
     resumeStrandedTitle: 'このセッションを読み込めませんでした',
     resumeStrandedBody:
       'このセッションへの接続に失敗し、自動再試行も停止しました。ゲートウェイが実行中か確認してから、もう一度お試しください。',

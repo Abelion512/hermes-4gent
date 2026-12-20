@@ -9,11 +9,13 @@ stale branch with none of main's new code. Two sessions burned time on
 "the fix is missing" confusion that was really this.
 
 The guard (``_assess_parked_branch_switch``):
-- clean tree + branch fully merged into origin/<target>  → safe to
+- clean tracked tree + branch fully merged into origin/<target>  → safe to
   auto-switch back to the target (and STAY there — no switch-back).
-- dirty tree, unmerged commits, git failure, or the
+- tracked changes, git failure, or the
   ``updates.auto_switch_parked_branch: false`` opt-out → do NOT touch the
   branch; warn loudly and mark the code update SKIPPED.
+- untracked files alone never block: non-colliding files stay in place and
+  colliding ones ride the existing autostash (same handling as on main).
 
 These tests run the guard against REAL git repositories (init, commit,
 branch, clone) — not mocked subprocess.run — so they exercise the actual
@@ -102,6 +104,17 @@ def test_clean_fully_merged_branch_is_safe_to_switch(repo_pair):
     assert reason == ""
 
 
+def test_tracked_change_plus_untracked_still_blocks_auto_switch(repo_pair):
+    """Tracked edits still block even when untracked files are present too."""
+    (repo_pair / "a.txt").write_text("local edit\n", encoding="utf-8")
+    (repo_pair / "scratch.py").write_text("wip\n", encoding="utf-8")
+    safe, reason = update_cmd._assess_parked_branch_switch(
+        GIT, repo_pair, "old-feature", "main"
+    )
+    assert safe is False
+    assert reason == "dirty"
+
+
 def test_dirty_tree_blocks_auto_switch(repo_pair):
     """Uncommitted changes on the parked branch → do not touch it."""
     (repo_pair / "a.txt").write_text("local edit\n", encoding="utf-8")
@@ -112,14 +125,30 @@ def test_dirty_tree_blocks_auto_switch(repo_pair):
     assert reason == "dirty"
 
 
-def test_untracked_file_blocks_auto_switch(repo_pair):
-    """Untracked files count as dirty too — they'd ride along on checkout."""
+def test_untracked_file_does_not_block_auto_switch(repo_pair):
+    """Untracked files alone must not skip the update (#incident 2026-12-14).
+
+    The autostash already leaves non-colliding untracked files in place and
+    stashes colliding ones, exactly as it does on main. Blocking parked
+    branches for any untracked file left the checkout stale forever.
+    """
     (repo_pair / "scratch.py").write_text("wip\n", encoding="utf-8")
     safe, reason = update_cmd._assess_parked_branch_switch(
         GIT, repo_pair, "old-feature", "main"
     )
-    assert safe is False
-    assert reason == "dirty"
+    assert safe is True
+    assert reason == ""
+
+
+def test_untracked_dir_does_not_block_auto_switch(repo_pair):
+    """A whole untracked directory also passes; the stash scan decides per path."""
+    (repo_pair / "docs" / "notes").mkdir(parents=True)
+    (repo_pair / "docs" / "notes" / "x.md").write_text("notes\n", encoding="utf-8")
+    safe, reason = update_cmd._assess_parked_branch_switch(
+        GIT, repo_pair, "old-feature", "main"
+    )
+    assert safe is True
+    assert reason == ""
 
 
 def test_unmerged_commits_switch_with_kept_notice(repo_pair):
@@ -454,6 +483,119 @@ def test_update_skips_and_warns_on_dirty_parked_branch(
     # No autostash was created — the guard fires before any stash.
     stashes = _git(repo_pair, "stash", "list").stdout.strip()
     assert stashes == ""
+
+
+def test_update_proceeds_on_parked_branch_with_only_untracked_files(
+    repo_pair, monkeypatch, capsys
+):
+    """End to end, the #incident-2026-12-14 shape: parked branch, merged,
+    clean tracked tree, only untracked files present. The update must switch
+    to main, fast-forward, and leave the untracked files in place."""
+    (repo_pair / "scratch.py").write_text("wip\n", encoding="utf-8")
+    _patch_update_flow(monkeypatch, repo_pair)
+
+    class _StopFlow(Exception):
+        pass
+
+    monkeypatch.setattr(
+        update_cmd,
+        "_complete_source_update",
+        lambda *a, **k: (_ for _ in ()).throw(_StopFlow()),
+    )
+    args = SimpleNamespace(branch=None, yes=False, force=False, force_venv=False)
+
+    with pytest.raises(_StopFlow):
+        hermes_main.cmd_update(args)
+
+    out = capsys.readouterr().out
+    assert "CODE UPDATE SKIPPED" not in out
+    assert (
+        _git(repo_pair, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+        == "main"
+    )
+    assert (repo_pair / "b.txt").exists()
+    assert (repo_pair / "scratch.py").read_text(encoding="utf-8") == "wip\n"
+
+
+def test_update_proceeds_on_parked_branch_with_colliding_untracked_file(
+    repo_pair, monkeypatch, capsys
+):
+    """Parked branch + untracked file the update target also contains:
+    the colliding file rides the autostash (same as on main), the upstream
+    version lands, and the user's bytes survive in the retained stash."""
+    (repo_pair / "b.txt").write_text("mine\n", encoding="utf-8")  # vs origin/main "three\n"
+    _patch_update_flow(monkeypatch, repo_pair)  # _is_fork=False
+
+    class _StopFlow(Exception):
+        pass
+
+    monkeypatch.setattr(
+        update_cmd,
+        "_complete_source_update",
+        lambda *a, **k: (_ for _ in ()).throw(_StopFlow()),
+    )
+    args = SimpleNamespace(branch=None, yes=False, force=False, force_venv=False)
+
+    with pytest.raises(_StopFlow):
+        hermes_main.cmd_update(args)
+
+    out = capsys.readouterr().out
+    assert "CODE UPDATE SKIPPED" not in out
+    assert (
+        _git(repo_pair, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+        == "main"
+    )
+    assert (
+        _git(repo_pair, "rev-parse", "HEAD").stdout.strip()
+        == _git(repo_pair, "rev-parse", "origin/main").stdout.strip()
+    )
+    assert (repo_pair / "b.txt").read_text(encoding="utf-8") == "three\n"  # upstream landed
+    stash_sha = _git(repo_pair, "stash", "list", "--format=%H").stdout.splitlines()[0]
+    assert _git(repo_pair, "show", f"{stash_sha}^3:b.txt").stdout == "mine\n"  # user bytes survive, parked
+    assert "b.txt" in out and "NOT dropped" in out
+
+
+def test_update_proceeds_on_parked_branch_with_colliding_untracked_file_on_fork(
+    repo_pair, monkeypatch, capsys
+):
+    """Fork variant: the untracked scan is unscoped (the upstream-sync target
+    is fetched only later), so every untracked file rides the autostash —
+    non-colliding ``scratch.py`` is stashed and restored, colliding ``b.txt``
+    lands from upstream with the user's bytes parked in the retained stash."""
+    (repo_pair / "scratch.py").write_text("wip\n", encoding="utf-8")
+    (repo_pair / "b.txt").write_text("mine\n", encoding="utf-8")
+    _patch_update_flow(monkeypatch, repo_pair)
+    monkeypatch.setattr(update_cmd, "_is_fork", lambda *a, **k: True)
+
+    class _StopFlow(Exception):
+        pass
+
+    monkeypatch.setattr(
+        update_cmd,
+        "_complete_source_update",
+        lambda *a, **k: (_ for _ in ()).throw(_StopFlow()),
+    )
+    args = SimpleNamespace(branch=None, yes=False, force=False, force_venv=False)
+
+    with pytest.raises(_StopFlow):
+        hermes_main.cmd_update(args)
+
+    out = capsys.readouterr().out
+    assert "CODE UPDATE SKIPPED" not in out
+    assert (
+        _git(repo_pair, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip()
+        == "main"
+    )
+    assert (
+        _git(repo_pair, "rev-parse", "HEAD").stdout.strip()
+        == _git(repo_pair, "rev-parse", "origin/main").stdout.strip()
+    )
+    assert "Leaving" not in out  # no leave-list: nothing was left in place
+    assert (repo_pair / "scratch.py").read_text(encoding="utf-8") == "wip\n"
+    assert (repo_pair / "b.txt").read_text(encoding="utf-8") == "three\n"
+    stash_sha = _git(repo_pair, "stash", "list", "--format=%H").stdout.splitlines()[0]
+    assert _git(repo_pair, "show", f"{stash_sha}^3:b.txt").stdout == "mine\n"
+    assert "NOT dropped" in out
 
 
 def test_update_switches_unmerged_parked_branch_with_kept_notice(

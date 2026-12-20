@@ -20,12 +20,14 @@ from __future__ import annotations
 import base64
 import json
 import socket
+import subprocess
 import sys
 import threading
 import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Iterator
+from urllib.parse import urlparse
 
 import pytest
 
@@ -36,6 +38,7 @@ from tests.e2e.core.providers._openai_helpers import (
     chat_messages,
     custom_chat_config,
     db_messages,
+    hermes_argv,
 )
 from tests.fakes.fake_llm_provider import FakeLLMServer
 from tests.fakes.providers.chat_variants import CError, CText, FakeChatVariantServer
@@ -201,3 +204,28 @@ def test_primary_credential_resolution_failure_falls_back(tmp_path, portal_kind:
         assert any(PROMPT in t for t in _user_texts(fallback_mains[0])), fallback_mains[0].get("messages")
         assert run.proc.returncode == 0 and run.stdout.strip() == "FROM-FALLBACK", run.describe()
         assert run.usage.get("model") == FALLBACK_MODEL, run.describe()
+
+
+def test_fallback_list_dedups_curated_without_base_url_against_discovered(tmp_path) -> None:
+    """Real ``hermes fallback list``: a curated entry that omits ``base_url``
+    resolves to the named custom provider's configured endpoint — the same
+    endpoint discovery spells out. One route must print one bucket line."""
+    with FakeLLMServer(default_text="FROM-FALLBACK") as fallback:
+        port = urlparse(fallback.base_url).port
+        slug = f"custom:local-(localhost:{port})"
+        cfg = custom_chat_config(fallback.base_url)
+        cfg["custom_providers"] = [{
+            "name": f"Local (localhost:{port})",
+            "base_url": fallback.base_url,
+            "model": FALLBACK_MODEL,
+            "models": {FALLBACK_MODEL: {}},
+        }]
+        cfg["fallback_providers"] = [{"provider": slug, "model": FALLBACK_MODEL}]
+        h = Home(tmp_path).write(cfg, {"OPENAI_API_KEY": "sk-fake"})
+        proc = subprocess.run(
+            hermes_argv("fallback", "list"), cwd=h.project, env=h.env(),
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=120, stdin=subprocess.DEVNULL, check=False)
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert proc.stdout.count(f"/{FALLBACK_MODEL} —") == 1, proc.stdout

@@ -37,7 +37,7 @@ def test_limit_reset_line_only_explains_a_limit():
     import time
     from types import SimpleNamespace
 
-    from agent.turn_recovery import _stamp_limit_reset
+    from agent.turn_failure_copy import stamp_limit_reset as _stamp_limit_reset
 
     agent = SimpleNamespace(_extract_api_error_context=lambda _e: {"reset_at": time.time() + 600})
     refused = {"final_response": "refused"}

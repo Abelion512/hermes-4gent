@@ -16,6 +16,7 @@ from typing import Any, Callable, Dict, Iterator, List, NamedTuple, Optional, Ty
 from agent.message_sanitization import coerce_tool_name, deterministic_call_id
 from agent.prompt_builder import DEFAULT_AGENT_IDENTITY
 from hermes_cli.route_identity import normalize_route_base_url
+from session_rules.checkpoints import has_compaction_checkpoint, is_usable_checkpoint
 from session_rules.turns import _SUMMARY_END_MARKER, is_compaction_summary_message
 
 logger = logging.getLogger(__name__)
@@ -622,6 +623,10 @@ def _assistant_message_item(
     )
 
 
+# Wire item types that are a tool call the server renders: the follower message goes after them.
+_CALL_WIRE_TYPES = frozenset({"function_call", "video_metadata_call", "video_read_call"})
+
+
 class _ReplayItem(NamedTuple):
     position: int | float
     wire: dict[str, Any]
@@ -629,8 +634,9 @@ class _ReplayItem(NamedTuple):
     @classmethod
     def from_stored(cls, raw: dict[str, Any], wire: dict[str, Any]) -> _ReplayItem:
         index = raw.get("_codex_output_index")
-        # Stable sort leaves unindexed (legacy) rows in their original bucket order.
-        legacy_position = float("inf") if wire["type"] == "function_call" else -1
+        # Stable sort leaves unindexed (legacy) rows in their original bucket order. A client-side
+        # video call is a call like any other: it belongs after the turn's text, not before it.
+        legacy_position = float("inf") if wire["type"] in _CALL_WIRE_TYPES else -1
         return cls(index if type(index) is int and index >= 0 else legacy_position, wire)
 
 
@@ -649,7 +655,9 @@ def _replay_reasoning_items(
         if not (isinstance(ri, dict) and ri.get("encrypted_content")):
             continue
         item_id = ri.get("id")
-        if (item_id and item_id in seen_item_ids) or (ri.get("type") == "compaction" and not native_compaction_eligible):
+        if (item_id and item_id in seen_item_ids) or (
+            ri.get("type") == "compaction" and (not native_compaction_eligible or not is_usable_checkpoint(ri))
+        ):
             continue
         item_issuer = _canonical_issuer_kind(ri.get("_issuer_kind"))
         item_model = ri.get("_issuer_model")
@@ -955,7 +963,7 @@ def _chat_messages_to_responses_input(
         # non-empty: strict Responses-compatible providers reject "" with 400.
         if fallback is not None and not (fallback == "" and tool_items):
             follower = " " if fallback == "" else fallback
-            before_calls = next((i for i, item in enumerate(replay) if item["type"] == "function_call"), len(replay))
+            before_calls = next((i for i, item in enumerate(replay) if item["type"] in _CALL_WIRE_TYPES), len(replay))
             replay.insert(before_calls, _role_message_item("assistant", wire_content(follower), msg.get("phase")))
         emit(replay, msg)
     # The server renders nothing placed before a compaction item, so pre-checkpoint history is
@@ -1046,7 +1054,6 @@ def has_replayable_native_compaction_checkpoint(
     items = _native_responses_replay_items(agent, messages)
     if items is None:
         return False
-    from agent.native_compaction import has_compaction_checkpoint
     return has_compaction_checkpoint(items)
 
 
@@ -1124,7 +1131,7 @@ def _preflight_encrypted(item: dict[str, Any], idx: int, ctx: _PreflightCtx) -> 
     if not _nonempty_str(encrypted):
         return None
     if item["type"] == "compaction":
-        return {"type": "compaction", "encrypted_content": encrypted}
+        return {"type": "compaction", "encrypted_content": encrypted} if is_usable_checkpoint(item) else None
     # ``id`` is used only for local dedup and NOT forwarded (store=False → server-side 404).
     item_id = item.get("id")
     if _nonempty_str(item_id):
@@ -1507,6 +1514,8 @@ def _capture_encrypted_item(
     if not _nonempty_str(encrypted):
         return None
     raw_item: dict[str, Any] = {"type": item_type, "encrypted_content": encrypted}
+    if item_type == "compaction" and not is_usable_checkpoint(raw_item):
+        return None
     if issuer_kind:
         raw_item["_issuer_kind"] = issuer_kind
     if issuer_model:

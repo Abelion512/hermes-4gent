@@ -531,14 +531,22 @@ class GatewaySlashCommandsMixin(
         pre_keys = [initial_key, initial_run_key]
         deferred_fallback_ids: dict[str, str] = {}
         pre_fallback = self._chat_scoped_run_keys(source, self._same_chat_runs(source, initial_key))  # ty: ignore[missing-attribute]  # GatewayRunner mixin
-        if pre_fallback and self._is_user_authorized_for_source(source):  # ty: ignore[missing-attribute]  # GatewayRunner mixin
+        # Snapshot answerable confirmation IDs and live fallback run identities before the first
+        # auth await so a replacement confirmation or run installed during the wait is never hit.
+        pre_confirm_ids = self._snapshot_slash_confirm_ids(event, *pre_keys, *pre_fallback)
+        initial_fallback_runs = {
+            k: (ag, getattr(ag, "session_id", None))
+            for k in pre_fallback
+            if (ag := self._running_agents.get(k)) is not None  # ty: ignore[missing-attribute]  # GatewayRunner mixin
+        }
+        if pre_fallback and await self._authorize_source_prepared(source):  # ty: ignore[missing-attribute]  # GatewayRunner mixin
             if not self._running_agents.get(initial_run_key):  # ty: ignore[missing-attribute]  # GatewayRunner mixin
                 pre_keys.extend(pre_fallback)
             else:
-                deferred_fallback_ids = self._snapshot_slash_confirm_ids(
-                    event, *(k for k in pre_fallback if k not in pre_keys)
-                )
-        revoked = self._revoke_slash_confirm_for_stop(event, *pre_keys)
+                deferred_fallback_ids = {
+                    k: v for k, v in pre_confirm_ids.items() if k in pre_fallback and k not in pre_keys
+                }
+        revoked = self._revoke_slash_confirm_for_stop(event, *pre_keys, expected_ids=pre_confirm_ids)
         session_entry = await self.async_session_store.get_or_create_session(source)
         session_key = session_entry.session_key
         # A turn the app started while the chat was elsewhere still runs on its own key (/resume).
@@ -577,15 +585,34 @@ class GatewaySlashCommandsMixin(
             if fallback_keys == sibling_keys
             else "stop_command_chat_scope"
         )
-        if fallback_keys and self._is_user_authorized_for_source(source):
+        expected_fallback = {
+            k: initial_fallback_runs[k] if k in initial_fallback_runs else (ag, getattr(ag, "session_id", None))
+            for k in fallback_keys
+            if k in initial_fallback_runs or (ag := self._running_agents.get(k)) is not None  # ty: ignore[missing-attribute]  # GatewayRunner mixin
+        }
+        if fallback_keys and await self._authorize_source_prepared(source):  # ty: ignore[missing-attribute]  # GatewayRunner mixin
+            def _still_same_run(k: str) -> bool:
+                exp = expected_fallback.get(k)
+                cur = self._running_agents.get(k)  # ty: ignore[missing-attribute]  # GatewayRunner mixin
+                return exp is not None and cur is exp[0] and getattr(cur, "session_id", None) == exp[1]
+
+            live_keys = [k for k in fallback_keys if _still_same_run(k)]
+        else:
+            live_keys = []
+        if live_keys:
             if deferred_fallback_ids:
-                self._revoke_slash_confirm_for_stop(event, *fallback_keys, expected_ids=deferred_fallback_ids)
-            processes |= chat_process_ids(fallback_keys)  # their runs are live: no later turn holds them
-            for fallback_key in fallback_keys:
+                self._revoke_slash_confirm_for_stop(event, *live_keys, expected_ids=deferred_fallback_ids)
+            processes |= chat_process_ids(live_keys)  # their runs are live: no later turn holds them
+            stopped_keys: list[str] = []
+            for fallback_key in live_keys:
+                if not _still_same_run(fallback_key):
+                    continue
                 await _stop(fallback_key, reason)
-            logger.info("STOP (%s) by %s — interrupted %d run(s): %s",
-                        reason, session_key, len(fallback_keys), ", ".join(fallback_keys))
-            return stopped_reply("gateway.stop.stopped", await stop_chat_processes(processes))
+                stopped_keys.append(fallback_key)
+            if stopped_keys:
+                logger.info("STOP (%s) by %s — interrupted %d run(s): %s",
+                            reason, session_key, len(stopped_keys), ", ".join(stopped_keys))
+                return stopped_reply("gateway.stop.stopped", await stop_chat_processes(processes))
 
         from agent.subagents.background import interrupt_for_session
         interrupted = interrupt_for_session(session_key=session_key, reason="stop_command",
@@ -714,6 +741,75 @@ class GatewaySlashCommandsMixin(
         via_service = is_gateway_supervisor_process() or is_container_restart_context()
         self.request_restart(detached=not via_service, via_service=via_service)
         return None if sent else ack
+
+    async def _handle_maintenance_command(self, event: MessageEvent) -> str:
+        """Handle /maintenance [on|off|status|msg <text>] — global maintenance mode (owner only)."""
+        from gateway.gateway_modes import is_owner_event, load_modes, save_modes
+        if not is_owner_event(self, event, event.source):
+            return "⛔ Perintah /maintenance hanya untuk owner."
+        args = event.get_command_args().strip()
+        lower = args.lower()
+        modes = load_modes()
+
+        if not lower or lower == "status":
+            state = "ON (aktif)" if modes.get("maintenance") else "OFF (nonaktif)"
+            return f"🔧 Mode Maintenance: *{state}*\nPesan: {modes.get('maintenance_message')}"
+        if lower in ("on", "enable", "1", "true"):
+            modes["maintenance"] = True
+            save_modes(modes)
+            return f"🔧 Mode Maintenance *AKTIF* (global).\nNon-owner akan dibalas:\n{modes.get('maintenance_message')}\n\nKetik `/maintenance off` untuk menonaktifkan."
+        if lower in ("off", "disable", "0", "false"):
+            modes["maintenance"] = False
+            save_modes(modes)
+            return "✅ Mode Maintenance *NONAKTIF*. Jarvis kembali normal."
+        if lower.startswith(("msg ", "message ")):
+            custom_msg = args.split(None, 1)[1].strip()
+            if not custom_msg:
+                return "Format: `/maintenance msg <pesan maintenance>`"
+            modes["maintenance_message"] = custom_msg
+            save_modes(modes)
+            return f"📝 Pesan maintenance diperbarui:\n{custom_msg}"
+        return "Format: `/maintenance [on | off | status | msg <teks>]`"
+
+    async def _handle_norespon_command(self, event: MessageEvent) -> str:
+        """Handle /norespon [on|off|status|global on|global off] — silent mode (owner only)."""
+        from gateway.gateway_modes import is_owner_event, load_modes, save_modes
+        if not is_owner_event(self, event, event.source):
+            return "⛔ Perintah /norespon hanya untuk owner."
+        args = event.get_command_args().strip().lower()
+        chat_id = str(getattr(event.source, "chat_id", "") or "")
+        modes = load_modes()
+        chats = set(modes.get("norespon_chats") or [])
+
+        if not args or args == "status":
+            g = "ON" if modes.get("norespon_global") else "OFF"
+            c = "ON" if (chat_id and chat_id in chats) else "OFF"
+            return f"🔇 Status No-Respon:\n- Global: *{g}*\n- Chat ini: *{c}*"
+        if args in ("global on", "global enable"):
+            modes["norespon_global"] = True
+            save_modes(modes)
+            return "🔇 Mode No-Respon *GLOBAL AKTIF*. Jarvis akan diam di semua chat sampai `/norespon global off`."
+        if args in ("global off", "global disable"):
+            modes["norespon_global"] = False
+            save_modes(modes)
+            return "🔊 Mode No-Respon *GLOBAL NONAKTIF*."
+        if args in ("on", "enable", "1", "true"):
+            if chat_id:
+                chats.add(chat_id)
+                modes["norespon_chats"] = sorted(chats)
+                save_modes(modes)
+            return "🔇 Mode No-Respon *AKTIF* untuk chat ini. Jarvis akan diam total di chat ini sampai `/norespon off`."
+        if args in ("off", "disable", "0", "false"):
+            changed = False
+            if chat_id and chat_id in chats:
+                chats.discard(chat_id)
+                modes["norespon_chats"] = sorted(chats)
+                changed = True
+            if not changed and modes.get("norespon_global"):
+                return "ℹ️ Chat ini tidak ada di daftar per-chat, tapi *No-Respon Global* masih aktif. Ketik `/norespon global off` untuk mematikan global."
+            save_modes(modes)
+            return "🔊 Mode No-Respon *NONAKTIF* untuk chat ini."
+        return "Format: `/norespon [on | off | status | global on | global off]`"
 
     async def _handle_autoprune_command(self, event: MessageEvent) -> str:
         """Handle /autoprune — the low-disk auto-prune decision (same text as the CLI)."""
@@ -1561,7 +1657,8 @@ class GatewaySlashCommandsMixin(
             try:
                 from gateway.platform_registry import platform_registry
                 # The answering bot's registration: a routed chat's profile may not load that plugin.
-                entry = self._under_authorization_profile(src, lambda: platform_registry.get(src.platform.value))
+                entry = await self._authorize_source_prepared(src, lambda: self._under_authorization_profile(  # ty: ignore[missing-attribute]  # GatewayRunner mixin
+                    src, lambda: platform_registry.get(src.platform.value)))
                 if not entry or not entry.allow_update_command:
                     return t("gateway.update.platform_not_messaging")
             except Exception:

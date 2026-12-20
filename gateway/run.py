@@ -38,6 +38,7 @@ from agent.conversation_compression import (
     COMPRESSION_RETRY_TOO_LARGE_STATUS_TEMPLATE, IDLE_COMPACTION_STATUS_TEMPLATE,
     PRE_API_COMPRESSION_STATUS_TEMPLATE, PREFLIGHT_COMPRESSION_STATUS_TEMPLATE)
 from gateway.run_status_filter import EMPTY_LADDER_STATUS_PATTERN, _status_template_to_regex, hidden_outside_dm, is_terminal_failure_status
+import gateway.profile_scope_prefetch as _prefetch
 from agent.conversation_compression_archive import MERGED_DURABLE_ROWS, RETIRED_DURABLE_ROWS, UNNAMED_DURABLE_ROWS
 from agent.conversation_loop import INTERRUPT_WAITING_FOR_MODEL_PREFIX
 from agent.interrupt_compat import request_hard_interrupt
@@ -1678,9 +1679,8 @@ def _profile_runtime_scope(
 
 
 @_asynccontextmanager
-async def _async_profile_runtime_scope(profile_home: Path):
-    from gateway.profile_scope_prefetch import prepared_profile_runtime_scope  # file reads off the loop (#144883)
-    async with prepared_profile_runtime_scope(profile_home):
+async def _async_profile_runtime_scope(profile_home: Path):  # file reads off the loop (#144883)
+    async with _prefetch.prepared_profile_runtime_scope(profile_home):
         yield
 
 
@@ -1745,7 +1745,7 @@ async def _discover_gateway_mcp_tools(config: object) -> None:
             started = time.monotonic()
             logger.info("MCP tool discovery starting for profile '%s'", profile_name)
             try:
-                with _profile_runtime_scope(Path(profile_home)):
+                async with _async_profile_runtime_scope(Path(profile_home)):  # also leaves each scope prepared (#152902)
                     await loop.run_in_executor(None, copy_context().run, discover_mcp_tools)
             except Exception:
                 logger.warning("MCP tool discovery failed for profile '%s' after %.2fs", profile_name, time.monotonic() - started, exc_info=True)
@@ -1961,8 +1961,7 @@ from gateway.cwd_placeholder import CWD_PLACEHOLDERS, resolve_placeholder_termin
 from gateway.config import (
     ChannelOverride, Platform, GatewayConfig, PlatformConfig, _getenv, load_gateway_config)
 from gateway.session import (
-    AsyncSessionStore, SessionStore, SessionSource, SessionContext, build_session_key,
-    profile_from_session_key_namespace)
+    AsyncSessionStore, SessionStore, SessionSource, SessionContext, build_session_key)
 # Telegram topic routing (#22773, regression fixed #52060): a
 # ``telegram:<positive_chat_id>:<numeric_thread_id>`` cron target is ambiguous — a forum-style topic in a
 # private chat and a genuine Bot API channel Direct-Messages topic share the same shape and need OPPOSITE
@@ -2720,33 +2719,6 @@ def _resolve_hermes_bin() -> Optional[list[str]]:
     return None
 
 
-def _parse_session_key(session_key: str) -> dict | None:
-    """Parse a session key (``agent:{ns}:{platform}:{chat_type}:{chat_id}[:{extra}...]``).
-
-    ``{ns}`` is ``main`` for the default profile, ``main~`` for a profile literally named ``main``
-    (``gateway.session._session_key_namespace``), or a named-profile id (profile ids match
-    ``[a-z0-9][a-z0-9_-]{0,63}`` — never contain ``:`` — so a plain split stays unambiguous).
-    For group/channel sessions the suffix may be a user_id, not a thread_id, so ``thread_id``
-    is omitted. Named profiles are reported as ``profile``; ``main`` keys keep their historical
-    shape exactly (no ``profile`` key) so equality assertions on parsed dicts stay stable.
-    """
-    from hermes_constants import PROFILE_ID_RE
-
-    parts = session_key.split(":")
-    if (
-        len(parts) >= 5
-        and parts[0] == "agent"
-        and (parts[1] in ("main", "main~") or PROFILE_ID_RE.match(parts[1]))
-    ):
-        result = {"platform": parts[2], "chat_type": parts[3], "chat_id": parts[4]}
-        if parts[1] != "main":
-            result["profile"] = profile_from_session_key_namespace(parts[1])
-        if len(parts) > 5 and parts[3] in {"dm", "thread"}:
-            result["thread_id"] = parts[5]
-        return result
-    return None
-
-
 def _shorten_command_for_display(command: str, limit: int = 80) -> str:
     """Collapse a shell command onto one line and cap its length for display."""
     one_line = " ".join((command or "").split())
@@ -2812,8 +2784,8 @@ def _format_gateway_process_notification(evt: dict) -> str | None:
         text += "]"
         return text
 
-    if evt_type in ("async_delegation", "heartbeat"):
-        from agent.completion_notices.rendering import format_process_notification
+    from agent.completion_notices.rendering import WAKE_NOTICE_KINDS, format_process_notification
+    if evt_type in ("async_delegation", "heartbeat", *WAKE_NOTICE_KINDS):
         return format_process_notification(evt)
 
     return None
@@ -2824,6 +2796,7 @@ def _drain_gateway_watch_events(completion_queue) -> list[dict]:
     still holds them, so a stop gate counting pending notices never sees one as gone."""
     from agent.completion_notices.awaiting import release, take_ready
     from gateway.session_finite import held_for_finite_turn
+    from agent.completion_notices.rendering import WAKE_NOTICE_KINDS
     from terminal_backends.hosted_scope import event_visible
     watch_events: list[dict] = []
     ready = take_ready(completion_queue, 0)
@@ -2833,7 +2806,7 @@ def _drain_gateway_watch_events(completion_queue) -> list[dict]:
             if not event_visible(evt) or evt_type == "async_delegation" or held_for_finite_turn(str(evt.get("session_id") or "")):
                 completion_queue.put(evt)  # its own scope / watcher / one-shot turn delivers it; other completions: the watcher task
             elif evt_type in {"watch_match", "watch_disabled", "watch_overflow_tripped", "watch_overflow_released",
-                              "heartbeat"}:
+                              "heartbeat", *WAKE_NOTICE_KINDS}:
                 watch_events.append(evt)
     finally:
         release(ready)
@@ -3504,19 +3477,15 @@ class GatewayRunner(
                 return self._is_user_authorized(source)
             return self._is_user_authorized(source, allow_adapter_delegation=False)
 
-        return self._under_authorization_profile(source, _check)
+        return self._under_authorization_profile(source, _check, settle=True)
 
     def _admit_bot_message_for_source(self, source: SessionSource) -> bool:
         """Count a bot message under the profile that authorized it, so the guard's peek, count and
         config all read the transport profile's ``gateway.bot_loop_guard``."""
         return self._under_authorization_profile(source, lambda: self._admit_bot_message(source))
 
-    def _under_authorization_profile(self, source: SessionSource, check):
-        authorization_home = self._authorization_home_for_source(source)
-        if authorization_home is None:
-            return check()
-        with _profile_runtime_scope(Path(authorization_home)):
-            return check()
+    def _under_authorization_profile(self, source: SessionSource, check, settle: bool = False):
+        return _prefetch.under_authorization_home(self._authorization_home_for_source(source), check, settle=settle)
 
     def _cache_session_source(self, session_key: str, source) -> None:
         if not session_key or source is None:
@@ -4171,11 +4140,11 @@ def _start_gateway_housekeeping(
     so chores run under any ``CronScheduler`` provider (external scale-to-zero has no 60s loop).
     Cadences are ticks of ``interval``; inner gates own the real cadence."""
     from gateway.run_delivery_queue_watch import DRAIN_LABEL, DeliveryQueueWatch, wait_for_next_tick
-    from gateway.run_profile_reconcile import _mcp_config_reconciler, profile_scoped_chore
-    from gateway.run_housekeeping_disk import (
-        housekeeping_media_caches, housekeeping_paste_sweep, housekeeping_settled_results,
-        housekeeping_scratch_prune, maybe_post_auto_prune_prompt, tend_reserve)
+    from gateway.run_profile_reconcile import _mcp_config_reconciler, profile_scoped_chore, return_routines_chore
+    from gateway.run_housekeeping_disk import (housekeeping_media_caches, housekeeping_paste_sweep,
+        housekeeping_settled_results, housekeeping_scratch_prune, maybe_post_auto_prune_prompt, tend_reserve)
     from hermes_cli.plugins_idle_tasks import IdleTaskFence
+    from hermes_cli.workflows.runner import recover as recover_workflows
     chores: list[tuple[int, str, Any]] = [
         # First every tick: re-stamp ``updated_at`` in gateway_state.json so it is a real heartbeat.
         # ``hermes gateway status`` / ``/api/status`` warn when it ages past 2x ``interval`` with the
@@ -4206,14 +4175,14 @@ def _start_gateway_housekeeping(
             # Default-bound now, i.e. OUTSIDE any profile scope: this is the launch home's override.
             lambda _launch=_launch_sessions_dir(getattr(runner, "config", None)):
                 _housekeeping_state_db_maintenance(_launch))),
-        # Due-gated inside: the first tick after startup runs an overdue check, not tick 60.
-        # Per served profile: plugins dir, last-run marker and plugins.auto_apply are all the
-        # profile's own (get_hermes_home()/load_config_readonly() bind to the scope).
+        # Plugin updates are due-gated and scoped to each served profile.
         (1, "Plugin update check", profile_scoped_chore(runner, _housekeeping_plugin_update_check)),
+        (1, "Workflow recovery", profile_scoped_chore(runner, recover_workflows)),
         (1, "Deferred FTS retry tick", _housekeeping_deferred_fts_retry),
         (1, "Settled result compaction tick", housekeeping_settled_results),
         (1, "gateway housekeeping memory trim", _housekeeping_memory_trim),
         (1, "MCP config reconcile", _mcp_config_reconciler(runner)),
+        (1, "Return routines", return_routines_chore(runner)),
         # One ``stat`` per served home, then a detached child: cheap enough for every tick, and the
         # stamp, not the tick count, owns the hourly cadence. Path-based: it needs no profile scope.
         (1, "Scratch prune tick", lambda: housekeeping_scratch_prune(runner)),
@@ -4872,20 +4841,20 @@ def _exit_after_graceful_shutdown(exit_code: int) -> None:
     PID/lock release, CPU profile and bounded log drain (``QueueListener`` thread) are done here explicitly.
     The atexit ``remove_pid_file`` / ``release_gateway_runtime_lock`` (``start_gateway``) never run either:
     ``_stop_impl`` releases both on full shutdown, but the EARLY exits (clean-fatal-config #51228,
-    startup-aborted) raise ``SystemExit`` without it, so this idempotent backstop does (#53107).
-    """
+    startup-aborted) raise ``SystemExit`` without it, so this idempotent backstop does (#53107)."""
     for stream in (sys.stdout, sys.stderr):
         with suppress(Exception):
             stream.flush()
-    def _release_locks() -> None:
-        # BEFORE the log drain (bounded, but could take its full timeout on a wedged disk); idempotent.
+    def _stop_shell_hooks() -> None:  # a turn that outlived the drain may have started one after the sweep
+        from terminal_backends.environment_foreground import stop_shell_hook_runs
+        stop_shell_hook_runs(fence=True)
+    def _release_locks() -> None:  # BEFORE the log drain (bounded, but may take its full timeout on a wedged disk)
         from gateway.status import remove_pid_file, release_gateway_runtime_lock
         remove_pid_file()
         release_gateway_runtime_lock()
 
-    def _mark_exited() -> None:
-        # Single funnel every graceful exit passes through, so the next boot's unclean-death detector
-        # fires only for genuine SIGKILL/OOM/VM deaths. Ownership-guarded against an old --replace life.
+    def _mark_exited() -> None:  # the one funnel every graceful exit passes: the next boot's unclean-death
+        # detector fires only for real SIGKILL/OOM/VM deaths. Ownership-guarded against an old --replace life.
         from hermes_cli.observability.shared_metrics_process import stamp_exit
         stamp_exit("clean")  # the exit-metrics marker too: os._exit skips its atexit stamp (never raises)
         from gateway.lifecycle_ledger import mark_exited
@@ -4899,13 +4868,12 @@ def _exit_after_graceful_shutdown(exit_code: int) -> None:
         from hermes_cli.cpu_profile import write_cpu_profile
         write_cpu_profile()
 
-    def _drain_logs() -> None:
-        # os._exit bypasses the listener's atexit drain. Bounded, no restart — NOT flush_log_queue():
-        # a listener wedged on the rotation lock would re-freeze shutdown in an unbounded stop() join.
+    def _drain_logs() -> None:  # os._exit bypasses the listener's atexit drain. Bounded, no restart, NOT
+        # flush_log_queue(): a listener wedged on the rotation lock would re-freeze shutdown in an unbounded stop() join.
         from hermes_logging import drain_log_queue
         drain_log_queue(timeout=1.0)
 
-    for _step in (_release_locks, _mark_exited, _flush_metrics, _write_cpu_profile, _drain_logs):
+    for _step in (_stop_shell_hooks, _release_locks, _mark_exited, _flush_metrics, _write_cpu_profile, _drain_logs):
         _best_effort(_step)
     os._exit(exit_code)
 

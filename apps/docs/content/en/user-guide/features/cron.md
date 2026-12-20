@@ -272,6 +272,19 @@ hermes cron edit market-open --grace-minutes 180  # run up to 3h late
 
 `0` means never catch up; `--grace-minutes ""` restores the computed window. It only applies to cron expressions — `once` and `interval` schedules have no missed wall clock to catch up on.
 
+## Jitter
+
+Jobs that share a cron schedule all start in the same second, which can trip a provider's rate limit. `--jitter-seconds N` (0–3600) starts each scheduled run of that job a fixed 0–N seconds after its slot:
+
+```bash
+hermes cron edit nightly-digest --jitter-seconds 300   # start somewhere in the first 5 minutes
+hermes cron edit nightly-digest --jitter-seconds 0     # back to starting on time
+```
+
+The delay is never early and never moves the schedule: the 09:00 run is still the 09:00 run, the next one is still at its usual time, and each job keeps the same delay for a given slot across gateway restarts (it comes from the job, the slot and a random value stored once per profile). It is capped below the job's catch-up window, so a delayed run is never counted as missed. Until its delay passes the job simply is not due yet, so `hermes cron cancel` has nothing to stop and `hermes cron pause` still applies.
+
+The agent sets the same thing with the `jitter_seconds` field of the `cronjob` tool. Only cron-expression schedules are spread: one-shot reminders and `every` intervals run exactly, manual runs (`hermes cron run`, Run now) start immediately, and a job fired by an external scheduler provider is not delayed again.
+
 ## Editing jobs
 
 You do not need to delete and recreate jobs just to change them.
@@ -434,6 +447,27 @@ Pausing prevents automatic fires, not operator overrides: existing
 explicit **Run now** / force-run behavior remains available and can resume and run
 the job. It is not a security boundary against an operator who can run jobs.
 
+### Checking a run before Run now
+
+In the Desktop **Routines** page, **Run now** first shows what one real run will do,
+read from the same resolvers the scheduler uses and without starting anything: the
+agent (profile), where the output is sent (each `platform:chat` destination, or
+"Kept in Runs only" when there is none), which tools can change things (every toolset
+outside a short read-only list; every MCP server counts as able to change things),
+the script, working folder and model. **Cancel** runs nothing. A real run still sends
+to the real destinations; this is a check, not a sandbox.
+
+The check appears every time for a paused routine and for a run the scheduler would
+refuse (it shows the scheduler's own error instead). For an active routine it appears
+before the first manual run of a given setup, unless the last scheduled run already
+ran with exactly that setup. A paused routine runs once and **stays paused**
+(`POST /api/cron/jobs/{id}/trigger?keep_paused=true`); without that flag Run now
+resumes a paused job, as before.
+
+Every attempt, scheduled or manual, records a digest of the setup it actually ran
+with on its execution record, so the check can say whether a manual run matches the
+last scheduled one. The read-only endpoint is `GET /api/cron/jobs/{id}/run-preview`.
+
 ## Agent-managed scheduling (cron jobs that manage cron jobs)
 
 By default, agents launched *by* the scheduler cannot use the `cronjob_manage` tool —
@@ -444,6 +478,10 @@ a scheduled job cannot create, edit, or remove other jobs. Opt in via
 cron:
   allow_agent_scheduling: true   # default: false
 ```
+
+Cron applies managed settings even when the profile has no `config.yaml`.
+The exception is `cron.allow_agent_scheduling`: follow-up scheduling stays off
+until the file exists. An empty mapping (`{}`) is enough to use the managed value.
 
 When enabled, a scheduled agent can manage the cron table like any chat
 session: schedule follow-up one-shots from within scheduled work, tune its own
@@ -1424,6 +1462,18 @@ Times accept `9am`, `9:30pm`, `14:00`, bare 24-hour hours (`at 7`), `noon`, and 
 ```text
 2026-03-15T09:00:00    → One-time at March 15, 2026 9:00 AM
 ```
+
+### When you come back (recurring)
+
+```text
+on return                        → Each time you come back after 30 minutes or more away
+on return after 2h               → Each time you come back after 2 hours or more away
+when I come back after 45m away  → Same thing in other words
+```
+
+A return routine never runs on the clock. It runs when you come back to Hermes Desktop or the Webapp after at least that long without touching it (5 minutes at the least), for example "When I'm back after 8 hours, brief me on what came in overnight". The run's prompt says how long you were away and when you were last active. In Desktop, pick **When I come back** under Frequency.
+
+Presence comes from the Desktop and Webapp windows: on macOS and Windows the computer's own idle clock (working in another app still counts as being there), on Linux and in a browser only input inside the Hermes window. A message sent from a script or the CLI does not count as you coming back. The gateway keeps the time of your last input in `cron/presence.json`, so a gateway restarted while you were away still sees the gap. The away time is measured on the gateway's 60-second tick, so it can read up to a minute long.
 
 ## Repeat behavior
 

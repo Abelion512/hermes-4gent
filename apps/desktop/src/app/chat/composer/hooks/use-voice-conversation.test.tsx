@@ -655,8 +655,8 @@ describe('useVoiceConversation TTS echo guard (#126708)', () => {
     ['after a sentence played', true],
     ['while TTS setup is still pending', false]
   ])('a trip between sentences %s drops reply echo: %s', async (_label, audioPlayed) => {
-    // The next sentence never resolves, so the loop stays in `speaking`.
-    playSpeechTextMock.mockImplementationOnce(() => new Promise<boolean>(() => {}))
+    // Playback never resolves (ack or next sentence), so the loop stays in `speaking`.
+    playSpeechTextMock.mockImplementation(() => new Promise<boolean>(() => {}))
 
     const echo = "I've already gone ahead and regenerated it and the test are passing again"
     const { hook, onSubmit, onTranscribeAudio } = await speakReply(echo)
@@ -685,6 +685,9 @@ describe('useVoiceConversation TTS echo guard (#126708)', () => {
     } else {
       await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(echo))
     }
+
+    // The persistent hang stub must not outlive this case.
+    playSpeechTextMock.mockReset().mockImplementation(async () => true)
   })
 
   // HADESK-565: a take that opens right after playback ends still hears the

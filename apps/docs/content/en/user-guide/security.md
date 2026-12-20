@@ -294,6 +294,10 @@ Local sessions (classic CLI, TUI, Desktop, ACP editor) follow the interactive CL
 - `delegate_task` children and `/bg` / `/btw` side tasks
 - a viewer's turn that runs while no viewer who can approve is attached
 
+### `browser_exec` Scripts [#browser-exec-scripts]
+
+The `code` passed to `browser_exec` also runs as Python on the machine running Hermes, whichever browser it drives (local, a `/browser connect` endpoint, or a cloud browser), and so do the `agent_helpers.py` it imports and the `.env` it loads from its workspace. All of it gets the same one-shot whole-script approval as `execute_code` (the workspace files are shown below the code, `.env` as the `KEY=value` lines the harness reads with secret-looking values masked; a call whose workspace files cannot be shown in full is refused, and so is one whose `.env` sets a variable inside a multi-line value (a quoted value or PEM block spanning lines, which the harness reads one line at a time), and one whose files change between the approval and the launch), in the same sessions, with the same local-session rule. What the harness loads from the workspace is what was shown: `agent_helpers.py` is compiled from its source, never from a cached `.pyc`, and modules in Hermes's working directory do not shadow the harness's imports. The harness reads both files after it starts, and reads `.env` again whenever one of its modules is first imported mid-run, so it is held to the approved bytes there: every read the harness makes of the workspace `.env` in the run sees the bytes checked on the first one, and it loads exactly what was shown or does not run. The harness daemon a call starts (a separate process, which reads `.env` again itself) is held to the same approved bytes, or does not start. This covers the workspace files only, not what the approved code itself reads or runs. A terminal backend's container does not exempt it: the code never runs there. Unlike `execute_code`, a run nobody can answer — a cron job, a `-q` run, a webhook, or an API turn with no approval client (a non-streaming request, or a queued request, `/v1/runs` included, that the gateway resumes after a restart) — runs it without asking whatever `cron_mode`, `single_query_mode` and `unattended_mode` say, so [scheduled browser runs](./features/browser.md#scheduled-and-unattended-runs) keep working; remove the `browser` toolset from those surfaces (`hermes tools`, or a job's `enabled_toolsets`) where you don't want it. A turn Hermes starts by itself in a chat (a Kanban wake, a background process notification, a background delegation's result) follows `approvals.unattended_mode` as `execute_code` does: refused by default, never a card. An API turn that streams approval requests is asked, so a streaming `/v1/chat/completions` client that ignores the `approval.request` event waits out the approval timeout and the call fails; one that disconnects stays the turn's approver until the turn ends (an exact retry replays the waiting prompt), and a background `delegate_task` child that outlives that turn is refused, since its prompt can no longer reach the client. Only the request's own stream (or its `/v1/runs` run) counts: a desktop or dashboard viewer attached to the API session does not, so a non-streaming request runs `browser_exec` unasked even while a viewer watches. YOLO and `mode: off` skip the prompt. A browsing task makes one `browser_exec` call per step, and each call on a surface that asks is approved on its own: under `approvals.mode: smart` (the default) the smart approver's approval is never remembered, so every call makes one auxiliary-model request with the script and the workspace listing, which adds a few seconds per step; under `manual` every call shows a card until you answer "session" or "always".
+
 ### Approval Flow (CLI)
 
 In the interactive CLI, dangerous commands show an inline approval prompt:
@@ -313,6 +317,20 @@ The four options:
 - **session** — allow this pattern for the rest of the session
 - **always** — add to permanent allowlist (saved to `config.yaml`)
 - **deny** (default) — block the command
+
+#### Why you are being asked
+
+Every approval prompt in the CLI, the TUI, the desktop app and messaging platforms carries one
+line saying why it asked. It names the policy that asked (Manual mode, smart review escalating or flagging the
+command, or a kind of command that is approved one run at a time), the part of the command a
+saved approval already covers when only part of it is new, and, for recognized Git verbs and chmod modes, a summary of the closest saved
+`command_allowlist` rule that did not match. Saved targets and other arguments stay out of the prompt.
+Saved command rules never match commands joined by shell operators.
+A **session** answer covers only the chat it was given in, so the same command in another chat
+asks again; the line says so. It reads only the asking chat's and profile's own approvals:
+it never names another chat or another profile, and it never suggests a broader grant. In
+the desktop app the line links to **Settings → Safety**. On messaging platforms it follows the
+flagged reason, and a card that runs out of room shortens this line first.
 
 ### Approval Flow (Gateway/Messaging)
 
@@ -406,10 +424,11 @@ Use `hermes config edit` to review or remove patterns from your permanent allowl
 :::
 
 :::caution
-The list is read when Hermes starts. A pattern you remove while a session is
-already running stays approved in that session until it next writes the file
-(the next time you answer `always` to a prompt) or you restart Hermes. If you
-removed it for safety reasons, restart.
+Hermes re-reads `command_allowlist` before each approval check, so an entry you
+add or remove by hand applies to the next matching command in every open chat,
+with no restart. One exception: answering `always` also approves the pattern for
+the rest of the chat where you answered, so that one chat keeps running the
+pattern after you remove the entry, until the chat ends (`/new`, or close it).
 :::
 
 ### Mining Approval History (`hermes approvals suggest`)
@@ -823,7 +842,7 @@ A provider plugin that drives Claude Code itself (for example the Claude Code su
 | Sandbox | Default Filter | Passthrough Override |
 |---------|---------------|---------------------|
 | **execute_code** | Blocks vars containing `KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `CREDENTIAL`, `PASSWD`, `AUTH` in name; only allows safe-prefix vars through | ✅ Passthrough vars bypass both checks |
-| **terminal** (local) | Blocks explicit Hermes infrastructure vars (provider keys, gateway tokens, tool API keys) | ✅ Passthrough vars bypass the blocklist |
+| **terminal** (local) | Blocks explicit Hermes infrastructure vars (provider keys, gateway tokens, tool API keys) and the secrets installed plugins declare (`type: secret` settings, `requires_env` entries marked `secret`/`password`) | ✅ Passthrough vars bypass the blocklist |
 | **terminal** (Docker) | No host env vars by default | ✅ Passthrough vars + `docker_forward_env` forwarded via `-e` |
 | **terminal** (SSH) | No host env vars by default | ✅ Passthrough vars forwarded via `SendEnv`; the remote `sshd_config` needs a matching `AcceptEnv` (see [SSH backend](configuration.mdx#ssh-backend)) |
 | **terminal** (Modal) | No host env/files by default | ✅ Credential files mounted; env passthrough via sync |
@@ -851,7 +870,7 @@ PATH, HOME, USER, LANG, LC_ALL, TERM, SHELL, TMPDIR
 
 Plus any `XDG_*` variables. All other environment variables (API keys, tokens, secrets) are **stripped**.
 
-Variables supplied by an [external secret source](secrets/index.md) (Bitwarden, 1Password, a command helper) are also passed, except Hermes-managed credentials: model-provider keys, tool keys Hermes uses itself, and bot, gateway and relay tokens. That covers every name Hermes reads such a credential by: the numbered rotation keys (`DEEPSEEK_API_KEY_2`), any variable a [credential pool](features/credential-pools.md) entry points at (`source: env:MY_KEY`), any variable the agent's `config.yaml` names as a provider key (`key_env` / `api_key_env` on `model`, `custom_providers`, `providers`, `auxiliary` or fallback entries, or a credential field such as `api_key` written as `${VAR}` / `${env:VAR}`), and the agent-suffixed form the active agent uses (`TELEGRAM_BOT_TOKEN_<PROFILE>`). Those are stripped wherever they are stored. If a server needs one, declare it in that server's `env` (for example `OPENAI_API_KEY: "${OPENAI_API_KEY}"`).
+Variables supplied by an [external secret source](secrets/index.md) (Bitwarden, 1Password, a command helper) are also passed, except Hermes-managed credentials: model-provider keys, tool keys Hermes uses itself, and bot, gateway and relay tokens. That covers every name Hermes reads such a credential by: the numbered rotation keys (`DEEPSEEK_API_KEY_2`), any variable a [credential pool](features/credential-pools.md) entry points at (`source: env:MY_KEY`), any variable the agent's `config.yaml` names as a provider key (`key_env` / `api_key_env` on `model`, `custom_providers`, `providers`, `auxiliary` or fallback entries, or a credential field such as `api_key` written as `${VAR}` / `${env:VAR}`), any variable a remote MCP server's `headers` reference as `${VAR}` or `${env:VAR}`, and the agent-suffixed form the active agent uses (`TELEGRAM_BOT_TOKEN_<PROFILE>`). Those are stripped wherever they are stored. If a server needs one, declare it in that server's `env` (for example `OPENAI_API_KEY: "${OPENAI_API_KEY}"`).
 
 Variables explicitly defined in the MCP server's `env` config are passed through:
 

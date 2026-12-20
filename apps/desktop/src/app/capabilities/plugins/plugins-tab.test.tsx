@@ -339,6 +339,16 @@ describe('PluginsTab', () => {
     expect(screen.getByRole('switch', { name: 'Agent: Media Studio' }).getAttribute('aria-checked')).toBe('false')
   })
 
+  it('shows the exported id and the folder controlling a mismatched plugin', () => {
+    $pluginRecords.set({
+      accent: { id: 'accent', folder: 'accent-picker', name: 'Accent Picker', kind: 'disk', status: 'loaded' }
+    })
+    renderPlugins({ profile: null })
+    expect(
+      screen.getByText('Exports id "accent" from folder "accent-picker"; its on/off choice follows the folder.')
+    ).toBeTruthy()
+  })
+
   it('offers "Install here" for a desktop half whose agent half is not in the selected profile', async () => {
     $pluginRecords.set({
       media: {
@@ -809,6 +819,29 @@ describe('PluginsTab catalog UX', () => {
     expect(fetchCatalog).toHaveBeenCalledTimes(2)
   })
 
+  it('hides an installed default and its feed card but offers it again after removal', async () => {
+    seedCatalog([weatherEntry, { ...weatherEntry, name: 'other-plugin', repo: 'https://github.com/example/other-plugin' }])
+    $agentPlugins.set([
+      {
+        catalog_default: true,
+        catalog_name: weatherEntry.name,
+        description: '',
+        key: 'local-weather',
+        name: 'local-weather',
+        source: 'git',
+        status: 'disabled',
+        version: '1.0.0'
+      }
+    ])
+    renderPlugins({ profile: null })
+    expect(await screen.findByRole('heading', { name: 'other-plugin' })).toBeTruthy()
+    expect(screen.queryByText(weatherEntry.name)).toBeNull()
+    expect(screen.queryByText('local-weather')).toBeNull()
+
+    act(() => $agentPlugins.set([]))
+    expect((await screen.findAllByRole('button', { name: weatherEntry.name })).length).toBeGreaterThan(0)
+  })
+
   it('shows an Update chip when the catalog pin moved past the installed SHA', () => {
     $agentPlugins.set([
       {
@@ -938,7 +971,7 @@ describe('PluginsTab catalog UX', () => {
       vi.stubGlobal('fetch', fetchCatalog)
       // Another page may already hold the library: it is still not this page's to show.
       seedCatalog()
-      $agentPlugins.set([installed('git')])
+      $agentPlugins.set([{ ...installed('git'), catalog_default: true, catalog_name: weatherEntry.name }])
       requestGateway.mockImplementation(async () => ({ plugins: $agentPlugins.get() }))
 
       await act(async () => {
@@ -1057,7 +1090,7 @@ describe('PluginsTab catalog UX', () => {
         agentPage()
       })
 
-      expect(document.querySelector('[data-capability-skeleton]')).not.toBeNull()
+      expect(window.document.querySelector('[data-capability-skeleton]')).not.toBeNull()
       expect(screen.queryByText(TRANSLATIONS.en.catalog.noResults)).toBeNull()
       expect(screen.queryByText(TRANSLATIONS.en.skills.plugins.emptyAll)).toBeNull()
     })
@@ -1070,11 +1103,11 @@ describe('PluginsTab catalog UX', () => {
       await act(async () => {
         agentPage()
       })
-      expect(document.querySelector('[data-capability-skeleton]')).not.toBeNull()
+      expect(window.document.querySelector('[data-capability-skeleton]')).not.toBeNull()
 
       act(() => $agentPluginsStatus.set('error'))
 
-      expect(document.querySelector('[data-capability-skeleton]')).toBeNull()
+      expect(window.document.querySelector('[data-capability-skeleton]')).toBeNull()
     })
 
     it('splits the app’s desktop plugins into Runs in the app, beside the agent’s own plugins', async () => {
@@ -1546,12 +1579,12 @@ describe('PluginsTab on the redesigned page', () => {
     })
 
     expect(screen.getAllByRole('article').length).toBeGreaterThan(0)
-    expect(document.querySelector('[data-catalog-list]')).toBeNull()
+    expect(window.document.querySelector('[data-catalog-list]')).toBeNull()
     expect(screen.queryByRole('button', { name: 'List view' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Card view' })).toBeNull()
 
     // Row 1 carries the tabs only; its controls slot stays empty.
-    const stickyRow = document.querySelector<HTMLElement>('[data-slot="page-sticky-row"]')!
+    const stickyRow = window.document.querySelector<HTMLElement>('[data-slot="page-sticky-row"]')!
     expect(stickyRow.querySelector('.portal-page-sticky-controls')?.textContent).toBe('')
     // The stored classic preference is untouched.
     expect($catalogCardView.get()).toBe(false)

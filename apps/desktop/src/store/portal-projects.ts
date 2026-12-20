@@ -1,3 +1,5 @@
+// health: allow FILE_LINES -- the reconcile brought upstream's longer file; the fork must not drift further from upstream, and splitting the module is a separate change
+import { randomUuid } from '@hermes/shared'
 import { atom, type WritableAtom } from 'nanostores'
 
 import type { SessionInfo } from '@/hermes'
@@ -34,6 +36,7 @@ export interface BackendProjectRecord {
   icon?: string | null
   created_at?: number | null
   archived?: boolean | null
+  agents?: null | string[]
 }
 /** New project names are capped at 25 characters so they fit cleanly in the sidebar (Figma 1715:9972).
  *  Existing names longer than 25 characters remain intact and truncate with a hover tooltip (1719:9980). */
@@ -53,6 +56,8 @@ export interface PortalProject {
   backend?: boolean
   /** True when archived on the backend (excluded from active membership ownership). */
   archived?: boolean
+  /** Agents (profiles) this backend project is shared with; absent on older gateways. */
+  agents?: string[]
 }
 export interface AgentPortalProjects {
   projects: PortalProject[]
@@ -102,7 +107,14 @@ function sanitizePortalProject(value: unknown): PortalProject | null {
     ...(typeof raw.color === 'string' && raw.color.trim() ? { color: raw.color } : {}),
     ...(typeof raw.icon === 'string' && raw.icon.trim() ? { icon: raw.icon } : {}),
     ...(raw.backend === true ? { backend: true } : {}),
-    ...(raw.archived === true ? { archived: true } : {})
+    ...(raw.archived === true ? { archived: true } : {}),
+    ...(Array.isArray(raw.agents)
+      ? {
+          agents: Array.from(
+            new Set(raw.agents.filter((agent): agent is string => typeof agent === 'string' && !!agent.trim()))
+          )
+        }
+      : {})
   }
 }
 function parseAgentProjects(value: unknown): AgentPortalProjects | null {
@@ -276,6 +288,23 @@ export const DETACHED_PORTAL_PROJECT = ''
 /** Positive per-owner capability map: true = backend exposes `sessions.project_id`,
  *  false = positively detected older backend lacking it, absent = undetermined (fail-closed to legacy). */
 export const $portalProjectBackendSupport = atom<Record<string, boolean>>({})
+
+/** Per-owner knowledge that the backend can share projects (`projects.set_agents` / `agents` rows).
+ *  Only ever ratchets true: an older gateway hides sharing; a transient sync failure does not. */
+export const $portalProjectSharingSupport = atom<Record<string, boolean>>({})
+
+export function recordPortalProjectSharingSupport(owner: AgentSidebarOwner, supported: boolean): void {
+  const key = agentSidebarKey(owner)
+  const current = $portalProjectSharingSupport.get()
+  if (current[key] === supported) { return }
+  $portalProjectSharingSupport.set({ ...current, [key]: supported })
+}
+export function ownerSupportsProjectSharing(
+  owner: AgentSidebarOwner,
+  support: Readonly<Record<string, boolean>> = $portalProjectSharingSupport.get()
+): boolean {
+  return support[agentSidebarKey(owner)] === true
+}
 
 export function recordPortalBackendProjectSupport(owner: AgentSidebarOwner, supported: boolean): void {
   const key = agentSidebarKey(owner)
@@ -1588,6 +1617,9 @@ export function projectInfoToPortalProject(project: BackendProjectRecord): Porta
     icon: project.icon ?? null,
     id: project.id,
     name: project.name || project.id,
+    ...(Array.isArray(project.agents)
+      ? { agents: Array.from(new Set(project.agents.filter(agent => typeof agent === 'string' && !!agent.trim()))) }
+      : {}),
     ...(primary ? { path: primary } : {})
   }
 }
@@ -1600,6 +1632,7 @@ function projectSignature(project: PortalProject): string {
     project.folders ?? null,
     project.color ?? null,
     project.icon ?? null,
+    project.agents ?? null,
     Boolean(project.backend),
     Boolean(project.archived)
   ])
@@ -1680,7 +1713,7 @@ export function upsertPortalProject(
 export function patchPortalProject(
   owner: AgentSidebarOwner,
   projectId: string,
-  patch: Partial<Pick<PortalProject, 'color' | 'folders' | 'icon' | 'name' | 'path'>>
+  patch: Partial<Pick<PortalProject, 'agents' | 'color' | 'folders' | 'icon' | 'name' | 'path'>>
 ): boolean {
   const entry = agentPortalProjectsFor($portalAgentProjects.get(), owner)
 
@@ -1730,7 +1763,7 @@ export function createPortalProject(
     return null
   }
 
-  const id = `pp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`
+  const id = `pp_${Date.now().toString(36)}_${randomUuid().slice(0, 8)}`
   const trimmedFolder = folder?.trim() || null
   const project: PortalProject = {
     createdAt: Date.now(),

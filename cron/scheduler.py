@@ -1488,7 +1488,7 @@ def _run_no_agent_job(
 
 
 def _apply_monitor_gate(
-    job: dict, job_id: str, job_name: str, extra_prompt: Optional[str],
+    job: dict, job_id: str, job_name: str, extra_prompt: Optional[str], staged: Optional[list] = None,
 ) -> tuple[Optional[tuple], Optional[str], Optional[str]]:
     """Monitor gate (hash-suppressed change detection). Must run BEFORE any agent machinery so an
     unchanged tick costs no LLM/delivery. Returns ``(early_result | None, extra_prompt,
@@ -1499,7 +1499,9 @@ def _apply_monitor_gate(
 
     if not job_has_monitor(job):
         return None, extra_prompt, None
-    _mon = check_monitor(job)
+    _mon = check_monitor(job, commit=staged is None)  # ``staged``: observe only, hand the new state back
+    if staged is not None and _mon.staged is not None:
+        staged.append(_mon.staged)
     _mon_now = _hermes_now().strftime("%Y-%m-%d %H:%M:%S")
     header = _job_doc_header(job_name, job_id, _mon_now, "monitor")
     if not _mon.ok:
@@ -1547,25 +1549,25 @@ def _load_cron_job_config(job: dict, job_id: str, job_name: str) -> _CronJobConf
     try:
         from hermes_cli.config_backend import config_exists
         from hermes_cli.config_effective import load_user_config_effective
-        _cfg_path = str(_get_hermes_home() / "config.yaml")
-        if config_exists(_cfg_path):
-            _cfg = load_user_config_effective(Path(_cfg_path))
+        _cfg_path = _get_hermes_home() / "config.yaml"
+        has_user_config = config_exists(_cfg_path)
+        if _cfg := load_user_config_effective(_cfg_path):
             # Coerce null to {} so a falsy default never clobbers a resolved env value.
             _model_cfg = _cfg.get("model") or {}
             _cron_cfg_for_model = _cfg.get("cron") or {}
             _cron_default_model = ""
             if isinstance(_cron_cfg_for_model, dict):
+                # Match plugin_api.agent_scheduling_allowed: only this opt-in needs a user file.
+                if not has_user_config:
+                    _cron_cfg_for_model.pop("allow_agent_scheduling", None)
                 _cron_default_model = str(_cron_cfg_for_model.get("model") or "").strip()
                 _cron_default_provider = str(_cron_cfg_for_model.get("model_provider") or "").strip()
             if not job.get("model"):
-                if _cron_default_model:
-                    model = _cron_default_model
-                else:
-                    # The main agent model: ``model: <name>`` shorthand or ``model.default``.
-                    _main = _model_cfg if isinstance(_model_cfg, str) else (
-                        _model_cfg.get("default") or _model_cfg.get("model") or _model_cfg.get("name")
-                        if isinstance(_model_cfg, dict) else "")
-                    model = str(_main or "").strip() or model
+                # The main agent model: ``model: <name>`` shorthand or ``model.default``.
+                _main = _model_cfg if isinstance(_model_cfg, str) else (
+                    _model_cfg.get("default") or _model_cfg.get("model") or _model_cfg.get("name")
+                    if isinstance(_model_cfg, dict) else "")
+                model = _cron_default_model or str(_main or "").strip() or model
     except Exception as e:  # ConfigBackendUnavailable is not one: run_job fails this fire, never defaults
         logger.warning("Job '%s': failed to load config.yaml, using defaults: %s", job_id, e)
     model = (model if isinstance(model, str) else "").strip() or trial_model()
@@ -2099,62 +2101,20 @@ _RunResult = tuple[bool, str, str, Optional[str]]
 
 def _prepare_job_prompt(
     job: dict, job_id: str, job_name: str, extra_prompt: Optional[str], cancel_event,
+    prepared: Optional[dict] = None,
 ) -> tuple[Optional[_RunResult], Optional[str]]:
     """Run every pre-agent gate and build the prompt. Returns ``(early_result, prompt)``: an early
-    result short-circuits ``run_job`` (no_agent job, empty payload, monitor gate, wake gate,
-    injection block, empty prompt); otherwise ``prompt`` is set."""
-    # Fail closed on a corrupt config.yaml: defaults would let auto-detection bill a provider the
-    # user never chose. no_agent jobs are exempt. Escape hatch: HERMES_IGNORE_USER_CONFIG=1.
-    if not job.get("no_agent"):
-        from hermes_cli.config import InvalidUserConfigError, require_parseable_user_config
-
-        try:
-            require_parseable_user_config()
-        except InvalidUserConfigError as exc:
-            logger.error("Job '%s': refusing to run — %s", job_id, exc)
-            return (False, f"# Cron Job: {job_name}\n\nError: {exc}\n", "", str(exc)), None
-
+    result short-circuits ``run_job`` (no_agent job, config refusal, empty payload, monitor gate,
+    wake gate, injection block, empty prompt); otherwise ``prompt`` is set. ``prepared``: the gate
+    output the firer forwarded (cron/scheduler_pregate.py), so the script and monitor source run once."""
     # no_agent short-circuits BEFORE importing run_agent / opening the store.
     if job.get("no_agent"):
         return _run_no_agent_job(job, job_id, job_name, cancel_event), None
-
-    # Legacy / hand-edited job with nothing to run: pause it instead of waking the LLM every fire.
-    from cron.jobs import EMPTY_PAYLOAD_ERROR, job_payload_is_empty
-
-    if job_payload_is_empty(job):
-        return _block_and_pause_job(job_id, job_name, EMPTY_PAYLOAD_ERROR), None
-
-    _early, extra_prompt, monitor_context = _apply_monitor_gate(job, job_id, job_name, extra_prompt)
-    if _early is not None:
-        return _early, None
-
-    # Wake-gate: run the pre-check script BEFORE building the prompt; its result is passed into
-    # _build_job_prompt so the script runs only once.
-    # NOTE: the SQLite session store used to be initialized here, BEFORE the wake-gate and prompt-validation
-    # early returns below. Every gated run (``wakeAgent: false``, blocked prompt) opened state.db and
-    # returned without reaching the finally that closes it, relying on GC to release the handle. Init now
-    # happens inside the main try, right before the agent is constructed — after every early-return path
-    # (#96290).
-    prerun_script = None
-    script_path = job.get("script")
-    if script_path:
-        prerun_script = _run_job_script_with_claim_heartbeat(
-            job,
-            script_path,
-            workdir=_resolve_job_workdir(job, job_id),
-            cancel_event=cancel_event,
-        )
-        _ran_ok, _script_output = prerun_script
-        if _ran_ok and not _parse_wake_gate(_script_output):
-            logger.info("Job '%s' (ID: %s): wakeAgent=false, skipping agent run", job_name, job_id)
-            note_cron_skipped(job)
-            silent_doc = (
-                f"# Cron Job: {job_name}\n\n"
-                f"**Job ID:** {job_id}\n"
-                f"**Run Time:** {_hermes_now().strftime('%Y-%m-%d %H:%M:%S')}\n\n"
-                "Script gate returned `wakeAgent=false` — agent skipped.\n"
-            )
-            return (True, silent_doc, SILENT_MARKER, None), None
+    from cron.scheduler_pregate import run_pre_agent_gates
+    early, monitor_context, prerun_script = run_pre_agent_gates(
+        job, job_id, job_name, extra_prompt, cancel_event, prepared)
+    if early is not None:
+        return early, None
 
     try:
         prompt = _build_job_prompt(
@@ -2411,9 +2371,7 @@ def run_job(
     cancel_event: Optional[_CancelEventLike] = None, execution_id: Optional[str] = None,
 ) -> tuple[bool, str, str, Optional[str]]:
     """Execute a single cron job. Returns (success, full_output_doc, final_response, error).
-    ``defer_agent_teardown``: if a list, the live agent is appended instead of torn down; the caller
-    MUST call ``_teardown_cron_agent(agent)`` AFTER delivery (a torn-down async client can't
-    deliver). ``extra_prompt``: per-fire context, never persisted.
+    The setup the agent gets is recorded on the attempt's ledger row (``cron/run_manifest.py``).
 
     ``defer_agent_teardown``: when a caller passes a list, ``run_job`` skips the agent's async-resource
     teardown (``agent.close()`` + ``cleanup_stale_async_clients()``) in its ``finally`` block and instead
@@ -2429,10 +2387,10 @@ def run_job(
     owner_execution = current_execution()
     if owner_execution is not None and owner_execution[2:] != (job['id'], execution_id):
         owner_execution = None
-    from cron.scheduler_authority import job_executes_in_gateway, run_canonical_job
-    if job_executes_in_gateway(job) and owner_execution is None:
-        return run_canonical_job(job, extra_prompt=extra_prompt, cancel_event=cancel_event,
-                                 execution_id=execution_id)
+    from cron.scheduler_authority import job_executes_in_gateway
+    from cron.scheduler_pregate import owner_prepared, pregate_and_submit
+    if job_executes_in_gateway(job) and owner_execution is None:  # gates first: a suppressed tick admits nothing
+        return pregate_and_submit(job, extra_prompt=extra_prompt, cancel_event=cancel_event, execution_id=execution_id)
     job_id = job["id"]
     job_name = str(job.get("name") or job.get("prompt") or job_id or "cron job")
 
@@ -2445,14 +2403,17 @@ def run_job(
     result, _worker_state = {}, {}  # result outlives the try: a turn failed after it returned keeps its usage
     scope = None
     try:
-        early, prompt = _prepare_job_prompt(job, job_id, job_name, extra_prompt, cancel_event)
+        early, prompt = _prepare_job_prompt(job, job_id, job_name, extra_prompt, cancel_event,
+                                            owner_prepared(owner_execution, job, extra_prompt))
         if early is not None:
             return early
         prompt_text = prompt or ""
         from run_agent import AIAgent
 
-        logger.info("Running job '%s' (ID: %s)", job_name, job_id)
-        logger.info("Prompt: %s", prompt_text[:100])
+        # Job name falls back to the prompt (cron/jobs.py::_normalize_job_record), and the prompt
+        # itself may carry credentials — log only the id and a length, never the text.
+        logger.info("Running job (ID: %s)", job_id)
+        logger.info("Prompt: %d chars", len(prompt_text))
         scope = _CronRunScope(job, job_id, execution_id)
         scope.enter()
         if scope.workdir:
@@ -2466,7 +2427,8 @@ def run_job(
         if setup.blocked is not None:
             return setup.blocked
         model = setup.model
-
+        _run_manifest.record_run(execution_id or job.get("execution_id"), job, jc, workdir=scope.workdir,
+                                 enabled=_resolve_cron_enabled_toolsets(job, _cfg), withheld=_resolve_cron_disabled_toolsets(_cfg))
         # Open state.db only after every early-return gate has passed.
         _session_db = _open_cron_session_db(job)
         agent = _construct_cron_agent(AIAgent, job, _cfg, setup, workdir=scope.workdir, session_id=_cron_session_id,
@@ -4237,6 +4199,7 @@ from cron.scheduler_preflight import (
     _empty_requested_mcp_toolsets, _is_transient_provider_resolve_error, _preflight_job_config,
     prepare_no_agent_delivery,
 )
+from cron import run_manifest as _run_manifest
 
 
 # `python -m cron.scheduler` entry: MUST stay below the split-module imports so the worker /

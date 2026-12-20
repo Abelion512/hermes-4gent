@@ -46,7 +46,9 @@ def test_overlay_provider_uses_hermes_slug():
 
 def test_mapped_provider_credential_pool_visibility(monkeypatch):
     """Mapped providers should appear when credentials live only in auth-store credential_pool."""
-    monkeypatch.setattr("agent.models_dev.fetch_models_dev", lambda: {"meta": {"env": ["META_API_KEY"]}})
+    monkeypatch.setattr(
+        "agent.models_dev.fetch_models_dev", lambda *, allow_network=True: {"meta": {"env": ["META_API_KEY"]}}
+    )
     monkeypatch.setattr("agent.models_dev.PROVIDER_TO_MODELS_DEV", {"meta-ai": "meta"})
     monkeypatch.setattr(
         "hermes_cli.auth._load_auth_store",

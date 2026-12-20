@@ -24,6 +24,7 @@ export const zhRedesign: RedesignOverlay = {
   boot: {
     steps: {
       connectingGateway: '正在连接机器',
+      waitingForGateway: attempt => `仍在等待机器…（第 ${attempt} 次尝试）`,
       loadingSessions: '正在加载最近对话'
     },
     errors: {
@@ -959,7 +960,8 @@ export const zhRedesign: RedesignOverlay = {
     cwdStagedMessage: '重启桌面后端后，工作目录更改才会应用到当前活跃对话。',
     sessionExported: '对话已导出',
     sessionExportFailed: '无法导出对话',
-    sessionOpenFailed: '无法打开此对话'
+    sessionOpenFailed: '无法打开此对话',
+    sessionReconnectFailed: '无法重新连接此对话'
   },
   tips: {
     items: {

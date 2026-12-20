@@ -75,7 +75,7 @@ def read_script(path: str, byte_limit: int) -> bytes:
         # directory check can be stale by now; the fstat below still catches a later swap.
         if os.path.isdir(path):
             return SKIP
-        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))  # NOSONAR python:S2083 -- CLI helper invoked by cron.lifecycle_guard to read the target script path
     except (OSError, ValueError):
         # Unreadable, missing or over-long, or an embedded NUL (#77703): nothing to scan.
         return SKIP

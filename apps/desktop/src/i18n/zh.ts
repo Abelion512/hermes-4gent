@@ -188,6 +188,7 @@ export const zhOverrides = {
       loadingSettings: '正在加载 Hermes 设置',
       loadingSessions: '正在加载最近会话',
       retryingRemoteBackend: '正在重新连接远程 Hermes 后端…',
+      waitingForGateway: attempt => `仍在等待网关…（第 ${attempt} 次尝试）`,
       startingDesktopConnection: '正在启动桌面连接',
       startingHermesDesktop: '正在启动 Hermes 桌面版…'
     },
@@ -906,6 +907,8 @@ export const zhOverrides = {
       backdropDesc: '对话后方那张淡淡的雕像图片。',
       edgeHoverRevealTitle: '悬停窗口边缘时展开隐藏侧边栏',
       edgeHoverRevealDesc: '将指针移到窗口边缘时会滑出隐藏的侧边栏或文件面板。关闭后，只有使用切换按钮或快捷键才会打开。',
+      composerAutopredictTitle: '输入框自动预测',
+      composerAutopredictDesc: '输入时以内联幽灵文字显示来自历史提示的补全和下一条消息建议。',
       userBubbleTitle: '消息气泡',
       userBubbleDesc: '你自己的消息有多透明。0 为不透明，100 时只保留边框。',
       textDirectionTitle: '文本方向',
@@ -1420,6 +1423,9 @@ export const zhOverrides = {
       autosaveFailed: '自动保存失败',
       imported: '配置已导入',
       invalidJson: '配置 JSON 无效',
+      importMustBeObject: '配置文件必须是 JSON 对象',
+      importConfirmTitle: '导入此配置？',
+      importConfirmBody: '导入的键会应用到此配置的现有设置上。文件中未包含的字段保持不变。',
       toolsetsWipeConfirm:
         '确定移除所有已启用的工具集吗？这将禁用记忆、终端、网络搜索、委派以及大多数其他工具，直到你重新启用它们。',
       keepAwakeTitle: '保持电脑唤醒',
@@ -2111,8 +2117,28 @@ export const zhOverrides = {
       clearDirFailed: '无法清除默认目录'
     },
     backup: {
-      restoreUnknown: '无法确认恢复是否完成。此智能体仍被占用。“重新检查”只会查询状态，不会重新启动恢复。',
       sourceChanged: '源地址已更改或无法验证。请重新开始，在迁移前确认来源。',
+      allowAccessTitle: '允许访问你的 Hermes Cloud 机器',
+      allowAccessHelp: '你已登录 Nous Portal。允许此 Hermes 打开你的 Hermes Cloud 机器一次，它们就会显示在这里。',
+      allowAccess: '允许访问你的 Hermes Cloud 机器',
+      machinesNotListed: '暂时无法列出你的云端机器。',
+      newAgentTitle: '新的云端机器',
+      pitchTitle: '为什么迁移到 Hermes Cloud？',
+      pitchPoints: [
+        '始终在线：即使这台电脑休眠或关机，你的智能体也会继续工作、回复并运行例行任务。',
+        '移动应用中无缝使用：在手机上与同样的智能体聊天，历史记录一并保留。',
+        '处处是同一批智能体：桌面端、网页和移动端都连接到同一个地方。',
+        '你的电脑保持原样：这只是复制你的智能体，不会把它们移走。'
+      ],
+      agentsTitle: '要复制的智能体',
+      collision: (cloud, name) => `${cloud} 上已有名为 ${name} 的智能体。请为这个智能体选一个新名字。`,
+      invalidName: '请使用小写字母、数字、- 和 _（不能是“default”）。',
+      duplicateName: '这里的另一个智能体已经使用了这个名字。',
+      renameLabel: agent => `${agent} 的新名字`,
+      copyAgents: (count, cloud) => `将 ${count} 个智能体复制到 ${cloud}`,
+      doneAgents: (count, cloud) => `${count} 个智能体现已在 ${cloud} 上，与原有的智能体并列。`,
+      signInsAgain: (providers, cloud) => `请在 ${cloud} 上重新登录 ${providers}：登录信息绝不会离开这台电脑。`,
+      notAdded: (name, error) => `未添加：${name}。${error}`,
       unavailableHere:
         '此智能体不可用：它的设置保存在远程配置中，而不是其机器上的设置文件，而备份和迁移需要复制该文件。'
     },
@@ -2330,6 +2356,8 @@ export const zhOverrides = {
       loadFailed: '无法加载 agent 插件',
       toggleFailed: (name: string) => `无法切换 ${name}`,
       restartRequired: '需要重启',
+      folderIdWarning: (id: string, folder: string) =>
+        `文件夹“${folder}”导出的 ID 为“${id}”。开关设置按文件夹保存。`,
       restartRequiredTip: '重启 Hermes 后此插件才会生效。',
       restartRequiredToast: (name: string) => `${name} 已开启。重启 Hermes 后生效。`,
       restartRequiredBanner: (count: number, names: string) =>
@@ -3420,6 +3448,7 @@ export const zhOverrides = {
     searchPlaceholder: '搜索会话…',
     clearSearch: '清除搜索',
     noMatch: query => `没有会话匹配"${query}"。`,
+    searchFailed: '暂时无法搜索，请稍后再试。',
     results: '结果',
     pinned: '已置顶',
     resizePinned: '调整置顶区域大小（双击重置）',
@@ -3431,6 +3460,7 @@ export const zhOverrides = {
     review: '审查',
     logs: '日志',
     cronJobs: '定时任务',
+    workflows: '工作流',
     groupAriaGrouped: '以单一列表显示会话',
     groupAriaUngrouped: '按工作区分组会话',
     showProjects: '显示项目',
@@ -4306,7 +4336,6 @@ export const zhOverrides = {
   modelVisibility: {
     title: '模型',
     search: '搜索模型',
-    noAuthenticatedProviders: '没有已认证的提供方。',
     addProvider: '添加提供方…',
     addCustomModel: '添加自定义模型',
     removeCustomModel: '移除自定义模型',
@@ -4579,6 +4608,7 @@ export const zhOverrides = {
     terminalGatewayTooOldBody: '此网关上的 Hermes 版本太旧，不支持远程终端。请在那里更新 Hermes，然后打开新终端。',
     terminalGatewayUnresolvedBody: 'Desktop 未能加载已保存的网关，此终端暂时无法打开。加载完成后会自动打开。',
     terminalDisconnectedBody: '终端已断开。按 Enter 启动新的 shell；滚动记录会保留。',
+    terminalExitedBody: (status: string) => `Shell 已结束（${status}）。按 Enter 启动新的 shell；滚动记录会保留。`,
     addToChat: '添加到对话'
   },
 
@@ -4773,6 +4803,11 @@ export const zhOverrides = {
       moreActions: '更多操作',
       branchNewChat: '在新对话中分支',
       react: '回应',
+      reply: '回复',
+      replyingTo: author => `正在回复 ${author}`,
+      replyTargetUser: '你',
+      replyTargetAgent: 'Hermes',
+      cancelReply: '取消回复',
       dismissError: '关闭错误',
       errorGenericProvider: 'AI 服务',
       ...zhErrorCard,
@@ -5140,6 +5175,8 @@ export const zhOverrides = {
     readOnlyTranscriptBody:
       '尚无已连接的后端认领这个较早的会话，因此它以只读记录方式打开。历史记录完好；在有后端认领之前无法发送消息。',
     readOnlyTranscriptSendBlocked: '该会话目前以只读记录方式打开——发送已禁用。',
+    machineUnreachable: machine => (machine ? `无法连接到 ${machine}` : '无法连接到机器'),
+    sessionReconnectFailed: '无法重新连接此会话',
     resumeStrandedTitle: '无法加载此会话',
     resumeStrandedBody: '与此会话的连接失败，自动重试已停止。请确认网关正在运行，然后重试。',
     poolSlotTimeoutBody:

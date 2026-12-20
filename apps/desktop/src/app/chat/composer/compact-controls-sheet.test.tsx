@@ -4,6 +4,7 @@ import { useRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { $widthClass } from '@/app/redesign/breakpoints'
+import { PaneVisibleContext } from '@/components/pane-shell/pane-visibility'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { $approvalModes } from '@/store/approval-mode'
 import { $repoStatusByCwd } from '@/store/coding-status'
@@ -55,6 +56,40 @@ vi.mock('@/store/projects', async importOriginal => {
   }
 })
 
+// The status probe is the only writer that can overwrite the seeded
+// $repoStatusByCwd fixture: mount-time registration schedules a refresh, and
+// with no desktop bridge in jsdom that refresh wipes every seeded entry
+// (the Git section unmounts mid-test). Probe with the seeded status instead.
+const seededRepoStatus = vi.hoisted(() => ({
+  repoStatus: {
+    added: 12,
+    ahead: 0,
+    behind: 0,
+    branch: 'bb/hitbox',
+    changed: 1,
+    conflicted: 0,
+    defaultBranch: 'main',
+    detached: false,
+    files: [],
+    removed: 3,
+    staged: 0,
+    unstaged: 1,
+    untracked: 0
+  }
+}))
+
+vi.mock('@/lib/desktop-git', async importOriginal => {
+  const actual = await importOriginal<Record<string, unknown>>()
+
+  return {
+    ...actual,
+    desktopGit: () => ({
+      repoStatus: async () => seededRepoStatus.repoStatus,
+      worktreeList: async () => []
+    })
+  }
+})
+
 function sampleModel(): ChatBarState['model'] {
   return {
     canSwitch: true,
@@ -69,6 +104,34 @@ function sampleModel(): ChatBarState['model'] {
 }
 
 function Harness({
+  compactControls,
+  cwd,
+  model,
+  onChangeCwd,
+  profile,
+  visible = true
+}: {
+  compactControls: boolean
+  cwd?: string
+  model?: ChatBarState['model']
+  onChangeCwd?: (cwd: string, sessionId?: string) => Promise<void>
+  profile?: string
+  visible?: boolean
+}) {
+  return (
+    <PaneVisibleContext.Provider value={visible}>
+      <HarnessBody
+        compactControls={compactControls}
+        cwd={cwd}
+        model={model}
+        onChangeCwd={onChangeCwd}
+        profile={profile}
+      />
+    </PaneVisibleContext.Provider>
+  )
+}
+
+function HarnessBody({
   compactControls,
   cwd = '/home/user/hermes-desktop',
   model = sampleModel(),
@@ -299,6 +362,22 @@ describe('ComposerCompactControlsSheet (HADESK-369)', () => {
     expect(screen.queryByRole('dialog', { name: 'Session controls' })).toBeNull()
   })
 
+  it('closes the sheet when its keep-alive pane hides and does not reopen from the hidden trigger', async () => {
+    const { rerender } = render(<Harness compactControls />)
+
+    fireEvent.click(screen.getByTestId('composer-compact-controls-trigger'))
+    await screen.findByRole('dialog', { name: 'Session controls' })
+
+    rerender(<Harness compactControls visible={false} />)
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Session controls' })).toBeNull())
+
+    // The control is still mounted in the keep-alive pane; its open state,
+    // though, is gated on visibility, so a press cannot summon the sheet over
+    // the tab that actually came forward.
+    fireEvent.click(screen.getByTestId('composer-compact-controls-trigger'))
+    expect(screen.queryByRole('dialog', { name: 'Session controls' })).toBeNull()
+  })
+
   it('returns focus to the control that opened the sheet when it was not opened mid-typing', async () => {
     render(<Harness compactControls />)
 
@@ -376,7 +455,7 @@ describe('ComposerCompactControlsSheet (HADESK-369)', () => {
     fireEvent.pointerDown(within(sheet).getByRole('button', { name: 'New branch' }), { button: 0, ctrlKey: false })
     fireEvent.click(await screen.findByRole('menuitem', { name: 'New branch from bb/hitbox' }))
 
-    expect($worktreeDialog.get()).toMatchObject({ base: 'bb/hitbox', repoPath: '/home/user/hermes-desktop' })
+    await waitFor(() => expect($worktreeDialog.get()).toMatchObject({ base: 'bb/hitbox', repoPath: '/home/user/hermes-desktop' }))
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Session controls' })).toBeNull())
   })
 })

@@ -1174,6 +1174,9 @@ export const deOverrides = {
       backdropDesc: 'Das zarte Statuenbild hinter der Konversation.',
       edgeHoverRevealTitle: 'Versteckte Seitenleisten beim Hover am Rand einblenden',
       edgeHoverRevealDesc: 'Beim Zeigen auf einen Fensterrand gleitet eine ausgeblendete Seitenleiste oder Dateien-Leiste ein. Ausgeschaltet bleiben sie zu, bis du die Schaltfläche oder Tastenkombination verwendest.',
+      composerAutopredictTitle: 'Automatische Vorschläge im Eingabefeld',
+      composerAutopredictDesc:
+        'Beim Tippen Ergänzungen aus früheren Prompts und Vorschläge für die nächste Nachricht als blassen Text anzeigen.',
       userBubbleTitle: 'Nachrichten-Blase',
       userBubbleDesc:
         'Wie durchsichtig Ihre eigenen Nachrichten sind. Bei 0 deckend; bei 100 bleibt nur die Kontur übrig.',
@@ -1708,6 +1711,10 @@ export const deOverrides = {
       autosaveFailed: 'Autospeichern fehlgeschlagen',
       imported: 'Konfiguration importiert',
       invalidJson: 'Ungültige Konfigurations-JSON',
+      importMustBeObject: 'Die Konfigurationsdatei muss ein JSON-Objekt sein',
+      importConfirmTitle: 'Diese Konfiguration importieren?',
+      importConfirmBody:
+        'Die importierten Schlüssel werden auf die gespeicherten Einstellungen dieses Profils angewendet. Felder, die in der Datei fehlen, bleiben unverändert.',
       toolsetsWipeConfirm:
         'Alle aktivierten Toolsets entfernen? Das deaktiviert Speicher, Terminal, Websuche, Delegation und die meisten anderen Tools, bis Sie sie wieder aktivieren.',
       keepAwakeTitle: 'Computer wach halten',
@@ -2497,9 +2504,30 @@ export const deOverrides = {
       clearDirFailed: 'Standardordner konnte nicht geleert werden'
     },
     backup: {
-      restoreUnknown:
-        'Es ist unklar, ob die Wiederherstellung abgeschlossen ist. Der Agent bleibt reserviert. „Erneut prüfen“ ruft nur den Status ab und startet die Wiederherstellung nicht neu.',
       sourceChanged: 'Die Quelladresse hat sich geändert oder konnte nicht geprüft werden. Beginne von vorn, um die Quelle vor der Übertragung zu bestätigen.',
+      allowAccessTitle: 'Zugriff auf deine Hermes-Cloud-Maschinen erlauben',
+      allowAccessHelp: 'Du bist bei Nous Portal angemeldet. Erlaube diesem Hermes einmal, deine Hermes-Cloud-Maschinen zu öffnen, dann erscheinen sie hier.',
+      allowAccess: 'Zugriff auf deine Hermes-Cloud-Maschinen erlauben',
+      machinesNotListed: 'Deine Cloud-Maschinen konnten noch nicht aufgelistet werden.',
+      newAgentTitle: 'Neue Cloud-Maschine',
+      pitchTitle: 'Warum zu Hermes Cloud wechseln?',
+      pitchPoints: [
+        'Immer an: Deine Agenten arbeiten, antworten und führen Routinen aus, auch wenn dieser Computer schläft oder aus ist.',
+        'Nahtlos in der Mobile-App: Chatte mit denselben Agenten samt Verlauf auf deinem Handy.',
+        'Überall dieselben Agenten: Desktop, Web und Mobil sprechen mit einem Ort.',
+        'Dein Computer bleibt, wie er ist: Das kopiert deine Agenten, es nimmt sie nicht weg.'
+      ],
+      agentsTitle: 'Zu kopierende Agenten',
+      collision: (cloud, name) => `${cloud} hat bereits einen Agenten namens ${name}. Wähle einen neuen Namen für diesen.`,
+      invalidName: 'Verwende Kleinbuchstaben, Ziffern, - und _ (nicht „default“).',
+      duplicateName: 'Ein anderer Agent hier bekommt bereits diesen Namen.',
+      renameLabel: agent => `Neuer Name für ${agent}`,
+      copyAgents: (count, cloud) => `${count} ${count === 1 ? 'Agenten' : 'Agenten'} nach ${cloud} kopieren`,
+      doneAgents: (count, cloud) =>
+        `${count} ${count === 1 ? 'Agent ist' : 'Agenten sind'} jetzt auf ${cloud}, neben den bereits vorhandenen.`,
+      signInsAgain: (providers, cloud) =>
+        `Melde dich auf ${cloud} erneut bei ${providers} an: Anmeldungen verlassen diesen Computer nie.`,
+      notAdded: (name, error) => `Nicht hinzugefügt: ${name}. ${error}`,
       unavailableHere:
         'Für diesen Agenten nicht verfügbar: Seine Einstellungen liegen in einer Remote-Konfiguration statt in einer Einstellungsdatei auf seinem Rechner, und Sicherung und Übertragung kopieren diese Datei.'
     },
@@ -2737,6 +2765,8 @@ export const deOverrides = {
       loadFailed: 'Agent-Plugins konnten nicht geladen werden',
       toggleFailed: name => `${name} konnte nicht umgeschaltet werden`,
       restartRequired: 'Neustart erforderlich',
+      folderIdWarning: (id: string, folder: string) =>
+        `Der Ordner „${folder}“ exportiert die ID „${id}“. Die Ein/Aus-Einstellung gilt für den Ordner.`,
       restartRequiredTip: 'Starten Sie Hermes neu, damit dieses Plugin wirksam wird.',
       restartRequiredToast: (name: string) => `${name} ist aktiviert. Starten Sie Hermes neu, damit es wirksam wird.`,
       restartRequiredBanner: (count: number, names: string) =>
@@ -3966,6 +3996,7 @@ export const deOverrides = {
     searchPlaceholder: 'Sessions durchsuchen…',
     clearSearch: 'Suche löschen',
     noMatch: query => `Keine Sessions passen zu “${query}”.`,
+    searchFailed: 'Die Suche ist gerade nicht verfügbar. Versuche es gleich noch einmal.',
     results: 'Ergebnisse',
     pinned: 'Angepinnt',
     resizePinned: 'Größe von Angepinnt ändern (Doppelklick zum Zurücksetzen)',
@@ -3977,6 +4008,7 @@ export const deOverrides = {
     review: 'Review',
     logs: 'Logs',
     cronJobs: 'Cron-Jobs',
+    workflows: 'Workflows',
     groupAriaGrouped: 'Sessions als einzelne Liste anzeigen',
     groupAriaUngrouped: 'Sessions nach Workspace gruppieren',
     showProjects: 'Projekte anzeigen',
@@ -4913,7 +4945,6 @@ export const deOverrides = {
   modelVisibility: {
     title: 'Modelle',
     search: 'Modelle suchen',
-    noAuthenticatedProviders: 'Keine authentifizierten Anbieter.',
     addProvider: 'Anbieter hinzufügen…',
     addCustomModel: 'Eigenes Modell hinzufügen',
     removeCustomModel: 'Eigenes Modell entfernen',
@@ -5182,6 +5213,7 @@ export const deOverrides = {
     terminalGatewayUnresolvedBody: 'Desktop konnte seine gespeicherten Gateways nicht laden, daher kann dieses Terminal noch nicht öffnen. Es öffnet sich, sobald sie geladen sind.',
     terminalDisconnectedBody:
       'Terminal getrennt. Drücke Enter, um eine neue Shell zu starten; der Verlauf bleibt erhalten.',
+    terminalExitedBody: (status: string) => `Shell beendet (${status}). Drücke Enter, um eine neue Shell zu starten; der Verlauf bleibt erhalten.`,
     addToChat: 'Zum Chat hinzufügen'
   },
   preview: {
@@ -5376,6 +5408,11 @@ export const deOverrides = {
       moreActions: 'Weitere Aktionen',
       branchNewChat: 'In neuem Chat abzweigen',
       react: 'Reagieren',
+      reply: 'Antworten',
+      replyingTo: author => `Antwort an ${author}`,
+      replyTargetUser: 'Du',
+      replyTargetAgent: 'Hermes',
+      cancelReply: 'Antwort abbrechen',
       dismissError: 'Fehler schließen',
       responseContinuing: 'Wird fortgesetzt…',
       responseStopped: 'Antwort gestoppt',
@@ -5961,6 +5998,8 @@ export const deOverrides = {
       'Noch kein verbundenes Backend beansprucht diesen älteren Chat, also wurde er als schreibgeschütztes Transkript geöffnet. Seine Historie ist intakt; Senden ist deaktiviert, bis ein Backend ihn beansprucht.',
     readOnlyTranscriptSendBlocked:
       'Dieser Chat ist als schreibgeschütztes Transkript geöffnet — Senden ist deaktiviert.',
+    machineUnreachable: machine => (machine ? `${machine} ist nicht erreichbar` : 'Rechner nicht erreichbar'),
+    sessionReconnectFailed: 'Diese Session konnte nicht neu verbunden werden',
     resumeStrandedTitle: 'Diese Session konnte nicht geladen werden',
     resumeStrandedBody:
       'Die Verbindung zu dieser Session ist fehlgeschlagen, und automatische Wiederholungen wurden eingestellt. Prüfen Sie, ob das Gateway läuft, und versuchen Sie es erneut.',

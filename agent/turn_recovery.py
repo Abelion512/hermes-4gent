@@ -30,15 +30,16 @@ from agent.message_sanitization import (
     _looks_like_corrupt_image_rejection, _looks_like_image_content_rejection, _messages_carry_images,
     _sanitize_messages_non_ascii,
     _sanitize_messages_surrogates, _sanitize_structure_non_ascii, _sanitize_structure_surrogates,
-    _strip_images_from_messages, _strip_non_ascii, close_interrupted_tool_sequence, record_reasoning_field_rejection,
+    _strip_images_from_messages, _strip_non_ascii, record_reasoning_field_rejection,
 )
 from agent.thinking_timeout_guidance import build_thinking_timeout_guidance, is_thinking_timeout
 from agent.vision_message_prep import _provider_model_key
 from agent.turn_failure_copy import (
-    _NONRETRYABLE_LABELS, _REASON_EXTRA_LINES, CONTENT_POLICY_NEXT_STEPS, content_policy_copy, exhausted_copy, limit_reset_copy, nonretryable_copy,
-    provider_label_for, site_copy, stamp_failure,
+    _NONRETRYABLE_LABELS, _REASON_EXTRA_LINES, CONTENT_POLICY_NEXT_STEPS, content_policy_copy, exhausted_copy, nonretryable_copy,
+    provider_label_for, site_copy, stamp_failure, stamp_limit_reset,
 )
 from agent.route_verdicts import route_visit
+from agent.turn_interrupt_exit import end_turn_on_compression_interrupt, is_interrupt_requested, restart_after_compression
 from agent.turn_retry_state import TurnRetryState
 from agent.turn_recovery_codex import (
     _codex_soft_failure_error, _is_codex_token_expired, _is_xai_bad_credentials_403, _recover_stale_codex_reasoning,
@@ -849,34 +850,6 @@ def _with_delivered_partial(final_response: str, error_summary: str, delivered: 
     return f"{_delivered}\n\n{final_response}", True
 
 
-def limit_reset_epoch(agent: Any, api_error: Exception) -> Optional[float]:
-    """Epoch seconds when the provider says its limit lifts (Retry-After header, ``resets_at`` /
-    ``retry_after`` body fields, "try again in N" text) — the same datum the backoff honours."""
-    from agent.credential_pool import _parse_absolute_timestamp
-
-    try:
-        return _parse_absolute_timestamp(agent._extract_api_error_context(api_error).get("reset_at"))
-    except Exception:  # advisory only — never break the error path
-        return None
-
-
-# Responses for other failures can still carry rate-limit headers; a reset time only explains a limit.
-_LIMIT_REASONS = frozenset({FailoverReason.rate_limit, FailoverReason.upstream_rate_limit, FailoverReason.billing})
-
-
-def _stamp_limit_reset(result: dict[str, Any], agent: Any, api_error: Exception, classified: Any) -> None:
-    """``failure_resets_at`` for structured clients (Desktop card: "Limit resets at HH:mm") and the
-    same sentence appended to the chat text every plain surface (CLI/TUI/gateway) renders (#98852)."""
-    if classified.reason not in _LIMIT_REASONS:
-        return
-    resets_at = limit_reset_epoch(agent, api_error)
-    if resets_at is None:
-        return
-    result["failure_resets_at"] = resets_at
-    if line := limit_reset_copy(resets_at):
-        result["final_response"] = f"{result['final_response']}\n\n{line}"
-
-
 def _print_nonretryable_auth_guidance(
     agent: Any, classified: Any, *, status_code: Optional[int], provider: Any, base_url: Any, model: Any,
     api_error: Any = None,
@@ -1186,7 +1159,7 @@ def nonretryable_client_error_result(
     })
     if _keep_partial:
         result["partial"] = True
-    _stamp_limit_reset(result, agent, api_error, classified)
+    stamp_limit_reset(result, agent, api_error, classified)
     if _welcome_hint and (_kind := _welcome_surface_kind(classified)):
         # The card form: the desktop renders the sign-in as a button, so no "To sign in" tail.
         _stamp_free_tier(result, _kind,
@@ -1338,7 +1311,7 @@ def max_retries_exhausted_result(
         result["partial"] = True
     # A used-up free allowance is several limits at once: the soonest reset is no promise.
     if _free_tier_kind != "rate_limited":
-        _stamp_limit_reset(result, agent, api_error, classified)
+        stamp_limit_reset(result, agent, api_error, classified)
     if _free_tier_kind:
         _stamp_free_tier(result, _free_tier_kind, (
             _welcome_tier_guidance(classified, model=model, in_chat=True, door=False)
@@ -1407,67 +1380,6 @@ def log_api_error_attempt(
             f"      Did you mean '{_suggestion}'?  Re-pick it with /model.",
         )
     return error_type, error_msg, _provider, _base, _model
-
-
-def abort_turn_on_interrupt(
-    agent: Any, messages: list[dict[str, Any]], conversation_history: Any, api_call_count: int, *,
-    abort_message: str, interrupt_text: str,
-) -> dict[str, Any]:
-    """Announce ``abort_message``, close any open tool sequence with ``interrupt_text``,
-    persist, clear the interrupt and return the ``interrupted`` result dict (with a leftover
-    ``pending_steer`` unless the interrupt is the user's own Stop)."""
-    _vlines(agent, f"⚡ {abort_message}")
-    # Empty-response recovery can leave a synthetic assistant+nudge pair after an
-    # already-executed tool result. Strip only that request-local scaffold before
-    # closing, so this exit owner can persist its specific interrupt reason.
-    agent._drop_trailing_empty_response_scaffolding(messages)
-    close_interrupted_tool_sequence(messages, interrupt_text, stopped=True)
-    agent._persist_session(messages, conversation_history)
-    result = {
-        "final_response": interrupt_text, "messages": messages, "api_calls": api_call_count,
-        "completed": False, "interrupted": True,
-    }
-    # Only the user's own Stop drops a pending steer (hard-cancel semantics). Any other interrupt
-    # (an incoming message, a watchdog) ends the turn the way the finalizer does: a ticketless
-    # steer is handed back as the next user turn and a ticketed transfer stays buffered for its
-    # owner to withdraw. This exit never reaches the finalizer, so the hand-back happens here.
-    from agent.interrupt_control import settle_turn_end_steer
-    _leftover_steer = settle_turn_end_steer(agent).leftover
-    if _leftover_steer:
-        result["pending_steer"] = _leftover_steer
-    return result
-
-
-def interruptible_backoff_sleep(
-    agent: Any, wait_time: float, _retry: Optional[TurnRetryState], *,
-    messages: list[dict[str, Any]], conversation_history: Any, api_call_count: int,
-    abort_message: str, interrupt_text: str, activity_label: str,
-) -> Optional[dict[str, Any]]:
-    """Sleep ``wait_time`` in 200 ms slices so interrupts are honoured promptly, touching
-    activity every ~30 s so the gateway's inactivity monitor knows we are alive.
-
-    On interrupt with ``_retry`` given and a redirect pending: preserve the redirect, arm
-    ``_retry.restart_with_redirected_messages`` and return ``None`` (caller rebuilds the
-    turn). Otherwise return the ``interrupted`` result dict. ``None`` when the wait completed."""
-    sleep_end = time.time() + wait_time
-    _touch_counter = 0
-    while time.time() < sleep_end:
-        if agent._interrupt_requested:
-            if _retry is not None and agent.clear_interrupt(preserve_redirect=True):
-                _retry.restart_with_redirected_messages = True
-                return None
-            return abort_turn_on_interrupt(
-                agent, messages, conversation_history, api_call_count,
-                abort_message=abort_message, interrupt_text=interrupt_text,
-            )
-        time.sleep(0.2)
-        _touch_counter += 1
-        if _touch_counter % 150 == 0:  # 150 × 0.2s = 30s
-            agent._touch_activity(f"{activity_label}, {int(sleep_end - time.time())}s remaining")
-    # A long wait can outlive a short-lived credential (the free tier's JWT lives 15 minutes), and
-    # the per-iteration pre-expiry adoption does not run between retries.
-    agent._adopt_nous_key_before_expiry()
-    return None
 
 
 _ZAI_POLICY_NOTES = {
@@ -1776,6 +1688,7 @@ def activate_codex_app_server_fallback(agent: Any, result: dict[str, Any]) -> bo
         _eager_fallback_status(classified, classified.reason == FailoverReason.upstream_rate_limit, False))
     from agent.fallback_notice import record_fallback_trigger
     record_fallback_trigger(agent, classified.reason, str(error))
+    agent._auto_rotate_last_classified = classified
     if not agent._try_activate_fallback(reason=classified.reason):
         return False
     # The status above is dropped once the fallback answers: log the trigger (#152101).
@@ -1907,20 +1820,29 @@ def route_classified_error(
                 # from the engine's overflow guard (upstream PR #77169 review).
                 messages, system_message,
                 approx_tokens=estimate_request_tokens_rough(api_messages, tools=agent.tools or None),
-                task_id=effective_task_id, trigger="overflow", overflow_reason=classified.reason.value,
+                task_id=effective_task_id, bypass_cooldown=True, trigger="overflow",
+                overflow_reason=classified.reason.value,
             )
             conversation_history = conversation_history_after_compression(agent, messages, conversation_history)
+            if is_interrupt_requested(agent):
+                stopped = end_turn_on_compression_interrupt(
+                    agent, _retry, messages=messages, conversation_history=conversation_history,
+                    api_call_count=api_call_count,
+                )
+                return _verdict("break") if stopped is None else _verdict("return", stopped)
             if len(messages) < original_len or old_ctx > _LONG_CONTEXT_TIER_CAP:
                 agent._buffer_diagnostic_status(
                     COMPRESSION_RETRY_CONTEXT_REDUCED_STATUS_TEMPLATE.format(
                         new_ctx=_LONG_CONTEXT_TIER_CAP, old_ctx=old_ctx
                     )
                 )
-                time.sleep(2)
+                if (stopped := restart_after_compression(
+                    agent, _retry, messages=messages, conversation_history=conversation_history, api_call_count=api_call_count,
+                )) is not None:
+                    return _verdict("return", stopped)
                 # Provider proved the request doesn't fit the reduced window; row count
                 # isn't proof the rebuilt one does. Recheck before the next call.
                 _provider_overflow_recovery_pending = True
-                _retry.restart_with_compressed_messages = True
                 return _verdict("break")
         # Compression exhausted or didn't help: fall through to normal error handling.
 
@@ -1961,6 +1883,7 @@ def route_classified_error(
         if not pool_may_recover:
             agent._buffer_diagnostic_status(_eager_fallback_status(classified, _is_upstream, _is_transport_failure))
             reset_at = error_context.get("reset_at") if isinstance(error_context, dict) else None
+            agent._auto_rotate_last_classified = classified
             if agent._try_activate_fallback(reason=classified.reason, reset_at=reset_at):
                 return _fallback_break()
 
@@ -1978,6 +1901,7 @@ def route_classified_error(
             "🔐 Authentication failed and could not be refreshed — "
             "switching to fallback provider..."
         )
+        agent._auto_rotate_last_classified = classified
         if agent._try_activate_fallback(reason=classified.reason):
             return _fallback_break()
 

@@ -50,6 +50,7 @@ from typing import Any
 
 from hermes_cli.plugins import get_bundled_plugins_dir
 from providers.base import ProviderProfile
+from providers.model import ApiEndpoint, ExternalProcess, ModelProvider
 
 logger = logging.getLogger(__name__)
 
@@ -199,7 +200,7 @@ def bundled_profile(name: str) -> ProviderProfile | None:
     if (_discovering and _discovery_thread != threading.get_ident()
             and not _DISCOVERY_DONE.wait(_DISCOVERY_WAIT_S)):
         logger.warning("Provider discovery still running after %.0fs; %s resolved without waiting for it",
-                       _DISCOVERY_WAIT_S, name)
+                       _DISCOVERY_WAIT_S, " ".join(name.split()))
     return _BUNDLED.get(name)
 
 

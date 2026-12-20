@@ -1422,6 +1422,10 @@ def _notify_context_engine_turn_complete(
     """Notify the active context engine that a user turn has finished (fail-open; the engine
     gets a copy so it cannot mutate the persisted transcript)."""
     engine = getattr(agent, "context_compressor", None)
+    from agent.context_engine.host import observe_turn
+    observe_turn(engine, messages, usage, turn_id=meta.get("turn_id"), task_id=meta.get("task_id"),
+                 api_call_count=meta.get("api_call_count", 0), interrupted=meta.get("interrupted", False),
+                 failed=meta.get("failed", False), turn_exit_reason=meta.get("turn_exit_reason"))
     if not _engine_overrides_hook(engine, "on_turn_complete"):
         return
     try:
@@ -1532,6 +1536,7 @@ class _LoopState:
     finish_reason: str = "stop"
     response: Any = None  # None when every retry failed
     api_kwargs: Any = None  # None until built; read by the except handlers
+    text_tool_mode: bool | None = None
     api_request_id: Any = None
     _original_api_kwargs: Any = None
     _llm_middleware_trace: Any = None

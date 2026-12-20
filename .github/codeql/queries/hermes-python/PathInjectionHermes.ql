@@ -64,9 +64,93 @@ class AcceptedFileManagerSource extends DataFlow::ParameterNode {
   }
 }
 
+/**
+ * ACCEPTED BY DESIGN, not sanitized. `read_python_declaration`
+ * (`pm/plugin_declarations.py`) reads the fixed-name leaves `plugin.json`
+ * and `pyproject.toml` under a caller-supplied plugin directory. Every
+ * production caller passes a directory from local, already-trusted sources:
+ * Hermes-home plugin discovery, plugin-root listings, staged installs under
+ * the dependency home, or an explicit local CLI install/validate path. No
+ * caller derives this directory from unauthenticated input, and the plugin
+ * in it is imported or executed after install consent in most flows, so
+ * reading its declaration first adds no privilege. The function also
+ * refuses a leaf symlink whose resolved target escapes the resolved
+ * directory. Named by function and parameter on purpose: a new caller
+ * feeding this from a remote source must not inherit this acceptance.
+ */
+class AcceptedPluginDeclarationSource extends DataFlow::ParameterNode {
+  AcceptedPluginDeclarationSource() {
+    exists(Function f |
+      f.getName() = "read_python_declaration" and
+      f.getLocation().getFile().getRelativePath() = "pm/plugin_declarations.py" and
+      this.getParameter() = f.getArgByName("plugin_dir")
+    )
+  }
+}
+
+/**
+ * `plugin_dir.resolve()` in `read_python_declaration` sanitizes for this
+ * query. Every leaf that function stats or reads is resolved through
+ * `contained()`, which returns a path only when it lands inside this root,
+ * so taint from the parameter does not flow past this call.
+ *
+ * Bound to that one call: the receiver must be the `plugin_dir` parameter.
+ * Any other `.resolve()` in the file — `_canonical_core_root` resolving a
+ * caller-supplied `project_root`, for instance — is not a containment
+ * proof and must keep alerting.
+ */
+class PluginDeclarationResolveSanitizer extends PathInjection::Sanitizer, DataFlow::CallCfgNode {
+  PluginDeclarationResolveSanitizer() {
+    this.getFunction().(DataFlow::AttrRef).getAttributeName() = "resolve" and
+    this.getLocation().getFile().getRelativePath() = "pm/plugin_declarations.py" and
+    exists(DataFlow::Node receiver |
+      receiver = this.getFunction().(DataFlow::AttrRef).getObject() and
+      receiver.asExpr().(Name).getId() = "plugin_dir"
+    )
+  }
+}
+
+/**
+ * `init_file.resolve()` in `_same_file` (`plugins/plugin_loader.py`) is only
+ * compared for equality with `Path(mod.__file__).resolve()` to tell whether a
+ * cached module came from this plugin's file. The resolved path is never
+ * opened, read, written or listed, so the call cannot carry a caller-supplied
+ * path to a filesystem access. Bound to that one call: the receiver must be
+ * the `init_file` parameter of `_same_file`; the other `resolve()` calls in
+ * the file keep alerting.
+ */
+class PluginLoaderSameFileResolveSanitizer extends PathInjection::Sanitizer, DataFlow::CallCfgNode {
+  PluginLoaderSameFileResolveSanitizer() {
+    this.getFunction().(DataFlow::AttrRef).getAttributeName() = "resolve" and
+    this.getLocation().getFile().getRelativePath() = "plugins/plugin_loader.py" and
+    this.getScope().getName() = "_same_file" and
+    exists(DataFlow::Node receiver |
+      receiver = this.getFunction().(DataFlow::AttrRef).getObject() and
+      receiver.asExpr().(Name).getId() = "init_file"
+    )
+  }
+}
+
 from PathInjectionFlow::PathNode source, PathInjectionFlow::PathNode sink
 where
   PathInjectionFlow::flowPath(source, sink) and
-  not source.getNode() instanceof AcceptedFileManagerSource
+  not source.getNode() instanceof AcceptedFileManagerSource and
+  not source.getNode() instanceof AcceptedPluginDeclarationSource and
+  not exists(DataFlow::CallCfgNode san |
+    san instanceof PluginDeclarationResolveSanitizer and
+    (
+      sink.getNode() = san or
+      sink.getNode() = san.getFunction() or
+      sink.getNode() = san.getFunction().(DataFlow::AttrRef).getObject()
+    )
+  ) and
+  not exists(DataFlow::CallCfgNode san |
+    san instanceof PluginLoaderSameFileResolveSanitizer and
+    (
+      sink.getNode() = san or
+      sink.getNode() = san.getFunction() or
+      sink.getNode() = san.getFunction().(DataFlow::AttrRef).getObject()
+    )
+  )
 select sink.getNode(), source, sink, "This path depends on a $@.", source.getNode(),
   "user-provided value"

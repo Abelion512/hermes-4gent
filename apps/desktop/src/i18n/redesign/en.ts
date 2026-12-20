@@ -90,6 +90,7 @@ export const enRedesign: RedesignOverlay = {
   boot: {
     steps: {
       connectingGateway: 'Connecting to the machine',
+      waitingForGateway: attempt => `Still waiting for the machine… (attempt ${attempt})`,
       loadingSessions: 'Loading recent chats'
     },
     failure: {
@@ -209,6 +210,10 @@ export const enRedesign: RedesignOverlay = {
     }
   },
   settings: {
+    config: {
+      importConfirmBody:
+        "The imported keys are applied over this agent's saved settings. Fields missing from the file are left unchanged."
+    },
     subpages: {
       gatewayConnection: 'Primary machine'
     },
@@ -223,13 +228,18 @@ export const enRedesign: RedesignOverlay = {
       }
     },
     backup: {
+      pitchPoints: [
+        'Always on: your agents keep working, answering and running routines when this computer is asleep or off.',
+        'Seamless on the mobile app: chat with the same agents, history included, from your phone.',
+        'Same agents everywhere: Desktop, web and mobile all talk to one place.',
+        "Your computer stays as it is: this copies your agents, it doesn't move them away."
+      ],
+      botNote: agent =>
+        `Messaging bots (Telegram, Discord…) arrive switched off on ${agent} and routines arrive paused, so this computer keeps answering. Sign-ins stay here: sign in again there.`,
       backupHelp:
         'One file with everything: every agent, settings, memory, skills, routines, chat history and keys. Keep it private.',
-      replaces: ['Memory', 'Persona', 'Skills', 'Conversations', 'Routines', 'Settings', 'API keys and logins'],
-      gatewayDown: agent =>
-        `The files arrived, but ${agent} did not start again, so its bots and routines are not running. Restart it from the Hermes Cloud portal, or run \`hermes gateway start\` on it.`,
       routinesPaused: (count, agent) =>
-        `${count} ${count === 1 ? 'routine' : 'routines'} came over paused on ${agent}, so each still runs only here. When you're ready, move them on the Routines page: pause here, resume there.`
+        `${count} ${count === 1 ? 'routine' : 'routines'} arrived paused on ${agent}, so each still runs only here. When you're ready, move them on the Routines page: pause here, resume there.`
     },
     vault: {
       otpHint:
@@ -968,7 +978,8 @@ export const enRedesign: RedesignOverlay = {
     cwdStagedMessage: 'Restart the desktop backend to apply cwd changes to this active chat.',
     sessionExported: 'Chat exported',
     sessionExportFailed: 'Could not export chat',
-    sessionOpenFailed: "Couldn't open this chat"
+    sessionOpenFailed: "Couldn't open this chat",
+    sessionReconnectFailed: "Couldn't reconnect to this chat"
   },
   tips: {
     items: {

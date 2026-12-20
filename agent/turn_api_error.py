@@ -21,9 +21,10 @@ from agent.route_verdicts import count_failed_route_attempt, route_visit
 from agent.turn_retry_state import RouteAttemptTally
 from agent.turn_overflow import recover_from_overflow
 from agent.turn_failure_copy import _NONRETRYABLE_LABELS
+from agent.turn_interrupt_exit import end_turn_on_interrupt, interruptible_backoff_sleep, is_interrupt_requested
 from agent.turn_recovery import (
-    abort_turn_on_interrupt, compute_error_backoff, free_tier_cooldown_ends_turn,
-    interruptible_backoff_sleep, log_api_error_attempt,
+    compute_error_backoff, free_tier_cooldown_ends_turn,
+    log_api_error_attempt,
     max_retries_exhausted_result, nonretryable_client_error_result, recover_after_classification,
     recover_before_classification, route_classified_error, settle_delivered_partial,
 )
@@ -141,6 +142,15 @@ def handle_api_error(
         classified.retryable, classified.should_compress,
         classified.should_rotate_credential, classified.should_fallback,
     )
+    # Scope-aware learning before any recovery/fallback path reads route state;
+    # best-effort inside the helper (logs once per failure site, never raises).
+    from agent.model_limit_buckets import record_learning_from_error
+    record_learning_from_error(agent, classified)
+    # Turn capability needs for the fallback walk's strict/degraded ordering
+    # (record_learning_from_error already stashed the classified error itself,
+    # which covers every activation site below and in turn_recovery).
+    from agent.auto_rotate_walk import _stash_auto_rotate_needs
+    _stash_auto_rotate_needs(agent, api_messages, approx_tokens)
     # The provider's own words for the switch notice, should this error end in a fallback.
     summarize = getattr(agent, "_summarize_api_error", None)
     from agent.fallback_notice import record_fallback_trigger
@@ -172,17 +182,16 @@ def handle_api_error(
         retryable=bool(classified.retryable),
     )
 
-    if agent._interrupt_requested:
+    if is_interrupt_requested(agent):
         # Preserve a pending redirect: the user is steering, not stopping — rebuild the
         # turn from the correction instead of aborting.
-        if agent.clear_interrupt(preserve_redirect=True):
-            _retry.restart_with_redirected_messages = True
-            return _verdict("break")
-        return _verdict("return", abort_turn_on_interrupt(
-            agent, messages, conversation_history, api_call_count,
+        stopped = end_turn_on_interrupt(
+            agent, _retry, messages=messages, conversation_history=conversation_history,
+            api_call_count=api_call_count,
             abort_message="Interrupt detected during error handling, aborting retries.",
             interrupt_text=f"Operation interrupted: handling API error ({error_type}: {agent._clean_error_message(str(api_error))}).",
-        ))
+        )
+        return _verdict("break") if stopped is None else _verdict("return", stopped)
 
     _ce = route_classified_error(
         agent, api_error, classified, _retry, error_msg=error_msg, error_context=error_context,

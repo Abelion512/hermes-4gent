@@ -164,7 +164,7 @@ def mount_spa(application: FastAPI):
     """
     from hermes_cli.web_server import WEB_DIST, _DASHBOARD_EMBEDDED_CHAT_ENABLED
     from hermes_cli.web_deps import _server
-    from hermes_cli.web_server_surface import policy
+    from hermes_cli.web_server_surface import dashboard_workflows_enabled, policy
     from hermes_cli.web_server_static_assets import (
         NO_STORE_STATIC_FILES, is_static_asset_path, public_font_file,
     )
@@ -215,7 +215,9 @@ def mount_spa(application: FastAPI):
             from gateway.webapp_listener import bundle_stale_reason
             stale = bundle_stale_reason(web_dist())
             if stale:
-                return _bundle_unavailable(request, stale, 503)
+                from gateway.webapp_restart_page import document_refusal
+                return (document_refusal(request.scope, "not_rebuilt")
+                        or JSONResponse({"error": stale}, status_code=503, headers=_NO_STORE))
         chat_js = "true" if _DASHBOARD_EMBEDDED_CHAT_ENABLED else "false"
         gated = bool(getattr(application.state, "auth_required", False))
         # Only a host that records its surface (the gateway's Webapp) names it to the page.
@@ -225,9 +227,10 @@ def mount_spa(application: FastAPI):
         # local account, or a sandbox reaching host loopback, can fetch this page. The
         # gateway-hosted listener (gateway/run_api.py) never publishes it either: local clients
         # use tickets.
+        from hermes_cli.web_server_surface import session_token_for
         withheld = (gated or bool(getattr(_server().app.state, "withhold_session_token", False))
                     or not policy(application.state).html_token)
-        token_js = "" if withheld else f'window.__HERMES_SESSION_TOKEN__="{_server()._SESSION_TOKEN}";'
+        token_js = "" if withheld else f'window.__HERMES_SESSION_TOKEN__="{session_token_for(application.state)}";'
         # Launcher-preselected profile (``--open-profile``): the SPA's fallback scope when the URL
         # omits ``?profile=`` (#73085). ``</`` escaped so a hostile name cannot close the script tag.
         initial_profile_js = json.dumps(str(getattr(application.state, "initial_profile", "") or "")).replace("</", "<\\/")
@@ -242,6 +245,7 @@ def mount_spa(application: FastAPI):
         bootstrap_script = (
             f"<script>{token_js}"
             f"window.__HERMES_DASHBOARD_EMBEDDED_CHAT__={chat_js};"
+            f"window.__HERMES_DASHBOARD_WORKFLOWS__={json.dumps(dashboard_workflows_enabled(application.state))};"
             f'window.__HERMES_BASE_PATH__="{prefix}";'
             f"window.__HERMES_AUTH_REQUIRED__={'true' if gated else 'false'};"
             f"window.__HERMES_INITIAL_PROFILE__={initial_profile_js};"
@@ -317,19 +321,29 @@ def mount_spa(application: FastAPI):
             return JSONResponse({"detail": f"No such API endpoint: /{full_path}"}, status_code=404)
         dist = web_dist()
         file_path = dist / full_path
-        # Prevent path traversal via url-encoded sequences (%2e%2e/)
-        if (
-            full_path
-            and file_path.resolve().is_relative_to(dist.resolve())
-            and file_path.exists()
-            and file_path.is_file()
-        ):
-            index = dist / "index.html"
-            if not policy(application.state).html_token and index.is_file() and file_path.samefile(index):
+        # Prevent path traversal via url-encoded sequences (%2e%2e/): resolve()
+        # collapses `.`/`..`/symlinks, and only paths under dist may be served. The
+        # containment check comes before the entry-document check: a symlink or hardlink
+        # inside dist that points elsewhere must not be served, not even as the index.
+        normalized_path = str(file_path.resolve())
+        if normalized_path.startswith(str(dist.resolve()) + os.sep):
+            def _inspect() -> str:
+                path = Path(normalized_path)
+                if not path.is_file():
+                    return "missing"
+                index = dist / "index.html"
+                if (not policy(application.state).html_token and index.is_file()
+                        and path.samefile(index)):
+                    return "index"
+                return "file"
+
+            verdict = await asyncio.to_thread(_inspect) if full_path else "missing"
+            if verdict == "index":
                 # No spelling of the entry document may bypass bootstrap or policy.
                 return _serve_index(request, prefix)
-            headers = _NO_STORE if full_path in NO_STORE_STATIC_FILES else None
-            return FileResponse(file_path, headers=headers)
+            if verdict == "file":
+                headers = _NO_STORE if full_path in NO_STORE_STATIC_FILES else None
+                return FileResponse(normalized_path, headers=headers)
         if is_static_asset_path(full_path):
             font = public_font_file(dist, WEB_DIST, full_path)
             if font is not None:
@@ -1125,9 +1139,9 @@ class PluginApiWebSocketGate:
     on its websocket routes until restart (#134889).
 
     It refuses before the route's own credential check, which is the disabled plugin's code, so it
-    cannot wait for auth (a gated-mode ticket is single-use: only the route may redeem it). That is
-    no plugin-name oracle: a close before accept reaches the client as the same 403 handshake
-    answer whether the plugin is disabled, unknown, or the credential was refused.
+    cannot wait for auth. That is no plugin-name oracle: a close before accept reaches the client as
+    the same 403 handshake answer whether the plugin is disabled, unknown, or the credential was
+    refused.
 
     A Desktop's native grant is the exception: it names the profile the socket acts for, so it is
     redeemed here, once (:func:`_native_ws_scope`), and consent is checked in that profile. A
@@ -1135,7 +1149,11 @@ class PluginApiWebSocketGate:
 
     First it runs the core sockets' Host/Origin/peer gate (``_ws_request_is_allowed``, 4403), which
     HTTP middleware never applies to an upgrade. Here it covers every plugin socket, whatever form
-    declares it: a router dependency reaches ``@router.websocket`` routes only.
+    declares it: a router dependency reaches ``@router.websocket`` routes only. Behind the sign-in
+    gate it checks the credential too (:meth:`_signed_in_scope`), so a plugin socket that checks
+    nothing itself opens only for a signed-in caller, as its HTTP routes do. A gated-mode ticket is
+    single-use, so it is redeemed there once and the route's own check reads the stamped principal,
+    as for a native grant.
     """
 
     def __init__(self, app) -> None:
@@ -1164,12 +1182,32 @@ class PluginApiWebSocketGate:
                 # single-use subprotocol tickets; URL tokens and query/gateway tickets are forbidden.
                 await send({"type": "websocket.close", "code": 4401, "reason": "auth: plugin_ticket_required"})
                 return
+            if getattr(app_state, "auth_required", False):
+                scope = await self._signed_in_scope(scope, send, ws)
+                if scope is None:
+                    return
         with _native_ws_scope(scope) as admitted, plugin_request_scope(scope):
             if admitted and not await _plugin_api_request_refused(name):
                 if not await refuse_secondary_plugin_socket(scope, receive, send, name):
                     await self.app(scope, receive, send)
                 return
         await send({"type": "websocket.close", "code": status.WS_1008_POLICY_VIOLATION})
+
+    @staticmethod
+    async def _signed_in_scope(scope, send, ws: WebSocket):
+        """Behind the sign-in gate (HTTP middleware, blind to upgrades) the socket's credential is
+        checked here, before any plugin code runs, as the core sockets check theirs; the scope is
+        returned with the principal stamped, or None after closing 4401. A one-use ticket is
+        redeemed here only: the route's own ``_ws_auth_ok`` reads the stamp
+        (``web_session_sockets.gate_admitted_plugin_ws``)."""
+        from hermes_cli.web_server_chat import _ws_auth_reason, _ws_close_reason
+        from hermes_cli.web_session_sockets import GATE_PRINCIPAL
+        reason, _cred = _ws_auth_reason(ws)
+        if reason is not None:
+            await send({"type": "websocket.close", "code": 4401, "reason": _ws_close_reason(f"auth: {reason}")})
+            return None
+        principal = dict(getattr(ws, "_hermes_auth_identity", None) or {})
+        return {**scope, "state": {**(scope.get("state") or {}), GATE_PRINCIPAL: principal}}
 
     async def _handle_plugin_ticket_ws(self, scope, receive, send, ws: WebSocket, name: str) -> None:
         from hermes_cli.web_server_plugin_profiles import refuse_secondary_plugin_socket
@@ -1494,10 +1532,8 @@ def _mount_one_plugin_api(app, plugin: dict[str, Any], enabled_set: set, disable
         mod = import_user_code(api_path, f"hermes_dashboard_plugin_{plugin['name']}")
         if mod is None:
             return False
-        router = getattr(mod, "router", None)
-        if router is None:
-            _log.warning("Plugin %s api file has no 'router' attribute", plugin["name"])
-            return False
+        from hermes_cli.plugin_events import dashboard_router
+        router = dashboard_router(mod, plugin["name"])
         app.include_router(
             router,
             prefix=f"/api/plugins/{plugin['name']}",

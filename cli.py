@@ -1081,6 +1081,8 @@ class HermesCLI(CLIBacktrackMixin, CLIInitMixin, CLITuiRuntimeMixin, CLIProcessN
             api_key_display = label
         elif isinstance(display_key, str) and len(display_key) > 12:
             api_key_display = f"{display_key[:8]}...{display_key[-4:]}"
+        elif not display_key and self.base_url and self._provider_source is None:
+            api_key_display = "—"
         else:
             api_key_display = _t("cli.config.api_key_not_set")
 
@@ -1792,6 +1794,16 @@ def main(
         python cli.py -w                         # Start in isolated git worktree
         python cli.py -w -q "Fix issue #123"     # Single query in worktree
     """
+    # Warm the model-registry cache off-thread: fallback discovery reads it cache-only, so a home
+    # that never opened the model picker would otherwise have no discovered candidates at all.
+    try:
+        from agent.models_dev import warm_models_dev_catalog
+
+        warm_models_dev_catalog()
+    except Exception:
+        # Warm-up is best-effort: startup must never break, and the warm itself is fire-and-forget.
+        logger.debug("model-registry warm-up failed; fallback discovery starts cold", exc_info=True)
+
     # UTF-8 stdio on Windows before any print (Rich box-drawing would UnicodeEncodeError on cp1252).
     with suppress(Exception):
         from hermes_cli.stdio import configure_windows_stdio

@@ -50,6 +50,7 @@ export interface RightSidebarTranslations {
   terminalGatewayTooOldBody: string
   terminalGatewayUnresolvedBody: string
   terminalDisconnectedBody: string
+  terminalExitedBody: (status: string) => string
   terminalDropUploadFailed: (name: string) => string
   terminalDropTooLargeTitle: string
   terminalDropTooLarge: (names: string, limit: string) => string

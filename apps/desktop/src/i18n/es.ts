@@ -1177,6 +1177,9 @@ export const esOverrides = {
       backdropDesc: 'La tenue imagen de la estatua detrás de la conversación.',
       edgeHoverRevealTitle: 'Mostrar barras laterales ocultas al pasar el cursor por el borde',
       edgeHoverRevealDesc: 'Pasar el cursor por el borde de la ventana desliza la barra lateral o el panel de archivos oculto. Desactivado, permanecen cerrados hasta usar el botón o el atajo.',
+      composerAutopredictTitle: 'Sugerencias del compositor',
+      composerAutopredictDesc:
+        'Muestra mientras escribes completados en texto fantasma de prompts anteriores y sugerencias para el próximo mensaje.',
       userBubbleTitle: 'Burbuja de mensaje',
       userBubbleDesc: 'Cuánta transparencia tienen tus propios mensajes. Opaca en 0; en 100 solo queda el contorno.',
       textDirectionTitle: 'Dirección del texto',
@@ -1712,6 +1715,10 @@ export const esOverrides = {
       autosaveFailed: 'Falló el autoguardado',
       imported: 'Configuración importada',
       invalidJson: 'JSON de configuración no válido',
+      importMustBeObject: 'El archivo de configuración debe ser un objeto JSON',
+      importConfirmTitle: '¿Importar esta configuración?',
+      importConfirmBody:
+        'Las claves importadas se aplican sobre la configuración guardada de este perfil. Los campos que no aparecen en el archivo se dejan intactos.',
       toolsetsWipeConfirm:
         '¿Quitar todos los conjuntos de herramientas activados? Esto desactiva la memoria, el terminal, la búsqueda web, la delegación y la mayoría de las demás herramientas hasta que los vuelvas a activar.',
       keepAwakeTitle: 'Mantener el equipo activo',
@@ -2485,9 +2492,30 @@ export const esOverrides = {
       clearDirFailed: 'No se pudo limpiar el directorio predeterminado'
     },
     backup: {
-      restoreUnknown:
-        'No se pudo verificar si la restauración terminó. El agente sigue reservado. «Comprobar de nuevo» consulta el estado sin reiniciar la restauración.',
       sourceChanged: 'La dirección de origen cambió o no se pudo verificar. Vuelve a empezar para confirmar el origen antes de la transferencia.',
+      allowAccessTitle: 'Permitir el acceso a tus máquinas de Hermes Cloud',
+      allowAccessHelp: 'Ya iniciaste sesión en Nous Portal. Permite una vez que este Hermes abra tus máquinas de Hermes Cloud y aparecerán aquí.',
+      allowAccess: 'Permitir el acceso a tus máquinas de Hermes Cloud',
+      machinesNotListed: 'Todavía no se pudieron listar tus máquinas en la nube.',
+      newAgentTitle: 'Nueva máquina en la nube',
+      pitchTitle: '¿Por qué pasar a Hermes Cloud?',
+      pitchPoints: [
+        'Siempre activo: tus agentes siguen trabajando, respondiendo y ejecutando rutinas cuando este equipo está en reposo o apagado.',
+        'Sin fricciones en la app móvil: chatea con los mismos agentes, con su historial, desde tu teléfono.',
+        'Los mismos agentes en todas partes: escritorio, web y móvil hablan con un solo lugar.',
+        'Tu equipo se queda como está: esto copia tus agentes, no se los lleva.'
+      ],
+      agentsTitle: 'Agentes que copiar',
+      collision: (cloud, name) => `${cloud} ya tiene un agente llamado ${name}. Elige un nombre nuevo para este.`,
+      invalidName: 'Usa minúsculas, dígitos, - y _ (no «default»).',
+      duplicateName: 'Otro agente de aquí ya recibe este nombre.',
+      renameLabel: agent => `Nuevo nombre para ${agent}`,
+      copyAgents: (count, cloud) => `Copiar ${count} ${count === 1 ? 'agente' : 'agentes'} a ${cloud}`,
+      doneAgents: (count, cloud) =>
+        `${count} ${count === 1 ? 'agente está' : 'agentes están'} ahora en ${cloud}, junto a los que ya había.`,
+      signInsAgain: (providers, cloud) =>
+        `Vuelve a iniciar sesión en ${cloud} en ${providers}: los inicios de sesión nunca salen de este equipo.`,
+      notAdded: (name, error) => `No se añadió: ${name}. ${error}`,
       unavailableHere:
         'No disponible para este agente: su configuración vive en una configuración remota en lugar de un archivo de ajustes en su máquina, y la copia de seguridad y la transferencia copian ese archivo.'
     },
@@ -2728,6 +2756,8 @@ export const esOverrides = {
       loadFailed: 'No se pudieron cargar los plugins del agente',
       toggleFailed: (name: string) => `No se pudo cambiar ${name}`,
       restartRequired: 'Reinicio necesario',
+      folderIdWarning: (id: string, folder: string) =>
+        `La carpeta «${folder}» exporta el ID «${id}». La activación se guarda por carpeta.`,
       restartRequiredTip: 'Reinicia Hermes para que este plugin surta efecto.',
       restartRequiredToast: (name: string) => `${name} está activado. Reinicia Hermes para que surta efecto.`,
       restartRequiredBanner: (count: number, names: string) =>
@@ -3957,6 +3987,7 @@ export const esOverrides = {
     searchPlaceholder: 'Buscar sesiones…',
     clearSearch: 'Limpiar búsqueda',
     noMatch: query => `Ninguna sesión coincide con “${query}”.`,
+    searchFailed: 'La búsqueda no está disponible ahora. Inténtalo de nuevo en un momento.',
     results: 'Resultados',
     pinned: 'Fijadas',
     resizePinned: 'Redimensionar Fijadas (doble clic para restablecer)',
@@ -3968,6 +3999,7 @@ export const esOverrides = {
     review: 'Revisión',
     logs: 'Registros',
     cronJobs: 'Tareas cron',
+    workflows: 'Flujos de trabajo',
     groupAriaGrouped: 'Mostrar sesiones como una sola lista',
     groupAriaUngrouped: 'Agrupar sesiones por espacio de trabajo',
     showProjects: 'Mostrar proyectos',
@@ -4898,7 +4930,6 @@ export const esOverrides = {
   modelVisibility: {
     title: 'Modelos',
     search: 'Buscar modelos',
-    noAuthenticatedProviders: 'No hay proveedores autenticados.',
     addProvider: 'Añadir proveedor…',
     addCustomModel: 'Añadir modelo personalizado',
     removeCustomModel: 'Quitar modelo personalizado',
@@ -5166,6 +5197,7 @@ export const esOverrides = {
     terminalGatewayUnresolvedBody: 'Desktop no pudo cargar sus gateways guardados, así que esta terminal aún no puede abrirse. Se abrirá en cuanto se carguen.',
     terminalDisconnectedBody:
       'Terminal desconectada. Pulsa Intro para iniciar una nueva shell; el historial se conserva.',
+    terminalExitedBody: (status: string) => `La shell terminó (${status}). Pulsa Intro para iniciar una nueva shell; el historial se conserva.`,
     addToChat: 'Añadir al chat'
   },
   preview: {
@@ -5362,6 +5394,11 @@ export const esOverrides = {
       moreActions: 'Más acciones',
       branchNewChat: 'Ramificar en chat nuevo',
       react: 'Reaccionar',
+      reply: 'Responder',
+      replyingTo: author => `Respondiendo a ${author}`,
+      replyTargetUser: 'Tú',
+      replyTargetAgent: 'Hermes',
+      cancelReply: 'Cancelar respuesta',
       dismissError: 'Descartar error',
       responseContinuing: 'Continuando…',
       responseStopped: 'Respuesta detenida',
@@ -5942,6 +5979,9 @@ export const esOverrides = {
       'Ningún backend conectado reclama todavía este chat antiguo, así que se abrió como transcripción de solo lectura. Su historial está intacto; el envío está desactivado hasta que un backend lo reclame.',
     readOnlyTranscriptSendBlocked:
       'Este chat está abierto como transcripción de solo lectura: el envío está desactivado.',
+    machineUnreachable: machine =>
+      machine ? `No se puede conectar con ${machine}` : 'No se puede conectar con la máquina',
+    sessionReconnectFailed: 'No se pudo reconectar esta sesión',
     resumeStrandedTitle: 'No se pudo cargar esta sesión',
     resumeStrandedBody:
       'No se pudo conectar con esta sesión y se agotaron los reintentos automáticos. Comprueba que el gateway esté en ejecución y vuelve a intentarlo.',

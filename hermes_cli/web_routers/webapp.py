@@ -153,9 +153,10 @@ def _ticket_principal(request: Request) -> tuple[dict, str | None]:
     if not getattr(request.app.state, "auth_required", False):
         from hermes_cli import web_server
         from hermes_cli.web_server_boundary import loopback_browser_token
+        from hermes_cli.web_server_surface import session_token_for
         if web_server._has_valid_session_token(request):
             return dict(SESSION_TOKEN_OWNER), loopback_browser_token(
-                request, web_server._SESSION_TOKEN, web_server._SESSION_HEADER_NAME)
+                request, session_token_for(request.app.state), web_server._SESSION_HEADER_NAME)
     raise HTTPException(status_code=401, detail="Unauthorized")
 
 
@@ -238,7 +239,7 @@ SOCKET_TICKETS: dict[str, tuple[str, bool]] = {
 
 async def _read_bounded_body(request: Request, limit: int) -> bytes:
     """Read *request*'s body up to *limit* bytes, answering 413 before buffering past it."""
-    too_large = f"Batch ticket body exceeds {limit} bytes"
+    too_large = f"Request body exceeds {limit} bytes"
     for raw_length in request.headers.getlist("content-length"):
         try:
             declared = int(raw_length)
@@ -254,6 +255,33 @@ async def _read_bounded_body(request: Request, limit: int) -> bytes:
             raise HTTPException(413, too_large)
         body.extend(part)
     return bytes(body)
+
+
+@router.post("/api/webapp/experiments/evaluate")
+async def evaluate_experiments(request: Request) -> JSONResponse:
+    """Use the local login only on an authenticated native request, never a browser's."""
+    from hermes_cli import experiments, webapp_sign_in
+    from hermes_cli.auth_constants import DEFAULT_NOUS_PORTAL_URL
+
+    native = getattr(request.state, "native_http_principal", None) is not None
+    if not native and not (webapp_sign_in.applies(request) and webapp_sign_in.sign_in_of(request)):
+        raise HTTPException(404, "Not Found")
+    raw = await _read_bounded_body(request, 2048)
+    try:
+        body = json.loads(raw)
+    except (ValueError, RecursionError) as exc:
+        raise HTTPException(400, "Invalid JSON") from exc
+    keys = body.get("experiments") if isinstance(body, dict) and len(body) == 1 else None
+    if not experiments.valid_experiments(keys):
+        raise HTTPException(400, "Invalid experiments")
+
+    if native:
+        variants = await experiments.evaluate_experiments(keys, surface="desktop")
+    else:
+        session = request.state.session
+        token = session.access_token if session.provider == "nous" and session.issuer == DEFAULT_NOUS_PORTAL_URL else None
+        variants = await experiments.evaluate_experiments(keys, surface="webapp", viewer_token=token)
+    return JSONResponse({"variants": variants}, headers={"Cache-Control": "no-store"})
 
 
 async def _batch_socket_names(request: Request, socket: str) -> list[str] | None:
@@ -273,6 +301,22 @@ def _check_socket_surface(request: Request, socket: str) -> bool:
     if not getattr(policy(request.app.state), surface):
         raise HTTPException(404, f"Webapp {socket} tickets are unavailable on this surface")
     return checks_profile
+
+
+def _profile_home_contained(home) -> bool:
+    """Ticket-scope containment for a validated profile home: the resolved path is the
+    default home or directly under the profiles root — or the home is an operator
+    symlink at the profile dir itself whose lexical path stays under that root
+    (a relocated profile home; the lexical path is what gets dialed)."""
+    from hermes_cli.profiles import _get_default_hermes_home, _get_profiles_root
+
+    resolved_home = home.resolve()  # codeql[py/path-injection]
+    if resolved_home == _get_default_hermes_home().resolve() or resolved_home.parent == _get_profiles_root().resolve():
+        return True
+    if not home.is_symlink():  # codeql[py/path-injection] codeql[hermes/py/path-injection]
+        return False
+    lexical_parent = os.path.dirname(os.path.normpath(os.fspath(home)))
+    return lexical_parent == os.path.normpath(os.fspath(_get_profiles_root()))
 
 
 def _ticket_scope(socket: str, checks_profile: bool, profile: str | None, plugin: str | None,
@@ -296,16 +340,29 @@ def _ticket_scope(socket: str, checks_profile: bool, profile: str | None, plugin
     if checks_profile:
         if connection_id is not None:
             raise HTTPException(400, "Connection scope is only valid for relayed plugin tickets")
+        if profile:
+            # Name barrier before any path is built from it; _cron_profile_home re-validates.
+            from hermes_constants import PROFILE_ID_RE
+
+            _raw_name = profile.strip().lower()
+            if _raw_name != "default" and not PROFILE_ID_RE.fullmatch(_raw_name):
+                raise HTTPException(400, "Invalid profile")
         if socket == PLUGIN_SOCKET:
             if profile is not None and not _is_current_profile(profile):
                 _name, home = _cron_profile_home(profile)
-                profile_home = str(home.resolve())
+                # _cron_profile_home already normalized/validated the name and confirmed the
+                # profile exists; the containment check below re-validates the path.
+                if not _profile_home_contained(home):
+                    raise HTTPException(400, "Invalid profile")
+                profile_home = str(home.resolve())  # codeql[py/path-injection] codeql[hermes/py/path-injection]
             else:
                 profile_home = str(get_process_hermes_home().resolve())
         else:
             _name, home = _cron_profile_home(profile)
             if socket == GATEWAY_SOCKET and profile:
-                profile_home = str(home)
+                if not _profile_home_contained(home):
+                    raise HTTPException(400, "Invalid profile")
+                profile_home = str(home)  # codeql[py/path-injection] codeql[hermes/py/path-injection]
     elif socket == RELAY_SOCKET and validated_plugin is not None:
         from hermes_cli.profiles import normalize_profile_name, validate_profile_name
 

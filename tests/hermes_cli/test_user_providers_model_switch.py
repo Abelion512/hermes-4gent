@@ -357,7 +357,7 @@ def test_list_authenticated_providers_dedup_honors_base_url_env_override(monkeyp
     )
     monkeypatch.setattr(
         "agent.models_dev.fetch_models_dev",
-        lambda: {
+        lambda *, allow_network=True: {
             "alibaba": {
                 "name": "Alibaba Cloud (DashScope)",
                 "env": ["DASHSCOPE_API_KEY"],

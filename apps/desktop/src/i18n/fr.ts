@@ -1180,6 +1180,9 @@ export const frOverrides = {
       backdropDesc: "L'image de statue discrète derrière la conversation.",
       edgeHoverRevealTitle: 'Afficher les barres latérales masquées au survol du bord',
       edgeHoverRevealDesc: "Survoler le bord de la fenêtre fait glisser la barre latérale ou le panneau de fichiers masqué. Désactivé, ils restent fermés jusqu'au bouton ou au raccourci.",
+      composerAutopredictTitle: 'Suggestions du champ de saisie',
+      composerAutopredictDesc:
+        "Affiche pendant la saisie des complétions en texte fantôme issues de prompts précédents et des suggestions de prochain message.",
       userBubbleTitle: 'Bulle des messages',
       userBubbleDesc: 'Transparence de vos messages : fond opaque à 0 ; seul le contour reste visible à 100.',
       textDirectionTitle: 'Sens du texte',
@@ -1717,6 +1720,10 @@ export const frOverrides = {
       autosaveFailed: "Échec de l'enregistrement automatique",
       imported: 'Configuration importée',
       invalidJson: 'JSON de configuration invalide',
+      importMustBeObject: 'Le fichier de configuration doit être un objet JSON',
+      importConfirmTitle: 'Importer cette configuration ?',
+      importConfirmBody:
+        'Les clés importées sont appliquées aux réglages enregistrés de ce profil. Les champs absents du fichier restent inchangés.',
       toolsetsWipeConfirm:
         "Retirer tous les ensembles d'outils activés ? Cela désactive la mémoire, le terminal, la recherche web, la délégation et la plupart des autres outils jusqu'à leur réactivation.",
       keepAwakeTitle: "Garder l'ordinateur éveillé",
@@ -2500,9 +2507,30 @@ export const frOverrides = {
       clearDirFailed: 'Impossible de vider le répertoire par défaut'
     },
     backup: {
-      restoreUnknown:
-        'Impossible de savoir si la restauration est terminée. L’agent reste réservé. « Vérifier à nouveau » consulte l’état sans relancer la restauration.',
       sourceChanged: 'L’adresse source a changé ou n’a pas pu être vérifiée. Recommencez pour confirmer la source avant le transfert.',
+      allowAccessTitle: 'Autoriser l’accès à vos machines Hermes Cloud',
+      allowAccessHelp: 'Vous êtes connecté à Nous Portal. Autorisez une fois ce Hermes à ouvrir vos machines Hermes Cloud, et elles apparaîtront ici.',
+      allowAccess: 'Autoriser l’accès à vos machines Hermes Cloud',
+      machinesNotListed: 'Impossible de lister vos machines cloud pour le moment.',
+      newAgentTitle: 'Nouvelle machine cloud',
+      pitchTitle: 'Pourquoi passer à Hermes Cloud ?',
+      pitchPoints: [
+        'Toujours actif : vos agents continuent de travailler, de répondre et d’exécuter leurs routines quand cet ordinateur est en veille ou éteint.',
+        'Fluide dans l’app mobile : discutez avec les mêmes agents, historique compris, depuis votre téléphone.',
+        'Les mêmes agents partout : bureau, web et mobile parlent tous au même endroit.',
+        'Votre ordinateur reste tel quel : cela copie vos agents, sans les lui retirer.'
+      ],
+      agentsTitle: 'Agents à copier',
+      collision: (cloud, name) => `${cloud} a déjà un agent nommé ${name}. Choisissez un nouveau nom pour celui-ci.`,
+      invalidName: 'Utilisez des minuscules, des chiffres, - et _ (pas « default »).',
+      duplicateName: 'Un autre agent d’ici reçoit déjà ce nom.',
+      renameLabel: agent => `Nouveau nom pour ${agent}`,
+      copyAgents: (count, cloud) => `Copier ${count} ${count === 1 ? 'agent' : 'agents'} vers ${cloud}`,
+      doneAgents: (count, cloud) =>
+        `${count} ${count === 1 ? 'agent est' : 'agents sont'} désormais sur ${cloud}, à côté de ceux qui y étaient.`,
+      signInsAgain: (providers, cloud) =>
+        `Reconnectez-vous sur ${cloud} à ${providers} : les connexions ne quittent jamais cet ordinateur.`,
+      notAdded: (name, error) => `Non ajouté : ${name}. ${error}`,
       unavailableHere:
         'Indisponible pour cet agent : ses réglages sont stockés dans une configuration distante plutôt que dans un fichier de réglages sur sa machine, et la sauvegarde comme le transfert copient ce fichier.'
     },
@@ -2745,6 +2773,8 @@ export const frOverrides = {
       loadFailed: "Impossible de charger les plugins de l'agent",
       toggleFailed: name => `Impossible de modifier l'état de ${name}`,
       restartRequired: 'Redémarrage requis',
+      folderIdWarning: (id: string, folder: string) =>
+        `Le dossier « ${folder} » exporte l’identifiant « ${id} ». Le choix d’activation est enregistré par dossier.`,
       restartRequiredTip: 'Redémarrez Hermes pour que ce plugin prenne effet.',
       restartRequiredToast: (name: string) => `${name} est activé. Redémarrez Hermes pour qu’il prenne effet.`,
       restartRequiredBanner: (count: number, names: string) =>
@@ -3973,6 +4003,7 @@ export const frOverrides = {
     searchPlaceholder: 'Rechercher des sessions…',
     clearSearch: 'Effacer la recherche',
     noMatch: query => `Aucune session ne correspond à « ${query} ».`,
+    searchFailed: 'La recherche est indisponible pour le moment. Réessayez dans un instant.',
     results: 'Résultats',
     pinned: 'Épinglées',
     resizePinned: 'Redimensionner les épinglées (double-clic pour réinitialiser)',
@@ -3984,6 +4015,7 @@ export const frOverrides = {
     review: 'Revue',
     logs: 'Journaux',
     cronJobs: 'Tâches cron',
+    workflows: 'Flux de travail',
     groupAriaGrouped: 'Afficher les sessions en une seule liste',
     groupAriaUngrouped: 'Grouper les sessions par espace de travail',
     showProjects: 'Afficher les projets',
@@ -4921,7 +4953,6 @@ export const frOverrides = {
   modelVisibility: {
     title: 'Modèles',
     search: 'Rechercher des modèles',
-    noAuthenticatedProviders: 'Aucun fournisseur authentifié.',
     addProvider: 'Ajouter un fournisseur…',
     addCustomModel: 'Ajouter un modèle personnalisé',
     removeCustomModel: 'Retirer le modèle personnalisé',
@@ -5191,6 +5222,7 @@ export const frOverrides = {
     terminalGatewayUnresolvedBody: 'Desktop n’a pas pu charger ses gateways enregistrées ; ce terminal ne peut pas encore s’ouvrir. Il s’ouvrira dès leur chargement.',
     terminalDisconnectedBody:
       'Terminal déconnecté. Appuyez sur Entrée pour démarrer un nouveau shell ; l’historique est conservé.',
+    terminalExitedBody: (status: string) => `Le shell s’est arrêté (${status}). Appuyez sur Entrée pour démarrer un nouveau shell ; l’historique est conservé.`,
     addToChat: 'Ajouter à la conversation'
   },
   preview: {
@@ -5387,6 +5419,11 @@ export const frOverrides = {
       moreActions: "Plus d'actions",
       branchNewChat: 'Créer une branche dans une nouvelle conversation',
       react: 'Réagir',
+      reply: 'Répondre',
+      replyingTo: author => `En réponse à ${author}`,
+      replyTargetUser: 'Vous',
+      replyTargetAgent: 'Hermes',
+      cancelReply: 'Annuler la réponse',
       dismissError: "Ignorer l'erreur",
       responseContinuing: 'Reprise en cours…',
       responseStopped: 'Réponse interrompue',
@@ -5968,6 +6005,8 @@ export const frOverrides = {
       "Aucun backend connecté ne revendique encore cette ancienne conversation ; elle est donc ouverte comme transcription en lecture seule. Son historique est intact, mais l'envoi reste désactivé jusqu'à ce qu'un backend la prenne en charge.",
     readOnlyTranscriptSendBlocked:
       "Cette conversation est ouverte comme transcription en lecture seule — l'envoi est désactivé.",
+    machineUnreachable: machine => (machine ? `${machine} est injoignable` : 'Machine injoignable'),
+    sessionReconnectFailed: 'Impossible de reconnecter cette session',
     resumeStrandedTitle: 'Impossible de charger cette session',
     resumeStrandedBody:
       "La connexion à cette session a échoué et les nouvelles tentatives automatiques ont été abandonnées. Vérifiez que la Gateway est en cours d'exécution, puis réessayez.",

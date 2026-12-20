@@ -512,7 +512,14 @@ function ZonePageHeader({ belowControls, render }: { belowControls: boolean; ren
       className={cn('flex min-w-0 flex-1 items-stretch overflow-hidden', belowControls && 'absolute inset-x-0 bottom-0 h-7')}
       data-panel-page-header=""
     >
-      <PaneTab active>{render()}</PaneTab>
+      {/* One tab carries every page control (board switcher, pinned
+          board tabs): it fills the row instead of a tab's 12rem cap. A
+          full-row tab must not keep a tab's own no-drag either: in the
+          redesign the header is the window's drag band, and its controls
+          carve themselves out (styles.css), so the empty row still drags. */}
+      <PaneTab active className="max-w-none flex-1 [-webkit-app-region:unset]">
+        {render()}
+      </PaneTab>
     </div>
   )
 }
@@ -1064,6 +1071,7 @@ export function TreeGroup({
                     <PaneTab
                       {...tabKeyboardProps(paneId)}
                       active={isActive}
+                      aria-describedby={chrome.tabDescription ? `${paneId}-tab-description` : undefined}
                       aria-label={title}
                       aria-selected={paneId === activeId}
                       data-pinned-tab={tabPinnedFlag(isPinnedFirst)}
@@ -1148,13 +1156,19 @@ export function TreeGroup({
                       style={tabCursorStyle(isPinnedFirst)}
                     >
                       {chrome.tabLead ? (
-                        <span className="ml-2 -mr-1 flex shrink-0 items-center">
-                          <TabKeyHint groupId={node.id} slot={index + 1}>
-                            {chrome.tabLead()}
-                          </TabKeyHint>
-                        </span>
+                        <TabKeyHint groupId={node.id} slot={index + 1}>
+                          {/* An idle chat's lead renders nothing; `empty:` drops
+                              the spacing wrapper so its margins don't widen the
+                              tab or clip the label sooner. */}
+                          <span className="ml-2 -mr-1 flex shrink-0 items-center empty:hidden">{chrome.tabLead()}</span>
+                        </TabKeyHint>
                       ) : null}
                       <PaneTabLabel>{tabLabel(paneId)}</PaneTabLabel>
+                      {chrome.tabDescription && (
+                        <span className="sr-only" id={`${paneId}-tab-description`}>
+                          {chrome.tabDescription()}
+                        </span>
+                      )}
                     </PaneTab>
                   )
 

@@ -532,7 +532,7 @@ class GatewayProfileReconcileMixin(GatewayPlatformReconcileMixin):
 
     async def _after_profiles_added(self, profile_homes) -> None:
         """Per-profile startup side effects for hot-added profiles: log routing + scoped MCP discovery."""
-        from gateway.run import _enable_multiplex_log_routing, _profile_runtime_scope
+        from gateway.run import _async_profile_runtime_scope, _enable_multiplex_log_routing
         from contextvars import copy_context
         with _log_suppressed(logging.DEBUG, "log routing refresh failed", exc_info=True):
             _enable_multiplex_log_routing(self.config)
@@ -541,8 +541,9 @@ class GatewayProfileReconcileMixin(GatewayPlatformReconcileMixin):
         for profile_name, profile_home in profile_homes:
             try:
                 from tools.mcp.manager import discover_mcp_tools
-                with _profile_runtime_scope(Path(profile_home)), suppress_interactive_oauth():
-                    await loop.run_in_executor(None, copy_context().run, discover_mcp_tools)
+                async with _async_profile_runtime_scope(Path(profile_home)):  # off-loop; leaves it prepared (#152902)
+                    with suppress_interactive_oauth():
+                        await loop.run_in_executor(None, copy_context().run, discover_mcp_tools)
             except Exception:
                 logger.warning("MCP tool discovery failed for profile '%s'", profile_name, exc_info=True)
 
@@ -786,6 +787,18 @@ def profile_scoped_chore(runner, chore):
     """Wrap a zero-arg housekeeping chore that reads the profile's home, config or credentials so it
     runs once per served profile under that profile's scope (see ``_for_each_served_profile``)."""
     return lambda: _for_each_served_profile(runner, lambda _label: chore())
+
+
+def return_routines_chore(runner):
+    """One presence sample per housekeeping tick; queues "on return" routines in every home the cron
+    ticker serves, with its stand-down gate (``cron/return_trigger.py``)."""
+    from cron.return_trigger import housekeeping_chore
+    from gateway.run import _cron_profile_gate, _cron_tick_profile_homes
+
+    def homes():
+        return [home for name, home in _cron_tick_profile_homes(getattr(runner, "config", None))
+                if _cron_profile_gate(name, home)]
+    return housekeeping_chore(runner, homes)
 
 
 def _identity_verb_error(exc: Exception) -> str:

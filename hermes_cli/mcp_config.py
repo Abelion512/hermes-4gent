@@ -507,14 +507,15 @@ def _probe_single_server(
                         return False
                     return advertised_caps is None or getattr(advertised_caps, cap, None) is not None
 
-                if _wanted("prompts"):
+                session = server.session
+                if session is not None and _wanted("prompts"):
                     try:
-                        details["prompts"] = len((await server.session.list_prompts()).prompts)
+                        details["prompts"] = len((await session.list_prompts()).prompts)
                     except Exception:
                         pass
-                if _wanted("resources"):
+                if session is not None and _wanted("resources"):
                     try:
-                        details["resources"] = len((await server.session.list_resources()).resources)
+                        details["resources"] = len((await session.list_resources()).resources)
                     except Exception:
                         pass
         finally:
@@ -591,7 +592,7 @@ def apply_portable_server_overrides(
         entry["tools"] = tools_override
     if (enabled_override := get_mcp_enabled_override(user_cfg, name)) is not None:
         entry["enabled"] = enabled_override
-    if entry.get("url") and not entry.get("auth") and not entry.get("headers") and _oauth_tokens_saved(name):
+    if entry.get("url") and not entry.get("auth") and not entry.get("headers") and _oauth_tokens_saved(name, entry["url"]):
         entry["auth"] = "oauth"
     return entry
 
@@ -735,7 +736,8 @@ def save_mcp_server_enabled(name: str, enabled: bool) -> bool:
             tools_map = plugins_cfg.get("mcp_tools")
             if not isinstance(tools_map, dict):
                 tools_map = {}
-            entry = dict(tools_map.get(name)) if isinstance(tools_map.get(name), dict) else {}
+            raw_entry = tools_map.get(name)
+            entry = dict(raw_entry) if isinstance(raw_entry, dict) else {}
             if desired:
                 entry.pop("enabled", None)
             else:
@@ -837,7 +839,7 @@ def _oauth_tokens_present(name: str) -> bool:
         return True
 
 
-def _oauth_tokens_saved(name: str) -> bool:
+def _oauth_tokens_saved(name: str, server_url: str) -> bool:
     """True only on positive evidence of a saved OAuth token for ``name``.
 
     Used to infer ``auth: oauth`` on a portable server that configures no auth of its own: a token
@@ -847,7 +849,7 @@ def _oauth_tokens_saved(name: str) -> bool:
     """
     try:
         from tools.mcp.auth import HermesTokenStorage
-        return HermesTokenStorage(name).has_cached_tokens()
+        return HermesTokenStorage(name, server_url=server_url).has_cached_tokens()
     except (ImportError, OSError) as exc:
         logger.debug("Could not check OAuth tokens for '%s': %s", name, exc)
         return False

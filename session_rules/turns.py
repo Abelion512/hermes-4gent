@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- the reconcile brought upstream's longer file; the fork must not drift further from upstream, and splitting the module is a separate change
 """The pure turn policy the store applies inside its transactions, shared by the application and every backend.
 
 Which user rows are human turns (compaction carriers split into their handoff scaffold and live ask, synthetic nudges and display-only rows excluded), how a carrier projects for display, what /retry may resend, how content is sanitized and projected for the durable row, the alternation repair of a replayed transcript, tool-call identity across rows, and the skill-scaffold describer previews use. Standard library and the persistence contracts only.
@@ -462,6 +463,9 @@ MAX_ITERATIONS_SUMMARY_REQUEST = (
     "summarizing what you've found and accomplished so far, without calling any more tools."
 )
 _BACKGROUND_PROCESS_NOTIFICATION_PREFIX = "[IMPORTANT: Background process "
+# Opening of an async_rewake hook's wake notice (agent/completion_notices/rendering.py renders it).
+# The one source for every check that must never read the hook's text as words the user typed.
+HOOK_WAKE_PREFIX = "[IMPORTANT: Shell hook wake."
 
 
 # Explicit end boundary: weak models otherwise read quoted headers as fresh
@@ -648,7 +652,8 @@ def _is_synthetic_compression_user_turn(message: Any) -> bool:
         _LENGTH_CONTINUATION_NETWORK_STUB, _LEGACY_LENGTH_CONTINUATION_NETWORK_STUB,
         _LENGTH_CONTINUATION_OUTPUT_LIMIT,
     } or text.startswith((
-        _BACKGROUND_PROCESS_NOTIFICATION_PREFIX, TODO_INJECTION_HEADER + "\n", _LENGTH_CONTINUATION_DROPPED_TOOLS_PREFIX,
+        _BACKGROUND_PROCESS_NOTIFICATION_PREFIX, HOOK_WAKE_PREFIX, TODO_INJECTION_HEADER + "\n",
+        _LENGTH_CONTINUATION_DROPPED_TOOLS_PREFIX,
     ))
 
 
@@ -1071,7 +1076,7 @@ def project_compaction_message_for_display(message: dict[str, Any]) -> Optional[
 
 
 # Unanswered text a merged user row held before the current turn was absorbed
-# (agent_runtime_helpers._merge_consecutive_users); the persist override keeps it.
+# (_merge_consecutive_users below); the persist override keeps it.
 # It repeats the row's own content, so pricing it would double the estimate.
 MERGED_TURN_PREFIX = "_merged_turn_prefix"
 # The durable per-message id (``messages.message_uid``): minted once at the row's first insert and kept by
@@ -1168,6 +1173,20 @@ def per_occurrence_tool_call_uids(uids: Mapping[str, Any], tool_calls: list[Mapp
     return expanded
 
 
+def ordered_tool_call_uids(calls, uids) -> list[Optional[str]]:
+    """Each call's own durable uid, in order: ``tool_call_uids`` maps a provider id to its uid, or to a list
+    of uids, one per occurrence, when folded turns repeat the id in one row (``index_tool_call_uids``)."""
+    seen, out = {}, []
+    for call in calls:
+        call_id = coalesce_tool_call_id(call)
+        uid = uids.get(call_id) if isinstance(uids, dict) else None
+        if isinstance(uid, list):
+            nth = seen[call_id] = seen.get(call_id, -1) + 1
+            uid = uid[nth] if nth < len(uid) else None
+        out.append(uid if isinstance(uid, str) and uid else None)
+    return out
+
+
 def index_tool_call_uids(index: MutableMapping[str, str], assistant: Mapping[str, Any]) -> frozenset:
     """Register an assistant dict's ``_tool_call_uids`` under every pairing-id variant of its tool calls, so a
     later tool-result row can be resolved by any spelling of its ``tool_call_id``. Provider ids repeat, so
@@ -1175,21 +1194,16 @@ def index_tool_call_uids(index: MutableMapping[str, str], assistant: Mapping[str
     NEAREST preceding call, and a call without a uid (a legacy row) pairs its result with nothing. A
     provider id repeated inside one row (two folded turns) maps each call to its own occurrence's uid.
     Returns every pairing-id variant the assistant names."""
-    calls = [(tc, tool_call_id_variants(tc)) for tc in assistant.get("tool_calls") or ()]
-    named = frozenset(variant for _, variants in calls for variant in variants)
+    calls = list(assistant.get("tool_calls") or ())
+    aliases = [tool_call_id_variants(tc) for tc in calls]
+    named = frozenset(variant for variants in aliases for variant in variants)
     for variant in named:
         index.pop(variant, None)
     uids = assistant.get(TOOL_CALL_UIDS)
     if not isinstance(uids, dict) or not uids:
         return named
-    occurrence: dict = {}  # provider id -> calls seen so far: a list value holds one uid per occurrence
-    for tc, variants in calls:
-        call_id = coalesce_tool_call_id(tc)
-        uid = uids.get(call_id)
-        if isinstance(uid, list):
-            nth = occurrence[call_id] = occurrence.get(call_id, -1) + 1
-            uid = uid[nth] if nth < len(uid) else None
-        if isinstance(uid, str) and uid:
+    for uid, variants in zip(ordered_tool_call_uids(calls, uids), aliases):
+        if uid:
             for variant in variants:
                 index[variant] = uid
     return named

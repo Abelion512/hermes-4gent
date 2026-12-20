@@ -10,6 +10,8 @@ whose callers fall back to the in-repo lists on ``None``.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import hashlib
 import json
 import logging
@@ -195,7 +197,7 @@ def _read_validator(body: dict[str, Any]) -> _Validator | None:
         if not isinstance(raw.get("url"), str) or not isinstance(raw.get("etag"), str):
             return None
         return _Validator(raw["url"], raw["etag"], float(raw["at"]))
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
         return None
 
 
@@ -360,6 +362,26 @@ def _remember(data: dict[str, Any], mtime: float) -> dict[str, Any]:
     return data
 
 
+# Cache-only reads for hot paths that must never open a socket (a turn's failure path, the
+# fallback-discovery walk). Inside this scope get_catalog() serves whatever is on disk and
+# never fetches or schedules a refresh.
+_offline_scope: contextvars.ContextVar[bool] = contextvars.ContextVar("hermes_catalog_offline", default=False)
+
+
+@contextlib.contextmanager
+def offline_catalog_reads():
+    """Serve catalog reads from the local cache only, for the duration of the block."""
+    token = _offline_scope.set(True)
+    try:
+        yield
+    finally:
+        _offline_scope.reset(token)
+
+
+def catalog_reads_offline() -> bool:
+    return bool(_offline_scope.get())
+
+
 def _in_process_catalog() -> dict[str, Any] | None:
     """The in-process copy when it mirrors the ACTIVE profile's cache file, else None."""
     if _catalog_cache is not None and _catalog_cache_source_path == str(_cache_path()):
@@ -375,6 +397,14 @@ def get_catalog(*, force_refresh: bool = False) -> dict[str, Any]:
         return {}
     ttl_seconds = max(0.0, cfg["ttl_hours"] * 3600.0)
     copy = _read_disk_cache()
+
+    if catalog_reads_offline():
+        # Offline scope: a cached manifest of any age is good enough, and a cold cache is
+        # simply empty — no foreground fetch and no stale-while-revalidate refresh.
+        if copy is not None:
+            return _remember(copy.body, copy.mtime)
+        cached = _in_process_catalog()
+        return cached or {}
 
     if not force_refresh and copy is not None:
         disk_fresh = _is_fresh(cfg["url"], ttl_seconds, copy)
@@ -430,6 +460,11 @@ def _fetch_provider_override(provider: str) -> dict[str, Any] | None:
     """If ``model_catalog.providers.<name>.url`` is set, fetch that instead."""
     cfg = _load_catalog_config()
     if not cfg["enabled"]:
+        return None
+    if catalog_reads_offline():
+        # Offline scope is cache-only, and an override URL has no disk cache to serve: there is
+        # nothing to answer with and no socket may be opened. The caller falls back to the main
+        # manifest, which get_catalog() serves from disk.
         return None
     provider_cfg = cfg["providers"].get(provider)
     if not isinstance(provider_cfg, dict):

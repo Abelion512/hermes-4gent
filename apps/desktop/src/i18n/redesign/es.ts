@@ -47,6 +47,7 @@ export const esRedesign: RedesignOverlay = {
   boot: {
     steps: {
       connectingGateway: 'Conectando con la máquina',
+      waitingForGateway: attempt => `Seguimos esperando la máquina… (intento ${attempt})`,
       loadingSessions: 'Cargando chats recientes'
     },
     failure: {
@@ -915,7 +916,8 @@ export const esRedesign: RedesignOverlay = {
     sessionExported: 'Chat exportado',
     sessionExportFailed: 'No se pudo exportar el chat',
     yoloSystem: active => `YOLO ${active ? 'activado' : 'desactivado'} para este chat`,
-    sessionOpenFailed: 'No se pudo abrir este chat'
+    sessionOpenFailed: 'No se pudo abrir este chat',
+    sessionReconnectFailed: 'No se pudo reconectar este chat'
   },
   tips: {
     items: {

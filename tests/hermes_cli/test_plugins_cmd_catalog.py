@@ -704,25 +704,25 @@ def test_catalog_rows_maps_resolves_the_live_catalog_once(monkeypatch):
     """``_plugin_rows`` needs pins, versions and titles together; taking them via the three single-map
     helpers pays the whole ``load_catalog_live()`` pass — git probe, ~300 catalog YAMLs, prefer-in-tree
     merges — three times per inventory request (#125683). ``catalog_rows_maps`` must resolve once and
-    stay best effort like the per-map helpers: an empty triple on failure."""
+    stay best effort like the per-map helpers: empty maps and no defaults on failure."""
     calls = []
 
     def fake_live():
         calls.append(1)
         return [pc_cat.PluginCatalogEntry(name="a", repo="https://github.com/o/r", sha="a" * 40,
-                                          description="d", maintainer="t", version="1.2.3", title="Alpha"),
+                                          description="d", maintainer="t", version="1.2.3", title="Alpha", default=True),
                 pc_cat.PluginCatalogEntry(name="b", repo="https://github.com/o/r2", sha="b" * 40,
                                           description="d", maintainer="t")]
 
     monkeypatch.setattr(cat, "load_catalog_live", fake_live)
-    assert cat.catalog_rows_maps() == ({"a": "a" * 40, "b": "b" * 40}, {"a": "1.2.3"}, {"a": "Alpha"})
+    assert cat.catalog_rows_maps() == ({"a": "a" * 40, "b": "b" * 40}, {"a": "1.2.3"}, {"a": "Alpha"}, {"a"})
     assert len(calls) == 1
 
     def boom():
         raise RuntimeError("catalog unavailable")
 
     monkeypatch.setattr(cat, "load_catalog_live", boom)
-    assert cat.catalog_rows_maps() == ({}, {}, {})
+    assert cat.catalog_rows_maps() == ({}, {}, {}, set())
 
 
 @pytest.mark.parametrize("gateway_pid", [None, 4242], ids=["no-gateway", "gateway-running"])
@@ -746,6 +746,28 @@ def test_brief_install_prints_the_pin_and_outcome_and_a_restart_hint_only_for_a_
     assert ("Restart the gateway" in text) is bool(gateway_pid)
 
 
+def test_validate_json_redacts_secret_shaped_detail_and_warnings(tmp_path, monkeypatch, capsys):
+    """Probe stderr and catalog text quote into the report: the JSON path must not print secrets."""
+    from hermes_cli.plugin_validate import ValidationReport
+
+    secret = f"ghp_{'a1' * 18}"
+    report = ValidationReport(
+        checks=[("capability probe", False, f"register() died printing {secret}")],
+        warnings=[f"flagged pattern {secret}"],
+        isolation={"verdict": "ready", "host_ready": True, "reasons": [], "notes": [f"note {secret}"]},
+    )
+    monkeypatch.setattr("hermes_cli.plugin_validate.validate_plugin_dir", lambda *a, **k: report)
+
+    with pytest.raises(SystemExit) as exited:
+        cat.cmd_validate(str(tmp_path), as_json=True)
+
+    out = capsys.readouterr().out
+    payload = json.loads(out)
+    assert exited.value.code == 1
+    assert secret not in out
+    assert secret not in payload["checks"][0]["detail"]
+    assert secret not in payload["warnings"][0]
+    assert secret not in payload["isolation"]["notes"][0]
 @pytest.mark.platforms("posix")
 @pytest.mark.parametrize("via", ["url-install", "catalog-update", "url-update"])
 def test_example_files_are_not_copied_through_symlinks_the_repo_ships(world, tmp_path, via):

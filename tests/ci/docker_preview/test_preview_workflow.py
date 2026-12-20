@@ -34,11 +34,11 @@ WORKFLOW_SHA = "f" * 40
 RESULTS = ("success", "failure", "cancelled", "skipped")
 
 CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
-SETUP_PYTHON = "actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97"
-UPLOAD = "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a"
-DOWNLOAD = "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c"
-BUILDX = "docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f"
-APP_TOKEN = "actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1"
+SETUP_PYTHON = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
+UPLOAD = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9"
+DOWNLOAD = "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333"
+BUILDX = "docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069"
+APP_TOKEN = "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc"
 
 # Step id -> CLI subcommand, per job. These are the steps that decide or write.
 GUARDS = {
@@ -226,9 +226,9 @@ def test_only_auth_and_publish_use_an_environment():
         "auth": "trusted-automation", "publish": "container-publish"}
 
 
-def test_pr_code_is_built_only_on_the_blacksmith_runner():
+def test_pr_code_is_built_only_on_the_build_runner():
     runners = {name: spec.get("runs-on") for name, spec in jobs().items()}
-    assert runners.get("build") == "blacksmith-8vcpu-ubuntu-2404"
+    assert runners.get("build") == "ubuntu-24.04"
     assert runners and {name: r for name, r in runners.items() if name != "build"} == {
         name: "ubuntu-24.04" for name in runners if name != "build"}
 
@@ -545,9 +545,10 @@ PREFILTER_AND_GATE = {
     "/preview ": (True, "unbound"),
     f"/preview {HEAD_SHA[:7]}": (True, "unbound"),
     f"/preview {HEAD_SHA.upper()}": (True, "unbound"),
-    f"/preview {HEAD_SHA}\n": (True, "unbound"),
-    f"/preview {HEAD_SHA}\r\n": (True, "unbound"),
-    f"/preview {HEAD_SHA} ": (True, "unbound"),
+    f"/preview {HEAD_SHA}\n": (True, "bound"),
+    f"/preview {HEAD_SHA}\r\n": (True, "bound"),
+    f"/preview {HEAD_SHA} ": (True, "bound"),
+    f"/preview {HEAD_SHA}\u00a0": (True, "unbound"),
     f"/preview {HEAD_SHA} please": (True, "unbound"),
     f"/preview {HEAD_SHA}\n/preview {HEAD_SHA}": (True, "unbound"),
     "/preview please": (True, "unbound"),
@@ -843,7 +844,7 @@ def preview_section() -> str:
 @pytest.mark.parametrize("needle", [
     "`/preview`", "`trusted-automation`", "`container-publish`", "`APP_CLIENT_ID`", "`APP_PRIVATE_KEY`",
     "`DOCKERHUB_USERNAME`", "`DOCKERHUB_TOKEN`", "Members: Read-only", "`all-of-nous`",
-    "`blacksmith-8vcpu-ubuntu-2404`",
+    "`ubuntu-24.04`",
 ])
 def test_the_setup_section_names_each_thing_a_maintainer_configures(needle):
     assert needle in preview_section()
@@ -853,8 +854,9 @@ SETUP_SENTENCES = [
     # Using it.
     "comment `/preview <sha>` on the open PR (forks included), where `<sha>` is that commit's full 40-character SHA"
     " in lowercase",
-    "The comment must be exactly `/preview`, one space and the SHA, with nothing else: no other text or link, no"
-    " space or line break before or after it.",
+    "The comment must be exactly `/preview`, one space and the SHA, with nothing else: no other text or link and"
+    " no space or line break before it. Spaces or line breaks after the SHA are ignored, so pressing Enter before"
+    " posting is fine.",
     "The commit must be the PR's head when `auth` reads it: an older commit of the PR, or any commit that is not"
     " the PR's, builds nothing.",
     "A member's comment that starts with `/preview` in any other form (a short SHA, uppercase, extra text or"

@@ -44,7 +44,8 @@ from ruamel.yaml import YAML, YAMLError
 CONTEXT = "Plugin catalog trusted-tier approval"
 TRUSTED_TIERS = ("official", "verified")
 # Keyed by account id, not login: a login can be renamed and then claimed by someone else.
-APPROVERS = {127238744: "teknium1", 274530371: "unsupportedpastels"}
+# This fork has one maintainer, so its owner approves here too; the gate still runs.
+APPROVERS = {127238744: "teknium1", 274530371: "unsupportedpastels", 206803862: "Abelion512"}
 # The review states that set a reviewer's standing verdict; COMMENTED leaves it unchanged, as on GitHub.
 _DECISIVE = ("APPROVED", "CHANGES_REQUESTED", "DISMISSED")
 _UNREADABLE = "<unreadable>"

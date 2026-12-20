@@ -1,4 +1,5 @@
 """Tests for hermes_cli.web_server and related config utilities."""
+# health: allow FILE_LINES -- legacy flat test module already over target on main; this change only compacts a poll, splitting the module is out of scope
 
 import asyncio
 import os
@@ -20,6 +21,7 @@ from tests.fixtures.storage_holder import drift_probe_seam, holder_type, raw_hol
 from tests.fixtures.storage_read import session_row, transcript_rows
 from tests.fixtures.storage_seed import seed_messages, seed_session
 from tests.gateway.fixtures.storage_handles import close_storage_handles, storage_handle
+from tests.waiting import wait_until
 import hermes_yaml as yaml
 
 from hermes_cli.config import (
@@ -817,32 +819,14 @@ CONFIG_SCHEMA = ProviderConfigSchema(
     def test_media_proxy_fetches_allowlisted_image_and_returns_data_url(self, monkeypatch):
         png_bytes = b"\x89PNG\r\n\x1a\n" + b"0" * 8
 
-        class _Resp:
-            status_code = 200
-            headers = {"content-type": "image/png"}
-            content = png_bytes
-
-        class _Client:
-            def __init__(self, *a, **k):
-                pass
-
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *a):
-                return False
-
-            async def get(self, url):
-                assert url == "https://v3.fal.media/media/abc123"
-                return _Resp()
-
-        import hermes_cli.web_routers.files as files_router
-
-        monkeypatch.setattr(files_router, "_require_token", lambda request: None, raising=False)
-        # The route imports httpx locally; patch the module it resolves from.
         import httpx
 
-        monkeypatch.setattr(httpx, "AsyncClient", _Client, raising=False)
+        def handler(request):
+            assert request.url == "https://v3.fal.media/media/abc123"
+            return httpx.Response(200, headers={"content-type": "image/png"}, content=png_bytes)
+
+        client = httpx.AsyncClient
+        monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(handler), **kw))
 
         resp = self.client.get(
             "/api/media/proxy", params={"url": "https://v3.fal.media/media/abc123"}
@@ -855,27 +839,13 @@ CONFIG_SCHEMA = ProviderConfigSchema(
         )
 
     def test_media_proxy_rejects_non_image_content_type(self, monkeypatch):
-        class _Resp:
-            status_code = 200
-            headers = {"content-type": "text/html"}
-            content = b"<html>nope</html>"
-
-        class _Client:
-            def __init__(self, *a, **k):
-                pass
-
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *a):
-                return False
-
-            async def get(self, url):
-                return _Resp()
-
         import httpx
 
-        monkeypatch.setattr(httpx, "AsyncClient", _Client, raising=False)
+        def handler(request):
+            return httpx.Response(200, headers={"content-type": "text/html"}, content=b"<html>nope</html>")
+
+        client = httpx.AsyncClient
+        monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(handler), **kw))
 
         resp = self.client.get(
             "/api/media/proxy", params={"url": "https://fal.media/media/abc123"}
@@ -3442,7 +3412,6 @@ class TestModelInfoEndpoint:
 
 
     def test_model_info_with_dict_config(self, monkeypatch):
-
         monkeypatch.setattr(_cfg_mod, "load_config", lambda: {
             "model": {
                 "default": "anthropic/claude-opus-4.6",
@@ -3452,6 +3421,9 @@ class TestModelInfoEndpoint:
         })
 
         with patch("agent.model_metadata.get_model_context_length", return_value=200000):
+            wait_until(
+                lambda: self.client.get("/api/model/info").json().get("auto_context_length") == 200000,
+                timeout=15.0, what="background context-length probe lands")
             resp = self.client.get("/api/model/info")
 
         data = resp.json()
@@ -3460,7 +3432,6 @@ class TestModelInfoEndpoint:
         assert data["auto_context_length"] == 200000
         assert data["config_context_length"] == 100000
         assert data["effective_context_length"] == 100000  # override wins
-
 
     def test_model_info_graceful_on_metadata_error(self, monkeypatch):
         """Endpoint should return zeros on import/resolution errors, not 500."""

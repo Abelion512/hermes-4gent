@@ -98,7 +98,7 @@ def deny_path_under(resolved: str | Path, base: str | Path) -> bool:
 
 _PSEUDO_FILESYSTEM_WRITE_ROOTS = ("/dev", "/proc", "/sys")
 # Ordinary tmpfs scratch under /dev that programs legitimately write files into.
-_DEV_SCRATCH_ROOT = "/dev/shm"
+_DEV_SCRATCH_ROOT = "/dev/shm"  # NOSONAR -- string-compared only below; never a temp-file path
 
 
 def is_pseudo_filesystem_write_path(path: str) -> bool:
@@ -324,7 +324,7 @@ HOME_CREDENTIAL_FILES = (".netrc", "_netrc", ".pgpass", ".npmrc", ".pypirc", ".g
 
 # Home-relative credential directories (POSIX paths). Also dropped from profile exports (hermes_cli.profiles)
 # and hidden by the dashboard Files API.
-HOME_CREDENTIAL_DIRS = (".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure", ".config/gh", ".config/gcloud")
+HOME_CREDENTIAL_DIRS = (".ssh", ".aws", ".gnupg", ".kube", ".docker", ".azure", ".codex", ".config/gh", ".config/gcloud")
 
 
 # Basename globs (matched case-folded) that name credential material wherever it sits. Outbound uploads

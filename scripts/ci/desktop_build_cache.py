@@ -272,6 +272,7 @@ def main() -> None:
         return
     if args.work is None:
         parser.error(f"{args.phase} requires --work")
+        raise SystemExit(2)
     if args.phase == "record-restore":
         state = record_restore(args.cache, args.work, matched_key=args.matched_key, input_prefix=args.input_prefix)
         print(json.dumps(state))

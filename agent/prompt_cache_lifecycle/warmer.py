@@ -320,7 +320,10 @@ class PromptCacheWarmer:
             return self._stop(decision.stop_reason, lifecycle=True)
         turn = getattr(agent, "_user_turn_count", None)
         with self._lock:
-            budget = self._budget if self._budget is not None and self._budget.turn == turn else _Budget(turn)
+            budget = self._budget
+            if budget is None or budget.turn != turn:
+                budget = self._budget = _Budget(turn)
+                self._spent = None
         run = _Run(
             api_kwargs=self._replay_kwargs(api_kwargs), client=client, model=getattr(agent, "model", ""),
             cached_tokens=cached_tokens, uncached_tokens=uncached_tokens, ttl_s=window[1], deadline_at=window[0],
@@ -1203,10 +1206,15 @@ def fold_reply(agent: Any, fold: Callable[[], Any]) -> Any:
 
 def start_in_flight_prompt_cache_warming(agent: Any, api_kwargs: Any) -> None:
     """Called as a turn-loop request goes out (after its attempt is stamped on the clock)."""
+    from agent.prompt_cache_clock import request_out_end
+
     if not isinstance(api_kwargs, dict):
         return
     try:
-        get_prompt_cache_warmer(agent).start_in_flight(api_kwargs)
+        warmer = get_prompt_cache_warmer(agent)
+        if request_out_end(agent) is not None:
+            warmer._announce()  # the indicator's end moved with this send, and nothing publishes until the reply
+        warmer.start_in_flight(api_kwargs)
     except Exception:
         logger.debug("prompt cache warming did not arm for the request in flight", exc_info=True)
 

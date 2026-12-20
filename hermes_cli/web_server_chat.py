@@ -239,10 +239,12 @@ def _ws_auth_reason(ws: WebSocket, *, allow_internal: bool = False,
     in its gateway subprotocol (``redeem_audio_ws``), stamped on ``_hermes_native_grant``.
     """
     from hermes_cli.dashboard_auth.native_http import HEADER, authenticate_native_ws, redeem_audio_ws
-    from hermes_cli.web_server import _SESSION_TOKEN, app
+    from hermes_cli.web_server import app
     from hermes_cli.web_server_boundary import _PLUGIN_WS_PROTOCOL
+    from hermes_cli.web_server_surface import session_token_for, surface
     from hermes_cli.browser_credential import generation_of
-    from hermes_cli.web_session_sockets import OWN_TICKET_SOCKETS, authenticate_plugin_ws, track
+    from hermes_cli.web_session_sockets import (
+        OWN_TICKET_SOCKETS, authenticate_plugin_ws, gate_admitted_plugin_ws, track)
     auth_required = bool(getattr(app.state, "auth_required", False))
     # The Webapp's own rules (socket tickets on the loopback gate, the server's credential only where
     # its spawned clients dial) apply on its listener; the standalone dashboard and serve keep main's.
@@ -262,6 +264,10 @@ def _ws_auth_reason(ws: WebSocket, *, allow_internal: bool = False,
         ws._hermes_auth_identity = dict(plugin_principal)
         ws._hermes_ws_subprotocol = _PLUGIN_WS_PROTOCOL
         return None, "plugin-ticket"
+    gate_principal = gate_admitted_plugin_ws(ws)
+    if gate_principal is not None:
+        ws._hermes_auth_identity = dict(gate_principal)
+        return None, "plugin-gate"
     grant = redeem_audio_ws(ws)
     if grant is not None:
         ws._hermes_auth_identity = {"user_id": grant["subject"], "provider": "local"}
@@ -360,8 +366,11 @@ def _ws_auth_reason(ws: WebSocket, *, allow_internal: bool = False,
     token = ws.query_params.get("token", "")
     if not token:
         return "no_credential", "none"
-    if hmac.compare_digest(token.encode(), _SESSION_TOKEN.encode()):
-        track(ws, generation_of(token))
+    ws_state = getattr(getattr(ws, "app", None), "state", None) or app.state
+    expected_token = session_token_for(ws_state)
+    if expected_token and hmac.compare_digest(token.encode(), expected_token.encode()):
+        if surface(ws_state) == "webapp":
+            track(ws, generation_of(token))
         return None, "token"
     from hermes_cli.web_server_boundary import matches_loopback_session_token
     if matches_loopback_session_token(token, "", app.state):
@@ -624,7 +633,8 @@ def _server_internal_ws_url(path: str, **extra_qs) -> Optional[str]:
     browser ticket: the child reads the URL once and reuses it on every
     reconnect, and a 30s-TTL ticket can expire before a slow cold boot dials.
     """
-    from hermes_cli.web_server import _SESSION_TOKEN, app
+    from hermes_cli.web_server import app
+    from hermes_cli.web_server_surface import session_token_for
     host = _resolve_client_ws_host()
     port = getattr(app.state, "bound_port", None)
     if not host or not port:
@@ -635,7 +645,7 @@ def _server_internal_ws_url(path: str, **extra_qs) -> Optional[str]:
 
         auth = {"internal": internal_ws_credential()}
     else:
-        auth = {"token": _SESSION_TOKEN}
+        auth = {"token": session_token_for(app.state)}
     return f"ws://{netloc}{path}?{urllib.parse.urlencode({**auth, **extra_qs})}"
 
 

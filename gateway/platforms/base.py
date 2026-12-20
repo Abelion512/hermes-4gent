@@ -22,6 +22,7 @@ from contextvars import ContextVar
 from hermes_dir_acl import make_user_dir, unusable_dir_remedy
 from gateway.platforms.base_log_safety import _log_safe_path, describe_proxy_error, env_proxy_for_redaction, safe_proxy_url_for_log, safe_url_for_log
 from gateway.platforms.base_image_sniff import _looks_like_image
+from gateway.platforms.base_image_tags import HTML_IMAGE_TAG_PATTERN, MD_IMAGE_TAG_PATTERN, STANDALONE_IMAGE_PATTERN, standalone_image_urls
 from gateway.platforms.base_media_flags import pad_inline_flags
 from gateway.platforms.base_kanban_media import _kanban_attachment_roots, _kanban_board_db_paths
 from gateway.run_plugin_rewire import snapshot_platform_factories, wire_platform_handlers
@@ -768,7 +769,7 @@ _MEDIA_DELIVERY_DENIED_PREFIXES = (
 # Credential / config dirs denied under $HOME (Library/Keychains = macOS), resolved at check time.
 _MEDIA_DELIVERY_DENIED_HOME_SUBPATHS = (
     ".ssh", ".aws", ".gnupg", ".kube", ".docker", ".config", ".azure", ".gcloud",
-    "Library/Keychains")
+    ".claude", ".claude.json", ".codex", "Library/Keychains")
 
 def _sqlite_files(name: str) -> tuple[str, ...]:
     """A SQLite store plus its WAL/SHM/rollback-journal sidecars."""
@@ -1148,8 +1149,6 @@ _MEDIA_EXT_ALTERNATION = "|".join(sorted((e.lstrip(".") for e in MEDIA_DELIVERY_
 _MEDIA_CJK_TERMINATORS = "（）〈〉《》：，。；！？、\u201c\u201d\u2018\u2019【】"
 
 # Image tags ``extract_images`` turns into attachments (the streamed display hides the same tags).
-MD_IMAGE_TAG_PATTERN = r'!\[([^\]]*)\]\((https?://[^\s\)]+)\)'
-HTML_IMAGE_TAG_PATTERN = r'<img\s+src=["\']?(https?://[^\s"\'<>]+)["\']?\s*/?>\s*(?:</img>)?'
 _IMAGE_URL_MARKERS = ('.png', '.jpg', '.jpeg', '.gif', '.webp', 'fal.media', 'fal-cdn', 'replicate.delivery')
 
 _MEDIA_KNOWN_PATH = r'''(?:~/|/|[A-Za-z]:[/\\])(?:(?!MEDIA:)\S)+?(?:[^\S\n]+(?:(?!MEDIA:)\S)+?)*?\.(?:''' + _MEDIA_EXT_ALTERNATION + r''')'''
@@ -1498,6 +1497,7 @@ class _ExtractedResponse:
     local_files: list
     force_document_attachments: bool
     pre_extract: str
+    staging_failed: bool = False
 
 
 _PLAINTEXT_GATEWAY_RESTART_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -2837,6 +2837,7 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
                   if any(m.group(2).lower().endswith(ext) or ext in m.group(2).lower()
                          for ext in _IMAGE_URL_MARKERS)]  # only URLs that look like actual images
         images.extend((match.group(1), "") for match in re.finditer(html_pattern, content))
+        images.extend((u, "") for u in standalone_image_urls(content, images))
         if not images:
             return images, content
         # Remove only the tags we extracted, not every markdown image.
@@ -2846,7 +2847,7 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
             url = match.group(2) if match.lastindex >= 2 else match.group(1)
             return '' if url in extracted_urls else match.group(0)
         cleaned = content
-        for pattern in (md_pattern, html_pattern):
+        for pattern in (md_pattern, html_pattern, STANDALONE_IMAGE_PATTERN):
             cleaned = re.sub(pattern, _remove_if_extracted, cleaned)
         return images, re.sub(r'\n{3,}', '\n\n', cleaned).strip()  # leftover blank lines
 
@@ -2991,13 +2992,8 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
     async def _notify_media_delivery_failure(
         self, chat_id: str, media_path: str, *, is_voice: bool = False,
         metadata: Optional[dict[str, Any]] = None) -> None:
-        """User-visible notice when a MEDIA attachment upload failed: the tag was
-        already stripped from the text, so silence would be a silent drop.
-
-        The non-streaming dispatch loop strips ``MEDIA:`` tags before sending attachments. When the
-        subsequent upload returns ``success=False`` (for example Discord accepted the message but attached
-        nothing), the user must see a failure notice instead of a silent drop (#66797).
-        """
+        """Staging or upload failed after the attachment was stripped from the text (#66797).
+        An empty path gives one generic notice for a failed staging batch."""
         ext = Path(media_path).suffix.lower()
         if is_voice or should_send_media_as_audio(self.platform, ext, is_voice=is_voice):
             text = _media_failure_text("audio")
@@ -3378,7 +3374,7 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
         if not text:
             return
         if log_cmd is not None:
-            logger.info("[%s] Sending command '/%s' response (%d chars) to %s", self.name, log_cmd, len(text), event.source.chat_id)
+            logger.info("[%s] Sending command '/%s' response (%d chars)", self.name, log_cmd, len(text))
         result = await self._send_with_retry(chat_id=event.source.chat_id, content=text, reply_to=_reply_anchor_for_event(event), metadata=_mark_notify_metadata(thread_meta))
         if eph_ttl > 0 and result.success and result.message_id:
             self._schedule_ephemeral_delete(event.source.chat_id, result.message_id, eph_ttl)
@@ -4122,8 +4118,8 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
                     t("gateway.errors.generic_failed"),  # raw exception text can carry credentials (logged above)
                     t("gateway.notify.turn_error"),
                     logical_platform=event.source.platform, chat_id=event.source.chat_id, metadata=_thread_metadata)
-            if content is None:
-                return _thread_metadata
+            if content is None or not sender_may_see_activity(self, event):  # a failure before admission
+                return _thread_metadata  # never answers a sender the gate would drop
             await self.send(chat_id=event.source.chat_id, content=content, metadata=_thread_metadata)
         except Exception as notify_err:
             logger.error(
@@ -4145,7 +4141,9 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
             event, media_files, local_files,
             force_document_attachments=extracted.force_document_attachments,
             human_delay=human_delay, metadata=metadata, record_delivery=record_delivery)
-        if not (anything_sent or images or local_files or media_files) and extracted.pre_extract.strip():
+        if extracted.staging_failed:
+            await live._notify_media_delivery_failure(event.source.chat_id, "", metadata=metadata)
+        elif not (anything_sent or images or local_files or media_files) and extracted.pre_extract.strip():
             logger.error("[%s] response_delivery_dropped: non-empty response "
                          "(%d chars) produced no delivered message or attachment "
                          "for %s (empty after extract, recovery yielded nothing).", self.name,
@@ -4206,8 +4204,10 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
                 text_content = _recovered
         with self._media_delivery_scope(event.source):
             from gateway.platforms.docker_media_paths import stage_docker_media
+            before_staging = len(media_files) + len(local_files)
             media_files, local_files = await stage_docker_media(media_files, local_files, cleanup)
         return footer_onto_photo_caption(self, _ExtractedResponse(text_content=text_content, images=images, media_files=media_files,
+            staging_failed=len(media_files) + len(local_files) < before_staging,
             local_files=local_files, force_document_attachments=force_document, pre_extract=pre_extract), _IMAGE_EXTS)  # #74547
 
     async def _fire_post_delivery_callback(self, session_key: str, generation: int | None) -> None:

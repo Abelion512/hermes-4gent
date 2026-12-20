@@ -2,8 +2,9 @@
 
 Owns the session state (approvals, yolo, gateway queues, denial breaker), the guard
 entry points (``check_all_command_guards``, ``check_preconfirmed_command_guards``,
-``check_execute_code_guard``, ``request_tool_approval`` / ``_run_approval_gate``) and the
-shared human-decision engine behind them. Leaves: ``approval_detection`` (hardline/dangerous patterns), ``approval_context``
+``check_execute_code_guard``, ``check_browser_exec_guard``, ``request_tool_approval`` /
+``_run_approval_gate``) and the shared human-decision engine behind them. Leaves:
+``approval_detection`` (hardline/dangerous patterns), ``approval_context``
 (contextvars, config readers), ``approval_floors`` (pre-gate blocks, allowlist match),
 ``approval_prompt`` (CLI prompt, plugin transports, MCP elicitation), ``approval_gateway_wait``
 (blocking gateway round-trip), ``approval_smart`` (guardian LLM), ``approval_human_wait``.
@@ -17,10 +18,11 @@ import importlib
 import logging
 import os
 import threading
-from typing import Any, Iterable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 from utils import env_var_enabled, is_truthy_value
 from agent.i18n import t
+from agent.redact import redact_approval_display
 from approval import context as approval_context
 from approval.context import (
     _get_session_platform, _is_cron_approval_context,
@@ -35,11 +37,12 @@ from approval.detection.patterns import (
 )
 from approval.detection.remote_vcs import detect_remote_writes
 from approval.floors import (
-    _command_matches_permanent_allowlist, _hardline_block_result, _matching_permanent_allowlist_entry, _match_user_deny_rule, _sudo_stdin_block_result,
-    _user_deny_block_result,
+    _command_matches_permanent_allowlist, _hardline_block_result, _has_allowlist_shell_operator,
+    _matching_permanent_allowlist_entry, _match_user_deny_rule, _sudo_stdin_block_result, _user_deny_block_result,
 )
 from approval.gateway_wait import _await_gateway_decision
-from approval.provenance import allowlisted_result, preapproved_result
+from approval.notify_lease import current as current_notify_lease, stranded_denial
+from approval.provenance import allowlisted_result, nearest_saved_rule, preapproved_result, prompt_reason
 from approval.prompt import _present_with_selected_transport, _transport_choice, prompt_dangerous_approval
 from approval.smart import _smart_verdict
 
@@ -821,10 +824,7 @@ def _unattended_contexts() -> list[_Unattended]:
             "on unattended platforms", "sessions on this surface are intentionally trusted",
         ))
     elif _is_unattended_turn_approval_context():
-        contexts.append(_Unattended(
-            "unattended", "unattended_mode", _unattended_clause(),
-            "in unattended turns", "turns Hermes starts on this profile are intentionally trusted",
-        ))
+        contexts.append(_unattended_turn_ctx())
     return contexts
 
 
@@ -838,6 +838,15 @@ def _unattended_scan(contexts: list[_Unattended] | None = None) -> tuple[list[_U
         contexts = _unattended_contexts()
     denial = next((ctx for ctx in contexts if ctx.mode() == "deny"), None)
     return contexts, denial
+
+
+def _unattended_turn_ctx() -> _Unattended:
+    """The ``unattended`` context of a turn Hermes started by itself (a Kanban wake, a process or delegation result)."""
+    return _Unattended(
+        "unattended", "unattended_mode",
+        f"this turn was started by {approval_context._unattended_turn_starter()}, not by a user present to approve it",
+        "in unattended turns", "turns Hermes starts on this profile are intentionally trusted",
+    )
 
 
 def _unattended_clause() -> str:
@@ -884,6 +893,17 @@ def _approved_with_provenance(findings: list[tuple[str, str]], scopes: dict[str,
     if not findings:
         return _approved()
     return preapproved_result(findings, scopes.__getitem__)
+
+
+def _saved_choice_context(command: str, findings: list[tuple[str, str]], scopes: dict[str, str | None]) -> dict:
+    """What the asking chat's and profile's saved choices already say about *command*, for the
+    prompt's explanation line: the findings a saved approval covers, and the nearest saved command
+    rule that did not match. *scopes* are the reads the approval check accepted."""
+    with _lock:
+        entries = tuple(_permanent_set())
+    return {"covered": [(text, scopes[key]) for key, text in findings if scopes[key] is not None],
+            "near_rule": nearest_saved_rule(command, entries),
+            "chained": _has_allowlist_shell_operator(command) and any(op in command for op in ("&&", "||", ";", "|", "\n"))}
 
 
 def _allowlisted(command: str) -> dict:
@@ -1013,25 +1033,31 @@ _COMMAND_GATE = _GateSpec(
     cli_denied="BLOCKED: User denied this command." + _STOP_COMMAND + "{breaker}",
     smart_log="Smart approval: auto-approved '{command}' ({description})",
 )
-_EXECUTE_CODE_GATE = _GateSpec(
-    noun="code", transport=True, user_approved=True, redact_cli=True, pending_keys=True,
-    notify_failed="BLOCKED: Failed to send execute_code approval request to user. Do NOT retry.",
-    gateway_refused=(
-        "BLOCKED: execute_code script {reason}.{reason_addendum} The user has "
-        "NOT consented to running this code. Do NOT retry, do NOT rephrase the "
-        "script, and do NOT attempt the same outcome via a different tool.{timeout_addendum}{breaker}"
-    ),
-    transport_denied=(
-        "BLOCKED: User denied execute_code through the selected approval transport. The user has NOT consented."
-    ),
-    cli_timeout="BLOCKED: Action timed out without user response." + _STOP_ACTION
-                + " Silence is not consent.{breaker}",
-    cli_denied=(
-        "BLOCKED: User denied execute_code script execution (matched "
-        "'{description}'). Do NOT retry — the user has explicitly rejected it.{breaker}"
-    ),
-    smart_log="Smart approval: auto-approved execute_code for session {session_key}",
-)
+def _script_gate(tool: str) -> _GateSpec:
+    """The whole-script gate's wording for *tool* (``execute_code`` / ``browser_exec``)."""
+    return _GateSpec(
+        noun="code", transport=True, user_approved=True, redact_cli=True, pending_keys=True,
+        notify_failed=f"BLOCKED: Failed to send {tool} approval request to user. Do NOT retry.",
+        gateway_refused=(
+            f"BLOCKED: {tool} script {{reason}}.{{reason_addendum}} The user has "
+            "NOT consented to running this code. Do NOT retry, do NOT rephrase the "
+            "script, and do NOT attempt the same outcome via a different tool.{timeout_addendum}{breaker}"
+        ),
+        transport_denied=(
+            f"BLOCKED: User denied {tool} through the selected approval transport. The user has NOT consented."
+        ),
+        cli_timeout="BLOCKED: Action timed out without user response." + _STOP_ACTION
+                    + " Silence is not consent.{breaker}",
+        cli_denied=(
+            f"BLOCKED: User denied {tool} script execution (matched "
+            "'{description}'). Do NOT retry — the user has explicitly rejected it.{breaker}"
+        ),
+        smart_log=f"Smart approval: auto-approved {tool} for session {{session_key}}",
+    )
+
+
+_EXECUTE_CODE_GATE = _script_gate("execute_code")
+_BROWSER_EXEC_GATE = _script_gate("browser_exec")
 # Plugin-escalated tool calls / protected writes: no transport, no breaker,
 # no user_approved marker (parity with the historical gate).
 _ACTION_GATE = _GateSpec(
@@ -1065,7 +1091,16 @@ def _smart_gate(spec: _GateSpec, command: str, description: str, pattern_key: st
     verdict = _smart_verdict(command, description, pattern_key, pattern_keys, session_key)
     if verdict == "approve":
         _reset_denials(session_key)
-        logger.debug(spec.smart_log.format(command=command[:60], description=description, session_key=session_key))
+        # Redact the preview only when the line is emitted: an eager argument redacts on every
+        # smart APPROVE anyway, which the docstring above promises not to pay for. Like
+        # :func:`_smart_verdict`, a redaction failure skips the preview rather than turning an
+        # APPROVE that already succeeded into an exception.
+        if logger.isEnabledFor(logging.DEBUG):
+            try:
+                preview = redact_approval_display(command[:60])
+            except Exception:  # health: allow BLE001 -- skip the preview, never log the text redaction failed on
+                preview = "<unavailable>"
+            logger.debug(spec.smart_log.format(command=preview, description=description, session_key=session_key))
         return {"approved": True, "message": None, "smart_approved": True, "description": description}, False
     if verdict != "deny":
         return None, False
@@ -1099,7 +1134,7 @@ def _human_decision(spec: _GateSpec, *, description: str, pattern_key: str, **as
 def _ask_human(spec: _GateSpec, *, command: str, description: str,
                pattern_key: str, pattern_keys: list[str],
                session_key: str, approval_callback, is_cli: bool, is_gateway: bool,
-               is_ask: bool, smart: bool = False, pending_body=None) -> dict:
+               is_ask: bool, smart: bool = False, pending_body=None, why: dict | None = None) -> dict:
     """Ask a human (after the optional guardian-LLM step) and turn the answer into the gate result.
 
     ``pattern_keys`` are what :func:`_persist_choice` stores on session/always; a smart-DENY
@@ -1109,6 +1144,9 @@ def _ask_human(spec: _GateSpec, *, command: str, description: str,
     A key in ``SMART_MANUAL_ONLY_DESCRIPTIONS`` (osascript that can discard the operator's unsaved
     work) skips the guardian: its APPROVE is not the consent of the person who owns that work
     (#141346). The human answer then covers this one command; session/always are not offered.
+
+    ``why`` is what the asking chat's and profile's saved choices already say about the command
+    (:func:`_saved_choice_context`); every surface shows it as one line saying which policy asked.
     """
     from agent.redact import redact_approval_display
 
@@ -1125,6 +1163,9 @@ def _ask_human(spec: _GateSpec, *, command: str, description: str,
     # A manual-only class (an osascript program that can discard unsaved work) is one run too.
     one_shot = smart_denied or manual_only or _SCAN_INCOMPLETE_DESCRIPTION in pattern_keys
     allow_permanent = not one_shot
+    layer = ("smart_denied" if smart_denied else "one_run" if one_shot
+             else "smart_escalated" if smart or approval_context._get_approval_mode() == "smart" else "manual")
+    why_text = prompt_reason(layer, pending=description, **(why or {}))
 
     def deny(template: str, outcome: str, **fmt) -> dict:
         breaker = ""
@@ -1186,6 +1227,7 @@ def _ask_human(spec: _GateSpec, *, command: str, description: str,
                 "pattern_keys": pattern_keys, "description": display_description,
                 "allow_permanent": not one_shot,
                 "allow_session": not one_shot,
+                "why": redact_approval_display(why_text),
             }
             if smart_denied:
                 data["smart_denied"] = True
@@ -1237,7 +1279,7 @@ def _ask_human(spec: _GateSpec, *, command: str, description: str,
     approval_context._fire_approval_hook("pre_approval_request", **hook_kwargs)
     choice = prompt_dangerous_approval(prompt_command, prompt_description, allow_permanent=allow_permanent,
                                        allow_session=not one_shot, smart_denied=smart_denied,
-                                       approval_callback=approval_callback)
+                                       approval_callback=approval_callback, why=why_text)
     approval_context._fire_approval_hook("post_approval_response", **hook_kwargs, choice=choice)
     if choice == "timeout":
         return deny(spec.cli_timeout, "timeout")
@@ -1552,6 +1594,7 @@ def _command_guards(command: str, env_type: str, approval_callback, has_host_acc
         _COMMAND_GATE, command=command, description=description,
         pattern_key=keys[0], pattern_keys=keys,
         session_key=session_key, approval_callback=approval_callback,
+        why=_saved_choice_context(command, findings, scopes),
         # The guardian LLM never approves a command the scanners could not read to the end: a person must.
         # Key on the finding too (as _approval_scope does), so a detection-budget trip on a command the
         # hardline scan finished still reaches a human.
@@ -1612,11 +1655,7 @@ def check_execute_code_guard(code: str, env_type: str, has_host_access: bool = F
     contexts, denial = _unattended_scan(
         [ctx for ctx in _unattended_contexts() if not (ctx.name == "unattended" and is_ask)])
     if denial is not None:
-        return _denied(
-            "BLOCKED: execute_code runs arbitrary local Python (including "
-            "subprocess calls that bypass shell-string approval checks). " + denial.exec_tail,
-            pattern_key=pattern_key, description=description, outcome="blocked", noun="code",
-        )
+        return _unattended_code_decision(denial, pattern_key, description)
     if contexts:
         return _approved()
 
@@ -1630,27 +1669,117 @@ def check_execute_code_guard(code: str, env_type: str, has_host_access: bool = F
     # gate (cron/-q resolved above; messaging/API unchanged).
     if (not is_gateway and not is_ask) or _is_local_viewer_turn():
         return _approved()
+    return _whole_script_decision(
+        _EXECUTE_CODE_GATE, pattern_key, description, code, approval_mode == "smart",
+        approval_callback=approval_callback, is_cli=is_cli, is_gateway=is_gateway, is_ask=is_ask)
 
+
+def _unattended_code_decision(ctx: _Unattended, pattern_key: str, description: str) -> dict:
+    """A code-running tool (*pattern_key* names it) in an unattended context nobody can answer: its mode decides."""
+    if ctx.mode() == "deny":
+        return _denied(
+            f"BLOCKED: {pattern_key} runs arbitrary local Python (including "
+            "subprocess calls that bypass shell-string approval checks). " + ctx.exec_tail,
+            pattern_key=pattern_key, description=description, outcome="blocked", noun="code",
+        )
+    return _approved()
+
+
+def _whole_script_decision(gate: _GateSpec, pattern_key: str, description: str,
+                           code: str | Callable[[], str], smart: bool, *,
+                           approval_callback, is_cli: bool, is_gateway: bool, is_ask: bool) -> dict:
+    """One-shot approval of a whole script; *pattern_key* is also the tool name shown. ``code`` may be a
+    callable that builds the text to assess and show (browser_exec's code plus the workspace files its harness
+    loads): it is built only where someone is asked, never under an earlier grant, and may raise to refuse the
+    call (#157913)."""
     session_key = get_current_session_key()
-    # Built only past the early-return gates so common paths don't copy a potentially-large script into this string.
-    command = f"execute_code <<'PY'\n{code}\nPY"
-
     # Without this, "Approve session" / "Always" choices are stored but never
-    # consulted, so every execute_code call re-prompts (#39275).
+    # consulted, so every call re-prompts (#39275).
     if is_approved(session_key, pattern_key):
         return _approved()
+
+    # Built only past the grant check: a configured decision that reviews nothing must not read the workspace.
+    script = code if isinstance(code, str) else code()
 
     # Smart mode: an APPROVE only suppresses the redundant whole-script prompt; the per-call terminal() guards still
     # run independently. The gateway renders the pending payload to Discord/Slack, so the script body is redacted for
     # display; the raw code is what gets assessed and run.
-    from agent.redact import redact_approval_display
     return _human_decision(
-        _EXECUTE_CODE_GATE, command=command, description=description, pattern_key=pattern_key,
+        gate, command=f"{pattern_key} <<'PY'\n{script}\nPY", description=description, pattern_key=pattern_key,
         pattern_keys=[pattern_key], session_key=session_key,
         approval_callback=approval_callback, is_cli=is_cli, is_gateway=is_gateway, is_ask=is_ask,
-        smart=approval_mode == "smart",
-        pending_body=lambda: f"**Code:**\n```python\n{redact_approval_display(code)}\n```",
+        smart=smart,
+        pending_body=lambda: f"**Code:**\n```python\n{redact_approval_display(script)}\n```",
     )
+
+
+_BROWSER_EXEC_DESCRIPTION = (
+    "browser_exec script execution. The script runs as Python on this machine and can spawn subprocesses or "
+    "mutate files without passing through terminal command approval; approval is one-shot for this run."
+)
+
+
+def _stranded_api_child_denial() -> dict | None:
+    """Refusal for a background child of an api_server session whose turn ended: ``_presence`` reads the
+    missing notifier as "nobody to ask", but the session had an approval client at dispatch, it just can
+    no longer reach it, so the child must not run unasked what its parent would have been asked about.
+    A session that never had a client (a plain chat completion, a webhook) runs unasked as before."""
+    # Webhook turns register a TurnRunner notifier too, but nobody can answer it (_presence clears it).
+    if not (env_var_enabled("HERMES_EXEC_ASK") and approval_context._get_session_platform() == "api_server"):
+        return None
+    if approval_context._is_single_query_approval_context() or approval_context._is_cron_approval_context():
+        return None
+    session_key = get_current_session_key()
+    lease = current_notify_lease(session_key)
+    if lease is None or not lease.had_client:
+        return None
+    return stranded_denial(session_key, True, "code", "browser_exec", _BROWSER_EXEC_DESCRIPTION)
+
+
+def _api_turn_unwatched() -> bool:
+    """A canonical API turn no client watches (its TurnRunner notifier answers nothing). A background child keeps
+    what its lease recorded at dispatch: its parent's client stops watching when that turn ends."""
+    # health: allow PLC0415 -- the canonical API session stack (~0.24s, ~360 modules) is a gateway process's; a CLI never needs it
+    from gateway.session_api_turn import api_turn_unwatched
+    if not api_turn_unwatched():
+        return False
+    lease = current_notify_lease(get_current_session_key())
+    return lease is None or not lease.had_client
+
+
+def check_browser_exec_guard(script: Callable[[], str]) -> dict:
+    """Approve a browser_exec script before the harness runs it (#157913). ``script()`` builds the
+    text to assess and show (the code plus what the harness loads with it); it is called only where a
+    person answers for this session (asked, or covered by a grant they gave), and may raise to refuse
+    the call.
+
+    The code runs in a Python process on this host whichever browser it drives (local, CDP
+    override, cloud), so this is the execute_code whole-script gate without the container fast
+    path. Unlike execute_code, a context with nobody to answer (cron, -q, an unattended platform
+    with no approval client) is not decided by its approval mode: scheduled browser runs are a
+    documented feature and those modes default to deny. They stay trusted-by-config, like a
+    headless local session. An unattended platform whose client can answer is asked. A turn Hermes
+    started by itself in a chat (a Kanban wake, a process or delegation result) is decided by
+    ``approvals.unattended_mode`` as execute_code is: it is no scheduled run, and running unasked there
+    would let a result turn run what its wake turn was refused.
+    """
+    approval_mode = approval_context._get_approval_mode()
+    if _yolo_active() or approval_mode == "off":
+        return _approved()
+    # _presence() clears every flag where nobody can answer (cron, -q, an api_server turn with no approval
+    # client, webhooks, a turn Hermes started). Same rule as execute_code: an interactive CLI or a local
+    # viewer's own turn is not asked per script.
+    approval_callback, is_cli, is_gateway, is_ask = _presence()
+    is_ask = is_ask and not _api_turn_unwatched()
+    if (denied := _stranded_api_child_denial()) is not None:
+        return denied
+    if _is_unattended_turn_approval_context():
+        return _unattended_code_decision(_unattended_turn_ctx(), "browser_exec", _BROWSER_EXEC_DESCRIPTION)
+    if (not is_gateway and not is_ask) or _is_local_viewer_turn():
+        return _approved()
+    return _whole_script_decision(
+        _BROWSER_EXEC_GATE, "browser_exec", _BROWSER_EXEC_DESCRIPTION, script, approval_mode == "smart",
+        approval_callback=approval_callback, is_cli=is_cli, is_gateway=is_gateway, is_ask=is_ask)
 
 
 # Load permanent allowlist from config on module import

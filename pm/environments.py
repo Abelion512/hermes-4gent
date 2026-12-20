@@ -56,6 +56,21 @@ def install_state_dir(project_root: Path) -> Path:
     return named_install_state_dir() or installs_root() / install_key(project_root)
 
 
+# Present while a dependency generation is being built. A build a kill interrupts (SIGKILL, a
+# container stop) keeps it, and the collector reclaims that generation on its next run instead
+# of after the one-day grace a finished one gets (hermes_cli.runtime_state.collect_generations).
+INCOMPLETE_GENERATION_MARKER = ".build-incomplete"
+
+
+def mark_generation(generation: Path, *, complete: bool) -> None:
+    """Stamp a dependency generation lease-managed, as being built or as finished."""
+    (generation / ".lease-managed").touch()
+    if complete:
+        (generation / INCOMPLETE_GENERATION_MARKER).unlink(missing_ok=True)
+    else:
+        (generation / INCOMPLETE_GENERATION_MARKER).touch()
+
+
 def refuse_dependency_change() -> None:
     """Refuse to build a dependency environment from a process whose launcher named its state folder.
 
@@ -655,7 +670,7 @@ _warned_publication_failures: set[tuple[Path, str]] = set()
 
 def _warn_publication_recovery_failure(project_root: Path, exc: RuntimeError) -> None:
     """Warn once per process when an unrecoverable publication journal is skipped at boot."""
-    key = (project_root.resolve(), str(exc))
+    key = (project_root.resolve(), str(exc))  # NOSONAR -- internal paths in a once-per-process local boot log; no remote oracle channel
     if key in _warned_publication_failures:
         return
     _warned_publication_failures.add(key)

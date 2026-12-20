@@ -807,4 +807,13 @@ export const zh: Translations = {
     installed: (title: string) => `${title} 已安装。输入其凭据以完成连接。`,
     installFailed: (title: string) => `无法安装 ${title}`,
   },
+  statusBar: {
+    ariaLabel: "Hermes status",
+    ram: "RAM",
+    temp: "TEMP",
+    load: "LOAD",
+    model: "MODEL",
+    tokens: "TOKENS",
+    unavailable: "—",
+  },
 };

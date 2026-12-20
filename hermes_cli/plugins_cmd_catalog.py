@@ -953,8 +953,22 @@ def cmd_validate(path: str, as_json: bool = False, install_deps: bool = False,
         except Exception as exc:  # validation still runs; the probe reports what is missing
             print(f"dependency preparation failed: {exc}", file=sys.stderr)
     report = validate_plugin_dir(Path(path), probe, entry)
+    # Detail/warning text quotes plugin-controlled strings (probe stderr, catalog reasons):
+    # redact secret-shaped spans before the report leaves this process on either output path.
+    from agent.redact import redact_sensitive_text
+
+    def _redacted(text: str) -> str:
+        return redact_sensitive_text(text, force=True, redact_url_credentials=True)
+
+    report.checks = [(name, ok, _redacted(detail)) for name, ok, detail in report.checks]
+    report.warnings = [_redacted(warning) for warning in report.warnings]
+    if report.isolation:
+        for _key in ("reasons", "notes"):
+            if _key in report.isolation:
+                report.isolation[_key] = [_redacted(item) for item in report.isolation[_key]]
     if as_json:
-        print(json.dumps(report.to_dict(), indent=2))
+        # Local CLI: the user asked for the JSON validation report of their own plugin dir.
+        print(json.dumps(report.to_dict(), indent=2))  # codeql[py/clear-text-logging-sensitive-data]
         sys.exit(report.exit_code)
     from rich.markup import escape
     console = _console()
@@ -1054,16 +1068,17 @@ def catalog_versions() -> dict[str, str]:
         return {}
 
 
-def catalog_rows_maps() -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
-    """The pins/versions/titles maps from ONE live-catalog resolution. Listing callers (``_plugin_rows``)
-    need all three; taking them via :func:`catalog_pins`/:func:`catalog_versions`/:func:`catalog_titles`
-    would pay the whole ``load_catalog_live()`` pass — git probe, ~300 catalog YAMLs, prefer-in-tree
-    merges — three times per inventory request (#125683). Best effort like the per-map helpers: an
-    empty triple on failure."""
+def catalog_rows_maps() -> tuple[dict[str, str], dict[str, str], dict[str, str], set[str]]:
+    """Resolve pins, versions, titles and this runtime's defaults in one catalog pass.
+
+    Defaults are already tier- and version-checked by the catalog loader. On a lookup
+    failure leave discovery unfiltered, just as we omit update badges.
+    """
     try:
         entries = load_catalog_live()
     except Exception:
-        return {}, {}, {}
+        return {}, {}, {}, set()
     return ({e.name: e.sha for e in entries},
             {e.name: e.version for e in entries if e.version},
-            {e.name: e.title for e in entries if e.title})
+            {e.name: e.title for e in entries if e.title},
+            {e.name for e in entries if e.default})

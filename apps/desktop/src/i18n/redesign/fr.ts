@@ -58,6 +58,7 @@ export const frRedesign: RedesignOverlay = {
   boot: {
     steps: {
       connectingGateway: 'Connexion à la machine',
+      waitingForGateway: attempt => `Toujours en attente de la machine… (tentative ${attempt})`,
       loadingSessions: 'Chargement des discussions récentes'
     },
     errors: {
@@ -998,7 +999,8 @@ export const frRedesign: RedesignOverlay = {
     sessionExported: 'Discussion exportée',
     sessionExportFailed: 'Impossible d’exporter la discussion',
     yoloSystem: active => `YOLO ${active ? 'on' : 'off'} pour cette discussion`,
-    sessionOpenFailed: 'Impossible d’ouvrir cette discussion'
+    sessionOpenFailed: 'Impossible d’ouvrir cette discussion',
+    sessionReconnectFailed: 'Impossible de reconnecter cette discussion'
   },
   tips: {
     items: {

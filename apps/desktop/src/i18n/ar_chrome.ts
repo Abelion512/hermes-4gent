@@ -209,6 +209,7 @@ export const arChrome = {
     searchPlaceholder: 'البحث في الجلسات...',
     clearSearch: 'مسح البحث',
     noMatch: query => `لا توجد جلسات تطابق "${query}"`,
+    searchFailed: 'البحث غير متاح حاليًا. حاول مرة أخرى بعد قليل.',
     results: 'النتائج',
     pinned: 'المثبتة',
     resizePinned: 'تغيير حجم المثبتة (انقر نقرًا مزدوجًا لإعادة الضبط)',
@@ -220,6 +221,7 @@ export const arChrome = {
     review: 'المراجعة',
     logs: 'السجلات',
     cronJobs: 'المهام المجدولة',
+    workflows: 'سير العمل',
     groupAriaGrouped: 'الجلسات مجمعة حسب مساحة العمل',
     groupAriaUngrouped: 'الجلسات غير مجمعة',
     showProjects: 'عرض المشاريع',
@@ -313,6 +315,19 @@ export const arChrome = {
       reorder: label => `إعادة ترتيب ${label}`,
       toggle: (label, open) => `${open ? 'إظهار' : 'إخفاء'} جلسات ${label}`,
       showAllCount: count => `إظهار كل الجلسات (${count})`,
+      shareAgents: 'المشاركة مع الوكلاء…',
+      shareAgentsTitle: name => `مشاركة «${name}»`,
+      shareAgentsHint: 'اختر الوكلاء على هذا الجهاز الذين يمكنهم رؤية هذا المشروع.',
+      shareAgentsRequired: 'أبقِ وكيلًا واحدًا على الأقل مرتبطًا.',
+      shareAgentsSave: 'حفظ',
+      sharedWith: agents => `مشترك مع ${agents}`,
+      deleteSharedTitle: name => `حذف «${name}»؟`,
+      deleteSharedBody:
+        'هذا المشروع مشترك مع أكثر من وكيل. أزله من هذا الوكيل فقط، أو احذفه من كل الوكلاء.',
+      removeFromAgent: agent => `إزالة من ${agent}`,
+      deleteForAllAgents: 'حذف من كل الوكلاء',
+      createShareAgents: 'المشاركة مع الوكلاء',
+      createShareHint: 'اختياري — الوكلاء المحددون يرون هذا المشروع أيضًا.',
       back: 'كل المشاريع'
     },
     newSessionIn: label => `جلسة جديدة في ${label}`,
@@ -634,6 +649,7 @@ export const arChrome = {
     terminalGatewayTooOldBody: 'إصدار Hermes على هذه البوابة قديم جدًا ولا يدعم الطرفيات البعيدة. حدّث Hermes هناك، ثم افتح طرفية جديدة.',
     terminalGatewayUnresolvedBody: 'تعذّر على Desktop تحميل البوابات المحفوظة، لذا لا يمكن فتح هذه الطرفية بعد. ستُفتح بمجرد تحميلها.',
     terminalDisconnectedBody: 'انقطع اتصال الطرفية. اضغط Enter لبدء صدفة جديدة؛ يُحفظ سجل التمرير.',
+    terminalExitedBody: (status: string) => `انتهت الصدفة (${status}). اضغط Enter لبدء صدفة جديدة؛ يُحفظ سجل التمرير.`,
     addToChat: 'إضافة للمحادثة'
   },
   zones: {

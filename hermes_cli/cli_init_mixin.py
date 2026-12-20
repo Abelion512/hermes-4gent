@@ -175,6 +175,7 @@ class CLIInitMixin:
         self.verbose = bool(verbose) if verbose is not None else False
 
         self.streaming_enabled = display.get("streaming", False)
+        self._interim_assistant_messages = display.get("interim_assistant_messages", True)
         self.show_timestamps = display.get("timestamps", False)
         self.timestamp_format = display.get("timestamp_format", "%H:%M")
         _frm = str(display.get("final_response_markdown", "strip")).strip().lower()
@@ -313,8 +314,14 @@ class CLIInitMixin:
         # Key matches the resolved base_url; re-resolved by _ensure_runtime_credentials().
         # This seed can reach /model before the first turn, so openrouter.ai never gets a real OpenAI key here.
         _keys = [os.getenv("OPENROUTER_API_KEY"), os.getenv("OPENAI_API_KEY")]
-        if not (self.base_url and base_url_host_matches(self.base_url, "openrouter.ai")):
+        if not self.base_url:
             _keys = _keys[::-1]
+        elif not base_url_host_matches(self.base_url, "openrouter.ai"):
+            # Any other endpoint gets OPENAI_API_KEY only where the runtime resolver sends it, and
+            # never OPENROUTER_API_KEY: a custom host must not receive another vendor's key.
+            from hermes_cli.runtime_provider import openai_env_key_authoritative_for
+            _openai_ok = openai_env_key_authoritative_for(self.base_url, os.getenv("OPENAI_BASE_URL", ""))
+            _keys = [_keys[1] if _openai_ok else None, None]
         else:
             from hermes_cli.auth import looks_like_openrouter_key
             _keys[1] = _keys[1] if looks_like_openrouter_key(_keys[1]) else None

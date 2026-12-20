@@ -3,7 +3,7 @@ name: Repository guards
 # Every cheap repository check that ci.yaml starts right after `detect`, as ONE job on one runner.
 #
 # Each of these used to be its own job (most of them their own workflow file) on the same
-# blacksmith-4vcpu-ubuntu-2404 runner: a 2s checkout, 0-13s of work, and a full billed minute.
+# ubuntu-24.04 runner: a 2s checkout, 0-13s of work, and a full billed minute.
 # They share the trigger (after detect), the OS and the architecture, so they now share the
 # checkout. What told them apart is kept per step: the lane gate in each step's `if:`, the
 # step name, and the review-status-* artifact the live PR comment reads.
@@ -65,12 +65,21 @@ permissions:
 jobs:
   guards:
     name: Repository guards
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+        if: ${{ !(github.event_name == 'pull_request' || github.event_name == 'push') }}
         with:
           ref: ${{ inputs.commit }}
+          # Full history: merge bases (history, contributors, prompt surface, lockfile diff,
+          # supply chain) and the base branch tip (blob size compares against HEAD^1).
+          fetch-depth: 0
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') }}
+        with:
+          ref: ${{ inputs.commit || github.sha }}
           # Full history: merge bases (history, contributors, prompt surface, lockfile diff,
           # supply chain) and the base branch tip (blob size compares against HEAD^1).
           fetch-depth: 0
@@ -199,7 +208,7 @@ jobs:
       - name: Upload review status artifact (history check)
         if: always() && steps.merge-base-check.outcome != 'skipped'
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: review-status-history-check
           path: ${{ runner.temp }}/review-status/history-check/review-status.json
@@ -217,7 +226,7 @@ jobs:
       - name: Upload review status artifact (contributor check)
         if: always() && steps.check-emails.outcome != 'skipped'
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: review-status-contributor-check
           path: ${{ runner.temp }}/review-status/contributor-check/review-status.json
@@ -248,7 +257,7 @@ jobs:
       - name: Upload review status artifact (prompt surface)
         if: always() && steps.prompt-emit.outcome != 'skipped'
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: review-status-prompt-surface
           path: ${{ runner.temp }}/review-status/prompt-surface/review-status.json
@@ -280,7 +289,7 @@ jobs:
       - name: Upload review status artifact (lockfile diff)
         if: always() && steps.lockfile-emit.outcome != 'skipped'
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: review-status-lockfile-diff
           path: ${{ runner.temp }}/review-status/lockfile-diff/review-status.json
@@ -290,7 +299,7 @@ jobs:
 
       - name: Upload lockfile diff artifact
         if: ${{ !cancelled() && steps.lockfile-emit.outcome == 'success' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lockfile-diff
           path: ${{ runner.temp }}/lockfile-diff.md
@@ -359,7 +368,7 @@ jobs:
       - name: Upload review status artifact (supply chain)
         if: always() && steps.supply-chain-merge.outcome != 'skipped'
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: review-status-supply-chain
           path: ${{ runner.temp }}/review-status/supply-chain/review-status.json
@@ -414,7 +423,7 @@ jobs:
       - name: Upload review status artifact (catalog core imports)
         if: always() && steps.catalog-core-imports.outcome != 'skipped'
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: review-status-catalog-core-imports
           path: ${{ runner.temp }}/review-status/catalog-core-imports/review-status.json
@@ -440,7 +449,7 @@ jobs:
       - name: Upload review status artifact (uv.lock)
         if: always() && steps.verify-lock.outcome != 'skipped'
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: review-status-uv-lockfile
           path: ${{ runner.temp }}/review-status/uv-lockfile/review-status.json

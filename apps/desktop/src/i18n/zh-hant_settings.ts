@@ -407,6 +407,8 @@ export const zhHantSettings = {
       backdropDesc: '對話後方那張淡淡的雕像圖片。',
       edgeHoverRevealTitle: '游標停在視窗邊緣時展開隱藏側邊欄',
       edgeHoverRevealDesc: '將指標移到視窗邊緣時會滑出隱藏的側邊欄或檔案面板。關閉後，只有使用切換按鈕或快速鍵才會開啟。',
+      composerAutopredictTitle: '輸入框自動預測',
+      composerAutopredictDesc: '輸入時以內聯幽靈文字顯示來自歷史提示的補全與下一則訊息建議。',
       userBubbleTitle: '訊息氣泡',
       userBubbleDesc: '你自己的訊息有多透明。0 為不透明，100 時只保留邊框。',
       textDirectionTitle: '文字方向',
@@ -921,6 +923,9 @@ export const zhHantSettings = {
       autosaveFailed: '自動儲存失敗',
       imported: '設定已匯入',
       invalidJson: '設定 JSON 無效',
+      importMustBeObject: '設定檔必須是 JSON 物件',
+      importConfirmTitle: '匯入此設定？',
+      importConfirmBody: '匯入的鍵會套用到此設定檔現有的設定上。檔案中未包含的欄位保持不變。',
       keepAwakeTitle: '保持電腦喚醒',
       keepAwakeDesc:
         '阻止本機睡眠。「執行期間」僅在有回合進行時生效，整夜執行得以持續，又不會讓筆電整週保持喚醒。螢幕仍可變暗。',
@@ -1756,8 +1761,28 @@ export const zhHantSettings = {
       clearDirFailed: '無法清除預設目錄'
     },
     backup: {
-      restoreUnknown: '無法確認還原是否完成。此代理仍被占用。「重新檢查」只會查詢狀態，不會重新啟動還原。',
       sourceChanged: '來源位址已變更或無法驗證。請重新開始，在移轉前確認來源。',
+      allowAccessTitle: '允許存取你的 Hermes Cloud 機器',
+      allowAccessHelp: '你已登入 Nous Portal。允許此 Hermes 開啟你的 Hermes Cloud 機器一次，它們就會顯示在這裡。',
+      allowAccess: '允許存取你的 Hermes Cloud 機器',
+      machinesNotListed: '暫時無法列出你的雲端機器。',
+      newAgentTitle: '新的雲端機器',
+      pitchTitle: '為什麼移到 Hermes Cloud？',
+      pitchPoints: [
+        '永遠在線：即使這台電腦休眠或關機，你的代理也會繼續工作、回覆並執行例行工作。',
+        '行動 App 中無縫使用：在手機上與同樣的代理聊天，歷史紀錄一併保留。',
+        '到處都是同一批代理：桌面版、網頁和行動裝置都連到同一個地方。',
+        '你的電腦維持原樣：這只是複製你的代理，不會把它們移走。'
+      ],
+      agentsTitle: '要複製的代理',
+      collision: (cloud, name) => `${cloud} 上已有名為 ${name} 的代理。請為這個代理選一個新名稱。`,
+      invalidName: '請使用小寫字母、數字、- 和 _（不能是「default」）。',
+      duplicateName: '這裡的另一個代理已經使用這個名稱。',
+      renameLabel: agent => `${agent} 的新名稱`,
+      copyAgents: (count, cloud) => `將 ${count} 個代理複製到 ${cloud}`,
+      doneAgents: (count, cloud) => `${count} 個代理現已在 ${cloud} 上，與原有的代理並列。`,
+      signInsAgain: (providers, cloud) => `請在 ${cloud} 上重新登入 ${providers}：登入資訊絕不會離開這台電腦。`,
+      notAdded: (name, error) => `未新增：${name}。${error}`,
       unavailableHere:
         '此代理無法使用：它的設定儲存在遠端設定中，而不是其機器上的設定檔，而備份與轉移需要複製該檔案。'
     },
@@ -1917,7 +1942,6 @@ export const zhHantSettings = {
   modelVisibility: {
     title: '模型',
     search: '搜尋模型',
-    noAuthenticatedProviders: '沒有已驗證的提供方。',
     addProvider: '新增提供方…',
     addCustomModel: '新增自訂模型',
     removeCustomModel: '移除自訂模型',

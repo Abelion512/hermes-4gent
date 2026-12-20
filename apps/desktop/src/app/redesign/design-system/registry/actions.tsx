@@ -25,6 +25,7 @@ const BUTTON_VARIANTS = everyOf<ButtonVariant>()(
   'link',
   'text',
   'textStrong',
+  'textInk',
   'grip'
 )
 

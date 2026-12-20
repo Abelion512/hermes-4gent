@@ -855,12 +855,14 @@ def _restore_files_problem(home: Path, m: dict) -> Optional[str]:
     files = _restored_files(m)
     for key, name in files:
         if isinstance(path := backups.get(key), str):
+            if (backup := (Path(home) / path).resolve(strict=False)).parent != (
+                    Path(home) / BACKUP_DIR).resolve(strict=False):
+                return f"the backup of {name} ({path}) is outside {Path(home) / BACKUP_DIR}"
             try:
-                Path(path).read_bytes()
+                backup.read_bytes()
             except OSError as exc:
                 return f"the backup of {name} ({path}) cannot be read: {exc.strerror or exc}"
-    recorded = m.get("files_after_apply")
-    if not isinstance(recorded, dict) or any(name not in recorded for _k, name in files):
+    if not isinstance(recorded := m.get("files_after_apply"), dict) or any(name not in recorded for _k, name in files):
         return ("this migration did not record config.yaml and .env as it left them, so a restore cannot "
                 "tell whether they were edited since")
     now = {name: _file_digest(Path(home) / name) for _, name in files}
