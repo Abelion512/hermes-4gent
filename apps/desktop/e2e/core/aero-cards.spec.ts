@@ -198,6 +198,9 @@ test('every Aero card draws 44px rows and pill buttons, in the running app', asy
         }
 
         await root.screenshot({ path: join(out, `aero-${card.kind}.png`) })
+        // The whole app, not the card alone: a card that reads right in isolation can still sit wrong
+        // in the transcript it belongs to, and the standing standard asks for the running app.
+        await page.screenshot({ path: join(out, `aero-${card.kind}-page.png`), fullPage: true })
 
         report.push(
           `${card.kind}: rows=${measured.rows.length} buttons=${measured.buttons.length} ` +

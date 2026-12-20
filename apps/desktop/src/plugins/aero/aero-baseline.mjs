@@ -120,7 +120,9 @@ export function normalize(attrs) {
   const rendered = cappable ? values.slice(0, spec.max) : values
   // A chart label that runs long is marked, not a reason to refuse the whole chart; the other kinds keep
   // the row bound.
-  if (rendered.length < spec.min || (!cappable && values.length > spec.max) || rendered.some(v => (kind === 'flow' ? false : !v) || (kind !== 'chart' && v.length > ROW_MAX))) {
+  // A flow keeps its card and shortens an over-long stage the same way it drops a stage past its cap:
+  // refusing the answer over one long word is the silent drop this renderer exists to avoid.
+  if (rendered.length < spec.min || (!cappable && values.length > spec.max) || rendered.some(v => (kind === 'flow' ? false : !v) || (kind !== 'chart' && kind !== 'flow' && v.length > ROW_MAX))) {
     return { error: `Data ${label} ini belum bisa ditampilkan apa adanya.` }
   }
   if (kind === 'flow') return normalizeFlow(attrs, values)
@@ -149,11 +151,12 @@ function normalizeFlow(attrs, values) {
   const keptDetails = pairs.map(pair => pair.detail)
   if (keptNodes.length < catalog.flow.min) return { error: 'Alur ini belum punya cukup tahap untuk ditampilkan.' }
   if (keptDetails.length !== keptNodes.length) return { error: 'Ada tahap yang belum ada penjelasannya.' }
-  // Drop first, then validate: an extra seventh node that is empty or over-long is dropped, not a
-  // reason to refuse the card the way a wizard's ninth step is not.
-  const nodes = keptNodes.slice(0, cap)
-  const details = keptDetails.slice(0, cap)
-  if (details.some(v => !v || v.length > 180)) return { error: 'Ada tahap yang belum ada penjelasannya.' }
+  // Drop first, then validate: an extra seventh node that is empty is dropped, not a reason to refuse
+  // the card the way a wizard's ninth step is not. A stage or an explanation that runs long is
+  // shortened and marked, so the card keeps its shape and the reader can see where the words stopped.
+  const nodes = keptNodes.slice(0, cap).map(node => clip(node, ROW_MAX))
+  const details = keptDetails.slice(0, cap).map(detail => clip(detail, 180))
+  if (details.some(v => !v)) return { error: 'Ada tahap yang belum ada penjelasannya.' }
   return { kind: 'flow', nodes, details }
 }
 
@@ -220,6 +223,16 @@ function items(value, max) {
     .map((part) => clip(part.trim(), ROW_MAX))
     .filter(Boolean)
     .slice(0, max)
+}
+
+/**
+ * How many rows the answer actually carried, before the card's own cap. A card that cannot show all
+ * of them says how many it left out: rows past the cap used to disappear, and a count built from the
+ * visible ones then described the card instead of the answer ("Semua 8 beres" for nine items).
+ */
+function rowCount(value) {
+  if (typeof value !== 'string') return 0
+  return value.slice(0, 16384).split('|').map(part => part.trim()).filter(Boolean).length
 }
 
 const CURRENCY_UNIT = /^(Rp|IDR|USD|EUR|GBP|\$|\u20ac|\u00a3)$/i
@@ -774,6 +787,23 @@ function Card({ attrs, streaming, sessionId, storage }) {
   const title = clip(attrs.title, TITLE_MAX)
   // The heading is the subject; a count is a caption under it, never the heading itself.
   const { subject, count } = titleParts(attrs.title, TITLE_MAX)
+  // What the answer carried that the card has no room for. Every kind that keeps its card and drops
+  // the rows past its cap reports the remainder in one line at the end, so a card never reads as the
+  // whole answer when it is not.
+  const overflow = (given, shown) => Math.max(0, rowCount(given) - Math.max(0, shown))
+  const dropped = kind === 'wizard' || kind === 'trace'
+    ? overflow(attrs.steps || attrs.items, rows.length)
+    : kind === 'status'
+      ? overflow(attrs.items, rows.length)
+      : kind === 'form'
+        ? overflow(attrs.fields, items(attrs.fields, 6).length)
+        : kind === 'compare'
+          ? overflow(attrs.left, items(attrs.left, 6).length) + overflow(attrs.right, items(attrs.right, 6).length)
+          : kind === 'table'
+            ? overflow(attrs.rows, model.rows.length)
+            : kind === 'flow'
+              ? overflow(attrs.nodes, model.nodes.length)
+              : 0
 
   const shell = {
     maxWidth: 760,
@@ -1096,6 +1126,15 @@ function Card({ attrs, streaming, sessionId, storage }) {
   else if (kind === 'interview') children.push(jsx(InterviewView, { key: 'interview', model, title, owner, send, setError }))
   else if (kind === 'quiz') children.push(jsx(QuizView, { key: 'quiz', model, title }))
 
+  if (dropped > 0) {
+    children.push(jsx('p', {
+      key: 'overflow',
+      'data-aero-overflow': '',
+      role: 'status',
+      style: { ...muted, marginTop: 10 },
+      children: `${dropped} lainnya tidak ditampilkan`,
+    }))
+  }
   if (!owner && (kind === 'wizard' || kind === 'form' || kind === 'choice' || kind === 'interview')) children.push(jsx('div', { key: 'owner', role: 'status', children: 'Chat pemilik kartu tidak tersedia. Pengiriman dinonaktifkan.' }))
   if (error) children.push(jsx('div', { key: 'err', role: 'alert', style: { ...muted, marginTop: 8 }, children: error }))
 
