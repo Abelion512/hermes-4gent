@@ -843,7 +843,10 @@ def classify(files: list[str], run_e2e: bool = False) -> dict[str, bool]:
             ret[lane] = ret[lane] or inherited[lane]
     if not files or any(f.startswith(".github/") or f in _CI_CONFIG_FILES for f in files):
         ret["python"] = True
-        ret["docs_content"] = False
+        # Fail open: an empty diff (a push or a dispatch, where nothing computed a
+        # list) means "run everything", docs content included. A CI-config change
+        # runs the slices, which already cover tests/docs_site.
+        ret["docs_content"] = not files
         ret["python_prod"] = True
         ret["docker_meta"] = True
         ret["frontend"] = True

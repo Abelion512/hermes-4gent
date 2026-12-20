@@ -67,6 +67,13 @@ jobs:
       - name: Run the docs-site tests
         run: just test tests/docs_site
 
+      - name: Check the checkout is clean
+        # Last step of every job (tests/ci/test_clean_worktree_check.py): a test or CI step that
+        # leaves an untracked or modified file in the checkout is reported here. Runs only when
+        # every earlier step passed: a step that failed midway can leave its own temp files
+        # (a half-extracted download, a worktree its later cleanup never removed).
+        uses: ./.github/actions/check-clean-worktree
+
   durations-plan:
     # One duration snapshot per run, for every slice. --slice partitions on the
     # real per-file walls in test_durations.json, so the six slices only agree
