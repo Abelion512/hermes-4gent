@@ -59,7 +59,11 @@ function readerMoved(scroller: Element, toward: 'down' | 'up'): boolean {
   )
 }
 
-const EDIT_COMPOSER = '[data-slot="aui_edit-composer-root"]'
+// Edit intent is broadcast on pointerdown and can outlive an abandoned click.
+// Only a mounted editor in this viewport owns its session restore.
+export function hasInlineEditor(scroller: Element): boolean {
+  return scroller.querySelector('[data-slot="aui_edit-composer-root"]') !== null
+}
 
 /**
  * A timeline-tick reveal is moving *scroller* (timeline.tsx marks the viewport
@@ -76,7 +80,7 @@ function isTimelineJumping(scroller: Element): boolean {
  * is still mounted (StrictMode remount), and a re-pin must never move an open editor.
  */
 function isEditing(scroller: Element): boolean {
-  return scroller.hasAttribute('data-editing') || scroller.querySelector(EDIT_COMPOSER) !== null
+  return scroller.hasAttribute('data-editing') || hasInlineEditor(scroller)
 }
 
 /**
@@ -288,6 +292,24 @@ export function useThreadResizePin({
       }, 1)
     }
 
+    let lastScrollInput = readerInput.get(el)
+
+    // A completion may fold work above the held answer. Reuse the scroll
+    // owner's input guards; never compensate a navigation or bottom follow.
+    foldReader.current = () =>
+      hold.active &&
+      loadSettledRef.current &&
+      !isHistorical &&
+      !activePress &&
+      !stickState.animation &&
+      (readerInput.get(el) === lastScrollInput || (!readerMoved(el, 'up') && !readerMoved(el, 'down'))) &&
+      !isEditing(el) &&
+      !isSelecting(el) &&
+      !isTimelineJumping(el) &&
+      lastTop === el.scrollTop
+        ? el
+        : null
+
     const onWheelIntent = (event: WheelEvent) => {
       if (event.deltaY !== 0) {
         markReaderInput(el, event.deltaY < 0 ? 'up' : 'down')
@@ -425,11 +447,34 @@ export function useThreadResizePin({
       }
     }
 
+    let previousWidth = el.clientWidth
+    let consumedInput = readerInput.get(el)
+    const pendingInput = () => {
+      const input = readerInput.get(el)
+
+      return input && input !== consumedInput && performance.now() - input.at <= READER_INTENT_WINDOW_MS
+    }
+    const stationaryReader = (top: number, metrics: ThreadScrollRestoreResizeMetrics) =>
+      hold.active &&
+      (top === lastTop || (top < lastTop && Math.abs(metrics.scrollHeight - metrics.clientHeight - top) <= 1)) &&
+      !pendingInput() &&
+      !activePress &&
+      !isEditing(el) &&
+      !isSelecting(el) &&
+      !isTimelineJumping(el) &&
+      !stickState.animation
+
     const update = () => {
       const nextResizeMetrics = resizeMetrics()
 
       const top = el.scrollTop
 
+      // Closing the dock can shrink the scroll range past the held top. If
+      // Chrome sends that clamp first, leave the saved reply for onResize.
+      if (top < lastTop && stationaryReader(top, nextResizeMetrics) && el.clientWidth !== previousWidth) {
+        return
+      }
+      consumedInput = readerInput.get(el)
       if (loadSettledRef.current && !isHistorical && !isEditing(el)) {
         trackReader(nextResizeMetrics, top)
       }
@@ -555,6 +600,14 @@ export function useThreadResizePin({
         hold.active ? 1 : undefined,
         liveScrollStateRef.current
       )
+      // Layout can replace the visible reply without a scroll. Capture before
+      // switch cleanup (which may already see the next transcript), but not
+      // for bottom follow, composer-only resizes or our own restore writes.
+      if (resolvedTop === top && state.kind === 'offset' && shouldRefreshAnchor(state, settledLive, nextResizeMetrics)) {
+        state.anchor = captureReadingAnchor(el)
+      }
+      previousResizeMetrics = nextResizeMetrics
+      liveScrollStateRef.current = state
 
       if (settledLive) {
         scheduleReconcile()
@@ -597,6 +650,7 @@ export function useThreadResizePin({
       document.removeEventListener('lostpointercapture', onPressEnd, { capture: true })
       document.removeEventListener('mouseup', onPressEnd, { capture: true })
       document.removeEventListener('keydown', onKeyIntent, { capture: true })
+      foldReader.current = () => null
       observer.disconnect()
     }
   }, [
