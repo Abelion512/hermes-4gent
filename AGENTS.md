@@ -116,6 +116,7 @@ per variant and a name → variant table (`terminal_backends/`, its table still 
 - **Commits and PRs:** rebase onto `main` before merging (a squash from a stale branch silently
   reverts newer fixes); 1–2 invariant tests per fix, proven red on the base.
 - **Parallel work:** claim the case, one writer per branch, one merge gate: `docs/engineering/parallel-work.md`.
+- **Taking over a PR:** see `docs/engineering/taking-over-a-pr.md`.
 - **Commit identity:** Instinct commits as `Abelion512 <agen.salva@gmail.com>`; other agents as
   `belbelion <chrysler2530@gmail.com>`. Never another person's name or email; `.mailmap` maps aliases.
 - **Tests:** always `scripts/run_tests.sh`, never bare `pytest`; behaviour contracts (and
