@@ -336,7 +336,7 @@ def _commit_to_review_view(view, target, after, outcome_result: tuple[str, str])
     if view is None or outcome_result[0] != "success":
         return outcome_result
     result = json.loads(outcome_result[1])
-    skipped = {1} if result.get("duplicate") else set(result.get("skipped_duplicate_adds") or ())
+    skipped = {1} if result.get("unchanged") else set(result.get("unchanged_operations") or ())
     entries, created_by = after
     view[target] = [entry for entry in entries if created_by.get(entry) not in skipped]
     return outcome_result

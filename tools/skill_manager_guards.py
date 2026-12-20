@@ -114,6 +114,8 @@ def _disk_version(path: Path) -> str:
         return content_version(_read_regular(path, path.name))
     except FileNotFoundError:
         return "absent"
+    except NonRegularEntry:
+        return "unreadable"
     except OSError:
         return "unreadable"
 

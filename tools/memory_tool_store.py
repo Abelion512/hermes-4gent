@@ -731,7 +731,7 @@ class MemoryStore:
         if not prompt or not (m := head.search(prompt)):
             return []
         content = prompt[m.end():m.end() + int(m.group(1).replace(",", ""))]
-        return content.split(ENTRY_DELIMITER) if content else []
+        return [e.strip() for e in content.split(ENTRY_DELIMITER) if e.strip()] if content else []
 
     def _render_block(self, target: str, entries: list[str]) -> str:
         """System prompt block: header + usage indicator + entries ("" when empty)."""

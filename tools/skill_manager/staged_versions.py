@@ -78,8 +78,8 @@ def _target_version(name: str, file: str) -> tuple[str, Optional[str]]:
             return "absent", None
     except NonRegularEntry as e:
         return "unreadable", str(e)
-    except (OSError, ValueError, RuntimeError):
-        return "unreadable", None
+    except (OSError, ValueError, RuntimeError) as e:
+        return "unreadable", str(e)
     return "sha256:" + hashlib.sha256(data).hexdigest(), None
 
 
