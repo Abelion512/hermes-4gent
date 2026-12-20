@@ -7,6 +7,10 @@ JsonObject = Mapping[str, object]
 
 # Authenticated local WebSocket family, separate from the legacy Desktop API contract.
 CANONICAL_GATEWAY_PROTOCOL = 'hermes-gateway-v1'
+# The server-spawned WS child (the dashboard PTY's TUI) offers its process-lifetime credential as
+# this subprotocol beside CANONICAL_GATEWAY_PROTOCOL, so the credential rides a handshake header
+# and never a URL (proxy logs, crash dumps and process listings all copy URLs).
+INTERNAL_CREDENTIAL_PROTOCOL_PREFIX = 'hermes-gateway-internal.'
 # Refusal tags for requests that require an active ``session.resume`` subscription on this connection.
 SUBSCRIPTION_REQUIRED = {'field': 'subscription', 'detail': 'resume required'}
 

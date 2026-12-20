@@ -187,7 +187,7 @@ def _memory(agent, args: dict, ctx: InlineToolContext) -> Any:
             ("action", "action"), ("target", "target"), ("content", "content"),
             ("old_text", "old_text"), ("new_text", "new_text"), ("operations", "operations"),
         ),
-        store=agent._memory_store,
+        store=agent._memory_store, review_view=getattr(agent, "_review_memory_view", None),
     )
     captured_version = consume_last_committed_scope_version()
     # Mirror built-in memory writes to external providers; gating lives in

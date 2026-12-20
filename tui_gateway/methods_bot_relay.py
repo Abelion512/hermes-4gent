@@ -92,8 +92,9 @@ def _(rid, params: dict, _root=_relay_root, _roster_root=_roster_root) -> dict:
         # either: the Desktop is itself a logged-in client on every gateway that requires sign-in
         # (it mints a ws-ticket carrying the signed-in {user_id, provider} —
         # hermes_cli/dashboard_auth/routes.py), so refusing took cross-connection relay offline
-        # for exactly the auth-gated gateways it serves; only ``?internal=`` callers are
-        # identity-exempt and the Desktop cannot present one. Nor is the author dropped: an
+        # for exactly the auth-gated gateways it serves; only the server's own WS child (the
+        # ``hermes-gateway-internal.`` subprotocol credential, formerly ``?internal=``) is
+        # identity-exempt, and the Desktop cannot present one. Nor is the author dropped: an
         # unattributed turn is the HUMAN's to the recipient's memory, so a bot DM must stay
         # bot-authored. The author is derived from the caller's minted identity instead — stable,
         # unspoofable, and ``is_bot`` — whether or not the client named a sender.
