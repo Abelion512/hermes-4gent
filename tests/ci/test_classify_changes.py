@@ -544,8 +544,10 @@ CASES = {
     # Workflows call just recipes, so the recipes are CI config too.
     "justfile change → all": (["justfile"], DEFAULT),
     "recipe python wrapper → all": (["scripts/hermes-python"], DEFAULT),
-    "empty diff → all": ([], DEFAULT),
-    "blank lines → all": (["", "  "], DEFAULT),
+    # Nothing computed a list (a push or a dispatch), so every lane runs — docs content
+    # included: test_linux_only_lanes.py pins that an empty diff never filters.
+    "empty diff → all": ([], {**DEFAULT, "docs_content": True}),
+    "blank lines → all": (["", "  "], {**DEFAULT, "docs_content": True}),
 }
 
 
