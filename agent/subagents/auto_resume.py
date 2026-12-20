@@ -44,6 +44,9 @@ CANCELLED = "Not continued: its parent cancelled the automatic resume"
 STAND_IN_FAILED = "Not continued: the scheduler could not build the parent's stand-in"
 TURNED_OFF = "gave up: automatic resume was turned off (delegation.auto_resume: false)"
 EXPIRED = "gave up: its record expired (delegation.resumable_ttl_hours) before it could resume"
+# The give-up could not hand its failure to anyone: appended to the reason so the note says why
+# the parent never got a report.
+NO_COMPLETION_ROUTE = "no completion route"
 # A continue refused for one of these reasons ran nothing and can succeed on a later tick: the attempt is refunded.
 # A depth-limit refusal is not one: the child's depth does not change between ticks.
 _TRANSIENT_REFUSALS = ("still running", "being continued", "still stopping", "paused", "capacity", CANCELLED,
@@ -491,7 +494,9 @@ def _give_up(record: dict[str, Any], reason: str) -> bool:
                     event=redact_completion_event(evt), result=redact_child_result(result), owner_pid=os.getpid(),
                     owner_started_at=get_process_start_time(os.getpid()))
             # A cancel since the tick read it cleared the debt: nothing to report.
-            outcome = ledger.give_up_auto_resume(subagent_id=sid, reason=reason, completion=completion)
+            outcome = ledger.give_up_auto_resume(
+                subagent_id=sid, reason=reason if completion else f"{reason}; {NO_COMPLETION_ROUTE}",
+                completion=completion)
             if outcome == GiveUpOutcome.RECORDED:
                 return evt
             if outcome == GiveUpOutcome.NO_ROUTE:
@@ -501,7 +506,7 @@ def _give_up(record: dict[str, Any], reason: str) -> bool:
         return None
     evt = _write(do)
     if evt is False:  # pruning keeps a waiting child's unit row: only a nested or joined child has none
-        logger.info("Subagent %s gave up on automatic resume (%s) but has no completion route", sid, reason)
+        logger.info("Subagent %s gave up on automatic resume (%s) but has %s", sid, reason, NO_COMPLETION_ROUTE)
     if not evt:
         return False
     from terminal_backends.process_registry import process_registry
