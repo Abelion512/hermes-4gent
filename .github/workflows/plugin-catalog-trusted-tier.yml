@@ -28,9 +28,16 @@ permissions:
   pull-requests: read
   statuses: write
 
-# The newest run for a head reads the newest reviews; an older one must not post after it.
+# One gate per pull request, and the newest one wins: an older gate must not post after it.
+#
+# The key was the relay's head SHA, which moves on every push, so a PR pushed three
+# times left three queued gates for the same PR, one per head, and none of them
+# cancelled the others. The relay names its own runs "Relay PR <number>", and that
+# name is stable across a PR's pushes, so it is the right key for this gate. A run
+# whose title does not carry that prefix (a replay, or a relay that could not name a
+# PR) falls back to the head SHA, so it can never cancel an unrelated PR's gate.
 concurrency:
-  group: catalog-trusted-tier-${{ github.event.workflow_run.head_sha }}
+  group: ${{ startsWith(github.event.workflow_run.display_title || '', 'Relay PR ') && format('catalog-trusted-tier-{0}', github.event.workflow_run.display_title) || format('catalog-trusted-tier-{0}', github.event.workflow_run.head_sha) }}
   cancel-in-progress: true
 
 jobs:
