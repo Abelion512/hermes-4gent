@@ -257,21 +257,27 @@ class InMemoryProfileIdentityRepository:
             del heartbeats[key]
         return ProfilePurgeCounts(gateway_routing=routed, gateway_heartbeats=len(beats), **self._purge_obligations(name, ns), **self._purge_topics(name, ns))
 
-    def rehome_paths(self, prefixes: Mapping[str, str]) -> int:
+    def rehome_paths(self, prefixes: Mapping[str, str], homes: Optional[Mapping[str, str]] = None) -> int:
         from tests.contracts._reference.conversation.transcript_store import transcripts_of
         pairs = [(old, new) for old, new in prefixes.items() if old and new and old != new]
+        moved = [(old, new) for old, new in (homes or {}).items() if old and new and old != new]
         changed = 0
         for transcript in transcripts_of(self._backend, self._backend.scope).values():
             for row in transcript.rows:
-                content = row.message.content
-                if not isinstance(content, str):
-                    continue
-                rewritten = content
-                for old, new in pairs:
-                    rewritten = rewritten.replace(old, new)
-                if rewritten != content:
-                    row.message = dataclasses.replace(row.message, content=rewritten)
+                message = row.message
+                rewritten = {"content": _strings_replaced(message.content, pairs),
+                             "api_content": _strings_replaced(message.api_content, pairs)}
+                rewritten = {name: value for name, value in rewritten.items() if value != getattr(message, name)}
+                if rewritten:
+                    row.message = dataclasses.replace(message, **rewritten)
                     changed += 1
+        if moved:
+            with authority_state(self._backend, self._backend.scope).transaction() as staged:
+                meta = staged.authority["meta"]
+                for key in [key for key in meta if isinstance(key, str) and key.startswith(RECEIPT_PREFIX)]:
+                    if (receipt := _rebound_receipt(meta[key], moved)) is not None:
+                        meta[key] = receipt
+                        changed += 1
         return changed
 
 
