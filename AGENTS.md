@@ -126,10 +126,10 @@ per variant and a name → variant table (`terminal_backends/`, its table still 
 
 ## Fork sync: reconcile first
 
-- **Upstream owns this code.** A patch applied in this fork of `NousResearch/hermes-agent` is lost or re-conflicts at the next reconcile, so it belongs upstream.
+- **Upstream owns this code.** A patch applied here is lost or re-conflicts at the next reconcile, so it belongs upstream.
 - **A compare between upstream `main` and this fork's `main` starts one reconcile PR.** Whichever direction, when Abelion opens it or says merge / sync / "bereskan", open one PR that brings the fork's `main` up to upstream `main`, carrying nothing else.
 - **Never merge upstream PRs one at a time here, and never patch upstream code to turn a check green.** An upstream fix goes to `NousResearch/hermes-agent` as its own PR; the fork carries the merge commit.
-- **A reconcile PR that needs a fork-only change** names it in the PR body with the reason it cannot live upstream, in its own commit the next reconcile can drop.
+- **A reconcile PR that needs a fork-only change** names it in the PR body with the reason it cannot live upstream, in its own commit.
 - **Never rewrite a taken commit.** `git cherry-pick -x`, author untouched, our fix as a separate commit on top. A rewritten SHA tells upstream an update that never happened: never squash or rebase theirs.
 
 ## Lessons learned
