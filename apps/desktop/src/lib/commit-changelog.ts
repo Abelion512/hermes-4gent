@@ -139,7 +139,10 @@ function isInternalTitle(subject: string): boolean {
  */
 const BENEFIT_REWRITES: { pattern: RegExp; benefit: string }[] = [
   {
-    pattern: /error box|error message|error display/i,
+    // The update dialog's own error surface, named in dev language: rewritten only when the title
+    // also names the plumbing behind it (an update, the proxy, raw HTML). A plain user-facing fix
+    // such as "Fix login error message typo" is already readable and keeps its own words.
+    pattern: /(?=.*\b(update|updater|proxy|html)\b)(?=.*\berror (box|message|display)\b)/i,
     benefit: 'Update error messages are clearer when something goes wrong'
   },
   {
