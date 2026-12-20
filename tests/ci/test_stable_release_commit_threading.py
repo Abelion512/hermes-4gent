@@ -188,6 +188,11 @@ CONTROLLER_REFERENCES = (
     ("inputs.ref == github.sha", "saves candidates only for the triggering commit, so a stable claim never writes"),
     ("(inputs.channel-build != '' || startsWith(inputs.tag, 'commit.')) && inputs.controller-sha",
      "smoke tests a staged channel or commit-claim artifact with the controller's scripts"),
+    ("inputs.lane && github.ref == 'refs/heads/main' && steps.node-modules-cache.outputs.cache-hit",
+     "only decides whether the installed node_modules tree may be saved, never what is tested: a"
+     " tree saved on any other ref is scoped to that ref and read by nothing else, and the cache"
+     " key comes from pm/lock.json, so a tree saved from a run on another commit cannot answer for"
+     " main's lockfile"),
     ("cancel-in-progress: ${{ inputs.release != true &&", "only decides whether a side-branch dispatch supersedes its predecessor; a stable run short-circuits on inputs.release"),
 )
 FALLBACK = re.compile(r"inputs\.(commit|ref|sha) \|\|")
