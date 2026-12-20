@@ -1622,7 +1622,8 @@ def _is_local_viewer_turn() -> bool:
             and _gateway_notify_cb(get_current_session_key()) is not None)
 
 
-def check_execute_code_guard(code: str, env_type: str, has_host_access: bool = False) -> dict:
+def check_execute_code_guard(code: str | Callable[[], str], env_type: str, has_host_access: bool = False,
+                             tool: str = "execute_code") -> dict:
     """Approve an execute_code script before its child process is spawned.
 
     The script can call ``subprocess``/``os.system``/``ctypes`` directly, none of which pass
@@ -1635,6 +1636,11 @@ def check_execute_code_guard(code: str, env_type: str, has_host_access: bool = F
     to require approval). See #30882. When several unattended contexts are active, any
     deny blocks; an earlier approve does not waive a later one (#156677).
     """
+    # Upstream routes browser_exec's harness script through this same entry point with tool="browser_exec";
+    # the fork's browser guard owns that path (it decides the unattended and gateway cases itself).
+    if tool == "browser_exec":
+        return check_browser_exec_guard(code if callable(code) else (lambda: code))
+
     pattern_key = "execute_code"
     description = _EXECUTE_CODE_DESCRIPTION
 
