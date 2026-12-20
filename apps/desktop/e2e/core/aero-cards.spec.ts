@@ -29,6 +29,13 @@ const OUT = (fallback: string) => process.env.AERO_E2E_OUT || fallback
  *
  * To run them again: `AERO_CARDS_SPECS=1 pnpm exec playwright test --config e2e/core/playwright.config.ts aero-cards.spec.ts`
  * (or delete the two `test.skip(DISABLED, ...)` lines below).
+ *
+ * Both passes seed `hermes.aero.openui = '0'`, so the cards measured here are the
+ * baseline renderer's: it owns the `data-aero-row` hooks and the 44px row contract
+ * these assertions read. The OpenUI path draws the same twelve kinds with its own
+ * library, which renders table and list rows inside its components, so it carries
+ * no per-row hook to measure; `openui-chat.spec.ts` measures that path instead,
+ * including the choice card's 44px submit.
  */
 const DISABLED = process.env.AERO_CARDS_SPECS !== '1'
 const DISABLED_REASON =
@@ -136,6 +143,8 @@ test('every Aero card draws 44px rows and pill buttons, in the running app', asy
     mkdirSync(out, { recursive: true })
 
     const context = await browser.newContext({ colorScheme: 'dark', viewport: { width: 520, height: 940 } })
+    // The baseline renderer, which is the one these markers belong to.
+    await context.addInitScript((key: string) => window.localStorage.setItem(key, '0'), 'hermes.aero.openui')
     const page = await context.newPage()
 
     try {
@@ -229,6 +238,7 @@ test('the same cards hold on a phone viewport', async ({}, testInfo) => {
       hasTouch: true,
       isMobile: true
     })
+    await context.addInitScript((key: string) => window.localStorage.setItem(key, '0'), 'hermes.aero.openui')
     const page = await context.newPage()
 
     try {

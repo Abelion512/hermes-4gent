@@ -55,12 +55,19 @@ jobs:
         working-directory: apps/desktop
         env:
           AERO_E2E_OUT: ${{ runner.temp }}/aero-cards
+          # aero-cards.spec.ts skips itself without this: 'the Aero card vocabulary is
+          # being replaced by OpenUI... set AERO_CARDS_SPECS=1 to run this spec again'.
+          # A lane whose card assertions never run proves nothing, and the card report
+          # is the only place the geometry is measured where a reader sees it.
+          AERO_CARDS_SPECS: '1'
         # The full output is kept: the clips below are rendered from this log, so a
         # failing line reaches the owner exactly as the lane printed it.
         run: |
           set -o pipefail
           mkdir -p "$AERO_E2E_OUT"
-          pnpm exec playwright test --config e2e/core/playwright.config.ts aero-cards.spec.ts openui-surface.spec.ts openui-chat.spec.ts openui-areas.spec.ts intelligent-ui.spec.ts intelligent-ui-stress.spec.ts intelligent-ui-gallery.spec.ts openui-phone.spec.ts appearance-artwork-switch.spec.ts 2>&1 | tee "$AERO_E2E_OUT/e2e-log.txt"
+          # Specs are listed one by one on purpose: the directory also holds specs that
+          # need their own lane, so a new file has to be added here to run.
+          pnpm exec playwright test --config e2e/core/playwright.config.ts aero-cards.spec.ts openui-surface.spec.ts openui-chat.spec.ts openui-areas.spec.ts openui-visual-mode.spec.ts intelligent-ui.spec.ts intelligent-ui-stress.spec.ts intelligent-ui-gallery.spec.ts openui-phone.spec.ts appearance-artwork-switch.spec.ts 2>&1 | tee "$AERO_E2E_OUT/e2e-log.txt"
 
       - name: Run the chat layer's unit tests
         if: always()

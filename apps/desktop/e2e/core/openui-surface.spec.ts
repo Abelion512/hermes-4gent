@@ -125,10 +125,15 @@ test('the openui path draws its card in the running app', async ({}, testInfo) =
       // heavier and in full ink, and the other rows are lighter and quieter.
       await expect
         .poll(
+          // Read the live document on every attempt. A handle resolved a moment ago can be
+          // detached by the surface's own re-render before the style is read, and a detached
+          // node reports no weight at all: that is "not settled yet", not a failed look.
           async () =>
-            picked.evaluate(el => {
-              const label = el.querySelector('.openui-option-card__title, .openui-option-cards-title') as HTMLElement | null
-              return label ? getComputedStyle(label).fontWeight : ''
+            page.evaluate(() => {
+              const surfaceEl = [...document.querySelectorAll('[data-aero-openui="surface"]')].at(-1)
+              const label = surfaceEl?.querySelector('.openui-option-card--selected .openui-option-card__title, .openui-option-card--selected .openui-option-cards-title')
+
+              return label instanceof HTMLElement && label.isConnected ? getComputedStyle(label).fontWeight : null
             }),
           { message: 'the chosen label settles on its weight', timeout: 10_000 }
         )
@@ -370,15 +375,15 @@ test('the two selected-marker looks, in every skin the owner asked for', async (
           // there is no fill to wait for.
           await expect
             .poll(
+              // The same live read as above, and the reason this test failed 2 runs out of 4:
+              // `picked.evaluate` resolves the card, the card re-renders, and the style is read
+              // from a detached node, which reports an empty weight rather than 600.
               async () =>
-                picked.evaluate(el => {
-                  // The label element is the one carrying the weight; when a skin renders
-                  // the title under another name, the failure names what it did find.
-                  const label = el.querySelector('.openui-option-card__title, .openui-option-cards-title') as
-                    | HTMLElement
-                    | null
+                page.evaluate(() => {
+                  const surfaceEl = [...document.querySelectorAll('[data-aero-openui="surface"]')].at(-1)
+                  const label = surfaceEl?.querySelector('.openui-option-card--selected .openui-option-card__title, .openui-option-card--selected .openui-option-cards-title')
 
-                  return label ? getComputedStyle(label).fontWeight : `no-label:${(el.textContent ?? '').trim().slice(0, 40)}`
+                  return label instanceof HTMLElement && label.isConnected ? getComputedStyle(label).fontWeight : null
                 }),
               { message: `the chosen weight settles for ${variant.label} in ${shot.skin}`, timeout: 15_000 }
             )

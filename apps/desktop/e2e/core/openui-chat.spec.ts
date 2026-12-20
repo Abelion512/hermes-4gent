@@ -200,6 +200,54 @@ test('the switch off draws the baseline card and no OpenUI card at all', async (
   })
 })
 
+test('the choice card carries a 44px submit with no radius, in the OpenUI path', async ({}, testInfo) => {
+  test.setTimeout(900_000)
+
+  // The baseline geometry spec seeds this switch off, so this is the only place the
+  // target is measured where a reader actually sees it. The 44px is the app's own
+  // standard (the baseline cards keep it); the library's own "sm" button is 32px.
+  await withWebapp('openui-chat-target', async (sandbox, provider, browser) => {
+    const choice = CARDS.find(card => card.kind === 'choice')!
+    provider.script(choice.marker, [{ text: ['Ini kartunya.', `\n${choice.directive}\n`] }])
+
+    const out = OUT(testInfo.outputPath())
+    mkdirSync(out, { recursive: true })
+
+    const context = await browser.newContext({ colorScheme: 'dark', viewport: { width: 1280, height: 900 } })
+    const page = await context.newPage()
+
+    try {
+      await page.goto(webappLaunchLink(sandbox))
+      await expect(composer(page)).toBeVisible({ timeout: 120_000 })
+
+      await send(page, `${choice.marker} tampilkan kartu`)
+
+      const drawn = page.locator('[data-aero-openui="card"][data-aero-kind="choice"]').last()
+      await expect(drawn, 'the choice card is drawn by OpenUI').toBeVisible({ timeout: 120_000 })
+
+      const submit = drawn.getByRole('button', { name: 'Kirim pilihan' })
+      await expect(submit, 'the choice card has its submit').toBeVisible({ timeout: 60_000 })
+
+      const measured = await submit.evaluate(button => ({
+        height: Math.round(button.getBoundingClientRect().height),
+        radius: getComputedStyle(button).borderRadius
+      }))
+
+      await settledCard(drawn, join(out, 'openui-chat-choice-target.png'))
+      writeFileSync(
+        join(out, 'openui-chat-choice-target.txt'),
+        `submit height=${measured.height} radius=${measured.radius}\n`
+      )
+
+      expect(measured.height, 'the choice submit is a 44px target').toBe(44)
+      // An action is words in full ink, not a pill: the same shape the baseline keeps.
+      expect(measured.radius, 'an action carries no radius').toBe('0px')
+    } finally {
+      await context.close()
+    }
+  })
+})
+
 test('every ::ui kind is drawn by OpenUI in the running chat', async ({}, testInfo) => {
   test.setTimeout(1_800_000)
 
