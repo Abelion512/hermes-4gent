@@ -105,7 +105,9 @@ def _detect_outputs(lanes: dict[str, bool], event_name: str = "workflow_dispatch
     that a set lane reaches its suites."""
     raw = {k: gha.to_string(v) for k, v in lanes.items()}
     action = _yaml(".github/actions/detect-changes/action.yml")
-    action_out = {k: gha.render(v["value"], {"steps": {"classify": {"outputs": raw}}})
+    # A declared output the classifier did not emit (`changed_files_known` on an event with
+    # no diff) is "false", and the replay hands the gate-lanes step strings, never None.
+    action_out = {k: (gha.render(v["value"], {"steps": {"classify": {"outputs": raw}}}) or "false")
                   for k, v in action["outputs"].items()}
     detect = _yaml(".github/workflows/ci.yaml")["jobs"]["detect"]
     gate = next(s for s in detect["steps"] if s.get("id") == "gate-lanes")

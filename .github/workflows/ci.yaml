@@ -46,23 +46,30 @@ permissions:
   contents: read
   pull-requests: write # needed by lint (PR comment) + supply-chain review_status
 
-# cancel-in-progress applies to PR events, to pushes to main and to manual
-# dispatches on a non-main branch. A re-dispatch on the same fix/debug branch
-# replaces the stale run instead of queuing behind it (dispatches share the
-# ref's group, and a queued run waited out the old run's slow upgrade/Windows
-# legs). A push to main now shares one group per ref and cancels the run it
-# supersedes: a merge train of five PRs in ten minutes used to leave five full
-# CI runs queued behind each other while only the last commit mattered. The
-# stuck-run hazard CI #391 showed is what cancel-in-progress removes here, since
-# a later push cancels the stuck run instead of waiting behind it.
+# cancel-in-progress applies to PR events and to manual dispatches on a
+# non-main branch. A re-dispatch on the same fix/debug branch replaces the stale
+# run instead of queuing behind it. PRs collapse per-PR.
+#
+# A push to main is never cancelled and never cancels: every merge keeps its own
+# verification. The group is the commit (github.sha), not the ref, because
+# GitHub cancels the *pending* run of a group even with cancel-in-progress
+# false, so a shared per-ref group would still drop merges while the runners are
+# busy. Measured 2026-12-19: main runs sat queued 15-25 min behind the 20-job
+# concurrency ceiling, the next merge landed inside that window, and the
+# superseded run was cancelled before its first job started, leaving the merge
+# with no CI evidence at all (028bb198, CI run 50451259184). The price of
+# verifying every merge is a full main run per merge; the main gate is trimmed
+# to the lanes that protect main so that price stays payable (see the lane
+# comments below).
+#
 # A dispatch on main and above all a stable-release workflow_call run are never
 # cancelled: the caller own concurrency uses github.run_id, so even a parent
 # rerun cannot kill this child mid-flight. Release (workflow_call with
 # inputs.release) never cancels and never gets cancelled: its group is
-# github.run_id. PRs collapse per-PR.
+# github.run_id.
 concurrency:
-  group: ci-${{ inputs.release == true && github.run_id || (github.event_name == 'pull_request' && github.event.pull_request.number || (github.event_name == 'push' && format('push-{0}', github.ref) || github.ref)) }}
-  cancel-in-progress: ${{ inputs.release != true && (github.event_name == 'pull_request' || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main')) }}
+  group: ci-${{ inputs.release == true && github.run_id || (github.event_name == 'pull_request' && github.event.pull_request.number || (github.event_name == 'push' && format('push-{0}', github.sha) || github.ref)) }}
+  cancel-in-progress: ${{ inputs.release != true && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main')) }}
 
 jobs:
   # ─────────────────────────────────────────────────────────────────────
@@ -82,6 +89,7 @@ jobs:
     outputs:
       python: ${{ steps.gate-lanes.outputs.python }}
       python_prod: ${{ steps.gate-lanes.outputs.python_prod }}
+      docs_content: ${{ steps.gate-lanes.outputs.docs_content }}
       frontend: ${{ steps.gate-lanes.outputs.frontend }}
       site: ${{ steps.gate-lanes.outputs.site }}
       scan: ${{ steps.gate-lanes.outputs.scan }}
@@ -136,9 +144,17 @@ jobs:
           values = json.loads(os.environ['CLASSIFIED'])
           release = os.environ['RELEASE'] == 'true'
           e2e_allowed = release or os.environ['EVENT_NAME'] == 'workflow_dispatch'
+          push = os.environ['EVENT_NAME'] == 'push'
+          # The main gate: lanes that are a pull-request decision (a docs preview, a
+          # flake build, a backend smoke, an installer run) are forced off on a push to
+          # main. Forced here rather than in each caller, so the callers keep the plain
+          # `lane: needs.detect.outputs.X == 'true'` form their own tests require.
+          main_gate_off = ('site', 'rust', 'remote_backends', 'bootstrap')
           with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
               for lane, value in values.items():
                   if lane.startswith('e2e') and not e2e_allowed:
+                      value = 'false'
+                  elif push and not release and lane in main_gate_off:
                       value = 'false'
                   elif release and value in ('true', 'false'):
                       value = 'true'
@@ -156,15 +172,31 @@ jobs:
   # or a manual dispatch; the detect gate forces their lanes off for pull
   # requests and pushes to main.
   # ─────────────────────────────────────────────────────────────────────
+  # ─────────────────────────────────────────────────────────────────────
+  # MAIN GATE (push to main): only the lanes that protect main run — Python
+  # tests, JS & TS, Catalog tests, Repository guards — plus this gate's own
+  # aggregate. Everything else is a pull_request lane: CodeQL, Docker, Nix,
+  # Termux and the E2E/OS lanes live in their own workflows and no longer
+  # trigger on push to main. In ci.yaml the detect step forces `site`, `rust`,
+  # `remote_backends` and `bootstrap` to false on a push (the `main_gate_off`
+  # list), so the Rust, Remote-backend and Bootstrap callers skip on their own
+  # condition and Docs Site still runs its caller with an unselected lane.
+  # Python lints is the one lane whose flag is shared with Python tests, so it
+  # carries the push guard on its own `python`/`frontend` inputs.
+  # Pull-request behaviour is untouched: every lane still runs exactly as the
+  # classifier selects it.
+  # ─────────────────────────────────────────────────────────────────────
   tests:
     name: Python tests
     needs: detect
     # Its E2E jobs are lanes of their own: a lane the classifier sets must reach
     # its job whatever `python` says (tests/ci/test_update_ci_routing.py).
-    if: needs.detect.outputs.python == 'true' || needs.detect.outputs.e2e == 'true' || needs.detect.outputs.e2e_upgrade == 'true'
+    if: needs.detect.outputs.python == 'true' || needs.detect.outputs.docs_content == 'true' || needs.detect.outputs.e2e == 'true' || needs.detect.outputs.e2e_upgrade == 'true'
     uses: ./.github/workflows/tests.yml
     with:
       commit: ${{ inputs.commit }}
+      # A docs-prose-only diff keeps the docs tests and drops the six slices.
+      docs_content: ${{ needs.detect.outputs.docs_content == 'true' }}
       e2e: ${{ needs.detect.outputs.e2e == 'true' }}
       e2e_upgrade: ${{ needs.detect.outputs.e2e_upgrade == 'true' }}
       strict_acceptance: ${{ inputs.strict_acceptance || '' }}
@@ -206,8 +238,13 @@ jobs:
     with:
       commit: ${{ inputs.commit }}
       event_name: ${{ needs.detect.outputs.event_name }}
+      # The caller must still run on main (its composite name is a required
+      # check), so a lane is switched off here instead of skipping the job.
+      # Python runs on a push to main too: it is the only check that catches a lint error
+      # that reached main through a merge whose pull-request lane had not finished, and it
+      # costs about a minute. The expensive lanes stay off on push (see the header).
       python: ${{ needs.detect.outputs.python == 'true' }}
-      frontend: ${{ needs.detect.outputs.frontend == 'true' }}
+      frontend: ${{ github.event_name != 'push' && needs.detect.outputs.frontend == 'true' }}
 
   js-tests:
     name: JS & TS checks
@@ -252,8 +289,8 @@ jobs:
     needs: detect
     # The SSH and Docker terminal backends against a real sshd container and the
     # runner's Docker daemon. Only PRs that touch the backends / terminal tool /
-    # their real tests start it (and every push to main); it runs in parallel with
-    # the other lanes and is required whenever detect selects it.
+    # their real tests start it; it runs in parallel with the other lanes and is
+    # required whenever detect selects it.
     if: needs.detect.outputs.remote_backends == 'true'
     uses: ./.github/workflows/remote-backends.yml
     with:

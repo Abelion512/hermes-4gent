@@ -115,7 +115,11 @@ jobs:
             ui-tui/packages/*/node_modules
             tests-js/node_modules
             web/node_modules
-          key: node-modules-scripts-${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-pnpm${{ steps.node.outputs.pnpm-version }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+          # The pin file, not the resolved interpreter: `node.outputs.node-version`
+          # is whatever the pin resolved to that day, so a node patch bump threw
+          # away a 312 MB tree and forced a cold install. `pm/lock.json` holds the
+          # pinned node/pnpm artifacts; native modules are ABI-stable inside a major.
+          key: node-modules-scripts-${{ runner.os }}-${{ runner.arch }}-pin${{ hashFiles('pm/lock.json') }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
 
       # Vitest records each file's duration and result under
       # node_modules/.vite/vitest and orders the next run from it, longest first.
@@ -154,7 +158,11 @@ jobs:
         run: just electron-runtime
 
       - name: Save node_modules
-        if: ${{ inputs.lane && github.event_name != 'pull_request' && steps.node-modules-cache.outputs.cache-hit != 'true' }}
+        # Main only: a tree saved on a feature branch or a PR ref is scoped to that
+        # ref, where nothing but that branch can read it. A pull request restores
+        # the default branch's entry (GitHub serves it to every PR), so gating the
+        # save here costs PRs nothing and stops the 1.5 GB of dead ref-scoped copies.
+        if: ${{ inputs.lane && github.ref == 'refs/heads/main' && steps.node-modules-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: *node-modules-trees

@@ -266,7 +266,7 @@ test('the openui path draws its card in the running app', async ({}, testInfo) =
  *  - 'monochrome': the same geometry and the same radius, but the border goes
  *    transparent and the fill comes from the surface's own token.
  *
- * The switch is `hermes.aero.openui.style` (src/plugins/aero/openui-surface.tsx);
+ * The switch is `hermes.aero.openui.style` (src/openui/openui-surface.tsx);
  * 'library' simply skips the override stylesheet, so the two differ in colour
  * and border only. Nothing here asserts which one is right: the owner picks.
  */

@@ -8,8 +8,9 @@ import { createPluginContext } from '@/contrib/plugin'
 import { registry } from '@/contrib/registry'
 import { TRANSCRIPT_DIRECTIVE_AREA, type TranscriptDirectiveContribution } from '@/lib/transcript-directives'
 
+import plugin from '../plugins/aero/plugin'
+
 import { OPENUI_FLAG_KEY, openuiEnabled } from './openui-surface'
-import plugin from './plugin'
 
 /**
  * The switch is the whole contract: on (the default) means the directive is
