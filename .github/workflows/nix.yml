@@ -12,6 +12,22 @@ name: Nix flake check
 
 on:
   pull_request:
+    # What the flake consumes, read out of the flake itself (nix/lib.nix):
+    # `pythonSrc` filters the Python source tree, `npmWorkspaceFiles` the JS
+    # workspaces, and the bundled-skills / bundled-locales checks read skills/
+    # and locales/; the checks under nix/ read nix/ itself. Everything below is
+    # outside all of that, so a PR that touches only these trees cannot change
+    # what `nix flake check` builds and should not pay for the 60-minute lane.
+    # `.github/` is deliberately absent: a change to this workflow or to a nix
+    # path in another one must still exercise the lane.
+    paths-ignore:
+      - "docs/**"
+      - "website/**"
+      - "tests/**"
+      - "plans/**"
+      - "packaging/**"
+      - "infographic/**"
+      - "datagen-config-examples/**"
   # No push trigger: a merge to main is verified by the main gate in ci.yaml.
   # The flake is still checked on every pull_request and on release callers.
   workflow_call:
