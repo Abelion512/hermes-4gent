@@ -35,7 +35,9 @@ def _apply(agent, flag: str | None, restart_count: int, response=None):
 def _agent():
     budget = SimpleNamespace(refunds=0)
     budget.refund = lambda: setattr(budget, "refunds", budget.refunds + 1)
-    agent = SimpleNamespace(iteration_budget=budget, steered=[])
+    # A live agent always carries this: _reset_per_turn_agent_state sets it at turn start
+    # (agent/turn_context.py:701), before iteration prep runs.
+    agent = SimpleNamespace(iteration_budget=budget, steered=[], _auto_rotate_restart_exempt=False)
     agent._drain_pending_redirect = lambda: "last correction"
     agent.steer = agent.steered.append
     return agent
