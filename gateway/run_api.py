@@ -73,7 +73,8 @@ class GatewayDashboardMount:
 
     def __init__(self, runner, state):
         self.runner, self._state = runner, state
-        self.web = None
+        # A module imported by name at runtime, so ty cannot resolve its members from here.
+        self.web: Any = None
         self._lock: asyncio.Lock | None = None
         self._lifespan = None
         self._closed = False
