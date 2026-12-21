@@ -93,11 +93,18 @@ def line_signature(diff: bytes) -> str:
 
 
 def build(rev: str, depth: int = DEFAULT_DEPTH) -> dict:
-    """The index for *rev*: patch ids and line signatures of its last *depth* non-merge commits."""
-    log = subprocess.run(
-        ("git", "log", "-p", "--no-merges", "--format=commit %H", f"-n{int(depth)}", rev),
-        capture_output=True, timeout=GIT_TIMEOUT, check=False,
-    )
+    """The index for *rev*: patch ids and line signatures of its last *depth* non-merge commits.
+
+    An index that cannot be built is not a finding: a slow runner that runs out of
+    ``GIT_TIMEOUT`` mid-walk, or a git that refuses the arguments, returns ``{}`` so the caller
+    records that content could not be judged instead of failing the PR it could not read."""
+    try:
+        log = subprocess.run(
+            ("git", "log", "-p", "--no-merges", "--format=commit %H", f"-n{int(depth)}", rev),
+            capture_output=True, timeout=GIT_TIMEOUT, check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError):
+        return {}
     if log.returncode != 0:
         return {}
     patch_ids: dict[str, str] = {}
@@ -107,13 +114,19 @@ def build(rev: str, depth: int = DEFAULT_DEPTH) -> dict:
         if sig:
             line_sigs.setdefault(sig, sha)
     # One `git patch-id` pass over the same log: it reads the commit ids out of the stream itself.
-    ids = subprocess.run(("git", "patch-id", "--stable"), input=log.stdout,
-                         capture_output=True, timeout=GIT_TIMEOUT, check=False)
-    if ids.returncode == 0:
-        for row in _text(ids).splitlines():
-            parts = row.split()
-            if len(parts) == 2:
-                patch_ids.setdefault(parts[0], parts[1])
+    try:
+        ids = subprocess.run(("git", "patch-id", "--stable"), input=log.stdout,
+                             capture_output=True, timeout=GIT_TIMEOUT, check=False)
+    except (subprocess.TimeoutExpired, OSError):
+        ids = None
+    if ids is None or ids.returncode != 0:
+        # Half an index is worse than none: it would be cached under this upstream head with an
+        # empty patch-id tier, and every later run would load it and never compare patch ids again.
+        return {}
+    for row in _text(ids).splitlines():
+        parts = row.split()
+        if len(parts) == 2:
+            patch_ids.setdefault(parts[0], parts[1])
     head = _git("rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}")
     return {
         "version": INDEX_VERSION,

@@ -224,14 +224,33 @@ jobs:
       # that claims nothing is his own work and is never judged here. Local:
       # `python3 scripts/ci/check_commit_provenance.py --base origin/main --head HEAD`.
       # The check also compares an unclaimed commit's content against upstream's own commits, which
-      # needs upstream indexed. The index file is named for the upstream head it was built from, so a
-      # rolling key is enough: the script re-builds when the cached file is for another head.
+      # needs upstream indexed. The index is only valid for the upstream head it was built from, and
+      # a per-run key plus a `upstream-patch-index-` prefix handed every PR the newest index, which
+      # was for an older head: the restore succeeded, matched nothing, and the 2000-commit
+      # `git log -p` walk ran again on every run (repo-guards job 156832513727 ran out of its 300s).
+      # Keying on upstream's own head makes a restore either the index this run can use, or a miss.
+      - id: upstream_head
+        name: Read upstream's head for the index cache key
+        if: ${{ !cancelled() && inputs.event_name == 'pull_request' }}
+        env:
+          _HERMES_UPSTREAM_URL: ${{ vars.HERMES_UPSTREAM_URL }}
+        run: |
+          url="${_HERMES_UPSTREAM_URL:-https://github.com/NousResearch/hermes-agent.git}"
+          # No prompt, and a ceiling: a hanging remote must not hold a required check open.
+          sha=$(GIT_TERMINAL_PROMPT=0 timeout 30 git ls-remote "$url" refs/heads/main 2>/dev/null | cut -f1 || true)
+          # A rolling key per upstream head: the index is only valid for the head it was built
+          # from, so a per-run key rebuilt 2000 commits of `git log -p` on every PR. When the
+          # lookup itself fails, fall back to a per-run key and let the restore-keys prefix
+          # hand over the newest index this repository already has.
+          if [ -z "$sha" ]; then sha="run-${{ github.run_id }}"; fi
+          echo "key=upstream-patch-index-$sha" >> "$GITHUB_OUTPUT"
+
       - name: Restore upstream patch index
         if: ${{ !cancelled() && inputs.event_name == 'pull_request' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/upstream-patch-index
-          key: upstream-patch-index-${{ github.run_id }}
+          key: ${{ steps.upstream_head.outputs.key }}
           restore-keys: |
             upstream-patch-index-
 
@@ -251,7 +270,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/upstream-patch-index
-          key: upstream-patch-index-${{ github.run_id }}
+          key: ${{ steps.upstream_head.outputs.key }}
 
       - name: Upload review status artifact (author preserved)
         if: always() && steps.provenance-check.outcome != 'skipped'
