@@ -97,6 +97,7 @@ jobs:
       python: ${{ steps.gate-lanes.outputs.python }}
       python_prod: ${{ steps.gate-lanes.outputs.python_prod }}
       docs_content: ${{ steps.gate-lanes.outputs.docs_content }}
+      ci_config: ${{ steps.gate-lanes.outputs.ci_config }}
       frontend: ${{ steps.gate-lanes.outputs.frontend }}
       site: ${{ steps.gate-lanes.outputs.site }}
       scan: ${{ steps.gate-lanes.outputs.scan }}
@@ -198,7 +199,7 @@ jobs:
     needs: detect
     # Its E2E jobs are lanes of their own: a lane the classifier sets must reach
     # its job whatever `python` says (tests/ci/test_update_ci_routing.py).
-    if: needs.detect.outputs.python == 'true' || needs.detect.outputs.docs_content == 'true' || needs.detect.outputs.e2e == 'true' || needs.detect.outputs.e2e_upgrade == 'true'
+    if: needs.detect.outputs.python == 'true' || needs.detect.outputs.docs_content == 'true' || needs.detect.outputs.ci_config == 'true' || needs.detect.outputs.e2e == 'true' || needs.detect.outputs.e2e_upgrade == 'true'
     uses: ./.github/workflows/tests.yml
     with:
       commit: ${{ inputs.commit }}
@@ -208,6 +209,9 @@ jobs:
       # tests.yml reads this input as "skip the slices". Requiring python to be off as
       # well keeps the fail-open a run-everything path.
       docs_content: ${{ needs.detect.outputs.docs_content == 'true' && needs.detect.outputs.python != 'true' }}
+      # A CI-config-only diff keeps tests/ci and drops the six slices, on the
+      # same rule: the lane is only "skip the slices" when no product lane is on.
+      ci_config: ${{ needs.detect.outputs.ci_config == 'true' && needs.detect.outputs.python != 'true' }}
       e2e: ${{ needs.detect.outputs.e2e == 'true' }}
       e2e_upgrade: ${{ needs.detect.outputs.e2e_upgrade == 'true' }}
       strict_acceptance: ${{ inputs.strict_acceptance || '' }}

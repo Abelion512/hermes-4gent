@@ -33,6 +33,7 @@ DEFAULT = {
     "python": True,
     "python_prod": True,
     "docs_content": False,
+    "ci_config": False,
     "frontend": True,
     "docker": True,
     "docker_meta": True,
@@ -61,7 +62,7 @@ DEFAULT = {
 SLOW_LANES = {"docker", "nix", "e2e", "e2e_upgrade", "e2e_desktop_core", "e2e_desktop_update"}
 
 
-def _lanes(python=False, frontend=False, site=False, scan=False, deps=False, uv_lock=False, npm_lock=False, bootstrap=False, desktop_updater=False, windows_arm64=False, rust=False, docker_meta=False, python_prod=None, nix=False, docker=None, e2e=False, e2e_upgrade=False, e2e_desktop_core=False, e2e_desktop_update=False, remote_backends=False, catalog=False, cpp=False, csharp=False, javascript=False, workflows=False, docs_content=False) -> dict[str, bool]:
+def _lanes(python=False, frontend=False, site=False, scan=False, deps=False, uv_lock=False, npm_lock=False, bootstrap=False, desktop_updater=False, windows_arm64=False, rust=False, docker_meta=False, python_prod=None, nix=False, docker=None, e2e=False, e2e_upgrade=False, e2e_desktop_core=False, e2e_desktop_update=False, remote_backends=False, catalog=False, cpp=False, csharp=False, javascript=False, workflows=False, docs_content=False, ci_config=False) -> dict[str, bool]:
     # python_prod tracks python except for tests-only diffs; default it to
     # python so the majority of cases don't need to spell it out.
     #
@@ -74,6 +75,7 @@ def _lanes(python=False, frontend=False, site=False, scan=False, deps=False, uv_
         "python": python,
         "python_prod": _python_prod,
         "docs_content": docs_content,
+        "ci_config": ci_config,
         "docker": docker_meta if docker is None else docker,
         "nix": nix,
         "e2e": e2e,
@@ -403,9 +405,11 @@ CASES = {
         [".oxfmtrc.json"],
         _lanes(python=True),
     ),
-    "workflow yml → fail-open all": (
+    # A workflow edit runs the ci_config lane, not every lane: the edited
+    # workflow still runs in its own pull request.
+    "workflow yml → workflows + ci_config": (
         [".github/workflows/typecheck.yml"],
-        DEFAULT,
+        _lanes(workflows=True, ci_config=True),
     ),
     # The bootstrap installer lane: shell installer, dev-checkout wrapper,
     # and the Tauri app's non-Rust sources.
@@ -421,9 +425,9 @@ CASES = {
         ["apps/bootstrap-installer/src-tauri/src/lib.rs"],
         _lanes(frontend=True, bootstrap=True, rust=True),
     ),
-    "composite action → fail-open all": (
+    "composite action → workflows + ci_config": (
         [".github/actions/retry/action.yml"],
-        DEFAULT,
+        _lanes(workflows=True, ci_config=True),
     ),
     "desktop src → frontend only": (
         ["apps/desktop/src/app.tsx"],
@@ -551,10 +555,24 @@ CASES = {
         _lanes(python=True, scan=True, catalog=True),
     ),
     # Fail open: CI-config / empty / blank diffs run everything.
-    ".github change → all": ([".github/workflows/tests.yml"], DEFAULT),
-    "action change → all": ([".github/actions/detect-changes/action.yml"], DEFAULT),
-    # Workflows call just recipes, so the recipes are CI config too.
+    # A workflow edit no longer turns every lane on: the edited workflow runs in
+    # its own pull request, and the ci_config lane runs tests/ci.
+    ".github change → workflows + ci_config": (
+        [".github/workflows/tests.yml"],
+        _lanes(workflows=True, ci_config=True),
+    ),
+    ".github action change → workflows + ci_config": (
+        [".github/actions/setup-pm/action.yml"],
+        _lanes(workflows=True, ci_config=True),
+    ),
+    # A workflow beside a product change keeps that product lane on.
+    ".github + python → python, no ci_config": (
+        [".github/workflows/ci.yaml", "hermes_cli/cli.py"],
+        _lanes(python=True, workflows=True, scan=True),
+    ),
+    # The command wrapper every lane runs through still fails open.
     "justfile change → all": (["justfile"], DEFAULT),
+    # Workflows call just recipes, so the recipes are CI config too.
     "recipe python wrapper → all": (["scripts/hermes-python"], DEFAULT),
     # Nothing computed a list (a push or a dispatch), so every lane runs — docs content
     # included: test_linux_only_lanes.py pins that an empty diff never filters.

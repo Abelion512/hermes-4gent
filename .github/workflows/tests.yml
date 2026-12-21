@@ -27,6 +27,13 @@ on:
         type: boolean
         required: false
         default: false
+      ci_config:
+        description: >-
+          The diff changes CI configuration and nothing else. Runs tests/ci as one job instead
+          of the six Python slices; every other job stays gated on the caller's own lanes.
+        type: boolean
+        required: false
+        default: false
       strict_acceptance:
         description: >-
           Acceptance runs only: known_failure owners whose gaps FAIL this run instead of xfailing ('upd-txn', a comma list, or '1' for every gap). Sets HERMES_E2E_STRICT_ACCEPTANCE for the E2E suites (tests/e2e/core/_pending_fixes.py).
@@ -45,6 +52,27 @@ concurrency:
   cancel-in-progress: ${{ github.ref_type != 'tag' && inputs.commit == '' && github.event_name != 'push' }}
 
 jobs:
+  ci-config-tests:
+    # A CI-config-only diff runs no product lane: the edited workflow runs in
+    # its own pull request, so a broken one shows up as its own failing check,
+    # and tests/ci is the suite that pins workflow shape and classifier
+    # behaviour. Same pinned toolchain as the slices.
+    if: inputs.ci_config
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.commit || github.sha }}
+      - name: Set up locked Python and test dependencies
+        uses: ./.github/actions/setup-pm
+        with:
+          extras: '["all"]'
+          test-environment: 'true'
+          prune-python-cache: true
+      - name: Run the CI-shape tests
+        run: just test tests/ci
+
   docs-content-tests:
     # Docs prose is read by exactly one Python surface, tests/docs_site/, so a
     # docs-only PR runs that suite in one job instead of paying for the six

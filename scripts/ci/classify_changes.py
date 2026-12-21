@@ -682,6 +682,17 @@ RUN_E2E_LABEL = "run-e2e"
 #: the name carries no extension the docs test recognises.
 _ROOT_PROSE = (".mailmap", "CODEOWNERS")
 
+#: CI configuration: the workflows and the composite actions they run. A diff
+#: made only of these runs no product lane. The edited workflow still runs in
+#: the pull request that edits it, so a broken one shows up as its own failing
+#: (or missing) check, and the `ci_config` lane runs tests/ci — the suite that
+#: pins workflow shape and classifier behaviour — as the canary for a change to
+#: the shared action layer.
+def _is_ci_config(p: str) -> bool:
+    return p.startswith(".github/")
+
+
+
 #: Prose-only diffs. A diff made only of these runs ci.yaml's docs-content job
 #: (``tests/docs_site``) instead of the six Python slices: on a 4-vCPU runner a
 #: single docs page otherwise costs ~21 runner-minutes per slice, and the only
@@ -732,6 +743,7 @@ def _py_irrelevant(p: str) -> bool:
     return (
         _is_docs(p)
         or p.endswith(_ASSET_EXTS)
+        or _is_ci_config(p)
         or p in _ROOT_NPM
         or p.startswith(_PY_SKIP)
         or p.startswith(_DOCKER_META)
@@ -801,6 +813,12 @@ def classify(files: list[str], run_e2e: bool = False) -> dict[str, bool]:
     # Prose-only diffs take the docs-content job (tests/docs_site) instead of
     # the six Python slices. Every other lane keeps its own rules.
     docs_content = bool(files) and all(_is_docs_content(f) for f in files)
+    # A diff that changes CI configuration and nothing else (docs prose and
+    # assets beside it are fine: they cannot break a lane) runs tests/ci
+    # instead of every lane.
+    ci_config = bool(files) and any(_is_ci_config(f) for f in files) and all(
+        _is_ci_config(f) or _is_docs_content(f) or f.endswith(_ASSET_EXTS) for f in files
+    )
     python = any(not _py_irrelevant(f) for f in code) and not docs_content
     python_prod = (any(not _py_irrelevant(f) and not _py_test_only(f) for f in code)
                    and not docs_content)
@@ -820,6 +838,7 @@ def classify(files: list[str], run_e2e: bool = False) -> dict[str, bool]:
         "python": python,
         "python_prod": python_prod,
         "docs_content": docs_content,
+        "ci_config": ci_config,
         "docker_meta": docker_meta,
         "frontend": frontend,
         "site": any(f.startswith(_SITE) for f in files),
@@ -846,12 +865,18 @@ def classify(files: list[str], run_e2e: bool = False) -> dict[str, bool]:
         inherited = classify(consumers)
         for lane in _FIXTURE_CONSUMER_LANES:
             ret[lane] = ret[lane] or inherited[lane]
-    if not files or any(f.startswith(".github/") or f in _CI_CONFIG_FILES for f in files):
+    # Fail open on an empty diff (a push or a dispatch computed no list) and on
+    # the command wrapper itself (justfile, scripts/hermes-python): every lane
+    # runs through those, so an edit there can break any of them. A workflow
+    # change no longer forces every lane: the edited workflow runs in its own
+    # pull request, and tests/ci (the ci_config lane) pins its shape.
+    if not files or any(f in _CI_CONFIG_FILES for f in files):
         ret["python"] = True
         # Fail open: an empty diff (a push or a dispatch, where nothing computed a
         # list) means "run everything", docs content included. A CI-config change
         # runs the slices, which already cover tests/docs_site.
         ret["docs_content"] = not files
+        ret["ci_config"] = False
         ret["python_prod"] = True
         ret["docker_meta"] = True
         ret["frontend"] = True

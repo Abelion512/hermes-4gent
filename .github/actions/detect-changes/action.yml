@@ -29,6 +29,11 @@ outputs:
       The diff is docs prose only (docs/, apps/docs/content/, *.md, *.mdx, *.txt). The
       full Python suite is replaced by the docs-content job that runs tests/docs_site.
     value: ${{ steps.classify.outputs.docs_content }}
+  ci_config:
+    description: >-
+      The diff changes CI configuration and nothing else. Runs the ci_config lane (tests/ci)
+      instead of every product lane; the edited workflow still runs in its own pull request.
+    value: ${{ steps.classify.outputs.ci_config }}
   frontend:
     description: Run the TypeScript testing matrix + desktop build.
     value: ${{ steps.classify.outputs.frontend }}
