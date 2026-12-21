@@ -17,7 +17,6 @@ from persistence.authority.admissions import (
     ApiTargetClaim,
     CapturedResult,
     AdmissionGate,
-    AdmissionHold,
     ClaimedAdmission,
     QueuedFold,
     QueuedReplacement,
@@ -78,15 +77,12 @@ class SQLiteAdmissionRepository:
               intent: Literal["queue", "steer", "redirect"] = "queue", gate: AdmissionGate = None,
               replaces: QueuedReplacement | None = None, supersedes: str | None = None,
               api_target: ApiTargetClaim | None = None, rewrite: TranscriptRewrite | None = None,
-              hosted: HostedMemberGuard | None = None, fold: QueuedFold | None = None,
-              resumes_hold: bool = False, inherits_hold_from: str | None = None,
-              hold_result: AdmissionHold | None = None) -> tuple[AdmissionRecord, bool]:
+              hosted: HostedMemberGuard | None = None, fold: QueuedFold | None = None) -> tuple[AdmissionRecord, bool]:
         with refused():
             row, created = store.admit_session_input(
                 self._store.holder(), epoch=epoch, principal_id=principal_id, session_id=session_id,
                 request_id=request_id, payload=payload, intent=intent, gate=gate, replaces=replaces,
-                supersedes=supersedes, api_target=api_target, rewrite=rewrite, hosted=hosted, fold=fold,
-                resumes_hold=resumes_hold, inherits_hold_from=inherits_hold_from, hold_result=hold_result)
+                supersedes=supersedes, api_target=api_target, rewrite=rewrite, hosted=hosted, fold=fold)
         return _record(row), created
 
     def claim(self, *, epoch: int, session_id: str, gate: AdmissionGate = None,
@@ -115,15 +111,6 @@ class SQLiteAdmissionRepository:
     def cancel(self, *, epoch: int, admission_id: str) -> AdmissionRecord:
         with refused():
             return _record(store.cancel_session_input(self._store.holder(), epoch=epoch, admission_id=admission_id))
-
-    def hold_queue(self, *, epoch: int, session_id: str, request_ids: Iterable[str]) -> frozenset[str]:
-        with refused():
-            return store.hold_session_queue(self._store.holder(), epoch=epoch, session_id=session_id,
-                                            request_ids=request_ids)
-
-    def release_queue_hold(self, *, epoch: int, session_id: str) -> bool:
-        with refused():
-            return store.release_session_queue_hold(self._store.holder(), epoch=epoch, session_id=session_id)
 
     def steer(self, *, epoch: int, admission_id: str, generation: int) -> tuple[AdmissionRecord, bool]:
         with refused():
@@ -171,12 +158,11 @@ class SQLiteAdmissionRepository:
             return store.recover_session_inputs(self._store.holder(), epoch=epoch)
 
     def resolve_unknown(self, *, epoch: int, admission_id: str, generation: int, notice: str | None = None,
-                        captured: CapturedResult | None = None, owner_settle: bool = False) -> AdmissionRecord:
+                        captured: CapturedResult | None = None) -> AdmissionRecord:
         with refused():
             return _record(store.resolve_unknown_session_input(
                 self._store.holder(), epoch=epoch, admission_id=admission_id, generation=generation, notice=notice,
-                _captured=None if captured is None else (captured.outcome, dict(captured.result)),
-                owner_settle=owner_settle))
+                _captured=None if captured is None else (captured.outcome, dict(captured.result))))
 
     def compact_api_payloads(self, *, admission_ids: Sequence[str]) -> int:
         with refused():
@@ -222,10 +208,6 @@ class SQLiteAdmissionRepository:
     def get(self, *, admission_id: str) -> AdmissionRecord | None:
         with refused():
             return _record(store.get_session_admission(self._store.holder(), admission_id=admission_id))
-
-    def queue_hold(self, *, session_id: str) -> frozenset[str]:
-        with refused():
-            return store.queue_hold(self._store.holder(), session_id=session_id)
 
     def wait(self, *, admission_id: str) -> AdmissionWait | None:
         with refused():

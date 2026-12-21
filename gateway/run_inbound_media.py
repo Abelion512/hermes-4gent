@@ -49,7 +49,7 @@ def rehome_inbound_media(event: MessageEvent) -> None:
             logger.warning("Could not move inbound attachment %s into the routed profile's cache", raw, exc_info=True)
             continue
         rewritten[i] = str(dest)
-        agent_path = to_agent_visible_cache_path(str(dest)) or str(dest)
+        agent_path = to_agent_visible_cache_path(str(dest))
         if event.text and raw in event.text:  # note an adapter already baked in (observed/replied media)
             event.text = event.text.replace(raw, agent_path)
         # A queued voice note's transcript (``_gateway_pending_stt_text``) was built before this move
