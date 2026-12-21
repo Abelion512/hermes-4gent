@@ -1510,7 +1510,11 @@ def _(rid, params: dict) -> dict:
     if not isinstance(request_id := params.get("request_id"), str) or not request_id:
         return _err(rid, 4006, "request_id required")
     from approval.expired_rules import save_rule
-    return _ok(rid, save_rule(session["session_key"], request_id))
+    try:
+        return _ok(rid, save_rule(session["session_key"], request_id))
+    except Exception:  # a rule that could not be saved is a refusal to report, not a 500
+        logger.debug("approval rule save failed", exc_info=True)
+        return _err(rid, 5004, "not_saved")
 
 
 # ── attachments ─────────────────────────────────────────────────────────────

@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Any, Collection, Mapping, Optional, TypedDict
 from persistence.conversation.search import SenderScope
 from persistence.sqlite._state.common import fts_rebuild_admission
-from persistence.sqlite._state.errors import _DISK_IO_ERROR_MARKER
+from persistence.sqlite._state.errors import _DISK_IO_ERROR_MARKER, is_transient_sqlite_error
 from persistence.sqlite._state.health import note_storage_error
 from sqlite_support import routed_sessions_setting
 from storage_errors import is_fts_scoped_corruption_error, is_malformed_db_error
@@ -569,7 +569,9 @@ def _match_rows(holder: StoreHolder, table: str, match_query: str, order_by_sql:
     search never runs the unbounded rebuild. Other ``DatabaseError``s propagate."""
     try:
         return _fts_match_read(holder, table, match_query, order_by_sql, **kwargs)
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
+        if is_transient_sqlite_error(exc):
+            raise  # a busy store must report "could not search", never "no matches"
         if operational_debug:
             logger.debug(operational_debug, exc_info=True)
         return None
@@ -825,7 +827,9 @@ def _search_messages_impl(
     else:
         try:
             matches = _fts_match_read(holder, "messages_fts", query, **route)
-        except sqlite3.OperationalError:
+        except sqlite3.OperationalError as exc:
+            if is_transient_sqlite_error(exc):
+                raise
             return []  # FTS5 syntax error despite sanitization
         except sqlite3.DatabaseError as exc:
             # Corruption parent class: detach the derived indexes and answer from
@@ -847,6 +851,8 @@ def _search_messages_impl(
             seen_ids = {m["id"] for m in matches}
             matches.extend(m for m in gap_matches if m["id"] not in seen_ids)
         except sqlite3.OperationalError as exc:
+            if is_transient_sqlite_error(exc):
+                raise
             logger.debug("Unindexed-gap supplement skipped: %s", exc)
 
     # unicode61 puts no boundary between Latin and adjacent CJK ("修改youer服务端" is
