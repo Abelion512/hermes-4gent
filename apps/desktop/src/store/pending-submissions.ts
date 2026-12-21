@@ -222,7 +222,9 @@ function checkWindow(hold: CanonicalDetachedHold | null | undefined, previous?: 
 
   return {
     firstDetectedAt: hold.first_detected_at,
-    duration: (hold.check_deadline_at - hold.first_detected_at) * 1000,
+    // A malformed hold (a deadline before its own detection) renders an empty window, never a
+    // negative one: the bar's `max` is this value.
+    duration: Math.max(0, hold.check_deadline_at - hold.first_detected_at) * 1000,
     deadline: prior?.firstDetectedAt === hold.first_detected_at ? Math.min(prior.deadline, deadline) : deadline
   }
 }

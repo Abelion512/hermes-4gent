@@ -296,3 +296,13 @@ it('tracking a submission reads its own record without enumerating other session
   })
   expect(readPendingSubmissions('late-root').next).toMatchObject({ status: 'queued' })
 })
+
+it('a detached hold whose deadline precedes its detection renders an empty window, not a negative one', () => {
+  // The server should never send this; a progress bar with a negative `max` is what a bad hold
+  // would produce, so the window is clamped where it is computed.
+  reconcilePendingSubmissions('chat', [
+    { admission_id: 'held', status: 'queued', user: 'held', detached_hold: { first_detected_at: 2_000, check_deadline_at: 1_000, remaining_s: 5 } }
+  ])
+
+  expect(getQueuedPrompts('chat')[0].detachedHold?.duration).toBe(0)
+})
