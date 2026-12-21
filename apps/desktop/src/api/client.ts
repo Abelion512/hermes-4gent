@@ -1457,7 +1457,7 @@ export type ProfileScope =
   | undefined
   | null
   | string
-  | { authHost?: true; connectionId?: null | string; profile?: null | string }
+  | { authHost?: true; connectionId?: null | string; pinnedRoute?: true; profile?: null | string }
 
 export function capabilityScoped(scope?: ProfileScope): {
   authHost?: true
