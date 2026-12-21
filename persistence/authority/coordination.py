@@ -719,3 +719,6 @@ class CoordinationRepository(SubagentLedger, Protocol):
     def list_pending_obligation_sessions(self) -> frozenset[str]:
         """One non-creating read: distinct ``session_key`` values with obligations in ``pending``, ``attempting`` or ``failed``, or an empty set when the obligations table does not exist yet."""
         ...
+
+
+DELEGATION_TASK_FIELDS = ("goal", "goals", "context", "toolsets", "role", "model", "is_batch", "task_indexes")

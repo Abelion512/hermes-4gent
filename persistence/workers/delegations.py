@@ -147,3 +147,36 @@ class WorkerDelegationLedger(Protocol):
     def pending_delegation_event(self, *, execution_id: WorkerExecutionId, session_id: SessionId, delegation_id: str) -> Mapping[str, JsonValue] | None:
         """One read after a completion commits (:221-224): ownership, then the stored event while its delivery is pending, else ``None``."""
         ...
+
+
+SHARED_DISPATCH_KEYS = frozenset({"goals", "context"})
+
+
+def dispatch_units(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    required = {"delegation_id", "task", "dispatched_at", *DELEGATION_ROUTE_KEYS}
+    if not isinstance(payload, dict) or set(payload) - _OPTIONAL_DISPATCH_KEYS != required:
+        raise AuthorityRefusal("invalid_params")
+    if payload.get("refusal_receipt", True) is not True:
+        raise AuthorityRefusal("invalid_params")
+    siblings = payload.get("siblings", [])
+    if not isinstance(siblings, list) or len(siblings) >= DELEGATION_MAX_DURABLE_PENDING:
+        raise AuthorityRefusal("invalid_params")
+    units: dict[str, dict[str, Any]] = {}
+    first = {"delegation_id": payload["delegation_id"], "task": payload["task"]}
+    shared = {}
+    for unit in (first, *siblings):
+        if not isinstance(unit, dict) or set(unit) != {"delegation_id", "task"}:
+            raise AuthorityRefusal("invalid_params")
+        did, task = unit["delegation_id"], unit["task"]
+        if not isinstance(did, str) or not did or len(did) > 512 or not isinstance(task, dict) or set(task) - DELEGATION_TASK_KEYS:
+            raise AuthorityRefusal("invalid_params")
+        if did in units:
+            raise AuthorityRefusal("admission_conflict")
+        if unit is first:
+            shared = {key: task[key] for key in SHARED_DISPATCH_KEYS if key in task}
+        elif SHARED_DISPATCH_KEYS.intersection(task):
+            raise AuthorityRefusal("invalid_params")
+        units[did] = shared | task
+    if siblings:
+        _validate_split(units, shared)
+    return units
