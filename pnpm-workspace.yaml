@@ -113,6 +113,11 @@ overrides:
   source-map-js: 1.2.2
   yaml: 2.9.1
   vitest: 4.1.12
+  # GHSA-wp8c-jm64-5g84 (parse5: two consecutive low surrogates decode to an out-of-range code
+  # point and throw out of parse, a remote DoS; fixed 8.1.1). hast-util-from-html 2.0.3 and
+  # hast-util-raw 9.1.0 still declare parse5 ^7, but their next releases (2.1.0, 9.2.2) declare
+  # ^8, so the patched major is the line those consumers moved to.
+  parse5: 8.1.1
   '@vitest/mocker': 4.1.12
 
 allowBuilds:
