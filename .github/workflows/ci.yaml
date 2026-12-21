@@ -217,8 +217,14 @@ jobs:
       # well keeps the fail-open a run-everything path.
       docs_content: ${{ needs.detect.outputs.docs_content == 'true' && needs.detect.outputs.python != 'true' }}
       # A CI-config-only diff keeps tests/ci and drops the six slices, on the
-      # same rule: the lane is only "skip the slices" when no product lane is on.
+      # same rule as docs_content: this input is "skip the slices", so it is set
+      # only when no product lane is on. A scripts/ci or tests/ci diff is Python
+      # as well, so python is on, this stays false, and the slices run.
       ci_config: ${{ needs.detect.outputs.ci_config == 'true' && needs.detect.outputs.python != 'true' }}
+      # The lane job runs whenever the diff is CI configuration, even beside the
+      # slices: a scripts/ci or tests/ci change is Python too, and the focused
+      # suite is the lane that names it.
+      ci_config_lane: ${{ needs.detect.outputs.ci_config == 'true' }}
       e2e: ${{ needs.detect.outputs.e2e == 'true' }}
       e2e_upgrade: ${{ needs.detect.outputs.e2e_upgrade == 'true' }}
       strict_acceptance: ${{ inputs.strict_acceptance || '' }}

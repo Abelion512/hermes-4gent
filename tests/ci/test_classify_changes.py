@@ -243,7 +243,8 @@ CASES = {
     "dockerfile → docker meta": (["Dockerfile"], _lanes(docker_meta=True)),
     # The hadolint step runs it, so editing it alone must still run that step.
     "docker lint script → docker meta, no image build": (
-        ["scripts/ci/lint_docker.sh"], _lanes(python=True, docker_meta=True, docker=False),
+        ["scripts/ci/lint_docker.sh"],
+        _lanes(python=True, docker_meta=True, docker=False, ci_config=True),
     ),
     # Only the flake reads these, so they run nix alone. No Python test opens
     # them, unlike pyproject.toml and uv.lock below.
@@ -289,7 +290,8 @@ CASES = {
     ),
     # tests-js/desktop-build-cache-inputs.test.mjs checks the key owner against the Node graph.
     "desktop cache key owner → python + frontend": (
-        ["scripts/ci/desktop_build_cache.py"], _lanes(python=True, frontend=True, scan=True),
+        ["scripts/ci/desktop_build_cache.py"],
+        _lanes(python=True, frontend=True, scan=True, ci_config=True),
     ),
     "desktop-update test → desktop_updater": (
         ["tests/scripts/desktop_update/test_desktop_update_windows_progress.py"],
@@ -383,7 +385,7 @@ CASES = {
     ),
     "oxlint diff-warning wrapper → python + frontend": (
         ["scripts/ci/oxlint-check.mjs"],
-        _lanes(javascript=True, python=True, frontend=True),
+        _lanes(javascript=True, python=True, frontend=True, ci_config=True),
     ),
     "ui-tui oxlint config → frontend": (
         ["ui-tui/oxlint.config.ts"],
@@ -449,9 +451,13 @@ CASES = {
     "mocked docker unit test → no remote_backends": (
         ["tests/terminal_backends/test_docker_environment.py"], _lanes(python=True, python_prod=False, scan=True)),
     "sshd harness → remote_backends": (
-        ["scripts/ci/start_test_sshd.sh"], _lanes(python=True, remote_backends=True)),
+        ["scripts/ci/start_test_sshd.sh"],
+        _lanes(python=True, remote_backends=True, ci_config=True),
+    ),
     "sshd container setup → remote_backends": (
-        ["scripts/ci/test_sshd_container_setup.sh"], _lanes(python=True, remote_backends=True)),
+        ["scripts/ci/test_sshd_container_setup.sh"],
+        _lanes(python=True, remote_backends=True, ci_config=True),
+    ),
     "other tool → no remote_backends": (["tools/builtin/files/tool.py"], _lanes(python=True, scan=True)),
     "gateway python → no slow lane": (["gateway/run.py", "agent/x.py"], _lanes(python=True, scan=True)),
     "desktop renderer → no slow lane": (["apps/desktop/src/app/chat/composer.tsx"], _lanes(javascript=True, frontend=True)),
@@ -569,6 +575,21 @@ CASES = {
     ".github + python → python, no ci_config": (
         [".github/workflows/ci.yaml", "hermes_cli/cli.py"],
         _lanes(python=True, workflows=True, scan=True),
+    ),
+    # The CI surface is not only .github/: the scripts the workflows call and the
+    # suite that pins them are a CI change too. Both lanes run: ci_config for the
+    # focused suite, python because these are Python files another test may import.
+    "scripts/ci script → python + ci_config": (
+        ["scripts/ci/classify_changes.py"],
+        _lanes(python=True, scan=True, ci_config=True),
+    ),
+    "tests/ci test → python + ci_config": (
+        ["tests/ci/test_classify_changes.py"],
+        _lanes(python=True, python_prod=False, scan=True, ci_config=True),
+    ),
+    "scripts/ci data file → python + ci_config": (
+        ["scripts/ci/ci_budgets.json"],
+        _lanes(python=True, python_prod=True, ci_config=True),
     ),
     # The command wrapper every lane runs through still fails open.
     "justfile change → all": (["justfile"], DEFAULT),

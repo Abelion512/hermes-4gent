@@ -477,6 +477,7 @@ _FUNCTIONAL_NON_LINUX_JOBS = {
     ("windows-venv-e2e.yml", "venv-holder-e2e"): "holds a Windows venv to prove the venv path; its condition keeps it off push",
     ("pm-bundle.yml", "bundle"): "packages the PM bundle per target; on pull requests and pushes the matrix resolves to linux-x64 only, and the darwin/arm legs belong to the release path",
     ("install-e2e-run.yml", "e2e"): "the OS-agnostic install-E2E driver, which runs on whichever runner its caller passes",
+    ("sign-pm-inputs.yml", "sign"): "signs the pinned Windows PM inputs; its if: pins github.repository to the upstream repository, so this fork never starts it",
 }
 
 
@@ -859,7 +860,11 @@ def test_a_detect_job_that_names_no_language_skips_every_scan():
     (["apps/desktop/electron/native/hud-modifier-monitor-x11.c"], {"analyze-cpp"}),
     (["apps/desktop/electron/native/hud-modifier-gesture.cs"], {"analyze-csharp"}),
     (["gateway/run.py"], {"analyze-python"}),
-    ([".github/workflows/ci.yaml"], set(_SCAN_GATES)),  # CI config fails open: every scan
+    # Only the ``actions`` configuration reads workflow YAML: classify_changes.py's module
+    # docstring gives ``workflows`` as "anything under .github/", which the CodeQL ``actions``
+    # configuration reads. Failing open on every scan belongs to a detect that failed or could
+    # not read the diff, which test_a_detect_job_that_fails_or_does_not_know_runs_every_scan pins.
+    ([".github/workflows/ci.yaml"], {"analyze-actions"}),
 ])
 def test_a_known_diff_scans_exactly_the_languages_it_touches(files, expected):
     """Each language's gate follows the classifier for that diff (C, D, E, F)."""
@@ -890,7 +895,12 @@ def test_push_and_dispatch_are_never_filtered():
         "the composite action now computes a diff on another event; a push or dispatch would "
         "be filtered instead of scanning everything"
     )
-    assert all(classify([]).values()), "an empty diff no longer fails open"
+    lanes = classify([])
+    # ``ci_config`` gates no work of its own: it is the flag that makes the six slices skip, and
+    # an empty diff has to run the slices, so classify() sets it False on purpose (its
+    # "Fail open on an empty diff" block). Every lane that does gate work stays on.
+    off = sorted(lane for lane, on in lanes.items() if not on and lane != "ci_config")
+    assert off == [], f"an empty diff no longer fails open: {off}"
 
 
 def test_renamed_deleted_and_new_sources_pick_their_language():

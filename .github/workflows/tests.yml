@@ -29,8 +29,15 @@ on:
         default: false
       ci_config:
         description: >-
-          The diff changes CI configuration and nothing else. Runs tests/ci as one job instead
-          of the six Python slices; every other job stays gated on the caller's own lanes.
+          The diff is CI configuration only, so the six Python slices are not the lane for it.
+          This input is what makes the slices skip; it is set only when no product lane is on.
+        type: boolean
+        required: false
+        default: false
+      ci_config_lane:
+        description: >-
+          Run tests/ci as one job. Set whenever the diff is CI configuration, including a
+          scripts/ci or tests/ci change that is Python as well and keeps the slices running.
         type: boolean
         required: false
         default: false
@@ -56,8 +63,10 @@ jobs:
     # A CI-config-only diff runs no product lane: the edited workflow runs in
     # its own pull request, so a broken one shows up as its own failing check,
     # and tests/ci is the suite that pins workflow shape and classifier
-    # behaviour. Same pinned toolchain as the slices.
-    if: inputs.ci_config
+    # behaviour. Same pinned toolchain as the slices. It runs for a CI-config-only
+    # diff (ci_config, which also skips the slices) and beside them when the diff
+    # is CI configuration that is Python too (ci_config_lane).
+    if: inputs.ci_config || inputs.ci_config_lane
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -72,6 +81,12 @@ jobs:
           prune-python-cache: true
       - name: Run the CI-shape tests
         run: just test tests/ci
+      - name: Check the checkout is clean
+        # Last step of every job (tests/ci/test_clean_worktree_check.py): a test or CI step that
+        # leaves an untracked or modified file in the checkout is reported here. Runs only when
+        # every earlier step passed: a step that failed midway can leave its own temp files
+        # (a half-extracted download, a worktree its later cleanup never removed).
+        uses: ./.github/actions/check-clean-worktree
 
   docs-content-tests:
     # Docs prose is read by exactly one Python surface, tests/docs_site/, so a
@@ -189,7 +204,10 @@ jobs:
     # the workflow but every slice still runs. The caller only sets docs_content
     # when python is off too (classify_changes.py's empty-diff fail-open sets both),
     # so a push or an unread file list still runs every slice.
-    if: ${{ !inputs.docs_content }}
+    # A CI-config-only diff takes ci-config-tests instead, on the same rule: the caller
+    # sets ci_config only when no product lane is on, so a scripts/ci or tests/ci diff
+    # (Python as well) keeps the slices and runs the lane beside them.
+    if: ${{ !inputs.docs_content && !inputs.ci_config }}
     name: Run tests (${{ matrix.slice }}/${{ strategy.job-total }})
     runs-on: ubuntu-24.04
     # Standard 4-vCPU runner on PR/push. Slices per run are 6 on a merge to main and 4 on a

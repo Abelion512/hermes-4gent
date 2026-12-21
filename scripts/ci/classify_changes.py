@@ -692,6 +692,19 @@ def _is_ci_config(p: str) -> bool:
     return p.startswith(".github/")
 
 
+#: The CI surface the workflows run: the workflows themselves, the scripts they
+#: call (``scripts/ci/``), and the suite that pins both (``tests/ci/``). A diff
+#: made only of these is a CI change and runs the ``ci_config`` lane. It is NOT
+#: the definition of "cannot touch Python": ``_is_ci_config`` keeps that job, so
+#: a ``scripts/ci`` or ``tests/ci`` edit keeps the Python lane on as well. The
+#: two lanes then cover the same diff from different sides, the focused suite in
+#: one job and the full shards beside it.
+_CI_SURFACE_PREFIXES = ("scripts/ci/", "tests/ci/")
+
+
+def _is_ci_surface(p: str) -> bool:
+    return _is_ci_config(p) or p.startswith(_CI_SURFACE_PREFIXES)
+
 
 #: Prose-only diffs. A diff made only of these runs ci.yaml's docs-content job
 #: (``tests/docs_site``) instead of the six Python slices: on a 4-vCPU runner a
@@ -816,8 +829,8 @@ def classify(files: list[str], run_e2e: bool = False) -> dict[str, bool]:
     # A diff that changes CI configuration and nothing else (docs prose and
     # assets beside it are fine: they cannot break a lane) runs tests/ci
     # instead of every lane.
-    ci_config = bool(files) and any(_is_ci_config(f) for f in files) and all(
-        _is_ci_config(f) or _is_docs_content(f) or f.endswith(_ASSET_EXTS) for f in files
+    ci_config = bool(files) and any(_is_ci_surface(f) for f in files) and all(
+        _is_ci_surface(f) or _is_docs_content(f) or f.endswith(_ASSET_EXTS) for f in files
     )
     python = any(not _py_irrelevant(f) for f in code) and not docs_content
     python_prod = (any(not _py_irrelevant(f) and not _py_test_only(f) for f in code)
