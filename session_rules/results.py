@@ -7,7 +7,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from session_rules.turns import STEER_DISPLAY_KIND, user_originated_turn_view
+from session_rules.turns import (
+    ABSORBED_MESSAGE_UIDS, MERGED_TURN_SPANS, STEER_DISPLAY_KIND, TURN_TOKEN,
+    message_uid_or_none, turn_row_index, uid_list, user_originated_turn_view,
+)
 
 
 def reanchor_current_turn_user_idx(messages: list[Any], user_message: Any) -> int:
@@ -114,6 +117,7 @@ def compact_result(result, *, user_message=None):
         # assistant/tool suffix; previous_response_id stores its own history. Compression
         # is the exception: its replacement snapshot is the only immutable record of the
         # rewritten prefix for this turn. A later live transcript may include a successor.
+        value['messages'] = messages = without_live_turn_keys(messages)
         if not value.get('_compressed') and not value.get('_messages_are_turn_suffix'):
             start, anchor = result_turn_start(value, user_message)
             value['messages'] = messages[start:]
@@ -125,5 +129,7 @@ def compact_result(result, *, user_message=None):
             # Consumers must not infer a new boundary from them after the real anchor is gone.
             value['_messages_are_turn_suffix'] = True
             value.pop('current_turn_user_idx', None)
+            value.pop('current_turn_message_uid', None)
+            value.pop('current_turn_message_uids', None)
     result['result'] = value
     return result

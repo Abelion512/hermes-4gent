@@ -2016,7 +2016,6 @@ def _whole_script_decision(gate: _GateSpec, pattern_key: str, description: str,
         approval_callback=approval_callback, is_cli=is_cli, is_gateway=is_gateway, is_ask=is_ask,
         smart=smart,
         pending_body=lambda: f"**Code:**\n```python\n{redact_approval_display(script)}\n```",
-        runs_on=env_type, boundary=lambda: _boundary_for(env_type, has_host_access),
     )
 
 

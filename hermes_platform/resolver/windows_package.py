@@ -20,8 +20,24 @@ import sys
 _FULL_NAME_FIELDS = 5
 
 
+def _plain(path: str) -> str:
+    """``path`` normalized without its ``\\\\?\\`` / ``\\\\.\\`` prefix (``\\\\?\\UNC\\`` names a share):
+    the same file, spelled the way the package roots are."""
+    path = path.replace("/", "\\")
+    for prefix, plain in (("\\\\?\\unc\\", "\\\\"), ("\\\\?\\", ""), ("\\\\.\\", "")):
+        if path[:len(prefix)].casefold() == prefix:
+            path = plain + path[len(prefix):]
+            break
+    return ntpath.normpath(path)
+
+
+def _realpath(path: str) -> str:
+    """Where a junction or symlink in ``path`` leads (Windows only; elsewhere ``path``). A seam."""
+    return _plain(os.path.realpath(path)) if sys.platform == "win32" else path
+
+
 def _parts(path: str) -> list[str]:
-    drive, rest = ntpath.splitdrive(ntpath.normpath(path))
+    drive, rest = ntpath.splitdrive(path)
     return [drive.casefold(), *(part.casefold() for part in rest.split("\\") if part)]
 
 
