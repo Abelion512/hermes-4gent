@@ -25,6 +25,7 @@ concurrency:
 jobs:
   aero-cards:
     name: Chat UI surfaces (Linux)
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     runs-on: ubuntu-24.04
     # The build is the slow part (pnpm install + vite build of the Webapp); the spec itself is
     # minutes. This bound is for a hang, not for the normal run.

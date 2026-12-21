@@ -57,6 +57,9 @@ concurrency:
 jobs:
   bundle:
     name: bundle ${{ matrix.target.label }}
+    # A draft cannot merge, so its heavy lanes wait until the PR is ready for
+    # review. The required checks still run: this is a non-required lane.
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     # PR/push builds linux-x64 only, on the GitHub-hosted runner (owner
     # decision: Linux-first, ARM parked); dispatch and release callers keep the
     # full matrix. Filter the matrix, not a job `if`: `matrix` is unavailable in

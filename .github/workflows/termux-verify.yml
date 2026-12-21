@@ -36,6 +36,7 @@ concurrency:
 jobs:
   contracts:
     name: Termux packaging contracts on Linux
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -74,6 +75,7 @@ jobs:
 
   tui:
     name: Prebuilt TUI checks
+    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
