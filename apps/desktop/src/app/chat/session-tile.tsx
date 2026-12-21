@@ -501,6 +501,7 @@ function TileChat({
           reasoningMenuContent={reasoningMenuContent}
           requestModelOptionsForOwner={requestTileGateway}
           resumeError={resumeError}
+          resumePending={!tiles.some(tile => tile.storedSessionId === storedSessionId && tile.runtimeId)}
         />
       </ComposerScopeProvider>
     </SessionViewProvider>
@@ -690,7 +691,7 @@ export function SessionTilePane({ storedSessionId }: { storedSessionId: string }
       .finally(() => {
         resumingRef.current = false
       })
-  }, [canResume, delegateRevision, ownerRoute, runtimeId, storedSessionId, tile?.error])
+  }, [canResume, delegateRevision, hasMessages, ownerRoute, runtimeId, storedSessionId, tile?.error])
 
   // The gateway (re)opening invalidates any latched error — it likely came
   // from a not-yet-open gateway or the previous connection. Clearing it
@@ -1199,7 +1200,13 @@ export function SessionTileTabLead({ storedSessionId }: { storedSessionId: strin
     )
   }
 
-  return <SessionStatusDot session={tileStoredRow(storedSessionId)} storedSessionId={storedSessionId} />
+  return (
+    <SessionStatusDot
+      botChatTab={canonicalBotChat}
+      session={tileStoredRow(storedSessionId)}
+      storedSessionId={storedSessionId}
+    />
+  )
 }
 
 /** The spoken twin of `SessionTileTabLead` — only a Portal chat's tab, never a

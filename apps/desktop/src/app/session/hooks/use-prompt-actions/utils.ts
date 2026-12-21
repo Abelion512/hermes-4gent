@@ -900,7 +900,7 @@ export interface SubmitTextOptions {
   /** Opaque backend reference for a generated resume, resolved only when this turn drains. */
   goalResume?: string
   /** Per-turn client surface the gateway turns into a model-bound note. The
-   *  HUD sets `hud` from its own store; a live voice delegation passes
+   *  HUD sets `hud` from its own store; a GPT-Live delegation passes
    *  `voice-live` (spoken transcript in, speakable prose out). */
   surface?: 'voice-live'
   /** With `surface: 'voice-live'`: the recent spoken exchange, appended to the

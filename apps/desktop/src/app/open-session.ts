@@ -147,9 +147,13 @@ export function promoteSessionToMain(
 export function openSession(
   storedSessionId: string,
   navigate: OpenSessionNavigate,
-  intent: OpenSessionIntent = 'in-place',
+  intent: OpenSessionIntent | 'sidebar' = 'in-place',
   workspaceScope: OpenSessionWorkspaceScope = { workspaceMode: 'sessions' }
 ): void {
+  // `sidebar` means "like in-place, but target the last focused Portal chat split". This tree's
+  // session tiles have no Portal chat splits, so the split half has nothing to target and the
+  // in-place path is the whole of it.
+  intent = intent === 'sidebar' ? 'in-place' : intent
   if (!storedSessionId) {
     return
   }
