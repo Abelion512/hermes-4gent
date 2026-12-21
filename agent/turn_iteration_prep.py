@@ -536,7 +536,7 @@ def apply_retry_restarts(
         return _verdict("continue")
 
     if _retry.restart_with_rebuilt_messages:
-        if getattr(agent, "_auto_rotate_restart_exempt", False):
+        if agent._auto_rotate_restart_exempt:
             # Armed by an auto-rotate walk activation: the whole bucket walk
             # is one escalation episode bounded by its tried-set, not a
             # stall loop — don't spend the rebuilt-restart budget on it.
