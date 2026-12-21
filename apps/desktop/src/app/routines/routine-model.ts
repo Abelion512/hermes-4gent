@@ -64,15 +64,17 @@ export function routineSpent(job: CronJob): boolean {
 }
 
 export function routineGroup(job: CronJob, nowMs = Date.now()): RoutineGroup {
+  // Paused first: a resting routine's last failure is history, not work to do, and nothing
+  // acknowledges it — the other order left it in Needs attention until it was deleted or resumed.
+  if (routinePaused(job)) {
+    return 'paused'
+  }
+
   if (routineIssue(job, nowMs)) {
     return 'attention'
   }
 
-  if (jobState(job) === 'completed') {
-    return 'finished'
-  }
-
-  return routinePaused(job) ? 'paused' : 'scheduled'
+  return jobState(job) === 'completed' ? 'finished' : 'scheduled'
 }
 
 /** Every routine in the panel's order: its groups top to bottom, each by title. */

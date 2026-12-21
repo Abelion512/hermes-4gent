@@ -50,6 +50,83 @@ _COMPANION_TOKEN_RE = re.compile(r"(?:^|[-_.])(?:mmproj|mtp)(?=[-_.]|$)", re.IGN
 _PRECISION_RANK = ("f16", "bf16", "f32", "q8")
 
 
+# A sideload source is a path the dashboard was TOLD about, not one it chose: it is read on the
+# request's word, so it stays inside the user's own directories. An external drive or a shared
+# models volume is opted into with ``local_models.sideload_roots`` in config.yaml (one absolute
+# path per entry); nothing else is.
+SIDELOAD_SOURCE_ROOTS_CONFIG = ("local_models", "sideload_roots")
+
+
+def _configured_source_roots() -> list[Path]:
+    """``local_models.sideload_roots`` as absolute paths; an unreadable config reads as none."""
+    try:
+        from hermes_cli.config import cfg_get, read_raw_config_readonly
+
+        configured = cfg_get(read_raw_config_readonly(), *SIDELOAD_SOURCE_ROOTS_CONFIG, default=[])
+    except (OSError, RuntimeError, ValueError):  # a config read never decides whether a request is served
+        return []
+    if not isinstance(configured, list):
+        return []
+    roots = []
+    for raw in configured:
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        root = Path(raw.strip()).expanduser()
+        if root.is_absolute():
+            roots.append(root)
+    return roots
+
+
+def sideload_source_roots() -> list[Path]:
+    """Directories a sideload source may live in: the user's home, the managed model dirs and any
+    configured extra roots."""
+    from hermes_cli.local_runtime.bootstrap import assets_dir, models_dir
+
+    return [Path.home().expanduser(), models_dir(), assets_dir(), *_configured_source_roots()]
+
+
+def resolved_source_roots() -> list[Path]:
+    """The roots with their symlinks resolved, skipping any that cannot be resolved.
+
+    A root that will not resolve — an unmounted volume, a symlink loop — cannot hold the file, and
+    letting it raise would answer the request with a 500 where a path outside the roots deserves the
+    same 422 as any other."""
+    roots = []
+    for root in sideload_source_roots():
+        try:
+            roots.append(root.resolve())
+        except (OSError, RuntimeError):
+            continue
+    return roots
+
+
+def resolve_sideload_source(raw: str) -> Path:
+    """The resolved path of the model file a sideload request named.
+
+    ``raw`` arrives from an HTTP request, so it is settled before anything opens it: absolute,
+    existing, a ``.gguf`` file and — after symlinks resolve — inside :func:`sideload_source_roots`.
+    Every refusal raises ``ValueError`` carrying the sentence the caller shows the user."""
+    text = (raw or "").strip()
+    if not text or "\x00" in text:
+        raise ValueError("Pick a .gguf model file")
+    candidate = Path(text).expanduser()
+    if not candidate.is_absolute():
+        raise ValueError("Pick a .gguf model file by absolute path")
+    try:
+        resolved = candidate.resolve(strict=True)
+    except (OSError, RuntimeError):
+        raise ValueError("Pick a .gguf model file that exists") from None
+    if not resolved.is_file() or resolved.suffix.lower() != ".gguf":
+        raise ValueError("Pick a .gguf model file")
+    if not any(resolved.is_relative_to(root) for root in resolved_source_roots()):
+        # The roots stay in the log, not in the answer: an absolute path carries the user's name and
+        # the layout of this machine, and this sentence is read by whoever called the route.
+        logger.info("refused a sideload source outside the allowed roots: %s", resolved)
+        raise ValueError("A sideloaded model must be inside your home folder, the model folder or a "
+                         "folder listed in local_models.sideload_roots")
+    return resolved
+
+
 def companion_kind(name: str) -> str | None:
     """``"mmproj"`` or ``"mtp_head"`` for a companion GGUF's file name, None for a model file."""
     if not name.lower().endswith(".gguf"):

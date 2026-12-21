@@ -1101,9 +1101,10 @@ def _fetch_browsed_companions(job: dict[str, Any], repo: str, model_path: str, m
 async def local_models_sideload(body: SideloadBody):
     """Register a GGUF already on this machine: link it into the managed models dir (copy only when linking is
     impossible) and bounce the router. The original stays put; delete-from-Hermes removes only our link."""
-    src = Path(body.path)
-    if not src.is_file() or src.suffix.lower() != ".gguf":
-        raise HTTPException(status_code=422, detail="Pick a .gguf model file")
+    try:
+        src = sideload.resolve_sideload_source(body.path)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
     dest = bootstrap.models_dir() / src.name
     if dest.exists():
         return {"ok": True, "model_id": dest.stem, "already_present": True}

@@ -78,8 +78,8 @@ describe('grouping by status', () => {
     expect(Object.values(groups).flat()).toHaveLength(jobs.length)
   })
 
-  it('files a failing paused routine under Needs attention, not Paused', () => {
-    expect(routineGroup(job({ latest_execution: failedRun, state: 'paused' }), NOW)).toBe('attention')
+  it('files a failing paused routine under Paused, not Needs attention', () => {
+    expect(routineGroup(job({ latest_execution: failedRun, state: 'paused' }), NOW)).toBe('paused')
   })
 
   it('searches every word in name, instruction or agent', () => {
