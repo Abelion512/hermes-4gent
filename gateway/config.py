@@ -119,6 +119,21 @@ def _coerce_optional_positive_int(value: Any, key: str) -> Optional[int]:
 _SYSTEMD_WATCHDOG_MAX_SECONDS = 2_147_483_647
 
 
+def coerce_systemd_memory_value(value: Any) -> str:
+    """A systemd memory size string ("5G", "512M") or ``""`` when unset/invalid.
+
+    Only the shapes systemd accepts are kept: a positive number with an optional K/M/G/T
+    suffix. Anything else is dropped rather than handed to systemd, where a typo would make
+    the unit fail to load and take the gateway with it.
+    """
+    if not isinstance(value, str):
+        return ""
+    text = value.strip()
+    if not text:
+        return ""
+    return text if re.fullmatch(r"[1-9][0-9]*[KMGTP]?", text.upper()) else ""
+
+
 def coerce_systemd_watchdog_seconds(
     value: Any, key: str = "gateway.systemd_watchdog_seconds"
 ) -> int:
@@ -724,7 +739,14 @@ class GatewayConfig:
     # Public HTTPS endpoint for scoped RoomLink calls (an API key alone must never advertise a
     # route); HERMES_ROOM_LINK_URL overrides.
     room_link_url: Optional[str] = None
-    systemd_watchdog_seconds: int = 0  # opt-in; zero keeps Type=simple and disables sd_notify
+    # sd_notify watchdog for the systemd unit. On by default: a gateway that is alive but no
+    # longer answering its loop is restarted by systemd instead of hanging until someone notices.
+    # Zero keeps Type=simple and disables sd_notify.
+    systemd_watchdog_seconds: int = 120
+    # MemoryMax=/MemoryHigh= for the gateway's service cgroup, as systemd size strings ("5G").
+    # Empty writes nothing, so an existing install keeps whatever its unit already says.
+    systemd_memory_max: str = ""
+    systemd_memory_high: str = ""
     # In-process loop liveness watchdog: after consecutive missed probes it dumps all-thread stacks
     # and hard-exits with the service-restart code. The knobs tolerate transient self-recovering
     # stalls (adapter reconnect doing sync socket I/O) so a short block does not cause restart churn.
@@ -763,7 +785,8 @@ class GatewayConfig:
         "stt_echo_transcripts", "group_sessions_per_user", "thread_sessions_per_user",
         "max_concurrent_sessions", "multiplex_profiles",
         "on_all_adapters_down",
-        "room_link_url", "systemd_watchdog_seconds", "loop_watchdog",
+        "room_link_url", "systemd_watchdog_seconds", "systemd_memory_max", "systemd_memory_high",
+        "loop_watchdog",
         "loop_watchdog_probe_interval_s", "loop_watchdog_probe_timeout_s",
         "loop_watchdog_max_strikes", "unauthorized_dm_behavior", "unauthorized_dm_decline_message",
     )
@@ -856,6 +879,8 @@ class GatewayConfig:
         systemd_watchdog_seconds = coerce_systemd_watchdog_seconds(
             pick("systemd_watchdog_seconds"), key_label("systemd_watchdog_seconds")
         )
+        systemd_memory_max = coerce_systemd_memory_value(pick("systemd_memory_max"))
+        systemd_memory_high = coerce_systemd_memory_value(pick("systemd_memory_high"))
         # env > config.yaml > unset: a recognized GATEWAY_MULTIPLEX_PROFILES wins (hosted deployments
         # stamp it on the container); blank/unrecognized falls through to the top-level VALUE when not
         # None, else ``gateway.multiplex_profiles``. Nothing set stays ``None`` so the boot-time guard
@@ -896,6 +921,8 @@ class GatewayConfig:
             multiplex_profiles=None if multiplex_profiles is None else _gateway_bool(multiplex_profiles, True),
             room_link_url=room_link_url if isinstance(room_link_url, str) else None,
             systemd_watchdog_seconds=systemd_watchdog_seconds,
+            systemd_memory_max=systemd_memory_max,
+            systemd_memory_high=systemd_memory_high,
             loop_watchdog=_gateway_bool(pick("loop_watchdog"), True),
             loop_watchdog_probe_interval_s=bounded_float("loop_watchdog_probe_interval_s", DEFAULT_LOOP_WATCHDOG_INTERVAL_S, 1.0, 3600.0),
             loop_watchdog_probe_timeout_s=bounded_float("loop_watchdog_probe_timeout_s", DEFAULT_LOOP_WATCHDOG_TIMEOUT_S, 1.0, 600.0),

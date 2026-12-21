@@ -42,6 +42,13 @@ class UnitText:
     exec_stop: str
     exec_stop_post: str
     timeout_stop: int
+    # A crash loop must park instead of respawning forever: systemd's own rate limit, and the
+    # resume verb refuses once restart_loop_guard has a full chain. 0 keeps the old "no limit".
+    start_limit_interval: int = 300
+    start_limit_burst: int = 5
+    # MemoryMax=/MemoryHigh= for the service cgroup; empty means "not written" (systemd default).
+    memory_max: str = ""
+    memory_high: str = ""
 
 
 def render_systemd_unit(u: UnitText) -> str:
@@ -55,6 +62,11 @@ def render_systemd_unit(u: UnitText) -> str:
         env_lines = (f'Environment="HOME={u.identity.home}"\n'
                      f'Environment="USER={u.identity.username}"\n'
                      f'Environment="LOGNAME={u.identity.username}"\n')
+    memory_lines = ""
+    if u.memory_high:
+        memory_lines += f"MemoryHigh={u.memory_high}\n"
+    if u.memory_max:
+        memory_lines += f"MemoryMax={u.memory_max}\n"
     systemd_type, watchdog_lines = "simple", ""
     if u.watchdog_seconds > 0:
         systemd_type, watchdog_lines = "notify", f"NotifyAccess=main\nWatchdogSec={u.watchdog_seconds}s\n"
@@ -62,7 +74,8 @@ def render_systemd_unit(u: UnitText) -> str:
 Description={u.description}
 After=network-online.target
 Wants=network-online.target
-{ordering_lines}StartLimitIntervalSec=0
+{ordering_lines}StartLimitIntervalSec={u.start_limit_interval}
+StartLimitBurst={u.start_limit_burst}
 
 [Service]
 Type={systemd_type}
@@ -72,7 +85,7 @@ WorkingDirectory={u.working_dir}
 
 Environment="HERMES_HOME={u.hermes_home}"
 Environment="HERMES_SUPERVISED_CHILD=1"
-{u.bundled_env}Restart=always
+{u.bundled_env}{memory_lines}Restart=always
 RestartSec=5
 RestartForceExitStatus={u.restart_code}
 SuccessExitStatus={u.restart_code}
@@ -89,6 +102,40 @@ StandardError=journal
 [Install]
 WantedBy={"multi-user.target" if u.identity else "default.target"}
 """
+
+
+RESUME_SERVICE_NAME = "hermes-gateway-resume.service"
+RESUME_TIMER_NAME = "hermes-gateway-resume.timer"
+# The unit says RestartSec=5; a minute is often enough to notice a restart that never landed
+# without adding a start attempt every few seconds.
+RESUME_TIMER_INTERVAL = "60s"
+
+
+def render_resume_timer_units(resume_command: str) -> tuple[str, str]:
+    """``(service, timer)`` text for the companion timer that runs ``gateway resume-if-pending``.
+
+    The verb decides whether a start is warranted (planned restart still pending, not an explicit
+    stop, no loop), so the timer itself carries no policy: it only asks once a minute.
+    """
+    service = f"""[Unit]
+Description=Hermes Agent Gateway resume-after-update check
+
+[Service]
+Type=oneshot
+ExecStart={resume_command}
+"""
+    timer = f"""[Unit]
+Description=Resume the Hermes Agent Gateway after a planned restart that never landed
+
+[Timer]
+OnUnitInactiveSec={RESUME_TIMER_INTERVAL}
+AccuracySec=10s
+Unit={RESUME_SERVICE_NAME}
+
+[Install]
+WantedBy=timers.target
+"""
+    return service, timer
 
 
 def repair_command_prefix(unit_path: Path) -> str | None:

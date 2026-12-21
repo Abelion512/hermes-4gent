@@ -31,7 +31,9 @@ if os.name == "posix":
 
 PROJECT_ROOT = Path(_startup_fast.project_root_str())
 
-from gateway.config import coerce_systemd_watchdog_seconds, load_gateway_config
+from gateway.config import load_gateway_config
+from hermes_cli import gateway_systemd_policy as _systemd_policy
+from hermes_cli.gateway_resume import cmd_from_args as _cmd_resume
 from gateway.status import terminate_pid
 from agent.deadline import poll_until
 from utils.env import env_var_enabled
@@ -2927,15 +2929,6 @@ def _stable_service_working_dir() -> str:
     return str(PROJECT_ROOT)
 
 
-def _systemd_watchdog_seconds(hermes_home: str | Path, uid: int | None = None) -> int:
-    """Resolve the managed-overlay-aware watchdog setting for a service home run by *uid* (``watchdog_setting``)."""
-    try:
-        return coerce_systemd_watchdog_seconds(gateway_service_owner.watchdog_setting(hermes_home, uid, load_gateway_config))
-    except Exception:
-        logger.debug("Could not resolve effective systemd watchdog configuration", exc_info=True)
-        return 0
-
-
 def _pm_managed_node_dirs(home: Path) -> list[str]:
     """Node dirs pm's installed-state records under *home*'s store, resolved
     via ``Facts.env_for`` (``{{store}}`` templates against the store beside
@@ -3069,7 +3062,8 @@ def generate_systemd_unit(system: bool = False, run_as_user: str | None = None) 
         identity = None
         extra_env = _ld_library_path_line(system=False)
 
-    watchdog_seconds = _systemd_watchdog_seconds(hermes_home, uid if system else None)
+    watchdog_seconds = _systemd_policy.systemd_watchdog_seconds(hermes_home, uid if system else None)
+    memory_max, memory_high = _systemd_policy.systemd_memory_limits(hermes_home)
     path_entries.extend(_build_user_local_paths(user_home, path_entries))
     path_entries.extend(_build_wsl_interop_paths(path_entries))
     path_entries.extend(["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"])
@@ -3085,7 +3079,8 @@ def generate_systemd_unit(system: bool = False, run_as_user: str | None = None) 
     return render_systemd_unit(UnitText(
         SERVICE_DESCRIPTION, identity, watchdog_seconds, _systemd_command(start), working_dir, extra_env, sane_path,
         hermes_home, bundled_env_block, GATEWAY_SERVICE_RESTART_EXIT_CODE, GATEWAY_FATAL_CONFIG_EXIT_CODE,
-        _systemd_command(stop_mark), _systemd_command(cleanup), restart_timeout))
+        _systemd_command(stop_mark), _systemd_command(cleanup), restart_timeout,
+        memory_max=memory_max, memory_high=memory_high))
 
 
 def _normalize_service_definition(text: str) -> str:
@@ -3423,6 +3418,7 @@ def systemd_install(
     _run_systemctl(["daemon-reload"], system=system, check=True, timeout=30)
     if enable_on_startup:
         _run_systemctl(["enable", get_service_name()], system=system, check=True, timeout=30)
+    _systemd_policy.install_resume_timer(system=system)
 
     print()
     print(f"✓ {scope_label.capitalize()} service {'installed and enabled' if enable_on_startup else 'installed'}!")
@@ -3495,6 +3491,7 @@ def systemd_uninstall(system: bool = False):
     if unit_path.exists():
         unit_path.unlink()
         print(f"✓ Removed {unit_path}")
+    _systemd_policy.remove_resume_timer(system=system)
 
     _run_systemctl(["daemon-reload"], system=system, check=True, timeout=30)
     print(f"✓ {_service_scope_label(system).capitalize()} service uninstalled")
@@ -5466,6 +5463,7 @@ _GATEWAY_SUBCOMMANDS = {
     None: _cmd_run, "run": _cmd_run, "setup": _cmd_setup, "install": _cmd_install,
     "uninstall": _cmd_uninstall, "start": _cmd_start, "stop": _cmd_stop, "restart": _cmd_restart,
     "status": _cmd_status, "list": _cmd_list, "migrate-legacy": _cmd_migrate_legacy, "migrate": _cmd_migrate,
+    "resume-if-pending": _cmd_resume,
 }
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from typing import Callable
 
+from hermes_cli.gateway_resume import add_resume_parser
 from hermes_cli.subcommands._shared import add_accept_hooks_flag
 
 
@@ -275,6 +276,7 @@ def build_gateway_parser(
     gateway_subparsers.add_parser("list", help="List all profiles and their gateway status")
 
     gateway_subparsers.add_parser("setup", help="Configure messaging platforms")
+    add_resume_parser(gateway_subparsers)
 
     gateway_migrate_legacy = gateway_subparsers.add_parser(
         "migrate-legacy", help="Remove legacy hermes.service units from pre-rename installs",
