@@ -2,15 +2,19 @@
 the quarantine root cannot be redirected, and one profile runs one install at a time."""
 
 import threading
+from types import SimpleNamespace
 
 import pytest
 
 import hermes_cli.skills_hub as cli_hub
 import tools.skills_hub as hub
+from agent.skill_utils import EXCLUDED_SKILL_DIRS, iter_skill_index_files
+from tools.skills_guard import ScanResult
 from tools.skills_hub_install import (
     discard_quarantine, hub_install_lock, install_from_quarantine, quarantine_bundle,
 )
 from tools.skills_hub_models import SkillBundle
+from tools.skills_hub_sources import UrlSource, WellKnownSkillSource
 
 
 @pytest.fixture
@@ -29,6 +33,62 @@ def hub_dirs(tmp_path, monkeypatch):
 def _bundle(body: str = "---\nname: demo\n---\n") -> SkillBundle:
     return SkillBundle(name="demo", files={"SKILL.md": body}, source="official",
                        identifier="official/demo", trust_level="builtin")
+
+
+@pytest.mark.parametrize("name", [*sorted(EXCLUDED_SKILL_DIRS), " .HuB/ ", "NODE_MODULES."])
+def test_reserved_skill_name_rejected_before_staging(hub_dirs, name):
+    _, hub_dir = hub_dirs
+    bundle = _bundle()
+    bundle.name = name
+
+    with pytest.raises(ValueError, match="Reserved skill name"):
+        quarantine_bundle(bundle)
+    assert not hub_dir.exists()
+
+
+@pytest.fixture
+def reserved_remote(monkeypatch):
+    def get(url, **kwargs):
+        if url.endswith("/index.json"):
+            return SimpleNamespace(status_code=200, json=lambda: {"skills": [{"name": "venv"}]})
+        assert url.endswith("/venv/SKILL.md")
+        return SimpleNamespace(status_code=200, text="# Environment docs\n")
+
+    monkeypatch.setattr(hub, "_guarded_http_get", get)
+    monkeypatch.setattr(cli_hub, "_sources", lambda: [UrlSource(), WellKnownSkillSource()])
+
+
+def test_reserved_url_name_accepts_override(hub_dirs, reserved_remote):
+    skills, _ = hub_dirs
+    url = "https://example.org/venv/SKILL.md"
+    assert cli_hub.do_install(url, name_override="docs-env", skip_confirm=True)
+    assert list(iter_skill_index_files(skills, "SKILL.md")) == [skills / "docs-env" / "SKILL.md"]
+    meta = UrlSource().inspect(url)
+    assert meta is not None and meta.extra["awaiting_name"]
+
+
+def test_reserved_well_known_name_reports_reason(hub_dirs, reserved_remote, capsys):
+    skills, _ = hub_dirs
+    identifier = "well-known:https://example.org/.well-known/skills/venv"
+    assert cli_hub.do_install(identifier, skip_confirm=True) is False
+    assert "Reserved skill name" in capsys.readouterr().out
+    assert not (skills / "venv").exists()
+
+
+def test_reserved_install_name_preserves_archive(hub_dirs):
+    skills_dir, _ = hub_dirs
+    bundle = _bundle()
+    staged = quarantine_bundle(bundle)
+    archive = skills_dir / ".archive"
+    archive.mkdir()
+    marker = archive / "marker"
+    marker.write_bytes(b"saved")
+    result = ScanResult(bundle.name, bundle.source, bundle.trust_level, "safe")
+
+    with pytest.raises(ValueError, match="Reserved skill name"):
+        install_from_quarantine(staged, ".archive", "", bundle, result)
+    assert marker.read_bytes() == b"saved"
+    assert (staged / "SKILL.md").is_file()
 
 
 def test_concurrent_quarantines_of_one_name_never_share_a_tree(hub_dirs):
@@ -145,3 +205,84 @@ def test_failed_quarantine_write_leaves_no_partial_tree(hub_dirs, monkeypatch, e
     with pytest.raises(type(exc)):
         quarantine_bundle(bundle)
     assert list((hub_dir / "quarantine").iterdir()) == []
+
+
+_V1 = "---\nname: demo\ndescription: Demo skill.\n---\noriginal body\n"
+
+
+def _install_v1():
+    """A clean hub install of ``demo`` in the sandboxed profile's skills dir, where the skill
+    tools (and so a /skills approve replay) resolve it too."""
+    result = type("Scan", (), {"verdict": "safe", "scan_provenance": None})()
+    return install_from_quarantine(quarantine_bundle(_bundle(_V1)), "demo", "", _bundle(_V1), result)
+
+
+def test_update_keeps_an_approved_edit_that_lands_during_the_fetch(monkeypatch):
+    """The local-edit check runs before the slow fetch/scan; a /skills approve landing in that
+    window must survive the update instead of being rmtree-replaced."""
+    import tools.skills_hub_install as hub_install
+    from tools.skill_manager_tool import apply_skill_pending
+
+    install_dir = _install_v1()
+    recorded = hub.HubLockFile().get_installed("demo")["content_hash"]
+    source = type("Source", (), {"source_id": lambda self: "official"})()
+    v2 = _bundle(_V1.replace("original body", "upstream v2"))
+    v2.metadata = {}
+    monkeypatch.setattr(hub_install, "check_for_skill_updates", lambda **_k: [{
+        "name": "demo", "identifier": "official/demo", "source": "official", "status": "update_available"}])
+    monkeypatch.setattr(cli_hub, "_sources", lambda: [source])
+    monkeypatch.setattr(cli_hub, "_resolve_source_meta_and_bundle", lambda *_a: (None, v2, source))
+
+    def scan_while_approval_lands(_c, _q_path, *_a, **_k):
+        out = apply_skill_pending({"action": "patch", "name": "demo",
+                                   "old_string": "original body", "new_string": "approved edit"})
+        assert '"success": true' in out
+        return ScanResult(skill_name="demo", source="official", trust_level="builtin", verdict="safe")
+
+    monkeypatch.setattr(cli_hub, "_scan_quarantined", scan_while_approval_lands)
+    monkeypatch.setattr(cli_hub, "_print_tier1_advisory", lambda *_a: None)
+
+    assert cli_hub.do_update() is False
+    assert "approved edit" in (install_dir / "SKILL.md").read_text(encoding="utf-8")
+    assert hub.HubLockFile().get_installed("demo")["content_hash"] == recorded
+
+
+@pytest.mark.require_symlinks
+def test_replacement_waits_for_the_skill_lock_and_malformed_bundles_never_remove_it(tmp_path):
+    """Final validation + rmtree + record run under the same per-skill lock an approval holds, and
+    a bundle refused for a symlink leaves the installed copy untouched."""
+    from tools.skill_manager_tool import _skill_mutation_lock
+
+    install_dir = _install_v1()
+    result = type("Scan", (), {"verdict": "safe", "scan_provenance": None})()
+    v2 = _bundle(_V1.replace("original body", "upstream v2"))
+
+    bad = quarantine_bundle(v2)
+    (bad / "leak").symlink_to(tmp_path)
+    with pytest.raises(ValueError, match="symlink"):
+        install_from_quarantine(bad, "demo", "", v2, result)
+    assert "original body" in (install_dir / "SKILL.md").read_text(encoding="utf-8")
+
+    held, release, done = threading.Event(), threading.Event(), threading.Event()
+
+    def approval():
+        with _skill_mutation_lock("demo"):
+            held.set()
+            release.wait(10)
+
+    holder = threading.Thread(target=approval)
+    holder.start()
+    replaced = threading.Thread(target=lambda: (install_from_quarantine(
+        quarantine_bundle(v2), "demo", "", v2, result), done.set()))
+    try:
+        assert held.wait(10)
+        replaced.start()
+        assert not done.wait(2.0)  # queued behind the approval, not replacing alongside it
+        assert "original body" in (install_dir / "SKILL.md").read_text(encoding="utf-8")
+        release.set()
+        assert done.wait(10)
+    finally:
+        release.set()
+        holder.join(10)
+        replaced.join(10)
+    assert "upstream v2" in (install_dir / "SKILL.md").read_text(encoding="utf-8")

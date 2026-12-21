@@ -29,7 +29,7 @@ from tui_gateway import git_probe
 from hermes_cli.session_listing import subagent_listing_scope
 from hermes_cli.web_deps import late
 from hermes_cli.web_server_gateway import _strip_session_list_rows
-from hermes_cli.web_server_sessions import _listing_filters, _session_latest_descendant, _session_rows
+from hermes_cli.web_server_sessions import _session_count, _session_latest_descendant, _session_rows
 from hermes_cli.web_models import (
     BulkDeleteSessions, SessionImport, SessionOwnerBackfill, SessionPrune, SessionRename)
 from hermes_cli.web_routers._common import (
@@ -42,6 +42,7 @@ from persistence.core.errors import AuthorityRefusal, CorruptStoreError, Persist
 from persistence.core.health import StorageState
 from persistence.housekeeping.maintenance import PruneCriteria
 from persistence_assembly import profile_scope, storage_health, store_location
+from session_retention import prune_with_cleanup
 from storage_errors import is_malformed_db_error
 
 list_router = APIRouter()
@@ -135,14 +136,11 @@ def _prune_sessions(body: SessionPrune):
                 "newest_started_at": max(r.started_at for r in rows) if rows else None,
                 "sessions": [{k: getattr(r, "session_id" if k == "id" else k) for k in _PRUNE_ROW_KEYS}
                              for r in rows]}
-        from session_retention import after_sessions_removed
-
         sessions_dir = profile_home / "sessions"
-        outcome = store.maintenance.prune_sessions(
+        outcome = prune_with_cleanup(
+            store, store.scope.profile_dir, sessions_dir if sessions_dir.exists() else None,
             effective_older_than, source, criteria=criteria, exclude_active_write_guards=True,
             media_root=_media_root())
-        after_sessions_removed(store, store.scope.profile_dir, outcome.deleted_ids, reason="prune",
-                               sessions_dir=sessions_dir if sessions_dir.exists() else None)
         return {"ok": True, "removed": outcome.count, "skipped_open": skipped_open}
 
 
@@ -334,7 +332,7 @@ def get_sessions(
                 compact_rows=not full,
                 include_pinned=True,
                 **scope)
-            total = store.sessions.count_sessions(SessionCountQuery(**_listing_filters(**scope), exclude_children=True))
+            total = _session_count(store, **scope)
             now = time.time()
             row_profile = profile_name or _cron_default_profile()
             for s in sessions:
@@ -580,8 +578,26 @@ async def search_sessions(
                                          None, row.source, row.model, row.started_at, entry.last_active))
             return {"results": list(seen.values())}
 
-        # FTS over a large state.db is the slowest read here; keep it off the loop (#60747).
-        return await asyncio.to_thread(_with_db, profile, _search, read_only=True)
+        # FTS over a large state.db is the slowest read here; keep it (and the uninitialized-store
+        # stat fallback) off the event loop (#60747). A profile whose gateway has never run yet has
+        # no state.db at all — treat that as zero matches rather than failing search with a 503.
+        def _run_search():
+            try:
+                return _with_db(profile, _search, read_only=True)
+            except HTTPException as exc:
+                if exc.status_code == 503:
+                    try:
+                        db_path = _session_db_path_for_profile(profile)
+                        empty = db_path is not None and db_path.stat().st_size == 0
+                    except FileNotFoundError:
+                        empty = True
+                    except (OSError, HTTPException):
+                        empty = False
+                    if empty:
+                        return {"results": []}
+                raise
+
+        return await asyncio.to_thread(_run_search)
 
 
 @manage_router.post("/api/sessions/bulk-delete")
@@ -835,7 +851,82 @@ def _is_untyped_scaffold_notice(message) -> bool:
     return isinstance(content, str) and content.lstrip().startswith("[System:")
 
 
-def _project_for_display(messages: list, *, home=None, inline_images: bool = True) -> list:
+# One thought reached the wire three times: ``reasoning`` (the canonical text), ``reasoning_content``
+# (the provider's own field, kept so a replay reproduces a thinking-mode request) and
+# ``reasoning_details`` (the structured envelope, signatures included). The stored row needs all
+# three — ``gateway/run.py`` replays them — but a transcript page does not: on a real 120-row
+# history those three fields were 405 KB of a 634 KB response (64%), the same text three times,
+# and a phone client parses every byte. One canonical field goes out, and a history page leaves it
+# out unless the caller asks (``include_reasoning=1``); the single-row read keeps it for the
+# expanded view.
+_REASONING_WIRE_KEYS = ("reasoning", "reasoning_content", "reasoning_details")
+
+
+def _collapse_reasoning_fields(message: dict, *, include_reasoning: bool) -> dict:
+    """One canonical reasoning field on the wire, or none when the page did not ask for it."""
+    if not any(key in message for key in _REASONING_WIRE_KEYS) and "display_reasoning" not in message:
+        return message
+
+    canonical = next(
+        (value for key in ("reasoning", "reasoning_content")
+         if isinstance(value := message.get(key), str) and value.strip()),
+        None,
+    )
+    details = message.get("reasoning_details")
+    has_details = details not in (None, "", [], {})
+
+    collapsed = {key: value for key, value in message.items()
+                 if key not in _REASONING_WIRE_KEYS and key != "display_reasoning"}
+
+    if not include_reasoning:
+        # A row whose only reasoning is the structured envelope keeps it: that is the one shape the
+        # client still reads as text (``reasoningTextFromDetails``). Everything else is the same
+        # thought in a second spelling, and the page did not ask for any of it.
+        if canonical is None and has_details:
+            collapsed["reasoning_details"] = details
+        if canonical is not None:
+            # Say that this row HAS a thought without shipping it: the client renders the block
+            # collapsed and fetches the row when the reader opens it
+            # (apps/desktop/src/store/reasoning-expansion.ts). Set only when text was actually
+            # dropped — a marker on a row with no reasoning would send that fetch after nothing.
+            metadata = collapsed.get("display_metadata")
+            if metadata is None:
+                collapsed["display_metadata"] = {"has_reasoning": True}
+            elif isinstance(metadata, dict):
+                collapsed["display_metadata"] = {**metadata, "has_reasoning": True}
+            else:
+                # Older rows and some backends store the block as a JSON string, a shape the client
+                # parses itself (``parseDisplayMetadata``). Read it here instead of dropping the
+                # marker: a row without one loses its Thinking block altogether, which reads worse
+                # than a block the reader can open.
+                parsed = None
+                if isinstance(metadata, str):
+                    try:
+                        parsed = json.loads(metadata)
+                    except ValueError:
+                        parsed = None
+                collapsed["display_metadata"] = (
+                    {**parsed, "has_reasoning": True} if isinstance(parsed, dict) else {"has_reasoning": True}
+                )
+        return collapsed
+
+    if canonical:
+        collapsed["reasoning"] = canonical
+    elif has_details:
+        collapsed["reasoning_details"] = details
+
+    # The commentary projection's display copy is a different value on purpose (commentary stripped
+    # out of the raw text), so it stays when it exists; the collapse above only removes spellings of
+    # the same field.
+    display = message.get("display_reasoning")
+    if isinstance(display, str):
+        collapsed["display_reasoning"] = display
+
+    return collapsed
+
+
+def _project_for_display(messages: list, *, home=None, inline_images: bool = True,
+                         include_reasoning: bool = True) -> list:
     """Replace compaction summaries with their display-only projection and hide untyped
     gateway-scaffold notices.
 
@@ -913,7 +1004,9 @@ def _project_for_display(messages: list, *, home=None, inline_images: bool = Tru
             if projected.get("display_kind") != CONTENT_REFUSED_DISPLAY_KIND:
                 projected.pop("display_kind", None)
         projected_messages.append(projected)
-    return project_history_commentary(projected_messages, home=home)
+    projected = project_history_commentary(projected_messages, home=home)
+    return [_collapse_reasoning_fields(message, include_reasoning=include_reasoning)
+            for message in projected]
 
 
 def _parse_before_cursor(
@@ -978,7 +1071,7 @@ async def get_session_messages(
     offset: int = Query(0, ge=0), order: Optional[str] = Query(None),
     include_compacted: bool = Query(False), inline_images: bool = Query(True),
     tool_preview_chars: _ToolPreviewChars = None,
-    before_cursor: Optional[str] = None):
+    before_cursor: Optional[str] = None, include_reasoning: bool = Query(False)):
     if order not in (None, "oldest", "latest"):
         raise HTTPException(status_code=400, detail="order must be one of: oldest, latest")
     view = TranscriptView.DISPLAY if include_compacted else TranscriptView.ACTIVE
@@ -1016,7 +1109,7 @@ async def get_session_messages(
     sid, _limit, latest_page, messages, has_more, next_cursor = result
     projected_messages = await _on_transcript_pool(
         _project_for_display, messages, home=_history_profile_home(profile),
-        inline_images=inline_images)
+        inline_images=inline_images, include_reasoning=include_reasoning)
     pagination = {
         "limit": _limit,
         "offset": offset,
@@ -1087,6 +1180,7 @@ async def get_session_messages_around(
     session_id: str, row_id: int = Query(..., ge=1), profile: Optional[str] = None,
     limit: int = Query(120, ge=1, le=120),
     tool_preview_chars: _ToolPreviewChars = None,
+    include_reasoning: bool = Query(False),
 ):
     """Bounded display page starting at a timeline prompt; no intervening payloads."""
     owner = _serving_profile(profile)
@@ -1105,7 +1199,8 @@ async def get_session_messages_around(
 
     result = await _on_transcript_pool(_with_db, profile, _read, read_only=True)
     result["messages"] = await _on_transcript_pool(
-        _project_for_display, result["messages"], home=_history_profile_home(profile))
+        _project_for_display, result["messages"], home=_history_profile_home(profile),
+        include_reasoning=include_reasoning)
     return result
 
 
@@ -1136,7 +1231,7 @@ async def get_session_message(
     sid, wire_row = result
     projected = await _on_transcript_pool(
         _project_for_display, [wire_row], home=_history_profile_home(profile),
-        inline_images=inline_images)
+        inline_images=inline_images, include_reasoning=True)
     if not projected:
         raise HTTPException(status_code=404, detail="Message not found")
     return {

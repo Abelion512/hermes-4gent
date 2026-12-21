@@ -90,7 +90,9 @@ function OverlayApplyingPhase({
   onForceInstall: () => void
   statusMechanism?: UpdaterMechanismClient
 }) {
-  if (isBackend && backendWait.waitingForIdle) {
+  // A stale wait flag must not outrank the honest state: once the follow loop sees the backend
+  // restart (or lose contact) it sets the restart stage, and the waiting view has to yield.
+  if (isBackend && backendWait.waitingForIdle && apply.stage !== 'restart') {
     return (
       <BackendUpdateWaitingView
         onCancel={onCancelWait}
@@ -195,7 +197,7 @@ function OverlayBody({
       backendWait={backendWait}
       behind={behind}
       checking={checking}
-      commits={status?.commits ?? []}
+      commits={status?.commits}
       onForceInstall={isBackend ? onForceInstall : undefined}
       onInstall={onInstall}
       onLater={onClose}
@@ -526,12 +528,14 @@ function ErrorView({
       }
       title={<DialogTitle className="text-center text-xl font-semibold tracking-tight">{u.errorTitle}</DialogTitle>}
     >
-      <Button className="font-semibold" onClick={onRetry} size="lg">
-        {u.tryAgain}
-      </Button>
-      <Button onClick={onDismiss} variant="text">
-        {u.notNow}
-      </Button>
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <Button onClick={onDismiss} variant="text">
+          {u.notNow}
+        </Button>
+        <Button className="font-semibold" onClick={onRetry} size="lg">
+          {u.tryAgain}
+        </Button>
+      </div>
       <UpdateErrorReport log={log} message={message || u.errorBody} />
     </ErrorState>
   )

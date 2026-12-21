@@ -4,18 +4,22 @@ import type { TranslationOverrides } from './define-locale'
 export const esBoot = {
   boot: {
     ready: 'Hermes Desktop está listo',
+    loadingDesktopHeadline: 'Cargando la app de escritorio…',
+    loadingSubtitle: 'Se abrirá aquí en cuanto tu agente esté listo. Esto puede tardar un momento.',
     desktopBootFailedWithMessage: message => `Falló el arranque del escritorio: ${message}`,
     steps: {
       connectingGateway: 'Conectando el gateway de escritorio en vivo',
       loadingSettings: 'Cargando la configuración de Hermes',
       loadingSessions: 'Cargando sesiones recientes',
       retryingRemoteBackend: 'Reconectando al backend remoto de Hermes…',
+      waitingForGateway: attempt => `Seguimos esperando al gateway… (intento ${attempt})`,
       startingDesktopConnection: 'Iniciando la conexión de escritorio',
       startingHermesDesktop: 'Iniciando Hermes Desktop…'
     },
     // Los textos de arranque de la Webapp: una pestaña del navegador no nombra la app de escritorio (lib/boot-copy).
     webapp: {
       ready: 'Hermes está listo',
+      loadingHeadline: 'Cargando la app web…',
       steps: {
         startingConnection: 'Iniciando la conexión',
         startingHermes: 'Iniciando Hermes…'

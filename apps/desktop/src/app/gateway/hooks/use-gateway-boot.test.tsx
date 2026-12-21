@@ -1,3 +1,4 @@
+// health: allow FILE_LINES -- RETRY CONTRACT suite pins the boot dial state machine; the instances count asserts the in-place retry dial while getConnection stays 1
 import { act, cleanup, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -57,7 +58,7 @@ import { deferred } from '../../../test/deferred'
 import { FakeWebSocket } from '../../../test/fake-gateway-socket'
 
 import { takeGatewaySurvivor } from './gateway-hmr-survivor'
-import { primaryRuntimeConnectionId, useGatewayBoot } from './use-gateway-boot'
+import { useGatewayBoot } from './use-gateway-boot'
 
 vi.mock(import('@/store/notifications'), async importOriginal => ({
   ...(await importOriginal()),
@@ -82,20 +83,6 @@ vi.mock(import('@/store/terminal-backend-warning'), () => ({
 let connectionApplied: null | (() => void) = null
 let powerResume: null | (() => void) = null
 let backendExit: null | ((payload?: unknown) => void) = null
-
-describe('primaryRuntimeConnectionId', () => {
-  it('uses the registry identity when the primary connection has one', () => {
-    expect(primaryRuntimeConnectionId({ connectionId: ' tower ', mode: 'remote' })).toBe('tower')
-  })
-
-  it('uses the stable local identity for an app-managed backend', () => {
-    expect(primaryRuntimeConnectionId({ mode: 'local' })).toBe('local')
-  })
-
-  it('returns null for an unknown remote identity so the caller falls back to live-connection scoping', () => {
-    expect(primaryRuntimeConnectionId({ mode: 'remote' })).toBeNull()
-  })
-})
 
 const primaryConn = {
   authMode: 'token' as 'oauth' | 'token',
@@ -1196,8 +1183,8 @@ describe('useGatewayBoot remote reconnect loop (real hook, fake socket)', () => 
     let switchRefresh = 0
 
     const refreshSessions = vi.fn(async (shouldPublish?: () => boolean) => {
-      // Initial boot remains a compatible zero-argument caller.
-      if (!shouldPublish) {
+      // Boot passes its own attempt guard; only a Settings switch counts here.
+      if (!shouldPublish || !$gatewaySwitching.get()) {
         return
       }
 
@@ -1287,7 +1274,7 @@ describe('useGatewayBoot remote reconnect loop (real hook, fake socket)', () => 
     ;(window as { hermesDesktop?: unknown }).hermesDesktop = desktop
 
     const refreshHermesConfig = async (_force = false, shouldPublish?: () => boolean) => {
-      if (!shouldPublish) {
+      if (!shouldPublish || !$gatewaySwitching.get()) {
         return
       }
 
@@ -1381,6 +1368,19 @@ describe('useGatewayBoot remote reconnect loop (real hook, fake socket)', () => 
     // socket remains reusable and cannot arm ws_orphan_reap on the old backend.
     expect(registeredGateway?.connectionState).toBe('open')
     expect(isActivePrimary()).toBe(true)
+  })
+
+  it.each(['default', 'writer'])('checks the resolved %s profile before restoring the chat', async profile => {
+    const desktop = fakeDesktop()
+    ;(window as { hermesDesktop?: unknown }).hermesDesktop = desktop
+    render(<Harness />)
+    await flushAsync()
+    setSelectedStoredSessionId('old-chat')
+    desktop.getConnection.mockResolvedValue({ ...primaryConn, profile: undefined } as unknown as typeof primaryConn)
+    desktop.profile.get.mockResolvedValue({ profile })
+    act(() => connectionApplied?.())
+    await flushAsync().then(flushAsync)
+    expect([$activeGatewayProfile.get(), $selectedStoredSessionId.get()]).toEqual([profile, profile === 'default' ? 'old-chat' : null])
   })
 
   it('re-fetches the profile rail from the NEW backend after a connection apply (#85731)', async () => {
@@ -2171,7 +2171,8 @@ describe('useGatewayBoot remote reconnect loop (real hook, fake socket)', () => 
     FakeWebSocket.mode = 'open'
     await advanceBackoff()
 
-    expect(desktop.getConnection).toHaveBeenCalledTimes(2)
+    expect(desktop.getConnection).toHaveBeenCalledTimes(1)
+    expect(FakeWebSocket.instances).toHaveLength(2)
     expect($gatewayState.get()).toBe('open')
     expect($desktopBoot.get().error).toBeNull()
   })

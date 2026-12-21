@@ -34,8 +34,83 @@ def run_git(cwd: str, *args: str) -> str:
     return bounded_git_probe(["git", "-C", cwd, *args], timeout=_GIT_TIMEOUT)
 
 
+def _head_stamp(cwd: str) -> tuple[int, int] | None:
+    """``(mtime_ns, size)`` of the ``HEAD`` file that decides the branch, or None outside a repo.
+
+    ``.git`` is a directory in a normal checkout and a ``gitdir: <path>`` pointer file in a linked
+    worktree or submodule, so both spellings resolve to the HEAD the checkout actually reads. A
+    commit does not change HEAD; a checkout or a branch switch does, which is what ``branch()``
+    reports — that is the invalidation key."""
+    git = os.path.join(cwd or "", ".git")
+    try:
+        if os.path.isdir(git):
+            head = os.path.join(git, "HEAD")
+        elif os.path.isfile(git):
+            with open(git, encoding="utf-8", errors="replace") as fh:
+                line = fh.readline().strip()
+            if not line.startswith("gitdir:"):
+                return None
+            target = line.split(":", 1)[1].strip()
+            head = os.path.join(target if os.path.isabs(target) else os.path.join(cwd, target), "HEAD")
+        else:
+            return None
+        info = os.stat(head)
+    except OSError:
+        return None
+    return (info.st_mtime_ns, info.st_size)
+
+
+class _BranchCache:
+    """Branch names keyed by cwd, invalidated by the ``.git/HEAD`` stamp they were read under.
+
+    A branch probe is two ``git`` spawns, and on a proot/Android mount one spawn costs seconds. The
+    stamp makes a cached name as trustworthy as a fresh probe for the thing it reports: it changes
+    exactly when the checkout's HEAD does."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._entries: dict[str, tuple[tuple[int, int], str]] = {}
+
+    def invalidate(self) -> None:
+        with self._lock:
+            self._entries.clear()
+
+    def get(self, cwd: str) -> str | None:
+        """The cached branch for ``cwd``, or None when nothing valid is cached (never probes)."""
+        stamp = _head_stamp(cwd)
+        if stamp is None:
+            return None
+        with self._lock:
+            hit = self._entries.get(cwd)
+        return hit[1] if hit is not None and hit[0] == stamp else None
+
+    def put(self, cwd: str, value: str) -> None:
+        stamp = _head_stamp(cwd)
+        if stamp is None:
+            return
+        with self._lock:
+            self._entries[cwd] = (stamp, value)
+
+
+_branch_cache = _BranchCache()
+
+
+def cached_branch(cwd: str) -> str | None:
+    """``branch(cwd)`` without spawning git: the cached name when the HEAD stamp still matches,
+    else None. For response paths that must never wait on a subprocess (``session.create``)."""
+    return _branch_cache.get(cwd) if cwd else None
+
+
 def branch(cwd: str) -> str:
-    return run_git(cwd, "branch", "--show-current") or run_git(cwd, "rev-parse", "--short", "HEAD")
+    """Current branch (or short HEAD) for ``cwd``, cached until the checkout's HEAD moves."""
+    if not cwd:
+        return ""
+    if (hit := _branch_cache.get(cwd)) is not None:
+        return hit
+    value = run_git(cwd, "branch", "--show-current") or run_git(cwd, "rev-parse", "--short", "HEAD")
+    if value:
+        _branch_cache.put(cwd, value)
+    return value
 
 
 class _RootCache:
@@ -53,6 +128,19 @@ class _RootCache:
             self._roots.clear()
             self._neg.clear()
             self._inflight.clear()
+
+    def unsettled(self, cwds: list[str]) -> list[str]:
+        """``cwds`` whose :func:`resolve` could still spawn ``git``: not a fresh negative and not a
+        positive with its common root cached. One lock pass, so an all-warm call schedules nothing."""
+        now = time.monotonic()
+        with self._lock:
+            roots, neg = self._roots, self._neg
+            return [
+                cwd
+                for cwd in cwds
+                if neg.get(cwd, 0.0) <= now
+                and not (cwd in roots and (f"common:{cwd}" in roots or neg.get(f"common:{cwd}", 0.0) > now))
+            ]
 
     def resolve(self, key: str, probe) -> str:
         while True:
@@ -89,8 +177,9 @@ _cache = _RootCache()
 
 
 def invalidate() -> None:
-    """Drop cached roots after a known mutation (e.g. a worktree was added)."""
+    """Drop cached roots and branches after a known mutation (e.g. a worktree was added)."""
     _cache.invalidate()
+    _branch_cache.invalidate()
 
 
 def repo_root(cwd: str) -> str:
@@ -128,12 +217,42 @@ def resolve(cwd: str) -> dict | None:
     return {"repo_root": common_repo_root(cwd) or worktree_root, "worktree_root": worktree_root}
 
 
-def warm_roots(cwds: Iterable[str], max_workers: int = _WARM_WORKERS) -> None:
+_warm_pool: ThreadPoolExecutor | None = None
+_warm_pool_lock = threading.Lock()
+
+
+def _reset_after_fork() -> None:
+    # Parent workers cannot release inherited locks or signal outstanding probes.
+    global _warm_pool, _warm_pool_lock, _cache
+    _warm_pool = None
+    _warm_pool_lock = threading.Lock()
+    _cache = _RootCache()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_after_fork)
+
+
+def _warm_executor() -> ThreadPoolExecutor:
+    """One lazy bounded probe pool for every warm call (was a fresh pool per call)."""
+    global _warm_pool
+    with _warm_pool_lock:
+        if _warm_pool is None:
+            _warm_pool = ThreadPoolExecutor(max_workers=_WARM_WORKERS, thread_name_prefix="git-warm")
+        return _warm_pool
+
+
+def warm_roots(cwds: Iterable[str]) -> None:
     """Pre-resolve many cwds' roots in parallel (bounded) so a cold first paint
-    doesn't serialize one git spawn per session cwd; results land in the cache."""
-    pending = sorted({(cwd or "").strip() for cwd in cwds} - {""})
+    doesn't serialize one git spawn per session cwd; results land in the cache.
+    Already-settled cwds are dropped first, so a warm sidebar refresh submits no work."""
+    paths = sorted({(cwd or "").strip() for cwd in cwds} - {""})
+    pending = _cache.unsettled(paths)
+    if not pending and len(paths) > 1:
+        # A cached batch no longer waits on probe workers. Give the gateway loop
+        # a chance to acquire the GIL between CPU-bound phases of the tree build.
+        time.sleep(0)
     if len(pending) == 1:
         resolve(pending[0])
     elif pending:
-        with ThreadPoolExecutor(max_workers=min(max_workers, len(pending))) as pool:
-            list(pool.map(resolve, pending))
+        list(_warm_executor().map(resolve, pending))

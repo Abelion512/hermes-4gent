@@ -291,8 +291,8 @@ def _deliver_pending_steer_at_tool_tail(agent: Any, messages: Any) -> bool:
     steer_text = agent._drain_pending_steer()
     if not steer_text:
         return False
-    from agent.prompt_builder import steer_user_row
-    messages.append(steer_user_row(steer_text))
+    from agent.voice_turn_route import spoken_steer_row
+    messages.append(spoken_steer_row(agent, steer_text))
     logger.debug("Pre-API-call steer drain: appended user row after the tool-result tail")
     return True
 
@@ -485,7 +485,9 @@ def apply_retry_restarts(
             # next user turn (result["pending_steer"]) instead of losing it to clear_interrupt().
             _unapplied = agent._drain_pending_redirect()
             if _unapplied:
-                agent.steer(_unapplied)
+                from agent.voice_turn_route import spoken_mode
+                _voice = spoken_mode(vars(agent).get("_redirect_last_drain_voices") or [None])
+                agent.steer(_unapplied, **({"voice": _voice} if _voice else {}))
             return _verdict("break")
         # Cancelled request produced no valid assistant item: reuse the same logical
         # iteration after the outer loop appends partial context + correction.
@@ -529,7 +531,15 @@ def apply_retry_restarts(
 
     if _retry.restart_with_rebuilt_messages:
         restart_count += 1
-        if restart_count > max_retries:
+        # A rotation restart re-issues the iteration against the next candidate the fallback
+        # walk activated, and the walk tries each candidate at most once, so the number of
+        # rotation restarts is bounded by the chain itself. Counting them against
+        # ``max_retries`` alone cut a longer auto-rotate chain off mid-walk and ended the turn
+        # through the advisory "incomplete" exit instead of letting the chain exhaust and fail
+        # the turn through the terminal provider-error path.
+        _rotation_slack = len(getattr(agent, "_fallback_chain", None) or ())
+        _restart_limit = max_retries + _rotation_slack
+        if restart_count > _restart_limit:
             # A stall/failure keeps re-escalating to the fallback chain: stop refunding the
             # iteration budget and re-issuing, or a runaway turn holds the turn lease
             # indefinitely (rebuilt restarts previously had no bound).
@@ -537,7 +547,7 @@ def apply_retry_restarts(
             logger.warning(
                 "Rebuilt-message restart limit (%s) exceeded; ending turn instead of "
                 "refunding the iteration budget indefinitely.",
-                max_retries,
+                _restart_limit,
             )
             return _verdict("break")
         # A stall/failure escalated to the fallback chain: re-issue against the

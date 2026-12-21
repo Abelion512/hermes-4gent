@@ -1,4 +1,5 @@
 """Tests for hermes_cli.web_server and related config utilities."""
+# health: allow FILE_LINES -- legacy flat test module already over target on main; this change only compacts a poll, splitting the module is out of scope
 
 import asyncio
 import os
@@ -20,6 +21,7 @@ from tests.fixtures.storage_holder import drift_probe_seam, holder_type, raw_hol
 from tests.fixtures.storage_read import session_row, transcript_rows
 from tests.fixtures.storage_seed import seed_messages, seed_session
 from tests.gateway.fixtures.storage_handles import close_storage_handles, storage_handle
+from tests.waiting import wait_until
 import hermes_yaml as yaml
 
 from hermes_cli.config import (
@@ -817,32 +819,14 @@ CONFIG_SCHEMA = ProviderConfigSchema(
     def test_media_proxy_fetches_allowlisted_image_and_returns_data_url(self, monkeypatch):
         png_bytes = b"\x89PNG\r\n\x1a\n" + b"0" * 8
 
-        class _Resp:
-            status_code = 200
-            headers = {"content-type": "image/png"}
-            content = png_bytes
-
-        class _Client:
-            def __init__(self, *a, **k):
-                pass
-
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *a):
-                return False
-
-            async def get(self, url):
-                assert url == "https://v3.fal.media/media/abc123"
-                return _Resp()
-
-        import hermes_cli.web_routers.files as files_router
-
-        monkeypatch.setattr(files_router, "_require_token", lambda request: None, raising=False)
-        # The route imports httpx locally; patch the module it resolves from.
         import httpx
 
-        monkeypatch.setattr(httpx, "AsyncClient", _Client, raising=False)
+        def handler(request):
+            assert request.url == "https://v3.fal.media/media/abc123"
+            return httpx.Response(200, headers={"content-type": "image/png"}, content=png_bytes)
+
+        client = httpx.AsyncClient
+        monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(handler), **kw))
 
         resp = self.client.get(
             "/api/media/proxy", params={"url": "https://v3.fal.media/media/abc123"}
@@ -855,27 +839,13 @@ CONFIG_SCHEMA = ProviderConfigSchema(
         )
 
     def test_media_proxy_rejects_non_image_content_type(self, monkeypatch):
-        class _Resp:
-            status_code = 200
-            headers = {"content-type": "text/html"}
-            content = b"<html>nope</html>"
-
-        class _Client:
-            def __init__(self, *a, **k):
-                pass
-
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *a):
-                return False
-
-            async def get(self, url):
-                return _Resp()
-
         import httpx
 
-        monkeypatch.setattr(httpx, "AsyncClient", _Client, raising=False)
+        def handler(request):
+            return httpx.Response(200, headers={"content-type": "text/html"}, content=b"<html>nope</html>")
+
+        client = httpx.AsyncClient
+        monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(handler), **kw))
 
         resp = self.client.get(
             "/api/media/proxy", params={"url": "https://fal.media/media/abc123"}
@@ -2720,42 +2690,23 @@ class TestNewEndpoints:
     # --- New profiles endpoints: active / description / model / describe-auto ---
 
 
-    def test_discord_toolsets_read_and_write_discord_platform(self):
-        """Platform-restricted toolsets must not be saved as successful CLI no-ops."""
-        from hermes_cli.config import load_config
+    def test_the_toolset_list_and_toggle_leave_out_the_context_engine_and_discord(self):
+        """The context engine follows ``context.engine`` and the Discord toolsets serve the Discord adapter's
+        own sessions: none of them is a row in the list Desktop/dashboard switch from, nor toggleable."""
+        from hermes_cli.config import load_config, save_config
 
-        listing = {t["name"]: t for t in self.client.get("/api/tools/toolsets").json()}
-        assert listing["discord"]["platform"] == "discord"
-        assert listing["discord"]["platform_label"] == "Discord"
-        assert listing["discord"]["enabled"] is False
+        save_config({"context": {"engine": "lcm"}, "platform_toolsets": {"discord": ["hermes-discord"]}})
+        before = load_config().get("platform_toolsets")
 
-        resp = self.client.put("/api/tools/toolsets/discord", json={"enabled": True})
-        assert resp.status_code == 200
-        assert resp.json() == {
-            "ok": True,
-            "name": "discord",
-            "platform": "discord",
-            "enabled": True,
-            # Install-on-enable: no provider post_setup pending for discord.
-            "post_setup_started": None,
-        }
+        names = {t["name"] for t in self.client.get("/api/tools/toolsets").json()}
+        assert "web" in names
+        assert names.isdisjoint({"context_engine", "discord", "discord_admin"})
 
-        config = load_config()
-        assert "discord" in config["platform_toolsets"]["discord"]
-        assert "discord" not in config["platform_toolsets"].get("cli", [])
-
-        listing = {t["name"]: t for t in self.client.get("/api/tools/toolsets").json()}
-        assert listing["discord"]["enabled"] is True
-        assert listing["discord_admin"]["enabled"] is False
-
-        resp = self.client.put(
-            "/api/tools/toolsets/discord_admin", json={"enabled": True}
-        )
-        assert resp.status_code == 200
-        config = load_config()
-        assert {"discord", "discord_admin"} <= set(
-            config["platform_toolsets"]["discord"]
-        )
+        for name in ("context_engine", "discord", "discord_admin"):
+            for enabled in (True, False):
+                resp = self.client.put(f"/api/tools/toolsets/{name}", json={"enabled": enabled})
+                assert resp.status_code == 400, (name, enabled)
+        assert load_config().get("platform_toolsets") == before
 
 
     def test_get_toolset_config_returns_provider_matrix(self):
@@ -3461,7 +3412,6 @@ class TestModelInfoEndpoint:
 
 
     def test_model_info_with_dict_config(self, monkeypatch):
-
         monkeypatch.setattr(_cfg_mod, "load_config", lambda: {
             "model": {
                 "default": "anthropic/claude-opus-4.6",
@@ -3471,6 +3421,9 @@ class TestModelInfoEndpoint:
         })
 
         with patch("agent.model_metadata.get_model_context_length", return_value=200000):
+            wait_until(
+                lambda: self.client.get("/api/model/info").json().get("auto_context_length") == 200000,
+                timeout=15.0, what="background context-length probe lands")
             resp = self.client.get("/api/model/info")
 
         data = resp.json()
@@ -3479,7 +3432,6 @@ class TestModelInfoEndpoint:
         assert data["auto_context_length"] == 200000
         assert data["config_context_length"] == 100000
         assert data["effective_context_length"] == 100000  # override wins
-
 
     def test_model_info_graceful_on_metadata_error(self, monkeypatch):
         """Endpoint should return zeros on import/resolution errors, not 500."""
@@ -4605,13 +4557,24 @@ def test_resolve_chat_argv_injects_gateway_ws_url(monkeypatch):
     )
     monkeypatch.setattr(ws.app.state, "bound_host", "127.0.0.1", raising=False)
     monkeypatch.setattr(ws.app.state, "bound_port", 9119, raising=False)
+    # The child env is built from the current process environment, so a runner or developer
+    # shell that already exports HERMES_TUI_GATEWAY_AUTH would let the credential assertion
+    # below pass even if _resolve_chat_argv() stopped wiring it -- the exact regression this
+    # test guards. Clear it first.
+    monkeypatch.delenv("HERMES_TUI_GATEWAY_AUTH", raising=False)
 
     _argv, _cwd, env = _web_server_chat._resolve_chat_argv()
 
     assert env is not None
     gateway_url = env.get("HERMES_TUI_GATEWAY_URL", "")
-    assert gateway_url.startswith("ws://127.0.0.1:9119/api/ws?")
-    assert "token=" in gateway_url
+    # The attach URL is credential-free on purpose: the child presents the credential in its
+    # ``hermes-gateway-internal.`` subprotocol (HERMES_TUI_GATEWAY_AUTH), so a logged, proxied or
+    # dumped URL never hands out a live one.
+    assert gateway_url.startswith("ws://127.0.0.1:9119/api/ws")
+    assert gateway_url == "ws://127.0.0.1:9119/api/ws"
+    # The credential the child presents in its ``hermes-gateway-internal.`` subprotocol is the
+    # server's own process-lifetime one, not merely "something non-empty".
+    assert env.get("HERMES_TUI_GATEWAY_AUTH") == _web_server_chat._server_internal_ws_auth()
 
 
 class TestDashboardPluginStaticAssetAllowlist:

@@ -146,7 +146,7 @@ export const TABLER_PIXEL = {
   Shield: 'shield', // approval mode (composer pill, status bar)
   ShieldCheck: 'shield',
   ShieldLock: 'shield',
-  ShieldOff: 'shield', // the free set ships one shield; "off" reads through its slashed classic glyph
+  ShieldOff: KEEP_CLASSIC, // the free set ships one shield, so "off" keeps its slashed classic glyph
   Star: 'star',
   SlidersHorizontal: 'sliders-horizontal',
   SmilePlusIcon: 'smile',
@@ -417,6 +417,7 @@ export const CODICON_PIXEL: Readonly<Record<string, PixelMapping>> = {
   trash: 'trash',
   'triangle-right': 'play',
   twitter: KEEP_CLASSIC, // brand mark
+  'type-hierarchy-sub': 'git-branch', // workflows nav: the tree glyph the other hierarchy rows use
   unlock: 'unlock',
   verified: 'checkbox-on',
   'verified-filled': 'checkbox-on',

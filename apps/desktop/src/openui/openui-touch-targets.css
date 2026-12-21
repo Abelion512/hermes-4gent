@@ -1,0 +1,34 @@
+/*
+ * The 44px target, for the OpenUI surfaces.
+ *
+ * Two libraries draw these cards and neither reaches the target on its own:
+ * `@openuidev/react-ui` sizes a button from padding and its label line-height
+ * (a "sm" button measures 32px), and `@openuidev/intelligent-ui-library` stops
+ * at 36px, with 32 for "sm". The app holds itself to a 44px target, so the
+ * height is set here, in one place, and every button keeps the size its program
+ * asks for.
+ *
+ * The chat cards also carry the shape the aero contract states
+ * (`apps/desktop/src/plugins/aero/geometry.test.tsx`): an action is words, with
+ * no radius, and an icon control keeps its 4px box. The library draws both as
+ * pills, so the radius is restated here for that wrapper only.
+ *
+ * Nothing else rides along: no colour, no type, no spacing.
+ */
+
+/* `button.openui-button` rather than a bare `button`: the library's own rules are
+   two classes deep (`&.openui-button`), and a losing selector would be silent. */
+.hermes-openui-surface button,
+.hermes-openui-chat button.openui-button,
+.hermes-openui-chat button[aria-label] {
+  min-height: 44px;
+}
+
+.hermes-openui-chat button.openui-button {
+  border-radius: 0;
+}
+
+/* After the rule above, so an icon control wins the tie. */
+.hermes-openui-chat button[aria-label] {
+  border-radius: 4px;
+}

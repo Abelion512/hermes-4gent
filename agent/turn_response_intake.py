@@ -13,6 +13,7 @@ import re
 from typing import Any, Dict, Optional
 
 from agent.provider_projection import splice_provider_projection
+from agent.text_tool_fallback import project_text_response
 from agent.think_scrubber import THINK_TAG_NAMES
 from agent.trajectory import has_incomplete_scratchpad
 from agent.turn_truncation import (
@@ -20,6 +21,37 @@ from agent.turn_truncation import (
 )
 
 logger = logging.getLogger("agent.conversation_loop")
+
+from agent.codex_responses_adapter import REASONING_DEADLINE_EXCEEDED
+
+PERSISTENT_DEADLINE_EXPIRED_NOTICE = (
+    "⏱️ GPT-6.3 Astra's Persistent reasoning deadline (24h) expired before the model finished this turn. "
+    "Partial work above was kept; send a new message to start a fresh 24-hour window."
+)
+
+
+def end_turn_on_expired_deadline(
+    agent: Any, assistant_message: Any, finish_reason: str, *, messages: list, conversation_history: Any,
+    api_call_count: int, effective_task_id: Any,
+) -> dict[str, Any]:
+    """``incomplete`` + ``reasoning_deadline_exceeded``: end the turn with ONE request. Repeating ``"24h"`` does
+    not renew the cutoff, so the generic incomplete-continuation path would only burn identical requests.
+    Keeps any partial text/reasoning/timing items in history and reports the deadline to the user."""
+    from agent.message_metadata import append_message
+
+    agent._codex_incomplete_retries = 0
+    agent._codex_reasoning_only_streak = 0
+    interim_msg = agent._build_assistant_message(assistant_message, finish_reason)
+    partial_text = (interim_msg.get("content") or "").strip() if isinstance(interim_msg.get("content"), str) else ""
+    if partial_text or interim_msg.get("reasoning") or interim_msg.get("codex_reasoning_items"):
+        append_message(messages, interim_msg)
+    logger.warning("%sPersistent reasoning deadline exceeded; ending turn without continuation.", agent.log_prefix)
+    if not agent.quiet_mode:
+        agent._vprint(f"{agent.log_prefix}{PERSISTENT_DEADLINE_EXPIRED_NOTICE}", force=True)
+    agent._cleanup_task_resources(effective_task_id)
+    agent._persist_session(messages, conversation_history)
+    final = f"{partial_text}\n\n{PERSISTENT_DEADLINE_EXPIRED_NOTICE}" if partial_text else PERSISTENT_DEADLINE_EXPIRED_NOTICE
+    return partial_result(messages, api_call_count, final, error=REASONING_DEADLINE_EXCEEDED)
 
 # One alternation over the shared tag list so this path tracks every tag the scrubber hides
 # (the old 3-of-9 list leaked <thinking>/<思考>/... previews), case-insensitive like the scrubber.
@@ -171,6 +203,7 @@ def normalize_model_response(
     agent: Any, *, response: Any, messages: Any, api_messages: Any, conversation_history: Any,
     api_call_count: Any, api_duration: Any, api_start_time: Any, api_request_id: Any,
     effective_task_id: Any, turn_id: Any, active_system_prompt: Any = None,
+    text_tool_mode: bool | None = None, finish_reason: str = "stop",
 ) -> ResponseIntakeVerdict:
     """Normalize ``response`` into ``assistant_message`` (str content, never dict/list) and run
     the post-response hooks and continuation guards, in the original order."""
@@ -178,6 +211,7 @@ def normalize_model_response(
     # A request-local recovery hint has now been consumed. Clear it before any
     # response guard can continue; another empty response may queue a fresh hint.
     agent._empty_response_retry_hint = None
+    raw_finish_reason = finish_reason
     finish_reason = assistant_message.finish_reason
 
     def _verdict(action: str, result: Optional[dict[str, Any]] = None) -> ResponseIntakeVerdict:
@@ -188,6 +222,10 @@ def normalize_model_response(
 
     if assistant_message.content is not None and not isinstance(assistant_message.content, str):
         assistant_message.content = _coerce_content_text(assistant_message.content)
+
+    if text_tool_mode is not None:
+        project_text_response(assistant_message, todo_read=text_tool_mode, complete=raw_finish_reason == "stop")
+        finish_reason = assistant_message.finish_reason
 
     # Agent-as-provider projection: splice the provider-agent's own tool work in as
     # call/result rows before this turn's assistant message; no-op for ordinary providers.
@@ -231,6 +269,11 @@ def normalize_model_response(
         ))
     agent._incomplete_scratchpad_retries = 0
 
+    if agent.api_mode == "codex_responses" and finish_reason == REASONING_DEADLINE_EXCEEDED:
+        return _verdict("return", end_turn_on_expired_deadline(
+            agent, assistant_message, finish_reason, messages=messages,
+            conversation_history=conversation_history, api_call_count=api_call_count, effective_task_id=effective_task_id,
+        ))
     if agent.api_mode == "codex_responses" and finish_reason == "incomplete":
         _codex_result = continue_codex_incomplete(
             agent, assistant_message, finish_reason, messages=messages,

@@ -24,6 +24,7 @@ import { useRoutinesCopy } from './routines-copy'
 import { RoutineGroups } from './routines-panel'
 import {
   $routineSelection,
+  $routineSheet,
   closeRoutineSheet,
   openRoutineSheet,
   refOf,
@@ -31,6 +32,7 @@ import {
   sameRoutine,
   selectRoutine
 } from './routines-store'
+import { RunReviewDialog } from './run-review-dialog'
 import { type HeldDelete, useHeldDelete } from './use-held-delete'
 import { type RoutineActions, useRoutineActions } from './use-routine-actions'
 import { useRoutinesLoadRetry } from './use-routines-load-retry'
@@ -60,9 +62,17 @@ function useListOnNextVisit() {
     clearTimeout(pendingListReset)
 
     return () => {
+      // A link can set the next visit's sheet or selection before that visit mounts.
+      const selection = $routineSelection.get()
+      const sheet = $routineSheet.get()
       pendingListReset = setTimeout(() => {
-        selectRoutine(null)
-        closeRoutineSheet()
+        if ($routineSelection.get() === selection) {
+          selectRoutine(null)
+        }
+
+        if ($routineSheet.get() === sheet) {
+          closeRoutineSheet()
+        }
       })
     }
   }, [])
@@ -106,6 +116,7 @@ export function RoutinesPage({ onClose, onOpenSession }: RoutinesPageProps) {
         />
       </div>
       <RoutineSheet onDelete={remove} source={source} />
+      <RunReviewDialog actions={actions} />
     </Panel>
   )
 }

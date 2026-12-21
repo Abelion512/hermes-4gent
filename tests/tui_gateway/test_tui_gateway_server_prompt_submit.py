@@ -422,8 +422,8 @@ def test_session_activate_returns_inflight_stream_before_completion(monkeypatch)
         assert completed["result"].get("inflight") is None
         assert completed["result"]["turn_started_at"] is None
         assert completed["result"]["messages"] == [
-            {"role": "user", "text": "write a long answer"},
-            {"role": "assistant", "text": "partial answer complete"},
+            {"role": "user", "text": "write a long answer", "reasoning": ""},
+            {"role": "assistant", "text": "partial answer complete", "reasoning": ""},
         ]
     finally:
         release.set()
@@ -500,8 +500,8 @@ def test_session_activate_switches_live_session_without_closing_siblings(monkeyp
         assert resp["result"]["status"] == "working"
         assert resp["result"]["info"] == {"model": "model-b"}
         assert resp["result"]["messages"] == [
-            {"role": "user", "text": "new prompt"},
-            {"role": "assistant", "text": "new answer"},
+            {"role": "user", "text": "new prompt", "reasoning": ""},
+            {"role": "assistant", "text": "new answer", "reasoning": ""},
         ]
     finally:
         server._sessions.pop("sid-a", None)
@@ -1238,7 +1238,8 @@ def test_notification_event_dedup_key_preserves_distinct_watch_matches():
 
 
 def test_notification_poller_emits_distinct_watch_matches_once(monkeypatch):
-    """Distinct watch matches from one process emit; exact replay is deduped."""
+    """Distinct watch matches from one process emit; exact replay is deduped (UI only). The ready matches
+    are results, so they reach the agent as ONE turn carrying every match."""
     import queue as _queue_mod
 
     from terminal_backends.process_registry import process_registry
@@ -1281,7 +1282,8 @@ def test_notification_poller_emits_distinct_watch_matches_once(monkeypatch):
         status_text = "\n".join(call[2]["text"] for call in status_calls)
         assert "READY on port 8000" in status_text
         assert "READY on port 9000" in status_text
-        assert len(turns) == 3
+        (turn,) = turns
+        assert turn.count("READY on port 8000") == 2 and turn.count("READY on port 9000") == 1
     finally:
         server._sessions.pop("sid_watch_dedup", None)
         while not process_registry.completion_queue.empty():

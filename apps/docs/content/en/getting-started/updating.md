@@ -258,7 +258,7 @@ older release on the upgraded database:
 
 1. `hermes gateway stop`
 2. Check out the older release.
-3. Restore the newest pre-update snapshot (`/snapshot restore <id>`), or a full backup
+3. Restore the newest pre-update snapshot (`/backup snapshot restore <id>`), or a full backup
    taken with `hermes update --backup` (`hermes import <backup.zip>`). Quick snapshots
    skip a `state.db` larger than 1 GiB; large stores need the full backup.
 
@@ -421,14 +421,16 @@ If your local checkout is on a different branch, Hermes auto-stashes any uncommi
 
 ### Checkout parked on a feature branch
 
-If the source checkout was left sitting on a feature branch (by tooling, a worktree experiment, or a manual checkout), `hermes update` switches it back to the update target automatically whenever the working tree is clean:
+If the source checkout was left sitting on a feature branch (by tooling, a worktree experiment, or a manual checkout), `hermes update` switches it back to the update target automatically whenever the tracked tree is clean:
 
 - **Branch fully merged** (every commit already contained in `origin/main` — `git cherry` reports nothing unmerged): the update says so — `Checkout was parked on '<branch>' (fully merged) — switched back to main` — and stays on `main` afterwards.
-- **Branch has unmerged commits** but the tree is clean: the update still switches to `main` so the update can proceed — this is what non-interactive callers (the desktop update button, gateway `/update`, cron) rely on, since they have no way to resolve a skip. Your commits are untouched: `git checkout` never discards committed work, and the update prints a loud notice naming the branch and commit count, plus the `git checkout <branch>` command to pick the work back up later.
+- **Branch has unmerged commits** but the tracked tree is clean: the update still switches to `main` so the update can proceed — this is what non-interactive callers (the desktop update button, gateway `/update`, cron) rely on, since they have no way to resolve a skip. Your commits are untouched: `git checkout` never discards committed work, and the update prints a loud notice naming the branch and commit count, plus the `git checkout <branch>` command to pick the work back up later.
 
 If you *deliberately* run a custom branch (local patches maintained on top of main), set `updates.parked_branch_strategy: update_in_place` in `config.yaml`. The update then merges `origin/main` **into** your branch instead of switching away from it — the checkout never moves, your commits survive, and the running code advances. Fast-forward when possible; on divergence a true merge behind a `pre-update-<stamp>` safety tag, stopping cleanly (nothing changed) on conflict. `hermes update --switch-branch` overrides back to the switch path for one run — useful on a deep feature branch that must not accumulate update-driven merge commits.
 
-When the parked branch has **uncommitted changes** (dirty tree), Hermes does **not** touch it. The code update is marked **SKIPPED** with a loud warning naming the branch, how far behind `origin/main` it is, and the exact commands to resolve — instead of pretending the update succeeded. The completion line always shows the actual branch and HEAD (`✓ Update complete! [main @ 30fcf9580]`) so drift is visible at a glance. Set `updates.auto_switch_parked_branch: false` in `config.yaml` to disable the auto-switch entirely (the skip warning still fires).
+**Untracked files alone do not block the update**, parked or not. On a non-fork install, files the update target does not contain stay in place and files it would overwrite ride the same autostash used on `main`: in the default mode they are restored after the update, and named (kept in the stash) if a restore conflict leaves them stashed. Fork installs stash every untracked file instead (their upstream-sync target is fetched only later), `--keep-stash` parks the autostash rather than restoring it, `updates.non_interactive_local_changes: discard` drops it after the pull, and declining the pre-update keep-changes prompt deletes the colliding entries at that point.
+
+When the parked branch has **uncommitted changes to tracked files** (dirty tree), Hermes does **not** touch it. The code update is marked **SKIPPED** with a loud warning naming the branch, how far behind `origin/main` it is, and the exact commands to resolve — instead of pretending the update succeeded. The completion line always shows the actual branch and HEAD (`✓ Update complete! [main @ 30fcf9580]`) so drift is visible at a glance. Set `updates.auto_switch_parked_branch: false` in `config.yaml` to disable the auto-switch entirely (the skip warning still fires).
 
 ### Local commits on the target branch
 
@@ -463,6 +465,10 @@ git stash apply stash@{0}
 ```
 
 You can pass `--keep-stash` to a terminal `hermes update` too if you want the same never-reapply behavior interactively.
+
+### Unattended updates: `--yes`
+
+`hermes update --yes` (or `-y`) runs without stopping at any prompt, which is what you want for a script or a cron job. It applies the config migration (skipping API-key entry; run `hermes config migrate` afterwards to fill those in), skips the fork-upstream prompt without adding a remote, and handles local source changes the same way as a non-interactive update: `updates.non_interactive_local_changes` decides whether they are restored or discarded.
 
 ### Preview-only: `hermes update --check`
 
@@ -561,6 +567,14 @@ detected, and `--force-venv` mutates the venv while other processes hold it.
 Neither is a normal update instruction or a guarantee that an OS file lock can be
 bypassed. Inspect `hermes update --plan`, the update log, and `hermes pm status`
 before retrying a failed update.
+
+To see exactly which processes are holding the install's Python environment,
+run `hermes update --list-venv-holders`. It changes nothing: it prints the
+processes the update would refuse on as a JSON list of `{pid, exe, argv, kind}`
+entries (`kind` is `gateway`, `backend` for a Desktop backend,
+`hermes:<subcommand>`, or `python`) and exits `0` when the environment is free
+or `3` when holders are present. A scheduled update can stop exactly those
+processes and retry. On Linux and macOS the list is always empty.
 
 ### Recommended Post-Update Validation
 

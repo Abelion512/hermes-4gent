@@ -7,6 +7,10 @@ JsonObject = Mapping[str, object]
 
 # Authenticated local WebSocket family, separate from the legacy Desktop API contract.
 CANONICAL_GATEWAY_PROTOCOL = 'hermes-gateway-v1'
+# The server-spawned WS child (the dashboard PTY's TUI) offers its process-lifetime credential as
+# this subprotocol beside CANONICAL_GATEWAY_PROTOCOL, so the credential rides a handshake header
+# and never a URL (proxy logs, crash dumps and process listings all copy URLs).
+INTERNAL_CREDENTIAL_PROTOCOL_PREFIX = 'hermes-gateway-internal.'
 # Refusal tags for requests that require an active ``session.resume`` subscription on this connection.
 SUBSCRIPTION_REQUIRED = {'field': 'subscription', 'detail': 'resume required'}
 
@@ -49,6 +53,7 @@ class Submission:
     ref: SessionRef
     payload: JsonObject
     intent: Literal["queue", "steer", "redirect"]
+    interrupt_admission_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -98,7 +103,8 @@ class SessionAuthority(Protocol):
     async def resolve(self, actor: SessionActor, ref: SessionRef) -> SessionHandle: ...
     async def attach(self, actor: SessionActor, ref: SessionRef, *, history: bool = True,
                      replay_from: tuple[str, int] | None = None) -> SubscriptionSnapshot: ...
-    async def detach(self, actor: SessionActor, subscription_id: str, *, end_reason: str | None = None) -> None: ...
+    async def detach(self, actor: SessionActor, subscription_id: str, *, end_reason: str | None = None,
+                     reset_to: str | None = None) -> None: ...
     async def submit(self, actor: SessionActor, request: Submission) -> AdmissionReceipt: ...
     async def receipt(self, actor: SessionActor, ref: SessionRef, admission_id: str) -> AdmissionReceipt: ...
     async def cancel_queued(self, actor: SessionActor, ref: SessionRef, admission_id: str) -> AdmissionReceipt: ...

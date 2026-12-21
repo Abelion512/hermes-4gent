@@ -31,7 +31,7 @@ export function discoverJsdomTsFiles(desktopRoot = DESKTOP_ROOT): string[] {
     }
   }
 
-  return jsdomFiles.sort()
+  return jsdomFiles.sort((a, b) => a.localeCompare(b))
 }
 
 export function createUiTestProjects(
@@ -68,6 +68,8 @@ export function createUiTestProjects(
     test: {
       name: 'ui-node',
       environment: 'node',
+      // Exercise the real Tailwind output in the relational utilities test.
+      css: { include: [/\/styles\.css\?inline$/] },
       isolate: false,
       sequence: { shuffle: true },
       setupFiles: ['./vitest.node-setup.ts'],

@@ -4,18 +4,22 @@ import type { TranslationOverrides } from './define-locale'
 export const deBoot = {
   boot: {
     ready: 'Hermes Desktop ist bereit',
+    loadingDesktopHeadline: 'Desktop-App wird geladen…',
+    loadingSubtitle: 'Sie öffnet sich hier, sobald Ihr Agent bereit ist. Das kann einen Moment dauern.',
     desktopBootFailedWithMessage: message => `Desktop-Start fehlgeschlagen: ${message}`,
     steps: {
       connectingGateway: 'Live-Desktop-Gateway wird verbunden',
       loadingSettings: 'Hermes-Einstellungen werden geladen',
       loadingSessions: 'Letzte Sessions werden geladen',
       retryingRemoteBackend: 'Wird mit dem Remote-Hermes-Backend neu verbunden…',
+      waitingForGateway: attempt => `Warte weiterhin auf das Gateway… (Versuch ${attempt})`,
       startingDesktopConnection: 'Desktop-Verbindung wird gestartet',
       startingHermesDesktop: 'Hermes Desktop wird gestartet…'
     },
     // Die Boot-Texte der Webapp: ein Browser-Tab nennt nicht die Desktop-App (lib/boot-copy).
     webapp: {
       ready: 'Hermes ist bereit',
+      loadingHeadline: 'Web-App wird geladen…',
       steps: {
         startingConnection: 'Verbindung wird gestartet',
         startingHermes: 'Hermes wird gestartet…'

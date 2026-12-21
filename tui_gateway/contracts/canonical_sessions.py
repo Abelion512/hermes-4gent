@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import Field, RootModel
 
 from .base import JsonValue, Params, Result
-from .common import CanonicalClientIdentity, ProfileParams, TranscriptMessage
+from .common import CanonicalClientIdentity, ProfileParams, TranscriptMessage, VoiceAside
 from .connectors_operation import ConnectionRequestPayload
 from .sessions import OpenRequestEntry, TodoState
 from .canonical import (AdmissionStatus, CanonicalClientLabel, CanonicalSessionRef, PromptResponseResult,
@@ -58,6 +58,8 @@ class CanonicalCreateParams(ProfileParams):
     client_env: dict[str, str] | None = None
     # The creating client's self-declared label, echoed as ``session.info.client``; no policy reads it.
     client: CanonicalClientIdentity | None = None
+    # The client's terminal width, as session.resume takes it: the Hermes-Relay app sends it on every create.
+    cols: int | None = None
 
 
 class CanonicalResumeParams(ProfileParams):
@@ -119,6 +121,8 @@ class CanonicalPendingPrompt(Result):
     multi_select: bool | None = None
     # Local viewer turns: the seconds the gateway waits before it gives up on this prompt.
     timeout_s: int | None = None
+    # Approvals: which policy asked and what the chat's and profile's saved choices already cover.
+    why: str | None = None
 
 
 class CanonicalSnapshotInfo(SessionInventoryFields):
@@ -129,6 +133,8 @@ class CanonicalSnapshotInfo(SessionInventoryFields):
     profile_id: str | None = None
     profile_name: str | None = None
     cwd: str | None = None
+    # The session's frozen terminal backend (``local``, ``docker``, ``ssh``, ...), as the dashboard reports it.
+    terminal_backend: str | None = None
     edit_approval_policy: Literal['ask', 'workspace_session', 'session'] | None = None
     launch_request: dict[str, JsonValue] | None = None
     # ``session.info``'s ``client``: create and resume return the same projection.
@@ -257,6 +263,8 @@ class CanonicalSubmitParams(CanonicalSessionParams):
     submission_id: str | None = None
     input_id: str | None = None
     queued: bool = False
+    # Stop only this admission, and only after its replacement is safely stored.
+    interrupt_admission_id: str | None = None
     attachments: list[CanonicalAttachment] | None = None
     finite: bool = False
     unattended: bool = False
@@ -267,11 +275,14 @@ class CanonicalSubmitParams(CanonicalSessionParams):
     voice_context: str | None = None
     interrupted: bool = False
     voice_turn: bool = False
+    voice_aside: VoiceAside | None = None
     # Desktop composer presentation, committed per admission (``display_v1``): a hidden widget
     # intent persists ``display_kind=hidden`` (never a user bubble); a large paste's preview is
     # titler input only, never model input.
     display_kind: Literal['hidden'] | None = None
     title_preview: str | None = None
+    # Desktop quote-reply target (HADESK-838), committed per admission as display_v1.reply_to.
+    reply_to: dict[str, JsonValue] | None = None
     # Classic CLI per-turn inputs, committed per admission (``cli_turn_v1``): who wrote the turn
     # (memory attribution only), the model-facing text when it differs from the persisted ``text``
     # (voice prefix, model-switch / skills-reload notes) and a one-turn ``/model --once`` override.
@@ -306,9 +317,12 @@ class CanonicalReplaceQueuedParams(CanonicalSessionParams):
     admission_id: str
     submission_id: str
     text: str
+    surface: Literal['desktop', 'tui', 'cli'] | None = None
     attachments: list[CanonicalAttachment] | None = None
     display_kind: Literal['hidden'] | None = None
     title_preview: str | None = None
+    # The edited prompt keeps (or sets) its quote target (HADESK-838).
+    reply_to: dict[str, JsonValue] | None = None
 
 
 class CanonicalControlParams(CanonicalSessionParams):
@@ -323,6 +337,10 @@ class CanonicalInterruptParams(CanonicalControlParams):
 
 class CanonicalCorrectionParams(CanonicalControlParams):
     text: str
+    voice_aside: VoiceAside | None = None
+    # ``session.steer`` only (a redirect refuses them): staged media, the ``prompt.submit`` shape. The
+    # owner captures the bytes and the running turn reads them as path notes (text may then be empty).
+    attachments: list[CanonicalAttachment] | None = None
 
 
 class CanonicalCorrectionAck(Result):

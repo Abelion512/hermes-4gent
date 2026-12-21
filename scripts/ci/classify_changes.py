@@ -12,6 +12,12 @@ Lanes:
 * ``python``      — pytest / ruff / ty / footguns.
 * ``python_prod`` — Python changes OUTSIDE tests/. A tests-only PR keeps
   ``python`` (pytest must run) while this stays off.
+* ``docs_content`` — the diff is docs prose only (``docs/``, ``apps/docs/content/``,
+  ``*.md``, ``*.mdx``, ``*.txt``). The six Python slices are the wrong lane for
+  prose: ``tests/docs_site/`` is the only Python surface that reads docs
+  content, and ci.yaml runs it as one small job instead. Any other path in the
+  diff (a skill page, a generator script, a workflow) turns this lane off and
+  leaves ``python`` on, exactly as before.
 * ``docker_meta`` — Dockerfiles etc.
 * ``docker``      — the image build: docker meta, the dependency manifests, PM,
   and the image's own tests.
@@ -24,7 +30,7 @@ Lanes:
   suites run only on a release run or a manual dispatch.
 * ``frontend``    — TS typecheck matrix + desktop build, and the WhatsApp
   bridge's ``node --test`` suites.
-* ``site``        — docs app (Next static export) + generated skill docs.
+* ``site``        — docs app (Next.js server build) + generated skill docs.
 * ``scan``        — supply-chain scan (Python files, .pth, setup hooks).
 * ``deps``        — pyproject.toml dependency bounds check.
 * ``uv_lock``     — ``PM lock check``. Re-resolves the whole graph against
@@ -49,6 +55,16 @@ Lanes:
   set of tests reads, so a one-entry PR need not run 23k tests on three OSes.
   ``plugin-catalog/README.md`` is not entry data (a docs page mirrors it), and
   any other file in the diff brings the full Python suite back.
+* ``cpp``          — C and C++ sources (``.c``, ``.cc``, ``.cpp``, ``.h``, ``.hpp``, ...).
+  The CodeQL ``cpp`` configuration reads them; today they are the desktop's native
+  helpers under ``apps/desktop/electron/native/``.
+* ``csharp``       — C# sources (``.cs``), the same way.
+* ``javascript``   — TypeScript/JavaScript sources (``.ts``, ``.tsx``, ``.js``, ``.mjs``,
+  ``.cjs``, ``.jsx``): the CodeQL ``javascript-typescript`` configuration. Narrower than
+  ``frontend`` on purpose: ``frontend`` also covers the desktop build and matches
+  ``apps/``, so a Rust-only change would drag the JS scan in with it.
+* ``workflows``    — anything under ``.github/``: the CodeQL ``actions`` configuration
+  reads the workflows, and the CodeQL canary run is triggered by the same paths.
 * ``remote_backends`` — the SSH and Docker terminal backends against a real
   sshd container and the runner's Docker daemon (remote-backends.yml). Every
   other test of those backends is mocked, so a change to the backends, the
@@ -79,8 +95,8 @@ must never skip one a change could break:
   Client ID Metadata Document that ``tests/tools/mcp/test_mcp_cimd.py`` checks
   against the pinned callback ports in ``tools/mcp/oauth.py``.
 * ``apps/docs/content/`` and ``apps/docs/scripts/`` are python-relevant for
-  the same reason: the docs tree generates ``llms.txt``, and
-  ``tests/docs_site/test_generate_llms_txt.py`` asserts every page reaches it.
+  the same reason: ``tests/docs_site/`` checks the generated skill pages,
+  cross-page links and content syntax against them.
 * The docs app under ``apps/docs/`` runs its OWN lane (``site`` →
   docs-site-checks.yml), never the whole-product ``frontend`` matrix: that
   lane builds desktop/TUI/web and cannot fail on a docs change. The legacy
@@ -147,11 +163,9 @@ _PY_SKIP = ("docs/", "website/", "apps/docs/") + _FRONTEND
 # callback ports in tools/mcp/oauth.py, so editing it alone must still run the
 # Python lane — otherwise dropping a redirect URI goes green here and breaks
 # every CIMD login on main.
-# apps/docs/content/ and apps/docs/scripts/ are asserted about the same way. The
-# docs tree generates llms.txt — the index every LLM (Hermes included, via the
-# hermes-agent skill) reads to learn what Hermes can do — and
-# tests/docs_site/test_generate_llms_txt.py holds every page to appearing in it.
-# Skipping Python on a docs-only PR is how the index drifted to 53% coverage.
+# apps/docs/content/ and apps/docs/scripts/ are asserted about the same way:
+# tests/docs_site/ checks the generated skill pages, cross-page links and
+# content syntax against them.
 _PY_RELEVANT_SITE = (
     "apps/docs/public/oauth/",
     "apps/docs/content/",
@@ -253,6 +267,13 @@ _FIXTURE_CONSUMER_LANES = ("python", "rust", "frontend", "desktop_updater")
 _RUST_PATHS = ("apps/bootstrap-installer/src-tauri/",)
 _RUST_FILENAMES = {"Cargo.toml", "Cargo.lock"}
 
+# C, C++ and C# sources. The only ones today are the desktop's native helpers under
+# apps/desktop/electron/native/, but the lanes match by extension so a new tree cannot
+# escape the CodeQL scan that reads it.
+_CPP_EXTS = (".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx")
+_CSHARP_EXTS = (".cs",)
+_JS_EXTS = (".ts", ".tsx", ".js", ".mjs", ".cjs", ".jsx")
+
 # The real SSH/Docker backend lane: the backends, the terminal tool that drives
 # them, the tests it runs, the sshd it starts, and the runner's env allowlist
 # that carries the sshd/image coordinates into each pytest process.
@@ -352,6 +373,7 @@ _UPDATE_PIPELINE = (
     "hermes_cli/dashboard_procs.py",
     "hermes_cli/desktop_update",  # desktop_update_verify
     "hermes_cli/gateway.py",  # fleet restart / verify
+    "hermes_cli/gateway_systemd_unit_text.py",  # the unit text gateway.py generates
     "hermes_cli/gateway_windows",  # Windows pause / resume
     "hermes_cli/gateway_launchd.py",
     "hermes_cli/gateway_migrate",
@@ -557,6 +579,8 @@ _E2E_LANES: dict[str, tuple[str, ...]] = {
         "hermes_cli/profiles_run_elsewhere.py",
         # The same notice reads dashboard.sessions through the session relay's switch.
         "hermes_cli/web_server_session_relay.py",
+        # The drain report (hermes_cli/update_cmd_drain_report.py) asks whose service home it names.
+        "hermes_cli/gateway_service_owner.py",
         *_UPDATE_PIPELINE,
         *_UPDATE_ENTRY_POINTS,
         *_UPDATE_DEPENDENCIES,
@@ -649,10 +673,48 @@ _NIX_LANE_PATHS = (*_NIX_PATHS, *_NIX_FILES, *_DEP_MANIFESTS, *_NPM_MANIFESTS)
 # A pull request with this label runs every slow lane, whatever it touches.
 RUN_E2E_LABEL = "run-e2e"
 
+#: Root prose that no Python test reads: a change here is a docs change even though
+#: the name carries no extension the docs test recognises.
+_ROOT_PROSE = (".mailmap", "CODEOWNERS")
+
+#: Prose-only diffs. A diff made only of these runs ci.yaml's docs-content job
+#: (``tests/docs_site``) instead of the six Python slices: on a 4-vCPU runner a
+#: single docs page otherwise costs ~21 runner-minutes per slice, and the only
+#: Python surface that reads docs content is ``tests/docs_site/``.
+_DOCS_CONTENT_PREFIXES = ("apps/docs/content/", "docs/")
+_DOCS_CONTENT_EXTS = (".md", ".mdx", ".txt")
+#: Binary assets no Python test opens. A screenshot or a font in a PR is not a
+#: Python change; the lanes that do read them (frontend, site) keep their own
+#: path rules.
+_ASSET_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".avif", ".ico",
+               ".woff", ".woff2", ".ttf", ".otf", ".mp4", ".webm", ".pdf")
+
+
+def _is_docs_content(p: str) -> bool:
+    """Is ``p`` docs prose, and nothing that another Python test reads?
+
+    ``skills/`` and ``optional-skills/`` are excluded for the same reason
+    ``_is_docs`` excludes them: their SKILL.md files are read by the skill-doc
+    tests, so a doc-looking edit there is a Python change. The cross-language
+    contract files are excluded too: ``plugin-catalog/README.md`` and
+    ``plugins/AGENTS.md`` read like prose but a pytest pins them.
+    """
+    if p.startswith(("skills/", "optional-skills/")):
+        return False
+    if p in _PY_RELEVANT_CONTRACT_FILES:
+        return False
+    return p.startswith(_DOCS_CONTENT_PREFIXES) or p.endswith(_DOCS_CONTENT_EXTS)
+
+
 def _is_docs(p: str) -> bool:
     if p.startswith(("skills/", "optional-skills/")):
         return False
-    return p.endswith((".md", ".mdx")) or p.startswith("docs/") or p.startswith("LICENSE")
+    return (
+        p.endswith((".md", ".mdx"))
+        or p.startswith("docs/")
+        or p.startswith("LICENSE")
+        or p in _ROOT_PROSE
+    )
 
 
 def _is_nix(p: str) -> bool:
@@ -664,6 +726,7 @@ def _py_irrelevant(p: str) -> bool:
         return False
     return (
         _is_docs(p)
+        or p.endswith(_ASSET_EXTS)
         or p in _ROOT_NPM
         or p.startswith(_PY_SKIP)
         or p.startswith(_DOCKER_META)
@@ -730,8 +793,12 @@ def classify(files: list[str], run_e2e: bool = False) -> dict[str, bool]:
     files = [original_path(f.strip()) for f in files if f.strip()]
     catalog = any(_is_catalog_data(f) for f in files)
     code = [f for f in files if not _is_catalog_data(f)]
-    python = any(not _py_irrelevant(f) for f in code)
-    python_prod = any(not _py_irrelevant(f) and not _py_test_only(f) for f in code)
+    # Prose-only diffs take the docs-content job (tests/docs_site) instead of
+    # the six Python slices. Every other lane keeps its own rules.
+    docs_content = bool(files) and all(_is_docs_content(f) for f in files)
+    python = any(not _py_irrelevant(f) for f in code) and not docs_content
+    python_prod = (any(not _py_irrelevant(f) and not _py_test_only(f) for f in code)
+                   and not docs_content)
     frontend = any(
         (f.startswith(_FRONTEND) or f in _ROOT_NPM or f in _FRONTEND_FILES
          or f.startswith(("tests-js/",) + _WHATSAPP_BRIDGE)
@@ -747,6 +814,7 @@ def classify(files: list[str], run_e2e: bool = False) -> dict[str, bool]:
     ret = {
         "python": python,
         "python_prod": python_prod,
+        "docs_content": docs_content,
         "docker_meta": docker_meta,
         "frontend": frontend,
         "site": any(f.startswith(_SITE) for f in files),
@@ -760,6 +828,10 @@ def classify(files: list[str], run_e2e: bool = False) -> dict[str, bool]:
         "desktop_updater": any(_is_desktop_updater(f) for f in files),
         "windows_arm64": any(f.startswith(_WINDOWS_ARM64_PATHS) for f in files),
         "rust": any(_is_rust(f) for f in files),
+        "cpp": any(f.endswith(_CPP_EXTS) for f in files),
+        "csharp": any(f.endswith(_CSHARP_EXTS) for f in files),
+        "javascript": any(f.endswith(_JS_EXTS) for f in files),
+        "workflows": any(f.startswith(".github/") for f in files),
         "remote_backends": any(f.startswith(_REMOTE_BACKEND_PATHS) for f in files),
         "catalog": catalog,
         **{lane: run_e2e or on for lane, on in _slow_lanes(files).items()},
@@ -771,6 +843,10 @@ def classify(files: list[str], run_e2e: bool = False) -> dict[str, bool]:
             ret[lane] = ret[lane] or inherited[lane]
     if not files or any(f.startswith(".github/") or f in _CI_CONFIG_FILES for f in files):
         ret["python"] = True
+        # Fail open: an empty diff (a push or a dispatch, where nothing computed a
+        # list) means "run everything", docs content included. A CI-config change
+        # runs the slices, which already cover tests/docs_site.
+        ret["docs_content"] = not files
         ret["python_prod"] = True
         ret["docker_meta"] = True
         ret["frontend"] = True
@@ -783,6 +859,10 @@ def classify(files: list[str], run_e2e: bool = False) -> dict[str, bool]:
         ret["desktop_updater"] = True
         ret["windows_arm64"] = True
         ret["rust"] = True
+        ret["cpp"] = True
+        ret["csharp"] = True
+        ret["javascript"] = True
+        ret["workflows"] = True
         ret["remote_backends"] = True
         ret["catalog"] = True
         ret.update(dict.fromkeys(_slow_lanes([]), True))
@@ -896,6 +976,11 @@ def main() -> int:
             lines = recovered
     files = changed_paths(lines)
     lanes = classify(files, run_e2e=RUN_E2E_LABEL in pull_request_labels())
+    # Whether the changed-file list is complete. Empty means the compare API failed or the
+    # list reached its 300-file cap, and `classify` has already failed open; a consumer that
+    # gates work on one lane reads this so that "does not know" is never taken for "touches
+    # nothing".
+    lanes["changed_files_known"] = bool(files)
     out = "\n".join(f"{key}={str(value).lower()}" for key, value in lanes.items())
     if dest := os.environ.get("GITHUB_OUTPUT"):
         with open(dest, "a", encoding="utf-8") as fh:

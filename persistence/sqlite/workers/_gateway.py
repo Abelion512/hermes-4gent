@@ -22,9 +22,9 @@ from persistence.core.errors import AuthorityRefusal
 from persistence.workers.vocabulary import CHILD_SEPARATOR
 from session_rules.legacy_local import same_owner
 
-from ..authority._runtime import _admission, _epoch, _secret_digest, _session
+from ..authority._runtime import _admission, _epoch, _execution_rows, _secret_digest, _session
 from ._receipt import apply_worker_receipt
-from ._runtime_workers import compact_terminal_receipts, descendant_range
+from ._runtime_workers import compact_terminal_receipts, declare_detached_worker, descendant_range, hold_unverified_loss
 
 
 def verify_claim(holder, params, claim):
@@ -46,7 +46,7 @@ def verify_claim(holder, params, claim):
 
 
 def reserve_admission_worker(holder, *, epoch, admission_id, principal_id, profile_id, pid, birth, secret, rule,
-                             worker_subject=None):
+                             worker_subject=None, detach_socket=None):
     """Return a private bootstrap scope; never accept caller-selected kind/target.
 
     Only the owner process may reserve its live direct exec child. The admission
@@ -75,14 +75,19 @@ def reserve_admission_worker(holder, *, epoch, admission_id, principal_id, profi
         # generation and identity remain on the logical owner.
         conn.execute('UPDATE sessions SET runtime_generation=? WHERE id=?', (generation, sid))
         if sid != owner:
-            conn.execute("UPDATE session_admissions SET lineage_json=json_insert(lineage_json,'$[#]',?) "
-                         "WHERE admission_id=?", (sid, admission_id))
+            # Every member of a grouped execution follows the worker, so any member's settle,
+            # Discard or later compression step finds it on the physical transcript.
+            for member in _execution_rows(conn, admission):
+                conn.execute("UPDATE session_admissions SET lineage_json=json_insert(lineage_json,'$[#]',?) "
+                             "WHERE admission_id=?", (sid, member['admission_id']))
         scope = dict(profile_id=profile_id, session_id=sid, execution_id=execution_id,
                      generation=generation, pid=pid, birth=birth, secret=secret)
         claim = admission_fingerprint(canonical_target=sid, payload=scope | {'principal': worker_subject or principal_id})
         conn.execute("INSERT INTO worker_executions(execution_id,session_id,kind,owner_epoch,generation,status,adoption_digest) "
                      "VALUES(?,?,'compute',?,?,'registered',?)",
                      (execution_id, sid, epoch, generation, _secret_digest(claim)))
+        if detach_socket is not None:
+            declare_detached_worker(conn, scope, admission_id, detach_socket)
         return scope | {'epoch': epoch}
 
     return holder._execute_write(write)
@@ -93,6 +98,7 @@ def lose_admission_worker(holder, row, scope):
 
     This also fences a result already in the pipe at loss/shutdown. Retention
     requires a still-started admission even when the generation has not changed.
+    Every started member of the admission's execution (a grouped claim) goes ``unknown`` with it.
     """
     def write(conn):
         _epoch(conn, scope['epoch'])
@@ -104,9 +110,14 @@ def lose_admission_worker(holder, row, scope):
                               (scope['execution_id'],)).fetchone()
         if worker is None or worker['generation'] != scope['generation'] or worker['owner_epoch'] != scope['epoch']:
             raise AuthorityRefusal('stale_generation')
-        conn.execute("UPDATE worker_executions SET status='terminal' WHERE execution_id=?", (scope['execution_id'],))
-        compact_terminal_receipts(conn, scope['execution_id'])
-        conn.execute("UPDATE session_admissions SET status='unknown' WHERE admission_id=?", (row['admission_id'],))
+        if not hold_unverified_loss(conn, scope['execution_id'], require_exit=scope['require_exit'],
+                                    stop_generation=scope['stop_generation']):
+            conn.execute("UPDATE worker_executions SET status='terminal' WHERE execution_id=?", (scope['execution_id'],))
+            compact_terminal_receipts(conn, scope['execution_id'])
+        # The worker ran every member of its execution: none may stay started behind the loss.
+        for member in _execution_rows(conn, current):
+            conn.execute("UPDATE session_admissions SET status='unknown' WHERE admission_id=? AND status='started'",
+                         (member['admission_id'],))
         conn.execute('UPDATE sessions SET runtime_revision=runtime_revision+1 WHERE id=?', (current['target_session_id'],))
     holder._execute_write(write)
 

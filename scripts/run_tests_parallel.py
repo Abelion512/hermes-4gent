@@ -57,6 +57,7 @@ import sys
 import tempfile
 import threading
 import time
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor, Future
 from pathlib import Path, PurePath
 from typing import Callable, Dict, List, Optional, Tuple
@@ -65,6 +66,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 # "skipped on this host" note and the lanes can never disagree.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from scripts.ci.list_os_marked_tests import gated_specs, spec_hosts
+from scripts.run_tests.split import plan_chunks
 from scripts.run_tests_launch import start_pytest
 
 
@@ -157,9 +159,17 @@ _DEFAULT_FILE_TIMEOUT_SECONDS = 300.0
 _DEFAULT_FILE_RETRIES = 1
 
 # Duration cache: maps relative file paths to last-observed subprocess
-# wall-clock seconds. Used by ``--slice`` to distribute files across
-# CI jobs by estimated total time, so no one job gets all the slow files.
+# wall-clock seconds. Two readers: the per-file timeout scaler
+# (_effective_file_timeout), and ``--slice`` when the job was handed the run's
+# shared snapshot (_DURATIONS_PINNED_ENV).
 _DURATIONS_FILE = "test_durations.json"
+# ``--slice`` partitions on _DURATIONS_FILE only when this is "1": tests.yml's
+# durations-plan job restores the cache once and publishes it as one artifact,
+# and every slice downloads that same file. Without the flag (a local run, or
+# any caller that restored a cache of its own) the committed slice weights are
+# the input, because two independent cache restores can be different
+# generations and would then partition differently.
+_DURATIONS_PINNED_ENV = "HERMES_TEST_DURATIONS_PINNED"
 
 # Slice weights: the committed per-file estimates --slice partitions by (see
 # _slice_files). Coarse on purpose: only files whose CI wall reaches the floor,
@@ -561,7 +571,13 @@ def _clean_pass_durations(
     known-good entry instead.
     """
     excluded = {f for f, _o, _s in failures} | {f for f, _o in flaky}
-    return [(f, t) for f, t in file_times if f not in excluded]
+    # A file split into -k chunks (--split-over) records one wall per chunk;
+    # its duration is their sum, the cost of running it whole.
+    summed: dict[Path, float] = {}
+    for f, t in file_times:
+        if f not in excluded:
+            summed[f] = summed.get(f, 0.0) + t
+    return list(summed.items())
 
 
 def _run_one_file(
@@ -627,6 +643,10 @@ def _run_one_file(
             )
             with _flaky_lock:
                 _FLAKY_RESULTS.append((file, output))
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                # The run stays green; the annotation keeps the flake on the run page.
+                print(f"::warning title=FLAKY test file::{_format_file(file, repo_root)} failed once and "
+                      "passed on its in-job retry; the first attempt's output is in the job log", flush=True)
     return file, rc, output, summary, subproc_wall
 
 
@@ -1012,19 +1032,24 @@ def _slice_weights_from_logs(logs: list[str]) -> dict[str, float]:
     kept when it reaches the floor and rounded to the nearest power of two."""
     walls: dict[str, list[float]] = {}
     for text in logs:
+        per_log: dict[str, list[float]] = {}
         for match in map(_PROGRESS_LINE.search, text.splitlines()):
             if match:
                 path = match[1]
                 if path.startswith("tests\\"):
                     path = path.replace("\\", "/")
-                walls.setdefault(path, []).append(float(match[2]))
+                per_log.setdefault(path, []).append(float(match[2]))
+        # A file split into -k chunks (--split-over) prints one line per chunk:
+        # its weight is the whole file's, so sum the chunks within one log.
+        for path, times in per_log.items():
+            walls.setdefault(path, []).append(sum(times))
     medians = {path: statistics.median(times) for path, times in sorted(walls.items())}
     return {path: 2 ** round(math.log2(wall)) for path, wall in medians.items()
             if wall >= _SLICE_WEIGHT_FLOOR_SECONDS}
 
 
 def _slice_durations(
-    files: list[PurePath], weights: dict[str, float], repo_root: PurePath
+    files: Sequence[PurePath], weights: dict[str, float], repo_root: PurePath
 ) -> dict[str, float]:
     """The committed *weights* as the duration map _compute_lpt_slices reads, keyed by
     the native relative path it looks each file up by. The weights file stores POSIX
@@ -1034,10 +1059,24 @@ def _slice_durations(
     return {str(rel): weights[rel.as_posix()] for rel in rels if rel.as_posix() in weights}
 
 
+def _is_windows_log(text: str) -> bool:
+    """A Windows runner's log: its progress lines name files with backslashes."""
+    match = next(filter(None, map(_PROGRESS_LINE.search, text.splitlines())), None)
+    return match is not None and "\\" in match[1]
+
+
 def _write_slice_weights(log_paths: list[str], repo_root: Path) -> int:
-    """--write-slice-weights: regenerate the committed weights from runner logs."""
-    logs = [Path(p).read_text(encoding="utf-8-sig", errors="replace") for p in log_paths]
-    weights = _slice_weights_from_logs(logs)
+    """--write-slice-weights: regenerate the committed weights from runner logs.
+
+    Only POSIX runners' logs count: --slice partitions the Linux lanes, and a Windows-only
+    file (an install journey: 900 s on its runner, skipped in ~1.5 s on Linux) would weigh
+    its Windows wall in a Linux slice. Windows logs are skipped and counted.
+    """
+    logs = [Path(p).resolve().read_text(encoding="utf-8-sig", errors="replace") for p in log_paths]  # NOSONAR python:S2083 -- --write-slice-weights reads operator-supplied local CI log files
+    windows = sum(map(_is_windows_log, logs))
+    if windows:
+        print(f"skipped {windows} Windows runner log(s): their walls are not Linux slice weights")
+    weights = _slice_weights_from_logs([text for text in logs if not _is_windows_log(text)])
     if not weights:
         print("error: no per-file progress lines found in the given logs", file=sys.stderr)
         return 1
@@ -1072,15 +1111,26 @@ def _slice_files(
 ) -> list[Path]:
     """Return the subset of *files* belonging to slice *slice_index*.
 
-    Every slice job computes the partition on its own, so it must come only from
-    the checkout: a duration cache restored separately per job can differ (a main
-    push saves a newer one in between) and silently drop or double-run files.
-    So LPT runs on the committed slice weights (_SLICE_WEIGHTS_FILE), never on
-    the restored cache: sorted input and a stable sort make every job compute
-    the same partition. Equal weights would make it round-robin over paths,
-    which left the slowest of 6 CI slices 20-30 s behind the mean. Stale
-    weights only unbalance the slices (regenerate with --write-slice-weights);
-    every file still runs exactly once.
+    Every slice job computes the partition on its own, so the input has to be
+    one snapshot that every job reads:
+
+    * ``HERMES_TEST_DURATIONS_PINNED=1`` (tests.yml): *durations* is the
+      ``test-durations-snapshot`` artifact that the ``durations-plan`` job
+      restored from the cache once and published for the whole run. One file,
+      six readers, so the six partitions agree by construction — and LPT then
+      runs on real per-file walls, which is what keeps the slices level. Before
+      that, the weights were static: on run 49501330140 the slowest slice took
+      2384 s against 1439 s for the fastest, and the run's whole wall was that
+      slowest slice.
+    * otherwise: the committed slice weights (_SLICE_WEIGHTS_FILE), which ship
+      with the checkout. Coarse on purpose, and still the only input a local
+      ``--slice`` can trust.
+
+    Never a per-job cache restore on its own: two jobs can restore different
+    generations (a main push saves a newer one in between) and the partitions
+    then differ, dropping files from one slice and running them twice in
+    another. Files with no measured duration weigh _DEFAULT_FILE_DURATION, so a
+    partly-filled snapshot degrades to a count split instead of skewing.
 
     ``slice_index`` is 1-indexed (1..slice_count) for ergonomics —
     ``--slice 1/4`` reads more naturally than ``--slice 0/4``.
@@ -1094,18 +1144,31 @@ def _slice_files(
         )
         sys.exit(2)
 
-    weights = _load_slice_weights(repo_root)
     root = repo_root.resolve()
-    by_file = _slice_durations([f.resolve() for f in files], weights, root)
-    bucket_files = _compute_lpt_slices(sorted(files), slice_count, by_file, repo_root)
-    if stale := sum(not (repo_root / name).is_file() for name in weights):
-        print(f"note: {stale} slice weights name files that no longer exist; "
-              "regenerate them (--write-slice-weights)", flush=True)
+    resolved = [f.resolve() for f in files]
+    if os.environ.get(_DURATIONS_PINNED_ENV) == "1" and durations:
+        # Cache keys are written by whichever runner saved them, so a Windows
+        # save stores backslashes; _slice_durations matches on the POSIX form.
+        by_file = _slice_durations(
+            resolved, {k.replace("\\", "/"): v for k, v in durations.items()}, root
+        )
+        print(
+            f"Partition on the shared duration snapshot: {len(by_file)} of "
+            f"{len(files)} files timed",
+            flush=True,
+        )
+    else:
+        weights = _load_slice_weights(repo_root)
+        by_file = _slice_durations(resolved, weights, root)
+        if stale := sum(not (repo_root / name).is_file() for name in weights):
+            print(f"note: {stale} slice weights name files that no longer exist; "
+                  "regenerate them (--write-slice-weights)", flush=True)
 
+    bucket_files = _compute_lpt_slices(sorted(files), slice_count, by_file, repo_root)
     target = bucket_files[slice_index - 1]
-    target_dur = sum(_estimated_duration(f, durations, repo_root) for f in target)
+    target_dur = sum(_estimated_duration(f, by_file, repo_root) for f in target)
     total_dur = sum(
-        _estimated_duration(f, durations, repo_root) for bucket in bucket_files for f in bucket
+        _estimated_duration(f, by_file, repo_root) for bucket in bucket_files for f in bucket
     )
     print(
         f"Slice {slice_index}/{slice_count}: {len(target)} files "
@@ -1351,6 +1414,21 @@ def _add_pooled_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--strict-pooled", action="store_true", default=env_strict, help="Fail immediately on pooled batch failures without isolated per-file retry.")
 
 
+def _add_run_shape_arguments(parser: argparse.ArgumentParser) -> None:
+    """--fail-on-skip and --split-over: what counts as a pass, and how a slow file runs."""
+    parser.add_argument("--fail-on-skip", action="store_true", help="Fail the run if any test is skipped.")
+    parser.add_argument(
+        "--split-over",
+        metavar="SECONDS",
+        type=float,
+        default=0.0,
+        help=(
+            "Run a file whose committed slice weight exceeds SECONDS as parallel -k chunks "
+            "(scripts/run_tests/split.py) instead of one process. 0 (default) runs every file whole."
+        ),
+    )
+
+
 def _dispatch_suite_work(
     files: list[Path],
     args: argparse.Namespace,
@@ -1372,16 +1450,30 @@ def _dispatch_suite_work(
         timeout_durations = _load_durations(repo_root)
         futures: list[Future] = []
         for file in _longest_first(files, timeout_durations, repo_root):
-            t0 = time.monotonic()
-            fut = pool.submit(
-                _run_one_file, file, pytest_passthrough, repo_root,
-                _effective_file_timeout(file, repo_root, args.file_timeout, timeout_durations),
-                args.file_retries,
-            )
-            fut.add_done_callback(lambda f, file=file, t0=t0: on_done(file, t0, f))
-            futures.append(fut)
+            timeout = _effective_file_timeout(file, repo_root, args.file_timeout, timeout_durations)
+            for unit_args in _file_units(file, args.split_over, pytest_passthrough, repo_root):
+                t0 = time.monotonic()
+                fut = pool.submit(_run_one_file, file, unit_args, repo_root, timeout, args.file_retries)
+                fut.add_done_callback(lambda f, file=file, t0=t0: on_done(file, t0, f))
+                futures.append(fut)
         for fut in futures:
             fut.result() if fut.exception() is None else None
+
+
+def _file_units(file: Path, split_over: float, pytest_passthrough: list[str], repo_root: Path) -> list[list[str]]:
+    """The pytest args of each process *file* runs in: one, or one per ``-k`` chunk.
+
+    --split-over splits a file whose committed slice weight exceeds it
+    (scripts/run_tests/split.py). A caller's own ``-k`` wins: the file runs whole.
+    """
+    if split_over <= 0 or any(t == "-k" or t.startswith("-k") for t in pytest_passthrough):
+        return [pytest_passthrough]
+    weight = _load_slice_weights(repo_root).get(PurePath(_format_file(file, repo_root)).as_posix(), 0.0)
+    chunks = plan_chunks(file.read_text(encoding="utf-8-sig"), weight, split_over)
+    if chunks:
+        print(f"note: {_format_file(file, repo_root)} (weight {weight:.0f}s) runs as "
+              f"{len(chunks)} parallel chunks: " + "; ".join(c.label for c in chunks), flush=True)
+    return [pytest_passthrough + ["-k", c.keyword] for c in chunks] or [pytest_passthrough]
 
 
 def _apply_slice_if_requested(files: list[Path], slice_index: int | None, slice_count: int, repo_root: Path, test_counts: dict[Path, int]) -> tuple[list[Path], dict[Path, int], int]:
@@ -1499,12 +1591,12 @@ def main() -> int:
     )
     parser.add_argument("--require-paths", action="store_true", help="Refuse to run with no test path (`just test`).")
     _add_pooled_arguments(parser)
-    parser.add_argument("--fail-on-skip", action="store_true", help="Fail the run if any test is skipped.")
+    _add_run_shape_arguments(parser)
     parser.add_argument("paths_positional", nargs="*", metavar="PATH", help="Restrict discovery to these paths (directories or .py files); '--' forwards trailing flags to pytest.")
     OUR_FLAGS = {
         "-h", "--help", "-j", "--jobs", "--paths", "--include-integration",
         "--file-timeout", "--file-retries", "--slice", "--generate-slices", "--write-slice-weights", "--files",
-        "--files-from", "--fail-on-skip", "--require-paths", "--pooled", "--no-pooled",
+        "--files-from", "--fail-on-skip", "--require-paths", "--pooled", "--no-pooled", "--split-over",
         "--batch-size", "--shuffle", "--strict-pooled",
     }
     # pytest short flags that consume the NEXT token as their value.

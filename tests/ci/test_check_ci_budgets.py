@@ -25,7 +25,10 @@ _EXPR_RE = re.compile(r"\$\{\{\s*([^}]+?)\s*\}\}")
 # (the aggregator job running the budget check itself, plus heavy conditional/release E2E lanes).
 EXEMPT_CI_JOBS: tuple[str, ...] = (
     "All required checks pass (v2)",
-    "e2e",
+    # Restores the duration cache once and publishes the snapshot the slices
+    # partition on: seconds of setup, not a lane worth a wall-clock budget.
+    "Duration snapshot",
+    "e2e (*/*)",
     "e2e-upgrade-plan",
     "e2e-upgrade (*)",
     "Windows install + update E2E",
@@ -147,7 +150,10 @@ def test_nested_reusable_workflow_job_names_match_budgets(tmp_path):
                 "name": "Release / Full CI pipeline / Python tests / Run tests (1/6)",
                 "workflow_name": "Stable Release",
                 "conclusion": "success",
-                "duration_s": 450.0,
+                # Over the Run tests budget (2600 s on the GitHub-hosted runner the lane runs
+                # on), which is what makes this fixture a breach: the numbers only have to be
+                # above or below the configured ceiling, not realistic.
+                "duration_s": 2700.0,
             },
             {
                 "name": "Full CI pipeline / Repository guards / Repository guards",

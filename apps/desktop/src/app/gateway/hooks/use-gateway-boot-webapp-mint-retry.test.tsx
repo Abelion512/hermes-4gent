@@ -355,16 +355,25 @@ describe('useGatewayBoot Webapp ticket-mint retries', () => {
     render(<Harness />)
     await flush()
 
-    for (let i = 0; i < 6; i += 1) {
+    // Well past the 180 s budget: the loop has to stop on its own, not run forever.
+    for (let i = 0; i < 12; i += 1) {
       await flush(25_000)
     }
 
+    const attemptsAtBudget = mintAttempts
+
     expect(maxConcurrent).toBe(1)
     expect(inFlight).toBe(0)
-    expect(mintAttempts).toBeGreaterThanOrEqual(2)
-    expect(mintAttempts).toBeLessThan(6)
+    expect(attemptsAtBudget).toBeGreaterThanOrEqual(2)
     expect($desktopBoot.get().error).toBeTruthy()
     expect($desktopBoot.get().running).toBe(false)
+
+    // Nothing starts after the budget: more time changes no attempt count.
+    for (let i = 0; i < 4; i += 1) {
+      await flush(25_000)
+    }
+
+    expect(mintAttempts).toBe(attemptsAtBudget)
   })
 
   it.each([

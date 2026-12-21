@@ -31,7 +31,8 @@ _QUEUE_MAX = 256
 class WsPublisherTransport:
     __slots__ = ("_dead", "_lock", "_q", "_url", "_worker", "_ws")
 
-    def __init__(self, url: str, *, connect_timeout: float = 2.0) -> None:
+    def __init__(self, url: str, *, connect_timeout: float = 2.0,
+                 subprotocols: Optional[list[str]] = None) -> None:
         self._url = url
         self._lock = threading.Lock()
         self._ws: Any = None
@@ -48,6 +49,7 @@ class WsPublisherTransport:
                 url,
                 open_timeout=connect_timeout,
                 max_size=None,
+                subprotocols=subprotocols,
                 **loopback_connect_kwargs(url),
                 **gateway_owner_keepalive(url),
             )

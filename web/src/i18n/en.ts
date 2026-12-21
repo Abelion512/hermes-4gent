@@ -113,7 +113,7 @@ export const en: Translations = {
     multiplexStandaloneBanner:
       "Your gateway serves only one profile. Not served: {profiles}. Why: {reason}. Fix: hermes gateway migrate --multiplex",
     dashboardDeprecatedBanner:
-      "The Web Dashboard is deprecated: the gateway's Webapp (`hermes webapp`) and Hermes Desktop replace it. See what a move would do with `hermes gateway migrate --backends --apply --dry-run`.",
+      "The Web Dashboard is deprecated: the gateway's Webapp (`hermes webapp`) and Hermes Desktop replace it. See what a move would do with `hermes gateway migrate --backends`.",
     dismiss: "Dismiss",
     sharedMetricsTitle: "Help improve Hermes?",
     sharedMetricsBody:
@@ -980,5 +980,14 @@ export const en: Translations = {
     installing: "Installing…",
     installed: (title: string) => `${title} installed. Enter its credentials to connect it.`,
     installFailed: (title: string) => `Could not install ${title}`,
+  },
+  statusBar: {
+    ariaLabel: "Hermes status",
+    ram: "RAM",
+    temp: "TEMP",
+    load: "LOAD",
+    model: "MODEL",
+    tokens: "TOKENS",
+    unavailable: "—",
   },
 };

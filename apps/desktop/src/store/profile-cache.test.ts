@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import { setApiRequestConnection } from '@/api/client'
 import type { DesktopAgentRoster, HermesConnection } from '@/global'
+import { resetReadBackoff } from '@/lib/read-backoff'
 import { $fleetRoster, _resetFleetRosterForTests } from '@/store/fleet-roster'
 import type { ProfileInfo } from '@/types/hermes'
 
@@ -48,6 +49,7 @@ function activate(connectionId: string) {
 afterEach(() => {
   _resetFleetRosterForTests()
   invalidateProfileListFetches()
+  resetReadBackoff()
   $connection.set(null)
   $profilesByConnection.set(new Map())
   $unfinishedDeletesByConnection.set(new Map())

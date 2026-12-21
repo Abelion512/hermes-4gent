@@ -60,12 +60,16 @@ def parse_openrouter_reasoning_capabilities(item: Any) -> Optional[dict[str, Any
     return {"supports_reasoning": True, "supported_efforts": efforts, "mandatory": reasoning.get("mandatory") is True}
 
 
-def _catalog_item_supports_vision(item: Any) -> Optional[bool]:
-    """Image input per one catalog entry's ``architecture.input_modalities``; None when the entry
-    does not say (absent or malformed), so the caller keeps looking instead of reading text-only."""
+# Recorded input modality → the caps key it is stored under.
+_MODALITY_CAP_KEYS = {"image": "supports_vision", "audio": "supports_audio"}
+
+
+def _catalog_item_modalities(item: Any) -> dict[str, bool]:
+    """``{caps key: accepted}`` per one catalog entry's ``architecture.input_modalities``; empty when
+    the entry does not say (absent or malformed), so the caller keeps looking instead of reading text-only."""
     arch = item.get("architecture") if isinstance(item, dict) else None
     mods = arch.get("input_modalities") if isinstance(arch, dict) else None
-    return "image" in mods if isinstance(mods, list) else None
+    return {key: modality in mods for modality, key in _MODALITY_CAP_KEYS.items()} if isinstance(mods, list) else {}
 
 
 # ── Disk mirror ────────────────────────────────────────────────────────
@@ -145,10 +149,14 @@ def _seed_reasoning_caps(url: str, items: Any) -> Optional[Caps]:
         mid = str(item.get("id") or "").strip() if isinstance(item, dict) else ""
         if mid:
             caps = parse_openrouter_reasoning_capabilities(item)
-            vision = _catalog_item_supports_vision(item)
-            if vision is not None:
+            modalities = _catalog_item_modalities(item)
+            if modalities:
                 # Independent of the reasoning verdict: an entry may state one and not the other.
-                caps = {**(caps or {}), "supports_vision": vision}
+                caps = {**(caps or {}), **modalities}
+            params = item.get("supported_parameters")
+            if url == _OPENROUTER_CATALOG_URL and isinstance(params, list) and all(isinstance(param, str) for param in params):
+                caps = {**(caps or {}), "json_mode": "response_format" in params,
+                        "structured_output": "structured_outputs" in params}
             caps_by_id[mid] = caps
     if not caps_by_id:
         return None
@@ -244,8 +252,15 @@ def _model_caps(src: _CapsSource, model_id: Optional[str], *, timeout: float, al
     if caps_by_id is None and allow_fetch:
         caps_by_id = _fetch_caps(src, timeout=timeout)
     caps = caps_by_id.get(model) if caps_by_id is not None else None
-    # An entry that states only its modalities carries no reasoning verdict: still "unknown".
-    return caps if isinstance(caps, dict) and "supports_reasoning" in caps else None
+    return caps if isinstance(caps, dict) else None
+
+
+def _reasoning_caps(src: _CapsSource, model_id: Optional[str], *, timeout: float, allow_fetch: bool) -> Optional[dict[str, Any]]:
+    caps = _model_caps(src, model_id, timeout=timeout, allow_fetch=allow_fetch)
+    # Keep output metadata out of the reasoning API's existing return shape.
+    if caps is None or "supports_reasoning" not in caps:
+        return None
+    return {key: value for key, value in caps.items() if key not in {"json_mode", "structured_output"}}
 
 
 def _warm_caps_async(src: _CapsSource) -> None:
@@ -285,6 +300,12 @@ _NOUS_CAPS = _CapsSource(
 )
 
 
+def openrouter_catalog_output_capabilities(model: str) -> dict[str, bool]:
+    """Output formats advertised by OpenRouter's existing catalog cache; never fetch synchronously."""
+    caps = _model_caps(_OPENROUTER_CAPS, model, timeout=0.0, allow_fetch=False) or {}
+    return {key: value for key in ("json_mode", "structured_output") if isinstance(value := caps.get(key), bool)}
+
+
 def nous_catalog_url() -> str:
     """The Portal ``/v1/models`` URL for the endpoint we actually talk to (``NOUS_INFERENCE_BASE_URL``
     → resolved credential base → prod), so a staging profile reads staging's capabilities."""
@@ -303,7 +324,7 @@ def openrouter_model_reasoning_capabilities(
 ) -> Optional[dict[str, Any]]:
     """Live-catalog reasoning capabilities for an OpenRouter model (tri-state, see module doc).
     CACHE-ONLY by default — safe on per-request hot paths (never blocks on HTTP)."""
-    return _model_caps(_OPENROUTER_CAPS, model_id, timeout=timeout, allow_fetch=allow_fetch)
+    return _reasoning_caps(_OPENROUTER_CAPS, model_id, timeout=timeout, allow_fetch=allow_fetch)
 
 
 def nous_model_reasoning_capabilities(
@@ -311,14 +332,21 @@ def nous_model_reasoning_capabilities(
 ) -> Optional[dict[str, Any]]:
     """Nous Portal counterpart of :func:`openrouter_model_reasoning_capabilities`; warm the cache
     with :func:`warm_nous_reasoning_caps_async` from hot paths."""
-    return _model_caps(_NOUS_CAPS, model_id, timeout=timeout, allow_fetch=allow_fetch)
+    return _reasoning_caps(_NOUS_CAPS, model_id, timeout=timeout, allow_fetch=allow_fetch)
 
 
 def nous_model_supports_vision(
     model_id: Optional[str], *, timeout: float = 6.0, allow_fetch: bool = False,
 ) -> Optional[bool]:
-    """Whether the Portal serves *model_id* with image input, from the same ``/v1/models`` catalog
-    (tri-state: None = the catalog is unavailable or does not list the model's modalities).
+    """Whether the Portal serves *model_id* with image input (see :func:`nous_model_accepts`)."""
+    return nous_model_accepts(model_id, "image", timeout=timeout, allow_fetch=allow_fetch)
+
+
+def nous_model_accepts(
+    model_id: Optional[str], modality: str, *, timeout: float = 6.0, allow_fetch: bool = False,
+) -> Optional[bool]:
+    """Whether the Portal serves *model_id* with *modality* (``image`` / ``audio``) input, from the same
+    ``/v1/models`` catalog (tri-state: None = the catalog is unavailable or does not list the model's modalities).
 
     The Portal is the authority for what its own route accepts: models.dev has no Nous catalog, and
     a vendor's catalog can lack the exact id the Portal serves. A mirror written before modalities
@@ -345,7 +373,7 @@ def nous_model_supports_vision(
     else:
         caps_by_id = _caps_cached(src)
     entry = caps_by_id.get(model) if caps_by_id is not None else None
-    verdict = entry.get("supports_vision") if isinstance(entry, dict) else None
+    verdict = entry.get(_MODALITY_CAP_KEYS.get(modality, "")) if isinstance(entry, dict) else None
     return verdict if isinstance(verdict, bool) else None
 
 
@@ -389,7 +417,9 @@ def _needs_vision_read(src: _CapsSource, caps_by_id: Optional[Caps]) -> bool:
 
 
 def _records_vision(caps_by_id: Caps) -> bool:
-    return any(isinstance(caps, dict) and "supports_vision" in caps for caps in caps_by_id.values())
+    """A mirror holds modality verdicts. One written before audio was recorded counts as none, so it
+    is re-read once instead of answering "unknown" for audio until its TTL."""
+    return any(isinstance(caps, dict) and "supports_audio" in caps for caps in caps_by_id.values())
 
 
 def warm_openrouter_reasoning_caps_async() -> None:

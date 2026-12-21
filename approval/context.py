@@ -128,6 +128,41 @@ def is_viewer_turn_with_approver() -> bool:
         return any("session:approve" in member.capabilities for member in live.subscribers.values())
 
 
+def is_api_turn_without_approver() -> bool:
+    """True while an api_server turn runs on the session authority with nobody to answer its approval.
+    The TurnRunner registers a notifier for every such turn, but only a durable ``/v1/runs`` admission,
+    a ``/v1/runs`` or streaming chat observer matching the executing admission (``observe_api_controls``),
+    or a viewer holding ``session:approve`` can resolve the prompt; a non-streaming completion has none (#166970)."""
+    try:
+        from gateway.session_api_turn import api_execution  # health: allow PLC0415 -- gateway is optional here
+    except ImportError:  # install without the gateway package: no API turn is executing
+        return False
+    exec_ctx = api_execution.get() or {}
+    if exec_ctx.get("durable_approvals"):
+        return False
+    live = exec_ctx.get("live")
+    if live is None:
+        return False
+    with live.event_stream.lock:
+        has_subscriber = any(
+            "session:approve" in member.capabilities for member in live.subscribers.values())
+    if has_subscriber:
+        return False
+    # The observer list alone cannot answer this: it matches an observer only while the stream carries
+    # the executing admission, and a request that subscribed at its commit, or whose drain started
+    # before the stream published that execution, is watching with nothing to match against. The
+    # sticky watch mark (observe_api_controls, _watched_if) is the admission's own record of having an
+    # approver, and it is what keeps a disconnected client its approver for the turn's remainder.
+    from approval import notify_lease  # health: allow PLC0415 -- approval.gate imports this module at load
+    lease = notify_lease.current(get_current_session_key())
+    if lease is not None and lease.had_client:
+        # A background child keeps the dispatching turn's approver: its prompts go through the lease,
+        # which reaches a later turn's notifier for the same chat, so it is not without an approver.
+        return False
+    from gateway.session_api_turn import api_turn_unwatched  # health: allow PLC0415 -- gateway is optional here
+    return api_turn_unwatched()
+
+
 def set_current_session_key(session_key: str) -> contextvars.Token[str]:
     """Bind the active approval session key to the current context."""
     return _approval_session_key.set(session_key or "")

@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- the always-present reasoning field is a seven-line projection guard for the mobile apps reply contract; splitting this module is a separate change
 """OpenAI-compatible API server platform adapter (aiohttp).
 
 Serves /v1/chat/completions, /v1/responses, /v1/models, /v1/capabilities, /api/sessions, /v1/runs, /api/jobs and
@@ -121,6 +122,7 @@ from gateway.platforms.base import (
     MEDIA_TAG_CLEANUP_RE, BasePlatformAdapter, SendResult, _terminal_sentinel_start, is_network_accessible,
     validate_media_delivery_path)
 from gateway.platforms.api_server_run_idempotency import RunIdempotencyStore
+from gateway.platforms.api_server_idempotency_cache import _IdempotencyCache
 from gateway.platforms.api_server_response_store import ResponseStore
 from agent.i18n import t
 from agent.redact import redact_sensitive_text
@@ -129,7 +131,7 @@ from gateway.readiness import collect_runtime_readiness
 
 from gateway.parked_route_refusal import ParkedRouteRefused
 from gateway.platforms._shared import coerce_port as _coerce_port, get_scoped_secret as _get_scoped_secret
-from gateway.platforms._shared import secrets_match
+from gateway.platforms._shared import bearer_token, secrets_match
 from gateway.platforms.tcp_site import start_tcp_site
 from persistence import RetiredSessionError, SessionWriteGuarded
 from persistence.conversation.messages import NewMessage, ReplaceMode, TranscriptRead, TranscriptView
@@ -240,7 +242,7 @@ def _coerce_request_bool(value: Any, default: bool = False) -> bool:
 _REQUEST_OPTION_MISSING = object()
 # Full internal ladder + "none" (what /reasoning and config.yaml accept); provider
 # vocabulary clamping happens downstream in agent.reasoning_effort.
-_REASONING_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"})
+_REASONING_EFFORTS = frozenset({"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"})
 _RUNTIME_AGENT_OVERRIDE_KEYS = (
     "api_key", "base_url", "provider", "api_mode", "command", "args", "credential_pool",
     "capabilities", "request_overrides")
@@ -401,39 +403,10 @@ _IMAGE_PART_TYPES = frozenset({"image_url", "input_image"})
 _FILE_PART_TYPES = frozenset({"file", "input_file"})
 
 
-def _normalize_image_part(part: dict[str, Any]) -> dict[str, Any]:
-    """Validate one image part (Responses top-level ``image_url`` string or Chat Completions
-    ``{"url", "detail"}`` dict) into the canonical vision shape; raises ValueError."""
-    detail = part.get("detail")
-    image_ref = part.get("image_url")
-    if isinstance(image_ref, dict):
-        url_value = image_ref.get("url")
-        detail = image_ref.get("detail", detail)
-    else:
-        url_value = image_ref
-    if not isinstance(url_value, str) or not url_value.strip():
-        raise ValueError("invalid_image_url:Image parts must include a non-empty image URL.")
-    url_value = url_value.strip()
-    lowered = url_value.lower()
-    if lowered.startswith("data:"):
-        if not lowered.startswith("data:image/") or "," not in url_value:
-            raise ValueError(
-                "unsupported_content_type:Only image data URLs are supported. "
-                "Non-image data payloads are not supported.")
-    elif not (lowered.startswith("http://") or lowered.startswith("https://")):
-        raise ValueError(
-            "invalid_image_url:Image inputs must use http(s) URLs or data:image/... URLs.")
-    image_part: dict[str, Any] = {"type": "image_url", "image_url": {"url": url_value}}
-    if detail is not None:
-        if not isinstance(detail, str) or not detail.strip():
-            raise ValueError("invalid_content_part:Image detail must be a non-empty string when provided.")
-        image_part["image_url"]["detail"] = detail.strip()
-    return image_part
-
-
-def _normalize_multimodal_content(content: Any) -> Any:
+def _normalize_multimodal_content(content: Any, *, allow_audio: bool = False) -> Any:
     """Validate multimodal content: a plain string when text-only, else canonical ``text`` /
     ``image_url`` parts (native OpenAI vision shape; Anthropic conversion happens downstream).
+    ``allow_audio`` also keeps ``input_audio`` parts (core Chat shape; a native-audio model only).
 
     Raises ``ValueError("<code>:<message>")`` with codes ``unsupported_content_type`` (file
     parts, non-image data URLs, unknown types), ``invalid_image_url``, ``invalid_content_part``.
@@ -458,8 +431,9 @@ def _normalize_multimodal_content(content: Any) -> Any:
             text = part.get("text")
             if text is not None and str(text):
                 normalized_parts.append({"type": "text", "text": _cap_text(str(text))})
-        elif part_type in _IMAGE_PART_TYPES:
-            normalized_parts.append(_normalize_image_part(part))
+        elif part_type in _IMAGE_PART_TYPES or (allow_audio and part_type == "input_audio"):
+            from gateway.platforms.api_server_media_parts import normalize_audio_part, normalize_image_part
+            normalized_parts.append((normalize_image_part if part_type in _IMAGE_PART_TYPES else normalize_audio_part)(part))
         elif part_type in _FILE_PART_TYPES:
             raise ValueError(
                 "unsupported_content_type:Inline image inputs are supported, "
@@ -485,7 +459,7 @@ def _content_has_visible_payload(content: Any) -> bool:
         for part in content:
             if isinstance(part, dict):
                 ptype = str(part.get("type") or "").strip().lower()
-                if ptype in _IMAGE_PART_TYPES or (
+                if ptype in _IMAGE_PART_TYPES or ptype == "input_audio" or (
                         ptype in _TEXT_PART_TYPES and str(part.get("text") or "").strip()):
                     return True
     return False
@@ -812,46 +786,6 @@ def _reserve_pending_api_work(adapter):
     finally:
         if not reservation["detached"]:
             _release_pending_api_work(adapter, reservation)
-
-
-class _IdempotencyCache:
-    """In-memory idempotency cache with TTL and basic LRU semantics."""
-    def __init__(self, max_items: int = 1000, ttl_seconds: int = 300):
-        from collections import OrderedDict
-        self._store = OrderedDict()
-        self._inflight: dict[tuple[str, str], asyncio.Task[Any]] = {}
-        self._ttl = ttl_seconds
-        self._max = max_items
-
-    def _purge(self):
-        now = time.time()
-        expired = [k for k, v in self._store.items() if now - v["ts"] > self._ttl]
-        for k in expired:
-            self._store.pop(k, None)
-        while len(self._store) > self._max:
-            self._store.popitem(last=False)
-
-    async def get_or_set(self, key: str, fingerprint: str, compute_coro):
-        self._purge()
-        item = self._store.get(key)
-        if item and item["fp"] == fingerprint:
-            return item["resp"]
-        inflight_key = (key, fingerprint)
-        task = self._inflight.get(inflight_key)
-        if task is None:
-            async def _compute_and_store():
-                resp = await compute_coro()
-                self._store[key] = {"resp": resp, "fp": fingerprint, "ts": time.time()}
-                self._purge()
-                return resp
-            task = asyncio.create_task(_compute_and_store())
-            self._inflight[inflight_key] = task
-
-            def _clear_inflight(done_task: asyncio.Task[Any]) -> None:
-                if self._inflight.get(inflight_key) is done_task:
-                    self._inflight.pop(inflight_key, None)
-            task.add_done_callback(_clear_inflight)
-        return await asyncio.shield(task)
 
 
 _idem_cache = _IdempotencyCache()
@@ -1422,11 +1356,8 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
                 "API_SERVER_KEY is configured; %s",
                 profile, self._request_audit_log_suffix(request))
             return self._auth_failed_response()
-        auth_header = request.headers.get("Authorization", "")
-        if auth_header.startswith("Bearer "):
-            token = auth_header[7:].strip()
-            if secrets_match(token, expected_key):
-                return None
+        if secrets_match(bearer_token(request.headers.get("Authorization", "")), expected_key):
+            return None
         logger.warning("API server rejected invalid API key: %s", self._request_audit_log_suffix(request))
         return self._auth_failed_response()
 
@@ -1653,17 +1584,16 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
     def _parse_session_key_header(
         self, request: web.Request) -> tuple[Optional[str], Optional[web.Response]]:
         """Validate ``X-Hermes-Session-Key`` (per-channel memory scope) -> ``(key_or_None, None)``
-        or ``(None, error)``. Requires API-key auth so a client can't guess another scope."""
+        or ``(None, error)``. Requires the caller to have presented the API key: a narrower
+        credential (a RoomLink ``HermesRoom`` grant on ``/v1/runs``) must not pick a scope."""
         raw = request.headers.get("X-Hermes-Session-Key", "").strip()
         if not raw:
             return None, None
-        if not self._api_key:
-            logger.warning(
-                "X-Hermes-Session-Key rejected: no API key configured. "
-                "Set API_SERVER_KEY to enable long-term memory scoping.")
+        bearer = bearer_token(request.headers.get("Authorization", ""))
+        if not secrets_match(bearer, self._expected_api_key()):
+            logger.warning("X-Hermes-Session-Key rejected: request not authenticated with API_SERVER_KEY")
             return None, _error_response(
-                "X-Hermes-Session-Key requires API key authentication. "
-                "Configure API_SERVER_KEY to enable this feature.", 403)
+                "X-Hermes-Session-Key requires API key authentication (API_SERVER_KEY).", 403)
         # Control characters could enable header injection on the echo path.
         if re.search(r'[\r\n\x00]', raw):
             return None, _invalid_request("Invalid session key")
@@ -2178,39 +2108,16 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         ``route`` / ``session_model`` are mutually exclusive; ``confirmed_runtime_lock`` beats the
         session ``/model`` override, disables the fallback chain and fails closed."""
         from run_agent import AIAgent
-        from gateway.run import (
-            _checkpoint_agent_kwargs, _current_max_iterations, _resolve_runtime_agent_kwargs,
-            _resolve_gateway_model, _load_gateway_config, GatewayRunner)
+        from gateway.run import _checkpoint_agent_kwargs, _current_max_iterations, _load_gateway_config, GatewayRunner
         from tools.toolsets import _get_platform_tools
-        # Choose the credential source before resolving auth: an unrelated default may be unavailable.
-        session_override = (None if confirmed_runtime_lock else
-                            self._session_model_override_for(gateway_session_key or session_id))
-        route_cfg = route if isinstance(route, dict) else {}
-        selected_provider = (
-            _clean_request_string(session_override.get("provider")) if session_override else
-            None if session_model and not confirmed_runtime_lock else
-            _clean_request_string(requested_provider) or _clean_request_string(route_cfg.get("provider")))
-        # RuntimeError is caught ONLY here (sole provider-auth raiser); the typed subclass keeps run_conversation() errors distinct.
-        try:
-            if selected_provider:
-                from hermes_cli.runtime_provider import _get_model_config
-                runtime_kwargs = {"provider": _get_model_config().get("provider")}
-            else:
-                runtime_kwargs = _resolve_runtime_agent_kwargs()
-        except RuntimeError as exc:
-            raise _ProviderAuthResolutionError(str(exc)) from exc
-        # A fallback runtime's own ``model`` overrides config and must not collide with the spread.
-        model = runtime_kwargs.pop("model", None) or _resolve_gateway_model()
-        runtime_kwargs.pop("_fallback_notice", None)  # raw API surface: the switch is already logged
-        from agent.primary_auth_fallback import RUNTIME_KEY, attach_primary_auth_failure, failure_for_route, route_snapshot
-        _primary_auth_failure, resolved_route = runtime_kwargs.pop(RUNTIME_KEY, None), route_snapshot(runtime_kwargs)
+        from agent.primary_auth_fallback import attach_primary_auth_failure, failure_for_route
+        from gateway.platforms.api_server_request_options import resolve_agent_runtime
+        (model, runtime_kwargs, session_override, request_model, request_provider, _primary_auth_failure,
+         resolved_route) = resolve_agent_runtime(
+            self, session_id=session_id, gateway_session_key=gateway_session_key, requested_model=requested_model,
+            requested_provider=requested_provider, route=route, session_model=session_model,
+            confirmed_runtime_lock=confirmed_runtime_lock)
         request_reasoning_config, request_service_tier = _request_reasoning_config(model_options), _request_service_tier(model_options)
-        model, session_override, request_model, request_provider = self._select_agent_runtime(
-            runtime_kwargs, model,
-            requested_model=requested_model, requested_provider=requested_provider, route=route,
-            session_model=session_model, confirmed_runtime_lock=confirmed_runtime_lock,
-            gateway_session_key=gateway_session_key, session_id=session_id,
-            require_selected_provider=bool(selected_provider))
         user_config = _load_gateway_config()
         enabled_toolsets = sorted(_get_platform_tools(user_config, "api_server"))
         # Same gate the messaging gateway and TUI apply: ``display.interim_assistant_messages``
@@ -2228,7 +2135,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         if request_reasoning_config is None:
             request_reasoning_config = GatewayRunner._load_reasoning_config(model)
         from gateway.platforms.api_server_store import adapter_persistence
-        agent_kwargs = {
+        agent_kwargs: dict[str, Any] = {
             "model": model, **runtime_kwargs, **_checkpoint_agent_kwargs(user_config),
             "max_iterations": max_iterations, "quiet_mode": True, "verbose_logging": False,
             "ephemeral_system_prompt": ephemeral_system_prompt or None,
@@ -2252,6 +2159,9 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         if request_service_tier is not _REQUEST_OPTION_MISSING:
             agent_kwargs["service_tier"] = request_service_tier
         agent = AIAgent(**agent_kwargs)
+        if confirmed_runtime_lock:
+            # Auto-rotate must not refill the chain this lock emptied (fallback_model=None).
+            agent._fallback_locked = True
         attach_primary_auth_failure(agent, failure_for_route(_primary_auth_failure, resolved_route, runtime_kwargs))
         route_source = (
             "session_model_lock" if confirmed_runtime_lock
@@ -2476,7 +2386,14 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
             "id", "session_id", "role", "content", "tool_call_id", "tool_calls", "tool_name",
             "timestamp", "token_count", "finish_reason", "reasoning", "reasoning_content",
             "display_kind", "content_truncated", "content_bytes", "content_chars")
-        return {key: message.get(key) for key in safe_keys if key in message}
+        payload = {key: message.get(key) for key in safe_keys if key in message}
+        # ``reasoning`` is always present on a real message row, empty when the row carries none:
+        # a client that deserializes it as a required field (the mobile apps) reads a missing key
+        # as a malformed response, and a non-reasoning model stores no reasoning text at all.
+        # Hidden compaction scaffolding keeps omitting it: that reasoning is internal.
+        if payload.get("display_kind") != "hidden":
+            payload.setdefault("reasoning", "")
+        return payload
 
     async def _read_json_body(self, request: web.Request) -> tuple[dict[str, Any], Optional[web.Response]]:
         try:
@@ -2715,14 +2632,14 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         """GET /api/sessions/{session_id}/messages."""
         from gateway.platforms.api_server_store import read_session_messages_response
         return await read_session_messages_response(
-            self, request, coerce_bool=_coerce_request_bool, error_response=_error_response, json_response=web.json_response)
+            self, request, coerce_bool=_coerce_request_bool, error_response=_error_response, json_response=web.json_response)  # ty: ignore[missing-union-attribute]  # web is None only when aiohttp is absent; handlers run only when it is present
 
     @_require_auth
-    async def _handle_session_message(self, request: web.Request) -> web.Response:
+    async def _handle_session_message(self, request: web.Request) -> web.Response:  # ty: ignore[missing-union-attribute]  # web is None only when aiohttp is absent; handlers run only when it is present
         """GET /api/sessions/{session_id}/messages/{message_id} — full row expansion for previews."""
         from gateway.platforms.api_server_store import read_session_single_message_response
         return await read_session_single_message_response(
-            self, request, error_response=_error_response, json_response=web.json_response)
+            self, request, error_response=_error_response, json_response=web.json_response)  # ty: ignore[missing-union-attribute]  # web is None only when aiohttp is absent; handlers run only when it is present
 
     @_require_auth
     async def _handle_fork_session(self, request: web.Request) -> web.Response:
@@ -3603,7 +3520,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         session_history_delivery: str = "", turn_author: Optional[dict[str, Any]] = None,
         relay_metadata: Optional[dict[str, Any]] = None, notification_category: str = "result",
         resume_unanswered_turn: bool = False, approval_notify_callback=None,
-        approval_session_key: Optional[str] = None, walked_from: Optional[str] = None) -> tuple:
+        approval_session_key: Optional[str] = None, walked_from: Optional[str] = None, stop_on_cancel=False) -> tuple:
         """Create an agent and run one turn in a thread executor -> ``(result, usage)``.
         ``approval_notify_callback`` (with ``approval_session_key``) routes dangerous-command
         approval requests to the caller's stream, keyed like ``/v1/runs`` approvals (#51871).
@@ -3633,7 +3550,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
                 bind_declared_conversation=bind_declared_conversation, request_id=request_id, run_owner_scope=run_owner_scope,
                 history_from_session=history_from_session, session_history_delivery=session_history_delivery,
                 turn_author=turn_author, resume_unanswered_turn=resume_unanswered_turn, relay_metadata=relay_metadata,
-                approval_notify_callback=approval_notify_callback, approval_session_key=approval_session_key)
+                approval_notify_callback=approval_notify_callback, approval_session_key=approval_session_key, stop_on_cancel=stop_on_cancel)
         loop = asyncio.get_running_loop()
         # ContextVars do not follow run_in_executor threads: capture here, re-enter in _run().
         request_profile = _api_request_profile.get()

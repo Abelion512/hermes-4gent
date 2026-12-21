@@ -206,6 +206,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  $connectionsRegistry.set(null)
   window.dispatchEvent(new Event('beforeunload'))
   Reflect.deleteProperty(window, 'hermesDesktop')
   clearWebappSession()
@@ -541,6 +542,15 @@ it('native Desktop: an SSH tab keeps Enter armed while its gateway is offline', 
       write: vi.fn(async () => true)
     }
   }
+  // The connection list is loaded: a remote tab waits for it before it binds a client.
+  $connectionsRegistry.set({
+    connections: [
+      { id: 'local', kind: 'local', label: 'This device' },
+      { id: 'nas', kind: 'ssh', label: 'NAS' }
+    ],
+    primary: 'local',
+    version: 2
+  } as unknown as DesktopConnectionsRegistry)
   const id = createTerminal('/work', { connectionId: 'nas', profile: 'default' })
   render(<Harness id={id} />)
   await waitFor(() => expect(screen.getByText('open')).toBeTruthy())
@@ -605,6 +615,15 @@ it('native Desktop: a recorded SSH tab starts on its gateway while Sessions show
 it('native Desktop: a removed gateway shows the exited state and never attaches', async () => {
   const start = vi.fn(async () => ({ connectionId: 'nas', cwd: null, id: '', shell: '', unavailable: 'missing' }))
   const attach = nativeTerminalApi(start)
+  // The connection list is loaded: a remote tab waits for it before it binds a client.
+  $connectionsRegistry.set({
+    connections: [
+      { id: 'local', kind: 'local', label: 'This device' },
+      { id: 'nas', kind: 'ssh', label: 'NAS' }
+    ],
+    primary: 'local',
+    version: 2
+  } as unknown as DesktopConnectionsRegistry)
   const id = createTerminal('/work', { connectionId: 'nas', profile: 'work' })
   render(<Harness id={id} />)
 
@@ -900,5 +919,36 @@ it('attaches WebGL when a same-size keep-alive pane is revealed with nothing els
     expect(emulator.webgl).toBe(1)
   } finally {
     $terminalTakeover.set(false)
+  }
+})
+
+// A shell that ends cleanly (`exit`, Ctrl-D) closes its tab; one that fails or is killed keeps
+// its scrollback, since the error is usually the last thing it printed, and Enter opens a new shell.
+it.each([
+  [{ code: 0, signal: null }, false, null],
+  [{ code: 2, signal: null }, true, 'Shell ended (exit code 2)'],
+  [{ code: null, signal: '9' }, true, 'Shell ended (signal 9)']
+])('native Desktop: shell exit %j keeps the tab: %s', async (payload, kept, message) => {
+  let exit: ((value: { code: null | number; signal: null | string }) => void) | null = null
+  const start = vi.fn(async () => ({ id: `pty-${start.mock.calls.length}`, shell: 'bash' }))
+  nativeTerminalApi(start)
+  window.hermesDesktop!.terminal.onExit = vi.fn((_id: string, callback: typeof exit) => {
+    exit = callback
+
+    return () => {}
+  }) as never
+  const id = createTerminal('/work')
+  render(<Harness id={id} />)
+  await waitFor(() => expect(screen.getByText('open')).toBeTruthy())
+
+  act(() => exit!(payload))
+
+  expect($terminals.get().some(tab => tab.id === id)).toBe(kept)
+
+  if (message) {
+    expect(emulator.output).toContain(message)
+    expect(screen.getByText('closed')).toBeTruthy()
+    act(() => emulator.input('\r'))
+    await waitFor(() => expect(start).toHaveBeenCalledTimes(2))
   }
 })

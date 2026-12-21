@@ -17,6 +17,7 @@ export type { SessionQueryOptions };
 
 const mutateSessionHttp = createDashboardSessionMutations(fetchJSON);
 
+import type { CronJob, CronJobMutation } from "./api-cron";
 import type { AuxiliaryModelsResponse, ModelAssignmentResponse } from "./api-aux";
 import type { StatusResponse } from "./api-status";
 import type { ProfileCreateResponse, ProfilesResponse } from "./api-profiles";
@@ -1371,13 +1372,12 @@ export const api = {
   runDump: () => fetchJSON<ActionResponse>("/api/ops/dump", { method: "POST" }),
   runConfigMigrate: () =>
     fetchJSON<ActionResponse>("/api/ops/config-migrate", { method: "POST" }),
-  runDebugShare: (opts?: { redact?: boolean; lines?: number }) =>
+  runDebugShare: (opts?: { lines?: number }) =>
     fetchJSON<DebugShareResponse>("/api/ops/debug-share", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        consent: true, // sent only after the confirm dialog; the backend refuses its absence
-        redact: opts?.redact ?? true,
+        nous_consent: true, // sent only after the Nous-private confirm dialog; refused if absent
         lines: opts?.lines ?? 200,
       }),
     }),
@@ -1464,14 +1464,15 @@ export interface ActionResponse {
   update_command?: string;
 }
 
+// `hermes debug share --nous`: the bundle went privately to Nous storage; support finds it by
+// the staff-only view URL or, failing that, the reference id.
 export interface DebugShareResponse {
   ok: boolean;
-  // label -> paste URL, e.g. { Report: "https://paste.rs/abc", "agent.log": "..." }
-  urls: Record<string, string>;
-  // "label: error" strings for optional full-log uploads that failed.
-  failures: string[];
+  destination: "nous";
+  view_url: string | null;
+  upload_id: string | null;
+  expires_at: string | null;
   redacted: boolean;
-  auto_delete_seconds: number;
 }
 
 export interface SessionStoreStats {
@@ -2107,60 +2108,6 @@ export interface ModelsAnalyticsResponse {
     total_api_calls: number;
   };
   period_days: number;
-}
-
-export interface CronJobRepeat {
-  times: number | null;
-  completed?: number;
-}
-
-export interface CronJobMutation {
-  name?: string;
-  prompt?: string;
-  schedule?: string;
-  deliver?: string;
-  skills?: string[];
-  provider?: string | null;
-  model?: string | null;
-  base_url?: string | null;
-  script?: string | null;
-  no_agent?: boolean;
-  context_from?: string[] | null;
-  enabled_toolsets?: string[] | null;
-  workdir?: string | null;
-}
-
-export interface CronJob {
-  id: string;
-  profile?: string | null;
-  profile_name?: string | null;
-  hermes_home?: string | null;
-  is_default_profile?: boolean;
-  name?: string | null;
-  prompt?: string | null;
-  script?: string | null;
-  skills?: string[] | null;
-  schedule?: { kind?: string; expr?: string; run_at?: string; display?: string };
-  schedule_display?: string | null;
-  repeat?: CronJobRepeat | null;
-  enabled: boolean;
-  state?: string | null;
-  deliver?: string | null;
-  model?: string | null;
-  provider?: string | null;
-  base_url?: string | null;
-  no_agent?: boolean | null;
-  context_from?: string[] | string | null;
-  enabled_toolsets?: string[] | null;
-  workdir?: string | null;
-  last_run_at?: string | null;
-  next_run_at?: string | null;
-  /** Seconds since the job's profile ticker last iterated; null when it cannot be dated. */
-  scheduler_heartbeat_age_s?: number | null;
-  last_status?: string | null;
-  last_error?: string | null;
-  last_delivery_error?: string | null;
-  last_fire_error?: { at?: string | null; detail?: string | null } | null;
 }
 
 export interface CronDeliveryTarget {

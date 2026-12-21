@@ -1,11 +1,11 @@
 import type { Terminal } from '@xterm/xterm'
 import type { RefObject } from 'react'
 
-import type { HermesTerminalSession } from '@/global'
+import type { HermesTerminalExit, HermesTerminalSession } from '@/global'
 import { translateNow } from '@/i18n'
 import { hostHas } from '@/lib/host-capabilities'
 
-import { defaultTerminalGateway, runsOverSsh, terminalGatewayOf } from './terminal-gateway'
+import { defaultTerminalGateway, runsElsewhere, terminalGatewayOf } from './terminal-gateway'
 import { $terminals, adoptTerminalGateway, markTerminalPersistent, removeExitedTerminal } from './terminals'
 
 type TerminalApi = Window['hermesDesktop']['terminal']
@@ -24,7 +24,9 @@ const TERMINAL_EXIT_MESSAGES: Record<string, string> = {
 
 const TERMINAL_UNAVAILABLE_KEYS = {
   missing: 'rightSidebar.terminalGatewayRemovedBody',
-  'no-shell': 'rightSidebar.terminalGatewayNoShellBody'
+  'no-shell': 'rightSidebar.terminalGatewayNoShellBody',
+  'too-old': 'rightSidebar.terminalGatewayTooOldBody',
+  unresolved: 'rightSidebar.terminalGatewayUnresolvedBody'
 } as const
 
 // True once the page/app is tearing down (Cmd+Q, Alt+F4, window close, reload).
@@ -45,6 +47,10 @@ if (typeof window !== 'undefined') {
   window.addEventListener('pageshow', () => {
     appTearingDown = false
   })
+}
+
+function exitStatusLabel(exit: HermesTerminalExit): string {
+  return exit.code ? `exit code ${exit.code}` : `signal ${exit.signal}`
 }
 
 interface SessionAttemptOptions {
@@ -234,7 +240,15 @@ export function createSessionAttemptController(
               return
             }
 
-            // Only a current process exit removes the persisted tab.
+            // A shell that ended cleanly closes its tab; a failed or killed one keeps its
+            // scrollback (the error is usually the last thing it printed) and Enter starts a new shell.
+            if (exit.code || exit.signal) {
+              resumeOnly = false
+              armRetry(`\r\n${translateNow('rightSidebar.terminalExitedBody', exitStatusLabel(exit))}`)
+
+              return
+            }
+
             removeExitedTerminal(id)
           })
         )
@@ -297,8 +311,8 @@ export function createSessionAttemptController(
         } else if (signal === 'expired') {
           resumeOnly = false
           armRetry(TERMINAL_EXIT_MESSAGES.expired)
-        } else if (hostHas('retryTerminalSpawn') || runsOverSsh(gateway)) {
-          // A browser host or an SSH gateway can come back (host offline,
+        } else if (hostHas('retryTerminalSpawn') || runsElsewhere(gateway)) {
+          // A browser host or another machine can come back (host offline,
           // tunnel still connecting): Enter tries again.
           armRetry(`Terminal failed to start: ${message}. Press Enter to retry.`)
         } else {

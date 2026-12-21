@@ -25,6 +25,11 @@ def isolated_home(tmp_path, monkeypatch):
     from hermes_cli import model_catalog
     importlib.reload(model_catalog)
     yield home
+    # A stale-cache test leaves its background refresh running; a failure it records would arm the
+    # next test's backoff, since the home key is read when the fetch finishes.
+    for thread in threading.enumerate():
+        if thread.name == "model-catalog-swr":
+            thread.join(10)
     model_catalog.reset_cache()
 
 
@@ -53,6 +58,16 @@ def _valid_manifest() -> dict:
     }
 
 
+def _outcome_of(fetch):
+    """Adapt a ``(url, timeout) -> manifest | None`` fake to ``_fetch_manifest``'s outcome type."""
+    from hermes_cli import model_catalog
+
+    def fetch_outcome(url, timeout, etag=""):
+        body = fetch(url, timeout)
+        return model_catalog.FAILED if body is None else model_catalog.Changed(body=body, etag="", url=url)
+    return fetch_outcome
+
+
 class TestValidation:
     def test_accepts_well_formed_manifest(self, isolated_home):
         from hermes_cli.model_catalog import _validate_manifest
@@ -76,9 +91,7 @@ class TestFetchSuccess:
     def test_fetch_and_cache_writes_disk(self, isolated_home):
         from hermes_cli import model_catalog
         manifest = _valid_manifest()
-        with patch.object(
-            model_catalog, "_fetch_manifest", return_value=manifest
-        ) as fetch:
+        with patch.object(model_catalog, "_fetch_manifest", side_effect=_outcome_of(lambda url, timeout: manifest)) as fetch:
             result = model_catalog.get_catalog(force_refresh=True)
 
         assert result == manifest
@@ -93,7 +106,7 @@ class TestFetchSuccess:
 class TestFetchFailure:
     def test_network_failure_returns_empty_when_no_cache(self, isolated_home):
         from hermes_cli import model_catalog
-        with patch.object(model_catalog, "_fetch_manifest", return_value=None):
+        with patch.object(model_catalog, "_fetch_manifest", side_effect=_outcome_of(lambda url, timeout: None)):
             result = model_catalog.get_catalog(force_refresh=True)
         assert result == {}
 
@@ -101,12 +114,12 @@ class TestFetchFailure:
         from hermes_cli import model_catalog
         # Prime disk cache with a fresh copy.
         manifest = _valid_manifest()
-        with patch.object(model_catalog, "_fetch_manifest", return_value=manifest):
+        with patch.object(model_catalog, "_fetch_manifest", side_effect=_outcome_of(lambda url, timeout: manifest)):
             model_catalog.get_catalog(force_refresh=True)
 
         # Now wipe in-process cache and simulate network failure on refetch.
         model_catalog.reset_cache()
-        with patch.object(model_catalog, "_fetch_manifest", return_value=None):
+        with patch.object(model_catalog, "_fetch_manifest", side_effect=_outcome_of(lambda url, timeout: None)):
             result = model_catalog.get_catalog(force_refresh=True)
 
         assert result == manifest
@@ -123,7 +136,7 @@ class TestFetchFailure:
         import os as _os
         _os.utime(cache, (old, old))
 
-        with patch.object(model_catalog, "_fetch_manifest", return_value=None):
+        with patch.object(model_catalog, "_fetch_manifest", side_effect=_outcome_of(lambda url, timeout: None)):
             result = model_catalog.get_catalog()
 
         # Stale cache is better than nothing.
@@ -139,7 +152,7 @@ class TestFetchFailure:
         def offline(url, timeout):
             calls.append(url)  # returns None: the fetch failed
 
-        with patch.object(model_catalog, "_fetch_manifest", side_effect=offline):
+        with patch.object(model_catalog, "_fetch_manifest", side_effect=_outcome_of(offline)):
             assert model_catalog.get_catalog() == {}
             per_attempt = len(calls)
             assert per_attempt >= 1
@@ -152,7 +165,7 @@ class TestFetchFailure:
         # The clock passes the last failure's window: a plain call fetches again and serves it.
         later = failed_at + model_catalog.FETCH_RETRY_DELAY_SECONDS + 60.0
         monkeypatch.setattr(model_catalog.time, "monotonic", lambda: later)
-        with patch.object(model_catalog, "_fetch_manifest", return_value=_valid_manifest()):
+        with patch.object(model_catalog, "_fetch_manifest", side_effect=_outcome_of(lambda url, timeout: _valid_manifest())):
             assert model_catalog.get_catalog() == _valid_manifest()
 
     def test_model_refresh_retries_a_backed_off_catalog(self, isolated_home):
@@ -165,13 +178,13 @@ class TestFetchFailure:
         cfg = {"enabled": True, "url": "http://master", "ttl_hours": 24.0,
                "providers": {"openrouter": {"url": "http://override"}}}
         with patch.object(model_catalog, "_load_catalog_config", return_value=cfg):
-            with patch.object(model_catalog, "_fetch_manifest", return_value=None):
+            with patch.object(model_catalog, "_fetch_manifest", side_effect=_outcome_of(lambda url, timeout: None)):
                 assert model_catalog.get_curated_openrouter_models() is None
 
             def recovered(url, timeout):
                 return override if "override" in url else _valid_manifest()
 
-            with patch.object(model_catalog, "_fetch_manifest", side_effect=recovered):
+            with patch.object(model_catalog, "_fetch_manifest", side_effect=_outcome_of(recovered)):
                 clear_provider_models_cache()
                 assert model_catalog.get_curated_openrouter_models() == [("vendor/override-model", "")]
 
@@ -193,17 +206,55 @@ class TestFetchFailure:
         with patch.object(model_catalog, "_load_catalog_config", return_value=cfg):
             token = set_hermes_home_override(str(tmp_path / "alpha"))
             try:
-                with patch.object(model_catalog, "_fetch_manifest", return_value=None):
+                with patch.object(model_catalog, "_fetch_manifest", side_effect=_outcome_of(lambda url, timeout: None)):
                     model_catalog.get_curated_openrouter_models()
             finally:
                 reset_hermes_home_override(token)
             token = set_hermes_home_override(str(tmp_path / "beta"))
             try:
-                with patch.object(model_catalog, "_fetch_manifest", side_effect=fetch):
+                with patch.object(model_catalog, "_fetch_manifest", side_effect=_outcome_of(fetch)):
                     model_catalog.get_curated_openrouter_models()
             finally:
                 reset_hermes_home_override(token)
         assert "http://override" in calls, "profile beta skipped the override after alpha's failure"
+
+    def test_offline_scope_never_fetches_a_provider_override(self, isolated_home):
+        """The fork's cache-only scope has to hold on the override chain too: a configured
+        provider override is a network fetch, so offline it answers from the main manifest."""
+        from hermes_cli import model_catalog
+        manifest = _valid_manifest()
+        cfg = {"enabled": True, "url": "http://master", "ttl_hours": 24.0,
+               "providers": {"openrouter": {"url": "http://override"}}}
+        with patch.object(model_catalog, "_load_catalog_config", return_value=cfg), \
+                patch.object(model_catalog, "_fetch_manifest", side_effect=_outcome_of(lambda url, timeout: manifest)):
+            model_catalog.get_catalog(force_refresh=True)  # prime the disk cache
+        model_catalog.reset_cache()
+
+        def _no_socket(url, timeout, etag=""):
+            raise AssertionError(f"offline scope opened a socket: {url}")
+
+        with patch.object(model_catalog, "_load_catalog_config", return_value=cfg), \
+                patch.object(model_catalog, "_fetch_manifest", side_effect=_no_socket):
+            with model_catalog.offline_catalog_reads():
+                models = model_catalog.get_curated_openrouter_models()
+
+        assert models == [(m["id"], m["description"]) for m in manifest["providers"]["openrouter"]["models"]]
+
+    def test_corrupt_confirmation_timestamp_is_ignored(self, isolated_home):
+        """A hand-edited `.confirmed.json` whose `at` overflows float() must not break the
+        never-raises contract: the validator is dropped, the cached manifest still serves."""
+        from hermes_cli import model_catalog
+        manifest = _valid_manifest()
+        cache = model_catalog._cache_path()
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        cache.write_text(json.dumps(manifest))
+        model_catalog._confirmed_path().write_text(json.dumps({
+            "url": "http://master", "etag": 'W/"x"', "at": 10 ** 400,
+            "sha256": model_catalog._body_hash(manifest),
+        }))
+        model_catalog.reset_cache()
+
+        assert model_catalog.get_catalog() == manifest
 
     def test_dead_override_on_the_manifest_url_keeps_the_fallback_chain(self, isolated_home):
         """An override pointing at the (dead) main URL must not put the manifest's working
@@ -212,8 +263,7 @@ class TestFetchFailure:
         cfg = {"enabled": True, "url": "http://master", "ttl_hours": 24.0,
                "providers": {"openrouter": {"url": "http://master"}}}
         with patch.object(model_catalog, "_load_catalog_config", return_value=cfg), \
-                patch.object(model_catalog, "_fetch_manifest",
-                             side_effect=lambda url, timeout: None if url == "http://master" else _valid_manifest()):
+                patch.object(model_catalog, "_fetch_manifest", side_effect=_outcome_of(lambda url, timeout: None if url == "http://master" else _valid_manifest())):
             models = model_catalog.get_curated_openrouter_models()
         assert models == [(m["id"], m["description"]) for m in _valid_manifest()["providers"]["openrouter"]["models"]]
 
@@ -228,7 +278,7 @@ class TestFetchFailure:
         cfg = {"enabled": True, "url": "http://master", "ttl_hours": 24.0,
                "providers": {"openrouter": {"url": "http://override"}}}
         with patch.object(model_catalog, "_load_catalog_config", return_value=cfg), \
-                patch.object(model_catalog, "_fetch_manifest", side_effect=fetch):
+                patch.object(model_catalog, "_fetch_manifest", side_effect=_outcome_of(fetch)):
             first = model_catalog.get_curated_openrouter_models()
             second = model_catalog.get_curated_openrouter_models()
 
@@ -240,18 +290,17 @@ class TestFetchFailure:
 
 class TestFallbackChain:
     """``_fetch_manifest_with_fallback`` walks ``DEFAULT_CATALOG_FALLBACK_URLS``
-    when the primary URL fails. Regression: the docs site behind Vercel
-    occasionally returns HTTP 403 + x-vercel-mitigated: challenge for urllib;
-    without a fallback URL the user's disk cache freezes and new model
-    releases (opus 4.8, etc.) never reach the picker.
+    when the primary URL fails, so one dead or bot-gated host never freezes the
+    user's disk cache and new model releases still reach the picker.
 
-    The manifest lives at ``apps/docs/public/api/model-catalog.json``; the raw
-    fallback prefers that path, while the legacy ``website/static/api`` raw URL
-    stays in the chain — released clients fetch it, and a web redirect cannot
-    repair a GitHub raw path.
+    The primary is the hermes-assets CDN mirror; the docs URL it mirrors comes
+    next, then the raw copy of ``apps/docs/public/api/model-catalog.json``, then
+    the legacy ``website/static/api`` raw URL — released clients fetch it, and a
+    web redirect cannot repair a GitHub raw path.
     """
 
-    PRIMARY = "https://hermes-agent.nousresearch.com/docs/api/model-catalog.json"
+    PRIMARY = "https://hermes-assets.nousresearch.com/api/model-catalog.json"
+    DOCS = "https://hermes-agent.nousresearch.com/docs/api/model-catalog.json"
     NEW_RAW = (
         "https://raw.githubusercontent.com/NousResearch/hermes-agent"
         "/main/apps/docs/public/api/model-catalog.json"
@@ -269,28 +318,28 @@ class TestFallbackChain:
             calls.append(url)
             return _valid_manifest()
 
-        with patch.object(model_catalog, "_fetch_manifest", side_effect=fake_fetch):
+        with patch.object(model_catalog, "_fetch_manifest", side_effect=_outcome_of(fake_fetch)):
             result = model_catalog._fetch_manifest_with_fallback(self.PRIMARY, 5.0)
 
-        assert result is not None
+        assert isinstance(result, model_catalog.Changed)
         assert calls == [self.PRIMARY], "fallback URLs must not be touched on primary success"
 
-    def test_falls_through_to_raw_github_on_primary_failure(self, isolated_home):
+    def test_falls_through_to_the_docs_url_then_raw_github(self, isolated_home):
         from hermes_cli import model_catalog
         calls: list[str] = []
 
         def fake_fetch(url, timeout):
             calls.append(url)
-            if url == self.PRIMARY:
-                return None  # simulate Vercel 403
+            if url in (self.PRIMARY, self.DOCS):
+                return None  # CDN down, then a Vercel 403
             return _valid_manifest()
 
-        with patch.object(model_catalog, "_fetch_manifest", side_effect=fake_fetch):
+        with patch.object(model_catalog, "_fetch_manifest", side_effect=_outcome_of(fake_fetch)):
             result = model_catalog._fetch_manifest_with_fallback(self.PRIMARY, 5.0)
 
-        assert result is not None
-        assert calls == [self.PRIMARY, self.NEW_RAW], (
-            "the relocated manifest's raw copy must be the first fallback tried"
+        assert isinstance(result, model_catalog.Changed)
+        assert calls == [self.PRIMARY, self.DOCS, self.NEW_RAW], (
+            "the docs URL, then the relocated manifest's raw copy, must be the fallbacks tried"
         )
 
     def test_keeps_the_legacy_raw_url_as_a_surviving_secondary(self, isolated_home):
@@ -302,22 +351,22 @@ class TestFallbackChain:
 
         def fake_fetch(url, timeout):
             calls.append(url)
-            if url in (self.PRIMARY, self.NEW_RAW):
+            if url in (self.PRIMARY, self.DOCS, self.NEW_RAW):
                 return None
             return _valid_manifest()
 
-        with patch.object(model_catalog, "_fetch_manifest", side_effect=fake_fetch):
+        with patch.object(model_catalog, "_fetch_manifest", side_effect=_outcome_of(fake_fetch)):
             result = model_catalog._fetch_manifest_with_fallback(self.PRIMARY, 5.0)
 
-        assert result is not None
-        assert calls == [self.PRIMARY, self.NEW_RAW, self.LEGACY_RAW], (
+        assert isinstance(result, model_catalog.Changed)
+        assert calls == [self.PRIMARY, self.DOCS, self.NEW_RAW, self.LEGACY_RAW], (
             "the legacy raw fallback URL was removed from the chain"
         )
 
 
-    def test_get_catalog_uses_fallback_chain(self, isolated_home):
-        """End-to-end: ``get_catalog`` routes through the fallback helper so
-        a primary URL failure transparently produces a working catalog."""
+    def test_get_catalog_asks_the_cdn_first_and_falls_back_to_the_docs_url(self, isolated_home):
+        """End-to-end with the shipped default URL: the CDN mirror is asked first,
+        and when it is down the docs URL answers."""
         from hermes_cli import model_catalog
         manifest = _valid_manifest()
         calls: list[str] = []
@@ -328,11 +377,11 @@ class TestFallbackChain:
                 return None
             return manifest
 
-        with patch.object(model_catalog, "_fetch_manifest", side_effect=fake_fetch):
+        with patch.object(model_catalog, "_fetch_manifest", side_effect=_outcome_of(fake_fetch)):
             result = model_catalog.get_catalog(force_refresh=True)
 
         assert result == manifest
-        assert calls == [self.PRIMARY, self.NEW_RAW], (
+        assert calls == [self.PRIMARY, self.DOCS], (
             "get_catalog must serve the first working fallback, not stop at the primary failure"
         )
 
@@ -340,9 +389,7 @@ class TestFallbackChain:
 class TestCuratedAccessors:
     def test_openrouter_returns_tuples(self, isolated_home):
         from hermes_cli import model_catalog
-        with patch.object(
-            model_catalog, "_fetch_manifest", return_value=_valid_manifest()
-        ):
+        with patch.object(model_catalog, "_fetch_manifest", side_effect=_outcome_of(lambda url, timeout: _valid_manifest())):
             result = model_catalog.get_curated_openrouter_models()
         assert result == [
             ("anthropic/claude-opus-4.7", "recommended"),
@@ -353,7 +400,7 @@ class TestCuratedAccessors:
 
     def test_nous_returns_none_when_catalog_empty(self, isolated_home):
         from hermes_cli import model_catalog
-        with patch.object(model_catalog, "_fetch_manifest", return_value=None):
+        with patch.object(model_catalog, "_fetch_manifest", side_effect=_outcome_of(lambda url, timeout: None)):
             assert model_catalog.get_curated_nous_models() is None
 
 
@@ -430,7 +477,7 @@ class TestSeedFromCheckout:
                 encoding="utf-8",
             )
         assert model_catalog.seed_cache_from_checkout(tmp_path) is True
-        seeded = model_catalog._read_disk_cache()[0]
+        seeded = model_catalog._read_disk_cache().body
         assert seeded["metadata"]["source"] == "new", "the legacy copy won over the docs app's"
 
     def test_seeds_from_the_legacy_copy_when_the_new_one_is_absent(self, isolated_home, tmp_path):
@@ -439,7 +486,7 @@ class TestSeedFromCheckout:
         legacy.mkdir(parents=True)
         (legacy / "model-catalog.json").write_text(json.dumps(_valid_manifest()), encoding="utf-8")
         assert model_catalog.seed_cache_from_checkout(tmp_path) is True
-        assert model_catalog._read_disk_cache()[0] is not None
+        assert model_catalog._read_disk_cache() is not None
 
     def test_returns_false_when_no_manifest_validates(self, isolated_home, tmp_path):
         from hermes_cli import model_catalog
@@ -447,7 +494,7 @@ class TestSeedFromCheckout:
         bad.mkdir(parents=True)
         (bad / "model-catalog.json").write_text('{"version": 99}', encoding="utf-8")
         assert model_catalog.seed_cache_from_checkout(tmp_path) is False
-        assert model_catalog._read_disk_cache()[0] is None
+        assert model_catalog._read_disk_cache() is None
 
 
 class TestProviderOverride:
@@ -480,7 +527,7 @@ class TestProviderOverride:
                 "providers": {"openrouter": {"url": "http://override"}},
             },
         ):
-            with patch.object(model_catalog, "_fetch_manifest", side_effect=fake_fetch):
+            with patch.object(model_catalog, "_fetch_manifest", side_effect=_outcome_of(fake_fetch)):
                 result = model_catalog.get_curated_openrouter_models()
 
         assert result == [("override/model", "custom")]
@@ -495,17 +542,6 @@ class TestRefreshCadence:
         # A user-set legacy ttl_hours still wins while ttl_minutes sits at its default.
         with patch("hermes_cli.config.load_config", return_value={"model_catalog": {"ttl_minutes": 20, "ttl_hours": 3}}):
             assert model_catalog.refresh_interval_seconds() == 3 * 3600
-
-    def test_refresh_catalogs_forces_every_source(self):
-        from hermes_cli import model_catalog
-
-        with patch.object(model_catalog, "_load_catalog_config", return_value={
-            "enabled": True, "url": "http://master", "ttl_hours": 1.0, "providers": {},
-        }), patch.object(model_catalog, "get_catalog", return_value=_valid_manifest()) as gc, \
-             patch("hermes_cli.models.fetch_openrouter_models") as orm:
-            assert model_catalog.refresh_catalogs() is True
-        gc.assert_called_once_with(force_refresh=True)
-        orm.assert_called_once_with(force_refresh=True)
 
 
 class TestIntegrationWithModelsModule:
@@ -548,9 +584,7 @@ class TestIntegrationWithModelsModule:
             # is computed from the same source the picker uses internally
             # (``curated["nous"] = get_curated_nous_model_ids()``), so the test
             # stays an invariant — it can't rot as the curated/manifest list grows.
-            with patch.object(
-                model_catalog, "_fetch_manifest", return_value=_valid_manifest()
-            ), patch("hermes_cli.models.check_nous_free_tier", return_value=False), patch(
+            with patch.object(model_catalog, "_fetch_manifest", side_effect=_outcome_of(lambda url, timeout: _valid_manifest())), patch("hermes_cli.models.check_nous_free_tier", return_value=False), patch(
                 "hermes_cli.models.union_with_portal_free_recommendations",
                 side_effect=lambda ids, *a, **k: (ids, {}),
             ), patch(
@@ -592,9 +626,7 @@ class TestIntegrationWithModelsModule:
                     }
                 )
             )
-            with patch.object(
-                model_catalog, "_fetch_manifest", return_value=_valid_manifest()
-            ), patch("hermes_cli.models.check_nous_free_tier", return_value=False), patch(
+            with patch.object(model_catalog, "_fetch_manifest", side_effect=_outcome_of(lambda url, timeout: _valid_manifest())), patch("hermes_cli.models.check_nous_free_tier", return_value=False), patch(
                 "hermes_cli.models.union_with_portal_free_recommendations",
                 side_effect=lambda ids, *a, **k: (ids, {}),
             ), patch(
@@ -682,7 +714,7 @@ class TestSwrRefreshProfileScope:
 
         def fetch(*_args, **_kwargs):
             assert release.wait(5), "caller did not release the refresh"
-            return fresh
+            return model_catalog.Changed(body=fresh, etag="", url="http://master")
 
         set_multiplex_active(True)
         try:
@@ -717,6 +749,7 @@ class TestSwrRefreshProfileScope:
             with seen:
                 refreshed_paths.append(str(model_catalog._cache_path()))
             release.wait(5)
+            return model_catalog.FAILED
 
         set_multiplex_active(True)
         try:

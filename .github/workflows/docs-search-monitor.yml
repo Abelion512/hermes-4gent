@@ -5,9 +5,8 @@ name: Docs Search Monitor
 # Algolia search key, then Vercel access controls), because nothing ever
 # exercised the deployed site.
 #
-# apps/docs/scripts/check-live-search.mjs reads the deployed search-config.json,
-# queries Algolia with the site's Origin, opens the
-# top results, then types into the real search modal in headless Chromium.
+# The public URL serves the pinned Pages site until traffic switches to
+# Fumadocs. Test the deployed index and both languages on either site.
 #
 # Runs every 6 hours and after every Deploy Site run. This workflow holds no
 # notification secrets: a failing probe turns the run red and records each
@@ -18,7 +17,7 @@ on:
   schedule:
     - cron: '17 */6 * * *'
   workflow_run:
-    workflows: ['Deploy Site']
+    workflows: ['Deploy Site', 'Deploy Docs (Vercel)']
     types: [completed]
   workflow_dispatch:
 
@@ -32,17 +31,17 @@ concurrency:
 jobs:
   probe:
     if: github.repository == 'NousResearch/hermes-agent'
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           sparse-checkout: |
             apps/docs/scripts
             apps/docs/src/lib
           persist-credentials: false
 
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # 7.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # 7.2.0
         with:
           node-version: 24.11.1
 
@@ -51,7 +50,7 @@ jobs:
           npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright@1.62.1
           npx --prefix "$RUNNER_TEMP/pw" playwright install --with-deps chromium-headless-shell
 
-      - name: Probe live docs search
+      - name: Check the deployed Algolia index, search page and dialog
         timeout-minutes: 9
         env:
           PLAYWRIGHT_DIR: ${{ runner.temp }}/pw

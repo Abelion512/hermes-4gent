@@ -39,6 +39,11 @@ def _terminal_key(admission_id: str) -> tuple[str, str]:
     return ("terminal_admission", "" + admission_id)
 
 
+def _wait_key(admission_id: str) -> tuple[str, str]:
+    """Meta key of a claim's recorded wait (``record_wait``)."""
+    return ("admission_wait", admission_id)
+
+
 def _result_key(admission_id: str) -> tuple[str, str]:
     """Meta key of a settlement's stored result."""
     return ("admission_result", admission_id)
@@ -105,9 +110,18 @@ def record(row: Mapping[str, Any]) -> AdmissionRecord:
     )
 
 
-def claimed(row: Mapping[str, Any], mark: int, queued_owner_epoch: Any) -> ClaimedAdmission:
+def claimed(row: Mapping[str, Any], mark: int, queued_owner_epoch: Any, batch: tuple[ClaimedAdmission, ...] = ()) -> ClaimedAdmission:
     base = record(row)
-    return ClaimedAdmission(**{f.name: getattr(base, f.name) for f in fields(AdmissionRecord)}, transcript_mark=mark, queued_owner_epoch=queued_owner_epoch)
+    return ClaimedAdmission(**{f.name: getattr(base, f.name) for f in fields(AdmissionRecord)}, transcript_mark=mark, queued_owner_epoch=queued_owner_epoch,
+                            batch=batch)
+
+
+def execution_rows(authority: Mapping[str, Any], row: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Every live member of ``row``'s execution in FIFO order: the started or unknown rows on its target at its ``(owner_epoch, generation)``."""
+    if row.get("generation") is None:
+        return [row]  # type: ignore[list-item]
+    return [other for other in rows_by_seq(authority) if other["target_session_id"] == row["target_session_id"] and other["status"] in ("started", "unknown")
+            and other.get("owner_epoch") == row.get("owner_epoch") and other["generation"] == row["generation"]] or [row]  # type: ignore[list-item]
 
 
 def admission(authority: Mapping[str, Any], admission_id: Any) -> dict[str, Any]:
@@ -133,6 +147,23 @@ def require_session(tables: Mapping[str, Any], session_id: Any) -> dict[str, Any
     if row is None:
         raise AuthorityRefusal("not_found")
     return row
+
+
+def current_claim(authority: Mapping[str, Any], tables: Mapping[str, Any], epoch: int, admission_id: Any, generation: Any) -> dict[str, Any]:
+    """The admission row while ``(epoch, generation)`` is its live claim (``settle``'s fence), else a stale-generation refusal."""
+    row = admission(authority, admission_id)
+    target = row["target_session_id"]
+    require_session(tables, target)
+    if (row["status"] != "started" or row["owner_epoch"] != epoch or type(generation) is not int or row["generation"] != generation
+            or session_runtime(authority, target)["generation"] != generation):
+        raise stale("admission", admission_id)
+    return row
+
+
+def drop_wait(authority: dict[str, Any], *admission_ids: str) -> None:
+    """Drop each admission's recorded wait (``record_wait``), if any."""
+    for admission_id in admission_ids:
+        authority["meta"].pop(_wait_key(admission_id), None)
 
 
 def rows_by_seq(authority: Mapping[str, Any]) -> list[dict[str, Any]]:

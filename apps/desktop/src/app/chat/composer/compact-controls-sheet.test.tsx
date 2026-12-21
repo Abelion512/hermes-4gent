@@ -4,6 +4,7 @@ import { useRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { $widthClass } from '@/app/redesign/breakpoints'
+import { PaneVisibleContext } from '@/components/pane-shell/pane-visibility'
 import { DropdownMenuItem } from '@/components/ui/dropdown-menu'
 import { $approvalModes } from '@/store/approval-mode'
 import { $repoStatusByCwd } from '@/store/coding-status'
@@ -16,7 +17,7 @@ import { requestModelMenuToggle } from './focus'
 import { RICH_INPUT_SLOT } from './rich-editor'
 import type { ChatBarState } from './types'
 
-const setApprovalModeForProfile = vi.hoisted(() => vi.fn(async () => {}))
+const setApprovalModeForOwner = vi.hoisted(() => vi.fn(async () => {}))
 const setActiveProject = vi.hoisted(() => vi.fn(async () => {}))
 const toggleReview = vi.hoisted(() => vi.fn())
 
@@ -25,7 +26,7 @@ vi.mock('@/store/approval-mode', async importOriginal => {
 
   return {
     ...actual,
-    setApprovalModeForProfile
+    setApprovalModeForOwner
   }
 })
 
@@ -55,6 +56,40 @@ vi.mock('@/store/projects', async importOriginal => {
   }
 })
 
+// The status probe is the only writer that can overwrite the seeded
+// $repoStatusByCwd fixture: mount-time registration schedules a refresh, and
+// with no desktop bridge in jsdom that refresh wipes every seeded entry
+// (the Git section unmounts mid-test). Probe with the seeded status instead.
+const seededRepoStatus = vi.hoisted(() => ({
+  repoStatus: {
+    added: 12,
+    ahead: 0,
+    behind: 0,
+    branch: 'bb/hitbox',
+    changed: 1,
+    conflicted: 0,
+    defaultBranch: 'main',
+    detached: false,
+    files: [],
+    removed: 3,
+    staged: 0,
+    unstaged: 1,
+    untracked: 0
+  }
+}))
+
+vi.mock('@/lib/desktop-git', async importOriginal => {
+  const actual = await importOriginal<Record<string, unknown>>()
+
+  return {
+    ...actual,
+    desktopGit: () => ({
+      repoStatus: async () => seededRepoStatus.repoStatus,
+      worktreeList: async () => []
+    })
+  }
+})
+
 function sampleModel(): ChatBarState['model'] {
   return {
     canSwitch: true,
@@ -69,6 +104,34 @@ function sampleModel(): ChatBarState['model'] {
 }
 
 function Harness({
+  compactControls,
+  cwd,
+  model,
+  onChangeCwd,
+  profile,
+  visible = true
+}: {
+  compactControls: boolean
+  cwd?: string
+  model?: ChatBarState['model']
+  onChangeCwd?: (cwd: string, sessionId?: string) => Promise<void>
+  profile?: string
+  visible?: boolean
+}) {
+  return (
+    <PaneVisibleContext.Provider value={visible}>
+      <HarnessBody
+        compactControls={compactControls}
+        cwd={cwd}
+        model={model}
+        onChangeCwd={onChangeCwd}
+        profile={profile}
+      />
+    </PaneVisibleContext.Provider>
+  )
+}
+
+function HarnessBody({
   compactControls,
   cwd = '/home/user/hermes-desktop',
   model = sampleModel(),
@@ -135,12 +198,12 @@ function seedRepoStatus() {
 
 describe('ComposerCompactControlsSheet (HADESK-369)', () => {
   beforeEach(() => {
-    setApprovalModeForProfile.mockClear()
+    setApprovalModeForOwner.mockClear()
     setActiveProject.mockClear()
     $widthClass.set('compact')
     $currentCwd.set('/home/user/hermes-desktop')
     $gatewayState.set('open')
-    $approvalModes.set({ default: 'smart' })
+    $approvalModes.set({ 'local::default': 'smart' })
     $projectTree.set([
       {
         id: 'proj-1',
@@ -183,7 +246,7 @@ describe('ComposerCompactControlsSheet (HADESK-369)', () => {
   })
 
   it('folds the 4 pills into a slim summary trigger and surfaces non-default approval mode clearly', () => {
-    $approvalModes.set({ default: 'off' })
+    $approvalModes.set({ 'local::default': 'off' })
     render(<Harness compactControls />)
 
     expect(screen.queryByTestId('composer-project-pill')).toBeNull()
@@ -215,7 +278,7 @@ describe('ComposerCompactControlsSheet (HADESK-369)', () => {
 
   it('opens the bottom sheet and lets nested dropdown menus change settings without closing the sheet', async () => {
     const onChangeCwd = vi.fn(async () => {})
-    $approvalModes.set({ ops: 'manual' })
+    $approvalModes.set({ 'local::ops': 'manual' })
     render(<Harness compactControls onChangeCwd={onChangeCwd} profile="ops" />)
 
     fireEvent.click(screen.getByTestId('composer-compact-controls-trigger'))
@@ -226,7 +289,7 @@ describe('ComposerCompactControlsSheet (HADESK-369)', () => {
     const approvalTrigger = screen.getByTestId('composer-approval-pill')
     fireEvent.pointerDown(approvalTrigger, { button: 0, ctrlKey: false })
     fireEvent.click(await screen.findByRole('menuitemradio', { name: /Smart/i }))
-    await waitFor(() => expect(setApprovalModeForProfile).toHaveBeenCalledWith(expect.any(Function), 'ops', 'smart'))
+    await waitFor(() => expect(setApprovalModeForOwner).toHaveBeenCalledWith(expect.any(Function), { connectionId: null, profile: 'ops' }, 'smart'))
     expect(screen.getByRole('dialog', { name: 'Session controls' })).toBeTruthy()
 
     // Nested Project dropdown also stays interactive inside the sheet.
@@ -296,6 +359,22 @@ describe('ComposerCompactControlsSheet (HADESK-369)', () => {
 
     act(() => $widthClass.set('compact'))
     expect(screen.getByTestId('composer-compact-controls-trigger')).toBeTruthy()
+    expect(screen.queryByRole('dialog', { name: 'Session controls' })).toBeNull()
+  })
+
+  it('closes the sheet when its keep-alive pane hides and does not reopen from the hidden trigger', async () => {
+    const { rerender } = render(<Harness compactControls />)
+
+    fireEvent.click(screen.getByTestId('composer-compact-controls-trigger'))
+    await screen.findByRole('dialog', { name: 'Session controls' })
+
+    rerender(<Harness compactControls visible={false} />)
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Session controls' })).toBeNull())
+
+    // The control is still mounted in the keep-alive pane; its open state,
+    // though, is gated on visibility, so a press cannot summon the sheet over
+    // the tab that actually came forward.
+    fireEvent.click(screen.getByTestId('composer-compact-controls-trigger'))
     expect(screen.queryByRole('dialog', { name: 'Session controls' })).toBeNull()
   })
 
@@ -376,7 +455,7 @@ describe('ComposerCompactControlsSheet (HADESK-369)', () => {
     fireEvent.pointerDown(within(sheet).getByRole('button', { name: 'New branch' }), { button: 0, ctrlKey: false })
     fireEvent.click(await screen.findByRole('menuitem', { name: 'New branch from bb/hitbox' }))
 
-    expect($worktreeDialog.get()).toMatchObject({ base: 'bb/hitbox', repoPath: '/home/user/hermes-desktop' })
+    await waitFor(() => expect($worktreeDialog.get()).toMatchObject({ base: 'bb/hitbox', repoPath: '/home/user/hermes-desktop' }))
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Session controls' })).toBeNull())
   })
 })

@@ -41,6 +41,7 @@ data/
 # — same reason: the bare `data/` pattern above would otherwise swallow it.
 !apps/desktop/src/app/capabilities/connectors/data/
 .pytest_cache/
+.hypothesis/
 test_durations.json
 .pytest-cache/
 tmp/
@@ -70,6 +71,7 @@ node_modules
 **/npm-shrinkwrap.json
 !/apps/docs/package-lock.json
 !/scripts/whatsapp-bridge/package-lock.json
+/scripts/whatsapp-bridge/.hermes-npm-install.lock
 !/plugins/platforms/photon/sidecar/package-lock.json
 browser-use/
 agent-browser/
@@ -135,6 +137,8 @@ apps/desktop/release/
 # stage-and-swap Desktop rebuild output (#86443); removed after the swap, but
 # a killed build must not leave the checkout dirty
 apps/desktop/.staging-*/
+# a verified rebuild parked until the running Desktop quits (main_desktop_pending)
+apps/desktop/.pending-release/
 *.tsbuildinfo
 
 # Web UI assets — synced from @nous-research/ui at build time via

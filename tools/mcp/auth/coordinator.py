@@ -22,7 +22,7 @@ import anyio
 
 from tools.mcp.auth import flows as _auth_flows
 from tools.mcp.auth import storage as _auth_storage
-from tools.mcp.auth.flows import OAuthNonInteractiveError, _is_interactive, force_interactive_oauth
+from tools.mcp.auth.flows import OAuthNonInteractiveError, _is_interactive, force_interactive_oauth, release_refresh_fence
 from tools.mcp.auth.storage import HermesTokenStorage, _get_token_dir, _model_json, _safe_filename, _write_json, remove_oauth_tokens
 from tools.mcp.models import _sanitize_error
 
@@ -417,7 +417,7 @@ def enforce_refresh_token_issuer(context: Any) -> None:
 def prepare_oauth_config(server_name: str, server_url: str, oauth_config: dict | None) -> tuple[dict, HermesTokenStorage]:
     cfg = dict(oauth_config or {})
     _auth_flows.apply_oauth_provider_defaults(cfg, server_name=server_name, server_url=server_url)
-    return cfg, _auth_flows.HermesTokenStorage(server_name)
+    return cfg, _auth_flows.HermesTokenStorage(server_name, server_url=server_url)
 
 
 def build_provider_kwargs(cfg: dict, storage: HermesTokenStorage, *, ssh_proxy_hint: bool) -> dict[str, Any]:
@@ -661,7 +661,6 @@ class HermesMCPOAuthProvider(_SDKOAuthClientProvider):
         grants = getattr(info, "grant_types", None) or []
         if (getattr(self, "_hermes_oauth_flow", "browser") == "device"
                 or ("urn:ietf:params:oauth:grant-type:device_code" in grants and "authorization_code" not in grants)):
-            from tools.mcp.auth.flows import OAuthNonInteractiveError
             raise OAuthNonInteractiveError(
                 "MCP device authorization requires `hermes mcp login <server> --flow device`; "
                 "background reconnects cannot start a device login")
@@ -962,8 +961,6 @@ class HermesMCPOAuthProvider(_SDKOAuthClientProvider):
 
     async def _hermes_release_refresh_fence(self) -> None:
         """Release the fence if held. Idempotent and never raises."""
-        from tools.mcp.auth.flows import release_refresh_fence
-
         fd, self._hermes_fence = self._hermes_fence, None
         if fd is not None:
             release_refresh_fence(fd)

@@ -502,7 +502,7 @@ class TestSkillMutationLock:
         calls = 0
         results = []
 
-        from tools.fuzzy_match import fuzzy_find_and_replace as real_replace
+        from tools.builtin.files.fuzzy import fuzzy_find_and_replace as real_replace
 
         def delayed_replace(*args, **kwargs):
             nonlocal calls
@@ -522,7 +522,7 @@ class TestSkillMutationLock:
 
         with _skill_dir(tmp_path):
             _create_skill("my-skill", VALID_SKILL_CONTENT)
-            with patch("tools.fuzzy_match.fuzzy_find_and_replace", side_effect=delayed_replace):
+            with patch("tools.builtin.files.fuzzy.fuzzy_find_and_replace", side_effect=delayed_replace):
                 first = threading.Thread(target=run_patch, args=("# Test Skill", "# Test Skill Updated"))
                 second = threading.Thread(target=run_patch, args=("Step 1:", "Step 1 Updated:"))
                 first.start()
@@ -1376,6 +1376,44 @@ class TestCuratorConsolidationDeleteGuard:
             ))
             assert allowed["success"] is True, allowed
 
+        _reset_background_review_read_marks()
+
+    _OLD, _NEW = "Step 1: Do the thing.", "Step 1: Do the thing safely."
+    _FIX = dict(action="patch", old_string=_OLD, new_string=_NEW)
+
+    def _rolled_back_batch(self, skills_root):
+        """View the skill, then a batch whose first patch lands and second fails: files revert."""
+        from tools.skills_tool import skill_view
+        assert json.loads(skill_view("reviewed"))["success"] is True
+        before = (skills_root / "reviewed" / "SKILL.md").read_bytes()
+        failed = json.loads(skill_manage(action="", name="reviewed", operations=[
+            self._FIX, dict(action="patch", old_string="not in the file", new_string="x")]))
+        assert failed["success"] is False and failed["failed_index"] == 1, failed
+        assert (skills_root / "reviewed" / "SKILL.md").read_bytes() == before
+
+    def test_background_review_retries_an_edit_its_rolled_back_batch_undid(self, tmp_path, monkeypatch):
+        """The undone write must not stay recorded as the version the review read (#171213)."""
+        from tools.skill_manager_guards import _reset_background_review_read_marks
+
+        _reset_background_review_read_marks()
+        with _curator_pass(tmp_path, monkeypatch=monkeypatch) as skills_root:
+            _create_curator_skill("reviewed", _skill_content("reviewed"))
+            self._rolled_back_batch(skills_root)
+            retried = json.loads(skill_manage("patch", "reviewed", old_string=self._OLD, new_string=self._NEW))
+            assert retried["success"] is True, retried
+        _reset_background_review_read_marks()
+
+    def test_background_review_rollback_keeps_refusing_another_sessions_edit(self, tmp_path, monkeypatch):
+        from tools.skill_manager_guards import _reset_background_review_read_marks
+
+        _reset_background_review_read_marks()
+        with _curator_pass(tmp_path, monkeypatch=monkeypatch) as skills_root:
+            _create_curator_skill("reviewed", _skill_content("reviewed"))
+            self._rolled_back_batch(skills_root)
+            md = skills_root / "reviewed" / "SKILL.md"
+            md.write_text(md.read_text() + "\nUser note.\n")  # another session edits after the rollback
+            refused = json.loads(skill_manage("patch", "reviewed", old_string=self._OLD, new_string=self._NEW))
+            assert refused["success"] is False and refused.get("_stale_since_read") is True, refused
         _reset_background_review_read_marks()
 
 

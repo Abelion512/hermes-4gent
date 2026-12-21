@@ -195,8 +195,9 @@ def _prompt_aux_reasoning_effort(task: str, current: str) -> Optional[str]:
     effort; wording from #105431 by @fangliquanflq) and "Provider default" for aux tasks."""
     from hermes_constants import VALID_REASONING_EFFORTS
     label = "Inherit parent" if task == _DELEGATION_TASK_KEY else "Provider default"
+    # No route here to vouch for GPT-6.3 Astra's ``persistent``: it is offered with a model pick only.
     return _prompt_reasoning_effort_selection(
-        list(VALID_REASONING_EFFORTS), current_effort=current, default_label=label)
+        [lv for lv in VALID_REASONING_EFFORTS if lv != "persistent"], current_effort=current, default_label=label)
 
 
 def _reset_aux_to_auto() -> int:
@@ -475,8 +476,19 @@ def _prompt_custom_api_mode_selection(base_url: str, current_api_mode: str = "")
 
 def _auto_provider_name(base_url: str) -> str:
     """Display name from a custom endpoint URL, e.g. "Local (localhost:11434)" or
-    "RunPod (xyz.runpod.io)" — the default offered during custom endpoint setup."""
+    "RunPod (xyz.runpod.io)" — the default offered during custom endpoint setup.
+
+    A local gateway that names itself is named after itself ("9Router (localhost:20128)")
+    because the port cannot tell 9Router from OmniRoute, which both ship 20128. Only
+    loopback/LAN endpoints are asked; anything unrecognised keeps the neutral label.
+    """
     import re
+
+    from hermes_cli.gateway_identity import gateway_label
+
+    label = gateway_label(base_url)
+    if label:
+        return label
     name = re.sub(r"/v1/?$", "", _short_url(base_url)).split("/")[0]
     if "localhost" in name or "127.0.0.1" in name:
         return f"Local ({name})"
@@ -610,7 +622,7 @@ def _prompt_reasoning_effort_selection(efforts, current_effort="", *, default_la
     """Prompt for a reasoning effort. Returns a level, 'none', "" (only with *default_label*: the
     "use the provider default" row), or None to keep current."""
     deduped = list(dict.fromkeys(str(effort).strip().lower() for effort in efforts if str(effort).strip()))
-    canonical_order = ("minimal", "low", "medium", "high", "xhigh", "max", "ultra")
+    canonical_order = ("minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent")
     ordered = [effort for effort in canonical_order if effort in deduped]
     ordered.extend(effort for effort in deduped if effort not in canonical_order)
     if not ordered:
@@ -715,7 +727,8 @@ def _main_model_reasoning_efforts(model: str, provider: str) -> Optional[list[st
         meta = None
     if meta is not None and meta.supports_reasoning is False:
         return None
-    return list(VALID_REASONING_EFFORTS)
+    from hermes_cli.reasoning_persistent import filter_persistent
+    return list(filter_persistent(VALID_REASONING_EFFORTS, provider, model))
 
 
 def _prompt_api_key(pconfig, existing_key: str, provider_id: str = "", existing_source: str = "") -> tuple:
@@ -754,7 +767,7 @@ def _prompt_api_key(pconfig, existing_key: str, provider_id: str = "", existing_
     # Already configured — offer K / R / C
     from hermes_cli.env_loader import format_secret_source_suffix
     source_suffix = format_secret_source_suffix(key_env) if key_env else ""
-    print(f"  {pconfig.name} API key: {existing_key[:8]}... ✓{source_suffix}")
+    print(f"  {pconfig.name} API key: configured ✓{source_suffix}")
     if not key_env:
         # Nothing we can rewrite; just acknowledge and move on.
         print()

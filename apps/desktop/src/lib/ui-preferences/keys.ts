@@ -8,7 +8,8 @@
  *
  * Deliberately NOT here (they stay in this browser/window):
  * - credentials, grants and connection config: gateway registry, custom model
- *   endpoints, plugin decisions and preview-script grants, embed permissions;
+ *   endpoints, INSTALLED-plugin decisions (disk/runtime code is a grant) and
+ *   preview-script grants, embed permissions;
  * - per-window or per-device runtime state: layout tree, open tiles and tabs,
  *   last route/session, scroll, zoom, pet and popout geometry, keep-awake;
  * - drafts, queues, journals and caches: composer queue, in-flight turns,
@@ -25,12 +26,18 @@ const SHARED_KEYS: ReadonlySet<string> = new Set([
   'hermes-desktop-profile-modes-v1',
   'hermes-desktop-user-themes-v1',
   'hermes.desktop.backdrop.v1',
+  // BUNDLED plugin switches: app code shipped in both renderers, so the desktop app and every
+  // browser opening this machine's Webapp render the same plugin pages/rail (#166985). Installed
+  // plugins stay per-origin — see the exclusion note above.
+  'hermes.desktop.bundledPluginDecisions.v1',
   'hermes.desktop.chat-text-scale.v1',
+  'hermes.desktop.edgeHoverReveal.v1',
   'hermes.desktop.interfaceMode.v1',
   'hermes.desktop.portalAccent.v1',
   'hermes.desktop.portalArtwork.v1',
   'hermes.desktop.portalDensity.v1',
   'hermes.desktop.portalReadingWidth.v1',
+  'hermes.desktop.portalSidebarStyle.v1',
   'hermes.desktop.textDirection',
   'hermes.desktop.translucency.v2',
   'hermes.desktop.user-bubble-transparency.v1',
@@ -65,6 +72,7 @@ const SHARED_KEYS: ReadonlySet<string> = new Set([
   // Shell, panes and behaviour.
   'hermes.desktop.alwaysExternalLinks.v1',
   'hermes.desktop.capabilities.catalogCardView',
+  'hermes.desktop.composerAutopredict.v1',
   'hermes.desktop.composerPopout.enabled',
   'hermes.desktop.composerPopout.gesturesEnabled',
   'hermes.desktop.files.showIgnored',
@@ -86,6 +94,7 @@ const SHARED_KEYS: ReadonlySet<string> = new Set([
   // Sound and media.
   'hermes.desktop.autoSpeakReplies',
   'hermes.desktop.completionSoundVariantId',
+  'hermes.desktop.completionSoundVolume',
   'hermes.desktop.hapticsMuted',
   'hermes.desktop.videoPlaybackSpeed',
   // Model picker.

@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
 from agent.i18n import t
-from gateway.config import Platform
+from gateway.config import PLATFORMS_WITHOUT_MESSAGING_INGRESS, Platform
 from gateway.restart import (
     DEFAULT_GATEWAY_CRON_DRAIN_TIMEOUT, GATEWAY_SERVICE_RESTART_EXIT_CODE,
     effective_stop_drain_timeout, effective_stop_watchdog_delay, resolve_cron_drain_budget
@@ -197,6 +197,9 @@ class GatewayShutdownMixin(GatewaySessionEndMixin, GatewayHomeShutdownNoticeMixi
         started_at: Optional[float] = None
         active_agents: dict = dataclasses.field(default_factory=dict)
         timed_out: bool = False
+        # Turns still running when the drain timed out, ``{key: (session_id, turn_token)}``: the only
+        # ones a restart counts as stuck. Taken before the interrupt, while each marker is still held.
+        stuck_strikes: dict = dataclasses.field(default_factory=dict)
         drain_elapsed: float = 0.0
         # API-server runs still live when the adapters were released; the adapter map is empty by the
         # time the SessionDB close gate runs, so the count has to be taken before ``adapters.clear()``.
@@ -399,7 +402,7 @@ class GatewayShutdownMixin(GatewaySessionEndMixin, GatewayHomeShutdownNoticeMixi
         )
 
     def _scale_to_zero_active_messaging_platforms(self) -> list:
-        """Return every enabled or live messaging platform across served profiles.
+        """Return enabled or live messaging ingress platforms across served profiles.
 
         ``self.config`` belongs to the launch profile, while ``_profile_adapters`` holds
         live adapters for multiplexed secondary profiles. A direct secondary connection
@@ -411,11 +414,10 @@ class GatewayShutdownMixin(GatewaySessionEndMixin, GatewayHomeShutdownNoticeMixi
         config.platforms is pre-seeded with disabled placeholders, and the api_server is
         force-enabled on every hosted container (counting it silently disarmed the feature).
         """
-        non_messaging = {Platform.LOCAL, Platform.API_SERVER, Platform.WEBHOOK}
         active = []
 
         def add_platform(platform: Platform) -> None:
-            if platform not in non_messaging and platform not in active:
+            if platform.value not in PLATFORMS_WITHOUT_MESSAGING_INGRESS and platform not in active:
                 active.append(platform)
 
         try:
@@ -453,8 +455,7 @@ class GatewayShutdownMixin(GatewaySessionEndMixin, GatewayHomeShutdownNoticeMixi
         return should_arm(
             enabled=scale_to_zero_enabled(),
             relay_only_or_absent=messaging_is_relay_only_or_absent(self._scale_to_zero_active_messaging_platforms()),
-            wake_url=self._relay_wake_url_or_none(),
-        )
+            wake_url=self._relay_wake_url_or_none())
 
     def _log_scale_to_zero_not_armed_reason(self) -> None:
         """One INFO line on why the idle watcher did NOT arm — only for an OPTED-IN instance."""
@@ -473,32 +474,9 @@ class GatewayShutdownMixin(GatewaySessionEndMixin, GatewayHomeShutdownNoticeMixi
             logger.debug("scale-to-zero: not-armed reason logging failed", exc_info=True)
 
     def _scale_to_zero_is_idle(self) -> bool:
-        from gateway.scale_to_zero import is_idle
-        # FULL work aggregate with fail-AWAKE reads: the drain counters swallow errors to 0, which a
-        # suspend predicate would read as idle, so an unreadable source counts as work here.
+        from gateway.scale_to_zero import gateway_is_idle
 
-        def _read_or_awake(label: str, fn: Callable[[], Any], busy_sentinel: Any) -> Any:
-            try:
-                return fn()
-            except Exception:
-                logger.debug("scale-to-zero: %s unreadable — staying awake", label, exc_info=True)
-                return busy_sentinel
-
-        cron_count = _read_or_awake("cron work count", self._running_cron_job_count, 1)
-        api_count = _read_or_awake("api work count", lambda: self._api_server_hook("active_agent_work_count"), 1)
-        # An attached dashboard/desktop/TUI client (heartbeat mtime) is inbound activity — folded into
-        # the inbound clock, not a conjunct, so a lingering marker cannot pin the box.
-        last_inbound = self._last_inbound_at
-        from gateway.scale_to_zero import dashboard_client_last_seen
-        seen = _read_or_awake("dashboard heartbeat", dashboard_client_last_seen, time.time())
-        if seen is not None and seen > last_inbound:
-            last_inbound = seen
-        return is_idle(
-            active_work_count=self._running_agent_count() + cron_count + api_count,
-            seconds_since_last_inbound=time.time() - last_inbound,
-            idle_timeout_seconds=self._scale_to_zero_idle_timeout_seconds(),
-            has_live_background_work=self._scale_to_zero_has_live_background_work(),
-        )
+        return gateway_is_idle(self)
 
     def _scale_to_zero_note_real_inbound(self) -> None:
         """Stamp real inbound and flip status back to running after a dormant wake.
@@ -903,7 +881,7 @@ class GatewayShutdownMixin(GatewaySessionEndMixin, GatewayHomeShutdownNoticeMixi
         # manager during the drain, the durable marker is already written so the next gateway boot can
         # recover in-flight sessions (#27856).
         for _sk, _agent in list(self._running_agents.items()):
-            if _agent is _AGENT_PENDING_SENTINEL:
+            if _agent is _AGENT_PENDING_SENTINEL or self._restart_resume_skipped(_sk):  # ty: ignore[missing-attribute]  # GatewayRunner mixin
                 continue
             with _log_suppressed(logging.DEBUG, "%s failed for %s: %s", log_prefix, _sk):
                 await self.async_session_store.mark_resume_pending(_sk, reason)
@@ -997,7 +975,7 @@ class GatewayShutdownMixin(GatewaySessionEndMixin, GatewayHomeShutdownNoticeMixi
         """``(source, platform_str, chat_id, thread_id, profile)``: persisted origin > cached source >
         parsed key. ``profile`` is the owning profile from the source or the ``agent:<profile>:`` key
         namespace (``None`` = default) so the notice leaves through that profile's bot."""
-        from gateway.run import _parse_session_key
+        from gateway.session import parse_session_key
         source = None
         try:
             if getattr(self, "session_store", None) is not None:
@@ -1010,7 +988,7 @@ class GatewayShutdownMixin(GatewaySessionEndMixin, GatewayHomeShutdownNoticeMixi
             source = self._get_cached_session_source(session_key)
         if source is not None:
             return source, source.platform.value, str(source.chat_id), source.thread_id, getattr(source, "profile", None)
-        _parsed = _parse_session_key(session_key)
+        _parsed = parse_session_key(session_key)
         if not _parsed:
             return None
         return None, _parsed["platform"], _parsed["chat_id"], _parsed.get("thread_id"), _parsed.get("profile")
@@ -1298,45 +1276,16 @@ class GatewayShutdownMixin(GatewaySessionEndMixin, GatewayHomeShutdownNoticeMixi
         from gateway.run import _hermes_home
         return _hermes_home / self._STUCK_LOOP_FILE
 
-    @staticmethod
-    def _read_json_counts(path: Path) -> Optional[dict]:
-        """Parsed counter dict, or None when the file is missing/unreadable (no exists() pre-check needed)."""
-        try:
-            return json.loads(path.read_text(encoding="utf-8-sig"))
-        except Exception:
-            return None
-
-    def _increment_restart_failure_counts(self, active_session_keys: set) -> None:
-        """Increment persisted restart-failure counters for active sessions; drop the rest (loop broken)."""
+    def _increment_restart_failure_counts(self, strikes) -> None:
+        """Count each stuck turn in *strikes* (``{key: (session_id, turn_token)}`` or bare keys), drop the rest."""
         from gateway.stuck_loop_counts import increment_restart_failure_counts
-        increment_restart_failure_counts(self._stuck_loop_counts_path(), active_session_keys)
+        increment_restart_failure_counts(self._stuck_loop_counts_path(), strikes)
 
     def _suspend_stuck_loop_sessions(self) -> int:
         """Suspend sessions active across too many restarts (startup, AFTER crash-turn recovery)."""
-        path = self._stuck_loop_counts_path()
-        if not path.exists():
-            return 0
-        counts = self._read_json_counts(path)
-        if counts is None:
-            return 0
-        suspended = 0
-        for session_key in [k for k, v in counts.items() if v >= self._STUCK_LOOP_THRESHOLD]:
-            with suppress(Exception):
-                entry = self.session_store._entries.get(session_key)
-                if entry and not entry.suspended:
-                    entry.suspended = True
-                    suspended += 1
-                    logger.warning(
-                        "Auto-suspended stuck session %s (active across %d consecutive restarts — likely a stuck loop)",
-                        session_key, counts[session_key],
-                    )
-        if suspended:
-            with suppress(Exception):
-                self.session_store._save()
-        # Clear the file — counters start fresh after suspension
-        with suppress(Exception):
-            path.unlink(missing_ok=True)
-        return suspended
+        from gateway.stuck_loop_counts import suspend_stuck_loop_sessions
+        return suspend_stuck_loop_sessions(
+            self._stuck_loop_counts_path(), self.session_store, self._STUCK_LOOP_THRESHOLD)  # ty: ignore[missing-attribute]  # GatewayRunner mixin
 
     async def _clear_restart_failure_count(self, session_key: str) -> None:
         """Clear a completed session's restart-failure counter off-loop (atomic_json_write fsyncs)."""
@@ -1816,6 +1765,13 @@ class GatewayShutdownMixin(GatewaySessionEndMixin, GatewayHomeShutdownNoticeMixi
         )
         # Mark resume_pending BEFORE interrupting so the next message auto-resumes (stuck sessions
         # still escalate via .restart_failure_counts). CURRENT _running_agents, not the drain snapshot.
+        stuck_keys = list(self._snapshot_running_agents())  # ty: ignore[missing-attribute]  # GatewayRunner mixin
+        ctx.stuck_strikes = dict.fromkeys(stuck_keys)
+        if stuck_keys:  # must never abort the teardown; a bare key still counts, just undeduplicated
+            from gateway.session_lifecycle import crash_turn_max_age
+            with _log_suppressed(logging.DEBUG, "Stuck-turn snapshot failed: %s"):
+                ctx.stuck_strikes.update(await self.async_session_store.turn_strikes(  # ty: ignore[missing-attribute]  # GatewayRunner mixin
+                    crash_turn_max_age(), keys=stuck_keys))
         await GatewayRunner._mark_running_sessions_resume_pending(self, "mark_resume_pending")
         reason = GatewayRunner._shutdown_interrupt_reason(self)
         self._interrupt_running_agents(reason)
@@ -1967,19 +1923,19 @@ class GatewayShutdownMixin(GatewaySessionEndMixin, GatewayHomeShutdownNoticeMixi
         logger.info("Shutdown phase: executor quiesced at +%.2fs", ctx.elapsed())
         # Cron jobs (scheduler pool), API-server runs (their own unbounded executor, never joined at disconnect)
         # and deferred hygiene workers (the loop's default executor) never touch self._executor, so the join above
-        # cannot see them. A writer that outlived the drain is mid-write for the same #101093 reasons; the drain
-        # spent its budget, so no second wait — leave the handles open (#102198). The API count is the snapshot
+        # cannot see them. A writer that outlived the drain is mid-write for the same #101093 reasons; only ledger
+        # ops get a short wait from what is left — leave the handles open (#102198). The API count is the snapshot
         # taken before the adapters were released; a run whose handler task was cancelled at disconnect
         # has already left it, so that term under-counts — the live worker-scoped count below covers
         # the cancelled-handler case (#116535).
         _cron_live = self._active_cron_job_count()
         _api_live = ctx.api_live
         _api_worker_live = self._active_api_worker_count()
-        _deferred_live = ctx.deferred_count() + managed_turn_count(self)  # + authority turns/mutations
+        _deferred_live = ctx.deferred_count() + managed_turn_count(self) + GatewayRunner._delegation_ledger_ops_live(resolve_shutdown_watchdog_delay(timeout) - ctx.elapsed() - 1.0)  # + authority turns/mutations, ledger writes
         if _cron_live or _api_live or _api_worker_live or _deferred_live:
             logger.warning(
                 "Shutdown phase: %d cron job(s) / %d API-server run(s) / %d API-server worker(s) / "
-                "%d deferred/authority worker(s) still running after the executor quiesce — skipping the SessionDB "
+                "%d deferred/authority/ledger worker(s) still running after the executor quiesce — skipping the SessionDB "
                 "close/checkpoint, leaving state.db open for the live writer (#102198, #116535)",
                 _cron_live, _api_live, _api_worker_live, _deferred_live,
             )
@@ -2025,8 +1981,10 @@ class GatewayShutdownMixin(GatewaySessionEndMixin, GatewayHomeShutdownNoticeMixi
             logger.info("Skipping .clean_shutdown marker — drain timed out with interrupted agents; "
                         "next startup will recover their interrupted turns.")
         # Stuck-loop counter: sessions active across 3 consecutive restarts are auto-suspended next boot.
-        if ctx.active_agents:
-            self._increment_restart_failure_counts(set(ctx.active_agents.keys()))
+        # Only turns the drain could not finish count, each here whether or not its marker outlives the
+        # unwind; the next boot's recovery skips a marker whose turn token was already counted.
+        if ctx.stuck_strikes:
+            self._increment_restart_failure_counts(ctx.stuck_strikes)
         if self._restart_requested and self._restart_command_source is None:
             # One writer for the marker (gateway/restart_notice.py): the CLI restart stamps the same
             # file, and a rename on either side must not strand the other's write.

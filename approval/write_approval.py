@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from hermes_constants import get_hermes_home
+from tools.skill_usage import skill_file_lock
 from utils import atomic_json_write
 
 logger = logging.getLogger(__name__)
@@ -65,12 +66,18 @@ def _normalize_enabled(value: Any) -> bool:
 
 # --- Pending store (file-backed) ---
 
+def _pending_dir(subsystem: str) -> Path:
+    return get_hermes_home() / "pending" / subsystem
+
+
 def _pending_path(subsystem: str, pending_id: str) -> Path:
-    return get_hermes_home() / "pending" / subsystem / f"{pending_id}.json"
+    if not isinstance(pending_id, str) or not re.fullmatch(r"[0-9a-f]{8}", pending_id):
+        raise ValueError("Invalid pending write id")
+    return _pending_dir(subsystem) / f"{pending_id}.json"
 
 
 def _pending_files(subsystem: str) -> list:
-    d = _pending_path(subsystem, "").parent
+    d = _pending_dir(subsystem)
     return list(d.glob("*.json")) if d.exists() else []
 
 
@@ -86,7 +93,17 @@ def stage_write(subsystem: str, payload: dict[str, Any], *, summary: str, origin
         "created_at": time.time(), "payload": payload,
     }
     try:
-        atomic_json_write(_pending_path(subsystem, pid), record)
+        path = _pending_path(subsystem, pid)
+        if origin == "background_review":
+            # One profile/subsystem lock covers both lookup and publication. The
+            # pinned input versions participate in equality, unlike display text.
+            with skill_file_lock(path.parent / ".intake.lock"):
+                for existing in list_pending(subsystem):
+                    if existing.get("origin") == origin and existing.get("payload") == payload:
+                        return existing
+                atomic_json_write(path, record)
+        else:
+            atomic_json_write(path, record)
     except Exception as e:  # pragma: no cover - disk failure path
         logger.error("Failed to stage pending %s write: %s", subsystem, e, exc_info=True)
     return record
@@ -96,12 +113,10 @@ def list_pending(subsystem: str) -> list[dict[str, Any]]:
     """Return all pending records for ``subsystem``, oldest first."""
     records: list[dict[str, Any]] = []
     for p in _pending_files(subsystem):
-        try:
-            record = json.loads(p.read_text(encoding="utf-8-sig"))
-            if not isinstance(record, dict):
-                raise ValueError(f"expected a JSON object, got {type(record).__name__}")
+        record = get_pending(subsystem, p.stem)
+        if record is not None:
             records.append(record)
-        except Exception:
+        else:
             logger.warning("Skipping unreadable pending record: %s", p)
     records.sort(key=lambda r: r.get("created_at", 0))
     return records
@@ -109,22 +124,19 @@ def list_pending(subsystem: str) -> list[dict[str, Any]]:
 
 def get_pending(subsystem: str, pending_id: str) -> Optional[dict[str, Any]]:
     """Return a single pending record by id, or None."""
-    path = _pending_path(subsystem, pending_id)
-    if not path.exists():
-        return None
     try:
+        path = _pending_path(subsystem, pending_id)
         data = json.loads(path.read_text(encoding="utf-8-sig"))
-        return data if isinstance(data, dict) else None
+        return data if isinstance(data, dict) and data.get("id") == pending_id else None
     except Exception:
         return None
 
 
 def discard_pending(subsystem: str, pending_id: str) -> bool:
-    """Delete a pending record. Returns True if it existed."""
+    """Delete a matching pending record. Return True on success."""
     try:
-        path = _pending_path(subsystem, pending_id)
-        if path.exists():
-            path.unlink()
+        if get_pending(subsystem, pending_id) is not None:
+            _pending_path(subsystem, pending_id).unlink()
             return True
     except Exception as e:  # pragma: no cover
         logger.error("Failed to discard pending %s/%s: %s", subsystem, pending_id, e)
@@ -133,7 +145,7 @@ def discard_pending(subsystem: str, pending_id: str) -> bool:
 
 def pending_count(subsystem: str) -> int:
     """Cheap count of pending records (for notification badges)."""
-    d = _pending_path(subsystem, "").parent
+    d = _pending_dir(subsystem)
     if not d.exists():
         return 0
     with suppress(Exception):
@@ -195,7 +207,7 @@ def _staged(subsystem: str) -> GateDecision:
     if _slash_review_surface():
         where = f"review with {command}"
     else:
-        where = (f"pending records live in {_pending_path(subsystem, '').parent} "
+        where = (f"pending records live in {_pending_dir(subsystem)} "
                  f"(review from an interactive CLI session with {command})")
     return GateDecision(stage=True, message=(f"Staged for approval ({subsystem}.write_approval is on). "
                                              f"Not yet saved — {where}."))
@@ -261,7 +273,7 @@ def skill_gist(action: str, name: str, *, content: str = "", file_path: str = ""
                old_string: str = "", new_string: str = "") -> str:
     """One-line heuristic gist (no model call) for a pending skill write: create/edit use
     the frontmatter ``description:``; patch/write_file describe the size of the change."""
-    if action in {"create", "edit"} and content:
+    if action in {"create", "edit", "patch"} and content:
         desc = _frontmatter_description(content)
         size = f"{len(content) // 1024 + 1} KB" if len(content) >= 1024 else f"{len(content)} chars"
         return f"{'create' if action == 'create' else 'rewrite'} '{name}'{f' — {desc}' if desc else ''} ({size})"
@@ -287,6 +299,32 @@ def _find_skill_path(name: str) -> Optional[Path]:
     # Only the import is guarded (as on main); a lookup failure propagates.
     found = _find_skill(name)
     return found["path"] if found else None
+
+
+def _op_target_file(op: dict[str, Any]) -> str:
+    """The file one staged op writes, as its handler resolves it; ``""`` = the whole skill tree.
+    A ``patch`` carrying ``content`` is a full SKILL.md rewrite whatever ``file_path`` says."""
+    action = op.get("action")
+    if action == "delete":
+        return ""
+    if action in {"create", "edit"} or (action == "patch" and op.get("content")):
+        return "SKILL.md"
+    return op.get("file_path") or "SKILL.md"
+
+
+def skill_write_targets(payload: dict[str, Any]) -> list[tuple[str, str]]:
+    """``(skill name, file)`` of every target a staged skill payload writes, first touch order;
+    file ``""`` is the whole skill tree (delete)."""
+    ops = payload.get("operations") if payload.get("action") == "batch" else [payload]
+    targets: list[tuple[str, str]] = []
+    for op in ops if isinstance(ops, list) else []:
+        if not isinstance(op, dict):
+            continue
+        name = op.get("name") or payload.get("name") or ""
+        target = (name, _op_target_file(op))
+        if name and target not in targets:
+            targets.append(target)
+    return targets
 
 
 def _staged_base(name: str, target_label: str, staged: Optional[dict[str, dict[str, str]]]) -> str:
@@ -324,8 +362,9 @@ def skill_pending_diff(
         return {"remove_file": f"remove file: {payload.get('file_path')} from skill '{name}'",
                 "delete": f"delete skill '{name}'"}.get(action, f"({action} on '{name}')")
 
-    # patch/write_file target a file inside the skill; edit always targets SKILL.md.
-    target_label = "SKILL.md" if action == "edit" else (payload.get("file_path") or "SKILL.md")
+    target_label = _op_target_file(payload)
+    if action == "patch" and payload.get("content"):
+        action = "edit"
     current = _staged_base(name, target_label, staged)
 
     if action == "patch":
@@ -360,7 +399,7 @@ def _fold_patch(base: str, old_string: str, new_string: str, replace_all: Any = 
     ``(content, 0, None, error)`` contract. Local import: keeps write_approval importable
     without the tool chain (fuzzy_match is core-adjacent but guarded for safety anyway).
     """
-    from tools.fuzzy_match import fuzzy_find_and_replace
+    from tools.builtin.files.fuzzy import fuzzy_find_and_replace
     folded, match_count, _strategy, error = fuzzy_find_and_replace(
         base, old_string, str(new_string), bool(replace_all))
     if error or match_count == 0:
@@ -376,9 +415,9 @@ def _fold_staged(staged: dict[str, dict[str, str]], action: str, name: str,
     if action == "delete":
         staged.pop(name, None)
         return
-    label = "SKILL.md" if action == "edit" else (op.get("file_path") or "SKILL.md")
+    label = _op_target_file(op)
     files = staged.setdefault(name, {})
-    if action in {"create", "edit"}:
+    if action in {"create", "edit"} or (action == "patch" and op.get("content")):
         files["SKILL.md"] = op.get("content") or ""
     elif action == "write_file":
         files[label] = op.get("file_content") or ""

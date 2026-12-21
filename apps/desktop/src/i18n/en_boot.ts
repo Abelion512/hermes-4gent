@@ -4,18 +4,22 @@ import type { Translations } from './types'
 export const enBoot = {
   boot: {
     ready: 'Hermes Desktop is ready',
+    loadingDesktopHeadline: 'Loading the desktop app...',
+    loadingSubtitle: 'It opens here as soon as your agent is ready. This can take a moment.',
     desktopBootFailedWithMessage: message => `Desktop boot failed: ${message}`,
     steps: {
       connectingGateway: 'Connecting live desktop gateway',
       loadingSettings: 'Loading Hermes settings',
       loadingSessions: 'Loading recent sessions',
       retryingRemoteBackend: 'Reconnecting to the remote Hermes backend…',
+      waitingForGateway: attempt => `Still waiting for the gateway… (attempt ${attempt})`,
       startingDesktopConnection: 'Starting desktop connection',
       startingHermesDesktop: 'Starting Hermes Desktop…'
     },
     // The Webapp's boot copy: a browser tab does not name the Desktop app (lib/boot-copy).
     webapp: {
       ready: 'Hermes is ready',
+      loadingHeadline: 'Loading the web app...',
       steps: {
         startingConnection: 'Starting connection',
         startingHermes: 'Starting Hermes…'
@@ -115,6 +119,20 @@ export const enBoot = {
       confirmKeepWaiting: 'Keep waiting',
       confirmStart: 'Start anyway',
       startAnywayRefused: 'What holds the install changed before Hermes could start. Review it and try again.'
+    },
+    crashNotice: {
+      rendererTitle: 'Hermes reloaded its window',
+      rendererMessage: reason =>
+        `The window stopped unexpectedly (Chromium reported: ${reason}) and Hermes reloaded it. Chats saved before then are kept.`,
+      killedHint:
+        '“killed” means something outside the window ended it — often the system reclaiming memory, but it can be another program too.',
+      uncleanTitle: "Hermes didn't close normally last time",
+      uncleanMessage:
+        'Hermes last stopped without a normal quit — for example a crash, a force-quit, the system ending it when memory ran low, or the computer shutting down. Chats saved before then are kept; a reply that was still in progress may be incomplete.',
+      nextSteps:
+        'If this happens again, open the logs or run hermes debug share --local in a terminal. Review the report and remove private details before sharing it with support. This notice sends nothing.',
+      openLogs: 'Open logs',
+      getHelp: 'Get help'
     }
   }
 } satisfies Pick<Translations, 'boot'>

@@ -369,11 +369,14 @@ def _post_update_sqlite_runtime_status():
     return info is not None and not info.wal_reset_vulnerable, info
 
 
-def _print_verified_update_completion(message: str) -> bool:
+def _print_verified_update_completion(message: str, *, webapp_failed: bool = False) -> bool:
     """Print a success completion only after probing the next Hermes runtime."""
     from hermes_cli.update_cmd import _post_update_sqlite_runtime_status
+    warning = "Webapp build failed. Run `hermes webapp` to rebuild it."
     if not message.startswith("✓"):
         _print_update_completion(message)
+        if webapp_failed:
+            print(f"  ⚠ {warning}")
         return False
     sqlite_runtime_ok, sqlite_info = _post_update_sqlite_runtime_status()
     if sqlite_info is None:
@@ -381,11 +384,17 @@ def _print_verified_update_completion(message: str) -> bool:
         # fail the update — only a POSITIVE vulnerable probe withholds success.
         logger.debug("Post-update SQLite runtime probe unavailable; not blocking")
     if sqlite_info is None or sqlite_runtime_ok:
+        if webapp_failed:
+            # Windows Desktop looks for the literal "Update complete!".
+            status = "Install incomplete." if message == "✓ Install complete!" else message.removeprefix("✓ ")
+            message = f"⚠ {status} {warning}"
         _print_update_completion(message)
         return True
     print()
     for line in _sqlite_partial_completion_lines(sqlite_info.sqlite_version_string):
         print(line)
+    if webapp_failed:
+        print(f"  ⚠ {warning}")
     return False
 
 
@@ -443,7 +452,7 @@ _COPY_ASIDE_TIMEOUT_S = 1800
 
 
 def _keep_replaced_state_db(state_path: Path, kept: Path) -> None:
-    """Copy the database an auto-restore is about to overwrite to *kept*, sidecars included.
+    """Copy the database an auto-restore is about to overwrite to *kept*, including data sidecars.
 
     Called by the restore right before it publishes, while it holds state.db's write lock, so the
     copy holds every commit another process was told succeeded. SQLite keeps a symlinked
@@ -454,8 +463,9 @@ def _keep_replaced_state_db(state_path: Path, kept: Path) -> None:
     from hermes_cli.backup_atomic import _fsync_file, _fsync_staged_dir
 
     source = Path(os.path.realpath(state_path))
+    # Windows denies reads across the write lock in -shm. SQLite rebuilds this index from -wal.
     pairs = [(source.with_name(source.name + suffix), kept.with_name(kept.name + suffix))
-             for suffix in _SQLITE_FILE_SUFFIXES]
+             for suffix in _SQLITE_FILE_SUFFIXES if suffix != "-shm"]
     argv = [sys.executable, "-c", _COPY_ASIDE_CHILD, *(os.fspath(path) for pair in pairs for path in pair)]
     # A backup that failed after its first step reaches the fallback, which copies again: a -wal
     # kept by the first copy must not sit beside a main file the second copy replaced.
@@ -1206,7 +1216,7 @@ def _migrate_relay_exporter_env() -> None:
 
 def _run_post_update_maintenance(
     *, assume_yes, gateway_mode, pre_update_snapshot_id, had_desktop_app_before_update,
-    pre_update_version, completion_message=None, followups=None,
+    pre_update_version, completion_message=None, followups=None, webapp_failed=False,
 ) -> bool:
     """Post-build housekeeping and completion, returning the SQLite runtime verdict.
 
@@ -1286,7 +1296,7 @@ def _run_post_update_maintenance(
     with _best_effort('Live plugin catalog cache invalidation failed: %s'):
         _invalidate_live_plugin_catalog_caches()
     # New catalog pins are not applied by this update: name them per profile and re-arm each
-    # profile's plugin check so an opted-in (plugins.auto_apply) gateway applies them next tick.
+    # profile's plugin check so its gateway applies them next tick (unless plugins.auto_apply is off).
     with _best_effort('Plugin catalog update notice failed: %s'):
         _report_catalog_plugin_updates()
 
@@ -1307,7 +1317,8 @@ def _run_post_update_maintenance(
         install_and_record()
 
     print()
-    update_complete = _print_verified_update_completion(completion_message or _update_complete_message(pre_update_version))
+    update_complete = _print_verified_update_completion(
+        completion_message or _update_complete_message(pre_update_version), webapp_failed=webapp_failed)
     # A multi-profile host whose gateway came back standalone on a guard says so here too — the
     # update summary is the one line operators read (the boot log under s6 is not).
     with suppress(Exception):

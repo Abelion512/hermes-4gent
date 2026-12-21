@@ -48,6 +48,8 @@ def _probe_root(tmp_path):
     shutil.copy2(real / "run_tests_launch.py", scripts)
     shutil.copy2(real / "run_tests_fork_child.py", scripts)
     shutil.copy2(real / "run_tests_pooled.py", scripts)
+    shutil.copytree(real / "run_tests", scripts / "run_tests", ignore=shutil.ignore_patterns("__pycache__"),
+                    dirs_exist_ok=True)
     # The runner shares the platforms() spec resolver with the CI lane selector.
     shutil.copy2(real / "ci" / "list_os_marked_tests.py", scripts / "ci")
     return root
@@ -809,14 +811,16 @@ def test_off_host_note_names_platforms_specs_that_exclude_this_host(tmp_path: Pa
     assert all("they run on the" in n for n in notes), proc.stdout
 
 
-def test_slices_partition_the_suite_exactly_even_with_different_duration_caches(capsys) -> None:
-    """Each CI slice job restores its own duration cache; the slices must still cover every file once."""
+def test_slices_partition_the_suite_exactly_even_with_different_duration_caches(capsys, monkeypatch) -> None:
+    """Without the pinned snapshot the partition ignores whatever cache a job restored, so
+    slices that restored different generations still cover every file exactly once."""
     import importlib.util
 
     spec = importlib.util.spec_from_file_location(
         "rtp_slices", Path(__file__).resolve().parents[2] / "scripts" / "run_tests_parallel.py")
     rtp = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(rtp)
+    monkeypatch.delenv("HERMES_TEST_DURATIONS_PINNED", raising=False)
     root = Path("/repo")
     files = [root / f"tests/t_{i:03d}.py" for i in range(101)]
     caches = [{f"tests/t_{i:03d}.py": float(i) for i in range(101)}, {"tests/t_000.py": 500.0}, {}]
@@ -825,9 +829,10 @@ def test_slices_partition_the_suite_exactly_even_with_different_duration_caches(
     assert sorted(f for s in slices for f in s) == sorted(files)
 
 
-def test_slices_balance_on_the_committed_weights_identically_in_every_job(tmp_path, capsys) -> None:
+def test_slices_balance_on_the_committed_weights_identically_in_every_job(tmp_path, capsys, monkeypatch) -> None:
     """Heavy files that sorted round-robin would stack into one slice are spread, every job
     computes the same partition whatever cache it restored, and every file runs exactly once."""
+    monkeypatch.delenv("HERMES_TEST_DURATIONS_PINNED", raising=False)
     rtp = _load_runner("rtp_weights")
     files = [tmp_path / f"tests/t_{i:03d}.py" for i in range(90)]
     for f in files:
@@ -850,6 +855,61 @@ def test_slices_balance_on_the_committed_weights_identically_in_every_job(tmp_pa
     assert [sum(f in heavy for f in s) for s in partitions[0]] == [2, 2, 2]
     assert [len(s) for s in partitions[0]] == [30, 30, 30]  # unknown files share the default weight
     assert "1 slice weights name files that no longer exist" in capsys.readouterr().out
+
+
+def test_pinned_snapshot_splits_on_measured_walls_not_the_weights_file(tmp_path, capsys, monkeypatch) -> None:
+    """With HERMES_TEST_DURATIONS_PINNED the split follows the run's one duration snapshot.
+
+    The weights file knows nothing about these files, so a weights split is a plain
+    count split; the measured walls put four 300 s files on four different slices
+    instead of stacking them, which is the whole point of the pin."""
+    monkeypatch.setenv("HERMES_TEST_DURATIONS_PINNED", "1")
+    rtp = _load_runner("rtp_pinned")
+    files = [tmp_path / f"tests/t_{i:03d}.py" for i in range(48)]
+    for f in files:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.touch()
+    # Every fourth file, because a plain count split (LPT over equal weights)
+    # cycles the buckets in order: t_000, t_004, t_008 and t_012 all land in
+    # slice 1 there. Only the measured walls spread them.
+    heavy_names = {f"t_{i:03d}.py" for i in range(0, 16, 4)}
+    slow = {f"tests/t_{i:03d}.py": 300.0 for i in range(0, 16, 4)}
+    snapshot = {**{f"tests/t_{i:03d}.py": 10.0 for i in range(48)}, **slow}
+
+    partitions = [rtp._slice_files(files, i, 4, snapshot, tmp_path) for i in (1, 2, 3, 4)]
+
+    assert sorted(f for s in partitions for f in s) == sorted(files)
+    assert [sum(f.name in heavy_names for f in s) for s in partitions] == [1, 1, 1, 1]
+    loads = [sum(snapshot[f"tests/{f.name}"] for f in s) for s in partitions]
+    assert max(loads) - min(loads) <= 10, loads
+    assert "Partition on the shared duration snapshot: 48 of 48 files timed" in capsys.readouterr().out
+
+
+def test_pinned_snapshot_that_arrived_empty_still_covers_every_file_once(tmp_path, capsys, monkeypatch) -> None:
+    """An empty snapshot (no cache on main yet) is a real answer: fall back to the weights
+    instead of partitioning on nothing, and keep the coverage guarantee."""
+    monkeypatch.setenv("HERMES_TEST_DURATIONS_PINNED", "1")
+    rtp = _load_runner("rtp_pinned_empty")
+    files = [tmp_path / f"tests/t_{i:03d}.py" for i in range(30)]
+    for f in files:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.touch()
+    # Clustered heavies: a count split puts every one of them in slice 1, so
+    # spreading them is only possible if the weights file was actually read.
+    heavy = {files[i].name for i in range(0, 12, 3)}  # t_000, t_003, t_006, t_009
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "run_tests_slice_weights.json").write_text(
+        json.dumps({f"tests/{name}": 64 for name in heavy}), encoding="utf-8")
+
+    partitions = [rtp._slice_files(files, i, 3, {}, tmp_path) for i in (1, 2, 3)]
+
+    assert sorted(f for s in partitions for f in s) == sorted(files)
+    # LPT on 4x64s heavies + 26x2s lights: the doubled-up slice holds just the
+    # 2 heavies (128s makespan) — count-even [10, 10, 10] would cost 144s.
+    # A count split (weights unread) puts all 4 heavies in slice 1 instead.
+    assert sorted(len(s) for s in partitions) == [2, 14, 14]
+    assert sorted(sum(f.name in heavy for f in s) for s in partitions) == [1, 1, 2]
+    assert "Partition on the shared duration snapshot" not in capsys.readouterr().out
 
 
 def test_slice_weights_regenerate_from_the_runners_own_progress_lines(tmp_path, capsys) -> None:
@@ -897,6 +957,28 @@ def test_slice_weights_normalize_windows_progress_paths() -> None:
     rtp = _load_runner("rtp_windows_progress")
     log = r"[100.0% |     1/~1 | ✓1 | ✗0] ✓ tests\tools\test_example.py (1✓, 17.0s)"
     assert rtp._slice_weights_from_logs([log]) == {"tests/tools/test_example.py": 16}
+
+
+def test_windows_runner_walls_never_become_linux_slice_weights(tmp_path, capsys) -> None:
+    """An install journey takes ~900 s on its Windows runner and is skipped in ~1.5 s on Linux:
+    the median of both was a Linux weight of ~1.5 s at best and the journey's 900 s at worst."""
+    rtp = _load_runner("rtp_windows_logs")
+    journey = "tests/e2e/core/windows_update/test_crash_cells.py"
+    linux = tmp_path / "linux.log"
+    linux.write_text(f"[ 82.3% |   330/~401 | ✓858 | ✗  1] ✓ {journey} (6 tests, 1.7s)\n"
+                     "[ 90.0% |   331/~401 | ✓859 | ✗  1] ✓ tests/tools/test_slow.py (3✓, 40.0s)\n",
+                     encoding="utf-8")
+    windows = [tmp_path / f"win{i}.log" for i in range(2)]
+    for path in windows:
+        path.write_text("2026-12-11T01:11:54.8948841Z [100.0% |     6/~6 | ✓6 | ✗0] ✓ "
+                        f"{journey.replace('/', chr(92))} (6✓, 908.3s)\r\n", encoding="utf-8")
+    (tmp_path / "scripts").mkdir()
+
+    assert rtp._write_slice_weights([str(p) for p in (linux, *windows)], tmp_path) == 0
+
+    written = json.loads((tmp_path / "scripts" / "run_tests_slice_weights.json").read_text(encoding="utf-8"))
+    assert written == {"tests/tools/test_slow.py": 32}
+    assert "skipped 2 Windows runner log(s)" in capsys.readouterr().out
 
 
 def test_slice_weights_match_windows_paths_by_their_posix_form() -> None:

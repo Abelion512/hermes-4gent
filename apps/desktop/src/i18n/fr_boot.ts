@@ -4,18 +4,22 @@ import type { TranslationOverrides } from './define-locale'
 export const frBoot = {
   boot: {
     ready: 'Hermes Desktop est prêt',
+    loadingDesktopHeadline: 'Chargement de l’app de bureau…',
+    loadingSubtitle: 'Elle s’ouvre ici dès que votre agent est prêt. Cela peut prendre un moment.',
     desktopBootFailedWithMessage: message => `Échec du démarrage : ${message}`,
     steps: {
       connectingGateway: 'Connexion au gateway desktop',
       loadingSettings: 'Chargement des paramètres Hermes',
       loadingSessions: 'Chargement des sessions récentes',
       retryingRemoteBackend: 'Reconnexion au backend Hermes distant…',
+      waitingForGateway: attempt => `Toujours en attente de la passerelle… (tentative ${attempt})`,
       startingDesktopConnection: 'Démarrage de la connexion desktop',
       startingHermesDesktop: 'Démarrage de Hermes Desktop…'
     },
     // Les textes de démarrage de la Webapp : un onglet de navigateur ne nomme pas l’app de bureau (lib/boot-copy).
     webapp: {
       ready: 'Hermes est prêt',
+      loadingHeadline: 'Chargement de l’app web…',
       steps: {
         startingConnection: 'Démarrage de la connexion',
         startingHermes: 'Démarrage de Hermes…'

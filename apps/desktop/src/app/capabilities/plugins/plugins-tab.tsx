@@ -68,6 +68,7 @@ import { CatalogBrowser } from '../catalog/catalog-browser'
 import { type CatalogEntry, parseCatalog } from '../catalog/catalog-data'
 import { CatalogSwitch } from '../catalog/catalog-switch'
 
+import { DesktopHalfMismatchNotice, DesktopHalfRefusalNotice } from './desktop-half-mismatch'
 import { useDesktopPluginToggle } from './desktop-toggle'
 import { PluginFolderAccess } from './plugin-folder-access'
 import { mergePluginPackages, type PackageKind, type PluginPackage } from './plugin-packages'
@@ -416,6 +417,20 @@ function PluginRestartInlineNotice({ onRestart, restarting }: { onRestart: () =>
   )
 }
 
+function PluginIdWarning({ plugin }: { plugin: null | PluginRecord }) {
+  const { t } = useI18n()
+
+  if (!plugin?.folder || plugin.folder === plugin.id || plugin.status !== 'loaded') {
+    return null
+  }
+
+  return (
+    <div className="mt-0.5 text-[length:var(--conversation-caption-font-size)] break-words text-ds-warning">
+      {t.skills.plugins.folderIdWarning(plugin.id, plugin.folder)}
+    </div>
+  )
+}
+
 function PackageRow({
   pkg,
   scope,
@@ -498,6 +513,7 @@ function PackageRow({
                 {desktop?.status === 'error' ? desktop.error : pkg.description}
               </div>
             )}
+            <PluginIdWarning plugin={desktop} />
             <PluginPageAccess plugin={desktop} pluginName={pkg.name} />
             {unavailableServers.map(server =>
               server.sentence ? (
@@ -606,6 +622,15 @@ function PackageRow({
             <Dash />
           )}
         </HalfCell>
+
+        <DesktopHalfMismatchNotice
+          agent={agent}
+          agentLabel={scopeLabel}
+          desktop={desktop}
+          profile={scope}
+        />
+
+        <DesktopHalfRefusalNotice agent={agent} desktop={desktop} />
 
         {restartNotice}
 
@@ -1042,6 +1067,13 @@ export const PluginsTab = memo(function PluginsTab({
   // re-filtering and re-sorting the entire catalog on every keystroke, click, or busy-state tick.
   const isInstalled = useCallback((entry: CatalogEntry) => packageById.has(entry.id), [packageById])
 
+  // Filter after matching the feed against this profile. Removing a default makes it
+  // discoverable again; the installed page always keeps its controls and updates.
+  const isPreinstalled = useCallback(
+    (entry: CatalogEntry) => packageById.get(entry.id)?.agent?.catalog_default === true,
+    [packageById]
+  )
+
   const handleAgentRemove = useCallback(
     (row: AgentPluginRow, desktop: null | PluginRecord) =>
       void runAgentPluginUninstall(requestGateway, row, desktop, { owner, scope, scopeLabel: label }, p),
@@ -1408,6 +1440,7 @@ export const PluginsTab = memo(function PluginsTab({
       installedOnly={installedOnly}
       installedPending={status !== 'ready' || !ownsList}
       isInstalled={isInstalled}
+      isSuperseded={installedOnly ? undefined : isPreinstalled}
       kind="plugins"
       matchInstalled={matchInstalled}
       notice={notice}

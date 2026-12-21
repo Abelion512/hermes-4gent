@@ -12,6 +12,11 @@ named approver makes it. Pin bumps and other edits of an
 entry already at its tier do not. A rename counts as a new entry. An entry
 that cannot be read, or a PR file list GitHub truncated, is gated (fail closed).
 
+A PR the repository's owner opened itself is the one case no approval can settle: GitHub
+refuses a self-approval, and a single-maintainer fork has no second approver. That head is
+reported as unreviewed by a second person instead of failing a demand nobody can meet. It is
+never described as approved.
+
 The verdict is a commit status (``CONTEXT``) on the head commit, so it is shared by every open PR
 into the default branch with that head, and is judged across all of them (``verdict``). It is posted by
 plugin-catalog-trusted-tier.yml, which runs from the default branch (``workflow_run``, woken by
@@ -27,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import http.client
 import json
 import os
 import re
@@ -43,7 +49,8 @@ from ruamel.yaml import YAML, YAMLError
 CONTEXT = "Plugin catalog trusted-tier approval"
 TRUSTED_TIERS = ("official", "verified")
 # Keyed by account id, not login: a login can be renamed and then claimed by someone else.
-APPROVERS = {127238744: "teknium1", 274530371: "unsupportedpastels"}
+# This fork has one maintainer, so its owner approves here too; the gate still runs.
+APPROVERS = {127238744: "teknium1", 274530371: "unsupportedpastels", 206803862: "Abelion512"}
 # The review states that set a reviewer's standing verdict; COMMENTED leaves it unchanged, as on GitHub.
 _DECISIVE = ("APPROVED", "CHANGES_REQUESTED", "DISMISSED")
 _UNREADABLE = "<unreadable>"
@@ -58,13 +65,24 @@ def github_fetch(token: str) -> Fetch:
             f"https://api.github.com{path}", method=method,
             data=None if body is None else json.dumps(body).encode(),
             headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
-        try:
-            with urllib.request.urlopen(request, timeout=30) as response:
-                return response.status, json.load(response)
-        except urllib.error.HTTPError as exc:
-            if exc.code == 404:
-                return 404, None
-            raise
+        # Reposting this exact commit/status/context has the same verdict; do not rerun
+        # the policy evaluation or retry permission errors and missing objects.
+        attempt = 0
+        while True:
+            try:
+                with urllib.request.urlopen(request, timeout=30) as response:
+                    return response.status, json.load(response)
+            except urllib.error.HTTPError as exc:
+                if exc.code == 404:
+                    return 404, None
+                if exc.code not in (502, 503, 504) or attempt == 2:
+                    raise
+                exc.close()
+            except http.client.RemoteDisconnected:
+                if attempt == 2:
+                    raise
+            time.sleep(2**attempt)
+            attempt += 1
     return fetch
 
 
@@ -175,6 +193,17 @@ def approved_by(reviews: list[dict], sha: str) -> list[str]:
             if review["state"] == "APPROVED" and review.get("commit_id") == sha]
 
 
+def owner_authored(fetch: Fetch, repo: str, prs: list[dict]) -> bool:
+    """Whether every PR judged at this head was opened by the repository's owner.
+
+    The owner is read from the API rather than fixed here: the repository can move or be forked,
+    and the gate has to stay right there. Any PR at the head from another author keeps the
+    ordinary demand, so a second person's PR is never waved through on the owner's name.
+    """
+    owner = (_get(fetch, f"/repos/{repo}").get("owner") or {}).get("id")
+    return owner is not None and all((pr.get("user") or {}).get("id") == owner for pr in prs)
+
+
 def verdict(fetch: Fetch, repo: str, prs: list[dict]) -> tuple[str, str]:
     """(commit status state, description) for one head commit, judged across the open PRs into
     the default branch that have it as their head.
@@ -198,6 +227,10 @@ def verdict(fetch: Fetch, repo: str, prs: list[dict]) -> tuple[str, str]:
                                     pr["head"]["sha"])})
     if approvers:
         return "success", f"Trusted tier approved by {', '.join(approvers)}"
+    if owner_authored(fetch, repo, judged):
+        # Not an approval and not worded as one: nobody reviewed this change but its author.
+        return "success", ("Owner-authored trusted-tier change; not reviewed by a second person "
+                           "(single-maintainer fork)")
     names = " or ".join(APPROVERS.values())
     return "failure", f"{len(gated)} trusted-tier change(s) need approval from {names}"
 
@@ -244,13 +277,34 @@ def find_prs(fetch: Fetch, repo: str, sha: str, base: str, number: int | None) -
             query = urllib.parse.urlencode({"state": "open", "head": f"{owner}:{named['head']['ref']}"})
             candidates += _pages(fetch, f"/repos/{repo}/pulls?{query}")
     def judged(pr: dict) -> bool:
-        return pr["state"] == "open" and pr["head"]["sha"] == sha and pr["base"]["ref"] == base
+        # The commit lookup also returns PRs filed in OTHER repos (a fork's own PR whose head is
+        # this branch); they are not ours to judge and `/repos/{repo}/pulls/<n>` 404s on them.
+        into_repo = (pr["base"].get("repo") or {}).get("full_name") == repo
+        return into_repo and pr["state"] == "open" and pr["head"]["sha"] == sha and pr["base"]["ref"] == base
 
     # The single-PR read carries changed_files (the lists omit it) and is the authoritative
     # state: a PR retargeted or pushed between the two reads drops out here.
     numbers = sorted({pr["number"] for pr in candidates if judged(pr)})
     fresh = [_get(fetch, f"/repos/{repo}/pulls/{n}") for n in numbers]
     return [pr for pr in fresh if judged(pr)]
+
+
+def _relayed_into_another_branch(fetch: Fetch, repo: str, sha: str, base: str, number: int | None) -> bool:
+    """Whether the relayed PR is open at ``sha`` into a branch other than ``base`` (a stacked PR).
+
+    Its run can only judge a PR into ``base`` that happens to share the head, and that PR's own
+    runs post for it. Anything unread (no number, a 404, another head, a failed request) answers
+    False, so the run posts pending first as before: skipping it on an error would keep an older
+    green after a maintainer withdrew the approval.
+    """
+    if number is None:
+        return False
+    try:
+        status, pr = fetch("GET", f"/repos/{repo}/pulls/{number}", None)
+    except (OSError, http.client.HTTPException):
+        return False
+    return (status == 200 and pr["state"] == "open" and pr["head"]["sha"] == sha
+            and (pr["base"].get("repo") or {}).get("full_name") == repo and pr["base"]["ref"] != base)
 
 
 def _post(fetch: Fetch, repo: str, sha: str, state: str, description: str) -> None:
@@ -271,14 +325,21 @@ def main(argv: list[str] | None = None, fetch: Fetch | None = None) -> int:
     repo = os.environ["GITHUB_REPOSITORY"]
     fetch = fetch or github_fetch(os.environ["GH_TOKEN"])
 
-    # Pending first, before any lookup: a run that dies mid-way (an API error, a relay title
-    # naming a missing PR) must leave the head blocked, never keep an older green.
-    _post(fetch, repo, args.sha, "pending", "Checking trusted-tier changes")
     named = re.fullmatch(r"Relay PR (\d+)", args.relay_title)
-    prs = find_prs(fetch, repo, args.sha, args.base, int(named[1]) if named else None)
+    number = int(named[1]) if named else None
+    side = _relayed_into_another_branch(fetch, repo, args.sha, args.base, number)
+    # Pending first, before any lookup: a run that dies mid-way (an API error, a relay title
+    # naming a missing PR) must leave the head blocked, never keep an older green. A run relayed
+    # for a PR into another branch posts nothing until it finds a PR into the base: it has no
+    # verdict to give, and a pending it never settles would hang that PR's checks forever.
+    if not side:
+        _post(fetch, repo, args.sha, "pending", "Checking trusted-tier changes")
+    prs = find_prs(fetch, repo, args.sha, args.base, number)
     if not prs:
         print("No open PR into the default branch has that head; a newer head's run sets its status.")
         return 0
+    if side:
+        _post(fetch, repo, args.sha, "pending", "Checking trusted-tier changes")
     state, description = verdict(fetch, repo, prs)
     print(f"{args.sha}: {state}: {description}")
     _post(fetch, repo, args.sha, state, description)

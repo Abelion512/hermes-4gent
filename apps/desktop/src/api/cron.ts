@@ -14,7 +14,9 @@ import {
   connectionScoped,
   getApiRequestConnection,
   hermesApi,
+  hermesApiAs,
   profileScoped,
+  resolveOwnerNow,
   STARTUP_REQUEST_TIMEOUT_MS
 } from './client'
 
@@ -67,13 +69,18 @@ export function getCronJob(jobId: string): Promise<CronJob> {
   })
 }
 
-export async function getCronJobRuns(jobId: string, limit = 20, scope?: CronOwnerScope): Promise<SessionInfo[]> {
+/** A Run-history row: a run session, plus the verdict of its own matched scheduler execution. */
+export interface CronRunRow extends SessionInfo {
+  execution_outcome?: { delivery_outcome?: string; status: string }
+}
+
+export async function getCronJobRuns(jobId: string, limit = 20, scope?: CronOwnerScope): Promise<CronRunRow[]> {
   // Captured before awaiting: runs belong to the source the request is pinned
   // to, `local` included. An unpinned request rides the profile door, which can
   // resolve to a legacy per-profile remote override, so its runs stay untagged.
   const owner = scope?.connectionId?.trim() || getApiRequestConnection()
 
-  const { runs } = await hermesApi<{ runs: SessionInfo[] }>({
+  const { runs } = await hermesApi<{ runs: CronRunRow[] }>({
     ...cronScoped(scope),
     path: `/api/cron/jobs/${encodeURIComponent(jobId)}/runs?limit=${limit}${ownerQuery(scope, '&')}`
   })
@@ -122,6 +129,36 @@ export function createCronJob(body: CronJobCreatePayload, scope?: CronOwnerScope
   })
 }
 
+export interface PausedCronTarget {
+  install_id: string
+  profile: string
+}
+
+function pausedPath(draftId: string, scope: CronOwnerScope): string {
+  return `/api/cron/jobs/paused/${encodeURIComponent(draftId)}${ownerQuery(scope)}`
+}
+
+/** Read through the same route as creation: Electron translates a Desktop alias into its backend profile. */
+export function getPausedCronTarget(draftId: string, scope: CronOwnerScope): Promise<PausedCronTarget> {
+  return hermesApiAs<PausedCronTarget>(resolveOwnerNow(scope), { path: pausedPath(draftId, scope) })
+}
+
+/** Never fall back to ordinary creation: servers predating paused creation ignore unknown fields. */
+export function createPausedCronJob(
+  draftId: string,
+  body: CronJobCreatePayload,
+  scope: CronOwnerScope,
+  expected: PausedCronTarget
+): Promise<CronJob> {
+  const guard = new URLSearchParams({ expected_install: expected.install_id, expected_profile: expected.profile })
+
+  return hermesApiAs<CronJob>(resolveOwnerNow(scope), {
+    path: `${pausedPath(draftId, scope)}&${guard}`,
+    method: 'POST',
+    body: { ...body, paused: true }
+  })
+}
+
 export function updateCronJob(jobId: string, updates: CronJobUpdates, scope?: CronOwnerScope): Promise<CronJob> {
   return hermesApi<CronJob>({
     ...cronScoped(scope),
@@ -147,12 +184,51 @@ export function resumeCronJob(jobId: string, scope?: CronOwnerScope): Promise<Cr
   })
 }
 
-export function triggerCronJob(jobId: string, scope?: CronOwnerScope): Promise<CronJob> {
+/** `keepPaused`: run a paused routine once and leave it paused (without it Run now resumes it). */
+export function triggerCronJob(jobId: string, scope?: CronOwnerScope, options?: { keepPaused?: boolean }): Promise<CronJob> {
+  const keepPaused = options?.keepPaused ? `${ownerQuery(scope) ? '&' : '?'}keep_paused=true` : ''
+
   return hermesApi<CronJob>({
     ...cronScoped(scope),
-    path: `/api/cron/jobs/${encodeURIComponent(jobId)}/trigger${ownerQuery(scope)}`,
+    path: `/api/cron/jobs/${encodeURIComponent(jobId)}/trigger${ownerQuery(scope)}${keepPaused}`,
     method: 'POST',
     timeoutMs: CRON_TRIGGER_REQUEST_TIMEOUT_MS
+  })
+}
+
+/** What one run is set up to do (`cron/run_manifest.py`); `toolsets: null` = every tool the agent allows. */
+export interface CronRunManifest {
+  profile: string
+  model: string
+  provider: string
+  toolsets: null | string[]
+  acting_toolsets: null | string[]
+  withheld: string[]
+  workdir: null | string
+  /** `platform:chat[:thread]` per destination, plus `skipped: …` lines; empty = kept in Runs only. */
+  delivery: string[]
+  script: null | string
+  no_agent: boolean
+  digest: string
+}
+
+export interface CronRunPreview {
+  job_id: string
+  paused: boolean
+  manifest: CronRunManifest | null
+  /** The scheduler's own reason this run would fail, instead of a manifest. */
+  error: null | string
+  last_scheduled_digest: null | string
+  last_manual_digest: null | string
+  /** null until a scheduled run has recorded its setup. */
+  matches_last_scheduled: boolean | null
+}
+
+/** What Run now would start with, read without running anything. */
+export function getCronRunPreview(jobId: string, scope?: CronOwnerScope): Promise<CronRunPreview> {
+  return hermesApi<CronRunPreview>({
+    ...cronScoped(scope),
+    path: `/api/cron/jobs/${encodeURIComponent(jobId)}/run-preview${ownerQuery(scope)}`
   })
 }
 

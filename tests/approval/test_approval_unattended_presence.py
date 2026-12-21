@@ -4,10 +4,14 @@ it runs, so without this a webhook run posted its card to the route's delivery c
 ``/approve`` resolves a different session) and a non-streaming api_server chat parked on a
 ``pending_approval`` its client never sees; both hung for the full approval timeout (#100532)."""
 
+import threading
+from types import SimpleNamespace
+
 import pytest
 
 import approval.gate as approval_mod
 from approval import context as approval_context
+from gateway.session_api_turn import api_execution
 
 SESSION = "test-unattended-presence"
 _REAL_HUMAN_DECISION = approval_mod._human_decision
@@ -68,3 +72,78 @@ def test_api_server_execute_code_asks_the_registered_run_bridge(unattended_sessi
     result = approval_mod.check_execute_code_guard("print(1)", "local")
     assert cards == ["execute_code"]
     assert result["approved"] is (answer == "once")
+
+
+@pytest.fixture
+def api_session_turn(unattended_session):
+    # A session-authority api_server turn: the TurnRunner registers a notifier on every turn (#166970).
+    unattended_session("api_server")
+    approval_mod.register_gateway_notify(SESSION, lambda data: None)
+    from gateway import session_api_turn as api_turn_module
+
+    tokens = []
+    watched: list[str] = []
+
+    def start(observers=(), capabilities=(), *, admission_id="adm-1", durable_approvals=False):
+        live = SimpleNamespace(
+            event_stream=SimpleNamespace(
+                lock=threading.Lock(),
+                observers=set(observers),
+                execution={"admission_id": admission_id},
+            ),
+            subscribers={"viewer": SimpleNamespace(capabilities=set(capabilities))},
+        )
+        # The executing admission rides in this context in production (gateway/session_ingress.py);
+        # a context without it is a shape no request produces.
+        tokens.append(api_execution.set({"live": live, "durable_approvals": durable_approvals,
+                                         "admission_id": admission_id}))
+        # An observer holds the card through the sticky watch mark observe_api_controls records for
+        # the admission it watches - is_api_turn_without_approver reads that mark, not the observer
+        # list (an observer subscribed before the stream published its execution has nothing to
+        # match against). Mirror the mark, and forget it below so one test cannot hold another's.
+        for observer in observers:
+            admission = getattr(observer, "_api_admission_id", None)
+            if admission:
+                with api_turn_module._watched_admissions_lock:
+                    api_turn_module._watched_admissions.add(admission)
+                watched.append(admission)
+    yield start
+    for admission in watched:
+        api_turn_module.forget_api_watch(admission)
+    for token in reversed(tokens):
+        api_execution.reset(token)
+
+
+@pytest.mark.parametrize("unattended_mode", ["deny", "approve"])
+def test_api_server_session_turn_nobody_answers_resolves_from_unattended_mode(
+        api_session_turn, monkeypatch, unattended_mode):
+    monkeypatch.setattr(approval_context, "_get_unattended_approval_mode", lambda: unattended_mode)
+    api_session_turn()  # non-streaming /v1/chat/completions: no run/stream observer, no approving viewer
+    assert approval_mod.check_execute_code_guard("print(1)", "local")["approved"] is (unattended_mode == "approve")
+
+
+class _Obs:
+    def __init__(self, admission_id: str):
+        self._api_admission_id = admission_id
+
+    def __call__(self, _frame):
+        pass
+
+
+def test_queued_other_admission_observer_does_not_hold_running_unattended_turn(api_session_turn, monkeypatch):
+    monkeypatch.setattr(approval_context, "_get_unattended_approval_mode", lambda: "approve")
+    api_session_turn(observers=[_Obs("adm-queued")], admission_id="adm-running")
+    assert approval_mod.check_execute_code_guard("print(1)", "local")["approved"] is True
+
+
+@pytest.mark.parametrize(
+    "answerer",
+    [
+        {"observers": [_Obs("adm-1")]},
+        {"capabilities": ["session:approve"]},
+        {"durable_approvals": True},
+    ],
+)
+def test_api_server_session_turn_with_an_answering_client_keeps_the_card(api_session_turn, answerer):
+    api_session_turn(**answerer)
+    assert approval_mod._presence()[3] is True

@@ -107,6 +107,39 @@ def test_enqueue_coalesces_per_session_newest_wins_oldest_age():
     assert item.enqueued_at == 100.0
 
 
+def test_coalesced_review_keeps_every_review_kind_either_turn_asked_for():
+    """A memory-due turn then a skills-due turn: the one dispatched review covers both."""
+    q, clock = _make_queue()
+    agent = _FakeAgent()
+    q.enqueue(agent, "s1", {"messages_snapshot": ["t1"], "review_memory": True, "review_skills": False, "task_cfg": {}})
+    q.enqueue(agent, "s1", {"messages_snapshot": ["t1", "t2"], "review_memory": False, "review_skills": True,
+                            "task_cfg": {}})
+    q.note_turn_finished()
+    clock["t"] += _IDLE_SETTLE_S + 1
+    q._dispatch(q._pop_dispatchable())
+    assert agent.spawned == [{"messages_snapshot": ["t1", "t2"], "review_memory": True, "review_skills": True,
+                              "task_cfg": {}}]
+
+
+def test_preempted_requeue_never_displaces_a_newer_snapshot():
+    """A requeue landing after a newer turn's review was queued keeps the newer snapshot (adding only
+    its review kinds); a turn finishing while a review is dispatched stays queued for the next pass."""
+    q, clock = _make_queue()
+    agent = _FakeAgent()
+    q.enqueue(agent, "s1", {"messages_snapshot": ["t1", "t2"], "review_memory": False, "review_skills": True,
+                            "task_cfg": {}})
+    q.enqueue(agent, "s1", {"messages_snapshot": ["t1"], "review_memory": True, "review_skills": False,
+                            "task_cfg": {}, "_requeue_attempts": 1})
+    q.note_turn_finished()
+    clock["t"] += _IDLE_SETTLE_S + 1
+    item = q._pop_dispatchable()
+    q.enqueue(agent, "s1", {"messages_snapshot": ["t1", "t2", "t3"], "review_memory": True, "task_cfg": {}})
+    q._dispatch(item)
+    assert [(s["messages_snapshot"], s["review_memory"], s["review_skills"]) for s in agent.spawned] == [
+        (["t1", "t2"], True, True)]
+    assert q._pending["s1"].kwargs["messages_snapshot"] == ["t1", "t2", "t3"]
+
+
 def test_dispatch_waits_for_sustained_quiet():
     q, clock = _make_queue()
     agent = _FakeAgent()
@@ -342,6 +375,34 @@ def test_completed_review_does_not_requeue(monkeypatch):
             {"task_cfg": {"defer": "auto"}, "focus": None,
              "_requeue_attempts": 1})
     assert calls["enqueued"] == []
+
+
+@pytest.mark.parametrize("loop_completed, requeued", [(True, False), (False, True)])
+def test_cancel_after_the_review_loop_completed_does_not_replay_it(monkeypatch, loop_completed, requeued):
+    """A live turn landing while a finished review tears down sets the cancel flag too late to
+    stop anything: requeueing would replay (and re-consolidate) the snapshot it already examined.
+    A cancel that interrupted the loop itself still requeues."""
+    from agent import background_review as br
+
+    requeue, calls = _requeue_agent(monkeypatch)
+    run, parent = br._BackgroundReviewRun(), types.SimpleNamespace()
+
+    class _Fork:
+        _session_messages: list = []
+
+        def run_conversation(self, **_):
+            run.cancel()  # the next live turn arrives as the loop returns
+            return {"completed": loop_completed, "interrupted": not loop_completed}
+
+    monkeypatch.setattr(br, "build_cache_parity_fork", lambda *a, **k: (_Fork(), {}, False))
+    monkeypatch.setattr(br, "_plugin_skips_skill_review", lambda *a, **k: False)
+    monkeypatch.setattr(br, "_review_tool_whitelist", lambda *a, **k: ({"memory"}, set()))
+    for name in ("_track_review_fork", "_record_review_usage_to_parent", "_release_fork_clients"):
+        monkeypatch.setattr(br, name, lambda *a, **k: None)
+    br._run_review_fork(parent, [{"role": "user", "content": "hi"}], "review", {}, run,
+                        br._ReviewForkState(), review_memory=True)
+    requeue(run, {"task_cfg": {"defer": "auto"}, "focus": None, "_requeue_attempts": 1})
+    assert bool(calls["enqueued"]) is requeued
 
 
 def test_requeue_attempt_cap(monkeypatch):

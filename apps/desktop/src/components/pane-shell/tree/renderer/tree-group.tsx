@@ -111,7 +111,7 @@ import { PaneBody } from './pane-body'
 import { usePanelTitlebar } from './panel-titlebar'
 import { resolveDisplayedGroupPanes } from './strip-visibility'
 import { useActiveTabVisible } from './tab-strip-scroll'
-import { paneChrome } from './track-model'
+import { dragFoldOf, paneChrome, type TrackContext } from './track-model'
 import { useZoneFrameAttrs, zoneFrameStyle } from './zone-frame'
 import { useZoneHeaderLayout } from './zone-header-layout'
 import { useZoneHeader } from './zone-header-provider'
@@ -130,6 +130,7 @@ function ZoneMenu({
   minimizeLabel,
   minimized,
   nodeId,
+  onMinimize,
   onStripGap,
   stripVisible,
   tabMenuPrefix,
@@ -148,6 +149,9 @@ function ZoneMenu({
   minimizeLabel?: string
   minimized?: boolean
   nodeId: string
+  /** What Minimize does: fold the zone the way a full divider drag does when it folds on one,
+   *  else collapse it to its restore rail. */
+  onMinimize: () => void
   /** The right-click landed on the strip's empty space, not on a tab: the menu
    *  is the zone's own, so no tab's verbs (its domain rows, Reload, Close,
    *  Close others / to the right) ride along. */
@@ -287,7 +291,7 @@ function ZoneMenu({
             // icon points where the zone will GO (restore opens upward).
             icon: minimized ? 'chevron-up' : 'chevron-down',
             label: minimized ? t.zones.restore : (minimizeLabel ?? t.zones.minimize),
-            onSelect: () => setTreeGroupMinimized(nodeId, !minimized)
+            onSelect: () => (minimized ? setTreeGroupMinimized(nodeId, false) : onMinimize())
           })}
         {includeAppActions && (
           <>
@@ -508,7 +512,14 @@ function ZonePageHeader({ belowControls, render }: { belowControls: boolean; ren
       className={cn('flex min-w-0 flex-1 items-stretch overflow-hidden', belowControls && 'absolute inset-x-0 bottom-0 h-7')}
       data-panel-page-header=""
     >
-      <PaneTab active>{render()}</PaneTab>
+      {/* One tab carries every page control (board switcher, pinned
+          board tabs): it fills the row instead of a tab's 12rem cap. A
+          full-row tab must not keep a tab's own no-drag either: in the
+          redesign the header is the window's drag band, and its controls
+          carve themselves out (styles.css), so the empty row still drags. */}
+      <PaneTab active className="max-w-none flex-1 [-webkit-app-region:unset]">
+        {render()}
+      </PaneTab>
     </div>
   )
 }
@@ -632,6 +643,39 @@ function WindowControlsDragSpacer({ overlap }: { overlap: ReturnType<typeof useW
       style={{ height: drag.height, left: drag.x, top: drag.y, width: drag.width }}
     />
   ) : null
+}
+
+/** The zone's two collapse gestures. A zone that folds on a deep divider drag (the redesign's chat
+ *  sidebar) minimizes to that same fold, not to a rail: hidden whole, and back from the sidebar's own
+ *  toggles (its rail button, the chat bar's Show chats, ⌘B). Every other zone keeps its restore rail.
+ *  `toggleCollapse` is the header chevron: it collapses/restores a tool panel (or plain-minimizes
+ *  elsewhere), routed so ⌃`/the titlebar toggle stay truthful. The strip itself does not collapse: a
+ *  tap on the header of a lone docked tile used to fold the zone and take the tab with it. */
+function zoneCollapse(opts: {
+  activeId: string
+  node: GroupNode
+  parentAxis?: 'column' | 'row'
+  paneFor: TrackContext['paneFor']
+  shown: readonly string[]
+  zone: RefObject<HTMLDivElement | null>
+}) {
+  const { activeId, node, parentAxis, paneFor, shown, zone } = opts
+
+  const foldOrRail = (rail: () => void) => {
+    const fold = zone.current ? dragFoldOf(shown, paneFor, zone.current, parentAxis === 'row') : null
+
+    if (fold) {
+      fold.collapse()
+    } else {
+      rail()
+    }
+  }
+
+  return {
+    minimizeZone: () => foldOrRail(() => setTreeGroupMinimized(node.id, true)),
+    toggleCollapse: () =>
+      node.minimized ? restoreTreePane(activeId) : foldOrRail(() => collapseTreePane(activeId))
+  }
 }
 
 export function TreeGroup({
@@ -875,11 +919,7 @@ export function TreeGroup({
   // drag start, so a locale-following pane reads its LOADED-locale label.
   const tabText = (paneId: string) => paneChrome(paneFor(paneId)).tabTitleText?.() ?? paneFor(paneId)?.title ?? paneId
 
-  // Collapse/restore a tool panel (or plain minimize elsewhere) — the header
-  // chevron, routed so ⌃`/the titlebar toggle stay truthful. The strip itself
-  // does not collapse: a tap on the header of a lone docked tile used to fold
-  // the zone and take the tab with it.
-  const toggleCollapse = () => (node.minimized ? restoreTreePane(activeId) : collapseTreePane(activeId))
+  const { minimizeZone, toggleCollapse } = zoneCollapse({ activeId, node, parentAxis, paneFor, shown, zone: ref })
 
   // Same menu on the header strip and the edit veil — one prop bag.
   const minimizeLabel = paneChrome(active).lifecycleKeepAlive ? t.preview.hide : t.zones.minimize
@@ -890,6 +930,7 @@ export function TreeGroup({
     minimizeLabel,
     minimized: node.minimized,
     nodeId: node.id,
+    onMinimize: minimizeZone,
     onStripGap: () => menuHitRef.current.stripGap,
     stripless: zoneStripless(portal, zoneHeader.stripless, paneChrome(active).headerVeto),
     stripVisible,
@@ -1030,6 +1071,7 @@ export function TreeGroup({
                     <PaneTab
                       {...tabKeyboardProps(paneId)}
                       active={isActive}
+                      aria-describedby={chrome.tabDescription ? `${paneId}-tab-description` : undefined}
                       aria-label={title}
                       aria-selected={paneId === activeId}
                       data-pinned-tab={tabPinnedFlag(isPinnedFirst)}
@@ -1114,13 +1156,19 @@ export function TreeGroup({
                       style={tabCursorStyle(isPinnedFirst)}
                     >
                       {chrome.tabLead ? (
-                        <span className="ml-2 -mr-1 flex shrink-0 items-center">
-                          <TabKeyHint groupId={node.id} slot={index + 1}>
-                            {chrome.tabLead()}
-                          </TabKeyHint>
-                        </span>
+                        <TabKeyHint groupId={node.id} slot={index + 1}>
+                          {/* An idle chat's lead renders nothing; `empty:` drops
+                              the spacing wrapper so its margins don't widen the
+                              tab or clip the label sooner. */}
+                          <span className="ml-2 -mr-1 flex shrink-0 items-center empty:hidden">{chrome.tabLead()}</span>
+                        </TabKeyHint>
                       ) : null}
                       <PaneTabLabel>{tabLabel(paneId)}</PaneTabLabel>
+                      {chrome.tabDescription && (
+                        <span className="sr-only" id={`${paneId}-tab-description`}>
+                          {chrome.tabDescription()}
+                        </span>
+                      )}
                     </PaneTab>
                   )
 

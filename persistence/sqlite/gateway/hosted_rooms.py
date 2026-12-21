@@ -16,8 +16,8 @@ from persistence import AuthorityRefusal, JsonValue, SessionId
 from persistence.authority.vocabulary import OwnerRule
 from persistence.conversation.sessions import TitleConflict, sanitize_title
 from persistence.gateway.hosted_rooms import (
-    AuthorityConflictError, EventConflictError, EventCursorConflictError, HostedMemberGuard, HostedOwnerClaim,
-    HostedPlacement, HostedRoomError, HostedRoomRefusal, RoomConflictError, RoomHeldGrantsPendingError,
+    AuthorityConflictError, AuthoritySupersededError, EventConflictError, EventCursorConflictError, HostedMemberGuard,
+    HostedOwnerClaim, HostedPlacement, HostedRoomError, HostedRoomRefusal, RoomConflictError, RoomHeldGrantsPendingError,
     RoomHistoryExpiredError, RoomMembershipBusyError, RoomMembershipConflictError, RoomNotFoundError, RoomProbeUnavailableError,
 )
 from session_rules.hosted_rooms import (
@@ -32,6 +32,7 @@ from session_rules.hosted_rooms import (
 from session_rules.legacy_local import same_owner
 
 from .._backend import SQLiteStore, register_repository, translated
+from .._state.common import key_prefix_range
 from ._hosted_rooms_common import _epoch, fenced_update as _fenced_update, table_exists
 from ._hosted_rooms_legacy_import import _copy_rows
 from ._hosted_rooms_schema import ROOMS_STEP, _RETIRE_FROM_ROOMS
@@ -813,6 +814,52 @@ class SQLiteHostedRoomRepository:
         with translated():
             return self._files._hosted_write(placement, write, immediate=True)
 
+    # Fences a verified authority transfer behind a compare-and-swap epoch; replays idempotently until superseded.
+    def claim_authority(
+        self, *, placement: HostedPlacement, room_id: str, expected_gateway_id: str, expected_epoch: int,
+        new_gateway_id: str, event_id: str, now: float | None = None,
+    ) -> Mapping[str, JsonValue]:
+        now = _now(now)
+        target_epoch = expected_epoch + 1
+        claim_actor_json = _system_actor_json("authority-control")
+        claim_payload_json = _claim_payload_json(expected_gateway_id, new_gateway_id, target_epoch)
+
+        def write(conn: sqlite3.Connection) -> dict[str, Any]:
+            row = _room_row(
+                conn, """SELECT authority_gateway_id, authority_epoch, next_seq, event_bytes
+                    FROM hosted_rooms WHERE room_id=? AND disbanded_at IS NULL""", (room_id,), room_id)
+            existing_event = _load_event(conn, room_id, event_id)
+            idempotent = existing_event is not None
+            if idempotent:
+                if _event_content(existing_event) != (
+                    "authority.claimed", claim_actor_json, target_epoch, claim_payload_json):
+                    raise EventConflictError("event_id already exists with different content")
+                if str(row["authority_gateway_id"]) != new_gateway_id or int(row["authority_epoch"]) != target_epoch:
+                    raise AuthoritySupersededError("authority claim succeeded but was later superseded")
+            else:
+                _require_authority(row, expected_gateway_id, expected_epoch, "hosted room authority changed")
+                claim_bytes = _insert_event(
+                    conn, row, room_id, int(row["next_seq"]), event_id, "authority.claimed", claim_actor_json,
+                    target_epoch, claim_payload_json, now, allow_control=True)
+                _fenced_update(conn, """UPDATE hosted_rooms SET authority_gateway_id=?,
+                authority_epoch=authority_epoch+1, next_seq=next_seq+1,
+                event_bytes=event_bytes+?, revision=revision+1, updated_at=? WHERE room_id=?
+                AND disbanded_at IS NULL AND authority_gateway_id=? AND authority_epoch=?""",
+                    (new_gateway_id, claim_bytes, now, room_id, expected_gateway_id, expected_epoch),
+                    AuthorityConflictError("hosted room authority changed"))
+                existing_event = _load_event(conn, room_id, event_id)
+            state_row = _reload(
+                conn, """SELECT room_id, name, members_json, authority_gateway_id, authority_epoch, next_seq,
+                    revision, created_at, updated_at FROM hosted_rooms WHERE room_id=?""", (room_id,),
+                "claimed room could not be reloaded")
+            if existing_event is None:  # pragma: no cover - both claim paths set it
+                raise RuntimeError("authority claim event could not be reloaded")
+            return {
+                **_room_from_row(state_row, idempotent=idempotent),
+                "claim_event": _event_from_row(existing_event, idempotent=idempotent)}
+        with translated():
+            return self._files._hosted_write(placement, write, immediate=True)
+
     # Inserts the claim, or takes over an expired one; true when ``owner`` holds it after the write.
     def claim_router_call(self, *, placement: HostedPlacement, room_id: str, discussion_event_id: str, owner: str, expires_at: float, now: float | None = None) -> bool:
         timestamp = _now(now)
@@ -854,9 +901,10 @@ class SQLiteHostedRoomRepository:
 
     # The ids of every room with a recorded owner.
     def owned_rooms(self) -> frozenset[str]:
+        # Writers use OWNER_PREFIX exactly, as do owner()/probe_room_owner() equality reads.
         with translated(), self._store.holder()._read_ctx() as conn:
             return frozenset(r[0][len(OWNER_PREFIX):] for r in conn.execute(
-                'SELECT key FROM state_meta WHERE key LIKE ?', (OWNER_PREFIX + '%',)))
+                'SELECT key FROM state_meta WHERE key >= ? AND key < ?', key_prefix_range(OWNER_PREFIX)))
 
     # Probes the owner key with a short lock wait and no schema step.
     def probe_room_owner(self, room_id: str) -> bool:

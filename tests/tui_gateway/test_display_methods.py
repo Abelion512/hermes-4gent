@@ -282,7 +282,7 @@ def test_install_sudo_card_ignores_a_client_supplied_session_id(monkeypatch):
     asked = threading.Event()
     blocks = []
 
-    def fake_block(event, sid, payload, timeout=300):
+    def fake_block(event, sid, payload, timeout=300, transport=None):
         blocks.append((event, sid))
         asked.set()
         return ""
@@ -299,6 +299,51 @@ def test_install_sudo_card_ignores_a_client_supplied_session_id(monkeypatch):
     assert resp["result"]["started"], resp
     assert asked.wait(5)
     assert blocks == [("display.install.sudo", "")], blocks
+
+
+def test_install_sudo_answer_settles_only_on_the_socket_that_clicked_install(monkeypatch):
+    """#161877: the canonical socket settles a tui_gateway server request only when it is pinned to
+    that socket, so the unpinned sudo card's answer was dropped and the install read "" after 300 s."""
+    from tui_gateway import server, server_requests
+    from tui_gateway.transport import bind_transport, reset_transport
+    from bots.desktop import install, runtime
+
+    monkeypatch.setattr(runtime, "is_supported_host", lambda: True)
+    monkeypatch.setattr(runtime, "install_command", lambda: "sudo apt-get install -y x")
+    monkeypatch.setattr(server, "_broadcast_global_event", lambda *a, **k: None)
+    frames, got, done, wrote = [], {}, threading.Event(), threading.Event()
+
+    class _Transport:
+        desktop_local = False
+
+        def write(self, frame):
+            frames.append(frame)
+            wrote.set()
+            return True
+
+    asker, bystander = _Transport(), _Transport()
+
+    def fake_install(*, ask_password, on_line, timeout_seconds=900.0, claimed=False):
+        got["password"] = ask_password()
+        done.set()
+        return 0
+
+    monkeypatch.setattr(install, "install_packages", fake_install)
+    token = bind_transport(asker)
+    try:
+        assert _call(server, "display.install", {})["result"]["started"]
+    finally:
+        reset_transport(token)
+    try:
+        assert wrote.wait(5)
+        answer = {"jsonrpc": "2.0", "id": frames[0]["id"], "result": {"value": "pw"}}
+        assert frames[0]["method"] == "display.install.sudo"
+        assert not server_requests.resolve_pinned_response(answer, bystander)
+        assert server_requests.resolve_pinned_response(answer, asker)
+        assert done.wait(5) and got["password"] == "pw"
+    finally:
+        for frame in frames:  # on failure, release the worker instead of leaving it on its 300 s wait
+            server_requests.resolve_response({"jsonrpc": "2.0", "id": frame["id"], "result": {}}, asker)
 
 
 def test_thumbnail_grabbed_across_a_takeover_is_suppressed(monkeypatch, _fresh_lease):
@@ -341,3 +386,45 @@ def test_switch_sandbox_image_decides_only_a_pending_switch(monkeypatch, tmp_pat
     assert decided == [(switch, False)]
     assert resp["result"]["docker_image"] == "nousresearch/hermes-sandbox:desktop"
     assert resp["result"]["running"] is False and "lease" in resp["result"]
+
+
+def test_clipboard_read_is_only_for_the_viewer_in_control(monkeypatch, tmp_path, _fresh_lease):
+    """Copy-out ships the bot's clipboard, which can hold anything the agent copied: a watcher, an
+    agent-held screen or an id this connection never minted must get nothing, and the read must not
+    even run for them."""
+    from tui_gateway import server
+    from bots.desktop import clipboard, runtime
+
+    reads = []
+    monkeypatch.setattr(runtime, "rfb_socket_path", lambda: tmp_path / "rfb.sock")
+    monkeypatch.setattr(clipboard, "read_text", lambda: reads.append(1) or clipboard.ClipboardRead("SECRET"))
+    mine = _call(server, "display.observe", {})["result"]["viewer_id"]
+
+    agent_holds = _call(server, "display.clipboard.read", {"viewer_id": mine})
+    assert agent_holds["error"]["data"]["code"] == "viewer_mismatch"
+    _fresh_lease.acquire("someone-else")
+    watcher = _call(server, "display.clipboard.read", {"viewer_id": mine})
+    assert watcher["error"]["data"]["code"] == "viewer_mismatch"
+    forged = _call(server, "display.clipboard.read", {"viewer_id": "someone-else"})
+    assert forged["error"]["data"]["code"] == "viewer_mismatch"
+    assert reads == []
+
+    _fresh_lease.acquire(mine)
+    assert _call(server, "display.clipboard.read", {"viewer_id": mine})["result"] == {"text": "SECRET", "reason": None}
+
+
+def test_clipboard_read_across_a_takeover_is_dropped(monkeypatch, tmp_path, _fresh_lease):
+    from tui_gateway import server
+    from bots.desktop import clipboard, runtime
+
+    monkeypatch.setattr(runtime, "rfb_socket_path", lambda: tmp_path / "rfb.sock")
+    mine = _call(server, "display.observe", {})["result"]["viewer_id"]
+    _fresh_lease.acquire(mine)
+
+    def read_while_someone_takes_over():
+        _fresh_lease.acquire("viewer-2")
+        return clipboard.ClipboardRead("SECRET")
+
+    monkeypatch.setattr(clipboard, "read_text", read_while_someone_takes_over)
+    resp = _call(server, "display.clipboard.read", {"viewer_id": mine})
+    assert "result" not in resp and resp["error"]["data"]["code"] == "viewer_mismatch"

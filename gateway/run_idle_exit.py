@@ -27,6 +27,8 @@ import sqlite3
 import time
 from pathlib import Path
 
+from sqlite_support import read_only_db_uri
+
 logger = logging.getLogger("gateway.run")
 
 DEFAULT_IDLE_EXIT_SECONDS = 600.0
@@ -118,7 +120,7 @@ def _kanban_busy() -> str | None:
         path = kanban_db.kanban_db_path(board=meta.get("slug"))
         if not path.exists():
             continue
-        with contextlib.closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=2)) as conn:
+        with contextlib.closing(sqlite3.connect(read_only_db_uri(path), uri=True, timeout=2)) as conn:
             if conn.execute(f"SELECT 1 FROM tasks WHERE status IN ({marks}) LIMIT 1",
                             _KANBAN_DUE_STATUSES).fetchone():
                 return f"kanban work on board {meta.get('slug')}"
@@ -156,7 +158,11 @@ def _profile_start_busy(runner) -> str | None:
 def _store_gates_busy(homes) -> str | None:
     from gateway.run_idle_gates import (
         profile_has_active_heartbeat, profile_has_active_loop, profile_has_pending_handoff)
+    from hermes_cli.workflows.store import Store
+
     for home in homes:
+        if Store(home).has_pending_work():
+            return f"pending workflows in {home}"
         for label, gate in (("heartbeat", profile_has_active_heartbeat), ("loop", profile_has_active_loop),
                             ("handoff", profile_has_pending_handoff)):
             if gate(home):

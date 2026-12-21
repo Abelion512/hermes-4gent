@@ -7,6 +7,7 @@ import sys
 import traceback
 from tests.fixtures.storage_read import transcript_rows
 from tests.fixtures.storage_seed import seed_messages
+from gated_mode import require_gated_mode
 
 _CONFIG = '''gateway:
   multiplex_profiles: false
@@ -29,7 +30,6 @@ async def probe(mode):
     from gateway.session_authority import initialize_session_authority
     from gateway.run_api import start_gateway_api, stop_gateway_api
     from gateway.session_controls import AuthorityConnection
-    from hermes_cli import web_server
     from hermes_cli.dashboard_auth.ws_tickets import mint_ticket
     from tests.gateway.fixtures.local_recovery_probe import rpc
     from websockets.asyncio.client import connect
@@ -40,7 +40,7 @@ async def probe(mode):
     runner = GatewayRunner()
     authority = await initialize_session_authority(runner, profile_id=str(home), instance_id='routes')
     api = await start_gateway_api(runner)
-    web_server.app.state.auth_required = True
+    require_gated_mode(api)
 
     ticket = mint_ticket(user_id='owner', provider='fixture')
     # The same operator with a read-only grant: control, submit and exec verbs must refuse it.
@@ -291,8 +291,16 @@ async def _connection_card(authority, ws, reader, sid, marker, receipt):
     failed = await rpc(ws, 'connectors.connect', owner=owner, connectors=['linear'], reconnect=True)
     assert failed['error']['code'] == 5034 and failed['error']['data']['reason'] == 'CONNECTOR_REQUEST_FAILED', failed
     connectors.connectors_available = lambda *a, **k: False
-    gated = await rpc(ws, 'connectors.connect', owner=owner, connectors=['linear'], reconnect=True)
+    with _profile_runtime_scope(Path(authority.profile_id)):
+        live.close(operation)
+        hosted_op = ConnectionOperation([Target('gmail', 'connector', 'connect')], session_key=authority.sessions[sid].route)
+        live.open(hosted_op)
+    hosted_op.transition('gmail', TargetState.failed, Actor.backend_watcher)
+    gated = await rpc(ws, 'connectors.connect', owner=owner, connectors=['gmail'], reconnect=True)
     assert gated['error']['code'] == 4031 and gated['error']['data']['reason'] == 'CONNECTORS_UNAVAILABLE', gated
+    with _profile_runtime_scope(Path(authority.profile_id)):
+        live.close(hosted_op)
+        live.open(operation)
     connectors.connectors_available = lambda *a, **k: True
     # A session whose tools leave out manage_connections cannot re-run a target, even with connectors on.
     toolless = (await rpc(ws, 'session.create', request_id='routes-toolless', source='gui', toolsets=[],

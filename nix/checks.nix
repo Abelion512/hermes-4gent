@@ -767,6 +767,15 @@ json.dump(sorted(leaf_paths(DEFAULT_CONFIG)), sys.stdout, indent=2)
             execOf = name: units.${name}.serviceConfig.ExecStart;
             activation = cfg.system.activationScripts."hermes-agent-setup".text;
 
+            # Container mode installs a regular root:root copy of the routing
+            # file under /etc, outside every container mount; without
+            # container mode there is none.
+            containerModeEtc =
+              (evalNixosModule {
+                enable = true;
+                container.enable = true;
+              }).config.environment.etc."hermes/container-mode" or null;
+
             failures =
               lib.optional (names != [
                 "hermes-agent"
@@ -783,7 +792,17 @@ json.dump(sorted(leaf_paths(DEFAULT_CONFIG)), sys.stdout, indent=2)
               ) "gateway and backend must share one HERMES_HOME"
               ++ lib.optional (
                 !lib.hasInfix "/var/lib/hermes/.hermes/SOUL.md" activation
-              ) "hermesHomeFiles must install into HERMES_HOME";
+              ) "hermesHomeFiles must install into HERMES_HOME"
+              ++ lib.optional (
+                containerModeEtc == null
+                || containerModeEtc.mode != "0644"
+                || containerModeEtc.user != "+0"
+                || !lib.hasInfix "container_name=hermes-agent" containerModeEtc.text
+                || !lib.hasInfix "\nhermes_home=/var/lib/hermes/.hermes\n" containerModeEtc.text
+              ) "container mode must install a 0644 root copy of the routing file, naming hermes_home, at /etc/hermes/container-mode"
+              ++ lib.optional (
+                cfg.environment.etc ? "hermes/container-mode"
+              ) "without container mode there must be no /etc/hermes/container-mode";
 
             # You cannot use container mode and the backend together. The
             # module says so with an assertion. Without the assertion it
@@ -844,9 +863,14 @@ json.dump(sorted(leaf_paths(DEFAULT_CONFIG)), sys.stdout, indent=2)
               };
             };
 
-            # The launcher is a store path. Read it to see what it runs.
-            hostnameScript = builtins.readFile hostnameWait;
-            interfaceScript = builtins.readFile interfaceWait;
+            # serviceConfig.ExecStart may be a list or a string; flatten to text.
+            hostnameWaitText = lib.concatStringsSep " " (lib.flatten [ hostnameWait ]);
+            interfaceWaitText = lib.concatStringsSep " " (lib.flatten [ interfaceWait ]);
+
+            # The launcher is a store path. Read the real text, so the check
+            # tests the script and not the option that made it.
+            hostnameScript = builtins.readFile (lib.head (lib.splitString " " hostnameWaitText));
+            interfaceScript = builtins.readFile (lib.head (lib.splitString " " interfaceWaitText));
 
             evalFails =
               settings:
@@ -864,7 +888,7 @@ json.dump(sorted(leaf_paths(DEFAULT_CONFIG)), sys.stdout, indent=2)
                 "without waitFor the backend must not use the launcher"
 
               # The hostname mode polls the resolver, then binds the name.
-              ++ lib.optional (!lib.hasInfix "hermes-backend-launch" hostnameWait)
+              ++ lib.optional (!lib.hasInfix "hermes-backend-launch" hostnameWaitText)
                 "waitFor = hostname must run the launcher, got: ${hostnameWait}"
               ++ lib.optional (!lib.hasInfix "getent hosts" hostnameScript)
                 "the hostname launcher must poll with getent"

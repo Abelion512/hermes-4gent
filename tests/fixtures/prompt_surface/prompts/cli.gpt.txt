@@ -103,6 +103,7 @@ After difficult/iterative tasks, offer to save as a skill. If a skill you loaded
     - computer-use: Drive the desktop background-first; escalate on signal.
     - hermes-agent: Use, configure, theme, extend, and orchestrate Hermes Agent.
   creative:
+    - aero-cards: Render a plan or checklist as a native Aero card.
     - architecture-diagram: Dark-themed SVG architecture/cloud/infra diagrams as HTML.
     - ascii-video: ASCII video: convert video/audio to colored ASCII MP4/GIF.
     - baoyu-infographic: Infographics: 21 layouts x 21 styles (信息图, 可视化).
@@ -119,7 +120,6 @@ After difficult/iterative tasks, offer to save as a skill. If a skill you loaded
   - obsidian: Read, search, create, and edit notes in the Obsidian vault.
   productivity:
     - document-to-action-items: Extract cited obligations, deadlines, tasks from documents.
-    - google-workspace: Gmail, Calendar, Drive, Docs, Sheets via gws CLI or Python.
     - maps: Geocode, POIs, routes, timezones via OpenStreetMap/OSRM.
     - meeting-action-items: Turn meeting notes into cited decisions, owners, tickets.
     - microsoft-office: Create, read, and edit Word, PowerPoint, and Excel files.

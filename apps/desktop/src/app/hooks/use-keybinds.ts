@@ -10,12 +10,21 @@ import { closeActiveTerminal, createTerminal, cycleTerminal } from '@/app/right-
 import { appViewForPath, isOverlayView } from '@/app/routes'
 import { focusSettingsPageSearch } from '@/app/settings/page-search-focus'
 import { goBack, historyForward } from '@/app/shell/history-position'
+import { togglePaneReveal } from '@/components/pane-shell'
+import { $narrowOverlayPaneIds } from '@/components/pane-shell/narrow-overlay-state'
+import { findGroupOfPane } from '@/components/pane-shell/tree/model'
 import {
+  $dismissedPanes,
+  $hiddenTreePanes,
+  $layoutTree,
+  $narrowViewport,
   activateTreeTabSlot,
   cycleTreeTabInFocusedZone,
   isPaneVisible,
+  restoreTreePane,
   toggleTargetZoneTabStrip
 } from '@/components/pane-shell/tree/store'
+import { $routeCollapsedPanes } from '@/components/pane-shell/tree/store-route-collapse'
 import { setWorkspaceScope } from '@/components/pane-shell/workspace-scope'
 import { onReleaseTypingFocus } from '@/components/ui/keyboard-first'
 import { translateNow } from '@/i18n/runtime'
@@ -30,7 +39,7 @@ import {
   TAB_SLOT_COUNT
 } from '@/lib/keybinds/actions'
 import { handleApprovalKey, releaseApprovalKey } from '@/lib/keybinds/approval-keys'
-import { actionAllowedInInput, comboFromEvent, IS_MAC, isEditableTarget, isFocusWithin } from '@/lib/keybinds/combo'
+import { actionAllowedInInput, comboFromEvent, IS_MAC, isEditableTarget, isFocusWithin, OVERLAY_SURFACE } from '@/lib/keybinds/combo'
 import {
   composerFocusKeysAllowed,
   composerFocusSoftTypeChar,
@@ -41,6 +50,7 @@ import { markKeybindHandled } from '@/lib/keybinds/handled-keys'
 import { registerBuiltinActionRunner } from '@/lib/keybinds/plugin-actions'
 import { cachedDeclaredEffortLevels } from '@/lib/model-options'
 import { stepReasoningEffort, writeSessionReasoningEffort } from '@/lib/reasoning-step'
+import { $archiveUndoPending } from '@/store/archive-undo'
 import { openWorktreeDialog } from '@/store/coding-status'
 import { $commandPaletteOpen, openCommandPalettePage, toggleCommandPalette } from '@/store/command-palette'
 import { $activeConnectionId } from '@/store/connections'
@@ -55,6 +65,7 @@ import { toggleHud } from '@/store/hud'
 import { $showsAdvancedChrome, toggleSimpleMode } from '@/store/interface-mode'
 import { $capture, $comboIndex, captureStep, endCapture, setBinding } from '@/store/keybinds'
 import {
+  CHAT_SIDEBAR_PANE_ID,
   cycleSidebarGrouping,
   layoutHasRightSide,
   requestSessionSearchFocus,
@@ -65,6 +76,7 @@ import {
 } from '@/store/layout'
 import { requestNewAgent } from '@/store/new-agent-request'
 import { notifyError } from '@/store/notifications'
+import { OVERVIEW_PANE_ID } from '@/store/overview-pane'
 import { togglePortalStatusBarOpen } from '@/store/portal-status-bar'
 import { toggleBrowserTab } from '@/store/preview'
 import {
@@ -78,7 +90,7 @@ import {
 } from '@/store/profile'
 import { toggleProfileRailVisible } from '@/store/profile-rail-prefs'
 import { openFolderAsProject } from '@/store/projects'
-import { toggleReview } from '@/store/review'
+import { toggleFocusedReview } from '@/store/review'
 import {
   $activeSessionId,
   $currentModel,
@@ -146,6 +158,16 @@ function keybindYieldsToActiveLayer(event: KeyboardEvent, combo: string): boolea
   return event.key === 'Escape' && !isTopEscapeLayer(ESCAPE_PRIORITY.subagentPopover - 1)
 }
 
+/** True when the press lands in, or focus sits in, an overlay surface — the
+ *  overlay then owns the keyboard (same target rule the subagent popover
+ *  handler applies). An overlay merely present in the DOM does not. */
+function overlayOwnsKeyboard(event: KeyboardEvent): boolean {
+  return (
+    (event.target instanceof Element && event.target.closest(OVERLAY_SURFACE) !== null) ||
+    isFocusWithin(OVERLAY_SURFACE)
+  )
+}
+
 function handlePreComboKey(event: KeyboardEvent): boolean {
   if (switcherActive()) {
     if (event.key === 'Escape') {
@@ -175,6 +197,8 @@ export interface KeybindRuntimeDeps {
   toggleSelectedPin: () => void
   /** Archive the active session. */
   archiveSelectedSession: () => void
+  /** Restore the most recently archived session (⌘Z outside text fields). */
+  undoArchivedSession?: () => void
 }
 
 /** A handler returns `false` to decline the chord (see `passthrough`); any other
@@ -293,6 +317,39 @@ export function useKeybinds(deps: KeybindRuntimeDeps): void {
     setTerminalTakeover(false)
   }
 
+  /** The narrow redesign's right sheet, the same target its button names: Overview while the
+   *  right side is clear, the sheet on screen while it is up. The tool panel toggle returns false
+   *  below wide, and without a workspace folder Files is not in the tree at all — so the old
+   *  fallback sent ⌘J to the terminal, or revealed a sheet that could never mount. The redesign's
+   *  one tool panel is the pinned Overview, so a clear side reveals that (healing a dismissed or
+   *  chrome-hidden pane first, as the button does). */
+  const toggleNarrowPortalRightSheet = () => {
+    const overlay = $narrowOverlayPaneIds.get()
+    const rightUp = overlay.size > 0 && !overlay.has(CHAT_SIDEBAR_PANE_ID)
+
+    if (rightUp) {
+      const [id = OVERVIEW_PANE_ID] = overlay
+      togglePaneReveal(id, 'close')
+      return
+    }
+    if ($routeCollapsedPanes.get().has(OVERVIEW_PANE_ID)) {
+      return
+    }
+
+    const tree = $layoutTree.get()
+
+    if (
+      $dismissedPanes.get().has(OVERVIEW_PANE_ID) ||
+      $hiddenTreePanes.get().has(OVERVIEW_PANE_ID) ||
+      !tree ||
+      !findGroupOfPane(tree, OVERVIEW_PANE_ID)
+    ) {
+      restoreTreePane(OVERVIEW_PANE_ID)
+    }
+
+    togglePaneReveal(OVERVIEW_PANE_ID, 'open')
+  }
+
   // Reasoning level up/down (#71627): step the ACTIVE session one notch
   // through off → minimal → … → xhigh (clamped; max/ultra stay behind the
   // menu). Optimistic store write with rollback, and a monotonic sequence so
@@ -405,6 +462,7 @@ export function useKeybinds(deps: KeybindRuntimeDeps): void {
     'session.focusSearch': requestSessionSearchFocus,
     'session.togglePin': deps.toggleSelectedPin,
     'session.archive': deps.archiveSelectedSession,
+    'session.undoArchive': () => deps.undoArchivedSession?.(),
     'conversation.scrollPageUp': () => requestThreadPageScroll(-1, $focusedStoredSessionId.get()),
     'conversation.scrollPageDown': () => requestThreadPageScroll(1, $focusedStoredSessionId.get()),
     // openWorktreeDialog resolves the target. There is no test for a repo
@@ -422,10 +480,26 @@ export function useKeybinds(deps: KeybindRuntimeDeps): void {
     // ⌘J toggles the physical right side — whatever column lives there in the
     // live tree (the Browser preview column, the files column). Falls back to
     // the terminal when nothing lives on the right (terminal-on-bottom).
-    // The redesign's right side is its one tool panel (as the band's button, titlebar-controls.tsx).
-    'view.toggleRightSidebar': () =>
-      toggleDeveloperToolPanel() || (layoutHasRightSide() ? toggleRightSide() : toggleTerminalPane()),
-    'view.toggleReview': toggleReview,
+    // The redesign's right side is its one tool panel (as the band's button, titlebar-controls.tsx);
+    // below wide that panel is a sheet, and its target is Overview — not Files, which a window
+    // without a workspace folder does not have in the tree.
+    'view.toggleRightSidebar': () => {
+      if (toggleDeveloperToolPanel()) {
+        return
+      }
+
+      if ($portalShell.get() && $narrowViewport.get()) {
+        toggleNarrowPortalRightSheet()
+        return
+      }
+
+      if (layoutHasRightSide()) {
+        toggleRightSide()
+      } else {
+        toggleTerminalPane()
+      }
+    },
+    'view.toggleReview': toggleFocusedReview,
     'view.toggleStatusbar': () =>
       $portalShell.get()
         ? $showsAdvancedChrome.get() && togglePortalStatusBarOpen()
@@ -581,7 +655,139 @@ export function useKeybinds(deps: KeybindRuntimeDeps): void {
     return () => stopF12Shortcut?.()
   }, [])
 
+  // macOS's Edit menu no longer binds ⌘Z to a role; main asks this window
+  // whether its archive undo should claim the chord. Only a pending restore
+  // outside a text field does — everything else keeps native text undo.
   useEffect(() => {
+    const publish = () => {
+      window.hermesDesktop?.setArchiveUndoShortcutActive?.(
+        $archiveUndoPending.get() && !isEditableTarget(document.activeElement)
+      )
+    }
+
+    const stopPending = $archiveUndoPending.subscribe(publish)
+    document.addEventListener('focusin', publish)
+    document.addEventListener('focusout', publish)
+    window.addEventListener('blur', publish)
+    window.addEventListener('focus', publish)
+    publish()
+
+    return () => {
+      stopPending()
+      document.removeEventListener('focusin', publish)
+      document.removeEventListener('focusout', publish)
+      window.removeEventListener('blur', publish)
+      window.removeEventListener('focus', publish)
+      window.hermesDesktop?.setArchiveUndoShortcutActive?.(false)
+    }
+  }, [])
+
+  useEffect(
+    () =>
+      window.hermesDesktop?.onUndoShortcut?.(source => {
+        // Edit → Undo names the archive restore, not whatever owns ⌘Z now: a
+        // reassigned archive chord or cleared undo binding must not decide what
+        // the menu item does. Text focus and an active capture still keep it.
+        if (source === 'menu') {
+          if (!$capture.get() && !isEditableTarget(document.activeElement)) {
+            handlersRef.current['session.undoArchive']?.()
+          }
+
+          return
+        }
+
+        // Main forwards the physical ⌘Z after this window claimed it. Replay it
+        // through the same keydown dispatcher as the page path (as the F12
+        // bridge above does), so a cleared/rebound chord and an active capture
+        // are respected instead of firing the action unconditionally.
+        const target = document.activeElement ?? document.body ?? document.documentElement
+        target.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            bubbles: true,
+            cancelable: true,
+            code: 'KeyZ',
+            ctrlKey: !IS_MAC,
+            key: 'z',
+            metaKey: IS_MAC
+          })
+        )
+      }),
+    []
+  )
+
+  useEffect(() => {
+    // One bound action: true stops the dispatch, false tries the next action.
+    const runBoundAction = (event: KeyboardEvent, actionId: string, combo: string): boolean => {
+      if (isEditableTarget(event.target) && !actionAllowedInInput(actionId, combo)) {
+        return true
+      }
+
+      // An overlay holding the keyboard (dialog, menu, any Radix layer)
+      // owns PageUp/PageDown: yield without preventDefault so the browser
+      // scrolls the overlay's own scroller instead of this action paging
+      // the conversation behind it. Ownership follows focus — an overlay
+      // merely present in the DOM (focus on the row after the popover
+      // above it was dismissed) does not claim the key.
+      if (
+        (actionId === 'conversation.scrollPageUp' || actionId === 'conversation.scrollPageDown') &&
+        overlayOwnsKeyboard(event)
+      ) {
+        return true
+      }
+
+      // Soft `/` / Enter: gated so dialogs/buttons/terminal keep those keys.
+      // Rebound chords fall through to the normal handler.
+      if (actionId === 'composer.focus' && isComposerFocusSoftCombo(combo)) {
+        if (!composerFocusKeysAllowed(event, combo)) {
+          return true
+        }
+
+        const typeChar = composerFocusSoftTypeChar(event, combo)
+        event.preventDefault()
+        requestComposerFocus('active', { typeChar })
+
+        return true
+      }
+
+      // The close-tab chord over a focused user terminal is the shell's word
+      // erase (readline ^W). Main already claimed the default chord on
+      // every platform (window-accelerator) and routes it through the IPC
+      // rung above, so this guards the DEFAULT binding when it reaches the
+      // dispatcher anyway, plus a chord rebound onto another key with the
+      // same bare shape. Returning without preventDefault hands the key to
+      // xterm, whose data handler writes the ^W byte to the PTY. Read-only
+      // agent mirrors carry only [data-terminal], so they keep close. A
+      // browser tab's ⌃⌘W is the close chord itself, not ^W.
+      if (
+        actionId === 'view.closeTab' &&
+        event.key.toLowerCase() === 'w' &&
+        hasWordEraseModifier(event) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        isFocusWithin('[data-interactive-terminal]')
+      ) {
+        return true
+      }
+
+      // Built-in handlers first (they carry React context); contributed
+      // actions bring their own `run` through the registry.
+      const handler = handlersRef.current[actionId] ?? contributedKeybindHandler(actionId)
+
+      if (!handler) {
+        return true
+      }
+
+      if (handler() === false && keybindAction(actionId)?.passthrough) {
+        return false
+      }
+
+      event.preventDefault()
+      markKeybindHandled(event)
+      recordAction(actionId, 'shortcut')
+
+      return true
+    }
+
     const onKeyDown = (event: KeyboardEvent) => {
       noteSwitcherKeyDown(event.code)
 
@@ -667,61 +873,9 @@ export function useKeybinds(deps: KeybindRuntimeDeps): void {
       // Actions bound to the chord, in registration order. The first runs; a
       // `passthrough` action that declines hands the chord to the next.
       for (const actionId of actionIds) {
-        if (isEditableTarget(event.target) && !actionAllowedInInput(actionId, combo)) {
+        if (runBoundAction(event, actionId, combo)) {
           return
         }
-
-        // Soft `/` / Enter: gated so dialogs/buttons/terminal keep those keys.
-        // Rebound chords fall through to the normal handler.
-        if (actionId === 'composer.focus' && isComposerFocusSoftCombo(combo)) {
-          if (!composerFocusKeysAllowed(event, combo)) {
-            return
-          }
-
-          const typeChar = composerFocusSoftTypeChar(event, combo)
-          event.preventDefault()
-          requestComposerFocus('active', { typeChar })
-
-          return
-        }
-
-        // The close-tab chord over a focused user terminal is the shell's word
-        // erase (readline ^W). Main already claimed the default chord on
-        // every platform (window-accelerator) and routes it through the IPC
-        // rung above, so this guards the DEFAULT binding when it reaches the
-        // dispatcher anyway, plus a chord rebound onto another key with the
-        // same bare shape. Returning without preventDefault hands the key to
-        // xterm, whose data handler writes the ^W byte to the PTY. Read-only
-        // agent mirrors carry only [data-terminal], so they keep close. A
-        // browser tab's ⌃⌘W is the close chord itself, not ^W.
-        if (
-          actionId === 'view.closeTab' &&
-          event.key.toLowerCase() === 'w' &&
-          hasWordEraseModifier(event) &&
-          !event.altKey &&
-          !event.shiftKey &&
-          isFocusWithin('[data-interactive-terminal]')
-        ) {
-          return
-        }
-
-        // Built-in handlers first (they carry React context); contributed
-        // actions bring their own `run` through the registry.
-        const handler = handlersRef.current[actionId] ?? contributedKeybindHandler(actionId)
-
-        if (!handler) {
-          return
-        }
-
-        if (handler() === false && keybindAction(actionId)?.passthrough) {
-          continue
-        }
-
-        event.preventDefault()
-        markKeybindHandled(event)
-        recordAction(actionId, 'shortcut')
-
-        return
       }
     }
 

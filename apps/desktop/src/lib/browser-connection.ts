@@ -146,8 +146,13 @@ export function createBrowserConnectionBridge({
   // The gateway's own profile, or another one it serves: the only profiles this tab's socket reaches.
   const reachesSocket = (profile?: null | string) => !ridesWithProfile(profile) || served.serves(profile)
 
-  const getProfiles = async () => {
-    const result = await api<{ profiles?: { name?: string }[] }>({ path: '/api/profiles' })
+  // `join: false`: the pick's own read after a create. It goes foreground so the transport
+  // does not join the shared background read that may have gone out before the create.
+  const getProfiles = async (join = true) => {
+    const result = await api<{ profiles?: { name?: string }[] }>({
+      path: '/api/profiles',
+      ...(join ? {} : { priority: 'foreground' as const })
+    })
 
     return [...new Set((result.profiles || []).map(profile => String(profile.name || '').trim()).filter(Boolean))]
   }
@@ -161,7 +166,7 @@ export function createBrowserConnectionBridge({
       return profilesRead
     }
 
-    const read = getProfiles()
+    const read = getProfiles(join)
 
     const settle = () => {
       if (profilesRead === read) {
@@ -276,6 +281,23 @@ export function createBrowserConnectionBridge({
     }
   }
 
+  const ensureRelayedGatewayLoaded = async (connectionId: string): Promise<void> => {
+    if (relays!.gateway(connectionId)) {
+      return
+    }
+
+    try {
+      await relays!.gateways()
+    } catch (error) {
+      if (
+        error instanceof BrowserReauthRequiredError ||
+        (error instanceof Error && error.message === WEBAPP_LAUNCH_REQUIRED)
+      ) {
+        throw error
+      }
+    }
+  }
+
   const getRelayedWsUrl = async (connectionId: string, profile?: null | string) => {
     try {
       return { ok: true as const, wsUrl: await relays!.socketUrl(connectionId, '/api/ws', profile) }
@@ -345,21 +367,7 @@ export function createBrowserConnectionBridge({
     getConnectionConfig: async (profile?: null | string) => browserConnectionConfig(bootstrap, profile),
     getConnectionFor: async (payload: { connectionId?: null | string; profile?: null | string; wake?: boolean }) => {
       if (relayed(relays, payload.connectionId)) {
-        // A tab restored before this page read its saved connections; surface
-        // sign-in/launch gates directly, while an unreadable list otherwise
-        // names no connection and fails closed by id below.
-        if (!relays!.gateway(payload.connectionId)) {
-          try {
-            await relays!.gateways()
-          } catch (error) {
-            if (
-              error instanceof BrowserReauthRequiredError ||
-              (error instanceof Error && error.message === WEBAPP_LAUNCH_REQUIRED)
-            ) {
-              throw error
-            }
-          }
-        }
+        await ensureRelayedGatewayLoaded(payload.connectionId!)
 
         // The user's own open (`wake`, the store's foreground dial; the store gives bring-up the
         // source-switch budget): a Cloud machine is reached first by that request, which wakes a
@@ -390,6 +398,7 @@ export function createBrowserConnectionBridge({
     ) => {
       if (relayed(relays, payload.connectionId)) {
         const connectionId = payload.connectionId!
+        await ensureRelayedGatewayLoaded(connectionId)
 
         // The store's automatic dial (`wake: false`: a redial after this gateway restarted, a nudge)
         // must not wake a sleeping Cloud machine: its socket's ticket mint would. The user's open

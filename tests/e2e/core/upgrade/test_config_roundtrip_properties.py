@@ -729,7 +729,7 @@ _RPC_CASES = [
     ("approvals.mode", ["off", "smart", "manual"], ("approvals", "mode"), None),
     ("theme", ["dark", "light", "auto"], ("display", "tui_theme"), None),
     ("busy", ["steer", "queue", "interrupt"], ("display", "busy_input_mode"), None),
-    ("voice.voice_chat_mode", ["gpt-live", "chained"], ("voice", "voice_chat_mode"), None),
+    ("voice.voice_chat_mode", ["gemini-live", "chained"], ("voice", "voice_chat_mode"), None),
     ("density", ["on", "off"], ("display", "tui_compact"), {"on": True, "off": False}),
     ("statusbar", ["bottom", "top", "off"], ("display", "tui_statusbar"), None),
     ("mouse", ["wheel", "buttons", "off"], ("display", "mouse_tracking"), None),
@@ -869,8 +869,9 @@ _P3_OPS: dict[str, tuple[Callable[[dict], None], set]] = {
     "save_config": (_op_save, {_P3_TARGET}),
     "tui_rpc": (_op_tui, {_P3_TARGET}),
     "dashboard_put": (_op_dashboard, {_P3_TARGET}),
-    # v35 → latest: delegation.max_iterations 50 is the old default the v36 step rewrites.
-    "migrate": (_op_migrate, {("_config_version",), ("delegation", "max_iterations")}),
+    # v35 → latest: delegation.max_iterations 50 is the old default the v36 step rewrites, and the
+    # v58 step pins voice.voice_chat_mode: chained on a home that never picked a voice engine.
+    "migrate": (_op_migrate, {("_config_version",), ("delegation", "max_iterations"), ("voice", "voice_chat_mode")}),
 }
 
 def _p3_case(seed: int) -> Case:

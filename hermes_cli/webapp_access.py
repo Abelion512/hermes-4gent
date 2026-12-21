@@ -123,7 +123,7 @@ def registered_lan_origin(home: Path, port: int) -> Optional[str]:
     callback = _registered_callback(_registration(home))
     if callback is None or callback[1] != port or callback[0] != lan_address():
         return None
-    return f"http://{callback[0]}:{port}"
+    return f"http://{callback[0]}:{port}"  # NOSONAR: this machine's LAN Webapp; HTTP by design
 
 
 def sign_in_address(home: Path, bound_host: str, port: int, public_url: str) -> tuple[Optional[str], Optional[str]]:
@@ -152,7 +152,7 @@ def sign_in_address(home: Path, bound_host: str, port: int, public_url: str) -> 
     if (registered_host, registered_port) == (bound_host, port):
         return own, None
     registered = (bind_origin(registered_host or "", registered_port)
-                  or f"http://{registered_host}:{registered_port}")
+                  or f"http://{registered_host}:{registered_port}")  # NOSONAR: local Webapp address shown in a note; HTTPS case already returned above
     changed = " and ".join(key for key, same in (("webapp.host", registered_host == bound_host),
                                                   ("webapp.port", registered_port == port)) if not same)
     return own, (f"Nous sign-in that Settings → Web Access registered returns to {registered}, but the Webapp "
@@ -463,18 +463,23 @@ def _write_config(*, enabled: bool, host: str = "", public_url: str = "", port: 
     own-URL mode and drops it for LAN, where the callback follows each request; stopping changes
     only ``enabled``, so the next start offers the same address. ``webapp.port`` is the user's; only a
     standalone profile that has none gets the free one :func:`plan` chose, once."""
-    from hermes_cli.config import load_config, save_config
+    from hermes_cli.config import is_managed, managed_error
+    from hermes_cli.config_store import ConfigStore
 
-    cfg = load_config()
-    raw_webapp = cfg.get("webapp")
-    webapp: dict[str, Any] = raw_webapp if isinstance(raw_webapp, dict) else {}
-    webapp.update(enabled=enabled, **({"host": host} if enabled else {}), **({"port": port} if port else {}))
-    if enabled and public_url:
-        webapp["public_url"] = public_url
-    elif enabled:
-        webapp.pop("public_url", None)
-    cfg["webapp"] = webapp
-    save_config(cfg)
+    if is_managed():
+        managed_error("save configuration")
+        return
+    sets: dict[str, Any] = {"webapp.enabled": enabled}
+    unsets: list[str] = []
+    if enabled:
+        sets["webapp.host"] = host
+        if public_url:
+            sets["webapp.public_url"] = public_url
+        else:
+            unsets.append("webapp.public_url")
+    if port:
+        sets["webapp.port"] = port
+    ConfigStore.active().patch_keys(set_keys=sets, unset_keys=unsets)
 
 
 def _gateway_state(home: Path) -> dict:

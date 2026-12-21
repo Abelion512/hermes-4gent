@@ -12,7 +12,7 @@ import threading
 import time
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
 
@@ -71,7 +71,7 @@ def _profile_entry(entry) -> tuple:
     return entry if isinstance(entry, tuple) else (None, entry)
 
 
-def _existing_profile_homes(profile_homes: list) -> list:
+def _existing_profile_homes(profile_homes: list | Callable[[], list]) -> list:
     """Drop homes no longer on disk: ticking/heartbeating a deleted home would recreate its
     ``cron/`` workspace and silently resurrect the profile.
 
@@ -192,7 +192,7 @@ class CronScheduler(ABC):
 
     def fire_due(
         self, job_id: str, *, adapters: Any = None, loop: Any = None, force: bool = False,
-        manual: bool = False,
+        manual: bool = False, keep_paused: bool = False,
     ) -> bool:
         """Run one job NOW (inbound fire webhook entry). Store CAS claim (multi-machine
         at-most-once) then shared ``run_one_job``. True if THIS caller claimed and processed the
@@ -201,14 +201,23 @@ class CronScheduler(ABC):
         ``next_run_at`` as the occurrence, or that slot is skipped when it arrives. Webhook and
         misfire fires arriving at/after the due instant run that slot and keep the stamp; a fire
         arriving BEFORE the stored instant is off-tick like ``manual`` and stays occurrence-free
-        (it cannot be the tick that owns a future slot)."""
-        claimed_job = self.claim_fire(job_id, force=force, manual=manual)
+        (it cannot be the tick that owns a future slot). ``keep_paused`` with ``force``: one extra
+        run of a paused job that leaves it paused."""
+        claim_kwargs: dict[str, Any] = {"force": force, "manual": manual}
+        if keep_paused:
+            if not provider_claim_fire_accepts(self, "keep_paused"):
+                raise TypeError(
+                    f"Cron provider '{getattr(self, 'name', type(self).__name__)}' cannot run a "
+                    "paused job without resuming it (claim_fire predates keep_paused)")
+            claim_kwargs["keep_paused"] = True
+        claimed_job = self.claim_fire(job_id, **claim_kwargs)
         if claimed_job is None:
             return False
         return self.fire_claimed(claimed_job, adapters=adapters, loop=loop)
 
     def claim_fire(
         self, job_id: str, *, force: bool = False, manual: bool = False, occurrence: str | None = None,
+        keep_paused: bool = False,
     ) -> dict | None:
         """Durably claim one fire + create its audit attempt. Transports call this synchronously
         before acknowledging, then pass the exact snapshot to ``fire_claimed`` off-thread. Nothing
@@ -224,11 +233,13 @@ class CronScheduler(ABC):
             return None
 
         execution = create_execution(job_id, source=self.name)
-        claim_kwargs = {"return_job": True}
+        claim_kwargs: dict[str, Any] = {"return_job": True}
         if force:
             claim_kwargs["force"] = True
         if manual:
             claim_kwargs["manual"] = True
+        if keep_paused:
+            claim_kwargs["keep_paused"] = True
         if occurrence:
             claim_kwargs["occurrence"] = occurrence
         try:
@@ -268,10 +279,9 @@ def provider_supports_force_fire(provider: Any) -> bool:
     return provider_fire_due_accepts(provider, "force")
 
 
-def provider_fire_due_accepts(provider: Any, name: str) -> bool:
-    """Whether ``provider.fire_due`` takes keyword ``name`` (third-party providers may predate it)."""
+def _callable_accepts_keyword(func: Any, name: str) -> bool:
     try:
-        parameters = inspect.signature(provider.fire_due).parameters.values()
+        parameters = inspect.signature(func).parameters.values()
     except (TypeError, ValueError):
         return False
     return any(
@@ -282,6 +292,25 @@ def provider_fire_due_accepts(provider: Any, name: str) -> bool:
         )
         for p in parameters
     )
+
+
+def provider_fire_due_accepts(provider: Any, name: str) -> bool:
+    """Whether ``provider.fire_due`` takes keyword ``name`` (third-party providers may predate it)."""
+    return _callable_accepts_keyword(provider.fire_due, name)
+
+
+def provider_claim_fire_accepts(provider: Any, name: str) -> bool:
+    """Whether ``provider.claim_fire`` takes keyword ``name``: a provider may inherit
+    ``fire_due`` yet override ``claim_fire`` with a signature that predates the keyword."""
+    return _callable_accepts_keyword(provider.claim_fire, name)
+
+
+def provider_supports_keep_paused(provider: Any) -> bool:
+    """Whether the method this provider's fire actually runs accepts ``keep_paused``: the split
+    path calls ``claim_fire``, the legacy single-phase path calls ``fire_due``."""
+    if provider_supports_split_fire(provider):
+        return provider_claim_fire_accepts(provider, "keep_paused")
+    return provider_fire_due_accepts(provider, "keep_paused")
 
 
 def provider_claim_fire_kwargs(provider: Any, *, occurrence: Any) -> dict[str, Any]:
@@ -489,10 +518,13 @@ def cron_registry_profile_count(ticked=()) -> int:
     """How many profiles one external provider's registry would hold: the *ticked* ones and the active
     one, plus the profiles a plugin runs elsewhere, which are not ticked here but whose backend may arm
     its jobs in that registry. By name, as a union: a standalone launch profile is ticked but not
-    listed, a marked default the reverse."""
+    listed, a marked default the reverse. Standalone and parked profiles count too, so every process on
+    the host gets the same answer: a standalone sibling's gateway counting two would otherwise disarm
+    the triggers of a default gateway counting one and still running the external provider."""
     from hermes_cli.profiles import get_active_profile_name, profiles_to_serve
     try:
-        listed = profiles_to_serve(multiplex=True, include_run_elsewhere=True)
+        listed = profiles_to_serve(multiplex=True, include_standalone=True, include_parked=True,
+                                   include_run_elsewhere=True)
     except OSError:
         listed = []
     return len({name for name, _home in [*ticked, *listed, (get_active_profile_name() or "default", None)]})
@@ -513,6 +545,7 @@ def disarm_external_schedules(provider: CronScheduler, homes) -> None:
     to the built-in ticker (which now fires them). Best-effort and idempotent: one failure never stops
     the rest."""
     from cron.jobs import load_jobs
+    from tui_gateway.launch_profile_policy import launch_body, launch_profile_scope_if_multiplexed
     job_ids: set[str] = set()
     for name, home in homes:
         try:
@@ -521,12 +554,16 @@ def disarm_external_schedules(provider: CronScheduler, homes) -> None:
         except Exception:
             logger.warning("cron: could not read profile %s's jobs to disarm them", name, exc_info=True)
     failed = 0
-    for job_id in job_ids:
-        try:
-            provider.unregister_job(job_id)
-        except Exception:
-            failed += 1
-            logger.debug("cron.provider '%s' failed to disarm %s", provider.name, job_id, exc_info=True)
+    # A bare thread has no scope, and under multiplex an unscoped secret read fails closed. The provider
+    # was resolved from the launch profile's config, so its cancels use that profile's credentials;
+    # ``launch_body`` covers a gateway that starts multiplexing while the cancels run.
+    with launch_body(), launch_profile_scope_if_multiplexed():
+        for job_id in job_ids:
+            try:
+                provider.unregister_job(job_id)
+            except Exception:
+                failed += 1
+                logger.debug("cron.provider '%s' failed to disarm %s", provider.name, job_id, exc_info=True)
     logger.info("cron.provider '%s': disarmed %d of %d job trigger(s); the built-in ticker fires them",
                 provider.name, len(job_ids) - failed, len(job_ids))
 

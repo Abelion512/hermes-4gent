@@ -357,7 +357,7 @@ def test_list_authenticated_providers_dedup_honors_base_url_env_override(monkeyp
     )
     monkeypatch.setattr(
         "agent.models_dev.fetch_models_dev",
-        lambda: {
+        lambda *, allow_network=True: {
             "alibaba": {
                 "name": "Alibaba Cloud (DashScope)",
                 "env": ["DASHSCOPE_API_KEY"],
@@ -611,12 +611,9 @@ def test_current_custom_model_is_surfaced_in_builtin_provider_row(monkeypatch):
     monkeypatch.setattr("agent.models_dev.fetch_models_dev", dict)
     monkeypatch.setattr("hermes_cli.providers.HERMES_OVERLAYS", {})
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
-    # Pin a small curated catalog so the assertion is deterministic.
     monkeypatch.setattr(
-        "hermes_cli.models.cached_provider_model_ids",
-        lambda slug, **kw: ["anthropic/claude-opus-4.8", "openai/gpt-5.5"]
-        if slug == "openrouter"
-        else [],
+        "hermes_cli.models.fetch_openrouter_models",
+        lambda **kw: [("anthropic/claude-opus-4.8", ""), ("openai/gpt-5.5", "")],
     )
 
     custom = "some-vendor/totally-custom-model-v9"

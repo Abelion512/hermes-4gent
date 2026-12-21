@@ -21,7 +21,7 @@ import { usePortalShell } from '@/store/shell-variant'
 import { setTerminalTakeover } from '../store'
 
 import { NewTerminalButton } from './rail-new-terminal'
-import { toggleTerminalPane } from './reveal-focus'
+import { focusActiveTerminal, toggleTerminalPane } from './reveal-focus'
 import { terminalHost, type TerminalHost } from './terminal-gateway'
 import {
   $activeTerminalId,
@@ -147,14 +147,23 @@ function TerminalRailItem({ active, canCloseOthers, horizontal, index, term, tog
               aria-selected={active}
               className={cn(
                 'relative flex h-7 items-center justify-center transition-colors',
-                horizontal ? 'max-w-40 gap-1.5 rounded-[3px] px-2.5 text-[0.8125rem]' : 'w-7 rounded-md',
+                horizontal ? 'max-w-56 gap-1.5 rounded-[3px] px-2.5 text-[0.8125rem]' : 'w-7 rounded-md',
                 active
                   ? 'bg-(--chrome-action-hover) text-foreground'
                   : 'text-(--ui-text-tertiary) hover:bg-(--chrome-action-hover) hover:text-foreground'
               )}
               {...middleClickHandlers(() => closeTerminal(term.id))}
               // ⌘-click closes (the pane-tab gesture); a plain click selects.
-              onClick={event => (isMetaClose(event) ? closeTerminal(term.id) : selectTerminal(term.id))}
+              // Selecting hands the shell the keyboard: tabs stay mounted, so
+              // xterm's own activation effect does not re-run on a switch.
+              onClick={event => {
+                if (isMetaClose(event)) {
+                  closeTerminal(term.id)
+                } else {
+                  selectTerminal(term.id)
+                  focusActiveTerminal()
+                }
+              }}
               role="tab"
               type="button"
             >
@@ -163,8 +172,15 @@ function TerminalRailItem({ active, canCloseOthers, horizontal, index, term, tog
                 name={term.kind === 'agent' ? 'agent' : 'terminal'}
                 size="0.875rem"
               />
-              {horizontal && <span className="truncate">{term.title}</span>}
-              <TerminalHostBadge host={shown} />
+              {horizontal && (
+                <span className="truncate">
+                  {term.title}
+                  {/* The machine it runs on, by name: the pill has room the icon rail lacks. */}
+                  {hostLabel && <span className="text-(--ui-text-tertiary)"> · {hostLabel}</span>}
+                </span>
+              )}
+              {/* The icon rail's corner badge; the pill names the machine in its text instead. */}
+              {!horizontal && <TerminalHostBadge host={shown} />}
             </button>
           </Tip>
         </li>

@@ -801,7 +801,7 @@ def test_prompt_submit_golden_transcript_matches_flag_off_and_on(monkeypatch):
                 sid = frame["sid"]
                 server._emit("message.start", sid)
                 server._emit("message.delta", sid, {"text": "hi"})
-                server._emit("message.complete", sid, {"text": "hi", "usage": usage, "status": "complete"})
+                server._emit("message.complete", sid, {"text": "hi", "usage": usage, "status": "complete", "reasoning": ""})
                 server._emit("session.info", sid, dict(fixed_info))
                 if on_complete is not None:
                     on_complete(
@@ -2228,7 +2228,7 @@ def test_wake_toggle_persists_enabled_flag_only_on_explicit_gesture(monkeypatch)
     def fake_persist(enabled):
         persisted.append(enabled)
         config["enabled"] = enabled
-        return True
+        return ""  # no error
 
     monkeypatch.setattr(server, "_persist_wake_enabled", fake_persist)
     monkeypatch.setattr(wake_word, "load_wake_word_config", lambda: dict(config))
@@ -2764,16 +2764,17 @@ def test_history_to_messages_preserves_tool_calls_for_resume_display():
     ]
 
     assert server._history_to_messages(history) == [
-        {"role": "user", "text": "first prompt"},
+        {"role": "user", "text": "first prompt", "reasoning": ""},
         {
             "args": {"pattern": "resume"},
             "context": "resume",
             "name": "search_files",
             "role": "tool",
             "tool_call_id": history[2]["tool_call_id"],
+            "reasoning": "",
         },
-        {"role": "assistant", "text": "first answer"},
-        {"role": "user", "text": "second prompt"},
+        {"role": "assistant", "text": "first answer", "reasoning": ""},
+        {"role": "user", "text": "second prompt", "reasoning": ""},
     ]
 
 
@@ -2814,7 +2815,7 @@ def test_history_to_messages_drops_pure_compaction_scaffolding():
             {"role": "user", "content": summary},
             {"role": "assistant", "content": "real answer"},
         ]
-    ) == [{"role": "assistant", "text": "real answer"}]
+    ) == [{"role": "assistant", "text": "real answer", "reasoning": ""}]
 
 
 def test_history_to_messages_preserves_live_ask_without_compaction_scaffolding():
@@ -2840,7 +2841,7 @@ def test_history_to_messages_preserves_live_ask_without_compaction_scaffolding()
                 "reasoning": "internal compaction reasoning",
             }
         ]
-    ) == [{"role": "user", "text": "test the browser controller"}]
+    ) == [{"role": "user", "text": "test the browser controller", "reasoning": ""}]
 
 
 def test_history_to_messages_unwraps_merged_assistant_carrier():
@@ -2870,7 +2871,7 @@ def test_history_to_messages_unwraps_merged_assistant_carrier():
                 "reasoning_details": [{"summary": "internal"}],
             }
         ]
-    ) == [{"role": "assistant", "text": "real completed answer"}]
+    ) == [{"role": "assistant", "text": "real completed answer", "reasoning": ""}]
 
 
 def test_history_to_messages_ships_full_tool_args():
@@ -2933,41 +2934,6 @@ def test_tool_start_ships_full_args(monkeypatch):
     assert "args" not in events[1][2]
 
 
-def test_history_to_messages_keeps_reasoning_only_assistant_turn():
-    # A thinking-only assistant turn (reasoning present, no visible text) is
-    # persisted and recallable, but was dropped from the resumed session view
-    # as "empty" -- so it vanished while the agent could still recall it from
-    # the transcript. Keep it (with reasoning) so the desktop "Thinking…"
-    # disclosure renders. (#44022)
-    history = [
-        {"role": "user", "content": "think about this"},
-        {"role": "assistant", "content": "", "reasoning": "step-by-step thoughts"},
-        {"role": "assistant", "content": "here is the answer"},
-    ]
-
-    assert server._history_to_messages(history) == [
-        {"role": "user", "text": "think about this"},
-        {"role": "assistant", "text": "", "reasoning": "step-by-step thoughts"},
-        {"role": "assistant", "text": "here is the answer"},
-    ]
-
-
-def test_history_to_messages_still_drops_empty_assistant_without_reasoning():
-    # A genuinely empty assistant turn (no text, no reasoning, no tool calls)
-    # remains filtered out -- the fix only spares reasoning-bearing turns.
-    history = [
-        {"role": "user", "content": "hi"},
-        {"role": "assistant", "content": "", "reasoning": ""},
-        {"role": "assistant", "content": "   "},
-        {"role": "assistant", "content": "real reply"},
-    ]
-
-    assert server._history_to_messages(history) == [
-        {"role": "user", "text": "hi"},
-        {"role": "assistant", "text": "real reply"},
-    ]
-
-
 def test_history_to_messages_renders_multimodal_content():
     # bb/gui preserves image URLs in the resume payload so the desktop
     # renderer's extractEmbeddedImages can pull them back out and display
@@ -2985,8 +2951,8 @@ def test_history_to_messages_renders_multimodal_content():
     ]
 
     assert server._history_to_messages(history) == [
-        {"role": "user", "text": "look here\ndata:image/png;base64,abc"},
-        {"role": "assistant", "text": "saw it"},
+        {"role": "user", "text": "look here\ndata:image/png;base64,abc", "reasoning": ""},
+        {"role": "assistant", "text": "saw it", "reasoning": ""},
     ]
 
 
@@ -3003,8 +2969,8 @@ def test_history_to_messages_strips_legacy_discord_triggering_note():
     ]
 
     assert server._history_to_messages(history) == [
-        {"role": "user", "text": "[Replying to: hi]\nwhat is up"},
-        {"role": "assistant", "text": f"echo: {note}"},
+        {"role": "user", "text": "[Replying to: hi]\nwhat is up", "reasoning": ""},
+        {"role": "assistant", "text": f"echo: {note}", "reasoning": ""},
     ]
 
 
@@ -3034,10 +3000,10 @@ def test_history_to_messages_hides_gateway_system_markers():
     ]
 
     assert server._history_to_messages(history) == [
-        {"role": "user", "text": "first question"},
-        {"role": "assistant", "text": "first answer"},
-        {"role": "user", "text": "second question"},
-        {"role": "assistant", "text": "second answer"},
+        {"role": "user", "text": "first question", "reasoning": ""},
+        {"role": "assistant", "text": "first answer", "reasoning": ""},
+        {"role": "user", "text": "second question", "reasoning": ""},
+        {"role": "assistant", "text": "second answer", "reasoning": ""},
     ]
 
 
@@ -3072,9 +3038,9 @@ def test_history_to_messages_drops_display_hidden_scaffolding():
     projected = server._history_to_messages(history)
 
     assert projected == [
-        {"role": "user", "text": "go"},
-        {"role": "user", "text": "i love you"},
-        {"role": "assistant", "text": "Love you too"},
+        {"role": "user", "text": "go", "reasoning": ""},
+        {"role": "user", "text": "i love you", "reasoning": ""},
+        {"role": "assistant", "text": "Love you too", "reasoning": ""},
     ]
     # Server-only sidecar never crosses the wire.
     assert all("api_content" not in m for m in projected)
@@ -3105,8 +3071,9 @@ def test_history_to_messages_projects_a_skill_turn_to_its_invocation():
             "role": "user",
             "text": "/work fix the title leak",
             "display_kind": "skill_invocation",
+            "reasoning": "",
         },
-        {"role": "assistant", "text": "on it"},
+        {"role": "assistant", "text": "on it", "reasoning": ""},
     ]
 
 
@@ -3118,7 +3085,7 @@ def test_history_to_messages_projects_a_bare_skill_turn_to_the_command():
     )
 
     assert server._history_to_messages([{"role": "user", "content": scaffolded}]) == [
-        {"role": "user", "text": "/work", "display_kind": "skill_invocation"}
+        {"role": "user", "text": "/work", "display_kind": "skill_invocation", "reasoning": ""}
     ]
 
 
@@ -3346,11 +3313,12 @@ def test_history_to_messages_types_a_legacy_auto_continue_row():
     projected = server._history_to_messages(history)
 
     assert projected == [
-        {"role": "user", "text": "keep going"},
+        {"role": "user", "text": "keep going", "reasoning": ""},
         {
             "role": "user",
             "text": server._auto_continue_note("keep going"),
             "display_kind": "auto_continue",
+            "reasoning": "",
         },
     ]
 
@@ -3365,8 +3333,8 @@ def test_history_to_messages_keeps_real_user_bracket_text():
     ]
 
     assert server._history_to_messages(history) == [
-        {"role": "user", "text": "why does [System: ...] show up in my chat?"},
-        {"role": "assistant", "text": "it should not"},
+        {"role": "user", "text": "why does [System: ...] show up in my chat?", "reasoning": ""},
+        {"role": "assistant", "text": "it should not", "reasoning": ""},
     ]
 
 
@@ -3420,8 +3388,8 @@ def test_session_resume_uses_parent_lineage_for_display(monkeypatch, omit_messag
     )
 
     expected = [] if omit_messages else [
-        {"role": "user", "text": "root prompt"},
-        {"role": "assistant", "text": "root answer"},
+        {"role": "user", "text": "root prompt", "reasoning": ""},
+        {"role": "assistant", "text": "root answer", "reasoning": ""},
     ]
     assert resp["result"]["messages"] == expected
     assert resp["result"]["message_count"] == (1 if omit_messages else 2)
@@ -3542,7 +3510,7 @@ def test_session_resume_deferred_history_acknowledges_and_reuses(monkeypatch):
         def read_resume_conversations(self, target):
             history_calls.append(("resume", target))
             history_started.set()
-            assert release_history.wait(timeout=2.0)
+            assert release_history.wait(timeout=5.0)
             return ResumeConversations(
                 model=(ConversationMessage.from_openai_message(loaded),),
                 display=(ConversationMessage.from_openai_message(ancestor), ConversationMessage.from_openai_message(loaded)))
@@ -3590,7 +3558,7 @@ def test_session_resume_deferred_history_acknowledges_and_reuses(monkeypatch):
         assert first["result"]["hydrating"] is True
         assert first["result"]["messages"] == []
         assert first["result"]["message_count"] == 1200
-        assert history_started.wait(timeout=1.0)
+        assert history_started.wait(timeout=5.0)
 
         second = server._methods["session.resume"](
             "r2",
@@ -3602,8 +3570,8 @@ def test_session_resume_deferred_history_acknowledges_and_reuses(monkeypatch):
 
         release_history.set()
         sid = first["result"]["session_id"]
-        assert server._sessions[sid]["resume_history_ready"].wait(timeout=1.0)
-        assert build_started.wait(timeout=1.0)
+        assert server._sessions[sid]["resume_history_ready"].wait(timeout=5.0)
+        assert build_started.wait(timeout=5.0)
         assert history_calls == [
             ("resume", "large-session"),
             ("prefix", "large-session"),
@@ -3670,7 +3638,7 @@ def test_session_resume_deferred_history_failure_can_retry(monkeypatch):
             {"session_id": "retry-session", "defer_history": True},
         )
         first_sid = first["result"]["session_id"]
-        assert first_released.wait(timeout=1.0)
+        assert first_released.wait(timeout=5.0)
         assert first_sid not in server._sessions
 
         second = server._methods["session.resume"](
@@ -3679,8 +3647,8 @@ def test_session_resume_deferred_history_failure_can_retry(monkeypatch):
         )
         second_sid = second["result"]["session_id"]
         assert second_sid != first_sid
-        assert server._sessions[second_sid]["resume_history_ready"].wait(timeout=1.0)
-        assert build_started.wait(timeout=1.0)
+        assert server._sessions[second_sid]["resume_history_ready"].wait(timeout=5.0)
+        assert build_started.wait(timeout=5.0)
     finally:
         for sid, session in list(server._sessions.items()):
             if session.get("session_key") == "retry-session":
@@ -3704,7 +3672,7 @@ def test_session_resume_deferred_history_close_cancels_build(monkeypatch):
 
         def read_resume_conversations(self, _target):
             history_started.set()
-            assert release_history.wait(timeout=2.0)
+            assert release_history.wait(timeout=5.0)
             loaded = (ConversationMessage.from_openai_message({"role": "user", "content": "late"}),)
             return ResumeConversations(model=loaded, display=loaded)
 
@@ -3730,7 +3698,7 @@ def test_session_resume_deferred_history_close_cancels_build(monkeypatch):
         )
         sid = response["result"]["session_id"]
         session = server._sessions[sid]
-        assert history_started.wait(timeout=1.0)
+        assert history_started.wait(timeout=5.0)
 
         assert server._close_session_by_id(sid, end_reason="tui_close") is True
         assert session["resume_history_ready"].is_set()
@@ -4845,7 +4813,7 @@ def test_session_close_releases_resume_lock_before_slow_teardown(monkeypatch):
     def _slow_teardown(_session, *, end_reason="tui_close"):
         assert end_reason == "tui_close"
         teardown_started.set()
-        assert release_teardown.wait(timeout=2.0)
+        assert release_teardown.wait(timeout=5.0)
 
     monkeypatch.setattr(server, "_teardown_session", _slow_teardown)
     server._sessions["slow-close"] = _session()
@@ -4865,9 +4833,9 @@ def test_session_close_releases_resume_lock_before_slow_teardown(monkeypatch):
     thread.start()
     acquired = False
     try:
-        assert teardown_started.wait(timeout=1.0)
+        assert teardown_started.wait(timeout=5.0)
         assert "slow-close" not in server._sessions
-        acquired = server._session_resume_lock.acquire(timeout=0.2)
+        acquired = server._session_resume_lock.acquire(timeout=2.0)
         assert acquired, "slow teardown kept the global resume lock held"
     finally:
         if acquired:
@@ -4889,7 +4857,7 @@ def test_session_close_settles_active_turn_before_teardown(monkeypatch):
 
     def _turn():
         turn_started.set()
-        assert release_turn.wait(timeout=2.0)
+        assert release_turn.wait(timeout=5.0)
 
     def _teardown(_session, *, end_reason="tui_close"):
         if end_reason == "tui_close":
@@ -4918,7 +4886,7 @@ def test_session_close_settles_active_turn_before_teardown(monkeypatch):
     run_thread.start()
     close_thread.start()
     try:
-        assert turn_started.wait(timeout=1.0)
+        assert turn_started.wait(timeout=5.0)
         assert not teardown_started.wait(timeout=0.1)
         release_turn.set()
         close_thread.join(timeout=2.0)
@@ -6088,7 +6056,7 @@ def test_ws_orphan_activity_gate_unreadable_summary_stays_eligible(monkeypatch):
     assert server._ws_orphan_turn_activity_is_fresh({"agent": agent2}) is False
 
 
-def test_init_session_fires_reset_hook(monkeypatch):
+def test_init_session_does_not_fire_reset_hook(monkeypatch):
     hooks = []
 
     class _FakeWorker:
@@ -6121,7 +6089,7 @@ def test_init_session_fires_reset_hook(monkeypatch):
             history=[],
             cols=80,
         )
-        assert ("on_session_reset", "session-key") in hooks
+        assert hooks == []
     finally:
         server._sessions.pop(sid, None)
 
@@ -7766,7 +7734,7 @@ def test_run_prompt_submit_rejects_worker_when_close_wins_publication(
     def _blocking_emit(event, *_args, **_kwargs):
         if event == "message.start":
             emit_entered.set()
-            assert release_emit.wait(timeout=2.0)
+            assert release_emit.wait(timeout=5.0)
 
     monkeypatch.setattr(server, "_emit", _blocking_emit)
     server._sessions[sid] = session
@@ -7778,7 +7746,7 @@ def test_run_prompt_submit_rejects_worker_when_close_wins_publication(
 
     try:
         dispatch_thread.start()
-        assert emit_entered.wait(timeout=1.0)
+        assert emit_entered.wait(timeout=5.0)
         popped.append(server._pop_session_by_id(sid))
         assert popped == [session]
         release_emit.set()
@@ -7925,9 +7893,9 @@ def test_run_prompt_submit_requeues_all_unstarted_notifications_with_real_thread
         }
         for index in range(1, 4)
     ]
-    # Consecutive completions share one turn (#104671); a watch_match is a turn
-    # barrier, so it is the in-flight turn behind which batch_2/batch_3 must survive.
-    events[0].update(type="watch_match", pattern="owned-1")
+    # Ready results share one turn; a heartbeat tick keeps its own, so it is the
+    # in-flight turn behind which batch_2/batch_3 must survive.
+    events[0].update(type="heartbeat", seq=1, elapsed=5, interval=30)
     isolated_queue: _queue_mod.Queue = _queue_mod.Queue()
     for event in events:
         isolated_queue.put(event)

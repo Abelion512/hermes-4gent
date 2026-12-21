@@ -29,36 +29,10 @@ A change to the stock system prompt or `tools[]` fails `tests/ci/test_prompt_sur
 
 ## Contribution rubric
 
-The project's intent layer, for contributors and for the triage sweeper (which may only close on
-`implemented_on_main`, `cannot_reproduce` or `incoherent`; taste-based closes are a maintainer's
-call, and when in doubt a PR stays open). Long form with examples:
+Moved to `CONTRIBUTING.md` § Contribution rubric — the project's intent layer, for contributors
+and the triage sweeper (it may close only on `implemented_on_main`, `cannot_reproduce` or
+`incoherent`; taste is a maintainer's call). Long form:
 `apps/docs/content/en/developer-guide/contributing.md` § Contribution rubric.
-
-**Wanted:** real bug fixes (repro on `main`, the exact line, the whole class incl. sibling paths);
-reach at the edges (adapters, providers, models, UI features) wired into the existing setup UX;
-god-file → module refactors; extending before duplicating (3+ PRs in one category → an ABC +
-orchestrator); behaviour-contract tests; E2E with real imports against a temp `HERMES_HOME` for
-resolution, config, security and I/O changes; salvage by cherry-pick so authorship survives.
-
-**Rejected even when well-built:** hooks with no concrete consumer; new `HERMES_*` env vars for
-non-secret config (`.env` is secrets only, behaviour goes in `config.yaml`); a new core tool when
-terminal + file or a skill already does the job; `offset`/`limit` pagination on instructional tools;
-"fixes" that destroy the feature they secure; outbound telemetry without an opt-in gate;
-change-detector tests; plugins that touch core files; third-party products in the core tree (ship a
-standalone plugin repo).
-
-**Before you call it a bug,** verify the claim AND the intent (`git log -p -S "<symbol>"`): the
-isolation is often the design (profiles are islands on purpose), an absence can be load-bearing,
-and a fix that cannot point to the line where the bug manifests has an unverified premise.
-
-**Security:** `SECURITY.md` is the scope authority. A §3.1 finding goes private (GitHub Security
-Advisories or security@nousresearch.com), never into a public issue, PR, commit or comment; §3.2
-hardening is ordinary public work. Name the §2 boundary crossed, with a repro on `main`.
-
-**Footprint ladder** (take the highest rung that solves it): extend existing code → CLI command +
-skill → service-gated tool (`check_fn` answers reachability/opt-in, never per-session surface) →
-plugin → MCP server in the catalog → new core tool (fundamental, broadly useful, unreachable
-otherwise).
 
 ## Development Environment
 
@@ -141,9 +115,34 @@ per variant and a name → variant table (`terminal_backends/`, its table still 
 - **A new config key or slash command ships with its docs** (`tests/ci/test_docs_drift.py`).
 - **Commits and PRs:** rebase onto `main` before merging (a squash from a stale branch silently
   reverts newer fixes); 1–2 invariant tests per fix, proven red on the base.
-- **Tests:** always `scripts/run_tests.sh`, never bare `pytest`; behaviour contracts, never
-  change-detectors or source-reading tests; host-specific behaviour is tested on that host with
-  `@pytest.mark.platforms(...)`, never by faking `sys.platform`; tests never write to `~/.hermes/`.
+- **Parallel work:** claim the case, one writer per branch, one merge gate: `docs/engineering/parallel-work.md`.
+- **Taking over a PR:** see `docs/engineering/taking-over-a-pr.md`.
+- **Commit identity:** Instinct commits as `Abelion512 <agen.salva@gmail.com>`; other agents as
+  `belbelion <chrysler2530@gmail.com>`. Never another person's name or email; `.mailmap` maps aliases.
+- **Tests:** always `scripts/run_tests.sh`, never bare `pytest`; behaviour contracts (and
+  Hypothesis for property/stateful contracts), never change-detectors or source-reading tests;
+  OS-specific code runs on that OS via `@pytest.mark.platforms(...)`, never by faking
+  `sys.platform`; never write to `~/.hermes/`.
+
+## Fork sync: reconcile first
+
+- **Upstream owns this code.** A patch applied here is lost or re-conflicts at the next reconcile, so it belongs upstream.
+- **A compare between upstream `main` and this fork's `main` starts one reconcile PR.** Whichever direction, when Abelion opens it or says merge / sync / "bereskan", open one PR that brings the fork's `main` up to upstream `main`, carrying nothing else.
+- **Never merge upstream PRs one at a time here, and never patch upstream code to turn a check green.** An upstream fix goes to `NousResearch/hermes-agent` as its own PR; the fork carries the merge commit.
+- **A reconcile PR that needs a fork-only change** names it in the PR body with the reason it cannot live upstream, in its own commit.
+- **Never rewrite a taken commit.** `git cherry-pick -x`, author untouched, our fix as a separate commit on top. A rewritten SHA tells upstream an update that never happened: never squash or rebase theirs.
+
+## Lessons learned
+
+Verified retrospective findings; new entries come from completed evaluations.
+
+- **Batch fixes into one push per PR.** Every push restarts CodeQL (~21 min) and the CI matrix.
+- **Re-fetch before quoting counts when rate-limited.** A 429 body once read as "10 workflows"; it was 3.
+
+Three earlier lessons are now checks, deleted from this list: required check names
+(`.github/scripts/ci_required_checks.py`), pinned action SHA verification
+(`.github/scripts/ci_verify_action_pins.py`), CodeQL scope never shrinks
+(`.github/scripts/ci_codeql_scope.py` + `.github/scripts/codeql-scope-baseline.json`).
 
 ## Routing Table
 
@@ -161,7 +160,7 @@ per variant and a name → variant table (`terminal_backends/`, its table still 
 | `apps/desktop/` | `apps/desktop/AGENTS.md`, `apps/desktop/src/AGENTS.md` | state authority, gateway backend contract, slash palette, Bot Mode |
 | `skills/`, `optional-skills/`, `agent/curator*.py` | `skills/AGENTS.md` | frontmatter, authoring standards, curator |
 | `cron/`, kanban | `cron/AGENTS.md` | scheduler invariants, job fields, kanban dispatcher |
-| `tests/` | `tests/AGENTS.md` | runner, placement, OS markers, `wine2e`, banned test shapes |
+| `tests/` | `tests/AGENTS.md` | runner, placement, Hypothesis, OS markers, `wine2e`, banned shapes |
 | `pm/`, `pyproject.toml` | `pm/AGENTS.md` | pinning policy, PM-owned environments, release-age rule |
 | `hermes_platform/` | `hermes_platform/AGENTS.md` | host facts, resolvers |
 | `acp_adapter/` | `apps/docs/content/en/developer-guide/acp-internals.md` | ACP server for editors |

@@ -1,3 +1,4 @@
+// health: allow FILE_LINES -- required 3-line profile-scope hook: run reviews join migrateTilesForProfile and dropTilesForProfile (apps/desktop/AGENTS.md); splitting this legacy multi-store file is a separate change
 /**
  * MULTI-SESSION VIEW STATE — the reactive face of the per-runtime session
  * cache (`sessionStateByRuntimeIdRef` in use-session-state-cache).
@@ -16,11 +17,13 @@
  * itself here as the delegate so tile UI stays dependency-light.
  */
 
-import { backendScopeKey, type GatewayEvent, LOCAL_CONNECTION_ID, registryBackendScopeKey } from '@hermes/shared'
+import { backendScopeKey, LOCAL_CONNECTION_ID, registryBackendScopeKey } from '@hermes/shared'
 import { atom, computed } from 'nanostores'
 
 import { ambientOwnerConnectionId, setSessionOwnerResolver } from '@/api/client'
 import { routeSessionId } from '@/app/routes'
+import { dropRunReviewedForProfile, migrateRunReviewedForProfile } from '@/app/routines/run-review'
+import type { SubmitTextOptions } from '@/app/session/hooks/use-prompt-actions/utils'
 import type { ClientSessionState } from '@/app/types'
 import { findGroupOfPane } from '@/components/pane-shell/tree/model'
 import {
@@ -47,6 +50,7 @@ import { registryConnectionKind } from './connection-registry-state'
 import { dropDesktopMetricsForProfile, migrateDesktopMetricsForProfile, recordDislike } from './desktop-metrics'
 import { clearDurableStatusState } from './durable-status-holds'
 import { dialedGatewayModeFor } from './gateway'
+import { primaryConnectionForProfile } from './gateway-shared-route'
 import { dropPortalAgentProjects, rekeyPortalAgentProjects } from './portal-projects'
 import {
   adoptPendingRuntimeTabs,
@@ -90,7 +94,6 @@ import {
   setTurnStartedAt
 } from './session'
 import { $sessionsWaitingOnCard, sessionNeedsInput } from './session-card-wait'
-import { secondaryProfileOwnerForEvent } from './session-event-provenance'
 import { $focusedStoredSessionId, TILE_PANE_PREFIX } from './session-focus'
 import { turnHasReply, withNoReplyNotice } from './session-no-reply'
 import { assertSessionOwnerResolved } from './session-owner-resolution'
@@ -101,6 +104,15 @@ import {
   type SessionOwnerScope,
   type SessionProfileRoute
 } from './session-request-router'
+import {
+  clearRuntimeSessionOwners,
+  deleteRuntimeSessionOwner,
+  forgetProfileOnlyRuntimeOwners,
+  getRuntimeSessionOwner,
+  recordRuntimeSessionEventScope,
+  runtimeSessionOwner,
+  sessionEventScopeFor
+} from './session-runtime-owners'
 import {
   mergeSessionTile,
   ownerProfileKey,
@@ -135,84 +147,12 @@ export const $sessionStates = atom<Record<string, ClientSessionState>>({})
 // or secondary marker and record nothing, so single-source behavior is untouched.
 // ---------------------------------------------------------------------------
 
-const sessionScopeByRuntimeId = new Map<string, string>()
-
-// Structured twin of the scope ledger: inbound events can carry either an
-// exact (connectionId, profile) owner or a producer-proven profile-only pool
-// owner. Consumed as the LAST rung of knownOwnerForSession so a runtime whose
-// event source already proved its owner can still route session-scoped RPCs
-// (approval.respond) when every durable binding (tile / hint / row) is absent
-// — while durable stored identity keeps outranking it (#97511).
-const sessionOwnerByRuntimeId = new Map<string, SessionOwnerScope>()
+export { forgetProfileOnlyRuntimeOwners, runtimeSessionOwner, sessionEventScopeFor }
 
 export function recordSessionEventScope(event: { connectionId?: string; profile?: string; session_id?: string }): void {
-  if (!event.session_id) {
-    return
-  }
-
-  if (event.connectionId) {
-    sessionScopeByRuntimeId.set(event.session_id, registryBackendScopeKey(event.connectionId, event.profile))
-    sessionOwnerByRuntimeId.set(event.session_id, {
-      connectionId: event.connectionId,
-      profile: String(event.profile ?? '').trim() || 'default'
-    })
-
-    // An owner resolved after the focus moved must still re-home the rail.
+  // An owner resolved after the focus moved must still re-home the rail.
+  if (event.session_id && recordRuntimeSessionEventScope(event)) {
     syncPreviewScope()
-
-    return
-  }
-
-  // Only gateway.ts's secondary closure can add this non-serializable marker.
-  // A profile field from a primary or arbitrary inbound event is descriptive,
-  // not an owner route, and must keep failing closed in multi-profile installs.
-  const profile = secondaryProfileOwnerForEvent(event as GatewayEvent)
-
-  if (profile) {
-    const profileKey = normalizeProfileKey(profile)
-    sessionOwnerByRuntimeId.set(event.session_id, profileKey)
-    sessionScopeByRuntimeId.set(event.session_id, profileKey)
-  }
-
-  syncPreviewScope()
-}
-
-/** The owner an inbound runtime EVENT proved for `sessionId` (#97511): the
- *  exact (connectionId, profile) of the socket that delivered its events, or
- *  the bare profile of a legacy profile-only pool. Exported so the session-scoped
- *  RPC ladder can consult it WITHOUT the connection-blind profile rung
- *  preempting it (see knownOwnerForSession). */
-export function runtimeSessionOwner(sessionId: null | string | undefined): SessionOwnerScope {
-  const id = String(sessionId ?? '').trim()
-
-  return id ? sessionOwnerByRuntimeId.get(id) : undefined
-}
-
-/** The composite source scope (connection + profile) a runtime's own events
- *  proved — `registryBackendScopeKey` of the socket that delivered them.
- *  Undefined for a runtime whose events arrived untagged (the local legacy
- *  primary), whose source is then whatever gateway is actively serving this
- *  window. Reaction-overlay reads key the displayed session's scope with
- *  this, so an overlay recorded on one source never paints another
- *  source's same-numbered row. */
-export function sessionEventScopeFor(runtimeId: null | string | undefined): string | undefined {
-  const id = String(runtimeId ?? '').trim()
-
-  return id ? sessionScopeByRuntimeId.get(id) : undefined
-}
-
-/** Forget only profile-pool runtime owners during permanent LOCAL profile
- * teardown. These string routes came exclusively from the legacy secondary
- * producer; exact connection descriptors must survive a same-named remote
- * profile's local delete/rename. */
-export function forgetProfileOnlyRuntimeOwners(profile: string): void {
-  const retired = normalizeProfileKey(profile)
-
-  for (const [runtimeId, owner] of sessionOwnerByRuntimeId) {
-    if (typeof owner === 'string' && normalizeProfileKey(owner) === retired) {
-      sessionOwnerByRuntimeId.delete(runtimeId)
-      sessionScopeByRuntimeId.delete(runtimeId)
-    }
   }
 }
 
@@ -227,7 +167,7 @@ export function liveSessionScopes(): Set<string> {
       continue
     }
 
-    const scope = sessionScopeByRuntimeId.get(runtimeId)
+    const scope = sessionEventScopeFor(runtimeId)
 
     if (scope) {
       scopes.add(scope)
@@ -299,7 +239,7 @@ export function foregroundSessionScopes(): Set<string> {
       return
     }
 
-    const scope = sessionScopeByRuntimeId.get(runtimeId)
+    const scope = sessionEventScopeFor(runtimeId)
 
     if (scope) {
       scopes.add(scope)
@@ -359,6 +299,126 @@ export function setSessionStalled(storedSessionId: string | null | undefined, st
 // suspect. Eight minutes was the other failure — longer than a user is willing
 // to sit and wonder, so the hint arrived after they had already given up on it.
 export const SESSION_WATCHDOG_TIMEOUT_MS = 5 * 60 * 1000
+/** Bounded probe cadence while a session claims busy (see armBusySettleWatch). */
+export const BUSY_SETTLE_POLL_MS = 15_000
+/** Hard ceiling for that probe: an older busy claim is left to the watchdog. */
+export const BUSY_SETTLE_MAX_MS = 10 * 60 * 1000
+
+/** What one probe answer means for a busy claim. An `ended` verdict settles
+ *  whenever it lands, including at the ceiling: that late answer is exactly the
+ *  stale claim this probe exists to clear. Only a turn the backend still reports,
+ *  or one it cannot answer for, runs out at the ceiling. */
+export function busySettleAction(verdict: LiveTurnVerdict, elapsedMs: number): 'settle' | 'keep' | 'expire' {
+  if (verdict === 'ended') {
+    return 'settle'
+  }
+
+  return elapsedMs >= BUSY_SETTLE_MAX_MS ? 'expire' : 'keep'
+}
+
+interface BusySettleWatch {
+  /** Answers from a stopped or replaced watch are dropped: a new busy claim arms
+   *  its own window, and a dropped runtime owns none. */
+  generation: object
+  startedAt: number
+  timer: ReturnType<typeof setInterval> | null
+  /** The turn this watch was armed for; a newer turn is not its to settle. */
+  turnStartedAt: number | null
+}
+
+const busySettleWatches = new Map<string, BusySettleWatch>()
+
+/**
+ * A bounded probe for the claims the event-silence path is not watching.
+ *
+ * A busy claim normally gets a silence window from `noteSessionEvent`, and that
+ * path already asks the backend and settles a turn it reports as gone. A claim
+ * that arrives without any event behind it — a wiring-cache write, a re-home —
+ * gets no such window, so nothing would ever question it and the 5-minute
+ * watchdog only shows a hint. While one of those claims is live, ask
+ * `session.active_list` every BUSY_SETTLE_POLL_MS and settle it through the same
+ * `settleEndedLiveTurn`/`recoverEndedLiveTurn` pair. Armed once per busy edge
+ * (not per publish), so the ceiling measures ONE claim; a claim the silence path
+ * is already watching is left to it, so no window ever costs two requests.
+ */
+export function armBusySettleWatch(runtimeId: string): void {
+  stopBusySettleWatch(runtimeId)
+
+  const current = $sessionStates.get()[runtimeId]
+  const watch: BusySettleWatch = {
+    generation: {},
+    startedAt: performance.now(),
+    timer: null,
+    turnStartedAt: current?.turnStartedAt ?? null
+  }
+
+  watch.timer = setInterval(() => void probeBusySettle(runtimeId, watch), BUSY_SETTLE_POLL_MS)
+  busySettleWatches.set(runtimeId, watch)
+}
+
+async function probeBusySettle(runtimeId: string, watch: BusySettleWatch): Promise<void> {
+  // A turn waiting on the user is not a stale claim: the same predicate the
+  // silence path uses decides whether anything is awaited at all.
+  if (!isLiveTurnAwaitingEvents($sessionStates.get()[runtimeId])) {
+    return
+  }
+
+  // The event-silence probe already asks the same question while it is armed;
+  // this probe exists for the claim that never goes quiet, so it stays out of
+  // the silence path's way and adds no second request per window.
+  if (sessionEventSilenceTimers.has(runtimeId)) {
+    return
+  }
+
+  const verdict = await checkLiveTurn(runtimeId)
+
+  // Stopped, expired or replaced while this answer was in flight.
+  if (busySettleWatches.get(runtimeId) !== watch) {
+    return
+  }
+
+  const action = busySettleAction(verdict, performance.now() - watch.startedAt)
+
+  if (action === 'keep') {
+    return
+  }
+
+  stopBusySettleWatch(runtimeId)
+
+  if (action !== 'settle') {
+    return
+  }
+
+  const current = $sessionStates.get()[runtimeId]
+
+  // A newer turn on this runtime owns the claim now: its own publish, or its own
+  // watch, settles it — not an answer about the turn that already ended.
+  if (!current?.busy) {
+    return
+  }
+
+  if (watch.turnStartedAt !== null && current.turnStartedAt !== watch.turnStartedAt) {
+    return
+  }
+
+  settleEndedLiveTurn(runtimeId)
+  await recoverEndedLiveTurn(runtimeId)
+}
+
+export function stopBusySettleWatch(runtimeId: string): void {
+  const watch = busySettleWatches.get(runtimeId)
+
+  if (watch === undefined) {
+    return
+  }
+
+  if (watch.timer !== null) {
+    clearInterval(watch.timer)
+  }
+
+  busySettleWatches.delete(runtimeId)
+}
+
 // A live turn that goes this long without a session event is checked against
 // its backend. Silence alone proves nothing: a foreground tool emits nothing
 // between tool.start and tool.complete, a local model can prefill for minutes,
@@ -787,8 +847,15 @@ function handleTransition(previous: ClientSessionState | null, next: ClientSessi
   if (next.busy) {
     setSessionStalled(next.storedSessionId, false)
     armWatchdog(runtimeId)
+
+    // One probe window per busy claim: a publish inside the same turn keeps the
+    // window it already has, so the ceiling cannot be renewed by stream traffic.
+    if (!previous?.busy) {
+      armBusySettleWatch(runtimeId)
+    }
   } else {
     clearWatchdog(runtimeId)
+    stopBusySettleWatch(runtimeId)
 
     if (!isLiveTurnAwaitingEvents(next)) {
       clearEventSilence(runtimeId)
@@ -990,10 +1057,10 @@ export function dropSessionState(runtimeId: string) {
   // a just-finished session's row survives merge eviction even if its tile or
   // cached runtime is dropped in the meantime.
   clearWatchdog(runtimeId)
+  stopBusySettleWatch(runtimeId)
   clearEventSilence(runtimeId)
   clearSessionProviderWait(runtimeId)
-  sessionScopeByRuntimeId.delete(runtimeId)
-  sessionOwnerByRuntimeId.delete(runtimeId)
+  deleteRuntimeSessionOwner(runtimeId)
   // A runtime that never bound a stored id never will now (#73890).
   forgetPendingRuntimeTabs(runtimeId)
 
@@ -1025,12 +1092,19 @@ export function clearAllSessionStates() {
   }
 
   sessionEventSilenceTimers.clear()
+
+  for (const watch of busySettleWatches.values()) {
+    if (watch.timer !== null) {
+      clearInterval(watch.timer)
+    }
+  }
+
+  busySettleWatches.clear()
   silentTurnChecks.clear()
   settledExpiry.clear()
   unconfirmedReconnectSettles.clear()
   clearAllProviderWaits()
-  sessionScopeByRuntimeId.clear()
-  sessionOwnerByRuntimeId.clear()
+  clearRuntimeSessionOwners()
   forgetPendingRuntimeTabs()
   $stalledSessionIds.set([])
   $sessionStates.set({})
@@ -1088,7 +1162,7 @@ export function reconcileBusyStatesOnReconnect(scope?: ReconcileBusyReconnectSco
         continue
       }
 
-      if (!matchesReconnectScope(sessionScopeByRuntimeId.get(runtimeId), scope, runtimeId === focusedRuntimeId)) {
+      if (!matchesReconnectScope(sessionEventScopeFor(runtimeId), scope, runtimeId === focusedRuntimeId)) {
         continue
       }
 
@@ -1099,8 +1173,17 @@ export function reconcileBusyStatesOnReconnect(scope?: ReconcileBusyReconnectSco
       sessionTileDelegate()?.retireBusyClaim?.(runtimeId)
       const published = $sessionStates.get()[runtimeId]
 
-      if (published && (published.busy || published.awaitingResponse || published.turnLive || published.turnStartedAt != null)) {
-        publishSessionState(runtimeId, { ...published, awaitingResponse: false, busy: false, turnLive: false, turnStartedAt: null })
+      if (
+        published &&
+        (published.busy || published.awaitingResponse || published.turnLive || published.turnStartedAt != null)
+      ) {
+        publishSessionState(runtimeId, {
+          ...published,
+          awaitingResponse: false,
+          busy: false,
+          turnLive: false,
+          turnStartedAt: null
+        })
       }
     }
   } finally {
@@ -1667,7 +1750,7 @@ export function knownOwnerForSession(sessionId: null | string | undefined, rows 
     return durable
   }
 
-  return sessionOwnerByRuntimeId.get(sessionId) ?? durable
+  return getRuntimeSessionOwner(sessionId) ?? durable
 }
 
 // Session-scoped REST reads (detail / messages / timeline) resolve their
@@ -1907,17 +1990,14 @@ export function sessionOwnerOpenable(storedSessionId: string, owner?: SessionPro
     }
   }
 
-  // A bare profile can retain the native-primary compatibility route, but it
-  // is not proof that a newly selected remote gateway owns this open surface.
-  const route =
+  // A bare profile follows the primary's profile door, never a newly selected
+  // remote. Keep the native local fallback for profiles without a registry id.
+  const connectionId =
     typeof current === 'string'
-      ? { connectionId: ambientOwnerConnectionId() === 'local' ? 'local' : undefined, profile: current }
-      : current
+      ? (primaryConnectionForProfile(current) ?? (ambientOwnerConnectionId() === 'local' ? 'local' : undefined))
+      : current?.connectionId
 
-  return (
-    route?.connectionId === owner.connectionId &&
-    normalizeProfileKey(route.profile) === normalizeProfileKey(owner.profile)
-  )
+  return connectionId === owner.connectionId && ownerProfileKey(current) === normalizeProfileKey(owner.profile)
 }
 
 export function setSessionTileWorkspaceScope(storedSessionId: string, scope: SessionTileWorkspaceScope): boolean {
@@ -2111,12 +2191,11 @@ export interface SessionTileDelegate {
   archiveSession(storedSessionId: string): Promise<void>
   /** Branch a stored session into a new chat (the sidebar's branch). */
   branchSession(storedSessionId: string): Promise<void>
-  /** Branch a tile's live transcript through the clicked message. */
-  branchSessionAtMessage(storedSessionId: string, runtimeId: string, messageId: string): Promise<boolean>
+  /** Branch a tile's transcript through the clicked message (`row`: a history-page bubble's durable row). */
+  branchSessionAtMessage(storedId: string, runtimeId: string, messageId: string, row?: null | number): Promise<boolean>
   /** Delete a stored session (the sidebar's delete, incl. tile cleanup). */
   deleteSession(storedSessionId: string): Promise<void>
-  /** Run a slash command against a tile's session (app-level effects, e.g. branch/handoff, act on the main surface). */
-  executeSlash(rawCommand: string, sessionId: string, options?: { typed?: boolean }): Promise<void>
+  executeSlash(command: string, id: string, options?: SubmitTextOptions & { typed?: boolean }): Promise<boolean | void>
   /** Interrupt a tile's running turn. */
   interruptSession(runtimeId: string): Promise<void>
   switchSessionModel?(runtimeId: string, model: string, provider: string): Promise<boolean>
@@ -2634,6 +2713,7 @@ export function dropTilesForProfile(
   dropAgentSidebarPreferences(droppedOwner)
   dropPortalAgentProjects(droppedOwner)
   dropDesktopMetricsForProfile(name, (route ? routeConnection : ambientConnection) || LOCAL_CONNECTION_ID)
+  dropRunReviewedForProfile(droppedOwner.profile, droppedOwner.connectionId)
 
   const ownerMatches = (owner: SessionProfileRoute | undefined): boolean => {
     if (!owner) {
@@ -2777,6 +2857,7 @@ export async function migrateTilesForProfile(oldProfile: string, newProfile: str
   // renamed profile opens with an empty project list while the old name keeps them.
   rekeyPortalAgentProjects({ connectionId: null, profile: from }, { connectionId: null, profile: to })
   migrateQueuedLaunchPicksForProfile(from, to)
+  migrateRunReviewedForProfile(from, to)
 }
 
 /** ⌘⇧T — reopen the most recently closed tab where it was, then focus it.
@@ -2848,11 +2929,17 @@ export const $focusedSessionState = computed([$focusedRuntimeId, $sessionStates]
  *  unlisted-draft/hidden stubs) and the project tree (a tile's session is
  *  often older than the paginated recents page, so the tree is the only
  *  loaded copy). Never a by-id fetch — a computed must stay synchronous. */
-function focusedSessionRow(storedSessionId: string): SessionInfo | undefined {
+export function loadedSessionRow(storedSessionId: string): SessionInfo | undefined {
   return (
     ownerLookupSessionRows().find(s => sessionMatchesStoredId(s, storedSessionId)) ??
     allProjectTreeSessions().find(s => sessionMatchesStoredId(s, storedSessionId))
   )
+}
+
+/** A chat's workspace folder: `liveCwd` (its runtime state's), else its loaded row's; '' when
+ *  neither knows it. Review's per-chat origin and `$focusedWorkspaceCwd` share this lookup. */
+export function storedSessionCwd(storedSessionId: string, liveCwd: string | undefined): string {
+  return (liveCwd || loadedSessionRow(storedSessionId)?.cwd || '').trim()
 }
 
 /** The workspace CWD of the currently focused session (the focused tile's cwd,
@@ -2867,7 +2954,7 @@ export const $focusedWorkspaceCwd = computed(
     $workspaceCwdOwner,
     $unlistedSessionOwnerRows,
     $projectTree,
-    // focusedSessionRow reads the cron/messaging slices through the owner
+    // loadedSessionRow reads the cron/messaging slices through the owner
     // lookup; listing them keeps a cron/messaging row landing reactive without
     // reading them eagerly in the computed body.
     $cronSessions,
@@ -2877,21 +2964,14 @@ export const $focusedWorkspaceCwd = computed(
     focusedStoredId,
     selectedStoredId,
     focusedSessionState,
-    sessions: readonly SessionInfo[],
+    _sessions: readonly SessionInfo[],
     currentCwd,
     workspaceCwdOwner
   ) => {
     const isTile = Boolean(focusedStoredId && focusedStoredId !== selectedStoredId)
 
     if (isTile && focusedStoredId) {
-      const tileCwd = (
-        focusedSessionState?.cwd ||
-        sessions.find(s => sessionMatchesStoredId(s, focusedStoredId))?.cwd ||
-        focusedSessionRow(focusedStoredId)?.cwd ||
-        ''
-      ).trim()
-
-      return tileCwd
+      return storedSessionCwd(focusedStoredId, focusedSessionState?.cwd)
     }
 
     const hasPrimaryWorkspace = Boolean(currentCwd) && (workspaceCwdOwner ?? null) === (selectedStoredId ?? null)
@@ -2900,20 +2980,7 @@ export const $focusedWorkspaceCwd = computed(
       return currentCwd.trim()
     }
 
-    if (selectedStoredId) {
-      const fallbackCwd = (
-        focusedSessionState?.cwd ||
-        sessions.find(s => sessionMatchesStoredId(s, selectedStoredId))?.cwd ||
-        focusedSessionRow(selectedStoredId)?.cwd ||
-        ''
-      ).trim()
-
-      if (fallbackCwd) {
-        return fallbackCwd
-      }
-    }
-
-    return ''
+    return selectedStoredId ? storedSessionCwd(selectedStoredId, focusedSessionState?.cwd) : ''
   }
 )
 
@@ -2957,19 +3024,18 @@ stampTileSessionFocus($focusedStoredSessionId.get())
 // (⌘R always landing on main). use-route-resume arms this one-shot right
 // before dispatching the boot resume; the very next selection change skips
 // homing and the restored layout tree keeps its say.
-let selectionRestoreInFlight = false
+let selectionRestoreInFlight: boolean | string = false
 
-export function markSelectionRestore() {
-  selectionRestoreInFlight = true
+export function markSelectionRestore(forSessionId?: string) {
+  selectionRestoreInFlight = forSessionId ?? true
 }
 
 // Homing also FRONTS the workspace tab: the resumed chat loads in the workspace
 // pane, so a zone parked on a tile tab must switch back or the click looks dead.
 $selectedStoredSessionId.listen(selected => {
-  const restoring = selectionRestoreInFlight
+  const restore = selectionRestoreInFlight
   selectionRestoreInFlight = false
-
-  if (restoring || !selectionHomesToWorkspace(selected, $sessionTiles.get())) {
+  if (restore === true || restore === selected || !selectionHomesToWorkspace(selected, $sessionTiles.get())) {
     return
   }
 

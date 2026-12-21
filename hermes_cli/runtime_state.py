@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import atexit
 import base64
-from collections.abc import Callable
-from contextlib import contextmanager, suppress
+from collections.abc import Callable, Iterable
+from contextlib import ExitStack, contextmanager, suppress
+import errno
 import hashlib
 import json
 import logging
@@ -14,7 +15,12 @@ import shutil
 import time
 import uuid
 
-from pm.environments import dependency_home_root, install_state_dir, runtime_facts_path
+from pm.environments import (
+    INCOMPLETE_GENERATION_MARKER,
+    dependency_home_root,
+    install_state_dir,
+    runtime_facts_path,
+)
 # Private aliases: this module calls them through its globals (tests patch ``_atomic_bytes``
 # here) and updaters shipped before PM import them by these names mid-swap
 # (tests/compat/old_updater_surface.json). New code imports the pm.filesystem names.
@@ -22,6 +28,7 @@ from pm.filesystem import (
     durable_write_bytes as _atomic_bytes,
     file_digest as _digest,
     lock_fd as _lock,
+    lock_matches_path,
     long_root,
     moved_lock,
     read_bytes_or_none as _bytes,
@@ -96,6 +103,63 @@ def _recover_plugin_publication(project: Path, row: dict, journal: Path) -> None
     journal.unlink()
 
 
+@contextmanager
+def config_write_locks(configs: Iterable[Path]):
+    """Take the local config writers' locks under runtime_lock, without importing the application.
+
+    Several profiles may share one file. Acquire each lock once, in the same order across installs.
+    """
+    from hermes_cli.auth_store_paths import open_lock_file, store_lock_path
+
+    def identity(config: Path) -> tuple[Path, Path, Path]:
+        entry = config.parent.resolve() / config.name
+        # Publication replaces a config symlink. Hold both locks through rollback.
+        current = store_lock_path(entry, append_suffix=True).resolve()
+        replacement = entry.with_name(entry.name + ".lock").resolve()
+        return entry, current, replacement
+
+    expected = {config: identity(config) for config in configs}
+    locks = {lock for _, current, replacement in expected.values() for lock in (current, replacement)}
+    with ExitStack() as stack:
+        held: dict[Path, int] = {}
+        for path in sorted(locks):
+            handle = stack.enter_context(open_lock_file(path, "a+"))
+            if not _lock(handle.fileno(), wait=True, timeout=INSTALL_LOCK_TIMEOUT_SECONDS):
+                raise TimeoutError(f"Timed out waiting for the config file lock ({path})")
+            held[path] = handle.fileno()
+        # A profile can redirect to another locked home, or a new directory can take
+        # the same name while we wait for a later lock. Check the entire set here.
+        if (any(identity(config) != original for config, original in expected.items())
+                or any(not lock_matches_path(fd, path) for path, fd in held.items())):
+            raise OSError("config lock path changed while waiting; retry")
+        yield
+
+
+def _rollback_configs(configs: list[tuple[Path, bytes | None, str | None]]) -> None:
+    rollback = []
+    for config, previous, after in configs:
+        current = _digest(config)
+        prior = hashlib.sha256(previous).hexdigest() if previous is not None else None
+        if current not in (prior, after):
+            raise ValueError("config changed after publication began; preserve it for manual recovery")
+        if current != prior:
+            rollback.append((config, previous, after))
+    # Untouched (possibly read-only) homes need no lock file. Check every target again after waiting.
+    with config_write_locks(config for config, _, _ in rollback):
+        restore_configs_locked(rollback)
+
+
+def restore_configs_locked(rollback: list[tuple[Path, bytes | None, str | None]]) -> None:
+    """Undo only our own writes while still holding every affected config lock."""
+    if any(_digest(config) != after for config, _, after in rollback):
+        raise ValueError("config changed during rollback; preserve it for manual recovery")
+    for config, previous, _ in rollback:
+        if previous is None:
+            config.unlink(missing_ok=True)
+        else:
+            _atomic_bytes(config, previous)
+
+
 def recover_publication(project: Path) -> None:
     """Recover while holding runtime_lock, before activation or another write."""
     journal = install_state_dir(project) / "publication.json"
@@ -117,20 +181,7 @@ def recover_publication(project: Path) -> None:
             previous = base64.b64decode(entry["previous"], validate=True) if entry["previous"] is not None else None
             configs.append((config, previous, entry.get("config_after")))
         if not row.get("committed") and _digest(runtime_facts_path(project)) == row["facts_before"]:
-            rollback: list[tuple[Path, bytes | None]] = []
-            for config, previous, after in configs:
-                current = _digest(config)
-                prior = hashlib.sha256(previous).hexdigest() if previous is not None else None
-                if current not in (prior, after):
-                    raise ValueError("config changed after publication began; preserve it for manual recovery")
-                if current != prior:
-                    rollback.append((config, previous))
-            # No selection was published. Roll back only files the failed publication changed.
-            for config, previous in rollback:
-                if previous is None:
-                    config.unlink(missing_ok=True)
-                else:
-                    _atomic_bytes(config, previous)
+            _rollback_configs(configs)
         journal.unlink()
     except (ValueError, KeyError, TypeError, OSError) as exc:
         raise RuntimeError(f"cannot recover dependency publication: {journal}: {exc}") from exc
@@ -223,11 +274,16 @@ def collect_generations(
 
     Generations skipped because a live lease still pins them are appended to
     ``leased_generations`` when given, so a caller like ``pm gc`` can report them
-    instead of printing a bare zero that reads as "nothing to reclaim"."""
-    from pm.environments import selected_venv
+    instead of printing a bare zero that reads as "nothing to reclaim".
+    An interrupted build is eligible immediately once the install lock is free.
+
+    A process whose launcher named its state folder collects nothing: no generation of the install is
+    its to reclaim, and the journal the collector replays first would come from a folder the process
+    itself can write (``pm.environments.named_install_state_dir``)."""
+    from pm.environments import named_install_state_dir, selected_venv
     removed = []
     root = install_state_dir(project)
-    if not root.exists():
+    if named_install_state_dir() is not None or not root.exists():
         return removed
     with runtime_lock(project) as held:
         if not held:
@@ -248,11 +304,46 @@ def collect_generations(
             if leases_held(generation):
                 if leased_generations is not None:
                     leased_generations.append(generation)
+            elif (generation / INCOMPLETE_GENERATION_MARKER).is_file():
+                try:
+                    _remove_interrupted_build(generation)
+                except OSError as exc:
+                    LOG.warning("interrupted dependency build kept for the next collection: %s", exc)
+                    continue
+                removed.append(generation)
             elif time.time() - marker.stat().st_mtime >= min_age_seconds:
                 shutil.rmtree(long_root(generation))
                 removed.append(generation)
         collect_lease_dirs(root / "leases" / "environments", generations)
     return removed
+
+
+def _remove_interrupted_build(generation: Path) -> None:
+    """Remove a build that never finished, its markers last.
+
+    A build child can outlive its killed parent (uv, a build backend) and keep writing here after
+    the install lock is gone. Removing its output first means a removal that fails part way, or
+    finds output written meanwhile, keeps both markers, so the next collection retries instead of
+    leaving an unmarked tree that no collection visits.
+    """
+    markers = (generation / INCOMPLETE_GENERATION_MARKER, generation / ".lease-managed")
+    for entry in generation.iterdir():
+        if entry in markers:
+            continue
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.rmtree(long_root(entry))
+        else:
+            entry.unlink()
+    if any(entry not in markers for entry in generation.iterdir()):
+        raise OSError(errno.ENOTEMPTY, "an interrupted build is still writing", str(generation))
+    for marker in markers:
+        marker.unlink()
+    try:
+        generation.rmdir()
+    except OSError:
+        for marker in markers:  # a write after the scan above: re-mark it so the next run retries
+            marker.touch()
+        raise
 
 
 def leases_held(generation: Path) -> bool:
