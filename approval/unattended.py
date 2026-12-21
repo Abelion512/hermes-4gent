@@ -145,9 +145,9 @@ def _unattended_deny(command: str, ctx: _Unattended) -> dict | None:
 
 def _unattended_code_decision(ctx: _Unattended, pattern_key: str, description: str) -> dict:
     """A code-running tool (*pattern_key* names it) in an unattended context nobody can answer: its mode decides."""
-    if ctx.mode() == "deny":
-        from approval import gate as _a
+    from approval import gate as _a
 
+    if ctx.mode() == "deny":
         return _a._denied(
             f"BLOCKED: {pattern_key} runs arbitrary local Python (including "
             "subprocess calls that bypass shell-string approval checks). " + ctx.exec_tail,
