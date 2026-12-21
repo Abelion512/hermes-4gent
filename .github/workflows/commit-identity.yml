@@ -20,7 +20,8 @@ name: Commit identity
 # comparing it against itself would pass it as upstream's. The commit endpoints cannot decide it
 # either: the fork network answers 200 for a commit that only exists in this fork.
 #
-# No checkout, no build, no test run: a handful of API reads on a stock runner, about ten seconds.
+# No checkout, no build, no test run: the API reads plus a commit-only fetch of upstream's refs on a
+# stock runner, under a minute.
 
 on:
   pull_request:
@@ -119,7 +120,6 @@ jobs:
           # 3. A reconcile or sync pull request carries upstream's commits: recognised only by those
           #    commits being upstream's own, never by what the pull request calls itself.
           offending=$(cut -f1 <<<"$violations" | sort -u)
-          local_only=0
           cmpfile=$(mktemp)
 
           # The head of the same-named branch in upstream, when there is one: a pull request that compares an
@@ -134,27 +134,22 @@ jobs:
           # Upstream refs this pull request can legitimately carry commits from: upstream's main and the
           # same-named upstream branch. A merge commit's second parent is deliberately not one of them: it is
           # a commit on this pull request, and comparing it against itself reports "identical".
-          refs="main"
-          [ -n "$upstream_head" ] && refs="$refs $upstream_head"
+          upstream_refspecs=("+refs/heads/main:refs/remotes/upstream/main")
+          [ -n "$upstream_head" ] && upstream_refspecs+=("+refs/heads/$BRANCH:refs/remotes/upstream/branch")
 
           # Every offending commit is checked against upstream's refs. Nothing about the pull request's own
           # name skips this: a title or a branch that merely says "sync" is not evidence that its commits are
-          # upstream's, and a commit is upstream's only when upstream's refs contain it.
-          carried=0
-          while read -r sha; do
-            [ -z "$sha" ] && continue
-            in_upstream=0
-            for ref in $refs; do
-              code=$(curl -sS -o "$cmpfile" -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" \
-                -H 'Accept: application/vnd.github+json' "$GITHUB_API_URL/repos/$UPSTREAM/compare/$sha...$ref" || true)
-              status=$(jq -r '.status // empty' "$cmpfile" 2>/dev/null || true)
-              if [ "$code" = "200" ] && { [ "$status" = "ahead" ] || [ "$status" = "identical" ]; }; then
-                in_upstream=1
-                break
-              fi
-            done
-            if [ "$in_upstream" = 1 ]; then carried=$((carried + 1)); else local_only=$((local_only + 1)); fi
-          done <<<"$offending"
+          # upstream's, and a commit is upstream's only when upstream's refs contain it. Fetch commits only
+          # (no trees or blobs) so all commits are judged in one transfer instead of one slow compare call
+          # each, which timed out on a branch carrying upstream history.
+          upstream_dir=$(mktemp -d)
+          git -C "$upstream_dir" init -q
+          git -C "$upstream_dir" fetch -q --filter=tree:0 --no-tags "https://github.com/$UPSTREAM.git" "${upstream_refspecs[@]}"
+          sort -u < <(git -C "$upstream_dir" rev-list --all) > "$upstream_dir/ancestors"
+          sort -u <<<"$offending" > "$upstream_dir/offending"
+          local_only=$(comm -23 "$upstream_dir/offending" "$upstream_dir/ancestors" | wc -l)
+          carried=$(( $(wc -l < "$upstream_dir/offending") - local_only ))
+          rm -rf "$upstream_dir"
 
           if [ "$local_only" -eq 0 ]; then
             authors=$(cut -f3 <<<"$violations" | sort -u | paste -sd', ' -)
