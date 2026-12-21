@@ -1,4 +1,4 @@
-name: Aero cards E2E
+name: Chat UI surfaces E2E
 
 # Runs the Aero card geometry spec in the built Webapp and keeps what it produced: one screenshot
 # per card kind and a text file with the numbers measured from the running app (row height and
@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   aero-cards:
-    name: Aero cards (Linux)
+    name: Chat UI surfaces (Linux)
     runs-on: ubuntu-24.04
     # The build is the slow part (pnpm install + vite build of the Webapp); the spec itself is
     # minutes. This bound is for a hang, not for the normal run.
