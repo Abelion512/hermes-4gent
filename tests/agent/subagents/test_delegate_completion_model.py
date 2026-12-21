@@ -3,7 +3,8 @@
 from dataclasses import fields
 from types import SimpleNamespace
 
-from agent.subagents.batch import _Batch, _unit_fields
+from agent.subagents import background as async_delegation
+from agent.subagents.batch import _Batch, _dispatch_unit
 
 
 def _unit(configured_model):
@@ -15,7 +16,9 @@ def _unit(configured_model):
     return batch
 
 
-def test_completion_model_falls_back_to_inherited_child_model():
-    # delegation.model blank: children inherit the parent's model
-    assert _unit_fields(_unit(None), None)["model"] == "inherited/model"
-    assert _unit_fields(_unit("configured/model"), None)["model"] == "configured/model"
+def test_completion_model_falls_back_to_inherited_child_model(monkeypatch):
+    seen = []
+    monkeypatch.setattr(async_delegation, "dispatch_async_delegation_batch", lambda **kw: seen.append(kw["model"]))
+    _dispatch_unit(_unit(None), None, None, {})  # delegation.model blank: children inherit the parent's model
+    _dispatch_unit(_unit("configured/model"), None, None, {})
+    assert seen == ["inherited/model", "configured/model"]
