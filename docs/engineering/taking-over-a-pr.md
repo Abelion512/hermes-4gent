@@ -55,6 +55,15 @@ failed. A commit that claims nothing is never judged.
 - A finding that is a literal code change on a line in the diff goes in as an inline suggestion.
   Otherwise give exact line numbers.
 
+**Runs**
+
+- Push and open the PR with a personal token. `GITHUB_TOKEN` and App tokens do not trigger
+  `pull_request`, so no run starts and every required check sits at "Expected".
+- A branch that conflicts with its base gets no run at all: GitHub builds no merge ref for it.
+  Make the branch mergeable first; reopening the PR does not help.
+- Before reporting a PR as waiting on checks, confirm a run exists for the head SHA. Eight
+  "Expected" checks with no run behind them is not a queue, it is a missing run.
+
 **Limits**
 
 - Never merge. Never force-push without the owner's explicit approval. Never rewrite history that is
