@@ -177,3 +177,28 @@ def test_a_flag_with_no_value_falls_back_instead_of_crashing(repo, step):
     passed = step.run(repo, "--head", "HEAD", "--base")
     assert passed.returncode == 0, passed.stdout
     assert "Traceback" not in passed.stderr
+
+
+def test_a_faithful_cherry_pick_passes_and_is_still_reported_as_the_wrong_way_in(repo, step):
+    """The author is upstream's own, so the claim is honest; the method is still not the way in."""
+    original = commit(repo, {"up": "1"}, "fix(up): theirs",
+                      author=("Upstream Person", "up@example.com"))
+    git(repo, "checkout", "-q", "pr")
+    commit(repo, {"ours": "1"}, f"fix(up): theirs\n\n(cherry picked from commit {original})",
+           author=("Upstream Person", "up@example.com"))
+    passed = step.run(repo, "--base", _base(repo), "--head", "HEAD")
+    assert passed.returncode == 0, passed.stdout
+    assert "is a cherry-pick of" in passed.stdout
+    assert "merge it with a merge commit" in passed.stdout
+    assert "::error::" not in passed.stdout
+    assert step.artifact() == []
+
+
+def test_the_guidance_takes_the_whole_branch_not_a_cherry_pick(repo, step):
+    commit(repo, {"g": "1"}, "fix(gateway): theirs\n\n"
+                             "Original-Author: Someone <someone@example.com>")
+    failed = step.run(repo, "--base", _base(repo), "--head", "HEAD")
+    assert failed.returncode == 1, failed.stdout
+    assert "git merge --no-ff" in failed.stdout
+    assert "cherry-pick -x" not in failed.stdout
+    assert "the SHA decides" in failed.stdout

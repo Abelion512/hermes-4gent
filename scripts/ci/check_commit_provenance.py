@@ -3,10 +3,10 @@
 
 Run by the ``Reject commits that rewrite a taken upstream commit`` step of
 ``.github/workflows/repo-guards.yml``, on pull requests only. AGENTS.md ("Fork sync: reconcile
-first") says a commit taken from upstream keeps its author: ``git cherry-pick -x`` records the
-original in a trailer and never rewrites the author. PRs #429, #430 and #431 broke that by
-crediting the upstream author in an ``Original-Author:`` trailer while the commit itself carried
-his own name, and by naming an ``Upstream-PR:`` with no commit to check at all.
+first") says upstream work arrives as the whole branch, every commit with its own SHA, merged with
+a merge commit, and never as a cherry-pick of a selection. PRs #429, #430 and #431 broke the older
+wording by crediting the upstream author in an ``Original-Author:`` trailer while the commit itself
+carried his own name, and by naming an ``Upstream-PR:`` with no commit to check at all.
 
 A claim is checked, never trusted:
 
@@ -18,6 +18,10 @@ A claim is checked, never trusted:
   - a ``cherry picked from`` commit that this repository has must have the same author. One it
     does not have is reported, never failed: `-x` records an upstream commit a reconcile has not
     brought here yet, and main's own history already carries such commits (be3f15b2, 07b272ad).
+
+Every cherry-pick is also reported, never failed, as the wrong way in. AGENTS.md takes the whole
+upstream branch, so a copy with a new SHA leaves the original out of the ancestry: the compare keeps
+counting it missing. A notice names it; the identity gate is the one that turns red.
 
 A commit that claims nothing is his own work and is never judged here: an author outside the
 identity set is ``check_contributor_emails.py``'s business, not this check's. Writes the
@@ -53,16 +57,29 @@ CHERRY_PICKED = re.compile(r"\(cherry picked from commit (?P<sha>[0-9a-f]{7,40})
 NOREPLY_NUMBERED = re.compile(r"^\d+\+(?P<login>[^@+]+)@users\.noreply\.github\.com$")
 
 HOW_TO_FIX = """\
-Take the commit itself instead of copying it. Either open the PR from the contributor's fork, so
-the commit arrives with its own SHA and author, or cherry-pick it with `-x`:
+Bring the branch, not a copy of a commit. Fetch the upstream branch and merge it, so every commit
+arrives with its own SHA and its own author:
 
 ```
-git cherry-pick -x <upstream-sha>      # keeps the author, records the original SHA
+git fetch https://github.com/NousResearch/hermes-agent.git <branch>
+git merge --no-ff FETCH_HEAD          # a merge commit; the commits keep their SHAs
 ```
+
+Cherry-picking a few commits out of that branch, cherry-picking them one by one, and squashing or
+rebasing the branch are not ways in: a copy gets a new SHA, so the original never becomes an
+ancestor and the compare keeps counting it missing. The content being already there is not proof it
+is in; the SHA decides.
 
 Your own follow-up work is a separate commit on top. A claim that names no commit to check
 (`Upstream-PR:` alone) cannot be verified: add `Upstream-Commit: <sha>`, or drop the claim.
 """
+
+# The method rule, said once: a cherry-pick is honest about where it came from and still the wrong
+# shape to arrive in, so it is a notice and never a failure here.
+CHERRY_PICK_IS_NOT_A_WAY_IN = (
+    "a cherry-pick is a copy with a new SHA, so the original never becomes an ancestor and the "
+    "compare keeps counting it missing. Bring the whole upstream branch and merge it with a merge commit"
+)
 
 
 def _git(*args: str) -> subprocess.CompletedProcess[str]:
@@ -182,7 +199,8 @@ def problems(base: str, head: str) -> list[str]:
         for claim in claims["cherry_shas"]:
             resolved = resolve(claim)
             if not resolved:
-                unverified.append(f"{short} cherry-picks {claim}, which this repository does not have")
+                unverified.append(f"{short} cherry-picks {claim}, which this repository does not have. "
+                                  f"{CHERRY_PICK_IS_NOT_A_WAY_IN}")
                 continue
             claimed_author = author_of(resolved)
             if claimed_author is None:
@@ -190,6 +208,7 @@ def problems(base: str, head: str) -> list[str]:
             elif not same_author(claimed_author, commit["author"]):
                 found.append(f"{short} cherry-picks {claim} by {claimed_author[0]} "
                              f"<{claimed_author[1]}>, but carries {commit['author'][0]} <{commit['author'][1]}>")
+            unverified.append(f"{short} is a cherry-pick of {claim}: {CHERRY_PICK_IS_NOT_A_WAY_IN}")
     return found
 
 
