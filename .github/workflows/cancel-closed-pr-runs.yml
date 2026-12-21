@@ -28,12 +28,22 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -uo pipefail
+          # Two pull requests can carry the same head commit (a rebuilt branch, a replaced PR), so the
+          # SHA alone does not say whose runs these are: closing one PR cancelled the other's checks.
+          # A run is this pull request's only when its own PR metadata names this number; a run without
+          # that metadata (a push run, or a run whose metadata was cleared when the PR closed) is left
+          # alone, because cancelling it might stop work someone is still waiting on.
           ids=$(gh api -X GET "repos/$REPO/actions/runs" -f head_sha="$HEAD_SHA" -f per_page=100 \
-                  --jq '.workflow_runs[] | select(.status == "queued" or .status == "in_progress") | .id' || true)
+                  --jq --arg pr "$PR_NUMBER" '
+                    .workflow_runs[]
+                    | select(.status == "queued" or .status == "in_progress")
+                    | select(any(.pull_requests[]?; .number == ($pr | tonumber)))
+                    | .id' || true)
           if [ -z "$ids" ]; then
-            echo "No queued or running workflows for $HEAD_SHA."
+            echo "No queued or running workflows of pull request #$PR_NUMBER for $HEAD_SHA."
             exit 0
           fi
           # A run that finished between the listing and the cancel answers 409: that is the
