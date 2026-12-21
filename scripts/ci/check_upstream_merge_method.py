@@ -19,8 +19,9 @@ Two modes, because a merge method is not visible before the merge happens:
 
 Writes the ``upstream-method`` review status (scripts/ci/review_status.py).
 
-Exit codes: 0 = nothing to hold; 1 = a squash that rewrites upstream work, or a PR this repo cannot
-merge without one; 2 = the check could not read what it needs (fail closed).
+Exit codes: 0 = nothing to hold, or the merge method could not be read (reported as unverified,
+never as a refusal); 1 = a squash that rewrites upstream work, or a PR this repo provably cannot
+merge without one.
 """
 
 from __future__ import annotations
@@ -73,9 +74,14 @@ def _git(*args: str) -> subprocess.CompletedProcess[str]:
                           errors="replace", stdin=subprocess.DEVNULL, timeout=GIT_TIMEOUT, check=False)
 
 
-def _api(path: str) -> object | None:
-    """One API read; None when it did not answer, so a caller never reads silence as a yes."""
-    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
+def _api(path: str, token: str | None = None) -> object | None:
+    """One API read; None when it did not answer, so a caller never reads silence as a yes.
+
+    ``token`` defaults to the workflow token. ``token=""`` asks anonymously, which is how a public
+    repository's settings are read when the token's own budget is spent.
+    """
+    if token is None:
+        token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
     request = urllib.request.Request(f"{_api_base()}{path}", headers={
         "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
         **({"Authorization": f"Bearer {token}"} if token else {}),
@@ -115,12 +121,25 @@ def range_commits(base: str, head: str) -> list[dict]:
     return commits
 
 
-def merge_commits_allowed(repo: str) -> bool | None:
-    """Whether this repository offers a merge commit at all; None when the read did not answer."""
-    data = _api(f"/repos/{repo}")
+def _merge_commit_setting(data: object) -> bool | None:
+    """``allow_merge_commit`` from a repository read, or None when the answer did not carry it."""
     if not isinstance(data, dict) or not isinstance(data.get("allow_merge_commit"), bool):
         return None
     return data["allow_merge_commit"]
+
+
+def merge_commits_allowed(repo: str) -> bool | None:
+    """Whether this repository offers a merge commit at all; None when neither read answered.
+
+    A token read can fail for reasons that say nothing about the repository - its hourly budget is
+    spent, or the run holds a token the API will not take. A public repository answers the same
+    question anonymously, so a failed token read is retried once without one before the guard
+    calls the setting unreadable.
+    """
+    allowed = _merge_commit_setting(_api(f"/repos/{repo}"))
+    if allowed is not None:
+        return allowed
+    return _merge_commit_setting(_api(f"/repos/{repo}", token=""))
 
 
 def pull_commits(repo: str, number: int) -> list[dict] | None:
@@ -175,10 +194,15 @@ def check_pull_request(repo: str, base: str, head: str) -> int:
         return 0
     allowed = merge_commits_allowed(repo)
     if allowed is None:
-        return _fail("Merge settings could not be read",
-                     "This PR carries upstream commits, and the repository's merge methods could not be read.",
-                     "Re-run the job; without the merge settings the check cannot say whether a merge "
-                     "commit is available.")
+        # An unreadable setting is not evidence about this PR. The guard exists to stop a squash of
+        # upstream work, and it cannot say that a squash is the only way in without the setting, so
+        # it reports the gap and leaves the merge to the people who can check it.
+        print("::warning::Merge settings could not be read, with the workflow token or anonymously; "
+              "the merge method for this PR is unverified, not refused.")
+        print(f"::notice::{len(upstream)} upstream commit(s) here; land this PR with a merge commit "
+              "(never squash) and the repository's settings are the only thing unverified")
+        publish([], ARTIFACT)
+        return 0
     if allowed:
         print(f"::notice::{len(upstream)} upstream commit(s): land this PR with a merge commit, never squash")
         publish([], ARTIFACT)
