@@ -1544,19 +1544,19 @@ def _adopt_live_compression_child(
             return None
     tip = resolver(session_db, parent_session_id)
     if not tip or str(tip) == str(parent_session_id):
-        logger.debug("compression adoption failed: no live tip for parent %s (tip=%s)", parent_session_id, tip); return None
+        return None
     child_session_id = str(tip)
     child = row_getter(session_db, child_session_id)
     if not isinstance(child, dict) or child.get("ended_at") is not None:
-        logger.debug("compression adoption failed: child %s missing or ended (ended_at=%s)", child_session_id, child.get("ended_at") if isinstance(child, dict) else None); return None
+        return None
     recovered = loader(session_db, child_session_id)
     if not (isinstance(recovered, list) and recovered):
-        logger.debug("compression adoption failed: child %s transcript empty (%s)", child_session_id, type(recovered).__name__); return None
+        return None
     # Revalidate after loading: the tip may have rotated or a competing
     # continuation may have appeared between the two DB reads.
     confirmed = resolver(session_db, parent_session_id)
     if not confirmed or str(confirmed) != child_session_id:
-        logger.debug("compression adoption failed: tip moved %s -> %s", child_session_id, confirmed); return None
+        return None
     agent.session_id = child_session_id
     _rebind_session_context(child_session_id)
     _hand_off_metrics_segment(parent_session_id, child_session_id)
@@ -1618,8 +1618,7 @@ def recover_rotated_compression_session(agent: Any) -> Optional[list[dict[str, A
                 holder = store.coordination.get_compression_lock_holder(session_id=session_id)
             else:
                 holder = holder_getter(session_id) if callable(holder_getter) else None
-            if not holder and attempt == 20:
-                # No holder after all retries: genuinely orphaned — reopen late so a transiently invisible child handoff is not raced into a parent transcript.
+            if not holder:
                 _reopen_orphaned_parent(session_db, session_id, store)
                 return None
             if attempt == 20:
@@ -3233,7 +3232,6 @@ def _finish_compaction_boundary(
     agent: Any, compressed: list, *, new_system_prompt: str, old_session_id: Optional[str], in_place: bool,
     compacted_in_place: bool, session_commit_succeeded: bool, defer_context_engine_notification: bool,
     compression_made_progress: bool, compression_used_fallback: bool, compression_feasibility_skip: bool,
-    task_id: str,
 ) -> int:
     """Post-commit bookkeeping: notify engines/providers/hooks, re-arm usage tracking.
     Returns the rough post-compression token estimate (diagnostics only)."""
@@ -3321,7 +3319,6 @@ def _finish_compaction_boundary(
             )
         else:
             compressor._verify_compaction_cleared_threshold = True
-    _reset_read_dedup_caches(task_id, session_id=agent.session_id or "")
     return _compressed_est
 
 
@@ -4088,7 +4085,7 @@ def compress_context(
             session_commit_succeeded=commit.session_commit_succeeded,
             defer_context_engine_notification=defer_context_engine_notification,
             compression_made_progress=commit.made_progress, compression_used_fallback=_compression_used_fallback,
-            compression_feasibility_skip=_compression_feasibility_skip, task_id=task_id,
+            compression_feasibility_skip=_compression_feasibility_skip,
         )
         logger.info(
             "context compression done: session=%s messages=%d->%d rough_tokens=~%s awaiting_real_usage=true",

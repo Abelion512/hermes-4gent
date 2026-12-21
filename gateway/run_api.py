@@ -19,12 +19,16 @@ from dataclasses import dataclass
 import errno
 import logging
 import os
+from pathlib import Path
 import socket
 import sys
 import types
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from gateway.windows_proactor_accept import install_proactor_accept_guard
+
+if TYPE_CHECKING:
+    from gateway.listener.owner import ListenerOwner
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +53,7 @@ class GatewayAPIHandle:
     socket: socket.socket
     #: A specific-address Webapp bind's loopback socket on the same port (``loopback_companion``).
     companion: socket.socket | None = None
+    acceptor: "ListenerOwner | None" = None
 
 
 class ListenerAddressError(OSError):
@@ -632,11 +637,16 @@ async def _start_listener(
     if (loaded_app is not None
             and getattr(loaded_app.state, "gateway_runner", None) not in (None, runner)):
         raise RuntimeError("gateway API already started")
+    isolated = getattr(webapp, "isolate_listener", False) is True
+    if isolated and (host != "127.0.0.1" or not port):
+        raise ValueError("An isolated listener requires a fixed 127.0.0.1 port")
     host_owner = app_host if app_host is not None else ensure_app_host(runner)
     host_owner.acquire()
     listener = None
     companion = None
     mount = None
+    acceptor = None
+    marker = None
     try:
         public_url, trusted, origins, auth_required = await asyncio.to_thread(
             _resolve_listener_boundary, host, webapp, ignore_dashboard_public_url=ignore_dashboard_public_url,
@@ -668,10 +678,23 @@ async def _start_listener(
             await mount.ensure()
         server.lifespan = config.lifespan_class(config)
         install_proactor_accept_guard(asyncio.get_running_loop())
-        await server.startup(sockets=sockets)
+        # An empty list starts the same ASGI server without registering a competing accept loop.
+        await server.startup(sockets=[] if isolated else sockets)
         if not server.started or server.should_exit:
             raise RuntimeError("gateway API lifespan startup failed")
+        if isolated:
+            from gateway.listener.owner import ListenerOwner
+            from gateway.webapp_listener import mark_isolated_owner
+            from hermes_constants import get_hermes_home
+            marker = mark_isolated_owner(Path(get_hermes_home()))
+            acceptor = ListenerOwner(listener, server)
+            await acceptor.replace(None)
     except BaseException:
+        if acceptor is not None:
+            await acceptor.close()
+        if marker is not None:
+            from gateway.webapp_listener import clear_isolated_owner
+            clear_isolated_owner(marker)
         if listener is not None:
             listener.close()
         if companion is not None:
@@ -688,8 +711,13 @@ async def _start_listener(
             await server.main_loop()
         finally:
             try:
-                await server.shutdown(sockets=sockets)
+                if acceptor is not None:
+                    await acceptor.close()
+                await server.shutdown(sockets=[] if isolated else sockets)
             finally:
+                if marker is not None:
+                    from gateway.webapp_listener import clear_isolated_owner
+                    clear_isolated_owner(marker)
                 listener.close()
                 if companion is not None:
                     companion.close()
@@ -700,8 +728,10 @@ async def _start_listener(
 
     task = asyncio.create_task(serve(), name=task_name)
     return GatewayAPIHandle(
+        # The address the socket bound, never a name: native clients accept only a numeric loopback
+        # origin, and ``localhost`` may resolve to either family.
         api_origin=dial_origin(listener.getsockname()[0], bound_port),
-        server=server, task=task, app=mount, socket=listener, companion=companion,
+        server=server, task=task, app=mount, socket=listener, companion=companion, acceptor=acceptor,
     )
 
 

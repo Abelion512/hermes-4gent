@@ -340,11 +340,12 @@ def _settle_refusal(sid: str, claimed_at: float, attempts: int, error: str) -> N
     """A continue refused before anything ran: the claim goes back (unless the parent already moved the row), a
     transient refusal refunds the attempt, any other one (a changed route, a missing transcript) ends automatic
     resumes of this record."""
+    from agent.subagents.background import ADMISSION_FAILED
     from persistence.authority.subagents import AutoRefusal
     note = f"automatic continue refused: {error}"[:500]
     if error.startswith(CANCELLED):  # the parent's decision already wrote the row: only the attempt is refunded
         kind = AutoRefusal.CANCELLED
-    elif any(word in error for word in _TRANSIENT_REFUSALS):
+    elif error.startswith(ADMISSION_FAILED) or any(word in error for word in _TRANSIENT_REFUSALS):
         kind = AutoRefusal.TRANSIENT
     else:
         kind = AutoRefusal.PERMANENT
@@ -385,7 +386,7 @@ def _verdict(record: dict[str, Any], now: float) -> tuple[str, Any]:
     """``(kind, payload)``: ``wait``, ``never`` (note), ``give_up`` (reason: a promised record's one terminal
     failure), ``supersede`` (note) or ``run`` (its async ledger row)."""
     if record.get("auto_gave_up"):
-        return "wait", None  # its terminal failure was delivered; nothing more to do
+        return "wait", None
     promised = bool(record.get("auto_promised"))
     if record.get("expired"):
         return "give_up", EXPIRED  # _candidates reads an expired record only while it is owed its report
@@ -474,29 +475,28 @@ def _gave_up_completion(record: dict[str, Any], reason: str, row: dict[str, Any]
 
 
 def _give_up(record: dict[str, Any], reason: str) -> bool:
-    """A promised record will not be resumed: ONE write transaction marks it and records its one failed completion
-    as its own pending ledger row (:func:`gave_up_delegation_id`), so a crash on either side of the commit leaves
-    the report replayable (restart replay, orphan sweep) and never doubled; then the in-memory copy is queued."""
+    """Mark the promised stop and, if its route still exists, record the failure before offering it."""
     from gateway.status import get_process_start_time
     from persistence import DelegationId
     from persistence.authority.subagents import GaveUpCompletion, GiveUpOutcome
     from agent.subagents.background import redact_child_result, redact_completion_event
     sid, unit_id = record["subagent_id"], record.get("unit_id")
+    observed = DelegationId(str(unit_id)) if unit_id else None
 
     def do(ledger):
         for _ in range(_ROUTE_TRIES):  # the completion is built from the unit row the write finds unchanged
-            row = _route_row(ledger.get_delegation_route(delegation_id=str(unit_id))) if unit_id else None
+            row = _route_row(ledger.get_delegation_route(delegation_id=observed)) if observed else None
             evt, completion = None, None
             if row is not None:
                 evt, result = _gave_up_completion(record, reason, row)
                 completion = GaveUpCompletion(
-                    unit_id=DelegationId(str(unit_id)), unit_updated_at=row["updated_at"],
-                    event=redact_completion_event(evt), result=redact_child_result(result), owner_pid=os.getpid(),
+                    unit_updated_at=row["updated_at"], event=redact_completion_event(evt),
+                    result=redact_child_result(result), owner_pid=os.getpid(),
                     owner_started_at=get_process_start_time(os.getpid()))
             # A cancel since the tick read it cleared the debt: nothing to report.
             outcome = ledger.give_up_auto_resume(
                 subagent_id=sid, reason=reason if completion else f"{reason}; {NO_COMPLETION_ROUTE}",
-                completion=completion)
+                unit_id=observed, completion=completion)
             if outcome == GiveUpOutcome.RECORDED:
                 return evt
             if outcome == GiveUpOutcome.NO_ROUTE:

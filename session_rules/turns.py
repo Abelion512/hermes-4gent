@@ -2001,3 +2001,60 @@ def comparison_content(message: dict[str, Any]) -> Any:
 # Public spellings of the durable-row projections above.
 durable_content = _durable_content
 is_ephemeral_scaffolding = _is_ephemeral_scaffolding
+
+
+OPEN_TURN_TAIL_ROLES = frozenset({"user", "tool"})
+
+
+def needs_discard_boundary(role: str, row_id: int, transcript_mark: int | None, *, has_tool_calls: bool) -> bool:
+    """Discard must not close an older turn when the claim died before its first write."""
+    # Legacy claims can close prompts and parked calls as before, but cannot date a tool result.
+    if transcript_mark is None and role == "tool":
+        return False
+    if transcript_mark is not None and row_id <= transcript_mark:
+        return False
+    return role in OPEN_TURN_TAIL_ROLES or (role == "assistant" and has_tool_calls)
+
+
+def stamp_message_uid(msg: MutableMapping[str, Any]) -> str:
+    """The dict's ``message_uid``, minting one (``mint_uid``) when it carries none.
+
+    Minted ONCE per logical message, at its first insert or earlier when a caller hands the dict out before
+    its row exists (the turn's incoming user message), and stamped on the caller's dict so every later
+    insert of that dict (compaction generation, rotation handoff, replace) writes the same uid. Never
+    derived from content, timestamp or tool-call ids: two distinct messages may share all three.
+    """
+    uid = message_uid_or_none(msg)
+    if uid is None:
+        uid = msg[MESSAGE_UID] = mint_uid()
+    return uid
+
+
+MERGED_TURN_SPANS = "_merged_turn_spans"
+
+
+TURN_TOKEN = "_turn_token"
+
+
+def turn_row_index(messages: Any, turn_uid: Any) -> int:
+    """Index of the newest user row holding the turn whose user message has ``turn_uid`` (its own
+    ``message_uid`` or a merge witness in ``_absorbed_message_uids``), else -1. Identity only."""
+    if not (isinstance(turn_uid, str) and turn_uid and isinstance(messages, list)):
+        return -1
+    for i in range(len(messages) - 1, -1, -1):
+        msg = messages[i]
+        if isinstance(msg, dict) and msg.get("role") == "user" and (
+                msg.get(MESSAGE_UID) == turn_uid or turn_uid in uid_list(msg.get(ABSORBED_MESSAGE_UIDS))):
+            return i
+    return -1
+
+
+def is_interrupted_fragment(row) -> bool:
+    """A reply the agent cut short (``finish_reason`` interrupted or ``display_metadata.interrupted``)."""
+    metadata = row.get("display_metadata")
+    if isinstance(metadata, str):
+        try:
+            metadata = json.loads(metadata)
+        except ValueError:
+            metadata = None
+    return row.get("finish_reason") == "interrupted" or (isinstance(metadata, dict) and metadata.get("interrupted") is True)

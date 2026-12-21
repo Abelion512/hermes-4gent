@@ -187,7 +187,7 @@ _DETAIL_MODES = frozenset({"hidden", "collapsed", "expanded"})
 # sessionless onboarding.state/set_run retire legacy setup metadata and read/write the installation's
 # guide progress.
 _LONG_HANDLERS = frozenset({
-    "approval.pending", "approval.received",
+    "approval.pending", "approval.received", "approval.save_rule",
     "session.foreign.list", "session.foreign.preview", "session.foreign.import",
     "billing.state", "subscription.state", "subscription.preview", "subscription.change",
     "subscription.resume", "subscription.upgrade", "usage.bars", "session.usage", "billing.step_up",
@@ -640,11 +640,8 @@ def _broadcast_global_event(event: str, payload: dict | None = None, *, skip=fro
     frame = _event_frame(event, "", payload)
     for transport in targets:
         try:
-            # Queue, do not wait: this runs on the change watcher's thread, and waiting for the loop
-            # to put the frame on the wire let one slow client delay the NEXT global event (the cheap
-            # platforms.changed behind a slow sessions.changed) for every other client.
-            write = getattr(transport, "write_nowait", None) or transport.write
-            write(frame)
+            # The change watcher's thread must never block on one peer's socket.
+            (getattr(transport, "write_nowait", None) or transport.write)(frame)
         except Exception:  # one wedged peer must not stall the rest; disconnect teardown unregisters it
             logger.debug("global-event broadcast write failed type=%s", event, exc_info=True)
 
@@ -661,6 +658,13 @@ def _approval_request_payload(data: dict | None) -> dict:
         payload["choices"] = choices + ["deny"]
     from gateway.run import _redact_approval_command  # description too: consent prompts carry MCP/vault text
     payload.update({k: _redact_approval_command(payload[k]) for k in ("command", "description", "path", "host", "label", "risk", "why") if k in payload})
+    if "effect" in payload:
+        from tools.connectors.effects import redact_effect
+        try:
+            payload["effect"] = redact_effect(payload["effect"])
+        except Exception:  # a card without its effect beats no card at all
+            logger.debug("approval effect redaction failed", exc_info=True)
+            payload.pop("effect", None)
     return payload
 
 

@@ -66,8 +66,6 @@ vi.mock('@hermes/plugin-sdk', async () => {
   }
 })
 
-vi.mock('./shared', () => ({ getPluginCtx: () => null, ID: 'hermes-bots' }))
-
 interface UnionAgent {
   connectionId: string
   connectionKind: string

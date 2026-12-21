@@ -862,7 +862,7 @@ export interface SharedMetricsDesktopConnectionsParams {
   used_count?: number
   switches?: SharedMetricsDesktopConnectionSwitch[]
 }
-/** Counts read from the saved-connection registry when the day is reported; no label, host, URL or id. */
+/** Saved connection counts and optional layout at report time; no label, host, URL or id. */
 export interface SharedMetricsDesktopConnectionInventory {
   saved_ssh?: number
   saved_remote?: number
@@ -875,6 +875,10 @@ export interface SharedMetricsDesktopConnectionInventory {
   cloud_synced?: number
   cloud_manual?: number
   access_headers?: number
+  sidebar_style?: 'cards' | 'slim' | 'rows' | null
+  portal_density?: 'comfortable' | 'compact' | null
+  session_list_density?: 'compact' | 'comfortable' | 'detailed' | null
+  shell?: 'redesign' | 'classic' | null
 }
 export interface SharedMetricsDesktopConnectionSwitch {
   kind: 'cloud' | 'local' | 'remote' | 'ssh'
@@ -1118,14 +1122,16 @@ export interface SessionControlParams {
   action: string
   args?: SessionControlArgs | null
 }
-/** ``subgoal.add`` reads ``text``; ``subgoal.remove`` reads the 1-based ``index``. */
+/** Goal edits compare the original title before applying text; subgoal indices are 1-based. */
 export interface SessionControlArgs {
+  expected_title?: string | null
   text?: string | null
   index?: number | null
 }
 export interface SessionControlResult {
   control: SessionControlSnapshot
   dispatch: SessionControlDispatch
+  goal_resume?: string | null
 }
 /** ``_dispatch_envelope`` — the command result's user-visible envelope, every key always present. */
 export interface SessionControlDispatch {
@@ -2042,6 +2048,7 @@ export interface GroupsPeerRegisterResult {
 export interface BotRelayRosterSyncParams {
   profile?: string | null
   agents?: RelayAgentRow[] | null
+  desktop?: string | null
 }
 /** A roster row the Desktop pushes (``bots/relay.py::_normalize_roster_row``); invalid rows are dropped server-side, so the shape stays open. */
 export interface RelayAgentRow {
@@ -2052,6 +2059,7 @@ export interface RelayAgentRow {
   title?: string | null
   description?: string | null
   online?: boolean | null
+  install?: string | null
   [key: string]: unknown
 }
 export interface BotRelayRosterSyncResult {
@@ -2059,6 +2067,7 @@ export interface BotRelayRosterSyncResult {
 }
 export interface BotRelayOutboxDrainParams {
   profile?: string | null
+  desktop?: string | null
 }
 export interface BotRelayOutboxDrainResult {
   envelopes: RelayEnvelope[]
@@ -3113,6 +3122,7 @@ export interface PromptSubmitParams {
   session_id: string
   profile?: string | null
   text?: unknown
+  goal_resume?: string | null
   display_kind?: string | null
   interrupted?: boolean | null
   queued?: boolean | null
@@ -3146,7 +3156,7 @@ export interface PromptSubmitResult {
   admission_id?: string | null
   forwarded?: boolean | null
 }
-export type PromptSubmitStatus = 'streaming' | 'queued' | 'steered' | 'redirected'
+export type PromptSubmitStatus = 'streaming' | 'queued' | 'steered' | 'redirected' | 'cancelled'
 export interface ClipboardPasteParams {
   session_id: string
   profile?: string | null
@@ -3344,8 +3354,38 @@ export interface PendingApproval {
   smart_denied?: boolean | null
   choices?: string[] | null
   tool_name?: string | null
+  runs_on?: string | null
+  boundary?: ApprovalBoundary | null
   why?: string | null
+  rule_proposal?: RuleProposal | null
   [key: string]: unknown
+}
+/** ``approval/boundary.py::boundary_facts``: where a command runs and how Hermes knows it. */
+export interface ApprovalBoundary {
+  host: 'tool_host' | 'device'
+  availability: 'verified' | 'configured' | 'unavailable' | 'unknown'
+  mounts: ApprovalBoundaryMounts
+  network: ApprovalBoundaryNetwork
+  [key: string]: unknown
+}
+/** What the command's backend can see on disk: ``host``/``device`` (everything there), ``listed`` (``paths``: container-side targets only) or ``unknown``. */
+export interface ApprovalBoundaryMounts {
+  scope: 'host' | 'device' | 'listed' | 'unknown'
+  source: 'verified' | 'configured' | 'unknown'
+  paths?: string[] | null
+  host_access?: boolean | null
+  [key: string]: unknown
+}
+export interface ApprovalBoundaryNetwork {
+  policy: 'unrestricted' | 'on' | 'off' | 'unknown'
+  source: 'verified' | 'configured' | 'unknown'
+  [key: string]: unknown
+}
+/** The narrow rule an ``always`` answer would save (``approval/expired_rules.py::rule_proposal``): this profile's ``command_allowlist`` entries for these detector keys. Present only when saving one is safe, so a client offers "save a rule for next time" on an expired card only then. */
+export interface RuleProposal {
+  kind: 'command_patterns'
+  scope: 'profile'
+  pattern_keys: string[]
 }
 export interface ApprovalReceivedParams {
   session_id: string
@@ -3367,6 +3407,16 @@ export interface ApprovalRespondParams {
 export interface ApprovalRespondResult {
   resolved: number
 }
+export interface ApprovalSaveRuleParams {
+  session_id: string
+  profile?: string | null
+  request_id: string
+}
+export interface ApprovalSaveRuleResult {
+  status: ApprovalSaveRuleStatus
+  pattern_keys?: string[] | null
+}
+export type ApprovalSaveRuleStatus = 'saved' | 'already_covered' | 'already_saved' | 'pending' | 'unknown' | 'not_allowed' | 'profile_gone' | 'not_saved'
 export interface VoiceToggleParams {
   action?: VoiceToggleAction
   profile?: string | null
@@ -4298,6 +4348,7 @@ export interface CommandDispatchResult {
   target?: string | null
   message?: string | null
   notice?: string | null
+  goal_resume?: string | null
   display?: string | null
   name?: string | null
   status?: string | null
@@ -4319,6 +4370,7 @@ export interface SlashExecResult {
   target?: string | null
   message?: string | null
   notice?: string | null
+  goal_resume?: string | null
   display?: string | null
   name?: string | null
   status?: string | null
@@ -5211,6 +5263,9 @@ export interface PromptResolveUnknownParams {
   admission_id: string
   execution_generation: number
 }
+export interface PromptRecheckDetachedHoldResult {
+  status: 'alive' | 'dead' | 'unverified'
+}
 /** ``operation`` + ``payload`` are validated by ``persistence.authority.runtime.parse_mutation``; ``expected_generation`` is required for delete/rewind/reset/branch/model/compress/reasoning/workspace. ``rename`` (``{title}``, plus ``voice_chat: true`` for a Desktop voice-only chat: derived title, listed with no message) and ``reasoning`` (``{effort}``) and ``workspace`` (``{cwd}``, refused ``session_busy`` mid-turn) rewrite the session's frozen policy: session-scope ``/reasoning`` and Desktop's Move to project. ``edit_policy`` (``{policy}``: ask / workspace_session / session) is an ACP session's edit approval (main's ACP modes). */
 export interface SessionMutateParams {
   session_id: string
@@ -5578,6 +5633,18 @@ export interface WorkerScopeParams {
   birth: number
   secret: string
 }
+/** The adopted execution plus what this owner supports: ``dispatch_receipts`` means an occupied-ID ``delegation.dispatch`` refusal is recorded as a replayable receipt (``refusal_receipt``). */
+export interface WorkerAdoption {
+  execution_id: string
+  session_id: string
+  kind: string
+  owner_epoch: number
+  generation: number
+  status: string
+  last_sequence: number
+  dispatch_receipts: boolean
+  [key: string]: unknown
+}
 export interface WorkerPersistParams {
   profile_id: string
   session_id: string
@@ -5680,6 +5747,7 @@ export interface CanonicalPendingAdmission {
   outcome: string | null
   authority_epoch: number
   execution_generation: number | null
+  detached_hold?: CanonicalDetachedHold | null
   input_id: string
   text: string
   controls?: ('steer' | 'replace')[] | null
@@ -5687,6 +5755,12 @@ export interface CanonicalPendingAdmission {
   client?: CanonicalClientLabel | null
   automation?: boolean | null
   display_kind?: 'hidden' | null
+}
+/** Epoch seconds and time left on the owner clock. Expiry ends checks, not the hold. */
+export interface CanonicalDetachedHold {
+  first_detected_at: number
+  check_deadline_at: number
+  remaining_s: number
 }
 export interface CanonicalPendingPrompt {
   kind: 'approval' | 'clarify'
@@ -5699,7 +5773,12 @@ export interface CanonicalPendingPrompt {
   question?: string | null
   multi_select?: boolean | null
   timeout_s?: number | null
+  created_at?: number | null
+  deadline_at?: number | null
+  remaining_s?: number | null
+  restored?: boolean | null
   why?: string | null
+  effect?: Record<string, unknown> | null
 }
 export interface CanonicalSnapshotInfo {
   provider?: string | null
@@ -5800,13 +5879,15 @@ export interface CanonicalInterruptParams {
   execution_generation: number
   hold_queue?: boolean | null
 }
-export interface CanonicalSessionHandle {
+/** ``session.interrupt``'s handle. ``hold_stored`` is ``false`` only when a Stop's ``hold_queue`` held queued input but the owner could not store that hold: the turn is stopped and this owner keeps the queue paused, but an owner restart releases it. Absent otherwise. */
+export interface CanonicalInterruptResult {
   ref: CanonicalSessionRef
   instance_id: string
   authority_epoch: number
   revision: number
   execution_generation: number
   execution_state: 'idle' | 'running' | 'waiting' | 'unknown' | 'terminal'
+  hold_stored?: boolean | null
 }
 export interface CanonicalCorrectionParams {
   profile?: string | null
@@ -5883,8 +5964,10 @@ export interface CanonicalSubmitParams {
   reply_to?: Record<string, unknown> | null
   turn_author?: CanonicalTurnAuthor | null
   api_text?: string | null
+  goal_resume?: string | null
   model_override?: CanonicalModelOverride | null
   clarify_batch?: boolean
+  observe_computer?: boolean
 }
 export interface CanonicalTurnAuthor {
   id?: string | null
@@ -5914,6 +5997,14 @@ export interface CanonicalSteerQueuedParams {
 export interface CanonicalSessionParams {
   profile?: string | null
   session_id: string
+}
+export interface CanonicalSessionHandle {
+  ref: CanonicalSessionRef
+  instance_id: string
+  authority_epoch: number
+  revision: number
+  execution_generation: number
+  execution_state: 'idle' | 'running' | 'waiting' | 'unknown' | 'terminal'
 }
 /** The edited prompt: admitted as a NEW admission (``submission_id``) at the FIFO tail. */
 export interface CanonicalReplaceQueuedParams {
@@ -6217,11 +6308,24 @@ export interface ApprovalRequestParams {
   host?: string | null
   label?: string | null
   risk?: string | null
+  runs_on?: string | null
+  boundary?: ApprovalBoundary | null
   why?: string | null
+  rule_proposal?: RuleProposal | null
+  effect?: ApprovalEffect | null
   [key: string]: unknown
 }
 export type ApprovalKind = 'command' | 'access' | 'network'
 export type ApprovalAccessLevel = 'read' | 'read_write'
+/** What a connector call will do, read from its own arguments (``tools/connectors/effects.py``): who receives it, the signed-in account that acts (null until a call on that connector has reported one), whether it can be undone (null when unknown), and what the card did not read. */
+export interface ApprovalEffect {
+  action: ApprovalEffectAction
+  recipients?: string[]
+  account?: string | null
+  reversible?: boolean | null
+  unreadable?: string[]
+}
+export type ApprovalEffectAction = 'send' | 'draft' | 'delete'
 /** ``reason``: why the user denied an ``access`` or ``network`` card; command approvals ignore it. */
 export interface ApprovalResult {
   choice: ApprovalChoice
@@ -6470,6 +6574,7 @@ export interface GatewayReadyPayload {
   heartbeat?: boolean | null
   session_authority?: boolean | null
   reply_surface?: boolean | null
+  observe_computer?: boolean | null
   skin_etag?: string
   skin_profile?: string | null
   profile_skins?: Record<string, SkinPayload> | null
@@ -6975,6 +7080,8 @@ export interface RpcMethods {
   'approval.received': { params: ApprovalReceivedParams; result: ApprovalReceivedResult }
   /** Deliver the user's decision on a dangerous command (falls back to durable identity on a stale sid). */
   'approval.respond': { params: ApprovalRespondParams; result: ApprovalRespondResult }
+  /** Save an expired approval's proposed rule for next time; never runs the expired action. */
+  'approval.save_rule': { params: ApprovalSaveRuleParams; result: ApprovalSaveRuleResult }
   /** Enable/disable auto top-up with its threshold and reload amount (billing:manage). */
   'billing.auto_reload': { params: BillingAutoReloadParams; result: BillingMutationResult }
   /** Start a one-off top-up charge (billing:manage, idempotent). */
@@ -6991,11 +7098,11 @@ export interface RpcMethods {
   'bot_delivery.list': { params: BotDeliveryListParams; result: BotDeliveryListResult }
   /** Forward an identified DM to the target profile's authority and return its delivery receipt. */
   'bot_relay.deliver': { params: BotRelayDeliverParams; result: BotRelayDeliverResult }
-  /** Atomically claim every pending cross-connection envelope queued on this gateway. */
+  /** Atomically claim the pending cross-connection envelopes the calling Desktop may carry: unstamped ones and its own. */
   'bot_relay.outbox.drain': { params: BotRelayOutboxDrainParams; result: BotRelayOutboxDrainResult }
   /** Write a relayed reply and/or typed error for an envelope so the sender-side waiter resolves. */
   'bot_relay.reply': { params: BotRelayReplyParams; result: OkResult }
-  /** Replace this gateway's view of agents on other connections; answers the accepted row count. */
+  /** Replace the calling Desktop's rows in this gateway's view of agents on other connections; answers the accepted row count. */
   'bot_relay.roster.sync': { params: BotRelayRosterSyncParams; result: BotRelayRosterSyncResult }
   /** Inspect, attach to, or drop the CDP browser the tools use; ``messages`` narrate a connect. */
   'browser.manage': { params: BrowserManageParams; result: BrowserManageResult }
@@ -7520,6 +7627,7 @@ export const RPC_METHODS = [
   'approval.pending',
   'approval.received',
   'approval.respond',
+  'approval.save_rule',
   'billing.auto_reload',
   'billing.charge',
   'billing.charge_status',
@@ -7850,6 +7958,8 @@ export interface CanonicalRpcMethods {
   'prompt.history.list': { params: ProfileParams; result: PromptHistoryListResult }
   /** Current receipt of one admission the caller submitted (or controls). */
   'prompt.receipt': { params: PromptReceiptParams; result: PromptReceiptResult }
+  /** Check a held execution after automatic checks end. Never discard or retry its input. */
+  'prompt.recheck_detached_hold': { params: PromptResolveUnknownParams; result: PromptRecheckDetachedHoldResult }
   /** Cancel a still-queued admission and admit the edited prompt as a new admission at the back of the FIFO, in one write bound to the replaced admission. Refusals: admission_started, admission_conflict (the submission_id replaced another admission), queue_full, unsupported_control, not_found. */
   'prompt.replace_queued': { params: CanonicalReplaceQueuedParams; result: AdmissionStatus }
   /** Acknowledge a turn lost across an owner restart; the FIFO behind it resumes. Never requeues the lost input. */
@@ -7875,7 +7985,7 @@ export interface CanonicalRpcMethods {
   'session.export': { params: SessionExportParams; result: SessionExportResult }
   /** Frozen launch policy projection of one local session. */
   'session.info': { params: CanonicalSessionInfoParams; result: CanonicalSessionInfo }
-  'session.interrupt': { params: CanonicalInterruptParams; result: CanonicalSessionHandle }
+  'session.interrupt': { params: CanonicalInterruptParams; result: CanonicalInterruptResult }
   'session.list': { params: CanonicalListParams; result: CanonicalListResult }
   /** Revision-fenced, retry-idempotent session edit (rename, archive, sidebar, branch, delete, rewind, reset, model, reasoning, workspace, edit_policy, compress, import). */
   'session.mutate': { params: SessionMutateParams; result: SessionMutateResult }
@@ -7893,7 +8003,7 @@ export interface CanonicalRpcMethods {
   /** Ink ``!cmd`` / ``{!cmd}`` on the shared owner: one safe command for a local session, in its frozen launch cwd (``gateway/session_shell.py``). */
   'shell.exec': { params: CanonicalShellExecParams; result: ShellExecResult }
   /** Adopt a registered execution after verifying the live producer claim. */
-  'worker.adopt': { params: WorkerScopeParams; result: WorkerExecution }
+  'worker.adopt': { params: WorkerScopeParams; result: WorkerAdoption }
   /** Sequence-fenced typed persistence write from an adopted worker. */
   'worker.persist': { params: WorkerPersistParams; result: WorkerPersistResult }
   /** Register a compute worker execution on an idle session. */
@@ -7935,6 +8045,7 @@ export const CANONICAL_RPC_METHODS = [
   'prompt.history.add',
   'prompt.history.list',
   'prompt.receipt',
+  'prompt.recheck_detached_hold',
   'prompt.replace_queued',
   'prompt.resolve_unknown',
   'prompt.resume_queue',

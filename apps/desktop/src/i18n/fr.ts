@@ -2048,6 +2048,7 @@ export const frOverrides = {
         "Hermes n'est pas installé sur l'hôte distant. Installez-le là-bas (curl -fsSL https://hermes-agent.nousresearch.com/install.sh | sh) ou définissez le chemin Hermes.",
       sshErrPlatform:
         'Plateforme distante non prise en charge. Le mode SSH de Hermes Desktop supporte les hôtes distants Linux, macOS et Windows.',
+      sshRetryPaused: (seconds: number) => `Nouvelle tentative suspendue pendant ${seconds} s.`,
       sshErrTimeout: "Expiration de la connexion SSH. L'hôte peut être inaccessible ou en veille.",
       sshErrUpdateRequired: "Mettez à jour Hermes sur l'hôte distant avant de vous connecter avec Desktop SSH.",
       sshErrInteractiveAuth:
@@ -4395,7 +4396,16 @@ export const frOverrides = {
         description: 'Parcourez comment le code sélectionné fonctionne et liez les fichiers clés.',
         text: 'Veuillez expliquer comment cela fonctionne et pointez-moi vers les fichiers clés.'
       }
-    }
+    },
+    workerCheckAgain: 'Vérifier à nouveau',
+    workerCheckFailed: 'Échec de la vérification. Cette discussion reste en pause.',
+    workerChecking: 'Vérification de l’exécution précédente',
+    workerInspect: 'Voir la progression',
+    workerLeavePaused: 'Laisser en pause',
+    workerNoProgress: 'Aucune progression enregistrée pour le moment.',
+    workerPaused: 'Discussion en pause. L’exécution précédente est peut-être encore en cours.',
+    workerReadFailed: 'Impossible de lire la progression enregistrée.',
+    workerStillPaused: 'Toujours en pause. L’exécution précédente est peut-être encore en cours.',
   },
   statusStack: {
     hideStack: 'Masquer la pile d’état',
@@ -4423,6 +4433,9 @@ export const frOverrides = {
       goalDoneTurns: turns => `${turns} tour${turns === 1 ? '' : 's'}`,
       goalTurn: turn => `Tour ${turn}`,
       goalActions: "Actions de l'objectif",
+      copyGoal: 'Copier l’objectif',
+      editGoal: 'Modifier l’objectif',
+      stopGoal: 'Arrêter l’objectif',
       viewDetails: 'Voir les détails',
       addCriterion: 'Ajouter un critère',
       addCriterionDialogTitle: 'Ajouter un critère',
@@ -5315,6 +5328,7 @@ export const frOverrides = {
     zoneMenuLabel: title => `Options de zone pour ${title}`,
     lastTabKeptTitle: 'Le dernier onglet reste affiché',
     resizePanes: 'Redimensionner les panneaux',
+    closePane: 'Fermer le panneau et conserver les onglets',
     lastTabKeptBody:
       "Cette zone doit conserver au moins un onglet visible. Affichez d'abord un autre onglet ou repliez toute la barre latérale.",
     toggleStripTab: title => `Afficher ou masquer l'onglet ${title}`,

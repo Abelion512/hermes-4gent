@@ -1350,6 +1350,7 @@ export const jaOverrides = {
         'リモートホストに Hermes がインストールされていません。リモートでインストールする（curl -fsSL https://hermes-agent.nousresearch.com/install.sh | sh）か、Hermes パスを設定してください。',
       sshErrPlatform:
         'サポートされていないリモートプラットフォームです。Hermes Desktop の SSH モードは Linux、macOS、Windows のリモートホストに対応しています。',
+      sshRetryPaused: (seconds: number) => `再試行を ${seconds} 秒間停止しています。`,
       sshErrTimeout: 'SSH 接続がタイムアウトしました。ホストが到達不能、またはスリープ中の可能性があります。',
       sshErrUpdateRequired: 'Desktop SSH で接続する前に、リモートホストの Hermes を更新してください。',
       sshErrInteractiveAuth:
@@ -2973,7 +2974,16 @@ export const jaOverrides = {
         description: '選択したコードがどのように機能するかを説明し、主要なファイルにリンクします。',
         text: 'これがどのように機能するか説明し、主要なファイルを教えてください。'
       }
-    }
+    },
+    workerCheckAgain: '再確認',
+    workerCheckFailed: '前回の実行状況を確認できませんでした。チャットは一時停止のままです。',
+    workerChecking: '前回の実行状況を確認中',
+    workerInspect: '進捗を確認',
+    workerLeavePaused: '一時停止のままにする',
+    workerNoProgress: '保存された進捗はまだありません。',
+    workerPaused: 'チャットを一時停止しました。前回の処理がまだ続いている可能性があります。',
+    workerReadFailed: '保存された進捗を読み取れませんでした。',
+    workerStillPaused: '一時停止中です。前回の処理がまだ続いている可能性があります。',
   },
 
   statusStack: {
@@ -3002,6 +3012,9 @@ export const jaOverrides = {
       goalDoneTurns: turns => `${turns} ターン`,
       goalTurn: turn => `ターン ${turn}`,
       goalActions: 'ゴールのアクション',
+      copyGoal: 'ゴールをコピー',
+      editGoal: 'ゴールを編集',
+      stopGoal: 'ゴールを停止',
       viewDetails: '詳細を表示',
       addCriterion: '基準を追加',
       addCriterionDialogTitle: '基準の追加',
@@ -3764,6 +3777,7 @@ export const jaOverrides = {
     hideStripTab: title => `${title} を隠す`,
     lastTabKeptTitle: '最後のタブは残ります',
     resizePanes: 'ペインのサイズを変更',
+    closePane: 'タブを残してペインを閉じる',
     lastTabKeptBody:
       'このゾーンには少なくとも 1 つの表示タブが必要です。先に別のタブを表示するか、サイドバー全体を折りたたんでください。',
     toggleStripTab: title => `${title} タブを切り替え`,

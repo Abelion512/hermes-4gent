@@ -2,6 +2,7 @@ import { type GatewayFailureKind, gatewayFailureKind } from '@hermes/shared'
 import { atom } from 'nanostores'
 
 import { translateNow } from '@/i18n'
+import { sshAttachMessage } from '@/lib/boot-copy'
 import { offerCloudSignInRefusal } from '@/lib/browser-transport'
 import { cloudSignInNoticeId } from '@/lib/cloud-signin-refusal'
 import { errorPageText } from '@/lib/error-page-text'
@@ -478,7 +479,7 @@ export function readableError(
       unwrappedIpcErrorDetail(raw, true) ??
       raw
 
-    return { message, category: 'other' }
+    return { message: sshAttachMessage(message), category: 'other' }
   }
 
   const unwrapped = unwrappedIpcErrorDetail(raw, false) ?? raw

@@ -2042,6 +2042,7 @@ export const deOverrides = {
         'Hermes ist auf dem Remote-Host nicht installiert. Installieren Sie es dort (curl -fsSL https://hermes-agent.nousresearch.com/install.sh | sh) oder legen Sie den Hermes-Pfad fest.',
       sshErrPlatform:
         'Nicht unterstützte Remote-Plattform. Der Desktop-SSH-Modus von Hermes unterstützt Linux-, macOS- und Windows-Remote-Hosts.',
+      sshRetryPaused: (seconds: number) => `Erneuter Versuch für ${seconds} Sek. pausiert.`,
       sshErrTimeout: 'SSH-Verbindung ist ausgelaufen. Der Host ist möglicherweise nicht erreichbar oder schläft.',
       sshErrUpdateRequired: 'Aktualisieren Sie Hermes auf dem Remote-Host, bevor Sie sich mit Desktop-SSH verbinden.',
       sshErrInteractiveAuth:
@@ -4387,7 +4388,16 @@ export const deOverrides = {
         description: 'Erklärt, wie der ausgewählte Code funktioniert, und verlinkt die wichtigsten Dateien.',
         text: 'Bitte erkläre, wie das funktioniert, und zeige mir die Schlüsseldateien.'
       }
-    }
+    },
+    workerCheckAgain: 'Erneut prüfen',
+    workerCheckFailed: 'Prüfung fehlgeschlagen. Dieser Chat bleibt pausiert.',
+    workerChecking: 'Vorheriger Lauf wird überprüft',
+    workerInspect: 'Fortschritt ansehen',
+    workerLeavePaused: 'Pausiert lassen',
+    workerNoProgress: 'Noch kein Fortschritt gespeichert.',
+    workerPaused: 'Chat pausiert. Der vorherige Lauf ist möglicherweise noch aktiv.',
+    workerReadFailed: 'Gespeicherter Fortschritt konnte nicht geladen werden.',
+    workerStillPaused: 'Weiterhin pausiert. Der vorherige Lauf ist möglicherweise noch aktiv.',
   },
   statusStack: {
     hideStack: 'Statusstapel ausblenden',
@@ -4415,6 +4425,9 @@ export const deOverrides = {
       goalDoneTurns: turns => `${turns} Runde${turns === 1 ? '' : 'n'}`,
       goalTurn: turn => `Runde ${turn}`,
       goalActions: 'Ziel-Aktionen',
+      copyGoal: 'Ziel kopieren',
+      editGoal: 'Ziel bearbeiten',
+      stopGoal: 'Ziel stoppen',
       viewDetails: 'Details ansehen',
       addCriterion: 'Kriterium hinzufügen',
       addCriterionDialogTitle: 'Kriterium hinzufügen',
@@ -5306,6 +5319,7 @@ export const deOverrides = {
     zoneMenuLabel: title => `Zonenoptionen für ${title}`,
     lastTabKeptTitle: 'Letzter Tab bleibt',
     resizePanes: 'Bereiche anpassen',
+    closePane: 'Bereich schließen und Tabs behalten',
     lastTabKeptBody:
       'Diese Zone braucht mindestens einen sichtbaren Tab. Zeigen Sie zuerst einen anderen Tab an oder klappen Sie die ganze Seitenleiste ein.',
     toggleStripTab: title => `${title}-Tab umschalten`,

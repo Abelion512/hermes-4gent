@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Dict, Iterator, List, NamedTuple, Optional
 from utils import base_url_hostname, is_truthy_value, same_base_url_origin
-from hermes_cli.config import load_config_readonly, resolve_turn_limit
+from hermes_cli.config import resolve_turn_limit
 from hermes_cli.fallback_config import scoped_fallback_chain
 
 logger = logging.getLogger("agent.subagents.spawn")  # log-record parity with the origin module
@@ -47,6 +47,10 @@ def _subagent_auto_approve(command: str, description: str, **kwargs) -> str:
     """Auto-approve (opt-in YOLO via delegation.subagent_auto_approve): returns 'once'."""
     logger.warning("Subagent auto-approved dangerous command: %s (%s)", command, description)
     return "once"
+
+# No person answers this callback, so approval/gate.py refuses it for a ``require_human`` prompt (an explicit
+# ``approvals.tools: ask`` rule) instead of letting it stand in for the human.
+_subagent_auto_approve._is_auto_approve = True  # ty: ignore[missing-attribute] -- marker read via getattr in approval/gate.py
 
 def _get_subagent_approval_callback():
     """Callback for subagent worker threads per delegation.subagent_auto_approve (default False)."""
@@ -455,9 +459,14 @@ def _runtime_provider_credentials(v: dict, explicit_request_overrides, explicit_
     to the resolver the way the main agent hands it ``model.base_url``: the provider keeps its own key on it."""
     configured_provider = v["provider"]
     try:
-        from hermes_cli.runtime_provider import resolve_runtime_provider
-        endpoint = {"explicit_base_url": explicit_base_url} if explicit_base_url else {}
-        runtime = resolve_runtime_provider(requested=configured_provider, target_model=v["model"], **endpoint)
+        from hermes_cli.runtime_provider import resolve_runtime_with_fallback  # health: allow PLC0415 -- keep model_tools startup lazy (~150 ms)
+        runtime, backup = resolve_runtime_with_fallback(
+            {"fallback_providers": v.get("fallback_providers")}, requested=configured_provider,
+            target_model=v["model"], explicit_base_url=explicit_base_url)
+        if backup:
+            configured_provider = backup["provider"]
+            v = backup
+            explicit_request_overrides = None  # the primary route's options do not belong to the backup
     except Exception as exc:
         raise ValueError(
             f"Cannot resolve delegation provider '{configured_provider}': {exc}. "
@@ -491,13 +500,30 @@ def _runtime_provider_credentials(v: dict, explicit_request_overrides, explicit_
             f"Refusing to build a subagent with an incomplete credential bundle — check the provider's "
             f"configuration / auth, or set delegation.base_url for a direct endpoint."
         )
-    return _credential_bundle(
+    named = _credential_bundle(
         v["model"] or runtime.get("model") or None,
         configured_provider if runtime.get("provider") == _RUNTIME_PROVIDER_CUSTOM else runtime.get("provider"),
         runtime.get("base_url"), api_key, runtime.get("api_mode"),
         _merge_request_overrides(runtime.get("request_overrides"), explicit_request_overrides) or {},
         command=pinned_command, args=list(runtime.get("args") or []),
     )
+
+    if explicit_base_url and not backup:
+        _apply_primary_endpoint(named, v)
+    return named
+
+
+def _apply_primary_endpoint(named: dict, values: dict) -> None:
+    """Check the primary's URL and apply its wire override only if it actually won."""
+    if not _resolver_kept_endpoint(named, values["base_url"]):
+        raise ValueError(
+            f"Delegation provider '{values['provider']}' does not accept delegation.base_url "
+            f"({values['base_url']}); it resolved to {named['base_url']}. Remove delegation.base_url, "
+            f"or set delegation.api_key for a direct endpoint."
+        )
+    if values.get("api_mode"):
+        named["api_mode"] = values["api_mode"]
+
 
 def _resolver_kept_endpoint(named: dict, configured_url: str) -> bool:
     """Whether the runtime resolver used ``configured_url``, allowing for its own path normalisation (OpenCode
@@ -519,22 +545,13 @@ def _resolve_delegation_credentials(cfg: dict, parent_agent) -> dict:
     values = {k: str(cfg.get(k) or "").strip() or None for k in ("model", "provider", "base_url", "api_key")}
     values["api_mode"] = str(cfg.get("api_mode") or "").strip().lower() or None
     explicit_request_overrides = cfg.get("request_overrides") if isinstance(cfg.get("request_overrides"), dict) else None
+    values["fallback_providers"] = cfg.get("fallback_providers")
     is_native_sdk_provider = (values["provider"] or "").strip().lower() in _NATIVE_SDK_PROVIDERS
 
     if values["base_url"] and not is_native_sdk_provider:
         if (values["provider"] or "").lower() not in ("", "custom", "auto") and not values["api_key"]:
             # The parent's key belongs to the parent's provider: a named provider resolves its own key for this URL.
-            named = _runtime_provider_credentials(values, explicit_request_overrides, values["base_url"])
-            if not _resolver_kept_endpoint(named, values["base_url"]):
-                # The resolver ignored the override (provider without a base_url knob): don't silently reroute.
-                raise ValueError(
-                    f"Delegation provider '{values['provider']}' does not accept delegation.base_url "
-                    f"({values['base_url']}); it resolved to {named['base_url']}. Remove delegation.base_url, "
-                    f"or set delegation.api_key for a direct endpoint."
-                )
-            if values["api_mode"]:
-                named["api_mode"] = values["api_mode"]
-            return named
+            return _runtime_provider_credentials(values, explicit_request_overrides, values["base_url"])
         parent_base_url = _inherit_parent_endpoint(parent_agent, getattr(parent_agent, "base_url", None),
                                                    None, for_pin=True)[0]
         return _direct_endpoint_credentials(values, explicit_request_overrides, parent_base_url or "",
@@ -577,20 +594,10 @@ def _resolve_child_fallback_chain(parent_agent, routing_cfg: Any, pinned: bool) 
     disables fallback either way. Malformed entries are dropped by the canonical normalizer.
     Same rule as a pinned cron job (``cron/scheduler.py::_job_fallback_chain``).
     """
-    declared = routing_cfg.get("fallback_providers") if isinstance(routing_cfg, dict) else None
-    config = None
-    if declared:
-        # The delegation block carries no provider sections; the root config's are what a
-        # declared entry omitting base_url resolves against (same readonly loader as
-        # ``_load_config`` above). Unreadable config degrades to unresolved-exact dedup.
-        try:
-            config = load_config_readonly()
-        except Exception:
-            logger.debug("fallback endpoint config unreadable; declared chain dedups unresolved",
-                         exc_info=True)
     return scoped_fallback_chain(
-        getattr(parent_agent, "_fallback_chain", None), declared,
-        pinned=pinned, owner="delegation", config=config)
+        getattr(parent_agent, "_fallback_chain", None),
+        routing_cfg.get("fallback_providers") if isinstance(routing_cfg, dict) else None,
+        pinned=pinned, owner="delegation")
 
 
 class ResolvedReasoning(NamedTuple):

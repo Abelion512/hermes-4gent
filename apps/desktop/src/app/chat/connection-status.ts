@@ -1,6 +1,7 @@
 import { useStore } from '@nanostores/react'
 import { useCallback } from 'react'
 
+import { useDelayedLoading } from '@/components/assistant-ui/thread/use-delayed-loading'
 import { useI18n } from '@/i18n'
 import { $backendTransitions, transitionProfileKey } from '@/store/backend-transition'
 import { $connectionsRegistry } from '@/store/connection-registry-state'
@@ -18,7 +19,9 @@ export interface ChatConnectionStatus {
   connectionName: null | string
   /** This chat's machine cannot take a send (offline, dialing, or a dead resume). */
   connectionUnusable: boolean
-  /** Inline copy for the composer strip, null when the chat can send. */
+  /** The visible composer strip, after a quiet window for normal switches. */
+  banner: null | string
+  /** Immediate reason for read-only history and blocked Enter feedback. */
   notice: null | string
   /** The bounded retry gave up with nothing painted: the full-pane wall owns it. */
   blocksFullPane: boolean
@@ -105,6 +108,7 @@ export function useChatConnectionStatus({
   ownerRoute,
   profile,
   resumeError,
+  resumePending = false,
   resumeId
 }: {
   connectionId: null | string | undefined
@@ -115,6 +119,7 @@ export function useChatConnectionStatus({
   ownerRoute?: null | { profile?: null | string }
   resumeError: string | undefined
   resumeId: null | string
+  resumePending?: boolean
   profile: null | string | undefined
 }): ChatConnectionStatus {
   const { t } = useI18n()
@@ -133,16 +138,22 @@ export function useChatConnectionStatus({
   // route matching so a stale latch from another session can't blank this one.
   const resumeExhausted = isResumeExhausted(isPrimary, resumeId, exhaustedSessionId)
   const resumeFailed = Boolean(resumeError || resumeExhausted)
+  // An open socket does not mean a displayed transcript has a live send target.
+  const pending = resumePending || (hasPaintedTranscript && state === 'connecting')
   const blocksFullPane = resumeExhausted && !hasPaintedTranscript
   const connectionName =
     connections?.connections.find(row => row.id === (resolvedConnectionId ?? connections.primary))?.label.trim() || null
   const connectionLost = machineLost(state, restarting)
   // Connecting (and a dead resume) cannot take a send either; the composer
   // still keeps its draft editable. A restart queues instead.
-  const connectionUnusable = machineUnusable(state, restarting, resumeFailed)
-  const notice = connectionNotice({
+  const connectionUnusable = machineUnusable(state, restarting, resumeFailed || pending)
+  const failure = connectionNotice({
     connectionLost, connectionName, hasPaintedTranscript, restarting, resumeError, resumeExhausted, t
   })
+  const waiting = !restarting && pending && !resumeFailed && !connectionLost
+  const notice = waiting ? t.desktop.chatUpdatesPaused : failure
+  const slow = useDelayedLoading(waiting && JSON.stringify([resolvedConnectionId, effectiveProfile, resumeId]), 2_000)
+  const banner = slow ? notice : failure
   const retry = useCallback(() => {
     if (resumeId) {
       onRetryResume(resumeId)
@@ -159,5 +170,5 @@ export function useChatConnectionStatus({
     void ensureGatewayForAgent(resolvedConnectionId, effectiveProfile, { wake: true }).catch(() => undefined)
   }, [activeConnectionId, connections?.primary, effectiveProfile, onRetryResume, resumeId, resolvedConnectionId])
 
-  return { blocksFullPane, connectionLost, connectionName, connectionUnusable, notice, resumeExhausted, retry }
+  return { banner, blocksFullPane, connectionLost, connectionName, connectionUnusable, notice, resumeExhausted, retry }
 }

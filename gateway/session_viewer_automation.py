@@ -93,6 +93,8 @@ def _special(mgr, kind, target, call, args, kwargs):
         with mgr.unless_replaced():
             decision = mgr.evaluate_after_turn(str((args or [""])[0] or ""), user_initiated=True,
                                                count_reply_misses=bool(kwargs.get("count_reply_misses", True)))
+            if mgr.superseded:
+                decision = mgr.continue_after_edit(decision) or decision
         if mgr.superseded:
             mgr.refresh()
             return {"should_continue": False, "message": "", "verdict": "superseded"}

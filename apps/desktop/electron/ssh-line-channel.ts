@@ -141,6 +141,8 @@ export interface SshLineChannelOptions {
   helloTimeoutMs?: number
   /** Bound on each reply; a request that outlives it ends the stream so the next one reopens. */
   requestTimeoutMs?: number
+  /** A timeout abandons one remote process, regardless of how many requests failed. */
+  onTimeout?: (error: Error) => void
   /** Checks each hello; throwing refuses that stream (it is closed, the open fails). */
   onHello?: (hello: any) => void
 }
@@ -180,6 +182,9 @@ export function createSshLineChannel(options: SshLineChannelOptions): SshLineCha
     }
 
     current.ended = true
+    if ('kind' in error && error.kind === 'line-channel-timeout') {
+      options.onTimeout?.(error)
+    }
 
     for (const waiter of current.pending.values()) {
       waiter.reject(error)
@@ -220,6 +225,11 @@ export function createSshLineChannel(options: SshLineChannelOptions): SshLineCha
     helloTimer.unref?.()
 
     stream.onLine(line => {
+      // A child can flush a late hello while close() waits for it to exit.
+      if (current.ended) {
+        return
+      }
+
       let message: any
 
       try {

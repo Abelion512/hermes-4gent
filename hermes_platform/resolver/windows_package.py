@@ -152,3 +152,19 @@ def alias_replaces_command(
         if ntpath.normcase(directory) == ntpath.normcase(shared):
             return _same_alias(alias, public)
     return False
+
+
+def package_member(path: str, environ: Mapping[str, str]) -> tuple[str, str, str] | None:
+    """``(WindowsApps root, package full name, package-relative member)`` for a path inside an
+    installed package, else ``None``. Every spelling of one file gives the same answer (compare
+    ``member`` with ``casefold``): any case, ``/`` or ``\\``, a ``\\\\?\\`` long-path prefix, and on
+    Windows a junction or symlink to the folder.
+
+    The folder is ``%ProgramFiles%\\WindowsApps\\<full name>`` (``ProgramW6432`` too, for a 32-bit
+    caller), or ``<drive>:\\WindowsApps\\<full name>`` when Settings moved new apps to another drive.
+    """
+    plain = _plain(path)
+    found = _member(plain, environ)
+    if found is None and (real := _realpath(plain)) != plain:
+        found = _member(real, environ)
+    return found
