@@ -154,7 +154,14 @@ def test_related_pr_passes_and_an_unresolvable_head_fails_closed(repo, step):
         assert failed.returncode == 1, failed.stdout
         assert step.artifact("history-check")[0]["results"][0]["title"] == "PR head unavailable"
 
+def _upstream_at_origin_main(repo: Path) -> None:
+    """An upstream ref that does not hold this branch's own commits: a definite "not upstream"."""
+    git(repo, "update-ref", "refs/remotes/upstream/main",
+        git(repo, "rev-parse", "refs/remotes/origin/main").strip())
+
+
 def test_only_unmapped_human_emails_fail_the_contributor_check(repo, step):
+    _upstream_at_origin_main(repo)
     commit(repo, {"contributors/emails/mapped@x.org": "alice\n",
                   "scripts/releases/authors_legacy.py": 'AUTHOR_MAP = {"legacy@y.org": "bob"}\n'})
     for email in ("mapped@x.org", "legacy@y.org", "12+c@users.noreply.github.com",
@@ -171,9 +178,42 @@ def test_only_unmapped_human_emails_fail_the_contributor_check(repo, step):
     assert status["results"][0]["detail"] == "zoe@example.net (Zoë New)"
 
 
+def test_unmapped_author_on_a_commit_upstream_already_has_passes(repo, step):
+    # The fork keeps an upstream commit's SHA as it is, so that commit can never be rewritten here:
+    # its author is upstream's contributor, not a new one in this repository.
+    upstream = commit(repo, {"upstream.txt": "x\n"}, author=("Upstream Dev", "dev@upstream.example"))
+    git(repo, "update-ref", "refs/remotes/upstream/main", upstream)
+    assert step.run(repo, "check_contributor_emails.py").returncode == 0
+    assert step.artifact("contributor-check") == []
+
+
+def test_unmapped_author_on_a_fork_commit_still_fails(repo, step):
+    # Same repo, same unmapped-email rule, but this commit is ours: nothing upstream holds its SHA,
+    # so a rewrite is possible and the guard keeps failing on it.
+    upstream = commit(repo, {"upstream.txt": "x\n"}, author=("Upstream Dev", "dev@upstream.example"))
+    git(repo, "update-ref", "refs/remotes/upstream/main", upstream)
+    commit(repo, {"fork.txt": "y\n"}, author=("Fork Dev", "fork@example.net"))
+    failed = step.run(repo, "check_contributor_emails.py")
+    assert failed.returncode == 1
+    [status] = step.artifact("contributor-check")
+    assert status["results"][0]["detail"] == "fork@example.net (Fork Dev)", "only the fork commit is reported"
+
+
+def test_without_an_upstream_answer_the_author_is_reported_unverified_not_failed(repo, step):
+    # No upstream ref in the checkout and no token to ask: the tool could not answer, which says
+    # nothing about the PR. It is printed as unverified and the step stays green.
+    commit(repo, {"fork.txt": "y\n"}, author=("Fork Dev", "fork@example.net"))
+    result = step.run(repo, "check_contributor_emails.py", GITHUB_TOKEN="", GH_TOKEN="")
+    assert result.returncode == 0
+    assert "could not read whether" in result.stdout
+    assert "could not be checked against upstream main" in result.stdout
+    assert step.artifact("contributor-check") == []
+
+
 def test_contributor_check_matches_a_mapping_whatever_case_the_commit_uses(repo, step):
     # The directory cannot hold two case variants of one email (case-collision guard),
     # so a commit stamped `Mapped@` must pass through the `mapped@` file.
+    _upstream_at_origin_main(repo)
     commit(repo, {"contributors/emails/mapped@x.org": "alice\n",
                   "scripts/releases/authors_legacy.py": 'AUTHOR_MAP = {"legacy@y.org": "bob"}\n'})
     for email in ("Mapped@X.org", "LEGACY@y.org"):
@@ -217,6 +257,49 @@ def test_bare_noreply_needs_a_verified_account(monkeypatch):
     assert guard.is_mapped("nobody-4f2a@users.noreply.github.com", "") is False
 
 
+def test_upstream_compare_answers_when_the_checkout_has_no_upstream_ref(monkeypatch):
+    # CI checks out origin only, so the answer comes from the upstream compare endpoint: behind_by 0
+    # means the base commit is already in upstream main.
+    guard = _load_contributor_guard()
+    monkeypatch.setattr(guard, "_upstream_ref", lambda: None)
+    monkeypatch.setenv("GITHUB_TOKEN", "token")
+    seen: dict[str, str] = {}
+
+    class Response:
+        def __init__(self, body): self._body = body
+        def __enter__(self): return self
+        def __exit__(self, *exc): return False
+        def read(self): return json.dumps(self._body).encode()
+
+    def fake(request, timeout=None):
+        seen["url"] = request.full_url
+        return Response({"behind_by": 0})
+
+    monkeypatch.setattr(guard.urllib.request, "urlopen", fake)
+    assert guard.in_upstream_main("a" * 40) is True
+    assert "NousResearch/hermes-agent/compare/" in seen["url"]
+    monkeypatch.setattr(guard.urllib.request, "urlopen", lambda request, timeout=None: Response({"behind_by": 3}))
+    assert guard.in_upstream_main("a" * 40) is False
+
+
+def test_an_unreadable_upstream_answer_is_retried_once_and_never_fails_the_pr(monkeypatch):
+    # "not in upstream" and "could not ask" are different answers: the second one is retried once and
+    # then reported as unverified, because a network blip is not the PR's fault.
+    guard = _load_contributor_guard()
+    monkeypatch.setattr(guard, "_upstream_ref", lambda: None)
+    monkeypatch.setattr(guard, "RETRY_DELAY_SECONDS", 0)
+    monkeypatch.setenv("GITHUB_TOKEN", "token")
+    calls = {"n": 0}
+
+    def unreachable(request, timeout=None):
+        calls["n"] += 1
+        raise OSError("network down")
+
+    monkeypatch.setattr(guard.urllib.request, "urlopen", unreachable)
+    assert guard.upstream_status("a" * 40) is None
+    assert calls["n"] == 2, "asked twice, then reported unverified"
+
+
 def test_id_noreply_never_probes_the_api(monkeypatch):
     guard = _load_contributor_guard()
 
@@ -236,6 +319,9 @@ def test_login_probe_without_a_token_stays_closed(monkeypatch):
 
 
 def test_bare_noreply_commit_without_a_token_still_fails_the_step(repo, step):
+    # An upstream ref that does not hold the commit makes it a definite "not upstream", so the bare
+    # noreply address with no token to verify it stays a finding rather than an unverified skip.
+    _upstream_at_origin_main(repo)
     commit(repo, {"u": "1"}, author=("Rob Orick", "roborick@users.noreply.github.com"))
     failed = step.run(repo, "check_contributor_emails.py", GITHUB_TOKEN="", GH_TOKEN="")
     assert failed.returncode == 1, failed.stdout
