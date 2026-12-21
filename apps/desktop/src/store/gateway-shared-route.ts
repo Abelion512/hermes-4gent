@@ -1,7 +1,6 @@
 import { LOCAL_CONNECTION_ID, registryBackendScopeKey } from '@hermes/shared'
 
 import { USER_STOP } from '@/api/pending-stops'
-
 import type { HermesConnection } from '@/global'
 import { RECONNECT_ATTEMPT_TIMEOUT_MS, SOURCE_SWITCH_DIAL_TIMEOUT_MS, withTimeout } from '@/lib/with-timeout'
 import { $primaryGatewayRoute } from '@/store/gateway-primary-route'

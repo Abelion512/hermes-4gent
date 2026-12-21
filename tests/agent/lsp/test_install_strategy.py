@@ -79,7 +79,7 @@ def test_fresh_home_uses_the_fork_default_auto(world):
     """No ``lsp.install_strategy`` in config: the fork's default is ``auto``, so a missing binary is
     installed on demand. Upstream's default here is ``manual``; the fork keeps ``auto`` on purpose
     (``hermes_cli/config_defaults.py``), and this test locks the fork's contract, not upstream's."""
-    home, repo, configure, go_calls = world
+    _home, repo, configure, go_calls = world
     svc = configure()
     src = repo / "main.go"
     src.write_text("package main\n", encoding="utf-8")
