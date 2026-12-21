@@ -114,7 +114,8 @@ per variant and a name → variant table (`terminal_backends/`, its table still 
   are baselined; `scripts/boundary_lint.py` fails the test suite (not `scripts/check`) on new ones.
 - **A new config key or slash command ships with its docs** (`tests/ci/test_docs_drift.py`).
 - **Commits and PRs:** rebase onto `main` before merging (a squash from a stale branch silently
-  reverts newer fixes); 1–2 invariant tests per fix, proven red on the base.
+  reverts newer fixes); 1–2 invariant tests per fix, proven red on the base. Push with a personal
+  token: a conflicted PR gets no run, so check one exists before waiting.
 - **Parallel work:** claim the case, one writer per branch, one merge gate: `docs/engineering/parallel-work.md`.
 - **Taking over a PR:** see `docs/engineering/taking-over-a-pr.md`.
 - **Commit identity:** Instinct commits as `Abelion512 <agen.salva@gmail.com>`; other agents as
@@ -134,12 +135,10 @@ per variant and a name → variant table (`terminal_backends/`, its table still 
 
 ## Lessons learned
 
-Verified retrospective findings; new entries come from completed evaluations.
+Findings verified after the fact; new entries come from evaluations.
 
 - **Batch fixes into one push per PR.** Every push restarts CodeQL (~21 min) and the CI matrix.
 - **Re-fetch before quoting counts when rate-limited.** A 429 body once read as "10 workflows"; it was 3.
-
-Earlier lessons are now checks: required names, action pins, CodeQL scope.
 
 ## Routing Table
 

@@ -21,7 +21,7 @@ def test_run_job_logs_id_and_length_not_prompt_or_name(caplog, monkeypatch):
     # _prepare_job_prompt is stubbed, so the script branch itself is never entered.
     job = {"id": JOB_ID, "prompt": f"rotate {FAKE_SECRET} now", "deliver": "local", "no_agent": True}
 
-    def _prepare(_job, _job_id, job_name, _extra_prompt, _cancel_event):
+    def _prepare(_job, _job_id, job_name, _extra_prompt, _cancel_event, _prepared=None):
         # The name really is prompt-derived on this path; the log must still be safe.
         assert job_name == job["prompt"]
         return None, f"# Cron Job\n\n{FAKE_SECRET}\n"
