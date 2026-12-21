@@ -251,23 +251,25 @@ class TestElisionNoticeWiring:
     def _elided(self) -> str:
         return '{"items": ["' + "x" * 1_200 + '"], "has_more": true}'
 
+    # The trusted/untrusted decision moved to the caller (make_tool_result_message): the notice helper
+    # only judges the markers it sees. These tests assert each guarantee where it now lives.
     def test_notice_appended_for_mcp_tool(self):
         from agent.tool_dispatch_helpers import (
             _UPSTREAM_ELISION_NOTICE,
             _maybe_append_elision_notice,
         )
-        out = _maybe_append_elision_notice("mcp_composio_search", self._elided())
+        out = _maybe_append_elision_notice(self._elided())
         assert out.endswith(_UPSTREAM_ELISION_NOTICE)
 
     def test_trusted_tool_never_annotated(self):
-        from agent.tool_dispatch_helpers import _maybe_append_elision_notice
+        from agent.tool_dispatch_helpers import make_tool_result_message
         content = self._elided()
-        assert _maybe_append_elision_notice("terminal", content) is content
+        assert make_tool_result_message("terminal", content, "call_trusted")["content"] is content
 
     def test_untrusted_without_markers_unchanged(self):
         from agent.tool_dispatch_helpers import _maybe_append_elision_notice
         content = "y" * 2_000
-        assert _maybe_append_elision_notice("mcp_x", content) is content
+        assert _maybe_append_elision_notice(content) is content
 
     def test_notice_inside_untrusted_wrapper(self):
         """Order: detect on raw -> append notice -> wrap. The notice must sit
