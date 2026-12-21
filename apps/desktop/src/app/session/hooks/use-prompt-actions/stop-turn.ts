@@ -1,4 +1,3 @@
-import { USER_STOP } from '@/api/pending-stops'
 import type { ClientSessionState } from '@/app/types'
 import { clearClarifyRequest } from '@/store/clarify'
 import { setSessionCompacting } from '@/store/compaction'
@@ -163,8 +162,6 @@ export function clearStoppedTurnPanels(sessionId: string): void {
  * `session.interrupt` params for a Stop. A Stop / Esc halt parks the session's queue first (send-now
  * unparks it, since that interrupt exists to reach the queue); an owner that holds its own queue is
  * asked to (`hold_queue`) so it does not run the next queued message the panel shows paused.
- * `USER_STOP` lets the gateway client fence it to the run that was clicked (api/pending-stops.ts).
- * An `advance` interrupt (Send now) is not a person's Stop: it is never held, bound or replayed.
  */
 export function stopInterruptParams(liveId: string, queueKeys: (null | string | undefined)[]): Record<string, unknown> {
   // The composer parks a queue under its lineage root: after compression the selected id is the tip.

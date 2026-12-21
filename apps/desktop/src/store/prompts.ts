@@ -93,12 +93,32 @@ export interface ApprovalRequest extends KeyedPrompt {
   requestId?: string
   /** One short line under the folder or site. */
   risk?: string
+  /** The terminal backend a command runs under (`ApprovalRequestParams.runs_on`); `device` is the
+   *  user's own computer, outside wherever the agent runs. Absent from older backends. */
+  runsOn?: string
+  /** What the backend knows about that boundary (`ApprovalRequestParams.boundary`). */
+  boundary?: ApprovalBoundary
   serverRequestId?: string
   smartDenied?: boolean
   /** The folder (`access`) or site (`network`) the card names. */
   target?: ApprovalTarget
   /** Command cards: which policy asked and what saved choices already cover (`approval.why.*`). */
   why?: string
+  /** What a connector call will do, read from its arguments by the backend (`tools/connectors/effects.py`). */
+  effect?: ApprovalEffect
+}
+
+export type ApprovalEffectAction = 'send' | 'draft' | 'delete'
+
+export interface ApprovalEffect {
+  action: ApprovalEffectAction
+  recipients: string[]
+  /** The signed-in account that acts; absent until a call on that connector has reported one. */
+  account?: string
+  /** Absent when the backend cannot tell. */
+  reversible?: boolean
+  /** What the card did not read (an attachment's contents). */
+  unreadable: string[]
 }
 
 // A sandbox asks for a folder (`access`) or a site (`network`) through the same
@@ -120,7 +140,25 @@ export interface ApprovalNetworkTarget {
 
 export type ApprovalTarget = ApprovalAccessTarget | ApprovalNetworkTarget
 
-type ApprovalKindFields = Pick<ApprovalRequest, 'kind' | 'risk' | 'target'>
+type ApprovalKindFields = Pick<ApprovalRequest, 'boundary' | 'effect' | 'kind' | 'risk' | 'runsOn' | 'target'>
+
+/** How the backend knows a fact (approval/boundary.py): checked live, read from config, or not at all. */
+export type ApprovalFactSource = 'verified' | 'configured' | 'unknown'
+
+export interface ApprovalBoundary {
+  availability: 'verified' | 'configured' | 'unavailable' | 'unknown'
+  host: 'tool_host' | 'device'
+  mounts: {
+    hostAccess?: boolean
+    /** Listed mounts past the ones `paths` keeps (the card's cap, or entries it could not draw). */
+    moreCount?: number
+    /** Absent when the backend sent no readable list: the card then says the files are not reported. */
+    paths?: string[]
+    scope: 'host' | 'device' | 'listed' | 'unknown'
+    source: ApprovalFactSource
+  }
+  network: { policy: 'unrestricted' | 'on' | 'off' | 'unknown'; source: ApprovalFactSource }
+}
 
 // Code points that draw nothing, end the line or reorder the text around them: controls, format
 // characters (zero-width, bidirectional marks, overrides and isolates), unassigned and private-use
@@ -139,25 +177,6 @@ function escapeHiddenChar(char: string): string {
       : `\\U${hex.padStart(8, '0')}`
 }
 
-/** U+2423 for each plain space at either end; a scan keeps long names linear. */
-const markEdgeSpaces = (value: string): string => {
-  let start = 0
-
-  while (value.charCodeAt(start) === 0x20) {
-    start++
-  }
-
-  let end = value.length
-
-  while (end > start && value.charCodeAt(end - 1) === 0x20) {
-    end--
-  }
-
-  return start === 0 && end === value.length
-    ? value
-    : '\u2423'.repeat(start) + value.slice(start, end) + '\u2423'.repeat(value.length - end)
-}
-
 /** The sender's sentence about a request, as the user reads it: trimmed, with hidden characters
  *  made visible. */
 const wireText = (value: unknown): string | undefined =>
@@ -172,9 +191,10 @@ const LOOKALIKE_SPACES = /(?! )[\p{Zs}\u2423]/gu
  *  shown as "␣". A name of white space only is no name. */
 const nameText = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim()
-    ? markEdgeSpaces(value
+    ? value
         .replace(HIDDEN_CHARS, escapeHiddenChar)
-        .replace(LOOKALIKE_SPACES, escapeHiddenChar))
+        .replace(LOOKALIKE_SPACES, escapeHiddenChar)
+        .replace(/^ +| +$/g, spaces => '\u2423'.repeat(spaces.length))
     : undefined
 
 /** `name` for a place that may draw a run of spaces as one blank (a system notification, a
@@ -182,12 +202,98 @@ const nameText = (value: unknown): string | undefined =>
 export const withSpaceRuns = (name: string): string =>
   name.replace(/ {2,}/g, spaces => ` ${'\u00a0'.repeat(spaces.length - 1)}`)
 
-/** The kind, target and risk an approval payload carries (live request params,
- *  `approval.pending` entries, resume snapshots). Missing or unknown kinds read
- *  as a command, so an older or newer backend never gets a blank card. */
+const EFFECT_ACTIONS: readonly ApprovalEffectAction[] = ['send', 'draft', 'delete']
+
+const nameList = (value: unknown): string[] =>
+  Array.isArray(value) ? value.map(nameText).filter((name): name is string => Boolean(name)) : []
+
+/** A connector call's effect as the card reads it. An unknown action is no effect: the card
+ *  never words a consequence the backend did not name. */
+export function approvalEffect(raw: unknown): ApprovalEffect | undefined {
+  if (!raw || typeof raw !== 'object') {
+    return undefined
+  }
+
+  const value = raw as Record<string, unknown>
+  const action = EFFECT_ACTIONS.find(known => known === value.action)
+
+  if (!action) {
+    return undefined
+  }
+
+  const account = nameText(value.account)
+
+  return {
+    action,
+    recipients: nameList(value.recipients),
+    unreadable: nameList(value.unreadable),
+    ...(account ? { account } : {}),
+    ...(typeof value.reversible === 'boolean' ? { reversible: value.reversible } : {})
+  }
+}
+
+const BACKEND_NAME = /^[A-Za-z0-9_.-]{1,64}$/
+
+const oneOf = <T extends string>(value: unknown, allowed: readonly T[]): T | undefined =>
+  allowed.includes(value as T) ? (value as T) : undefined
+
+const SOURCES = ['verified', 'configured', 'unknown'] as const
+const MOUNT_PATH_CAP = 12
+
+/** The boundary facts, or undefined when any required fact is missing or not one the card knows:
+ *  a half-read boundary must never look verified. */
+function approvalBoundary(raw: unknown): ApprovalBoundary | undefined {
+  if (!raw || typeof raw !== 'object') {
+    return undefined
+  }
+
+  const b = raw as Record<string, Record<string, unknown> | unknown>
+  const mounts = (b.mounts ?? {}) as Record<string, unknown>
+  const network = (b.network ?? {}) as Record<string, unknown>
+  const host = oneOf(b.host, ['tool_host', 'device'] as const)
+  const availability = oneOf(b.availability, ['verified', 'configured', 'unavailable', 'unknown'] as const)
+  const scope = oneOf(mounts.scope, ['host', 'device', 'listed', 'unknown'] as const)
+  const mountSource = oneOf(mounts.source, SOURCES)
+  const policy = oneOf(network.policy, ['unrestricted', 'on', 'off', 'unknown'] as const)
+  const networkSource = oneOf(network.source, SOURCES)
+
+  if (!host || !availability || !scope || !mountSource || !policy || !networkSource) {
+    return undefined
+  }
+
+  // Only an explicitly empty list means nothing is mounted; a list with nothing drawable is unknown.
+  const listed = Array.isArray(mounts.paths) ? mounts.paths : undefined
+  const readable = listed?.map(nameText).filter((p): p is string => !!p)
+  const paths = listed && (listed.length === 0 || readable?.length) ? readable?.slice(0, MOUNT_PATH_CAP) : undefined
+  const moreCount = listed && paths?.length ? listed.length - paths.length : 0
+
+  return {
+    availability,
+    host,
+    mounts: {
+      scope,
+      source: mountSource,
+      ...(paths ? { paths } : {}),
+      ...(moreCount > 0 ? { moreCount } : {}),
+      ...(mounts.host_access === true ? { hostAccess: true } : {})
+    },
+    network: { policy, source: networkSource }
+  }
+}
+
+/** The kind, target, risk and effect an approval payload carries, and for a command the machine
+ *  it runs on (live request params, `approval.pending` entries, resume snapshots). Missing or
+ *  unknown kinds read as a command, so an older or newer backend never gets a blank card. */
 export function approvalKindFields(raw: Record<string, unknown> | null | undefined): ApprovalKindFields {
+  const effect = approvalEffect(raw?.effect)
+
   if (!raw || (raw.kind !== 'access' && raw.kind !== 'network')) {
-    return {}
+    // A backend's name, never free text: anything else is dropped rather than drawn on the card.
+    const runsOn = typeof raw?.runs_on === 'string' && BACKEND_NAME.test(raw.runs_on) ? raw.runs_on : undefined
+
+    const boundary = runsOn ? approvalBoundary(raw?.boundary) : undefined
+
+    return { ...(runsOn ? { runsOn } : {}), ...(boundary ? { boundary } : {}), ...(effect ? { effect } : {}) }
   }
 
   const risk = wireText(raw.risk)
@@ -644,9 +750,10 @@ export const $activeSessionAwaitingInput = computed(
     $secretRequest,
     $vaultUnlockRequest,
     $vaultSaveLoginRequest,
-    $vaultCodeRequest
+    $vaultCodeRequest,
+    $activeSessionId
   ],
-  (clarify, approval, sudo, secret, vault, save, code) =>
+  (clarify, approval, sudo, secret, vault, save, code, active) =>
     Boolean(clarify || approval || sudo || secret || vault || save || code)
 )
 
@@ -678,7 +785,9 @@ export const sessionBlockingPrompt = (sessionId: string | null) =>
     (approvals, sudos, secrets, vaults, saves, codes) => {
       const key = keyFor(sessionId)
 
-      return Boolean(approvals[key] || sudos[key] || secrets[key] || vaults[key] || saves[key] || codes[key])
+      return Boolean(
+        approvals[key] || sudos[key] || secrets[key] || vaults[key] || saves[key] || codes[key]
+      )
     }
   )
 
@@ -687,12 +796,27 @@ export const sessionBlockingPrompt = (sessionId: string | null) =>
  *  active one). */
 export function sessionAwaitingInput(sessionId: string | null) {
   return computed(
-    [$clarifyRequests, approval.$all, sudo.$all, secret.$all, vaultUnlock.$all, vaultSave.$all, vaultCode.$all],
+    [
+      $clarifyRequests,
+      approval.$all,
+      sudo.$all,
+      secret.$all,
+      vaultUnlock.$all,
+      vaultSave.$all,
+      vaultCode.$all
+    ],
     (clarify, approvals, sudos, secrets, vaults, saves, codes) => {
       const key = keyFor(sessionId)
 
       return Boolean(
-        clarify[key] || approvals[key] || sudos[key] || secrets[key] || vaults[key] || saves[key] || codes[key]
+        clarify[key] ||
+        approvals[key] ||
+        sudos[key] ||
+        secrets[key] ||
+        vaults[key] ||
+        saves[key] ||
+        codes[key] ||
+        consents.has(key)
       )
     }
   )
