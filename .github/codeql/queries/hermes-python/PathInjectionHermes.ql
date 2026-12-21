@@ -131,6 +131,28 @@ class PluginLoaderSameFileResolveSanitizer extends PathInjection::Sanitizer, Dat
   }
 }
 
+/**
+ * `Path(text)` in `resolve_sideload_source`
+ * (`hermes_cli/local_runtime/sideload.py`) is the one place a sideload request's path becomes a
+ * path object, and the rest of that function settles it before anything opens it: the value it
+ * returns is resolved with symlinks followed, confirmed a regular `.gguf` file and confirmed
+ * inside the user's home, the managed model directories or a root listed in
+ * `local_models.sideload_roots`. Every other value raises `ValueError`, which the route answers
+ * as a 422, and the route then links, copies and reads only the path that function returned.
+ *
+ * Bound to that one call: the callee must be `Path`, in that file, in that function. A route
+ * that builds a path straight from a request field keeps alerting, and the function's code is
+ * pinned in `trusted-functions.json`, so a confinement that is weakened fails the repo guards
+ * instead of going quiet here.
+ */
+class SideloadSourcePathSanitizer extends PathInjection::Sanitizer, DataFlow::CallCfgNode {
+  SideloadSourcePathSanitizer() {
+    this.getFunction().asCfgNode().(NameNode).getId() = "Path" and
+    this.getLocation().getFile().getRelativePath() = "hermes_cli/local_runtime/sideload.py" and
+    this.getScope().getName() = "resolve_sideload_source"
+  }
+}
+
 from PathInjectionFlow::PathNode source, PathInjectionFlow::PathNode sink
 where
   PathInjectionFlow::flowPath(source, sink) and
@@ -150,6 +172,13 @@ where
       sink.getNode() = san or
       sink.getNode() = san.getFunction() or
       sink.getNode() = san.getFunction().(DataFlow::AttrRef).getObject()
+    )
+  ) and
+  not exists(DataFlow::CallCfgNode san |
+    san instanceof SideloadSourcePathSanitizer and
+    (
+      sink.getNode() = san or
+      sink.getNode() = san.getFunction()
     )
   )
 select sink.getNode(), source, sink, "This path depends on a $@.", source.getNode(),
