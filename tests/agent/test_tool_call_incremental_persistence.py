@@ -63,8 +63,8 @@ def _make_tool_defs(*names: str) -> list:
     ]
 
 
-def _make_agent():
-    hermes_home = Path(tempfile.mkdtemp(prefix="hermes-test-home-"))
+def _make_agent(hermes_home: Path | None = None):
+    hermes_home = Path(hermes_home) if hermes_home is not None else Path(tempfile.mkdtemp(prefix="hermes-test-home-"))
     (hermes_home / "logs").mkdir(parents=True, exist_ok=True)
     with (
         patch(

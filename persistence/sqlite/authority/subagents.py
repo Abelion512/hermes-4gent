@@ -373,12 +373,19 @@ class SubagentLedgerVerbs:
     # ── continue ─────────────────────────────────────────────────────────
 
     def claim_subagent(self, *, subagent_id: str, expected_state: SubagentState, owner_pid: int,
-                       owner_started_at: Optional[int], now: Optional[float] = None) -> bool:
+                       owner_started_at: Optional[int], now: Optional[float] = None,
+                       expected_promised: Optional[bool] = None) -> bool:
         at = _at(now)
+        # ``expected_promised`` guards the debt the caller read: a promise recorded or dropped between the read
+        # and this write keeps the row where it is, so the continue never clears a debt it did not see.
+        guard = "" if expected_promised is None else " AND COALESCE(json_extract(record_json, '$.auto_promised'), 0)=?"
+        params: tuple = (owner_pid, owner_started_at, at, subagent_id, SubagentState(expected_state).value)
+        if expected_promised is not None:
+            params += (1 if expected_promised else 0,)
         return self._subagent_write(lambda conn: conn.execute(
             f"UPDATE resumable_subagents SET state='claimed', owner_pid=?, owner_started_at=?, updated_at=?, "
-            f"record_json=json_set(record_json, {CANCEL_DEBT}) WHERE subagent_id=? AND state=?",
-            (owner_pid, owner_started_at, at, subagent_id, SubagentState(expected_state).value)).rowcount, 0) == 1
+            f"record_json=json_set(record_json, {CANCEL_DEBT}) WHERE subagent_id=? AND state=?{guard}",
+            params).rowcount, 0) == 1
 
     def hand_back_subagent(self, *, subagent_id: str, state: SubagentState, promised: Optional[bool] = None,
                            owner_pid: Optional[int] = None) -> None:
