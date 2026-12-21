@@ -640,7 +640,8 @@ def _broadcast_global_event(event: str, payload: dict | None = None, *, skip=fro
     frame = _event_frame(event, "", payload)
     for transport in targets:
         try:
-            transport.write(frame)
+            # The change watcher's thread must never block on one peer's socket.
+            (getattr(transport, "write_nowait", None) or transport.write)(frame)
         except Exception:  # one wedged peer must not stall the rest; disconnect teardown unregisters it
             logger.debug("global-event broadcast write failed type=%s", event, exc_info=True)
 
@@ -659,7 +660,11 @@ def _approval_request_payload(data: dict | None) -> dict:
     payload.update({k: _redact_approval_command(payload[k]) for k in ("command", "description", "path", "host", "label", "risk", "why") if k in payload})
     if "effect" in payload:
         from tools.connectors.effects import redact_effect
-        payload["effect"] = redact_effect(payload["effect"])
+        try:
+            payload["effect"] = redact_effect(payload["effect"])
+        except Exception:  # a card without its effect beats no card at all
+            logger.debug("approval effect redaction failed", exc_info=True)
+            payload.pop("effect", None)
     return payload
 
 
