@@ -75,6 +75,9 @@ class AdmissionReadsMixin:
         row = rows.lookup(self._committed(), admission_id)
         return rows.record(row) if row is not None else None
 
+    def queue_hold(self, *, session_id: str) -> frozenset[str]:
+        return rows.held_requests(self._committed(), session_id)
+
     def wait(self, *, admission_id: str) -> AdmissionWait | None:
         authority = self._committed()
         held = authority["meta"].get(rows._wait_key(admission_id))
