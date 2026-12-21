@@ -10,8 +10,14 @@ thread, every check, the head branch, and who owns that branch. Then classify it
 
 **Stacked work**
 
-- Cherry-pick only the commits you need. The author field stays theirs; the committer becomes ours.
-  Never amend or rebase someone else's commit to change who wrote it.
+- Take the whole branch, every commit in it, and merge it with a merge commit: the authors and the
+  SHAs stay theirs. Forbidden for upstream work: cherry-picking a few commits out of the branch,
+  cherry-picking its commits one by one, and squashing or rebasing the branch. Never amend someone
+  else's commit or change who wrote it. A cherry-pick makes a copy with a new SHA, so the original
+  never becomes an ancestor and the compare keeps counting it as missing: the content being there is
+  not evidence, the SHA is.
+- Name the branch after the upstream branch it carries, so the commit-author gate can find the SHA
+  in an upstream ref.
 - If the whole branch is wanted, branch from their head instead of cherry-picking.
 - If the original author is outside the four known accounts (Abelion512, belbelion, abeliondev,
   Ch4oyue) and is not an upstream contributor, open the result as a draft PR.
@@ -33,6 +39,13 @@ come first: their commits are the ones worth stacking on, and they must never be
 replaced, or reimplemented from scratch. Then the four known accounts, then upstream contributors.
 
 - State in the PR body what came from them and what is ours. Never claim their lines as ours.
+
+**What the author check reads.** `scripts/ci/check_commit_provenance.py` runs in repository guards
+on every pull request and fails the one claim shape that hides a rewrite: an `Original-Author:` or
+`Upstream-Commit:` trailer that does not match the commit's own author, or an `Upstream-PR:` that
+names no commit to check. A `cherry picked from` line must carry the same author as the commit it
+sits in when this repository has that commit; one it does not have is reported in the log, not
+failed. A commit that claims nothing is never judged.
 
 **Fixing**
 

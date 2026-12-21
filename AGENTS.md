@@ -130,7 +130,7 @@ per variant and a name → variant table (`terminal_backends/`, its table still 
 - **A compare between upstream `main` and this fork's `main` starts one reconcile PR.** Whichever direction, when Abelion opens it or says merge / sync / "bereskan", open one PR that brings the fork's `main` up to upstream `main`, carrying nothing else.
 - **Never merge upstream PRs one at a time here, and never patch upstream code to turn a check green.** An upstream fix goes to `NousResearch/hermes-agent` as its own PR; the fork carries the merge commit.
 - **A reconcile PR that needs a fork-only change** names it in the PR body with the reason it cannot live upstream, in its own commit.
-- **Never rewrite a taken commit.** `git cherry-pick -x`, author untouched, our fix as a separate commit on top. A rewritten SHA tells upstream an update that never happened: never squash or rebase theirs.
+- **Bring the whole upstream branch, never a selection.** Fetch it (every commit, SHA intact), then merge it with a **merge commit**. No cherry-pick of a few commits or one by one, no squash, no rebase of that branch: a copy gets a new SHA, so the original never becomes an ancestor and the compare still counts it missing — same content is not proof it is in. Name the fork branch after the upstream one, so the author gate finds its SHA.
 
 ## Lessons learned
 
@@ -139,10 +139,7 @@ Verified retrospective findings; new entries come from completed evaluations.
 - **Batch fixes into one push per PR.** Every push restarts CodeQL (~21 min) and the CI matrix.
 - **Re-fetch before quoting counts when rate-limited.** A 429 body once read as "10 workflows"; it was 3.
 
-Three earlier lessons are now checks, deleted from this list: required check names
-(`.github/scripts/ci_required_checks.py`), pinned action SHA verification
-(`.github/scripts/ci_verify_action_pins.py`), CodeQL scope never shrinks
-(`.github/scripts/ci_codeql_scope.py` + `.github/scripts/codeql-scope-baseline.json`).
+Earlier lessons are now checks: required names, action pins, CodeQL scope.
 
 ## Routing Table
 

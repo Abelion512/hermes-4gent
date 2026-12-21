@@ -15,7 +15,8 @@ call, and when in doubt a PR stays open). Long form with examples:
 reach at the edges (adapters, providers, models, UI features) wired into the existing setup UX;
 god-file → module refactors; extending before duplicating (3+ PRs in one category → an ABC +
 orchestrator); behaviour-contract tests; E2E with real imports against a temp `HERMES_HOME` for
-resolution, config, security and I/O changes; salvage by cherry-pick so authorship survives.
+resolution, config, security and I/O changes; salvage a contribution by bringing its commits whole (a
+PR from the contributor's fork), never by re-writing them.
 
 **Rejected even when well-built:** hooks with no concrete consumer; new `HERMES_*` env vars for
 non-secret config (`.env` is secrets only, behaviour goes in `config.yaml`); a new core tool when
@@ -36,6 +37,39 @@ hardening is ordinary public work. Name the §2 boundary crossed, with a repro o
 skill → service-gated tool (`check_fn` answers reachability/opt-in, never per-session surface) →
 plugin → MCP server in the catalog → new core tool (fundamental, broadly useful, unreachable
 otherwise).
+
+## Bringing upstream work in
+
+`NousResearch/hermes-agent` owns this code, and this fork takes upstream work whole:
+
+- **The whole upstream branch, every commit in it, with its SHA.** Fetch the branch (or take the PR
+  from the contributor's fork) and merge it into `main` with a **merge commit**. Our follow-up work
+  is separate commits on top; nothing in the branch is rewritten.
+- **Three things are forbidden for upstream work:** cherry-picking a few commits out of the branch,
+  cherry-picking its commits one by one, and squashing or rebasing the branch.
+- **"The content is already there" is not evidence.** The SHA decides, not the content: a commit
+  whose diff you can find in our history but whose SHA is absent is still counted as missing.
+- **A candidate is taken only if it can arrive whole:** a branch in a fork that can be PR'd here. If
+  the only path is a rewrite, that candidate is not taken.
+- **Name the fork branch after the upstream branch it carries.** The commit-author gate looks the
+  SHA up in an upstream ref, so a branch called `cherry-pick/upstream-173490` hides the commit it
+  came from while `fix/gateway-media-tags` finds it.
+
+**Why, in one line:** a cherry-pick makes a copy with a new SHA, so the original never becomes an
+ancestor and GitHub's compare keeps counting it as missing — the fork looks behind by work it already
+has, and our changes stop counting when the PR is compared against its author's.
+
+Two checks enforce it, and neither is a suggestion:
+
+| where | what it refuses |
+| --- | --- |
+| `scripts/ci/check_commit_provenance.py` (repository guards, every PR) | a commit that claims upstream work but does not carry that author, or that claims a commit this repository does not have |
+| `scripts/ci/check_upstream_merge_method.py` (repository guards, and the push to `main`) | a PR carrying upstream commits in a repository that cannot merge one, and a squash of such a PR that lands on `main` |
+
+The PR labeler also withholds `ready-to-merge` from a PR that carries upstream commits until it can
+land as a merge commit.
+
+---
 
 ## Contribution Priorities
 

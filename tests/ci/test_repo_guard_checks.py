@@ -186,6 +186,60 @@ def test_contributor_check_matches_a_mapping_whatever_case_the_commit_uses(repo,
     assert step.run(repo, "check_contributor_emails.py").returncode == 1
 
 
+def _load_contributor_guard():
+    """Import the contributor guard by path: it is a workflow step script, not a package module."""
+    import importlib.util
+
+    root = SCRIPTS.parents[1]
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    spec = importlib.util.spec_from_file_location("check_contributor_emails",
+                                                 SCRIPTS / "check_contributor_emails.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_both_noreply_forms_are_recognised(monkeypatch):
+    # contributors/README.md documents both forms as auto-resolving; the guard must agree.
+    guard = _load_contributor_guard()
+    monkeypatch.setattr(guard, "_login_exists", lambda login: login == "roborick")
+    assert guard.is_mapped("12+c@users.noreply.github.com", "") is True
+    assert guard.is_mapped("roborick@users.noreply.github.com", "") is True
+
+
+def test_bare_noreply_needs_a_verified_account(monkeypatch):
+    # The local part is user-controlled, so a bare address alone maps nothing.
+    guard = _load_contributor_guard()
+    monkeypatch.setattr(guard, "_login_exists", lambda login: False)
+    assert guard.is_mapped("roborick@users.noreply.github.com", "") is False
+
+
+def test_id_noreply_never_probes_the_api(monkeypatch):
+    guard = _load_contributor_guard()
+
+    def _unexpected(login):
+        raise AssertionError(f"id+login form must not probe the API: {login}")
+
+    monkeypatch.setattr(guard, "_login_exists", _unexpected)
+    assert guard.is_mapped("12+c@users.noreply.github.com", "") is True
+
+
+def test_login_probe_without_a_token_stays_closed(monkeypatch):
+    guard = _load_contributor_guard()
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    guard._login_exists_cache.clear()
+    assert guard._login_exists("roborick") is False
+
+
+def test_bare_noreply_commit_without_a_token_still_fails_the_step(repo, step):
+    commit(repo, {"u": "1"}, author=("Rob Orick", "roborick@users.noreply.github.com"))
+    failed = step.run(repo, "check_contributor_emails.py", GITHUB_TOKEN="", GH_TOKEN="")
+    assert failed.returncode == 1, failed.stdout
+    assert "roborick@users.noreply.github.com" in failed.stdout
+
+
 def test_supply_chain_scan_flags_payload_lines_but_not_lockfiles(repo, step):
     base = git(repo, "rev-parse", "HEAD").strip()
     # Built from pieces: the scanner reads this PR's own added lines, so no line here may match it.

@@ -4,9 +4,10 @@
 Run by the ``Check for unmapped contributor emails`` step of
 ``.github/workflows/repo-guards.yml``. An email is mapped if it has a file in
 ``contributors/emails/`` (one file per email, conflict-free) or an entry in the frozen legacy
-AUTHOR_MAP in ``scripts/releases/authors_legacy.py``. Maintainer, bot and GitHub id+login
-noreply emails are skipped. Writes the ``contributor-check`` review status
-(scripts/ci/review_status.py).
+AUTHOR_MAP in ``scripts/releases/authors_legacy.py``. Maintainer, bot and both GitHub noreply
+forms (``<id>+<login>@`` and bare ``<login>@``) are skipped -- the bare form only once the account
+is verified to exist, since its local part is user-controlled. Writes the
+``contributor-check`` review status (scripts/ci/review_status.py).
 
 Exit codes: 0 = every email mapped (or no new commits), 1 = at least one unmapped email.
 """
@@ -14,9 +15,13 @@ Exit codes: 0 = every email mapped (or no new commits), 1 = at least one unmappe
 from __future__ import annotations
 
 import fnmatch
+import json
+import os
 import re
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 if __package__ in (None, ""):
@@ -29,8 +34,15 @@ GIT_TIMEOUT = 120
 LEGACY_MAP = Path("scripts/releases/authors_legacy.py")
 SKIPPED = ("*teknium*", "*noreply@github.com*", "*dependabot*", "*github-actions*",
            "*anthropic.com*", "*cursor.com*")
-# GitHub id+login noreply emails auto-resolve.
+# GitHub id+login noreply emails auto-resolve: GitHub assigns the id and login.
 GITHUB_NOREPLY = re.compile(r"\+.*@users\.noreply\.github\.com")
+# The bare form carries only a user-chosen local part, so it resolves only once the account is
+# verified to exist (contributors/README.md documents both forms as auto-resolving).
+BARE_NOREPLY = re.compile(
+    r"^([A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38})@users\.noreply\.github\.com$"
+)
+LOGIN_PROBE_TIMEOUT = 10
+_login_exists_cache: dict[str, bool] = {}
 
 HOW_TO_FIX = """\
 Run from the PR branch:
@@ -69,10 +81,40 @@ def new_author_emails() -> list[str] | int:
     return emails if "".join(emails) else []
 
 
+def _login_exists(login: str) -> bool:
+    """Whether GitHub confirms this account exists.
+
+    Only probed with a token in the environment: an unauthenticated probe spends the shared
+    60-requests-an-hour budget, and the guard runs on every PR. Any failure answers False, so an
+    unverified local part never maps a commit.
+    """
+    if login in _login_exists_cache:
+        return _login_exists_cache[login]
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if not token:
+        return False
+    request = urllib.request.Request(
+        f"https://api.github.com/users/{login}",
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+                 "User-Agent": "hermes-contributor-guard"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=LOGIN_PROBE_TIMEOUT) as response:
+            found = json.load(response).get("login", "")
+    except (urllib.error.URLError, OSError, ValueError):
+        found = ""
+    exists = found.casefold() == login.casefold()
+    _login_exists_cache[login] = exists
+    return exists
+
+
 def is_mapped(email: str, legacy_map: str) -> bool:
     if any(fnmatch.fnmatchcase(email, pattern) for pattern in SKIPPED):
         return True
     if GITHUB_NOREPLY.search(email):
+        return True
+    bare = BARE_NOREPLY.match(email)
+    if bare and _login_exists(bare.group(1)):
         return True
     # Case-insensitive: the directory cannot hold two case variants of one email.
     folded = email.casefold()
