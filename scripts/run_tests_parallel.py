@@ -525,6 +525,17 @@ def _kill_detached_leftovers(temproot: str) -> None:
             continue
 
 
+#: Files that legitimately run near the flat cap even when healthy. They never
+#: earn a cache entry: a file killed at the cap is a failure, and failures do not
+#: feed the duration cache, so the scaler below can never give them headroom.
+#: Measured 2026-12-21 on the 4-vCPU runner: 13 of 19 cases in 300 s before the
+#: SIGKILL, i.e. ~23 s per case and ~440 s for the whole file, against ~12 s per
+#: case on a quiet machine. The floor is that projection with ~2x headroom.
+_FILE_TIMEOUT_FLOORS = {
+    "tests/hermes_cli/test_plugin_identity_property.py": 900.0,
+}
+
+
 def _effective_file_timeout(
     file: Path,
     repo_root: Path,
@@ -546,9 +557,13 @@ def _effective_file_timeout(
     bound — a genuinely hung file is still killed, just with headroom
     proportional to its known-good runtime.
     """
+    key = _format_file(file, repo_root)
+    # A known-slow file keeps its floor whatever the cache says: the floor is the
+    # only bound it can have while it has no clean entry to scale from.
+    file_timeout = max(file_timeout, _FILE_TIMEOUT_FLOORS.get(key, 0.0))
     if not durations:
         return file_timeout
-    cached = durations.get(_format_file(file, repo_root))
+    cached = durations.get(key)
     if not cached:
         return file_timeout
     return max(file_timeout, float(cached) * 3.0)
