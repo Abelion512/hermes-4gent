@@ -164,20 +164,21 @@ jobs:
     if: ${{ !inputs.docs_content }}
     name: Run tests (${{ matrix.slice }}/${{ strategy.job-total }})
     runs-on: ubuntu-24.04
-    # Standard 4-vCPU runner on PR/push. Slices per run are 2 on a merge to main and 4 on a
-    # PR, so each slice carries more files than the six-way split did: the budget follows the
-    # split (180 min for two slices, 90 for four) instead of the old flat 75 that assumed six.
-    # Dispatch/release keep 30 on the 16-vCPU runner and still split six ways.
-    timeout-minutes: ${{ github.event_name == 'push' && 180 || (github.event_name == 'pull_request' && 90 || 30) }}
+    # Standard 4-vCPU runner on PR/push. Slices per run are 6 on a merge to main and 4 on a
+    # PR: a main run has to finish before the next merge cancels it, and two slices put it
+    # hours out (2026-12-21: 19.8% after 53 minutes, cancelled by the next merge). The budget
+    # follows the split (90 min for six and for four) instead of the old flat 75 that assumed
+    # six. Dispatch/release keep 30 on the 16-vCPU runner and still split six ways.
+    timeout-minutes: ${{ (github.event_name == 'push' || github.event_name == 'pull_request') && 90 || 30 }}
     strategy:
       fail-fast: false
       matrix:
-        # Two slices verify a merge to main, four verify a pull request. Six slices per run
-        # filled the account's 20-job ceiling: on 2026-12-21 four concurrent CI runs were
-        # holding eleven Python slices between them and every other PR, main's own run
-        # included, queued behind them. Fewer slices per run means the same runner-minutes
-        # spent with a smaller simultaneous footprint, so the queue moves.
-        slice: ${{ fromJSON(github.event_name == 'push' && '["1","2"]' || (github.event_name == 'pull_request' && '["1","2","3","4"]' || '["1","2","3","4","5","6"]')) }}
+        # Six slices verify a merge to main, four verify a pull request. Two slices were the
+        # 2026-12-21 answer to a saturated queue: four concurrent runs held eleven Python
+        # slices against the account's 20-job ceiling. With the queue back to a handful, a main
+        # run that cannot finish before the next merge is the worse cost, so main splits six
+        # ways again; a pull request keeps four to hold its own footprint down.
+        slice: ${{ fromJSON(github.event_name == 'push' && '["1","2","3","4","5","6"]' || (github.event_name == 'pull_request' && '["1","2","3","4"]' || '["1","2","3","4","5","6"]')) }}
     steps:
       - name: Checkout code
         if: ${{ !(github.event_name == 'pull_request' || github.event_name == 'push') }}
