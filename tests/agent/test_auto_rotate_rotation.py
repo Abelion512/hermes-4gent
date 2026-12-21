@@ -395,39 +395,36 @@ def test_pre_benched_buckets_never_called(monkeypatch):
     assert ("p2", "mbench") not in resolver.calls
 
 
-def test_probe_once_on_unknown_reached_and_never_on_paid(monkeypatch):
+def test_activation_never_probes_unknown_or_paid(monkeypatch):
+    """Walk activation binds directly — no ping/probe request is sent to the
+    candidate before the real call decides (unknown walks learned the same
+    way paid ones do: from the real call's outcome)."""
     _patch_config(monkeypatch, _config())
-    probes = []
+    clients = []
+    calls = []
 
-    def fake_probe(entry, provider, model):
-        probes.append((provider, model))
-        return True, None, True
+    def tracking(provider, model=None, raw_codex=False, **kwargs):
+        mock = _mock_client(provider, model)
+        clients.append(mock)
+        calls.append((provider, model))
+        return mock, model
 
-    monkeypatch.setattr("agent.auto_rotate_walk._probe_auto_rotate_candidate", fake_probe)
+    agent = _make_agent([{"provider": "pu", "model": "mu"}])
+    assert _activate(agent, tracking) is True
+    assert calls == [("pu", "mu")]
+    assert clients and all(c.chat.completions.create.call_count == 0 for c in clients)
 
-    # Unknown candidate reached twice (two agents, one learned window): one probe.
-    for _ in range(2):
-        agent = _make_agent([{"provider": "pu", "model": "mu"}])
-        resolver = _Resolver()
-        assert _activate(agent, resolver) is True
-    assert probes == [("pu", "mu")]
-
-    # Paid metered candidate: never probed.
-    probes.clear()
+    clients.clear()
+    calls.clear()
     _patch_views(monkeypatch, [_view("pp", "mp", label="paid_metered")])
     agent = _make_agent([{"provider": "pp", "model": "mp"}])
-    resolver = _Resolver()
-    assert _activate(agent, resolver) is True
-    assert probes == []
+    assert _activate(agent, tracking) is True
+    assert calls == [("pp", "mp")]
+    assert clients and all(c.chat.completions.create.call_count == 0 for c in clients)
 
 
-def test_auto_rotate_false_is_legacy_no_probes(monkeypatch):
+def test_auto_rotate_false_is_legacy_walk(monkeypatch):
     _patch_config(monkeypatch, _config(auto_rotate=False))
-    probes = []
-    monkeypatch.setattr(
-        "agent.auto_rotate_walk._probe_auto_rotate_candidate",
-        lambda entry, provider, model: probes.append((provider, model)) or (True, None, True),
-    )
     chain = [
         {"provider": "p2", "model": "m1"},
         {"provider": "p2", "model": "m2"},
@@ -437,7 +434,6 @@ def test_auto_rotate_false_is_legacy_no_probes(monkeypatch):
     attempted, completed = _simulate_turn(agent, resolver, {("p2", "m1")})
     assert completed is True
     assert attempted == [("p2", "m1"), ("p2", "m2")]  # legacy: no bucket dedupe
-    assert probes == []
     assert not getattr(agent, "_auto_rotate_tried_bucket_ids", None)
 
 
@@ -557,7 +553,7 @@ def test_filter_rotation_views_pinned_order():
 def test_discovered_pool_installed_and_walked(monkeypatch):
     """Real build_candidate_chain installation: a discovered-only bucket (not in
     the curated chain) is appended once and walked after curated exhaustion."""
-    _patch_config(monkeypatch, _config())
+    _patch_config(monkeypatch, {**_config(), "fallback_providers": [{"provider": "p1", "model": "m1"}]})
     monkeypatch.setattr(
         "hermes_cli.fallback_config.discover_credentialed_candidates",
         lambda config: [{"provider": "pdisc", "model": "mdisc"}],
@@ -634,35 +630,43 @@ def test_vision_need_orders_strict_before_degraded_walk(monkeypatch):
     assert attempted2 == [("pdeg", "mdeg")]
 
 
-class _ProbeResolver(_Resolver):
-    def __call__(self, provider, model=None, raw_codex=False, **kwargs):
+def test_activation_binds_candidate_without_any_request(monkeypatch):
+    """No walk probe: activation binds the candidate directly and sends no
+    request; the candidate's real call (next loop iteration) decides."""
+    _patch_config(monkeypatch, _config())
+    clients = []
+
+    def tracking_resolver(provider, model=None, raw_codex=False, **kwargs):
         mock = _mock_client(provider, model)
         if provider == "pbad":
-            error = RuntimeError("429 probe")
+            error = RuntimeError("429 real call")
             error.status_code = 429
             mock.chat.completions.create.side_effect = error
+        clients.append(mock)
         return mock, model
 
-
-def test_probe_failure_never_mutates_route(monkeypatch):
-    """Real probe (pre-bind): a probe-failing unknown candidate leaves the agent
-    route/client/identity untouched; exhaustion returns False on the primary."""
-    _patch_config(monkeypatch, _config())
     agent = _make_agent([{"provider": "pbad", "model": "mbad"}])
-    resolver = _ProbeResolver()
-    assert _activate(agent, resolver) is False
-    assert (agent.provider, agent.model) == ("p0", "m0")
-    assert agent.base_url == "https://p0.example/v1"
-    assert getattr(agent, "_fallback_activated", False) is False
+    assert _activate(agent, tracking_resolver) is True
+    assert (agent.provider, agent.model) == ("pbad", "mbad")
+    assert getattr(agent, "_fallback_activated", False) is True
+    assert clients and all(c.chat.completions.create.call_count == 0 for c in clients)
 
     agent2 = _make_agent([
         {"provider": "pbad", "model": "mbad"},
         {"provider": "pgood", "model": "mgood"},
     ])
-    resolver2 = _ProbeResolver()
-    attempted, completed = _simulate_turn(agent2, resolver2, set())
+    attempted, completed = _simulate_turn(agent2, tracking_resolver, set())
     assert completed is True
-    assert attempted == [("pgood", "mgood")]
+    assert attempted == [("pbad", "mbad")]
+    # Activation sent nothing; the candidate's own call is what fails, and that failure is
+    # what the next loop iteration classifies and walks on from.
+    assert agent2.client is clients[-1]
+    try:
+        agent2.client.chat.completions.create(model="mbad", messages=[])
+    except RuntimeError as error:
+        assert getattr(error, "status_code", None) == 429
+    else:
+        raise AssertionError("the candidate's real call should fail with the 429 the resolver set")
 
 
 def test_implicit_env_credential_view_key_matches_write_key_after_env_change(monkeypatch):

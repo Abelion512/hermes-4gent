@@ -164,11 +164,9 @@ class GatewayStartupMixin:
             if task is not None:
                 await asyncio.shield(task)
         finally:
+            # Release the pre-claimed slot if handle_message raised before _handle_message took ownership.
             _pre_state = self._peek_session_state(session_key)
-            _claim_ts = (event.metadata or {}).get("resume_claim_ts")
-            if (_pre_state.turn.agent if _pre_state else None) is _AGENT_PENDING_SENTINEL and (
-                _claim_ts is None or _pre_state.turn.started_ts == _claim_ts
-            ):
+            if (_pre_state.turn.agent if _pre_state else None) is _AGENT_PENDING_SENTINEL:
                 self._release_running_agent_state(session_key)
 
     def _queue_startup_restore_event(self, event: MessageEvent) -> None:
@@ -666,12 +664,10 @@ class GatewayStartupMixin:
                 continue
             # Claim the slot *before* spawning so an inbound message arriving before the task's first
             # await queues instead of building a duplicate AIAgent.
-            token = resume_interruption_token(entry)
-            claim_ts = time.time()
             _resume_state = self._session_state(entry.session_key)
             claims[entry.session_key] = token
             _resume_state.turn.agent = _AGENT_PENDING_SENTINEL
-            _resume_state.turn.started_ts = claim_ts
+            _resume_state.turn.started_ts = time.time()
             note_running_chat_owner(self, entry.session_key, source)  # this loop runs in the launch scope
             self._persist_active_agents()
             # Empty-text internal event: the _is_resume_pending branch prepends the reason-aware note.
@@ -753,9 +749,6 @@ class GatewayStartupMixin:
         max_age = crash_turn_max_age()
         with _log_suppressed(logging.WARNING, "Crash-left reply recovery on startup failed: %s"):
             ledgered = await self._ledger_crash_left_replies(max_age)
-        with _log_suppressed(logging.WARNING, "Crash-left strike counting on startup failed: %s"):
-            from gateway.stuck_loop_counts import count_crash_left_turns
-            await count_crash_left_turns(self, max_age)
         with _log_suppressed(logging.WARNING, "Exact active-turn recovery on startup failed: %s"):
             from gateway.stuck_loop_counts import count_crash_left_turns
             await count_crash_left_turns(self, max_age)
@@ -818,12 +811,11 @@ class GatewayStartupMixin:
         from gateway.run_turn import _unexpected_silence_reply
         from gateway.warning_notifications import diagnostic_turn_muted
         from hermes_cli.timefmt import coerce_epoch
-        from session_rules.turns import is_interrupted_fragment as _interrupted_fragment
         visible = [m for m in history if m.get("role") not in ("session_meta", "system")]
         last = visible[-1] if visible else {}
         if (last.get("role") != "assistant" or last.get("tool_calls") or not isinstance(last.get("content"), str)
-                or _interrupted_fragment(last) or (coerce_epoch(last.get("timestamp")) or 0) < started):
-            return None  # an interrupted fragment (handle_api_interrupt) is never delivered as the answer
+                or (coerce_epoch(last.get("timestamp")) or 0) < started):
+            return None
         prompt = next((m for m in reversed(visible) if m.get("role") == "user"), {})
         if is_machinery_display_kind(prompt.get("display_kind")):
             try:  # the owning profile's display policy, as the adapter reads it at delivery

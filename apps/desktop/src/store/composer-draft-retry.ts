@@ -1,7 +1,6 @@
 import { sanitizeComposerInput } from '@/lib/composer-input-sanitize'
 
 import { type ComposerAttachment, draftKey as scopeKey } from './composer'
-import { submissionJournal } from './submission-journal'
 
 /** The identity of an uncertain send that was restored into a composer draft.
  *  Sending that exact draft again is the explicit retry (same `submission_id`,
@@ -56,7 +55,7 @@ export function loadedDraftRetry(
 
 export function readDraftRetry(scope: string | null | undefined): ComposerDraftRetry | undefined {
   try {
-    const parsed: unknown = JSON.parse(submissionJournal.read(RETRY_PREFIX + scopeKey(scope)) || 'null')
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(RETRY_PREFIX + scopeKey(scope)) || 'null')
     const retry = parsed as ComposerDraftRetry | null
 
     return retry && typeof retry.id === 'string' && typeof retry.text === 'string' && Array.isArray(retry.attachmentIds)
@@ -68,5 +67,13 @@ export function readDraftRetry(scope: string | null | undefined): ComposerDraftR
 }
 
 export function writeDraftRetry(scope: string | null | undefined, retry: ComposerDraftRetry | undefined): void {
-  submissionJournal.write(RETRY_PREFIX + scopeKey(scope), retry ? JSON.stringify(retry) : null)
+  try {
+    if (retry) {
+      window.localStorage.setItem(RETRY_PREFIX + scopeKey(scope), JSON.stringify(retry))
+    } else {
+      window.localStorage.removeItem(RETRY_PREFIX + scopeKey(scope))
+    }
+  } catch {
+    // Best-effort like the draft text itself: without it a reload sends the words as new.
+  }
 }

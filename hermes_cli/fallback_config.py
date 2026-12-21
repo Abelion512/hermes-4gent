@@ -583,6 +583,11 @@ def _provider_model_key(provider: str, model: str) -> str:
     return f"{_normalize_provider_id(provider)}/{model}"
 
 
+# Representative discovered candidates kept per quota bucket (provider +
+# route + credential) in the auto pool; see build_candidate_chain.
+_DISCOVERED_PER_BUCKET_LIMIT = 3
+
+
 def _auto_exclude_keys(auto_exclude: tuple[str, ...]) -> set[str]:
     keys: set[str] = set()
     for raw in auto_exclude:
@@ -661,7 +666,25 @@ def build_candidate_chain(
         _remember(identity)
         ranked.append((tier_index.get(view.label, len(TIER_ORDER)), entry))
     ranked.sort(key=lambda item: item[0])  # stable: discovery order kept within a tier
-    return curated + [entry for _, entry in ranked]
+    # Cap representatives per quota bucket: same provider+route+credential
+    # shares one quota bucket, so walking its whole model catalog adds calls
+    # without adding buckets (spec: bucket is the exhaustion unit). Curated
+    # entries above are never capped.
+    from agent.model_limit_buckets import fingerprint_credential
+
+    capped: list[dict[str, Any]] = []
+    per_bucket: dict[tuple[str, str, str], int] = {}
+    for _, entry in ranked:
+        bkey = (
+            str(entry.get("provider") or "").strip().lower(),
+            str(entry.get("base_url") or "").strip().rstrip("/").lower(),
+            fingerprint_credential(entry.get("api_key") if isinstance(entry.get("api_key"), str) else None),
+        )
+        if per_bucket.get(bkey, 0) >= _DISCOVERED_PER_BUCKET_LIMIT:
+            continue
+        per_bucket[bkey] = per_bucket.get(bkey, 0) + 1
+        capped.append(entry)
+    return curated + capped
 
 
 def scoped_fallback_chain(

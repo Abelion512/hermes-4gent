@@ -342,7 +342,7 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
 
       listTileSession(visibleText)
 
-      if (options?.displayKind !== 'hidden' && isSlashCommandText(visibleText)) {
+      if (isSlashCommandText(visibleText)) {
         if (attachments.length && rejectsSlashAttachments(visibleText)) {
           notify({
             kind: 'warning',

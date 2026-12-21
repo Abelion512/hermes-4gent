@@ -7,7 +7,6 @@ from dataclasses import asdict
 from functools import partial
 from pathlib import Path
 import sqlite3
-import time
 import uuid
 
 from gateway.config import Platform
@@ -131,7 +130,6 @@ _END_REASON = re.compile(r'[a-z][a-z_]{0,31}')
 # Verbs whose param sets are closed and never carried a ``profile`` key.
 _PROFILE_IMPLICIT = frozenset({'session.create', 'session.list', 'session.info', 'session.resume', 'session.detach',
                                'prompt.submit', 'prompt.receipt', 'prompt.cancel', 'prompt.resolve_unknown',
-                               'prompt.recheck_detached_hold',
                                'prompt.steer_queued', 'prompt.replace_queued', 'prompt.resume_queue',
                                'session.interrupt', 'session.events.since', 'session.mutate', 'session.stats',
                                'session.account_usage',
@@ -777,19 +775,10 @@ class AuthorityConnection:
             root = store.sessions.get(store.sessions.resolve_by_title(params['title']) or found.session_id) or row
             # Count the segment a resume serves: after a /new reset, the receipt's fresh child, not the ended row.
             sid = found.session_id
-            if params['title'] == 'Bot Chat':
-                from bots.live_delivery import bot_chat_target
-                head = bot_chat_target(store, sid)
-                session_id, resolved = head.owner, head.tip
-                served = store.sessions.get(head.tip) or row
-            else:
-                session_id = root.session_id if root else sid
-                resolved = sid
-                served = store.sessions.get(store.lineage.current_segments([sid]).get(sid, sid)) or row
+            served = store.sessions.get(store.lineage.current_segments([sid]).get(sid, sid)) or row
             return {'sessions': [{'session_id': found.session_id,
-                                  'id': session_id,
-                                  'resolved_id': resolved,
-                                  'title': (row.title if row is not None else None) or '',
+                                  'id': (root.session_id if root is not None else None) or found.session_id,
+                                  'resolved_id': found.session_id, 'title': (row.title if row is not None else None) or '',
                                   'root_title': (root.title if root is not None else None) or '',
                                   'source': row.source if row is not None else None,
                                   'started_at': row.started_at if row is not None else None,
@@ -1207,30 +1196,17 @@ class AuthorityConnection:
             self.actor, ref, params['admission_id'], params['execution_generation']))
 
     async def interrupt(self, ref, params):
-        interrupted_at = time.time()
         from gateway.session_managed_worker import interrupt_managed
-        from gateway.session_queue_hold import hold, store_hold
-        generation = params.get('execution_generation')
-        if interrupt_managed(self.authority, self.actor, ref, generation):
+        from gateway.session_queue_hold import hold
+        if interrupt_managed(self.authority, self.actor, ref, params.get('execution_generation')):
             handle = self.authority._handle(ref)
         else:
-            handle = await self.authority.interrupt(self.actor, ref, generation)
+            handle = await self.authority.interrupt(self.actor, ref, params.get('execution_generation'))
         # ``hold_queue``: a person's Stop, not an interrupt that exists to reach the queue (send-now).
         # Held in the same loop step the turn was stopped in: its drain cannot claim the next row first.
-        # Then stored, so the queue stays paused across an owner restart. A failed store keeps the Stop and
-        # this owner's hold, but says so (``hold_stored``): a restart would release that hold.
-        result = asdict(handle)
         if params.get('hold_queue') is True:
-            queued = hold(self.authority, ref, generation)
-            if queued and not await store_hold(self.authority, ref, queued):
-                result['hold_stored'] = False
-        # A person can also stop without parking anything (explicit false). Send now, rewind and
-        # other internal interrupts omit the flag. Idle replays can still match the last generation.
-        if (isinstance(params.get('hold_queue'), bool) and handle.execution_state == 'running'
-                and handle.execution_generation == generation):
-            from gateway.session_control_actions import pause_interrupted_goal
-            await pause_interrupted_goal(self.authority, ref, interrupted_at)
-        return result
+            hold(self.authority, ref, params.get('execution_generation'))
+        return asdict(handle)
 
     def _resolve_response(self, frame):
         from gateway.session_presence import seen

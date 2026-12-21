@@ -296,11 +296,14 @@ def nous_rate_limit_guard(
                 }, FailoverReason.rate_limit.value, True))
         except Exception:
             pass  # Never let rate guard break the agent loop
-    if agent.provider != "nous":
+    if agent.provider != "nous" and api_call_count <= 1:
         # Generalised pre-turn breaker: a primary benched by a prior turn's
         # real failure switches before any call on it, through the same
-        # registry view and fallback walk as every other activation. The
-        # walk owns ``min_switch_reset_seconds`` deferral (fall through and
+        # registry view and fallback walk as every other activation. It runs
+        # only on the turn's first call: ``begin_iteration`` counts the call
+        # before the retry loop, so the guard sees 1 (0 only when driven
+        # directly), never 0.
+        # The walk owns ``min_switch_reset_seconds`` deferral (fall through and
         # call — the reset is imminent) and exhaustion (terminal without
         # calling a bucket known benched before its reset).
         try:

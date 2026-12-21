@@ -155,7 +155,6 @@ vi.mock('@/store/session', () => ({
   $activeSessionId: atom<null | string>(null),
   $connection: atom<null | { mode: string }>(null),
   $cronSessions: atom<unknown[]>([]),
-  $markAllReadVersion: atom(0),
   $messagingSessions: atom<unknown[]>([]),
   $selectedStoredSessionId: atom<null | string>(null),
   $sessions: atom<unknown[]>([]),

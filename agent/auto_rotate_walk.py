@@ -1,4 +1,4 @@
-"""Auto-rotate fallback walk: probe, per-turn state, and the activation loop.
+"""Auto-rotate fallback walk: per-turn state and the activation loop.
 
 Extracted from ``agent.chat_completion_helpers``; that module keeps
 ``try_activate_fallback`` as its public entry (thin forwarder) plus the
@@ -20,10 +20,10 @@ from agent.error_classifier import FailoverReason
 
 logger = logging.getLogger(__name__)
 
-_auto_rotate_probe_failure_logged = False
+_AUTO_ROTATE_LIMIT_REASONS = frozenset(
+    {"rate_limit", "upstream_rate_limit", "billing", "model_not_found"}
+)
 _auto_rotate_walk_failure_logged = False
-_probe_resolution_failure_logged = False
-_probe_classify_failure_logged = False
 
 
 def clear_auto_rotate_stash(agent: Any) -> None:
@@ -48,65 +48,6 @@ def _consume_auto_rotate_stash(agent: Any) -> tuple[Any, Any]:
         except AttributeError:
             pass
     return stashed_classified, stashed_needs
-
-
-def _probe_auto_rotate_candidate(fb: dict, fb_provider: str, fb_model: str):
-    """One minimal request on a freshly resolved candidate client, BEFORE any
-    bind or identity rewrite — the agent route is untouched whatever the
-    outcome. Returns ``(usable, route, outcome)``: on success the resolved
-    route is handed back for the bind to reuse (one resolution per candidate).
-    Router facades (``moa``/``auto``) are not probeable as single models and
-    are inconclusive. Only a limit-classified probe failure benches/skips
-    (outcome False); transport/auth/config failures prove nothing about the
-    bucket (outcome None — caller records nothing, candidate binds, and the
-    real call with its pool-rotation/retry ladder decides)."""
-    global _probe_resolution_failure_logged, _probe_classify_failure_logged
-    if fb_provider in {"moa", "auto"}:
-        return True, None, None
-    from agent.model_limit_buckets import PROBE_MAX_OUTPUT_TOKENS
-    from agent.route_binding import resolve_route_entry_client
-
-    try:
-        # raw_codex=True (the bind's own resolution): every wire's client here
-        # exposes the chat-completions shim the probe create() uses.
-        route = resolve_route_entry_client(fb, fb_provider, fb_model, raw_codex=True)
-    except Exception:  # health: allow BLE001 -- probe resolution boundary; logged once, candidate skipped
-        if not _probe_resolution_failure_logged:
-            _probe_resolution_failure_logged = True
-            logger.error(
-                "auto-rotate probe resolution failed for %s/%s; skipping candidate",
-                fb_provider, fb_model, exc_info=True,
-            )
-        # Resolution itself failed — the bind would raise the same way; skip.
-        return False, None, None
-    try:
-        if route.client is None:
-            return False, None, None
-        if getattr(route.client, "chat", None) is None:
-            # No chat-completions surface to probe through (native-wire client):
-            # inconclusive — bind and let the real call decide.
-            return True, route, None
-        route.client.chat.completions.create(
-            model=route.model, messages=[{"role": "user", "content": "ping"}],
-            max_tokens=PROBE_MAX_OUTPUT_TOKENS)
-        return True, route, True
-    except Exception as exc:  # health: allow BLE001 -- probe failure is classified below; non-limit outcomes are inconclusive
-        try:
-            from agent.error_classifier import classify_api_error
-
-            verdict = classify_api_error(exc, provider=fb_provider, model=fb_model)
-            if verdict.reason in {FailoverReason.rate_limit, FailoverReason.upstream_rate_limit,
-                                  FailoverReason.billing, FailoverReason.model_not_found}:
-                return False, None, False
-        except Exception:  # health: allow BLE001 -- classify failure is inconclusive; logged once, candidate binds
-            if not _probe_classify_failure_logged:
-                _probe_classify_failure_logged = True
-                logger.error(
-                    "auto-rotate probe classification failed for %s/%s; "
-                    "treating the probe as inconclusive",
-                    fb_provider, fb_model, exc_info=True,
-                )
-        return True, None, None
 
 
 def _stash_auto_rotate_needs(agent, api_messages, approx_tokens) -> None:
@@ -175,42 +116,6 @@ def _rotation_entry_identity(entry: dict) -> tuple[str, str, str]:
     )
 
 
-def _record_auto_rotate_probe_outcome(key, *, ok: bool, now: float) -> None:
-    """Persist a probe outcome PER-MODEL only.
-
-    ``record_probe_outcome`` finds entries per-model -> per-account, so a
-    bucket-wide entry would be overwritten (and its bench cleared) by a
-    probe_success for one model. Filtering the bucket entry out before the
-    transition and writing back only the per-model entry keeps sibling
-    benches intact; a probe success therefore also does not rehabilitate a
-    ``removed_from_discovery`` flag, which the per-model entry preserves.
-    """
-    global _auto_rotate_probe_failure_logged
-    try:
-        from dataclasses import replace
-
-        from agent.model_limit_buckets import (
-            learned_entry_id, load_learned_state, record_probe_outcome, save_learned_state,
-        )
-        entries = load_learned_state()
-        bucket_entry_id = learned_entry_id(key, "per-account")
-        scoped = {eid: entry for eid, entry in entries.items() if eid != bucket_entry_id}
-        updated = record_probe_outcome(scoped, key, ok=ok, now=now)
-        per_model_id = learned_entry_id(key, "per-model")
-        new_entry = updated.get(per_model_id)
-        if new_entry is None:
-            return
-        if new_entry.bench_scope != "per-model":
-            new_entry = replace(new_entry, bench_scope="per-model")
-        entries[per_model_id] = new_entry
-        save_learned_state(entries)
-    except Exception:
-        if not _auto_rotate_probe_failure_logged:
-            _auto_rotate_probe_failure_logged = True
-            logger.error("auto-rotate probe outcome recording failed; degrading to legacy routing",
-                         exc_info=True)
-
-
 def _record_auto_rotate_bucket(agent, bucket_id: str, provider: str, model: str, reset_at) -> None:
     """One terminal-listing record per bucket (provider/model kept from the
     first attempt, reset the latest stated value seen for the bucket)."""
@@ -251,43 +156,6 @@ def _probe_base_key(base_url: Any) -> str:
     """Endpoint identity for the probe guard: case-folded, no trailing slash or ``/v1``."""
     text = str(base_url or "").strip().rstrip("/").lower()
     return text[:-3].rstrip("/") if text.endswith("/v1") else text
-
-
-def _probe_is_same_bucket_as_live_route(agent, view) -> bool:
-    """True when ``view`` names the provider+base_url the agent is failing on right now."""
-    key = getattr(view, "key", None)
-    if key is None:
-        return False
-    live_provider = str(getattr(agent, "provider", "") or "").strip().lower()
-    live_base = _probe_base_key(getattr(agent, "base_url", ""))
-    cand_provider = str(getattr(key, "provider", "") or "").strip().lower()
-    cand_base = _probe_base_key(getattr(key, "base_url", ""))
-    if not live_base or not cand_base:
-        return False
-    return bool(live_provider) and live_provider == cand_provider and live_base == cand_base
-
-
-def _maybe_probe_candidate(agent, fb: dict, fb_provider: str, fb_model: str, view) -> tuple[bool, Any]:
-    """Probe an unknown candidate pre-bind when due. ``(proceed, route)``:
-    a failed limit probe blocks the bind (route untouched); every other
-    outcome proceeds, reusing the probe's resolved route when present."""
-    if view.label != "unknown" or fb_provider in {"moa", "auto"}:
-        return True, None
-    # The bucket the turn is already talking to just answered with the failure that sent us
-    # here; probing it would spend a second request on a route we have live evidence for.
-    if _probe_is_same_bucket_as_live_route(agent, view):
-        return True, None
-    from agent.model_limit_buckets import load_learned_state, probe_due
-
-    probe_now = time.time()
-    if not probe_due(view.key, load_learned_state(), probe_now):
-        return True, None
-    probe_ok, prefetched_route, probe_outcome = _probe_auto_rotate_candidate(
-        fb, fb_provider, fb_model)
-    if probe_outcome is not None:
-        _record_auto_rotate_probe_outcome(view.key, ok=bool(probe_outcome), now=probe_now)
-    return probe_ok, prefetched_route
-
 
 def _fallback_switch_notice(
     agent, reason, cooldown_seconds, *, old_model, old_provider, fb_provider, fb_model,
@@ -433,8 +301,23 @@ def _install_discovered_pool(agent, config_dict, learned, now) -> set:
             build_candidate_chain, discover_credentialed_candidates, get_fallback_chain,
         )
 
+        config_chain = get_fallback_chain(config_dict)
+
+        def _pair(entry: dict) -> tuple[str, str]:
+            return (
+                str(entry.get("provider") or "").strip().lower(),
+                str(entry.get("model") or "").strip().lower(),
+            )
+
+        if [_pair(e) for e in agent._fallback_chain] != [_pair(e) for e in config_chain]:
+            # The installed chain deliberately differs from config (gateway
+            # model lock, pinned/disabled delegation fallback, explicit
+            # switch pruning): never resurrect config/discovered entries the
+            # owner chose to exclude. Re-evaluated next walk (gateway/CLI
+            # refresh may realign the chain with config).
+            return {_rotation_entry_identity(e) for e in agent._fallback_chain}
         curated_ids = {_rotation_entry_identity(entry) for entry in agent._fallback_chain}
-        curated_ids.update(_rotation_entry_identity(entry) for entry in get_fallback_chain(config_dict))
+        curated_ids.update(_rotation_entry_identity(entry) for entry in config_chain)
         built_chain = build_candidate_chain(
             config_dict, discover_credentialed_candidates(config_dict),
             learned=learned, now=now,
@@ -504,13 +387,6 @@ def _build_ordered_views(
     return views_by_index, [index_by_view_id[id(view)] for view in ordered_views]
 
 
-# Failure reasons that make auto-rotate worthwhile: the quota wall is about this route, not this
-# request, so another bucket may answer. Everything else keeps the legacy chain.
-_AUTO_ROTATE_REASONS = frozenset({
-    FailoverReason.rate_limit,
-    FailoverReason.upstream_rate_limit,
-    FailoverReason.billing,
-})
 
 
 def _is_wrapped_output_cap(classified: Any) -> bool:
@@ -532,10 +408,12 @@ def _prepare_auto_rotate_walk(
     )
     if not auto:
         return prep
-    # Narrow scope by decision: auto-rotate exists for quota walls. A format, transient-auth or
-    # other non-limit failure keeps the legacy curated-chain walk — rotating providers cannot fix
-    # a deterministic request shape, and a transient throttle is retried on the same route.
-    if reason not in _AUTO_ROTATE_REASONS:
+    # Auto-rotate (discovered installation + bucket ordering) applies only to
+    # limit/availability failures — the criteria-of-done classes. Every other
+    # reason (auth, transport, content-policy, ...) keeps the exact legacy
+    # curated-chain walk, so existing non-limit fallback contracts are intact.
+    _reason_str = str(getattr(reason, "value", reason) or "").strip().lower()
+    if _reason_str not in _AUTO_ROTATE_LIMIT_REASONS:
         return prep
     # A relay-wrapped output-cap 429 is a deterministic request-shape problem: the max_tokens
     # clamp fixes it in one retry, and no other bucket changes the answer.
@@ -675,23 +553,9 @@ def try_activate_fallback(agent, reason: FailoverReason | None = None, reset_at=
             consumed.add(fb_index)
             _sync_fallback_index()
 
-        # Probe pre-bind on a freshly resolved client: a failed probe leaves
-        # the agent route/client/prompt identity exactly as they were. A
-        # successful probe's route is reused for the bind (one resolution).
-        # Only a candidate the user listed is probed: a probe is a real request,
-        # and a turn's failure path must never open a socket to an endpoint that
-        # came from discovery alone (`hermes fallback check --live` is where
-        # discovered candidates are probed).
-        prefetched_route = None
-        if auto and view is not None and getattr(view, "curated", False):
-            proceed, prefetched_route = _maybe_probe_candidate(agent, fb, fb_provider, fb_model, view)
-            if not proceed:
-                continue
-
         try:
             from agent.route_binding import bind_route_entry
-            bound = bind_route_entry(agent, fb, fb_provider, fb_model,
-                                     prefetched_route=prefetched_route)
+            bound = bind_route_entry(agent, fb, fb_provider, fb_model)
             if bound is None:
                 logger.warning("Fallback to %s failed: provider not configured", fb_provider)
                 unavailable.add(fb_key)
@@ -723,6 +587,10 @@ def try_activate_fallback(agent, reason: FailoverReason | None = None, reset_at=
                 model=agent.model, base_url=agent.base_url, provider=fb_provider, is_codex_backend=fb_provider == "openai-codex")
             if auto:
                 agent._auto_rotate_activations += 1
+                # One walk episode is one escalation, not N stalls: the
+                # rebuilt-restart cap in turn_iteration_prep must not cut a
+                # bounded bucket walk short (tried-set terminates it).
+                agent._auto_rotate_restart_exempt = True
                 _sync_fallback_index()
             return True
         except Exception as e:  # health: allow BLE001 -- per-candidate activation boundary; logged, next candidate tried

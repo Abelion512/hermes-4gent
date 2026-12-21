@@ -13,8 +13,6 @@ export interface PinIntent {
   /** The chat's owner when the edit was made, so a replay writes that chat and no same-id one. */
   profile: null | string
   connectionId: null | string
-  /** Set once first dispatch froze the effective route, distinguishing primary (`connectionId: null`) from unresolved. */
-  routeLocked?: true
 }
 
 export type PinIntents = Record<string, PinIntent>
@@ -34,8 +32,7 @@ function sanitizeIntents(value: unknown): PinIntents {
         pinned: intent.pinned,
         rev: intent.rev,
         profile: typeof intent.profile === 'string' ? intent.profile : null,
-        connectionId: typeof intent.connectionId === 'string' ? intent.connectionId : null,
-        ...(intent.routeLocked === true ? { routeLocked: true as const } : {})
+        connectionId: typeof intent.connectionId === 'string' ? intent.connectionId : null
       }
     }
   }

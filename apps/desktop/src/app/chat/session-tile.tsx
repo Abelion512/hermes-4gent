@@ -1199,13 +1199,7 @@ export function SessionTileTabLead({ storedSessionId }: { storedSessionId: strin
     )
   }
 
-  return (
-    <SessionStatusDot
-      botChatTab={canonicalBotChat}
-      session={tileStoredRow(storedSessionId)}
-      storedSessionId={storedSessionId}
-    />
-  )
+  return <SessionStatusDot session={tileStoredRow(storedSessionId)} storedSessionId={storedSessionId} />
 }
 
 /** The spoken twin of `SessionTileTabLead` — only a Portal chat's tab, never a

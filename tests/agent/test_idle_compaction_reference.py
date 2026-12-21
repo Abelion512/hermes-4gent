@@ -24,13 +24,6 @@ from tests.fixtures.storage_seed import seed_session
 from tests.gateway.fixtures.storage_handles import storage_handle
 
 
-
-def _assert_fired_once(compress) -> None:
-    """The trigger fired once. The stub's projection drops the current ask and has no uids, so compaction asks it
-    again for the history alone (agent/turn_identity_projection.py): the retry sees exactly one row fewer."""
-    first, retry = (c.args[0] for c in compress.call_args_list)
-    assert retry == first[:-1]
-
 def _timed_history(last_ts: float, n: int = 20) -> list:
     """Alternating user/assistant rows, one second apart, the newest at ``last_ts``."""
     rows = []
@@ -82,7 +75,7 @@ def test_fires_after_turn_lease_restamps_the_activity_clock(tmp_path: Path) -> N
 
     _run_prologue(agent, _timed_history(time.time() - 3600))
 
-    _assert_fired_once(agent.context_compressor.compress)
+    agent.context_compressor.compress.assert_called_once()
 
 
 def test_fires_on_a_rebuilt_agent(tmp_path: Path) -> None:
@@ -92,7 +85,7 @@ def test_fires_on_a_rebuilt_agent(tmp_path: Path) -> None:
 
     _run_prologue(agent, _timed_history(time.time() - 7200))
 
-    _assert_fired_once(agent.context_compressor.compress)
+    agent.context_compressor.compress.assert_called_once()
 
 
 def test_recent_transcript_does_not_fire_even_if_the_clock_is_stale(tmp_path: Path) -> None:
@@ -111,4 +104,4 @@ def test_untimestamped_transcript_falls_back_to_the_activity_clock(tmp_path: Pat
 
     _run_prologue(agent, [{"role": "user", "content": f"m{i}"} for i in range(20)])
 
-    _assert_fired_once(agent.context_compressor.compress)
+    agent.context_compressor.compress.assert_called_once()

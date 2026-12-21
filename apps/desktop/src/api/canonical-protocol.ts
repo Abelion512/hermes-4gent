@@ -300,8 +300,7 @@ export class CanonicalDesktopProtocol {
   // admission_id → generation of a turn the authority recovered as `unknown`
   // (owner died mid-turn). Only these rows may be acknowledged, and only with
   // the generation the authority stamped on them, never the live one.
-  private unknownAdmissions = new Map<string, { session_id: string; profile: string; generation: number; held: boolean }>()
-  private pendingWatermarks = new Map<string, { epoch: string; sequence: number }>()
+  private unknownAdmissions = new Map<string, { session_id: string; profile: string; generation: number }>()
   // [owner, model payload] → the owner's one-time token from a `confirmation_required` model
   // answer (a guarded target: cost / data policy / large context; nothing was written). The
   // dialog's resend (`confirm_expensive_model: true`, the legacy handshake every Desktop surface
@@ -491,8 +490,12 @@ export class CanonicalDesktopProtocol {
       return { ...params, session_id: params.session_id, execution_generation: generation }
     }
 
-    if (method === 'prompt.resolve_unknown' || method === 'prompt.recheck_detached_hold') {
-      return this.prepareUnknownTurn(method, params)
+    if (method === 'prompt.resolve_unknown') {
+      const lost = this.unknownAdmissions.get(canonicalSessionKey(params.admission_id, params.profile))
+
+      if (!lost || lost.session_id !== params.session_id || lost.profile !== canonicalProfile(params.profile)) { throw new Error('Admission is not an unknown lost turn; reopen the session before acknowledging') }
+
+      return { session_id: params.session_id, admission_id: params.admission_id, execution_generation: lost.generation }
     }
 
     if (method === 'approval.respond' || method === 'clarify.respond') { return this.preparePromptResponse(method, params) }
@@ -635,37 +638,14 @@ export class CanonicalDesktopProtocol {
     return { session_id: sessionId, execution_generation: prompt.execution_generation, prompt_id: id, [field]: params[field] }
   }
 
-  private prepareUnknownTurn(method: string, params: Record<string, unknown>): Record<string, unknown> {
-    const lost = this.unknownAdmissions.get(canonicalSessionKey(params.admission_id, params.profile))
-
-    if (!lost || lost.session_id !== params.session_id || lost.profile !== canonicalProfile(params.profile)) {
-      throw new Error('Admission is not an unknown lost turn; reopen the session before acknowledging')
-    }
-    if (lost.held !== (method === 'prompt.recheck_detached_hold')) { throw new Error('The unknown turn changed; reopen the chat') }
-
-    return { session_id: params.session_id, admission_id: params.admission_id, execution_generation: lost.generation }
-  }
-
-  private reconcileUnknownAdmissions(sid: string, profile: string, pending: Array<Record<string, unknown>>, epoch: unknown, sequence: unknown): void {
-    // Releasing a hold does not bump the turn's generation. Order resume answers and
-    // live pending frames just as the queue does, so a replay cannot swap its action.
-    if (typeof epoch === 'string' && epoch && typeof sequence === 'number' && Number.isFinite(sequence)) {
-      const owner = canonicalSessionKey(sid, profile)
-      const latest = this.pendingWatermarks.get(owner)
-
-      if (latest?.epoch === epoch && sequence < latest.sequence) { return }
-      this.pendingWatermarks.set(owner, { epoch, sequence })
-    }
-
+  private reconcileUnknownAdmissions(sid: string, profile: string, pending: Array<Record<string, unknown>>): void {
     for (const [id, lost] of this.unknownAdmissions) {
       if (lost.session_id === sid && lost.profile === profile) { this.unknownAdmissions.delete(id) }
     }
 
     for (const row of pending) {
       if (row?.status === 'unknown' && typeof row.admission_id === 'string' && typeof row.execution_generation === 'number') {
-        this.unknownAdmissions.set(canonicalSessionKey(row.admission_id, profile), {
-          session_id: sid, profile, generation: row.execution_generation, held: Boolean(row.detached_hold)
-        })
+        this.unknownAdmissions.set(canonicalSessionKey(row.admission_id, profile), { session_id: sid, profile, generation: row.execution_generation })
       }
     }
   }
@@ -688,7 +668,7 @@ export class CanonicalDesktopProtocol {
     }
   }
 
-  event(event: { type: string; session_id?: string; profile?: string; execution_generation?: unknown; payload?: unknown; replay_epoch?: unknown; seq?: unknown }) {
+  event(event: { type: string; session_id?: string; profile?: string; execution_generation?: unknown; payload?: unknown }) {
     const payload = event.payload as Record<string, unknown> | undefined
 
     if (!payload || !event.session_id) { return }
@@ -708,9 +688,7 @@ export class CanonicalDesktopProtocol {
     }
 
     // C20: only a frame that passed the generation fence may retire a live Discard action.
-    if (Array.isArray(payload.pending)) {
-      this.reconcileUnknownAdmissions(sid, profile, payload.pending, event.replay_epoch, event.seq)
-    }
+    if (Array.isArray(payload.pending)) { this.reconcileUnknownAdmissions(sid, profile, payload.pending) }
 
     this.adoptEventRevision(event.type, sid, profile, payload)
 
@@ -858,7 +836,7 @@ export class CanonicalDesktopProtocol {
   private snapshotResult(value: any, route: unknown): any {
     const sid = value.session_id
     const profile = canonicalProfile(route)
-    this.event({ type: 'session.info', session_id: sid, profile, payload: value, replay_epoch: value.replay_epoch, seq: value.last_sequence })
+    this.event({ type: 'session.info', session_id: sid, profile, payload: value })
 
     const prompts = (value.prompts ?? []).map((prompt: Record<string, unknown>) => {
       const projected = { ...prompt, request_id: prompt.prompt_id }

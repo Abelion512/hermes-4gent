@@ -918,6 +918,20 @@ def learning_event_from_error(
     """Map a classified limit/availability error to a learning event (or None)."""
     if classified is None or key is None:
         return None
+    # Deterministically repairable request-shape failures (output-cap clamp,
+    # compression) are not quota signals: benching the route here would make
+    # the pre-turn breaker refuse the very retry that applies the repair.
+    if bool(getattr(classified, "should_compress", False)):
+        return None
+    _msg = str(getattr(classified, "message", "") or "")
+    if _msg:
+        from agent.model_metadata import (
+            is_output_cap_error,
+            parse_available_output_tokens_from_error,
+        )
+
+        if is_output_cap_error(_msg) or parse_available_output_tokens_from_error(_msg) is not None:
+            return None
     ctx = _error_context(classified)
     reason = _classified_reason(classified)
     kind: LearningKind | None = None
