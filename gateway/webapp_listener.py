@@ -296,8 +296,10 @@ def parse_listen_address(raw: str) -> tuple[str, int]:
     return host, port
 
 
-def resolve_listen_override(listen: str | None = None) -> tuple[str, int] | None:
+def resolve_listen_override(listen: str | tuple[str, int] | None = None) -> tuple[str, int] | None:
     """Resolve runtime ``--listen`` override, or None when unset."""
+    if isinstance(listen, tuple):
+        return listen
     if listen is not None:
         return parse_listen_address(listen)
     return _LISTEN_OVERRIDE.get()
@@ -317,7 +319,7 @@ def scoped_listen_override(listen: str | None):
         _LISTEN_OVERRIDE.reset(token)
 
 
-def listener_plan(home, *, listen: str | None = None) -> tuple[str, int, WebappMount | None, str | None]:
+def listener_plan(home, *, listen: str | tuple[str, int] | None = None) -> tuple[str, int, WebappMount | None, str | None]:
     """The gateway listener's ``(host, port, webapp, reason)`` for the gateway serving *home*;
     *reason* says why a ``webapp:`` block that asks for the Webapp cannot be used."""
     override = resolve_listen_override(listen)
