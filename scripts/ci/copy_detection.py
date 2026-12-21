@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""Find an upstream commit's content wearing one of our accounts' names, without fetching blobs.
+
+An account-holder may commit upstream's work with no trailer at all, and then no claim exists to
+check. The only way to see it is to compare the content, and a fork's job cannot download upstream's
+blobs to do it. The patch is enough: GitHub returns a commit's per-file diff in ``files[].patch``,
+and the lines a commit adds are the part that identifies it.
+
+So a commit is a candidate copy when the lines it adds to a file, whitespace-normalized and
+whitespace-only lines dropped, mostly appear in the lines an upstream commit adds to the same file.
+"Mostly" is ``COPY_THRESHOLD`` of the commit's own added lines, over at least ``MIN_ADDED_LINES`` of
+them, so a one-line change that happens to match does not count.
+
+Candidates are narrowed before anything is compared, because upstream has thousands of commits: only
+commits touching the same files, inside ``WINDOW_DAYS``, and never more than the caps below. A commit
+with no candidate is not proof that no copy exists upstream; it means none was looked at. The caller
+turns a skipped check into a notice, never into a silent pass.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import sys
+import urllib.error
+import urllib.parse
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from github_api import api_fetch
+from datetime import datetime, timedelta, timezone
+
+COPY_THRESHOLD = 0.8
+MIN_ADDED_LINES = 5
+WINDOW_DAYS = 90
+MAX_FILES = 5
+MAX_CANDIDATES = 10
+ADDED = re.compile(r"^\+(?!\+\+)")
+
+
+def added_lines(patch: str) -> list[str]:
+    """The lines a patch adds, whitespace-normalized, with whitespace-only lines dropped."""
+    lines = []
+    for line in (patch or "").splitlines():
+        if not ADDED.match(line):
+            continue
+        text = " ".join(line[1:].split())
+        if text:
+            lines.append(text)
+    return lines
+
+
+def fingerprint(lines: list[str]) -> str:
+    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+
+
+def similarity(ours: list[str], theirs: list[str]) -> float:
+    """How much of our added content the other commit also adds: 0.0 to 1.0, our lines as the base."""
+    if not ours:
+        return 0.0
+    remaining = list(theirs)
+    shared = 0
+    for line in ours:
+        if line in remaining:
+            remaining.remove(line)
+            shared += 1
+    return shared / len(ours)
+
+
+def files_of(commit: dict) -> dict[str, str]:
+    """The patches a commit's API object carries, by filename."""
+    return {entry["filename"]: entry.get("patch") or "" for entry in commit.get("files") or []}
+
+
+class Finder:
+    """Candidate selection and comparison for one pull request's commits, through the API."""
+
+    def __init__(self, fetch, upstream: str, repo: str, window_days: int = WINDOW_DAYS,
+                 max_files: int = MAX_FILES, max_candidates: int = MAX_CANDIDATES,
+                 threshold: float = COPY_THRESHOLD, minimum: int = MIN_ADDED_LINES):
+        self.fetch = fetch
+        self.upstream = upstream
+        self.repo = repo
+        self.window_days = window_days
+        self.max_files = max_files
+        self.max_candidates = max_candidates
+        self.threshold = threshold
+        self.minimum = minimum
+        self.notes: list[str] = []
+
+    def _get(self, path: str) -> dict | None:
+        try:
+            return self.fetch(path)
+        except (urllib.error.URLError, urllib.error.HTTPError, ValueError, OSError) as failure:
+            self.notes.append(f"the copy check could not read {path}: {failure}")
+            return None
+
+    def candidates(self, filenames: list[str], since: str) -> list[str]:
+        """Upstream commits that touch these files inside the window, capped, newest first."""
+        found: list[str] = []
+        for filename in filenames[: self.max_files]:
+            query = urllib.parse.urlencode({"path": filename, "since": since, "per_page": 20})
+            listing = self._get(f"/repos/{self.upstream}/commits?{query}")
+            if listing is None:
+                continue
+            for commit in listing if isinstance(listing, list) else []:
+                sha = commit.get("sha", "")
+                if sha and sha not in found:
+                    found.append(sha)
+            if len(found) >= self.max_candidates:
+                break
+        return found[: self.max_candidates]
+
+    def check_commit(self, sha: str, committed_at: str) -> dict | None:
+        """The upstream commit this pull request commit copies, read from this repository's API."""
+        detail = self._get(f"/repos/{self.repo}/commits/{sha}")
+        if not isinstance(detail, dict):
+            return None
+        return self.check(sha, files_of(detail), committed_at)
+
+    def check(self, sha: str, files: dict[str, str], committed_at: str) -> dict | None:
+        """The upstream commit this one copies, or None when nothing compared matches."""
+        ours = {name: added_lines(patch) for name, patch in files.items()}
+        ours = {name: lines for name, lines in ours.items() if len(lines) >= self.minimum}
+        if not ours:
+            return None
+        since = _window_start(committed_at, self.window_days)
+        best: dict | None = None
+        for candidate in self.candidates(list(ours), since):
+            if candidate == sha:
+                continue
+            detail = self._get(f"/repos/{self.upstream}/commits/{candidate}")
+            if not isinstance(detail, dict):
+                continue
+            theirs = files_of(detail)
+            for name, lines in ours.items():
+                if name not in theirs:
+                    continue
+                score = similarity(lines, added_lines(theirs[name]))
+                if score >= self.threshold and (best is None or score > best["score"]):
+                    best = {"copy_of": candidate, "file": name, "score": round(score, 2),
+                            "author": (detail.get("commit", {}).get("author") or {}).get("name", ""),
+                            "date": (detail.get("commit", {}).get("author") or {}).get("date", "")}
+        return best
+
+
+def _window_start(committed_at: str, days: int) -> str:
+    """The earliest candidate date, ISO 8601, from the commit's own timestamp or from today."""
+    try:
+        moment = datetime.fromisoformat(committed_at or "")
+    except ValueError:
+        moment = datetime.now(timezone.utc)  # noqa: UP017 - 3.10 in the local venv
+    return (moment - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")

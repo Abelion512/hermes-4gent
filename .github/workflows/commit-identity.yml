@@ -13,15 +13,17 @@ name: Commit identity
 # one, because their commits are not an agent choosing an identity and a dependabot PR has to stay
 # mergeable: never a "*[bot]" pattern, which would be a hole.
 #
-# A reconcile or sync pull request carries upstream's commits, so it passes when the commits outside
-# the four are upstream's own: upstream's refs contain them, either upstream's main or the same-named
-# upstream branch. The title and the branch name never decide it: "fix: sync button" is not a
-# reconcile. Neither does a merge commit's second parent, which is a commit on this pull request, so
-# comparing it against itself would pass it as upstream's. The commit endpoints cannot decide it
-# either: the fork network answers 200 for a commit that only exists in this fork.
+# A pull request that carries upstream's work passes on upstream's own authorship, in upstream's
+# order: upstream's maintainers and collaborators first, then the four accounts, then upstream's other
+# contributors, whose commits upstream's refs must really contain. The order, the names and the source
+# for each are in docs/engineering/commit-author-ranks.md and scripts/ci/commit_author_ranks.json.
+# A title or a branch name never decides anything: "fix: sync button" is not a reconcile. Neither does
+# a merge commit's second parent, which is a commit on this pull request, so comparing it against
+# itself would pass it as upstream's. The commit endpoints cannot decide it either: the fork network
+# answers 200 for a commit that only exists in this fork.
 #
-# No checkout, no build, no test run: the API reads plus a commit-only fetch of upstream's refs on a
-# stock runner, under a minute.
+# The decision itself lives in scripts/ci/upstream_identity.py, which is where the tests are: a
+# sparse checkout of that directory, the API reads, and a commit-only fetch of upstream's refs.
 
 on:
   pull_request:
@@ -44,6 +46,12 @@ jobs:
       contents: read
       pull-requests: write
     steps:
+      # The decision is a tested script, not inline shell: check out that one directory and nothing
+      # else, so the job stays a checkout and a fetch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts/ci
+          persist-credentials: false
       - name: Check every commit's author and committer
         env:
           GH_TOKEN: ${{ github.token }}
@@ -61,15 +69,13 @@ jobs:
           api_retry() { local n=0; until api "$@"; do n=$((n + 1)); [ "$n" -ge 3 ] && return 1; sleep $((n * 2)); done; }
           summary() { { echo "### Commit identity"; echo; echo "$1"; echo; } >>"${GITHUB_STEP_SUMMARY:-/dev/null}"; }
 
-          allowed='{"agen.salva@gmail.com":"Abelion512","chrysler2530@gmail.com":"belbelion","ihsanuddin20250200128@sibermu.ac.id":"abeliondev","ihsanuddin151@sma.belajar.id":"Ch4oyue"}'
-          # Bot identities, named one by one with the exact noreply address of that account: a dependency bot's
-          # commit is not an agent choosing an identity, and a dependabot PR has to stay mergeable. Never a
-          # "*[bot]" pattern, and never a bare "@users.noreply.github.com" suffix either: any GitHub account can
-          # set user.name to a bot's and pass its own noreply address. The id in each address is the account's
-          # own (GET /users/<login>), so the pair cannot be worn by anyone else.
-          bots='{"dependabot[bot]":"49699333+dependabot[bot]@users.noreply.github.com","github-actions[bot]":"41898282+github-actions[bot]@users.noreply.github.com","renovate[bot]":"29139614+renovate[bot]@users.noreply.github.com"}'
+          # Who may author a commit, in upstream's order, is a data file with a source per name:
+          # scripts/ci/commit_author_ranks.json, documented in docs/engineering/commit-author-ranks.md.
+          # The four accounts, upstream's own people and the named bots all live there, so this job
+          # stops keeping a second copy of them.
 
-          # 1. Every commit on the pull request, through the API. No checkout: this reads the PR, not the tree.
+          # 1. Every commit on the pull request, through the API. This reads the pull request, not the
+          # tree; the only checkout is the guard itself.
           commits='[]'
           page=1
           while :; do
@@ -84,23 +90,28 @@ jobs:
           done
           total=$(jq 'length' <<<"$commits")
 
-          # 2. An author or committer outside the four accounts. The web-flow committer is GitHub's own
-          #    signature on a commit made through the web editor or the merge button, not a chosen identity.
-          violations=$(jq -r --argjson allowed "$allowed" --argjson bots "$bots" '
-            .[] as $c
-            | [{field: "author", who: $c.commit.author}, {field: "committer", who: $c.commit.committer}][]
-            | . as $x
-            | (($x.who.email // "") | ascii_downcase) as $email
-            | (($x.who.name // "") | ascii_downcase) as $name
-            | if $x.field == "committer" and $email == "noreply@github.com" and $name == "github" then empty
-              elif ($bots[$name] // "") == $email then empty
-              elif ($allowed | has($email) | not) then
-                [$c.sha, $x.field, $x.who.name, $x.who.email, "not one of the four allowed accounts"] | @tsv
-              elif ($allowed[$email] | ascii_downcase) != $name then
-                [$c.sha, $x.field, $x.who.name, $x.who.email,
-                 "name does not match the account that owns this email (\($allowed[$email]))"] | @tsv
-              else empty end
-          ' <<<"$commits")
+          # 2. Who may author a commit, in upstream's own order: upstream's owner and members, then
+          #    its collaborators, then the four accounts, then upstream's other contributors, whose
+          #    commits upstream's refs must really contain. The first two come from GitHub's
+          #    author_association on the author's newest upstream pull request; the last is read from
+          #    upstream's refs. scripts/ci/upstream_identity.py decides, and it is where the tests are.
+          work=$(mktemp -d)
+          printf '%s' "$commits" > "$work/commits.json"
+          violations=""
+          status=0
+          violations=$(python3 scripts/ci/upstream_identity.py \
+            --commits "$work/commits.json" \
+            --fork-branch "${BRANCH:-}" \
+            --upstream-url "https://github.com/$UPSTREAM.git" --workdir "$work/upstream" \
+            --repo "$REPO" \
+            --out "$work/verdict.json") || status=$?
+          # The script writes its verdict only when it decided; exit 1 with a verdict means violations.
+          # Anything else -- a crash, exit 2, a truncated write -- leaves no verdict, and the gate fails.
+          if [ ! -s "$work/verdict.json" ]; then
+            echo "::error::the commit identity check could not decide (exit $status), so it cannot pass this pull request."
+            summary "The commit identity check could not decide (exit $status). Re-run the job."
+            exit 1
+          fi
 
           # Green: drop the comment a previous run left, so a fixed pull request does not keep a red note.
           clear_comment() {
@@ -111,53 +122,17 @@ jobs:
           }
 
           if [ -z "$violations" ]; then
-            echo "All $total commit(s) carry one of the four allowed identities."
-            summary "All $total commit(s) carry one of the four allowed identities."
+            echo "All $total commit(s) carry an allowed identity (upstream's own, or one of the four accounts)."
+            summary "All $total commit(s) carry an allowed identity (upstream's own, or one of the four accounts)."
             clear_comment
             exit 0
           fi
 
-          # 3. A reconcile or sync pull request carries upstream's commits: recognised only by those
-          #    commits being upstream's own, never by what the pull request calls itself.
+          # 3. What is left is what this job reports. The script already dropped every commit
+          #    upstream's refs contain and every commit upstream's own people wrote, so nothing here
+          #    has to weigh a branch name again: a name that looks like upstream's never made a commit
+          #    upstream's, and it never will.
           offending=$(cut -f1 <<<"$violations" | sort -u)
-          cmpfile=$(mktemp)
-
-          # The head of the same-named branch in upstream, when there is one: a pull request that compares an
-          # upstream branch carries upstream's commits from that branch, not only from upstream's main.
-          upstream_head=""
-          if [ -n "${BRANCH:-}" ]; then
-            code=$(curl -sS -o "$cmpfile" -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" \
-              -H 'Accept: application/vnd.github+json' "$GITHUB_API_URL/repos/$UPSTREAM/branches/$BRANCH" || true)
-            if [ "$code" = "200" ]; then upstream_head=$(jq -r '.commit.sha // empty' "$cmpfile" 2>/dev/null || true); fi
-          fi
-
-          # Upstream refs this pull request can legitimately carry commits from: upstream's main and the
-          # same-named upstream branch. A merge commit's second parent is deliberately not one of them: it is
-          # a commit on this pull request, and comparing it against itself reports "identical".
-          upstream_refspecs=("+refs/heads/main:refs/remotes/upstream/main")
-          [ -n "$upstream_head" ] && upstream_refspecs+=("+refs/heads/$BRANCH:refs/remotes/upstream/branch")
-
-          # Every offending commit is checked against upstream's refs. Nothing about the pull request's own
-          # name skips this: a title or a branch that merely says "sync" is not evidence that its commits are
-          # upstream's, and a commit is upstream's only when upstream's refs contain it. Fetch commits only
-          # (no trees or blobs) so all commits are judged in one transfer instead of one slow compare call
-          # each, which timed out on a branch carrying upstream history.
-          upstream_dir=$(mktemp -d)
-          git -C "$upstream_dir" init -q
-          git -C "$upstream_dir" fetch -q --filter=tree:0 --no-tags "https://github.com/$UPSTREAM.git" "${upstream_refspecs[@]}"
-          sort -u < <(git -C "$upstream_dir" rev-list --all) > "$upstream_dir/ancestors"
-          sort -u <<<"$offending" > "$upstream_dir/offending"
-          local_only=$(comm -23 "$upstream_dir/offending" "$upstream_dir/ancestors" | wc -l)
-          carried=$(( $(wc -l < "$upstream_dir/offending") - local_only ))
-          rm -rf "$upstream_dir"
-
-          if [ "$local_only" -eq 0 ]; then
-            authors=$(cut -f3 <<<"$violations" | sort -u | paste -sd', ' -)
-            echo "Upstream commits: $carried commit(s) outside the four accounts, all upstream's own. Upstream authors: $authors"
-            summary "Upstream commits: $carried commit(s) outside the four accounts, all upstream's own. Upstream authors: $authors"
-            clear_comment
-            exit 0
-          fi
 
           fields=$(grep -c . <<<"$violations")
           rows=$(while IFS=$'\t' read -r sha field name email reason; do
@@ -193,7 +168,7 @@ jobs:
             api -X POST "$GITHUB_API_URL/repos/$REPO/issues/$PR/comments" -d "$payload" >/dev/null
           fi
 
-          echo "::error::$local_only commit(s) outside the four allowed accounts."
+          echo "::error::$fields identity field(s) outside the four allowed accounts, and not upstream's."
           printf '%s\n' "$violations"
           summary "$fields commit field(s) outside the four allowed accounts: $(cut -f3,4 <<<"$violations" | sort -u | paste -sd'; ' -)"
           exit 1
