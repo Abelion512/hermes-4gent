@@ -110,8 +110,10 @@ def test_soft_interrupt_with_tool_reason_is_attributed_to_the_system():
 
     agent = _bare_agent()
     agent._touch_activity = lambda *_: None
+    from agent.tool_dispatch_helpers import _TerminalPostClaim
     batch = SimpleNamespace(authorization_gate=te._ConcurrentToolAuthorizationGate(), executor=None, close=lambda: None)
-    prepared = SimpleNamespace(batch=batch, tids=[], future=concurrent.futures.Future())
+    # A prepared slot carries the call's one terminal post claim, like _TerminalSlot does.
+    prepared = SimpleNamespace(batch=batch, tids=[], future=concurrent.futures.Future(), post_claim=_TerminalPostClaim())
     try:
         # Drive the REAL batch-timeout guard: a prepared terminal call whose worker never settles.
         with (
