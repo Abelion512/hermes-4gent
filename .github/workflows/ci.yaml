@@ -62,14 +62,21 @@ permissions:
 # to the lanes that protect main so that price stays payable (see the lane
 # comments below).
 #
+# A merge to main shares ONE group (ci-main) and cancels the run it supersedes. A main run
+# verifies code that is already in the branch: once a newer merge has its own run, the older
+# run proves nothing the newest one will not prove again, and on 2026-12-21 six queued main
+# runs (oldest 180 min) sat in front of every open PR behind the 20-job ceiling. The price is
+# that a merge can land inside the runner queue and lose its own evidence to the next merge;
+# that is paid deliberately, because a stalled queue costs every PR its checks.
+#
 # A dispatch on main and above all a stable-release workflow_call run are never
 # cancelled: the caller own concurrency uses github.run_id, so even a parent
 # rerun cannot kill this child mid-flight. Release (workflow_call with
 # inputs.release) never cancels and never gets cancelled: its group is
 # github.run_id.
 concurrency:
-  group: ci-${{ inputs.release == true && github.run_id || (github.event_name == 'pull_request' && github.event.pull_request.number || (github.event_name == 'push' && format('push-{0}', github.sha) || github.ref)) }}
-  cancel-in-progress: ${{ inputs.release != true && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main')) }}
+  group: ci-${{ inputs.release == true && github.run_id || (github.event_name == 'pull_request' && github.event.pull_request.number || (github.event_name == 'push' && (github.ref == 'refs/heads/main' && 'main' || format('push-{0}', github.sha)) || github.ref)) }}
+  cancel-in-progress: ${{ inputs.release != true && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main')) }}
 
 jobs:
   # ─────────────────────────────────────────────────────────────────────

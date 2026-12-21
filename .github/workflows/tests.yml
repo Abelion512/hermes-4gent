@@ -37,10 +37,9 @@ on:
 permissions:
   contents: read
 
-# Cancel a superseded run of the same pull request. A push to main keeps a group of its own
-# commit and never cancels: a merge landing inside the runner queue used to wipe the six
-# Python slices of the merge before it, so that merge had no test evidence at all. Tags and
-# callers that pin a commit keep a unique group per run and are never cancelled either.
+# Cancel a superseded run of the same pull request. A push to main is cancelled by ci.yaml,
+# which owns the main group: a merge's slices are worth nothing once a newer merge has its own
+# run. Tags and callers that pin a commit keep a unique group per run and are never cancelled.
 concurrency:
   group: tests-${{ (github.ref_type == 'tag' || inputs.commit != '') && github.run_id || (github.event_name == 'push' && format('push-{0}', github.sha)) || github.ref }}
   cancel-in-progress: ${{ github.ref_type != 'tag' && inputs.commit == '' && github.event_name != 'push' }}
@@ -163,15 +162,22 @@ jobs:
     # when python is off too (classify_changes.py's empty-diff fail-open sets both),
     # so a push or an unread file list still runs every slice.
     if: ${{ !inputs.docs_content }}
-    name: Run tests (${{ matrix.slice }}/6)
+    name: Run tests (${{ matrix.slice }}/${{ strategy.job-total }})
     runs-on: ubuntu-24.04
-    # Standard 4-vCPU runner on PR/push gets a 75 min budget (shard 3 ran 59.6 min and was still
-    # progressing at 92%); dispatch/release keep 30 on the 16-vCPU runner.
-    timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 75 || 30 }}
+    # Standard 4-vCPU runner on PR/push. Slices per run are 2 on a merge to main and 4 on a
+    # PR, so each slice carries more files than the six-way split did: the budget follows the
+    # split (180 min for two slices, 90 for four) instead of the old flat 75 that assumed six.
+    # Dispatch/release keep 30 on the 16-vCPU runner and still split six ways.
+    timeout-minutes: ${{ github.event_name == 'push' && 180 || (github.event_name == 'pull_request' && 90 || 30) }}
     strategy:
       fail-fast: false
       matrix:
-        slice: [1, 2, 3, 4, 5, 6]
+        # Two slices verify a merge to main, four verify a pull request. Six slices per run
+        # filled the account's 20-job ceiling: on 2026-12-21 four concurrent CI runs were
+        # holding eleven Python slices between them and every other PR, main's own run
+        # included, queued behind them. Fewer slices per run means the same runner-minutes
+        # spent with a smaller simultaneous footprint, so the queue moves.
+        slice: ${{ fromJSON(github.event_name == 'push' && '["1","2"]' || (github.event_name == 'pull_request' && '["1","2","3","4"]' || '["1","2","3","4","5","6"]')) }}
     steps:
       - name: Checkout code
         if: ${{ !(github.event_name == 'pull_request' || github.event_name == 'push') }}
@@ -247,7 +253,7 @@ jobs:
           set -o pipefail
           just test-all 2>&1 | tee /tmp/tests.log
         env:
-          HERMES_TEST_SLICE: ${{ matrix.slice }}/6
+          HERMES_TEST_SLICE: ${{ matrix.slice }}/${{ strategy.job-total }}
           # Partition on the shared duration snapshot, not the static weights.
           HERMES_TEST_DURATIONS_PINNED: "1"
           HERMES_TEST_FORKSERVER: "1"
