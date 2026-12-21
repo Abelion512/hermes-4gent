@@ -541,7 +541,63 @@ def webapp_status_snapshot(runner, *, pool: bool = False) -> dict:
 
 
 
-def register_control_verbs(runner, home, server=None, *, links_checked: bool | None = None) -> None:
+def _consume_background_reload_error(done) -> None:
+    if done.cancelled():
+        return
+    exc = done.exception()
+    if exc is not None:
+        logger.warning("Background webapp-reload task failed: %s", exc)
+
+
+def _make_webapp_reload_handler(runner, home, loop):
+    import asyncio
+    import concurrent.futures
+
+    def webapp_reload(_params, _peer):
+        active_loop = loop or getattr(runner, "_webapp_loop", None)
+        if active_loop is None or active_loop.is_closed():
+            raise RuntimeError("Gateway event loop is not running.")
+        if getattr(runner, "_draining", False):
+            raise RuntimeError("Cannot reload Webapp while the gateway is draining.")
+
+        async def _enqueue_and_wait():
+            from gateway.run_runtime_listener import drain_webapp_reloads
+
+            wanted_seq = getattr(runner, "_webapp_reload_seq", 0) + 1
+            runner._webapp_reload_seq = wanted_seq
+            result = webapp_status_snapshot(runner)
+            while getattr(runner, "_webapp_reload_applied_seq", 0) < wanted_seq:
+                existing = getattr(runner, "_webapp_reload_task", None)
+                if existing is None or existing.done():
+                    existing = asyncio.create_task(
+                        drain_webapp_reloads(runner, home=Path(home)), name="webapp-reload",
+                    )
+                    existing.add_done_callback(_consume_background_reload_error)
+                    runner._webapp_reload_task = existing
+                result = await asyncio.shield(existing)
+            return result
+
+        future = asyncio.run_coroutine_threadsafe(_enqueue_and_wait(), active_loop)
+        try:
+            return future.result(timeout=_RELOAD_VERB_TIMEOUT_SECONDS)
+        except concurrent.futures.TimeoutError:
+            # Cancel only the outer waiter (asyncio.shield protects the background reload task)
+            # and return STARTING before the 5 s control-socket deadline so callers poll status.
+            future.cancel()
+            status = webapp_status_snapshot(runner)
+            return status if status.get("state") == "starting" else dict(STARTING)
+
+    return webapp_reload
+
+
+def register_control_verbs(
+    runner,
+    home,
+    server=None,
+    *,
+    links_checked: bool | None = None,
+    loop=None,
+) -> None:
     """The private control-socket verbs ``hermes webapp`` uses on *server* (the runner's control
     server by default); only an authenticated same-user peer reaches them. The gateway registers them
     before its control socket answers, so they answer from its first moment: :data:`STARTING` until
@@ -550,6 +606,8 @@ def register_control_verbs(runner, home, server=None, *, links_checked: bool | N
     redeems such a link (macOS, the BSDs, WSL) it is marked private, for the user to open by hand.
     ``webapp-sign-out`` replaces the browser credential, which also ends every login bound to it
     behind the sign-in gate, closes the browser sockets those opened, and reports how many it closed.
+    ``webapp-reload`` starts, stops, or reconfigures ``runner.webapp_api`` in place without restarting
+    the gateway or disturbing ``runner.session_api``.
 
     *links_checked* is whether such a link can be checked here; None asks this host
     (:func:`_one_use_links_work`) at each launch. Tests pass False to take the printed-link path on
@@ -557,6 +615,8 @@ def register_control_verbs(runner, home, server=None, *, links_checked: bool | N
     server = server if server is not None else getattr(runner, "session_control_server", None)
     if server is None:
         return
+    if loop is not None:
+        runner._webapp_loop = loop
     if getattr(runner, "webapp_status", None) is None:
         runner.webapp_status = dict(STARTING)
 
@@ -661,7 +721,8 @@ def register_control_verbs(runner, home, server=None, *, links_checked: bool | N
                 "connections_closed": ended.get("sockets", 0)}
 
     server.private_handlers.update({
-        "webapp-status": webapp_status, "webapp-launch": webapp_launch, "webapp-sign-out": webapp_sign_out})
+        "webapp-status": webapp_status, "webapp-launch": webapp_launch, "webapp-sign-out": webapp_sign_out,
+        "webapp-reload": _make_webapp_reload_handler(runner, home, loop)})
 
 
 _OWNER_MARKER = ".webapp-isolated-owner.json"
