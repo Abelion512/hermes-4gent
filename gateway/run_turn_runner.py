@@ -28,6 +28,7 @@ from gateway.config import Platform
 from gateway.media_repair import repair_explicit_computer_use_media_paths
 from gateway.platforms.base import _AUDIO_EXTS, BasePlatformAdapter
 from gateway.platforms.base_exec_approval import card_reason_with_why, ea_default_reason_text
+from gateway.run_resume_evidence import ResumeEvidence, resume_evidence_history
 from gateway.turn_context import TurnContext
 from hermes_cli.config import cfg_get
 from hermes_cli.plugins_dispatch import stream_held
@@ -340,6 +341,9 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
     # adapters without a canonical session) publishes no execution events and takes no
     # controls snapshot. Class-level so every publish/snapshot seam can read it unconditionally.
     _approval_owner = None
+
+    # Live history before replay cleanup, for the restart-resume note; None = read the transcript instead.
+    _live_resume_history: list[dict] | None = None
 
     def __init__(self, runner: GatewayRunner, ctx: TurnContext) -> None:
         self._runner = runner
@@ -767,17 +771,11 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
 
     async def _send_shared_clarify(self, entry, **kwargs):
         from gateway.run_turn_runner_clarify_delivery import (
-            await_clarify_context, clarify_card_still_wanted, withdrawn_result)
+            await_clarify_context, clarify_card_still_wanted, deliver_clarify, withdrawn_result)
         await await_clarify_context(self)
         if not clarify_card_still_wanted(self, entry):
             return withdrawn_result()  # cancelled or reset while the explanation was sending
-        result = await self._ctx._status_adapter.send_clarify(**kwargs)
-        if self._approval_owner is not None and result.success:
-            authority, session_id, generation = self._approval_owner
-            from gateway import local_viewer_events
-            authority.register_clarify(session_id, generation, entry,
-                                       timeout_s=local_viewer_events.prompt_timeout_s(self, "clarify"))
-        return result
+        return await deliver_clarify(self, entry, self._ctx._status_adapter.send_clarify(**kwargs))
 
     def _clarify_callback_sync(self, questions) -> dict:
         """Answer the clarify tool's questions (clarify_tool's synchronous contract): one card per
@@ -823,7 +821,7 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
         """One card: register, send, wait, then retire it (no answer) or re-arm (answer).
         Returns ``(response, answered)``; the caller decides what "no answer" means."""
         from gateway.run_turn_runner_clarify_delivery import (
-            UNDELIVERED_NO_SURFACE, _clarify_send_then_wait, text_fallback_coro)
+            UNDELIVERED_NO_SURFACE, _clarify_send_then_wait, deliver_clarify, text_fallback_coro)
         from approval import clarify_gateway as clarify_mod
         import uuid
         ctx = self._ctx
@@ -842,7 +840,12 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
         def _text_fallback():
             """Schedule the plain-text prompt when the native card cannot render; None = no such path."""
             coro = text_fallback_coro(ctx._status_adapter, **send_kwargs)
-            return None if coro is None else self._schedule(coro, "Clarify text fallback failed to schedule")
+            if coro is None:
+                return None
+            sent = self._schedule(deliver_clarify(self, entry, coro), "Clarify text fallback failed to schedule")
+            if sent is None:
+                coro.close()  # the scheduler closed only the wrapper
+            return sent
         entry = clarify_mod.register(
             clarify_id=clarify_id, session_key=session_key, question=question, choices=choices,
             multi_select=bool(multi_select),
@@ -877,6 +880,8 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
         if self._approval_owner is not None:
             authority, session_id, generation = self._approval_owner
             authority.sessions[session_id].controls.snapshot(session_id, generation)
+            from gateway.session_prompt_restore import settle_prompt
+            settle_prompt(authority, session_id, clarify_id)  # the wait ended: a later owner must not restore it
         # Branch on the explicit flag, never on the text: a real answer can start with '[' (a
         # "[A] staging" label, "[urgent] ..." free text) and must not be mistaken for a sentinel.
         if not answered:
@@ -920,6 +925,7 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
         from gateway.run import _approval_send_outcome, _interim_metadata, _redact_approval_command
         from gateway.run_turn_runner_approval_settle import register_timeout_notice
         from gateway.run_turn_runner_approval_text import approval_text_prompt
+        from gateway.approval_actor import request_audience_line
         ctx = self._ctx
         adapter = ctx._status_adapter
         # Slack's assistant_threads_setStatus disables the compose box, so the user can't type
@@ -938,15 +944,17 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
         if getattr(getattr(self, "_runner", None), "_voice_realtime_controllers", None):
             self._runner._notify_voice_realtime_blocked(ctx, "Hermes needs your approval in Discord.")
         flags = {k: approval_data.get(k, d) for k, d in (("allow_permanent", True), ("allow_session", True), ("smart_denied", False))}
+        audience = request_audience_line(ctx.session_key or "", approval_data.get("request_id"))
         # Check the *class*, not the instance — MagicMock auto-creates attributes in tests.
         if _renders_exec_approval_buttons(type(adapter)):
             try:
                 fut = self._schedule(
                     adapter.send_exec_approval(
                         chat_id=ctx._status_chat_id, command=cmd, session_key=ctx.session_key or "",
-                        description=card_reason_with_why(adapter, cmd, desc, why, flags["smart_denied"]),
+                        description=card_reason_with_why(adapter, cmd, desc, why, flags["smart_denied"], audience),
                         metadata=ctx._status_thread_metadata,
                         request_id=approval_data.get("request_id"), **flags,
+                        **({"audience": audience} if audience else {}),
                     ),
                     "send_exec_approval scheduling error",
                 )
@@ -1011,7 +1019,8 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
         # Plain-text prompt with the adapter's typed prefix (e.g. `!approve`): typed "/" is blocked
         # in Slack threads and reserved by Matrix clients.
         msg = approval_text_prompt(adapter, ctx._status_chat_id, ctx.session_key or "", approval_data.get("request_id"),
-                                   cmd, desc, getattr(adapter, "typed_command_prefix", "/"), why, **flags)
+                                   cmd, desc, getattr(adapter, "typed_command_prefix", "/"), why,
+                                   audience=audience, **flags)
         try:
             # Mark as approval prompt: WeCom routes it through the control lane and Telegram pushes it
             # in "important" mode (#132516). Never ``notify`` — A2A reads that as the turn-final reply.
@@ -1048,6 +1057,7 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
         ctx = self._ctx
         from gateway.session_api_turn import api_execution
         api = api_execution.get()
+        self._live_resume_history = None
         if api is not None and api['history'] is not None:
             history = api['history']
             tail = history[-1] if history else None
@@ -1057,6 +1067,7 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
                 from agent.session_persistence import adopt_unanswered_turn
                 history = list(history)
                 adopt_unanswered_turn(history, api['content'], agent)
+            self._live_resume_history = history
             return history, None, _collect_history_media_paths(history)
         # Transcript rows ({role, content, timestamp}) lose timestamps; interrupt-path agent messages
         # (tool_calls/tool_call_id/reasoning) pass through intact so the API sees valid assistant→tool
@@ -1088,6 +1099,9 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
                     "; state.db is not receiving this session's writes and needs operator attention"
                     if streak >= _TRANSCRIPT_LAG_ESCALATION_TURNS else "",
                 )
+                # The resume note reads the uncanonicalized copy: canonicalization drops or rewrites
+                # unanswered calls.
+                self._live_resume_history = selected
                 # The live history bypassed _build_gateway_agent_history's cleanup — re-apply
                 # the full canonicalization so no replay transform can slip through.
                 agent_history = canonicalize_replay_history(selected)
@@ -1118,7 +1132,7 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
         """
         from gateway.run import (
             _auto_continue_freshness_window, _is_fresh_gateway_interruption,
-            _last_transcript_timestamp, _prepare_resume_pending_message, build_resume_recovery_note,
+            _last_transcript_timestamp, _prepare_resume_pending_message, _uses_telegram_observed_group_context, build_resume_recovery_note,
         )
         ctx = self._ctx
         persist_override: Optional[Any] = ctx.persist_user_message
@@ -1149,11 +1163,19 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
         mark_is_fresh = resume_pending and _is_fresh_gateway_interruption(
             getattr(entry, "last_resume_marked_at", None), window_secs=window,
         )
+
+        def evidence() -> ResumeEvidence:
+            if self._live_resume_history is not None:
+                return ResumeEvidence(self._live_resume_history)
+            return resume_evidence_history(self._runner.session_store, entry, ctx, agent_history,
+                                           separate_observed=_uses_telegram_observed_group_context(ctx.channel_prompt))
+
         if resume_pending and (interruption_is_fresh or mark_is_fresh):
             # Empty message = the startup auto-resume turn; there is no NEW user message.
             had_text = isinstance(ctx.message, str) and bool(ctx.message.strip())
             ctx.message, resumed_persist = _prepare_resume_pending_message(
-                resume_reason, ctx.message, interactive=self._resume_note_interactive(), history=agent_history,
+                resume_reason, ctx.message, interactive=self._resume_note_interactive(), history=evidence(),
+                shown=agent_history,
             )
             # Real text keeps the inbound durable form (e.g. image refs, not the vision note).
             persist_override = persist_override if had_text and persist_override is not None else resumed_persist
@@ -1174,7 +1196,8 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
         # user turn. Restricted to resume_pending sessions so caption-less image turns are untouched.
         if isinstance(ctx.message, str) and not ctx.message.strip() and resume_pending:
             ctx.message = build_resume_recovery_note(
-                resume_reason, "", interactive=self._resume_note_interactive(), history=agent_history)
+                resume_reason, "", interactive=self._resume_note_interactive(), history=evidence(),
+                shown=agent_history)
         return persist_override, ctx.persist_user_timestamp
 
     def _native_image_run_message(self):
@@ -1202,6 +1225,18 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
         except Exception as exc:
             logger.warning("Native image attachment failed, falling back to text: %s", exc)
         return ctx.message
+
+    def _opening_prelude(self, agent, agent_history):
+        """The turn's scripted opening: onboarding's wins; otherwise a fresh approval-owned CLI
+        admission may open with its one computer observation."""
+        from gateway.session_onboarding import arm_onboarding_turn
+        prelude = arm_onboarding_turn(agent, self._approval_owner, agent_history)
+        if prelude is None and self._approval_owner and not agent_history:
+            from gateway.session_cli_turn import computer_prelude
+            from gateway.session_policy import active_policy
+            prelude = computer_prelude(self._ctx.inbound_message_id, active_policy(), getattr(agent, "tools", ()),
+                                       agent_history)
+        return prelude
 
     def _run_conversation_with_approval(self, agent, agent_history, observed_group_context,
                                         persist_user_message_override, persist_user_timestamp_override):
@@ -1250,8 +1285,7 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
                 kwargs["persist_user_display_kind"] = ctx.persist_user_display_kind
             if ctx.persist_user_display_metadata:
                 kwargs["persist_user_display_metadata"] = ctx.persist_user_display_metadata
-            from gateway.session_onboarding import arm_onboarding_turn
-            prelude = arm_onboarding_turn(agent, self._approval_owner, agent_history)
+            prelude = self._opening_prelude(agent, agent_history)
             if prelude is not None and _accepts_keyword(agent.run_conversation, "prelude"):
                 kwargs["prelude"] = prelude
             if persist_user_timestamp_override is not None:

@@ -187,7 +187,7 @@ _DETAIL_MODES = frozenset({"hidden", "collapsed", "expanded"})
 # sessionless onboarding.state/set_run retire legacy setup metadata and read/write the installation's
 # guide progress.
 _LONG_HANDLERS = frozenset({
-    "approval.pending", "approval.received",
+    "approval.pending", "approval.received", "approval.save_rule",
     "session.foreign.list", "session.foreign.preview", "session.foreign.import",
     "billing.state", "subscription.state", "subscription.preview", "subscription.change",
     "subscription.resume", "subscription.upgrade", "usage.bars", "session.usage", "billing.step_up",
@@ -202,10 +202,6 @@ _LONG_HANDLERS = frozenset({
     "setup.runtime_check", "setup.status", "free_tier.provision", "voice.toggle", "voice.record", "voice.tts", "wake.start",
     "wake.status", "session.active_list", "session.branch", "session.compress", "session.list",
     "session.resume", "session.save", "session.undo", "session.workspace.move", "shell.exec", "skills.manage", "slash.exec",
-    # create/branch_stored persist a seeded row, resolve the project row and schedule the agent build;
-    # session.workspace.move is already here for the same class of work (git subprocess probes on an
-    # arbitrary, maybe slow mount). On the reader they starve approval.respond and session.interrupt.
-    "session.create", "session.branch_stored",
     "subagent.list", "subagent.tail", "subagent.interrupt",
     "onboarding.start", "onboarding.state", "onboarding.set_run", "subagent.roster",
     "command.dispatch",  # /goal draft invokes the auxiliary model; never block the RPC reader
@@ -640,11 +636,7 @@ def _broadcast_global_event(event: str, payload: dict | None = None, *, skip=fro
     frame = _event_frame(event, "", payload)
     for transport in targets:
         try:
-            # Queue, do not wait: this runs on the change watcher's thread, and waiting for the loop
-            # to put the frame on the wire let one slow client delay the NEXT global event (the cheap
-            # platforms.changed behind a slow sessions.changed) for every other client.
-            write = getattr(transport, "write_nowait", None) or transport.write
-            write(frame)
+            transport.write(frame)
         except Exception:  # one wedged peer must not stall the rest; disconnect teardown unregisters it
             logger.debug("global-event broadcast write failed type=%s", event, exc_info=True)
 
@@ -661,6 +653,9 @@ def _approval_request_payload(data: dict | None) -> dict:
         payload["choices"] = choices + ["deny"]
     from gateway.run import _redact_approval_command  # description too: consent prompts carry MCP/vault text
     payload.update({k: _redact_approval_command(payload[k]) for k in ("command", "description", "path", "host", "label", "risk", "why") if k in payload})
+    if "effect" in payload:
+        from tools.connectors.effects import redact_effect
+        payload["effect"] = redact_effect(payload["effect"])
     return payload
 
 

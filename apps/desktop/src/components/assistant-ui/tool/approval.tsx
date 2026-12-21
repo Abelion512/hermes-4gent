@@ -43,6 +43,7 @@ import { notifyError } from '@/store/notifications'
 import {
   accessTarget,
   answerApproval,
+  type ApprovalEffect,
   type ApprovalRequest,
   clearApprovalRequest,
   isCommandApproval,
@@ -60,6 +61,8 @@ import { $showToolActivity } from '@/store/tool-activity'
 import { setToolDisclosureOpen } from '@/store/tool-view'
 
 import { isApprovalActivity } from './approval-activity'
+import { ApprovalRunsOn } from './approval-runs-on'
+import { DeviceConsentStack } from './device-consent'
 import { toolEntryDisclosureId } from './fallback-model/targets'
 import { isToolCallPart, summarizeToolRun } from './run-summary'
 
@@ -96,6 +99,8 @@ export const PendingApprovalStack: FC = () => {
       {/* The run summary explains a command approval; a folder or site card is not about the turn's tools. */}
       <ApprovalActivity floating={placement === 'floating'} visible={requests.some(isCommandApproval)} />
       <ApprovalQueue floating={placement === 'floating'} requests={requests} total={total} />
+      {/* A remote agent reaching for this computer the first time waits in the same place. */}
+      <DeviceConsentStack />
     </motion.section>
   )
 }
@@ -299,6 +304,53 @@ function ApprovalTargetLines({ request }: { request: ApprovalRequest }) {
         </p>
       )}
     </div>
+  )
+}
+
+/** What a connector call will do: who receives it, as whom, whether it can be undone and what
+ *  Hermes did not read. Every value comes from the backend's reading of the call's arguments. */
+function ApprovalEffectLines({ effect }: { effect?: ApprovalEffect }) {
+  const { t } = useI18n()
+  const copy = t.assistant.approval.effect
+
+  if (!effect) {
+    return null
+  }
+
+  const who = effect.recipients.length > 0 ? effect.recipients.join(', ') : copy.recipientsUnread
+
+  const target =
+    effect.action === 'draft' ? copy.draftFor : effect.action === 'delete' ? copy.deletesIn : copy.sendsTo
+
+  const undo =
+    effect.reversible === true ? copy.undoable : effect.reversible === false ? copy.notUndoable : copy.undoUnknown
+
+  return (
+    <dl
+      className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5 px-2.5 pb-2 text-xs leading-relaxed"
+      data-effect-action={effect.action}
+      data-slot="tool-approval-effect"
+    >
+      <dt className="text-(--ui-text-secondary)">{target}</dt>
+      <dd className="m-0 min-w-0 [overflow-wrap:anywhere] text-(--ui-text-primary)" style={NAME_STYLE}>
+        {who}
+      </dd>
+      <dt className="text-(--ui-text-secondary)">{copy.actsAs}</dt>
+      <dd className="m-0 min-w-0 [overflow-wrap:anywhere] text-(--ui-text-primary)" style={NAME_STYLE}>
+        {effect.account ?? copy.accountUnknown}
+      </dd>
+      {effect.unreadable.length > 0 && (
+        <>
+          <dt className="text-(--ui-text-secondary)">{copy.unread}</dt>
+          <dd className="m-0 min-w-0 [overflow-wrap:anywhere] text-(--ui-text-primary)" style={NAME_STYLE}>
+            {effect.unreadable.join(', ')}
+          </dd>
+        </>
+      )}
+      <dd className="col-span-2 m-0 text-(--ui-text-secondary)">
+        {effect.action === 'draft' ? `${copy.draftNotSent} ${undo}` : undo}
+      </dd>
+    </dl>
   )
 }
 
@@ -646,12 +698,14 @@ const CommandApprovalCard: FC<ApprovalCardProps> = ({ request, total, position, 
           </span>
         )}
       </div>
+      <ApprovalRunsOn boundary={request.boundary} runsOn={request.runsOn} />
       {details.length > 0 && (
         <pre className="m-0 max-h-40 overflow-auto whitespace-pre-wrap break-words px-2.5 py-2 font-mono text-xs leading-relaxed text-(--ui-text-primary)">
           {details}
         </pre>
       )}
       <ApprovalWhyLine label={copy.openSafetySettings} request={request} />
+      <ApprovalEffectLines effect={request.effect} />
       <div className="flex items-center justify-end gap-1.5 px-2 pb-2 pt-1" data-slot="tool-approval-actions">
         <Button data-approval-deny="" disabled={busy} onClick={() => void respond('deny')} size="sm" variant="text">
           {submitting === 'deny' ? <Loader2 className="size-3 animate-spin" /> : copy.reject}

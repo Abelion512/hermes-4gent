@@ -1,7 +1,7 @@
 """A command approval card says which policy asked and why no saved choice covered the command.
 
 Sets the leg to Manual approvals with two saved command rules for ``chmod``, has the fake model ask
-for ``chmod 777 deploy-out`` (covered by neither), shoots the approval card, then follows its
+for ``chmod 777 deploy-out`` (covered by neither; a ``rig-tool-call:`` line, scripts/desktop_rig/fake_provider.py), shoots the approval card, then follows its
 Safety settings link (head only) and denies the command:
 
     just desktop-rig up --leg l28base=origin/main --leg l28head=.
@@ -46,7 +46,8 @@ def _send(leg, text):
 def run(leg):
     _manual_with_rules(leg)
     token = f"r{int(time.time())}"
-    _send(leg, f"{token} RIG_TERMINAL: {COMMAND}")
+    call = {"name": "terminal", "arguments": {"command": COMMAND}}
+    _send(leg, f"{token} change the deploy folder's mode\nrig-tool-call: {json.dumps(call)}")
     leg.wait_for(f"!!document.querySelector('{DENY}')", 90, "the approval card")
     time.sleep(1.5)
     why = leg.eval(f"document.querySelector('{WHY}')?.innerText ?? null")
