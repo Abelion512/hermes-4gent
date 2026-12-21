@@ -209,10 +209,12 @@ def test_both_noreply_forms_are_recognised(monkeypatch):
 
 
 def test_bare_noreply_needs_a_verified_account(monkeypatch):
-    # The local part is user-controlled, so a bare address alone maps nothing.
+    # The local part is user-controlled, so a bare address alone maps nothing. The address has to be
+    # one contributors/emails/ does not already map: roborick is a mapped upstream author there, so it
+    # answers from the map and never reaches this probe (see test_both_noreply_forms_are_recognised).
     guard = _load_contributor_guard()
     monkeypatch.setattr(guard, "_login_exists", lambda login: False)
-    assert guard.is_mapped("roborick@users.noreply.github.com", "") is False
+    assert guard.is_mapped("nobody-4f2a@users.noreply.github.com", "") is False
 
 
 def test_id_noreply_never_probes_the_api(monkeypatch):
