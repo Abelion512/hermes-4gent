@@ -260,6 +260,27 @@ def automation_descriptor(payload: dict) -> dict:
     return payload.get('local_automation_v1') or (payload.get('native_text_v1') or {}).get('automation') or {}
 
 
+def admits_identity(payload: Mapping[str, Any], identity: str) -> bool:
+    descriptor = automation_descriptor(payload)
+    if not isinstance(descriptor, Mapping):
+        return False
+    if 'identities' not in descriptor:
+        return descriptor.get('identity') == identity
+    identities = descriptor['identities']
+    return isinstance(identities, list) and identity in identities
+
+
+def process_completion_identity(process_id: str, started_at: object) -> tuple[str, str, object] | None:
+    if process_id and started_at is not None:
+        return ('completion', process_id, started_at)
+    return None
+
+
+def encode_completion_identity(identity: tuple) -> str:
+    """The ``request_id`` and batch-member form of a completion identity; readers compare it byte for byte."""
+    return json.dumps(identity, separators=(',', ':'))
+
+
 def folded_payload(payload: dict) -> dict:
     """*payload* (a decoded copy) of a completion a later batch folds in: it keeps only its own identity, its text
     and earlier identities riding the batch, so no fold stores them twice."""
