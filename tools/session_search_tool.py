@@ -484,7 +484,7 @@ def _sender_recall_scope(config: dict, persistence, current_session_id: str | No
         return None  # CLI, Desktop, cron and direct messages keep today's recall
     operator = bool(user_id) and f"{source}:{user_id}" in _recall_operators(
         cfg_get(config, "group_sessions", "recall_operators"))
-    return SenderScope(source=str(source or ""), user_id=str(user_id or ""), chat_id=str(chat_id or ""), include_dms=operator)
+    return SenderScope(source=str(source or ""), user_id=user_id, chat_id=str(chat_id or ""), include_dms=operator)
 
 
 def _in_scope(persistence, scope: Optional[SenderScope], session_id: Optional[str],

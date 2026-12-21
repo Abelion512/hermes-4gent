@@ -313,9 +313,6 @@ class ConnectorExecuteSingleResult(_Wire):
     connector: str = ""
     tool: str = ""
     data: Any = None
-    # Set by the host when a connector's output is not trustworthy to render as instructions; the
-    # gateway omits it when false, so a client reads it as a flag, never as a required field.
-    untrusted: bool = False
     # The alias of the account the call ran under; null when that account has no alias.
     account: Optional[str] = None
     data_use: Optional[ConnectorDataUse] = Field(default=None, alias="dataUse")
