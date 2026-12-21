@@ -7,8 +7,11 @@ import logging
 from contextvars import copy_context
 from dataclasses import dataclass, field, replace
 from threading import Lock, Thread, current_thread
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Mapping, Optional
 from datetime import UTC
+
+if TYPE_CHECKING:
+    from agent.model_limit_buckets import LearnedEntry
 
 from agent.allowance.route import SessionUsageRoute
 
@@ -45,12 +48,12 @@ class ConfigContext:
         return replace(self, **kw) if kw else self
 
 
-def load_picker_context(*, config: dict | None = None) -> ConfigContext:
-    """Build the picker context from the supplied profile snapshot, or load it from disk."""
+def load_picker_context() -> ConfigContext:
+    """Load the disk-config snapshot every consumer needs."""
     from hermes_cli.config import (
         coerce_provider_id, get_compatible_custom_providers, load_config, stringify_provider_map,
     )
-    cfg = load_config() if config is None else config
+    cfg = load_config()
     model_cfg = cfg.get("model", {})
     if isinstance(model_cfg, dict):
         # YAML parses unquoted scalars as int (`provider: 2070`); keep strings so picker/options
@@ -114,8 +117,7 @@ def build_models_payload(
     capabilities: bool = False, featured: bool = False, force_fresh_nous_tier: bool = False,
     refresh: bool = False, probe_custom_providers: bool = True, probe_current_custom_provider: bool = False,
     for_picker: bool = False, max_models: int | None = None, non_blocking_catalogs: bool = False,
-    fast_custom_probe: bool | None = None, strip_aggregator_overlaps: bool = True,
-    incomplete_catalogs: set[str] | None = None,
+    fast_custom_probe: bool | None = None,
 ) -> dict:
     """Build the ``{providers, model, provider}`` shape every consumer needs. ``explicit_only`` keeps
     only providers the user explicitly configured — hides ambient/auto-seeded credentials from
@@ -135,7 +137,6 @@ def build_models_payload(
         probe_current_custom_provider=probe_current_custom_provider, for_picker=for_picker,
         excluded_providers=ctx.excluded_providers or [],
         non_blocking_catalogs=non_blocking_catalogs, fast_custom_probe=fast_custom_probe,
-        **({"incomplete_catalogs": incomplete_catalogs} if incomplete_catalogs is not None else {}),
     )
 
     rows, local_row = inject_local_runtime_row(rows, ctx)
@@ -157,8 +158,7 @@ def build_models_payload(
 
     # A local proxy serving a model also in an aggregator's catalog would show under both, and picking
     # the aggregator row silently breaks the call — aggregators only list models no specific provider has.
-    if strip_aggregator_overlaps:  # Only for display; route selection needs to see every match.
-        _strip_aggregator_overlaps(rows)
+    _strip_aggregator_overlaps(rows)
 
     if include_unconfigured:
         rows = list(rows) + _without_slug(_append_unconfigured_rows(rows, ctx), "moa")
@@ -277,6 +277,7 @@ def build_model_options_payload(
         non_blocking_catalogs=not refresh,
     )
     _apply_limits(payload["providers"])
+    _apply_limit_buckets(payload["providers"])
     _apply_usage(payload["providers"], context=ctx)
     if not refresh:
         warm_rows = payload["providers"]
@@ -318,6 +319,56 @@ def _apply_limits(rows: list[dict]) -> None:
             row["limit"] = {"scope": "account", "resets_at": iso(state["resets_at"])}
         else:
             row["limit"] = {"scope": "models", "models": {m: iso(at) for m, at in state["models"].items()}}
+
+
+def _apply_limit_buckets(
+    rows: list[dict], *, config: dict | None = None,
+    learned: Mapping[str, LearnedEntry] | None = None, now: float | None = None,
+) -> None:
+    """Attach ``limit_buckets = {model: label}`` to each row via the one classification
+    path (pin > learned > catalog > unknown, unified bucket-key namespace). A row whose
+    classification fails gets ``unknown`` labels — the payload never fails."""
+    try:
+        from agent.model_limit_buckets import load_learned_state
+
+        learned_state = load_learned_state() if learned is None else learned
+    except Exception:  # health: allow BLE001 -- advisory labels; a failed read says unknown
+        logging.getLogger(__name__).debug("learned bucket state unavailable", exc_info=True)
+        learned_state = {}
+    if config is None:
+        try:
+            from hermes_cli.config import load_config_readonly
+
+            effective_config = load_config_readonly()
+        except Exception:  # health: allow BLE001 -- advisory labels; a failed read says unknown
+            logging.getLogger(__name__).debug("config for bucket labels unavailable", exc_info=True)
+            effective_config = {}
+    else:
+        effective_config = config
+    from hermes_cli.fallback_config import bucket_view_for_entry
+
+    for row in rows:
+        models: list = []
+        try:
+            models = list(row.get("models") or [])
+            slug = str(row.get("slug") or "")
+            base_url = str(row.get("api_url") or row.get("base_url") or "")
+            labels: dict[str, str] = {}
+            for model in models:
+                model_str = str(model)
+                if not slug or not model_str.strip():
+                    labels[model_str] = "unknown"
+                    continue
+                entry: dict = {"provider": slug, "model": model_str}
+                if base_url:
+                    entry["base_url"] = base_url
+                labels[model_str] = bucket_view_for_entry(
+                    entry, config=effective_config, learned=learned_state, now=now).label
+        except Exception:  # health: allow BLE001 -- per-row boundary; payload must never fail
+            logging.getLogger(__name__).debug(
+                "limit bucket read failed for %s", row.get("slug"), exc_info=True)
+            labels = {str(model): "unknown" for model in models}
+        row["limit_buckets"] = labels
 
 
 def _session_usage(row: dict, route: SessionUsageRoute, requests: list[dict]) -> None:
@@ -804,7 +855,10 @@ def _apply_row_aliases(rows: list[dict]) -> None:
     for row in rows:
         slug = str(row.get("slug", ""))
         if row.get("is_user_defined"):
-            row["aliases"] = sorted(custom_provider_aliases(str(row.get("name", "")), slug))
+            # ``config_name`` keeps the name the entry is stored under when the row shows a
+            # detected gateway label instead, so the identity aliases never depend on the label.
+            stored_name = str(row.get("config_name") or row.get("name", ""))
+            row["aliases"] = sorted(custom_provider_aliases(stored_name, slug))
         elif (profile := get_provider_profile(slug)) is not None and profile.name == slug:
             # Registration is last-writer-wins on an alias: advertise only the ones this row owns.
             owned = sorted(a for a in profile.aliases if getattr(get_provider_profile(a), "name", "") == slug)

@@ -13,7 +13,7 @@ def test_gateway_main_survives_pm_failure(monkeypatch, tmp_path):
     import gateway.run as gateway
 
     failed = []
-    def broken(**_kwargs):
+    def broken():
         failed.append("activate")
         raise RuntimeError("PM unavailable")
 

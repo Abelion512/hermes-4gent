@@ -8,10 +8,17 @@
  * surface.
  */
 
-import { forgetBotChatUnread, forgetSessionUnread, host, queryClient } from '@hermes/plugin-sdk'
+import { forgetSessionUnread, host, queryClient } from '@hermes/plugin-sdk'
 
 import { isBackfilledFacePng } from './avatar-image'
-import { $focusedBotOwner, $openBotChat, $selectedBot, clearSelectedRosterBot, focusedRosterOwner } from './bot-state'
+import {
+  $focusedBotOwner,
+  $openBotChat,
+  $selectedBot,
+  clearSelectedRosterBot,
+  focusedRosterOwner,
+  rosterWatermarks
+} from './bot-state'
 import { ensureBotProfile } from './canonical-chat'
 import {
   $botMeta,
@@ -28,7 +35,6 @@ import {
   ROSTER_KEY,
   saveBotMeta
 } from './data'
-import { botUnreadConnection, botUnreadKey, botUnreadProfile, rosterWatermarks } from './remote-roster'
 import { aliasMetaFor, botConnectionRoute, botRouteKey, requestForBot } from './routing'
 import { getPluginCtx } from './shared'
 import type { BotMeta, RosterRow } from './types'
@@ -536,22 +542,6 @@ interface CliExecResult {
   output?: string
 }
 
-function forgetBotUnread(bot: RosterRow) {
-  // The marker may be filed under either end of the compression lineage.
-  const ids = [bot.canonical_session?.id, bot.canonical_session?.resolved_id]
-  const profile = botUnreadProfile(bot)
-  const connection = botUnreadConnection(bot)
-
-  if (connection) {
-    forgetBotChatUnread(profile, connection)
-  }
-
-  // Only the active gateway can own a raw live-edge marker.
-  if (!bot.remoteSource) {
-    forgetSessionUnread(ids, profile)
-  }
-}
-
 /** Permanently delete a bot's Hermes profile, then remove plugin-local state
  * that would otherwise leave stale appearance/unread data behind.
  *
@@ -608,8 +598,10 @@ export async function deleteBot(bot: RosterRow) {
     /* profile is deleted; stale local appearance is harmless if storage fails */
   }
 
-  forgetBotUnread(bot)
-  rosterWatermarks.delete(botUnreadKey(bot))
+  // Both ids: the marker may have been filed under either tip of the chat's
+  // compression lineage.
+  forgetSessionUnread([bot.canonical_session?.id, bot.canonical_session?.resolved_id], bot.name)
+  rosterWatermarks.delete(botSelectionKey(bot))
   avatarFetchInflight.delete(botMetaKey(bot))
   avatarFaceOnly.delete(botMetaKey(bot))
   avatarValidated.delete(botMetaKey(bot))

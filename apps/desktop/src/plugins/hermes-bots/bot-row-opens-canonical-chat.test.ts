@@ -31,8 +31,7 @@ vi.mock('./canonical-chat', async () => ({
 }))
 
 const { host } = await import('@hermes/plugin-sdk')
-const { $openBotChat, $pendingBotOpen, $selectedBot } = await import('./bot-state')
-const { rosterWatermarks } = await import('./remote-roster')
+const { $openBotChat, $pendingBotOpen, $selectedBot, rosterWatermarks } = await import('./bot-state')
 const { openRosterBot, trackInboundActivity } = await import('./roster-actions')
 const { $selectedStoredSessionId, _resetSessionOwnerHintsForTests, setSessionOwnerHint } =
   await import('@/store/session')

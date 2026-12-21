@@ -36,7 +36,7 @@ from agent.context_compressor_refill import RAPID_REFILL_REASON, RefillWatch
 from agent.context_compressor_prellm import PreLlmSkipMixin
 from agent.context_compressor_window import CompactionWindowMixin, summary_tail_offset, summary_view
 from agent.context_compressor_prune import (
-    ProactivePruneMixin, delegate_stub, fallback_tool_action, search_stub, stub_arguments, terminal_stub, tool_output_text,
+    ProactivePruneMixin, delegate_stub, fallback_tool_action, stub_arguments, terminal_stub, tool_output_text,
 )
 from agent.context_compressor_summary import SummaryDispatchMixin
 from agent.context_compressor_sampling import SummaryInputSamplingMixin
@@ -1475,7 +1475,11 @@ def _sum_write_file(name, args, content, content_len, line_count):
 
 
 def _sum_search_files(name, args, content, content_len, line_count):
-    return search_stub(args, content)
+    count = m.group(1) if (m := re.search(r'"total_count"\s*:\s*(\d+)', content)) else "?"
+    return (
+        f"[search_files] {args.get('target', 'content')} search for "
+        f"'{args.get('pattern', '?')}' in {args.get('path', '.')} -> {count} matches"
+    )
 
 
 def _sum_browser(name, args, content, content_len, line_count):
@@ -2921,7 +2925,7 @@ class ContextCompressor(
             # Non-string/multimodal-envelope shapes can't be hashed by text.
             if msg.get("role") != "tool" or not isinstance(content, str) or len(content) < _PRUNE_MIN_CHARS:
                 continue
-            h = hashlib.md5(content.encode("utf-8", errors="replace"), usedforsecurity=False).hexdigest()[:12]
+            h = hashlib.sha256(content.encode("utf-8", errors="replace")).hexdigest()[:12]
             if h in content_hashes:
                 result[i] = {**msg, "content": "[Duplicate tool output — same content as a more recent call]"}
                 pruned += 1
@@ -4944,6 +4948,7 @@ Write only the summary body. Do not include any preamble or prefix."""
         summarized = messages[compress_start:compress_end]  # their data_use carries onto the summary that replaces them
         if not merge_into_tail:
             # Anchor timestamp to the summarized span so background compaction does not bump MAX(messages.timestamp) to now (#166359).
+            # End marker stops weak models treating the quoted summary as fresh input (#11475) or regurgitating it (#33256).
             summary_ts = max((float(ts) for m in summarized if isinstance(m, dict)
                               and not isinstance(ts := m.get("timestamp"), bool) and isinstance(ts, (int, float)) and ts > 0), default=None)
             compressed.append({"role": summary_role, "content": summary + "\n\n" + _SUMMARY_END_MARKER,

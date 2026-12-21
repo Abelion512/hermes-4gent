@@ -1933,7 +1933,7 @@ def persist_model_selection(result: ModelSwitchResult, config_path: Any = None) 
     config lock, once one exists, must wrap the same section."""
     from pathlib import Path
     from hermes_cli.config import _CONFIG_LOCK, atomic_config_replace, get_config_path, read_user_config_raw
-    from hermes_cli.config_backend import finish_interactive_config_save, supports_file_tooling
+    from hermes_cli.config_backend import supports_file_tooling, write_config_keys
     path = Path(config_path) if config_path else get_config_path()
     planned_from = (raw_cfg := read_user_config_raw(path)).get("model")
     alias_credential = alias_credential_on_disk(raw_cfg, result)
@@ -1967,7 +1967,10 @@ def persist_model_selection(result: ModelSwitchResult, config_path: Any = None) 
         else:
             config["model"] = merged
         atomic_config_replace(path, config)
-    finish_interactive_config_save(path)
+    try:  # owner-only: config files contain API keys
+        os.chmod(path, 0o600)
+    except (OSError, NotImplementedError):
+        pass
 
 
 def _scoped_key_env(name: str) -> str:

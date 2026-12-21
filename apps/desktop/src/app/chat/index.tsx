@@ -5,6 +5,7 @@ import type * as React from 'react'
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router'
 
+import { ChatMachineReadouts } from '@/app/chat/machine-readouts'
 import type { SubmitTextOptions } from '@/app/session/hooks/use-prompt-actions/utils'
 import { sessionShouldHaveTranscript } from '@/app/session/hooks/use-session-actions/utils'
 import { Thread } from '@/components/assistant-ui/thread'
@@ -107,7 +108,7 @@ interface ChatViewProps extends Omit<React.ComponentProps<'div'>, 'onSubmit'> {
   requestModelOptionsForOwner?: <T>(method: string, params?: Record<string, unknown>) => Promise<T>
   onToggleSelectedPin: () => void
   onDeleteSelectedSession: () => void
-  onCancel: (intent?: 'advance') => Promise<void> | void
+  onCancel: () => Promise<void> | void
   onChangeCwd?: (cwd: string, sessionId?: string) => Promise<void>
   onAddContextRef: (refText: string, label?: string, detail?: string) => void
   onAddUrl: (url: string) => void
@@ -835,6 +836,7 @@ const ChatViewContent = memo(function ChatViewContent({
                 state={chatBarState}
               />
             </FloatingComposerSurface>
+            <ChatMachineReadouts />
           </ComposerSlot>
         )}
       </ChatRuntimeBoundary>

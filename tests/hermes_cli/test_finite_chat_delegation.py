@@ -5,7 +5,7 @@ import http.server
 import json
 import os
 import sqlite3
-from contextlib import closing, contextmanager
+from contextlib import closing
 from pathlib import Path
 import subprocess
 import sys
@@ -213,12 +213,11 @@ def test_tty_seeded_chat_keeps_background_delegation(monkeypatch, query, image):
     })
     dispatched = []
 
-    @contextmanager
-    def registration(units, **_kwargs):
-        dispatched.extend(units)
-        yield lambda delegation_id, _runner: {"status": "dispatched", "delegation_id": delegation_id}
+    def dispatch(unit, unit_id, slot_key, routing):
+        dispatched.append(unit)
+        return {"status": "dispatched", "delegation_id": "interactive-delegation"}
 
-    monkeypatch.setattr("agent.subagents.background.registered_dispatches", registration)
+    monkeypatch.setattr("agent.subagents.batch._dispatch_unit", dispatch)
     seeded = SimpleNamespace(run=lambda: AIAgent._dispatch_delegate_task(
         parent, {"tasks": [{"goal": "independent task"}]},
     ))

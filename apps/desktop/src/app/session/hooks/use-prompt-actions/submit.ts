@@ -397,19 +397,14 @@ function adoptionForRetry(submissionId: string | undefined, intent: () => string
 
 // The optimistic turn on a runtime's state, its clock armed at Enter. Idempotent: the bubble is
 // appended once. `bubble` null = an off-screen send (no bubble, leftovers still settled).
-export function seedSubmitTurn(
+function seedSubmitTurn(
   state: ClientSessionState,
   enteredAt: number,
   optimisticId: string,
   bubble: (() => ChatMessage) | null
 ): ClientSessionState {
-  const reserved = state.messages.some(m => m.id === optimisticId)
   return {
     ...state,
-    // A legacy agent can fail before message.start, even before the ACK.
-    // Only a new foreground reservation opens a slot, not a queue or redirect.
-    failedTurnMessageId: reserved ? state.failedTurnMessageId : null,
-    heartbeatSettledStreamId: reserved ? state.heartbeatSettledStreamId : null,
     // A fresh user message may never land after a still-pending
     // assistant bubble — settle any leftover (drop it when empty)
     // before appending, or a stale spinner gets stranded
@@ -419,7 +414,7 @@ export function seedSubmitTurn(
     // leftovers but append NO bubble: an absent row can't become a
     // dead branch sibling in the runtime repository. The durable row
     // is typed hidden by the gateway, so resume stays bubble-free.
-    messages: reserved
+    messages: state.messages.some(m => m.id === optimisticId)
       ? state.messages
       : bubble
         ? [...finalizeInterruptedMessages(state.messages, state.streamId), bubble()]
@@ -1422,7 +1417,7 @@ export function useSubmitPrompt(deps: SubmitPromptDeps) {
           // rather than at Hermes. The gateway turns this into a per-turn hint
           // to read the window underneath and work in it.
           ...($hudMode.get() && { surface: 'hud' }),
-          // A GPT-Live delegation: the text is a voice transcript and the reply
+          // A live voice delegation: the text is a voice transcript and the reply
           // will be spoken by the voice model. Wins over HUD for this turn.
           ...(options?.surface && { surface: options.surface }),
           ...(options?.surface && options.voiceContext && { voice_context: options.voiceContext }),

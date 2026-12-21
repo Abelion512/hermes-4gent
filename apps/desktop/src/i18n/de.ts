@@ -698,7 +698,7 @@ export const deOverrides = {
       'composer.reasoningDown': 'Reasoning-Stufe senken',
       'view.toggleSidebar': 'Session-Sidebar umschalten',
       'view.cycleSidebarGrouping': 'Session-Gruppierung wechseln',
-      'view.toggleRightSidebar': 'Rechte Seitenleiste umschalten',
+      'view.toggleRightSidebar': 'Dateibrowser umschalten',
       'view.toggleReview': 'Review-Bereich umschalten',
       'view.toggleStatusbar': 'Statusleiste umschalten',
       'view.toggleTabStrip': 'Tabs umschalten',
@@ -1045,7 +1045,7 @@ export const deOverrides = {
         lockedDesc:
           'Erkannt. Der Agent bittet Sie, ihn zu entsperren, wenn er einen Login braucht – oder entsperren Sie ihn jetzt.',
         unlockedDesc:
-          'Bleibt entsperrt, bis Sie „Sperren“ wählen oder Hermes beendet wird. So behalten geplante Aufgaben und Chats Zugriff. Interaktive 1Password-Sitzungen können früher ablaufen.',
+          'Für diese Session entsperrt. Sperrt automatisch nach 30 Minuten Inaktivität oder wenn Hermes geschlossen wird.',
         statusLocked: 'Gesperrt',
         statusNotDetected: 'Nicht erkannt',
         statusOff: 'Aus',
@@ -1711,6 +1711,10 @@ export const deOverrides = {
       autosaveFailed: 'Autospeichern fehlgeschlagen',
       imported: 'Konfiguration importiert',
       invalidJson: 'Ungültige Konfigurations-JSON',
+      importMustBeObject: 'Die Konfigurationsdatei muss ein JSON-Objekt sein',
+      importConfirmTitle: 'Diese Konfiguration importieren?',
+      importConfirmBody:
+        'Die importierten Schlüssel werden auf die gespeicherten Einstellungen dieses Profils angewendet. Felder, die in der Datei fehlen, bleiben unverändert.',
       toolsetsWipeConfirm:
         'Alle aktivierten Toolsets entfernen? Das deaktiviert Speicher, Terminal, Websuche, Delegation und die meisten anderen Tools, bis Sie sie wieder aktivieren.',
       keepAwakeTitle: 'Computer wach halten',
@@ -2761,6 +2765,8 @@ export const deOverrides = {
       loadFailed: 'Agent-Plugins konnten nicht geladen werden',
       toggleFailed: name => `${name} konnte nicht umgeschaltet werden`,
       restartRequired: 'Neustart erforderlich',
+      folderIdWarning: (id: string, folder: string) =>
+        `Der Ordner „${folder}“ exportiert die ID „${id}“. Die Ein/Aus-Einstellung gilt für den Ordner.`,
       restartRequiredTip: 'Starten Sie Hermes neu, damit dieses Plugin wirksam wird.',
       restartRequiredToast: (name: string) => `${name} ist aktiviert. Starten Sie Hermes neu, damit es wirksam wird.`,
       restartRequiredBanner: (count: number, names: string) =>
@@ -3990,6 +3996,7 @@ export const deOverrides = {
     searchPlaceholder: 'Sessions durchsuchen…',
     clearSearch: 'Suche löschen',
     noMatch: query => `Keine Sessions passen zu “${query}”.`,
+    searchFailed: 'Die Suche ist gerade nicht verfügbar. Versuche es gleich noch einmal.',
     results: 'Ergebnisse',
     pinned: 'Angepinnt',
     resizePinned: 'Größe von Angepinnt ändern (Doppelklick zum Zurücksetzen)',
@@ -4001,6 +4008,7 @@ export const deOverrides = {
     review: 'Review',
     logs: 'Logs',
     cronJobs: 'Cron-Jobs',
+    workflows: 'Workflows',
     groupAriaGrouped: 'Sessions als einzelne Liste anzeigen',
     groupAriaUngrouped: 'Sessions nach Workspace gruppieren',
     showProjects: 'Projekte anzeigen',
@@ -4327,15 +4335,6 @@ export const deOverrides = {
     queueResume: 'Fortsetzen',
     queueResumeTip: 'Durch Stopp pausiert — fortsetzen, um die eingereihten Turns zu senden',
     queueLostNote: 'Turn beim Neustart verloren',
-    workerChecking: 'Vorheriger Lauf wird überprüft',
-    workerPaused: 'Chat pausiert. Der vorherige Lauf ist möglicherweise noch aktiv.',
-    workerStillPaused: 'Weiterhin pausiert. Der vorherige Lauf ist möglicherweise noch aktiv.',
-    workerCheckAgain: 'Erneut prüfen',
-    workerInspect: 'Fortschritt ansehen',
-    workerLeavePaused: 'Pausiert lassen',
-    workerCheckFailed: 'Prüfung fehlgeschlagen. Dieser Chat bleibt pausiert.',
-    workerNoProgress: 'Noch kein Fortschritt gespeichert.',
-    workerReadFailed: 'Gespeicherter Fortschritt konnte nicht geladen werden.',
     restoreImageDraft: 'Bildentwurf wiederherstellen',
     queueCancelFailed: 'Der wartende Zug konnte nicht entfernt werden',
     queueLostDiscard: 'Verwerfen',
@@ -4946,7 +4945,6 @@ export const deOverrides = {
   modelVisibility: {
     title: 'Modelle',
     search: 'Modelle suchen',
-    noAuthenticatedProviders: 'Keine authentifizierten Anbieter.',
     addProvider: 'Anbieter hinzufügen…',
     addCustomModel: 'Eigenes Modell hinzufügen',
     removeCustomModel: 'Eigenes Modell entfernen',
@@ -5215,6 +5213,7 @@ export const deOverrides = {
     terminalGatewayUnresolvedBody: 'Desktop konnte seine gespeicherten Gateways nicht laden, daher kann dieses Terminal noch nicht öffnen. Es öffnet sich, sobald sie geladen sind.',
     terminalDisconnectedBody:
       'Terminal getrennt. Drücke Enter, um eine neue Shell zu starten; der Verlauf bleibt erhalten.',
+    terminalExitedBody: (status: string) => `Shell beendet (${status}). Drücke Enter, um eine neue Shell zu starten; der Verlauf bleibt erhalten.`,
     addToChat: 'Zum Chat hinzufügen'
   },
   preview: {
@@ -5990,7 +5989,6 @@ export const deOverrides = {
     sttCheckFailed: 'Konnte nicht prüfen, ob Sprach-zu-Text für diesen Agenten aktiviert ist. Versuche es erneut.',
     stopFailed: 'Stopp fehlgeschlagen',
     stopRetry: 'Erneut versuchen',
-    stopHoldNotStored: 'Gestoppt, aber die Pause der Warteschlange konnte nicht gespeichert werden: Ein Neustart von Hermes würde die wartenden Nachrichten ausführen.',
     regenerateFailed: 'Regenerieren fehlgeschlagen',
     editFailed: 'Bearbeiten fehlgeschlagen',
     editTurnUnavailable: 'Dieser Turn ist nicht mehr in der Server-Historie (er wurde möglicherweise komprimiert).',

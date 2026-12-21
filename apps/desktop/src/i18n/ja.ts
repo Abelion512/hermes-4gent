@@ -583,8 +583,7 @@ export const jaOverrides = {
         disabledDesc: '検出済みですが、Hermes では無効になっています。',
         lockedDesc:
           '検出済み。エージェントがログイン情報を必要とするときにロック解除を求めます。今すぐ解除することもできます。',
-        unlockedDesc:
-          '「ロック」を選択するか Hermes が停止するまでロック解除状態が続くため、定期実行タスクやチャットで引き続き使えます。1Password の対話型セッションはそれより早く期限切れになることがあります。',
+        unlockedDesc: 'このセッションでロック解除済み。30分間操作がないか Hermes を閉じると自動的にロックされます。',
         statusLocked: 'ロック中',
         statusNotDetected: '未検出',
         statusOff: 'オフ',
@@ -1135,6 +1134,10 @@ export const jaOverrides = {
       autosaveFailed: '自動保存に失敗しました',
       imported: '設定をインポートしました',
       invalidJson: '設定 JSON が無効です',
+      importMustBeObject: '設定ファイルは JSON オブジェクトである必要があります',
+      importConfirmTitle: 'この設定をインポートしますか？',
+      importConfirmBody:
+        'インポートしたキーは、このプロファイルの保存済み設定に適用されます。ファイルにないフィールドは変更されません。',
       keepAwakeTitle: 'コンピューターをスリープさせない',
       keepAwakeDesc:
         '本体のスリープを防ぎます。「実行中のみ」はターンの実行中だけ有効になるため、夜通しの実行を継続しつつ、ノートPCを一週間つけたままにはしません。画面は暗転できます。',
@@ -2592,6 +2595,7 @@ export const jaOverrides = {
     searchPlaceholder: 'セッションを検索…',
     clearSearch: '検索をクリア',
     noMatch: query => `"${query}" に一致するセッションがありません。`,
+    searchFailed: '現在検索を利用できません。しばらくしてからもう一度お試しください。',
     results: '結果',
     pinned: 'ピン留め',
     resizePinned: 'ピン留めのサイズを変更（ダブルクリックでリセット）',
@@ -2603,6 +2607,7 @@ export const jaOverrides = {
     review: 'レビュー',
     logs: 'ログ',
     cronJobs: 'Cronジョブ',
+    workflows: 'ワークフロー',
     groupAriaGrouped: 'セッションを単一リストとして表示',
     groupAriaUngrouped: 'ワークスペースごとにセッションをグループ化',
     showProjects: 'プロジェクトを表示',
@@ -2909,15 +2914,6 @@ export const jaOverrides = {
     queueSend: '送信',
     queueDelete: '削除',
     queueLostNote: '再起動中にターンが失われました',
-    workerChecking: '前回の実行状況を確認中',
-    workerPaused: 'チャットを一時停止しました。前回の処理がまだ続いている可能性があります。',
-    workerStillPaused: '一時停止中です。前回の処理がまだ続いている可能性があります。',
-    workerCheckAgain: '再確認',
-    workerInspect: '進捗を確認',
-    workerLeavePaused: '一時停止のままにする',
-    workerCheckFailed: '前回の実行状況を確認できませんでした。チャットは一時停止のままです。',
-    workerNoProgress: '保存された進捗はまだありません。',
-    workerReadFailed: '保存された進捗を読み取れませんでした。',
     restoreImageDraft: '画像の下書きを復元',
     queueCancelFailed: 'キュー内のターンを削除できませんでした',
     queueLostDiscard: '破棄',
@@ -3414,7 +3410,6 @@ export const jaOverrides = {
   modelVisibility: {
     title: 'モデル',
     search: 'モデルを検索',
-    noAuthenticatedProviders: '認証済みプロバイダーがありません。',
     addProvider: 'プロバイダーを追加…',
     addCustomModel: 'カスタムモデルを追加',
     removeCustomModel: 'カスタムモデルを削除',
@@ -3671,6 +3666,7 @@ export const jaOverrides = {
     terminalGatewayUnresolvedBody: 'Desktop が保存済みのゲートウェイを読み込めなかったため、このターミナルはまだ開けません。読み込まれると開きます。',
     terminalDisconnectedBody:
       'ターミナルが切断されました。Enter キーで新しいシェルを開始します。スクロールバックは保持されます。',
+    terminalExitedBody: (status: string) => `シェルが終了しました (${status})。Enter キーで新しいシェルを開始します。スクロールバックは保持されます。`,
     addToChat: 'チャットに追加'
   },
 
@@ -4253,7 +4249,6 @@ export const jaOverrides = {
     sttCheckFailed: 'このエージェントで音声認識が有効か確認できませんでした。もう一度お試しください。',
     stopFailed: '停止に失敗しました',
     stopRetry: '再試行',
-    stopHoldNotStored: '停止しましたが、キューの一時停止を保存できませんでした。Hermes を再起動すると、キュー内のメッセージが実行されます。',
     regenerateFailed: '再生成に失敗しました',
     editFailed: '編集に失敗しました',
     editTurnUnavailable: 'このターンはサーバー履歴にありません（圧縮で削除された可能性があります）。',

@@ -151,12 +151,8 @@ function needsQuoting(value: string): boolean {
   return /[\s()[\]{}<>"'`]/.test(value)
 }
 
-export function formatRefValue(value: string, kind?: string): string {
-  // Bare references lose sentence punctuation during chip parsing. Only a
-  // generated file/folder knows those characters belong to the literal path.
-  const literalEnding = (kind === 'file' || kind === 'folder') && /[,.;!?]$/.test(value)
-
-  if (!needsQuoting(value) && !literalEnding) {
+export function formatRefValue(value: string): string {
+  if (!needsQuoting(value)) {
     return value
   }
 
@@ -207,7 +203,7 @@ export const hermesDirectiveFormatter: Unstable_DirectiveFormatter = {
       const kindMatch = rawText.match(/^@([^:]+):/)
       const kind = kindMatch?.[1] ?? item.type
 
-      return `@${kind}:${formatRefValue(insertId, kind)}`
+      return `@${kind}:${formatRefValue(insertId)}`
     }
 
     // Fallback for legacy callers that pass raw `id` strings.
@@ -215,7 +211,7 @@ export const hermesDirectiveFormatter: Unstable_DirectiveFormatter = {
       return `@${item.id}`
     }
 
-    return `@${item.type}:${formatRefValue(item.id, item.type)}`
+    return `@${item.type}:${formatRefValue(item.id)}`
   },
   parse(text: string): readonly Unstable_DirectiveSegment[] {
     return parseDirectiveText(text)

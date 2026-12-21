@@ -152,8 +152,7 @@ class _FakeStore:
         self.lineage = SimpleNamespace(resolve_resume_target=lambda sid: sid)
         self.messages = SimpleNamespace(read_transcript=lambda *args, **kwargs: (_WireRow(row),),
                                         read_transcript_page=lambda *args, **kwargs: transcript_page,
-                                        read_prompt_page=lambda *args, **kwargs: page,
-                                        display_index_complete=lambda sid: True)
+                                        read_prompt_page=lambda *args, **kwargs: page)
 
 
 def test_rest_pages_bind_the_history_owner_for_messages_and_around(

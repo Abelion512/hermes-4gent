@@ -14,7 +14,6 @@ import { isBackfilledFacePng } from './avatar-image'
 import { botsText } from './i18n'
 import { defaultBotMachineName, displayName } from './labels'
 import { findQualifiedMentionBot } from './mention-match'
-import { hydrateRemoteRoster, rosterRevision } from './remote-roster'
 import {
   aliasIdentityFor,
   beginAliasRouteIndex,
@@ -863,7 +862,9 @@ interface UnionAgentRow {
   connectionLabel?: string
   handle?: string
   profile?: string
-  /** Credential-free presentation metadata, independent of optional session reads. */
+  /** Credential-free metadata Electron enumerates alongside the name — the
+   *  only source of a REMOTE row's title, since profiles.list is asked of the
+   *  active gateway alone. */
   profileMetadata?: Pick<RosterRow, 'description' | 'display_name' | 'has_avatar' | 'title' | 'ui_meta'>
   /** False when the source lists the profile but does not serve it. */
   reachable?: boolean
@@ -953,7 +954,6 @@ async function readActiveRoster(
     ? routes.find(r => r?.connectionId === activeConnectionId && r?.profile === activeBot.name)
     : undefined
 
-  const revision = rosterRevision
   const response = route
     ? await host.requestProfile<RosterSnapshot>(route, 'profiles.list', {})
     : await requestForBot<RosterSnapshot>(activeBot, 'profiles.list', {})
@@ -974,17 +974,17 @@ async function readActiveRoster(
       )
 
       const owner = exact || (targets.length === 1 ? targets[0] : undefined)
-      const observed = row.canonical_session === undefined ? row : { ...row, rosterRevision: revision }
+
       return owner
         ? {
-            ...observed,
+            ...row,
             connectionId: owner.connectionId,
             connectionKind: owner.mode,
             targetProfile: owner.targetProfile || row.name,
             route: owner,
             sourceScoped: true
           }
-        : observed
+        : row
     })
   }
 
@@ -1012,22 +1012,24 @@ async function fetchRosterSnapshot(
 
   // Discover the wider fleet alongside the active source. A dead remote may
   // delay enrichment, but cannot hold the active source's rows off screen.
-  let fleetPending = typeof host.agents === 'function'
+  let unionSettled = typeof host.agents !== 'function'
 
   const unionRead =
     typeof host.agents === 'function'
       ? Promise.resolve()
           .then(() => host.agents())
-          .catch(() => null)
-          .then(union => {
-            fleetPending = Boolean(
-              union?.sources?.some(
-                source => source.connectionId !== activeConnectionId && source.reachable && !source.error
-              )
-            )
+          .then(
+            union => {
+              unionSettled = true
 
-            return union as UnionRoster | null
-          })
+              return union as UnionRoster
+            },
+            () => {
+              unionSettled = true
+
+              return null
+            }
+          )
       : null
 
   const local = await readActiveRoster(activeConnectionId, checkOwner)
@@ -1035,7 +1037,7 @@ async function fetchRosterSnapshot(
   // trigger the pane's SOUL.md backfill.
   serverInjectsProtocol = Boolean(local?.bot_mode_protocol)
 
-  if (publish && fleetPending) {
+  if (publish && !unionSettled) {
     const previous = $lastRoster.get().filter(row => !row?.ghost)
 
     const verified = (local.profiles || []).filter(
@@ -1066,8 +1068,7 @@ async function fetchRosterSnapshot(
       const merged = mergeMultiSourceRoster(local, union, activeConnectionId, previous)
       const sources = Array.isArray(union?.sources) ? union.sources : []
       traceRosterSnapshot(local, sources, activeConnectionId, merged?.profiles || [])
-      const annotated = (merged?.profiles || []).map(row => annotateBotSource(row, sources))
-      const profiles = await hydrateRemoteRoster(annotated, checkOwner)
+      const profiles = (merged?.profiles || []).map(row => annotateBotSource(row, sources))
       await reconcileBotMeta(profiles, issuedAt, checkOwner)
 
       return {
@@ -1642,7 +1643,7 @@ export function newBotChat(bot: RosterRow) {
 
   const ownerKey = botWorkspaceOwnerKey(bot)
   setBotsWorkspaceOwner(ownerKey, bot)
-  host.newChat(route, {
+  void host.newChat(route, {
     workspaceMode: 'bots',
     workspaceOwnerKey: ownerKey
   })

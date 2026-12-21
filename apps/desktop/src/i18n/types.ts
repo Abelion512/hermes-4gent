@@ -1097,6 +1097,9 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       autosaveFailed: string
       imported: string
       invalidJson: string
+      importMustBeObject: string
+      importConfirmTitle: string
+      importConfirmBody: string
       toolsetsWipeConfirm: string
       keepAwakeTitle: string
       keepAwakeDesc: string
@@ -2092,6 +2095,7 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
         loadFailed: string
         toggleFailed: (name: string) => string
         restartRequired: string
+        folderIdWarning: (id: string, folder: string) => string
         restartRequiredTip: string
         restartRequiredToast: (name: string) => string
         restartRequiredBanner: (count: number, names: string) => string
@@ -3042,6 +3046,7 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     searchPlaceholder: string
     clearSearch: string
     noMatch: (query: string) => string
+    searchFailed: string
     results: string
     pinned: string
     resizePinned: string
@@ -3053,6 +3058,7 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     review: string
     logs: string
     cronJobs: string
+    workflows: string
     groupAriaGrouped: string
     groupAriaUngrouped: string
     showProjects: string
@@ -3292,15 +3298,6 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     queueSteer: string
     queueDelete: string
     queueLostNote: string
-    workerChecking: string
-    workerPaused: string
-    workerStillPaused: string
-    workerCheckAgain: string
-    workerInspect: string
-    workerLeavePaused: string
-    workerCheckFailed: string
-    workerNoProgress: string
-    workerReadFailed: string
     restoreImageDraft: string
     queueCancelFailed: string
     queueLostDiscard: string
@@ -3597,6 +3594,9 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     changeLogOther: string
     changeLogFallbackLabel: string
     changeLogFallbackItem: string
+    /** Optional: a locale may omit these and the dialog falls back to the English line. */
+    changeLogUnavailable?: string
+    changeLogEmpty?: string
     wait: UpdateWaitCopy
     applyStatus: {
       preparing: string
@@ -3861,7 +3861,22 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
   modelVisibility: {
     title: string
     search: string
-    noAuthenticatedProviders: string
+    noProvidersTitle: string
+    noProvidersDescription: string
+    noMatchesTitle: (query: string) => string
+    noMatchesDescription: string
+    noMatchesHint: string
+    loadingModels: string
+    loadFailed: string
+    refreshFailed: string
+    contextTitle: string
+    priceTitle: string
+    priceInOut: string
+    lastUpdated: (time: string) => string
+    notInCatalog: string
+    refresh: string
+    unavailable: string
+    toggleProvider: (provider: string) => string
     addProvider: string
     addCustomModel: string
     removeCustomModel: string
@@ -4682,7 +4697,6 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     sttCheckFailed: string
     stopFailed: string
     stopRetry: string
-    stopHoldNotStored: string
     regenerateFailed: string
     editFailed: string
     editTurnUnavailable: string
@@ -4814,4 +4828,4 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       toggle: (open: boolean) => string
     }
   }
-}
+        }

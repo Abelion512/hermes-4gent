@@ -32,8 +32,7 @@ def _probe(worker_pid, worker_birth):
 def persist_worker_delegation(store, *, epoch, execution_id, session_id, generation,
                               sequence, operation, payload, worker_pid, worker_birth):
     """Closed ledger sibling of the worker's ``worker.persist`` operations, sharing its receipt stream.
-    *store* is the profile's storage interface handle; returns the receipt, ``{'value': ...}``, or ``{'refused': code}`` for a
-    dispatch refusal recorded as its receipt.
+    *store* is the profile's storage interface handle; returns the receipt, ``{'value': ...}``.
 
     Gateway calls this ONLY after its ordinary worker claim verification. The
     verified process identity is deliberately separate from the operation payload.
@@ -46,9 +45,9 @@ def persist_worker_delegation(store, *, epoch, execution_id, session_id, generat
     sent = WorkerDelegationPayload(payload)
     if name == 'dispatch':
         owner_started_at, refused = _probe(worker_pid, worker_birth)
-        decision = workers.dispatch_delegation(**receipt, dispatch=sent, owner_started_at=owner_started_at,
-                                               probe_refused=refused)
-        return {'refused': decision} if decision else {'value': None}
+        workers.dispatch_delegation(**receipt, dispatch=sent, owner_started_at=owner_started_at,
+                                    probe_refused=refused)
+        return {'value': None}
     if name == 'complete':
         workers.complete_delegation(**receipt, completion=sent)
         return {'value': None}

@@ -1170,8 +1170,7 @@ class GatewayAgent:
             self._refresh_stats()
         if self.tool_progress_callback is not None:
             from agent.display import build_tool_preview
-            self.tool_progress_callback("tool.started", name, build_tool_preview(name, args), args,
-                                        tool_call_id=call_id or None)
+            self.tool_progress_callback("tool.started", name, build_tool_preview(name, args), args)
         # No tool_start_callback: main's snapshots the local FS for inline diffs; the gateway
         # snapshots before its tool writes and ships ``tool.complete.inline_diff`` instead.
 
@@ -1186,8 +1185,7 @@ class GatewayAgent:
             duration = (time.monotonic() - started) if started is not None else 0.0
         if self.tool_progress_callback is not None:
             self.tool_progress_callback("tool.completed", name, None, None, duration=duration,
-                                        is_error=bool(payload.get("is_error")), result=result,
-                                        tool_call_id=call_id or None)
+                                        is_error=bool(payload.get("is_error")), result=result)
         self._usage_stale = True
         from hermes_cli.gateway_tools import mark_dirty
         mark_dirty()  # a terminal/process call may have started or stopped a background process
@@ -1272,6 +1270,7 @@ class GatewayAgent:
         (self._print_fn or print)(text)
 
     def _on_approval(self, payload, stream_callback, starts):
+        from approval.prompt import callback_accepts
         from tools.terminal_tool import _get_approval_callback
         callback = _get_approval_callback()
         choices = list(payload.get("choices") or [])
@@ -1280,7 +1279,9 @@ class GatewayAgent:
             try:
                 choice = callback(payload.get("command") or "", payload.get("description") or "",
                                   allow_permanent="always" in choices, allow_session="session" in choices,
-                                  smart_denied=False)
+                                  smart_denied=False,
+                                  **({"why": payload["why"]}
+                                     if payload.get("why") and callback_accepts(callback, "why") else {}))
             except TypeError:
                 choice = callback(payload.get("command") or "", payload.get("description") or "")
         if choice not in choices:
@@ -1620,7 +1621,7 @@ def _rate_limit_state(data):
         return None
     from agent.rate_limit_tracker import RateLimitBucket, RateLimitState
     buckets = {name: RateLimitBucket(**{k: v for k, v in (data.get(name) or {}).items()
-                                        if k in {"limit", "remaining", "reset_seconds", "captured_at"}})
+                                        if k in {"limit", "remaining", "remaining_present", "reset_seconds", "captured_at"}})
                for name in ("requests_min", "requests_hour", "tokens_min", "tokens_hour")}
     return RateLimitState(**buckets, captured_at=float(data.get("captured_at") or 0.0),
                           provider=str(data.get("provider") or ""))

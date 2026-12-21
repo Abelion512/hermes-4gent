@@ -67,6 +67,7 @@ from tools.mcp.models import (
     mcp_server_enabled,
 )
 from tools.mcp.schema import mcp_prefixed_tool_name
+from utils.urls import base_url_hostname
 from tools.mcp.transport import (
     _MCP_CONTENT_TYPES,
     _StderrTee,
@@ -679,8 +680,8 @@ class MCPServerTask:
         logger.info(
             "MCP server '%s': definition changed in config.yaml (%s -> %s); rebuilding with the new one",
             self.name,
-            config.get("url"),
-            fresh.get("url"),
+            base_url_hostname(str(config.get("url") or "")),
+            base_url_hostname(str(fresh.get("url") or "")),
         )
         self._config = fresh
         self._auth_type = (fresh.get("auth") or "").lower().strip()
@@ -747,7 +748,7 @@ class MCPServerTask:
             self.session = None
             return await self._wait_for_reconnect_or_shutdown() != "shutdown"
         logger.debug("MCP server '%s': reconnecting (OAuth recovery or manual refresh)", self.name)
-        if self._teardown_race and not self._session_proven:
+        if self._teardown_race:
             logger.info(
                 "MCP server '%s': reconnect after teardown race (in-flight calls were failed); "
                 "not charging the rapid-drop budget",
@@ -989,26 +990,32 @@ class MCPServerTask:
         self._advance_generation()
         self._shutdown_event.set()
         self._reconnect_event.set()
-        if self._task and not self._task.done():
-            try:
-                await asyncio.wait_for(self._task, timeout=10)
-            except TimeoutError:
-                logger.warning("MCP server '%s' shutdown timed out, cancelling task", self.name)
-                self._task.cancel()
+        _cancelled = False
+        try:
+            if self._task and not self._task.done():
                 try:
-                    await self._task
-                except asyncio.CancelledError:
-                    pass
-        if self._pending_refresh_tasks:
-            for task in list(self._pending_refresh_tasks):
-                task.cancel()
-            await asyncio.gather(*self._pending_refresh_tasks, return_exceptions=True)
-            self._pending_refresh_tasks.clear()
-        self._parked_tool_names.clear()
-        self._adopter_tool_names.clear()
-        self._deregister_tools()
-        self.session = None
-        self._ready.clear()
+                    await asyncio.wait_for(self._task, timeout=10)
+                except TimeoutError:
+                    logger.warning("MCP server '%s' shutdown timed out, cancelling task", self.name)
+                    self._task.cancel()
+                    try:
+                        await self._task
+                    except asyncio.CancelledError:  # NOSONAR
+                        _cancelled = True
+                        raise
+        finally:
+            if self._pending_refresh_tasks:
+                for task in list(self._pending_refresh_tasks):
+                    task.cancel()
+                await asyncio.gather(*self._pending_refresh_tasks, return_exceptions=True)
+                self._pending_refresh_tasks.clear()
+            self._parked_tool_names.clear()
+            self._adopter_tool_names.clear()
+            self._deregister_tools()
+            self.session = None
+            self._ready.clear()
+        if _cancelled:
+            raise asyncio.CancelledError
 
     def _deregister_tools(self) -> None:
         for tool_name in list(getattr(self, "_registered_tool_names", [])):
@@ -1286,7 +1293,7 @@ class MCPServerTask:
         self._resolved_identity = _registration._identity_digest(inputs)
         self._sends_header_credentials = bool(configured_header_names)
         url, headers = inputs
-        logger.debug("MCP server '%s': connecting to %s", self.name, url)
+        logger.debug("MCP server '%s': connecting to %s", self.name, base_url_hostname(url))
         self._http_rejection = {}
         mode = str(config.get("protocol", "auto")).lower().strip()
         if mode in ("legacy", "handshake") and not any(key.lower() == "mcp-protocol-version" for key in headers):
@@ -1391,7 +1398,7 @@ async def _preflight_stdio_command(server_name: str, command: str, args: list) -
         # A sealed Windows payload's own npx cannot start its node through cmd.exe.
         packaged = await asyncio.to_thread(_packaged_npx_entry, command, args)
         if packaged:
-            logger.debug("MCP server '%s': running %s on the packaged node", server_name, packaged[1][0])
+            logger.debug("MCP server '%s': running on the packaged node", server_name)
             return packaged
         cached = _npx_cached_bin(args)
         if cached:

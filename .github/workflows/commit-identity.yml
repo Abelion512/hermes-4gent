@@ -1,0 +1,204 @@
+name: Commit identity
+
+# AGENTS.md says which four accounts may author a commit ("Commit identity"). A paragraph is not
+# a gate: an agent commits with whatever its git config says, and the wrong history lands quietly.
+# This job reads the pull request's commits from the API and fails when an author or a committer
+# is outside the four accounts, naming the commit, both identities and which one is wrong.
+#
+# Allowed: Abelion512 <agen.salva@gmail.com>, belbelion <chrysler2530@gmail.com>,
+# abeliondev <ihsanuddin20250200128@sibermu.ac.id>, Ch4oyue <ihsanuddin151@sma.belajar.id>.
+# Two things pass besides the four accounts. GitHub's own web-flow committer
+# (GitHub <noreply@github.com>), because that is what the web editor and the merge button sign a
+# commit with, not an identity an author picks. And the three dependency bots below, named one by
+# one, because their commits are not an agent choosing an identity and a dependabot PR has to stay
+# mergeable: never a "*[bot]" pattern, which would be a hole.
+#
+# A reconcile or sync pull request carries upstream's commits, so it passes when the commits outside
+# the four are upstream's own: upstream's refs contain them, either upstream's main or the same-named
+# upstream branch. The title and the branch name never decide it: "fix: sync button" is not a
+# reconcile. Neither does a merge commit's second parent, which is a commit on this pull request, so
+# comparing it against itself would pass it as upstream's. The commit endpoints cannot decide it
+# either: the fork network answers 200 for a commit that only exists in this fork.
+#
+# No checkout, no build, no test run: a handful of API reads on a stock runner, about ten seconds.
+
+on:
+  pull_request:
+    # No `edited`: the title no longer decides anything, so renaming a pull request changes no verdict.
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: commit-identity-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  identity:
+    name: Commit author and committer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Check every commit's author and committer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_API_URL: ${{ github.api_url }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          UPSTREAM: NousResearch/hermes-agent
+        run: |
+          set -euo pipefail
+
+          api() { curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$@"; }
+          # A rate limit or a transient 5xx on the commit listing must not decide the verdict. Retry it, then
+          # fail closed: the same treatment the other API calls in this script already get.
+          api_retry() { local n=0; until api "$@"; do n=$((n + 1)); [ "$n" -ge 3 ] && return 1; sleep $((n * 2)); done; }
+          summary() { { echo "### Commit identity"; echo; echo "$1"; echo; } >>"${GITHUB_STEP_SUMMARY:-/dev/null}"; }
+
+          allowed='{"agen.salva@gmail.com":"Abelion512","chrysler2530@gmail.com":"belbelion","ihsanuddin20250200128@sibermu.ac.id":"abeliondev","ihsanuddin151@sma.belajar.id":"Ch4oyue"}'
+          # Bot identities, named one by one with the exact noreply address of that account: a dependency bot's
+          # commit is not an agent choosing an identity, and a dependabot PR has to stay mergeable. Never a
+          # "*[bot]" pattern, and never a bare "@users.noreply.github.com" suffix either: any GitHub account can
+          # set user.name to a bot's and pass its own noreply address. The id in each address is the account's
+          # own (GET /users/<login>), so the pair cannot be worn by anyone else.
+          bots='{"dependabot[bot]":"49699333+dependabot[bot]@users.noreply.github.com","github-actions[bot]":"41898282+github-actions[bot]@users.noreply.github.com","renovate[bot]":"29139614+renovate[bot]@users.noreply.github.com"}'
+
+          # 1. Every commit on the pull request, through the API. No checkout: this reads the PR, not the tree.
+          commits='[]'
+          page=1
+          while :; do
+            batch=$(api_retry "$GITHUB_API_URL/repos/$REPO/pulls/$PR/commits?per_page=100&page=$page")
+            commits=$(printf '%s\n%s\n' "$commits" "$batch" | jq -cs 'add')
+            [ "$(jq 'length' <<<"$batch")" -lt 100 ] && break
+            page=$((page + 1))
+            if [ "$page" -gt 10 ]; then
+              echo "::error::more than 1000 commits on this pull request; refusing to pass a pull request this check cannot fully read"
+              exit 1
+            fi
+          done
+          total=$(jq 'length' <<<"$commits")
+
+          # 2. An author or committer outside the four accounts. The web-flow committer is GitHub's own
+          #    signature on a commit made through the web editor or the merge button, not a chosen identity.
+          violations=$(jq -r --argjson allowed "$allowed" --argjson bots "$bots" '
+            .[] as $c
+            | [{field: "author", who: $c.commit.author}, {field: "committer", who: $c.commit.committer}][]
+            | . as $x
+            | (($x.who.email // "") | ascii_downcase) as $email
+            | (($x.who.name // "") | ascii_downcase) as $name
+            | if $x.field == "committer" and $email == "noreply@github.com" and $name == "github" then empty
+              elif ($bots[$name] // "") == $email then empty
+              elif ($allowed | has($email) | not) then
+                [$c.sha, $x.field, $x.who.name, $x.who.email, "not one of the four allowed accounts"] | @tsv
+              elif ($allowed[$email] | ascii_downcase) != $name then
+                [$c.sha, $x.field, $x.who.name, $x.who.email,
+                 "name does not match the account that owns this email (\($allowed[$email]))"] | @tsv
+              else empty end
+          ' <<<"$commits")
+
+          # Green: drop the comment a previous run left, so a fixed pull request does not keep a red note.
+          clear_comment() {
+            local id
+            id=$(api "$GITHUB_API_URL/repos/$REPO/issues/$PR/comments?per_page=100" \
+              | jq -r '[.[] | select(.body | startswith("<!-- commit-identity-check -->"))][0].id // empty')
+            if [ -n "$id" ]; then api -X DELETE "$GITHUB_API_URL/repos/$REPO/issues/comments/$id" >/dev/null; fi
+          }
+
+          if [ -z "$violations" ]; then
+            echo "All $total commit(s) carry one of the four allowed identities."
+            summary "All $total commit(s) carry one of the four allowed identities."
+            clear_comment
+            exit 0
+          fi
+
+          # 3. A reconcile or sync pull request carries upstream's commits: recognised only by those
+          #    commits being upstream's own, never by what the pull request calls itself.
+          offending=$(cut -f1 <<<"$violations" | sort -u)
+          local_only=0
+          cmpfile=$(mktemp)
+
+          # The head of the same-named branch in upstream, when there is one: a pull request that compares an
+          # upstream branch carries upstream's commits from that branch, not only from upstream's main.
+          upstream_head=""
+          if [ -n "${BRANCH:-}" ]; then
+            code=$(curl -sS -o "$cmpfile" -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" \
+              -H 'Accept: application/vnd.github+json' "$GITHUB_API_URL/repos/$UPSTREAM/branches/$BRANCH" || true)
+            if [ "$code" = "200" ]; then upstream_head=$(jq -r '.commit.sha // empty' "$cmpfile" 2>/dev/null || true); fi
+          fi
+
+          # Upstream refs this pull request can legitimately carry commits from: upstream's main and the
+          # same-named upstream branch. A merge commit's second parent is deliberately not one of them: it is
+          # a commit on this pull request, and comparing it against itself reports "identical".
+          refs="main"
+          [ -n "$upstream_head" ] && refs="$refs $upstream_head"
+
+          # Every offending commit is checked against upstream's refs. Nothing about the pull request's own
+          # name skips this: a title or a branch that merely says "sync" is not evidence that its commits are
+          # upstream's, and a commit is upstream's only when upstream's refs contain it.
+          carried=0
+          while read -r sha; do
+            [ -z "$sha" ] && continue
+            in_upstream=0
+            for ref in $refs; do
+              code=$(curl -sS -o "$cmpfile" -w '%{http_code}' -H "Authorization: Bearer $GH_TOKEN" \
+                -H 'Accept: application/vnd.github+json' "$GITHUB_API_URL/repos/$UPSTREAM/compare/$sha...$ref" || true)
+              status=$(jq -r '.status // empty' "$cmpfile" 2>/dev/null || true)
+              if [ "$code" = "200" ] && { [ "$status" = "ahead" ] || [ "$status" = "identical" ]; }; then
+                in_upstream=1
+                break
+              fi
+            done
+            if [ "$in_upstream" = 1 ]; then carried=$((carried + 1)); else local_only=$((local_only + 1)); fi
+          done <<<"$offending"
+
+          if [ "$local_only" -eq 0 ]; then
+            authors=$(cut -f3 <<<"$violations" | sort -u | paste -sd', ' -)
+            echo "Upstream commits: $carried commit(s) outside the four accounts, all upstream's own. Upstream authors: $authors"
+            summary "Upstream commits: $carried commit(s) outside the four accounts, all upstream's own. Upstream authors: $authors"
+            clear_comment
+            exit 0
+          fi
+
+          fields=$(grep -c . <<<"$violations")
+          rows=$(while IFS=$'\t' read -r sha field name email reason; do
+            printf '| `%s` | %s | %s <%s> | %s |\n' "${sha:0:12}" "$field" "$name" "$email" "$reason"
+          done < <(head -20 <<<"$violations"))
+          if [ "$fields" -gt 20 ]; then
+            rows="$rows
+          | … | | | $((fields - 20)) more in the job log |"
+          fi
+          list=$(awk '{print "`" substr($0,1,12) "`"}' <<<"$offending" | paste -sd' ' -)
+          body=$(printf '%s\n' \
+            '<!-- commit-identity-check -->' \
+            '**Commit identity check failed**' \
+            '' \
+            "$fields commit field(s) on this branch are outside the four allowed accounts." \
+            '' \
+            '| commit | field | identity | what is wrong |' \
+            '|---|---|---|---|' \
+            "$rows" \
+            '' \
+            'Allowed: `Abelion512 <agen.salva@gmail.com>`, `belbelion <chrysler2530@gmail.com>`, `abeliondev <ihsanuddin20250200128@sibermu.ac.id>`, `Ch4oyue <ihsanuddin151@sma.belajar.id>`.' \
+            '' \
+            "Rewrite the identity of $list (\`git commit --amend --author=...\` or \`git rebase\`) and push again. A commit upstream's own refs contain passes without a rewrite; a title or branch name that says \"sync\" does not make it upstream's.")
+
+          id=$(api "$GITHUB_API_URL/repos/$REPO/issues/$PR/comments?per_page=100" \
+            | jq -r '[.[] | select(.body | startswith("<!-- commit-identity-check -->"))][0].id // empty')
+          bodyfile=$(mktemp)
+          printf '%s' "$body" >"$bodyfile"
+          payload=$(jq -n --rawfile b "$bodyfile" '{body: $b}')
+          if [ -n "$id" ]; then
+            api -X PATCH "$GITHUB_API_URL/repos/$REPO/issues/comments/$id" -d "$payload" >/dev/null
+          else
+            api -X POST "$GITHUB_API_URL/repos/$REPO/issues/$PR/comments" -d "$payload" >/dev/null
+          fi
+
+          echo "::error::$local_only commit(s) outside the four allowed accounts."
+          printf '%s\n' "$violations"
+          summary "$fields commit field(s) outside the four allowed accounts: $(cut -f3,4 <<<"$violations" | sort -u | paste -sd'; ' -)"
+          exit 1

@@ -26,7 +26,6 @@ import {
   type UserDeviceAnswer,
   type UserDeviceAuthorizeAnswer,
   type UserDeviceMode,
-  type UserDeviceSetting,
   withAgentUserDeviceMode,
   withoutUserDeviceMachine
 } from '../../../shared/src/user-device'
@@ -60,7 +59,7 @@ interface Grant {
 
 export interface UserDeviceAuthorityDeps {
   deviceId: string
-  /** The agents the user answered for, by userDeviceAgentKey (any other has not been asked). */
+  /** Agents whose mode is not the default, by userDeviceAgentKey. */
   agents: Record<string, UserDeviceMode>
   /** The shell `exec` spawns; null when none is installed. */
   shell: () => null | string
@@ -93,7 +92,7 @@ export class UserDeviceAuthority {
     return { ...this.agentModes }
   }
 
-  modeFor(agent: UserDeviceAgent): UserDeviceSetting {
+  modeFor(agent: UserDeviceAgent): UserDeviceMode {
     return agentUserDeviceMode({ agents: this.agentModes }, agent)
   }
 
@@ -162,27 +161,14 @@ export class UserDeviceAuthority {
     return deviceId !== this.deps.deviceId
   }
 
-  /**
-   * Off: denied. On: a session grant now; the backend's command approvals still gate each command. Not asked
-   * yet: a grant only when the user just allowed it (*consented*: the renderer's first-use card), else denied.
-   */
-  authorize(
-    params: DeviceAuthorizeRequestParams,
-    agent: UserDeviceAgent,
-    consented = false
-  ): UserDeviceAuthorizeAnswer {
+  /** Off: denied. On: a session grant now; the backend's command approvals still gate each command. */
+  authorize(params: DeviceAuthorizeRequestParams, agent: UserDeviceAgent): UserDeviceAuthorizeAnswer {
     if (this.foreign(params.device_id)) {
       return notThis()
     }
 
-    const mode = this.modeFor(agent)
-
-    if (mode === 'off') {
+    if (this.modeFor(agent) === 'off') {
       return { ok: true, result: { denied: true, reason: 'off' } }
-    }
-
-    if (mode === 'unset' && !consented) {
-      return { ok: true, result: { denied: true, reason: 'not allowed yet' } }
     }
 
     return { ok: true, result: this.mint(agent, params.session_id) }
@@ -227,7 +213,6 @@ export class UserDeviceAuthority {
       return notThis()
     }
 
-    // Not asked yet runs only on a grant minted on the user's Allow (an agent the backend did not name).
     if (this.modeFor(agent) === 'off') {
       return refuse(TURNED_OFF)
     }

@@ -1,5 +1,7 @@
 """Tests for video attachment context notes in gateway turns."""
 
+from unittest.mock import patch
+
 import pytest
 
 from gateway.config import GatewayConfig, Platform
@@ -17,10 +19,9 @@ def _make_runner() -> GatewayRunner:
 
 
 @pytest.mark.asyncio
-async def test_video_attachment_adds_path_note_not_document_note(monkeypatch):
+async def test_video_attachment_adds_path_note_not_document_note():
     from gateway.run import _build_media_placeholder
 
-    monkeypatch.setenv('TERMINAL_ENV', 'local')
     runner = _make_runner()
     source = SessionSource(platform=Platform.SLACK, chat_id="D123", chat_type="dm")
     event = MessageEvent(
@@ -31,8 +32,16 @@ async def test_video_attachment_adds_path_note_not_document_note(monkeypatch):
         media_types=["video/mp4"],
     )
 
-    result = await runner._prepare_inbound_message_text(event=event, source=source, history=[])
+    with patch(
+        "terminal_backends.credential_files.to_agent_visible_cache_path",
+        side_effect=lambda path: path,
+    ):
+        result = await runner._prepare_inbound_message_text(
+            event=event,
+            source=source,
+            history=[],
+        )
 
-    assert result and "/tmp/video_clip.mp4" in result
+    assert "/tmp/video_clip.mp4" in result
     assert "The user sent a document" not in result
     assert "/tmp/video_clip.mp4" in _build_media_placeholder(event)

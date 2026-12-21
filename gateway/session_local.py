@@ -342,15 +342,14 @@ def stage_local_session(authority, actor, params, *, trusted_policy=None, truste
     elif any(params.get(name) is True for name in BYPASS_FIELDS):
         policy = _bypass_policy(params, private_secrets=private_secrets, client_local=client_local)
     else:
-        from gateway.session_local_route import entry_default_model, resolve_launch_route, trial_pick_provider
+        from gateway.session_local_route import entry_default_model, resolve_launch_route
         raw_model, sent = params.get('model'), params
         with profile_env_scope():  # an alias's ``key_env`` / ``${VAR}`` key reads the same .env
             config = load_profile_config()
             params = resolve_launch_route(params, config)
-            inferred = trial_pick_provider(params, config) if params is sent else None
         # A client's session.create is the one caller whose named folder may select the coding posture.
         policy = build_policy(params, config, private_secrets=private_secrets, workspace_posture=True,
-                              client_local=client_local, inferred_provider=inferred)
+                              client_local=client_local)
         if params is not sent:  # resolved, even to a model of the alias's own name
             # Owner-stamped provenance (not create fields): a remote client cannot re-resolve the typed
             # `-m` alias against its own home, so resume and an exact retry compare a repeat against the
@@ -453,20 +452,16 @@ def publish_local_policy(authority, session_id, *, evict=True):
 
 def _lazy_model(authority, policy):
     """The model a not-yet-built session will run: with no provider pinned, the free tier's agent
-    build pins ``nous/welcome`` even for a bare launch model (``pin_model_for_route``)."""
-    if policy is None:
-        return None
-    from hermes_cli.runtime_provider import nous_welcome_selected, uses_local_endpoint
-    config, model = policy.effective(authority, secrets=False)
-    route = config.get('model') or {}
-    provider = str(route.get('provider') or '').strip().lower()
-    if json.loads(policy.request_json).get('base_url') or uses_local_endpoint(route) or provider not in {'', 'auto', 'nous'}:
+    build pins ``nous/welcome`` (``pin_model_for_route``), so the configured default is not it."""
+    import json
+    model = policy.current_model(authority) if policy else None
+    if (policy is None or json.loads(policy.request_json).get('model')
+            or str(policy.provider or '').strip().lower() not in {'', 'auto'}):
         return model
     from gateway.session_authorities import owner_scope
-    from hermes_cli.anon_auth import GUEST_MODEL
+    from hermes_cli.anon_auth import GUEST_MODEL, free_tier_route
     with owner_scope(authority):
-        welcome = nous_welcome_selected(model, auto=provider != 'nous')
-        return GUEST_MODEL if welcome else model
+        return GUEST_MODEL if free_tier_route() else model
 
 
 def _resolved_provider_identity(provider, requested_provider, base_url, model, *, config=None):
@@ -664,13 +659,7 @@ def local_session_info(authority, ref):
             info['client'] = client
         from agent.session_client_env import NOT_LOCAL_WARNING
         # Session-start notices main's TUI already renders as ``config_warning``.
-        notices = [project_plugins_warning(policy), NOT_LOCAL_WARNING if policy.client_env_remote else None]
-        from hermes_cli.anon_auth import GUEST_MODEL
-        requested = info['launch_request'].get('model')
-        if info['lazy'] and info['model'] == GUEST_MODEL and requested and requested != GUEST_MODEL:
-            from agent.i18n import t
-            info['provider'] = 'nous'
-            notices.append(t('cli.startup.switching_to_fallback', reason=requested, provider='nous', model=GUEST_MODEL))
+        notices = (project_plugins_warning(policy), NOT_LOCAL_WARNING if policy.client_env_remote else None)
         if warning := ' '.join(filter(None, notices)):
             info['config_warning'] = warning
     info.update(_classic_cli_fields(authority, ref, live, agent, policy))

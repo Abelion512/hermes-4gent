@@ -701,7 +701,7 @@ export const esOverrides = {
       'composer.reasoningDown': 'Bajar nivel de razonamiento',
       'view.toggleSidebar': 'Alternar barra lateral de sesiones',
       'view.cycleSidebarGrouping': 'Cambiar la agrupación de sesiones',
-      'view.toggleRightSidebar': 'Alternar barra lateral derecha',
+      'view.toggleRightSidebar': 'Alternar explorador de archivos',
       'view.toggleReview': 'Alternar panel de revisión',
       'view.toggleStatusbar': 'Alternar barra de estado',
       'view.toggleTabStrip': 'Mostrar u ocultar pestañas',
@@ -1048,7 +1048,7 @@ export const esOverrides = {
         lockedDesc:
           'Detectado. El agente te pedirá desbloquearlo cuando necesite un inicio de sesión, o puedes desbloquearlo ahora.',
         unlockedDesc:
-          'Permanece desbloqueado hasta que selecciones Bloquear o Hermes deje de ejecutarse. Así, las tareas programadas y los chats conservan el acceso. Las sesiones interactivas de 1Password pueden caducar antes.',
+          'Desbloqueado para esta sesión. Se bloquea automáticamente tras 30 minutos de inactividad o al cerrar Hermes.',
         statusLocked: 'Bloqueado',
         statusNotDetected: 'No detectado',
         statusOff: 'Desactivado',
@@ -1715,6 +1715,10 @@ export const esOverrides = {
       autosaveFailed: 'Falló el autoguardado',
       imported: 'Configuración importada',
       invalidJson: 'JSON de configuración no válido',
+      importMustBeObject: 'El archivo de configuración debe ser un objeto JSON',
+      importConfirmTitle: '¿Importar esta configuración?',
+      importConfirmBody:
+        'Las claves importadas se aplican sobre la configuración guardada de este perfil. Los campos que no aparecen en el archivo se dejan intactos.',
       toolsetsWipeConfirm:
         '¿Quitar todos los conjuntos de herramientas activados? Esto desactiva la memoria, el terminal, la búsqueda web, la delegación y la mayoría de las demás herramientas hasta que los vuelvas a activar.',
       keepAwakeTitle: 'Mantener el equipo activo',
@@ -2752,6 +2756,8 @@ export const esOverrides = {
       loadFailed: 'No se pudieron cargar los plugins del agente',
       toggleFailed: (name: string) => `No se pudo cambiar ${name}`,
       restartRequired: 'Reinicio necesario',
+      folderIdWarning: (id: string, folder: string) =>
+        `La carpeta «${folder}» exporta el ID «${id}». La activación se guarda por carpeta.`,
       restartRequiredTip: 'Reinicia Hermes para que este plugin surta efecto.',
       restartRequiredToast: (name: string) => `${name} está activado. Reinicia Hermes para que surta efecto.`,
       restartRequiredBanner: (count: number, names: string) =>
@@ -3981,6 +3987,7 @@ export const esOverrides = {
     searchPlaceholder: 'Buscar sesiones…',
     clearSearch: 'Limpiar búsqueda',
     noMatch: query => `Ninguna sesión coincide con “${query}”.`,
+    searchFailed: 'La búsqueda no está disponible ahora. Inténtalo de nuevo en un momento.',
     results: 'Resultados',
     pinned: 'Fijadas',
     resizePinned: 'Redimensionar Fijadas (doble clic para restablecer)',
@@ -3992,6 +3999,7 @@ export const esOverrides = {
     review: 'Revisión',
     logs: 'Registros',
     cronJobs: 'Tareas cron',
+    workflows: 'Flujos de trabajo',
     groupAriaGrouped: 'Mostrar sesiones como una sola lista',
     groupAriaUngrouped: 'Agrupar sesiones por espacio de trabajo',
     showProjects: 'Mostrar proyectos',
@@ -4319,15 +4327,6 @@ export const esOverrides = {
     queueResume: 'Reanudar',
     queueResumeTip: 'La cola se pausó al detener; reanuda el envío de los turnos en cola',
     queueLostNote: 'Turno perdido durante el reinicio',
-    workerChecking: 'Comprobando la ejecución anterior',
-    workerPaused: 'Chat en pausa. Es posible que la ejecución anterior siga en curso.',
-    workerStillPaused: 'Sigue en pausa. Es posible que la ejecución anterior siga en curso.',
-    workerCheckAgain: 'Volver a comprobar',
-    workerInspect: 'Ver progreso',
-    workerLeavePaused: 'Mantener en pausa',
-    workerCheckFailed: 'No se pudo comprobar la ejecución anterior. Este chat sigue en pausa.',
-    workerNoProgress: 'Aún no hay progreso guardado.',
-    workerReadFailed: 'No se pudo leer el progreso guardado.',
     restoreImageDraft: 'Restaurar borrador con imagen',
     queueCancelFailed: 'No se pudo quitar el turno en cola',
     queueLostDiscard: 'Descartar',
@@ -4931,7 +4930,6 @@ export const esOverrides = {
   modelVisibility: {
     title: 'Modelos',
     search: 'Buscar modelos',
-    noAuthenticatedProviders: 'No hay proveedores autenticados.',
     addProvider: 'Añadir proveedor…',
     addCustomModel: 'Añadir modelo personalizado',
     removeCustomModel: 'Quitar modelo personalizado',
@@ -5199,6 +5197,7 @@ export const esOverrides = {
     terminalGatewayUnresolvedBody: 'Desktop no pudo cargar sus gateways guardados, así que esta terminal aún no puede abrirse. Se abrirá en cuanto se carguen.',
     terminalDisconnectedBody:
       'Terminal desconectada. Pulsa Intro para iniciar una nueva shell; el historial se conserva.',
+    terminalExitedBody: (status: string) => `La shell terminó (${status}). Pulsa Intro para iniciar una nueva shell; el historial se conserva.`,
     addToChat: 'Añadir al chat'
   },
   preview: {
@@ -5971,7 +5970,6 @@ export const esOverrides = {
     sttCheckFailed: 'No se pudo comprobar si voz a texto está activado para este agente. Inténtalo de nuevo.',
     stopFailed: 'No se pudo detener',
     stopRetry: 'Reintentar',
-    stopHoldNotStored: 'Detenido, pero no se pudo guardar la pausa de la cola: reiniciar Hermes ejecutaría los mensajes en cola.',
     regenerateFailed: 'No se pudo regenerar',
     editFailed: 'No se pudo editar',
     editTurnUnavailable: 'Este turno ya no está en el historial del servidor (puede haber sido comprimido).',

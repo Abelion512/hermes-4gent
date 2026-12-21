@@ -46,20 +46,13 @@ function shellName(state: UserDeviceState): string {
 /** What this computer offers: OS + shell, the Git Bash fix when Windows has none, computer use.
  *  The redesign sets the environment line (OS, shell, computer use) in mono under the description,
  *  on the card's own footer line; classic keeps its caption text. */
-function UserDeviceStatus({ notAsked, state }: { notAsked: boolean; state: UserDeviceState }) {
+function UserDeviceStatus({ state }: { state: UserDeviceState }) {
   const { t } = useI18n()
   const copy = t.settings.gateway.userDevice
   const redesign = usePortalShell()
   const { descriptor } = state
   const missingShell = !descriptor.shell_available
   const shell = missingShell ? '—' : shellName(state)
-  const asked = (className: string) =>
-    notAsked && (
-      <p className={className} data-slot="user-device-not-asked">
-        {copy.notAsked}
-      </p>
-    )
-
   const warning = missingShell && (
     <p className="m-0 flex items-start gap-1.5 text-warning" data-slot="user-device-warning" role="alert">
       <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
@@ -75,7 +68,6 @@ function UserDeviceStatus({ notAsked, state }: { notAsked: boolean; state: UserD
           {' · '}
           {descriptor.computer_use ? copy.computerUseOn : copy.computerUseOff}
         </p>
-        {asked('m-0 text-[length:var(--portal-type-ui-size)] text-(--portal-text-tertiary)')}
         {warning}
       </div>
     )
@@ -88,7 +80,6 @@ function UserDeviceStatus({ notAsked, state }: { notAsked: boolean; state: UserD
         {' · '}
         {descriptor.computer_use ? copy.computerUseOn : copy.computerUseOff}
       </p>
-      {asked('m-0 text-(--ui-text-secondary)')}
       {warning}
     </div>
   )
@@ -119,12 +110,8 @@ export function useAgentUserDevice(owner: AgentRouteOwner) {
     return null
   }
 
-  const mode = agentUserDeviceMode(state, agent)
-
   return {
-    /** Not answered yet: reads Off (nothing runs here), and the agent's first reach asks. */
-    notAsked: mode === 'unset' && agent.profile !== null,
-    on: mode === 'on',
+    on: agentUserDeviceMode(state, agent) === 'on',
     pending: agent.profile === null,
     setOn: (on: boolean) =>
       void setUserDeviceMode(agent, on ? 'on' : 'off').catch(error => notifyError(error, copy.failed)),
@@ -153,8 +140,8 @@ export function UserDeviceSwitch({
 
 /**
  * Agent settings ▸ Safety ▸ This computer: whether THIS agent, running on another machine (remote, SSH,
- * Hermes Cloud), may act on this computer. Each agent has its own setting; one nobody answered for reads Off
- * and is asked on its first reach; once On, its commands go through the agent's own command approvals. Electron only, and only for an
+ * Hermes Cloud), may act on this computer. Each agent has its own setting; one nobody set is On, and its
+ * commands go through the agent's own command approvals like any other. Electron only, and only for an
  * agent on another machine: one on this computer already acts here, and the Webapp has no bridge.
  */
 export function AgentUserDeviceSetting({ owner }: { owner: AgentRouteOwner }) {
@@ -172,7 +159,7 @@ export function AgentUserDeviceSetting({ owner }: { owner: AgentRouteOwner }) {
       <SettingsCard>
         <ListRow
           action={<UserDeviceSwitch device={device} label={copy.title} />}
-          below={<UserDeviceStatus notAsked={device.notAsked} state={device.state} />}
+          below={<UserDeviceStatus state={device.state} />}
           description={copy.description}
           title={copy.title}
           wide={redesign}

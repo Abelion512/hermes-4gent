@@ -535,7 +535,7 @@ function ThisComputerRow({ owner }: { owner: AgentRouteOwner }) {
   return device ? (
     <OverviewRow
       control={<UserDeviceSwitch device={device} label={copy.section} />}
-      description={device.notAsked ? copy.notAsked : copy.overviewDescription}
+      description={copy.overviewDescription}
       title={copy.section}
     />
   ) : null

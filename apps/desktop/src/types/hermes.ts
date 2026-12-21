@@ -961,6 +961,7 @@ export interface SessionResumeResult {
     description?: string
     request_id?: string
     smart_denied?: boolean
+    why?: string
   }
   // Server→client requests still unanswered for this session (clarify, sudo,
   // vault prompts, …). The shared channel re-delivers them to the request
@@ -1788,6 +1789,13 @@ export interface BackendUpdateCheckResponse {
   update_command: string | null
   message: string | null
   commits?: BackendUpdateCommit[]
+  /** Why `behind` is -1 when the backend could not count: `compare-failed` (the GitHub compare
+   *  request failed) or `repository-unresolved`. Absent when the count is known. */
+  behindReason?: 'compare-failed' | 'repository-unresolved'
+  /** When the newest read of the list failed; the rows above are the last ones it could read. */
+  listFailedAt?: number
+  /** When the rows above were read. */
+  listReadAt?: number
 }
 
 export interface AuxiliaryTaskAssignment {

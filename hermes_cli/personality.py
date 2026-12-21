@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import Any, Dict, Optional, Tuple
 
 #: Names that mean "no personality overlay".
@@ -129,13 +130,17 @@ def persist_personality(value: Any) -> bool:
     ``agent.system_prompt``. Returns True on success."""
     name = normalize_personality_name(value)
     try:
-        from hermes_constants import get_hermes_home, mkdir_under_hermes_home
-        from hermes_cli.config_backend import finish_interactive_config_save, write_config_key
+        from hermes_constants import get_hermes_home
+        from hermes_cli.config_backend import write_config_key
 
         config_path = get_hermes_home() / "config.yaml"
+        from hermes_constants import mkdir_under_hermes_home
         mkdir_under_hermes_home(config_path.parent)
         write_config_key(config_path, "display.personality", name)
-        finish_interactive_config_save(config_path)
+        try:
+            os.chmod(config_path, 0o600)
+        except (OSError, NotImplementedError):
+            pass
         return True
     except Exception:
         return False

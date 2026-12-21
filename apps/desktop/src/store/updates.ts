@@ -3,7 +3,6 @@
  * surfaces it as an ambient pill, and orchestrates the apply flow.
  */
 
-import { updateDebt } from '@hermes/shared'
 import { atom } from 'nanostores'
 
 import { CANONICAL_GATEWAY_PROTOCOL } from '@/api/canonical-protocol'
@@ -21,6 +20,9 @@ import type {
 } from '@/global'
 import { checkHermesUpdate, getActionStatus, setHermesUpdateChannel, updateHermes } from '@/hermes'
 import { translateNow } from '@/i18n'
+import { errorMessageText } from '@/lib/error-page-text'
+import { keepLastGoodList } from '@/lib/keep-last-changelog'
+import { isBrowserHostedDesktop } from '@/lib/platform'
 import { persistString, storedString } from '@/lib/storage'
 import {
   $backendUpdateWait,
@@ -31,6 +33,7 @@ import {
   bumpBackendWaitCancelGeneration,
   clearBackendCancelPendingExit,
   clearBackendUpdatePreflight,
+  connectionKey,
   hasObservedBackendCancel,
   ingestBackendWaitStatus,
   invalidateBackendInstallIntent,
@@ -56,7 +59,29 @@ import { $connection } from '@/store/session'
 import { createUpdateCheckLane, mapBackendCheck } from '@/store/updates-backend-check'
 import type { SourceUpdateChannel } from '@/store/updates-channel'
 import { runEverythingFanOut } from '@/store/updates-everything-fanout'
-import type { BackendUpdateCheckResponse, UpdateReceiptSummary } from '@/types/hermes'
+import {
+  buildIsCurrent,
+  completedAfterRestart,
+  explicitOwner,
+  isBackendFollowCancelled,
+  legacyBackendReachedTarget,
+  owedMessage,
+  receiptProvesOutcome
+} from '@/store/updates/backend-apply-rules'
+import {
+  discontinuedDismissKey,
+  GUI_SKEW_TOAST_SNOOZE_KEY,
+  isGuiSkewToastSnoozed,
+  isInstallMethodToastSnoozed,
+  isSkewToastSnoozed,
+  isUpdateToastSnoozed,
+  SKEW_TOAST_SNOOZE_KEY,
+  snoozeGuiSkewToast,
+  snoozeInstallMethodToast,
+  snoozeSkewToast,
+  snoozeUpdateToast
+} from '@/store/updates/toast-snooze'
+import type { UpdateReceiptSummary } from '@/types/hermes'
 
 /** Keyed per retired-channel revision: a new retirement (or a revision bump on
  *  the same channel) re-shows the notice, a plain re-check never does. */
@@ -165,6 +190,9 @@ export const setUpdateOverlayOpen = (open: boolean) => {
   $updateOverlayOpen.set(open)
 }
 
+/** How long an opened dialog trusts the check it already holds before asking the backend again. */
+const OPEN_CHECK_MAX_AGE_MS = 5 * 60_000
+
 export const openUpdateOverlayFor = (target: UpdateTarget): void => {
   if (cloudOwnsUpdates(target)) {
     return
@@ -172,7 +200,20 @@ export const openUpdateOverlayFor = (target: UpdateTarget): void => {
 
   $updateOverlayTarget.set(target)
   $updateOverlayOpen.set(true)
-  void (target === 'backend' ? checkBackendUpdates({ force: true }) : checkUpdates({ force: true }))
+
+  // Opening the dialog is not a request for a fresh network round trip: a check that landed
+  // moments ago is what the dialog is meant to show. Re-checking on every open is what turned a
+  // transient compare failure into an empty changelog on the second open.
+  const held = target === 'backend' ? $backendUpdateStatus.get() : $updateStatus.get()
+  const apply = target === 'backend' ? $backendUpdateApply.get() : $updateApply.get()
+  const settled = Boolean(held) && !held?.error && Date.now() - (held?.fetchedAt ?? 0) < OPEN_CHECK_MAX_AGE_MS
+  // A dialog opening onto a failure asks again: the failure may already be over, and a stale one
+  // must not outlive the update that ended it.
+  const failed = apply.stage === 'error'
+
+  if (!settled || failed) {
+    void (target === 'backend' ? checkBackendUpdates() : checkUpdates())
+  }
 
   if (target === 'backend' && !$backendUpdateApply.get().applying) {
     void refreshBackendUpdatePreflight()
@@ -192,24 +233,54 @@ export const resetUpdateApplyState = (target?: UpdateTarget) => {
   }
 }
 
+/**
+ * The update happened, so a failure left over from an earlier attempt is stale.
+ *
+ * The path that produces it: the apply commits, the gateway is slow to come back, the follow
+ * loop gives up and writes "Backend update failed." into the apply state. The update is in, but
+ * the dialog keeps showing the failure until something clears it. A check that now reports the
+ * build is current proves the failure is over, so the failure state is discarded whole (stage,
+ * message, error, log and the wait it came with), never partially overwritten.
+ *
+ * Returns true when it cleared something.
+ */
+export function reconcileApplyAfterStatus(target: UpdateTarget, status: DesktopUpdateStatus): boolean {
+  const apply = target === 'backend' ? $backendUpdateApply.get() : $updateApply.get()
+
+  // A restart that never reports back is not a failure when the build it was installing is the
+  // one now running: the update landed, so the dialog closes as a success instead of sitting in
+  // "Restarting Hermes…" until the follow loop gives up.
+  if (target === 'backend' && apply.applying && apply.stage === 'restart' && buildIsCurrent(status)) {
+    settleBackendApplyAsSuccess()
+
+    return true
+  }
+
+  if (apply.applying || apply.stage !== 'error' || status.error) {
+    return false
+  }
+
+  // Still an update to install: the failure describes the attempt, not the state, and the
+  // dialog's retry belongs on screen.
+  if (status.updateAvailable || (status.behind ?? 0) > 0) {
+    return false
+  }
+
+  if (target === 'backend') {
+    $backendUpdateApply.set(IDLE)
+    resetBackendUpdateWait()
+  } else {
+    $updateApply.set(IDLE)
+  }
+
+  return true
+}
+
 const UPDATE_TOAST_ID = 'desktop-update-available'
 // Time-based snooze instead of per-sha dismissal: this repo lands ~100 commits
 // a day, so a "don't show this exact sha again" guard re-popped the toast on
 // every new commit. We instead suppress the toast for a cooldown window that
 // (re)starts whenever the user closes it.
-const UPDATE_TOAST_SNOOZE_KEY = 'hermes:update-toast-snooze-until'
-const UPDATE_TOAST_COOLDOWN_MS = 24 * 60 * 60 * 1000
-
-function snoozeUpdateToast(): void {
-  persistString(UPDATE_TOAST_SNOOZE_KEY, String(Date.now() + UPDATE_TOAST_COOLDOWN_MS))
-}
-
-function isUpdateToastSnoozed(): boolean {
-  const until = Number(storedString(UPDATE_TOAST_SNOOZE_KEY) || 0)
-
-  return Number.isFinite(until) && Date.now() < until
-}
-
 // Must match tui_gateway's DESKTOP_BACKEND_CONTRACT that this build was written
 // against. Legacy backends report their own value in session runtime info; a
 // lower value (or none — a pre-GUI checkout) means the backend is older than
@@ -236,48 +307,11 @@ const GUI_SKEW_TOAST_ID = 'gui-contract-skew'
 // right after they closed it. Mirror the update toast: persist a cooldown when
 // the user dismisses it. It still reminds again after the window if the skew
 // persists, and clears immediately once the two sides align.
-const SKEW_TOAST_SNOOZE_KEY = 'hermes:backend-skew-toast-snooze-until'
-const GUI_SKEW_TOAST_SNOOZE_KEY = 'hermes:gui-skew-toast-snooze-until'
-const SKEW_TOAST_COOLDOWN_MS = 24 * 60 * 60 * 1000
-
-function snoozeSkewToast(): void {
-  persistString(SKEW_TOAST_SNOOZE_KEY, String(Date.now() + SKEW_TOAST_COOLDOWN_MS))
-}
-
-function isSkewToastSnoozed(): boolean {
-  const until = Number(storedString(SKEW_TOAST_SNOOZE_KEY) || 0)
-
-  return Number.isFinite(until) && Date.now() < until
-}
-
-function snoozeGuiSkewToast(): void {
-  persistString(GUI_SKEW_TOAST_SNOOZE_KEY, String(Date.now() + SKEW_TOAST_COOLDOWN_MS))
-}
-
-function isGuiSkewToastSnoozed(): boolean {
-  const until = Number(storedString(GUI_SKEW_TOAST_SNOOZE_KEY) || 0)
-
-  return Number.isFinite(until) && Date.now() < until
-}
-
 const INSTALL_METHOD_TOAST_ID = 'install-method-not-supported'
 // Same time-based snooze pattern as the update/skew toasts: the warning is
 // re-derived from every session.info (session.create/resume/activate all
 // route through applyRuntimeInfo), so without a snooze it would re-pop on
 // every session switch even right after the user dismissed it.
-const INSTALL_METHOD_TOAST_SNOOZE_KEY = 'hermes:install-method-toast-snooze-until'
-const INSTALL_METHOD_TOAST_COOLDOWN_MS = 24 * 60 * 60 * 1000
-
-function snoozeInstallMethodToast(): void {
-  persistString(INSTALL_METHOD_TOAST_SNOOZE_KEY, String(Date.now() + INSTALL_METHOD_TOAST_COOLDOWN_MS))
-}
-
-function isInstallMethodToastSnoozed(): boolean {
-  const until = Number(storedString(INSTALL_METHOD_TOAST_SNOOZE_KEY) || 0)
-
-  return Number.isFinite(until) && Date.now() < until
-}
-
 /**
  * Guard against GUI<->backend contract skew in either direction. A backend
  * that predates this GUI's contract (e.g. a bb/gui-built app pointed at a
@@ -457,11 +491,6 @@ export function maybeNotifyUpdateAvailable(status: DesktopUpdateStatus | null, t
     onDismiss: () => snoozeUpdateToast(),
     title: translateNow('notifications.updateReadyTitle')
   })
-}
-
-/** Which retired-channel revision the discontinued notice was dismissed for. */
-function discontinuedDismissKey(retirement: NonNullable<DesktopUpdateStatus['retirement']>): string {
-  return `${retirement.destination}@${retirement.version}`
 }
 
 /** Persist the dismissal so plain re-checks never nag; a new retirement re-shows. */
@@ -769,16 +798,19 @@ export function checkBackendUpdates({
     stillOnKey: () => backendStatusScopeKey() === requestKey,
     execute: async () => mapBackendCheck(await checkHermesUpdate(force)),
     commit: status => {
-      $backendUpdateStatus.set(status)
-      maybeNotifyUpdateAvailable(status, 'backend')
+      const kept = keepLastGoodList($backendUpdateStatus.get(), status)
+
+      $backendUpdateStatus.set(kept)
+      reconcileApplyAfterStatus('backend', kept)
+      maybeNotifyUpdateAvailable(kept, 'backend')
     },
     onError: error => ({
       supported: $backendUpdateStatus.get()?.supported ?? true,
       error: 'check-failed',
-      message: error instanceof Error ? error.message : String(error),
+      message: errorMessageText(error),
       fetchedAt: Date.now()
     }),
-    commitError: fallback => $backendUpdateStatus.set(fallback),
+    commitError: fallback => $backendUpdateStatus.set(keepLastGoodList($backendUpdateStatus.get(), fallback)),
     readCached: () => $backendUpdateStatus.get(),
     onSettle: () => {
       $backendUpdateChecking.set(false)
@@ -807,11 +839,14 @@ export function checkUpdates({ force = false }: UpdateCheckOptions = {}): Promis
     stillOnKey: () => true,
     execute: () => bridge.check({ force }),
     commit: status => {
-      $updateStatus.set(status)
-      if (status.retirement) {
-        maybeNotifyDiscontinued(status.retirement)
+      const kept = keepLastGoodList($updateStatus.get(), status)
+
+      $updateStatus.set(kept)
+      reconcileApplyAfterStatus('client', kept)
+      if (kept.retirement) {
+        maybeNotifyDiscontinued(kept.retirement)
       }
-      maybeNotifyUpdateAvailable(status, 'client')
+      maybeNotifyUpdateAvailable(kept, 'client')
       void refreshDesktopVersion()
     },
     onError: error => {
@@ -821,11 +856,11 @@ export function checkUpdates({ force = false }: UpdateCheckOptions = {}): Promis
         supported: previous?.supported ?? true,
         branch: previous?.branch,
         error: 'check-failed',
-        message: error instanceof Error ? error.message : String(error),
+        message: errorMessageText(error),
         fetchedAt: Date.now()
       }
     },
-    commitError: fallback => $updateStatus.set(fallback),
+    commitError: fallback => $updateStatus.set(keepLastGoodList($updateStatus.get(), fallback)),
     readCached: () => $updateStatus.get(),
     onSettle: () => $updateChecking.set(false),
     retry: () => checkUpdates({ force })
@@ -1010,7 +1045,7 @@ export async function applyUpdates(opts: DesktopUpdateApplyOptions = {}): Promis
 
     return result
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
+    const message = errorMessageText(error)
     $updateApply.set({ ...$updateApply.get(), applying: false, stage: 'error', error: 'apply-failed', message })
 
     return { ok: false, error: 'apply-failed', message }
@@ -1030,16 +1065,25 @@ const UPDATE_LOG_LINES = 300
 // every owed step of THIS action's committed run whatever the exit: follow-ups
 // with the rerun remedy, a user action with the producer's own instruction,
 // verbatim (a rerun does not restore a parked stash).
-function owedMessage(receipt: UpdateReceiptSummary | undefined, actionId: string | undefined): string | null {
-  const debt = updateDebt(receipt, actionId)
+/**
+ * Set once the apply is settled as a success, so a follow loop that gives up later cannot
+ * overwrite a finished update with "Backend update failed.".
+ */
+let backendApplySettledAsSuccess = false
 
-  if (!debt) {
-    return null
-  }
-
-  return [debt.followups && translateNow('updates.applyStatus.owed', debt.followups), debt.userAction]
-    .filter(Boolean)
-    .join(' ')
+/**
+ * Finish the apply as a success on evidence rather than on the follow loop's patience.
+ *
+ * The restart stage used to stay "applying" until the loop ran out of its return window, which is
+ * the "Restarting Hermes…" the user sat in front of. When a check reports the build is current the
+ * update has landed, whatever the action endpoint still says, so the dialog closes as a success.
+ */
+export function settleBackendApplyAsSuccess(): void {
+  backendApplySettledAsSuccess = true
+  $backendUpdateApply.set(IDLE)
+  resetBackendUpdateWait()
+  setUpdateOverlayOpen(false)
+  void checkBackendUpdates()
 }
 
 // A failed apply whose receipt still proves a committed partial run (exit 1)
@@ -1049,6 +1093,10 @@ function failBackendApply(
   status: { receipt?: UpdateReceiptSummary } | null,
   actionId: string | undefined
 ): DesktopUpdateApplyResult {
+  if (backendApplySettledAsSuccess) {
+    return { ok: true, message: 'Backend update applied.' }
+  }
+
   const owed = owedMessage(status?.receipt, actionId)
   const message = owed ? `${translateNow('updates.applyStatus.failed')} ${owed}` : fallback.shown
 
@@ -1070,6 +1118,7 @@ function finishBackendApply(
   actionId?: string
 ): DesktopUpdateApplyResult {
   if (returned) {
+    backendApplySettledAsSuccess = true
     $backendUpdateApply.set(IDLE)
     resetBackendUpdateWait()
     setUpdateOverlayOpen(false)
@@ -1126,74 +1175,12 @@ function ingestBackendActionStatus(status: Awaited<ReturnType<typeof getActionSt
   })
 }
 
-function completedAfterRestart(
-  status: Awaited<ReturnType<typeof getActionStatus>>,
-  actionId: string | undefined
-): boolean {
-  return !!actionId && status.lines.some(line => line === `=== hermes-update completed ${actionId} ===`)
-}
-
-/** Whether the durable update receipt attached to the status proves the
- *  outcome of THIS apply (#91277 bullet 3). Only a finished receipt whose
- *  run started at-or-after we kicked the update off counts — an older
- *  receipt describes a previous update, and a still-running one proves
- *  nothing yet. The 60s slack absorbs client/backend clock skew. */
-function receiptProvesOutcome(
-  status: Awaited<ReturnType<typeof getActionStatus>>,
-  applyStartedAtMs: number,
-  actionId: string | undefined
-): boolean {
-  const receipt = status.receipt
-
-  if (!receipt || !receipt.finished_at || !receipt.started_at) {
-    return false
-  }
-
-  if (receipt.outcome !== 'success' && receipt.outcome !== 'partial' && receipt.outcome !== 'failed') {
-    return false
-  }
-
-  // A backend that records the writing action (null for a CLI run) proves
-  // identity directly: another action's success cannot certify this one.
-  if (actionId && receipt.action_id !== undefined) {
-    return receipt.action_id === actionId
-  }
-
-  const startedMs = Date.parse(receipt.started_at)
-
-  return Number.isFinite(startedMs) && startedMs >= applyStartedAtMs - 60_000
-}
-
-function legacyBackendReachedTarget(
-  status: BackendUpdateCheckResponse,
-  targetSha: string | undefined,
-  previousVersion: string | undefined
-): boolean {
-  if (status.behind === 0) {
-    return true
-  }
-
-  if (previousVersion && status.current_version !== previousVersion) {
-    return true
-  }
-
-  return !!targetSha && !!status.commits?.length && !status.commits.some(commit => commit.sha === targetSha)
-}
-
 let backendUpdateInFlight: Promise<DesktopUpdateApplyResult> | null = null
 let backendUpdateOwner: ResolvedOwner | null = null
 let backendUpdateMeta: { connectionId: string | null; ownerMode: BackendUpdateOwnerMode } | null = null
 let backendUpdateCancelWake: (() => void) | null = null
 
 const CANCELLED_RESULT: DesktopUpdateApplyResult = { ok: false, error: 'cancelled', message: 'Backend update cancelled.' }
-
-function isBackendFollowCancelled(cancelGen: number): boolean {
-  return backendWaitCancelGeneration() !== cancelGen
-}
-
-function explicitOwner(owner?: ResolvedOwner): ResolvedOwner | undefined {
-  return owner && (owner.connectionId !== null || owner.profile !== null) ? owner : undefined
-}
 
 function releaseBackendUpdateInFlight(run: Promise<DesktopUpdateApplyResult>): void {
   if (backendUpdateInFlight === run) {
@@ -1326,6 +1313,20 @@ async function followBackendUpdate(
         deadline = Date.now() + BACKEND_RETURN_MAX_MS
         setBackendApplyStage('restart', 'updates.applyStatus.restarting')
       }
+
+      // The gateway is not answering the action endpoint. Ask the update check instead: a build
+      // that is already current is proof the update landed, and the dialog can close as a success
+      // instead of sitting in "Restarting Hermes…" until the window runs out.
+      const evidence = await checkBackendUpdates()
+
+      if (isBackendFollowCancelled(cancelGen)) { return CANCELLED_RESULT }
+
+      if (buildIsCurrent(evidence)) {
+        settleBackendApplyAsSuccess()
+
+        return { ok: true, message: 'Backend update applied.' }
+      }
+
       continue
     }
 
@@ -1421,6 +1422,7 @@ async function runBackendUpdate(
       return { ok: false, error: 'manual', manual: true, message, command: command ?? undefined }
     }
 
+    backendApplySettledAsSuccess = false
     setBackendUpdateActionId(started.action_id ?? null)
     $backendUpdateApply.set({
       ...IDLE,
@@ -1445,7 +1447,7 @@ async function runBackendUpdate(
       return CANCELLED_RESULT
     }
 
-    const message = error instanceof Error ? error.message : String(error)
+    const message = errorMessageText(error)
     $backendUpdateApply.set({
       ...$backendUpdateApply.get(),
       applying: false,
@@ -1561,7 +1563,7 @@ export async function forceBackendUpdate(): Promise<DesktopUpdateApplyResult> {
     } catch (error) {
       if (isStillCaptured()) {
         setBackendUpdateForcing(false)
-        setBackendUpdateWaitError(error instanceof Error ? error.message : String(error))
+        setBackendUpdateWaitError(errorMessageText(error))
       }
     }
 
@@ -1590,6 +1592,17 @@ export async function reattachRunningBackendUpdate(): Promise<boolean> {
     const status = await getActionStatus('hermes-update', 200, undefined, owner)
 
     if (!status.running || backendUpdateInFlight || backendStatusScopeKey() !== requestKey) {
+      return false
+    }
+
+    // A finished run is not a running one, whatever the running flag still says: following it
+    // again after a reload is how a successful update came back as "update didn't finish".
+    if (status.exit_code !== null && status.exit_code !== undefined) {
+      return false
+    }
+
+    // And a build that is already current has nothing left to follow.
+    if (buildIsCurrent($backendUpdateStatus.get())) {
       return false
     }
 
@@ -1839,20 +1852,6 @@ let lastConnectionKey: string | undefined
 let versionScopeUnsub: (() => void) | null = null
 let lastVersionScopeKey: string | undefined
 
-// mode alone can't tell two remote backends apart — switching directly from
-// remote profile A to remote profile B leaves mode === 'remote' both times.
-// Key on the actual backend target so a target change re-checks even when
-// the mode doesn't. Pooled profiles share a baseUrl, so the profile joins
-// the key: backend requests carry the active profile for gateway routing
-// and its own update-check cache.
-function connectionKey(conn: HermesConnection | null): string {
-  if (conn?.mode !== 'remote') {
-    return String(conn?.mode)
-  }
-
-  return conn.profile ? `remote:${conn.baseUrl}:${conn.profile}` : `remote:${conn.baseUrl}`
-}
-
 export const BACKGROUND_UPDATE_CHECK_MS = 24 * 60 * 60 * 1000
 const FOCUS_RECHECK_KEY = 'hermes.updates.last-passive-check'
 
@@ -1862,11 +1861,41 @@ function passiveCheckDue(now: number): boolean {
   return !Number.isFinite(last) || now - last >= BACKGROUND_UPDATE_CHECK_MS
 }
 
+/** Safari (the Webapp) has no requestIdleCallback; a short timer carries the same intent. */
+const PASSIVE_CHECK_IDLE_MS = 5_000
+const PASSIVE_CHECK_IDLE_FALLBACK_MS = 1_500
+
+function whenIdle(task: () => void): void {
+  if (typeof requestIdleCallback === 'function') {
+    requestIdleCallback(task, { timeout: PASSIVE_CHECK_IDLE_MS })
+
+    return
+  }
+
+  setTimeout(task, PASSIVE_CHECK_IDLE_FALLBACK_MS)
+}
+
 function runPassiveChecks(): void {
   persistString(FOCUS_RECHECK_KEY, String(Date.now()))
   void checkUpdates()
   void checkBackendUpdates()
   void refreshMachineVersions()
+}
+
+/**
+ * The boot's passive update check. In the browser host it waits for idle: on a phone checkout
+ * `GET /api/hermes/update/check` measured 8.3 s and the tab's gateway socket, which has a 15 s
+ * dial budget, lost that race and reported "Runtime not ready". Settings -> About still checks
+ * when it opens. The Electron boot is unchanged: there the check runs at mount, as before.
+ */
+function runPassiveChecksAtBoot(): void {
+  if (isBrowserHostedDesktop()) {
+    whenIdle(runPassiveChecks)
+
+    return
+  }
+
+  runPassiveChecks()
 }
 
 /** Wire up background polling + progress streaming. Idempotent. */
@@ -1883,7 +1912,7 @@ export function startUpdatePoller(): void {
 
   pollerStarted = true
   startMachineVersionWatch({ backendStatus: $backendUpdateStatus, clientStatus: $updateStatus })
-  runPassiveChecks()
+  runPassiveChecksAtBoot()
   lastVersionScopeKey = versionScopeKey()
   void refreshDesktopVersion()
   bridge.onProgress(ingestProgress)
@@ -1903,8 +1932,17 @@ export function startUpdatePoller(): void {
     lastConnectionKey = key
 
     if (conn?.mode === 'remote') {
-      void checkBackendUpdates()
-      void reattachRunningBackendUpdate()
+      const check = () => {
+        void checkBackendUpdates()
+        void reattachRunningBackendUpdate()
+      }
+
+      // The socket resolved during the boot: the browser host lets the dial settle first.
+      if (isBrowserHostedDesktop()) {
+        whenIdle(check)
+      } else {
+        check()
+      }
     }
   })
 

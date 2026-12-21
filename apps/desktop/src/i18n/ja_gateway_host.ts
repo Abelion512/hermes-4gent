@@ -68,7 +68,6 @@ export const jaGatewayHost: GatewayHostTranslations = {
       'ここでコマンドを実行するには Git for Windows が必要です。git-scm.com からインストールし、Hermes を再起動してください。',
     computerUseOn: 'コンピューター操作を利用できます。',
     computerUseOff: 'このコンピューターにはコンピューター操作がインストールされていません。',
-    failed: 'この設定を変更できませんでした',
-    notAsked: '未確認: このエージェントが初めてこのコンピューターを使おうとしたときに確認します。'
+    failed: 'この設定を変更できませんでした'
   }
 }

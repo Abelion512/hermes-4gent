@@ -288,13 +288,15 @@ To let an unattended job do one of these, add its rule key (shown in the refusal
 
 A script run by [`execute_code`](./features/code-execution.md) can call `subprocess`, `os` or `shutil` directly, and those calls never pass through the patterns above. Messaging, API and other gateway sessions therefore ask once for the whole script before it starts; a denied or unanswered script never runs. `cron_mode`, `single_query_mode` and `unattended_mode` decide the script at once, as they decide a command; YOLO and `mode: off` skip the prompt.
 
-`browser_exec` gets the same whole-script prompt: its Python runs in a Browser Harness process on the Hermes host, whichever browser it drives and whatever `terminal.backend` is set to. The prompt also shows the workspace `agent_helpers.py` the harness imports before the script and the workspace `.env` it loads into its environment (as the `KEY=value` lines the harness reads, secret-looking values masked). A call that would prompt but whose workspace files cannot be shown in full (too large, not a regular file, or a `.env` that sets a variable inside a multi-line value, which the harness reads one line at a time) is refused before anyone is asked. The harness loads only the approved bytes of both files: a file rewritten or removed after the prompt stops the run (retry to be asked again). The harness daemon a call starts (a separate interpreter that inherits the harness's environment and reads `.env` again) does not start on a rewritten `.env`; one removed before it starts is simply not read again. This covers the workspace files only, not what the approved code itself reads or runs. Configured decisions that show nobody the script (`cron_mode`, `single_query_mode`, `unattended_mode`, YOLO, `mode: off`, an earlier "session"/"always" answer) decide `browser_exec` exactly as they decide `execute_code`: they read no workspace file, so an unshowable one refuses nothing, and they apply no pin. Its approvals are stored under their own key, so approving `execute_code` for a session does not approve `browser_exec`, and the reverse.
-
 Local sessions (classic CLI, TUI, Desktop, ACP editor) follow the interactive CLI's rule instead. Under `manual` (and `smart`), a turn the session's viewer typed gets **no whole-script approval**: Python-level file and process operations inside the script run without a prompt, and only the script's `terminal()` calls ask, each on the session's own prompt, as in the CLI before the one-gateway runtime. The exemption needs both a turn the viewer submitted and a viewer attached who can answer approvals when the script starts. These keep the whole-script approval in a local session:
 
 - turns nobody typed in it: plugin `inject_message` turns, delegation completions, background-process and watch-pattern notices, `/loop` ticks, heartbeats, hosted-room tasks
 - `delegate_task` children and `/bg` / `/btw` side tasks
 - a viewer's turn that runs while no viewer who can approve is attached
+
+### `browser_exec` Scripts [#browser-exec-scripts]
+
+The `code` passed to `browser_exec` also runs as Python on the machine running Hermes, whichever browser it drives (local, a `/browser connect` endpoint, or a cloud browser), and so do the `agent_helpers.py` it imports and the `.env` it loads from its workspace. All of it gets the same one-shot whole-script approval as `execute_code` (the workspace files are shown below the code, `.env` as the `KEY=value` lines the harness reads with secret-looking values masked; a call whose workspace files cannot be shown in full is refused, and so is one whose `.env` sets a variable inside a multi-line value (a quoted value or PEM block spanning lines, which the harness reads one line at a time), and one whose files change between the approval and the launch), in the same sessions, with the same local-session rule. What the harness loads from the workspace is what was shown: `agent_helpers.py` is compiled from its source, never from a cached `.pyc`, and modules in Hermes's working directory do not shadow the harness's imports. The harness reads both files after it starts, and reads `.env` again whenever one of its modules is first imported mid-run, so it is held to the approved bytes there: every read the harness makes of the workspace `.env` in the run sees the bytes checked on the first one, and it loads exactly what was shown or does not run. The harness daemon a call starts (a separate process, which reads `.env` again itself) is held to the same approved bytes, or does not start. This covers the workspace files only, not what the approved code itself reads or runs. A terminal backend's container does not exempt it: the code never runs there. Unlike `execute_code`, a run nobody can answer — a cron job, a `-q` run, a webhook, or an API turn with no approval client (a non-streaming request, or a queued request, `/v1/runs` included, that the gateway resumes after a restart) — runs it without asking whatever `cron_mode`, `single_query_mode` and `unattended_mode` say, so [scheduled browser runs](./features/browser.md#scheduled-and-unattended-runs) keep working; remove the `browser` toolset from those surfaces (`hermes tools`, or a job's `enabled_toolsets`) where you don't want it. A turn Hermes starts by itself in a chat (a Kanban wake, a background process notification, a background delegation's result) follows `approvals.unattended_mode` as `execute_code` does: refused by default, never a card. An API turn that streams approval requests is asked, so a streaming `/v1/chat/completions` client that ignores the `approval.request` event waits out the approval timeout and the call fails; one that disconnects stays the turn's approver until the turn ends (an exact retry replays the waiting prompt), and a background `delegate_task` child that outlives that turn is refused, since its prompt can no longer reach the client. Only the request's own stream (or its `/v1/runs` run) counts: a desktop or dashboard viewer attached to the API session does not, so a non-streaming request runs `browser_exec` unasked even while a viewer watches. YOLO and `mode: off` skip the prompt. A browsing task makes one `browser_exec` call per step, and each call on a surface that asks is approved on its own: under `approvals.mode: smart` (the default) the smart approver's approval is never remembered, so every call makes one auxiliary-model request with the script and the workspace listing, which adds a few seconds per step; under `manual` every call shows a card until you answer "session" or "always".
 
 ### Approval Flow (CLI)
 
@@ -315,6 +317,20 @@ The four options:
 - **session** — allow this pattern for the rest of the session
 - **always** — add to permanent allowlist (saved to `config.yaml`)
 - **deny** (default) — block the command
+
+#### Why you are being asked
+
+Every approval prompt in the CLI, the TUI, the desktop app and messaging platforms carries one
+line saying why it asked. It names the policy that asked (Manual mode, smart review escalating or flagging the
+command, or a kind of command that is approved one run at a time), the part of the command a
+saved approval already covers when only part of it is new, and, for recognized Git verbs and chmod modes, a summary of the closest saved
+`command_allowlist` rule that did not match. Saved targets and other arguments stay out of the prompt.
+Saved command rules never match commands joined by shell operators.
+A **session** answer covers only the chat it was given in, so the same command in another chat
+asks again; the line says so. It reads only the asking chat's and profile's own approvals:
+it never names another chat or another profile, and it never suggests a broader grant. In
+the desktop app the line links to **Settings → Safety**. On messaging platforms it follows the
+flagged reason, and a card that runs out of room shortens this line first.
 
 ### Approval Flow (Gateway/Messaging)
 
@@ -408,10 +424,11 @@ Use `hermes config edit` to review or remove patterns from your permanent allowl
 :::
 
 :::caution
-The list is read when Hermes starts. A pattern you remove while a session is
-already running stays approved in that session until it next writes the file
-(the next time you answer `always` to a prompt) or you restart Hermes. If you
-removed it for safety reasons, restart.
+Hermes re-reads `command_allowlist` before each approval check, so an entry you
+add or remove by hand applies to the next matching command in every open chat,
+with no restart. One exception: answering `always` also approves the pattern for
+the rest of the chat where you answered, so that one chat keeps running the
+pattern after you remove the entry, until the chat ends (`/new`, or close it).
 :::
 
 ### Mining Approval History (`hermes approvals suggest`)

@@ -1,7 +1,6 @@
 import { atom, computed, type ReadableAtom } from 'nanostores'
 
 import { $clarifyRequest, $clarifyRequests } from './clarify'
-import { $deviceConsents, dropDeviceConsents } from './device-consents'
 import { isSessionGone, isSessionGoneForBackgroundPolling, markSessionGone } from './runtime-gone'
 import { respondToServerRequest } from './server-requests'
 import { $activeSessionId } from './session'
@@ -23,9 +22,6 @@ import { requestForOwnedSession } from './session-states'
 // prompt never hijacks the foreground.
 
 const keyFor = (sessionId: string | null | undefined): string => sessionId ?? ''
-
-/** Chats waiting on a remote agent's first-use card (store/user-device.ts): blocking, like an approval. */
-const $deviceConsentSessions = computed($deviceConsents, cards => new Set(cards.map(card => card.sessionId)))
 
 interface KeyedPrompt {
   sessionId: string | null
@@ -101,6 +97,8 @@ export interface ApprovalRequest extends KeyedPrompt {
   smartDenied?: boolean
   /** The folder (`access`) or site (`network`) the card names. */
   target?: ApprovalTarget
+  /** Command cards: which policy asked and what saved choices already cover (`approval.why.*`). */
+  why?: string
 }
 
 // A sandbox asks for a folder (`access`) or a site (`network`) through the same
@@ -141,6 +139,25 @@ function escapeHiddenChar(char: string): string {
       : `\\U${hex.padStart(8, '0')}`
 }
 
+/** U+2423 for each plain space at either end; a scan keeps long names linear. */
+const markEdgeSpaces = (value: string): string => {
+  let start = 0
+
+  while (value.charCodeAt(start) === 0x20) {
+    start++
+  }
+
+  let end = value.length
+
+  while (end > start && value.charCodeAt(end - 1) === 0x20) {
+    end--
+  }
+
+  return start === 0 && end === value.length
+    ? value
+    : '\u2423'.repeat(start) + value.slice(start, end) + '\u2423'.repeat(value.length - end)
+}
+
 /** The sender's sentence about a request, as the user reads it: trimmed, with hidden characters
  *  made visible. */
 const wireText = (value: unknown): string | undefined =>
@@ -155,10 +172,9 @@ const LOOKALIKE_SPACES = /(?! )[\p{Zs}\u2423]/gu
  *  shown as "␣". A name of white space only is no name. */
 const nameText = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim()
-    ? value
+    ? markEdgeSpaces(value
         .replace(HIDDEN_CHARS, escapeHiddenChar)
-        .replace(LOOKALIKE_SPACES, escapeHiddenChar)
-        .replace(/^ +| +$/g, spaces => '\u2423'.repeat(spaces.length))
+        .replace(LOOKALIKE_SPACES, escapeHiddenChar))
     : undefined
 
 /** `name` for a place that may draw a run of spaces as one blank (a system notification, a
@@ -228,6 +244,7 @@ interface PendingApprovalPayload {
   request_id?: unknown
   risk?: unknown
   smart_denied?: boolean
+  why?: unknown
 }
 
 export interface SudoRequest extends KeyedPrompt {
@@ -482,6 +499,7 @@ export async function replayPendingApproval(gateway: ApprovalGateway | null, ses
         requestId: pending.request_id,
         sessionId,
         smartDenied: pending.smart_denied === true,
+        why: typeof pending.why === 'string' && pending.why ? pending.why : undefined,
         ...approvalKindFields(pending as Record<string, unknown>)
       })
     })
@@ -626,12 +644,10 @@ export const $activeSessionAwaitingInput = computed(
     $secretRequest,
     $vaultUnlockRequest,
     $vaultSaveLoginRequest,
-    $vaultCodeRequest,
-    $deviceConsentSessions,
-    $activeSessionId
+    $vaultCodeRequest
   ],
-  (clarify, approval, sudo, secret, vault, save, code, consents, active) =>
-    Boolean(clarify || approval || sudo || secret || vault || save || code || consents.has(keyFor(active)))
+  (clarify, approval, sudo, secret, vault, save, code) =>
+    Boolean(clarify || approval || sudo || secret || vault || save || code)
 )
 
 /** True when `sessionId` is parked on a blocking prompt that typing cannot
@@ -649,8 +665,7 @@ export const hasBlockingPromptRequest = (sessionId: string | null | undefined): 
     secret.$all.get()[key] ||
     vaultUnlock.$all.get()[key] ||
     vaultSave.$all.get()[key] ||
-    vaultCode.$all.get()[key] ||
-    $deviceConsentSessions.get().has(key)
+    vaultCode.$all.get()[key]
   )
 }
 
@@ -659,13 +674,11 @@ export const hasBlockingPromptRequest = (sessionId: string | null | undefined): 
  *  turn is parked on a prompt Enter can't answer). */
 export const sessionBlockingPrompt = (sessionId: string | null) =>
   computed(
-    [approval.$all, sudo.$all, secret.$all, vaultUnlock.$all, vaultSave.$all, vaultCode.$all, $deviceConsentSessions],
-    (approvals, sudos, secrets, vaults, saves, codes, consents) => {
+    [approval.$all, sudo.$all, secret.$all, vaultUnlock.$all, vaultSave.$all, vaultCode.$all],
+    (approvals, sudos, secrets, vaults, saves, codes) => {
       const key = keyFor(sessionId)
 
-      return Boolean(
-        approvals[key] || sudos[key] || secrets[key] || vaults[key] || saves[key] || codes[key] || consents.has(key)
-      )
+      return Boolean(approvals[key] || sudos[key] || secrets[key] || vaults[key] || saves[key] || codes[key])
     }
   )
 
@@ -674,28 +687,12 @@ export const sessionBlockingPrompt = (sessionId: string | null) =>
  *  active one). */
 export function sessionAwaitingInput(sessionId: string | null) {
   return computed(
-    [
-      $clarifyRequests,
-      approval.$all,
-      sudo.$all,
-      secret.$all,
-      vaultUnlock.$all,
-      vaultSave.$all,
-      vaultCode.$all,
-      $deviceConsentSessions
-    ],
-    (clarify, approvals, sudos, secrets, vaults, saves, codes, consents) => {
+    [$clarifyRequests, approval.$all, sudo.$all, secret.$all, vaultUnlock.$all, vaultSave.$all, vaultCode.$all],
+    (clarify, approvals, sudos, secrets, vaults, saves, codes) => {
       const key = keyFor(sessionId)
 
       return Boolean(
-        clarify[key] ||
-        approvals[key] ||
-        sudos[key] ||
-        secrets[key] ||
-        vaults[key] ||
-        saves[key] ||
-        codes[key] ||
-        consents.has(key)
+        clarify[key] || approvals[key] || sudos[key] || secrets[key] || vaults[key] || saves[key] || codes[key]
       )
     }
   )
@@ -716,7 +713,6 @@ export function clearAllPrompts(sessionId?: string | null, mode: ClearPromptsMod
     vaultUnlock.reset()
     vaultSave.reset()
     vaultCode.reset()
-    dropDeviceConsents()
 
     return
   }
@@ -727,5 +723,4 @@ export function clearAllPrompts(sessionId?: string | null, mode: ClearPromptsMod
   vaultUnlock.clear(sessionId)
   vaultSave.clear(sessionId)
   vaultCode.clear(sessionId)
-  dropDeviceConsents(sessionId)
 }

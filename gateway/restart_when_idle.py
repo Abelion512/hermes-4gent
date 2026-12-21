@@ -169,21 +169,17 @@ async def _settle_unless_forced(runner, profile, adapter) -> bool:
     return not settle.cancelled() and settle.result()
 
 
-async def _try_idle_cutover(runner) -> list | None:
-    """Keep admission open during the transport barrier; fence only on a fresh idle verdict.
-
-    Returns the adapters whose inbound was settled when the cutover commits (empty when none held
-    inbound), None when it did not: the caller resumes exactly those after a failed launch.
-    """
+async def _try_idle_cutover(runner) -> bool:
+    """Keep admission open during the transport barrier; fence only on a fresh idle verdict."""
     adapters = _restart_ingress_adapters(runner)
     if _ingress_recovering(runner) or _adapter_dispatch_busy(adapters, _admitted_turn_keys(runner)):
-        return None
+        return False
     settled = []
     committed = False
     try:
         for profile, adapter in adapters:
             if not await _settle_unless_forced(runner, profile, adapter):
-                return None
+                return False
             settled.append((profile, adapter))
         # A reconnect may have replaced an adapter while the barrier awaited. And an update
         # flushed by the barrier can have started a reply, even before the runner counts it.
@@ -191,21 +187,16 @@ async def _try_idle_cutover(runner) -> list | None:
         if (getattr(runner, "_stop_task", None) is not None or runner._restart_force_event.is_set()
                 or _ingress_recovering(runner) or adapters != _restart_ingress_adapters(runner)
                 or not _idle(runner) or any_buffered_input(runner, admitted=_admitted_turn_keys(runner))):
-            return None
+            return False
         runner._draining = committed = True
-        return settled
+        return True
     finally:
         if not committed and settled and getattr(runner, "_stop_task", None) is None:
-            await _resume_settled(runner, settled)
-
-
-async def _resume_settled(runner, settled) -> None:
-    """Undo a settled adapter's poll stop, in its profile's scope; a failure reaches the caller."""
-    results = await asyncio.gather(*(_run_in_adapter_scope(runner, profile, adapter.resume_inbound_after_restart)
-                                     for profile, adapter in settled), return_exceptions=True)
-    for result in results:
-        if isinstance(result, BaseException):
-            raise result
+            results = await asyncio.gather(*(_run_in_adapter_scope(runner, profile, adapter.resume_inbound_after_restart)
+                                             for profile, adapter in settled), return_exceptions=True)
+            for result in results:
+                if isinstance(result, BaseException):
+                    raise result
 
 
 async def await_idle(runner) -> bool:
@@ -264,7 +255,7 @@ def request_restart(runner, *, detached: bool, via_service: bool) -> bool:
         try:
             await _restart_when_idle()
         except asyncio.CancelledError:
-            return
+            raise
         except Exception:
             # Nothing else awaits this task, so its failure is logged here, except one raised inside its
             # own stop() after the stop's guard was entered: the guard logged that one and owns the exit.
@@ -302,14 +293,11 @@ def request_restart(runner, *, detached: bool, via_service: bool) -> bool:
 
     async def _restart_when_idle() -> None:
         failures = 0
-        settled: list = []
         while await await_idle(runner):
             if getattr(runner, "_stop_task", None) is not None:
                 return
             try:
-                cutover = await _try_idle_cutover(runner)
-                if cutover is not None:
-                    settled = cutover
+                if await _try_idle_cutover(runner):
                     break
                 delay = _POLL_S
             except Exception as exc:
@@ -330,21 +318,9 @@ def request_restart(runner, *, detached: bool, via_service: bool) -> bool:
         # Detached helper only AFTER the wait, or its drain_timeout+5 deadline fires mid-turn.
         if detached:
             try:
-                launched = await runner._launch_detached_restart_command()
+                await runner._launch_detached_restart_command()
             except Exception:
                 logger.error("Failed to launch detached gateway restart helper", exc_info=True)
-                launched = False
-            if launched is False:
-                # No helper will outlive this process: stopping now would stop the gateway for
-                # good. Reopen admission and resume the adapters the committed cutover settled
-                # (Telegram's settle stops its updater, so waiting out this failure would leave
-                # the bot deaf), then raise into the outer handler, which clears the request and
-                # keeps serving. With no settled adapter there is nothing to resume, and that
-                # handler resets ``_draining`` in the same tick.
-                if settled and getattr(runner, "_stop_task", None) is None:
-                    runner._draining = False
-                    await _resume_settled(runner, settled)
-                raise RuntimeError("detached restart helper could not be started")
         await asyncio.sleep(0.05)
         in_stop.append(True)
         await runner.stop(restart=True, detached_restart=detached, service_restart=via_service)

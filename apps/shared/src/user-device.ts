@@ -28,17 +28,12 @@ export type {
 }
 
 /**
- * One agent's saved setting. `on`: its actions on this computer go through the same command approvals as
- * anything else it runs (and skip them only when the user turned approvals off). `off`: refused.
+ * One agent's setting. `on` is the default: its actions on this computer go through the same command
+ * approvals as anything else it runs (and skip them only when the user turned approvals off).
  */
 export type UserDeviceMode = 'off' | 'on'
 
-/**
- * An agent's effective setting: its saved mode, or `unset` when the user has not answered yet. An unset
- * agent is offered this computer like an On one, and its first reach asks the user once (Allow saves On,
- * Don't allow saves Off).
- */
-export type UserDeviceSetting = 'unset' | UserDeviceMode
+export const DEFAULT_USER_DEVICE_MODE: UserDeviceMode = 'on'
 
 /**
  * What a connection to another machine is told: the full descriptor (with the agents there the setting
@@ -79,12 +74,12 @@ export const requestUserDeviceAgent = (connectionId: null | string | undefined, 
 export const isUserDeviceMode = (value: unknown): value is UserDeviceMode =>
   typeof value === 'string' && (USER_DEVICE_MODES as readonly string[]).includes(value)
 
-/**
- * A saved answer; null when unreadable or not answered. Builds before the first-use question never saved
- * an On (it was the default), and an older build's `ask` / `always` are not answers to it either: every
- * one of those agents is asked once. A saved Off stays Off.
- */
+/** A saved setting, older builds' `ask` / `always` included (both are On now); null when unreadable. */
 export function savedUserDeviceMode(value: unknown): null | UserDeviceMode {
+  if (value === 'ask' || value === 'always') {
+    return 'on'
+  }
+
   return isUserDeviceMode(value) ? value : null
 }
 
@@ -102,29 +97,25 @@ export type UserDeviceAuthorizeAnswer = UserDeviceAnswer<DeviceAuthorizeResult>
 
 /** Everything the settings row and the declaration need, in one read. */
 export interface UserDeviceState {
-  /** Agents the user answered for, by `userDeviceAgentKey` (any other is `unset`). */
+  /** Agents whose setting is not the default, by `userDeviceAgentKey`. */
   agents: Record<string, UserDeviceMode>
   /** The descriptor this window declares to connections on other machines (its `mode` is per agent). */
   descriptor: Omit<UserDeviceDescriptor, 'mode' | 'off_profiles'>
 }
 
-export function agentUserDeviceMode(
-  state: Pick<UserDeviceState, 'agents'>,
-  agent: UserDeviceAgent
-): UserDeviceSetting {
+export function agentUserDeviceMode(state: Pick<UserDeviceState, 'agents'>, agent: UserDeviceAgent): UserDeviceMode {
   if (agentProfile(agent) !== null) {
-    return state.agents[userDeviceAgentKey(agent)] ?? 'unset'
+    return state.agents[userDeviceAgentKey(agent)] ?? DEFAULT_USER_DEVICE_MODE
   }
 
-  // Owner unknown: Off when any agent on that machine is Off (its strictest setting); otherwise the user is
-  // asked, since no saved answer is known to be this agent's.
+  // Owner unknown: Off when any agent on that machine is Off (its strictest setting), else On.
   const machine = agentMachine(agent)
 
   const anyOff = Object.entries(state.agents).some(
     ([key, mode]) => mode === 'off' && (JSON.parse(key) as [string, string])[0] === machine
   )
 
-  return anyOff ? 'off' : 'unset'
+  return anyOff ? 'off' : 'on'
 }
 
 /** The agent saved under *key* (a `userDeviceAgentKey`) is on the machine *connectionId*. */
@@ -139,18 +130,21 @@ export function withoutUserDeviceMachine(
   return Object.fromEntries(Object.entries(agents).filter(([key]) => !isUserDeviceMachineKey(key, connectionId)))
 }
 
-/** *agents* with *agent* set to *mode*: an answer, so it is saved whether On or Off. */
+/** *agents* with *agent* set to *mode* (an agent back on the default is dropped). */
 export function withAgentUserDeviceMode(
   agents: Record<string, UserDeviceMode>,
   agent: UserDeviceAgent,
   mode: UserDeviceMode
 ): Record<string, UserDeviceMode> {
-  return { ...agents, [userDeviceAgentKey(agent)]: mode }
+  const key = userDeviceAgentKey(agent)
+  const { [key]: _previous, ...others } = agents
+
+  return mode === DEFAULT_USER_DEVICE_MODE ? others : { ...others, [key]: mode }
 }
 
 /**
  * The declaration for the connection *connectionId*: the computer, with every agent there whose setting
- * is Off named in `off_profiles` (an agent not asked yet is offered it, and asked on its first reach) (the backend offers them nothing; the app refuses them on its own too),
+ * is Off named in `off_profiles` (the backend offers them nothing; the app refuses them on its own too),
  * and the connection itself (`connection_id`): another saved connection to that backend has its own.
  */
 export function userDeviceDeclaration(state: UserDeviceState, connectionId: null | string): UserDeviceDeclaration {

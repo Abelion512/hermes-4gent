@@ -6,7 +6,6 @@ API requests, etc.) and changes of sender or reply destination are FIFO boundari
 """
 from copy import deepcopy
 
-from gateway import session_queue_hold
 from gateway.config import Platform
 from gateway.session_completion_notes import _NOTED_PRODUCERS, _producer
 from gateway.session_operator import check_local_input, is_viewer_input
@@ -86,7 +85,7 @@ async def ready_batch(authority, ref, live, pending):
     size = 0
     for row in queued:
         kind = _kind(live, row)
-        if not kind or session_queue_hold.is_held(live, row['request_id']):
+        if not kind or row['request_id'] in live.held_requests:
             break
         name, key = kind
         if name not in keys and keys:
@@ -123,15 +122,6 @@ def _join(rows, *, api=False):
     return '\n\n'.join(parts)
 
 
-def claimed_goal_reply(row) -> tuple[tuple[int, str], ...]:
-    """Keep a singleton's receipt too. A missing batch projection is never human evidence."""
-    if 'goal_reply' in row:
-        return row['goal_reply']
-    if row.get('batch_ids') or 'seq' not in row:
-        return ()
-    return ((row['seq'], row['payload']['text']),)
-
-
 def compile_claim(claim, batch):
     if not claim or not batch:
         return claim
@@ -160,7 +150,6 @@ def compile_claim(claim, batch):
         if any(d.get('resumes_parent') and not d.get('wakes_parent') for d in descriptors):
             merged.pop('wakes_parent', None)
     return dict(claim, payload=payload, batch_ids=tuple(r['admission_id'] for r in batch[1:]),
-                goal_reply=tuple((r['seq'], r['payload']['text']) for r in prompts),
                 submission_ids=[r['request_id'] for r in prompts if is_viewer_input(r)])
 
 
@@ -192,15 +181,15 @@ async def claim_ready(authority, store, ref, live, prepared, batch):
             except AuthorityRefusal:
                 await authority._return_claim(store, claimed)
                 raise
-            if session_queue_hold.is_held(live, claimed.request_id) or any(
-                    session_queue_hold.is_held(live, r['request_id']) for r in batch):
+            if claimed.request_id in live.held_requests or any(
+                    r['request_id'] in live.held_requests for r in batch):
                 await authority._return_claim(store, claimed)
                 # The Stop's hold may have published this row as started: show it queued (held).
                 authority._publish_pending(ref)
                 return 'held'
         row = admission_row(claimed) if claimed else claimed
         if row and batch:
-            row.update(payload=prepared['payload'], batch_ids=followers, goal_reply=prepared['goal_reply'],
+            row.update(payload=prepared['payload'], batch_ids=followers,
                        batch_rows=[admission_row(member) for member in claimed.batch],
                        submission_ids=prepared['submission_ids'])
         return authority._stamp_claim(ref, live, row)

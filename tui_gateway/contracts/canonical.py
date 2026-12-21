@@ -81,14 +81,6 @@ canonical_method("prompt.resolve_unknown", params=PromptResolveUnknownParams, re
                      "Never requeues the lost input.")
 
 
-class PromptRecheckDetachedHoldResult(Result):
-    status: Literal['alive', 'dead', 'unverified']
-
-
-canonical_method("prompt.recheck_detached_hold", params=PromptResolveUnknownParams, result=PromptRecheckDetachedHoldResult,
-                 doc="Check a held execution after automatic checks end. Never discard or retry its input.")
-
-
 # ── session ───────────────────────────────────────────────────────────────────────────────────
 
 
@@ -659,16 +651,9 @@ class WorkerExecution(OpenModel):
     last_sequence: int
 
 
-class WorkerAdoption(WorkerExecution):
-    """The adopted execution plus what this owner supports: ``dispatch_receipts`` means an occupied-ID
-    ``delegation.dispatch`` refusal is recorded as a replayable receipt (``refusal_receipt``)."""
-
-    dispatch_receipts: bool
-
-
 canonical_method("worker.register", params=WorkerRegisterParams, result=WorkerExecution,
                  doc="Register a compute worker execution on an idle session.")
-canonical_method("worker.adopt", params=WorkerScopeParams, result=WorkerAdoption,
+canonical_method("worker.adopt", params=WorkerScopeParams, result=WorkerExecution,
                  doc="Adopt a registered execution after verifying the live producer claim.")
 
 

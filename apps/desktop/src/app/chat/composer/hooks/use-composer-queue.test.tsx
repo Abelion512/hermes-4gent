@@ -511,9 +511,8 @@ describe('useComposerQueue park integration', () => {
     })
 
     // The interrupt fired and the park lifted — this interrupt exists to reach
-    // the queue, not to halt it, so it is never replayed as a Stop.
+    // the queue, not to halt it.
     expect(onCancel).toHaveBeenCalledTimes(1)
-    expect(onCancel).toHaveBeenCalledWith('advance')
     expect(isQueueParked(SESSION_KEY)).toBe(false)
 
     // Turn settles → the promoted entry drains.
@@ -649,7 +648,6 @@ describe('useComposerQueue park integration', () => {
 
       expect(onSteer).toHaveBeenCalledTimes(1)
       expect(onCancel).toHaveBeenCalledTimes(1)
-      expect(onCancel).toHaveBeenCalledWith('advance')
       expect(getQueuedPrompts(SESSION_KEY).map(e => e.id)).toEqual([entry.id, other.id])
     })
 

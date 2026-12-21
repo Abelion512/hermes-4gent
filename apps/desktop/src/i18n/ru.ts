@@ -361,7 +361,7 @@ export const ruOverrides = {
       'composer.reasoningUp': 'Повысить уровень размышлений',
       'composer.reasoningDown': 'Понизить уровень размышлений',
       'view.toggleSidebar': 'Показать / скрыть панель сеансов',
-      'view.toggleRightSidebar': 'Показать / скрыть правую панель',
+      'view.toggleRightSidebar': 'Показать / скрыть браузер файлов',
       'view.toggleReview': 'Показать / скрыть панель ревью',
       'view.toggleStatusbar': 'Показать / скрыть строку состояния',
       'view.toggleTabStrip': 'Показать / скрыть вкладки',
@@ -1099,6 +1099,10 @@ export const ruOverrides = {
       autosaveFailed: 'Не удалось сохранить автоматически',
       imported: 'Конфигурация импортирована',
       invalidJson: 'Неверный JSON конфигурации',
+      importMustBeObject: 'Файл конфигурации должен быть объектом JSON',
+      importConfirmTitle: 'Импортировать эту конфигурацию?',
+      importConfirmBody:
+        'Импортированные ключи применяются поверх сохранённых настроек этого профиля. Поля, отсутствующие в файле, остаются без изменений.',
       toolsetsWipeConfirm:
         'Удалить все включённые наборы инструментов? Это отключит память, терминал, веб-поиск, делегирование и большинство других инструментов, пока вы не включите их снова.',
       keepAwakeTitle: 'Не давать компьютеру засыпать',
@@ -1405,11 +1409,6 @@ export const ruOverrides = {
     },
     // Edit saved item. Other vault strings: overlay-gaps.json.
     vault: {
-      sources: {
-        unlockedDesc:
-          'Остаётся разблокированным, пока вы не нажмёте «Заблокировать» или Hermes не завершит работу. Задачи по расписанию и чаты сохраняют доступ. Интерактивные сеансы 1Password могут истечь раньше.',
-        lock: 'Заблокировать'
-      },
       editAction: 'Изменить сохранённый элемент',
       editTitle: 'Изменить сохранённый элемент',
       editDescription:
@@ -2803,6 +2802,7 @@ export const ruOverrides = {
     searchPlaceholder: 'Поиск сеансов…',
     clearSearch: 'Очистить поиск',
     noMatch: query => `Нет сеансов по запросу «${query}».`,
+    searchFailed: 'Поиск сейчас недоступен. Попробуйте ещё раз чуть позже.',
     results: 'Результаты',
     pinned: 'Закреплённые',
     resizePinned: 'Изменить размер закреплённых (двойной щелчок — сброс)',
@@ -2814,6 +2814,7 @@ export const ruOverrides = {
     review: 'Проверка',
     logs: 'Журналы',
     cronJobs: 'Cron-задачи',
+    workflows: 'Рабочие процессы',
     groupAriaGrouped: 'Показать сеансы одним списком',
     groupAriaUngrouped: 'Сгруппировать сеансы по рабочим пространствам',
     showProjects: 'Показать проекты',
@@ -3126,15 +3127,6 @@ export const ruOverrides = {
     queueSend: 'Отправить',
     queueDelete: 'Удалить',
     queueLostNote: 'Ход потерян при перезапуске',
-    workerChecking: 'Проверяем предыдущий запуск',
-    workerPaused: 'Чат приостановлен. Предыдущая задача, возможно, ещё выполняется.',
-    workerStillPaused: 'Чат всё ещё на паузе. Предыдущая задача, возможно, ещё выполняется.',
-    workerCheckAgain: 'Проверить снова',
-    workerInspect: 'Посмотреть ход работы',
-    workerLeavePaused: 'Оставить на паузе',
-    workerCheckFailed: 'Не удалось проверить предыдущий запуск. Чат остаётся на паузе.',
-    workerNoProgress: 'Пока нет сохранённых данных.',
-    workerReadFailed: 'Не удалось прочитать сохранённые данные.',
     restoreImageDraft: 'Восстановить черновик с изображением',
     queueCancelFailed: 'Не удалось удалить ход из очереди',
     queueLostDiscard: 'Отбросить',
@@ -3621,7 +3613,6 @@ export const ruOverrides = {
   modelVisibility: {
     title: 'Модели',
     search: 'Поиск моделей',
-    noAuthenticatedProviders: 'Нет провайдеров с аутентификацией.',
     addProvider: 'Добавить провайдера…',
     addCustomModel: 'Добавить свою модель',
     removeCustomModel: 'Удалить свою модель',
@@ -3885,6 +3876,7 @@ export const ruOverrides = {
     terminalGatewayUnresolvedBody: 'Desktop не смог загрузить сохранённые шлюзы, поэтому этот терминал пока не может открыться. Он откроется, как только они загрузятся.',
     terminalDisconnectedBody:
       'Терминал отключён. Нажмите Enter, чтобы запустить новую оболочку; история прокрутки сохранена.',
+    terminalExitedBody: (status: string) => `Оболочка завершилась (${status}). Нажмите Enter, чтобы запустить новую оболочку; история прокрутки сохранена.`,
     addToChat: 'Добавить в чат'
   },
   preview: {
@@ -4364,7 +4356,6 @@ export const ruOverrides = {
     sttCheckFailed: 'Не удалось проверить, включено ли распознавание речи для этого агента. Попробуйте ещё раз.',
     stopFailed: 'Остановка не удалась',
     stopRetry: 'Повторить',
-    stopHoldNotStored: 'Остановлено, но паузу очереди не удалось сохранить: после перезапуска Hermes сообщения из очереди будут отправлены.',
     regenerateFailed: 'Повторная генерация не удалась',
     editFailed: 'Изменение не удалось',
     editTurnUnavailable: 'Этого хода больше нет в истории сервера (возможно, он был сжат).',

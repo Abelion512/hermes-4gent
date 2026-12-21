@@ -36,10 +36,7 @@ def local_adapter(authority):
     """The LOCAL adapter *authority*'s local sessions, and the conversations its chats moved past
     (gateway/session_detached.py), deliver through: created on first use."""
     adapters = local_adapter_map(authority)
-    adapter = adapters.get(Platform.LOCAL)
-    previous = getattr(adapter, 'authority', None)
-    # Recovery can run before hot-serve has replaced the retired adapter.
-    if adapter is None or (previous is not authority and getattr(previous, 'retired', False)):
+    if (adapter := adapters.get(Platform.LOCAL)) is None:
         from gateway.session_local import LocalSessionAdapter
         adapter = adapters[Platform.LOCAL] = LocalSessionAdapter(authority)
     return adapter
@@ -440,22 +437,19 @@ def _merge_live_in_stored_order(display, live):
     as the transcript (the CLI's ``conversation_history``, ``/undo``'s prefix, rollback, ACP replay),
     so the live subsequence must be the stored one; archived rows only anchor between live rows."""
     current = {row['_row_id'] for row in live}
-    groups, pending, shown = [], [], {}
+    groups, pending, shown = [], [], 0
     for row in display:
         if row['_row_id'] in current:
             groups.append(pending)
-            pending = []
-            shown[row['_row_id']] = row
+            pending, shown = [], shown + 1
         else:
             pending.append({**row, 'archived': True})
+    shown_ids = {row['_row_id'] for row in display} & current
     rows, seen = [], 0
     for row in sorted(live, key=lambda r: r['_row_id']):
-        if row['_row_id'] in shown:
+        if row['_row_id'] in shown_ids:
             rows.extend(groups[seen])
             seen += 1
-            # The display shows a message at its first copy's timestamp (one message per uid, #155151).
-            if 'timestamp' in shown[row['_row_id']]:
-                row = {**row, 'timestamp': shown[row['_row_id']]['timestamp']}
         rows.append(row)
     return rows + pending
 

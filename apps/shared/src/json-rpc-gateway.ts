@@ -403,7 +403,11 @@ export class JsonRpcGatewayClient {
     this.channel.redeclareDevice()
   }
 
-  async connect(wsUrl: string): Promise<void> {
+  async connect(wsUrl: string, options: { timeoutMs?: number } = {}): Promise<void> {
+    // Per-call dial budget. The instance default stays what it was: only the boot path, where the
+    // handshake is already done and the socket is the last thing left, asks for a longer one.
+    const connectTimeoutMs = options.timeoutMs ?? this.options.connectTimeoutMs
+
     // Refuse garbage; WebSocket coerces non-strings into
     // `ws://<origin>/[object%20Object]` (#68250 stale-emit boot loop).
     const invalidUrl = () => {
@@ -549,7 +553,7 @@ export class JsonRpcGatewayClient {
       socket.addEventListener('error', onError, { once: true })
       socket.addEventListener('close', onClose, { once: true })
 
-      if (this.options.connectTimeoutMs > 0) {
+      if (connectTimeoutMs > 0) {
         timer = setTimeout(() => {
           if (settled) {
             return
@@ -571,8 +575,8 @@ export class JsonRpcGatewayClient {
             this.setState('error')
           }
 
-          reject(this.connectFailure(`no WebSocket open within ${this.options.connectTimeoutMs} ms`))
-        }, this.options.connectTimeoutMs)
+          reject(this.connectFailure(`no WebSocket open within ${connectTimeoutMs} ms`))
+        }, connectTimeoutMs)
       }
     })
   }

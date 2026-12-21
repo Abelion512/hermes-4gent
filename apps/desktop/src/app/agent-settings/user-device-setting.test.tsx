@@ -57,20 +57,19 @@ describe('Remote execution for an SSH alias', () => {
     delete (window as unknown as { hermesDesktop?: unknown }).hermesDesktop
   })
 
-  it("reads Off until asked, and saves On under the profile the connection's route serves, not the Desktop name", async () => {
+  it("saves Off under the profile the connection's route serves, not the Desktop name", async () => {
     $connectionsRegistry.set(registry)
 
     await act(async () => {
       render(<AgentUserDeviceSetting owner={owner} />)
     })
-    expect(screen.getByRole('switch', { name: 'Remote execution' }).getAttribute('aria-checked')).toBe('false')
-    expect(screen.getByText(/Not asked yet/)).toBeTruthy()
+    expect(screen.getByRole('switch', { name: 'Remote execution' }).getAttribute('aria-checked')).toBe('true')
 
     await act(async () => {
       fireEvent.click(screen.getByRole('switch', { name: 'Remote execution' }))
     })
 
-    expect(setMode).toHaveBeenCalledWith({ connectionId: 'box', profile: 'default' }, 'on')
+    expect(setMode).toHaveBeenCalledWith({ connectionId: 'box', profile: 'default' }, 'off')
   })
 
   it('saves nothing while the connection is not known yet', async () => {

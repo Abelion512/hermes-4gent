@@ -62,6 +62,9 @@ function writeConnectionsRegistry(userDataDir: string, url: string, token: strin
 
 const trigger = (page: Page) => page.locator('[data-slot="profile-rail"] [data-slot="profile-dropdown"]')
 
+/** The canonical `default` profile renders under its friendly name in both shells. */
+const DEFAULT_LABEL = /^(Hermes|default)$/
+
 async function openMenu(page: Page) {
   await expect(trigger(page), 'the fleet rail condensed to its menu').toBeVisible()
   await trigger(page).click()
@@ -72,11 +75,10 @@ async function openMenu(page: Page) {
 }
 
 /** The active gateway's own default: a checked radio row with the home glyph. */
-async function expectActiveDefault(page: Page, label: string) {
-  await expect(trigger(page)).toHaveText(label)
+async function expectActiveDefault(page: Page, where: string) {
   const menu = await openMenu(page)
-  const home = menu.getByRole('menuitemradio', { name: label, exact: true })
-  await expect(home, `${label}: the active gateway's default has a row`).toBeVisible()
+  const home = menu.getByRole('menuitemradio', { name: DEFAULT_LABEL })
+  await expect(home, `${where}: the active gateway's default has a row`).toBeVisible()
   await expect(home).toHaveAttribute('aria-checked', 'true')
   await expect(home.locator('.codicon-home')).toHaveCount(1)
 
@@ -104,11 +106,10 @@ test("the condensed fleet menu lists the active gateway's default on both sides 
     await waitForInteractive(app, page)
 
     await test.step('on This device: its default is listed beside the remote one', async () => {
-      const menu = await expectActiveDefault(page, 'Hermes')
+      await expect(trigger(page)).toContainText(DEFAULT_LABEL)
+      const menu = await expectActiveDefault(page, 'This device active')
       await expect(menu.getByRole('menuitemradio', { name: LOCAL_NAMED[0], exact: true })).toBeVisible()
-      const remoteDefault = menu
-        .locator(`[data-slot="profile-dropdown-gateway"][data-connection-id="${REMOTE_ID}"]`)
-        .getByRole('menuitem', { name: REMOTE_LABEL, exact: true })
+      const remoteDefault = menu.getByRole('menuitem', { name: `default · ${REMOTE_LABEL}` })
       await expect(remoteDefault, 'the at-rest remote lists its default').toBeVisible({ timeout: 90_000 })
       await remoteDefault.click()
     })
@@ -129,7 +130,7 @@ test("the condensed fleet menu lists the active gateway's default on both sides 
         )
         .toBe(1)
 
-      const menu = await expectActiveDefault(page, REMOTE_LABEL)
+      const menu = await expectActiveDefault(page, `${REMOTE_LABEL} active`)
       await expect(menu.getByRole('menuitemradio', { name: REMOTE_NAMED[0], exact: true })).toBeVisible()
       await expect(menu.getByRole('menuitem', { name: /^This device/ }), 'This device at rest').toBeVisible()
     })

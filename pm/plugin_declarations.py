@@ -145,6 +145,13 @@ def unsupported_requirements(specs: tuple[str, ...] | list[str]) -> tuple[str, .
     return tuple(spec for spec in specs if Requirement(spec).url)
 
 
+def _uv_table(document: Mapping) -> Mapping:
+    """``[tool.uv]`` as a mapping; a malformed scalar table reads as empty."""
+    tool = document.get("tool", {})
+    uv = tool.get("uv", {}) if isinstance(tool, Mapping) else {}
+    return uv if isinstance(uv, Mapping) else {}
+
+
 def read_python_declaration(plugin_dir: Path) -> PythonDeclaration:
     """One effective surface for consent, membership, builds and currency.
 
@@ -155,23 +162,40 @@ def read_python_declaration(plugin_dir: Path) -> PythonDeclaration:
     never initializes a home, discovers code, or depends on the caller's CLI
     import state.
     """
+    # Fixed leaf names under a caller-chosen dir: every stat and read goes through the resolved
+    # root, and a leaf symlink that resolves outside it is not read at all. Reported paths stay as
+    # built, so a caller's diagnostics name the path it passed.
+    root = plugin_dir.resolve()
+
+    def contained(name: str) -> Path | None:
+        """The resolved path of the fixed-name leaf *name* when it exists inside *root*.
+
+        ``None`` when it is absent or when a symlink makes it resolve outside the directory: the
+        containment proof and the read are then the same path, so a swap between them cannot
+        redirect the read. Callers read this path, never ``root / name`` again.
+        """
+        try:
+            resolved = (root / name).resolve()
+        except OSError:
+            return None
+        return resolved if resolved.is_relative_to(root) and resolved.is_file() else None
+
     native = native_manifest_file(plugin_dir)
+    if native is not None and contained(native.name) is None:
+        raise ValueError(f"Plugin manifest {native} resolves outside {root}")
     files = [native] if native is not None else []
-    manifest = read_native_manifest(native) if native is not None else {}
+    manifest = read_native_manifest(root / native.name) if native is not None else {}
     if native is None:
         portable = plugin_dir / "plugin.json"
-        try:
-            portable.lstat()
-        except FileNotFoundError:
-            pass
-        else:
+        if contained("plugin.json") is not None:
             from hermes_cli.agent_plugins import read_agent_plugin_manifest
 
-            manifest, _diagnostics = read_agent_plugin_manifest(plugin_dir)
+            manifest, _diagnostics = read_agent_plugin_manifest(root)
             files.append(portable)
     project = plugin_dir / "pyproject.toml"
     try:
-        text = project.read_text(encoding="utf-8-sig")
+        contained_project = contained("pyproject.toml")
+        text = contained_project.read_text(encoding="utf-8-sig") if contained_project is not None else None
     except FileNotFoundError:
         text = None
     if text is not None:
@@ -186,7 +210,7 @@ def read_python_declaration(plugin_dir: Path) -> PythonDeclaration:
                 requires_python = metadata.get("requires-python")
                 if requires_python is not None and not isinstance(requires_python, str):
                     raise ValueError(f"invalid project.requires-python: {project}")
-                uv = document.get("tool", {}).get("uv", {})
+                uv = _uv_table(document)
                 installs = ("build-system" in document or uv.get("package") is True
                             or any(metadata.get("optional-dependencies", {}).values())
                             or any(document.get("dependency-groups", {}).values())
@@ -226,7 +250,7 @@ def _eval_marker(marker_text: str | None, env: Mapping[str, str]) -> bool:
 
     try:
         return bool(Marker(marker_text).evaluate(env))
-    except (InvalidMarker, UndefinedComparison, UndefinedEnvironmentName):
+    except (InvalidMarker, UndefinedComparison, UndefinedEnvironmentName, ValueError, KeyError, TypeError):
         return False
 
 
@@ -329,27 +353,6 @@ def read_core_base_closure(
     return result
 
 
-# A package's ``sdist = { ... }`` line and ``wheels = [ ... ]`` block, as uv writes them: one
-# inline table per line, the block's entries indented and its ``]`` at column 0. They are ~90% of
-# uv.lock's bytes and the closure walk reads none of them. Every entry starts with the artifact's
-# location, so an extra or dependency group named ``wheels`` (entries ``{ name = ... }``) stays.
-_LOCK_ARTIFACTS = re.compile(
-    r"^sdist = \{ (?:url|path|filename) = [^\n]*\}\n"
-    r"|^wheels = \[\n(?:[ \t]+\{ (?:url|path|filename) = [^\n]*\n)+\]\n", re.MULTILINE)
-
-
-def _load_lock_graph(text: str) -> dict:
-    """uv.lock's dependency graph: the document without its artifact URLs and hashes.
-
-    Pure-Python ``tomllib`` spends ~0.2 s (0.3 s on a 2 vCPU host) on the full megabyte-class lock,
-    and every launch's currency check walks it. Dropping the artifact entries first cuts that ~10x.
-    Artifact entries the pattern does not match stay in the text; the closure never reads them. A
-    hand-written lock the pattern cuts mid-value can fail to parse here; its closure is then None
-    (:func:`_parse_core_base_closure`), as a corrupt lock's is.
-    """
-    return tomllib.loads(_LOCK_ARTIFACTS.sub("", text))
-
-
 def _select_lock_root(packages: list, project_root: Path, canonicalize_name) -> dict | None:
     roots = [pkg for pkg in packages if isinstance(pkg, dict) and pkg.get("source") in _ROOT_SOURCES]
     if len(roots) > 1:
@@ -420,7 +423,7 @@ def _parse_core_base_closure(
     root_extras: tuple[str, ...] = (),
 ) -> CoreBaseClosure | None:
     try:
-        data = _load_lock_graph(lock_path.read_text(encoding="utf-8-sig"))
+        data = tomllib.loads(lock_path.read_text(encoding="utf-8-sig"))
     except (OSError, tomllib.TOMLDecodeError):
         return None
     supported = data.get("supported-markers")
@@ -623,7 +626,7 @@ def _pyproject_uv_sources(pyproject: Path | None) -> frozenset[str] | None:
         document = _load_toml(pyproject)
     except (OSError, tomllib.TOMLDecodeError):
         return None
-    sources = document.get("tool", {}).get("uv", {}).get("sources")
+    sources = _uv_table(document).get("sources")
     if sources is None:
         return frozenset()
     if not isinstance(sources, Mapping):
@@ -866,7 +869,7 @@ def _unsatisfied_specs(
             try:
                 if not req.marker.evaluate(env):
                     continue
-            except (UndefinedComparison, UndefinedEnvironmentName):
+            except (UndefinedComparison, UndefinedEnvironmentName, ValueError, KeyError, TypeError):
                 unsatisfied.append(spec)
                 continue
         if req.url:

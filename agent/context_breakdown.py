@@ -9,12 +9,9 @@ from __future__ import annotations
 
 import json
 import re
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from agent.i18n import t
-
-if TYPE_CHECKING:
-    from agent.codex_responses_adapter import NativeReplayRoute
 
 _SKILLS_BLOCK_RE = re.compile(r"<available_skills>.*?</available_skills>", re.DOTALL)
 _SUBAGENT_TOOL_NAMES = frozenset({"delegate_task"})
@@ -130,16 +127,9 @@ def context_display_source(compressor: Any) -> str:
     return "local_estimate" if isinstance(real, (int, float)) and shown > 0 and shown != real else "provider_usage"
 
 
-def display_prompt_tokens(compressor: Any) -> int:
-    """A checkpoint-producing response priced the old prompt. Keep that ledger out of current occupancy."""
-    if getattr(compressor, "awaiting_real_usage_after_compression", False) is True:
-        return 0
-    return max(0, int(getattr(compressor, "last_prompt_tokens", 0) or 0))
-
-
 def context_usage_fields(compressor: Any) -> dict[str, Any]:
     """Current occupancy only; lifetime throughput is never a context fallback."""
-    used = display_prompt_tokens(compressor)
+    used = max(0, getattr(compressor, "last_prompt_tokens", 0) or 0)
     maximum = getattr(compressor, "context_length", 0) or 0
     if not used or not maximum:
         return {}
@@ -151,17 +141,9 @@ def context_usage_fields(compressor: Any) -> dict[str, Any]:
 
 
 def _categories(system_prompt: str, skills: str, tools: Sequence[dict], messages: list[dict],
-                *, replay: Optional[NativeReplayRoute], rules: str = "", memory: str = "") -> dict[str, Any]:
+                rules: str = "", memory: str = "") -> dict[str, Any]:
     """The category list in display order and its estimated total."""
-    from agent.codex_responses_adapter import native_responses_replay_items
     from agent.model_metadata import estimate_messages_tokens_rough
-    from agent.native_compaction import has_compaction_checkpoint
-    # A checkpoint on disk need not survive the current request's issuer and model checks.
-    # Project only the estimate: a usage anchor must still match the original priced prefix.
-    if replay and any(has_compaction_checkpoint(m.get("codex_reasoning_items")) for m in messages):
-        items = native_responses_replay_items(replay, messages)
-        if items is not None and has_compaction_checkpoint(items):
-            messages = items
     builtin_tools, mcp_tools, subagent_tools = _split_tools(tools)
     tokens_by_id = {
         "system_prompt": _chars_to_tokens(system_prompt),
@@ -183,33 +165,20 @@ def _categories(system_prompt: str, skills: str, tools: Sequence[dict], messages
     }
 
 
-def stored_context_breakdown(system_prompt: str, tools: Sequence[dict], messages: list[dict], *,
-                             replay: Optional[NativeReplayRoute] = None) -> dict[str, Any]:
+def stored_context_breakdown(system_prompt: str, tools: Sequence[dict], messages: list[dict]) -> dict[str, Any]:
     """Categories and estimated total from a frozen system prompt and tool schemas, without an agent. Only an
     agent re-renders the prompt's tiers apart, so ``rules`` and ``memory`` count inside ``system_prompt``."""
     skills_index = _skills_block(system_prompt)
-    return _categories(_strip_blocks(system_prompt, skills_index), skills_index, tools, messages, replay=replay)
-
-
-def breakdown_replay_route(agent: Any) -> Optional[NativeReplayRoute]:
-    """Resolve the wire model without refreshing the account catalog for a status read."""
-    from agent.codex_responses_adapter import native_replay_route
-    from agent.model_metadata_http import offline
-    with offline():
-        return native_replay_route(agent)
+    return _categories(_strip_blocks(system_prompt, skills_index), skills_index, tools, messages)
 
 
 def compute_session_context_breakdown(agent: Any, messages: Optional[list[dict]] = None) -> dict[str, Any]:
     """Return a Cursor-style context usage breakdown for one live agent."""
-    return live_context_breakdown(agent, messages or [], replay=breakdown_replay_route(agent))
-
-
-def live_context_breakdown(agent: Any, messages: list[dict], *, replay: Optional[NativeReplayRoute]) -> dict[str, Any]:
-    """Measure the live prompt with the replay decision used to key this snapshot."""
     from agent.prompt_cache_clock import cache_window_payload
     from agent.usage_anchor import anchored_reading
     from agent.system_prompt import build_system_prompt_parts
 
+    messages = messages or []
     parts = build_system_prompt_parts(agent)
     stable = parts.get("stable", "") or ""
     skills_index = _skills_block(stable)
@@ -218,8 +187,7 @@ def live_context_breakdown(agent: Any, messages: list[dict], *, replay: Optional
         _strip_blocks(stable, skills_index), _strip_blocks(parts.get("volatile", "") or "", memory_block, user_block)
     )
     breakdown = _categories(system_prompt_text, skills_index, list(getattr(agent, "tools", None) or []), messages,
-                            replay=replay, rules=parts.get("context", "") or "",
-                            memory=_join(memory_block, user_block))
+                            rules=parts.get("context", "") or "", memory=_join(memory_block, user_block))
     estimated_total = breakdown["estimated_total"]
 
     comp = getattr(agent, "context_compressor", None)
@@ -233,7 +201,7 @@ def live_context_breakdown(agent: Any, messages: list[dict], *, replay: Optional
     reading = (anchored_reading(messages, getattr(agent, "_turn_base_usage_anchor", None), charge_stale_thinking=False)
                or anchored_reading(messages, getattr(agent, "_usage_anchor", None)))
     if reading is None:
-        measured_used = display_prompt_tokens(comp)
+        measured_used = int(getattr(comp, "last_prompt_tokens", 0) or 0) if comp else 0
         context_used = measured_used if measured_used > 0 else estimated_total
         source = context_display_source(comp) if measured_used > 0 else "local_estimate"
     else:

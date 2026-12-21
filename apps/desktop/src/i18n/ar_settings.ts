@@ -213,8 +213,7 @@ export const arSettings = {
         notInstalled: name => `غير مكتشف. ثبّت أداة سطر الأوامر ${name} وسجّل الدخول إليها؛ سيكتشفها Hermes تلقائيًا.`,
         disabledDesc: 'مكتشف لكنه معطّل لـ Hermes.',
         lockedDesc: 'مكتشف. سيطلب منك الوكيل فتحه عند الحاجة إلى بيانات دخول، أو افتحه الآن.',
-        unlockedDesc:
-          'يبقى مفتوحًا حتى تختار «قفل» أو يتوقف Hermes عن العمل، لتحتفظ المهام المجدولة والمحادثات بإمكانية الوصول. قد تنتهي جلسات 1Password التفاعلية قبل ذلك.',
+        unlockedDesc: 'مفتوح لهذه الجلسة. يُقفل تلقائيًا بعد 30 دقيقة من الخمول أو عند إغلاق Hermes.',
         statusLocked: 'مقفل',
         statusNotDetected: 'غير مكتشف',
         statusOff: 'متوقف',
@@ -719,6 +718,10 @@ export const arSettings = {
       autosaveFailed: 'فشل الحفظ التلقائي',
       imported: 'تم استيراد الإعدادات',
       invalidJson: 'JSON غير صالح',
+      importMustBeObject: 'يجب أن يكون ملف الإعدادات كائن JSON',
+      importConfirmTitle: 'استيراد هذه الإعدادات؟',
+      importConfirmBody:
+        'تُطبَّق المفاتيح المستوردة فوق الإعدادات المحفوظة لهذا الملف الشخصي. تبقى الحقول غير الموجودة في الملف دون تغيير.',
       voiceShortcutHintTitle: 'اختصار تسجيل الصوت',
       voiceShortcutHintDesc:
         'اضبط اختصار تسجيل الصوت من الإعدادات ← اختصارات لوحة المفاتيح («بدء / إيقاف المحادثة الصوتية»). قيمة voice.record_key مخصصة لـ CLI وTUI فقط.',
@@ -942,8 +945,7 @@ export const arSettings = {
           'يلزم Git for Windows لتشغيل الأوامر هنا. ثبّته من git-scm.com ثم أعد تشغيل Hermes.',
         computerUseOn: 'التحكم في الحاسوب متاح.',
         computerUseOff: 'التحكم في الحاسوب غير مثبّت على هذا الحاسوب.',
-        failed: 'تعذر تغيير هذا الإعداد',
-        notAsked: 'لم يُسأل بعد: سيسألك Hermes أول مرة يحاول فيها هذا الوكيل استخدام هذا الحاسوب.'
+        failed: 'تعذر تغيير هذا الإعداد'
       }
     },
     keys: {
@@ -1305,7 +1307,6 @@ export const arSettings = {
   modelVisibility: {
     title: 'النماذج',
     search: 'بحث في النماذج',
-    noAuthenticatedProviders: 'لا يوجد مزوّدون مصادق عليهم.',
     addProvider: 'إضافة مزوّد…',
     addCustomModel: 'إضافة نموذج مخصص',
     removeCustomModel: 'إزالة النموذج المخصص',

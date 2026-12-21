@@ -71,7 +71,6 @@ import {
   finishStop,
   offerStopRetry,
   revertStoppedTurn,
-  stopHoldNotStored,
   stopInterruptParams
 } from '../session/hooks/use-prompt-actions/stop-turn'
 import { useSubmitPrompt } from '../session/hooks/use-prompt-actions/submit'
@@ -343,7 +342,7 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
 
       listTileSession(visibleText)
 
-      if (options?.displayKind !== 'hidden' && isSlashCommandText(visibleText)) {
+      if (isSlashCommandText(visibleText)) {
         if (attachments.length && rejectsSlashAttachments(visibleText)) {
           notify({
             kind: 'warning',
@@ -377,7 +376,7 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
     [copy, listTileSession, scope.attachments.$attachments, submitPromptText, syncAttachmentsForSubmit]
   )
 
-  const cancelRun = useCallback(async (intent?: 'advance') => {
+  const cancelRun = useCallback(async () => {
     const sessionId = runtimeIdRef.current
 
     // Frontend busy clears immediately; gateway wind-down can lag (#83855).
@@ -390,21 +389,15 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
     const storedSessionId = storedIdRef.current
 
     try {
-      const { result: reply } = await withSessionNotFoundResume(
+      await withSessionNotFoundResume(
         sessionId,
         storedSessionId,
-        liveId =>
-          requestSessionGateway('session.interrupt', stopInterruptParams(liveId, [storedSessionId, sessionId], intent)),
+        liveId => requestSessionGateway('session.interrupt', stopInterruptParams(liveId, [storedSessionId, sessionId])),
         {
           requestGateway: requestSessionGateway,
           onRecovered: bindRecoveredRuntime
         }
       )
-
-      if (stopHoldNotStored(reply)) {
-        notify({ kind: 'warning', message: copy.stopHoldNotStored })
-      }
-
       // A new send while the Stop was pending owns the tile now: leave its panels.
       if (finishStop(attempt, readState())) {
         clearStoppedTurnPanels(sessionId)
@@ -425,13 +418,13 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
         const current = runtimeIdRef.current === sessionId ? update(state => state) : undefined
 
         if (claimStopRetry(attempt, current)) {
-          void cancelRunRef.current(intent)
+          void cancelRunRef.current()
         }
       }
 
       notifyError(err, copy.stopFailed, retry ? { action: { label: copy.stopRetry, onClick: onRetry } } : {})
     }
-  }, [bindRecoveredRuntime, copy.stopFailed, copy.stopHoldNotStored, copy.stopRetry, readState, requestSessionGateway, update])
+  }, [bindRecoveredRuntime, copy.stopFailed, copy.stopRetry, readState, requestSessionGateway, update])
 
   const cancelRunRef = useRef(cancelRun)
   cancelRunRef.current = cancelRun

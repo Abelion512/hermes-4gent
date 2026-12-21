@@ -77,12 +77,10 @@ def step_migrate_config() -> dict:
         get_config_path,
         get_env_path,
         migrate_config,
-        read_raw_config_readonly,
     )
     from hermes_cli.config_migrations import (
         SUPPORT_FLOOR_VERSION,
         migration_due,
-        pending_lsp_defaults,
         support_floor_message,
     )
     from hermes_cli.config_migrations_browser import agent_browser_env_pending
@@ -93,11 +91,12 @@ def step_migrate_config() -> dict:
     current_ver = 0 if stamp is None else stamp
     if not migration_due(current_ver, latest_ver):
         return {"ok": True, "skipped": "up-to-date"}
-    adopt = stamp is None and (agent_browser_env_pending() or pending_lsp_defaults(read_raw_config_readonly()))
-    if current_ver < SUPPORT_FLOOR_VERSION and not adopt:
+    if current_ver < SUPPORT_FLOOR_VERSION and not (stamp is None and agent_browser_env_pending()):
         # migrate_config() refuses sub-floor configs and leaves the file
         # untouched; warn instead of failing the boot. An unstamped config is
-        # left alone unless it needs browser adoption or the one-time LSP reset.
+        # left alone too, unless its .env still holds AGENT_BROWSER_* settings
+        # nothing reads any more: migrate_config() gives it the legacy-key
+        # steps (v52's move among them) and a stamp.
         logger.warning("config migration skipped: %s", support_floor_message())
         return {"ok": True, "skipped": "below-support-floor"}
 
@@ -172,11 +171,11 @@ def step_state_db_guard() -> dict:
     search. Read-only, idempotent.
     """
     from hermes_constants import get_hermes_home
-    from hermes_cli.backup import verify_sqlite_integrity
 
     state_path = get_hermes_home() / "state.db"
     if not state_path.exists():
         return {"ok": True, "skipped": "no-state-db"}
+    from hermes_cli.backup import verify_sqlite_integrity
     result = verify_sqlite_integrity(state_path, check_header=True, run_pragma=True)
     if result.get("valid"):
         return {"ok": True}
@@ -332,14 +331,6 @@ def step_provision_runtimes() -> dict:
     return {"ok": True, "refreshed": refreshed}
 
 
-def step_rebuild_plugin_dependencies() -> dict:
-    """Store updates start a new install key with no plugin packages (#168426): see
-    :mod:`hermes_cli.plugin_deps_rebuild` (one rebuild per install, owed until verified)."""
-    from hermes_cli import plugin_deps_rebuild
-
-    return plugin_deps_rebuild.step()
-
-
 # ---------------------------------------------------------------------------
 # step registries — boot_bootstrap gates each list with the matching record
 # ---------------------------------------------------------------------------
@@ -352,7 +343,6 @@ HOME_STEPS: tuple = (
     ("drop_live_plugin_catalog", step_drop_live_plugin_catalog),
     ("expose_cli", expose_cli),
     ("install_default_plugins", step_install_default_plugins),
-    ("rebuild_plugin_dependencies", step_rebuild_plugin_dependencies),
 )
 
 # Startup skill syncing belongs to each entry point. Boot bootstrap must
@@ -388,17 +378,10 @@ def main(argv: list | None = None) -> int:
     import argparse
 
     parser = argparse.ArgumentParser(prog="hermes_cli.post_update")
-    parser.add_argument("--scope", choices=("home", "machine", "all", "plugin-deps"), default="all")
+    parser.add_argument("--scope", choices=("home", "machine", "all"), default="all")
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(message)s")
-    if args.scope == "plugin-deps":
-        from hermes_logging import setup_logging
-
-        setup_logging(mode="cli")  # detached, no terminal: the outcome lands in agent.log / errors.log
-        from hermes_cli import plugin_deps_rebuild
-
-        return 0 if plugin_deps_rebuild.rebuild().get("ok") else 1
 
     selected: list = []
     if args.scope in ("home", "all"):

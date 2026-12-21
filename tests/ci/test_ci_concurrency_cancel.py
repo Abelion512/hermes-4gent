@@ -2,8 +2,11 @@
 
 The real ``concurrency`` block is evaluated with the repo's Actions-expression
 evaluator for each way the workflow starts. A re-dispatch on a fix/debug branch
-replaces the stale run instead of queuing behind it; main and stable-release
-runs are never cancelled.
+replaces the stale run instead of queuing behind it. A push to main is never
+cancelled: each merge keeps its own verification, and its group is the commit
+rather than the ref, because GitHub cancels the pending run of a group even when
+``cancel-in-progress`` is false. A dispatch on main and a stable-release run are
+never cancelled.
 """
 from pathlib import Path
 
@@ -32,5 +35,22 @@ def _cancels(event: str, ref: str, release: bool = False) -> bool:
     ("workflow_dispatch", "refs/heads/fix/some-branch", True, False),
     ("workflow_dispatch", "refs/tags/v0.23.1", False, False),
 ])
-def test_only_pr_and_side_branch_dispatch_runs_are_superseded(event, ref, release, cancels):
+def test_pr_side_branch_dispatch_and_main_push_runs_are_superseded(event, ref, release, cancels):
     assert _cancels(event, ref, release) is cancels
+
+
+def _group(event: str, ref: str, sha: str = "a" * 40, release: bool = False) -> str:
+    block = YAML(typ="base").load(CI.read_text(encoding="utf-8"))["concurrency"]
+    ctx = {"github": {"event_name": event, "ref": ref, "run_id": "1", "sha": sha,
+                      "event": {"pull_request": {"number": "7"}}},
+           "inputs": {"release": release}}
+    return gha.render(block["group"], ctx)
+
+
+def test_every_main_push_gets_its_own_group():
+    """A shared per-ref group would still drop merges: GitHub cancels a group's
+    pending run even with cancel-in-progress false, so main keys on the commit."""
+    assert _group("push", "refs/heads/main", sha="a" * 40) != _group("push", "refs/heads/main", sha="b" * 40)
+    assert _group("push", "refs/heads/main", sha="a" * 40) == _group("push", "refs/heads/main", sha="a" * 40)
+    # PRs still collapse per PR, not per commit.
+    assert _group("pull_request", "refs/pull/7/merge", sha="a" * 40) == _group("pull_request", "refs/pull/7/merge", sha="b" * 40)

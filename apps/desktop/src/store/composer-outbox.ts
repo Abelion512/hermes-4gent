@@ -2,7 +2,6 @@ import { onListedSubmissions } from './admitted-submissions'
 import { draftKey as scopeKey } from './composer'
 import { type ComposerDraftRetry, draftRetryTextMatches } from './composer-draft-retry'
 import { sendLanded } from './composer-outbox-landed'
-import { submissionJournal } from './submission-journal'
 
 // Enter clears the composer and hands the words to an async send chain (session resume or create,
 // attachment sync, the prepared journal) before `prompt.submit` is written. Closing or reloading the
@@ -41,9 +40,9 @@ const lockName = (key: string) => `${key}:owner`
 
 const locks = () => (typeof navigator === 'undefined' ? undefined : navigator.locks)
 
-function read(key: string, raw = submissionJournal.read(key)): OutboxEntry | undefined {
+function read(key: string): OutboxEntry | undefined {
   try {
-    const entry = JSON.parse(raw || 'null') as OutboxEntry | null
+    const entry = JSON.parse(window.localStorage.getItem(key) || 'null') as OutboxEntry | null
 
     return entry &&
       typeof entry.scope === 'string' &&
@@ -58,7 +57,15 @@ function read(key: string, raw = submissionJournal.read(key)): OutboxEntry | und
 }
 
 function write(key: string, entry: OutboxEntry | undefined): void {
-  submissionJournal.write(key, entry ? JSON.stringify(entry) : null)
+  try {
+    if (entry) {
+      window.localStorage.setItem(key, JSON.stringify(entry))
+    } else {
+      window.localStorage.removeItem(key)
+    }
+  } catch {
+    // Best-effort like the draft text itself (quota/private mode never blocks a send).
+  }
 }
 
 function hold(key: string): void {
@@ -128,15 +135,14 @@ function orphanKeys(scope?: string): string[] {
   const keys: string[] = []
   const dead: string[] = []
 
-  for (const key of submissionJournal.keys()) {
+  for (let index = 0; index < window.localStorage.length; index += 1) {
+    const key = window.localStorage.key(index)
+
     if (!key?.startsWith(PREFIX) || ownedHere.has(key)) {
       continue
     }
 
-    // A denied read is not evidence that an interrupted draft expired.
-    const raw = submissionJournal.read(key)
-    if (raw === null) { continue }
-    const entry = read(key, raw)
+    const entry = read(key)
 
     if (!entry) {
       dead.push(key)
