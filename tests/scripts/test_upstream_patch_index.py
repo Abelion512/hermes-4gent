@@ -142,3 +142,37 @@ def test_the_cache_directory_is_optional() -> None:
     finally:
         if previous is not None:
             os.environ[index_module.CACHE_ENV] = previous
+
+
+def test_a_git_that_runs_out_of_time_returns_no_index(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A slow runner must not fail the PR it could not read: the walk times out, the index is empty.
+
+    The content tier treats an empty index as "could not judge", so the caller records a notice
+    instead of crashing. Before this, `subprocess.run` raised `TimeoutExpired` straight through
+    `build()` and took the whole guard down (repo-guards run 156832513727)."""
+    commit(repo, "upstream.txt", "one\n")
+
+    real_run = subprocess.run
+
+    def timed_out(args, *rest, **kwargs):
+        if tuple(args)[:2] == ("git", "log"):
+            raise subprocess.TimeoutExpired(cmd="git log", timeout=index_module.GIT_TIMEOUT)
+        return real_run(args, *rest, **kwargs)
+
+    monkeypatch.setattr(index_module.subprocess, "run", timed_out)
+    assert index_module.build("HEAD") == {}
+    assert index_module.load_or_build("HEAD") == {}
+
+
+def test_a_failed_patch_id_pass_returns_no_index(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Half an index is worse than none: an empty patch-id tier would be cached and never retried."""
+    commit(repo, "upstream.txt", "one\n")
+    real_run = subprocess.run
+
+    def patch_id_fails(args, *rest, **kwargs):
+        if tuple(args)[:2] == ("git", "patch-id"):
+            raise subprocess.TimeoutExpired(cmd="git patch-id", timeout=index_module.GIT_TIMEOUT)
+        return real_run(args, *rest, **kwargs)
+
+    monkeypatch.setattr(index_module.subprocess, "run", patch_id_fails)
+    assert index_module.build("HEAD") == {}

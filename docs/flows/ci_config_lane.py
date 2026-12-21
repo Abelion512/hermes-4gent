@@ -59,7 +59,7 @@ f_stat = font(F_BOLD, 15)
 
 
 def s(v: float) -> int:
-    return int(round(v * SCALE))
+    return round(v * SCALE)
 
 
 def rounded(box, radius, fill, outline, width=2):

@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { rescopeConnectionScopedStores } from '@/lib/connection-scoped'
 import { setActiveProfile } from '@/store/profile'
-import { notifyThreadEditOpen, saveThreadScrollPosition, threadScrollTargetTop } from '@/store/thread-scroll'
+import { saveThreadScrollPosition, threadScrollTargetTop } from '@/store/thread-scroll'
 
 import { stubThreadEnvironment, stubThreadViewportSize } from '../test-utils'
 

@@ -4,13 +4,18 @@ name: OSV-Scanner
 # database. Runs on pull requests to main (so the code-scanning merge rule that
 # requires osv-scanner results has an analysis for every PR head), on a weekly
 # schedule against main, and on manual dispatch. The scan always covers the
-# full lockfile set, not just the PR diff, and never fails the job on findings.
+# full lockfile set, not just the PR diff, and a finding fails the job.
 #
 # This is detection-only — OSV-Scanner does NOT open PRs or modify pins.
-# It reports known CVEs in currently-pinned dependency versions so we can
-# decide when and how to patch on our own schedule. Our pinning strategy
-# (full SHA / exact version) is preserved; only the notification signal
-# is added.
+# It reports known CVEs in currently-pinned dependency versions, and a version we
+# can move stops a merge. Our pinning strategy (full SHA / exact version) is
+# preserved.
+#
+# An inherited finding is not a finding of ours, and it must not stop unrelated
+# work. Those go in osv-scanner.toml with the reason that names upstream and the
+# reconcile it waits for; everything else stays unignored. The ignore list is
+# deliberately empty: at the commit this was written the scan found nothing, so
+# there is nothing to inherit yet.
 #
 # Complements the supply-chain steps of repo-guards.yml (which scan for malicious
 # code patterns in PR diffs) by covering the orthogonal "currently-pinned
@@ -18,8 +23,9 @@ name: OSV-Scanner
 #
 # Uses Google's officially-recommended reusable workflow, pinned by SHA.
 # Findings land in the repo's Security tab (Code Scanning > OSV-Scanner).
-# fail-on-vuln is disabled so the job does not block merges on pre-existing
-# vulnerabilities in pinned deps that we may need to patch deliberately.
+# fail-on-vuln is on: a pinned version the OSV database knows to be vulnerable
+# is a merge blocker, not a notification. osv-scanner.toml is passed explicitly
+# so an ignore entry cannot be silently inert.
 
 on:
   pull_request:
@@ -54,10 +60,11 @@ jobs:
       # Scan explicit lockfiles rather than recursing, so we only look at
       # the five sources of truth and skip vendored / test / worktree dirs.
       scan-args: |-
+        --config=osv-scanner.toml
         --lockfile=uv.lock
         --lockfile=pnpm-lock.yaml
         --lockfile=apps/docs/package-lock.json
         --lockfile=plugins/platforms/photon/sidecar/package-lock.json
         --lockfile=scripts/whatsapp-bridge/package-lock.json
       results-file-name: osv-results.sarif
-      fail-on-vuln: false
+      fail-on-vuln: true
