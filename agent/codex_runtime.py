@@ -933,7 +933,8 @@ def _raise_stream_error(event: Any) -> None:
         code = "usage_limit_reached"
     exc = _StreamErrorEvent(message, code=code, param=_error_field("param"))
     exc.body.update(responses_reset_fields(event))
-    exc.body["error"].update(responses_reset_fields(nested))
+    # The fork's error-context reader looks at ``body["error"]`` only, so the frame's top-level hints go there too.
+    exc.body["error"].update(responses_reset_fields(event) | responses_reset_fields(nested))
     raise exc
 
 
