@@ -41,6 +41,12 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    # Daily verification of main at 23:00 WIB (16:00 UTC): the owner is done working then, so
+    # the runner queue is empty and this run takes no slot from a pull request. A merge run is
+    # superseded by the next merge, so on a busy day no run reaches a verdict for the branch;
+    # this one nothing else can cancel (see the concurrency group below).
+    - cron: '0 16 * * *'
 
 permissions:
   contents: read
@@ -75,7 +81,7 @@ permissions:
 # inputs.release) never cancels and never gets cancelled: its group is
 # github.run_id.
 concurrency:
-  group: ci-${{ inputs.release == true && github.run_id || (github.event_name == 'pull_request' && github.event.pull_request.number || (github.event_name == 'push' && (github.ref == 'refs/heads/main' && 'main' || format('push-{0}', github.sha)) || github.ref)) }}
+  group: ci-${{ github.event_name == 'schedule' && format('scheduled-{0}', github.run_id) || inputs.release == true && github.run_id || (github.event_name == 'pull_request' && github.event.pull_request.number || (github.event_name == 'push' && (github.ref == 'refs/heads/main' && 'main' || format('push-{0}', github.sha)) || github.ref)) }}
   cancel-in-progress: ${{ inputs.release != true && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main')) }}
 
 jobs:
@@ -152,7 +158,8 @@ jobs:
           values = json.loads(os.environ['CLASSIFIED'])
           release = os.environ['RELEASE'] == 'true'
           e2e_allowed = release or os.environ['EVENT_NAME'] == 'workflow_dispatch'
-          push = os.environ['EVENT_NAME'] == 'push'
+          # A scheduled run verifies main, so it keeps the same lane set as a merge run.
+          push = os.environ['EVENT_NAME'] in ('push', 'schedule')
           # The main gate: lanes that are a pull-request decision (a docs preview, a
           # flake build, a backend smoke, an installer run) are forced off on a push to
           # main. Forced here rather than in each caller, so the callers keep the plain
@@ -227,7 +234,7 @@ jobs:
     name: OS-specific tests
     needs: detect
     if: >-
-      github.event_name != 'pull_request' && github.event_name != 'push' &&
+      github.event_name != 'pull_request' && github.event_name != 'push' && github.event_name != 'schedule' &&
       (needs.detect.outputs.python == 'true' || needs.detect.outputs.desktop_updater == 'true' || needs.detect.outputs.windows_arm64 == 'true' || needs.detect.outputs.e2e == 'true' || needs.detect.outputs.e2e_upgrade == 'true')
     uses: ./.github/workflows/tests-os.yml
     with:
