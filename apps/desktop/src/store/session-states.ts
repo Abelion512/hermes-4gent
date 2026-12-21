@@ -1478,7 +1478,7 @@ function persistTiles() {
   writeJson(TILES_KEY, Object.keys(tilesByProfile).length === 0 ? null : tilesByProfile)
 }
 
-function saveTiles(tiles: SessionTile[]) {
+export function saveTiles(tiles: SessionTile[]) {
   const stored = tiles.map(toStoredTile)
   const sessionTiles = stored.filter(tile => tile.workspaceMode !== 'bots')
   const botTiles = stored.filter(tile => tile.workspaceMode === 'bots')
@@ -1497,6 +1497,26 @@ function saveTiles(tiles: SessionTile[]) {
 
   persistTiles()
   $sessionTiles.set(tiles)
+}
+
+/** Drop the cached state of a tile that was just closed.
+ *
+ * A settled session may never publish again, so the publish-time eviction in
+ * publishSessionState can't reach it — drop its cached state here. A BUSY one
+ * stays: its turn keeps streaming in the background, the sidebar dot reads it,
+ * and settle evicts it. ⌘⇧T reopen re-publishes from the wiring cache
+ * (resumeTile's warm path), so nothing is lost.
+ *
+ * Exported for the split-pane store (session-states/chat-splits), which closes
+ * panes on its own path.
+ */
+export function evictClosedTile(tile: SessionTile | undefined) {
+  const runtimeId = tile?.runtimeId
+  const state = runtimeId ? $sessionStates.get()[runtimeId] : undefined
+
+  if (runtimeId && state && evictable(runtimeId, state)) {
+    dropSessionState(runtimeId)
+  }
 }
 
 function saveTileBucket(bucket: string, tiles: SessionTile[]) {
@@ -2215,10 +2235,13 @@ export interface SessionTileDelegate {
    *  `refreshTranscript` forces a REST merge even when a warm cached
    *  transcript already exists — reopen-after-idle must not paint the
    *  snapshot that was current when the panel last had a socket.
-   *  `authoritativeSnapshot` forces a message-bearing gateway resume. */
+   *  `authoritativeSnapshot` forces a message-bearing gateway resume.
+   *  `requireTranscript` makes an empty answer an error instead of a binding: a
+   *  reopen that must not paint an empty pane keeps its previous slice and
+   *  offers its Retry (see missingTileHistory). */
   resumeTile(
     storedSessionId: string,
-    options?: { authoritativeSnapshot?: boolean; refreshTranscript?: boolean }
+    options?: { authoritativeSnapshot?: boolean; refreshTranscript?: boolean; requireTranscript?: boolean }
   ): Promise<string>
   /** Retire one runtime's busy/awaiting claim through the wiring cache
    *  (updateSessionState), so cache, focused view, busyRef, and tile mirrors
@@ -2617,18 +2640,7 @@ export function closeSessionTile(storedSessionId: string) {
   }
 
   saveTiles($sessionTiles.get().filter(t => t.storedSessionId !== storedSessionId))
-
-  // A settled session may never publish again, so the publish-time eviction
-  // in publishSessionState can't reach it — drop its cached state here. A
-  // BUSY one stays: its turn keeps streaming in the background, the sidebar
-  // dot reads it, and settle evicts it. ⌘⇧T reopen re-publishes from the
-  // wiring cache (resumeTile's warm path), so nothing is lost.
-  const runtimeId = tile?.runtimeId
-  const state = runtimeId ? $sessionStates.get()[runtimeId] : undefined
-
-  if (runtimeId && state && evictable(runtimeId, state)) {
-    dropSessionState(runtimeId)
-  }
+  evictClosedTile(tile)
 }
 
 /** Persist-close every session tile whose pane lives in `paneId`'s group.
