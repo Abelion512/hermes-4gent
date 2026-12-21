@@ -72,7 +72,8 @@ class Step:
     def run(self, repo: Path, *args: str, **env: str) -> subprocess.CompletedProcess:
         full_env = dict(_git_env(), RUNNER_TEMP=str(self.runner_temp), GITHUB_OUTPUT=str(self.output),
                         GITHUB_STEP_SUMMARY=str(self.output), GITHUB_REPOSITORY="o/r",
-                        _HERMES_API_BASE=f"file://{self.api}", **env)
+                        _HERMES_API_BASE=f"file://{self.api}")
+        full_env.update(env)
         return subprocess.run([sys.executable, str(SCRIPTS / "check_upstream_merge_method.py"), *args],
                               cwd=repo, env=full_env, capture_output=True, text=True,
                               encoding="utf-8", stdin=subprocess.DEVNULL, timeout=120, check=False)
@@ -117,11 +118,14 @@ def test_an_upstream_pr_fails_when_the_repo_can_only_squash(repo, step):
     assert status["source"] == "upstream method"
 
 
-def test_unreadable_merge_settings_fail_closed(repo, step):
+def test_unreadable_merge_settings_are_reported_as_unverified(repo, step):
+    """An unreadable setting says nothing about the PR, so the guard names the gap and does not block."""
     commit(repo, {"a": "1"}, "fix: theirs", author=("Upstream Person", "up@example.com"))
-    failed = step.run(repo, _HERMES_PR_BASE_SHA=_base(repo), _HERMES_PR_HEAD_SHA="HEAD")
-    assert failed.returncode == 1, failed.stdout
-    assert "merge methods could not be read" in failed.stdout
+    passed = step.run(repo, _HERMES_PR_BASE_SHA=_base(repo), _HERMES_PR_HEAD_SHA="HEAD")
+    assert passed.returncode == 0, passed.stdout
+    assert "unverified, not refused" in passed.stdout
+    assert "Re-run the job" not in passed.stdout
+    assert step.artifact() == []
 
 
 def test_a_squash_of_an_upstream_pr_fails_on_the_push(repo, step):
@@ -171,3 +175,72 @@ def test_an_empty_commit_message_does_not_crash_the_push_check(repo, step):
     passed = step.run(repo, "--merged", _HERMES_PUSH_BEFORE=_base(repo), _HERMES_PUSH_AFTER="HEAD")
     assert passed.returncode == 0, passed.stdout
     assert "Traceback" not in passed.stderr
+
+class _SettingsServer:
+    """A real HTTP endpoint, so a token read can be refused while the anonymous one answers."""
+
+    def __init__(self, answers: dict[bool, tuple[int, dict]]):
+        self.answers = answers
+        self.seen: list[bool] = []
+
+    def __enter__(self) -> _SettingsServer:
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        import threading
+
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                authorised = bool(self.headers.get("Authorization"))
+                outer.seen.append(authorised)
+                status, body = outer.answers.get(authorised, (403, {"message": "API rate limit exceeded"}))
+                payload = json.dumps(body).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *_args):  # keep the test output quiet
+                return
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def test_a_refused_token_read_is_retried_anonymously(repo, step):
+    """A public repository answers its settings anonymously when the token's budget is spent."""
+    commit(repo, {"a": "1"}, "fix: theirs", author=("Upstream Person", "up@example.com"))
+    with _SettingsServer({False: (200, {"allow_merge_commit": True})}) as server:
+        passed = step.run(repo, _HERMES_PR_BASE_SHA=_base(repo), _HERMES_PR_HEAD_SHA="HEAD",
+                          GITHUB_TOKEN="spent", _HERMES_API_BASE=server.base)
+        assert passed.returncode == 0, passed.stdout
+        assert "land this PR with a merge commit" in passed.stdout
+        assert server.seen == [True, False]
+
+
+def test_a_repo_that_refuses_both_reads_is_unverified_not_blocked(repo, step):
+    commit(repo, {"a": "1"}, "fix: theirs", author=("Upstream Person", "up@example.com"))
+    with _SettingsServer({}) as server:
+        passed = step.run(repo, _HERMES_PR_BASE_SHA=_base(repo), _HERMES_PR_HEAD_SHA="HEAD",
+                          GITHUB_TOKEN="spent", _HERMES_API_BASE=server.base)
+        assert passed.returncode == 0, passed.stdout
+        assert "unverified, not refused" in passed.stdout
+        assert server.seen == [True, False]
+
+
+def test_an_anonymous_answer_that_disallows_merges_still_fails(repo, step):
+    """The retry must not soften a real answer: a repo with merge commits off is still refused."""
+    commit(repo, {"a": "1"}, "fix: theirs", author=("Upstream Person", "up@example.com"))
+    with _SettingsServer({False: (200, {"allow_merge_commit": False})}) as server:
+        failed = step.run(repo, _HERMES_PR_BASE_SHA=_base(repo), _HERMES_PR_HEAD_SHA="HEAD",
+                          GITHUB_TOKEN="spent", _HERMES_API_BASE=server.base)
+        assert failed.returncode == 1, failed.stdout
+        assert "cannot merge one" in failed.stdout
