@@ -131,7 +131,13 @@ def git_path_for_children(path: str) -> str:
     The kernel can run packaged Git, but an external program it starts cannot. Unlike
     the terminal, a kernel must not add store tools to a client's own toolchain.
     """
-    if "windowsapps" not in path.casefold() or not in_package():
+    if "windowsapps" not in path.casefold():
+        return path
+    from hermes_platform.resolver.windows_package import package_full_name
+    from pm import paths
+    from pm.install import sealed
+
+    if not sealed() or not package_full_name(str(paths.store_root()), os.environ):
         return path
     entries = path.split(os.pathsep)
     packaged = [Path(d) for d in _sealed_dirs("git")]
@@ -151,20 +157,13 @@ def copies(dirs: list[str]) -> list[str]:
     so command lookup can use a user install or the search tool's fallback."""
     if not applies():
         return list(dirs)
-    swap = _copy_map(dirs, COPIED + (("git", "ripgrep") if in_package() else ()))
-    return list(dict.fromkeys(c for d in dirs for c in swap.get(os.path.normcase(d), [d])))
-
-
-def _copy_map(dirs: list[str], names: tuple[str, ...]) -> dict[str, list[str]]:
-    """Map only inherited package dirs to available copies, without adding new tools."""
-    inherited = set(map(os.path.normcase, dirs))
     swap: dict[str, list[str]] = {}
-    for name in names:
-        sealed = inherited.intersection(map(os.path.normcase, _sealed_dirs(name)))
+    for name in COPIED + (("git", "ripgrep") if in_package() else ()):
+        sealed = _sealed_dirs(name)
         copied = _copy_dirs(name) if sealed else []
         if copied or name == "ripgrep":
-            swap.update((d, copied) for d in sealed)
-    return swap
+            swap.update((os.path.normcase(d), copied) for d in sealed)
+    return list(dict.fromkeys(c for d in dirs for c in swap.get(os.path.normcase(d), [d])))
 
 
 def node_env(base_env: dict[str, str] | None = None, *,
@@ -248,19 +247,6 @@ def _python_dirs() -> list[str]:
     from pm.install import env_for
 
     return [d for d in env_for("python", base_env={"PATH": ""}).get("PATH", "").split(os.pathsep) if d]
-
-
-def user_cli_path(path: str) -> str:
-    """*path* for a CLI the user installed that Hermes's own code runs (``bw``, a plugin's manager CLI).
-
-    Keep Hermes's tools first. On sealed Windows, cmd.exe running npm's ``bw.cmd``
-    cannot start the packaged Node, so substitute writable npm/Node copies in place.
-    """
-    if not applies():
-        return path
-    dirs = path.split(os.pathsep)
-    swap = _copy_map(dirs, ("npm", "node"))
-    return os.pathsep.join(c for d in dirs for c in swap.get(os.path.normcase(d), [d]))
 
 
 def user_facing_path(path: str) -> str:
