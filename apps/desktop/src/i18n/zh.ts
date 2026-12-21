@@ -3828,7 +3828,16 @@ export const zhOverrides = {
         description: '讲解所选代码的工作方式，并链接到关键文件。',
         text: '请解释这是如何工作的，并指给我关键文件。'
       }
-    }
+    },
+    workerCheckAgain: '再次检查',
+    workerCheckFailed: '无法检查上一次运行。聊天仍处于暂停状态。',
+    workerChecking: '正在检查上一次运行',
+    workerInspect: '查看进度',
+    workerLeavePaused: '保持暂停',
+    workerNoProgress: '尚无保存的进度。',
+    workerPaused: '聊天已暂停。上一次运行可能仍在进行。',
+    workerReadFailed: '无法读取已保存的进度。',
+    workerStillPaused: '聊天仍处于暂停状态。上一次运行可能仍在进行。',
   },
 
   statusStack: {

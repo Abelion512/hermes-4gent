@@ -2974,7 +2974,16 @@ export const jaOverrides = {
         description: '選択したコードがどのように機能するかを説明し、主要なファイルにリンクします。',
         text: 'これがどのように機能するか説明し、主要なファイルを教えてください。'
       }
-    }
+    },
+    workerCheckAgain: '再確認',
+    workerCheckFailed: '前回の実行状況を確認できませんでした。チャットは一時停止のままです。',
+    workerChecking: '前回の実行状況を確認中',
+    workerInspect: '進捗を確認',
+    workerLeavePaused: '一時停止のままにする',
+    workerNoProgress: '保存された進捗はまだありません。',
+    workerPaused: 'チャットを一時停止しました。前回の処理がまだ続いている可能性があります。',
+    workerReadFailed: '保存された進捗を読み取れませんでした。',
+    workerStillPaused: '一時停止中です。前回の処理がまだ続いている可能性があります。',
   },
 
   statusStack: {

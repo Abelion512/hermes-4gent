@@ -4388,7 +4388,16 @@ export const deOverrides = {
         description: 'Erklärt, wie der ausgewählte Code funktioniert, und verlinkt die wichtigsten Dateien.',
         text: 'Bitte erkläre, wie das funktioniert, und zeige mir die Schlüsseldateien.'
       }
-    }
+    },
+    workerCheckAgain: 'Erneut prüfen',
+    workerCheckFailed: 'Prüfung fehlgeschlagen. Dieser Chat bleibt pausiert.',
+    workerChecking: 'Vorheriger Lauf wird überprüft',
+    workerInspect: 'Fortschritt ansehen',
+    workerLeavePaused: 'Pausiert lassen',
+    workerNoProgress: 'Noch kein Fortschritt gespeichert.',
+    workerPaused: 'Chat pausiert. Der vorherige Lauf ist möglicherweise noch aktiv.',
+    workerReadFailed: 'Gespeicherter Fortschritt konnte nicht geladen werden.',
+    workerStillPaused: 'Weiterhin pausiert. Der vorherige Lauf ist möglicherweise noch aktiv.',
   },
   statusStack: {
     hideStack: 'Statusstapel ausblenden',

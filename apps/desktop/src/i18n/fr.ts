@@ -4396,7 +4396,16 @@ export const frOverrides = {
         description: 'Parcourez comment le code sélectionné fonctionne et liez les fichiers clés.',
         text: 'Veuillez expliquer comment cela fonctionne et pointez-moi vers les fichiers clés.'
       }
-    }
+    },
+    workerCheckAgain: 'Vérifier à nouveau',
+    workerCheckFailed: 'Échec de la vérification. Cette discussion reste en pause.',
+    workerChecking: 'Vérification de l’exécution précédente',
+    workerInspect: 'Voir la progression',
+    workerLeavePaused: 'Laisser en pause',
+    workerNoProgress: 'Aucune progression enregistrée pour le moment.',
+    workerPaused: 'Discussion en pause. L’exécution précédente est peut-être encore en cours.',
+    workerReadFailed: 'Impossible de lire la progression enregistrée.',
+    workerStillPaused: 'Toujours en pause. L’exécution précédente est peut-être encore en cours.',
   },
   statusStack: {
     hideStack: 'Masquer la pile d’état',

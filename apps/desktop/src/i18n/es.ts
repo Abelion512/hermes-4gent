@@ -4379,7 +4379,16 @@ export const esOverrides = {
         description: 'Recorre cómo funciona el código seleccionado y enlaza los archivos clave.',
         text: 'Explica cómo funciona esto y señala los archivos clave.'
       }
-    }
+    },
+    workerCheckAgain: 'Volver a comprobar',
+    workerCheckFailed: 'No se pudo comprobar la ejecución anterior. Este chat sigue en pausa.',
+    workerChecking: 'Comprobando la ejecución anterior',
+    workerInspect: 'Ver progreso',
+    workerLeavePaused: 'Mantener en pausa',
+    workerNoProgress: 'Aún no hay progreso guardado.',
+    workerPaused: 'Chat en pausa. Es posible que la ejecución anterior siga en curso.',
+    workerReadFailed: 'No se pudo leer el progreso guardado.',
+    workerStillPaused: 'Sigue en pausa. Es posible que la ejecución anterior siga en curso.',
   },
   statusStack: {
     hideStack: 'Ocultar la pila de estado',
