@@ -1,0 +1,22 @@
+# OSV-Scanner ignore list.
+#
+# Only findings inherited from upstream NousResearch/hermes-agent belong here, and
+# only until the next reconcile replaces the pinned version. A finding that our own
+# pins introduce is never ignored: it fails the scan on purpose, which is the whole
+# point of fail-on-vuln being on.
+#
+# Every entry carries the reason that names the upstream package and version it
+# came with. This is not a false-positive list: an inherited finding is real, it is
+# just not ours to fix here.
+#
+# The list is empty as of the commit that added it. The scan at that commit covered
+# uv.lock, pnpm-lock.yaml and the three package-lock.json files and found nothing;
+# upstream main at the same moment carried 25 findings (tar 7.5.24, glob 7.2.3,
+# minimatch 10.2.6) that this fork had already moved past. When a reconcile brings
+# an upstream finding in, add it here as:
+#
+#   [[IgnoredVulns]]
+#   id = "GHSA-xxxx-xxxx-xxxx"
+#   reason = "warisan upstream, menunggu reconcile: <package> <version> from <upstream commit>"
+#
+# Leaving this file without an entry is the normal state.
