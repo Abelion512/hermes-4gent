@@ -72,6 +72,15 @@ def test_curated_first_then_tier_order():
     assert _pairs(chain) == [("z", "paid"), ("p", "u"), ("p", "l"), ("p", "x")]
 
 
+def test_discovered_pool_capped_per_bucket():
+    """Same provider+route+credential shares one quota bucket: only the
+    first representatives (tier-ranked) are kept, however long the catalog."""
+    config = _config()
+    discovered = [{"provider": "p", "model": f"m{i}"} for i in range(6)]
+    discovered.append({"provider": "p", "model": "other-route", "base_url": "https://other.example/v1"})
+    chain = build_candidate_chain(config, discovered, now=NOW)
+    assert _pairs(chain) == [("p", "m0"), ("p", "m1"), ("p", "m2"), ("p", "other-route")]
+
 def test_curated_entry_without_base_url_dedups_discovered_with_one():
     """Unresolved wildcard pin: this config assigns ``custom:local`` no
     endpoint (no ``providers:``/``custom_providers:``), so the curated empty

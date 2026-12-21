@@ -469,6 +469,12 @@ def apply_retry_restarts(
             _turn_exit_reason=_turn_exit_reason,
         )
 
+    # The auto-rotate exemption covers the restart decision of the call the walk armed, and
+    # nothing after it: dropped here as soon as that call does not ask for a rebuilt restart,
+    # so a later stall in the same turn still spends the rebuilt-restart budget.
+    if not _retry.restart_with_rebuilt_messages:
+        agent._auto_rotate_restart_exempt = False
+
     if _retry.restart_with_redirected_messages:
         restart_count += 1
         if restart_count > max_retries:
@@ -530,26 +536,32 @@ def apply_retry_restarts(
         return _verdict("continue")
 
     if _retry.restart_with_rebuilt_messages:
-        restart_count += 1
-        # A rotation restart re-issues the iteration against the next candidate the fallback
-        # walk activated, and the walk tries each candidate at most once, so the number of
-        # rotation restarts is bounded by the chain itself. Counting them against
-        # ``max_retries`` alone cut a longer auto-rotate chain off mid-walk and ended the turn
-        # through the advisory "incomplete" exit instead of letting the chain exhaust and fail
-        # the turn through the terminal provider-error path.
-        _rotation_slack = len(getattr(agent, "_fallback_chain", None) or ())
-        _restart_limit = max_retries + _rotation_slack
-        if restart_count > _restart_limit:
-            # A stall/failure keeps re-escalating to the fallback chain: stop refunding the
-            # iteration budget and re-issuing, or a runaway turn holds the turn lease
-            # indefinitely (rebuilt restarts previously had no bound).
-            _turn_exit_reason = "rebuilt_restart_limit_exceeded"
-            logger.warning(
-                "Rebuilt-message restart limit (%s) exceeded; ending turn instead of "
-                "refunding the iteration budget indefinitely.",
-                _restart_limit,
-            )
-            return _verdict("break")
+        if getattr(agent, "_auto_rotate_restart_exempt", False):
+            # Armed by an auto-rotate walk activation: the whole bucket walk
+            # is one escalation episode bounded by its tried-set, not a
+            # stall loop — don't spend the rebuilt-restart budget on it.
+            agent._auto_rotate_restart_exempt = False
+        else:
+            restart_count += 1
+            # A rotation restart re-issues the iteration against the next candidate the fallback
+            # walk activated, and the walk tries each candidate at most once, so the number of
+            # rotation restarts is bounded by the chain itself. Counting them against
+            # ``max_retries`` alone cut a longer auto-rotate chain off mid-walk and ended the turn
+            # through the advisory "incomplete" exit instead of letting the chain exhaust and fail
+            # the turn through the terminal provider-error path.
+            _rotation_slack = len(getattr(agent, "_fallback_chain", None) or ())
+            _restart_limit = max_retries + _rotation_slack
+            if restart_count > _restart_limit:
+                # A stall/failure keeps re-escalating to the fallback chain: stop refunding the
+                # iteration budget and re-issuing, or a runaway turn holds the turn lease
+                # indefinitely (rebuilt restarts previously had no bound).
+                _turn_exit_reason = "rebuilt_restart_limit_exceeded"
+                logger.warning(
+                    "Rebuilt-message restart limit (%s) exceeded; ending turn instead of "
+                    "refunding the iteration budget indefinitely.",
+                    _restart_limit,
+                )
+                return _verdict("break")
         # A stall/failure escalated to the fallback chain: re-issue against the
         # active fallback provider, refunding budget/count for the stalled attempt.
         api_call_count -= 1

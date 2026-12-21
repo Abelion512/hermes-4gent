@@ -113,7 +113,9 @@ def _drive_guard(agent, resolver):
             active_system_prompt="system",
             retry_count=3,
             compression_attempts=2,
-            api_call_count=7,
+            # Production's first call of a turn arrives as 1: begin_iteration increments the
+            # counter before the retry loop, so the guard never sees 0 on the real path.
+            api_call_count=1,
         )
     return verdict, retry
 
@@ -175,7 +177,7 @@ def _drive_loop(agent, resolver):
     state.api_messages = []
     state.retry_count = 0
     state.max_retries = 3
-    state.api_call_count = 0
+    state.api_call_count = 1  # begin_iteration has already counted this call
     state.compression_attempts = 0
 
     with patch(

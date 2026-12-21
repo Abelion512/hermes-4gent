@@ -698,6 +698,7 @@ _PER_TURN_RESET_STATE: tuple[tuple[str, Any], ...] = (
     # Auto-rotate walk stash: a classified/needs pair from a prior turn must
     # never steer this turn's first activation (scope/needs are per-turn).
     ("_auto_rotate_last_classified", None), ("_auto_rotate_stashed_needs", None),
+    ("_auto_rotate_restart_exempt", False),
 )
 
 

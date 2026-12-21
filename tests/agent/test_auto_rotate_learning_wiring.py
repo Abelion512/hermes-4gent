@@ -58,6 +58,22 @@ def _view_for(key, entries, now=NOW):
     return classify_candidate(key, learned=learned, now=now)
 
 
+def test_wrapped_output_cap_429_learns_no_bench():
+    """A 429 whose body is really an output-cap rejection (clamp-repairable)
+    must not learn a quota bench: benching it would make the breaker refuse
+    the clamped retry on the same route."""
+    classified = _classified(
+        "rate_limit", status_code=429,
+        message=(
+            "Error code: 429 - {'error': {'message': \"[400]: max_tokens "
+            "(98304) exceeds model's maximum output tokens (65536) for model "
+            "deepseek-v4-flash\", 'type': 'rate_limit_error', "
+            "'code': 'rate_limit_exceeded'}}"
+        ),
+    )
+    assert learning_event_from_error(classified, _key(), now=NOW) is None
+
+
 def test_model_limit_bench_leaves_siblings_eligible():
     key = _key("m1")
     classified = _classified("rate_limit", status_code=429)
