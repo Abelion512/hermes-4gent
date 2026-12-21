@@ -142,3 +142,35 @@ def test_content_policy_soft_failure_leaves_pool_alone():
     assert agent.swapped_to == [] and agent.api_key == "tok-0-1234567890"
     assert all(e.last_status is None for e in pool.entries())
     agent._try_activate_fallback.assert_called()
+
+
+def test_responses_reset_fields_drops_non_positive_deadlines():
+    from agent.provider_error_resets import responses_reset_fields
+
+    assert responses_reset_fields({"resets_in_seconds": 0, "retry_after": -1.5, "resets_at": 0}) == {}
+    assert responses_reset_fields({"resets_in_seconds": 30, "retry_after": 2.5}) == {"resets_in_seconds": 30, "retry_after": 2.5}
+    assert responses_reset_fields({"resets_at": "123", "reset_at": "2026-12-21T15:00:00Z"}) == {
+        "resets_at": "123", "reset_at": "2026-12-21T15:00:00Z"}
+
+
+def test_zero_reset_window_does_not_bench_with_an_expired_deadline():
+    """A ``resets_in_seconds: 0`` frame must not become a past ``reset_at``: the pool would bench the
+    key until an expired instant and re-select it immediately, so a single-key pool retries in a loop."""
+    import pytest
+
+    from agent.agent_runtime_helpers import extract_api_error_context
+    from agent.codex_runtime import _raise_stream_error
+    from run_agent import _StreamErrorEvent
+
+    frame = {
+        "type": "error",
+        "error": {"code": "usage_limit_reached", "message": "You've hit your usage limit.", "resets_in_seconds": 0},
+    }
+    with pytest.raises(_StreamErrorEvent) as caught:
+        _raise_stream_error(frame)
+    assert "reset_at" not in extract_api_error_context(caught.value)
+
+    frame["error"]["resets_in_seconds"] = 90
+    with pytest.raises(_StreamErrorEvent) as caught:
+        _raise_stream_error(frame)
+    assert extract_api_error_context(caught.value)["reset_at"] > 0
