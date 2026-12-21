@@ -857,7 +857,7 @@ def limit_reset_epoch(agent: Any, api_error: Exception) -> Optional[float]:
 
     try:
         return _parse_absolute_timestamp(agent._extract_api_error_context(api_error).get("reset_at"))
-    except Exception:  # advisory only — never break the error path
+    except Exception:  # health: allow BLE001 -- advisory only: a reset time that cannot be parsed must never break the error path
         return None
 
 
