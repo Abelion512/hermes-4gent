@@ -23,11 +23,18 @@ Every cherry-pick is also reported, never failed, as the wrong way in. AGENTS.md
 upstream branch, so a copy with a new SHA leaves the original out of the ancestry: the compare keeps
 counting it missing. A notice names it; the identity gate is the one that turns red.
 
-A commit that claims nothing is his own work and is never judged here: an author outside the
-identity set is ``check_contributor_emails.py``'s business, not this check's. Writes the
-``author-preserved`` review status (scripts/ci/review_status.py).
+A commit that claims nothing is his own work — unless its content is upstream's. #466 copied an
+upstream patch and credited nobody, so the claim trailers cannot be the only test: every commit
+that claims nothing is also compared against upstream's own commits by content
+(``scripts/ci/upstream_patch_index.py``), in two tiers — git's stable patch id, then a fingerprint
+of the lines the commit adds. A match under a different author fails here; a match under the
+commit's own author is a cherry-pick that kept the credit, which the notice above already covers.
+No match says nothing (a rewrite that changes the added lines escapes both tiers, which the PR body
+states). An author outside the identity set is ``check_contributor_emails.py``'s business, not this
+check's. Writes the ``author-preserved`` review status (scripts/ci/review_status.py).
 
-Exit codes: 0 = no claim, or every claim kept the author; 1 = a rewritten or unverifiable claim.
+Exit codes: 0 = no claim, or every claim kept the author; 1 = a rewritten or unverifiable claim,
+or a commit whose content upstream already has under another author.
 """
 
 from __future__ import annotations
@@ -42,6 +49,7 @@ from pathlib import Path
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from scripts.ci import upstream_patch_index
 from scripts.ci.review_status import action_required, publish
 
 ARTIFACT = "author-preserved"
@@ -165,17 +173,68 @@ def commits(base: str, head: str) -> list[dict]:
 
 
 UNVERIFIED: list[str] = []  # claims this checkout cannot resolve: reported, never blocking
+_UPSTREAM_INDEX: dict | None = None
 
 
-def problems(base: str, head: str) -> list[str]:
-    """Every claim the PR does not keep, in the words the reader needs to fix it."""
+def _upstream_index() -> dict:
+    """Upstream's content index, built once per run; empty when this checkout cannot fetch it.
+
+    A failed fetch is never a finding: an offline or rate-limited runner reports that it could not
+    judge content (a notice) instead of failing a PR it cannot read.
+    """
+    global _UPSTREAM_INDEX
+    if _UPSTREAM_INDEX is None:
+        head = upstream_patch_index.fetch_upstream()
+        if not head:
+            UNVERIFIED.append("upstream's commits could not be fetched, so copied content could not be compared")
+            _UPSTREAM_INDEX = {}
+        else:
+            _UPSTREAM_INDEX = upstream_patch_index.load_or_build("FETCH_HEAD")
+            if not _UPSTREAM_INDEX:
+                UNVERIFIED.append("upstream's commits could not be indexed, so copied content could not be compared")
+    return _UPSTREAM_INDEX
+
+
+def _content_problems(commit: dict, index: dict, short: str) -> list[str]:
+    """The finding for a commit whose content upstream already has under another author.
+
+    A match under the same author is the normal cherry-pick: the copy kept the credit, and this
+    check has nothing to say. A match under a different author is the copy that credits nobody.
+    """
+    match = upstream_patch_index.lookup(index, commit["sha"]) if index else None
+    if not match:
+        return []
+    upstream_sha, tier = match
+    upstream_author = author_of(upstream_sha)
+    if upstream_author is None:
+        UNVERIFIED.append(f"{short} matches upstream commit {upstream_sha[:10]} ({tier}), whose author "
+                          "this checkout cannot read")
+        return []
+    if same_author(upstream_author, commit["author"]):
+        return []
+    return [f"{short} carries the content of upstream commit {upstream_sha[:10]} ({tier}) by "
+            f"{upstream_author[0]} <{upstream_author[1]}>, but its author is "
+            f"{commit['author'][0]} <{commit['author'][1]}> — bring upstream's branch and merge it, "
+            f"so {upstream_sha[:10]} arrives with its own SHA and author"]
+
+
+def problems(base: str, head: str, *, content: bool = False) -> list[str]:
+    """Every claim the PR does not keep, in the words the reader needs to fix it.
+
+    *content* turns on the tier that compares an unclaimed commit's content against upstream's.
+    It needs a fetch of upstream, so it is off unless the caller asks for it (the workflow does).
+    """
     found: list[str] = []
     unverified = UNVERIFIED
+    index = _upstream_index() if content else {}
     for commit in commits(base, head):
         claims = claims_of(commit["message"])
-        if not claims["original_author"] and not claims["upstream_pr"] and not claims["shas"]:
-            continue  # no claim: his own work, and this check has no opinion on it
         short = commit["sha"][:10]
+        if not claims["original_author"] and not claims["upstream_pr"] and not claims["shas"]:
+            # No claim. Its content is still checked: a copy that credits nobody is the case this
+            # tier exists for (#466). Nothing is said about a commit upstream does not have.
+            found.extend(_content_problems(commit, index, short))
+            continue
         if claims["original_author"] and not same_author(claims["original_author"], commit["author"]):
             name, email = claims["original_author"]
             found.append(f"{short} says it carries {name} <{email}>, but its author is "
@@ -242,7 +301,8 @@ def main(argv: list[str] | None = None) -> int:
                                 f"base={base!r} head={head!r}"), ARTIFACT)
         print(f"::error::{summary}")
         return 1
-    found = problems(base, head)
+    content = "--content" in argv or os.environ.get("_HERMES_CHECK_COPIED_CONTENT") == "1"
+    found = problems(base, head, content=content)
     for line in UNVERIFIED:
         print(f"::notice::{line}")
     if not found:

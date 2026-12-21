@@ -223,13 +223,35 @@ jobs:
       # carried his own name, and named only an `Upstream-PR:` with no commit to check. A commit
       # that claims nothing is his own work and is never judged here. Local:
       # `python3 scripts/ci/check_commit_provenance.py --base origin/main --head HEAD`.
+      # The check also compares an unclaimed commit's content against upstream's own commits, which
+      # needs upstream indexed. The index file is named for the upstream head it was built from, so a
+      # rolling key is enough: the script re-builds when the cached file is for another head.
+      - name: Restore upstream patch index
+        if: ${{ !cancelled() && inputs.event_name == 'pull_request' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/upstream-patch-index
+          key: upstream-patch-index-${{ github.run_id }}
+          restore-keys: |
+            upstream-patch-index-
+
       - id: provenance-check
         name: Reject commits that rewrite a taken upstream commit
         if: ${{ !cancelled() && inputs.event_name == 'pull_request' }}
         env:
           _HERMES_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           _HERMES_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          _HERMES_CHECK_COPIED_CONTENT: "1"
+          _HERMES_PATCH_INDEX_DIR: ${{ runner.temp }}/upstream-patch-index
         run: python3 scripts/ci/check_commit_provenance.py
+
+      - name: Save upstream patch index
+        if: always() && inputs.event_name == 'pull_request'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/upstream-patch-index
+          key: upstream-patch-index-${{ github.run_id }}
 
       - name: Upload review status artifact (author preserved)
         if: always() && steps.provenance-check.outcome != 'skipped'

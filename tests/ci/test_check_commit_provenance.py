@@ -1,7 +1,8 @@
 """scripts/ci/check_commit_provenance.py on real temp git repos: which upstream claim keeps its author.
 
-The guard reads a PR's commits and judges only the ones that say where they came from. A commit
-that claims nothing is his own work, and stays green however it was authored.
+The guard reads a PR's commits and judges the ones that say where they came from, then compares a
+commit that says nothing against upstream's own commits by content: his own work stays green
+however it was authored, unless the content is upstream's under someone else's name.
 """
 
 from __future__ import annotations
@@ -202,3 +203,67 @@ def test_the_guidance_takes_the_whole_branch_not_a_cherry_pick(repo, step):
     assert "git merge --no-ff" in failed.stdout
     assert "cherry-pick -x" not in failed.stdout
     assert "the SHA decides" in failed.stdout
+
+
+# ── The content tier: a copy that claims nothing is still caught by what it contains ──────────
+
+def _stub_upstream(monkeypatch: pytest.MonkeyPatch, match: tuple[str, str] | None, repo: Path,
+                   author: tuple[str, str] = ("Upstream Person", "up@example.com")) -> None:
+    """Point the content tier at a fixed upstream answer, so no test fetches anything.
+
+    The guard reads git from the process CWD (CI runs it inside the checkout), so the test moves
+    there too.
+    """
+    monkeypatch.chdir(repo)
+    from scripts.ci import check_commit_provenance as guard
+    from scripts.ci import upstream_patch_index as index_module
+
+    monkeypatch.setattr(index_module, "fetch_upstream", lambda *a, **k: "f" * 40)
+    monkeypatch.setattr(index_module, "load_or_build", lambda *a, **k: {"patch_ids": {}, "line_sigs": {}})
+    monkeypatch.setattr(index_module, "lookup", lambda index, sha: match)
+    monkeypatch.setattr(guard, "author_of", lambda sha: author)
+    guard.UNVERIFIED.clear()
+    guard._UPSTREAM_INDEX = None
+
+
+def test_a_copy_under_another_author_fails_even_with_no_claim(repo, monkeypatch):
+    """#466's case: the commit says nothing about upstream, and its content is upstream's."""
+    commit(repo, {"a": "1"}, "feat: my own work, honest")
+    _stub_upstream(monkeypatch, ("abc123def4" + "0" * 30, "patch_id"), repo)
+
+    from scripts.ci import check_commit_provenance as guard
+
+    found = guard.problems(_base(repo), "HEAD", content=True)
+
+    assert len(found) == 1, found
+    assert "abc123def4" in found[0] and "patch_id" in found[0]
+    assert "bring upstream's branch and merge it" in found[0]
+    # #476: this repository never teaches cherry-pick, so neither does this tier.
+    assert "cherry-pick" not in found[0]
+
+
+def test_a_copy_under_the_same_author_passes(repo, monkeypatch):
+    """A real cherry-pick keeps the credit, so the content tier has nothing to say."""
+    commit(repo, {"a": "1"}, "feat: taken work", author=("Upstream Person", "up@example.com"))
+    _stub_upstream(monkeypatch, ("abc123def4" + "0" * 30, "patch_id"), repo,
+                   author=("Upstream Person", "up@example.com"))
+
+    from scripts.ci import check_commit_provenance as guard
+
+    assert guard.problems(_base(repo), "HEAD", content=True) == []
+
+
+def test_the_content_tier_is_off_unless_asked(repo, monkeypatch):
+    """Without the flag the guard makes no upstream call at all: unit runs stay offline."""
+    commit(repo, {"a": "1"}, "feat: my own work")
+    called: list[str] = []
+    from scripts.ci import upstream_patch_index as index_module
+
+    monkeypatch.setattr(index_module, "fetch_upstream", lambda *a, **k: called.append("fetched") or "")
+    from scripts.ci import check_commit_provenance as guard
+
+    guard.UNVERIFIED.clear()
+    guard._UPSTREAM_INDEX = None
+
+    assert guard.problems(_base(repo), "HEAD") == []
+    assert called == []
