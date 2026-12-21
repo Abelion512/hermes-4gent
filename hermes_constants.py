@@ -7,6 +7,7 @@ import contextlib
 import contextvars
 import errno
 import itertools
+import logging
 import os
 import re
 import shutil

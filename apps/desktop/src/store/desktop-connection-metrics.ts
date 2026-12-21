@@ -586,8 +586,8 @@ async function sendFinishedDays(request: SharedMetricsRequester, through: string
   const today = utcDay(now)
   const permit = permitted()
 
-  for (const day of Object.keys(read().days).filter(entry => entry < today).sort((a, b) => a.localeCompare(b, 'en'))) {
-    const claim: { params?: SharedMetricsDesktopConnectionsParams } = {}
+  for (const day of Object.keys(read().days).filter(entry => entry < today).sort()) {
+    const claim: { report?: ReturnType<typeof readyReport> } = {}
 
     // Claim and acknowledge under the write lock; the request runs outside it, so no window's
     // counts, purges or renames wait on the network.
