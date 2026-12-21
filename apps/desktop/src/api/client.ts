@@ -54,6 +54,9 @@ import {
 // keep the short default so a genuinely-dead backend is still detected fast.
 export const STARTUP_REQUEST_TIMEOUT_MS = 60_000
 const DEFAULT_GATEWAY_REQUEST_TIMEOUT_MS = 30_000
+const SESSION_RESUME_TIMEOUT_MS = 120_000
+/** One retry with a fresh deadline: a resume that ran out of budget is worth a second dial. */
+const SESSION_RESUME_ATTEMPTS = 2
 // prompt.submit is effectively fire-and-forget: turn completion is signaled by
 // stream / message.complete events, NOT by the RPC return. A long turn (MoA
 // presets running references + aggregator in series, deep reasoning, large tool
@@ -148,6 +151,20 @@ export type GatewayDialTarget = Pick<HermesConnection, 'connectionId' | 'launche
 /** Only a remote connection (URL, SSH, Hermes Cloud) reaches another machine; a plugin-launched
  *  profile backend runs on this one. */
 export const reachesOtherMachine = (target: GatewayDialTarget) => target.mode === 'remote' && !target.launcher
+
+function isSessionResumeTimeout(error: unknown): boolean {
+  if (!(error instanceof Error)) {
+    return false
+  }
+
+  return (
+    /^request timed out after \d+s: session\.resume$/.test(error.message) ||
+    // remainingRequestBudget: the budget was already spent at the attach or the send.
+    error.message === 'Hermes gateway request timed out' ||
+    // The dial itself never came up, so the resume never ran.
+    error.message === GATEWAY_NOT_CONNECTED_MESSAGE
+  )
+}
 
 export class HermesGateway extends JsonRpcGatewayClient {
   private canonical = false
@@ -290,6 +307,29 @@ export class HermesGateway extends JsonRpcGatewayClient {
     } catch {
       // A disconnected socket will reconcile its pending prompts on reattach.
     }
+  }
+
+  /** session.resume on its own budget, retried once when a cold dial used it all up. */
+  private async requestSessionResume<T = unknown>(
+    params: Record<string, unknown>,
+    signal?: AbortSignal
+  ): Promise<T> {
+    const generation = this.connectionGeneration
+    let lastError: unknown
+    for (let attempt = 1; attempt <= SESSION_RESUME_ATTEMPTS; attempt++) {
+      try {
+        return await this.request<T>('session.resume', params, SESSION_RESUME_TIMEOUT_MS, signal)
+      } catch (error) {
+        lastError = error
+        if (!isSessionResumeTimeout(error)) {
+          throw error
+        }
+        // A close() between attempts starts a new generation: the retry would ride a socket the
+        // caller already abandoned.
+        this.requireConnectionGeneration(generation)
+      }
+    }
+    throw lastError
   }
 
   override close(): void {
