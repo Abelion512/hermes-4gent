@@ -85,11 +85,16 @@ def test_resolver_path_normalisation_is_not_a_reroute(monkeypatch):
 
 
 @pytest.mark.parametrize("provider", ["", "custom", "auto"])
-def test_unnamed_endpoint_still_inherits_parent_key(provider):
-    """Bare / custom base_url keeps the documented direct-endpoint behaviour (parent key filled in later)."""
+def test_unnamed_endpoint_gets_the_placeholders_its_endpoint_resolves(provider):
+    """A bare / custom base_url on another origin is keyed by the resolver, not by the parent.
+
+    ``agent/subagents/config.py:437-444`` asks ``resolve_runtime_provider`` for the key the main agent would use at
+    that URL; an endpoint it knows nothing about answers ``no-key-required``. That placeholder is load-bearing, not
+    cosmetic: ``tests/agent/subagents/test_delegate_stall_stop_is_failure.py`` spawns children against a keyless
+    local endpoint and fails when this bundle carries ``None`` instead."""
     config = {"provider": provider, "model": "m", "base_url": "https://llm.internal.example/v1"}
 
     resolved = _resolve_delegation_credentials(config, _parent())
 
     assert (resolved["provider"], resolved["base_url"], resolved["api_key"]) == (
-        "custom", "https://llm.internal.example/v1", None)
+        "custom", "https://llm.internal.example/v1", "no-key-required")
