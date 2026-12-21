@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from typing import Any, Callable, Dict, List
 
 from agent.display import redact_tool_args_for_display
+from agent.provider_error_resets import responses_reset_fields
 from agent.reasoning_summaries import redact_reasoning_fields
 from agent.redact import redact_sensitive_text
 from agent.redact_phone_policy import redact_assistant_reply
@@ -927,7 +928,14 @@ def _raise_stream_error(event: Any) -> None:
         return _event_field(nested, name) if value is None and nested is not None else value
     raw_message = _error_field("message")
     message = (str(raw_message) if raw_message is not None else "stream emitted error event").strip() or "stream emitted error event"
-    raise _StreamErrorEvent(message, code=_error_field("code"), param=_error_field("param"))
+    code = _error_field("code")
+    if not code and _event_field(nested, "type") == "usage_limit_reached":
+        code = "usage_limit_reached"
+    exc = _StreamErrorEvent(message, code=code, param=_error_field("param"))
+    exc.body.update(responses_reset_fields(event))
+    # The fork's error-context reader looks at ``body["error"]`` only, so the frame's top-level hints go there too.
+    exc.body["error"].update(responses_reset_fields(event) | responses_reset_fields(nested))
+    raise exc
 
 
 def _message_phase(item: Any) -> str | None:
