@@ -1,6 +1,7 @@
-"""The manual install default, the shared ResolveResult seam and the profile-scoped install cache,
-driven against a temporary ``HERMES_HOME`` with real executables on disk: the installer is never
-faked in Python (a ``go`` on PATH that records its argv stands in for the toolchain)."""
+"""Install strategy (the fork's ``auto`` default and an explicit ``manual``), the shared ResolveResult
+seam and the profile-scoped install cache, driven against a temporary ``HERMES_HOME`` with real
+executables on disk: the installer is never faked in Python (a ``go`` on PATH that records its argv
+stands in for the toolchain)."""
 from __future__ import annotations
 
 import json
@@ -74,17 +75,33 @@ def _settle(future):
     return None if future is None else future.result(timeout=60)
 
 
-def test_fresh_home_installs_nothing_by_default(world):
-    """No ``lsp.install_strategy`` in config: editing a Go file never runs an installer."""
+def test_fresh_home_uses_the_fork_default_auto(world):
+    """No ``lsp.install_strategy`` in config: the fork's default is ``auto``, so a missing binary is
+    installed on demand. Upstream's default here is ``manual``; the fork keeps ``auto`` on purpose
+    (``hermes_cli/config_defaults.py``), and this test locks the fork's contract, not upstream's."""
     home, repo, configure, go_calls = world
     svc = configure()
     src = repo / "main.go"
     src.write_text("package main\n", encoding="utf-8")
     try:
+        assert svc.get_status()["install_strategy"] == "auto"
+        _settle(svc.start_edit_check(str(src), pre_text=None, post_text="package main\n"))
+        assert [c for c in go_calls() if c.startswith("install")], go_calls()
+    finally:
+        svc.shutdown()
+
+
+def test_explicit_manual_installs_nothing(world):
+    """``lsp.install_strategy: manual`` written out: editing a Go file never runs an installer."""
+    home, repo, configure, go_calls = world
+    svc = configure(install_strategy="manual")
+    src = repo / "main.go"
+    src.write_text("package main\n", encoding="utf-8")
+    try:
+        assert svc.get_status()["install_strategy"] == "manual"
         _settle(svc.start_edit_check(str(src), pre_text=None, post_text="package main\n"))
         assert not [c for c in go_calls() if c.startswith("install")], go_calls()
         assert not (home / "lsp" / "node_modules").exists()
-        assert svc.get_status()["install_strategy"] == "manual"
     finally:
         svc.shutdown()
 
@@ -93,7 +110,7 @@ def test_binary_staged_in_hermes_home_is_used_under_manual(world):
     """A server an earlier ``hermes lsp install`` staged in ``<HERMES_HOME>/lsp/bin`` still runs."""
     home, repo, configure, go_calls = world
     _executable(home / "lsp" / "bin" / "gopls", f'exec "{sys.executable}" "{_MOCK}" "$@"\n')
-    svc = configure(servers={"gopls": {"env": {"MOCK_LSP_SCRIPT": "errors"}}})
+    svc = configure(install_strategy="manual", servers={"gopls": {"env": {"MOCK_LSP_SCRIPT": "errors"}}})
     src = repo / "main.go"
     src.write_text("package main\n", encoding="utf-8")
     try:
