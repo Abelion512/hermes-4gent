@@ -1,0 +1,40 @@
+name: Upstream merge method
+
+# A merge method is not visible before the merge: GitHub tells a PR nothing about the button that
+# will be pressed. So the check that compares the method actually used against the PR's type runs
+# here, after the merge lands on main, and fails the push instead of letting a rewritten SHA pass
+# unnoticed. CONTRIBUTING.md, "Bringing upstream work in".
+#
+# The push-side companion of the `check_upstream_merge_method.py` step in repo-guards.yml, which
+# refuses a PR that carries upstream commits in a repository with no merge commit to offer.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: upstream-merge-method-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  method:
+    name: Reject a squash of a PR that carried upstream commits
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      # Every commit this push added whose subject ends "(#N)" is a squash merge of PR N: its own
+      # commits are read through the API, and one that is not ours makes this push red.
+      - name: Check the merge method of every PR this push brought in
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          _HERMES_PUSH_BEFORE: ${{ github.event.before }}
+          _HERMES_PUSH_AFTER: ${{ github.sha }}
+        run: python3 scripts/ci/check_upstream_merge_method.py --merged

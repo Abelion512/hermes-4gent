@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""Fail a PR whose commit claims upstream provenance it does not keep.
+
+Run by the ``Reject commits that rewrite a taken upstream commit`` step of
+``.github/workflows/repo-guards.yml``, on pull requests only. AGENTS.md ("Fork sync: reconcile
+first") says a commit taken from upstream keeps its author: ``git cherry-pick -x`` records the
+original in a trailer and never rewrites the author. PRs #429, #430 and #431 broke that by
+crediting the upstream author in an ``Original-Author:`` trailer while the commit itself carried
+his own name, and by naming an ``Upstream-PR:`` with no commit to check at all.
+
+A claim is checked, never trusted:
+
+  - ``Original-Author: Name <email>`` must name the commit's own author.
+  - ``Upstream-PR:`` must name a commit too (``Upstream-Commit: <sha>``, or a ``cherry picked
+    from`` trailer).
+  - ``Upstream-Commit:`` is this repository's own trailer, so it must name a commit this
+    repository has, in main's history, and that commit's author must be this commit's author.
+  - a ``cherry picked from`` commit that this repository has must have the same author. One it
+    does not have is reported, never failed: `-x` records an upstream commit a reconcile has not
+    brought here yet, and main's own history already carries such commits (be3f15b2, 07b272ad).
+
+A commit that claims nothing is his own work and is never judged here: an author outside the
+identity set is ``check_contributor_emails.py``'s business, not this check's. Writes the
+``author-preserved`` review status (scripts/ci/review_status.py).
+
+Exit codes: 0 = no claim, or every claim kept the author; 1 = a rewritten or unverifiable claim.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from scripts.ci.review_status import action_required, publish
+
+ARTIFACT = "author-preserved"
+GIT_TIMEOUT = 120
+FETCH_ATTEMPTS = 3
+
+# The trailers this repository writes, and git's own `cherry-pick -x` line.
+ORIGINAL_AUTHOR = re.compile(r"^Original-Author:\s*(?P<name>.+?)\s*<(?P<email>[^>]+)>\s*$", re.IGNORECASE | re.MULTILINE)
+UPSTREAM_PR = re.compile(r"^Upstream-PR:\s*(?P<ref>\S+)\s*$", re.IGNORECASE | re.MULTILINE)
+UPSTREAM_COMMIT = re.compile(r"^Upstream-(?:Commit|SHA):\s*(?P<sha>[0-9a-f]{7,40})\b", re.IGNORECASE | re.MULTILINE)
+CHERRY_PICKED = re.compile(r"\(cherry picked from commit (?P<sha>[0-9a-f]{7,40})\)", re.IGNORECASE)
+# GitHub's two noreply forms name the same person: <login>@ and <id>+<login>@.
+NOREPLY_NUMBERED = re.compile(r"^\d+\+(?P<login>[^@+]+)@users\.noreply\.github\.com$")
+
+HOW_TO_FIX = """\
+Take the commit itself instead of copying it. Either open the PR from the contributor's fork, so
+the commit arrives with its own SHA and author, or cherry-pick it with `-x`:
+
+```
+git cherry-pick -x <upstream-sha>      # keeps the author, records the original SHA
+```
+
+Your own follow-up work is a separate commit on top. A claim that names no commit to check
+(`Upstream-PR:` alone) cannot be verified: add `Upstream-Commit: <sha>`, or drop the claim.
+"""
+
+
+def _git(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(("git", *args), capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", stdin=subprocess.DEVNULL, timeout=GIT_TIMEOUT, check=False)
+
+
+def _first_line(text: str) -> str:
+    return text.strip().splitlines()[0] if text.strip() else ""
+
+
+def resolve(rev: str) -> str:
+    """The full SHA a revision names, or "" when it names nothing in this repository."""
+    if not rev or rev.startswith("-"):
+        return ""
+    for attempt in range(FETCH_ATTEMPTS):
+        found = _git("rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}")
+        if found.returncode == 0:
+            return found.stdout.strip()
+        if attempt:
+            break
+        time.sleep(1)
+        _git("fetch", "--no-tags", "origin", rev)  # a cross-fork PR head is not in the checkout
+    return ""
+
+
+def in_history(sha: str, base: str) -> bool:
+    """True when ``sha`` is an ancestor of ``base``: the original commit really is in main."""
+    if not sha or not base:
+        return False
+    return _git("merge-base", "--is-ancestor", sha, base).returncode == 0
+
+
+def author_of(sha: str) -> tuple[str, str] | None:
+    """The mailmap-canonicalized author of a commit, or None when it cannot be read."""
+    out = _git("show", "-s", "--format=%aN%x00%aE", sha)
+    if out.returncode != 0:
+        return None
+    name, _, email = out.stdout.rstrip("\n").partition("\x00")
+    return (name.strip(), email.strip())
+
+
+def canon_email(email: str) -> str:
+    value = email.strip().lower()
+    numbered = NOREPLY_NUMBERED.match(value)
+    return f"{numbered.group('login')}@users.noreply.github.com" if numbered else value
+
+
+def same_author(one: tuple[str, str], other: tuple[str, str]) -> bool:
+    """Two author identities are the same person: the name and the email both have to agree."""
+    return one[0].strip().lower() == other[0].strip().lower() and canon_email(one[1]) == canon_email(other[1])
+
+
+def claims_of(message: str) -> dict:
+    """What a commit says about where it came from: nothing here is believed, only collected."""
+    body = message or ""
+    original = ORIGINAL_AUTHOR.search(body)
+    pr = UPSTREAM_PR.search(body)
+    upstream_shas = [m.group("sha") for m in UPSTREAM_COMMIT.finditer(body)]
+    cherry_shas = [m.group("sha") for m in CHERRY_PICKED.finditer(body)]
+    return {
+        "original_author": (original.group("name").strip(), original.group("email").strip()) if original else None,
+        "upstream_pr": pr.group("ref") if pr else None,
+        "upstream_shas": list(dict.fromkeys(upstream_shas)),
+        "cherry_shas": list(dict.fromkeys(cherry_shas)),
+        "shas": list(dict.fromkeys(upstream_shas + cherry_shas)),
+    }
+
+
+def commits(base: str, head: str) -> list[dict]:
+    """Every non-merge commit the PR adds, with the author and the message that names its claims."""
+    out = _git("log", "--no-merges", "--format=%H%x1f%aN%x1f%aE%x1f%B%x1e", f"{base}..{head}")
+    if out.returncode != 0:
+        return []
+    parsed = []
+    for record in out.stdout.split("\x1e"):
+        fields = record.strip("\n").split("\x1f", 3)
+        if len(fields) != 4 or not fields[0].strip():
+            continue
+        sha, name, email, message = fields
+        parsed.append({"sha": sha.strip(), "author": (name.strip(), email.strip()), "message": message})
+    return parsed
+
+
+UNVERIFIED: list[str] = []  # claims this checkout cannot resolve: reported, never blocking
+
+
+def problems(base: str, head: str) -> list[str]:
+    """Every claim the PR does not keep, in the words the reader needs to fix it."""
+    found: list[str] = []
+    unverified = UNVERIFIED
+    for commit in commits(base, head):
+        claims = claims_of(commit["message"])
+        if not claims["original_author"] and not claims["upstream_pr"] and not claims["shas"]:
+            continue  # no claim: his own work, and this check has no opinion on it
+        short = commit["sha"][:10]
+        if claims["original_author"] and not same_author(claims["original_author"], commit["author"]):
+            name, email = claims["original_author"]
+            found.append(f"{short} says it carries {name} <{email}>, but its author is "
+                         f"{commit['author'][0]} <{commit['author'][1]}>")
+        if claims["upstream_pr"] and not claims["upstream_shas"] and not claims["cherry_shas"]:
+            found.append(f"{short} claims {claims['upstream_pr']} but names no commit to check "
+                         "(add `Upstream-Commit: <sha>`, or take the commit itself)")
+        for claim in claims["upstream_shas"]:
+            resolved = resolve(claim)
+            if not resolved:
+                found.append(f"{short} names upstream commit {claim}, which is not in this repository")
+                continue
+            claimed_author = author_of(resolved)
+            if claimed_author is None:
+                unverified.append(f"{short} names commit {claim}, whose author this checkout cannot read")
+            elif not same_author(claimed_author, commit["author"]):
+                found.append(f"{short} names commit {claim} by {claimed_author[0]} "
+                             f"<{claimed_author[1]}>, but carries {commit['author'][0]} <{commit['author'][1]}>")
+            if not in_history(resolved, base):
+                found.append(f"{short} names upstream commit {claim}, which is not in main's history")
+        for claim in claims["cherry_shas"]:
+            resolved = resolve(claim)
+            if not resolved:
+                unverified.append(f"{short} cherry-picks {claim}, which this repository does not have")
+                continue
+            claimed_author = author_of(resolved)
+            if claimed_author is None:
+                unverified.append(f"{short} cherry-picks {claim}, whose author this checkout cannot read")
+            elif not same_author(claimed_author, commit["author"]):
+                found.append(f"{short} cherry-picks {claim} by {claimed_author[0]} "
+                             f"<{claimed_author[1]}>, but carries {commit['author'][0]} <{commit['author'][1]}>")
+    return found
+
+
+def flag_value(argv: list[str], name: str) -> str:
+    """The value after ``name`` on the CLI, or "" when it is absent or has nothing after it."""
+    if name not in argv:
+        return ""
+    at = argv.index(name)
+    return argv[at + 1] if at + 1 < len(argv) and not argv[at + 1].startswith("--") else ""
+
+
+def revisions(argv: list[str]) -> tuple[str, str]:
+    """The base and head to judge: the CLI, then CI's event variables, then the local checkout."""
+    base = flag_value(argv, "--base") or os.environ.get("_HERMES_PR_BASE_SHA", "")
+    head = flag_value(argv, "--head") or os.environ.get("_HERMES_PR_HEAD_SHA", "")
+    head = head.strip() or "HEAD"
+    resolved_head = resolve(head)
+    if not base.strip():
+        merge_base = _git("merge-base", "origin/main", resolved_head or "HEAD")
+        base = merge_base.stdout.strip() if merge_base.returncode == 0 else ""
+    return resolve(base.strip()) or base.strip(), resolved_head
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    base, head = revisions(argv)
+    if not head or not base:
+        summary = "The PR's commits could not be resolved, so the author check could not run."
+        publish(action_required("author preserved", "Author check could not run", summary,
+                                "Re-run the job; the check cannot pass without the PR's commits.",
+                                f"base={base!r} head={head!r}"), ARTIFACT)
+        print(f"::error::{summary}")
+        return 1
+    found = problems(base, head)
+    for line in UNVERIFIED:
+        print(f"::notice::{line}")
+    if not found:
+        print(f"::notice::Every upstream claim keeps its author ({base[:10]}..{head[:10]})")
+        publish([], ARTIFACT)
+        return 0
+    publish(action_required("author preserved", "Author not preserved",
+                            "This PR rewrites or cannot prove the author of a commit it took from upstream.",
+                            HOW_TO_FIX, "\n".join(f"- {line}" for line in found)), ARTIFACT)
+    print()
+    for line in found:
+        print(f"::error::{line}")
+    print()
+    print("AGENTS.md, 'Fork sync: reconcile first': a taken commit keeps its author and its SHA.")
+    print(HOW_TO_FIX)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

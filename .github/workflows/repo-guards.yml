@@ -216,6 +216,58 @@ jobs:
           overwrite: true
           if-no-files-found: ignore
 
+      # ── Pull requests: the author of a taken upstream commit ──────────────────────────────
+
+      # AGENTS.md ("Fork sync: reconcile first") says a taken commit keeps its author. #429/#430/
+      # #431 credited the upstream author in an `Original-Author:` trailer while the commit itself
+      # carried his own name, and named only an `Upstream-PR:` with no commit to check. A commit
+      # that claims nothing is his own work and is never judged here. Local:
+      # `python3 scripts/ci/check_commit_provenance.py --base origin/main --head HEAD`.
+      - id: provenance-check
+        name: Reject commits that rewrite a taken upstream commit
+        if: ${{ !cancelled() && inputs.event_name == 'pull_request' }}
+        env:
+          _HERMES_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          _HERMES_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/ci/check_commit_provenance.py
+
+      - name: Upload review status artifact (author preserved)
+        if: always() && steps.provenance-check.outcome != 'skipped'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: review-status-author-preserved
+          path: ${{ runner.temp }}/review-status/author-preserved/review-status.json
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: ignore
+
+      # ── Pull requests: the merge method a PR carrying upstream work needs ─────────────────
+
+      # A squash writes a new SHA and the compare counts SHAs, not content (CONTRIBUTING.md,
+      # "Bringing upstream work in"). GitHub does not expose the button that will be pressed, so this
+      # step refuses the case it can see: upstream commits in a repository that offers no merge
+      # commit. The push-side check lives in upstream-merge-method.yml.
+      - id: method-check
+        name: Reject an upstream PR this repo can only merge by rewriting it
+        if: ${{ !cancelled() && inputs.event_name == 'pull_request' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          _HERMES_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          _HERMES_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/ci/check_upstream_merge_method.py
+
+      - name: Upload review status artifact (upstream method)
+        if: always() && steps.method-check.outcome != 'skipped'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: review-status-upstream-method
+          path: ${{ runner.temp }}/review-status/upstream-method/review-status.json
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: ignore
+
       # ── python or catalog lane: contributor attribution ───────────────────────────────────
 
       - name: Check for unmapped contributor emails
