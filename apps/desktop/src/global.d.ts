@@ -310,10 +310,8 @@ declare global {
       sshConfigHosts: () => Promise<DesktopSshHostsResult>
       sshResolveHost: (host: string) => Promise<DesktopSshResolveResult>
       probeConnectionConfig: (remoteUrl: string) => Promise<DesktopConnectionProbeResult>
-      oauthLoginConnectionConfig: (
-        remoteUrl: string,
-        options?: DesktopOauthLoginOptions
-      ) => Promise<DesktopOauthLoginResult>
+      oauthLoginConnectionConfig: (remoteUrl: string, options?: DesktopOauthLoginOptions) => Promise<DesktopOauthLoginResult>
+      onRemoteLogout?: (callback: (id: string) => void) => () => void
       oauthLogoutConnectionConfig: (remoteUrl: string) => Promise<DesktopOauthLogoutResult>
       // Hermes Cloud: one system-browser sign-in powers discovery + silent
       // per-agent sign-in (portal token exchange). `agentId` is an optional
@@ -380,7 +378,7 @@ declare global {
           title: string
         } | null
       } | null>
-      readFileDataUrl: (filePath: string) => Promise<string | HermesReadFileErrorResult>
+      readFileDataUrl: (filePath: string, mode?: 'automatic') => Promise<string | HermesReadFileErrorResult>
       /** Remote non-image attach: higher dedicated cap than preview/Settings default. */
       readFileDataUrlForAttach?: (filePath: string) => Promise<string | HermesReadFileErrorResult>
       /** Settings → Chat: max size for local files loaded as data URLs (attach/preview). */
@@ -390,7 +388,7 @@ declare global {
       }
       readFileText: (
         filePath: string,
-        options?: { full?: boolean }
+        options?: { automatic?: boolean; full?: boolean; workspaceRoot?: string }
       ) => Promise<HermesReadFileTextResult | HermesReadFileErrorResult>
       /** Full-source read for runtime desktop plugins (readFileText truncates
        *  at the default preview cap unless `{ full: true }`). Absent on older
@@ -473,7 +471,7 @@ declare global {
       getStagedFileDisplayName?: (path: string) => string | undefined
       /** Webapp: MIME of an audio/video clip already staged on the server (/api/chat/media-upload). */
       getStagedMediaMime?: (path: string) => string | undefined
-      normalizePreviewTarget: (target: string, baseDir?: string) => Promise<HermesPreviewTarget | null>
+      normalizePreviewTarget: (target: string, baseDir?: string, mode?: 'automatic') => Promise<HermesPreviewTarget | null>
       /** Resolves to `HermesReadFileErrorResult` when the watched file was
        *  already gone at call time (a restored tab probing a deleted path) —
        *  structured data instead of a rejection, matching the read handlers. */
@@ -1697,6 +1695,8 @@ export interface DesktopOauthLoginResult {
 }
 
 export interface DesktopOauthLogoutResult {
+  remoteConfirmed?: boolean
+  replaced?: boolean
   ok: boolean
   connected: boolean
 }

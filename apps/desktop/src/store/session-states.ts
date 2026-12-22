@@ -2235,13 +2235,10 @@ export interface SessionTileDelegate {
    *  `refreshTranscript` forces a REST merge even when a warm cached
    *  transcript already exists — reopen-after-idle must not paint the
    *  snapshot that was current when the panel last had a socket.
-   *  `authoritativeSnapshot` forces a message-bearing gateway resume.
-   *  `requireTranscript` makes an empty answer an error instead of a binding: a
-   *  reopen that must not paint an empty pane keeps its previous slice and
-   *  offers its Retry (see missingTileHistory). */
+   *  `authoritativeSnapshot` forces a message-bearing gateway resume; `fresh` replaces a stalled one. */
   resumeTile(
     storedSessionId: string,
-    options?: { authoritativeSnapshot?: boolean; refreshTranscript?: boolean; requireTranscript?: boolean }
+    options?: { authoritativeSnapshot?: boolean; fresh?: boolean; refreshTranscript?: boolean; requireTranscript?: boolean }
   ): Promise<string>
   /** Retire one runtime's busy/awaiting claim through the wiring cache
    *  (updateSessionState), so cache, focused view, busyRef, and tile mirrors

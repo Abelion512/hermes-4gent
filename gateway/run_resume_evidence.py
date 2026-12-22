@@ -11,7 +11,14 @@ from __future__ import annotations
 import json
 from typing import Any, Sequence
 
-from session_rules.turns import coalesce_tool_call_id, tool_call_id_variants, tool_result_id_variants
+from agent.replay_cleanup import strip_interrupted_tool_tails
+from gateway.session_transcript import TranscriptReadError
+from session_rules.turns import (
+    ABSORBED_MESSAGE_UIDS, TOOL_CALL_UIDS, coalesce_tool_call_id, message_uid_or_none, ordered_tool_call_uids,
+    repair_message_sequence, tool_call_id_variants, tool_result_id_variants, uid_list,
+)
+
+logger = logging.getLogger(__name__)
 
 # Enough of each call's arguments to identify the action; the note is not a transcript.
 _ARGS_CHARS = 300
@@ -81,3 +88,91 @@ def resume_evidence_history(store, entry, ctx, agent_history, *, separate_observ
             return ResumeEvidence(agent_history)
     rows = [m for m in raw if m.get('role') not in {'system', 'session_meta'}]
     return ResumeEvidence(rows, _dispatched_call_uids(store, ctx.session_id, rows))
+
+
+def _call_line(tc: Any) -> str:
+    fn = tc.get("function") if isinstance(tc, dict) else None
+    fn = fn if isinstance(fn, dict) else {}
+    args = fn.get("arguments")
+    args = args if isinstance(args, str) else json.dumps(args, ensure_ascii=False, default=str)
+    if len(args) > _ARGS_CHARS:
+        args = args[:_ARGS_CHARS] + "…"
+    return f"- {fn.get('name') or '(unnamed tool)'} {args} (call id {coalesce_tool_call_id(tc) or 'unknown'})"
+
+
+def _last_turn(history: Sequence[dict]) -> list[dict]:
+    start = max((i + 1 for i, m in enumerate(history) if isinstance(m, dict) and m.get("role") == "user"), default=0)
+    return [m for m in history[start:] if isinstance(m, dict)]
+
+
+def _shown_calls(history: Sequence[dict], *, replay: bool = False) -> list[tuple[int, frozenset[str]]]:
+    # ``(id() of the call in history, its id variants)`` per call the replay shows answered: the call survives
+    # its sequence repair and takes one result of the tool run right after it (a Codex interim survives
+    # without one, unanswered). Calls merged from several rows give a shared id's result to the latest row,
+    # the one it follows. ``replay`` also drops the interrupted read-only blocks the request copy drops after
+    # repair merges them (``build_api_messages``), so neither read of such a block counts as shown.
+    rows = _last_turn(history)
+    turn = copy.deepcopy(rows)
+    origin = {id(copied): (row, id(stored)) for row, (msg, raw) in enumerate(zip(turn, rows))
+              for copied, stored in zip(msg.get("tool_calls") or (), raw.get("tool_calls") or ())}
+    repair_message_sequence(None, turn)
+    if replay:
+        turn = strip_interrupted_tool_tails(turn)
+    shown: list[tuple[int, frozenset[str]]] = []
+    for i, msg in enumerate(turn):
+        if msg.get("role") != "assistant":
+            continue
+        results: list[frozenset[str]] = []
+        for follower in turn[i + 1:]:
+            if follower.get("role") != "tool":
+                break
+            # A projected warning pairs the call for the API but is not evidence of an outcome.
+            if not follower.get("_projected_orphan"):
+                results.append(tool_result_id_variants(follower.get("tool_call_id")))
+        for tc in sorted(msg.get("tool_calls") or (), key=lambda call: -origin[id(call)][0]):
+            ids = tool_call_id_variants(tc)
+            hit = next((n for n, result in enumerate(results) if result & ids), None)
+            if hit is not None:
+                del results[hit]
+                shown.append((origin[id(tc)][1], ids))
+    return shown
+
+
+def unanswered_tool_calls_record(history: ResumeEvidence | Sequence[dict], shown: Sequence[dict] | None = None) -> str:
+    """Name tool calls of the interrupted turn (after the last user row of ``history``) as a note suffix;
+    ``""`` when it names none. ``shown`` is the replay history (default ``history``). A call is left out
+    only when that occurrence in ``history`` survives sequence repair with a result of its own and
+    ``shown`` keeps an answered call with a matching id; each answered call of ``shown`` leaves out at
+    most one such occurrence, the first in ``history`` order. So a call with no result of its own in
+    ``history`` is named even when ``shown`` pairs it with an orphan-recovery result, and while ``shown``
+    keeps every call ``history`` answers, an id reused in another round of the turn never hides a call
+    the model does not see answered. An unread transcript gives the could-not-read sentence instead.
+    Given a ``ResumeEvidence``, a named call whose uid it records as dispatched is marked as possibly run."""
+    evidence = history if isinstance(history, ResumeEvidence) else ResumeEvidence(history)
+    history, dispatched = evidence.history, evidence.dispatched
+    if isinstance(history, _UnreadTranscript):
+        return _UNREAD_RECORD
+    answered = _shown_calls(history)
+    own = {call for call, _ in answered}
+    unclaimed = [ids for _, ids in _shown_calls(history if shown is None else shown, replay=True)]
+    lines: list[str] = []
+    for msg in _last_turn(history):
+        if msg.get("role") != "assistant":
+            continue
+        calls = list(msg.get("tool_calls") or ())
+        uids = ordered_tool_call_uids(calls, msg.get(TOOL_CALL_UIDS))
+        for tc, uid in zip(calls, uids):
+            ids = tool_call_id_variants(tc)
+            claim = next((n for n, shown_ids in enumerate(unclaimed) if shown_ids & ids), None)
+            if claim is not None and id(tc) in own:
+                del unclaimed[claim]
+                continue
+            line = _call_line(tc)
+            if uid and uid in dispatched:
+                line += " — dispatch recorded; may have run, completion unconfirmed"
+            lines.append(line)
+    if not lines:
+        return ""
+    more = f"\n- … and {len(lines) - _MAX_CALLS} more" if len(lines) > _MAX_CALLS else ""
+    return ("\n\nThese tool calls of the interrupted turn have no result in the history (outcome UNKNOWN; they "
+            "may have run):\n" + "\n".join(lines[:_MAX_CALLS]) + more)

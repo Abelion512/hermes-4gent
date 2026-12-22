@@ -908,8 +908,8 @@ def test_pull_requests_and_main_pushes_never_run_e2e(event_name):
         reached = _consumers_reached(run, lane)
         assert reached and not any(reached.values()), f"{event_name}: {lane} ran: {reached}"
     assert "e2e-desktop-core" not in run
-    assert "tests" in run
-    assert "tests-os" not in run  # macOS/Windows lanes are off on PR/push for now
+    assert "e2e-desktop-perf" not in run
+    assert "tests" in run and "tests-os" in run  # the unit lanes still run
 
 
 def test_a_canary_e2e_run_reaches_every_e2e_suite():
@@ -923,6 +923,7 @@ def test_a_canary_e2e_run_reaches_every_e2e_suite():
         reached = _consumers_reached(run, lane)
         assert reached and all(reached.values()), f"{lane}: {reached}"
     assert "e2e-desktop-core" in run
+    assert _reached(run, "e2e-desktop-perf", "perf") is not None
 
 
 def test_windows_install_update_dispatch_alone_sets_strict():
@@ -979,40 +980,90 @@ def test_every_tests_os_job_is_stopped_on_every_event():
         detect=_detect_outputs(cc.classify(["agent/x.py"]), "workflow_dispatch", {"release": True}),
         event_name="workflow_dispatch",
     )
-    for job in _tests_os_jobs():
-        assert _reached(release_run, "tests-os", job) is None, f"release reached tests-os/{job}"
+    assert _reached(release_run, "tests-os", "os-tests-win-arm64") is not None
 
 
-def test_a_docs_prose_only_diff_takes_the_docs_job_instead_of_the_slices():
-    """The caller passes docs_content into tests.yml; the slices must honour it.
+@pytest.mark.platforms("linux")
+@pytest.mark.parametrize("compare, fallback", [(1, "error"), (0, "error"), (1, "empty"), (1, "spec")])
+def test_pr_deflake_requires_a_known_file_list(tmp_path, compare, fallback):
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps({"pull_request": {"number": 42}}))
+    spec = "apps/desktop/e2e/core/boot-lifecycle.spec.ts"
+    files = {"error": "exit 1", "empty": "exit 0", "spec": f"echo {spec}"}[fallback]
+    gh = tmp_path / "gh"
+    gh.write_text(f'''#!/bin/sh
+case "$*" in
+  */compare/*) exit {compare} ;;
+  */pulls/42/files*) {files} ;;
+esac
+''')
+    gh.chmod(0o755)
+    step = _yaml(".github/actions/detect-changes/action.yml")["runs"]["steps"][0]
+    script = 'export PATH="$STUBS:$PATH"\nsleep() { :; }\n' + step["run"]
+    env = {**step["env"], "STUBS": str(tmp_path), "GITHUB_EVENT_PATH": str(event)}
+    ctx = {"github": {"event_name": "pull_request", "repository": "owner/repo"}}
+    raw = workflow_steps.outputs({**step, "env": env, "run": script}, ctx, _REPO)
+    if compare != 0 and fallback == "error":
+        with pytest.raises(AssertionError, match="::error::.*deflake"):
+            _detect_outputs(raw, "pull_request")
+    else:
+        outputs = _detect_outputs(raw, "pull_request")
+        assert outputs["desktop_core_deflake_specs"] == (json.dumps([spec]) if fallback == "spec" else "")
 
-    Without the gate the workflow is called for a docs-only diff and every slice
-    still runs, which is the 6 x 21 runner-minutes the docs lane exists to avoid.
-    """
-    doc = _yaml(".github/workflows/tests.yml")
-    slices = doc["jobs"]["test"]
-    docs_job = doc["jobs"]["docs-content-tests"]
-    assert gha.condition(slices["if"], {"inputs": {"docs_content": False}})
-    assert not gha.condition(slices["if"], {"inputs": {"docs_content": True}})
-    assert gha.condition(docs_job["if"], {"inputs": {"docs_content": True}})
-    assert not gha.condition(docs_job["if"], {"inputs": {"docs_content": False}})
 
+def test_pr_desktop_core_deflake_runs_only_for_pr_touched_core_specs_and_never_on_push_or_release():
+    spec_list = json.dumps(["apps/desktop/e2e/core/boot-lifecycle.spec.ts"])
+    with_deflake = {
+        **cc.classify(["apps/desktop/e2e/core/boot-lifecycle.spec.ts"]),
+        "desktop_core_deflake": "true",
+        "desktop_core_deflake_specs": spec_list,
+    }
 
-@pytest.mark.parametrize("event_name", ["push", "workflow_dispatch"])
-def test_a_fail_open_diff_still_reaches_the_slices(event_name):
-    """An empty diff turns every lane on, docs_content and python together.
+    # PR touching a core spec: runs deflake only, skips the full sharded core suite.
+    pr_touched = _run_workflow(
+        ".github/workflows/ci.yaml",
+        inputs={},
+        detect=_detect_outputs(with_deflake, "pull_request"),
+        event_name="pull_request",
+    )
+    assert _reached(pr_touched, "e2e-desktop-core", "deflake") is not None
+    assert _reached(pr_touched, "e2e-desktop-core", "core") is None
+    assert pr_touched["e2e-desktop-core"]["inputs"]["deflake_specs"] == spec_list
 
-    A push, or a file list that failed to compute, lands there. tests.yml skips the
-    slices on docs_content, so the caller has to pass "docs prose only", never the
-    fail-open: otherwise a push runs no Python tests at all, tests/docs_site included.
-    """
-    lanes = cc.classify([])
-    assert lanes["docs_content"] and lanes["python"], "the fail-open no longer sets both"
+    # PR touching unrelated desktop source: skips e2e-desktop-core completely.
+    pr_other = _run_workflow(
+        ".github/workflows/ci.yaml",
+        inputs={},
+        detect=_detect_outputs(cc.classify(["apps/desktop/src/app.tsx"]), "pull_request"),
+        event_name="pull_request",
+    )
+    assert "e2e-desktop-core" not in pr_other
 
-    run = _ci_run(lanes, event_name=event_name)
-    assert _reached(run, "tests", "test") is not None, f"{event_name}: the six slices were skipped"
+    # Push to main: gate-lanes strips deflake and keeps full E2E off.
+    push_main = _run_workflow(
+        ".github/workflows/ci.yaml",
+        inputs={},
+        detect=_detect_outputs(with_deflake, "push"),
+        event_name="push",
+    )
+    assert "e2e-desktop-core" not in push_main
 
-    docs_only = cc.classify(["docs/guide.md"])
-    run = _ci_run(docs_only)
-    assert _reached(run, "tests", "test") is None, "a docs-only diff ran the six slices"
-    assert _reached(run, "tests", "docs-content-tests") is not None, "a docs-only diff lost its docs job"
+    # Manual workflow_dispatch: runs full sharded core suite, skips deflake.
+    dispatch = _run_workflow(
+        ".github/workflows/ci.yaml",
+        inputs={},
+        detect=_detect_outputs(with_deflake, "workflow_dispatch"),
+        event_name="workflow_dispatch",
+    )
+    assert _reached(dispatch, "e2e-desktop-core", "core") is not None
+    assert _reached(dispatch, "e2e-desktop-core", "deflake") is None
+
+    # Release run: runs full sharded core suite, forces deflake off (never skips the parent job).
+    release = _run_workflow(
+        ".github/workflows/ci.yaml",
+        inputs={"release": True},
+        detect=_detect_outputs(with_deflake, "workflow_call", {"release": True}),
+        event_name="workflow_call",
+    )
+    assert _reached(release, "e2e-desktop-core", "core") is not None
+    assert _reached(release, "e2e-desktop-core", "deflake") is None
