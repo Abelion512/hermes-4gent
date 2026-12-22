@@ -167,6 +167,40 @@ def _bundled_manifest_cache():
     return {}
 
 
+@pytest.fixture(autouse=True)
+def _bundled_level_once(monkeypatch):
+    """Scan the bundled plugin tree once for the whole file, not once per case.
+
+    ``_plugin_status`` reaches ``_discover_all_plugins()`` on every call, and that re-walks the bundled tree
+    and re-reads every bundled ``plugin.yaml`` through ``_scan_level`` - a path the ``_cached_bundled_scan``
+    patch above does not cover, because it wraps ``plugins_discovery.scan_directory`` and this is
+    ``plugins_cmd``'s own scan. 54 discoveries per parametrisation, ~255 ms each, 13.8 of the 15.8 seconds the
+    parametrisation takes. The bundled tree is not written by this test, so its rows cannot change.
+    """
+    from hermes_cli import plugins_cmd
+
+    real = plugins_cmd._scan_level
+    cache = {}
+
+    def scan_level(base, source, skip, prefix, depth, seen, broken, errors):
+        if source == "bundled" and depth == 0 and prefix == "":
+            key = (str(base), frozenset(skip))
+            if key not in cache:
+                rows, broken_rows, errs = {}, {}, {}
+                real(base, source, skip, prefix, depth, rows, broken_rows, errs)
+                cache[key] = (rows, broken_rows, errs)
+            rows, broken_rows, errs = cache[key]
+            for name, row in rows.items():
+                seen.setdefault(name, row)
+            for name, row in broken_rows.items():
+                broken.setdefault(name, row)
+            errors.update(errs)
+            return None
+        return real(base, source, skip, prefix, depth, seen, broken, errors)
+
+    monkeypatch.setattr(plugins_cmd, "_scan_level", scan_level)
+
+
 @pytest.mark.platforms("posix")  # a mode-000 folder is unreadable only on POSIX
 @pytest.mark.parametrize("plugin", _plugins())
 def test_every_plugin_list_reader_gives_the_loaders_verdict(
