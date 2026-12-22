@@ -264,11 +264,12 @@ def _browser_vault(agent, args: dict, ctx: InlineToolContext) -> Any:
     # A plugin may override browser_vault: give its handler (and the approval prompts it raises)
     # the same session/turn identity the registry path in tools.calls._execute_tool binds. No
     # turn_origin: a plugin fork never holds an inline tool (plugin_session_fork.fork_tool_allowlist).
-    ids = tool_hook_ids(agent, ctx.effective_task_id, ctx.tool_call_id)
-    with _approval_observability(CallIds(**ids)):
-        return registry.dispatch("browser_vault", args, task_id=ctx.effective_task_id,
-                                 session_id=ids["session_id"], conversation_id=ids["conversation_id"],
-                                 preview_callback=getattr(agent, "drive_preview_callback", None))
+    ids = CallIds(**tool_hook_ids(agent, ctx.effective_task_id, ctx.tool_call_id))
+    with _approval_observability(ids, "browser_vault"):
+        return dispatch_registry("browser_vault", args, ids, {
+            "task_id": ctx.effective_task_id, "session_id": ids.session_id, "conversation_id": ids.conversation_id,
+            "preview_callback": getattr(agent, "drive_preview_callback", None),
+        })
 
 
 def _manage_connections(agent, args: dict, ctx: InlineToolContext) -> Any:
@@ -417,7 +418,7 @@ _RAW_INLINE_TOOL_EXECUTORS: dict[str, InlineToolExecutor] = {
     "manage_connections": _manage_connections,
     "manage_catalog": _manage_catalog,
     "setup_mcp": _setup_mcp_shim,
-    "delegate_task": lambda agent, args, ctx: agent._dispatch_delegate_task(args),
+    "delegate_task": lambda agent, args, ctx: agent._dispatch_delegate_task(args, request_id=ctx.tool_call_id),
     # Reserved: only GPT-6.3 Astra's client video_read items produce this call (agent/transports/video_read.py).
     "video_read": _serve_video_read,
 }

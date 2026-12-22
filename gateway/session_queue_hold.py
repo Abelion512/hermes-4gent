@@ -54,6 +54,51 @@ def hold(authority, ref, generation):
     queued = {row['request_id'] for row in authority._pending_rows(ref)
               if row['status'] == 'queued' or (row['status'] == 'started' and (row['generation'] or 0) > generation)}
     if not queued:
+        return queued
+    live.held_requests.update(queued.values())
+    live.hold_stops += 1
+    authority._publish_pending(ref)
+    return queued
+
+
+async def store_hold(authority, ref, queued=None):
+    """Store this owner's hold, in admission order with the writes around it (a Resume after it). A
+    reserved replacement the view holds is stored only once its write committed (an earlier write in
+    that order); one still behind this write inherits the stored hold in its own. A row of *queued*
+    (``hold``'s snapshot) that an earlier write in that order moved to another session (a reset's
+    ``rehome_queued``) keeps its admission id: its hold is stored where it is now, or a restart there
+    claims it. False when a write failed: the view still holds the queue for this owner's life, but a
+    restart releases it."""
+    from gateway.session_persistence import authority_persistence
+    from gateway.session_runtime_workers import tracked_write
+    from persistence.core.errors import STORE_FAILURES, AuthorityRefusal
+    live = authority.sessions.get(ref.session_id)
+    if live is None or not live.held_requests:
+        return True
+    admissions = authority_persistence(authority).admissions
+    pending = {new: principal for new, (old, principal) in live.hold_successors.items() if old in live.held_requests}
+    held = frozenset(live.held_requests)
+
+    def write():
+        # Skip only if a concurrent Resume/lift cleared the view; restore() only adds to held_requests.
+        if not (held <= live.held_requests):
+            return
+        committed = {new for new, principal in pending.items() if admissions.find(
+            principal_id=principal, session_id=ref.session_id, request_id=new) is not None}
+        admissions.hold_queue(epoch=authority.epoch, session_id=ref.session_id, request_ids=held | committed)
+        moved = {}
+        for admission_id, request_id in (queued or {}).items():
+            row = admissions.get(admission_id=admission_id)
+            if row is not None and row.status == 'queued' and row.target_session_id != ref.session_id:
+                moved.setdefault(row.target_session_id, set()).add(request_id)
+        for target, request_ids in moved.items():
+            admissions.hold_queue(epoch=authority.epoch, session_id=target, request_ids=request_ids)
+    try:
+        await tracked_write(authority, write, ordered=True)
+    except (AuthorityRefusal, *STORE_FAILURES):
+        import logging
+        logging.getLogger(__name__).warning('Session %s: the Stop\'s queue hold was not stored; a restart releases it',
+                                            ref.session_id, exc_info=True)
         return False
     live.held_requests |= queued
     authority._publish_pending(ref)

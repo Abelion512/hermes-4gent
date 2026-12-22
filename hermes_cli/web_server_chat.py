@@ -390,7 +390,40 @@ def _ws_auth_reason(ws: WebSocket, *, allow_internal: bool = False,
         # A ``?token=`` session access token is judged on its own, in gated mode only.
         token = ws.query_params.get("token", "")
         if token:
-            return _ws_gated_session_token_verdict(ws, token, _reject, _stamp_identity)
+            from hermes_cli.dashboard_auth.base import ProviderError
+            from hermes_cli.dashboard_auth.middleware import verify_bearer
+
+            try:
+                request = _ws_request_view(ws, app)
+                session = verify_bearer(request, token)
+            except ProviderError as exc:
+                # All providers unreachable (IDP outage) — reject without
+                # crashing the upgrade; the REST bearer leg answers 503, and
+                # the WS accept path has no status channel, only close codes.
+                _reject(f"session token verify unavailable: {exc}")
+                return "token_unavailable", "token"
+            if session is not None:
+                if login := getattr(request.state, "webapp_sign_in", None):
+                    track(ws, login)
+                _stamp_identity({
+                    "user_id": getattr(session, "user_id", None),
+                    "provider": getattr(session, "provider", None),
+                })
+                audit_log(
+                    AuditEvent.TOKEN_AUTH_SUCCESS,
+                    provider=getattr(session, "provider", None),
+                    user_id=getattr(session, "user_id", None),
+                    ip=(ws.client.host if ws.client else ""),
+                    path=ws.url.path,
+                )
+                return None, "token"
+            audit_log(
+                AuditEvent.TOKEN_AUTH_FAILURE,
+                reason="session_token_invalid",
+                ip=(ws.client.host if ws.client else ""),
+                path=ws.url.path,
+            )
+            return "token_invalid", "token"
 
         return "no_credential", "none"
 

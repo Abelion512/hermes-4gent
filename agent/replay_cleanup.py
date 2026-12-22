@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional
 from agent.tool_dispatch_helpers import make_tool_result_message
 from tools.results import tool_may_have_side_effect
 from session_rules.turns import drop_stale_api_content, drop_typed_ask
+from session_rules.voice_transcripts import without_voice_transcript
 from hermes_cli.timefmt import coerce_epoch
 
 logger = logging.getLogger(__name__)
@@ -136,8 +137,10 @@ def strip_dangling_tool_call_tail(agent_history: list[dict[str, Any]]) -> list[d
         recovered = list(agent_history)
         for call in tool_calls:
             name = _call_name(call) or "unknown"
-            disposition, content = _orphan_recovery(name, _DANGLING_NOTICES)
-            recovered.append(make_tool_result_message(name, content, _call_id(call), effect_disposition=disposition))
+            disposition, content = _orphan_recovery(name, DANGLING_NOTICES)
+            notice = make_tool_result_message(name, content, _call_id(call), effect_disposition=disposition)
+            notice["_projected_orphan"] = True
+            recovered.append(notice)
         logger.warning("Recovered dangling side-effecting tool call(s) as UNKNOWN instead of erasing them")
         return recovered
     logger.debug("Stripping dangling unanswered read-only assistant(tool_calls) tail (%d call(s))", len(tool_calls))
@@ -237,7 +240,7 @@ def strip_stale_dangerous_confirmations(
             "Redacting stale dangerous-confirmation text in user message (age=%.1fs, expiry=%.1fs): %r",
             age, expiry_seconds, (msg.get("content") or "")[:80],
         )
-        redacted = dict(msg)
+        redacted = dict(without_voice_transcript(msg))  # the spoken words may hold the confirmation too
         redacted["content"] = _EXPIRED_CONFIRMATION_SENTINEL
         # The api_content sidecar carries the exact bytes sent — the confirmation itself; replaying it would undo the redaction.
         drop_stale_api_content(redacted)
