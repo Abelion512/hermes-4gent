@@ -154,18 +154,16 @@ starts no `workflow_run` workflow when it completes. This is why:
 
 ### Runners
 
-`blacksmith-*` labels are Blacksmith runners (`2vcpu`/`4vcpu` for small jobs,
-`8vcpu`/`16vcpu`/`32vcpu` for test suites and builds, `-arm` for native arm64). For the
-CI jobs measured when right-sizing, a halving of the cores was kept only where the job got
-less than 15% slower (a second halving, 16 → 8, was tried only for jobs under 10% at the
-first); `catalog-tests` and `docs-site-checks` moved anyway (each added under a minute).
-GitHub-hosted labels
-are the org-created Windows arm64 larger runners (`windows-latest-8-core-arm`,
-`windows-latest-16-core-arm`, `windows-latest-32-arm-core`): Blacksmith has no Windows arm64
-runners. Jobs that launch the installed MSIX exe (the x64 MSIX smoke in
+Every job runs on a GitHub-hosted label: `ubuntu-24.04` (`-arm` for native arm64),
+`windows-2025` and `macos-15`. Jobs that used to be right-sized on larger machines
+(`2vcpu`/`4vcpu` for small jobs, `8vcpu`/`16vcpu`/`32vcpu` for test suites and builds) now
+share the standard runner of their OS. The one exception is the org-created Windows arm64
+larger runners (`windows-latest-8-core-arm`, `windows-latest-16-core-arm`,
+`windows-latest-32-arm-core`), because GitHub ships no standard Windows arm64 runner.
+Jobs that launch the installed MSIX exe (the x64 MSIX smoke in
 `desktop-bundle-smoke.yml` and the x64 packaged-bundle leg in `install-e2e-windows-bundled.yml`,
 which runs the Windows signed-package acceptance) run on the standard `windows-2025`: a
-Blacksmith Windows runner can deny `CreateProcess` on `C:\Program Files\WindowsApps\...\*.exe`
+larger Windows runner can deny `CreateProcess` on `C:\Program Files\WindowsApps\...\*.exe`
 (`Access is denied.`). `tests/ci/test_msix_launch_runners.py` keeps them there. The arm64 OS tests run on 16 cores and the arm64 PM bundle on 8: most of their time
 is setup or a native build that does not scale with cores.
 No workflow runs on Intel macOS. Jobs that only run `docker buildx imagetools`
@@ -437,7 +435,7 @@ workflow never overwrites a tag it finds (see L11 for the remaining race). A run
 | `admit` | `actions: read` | Decides whether another admitted run of the PR is still unfinished (ignored) or whether it cannot tell (could not start). One decision per PR at a time (group `docker-preview-admit-pr-<N>`, never cancelled); its own success is what the next decision looks for. |
 | `ack`, `notify`, `finish` | `pull-requests: write` | Post the "started" comment, post the "ignored", "could not start" or "not started" (with the PR's current head) reply, and edit the "started" comment (by the id `ack` returned) when the run ends. |
 | `plan` | `contents: read` | Base, version and tags from git data of the head; which variants the registry does not hold yet. |
-| `build` | nothing | Runs the release pipeline's profile-export check (`scripts/ci/check_profile_archive_boundary.py` of the trusted checkout) on the PR tree, then builds each missing variant with BuildKit on `blacksmith-8vcpu-ubuntu-2404` into an OCI archive (a run artifact kept 1 day). Skipped on a re-run. |
+| `build` | nothing | Runs the release pipeline's profile-export check (`scripts/ci/check_profile_archive_boundary.py` of the trusted checkout) on the PR tree, then builds each missing variant with BuildKit on `ubuntu-24.04` into an OCI archive (a run artifact kept 1 day). Skipped on a re-run. |
 | `publish` | environment `container-publish` (the release Docker Hub credentials), `contents: read`, `pull-requests: read` | Validates the archives offline, then per variant checks the PR is open at the same head, pushes the image by digest with no tag (`skopeo copy --preserve-digests`, digest verified), checks again that the PR is open at the same head and that the tag is absent, and only then writes this run's preview tag on that manifest (digest verified). A tag that already exists is never overwritten: it is `existing` when it holds the manifest digest this run built, or, for a variant this run did not build, when its platform and its six build metadata values (revision, source, version, PR, variant and base) are this head's (a metadata match, not a byte comparison); anything else is `conflict`. |
 | `report` | `contents: read` | Job summary and the `preview-result` artifact; red unless both images are published. |
 
