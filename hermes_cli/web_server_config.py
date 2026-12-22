@@ -71,6 +71,11 @@ def _select(description: str, *options: str, **extra: Any) -> dict[str, Any]:
 
 # Manual overrides for fields that need select options or custom types.
 _SCHEMA_OVERRIDES: dict[str, dict[str, Any]] = {
+    "fallback.auto_rotate": {
+        "type": "boolean",
+        "description": "Automatically switch model when a limit is hit",
+        "category": "agent",
+    },
     "timezone": _select(
         "IANA timezone (e.g. America/New_York). Blank uses the system timezone.",
         *_timezone_options(), searchable=True, clearable=True,

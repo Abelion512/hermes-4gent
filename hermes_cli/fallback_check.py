@@ -291,6 +291,67 @@ def run_checks(chain: list[dict[str, Any]], *, live: bool) -> list[EntryCheck]:
     return results
 
 
+def _auto_rotate_warnings(config: dict[str, Any]) -> tuple[str, ...]:
+    """Auto-rotate config warnings (offending key + safe fallback), verbatim."""
+    try:
+        from hermes_cli.fallback_config import _parse_auto_rotate
+
+        return _parse_auto_rotate(config).warnings
+    except Exception:  # health: allow BLE001 -- warnings are advisory; the entry checks still run
+        logger.debug("auto-rotate config warnings unavailable", exc_info=True)
+        return ()
+
+
+def _live_unknown_results(config: dict[str, Any], chain: list[dict[str, Any]]) -> list[EntryCheck]:
+    """Live-probe ``unknown`` candidates from the candidate chain once each.
+
+    Curated entries are already probed by :func:`run_checks`, so they are
+    skipped here (once per candidate in the invocation); the rest come from
+    :func:`hermes_cli.fallback_config.build_candidate_chain` and are probed
+    only when their bucket label is ``unknown`` and they are statically ready.
+    """
+    try:
+        from agent.model_limit_buckets import load_learned_state
+        from hermes_cli.fallback_config import (
+            _entry_identity, bucket_view_for_entry, build_candidate_chain,
+            discover_credentialed_candidates,
+        )
+        from hermes_cli.left_core_migration import installs_held
+
+        learned = load_learned_state()
+        candidates = build_candidate_chain(
+            config, discover_credentialed_candidates(config), learned=learned)
+    except Exception:  # health: allow BLE001 -- advisory extension; the curated check already ran
+        logger.debug("live unknown-candidate discovery unavailable", exc_info=True)
+        return []
+    seen = {_entry_identity(entry) for entry in chain}
+    pending: list[EntryCheck] = []
+    probes = []
+    with installs_held():  # a diagnostic: resolving an entry must not install a left-core plugin
+        for entry in candidates:
+            identity = _entry_identity(entry)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            try:
+                view = bucket_view_for_entry(entry, config=config, learned=learned)
+            except Exception:  # health: allow BLE001 -- one unreadable candidate must not fail the rest
+                logger.debug("bucket view unavailable for %s/%s", entry.get("provider"),
+                             entry.get("model"), exc_info=True)
+                continue
+            if view.label != "unknown":
+                continue
+            result = check_entry_static(entry)
+            pending.append(result)
+            if result.ready and result.provider not in _NOT_PROBED:
+                probes.append((result.provider, functools.partial(check_entry_live, entry, result)))
+    if probes:
+        from hermes_cli.doctor_connectivity import run_probes
+
+        run_probes(probes, aws_imds=True)
+    return pending
+
+
 def _print_table(results: list[EntryCheck], *, live: bool) -> None:
     def mark(value: Optional[bool]) -> str:
         return "—" if value is None else "ok" if value else "FAIL"
@@ -335,19 +396,26 @@ def cmd_fallback_check(args) -> None:
     # an empty chain was vacuously ready (exit 0) and stays so; this is a diagnostic, not
     # a new failure mode for cron/CI gating on the per-entry verdicts below.
     dropped = describe_dropped_fallback_entries(config)
+    warnings = _auto_rotate_warnings(config)
     results = run_checks(chain, live=args.live)
+    if args.live:
+        results += _live_unknown_results(config, chain)
     ready = all(r.ready for r in results)
     if args.json:
         payload = {
             "profile": get_active_profile_name(), "live": bool(args.live), "ready": ready,
-            "checked_at": datetime.now(UTC).isoformat(),
+            "checked_at": datetime.now(UTC).isoformat(), "warnings": list(warnings),
             "results": [{**dataclasses.asdict(r), "ready": r.ready, "status": r.status} for r in results],
             "dropped_entries": dropped,
         }
         print(json.dumps(payload, indent=2))
     elif not results and not dropped:
+        for warning in warnings:
+            print(warning)
         print("\n  No fallback providers configured. Add one with: hermes fallback add\n")
     else:
+        for warning in warnings:
+            print(warning)
         if results:
             _print_table(results, live=args.live)
         if dropped:
