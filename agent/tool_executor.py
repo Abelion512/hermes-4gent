@@ -811,10 +811,26 @@ def _run_agent_tool_execution_middleware(
     _authorized_dispatch = bind_prepared_dispatch(bind_attempt_recorder(_authorized_dispatch))
 
     def _hermes_pipeline(relay_args: dict[str, Any]) -> Any:
+        from hermes_cli.middleware import PermissionMiddlewareError
+
         ids = tool_hook_ids(agent, effective_task_id, tool_call_id)
-        request_result = middleware.apply_tool_request_middleware(
-            function_name, relay_args, original_args=function_args, skip_relay=True, **ids,
-        )
+        try:
+            request_result = middleware.apply_tool_request_middleware(
+                function_name, relay_args, original_args=function_args, skip_relay=True, **ids,
+            )
+        except PermissionMiddlewareError as refusal:
+            # Permission-class middleware answered nothing: the call is refused, not run, and the
+            # model is told why instead of seeing the middleware's failure as a skip.
+            state.dispatched = True
+            state.blocked = True
+            state.result = _blocked_tool_result(
+                agent,
+                _ToolCallRef(function_name, function_args, effective_task_id, tool_call_id, trace),
+                block_body={"error": f"Refused: {refusal}. The call did not run."},
+                block_error_type="middleware_permission_failed",
+                guardrail_decision=None,
+            )
+            return state.result
         request_args = request_result.payload if isinstance(request_result.payload, dict) else relay_args
         trace.clear()
         trace.extend(request_result.trace)
