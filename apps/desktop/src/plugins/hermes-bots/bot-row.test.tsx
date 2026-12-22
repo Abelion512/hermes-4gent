@@ -20,6 +20,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as sessionsApi from '@/api/sessions'
+import { SessionTileTabLead } from '@/app/chat/session-tile'
 import { openSession } from '@/app/open-session'
 import type { HermesConnection } from '@/global'
 import {
@@ -35,7 +36,6 @@ import {
 } from '@/store/session'
 import { $unreadFinishedMarkers, markSessionUnreadFinished } from '@/store/session-unread'
 
-import { SessionTileTabLead } from '@/app/chat/session-tile'
 import { BotRow, GroupRow } from './bot-row'
 import { $openBotChat } from './bot-state'
 import { openBotCanonicalChat } from './canonical-chat'
