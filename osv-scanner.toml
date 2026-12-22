@@ -1,14 +1,15 @@
 # OSV-Scanner ignore list.
 #
-# Two kinds of finding belong here, and nothing else. One is inherited from upstream
+# Three kinds of finding belong here, and nothing else. One is inherited from upstream
 # NousResearch/hermes-agent, and sits here only until the next reconcile replaces the
-# pinned version. The other is a pin we cannot move, because the only fixed release
-# breaks the tool that needs it. Any other finding our own pins introduce stays unignored: it
+# pinned version. The second is a pin we cannot move, because the only fixed release
+# breaks the tool that needs it. The third is a pin we cannot move because no fixed
+# release exists at all. Any other finding our own pins introduce stays unignored: it
 # fails the scan on purpose, which is the whole point of fail-on-vuln being on.
 #
 # Every entry carries a reason that names the package and version it covers and what
-# would remove it. This is not a false-positive list: both kinds are real findings. One
-# is not ours to fix here; the other cannot be fixed without breaking a tool.
+# would remove it. This is not a false-positive list: every kind is a real finding. One
+# is not ours to fix here; the others cannot be fixed at all yet.
 #
 # The list is empty as of the commit that added it. The scan at that commit covered
 # uv.lock, pnpm-lock.yaml and the three package-lock.json files and found nothing;
@@ -27,7 +28,7 @@
 #   id = "GHSA-yyyy-yyyy-yyyy"
 #   reason = "<package> <version> stays because <tool> <version> needs it; the fixed release <version> breaks <tool>. Remove when <tool> supports it."
 #
-# Leaving this file without an entry is the normal state.
+# An empty list is the normal state; every entry here is a decision with a reason and an expiry.
 
 # Evaluated 2026-12-22. plist's only fixed release is 5.0.1, and plist 5 drops the default
 # export that @electron/osx-sign imports: @electron/osx-sign 2.7.2, the newest release, still
@@ -37,5 +38,11 @@
 # (that release drops its own plist dependency) and osx-sign follows.
 [[IgnoredVulns]]
 id = "GHSA-rwwr-mcmf-whxp"
-ignoreUntil = 2027-03-31
+effectiveUntil = 2027-03-31
 reason = "plist 3.1.x is required by @electron/osx-sign 2.7.2 (still plist ^3.0.5); the only fixed release, plist 5.0.1, drops the default export and breaks macOS signing. Evaluated 2026-12-22; remove when osx-sign supports plist 5."
+
+# User decision, 22 Dec 2026 (approved as accepted debt: no fixed release exists).
+[[IgnoredVulns]]
+id = "GHSA-rr9w-vmjp-9cg9"
+effectiveUntil = 2027-03-31
+reason = "pillow 13.0.0 has no fixed release (GHSA-rr9w-vmjp-9cg9) and is forced twice in pyproject.toml: the direct pin on line 194 and the uv override on line 698 that also covers plugin workspaces requiring pillow<13. A relock alone keeps 13.0.0, so removing this entry needs both pins to move to a fixed release."

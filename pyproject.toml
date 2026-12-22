@@ -423,7 +423,7 @@ documents-pdf = [
   "pdfplumber==0.11.11",
   "pypdfium2==5.15.2",
 ]
-trace-upload = ["huggingface-hub==1.33.0"]
+trace-upload = ["huggingface-hub==2.8.0"]
 # Cloud memory providers are opt-in PM extras. They stay outside [all]
 # so a quarantined release cannot break fresh installs.
 # Image resize recovery for the vision tools. Pillow is now a CORE dependency
