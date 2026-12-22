@@ -24,11 +24,6 @@ ACTION = ROOT / ACTION_DIR / "action.yml"
 USES = f"./{ACTION_DIR}"
 WORKFLOWS = ("tests.yml", "tests-os.yml", "lint.yml", "js-tests.yml")
 MODES = ("blocking", "warning", "off")
-#: A lane gate is not the hazard the `if:` rule below guards against. The rule exists so a step
-#: that FAILED midway cannot hide the temp files it left; a lane gate means the job's lane was not
-#: selected, so nothing ran, nothing was checked out, and there is nothing to check. Anything else
-#: in `if:` - success(), a step outcome, an event name - still hides a real leftover.
-LANE_GATE = "${{ inputs.lane }}"
 
 
 def _load(path: Path):
@@ -52,7 +47,7 @@ def test_every_checkout_job_ends_with_the_clean_worktree_step():
         if last.get("uses") != USES:
             problems.append(f"{label}: last step is {last.get('name') or last.get('uses')!r}")
             continue
-        if "if" in last and str(last["if"]).strip() != LANE_GATE:
+        if "if" in last:
             # Default success(): after a failed step the job is red already, and that step may
             # have left temp files its own later cleanup would remove (false positives).
             problems.append(f"{label}: runs with `if: {last['if']}`; leave `if:` off")

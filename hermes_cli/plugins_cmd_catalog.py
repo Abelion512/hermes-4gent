@@ -814,7 +814,6 @@ def cmd_update_catalog(name: str, target: Path, sidecar: dict, console, *, inter
     :class:`RepinConsentRequired` / ``PluginOperationError`` with nothing changed (the caller reports them)."""
     from hermes_cli.plugins_cmd import (
         _ask_yes, _declared_capabilities_from_manifest, _is_tty, _read_manifest, _run_capability_consent)
-    from rich.markup import escape
     console.print(f"[dim]Checking catalog pin for {name}...[/dim]")
 
     def _confirm_widening(delta: dict[str, list[str]]) -> bool:
@@ -832,7 +831,10 @@ def cmd_update_catalog(name: str, target: Path, sidecar: dict, console, *, inter
     console.print(f"[green]✓[/green] Plugin [bold]{result.installed_name}[/bold] {verb} {result.sha[:8]}.")
     for warning in result.warnings:
         # A warning may quote catalog text (a reviewed finding's reason): never parsed as Rich markup.
-        console.print(f"[yellow]⚠ {escape(warning)}[/yellow]")
+        line = console.render_str(f"⚠ {warning}", markup=False, emoji=False)
+        # Apply yellow after highlighting so numbers keep their emphasis but not their color.
+        line.stylize("yellow")
+        console.print(line)
     if result.changed:
         # PM admitted Python dependencies before publishing the replacement. Host capabilities use
         # their separate grant store, so additions stay ungranted until the user consents here.
@@ -979,8 +981,7 @@ def cmd_validate(path: str, as_json: bool = False, install_deps: bool = False,
             print(f"dependency preparation failed: {exc}", file=sys.stderr)
     report = validate_plugin_dir(Path(path), probe, entry, require_sdk=require_sdk)
     if as_json:
-        # Local CLI: the user asked for the JSON validation report of their own plugin dir.
-        print(json.dumps(report.to_dict(), indent=2))  # codeql[py/clear-text-logging-sensitive-data]
+        print(json.dumps(report.to_dict(), indent=2))
         sys.exit(report.exit_code)
     from rich.markup import escape
     console = _console()

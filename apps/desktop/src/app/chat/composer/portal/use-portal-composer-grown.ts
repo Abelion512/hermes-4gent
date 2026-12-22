@@ -218,7 +218,7 @@ export function usePortalComposerGrown(
         return
       }
 
-      const lineHeight = Number.parseFloat(style.lineHeight) || 0
+      const lineHeight = parseFloat(style.lineHeight) || 0
 
       if (lineHeight > 0 && currentScrollHeight > wrapThresholdPx(style, lineHeight)) {
         applyGrown(true)

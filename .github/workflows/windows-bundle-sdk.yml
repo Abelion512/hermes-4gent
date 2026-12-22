@@ -3,9 +3,17 @@ name: Windows bundle SDK
 # tools. The vitest halves under js-tests run on Linux and skip every
 # runIf(win32) leg, so this is the only lane that runs the real downloader.
 on:
-  # No pull_request trigger: the job's own condition is `github.event_name !=
-  # 'pull_request'`, so a PR that touched these scripts only ever produced a
-  # skipped check. The lane still runs by dispatch and from the release callers.
+  pull_request:
+    paths:
+      - 'apps/desktop/scripts/windows-bundle-tools.mjs'
+      - 'apps/desktop/scripts/windows-bundle-tools.test.mjs'
+      - 'scripts/msix-shared.mjs'
+      - 'apps/desktop/scripts/msix-shared.test.mjs'
+      - 'apps/desktop/scripts/sign-msix.mjs'
+      - 'apps/desktop/scripts/sign-msix.test.mjs'
+      - 'apps/desktop/scripts/batch-sign-binaries.mjs'
+      - 'apps/desktop/scripts/batch-sign-binaries.test.mjs'
+      - '.github/workflows/windows-bundle-sdk.yml'
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,18 +23,15 @@ concurrency:
 jobs:
   windows-bundle-tools:
     name: Cold Windows SDK (${{ matrix.runner }})
-    # Temporarily off for PR runs only; dispatch stays available. Config and
-    # code stay. Drop this condition to re-enable Windows runner minutes.
-    if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.runner }}
     # Cold ARM64 package extraction alone can exceed 15 minutes on the hosted runner.
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        runner: [windows-latest, windows-latest-32-arm-core]
+        runner: [windows-2025, windows-latest-32-arm-core]
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-pm

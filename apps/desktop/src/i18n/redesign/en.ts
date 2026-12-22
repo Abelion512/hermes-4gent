@@ -90,7 +90,6 @@ export const enRedesign: RedesignOverlay = {
   boot: {
     steps: {
       connectingGateway: 'Connecting to the machine',
-      waitingForGateway: attempt => `Still waiting for the machine… (attempt ${attempt})`,
       loadingSessions: 'Loading recent chats'
     },
     failure: {
@@ -210,10 +209,6 @@ export const enRedesign: RedesignOverlay = {
     }
   },
   settings: {
-    config: {
-      importConfirmBody:
-        "The imported keys are applied over this agent's saved settings. Fields missing from the file are left unchanged."
-    },
     subpages: {
       gatewayConnection: 'Primary machine'
     },

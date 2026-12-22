@@ -12,7 +12,6 @@ export const deBoot = {
       loadingSettings: 'Hermes-Einstellungen werden geladen',
       loadingSessions: 'Letzte Sessions werden geladen',
       retryingRemoteBackend: 'Wird mit dem Remote-Hermes-Backend neu verbunden…',
-      waitingForGateway: attempt => `Warte weiterhin auf das Gateway… (Versuch ${attempt})`,
       startingDesktopConnection: 'Desktop-Verbindung wird gestartet',
       startingHermesDesktop: 'Hermes Desktop wird gestartet…'
     },

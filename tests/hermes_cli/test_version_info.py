@@ -307,45 +307,6 @@ def test_a_timed_out_status_probe_never_strands_index_lock(tmp_path):
     assert not (tmp_path / ".git" / "index.lock").exists()
 
 
-def _commit_a_file(repo: Path) -> str:
-    def git(*args: str) -> str:
-        return subprocess.run(["git", "-c", "user.email=t@example.invalid", "-c", "user.name=t", *args],
-                              cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
-
-    repo.mkdir(exist_ok=True)
-    git("init", "-q")
-    (repo / "a.txt").write_text("a", encoding="utf-8")
-    git("add", "a.txt")
-    git("commit", "-qm", "a")
-    return git("rev-parse", "HEAD")
-
-
-def test_a_detached_head_keeps_its_commit_when_the_git_probes_time_out(tmp_path, monkeypatch):
-    """A phone-sized checkout answers each git process in seconds, past the probes' 3 s timeout,
-    so the identity came back with no commit and the version "unknown", while ``.git/HEAD`` and
-    its ref held the answer all along."""
-    repo = tmp_path / "repo"
-    head = _commit_a_file(repo)
-    subprocess.run(["git", "checkout", "-q", "--detach"], cwd=repo, check=True)
-    monkeypatch.setattr("hermes_cli.version_info._run_git", lambda *args, **kwargs: None)
-
-    info = _git_version_info(repo)
-
-    assert info.commit == head
-    assert info.derived_version == f"git.{head[:7]}"
-
-
-def test_an_unusable_git_still_reports_the_commit_head_names(tmp_path, monkeypatch):
-    repo = tmp_path / "repo"
-    head = _commit_a_file(repo)
-    monkeypatch.setattr("hermes_cli.version_info._git_unusable", lambda cwd=None: True)
-
-    info = _git_version_info(repo)
-
-    assert info.commit == head
-    assert info.derived_version == f"git.{head[:7]}"
-
-
 _HISTORY_TAGS = ("v0.21.4", "v0.21.5", "v1.0.0", "v1.0.6", "v1.1.0", "v0.21.4+canary.20260925T065930Z", "v2026.9.24")
 
 

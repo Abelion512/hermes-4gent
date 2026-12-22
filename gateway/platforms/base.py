@@ -22,7 +22,6 @@ from contextvars import ContextVar, copy_context
 from hermes_dir_acl import make_user_dir, unusable_dir_remedy
 from gateway.platforms.base_log_safety import _log_safe_path, describe_proxy_error, env_proxy_for_redaction, safe_proxy_url_for_log, safe_url_for_log
 from gateway.platforms.base_image_sniff import _looks_like_image
-from gateway.platforms.base_image_tags import HTML_IMAGE_TAG_PATTERN, MD_IMAGE_TAG_PATTERN, STANDALONE_IMAGE_PATTERN, standalone_image_urls
 from gateway.platforms.base_media_flags import pad_inline_flags
 from gateway.platforms.base_kanban_media import _kanban_attachment_roots, _kanban_board_db_paths
 from gateway.run_plugin_rewire import snapshot_platform_factories, wire_platform_handlers
@@ -1150,6 +1149,8 @@ _MEDIA_EXT_ALTERNATION = "|".join(sorted((e.lstrip(".") for e in MEDIA_DELIVERY_
 _MEDIA_CJK_TERMINATORS = "（）〈〉《》：，。；！？、\u201c\u201d\u2018\u2019【】"
 
 # Image tags ``extract_images`` turns into attachments (the streamed display hides the same tags).
+MD_IMAGE_TAG_PATTERN = r'!\[([^\]]*)\]\((https?://[^\s\)]+)\)'
+HTML_IMAGE_TAG_PATTERN = r'<img\s+src=["\']?(https?://[^\s"\'<>]+)["\']?\s*/?>\s*(?:</img>)?'
 _IMAGE_URL_MARKERS = ('.png', '.jpg', '.jpeg', '.gif', '.webp', 'fal.media', 'fal-cdn', 'replicate.delivery')
 
 _MEDIA_KNOWN_PATH = r'''(?:~/|/|[A-Za-z]:[/\\])(?:(?!MEDIA:)\S)+?(?:[^\S\n]+(?:(?!MEDIA:)\S)+?)*?\.(?:''' + _MEDIA_EXT_ALTERNATION + r''')'''
@@ -1394,7 +1395,6 @@ async def cache_document_from_bytes_async(data: bytes, filename: str) -> str:
     return await asyncio.to_thread(cache_document_from_bytes, data, filename)
 
 
-# Unified media caching: classify attachment bytes by ext/MIME, route to cache_*_from_bytes.
 @dataclass
 class CachedMedia:
     """Result of caching one attachment's bytes."""
@@ -1403,12 +1403,12 @@ class CachedMedia:
     kind: str                 # "image" | "video" | "audio" | "document"
     display_name: str         # human-readable name for transcript notes
 
-    def context_note(self) -> str:
-        """One-line transcript annotation pointing the agent at the file (sandbox-translated at
-        render time, never baked into ``path``: ``event.media_urls`` must hold one coordinate
-        system so the routed turn can re-home and translate every entry alike, #101134)."""
-        from terminal_backends.credential_files import to_agent_visible_cache_path
-        return f"[{self.kind} '{self.display_name}' saved at: {to_agent_visible_cache_path(self.path)}]"
+    def context_note(self, *, guidance: str = "") -> str:
+        from terminal_backends.credential_files import map_cache_path_to_container, to_agent_visible_cache_path
+        path = to_agent_visible_cache_path(self.path)
+        if guidance and not path and is_multiplex_active():  # observed transcript; replay decides visibility
+            path = map_cache_path_to_container(self.path)
+        return f"[{self.kind} '{self.display_name}' " + (f"saved at: {path}]{guidance}" if path else "unavailable in this sandbox]")
 
 
 # MIME -> extension reverse lookup; FIRST match across image, video, document tables wins
@@ -2779,7 +2779,7 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
         local files via ``send_image_file``); override to bundle natively (Signal). Returns success when at
         least one image was delivered (a ``link_fallback`` text is not one, #160210) — the outcome the turn-level
         delivery tracker records; every override must return it, or a media-only turn reports FAILURE (#106153)."""
-        delivered = False
+        delivered = shown = False  # shown: a link or notice reached the chat, so a failed batch says link_fallback
         for image_url, alt_text in images:
             if human_delay > 0:
                 await asyncio.sleep(human_delay)
@@ -2793,8 +2793,8 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
                     sender, url_kw = self.send_animation, {"animation_url": image_url}
                 else:
                     sender, url_kw = self.send_image, {"image_url": image_url}
-                img_result = await sender(
-                    chat_id=chat_id, **url_kw, caption=alt_text or None, metadata=metadata)
+                img_result = await sender(chat_id=chat_id, **url_kw, caption=alt_text or None, metadata=metadata)
+                shown = shown or img_result.success or bool(isinstance(r := img_result.raw_response, dict) and r.get("failure_notice_sent"))
                 if not img_result.success:
                     logger.error("[%s] Failed to send image: %s", self.name, img_result.error)
                 else:
@@ -2803,9 +2803,7 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
                 logger.error("[%s] Error sending image: %s", self.name, img_err, exc_info=True)
         if not images:
             return SendResult(success=False, error="no images to send")
-        return SendResult(
-            success=delivered,
-            error=None if delivered else "all images failed to send")
+        return SendResult(success=delivered, error=None if delivered else "all images failed to send", link_fallback=shown and not delivered)
 
     async def send_image(
         self, chat_id: str, image_url: str, caption: Optional[str] = None,
@@ -2838,7 +2836,6 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
                   if any(m.group(2).lower().endswith(ext) or ext in m.group(2).lower()
                          for ext in _IMAGE_URL_MARKERS)]  # only URLs that look like actual images
         images.extend((match.group(1), "") for match in re.finditer(html_pattern, content))
-        images.extend((u, "") for u in standalone_image_urls(content, images))
         if not images:
             return images, content
         # Remove only the tags we extracted, not every markdown image.
@@ -2848,7 +2845,7 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
             url = match.group(2) if match.lastindex >= 2 else match.group(1)
             return '' if url in extracted_urls else match.group(0)
         cleaned = content
-        for pattern in (md_pattern, html_pattern, STANDALONE_IMAGE_PATTERN):
+        for pattern in (md_pattern, html_pattern):
             cleaned = re.sub(pattern, _remove_if_extracted, cleaned)
         return images, re.sub(r'\n{3,}', '\n\n', cleaned).strip()  # leftover blank lines
 
@@ -2992,16 +2989,16 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
 
     async def _notify_media_delivery_failure(
         self, chat_id: str, media_path: str, *, is_voice: bool = False,
-        metadata: Optional[dict[str, Any]] = None) -> None:
+        metadata: Optional[dict[str, Any]] = None, kind: str = "") -> None:
         """Staging or upload failed after the attachment was stripped from the text (#66797).
-        An empty path gives one generic notice for a failed staging batch."""
+        An empty path gives one generic notice (``kind``: default file) for a failed batch."""
         ext = Path(media_path).suffix.lower()
         if is_voice or should_send_media_as_audio(self.platform, ext, is_voice=is_voice):
             text = _media_failure_text("audio")
         elif ext in _VIDEO_EXTS:
             text = _media_failure_text("video")
         else:
-            text = _media_failure_text("file", os.path.basename(media_path))
+            text = _media_failure_text(kind or "file", os.path.basename(media_path))
         try:
             notice = await self.emit_warning(chat_id, text, metadata=metadata)
             problem = None if notice is None or notice.success else notice.error
@@ -3375,7 +3372,7 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
         if not text:
             return
         if log_cmd is not None:
-            logger.info("[%s] Sending command '/%s' response (%d chars)", self.name, log_cmd, len(text))
+            logger.info("[%s] Sending command '/%s' response (%d chars) to %s", self.name, log_cmd, len(text), event.source.chat_id)
         result = await self._send_with_retry(chat_id=event.source.chat_id, content=text, reply_to=_reply_anchor_for_event(event), metadata=_mark_notify_metadata(thread_meta))
         if eph_ttl > 0 and result.success and result.message_id:
             self._schedule_ephemeral_delete(event.source.chat_id, result.message_id, eph_ttl)
@@ -4049,15 +4046,17 @@ class BasePlatformAdapter(_SessionModelSettingsMixin, ABC):
     async def _send_image_batch(
         self, event: MessageEvent, images: list, metadata: dict[str, Any], human_delay: float,
         record_delivery: Callable) -> None:
-        """Batch-send images; a failure is logged (never raised) and recorded, so other attachments still go."""
+        """Batch-send images; a failure is logged (never raised), recorded, and noticed unless a link/notice went out."""
         try:
-            result = await self.send_multiple_images(
-                chat_id=event.source.chat_id, images=images, metadata=metadata, human_delay=human_delay)
+            result = await self.send_multiple_images(chat_id=event.source.chat_id, images=images, metadata=metadata, human_delay=human_delay)
         except Exception as batch_err:
             logger.warning("[%s] Error batching images: %s", self.name, batch_err, exc_info=True)
             result = SendResult(success=False, error=str(batch_err))
         if result is not None and not result.success:
             logger.warning("[%s] %d image(s) not delivered: %s", self.name, len(images), result.error)
+            raw = result.raw_response if isinstance(result.raw_response, dict) else {}
+            if not (result.link_fallback or any(raw.get(k) for k in ("failure_notice_sent", "linked", "deferred"))):
+                await self._notify_media_delivery_failure(event.source.chat_id, "", kind="image", metadata=metadata)
         record_delivery(result)  # a footer the captioned photo lost goes out on its own (#74547):
         await send_footer_unless_captioned(self, event.source.chat_id, images, result, metadata, record_delivery)
 

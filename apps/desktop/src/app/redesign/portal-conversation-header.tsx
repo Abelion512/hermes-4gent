@@ -10,15 +10,19 @@ import { useSidebarEdges } from '@/app/shell/titlebar-controls'
 import { TitlebarIcon } from '@/app/shell/titlebar-icon'
 import { toggleLayoutEditMode } from '@/components/pane-shell/edit-mode'
 import { $narrowOverlayPaneIds } from '@/components/pane-shell/narrow-overlay-state'
+import type { GroupNode } from '@/components/pane-shell/tree/model'
 import { tabStripVisibleForZone } from '@/components/pane-shell/tree/renderer/strip-visibility'
 import { paneChrome } from '@/components/pane-shell/tree/renderer/track-model'
-import type { ZoneHeaderHook } from '@/components/pane-shell/tree/renderer/zone-header-provider'
+import type { ZoneHeaderChrome, ZoneHeaderHook } from '@/components/pane-shell/tree/renderer/zone-header-provider'
 import {
   $layoutTree,
   $narrowViewport,
   $paneVisible,
   activateTreePane,
-  closeTabPane
+  closeTabPane,
+  displayedPaneInGroup,
+  moveTreePanes,
+  noteActiveTreeGroup
 } from '@/components/pane-shell/tree/store'
 import { Button } from '@/components/ui/button'
 import { Codicon } from '@/components/ui/codicon'
@@ -30,6 +34,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu'
+import { PaneStripGlyph } from '@/components/ui/pane-tab'
 import { Tip } from '@/components/ui/tooltip'
 import { useI18n } from '@/i18n'
 import {
@@ -41,6 +46,7 @@ import { canUseHud, toggleHud } from '@/store/hud'
 import { $showsAdvancedChrome } from '@/store/interface-mode'
 import { $sidebarOpen, CHAT_SIDEBAR_PANE_ID, toggleSidebarOpen } from '@/store/layout'
 import { OVERVIEW_PANE_ID } from '@/store/overview-pane'
+import { rememberSessionTileStack } from '@/store/session-states/chat-splits'
 import { usePortalShell } from '@/store/shell-variant'
 import { $tabStripDefault } from '@/store/tabstrip-prefs'
 
@@ -48,11 +54,20 @@ import { $widthClass } from './breakpoints'
 import {
   type OverflowTabEntry,
   PortalPanelAddToolMenu,
+  PortalPanelMoreContextMenu,
   PortalPanelMoreMenu,
   PortalPanelNewTabButton,
-  PortalTabOverflowChip
+  PortalTabOverflowChip,
+  usePortalPanelMoreItems
 } from './portal-tab-overflow'
-import { classifyPortalZone, isConversationPane, isPageTabPane } from './portal-zone-stripless'
+import {
+  $portalConversationZones,
+  classifyPortalZone,
+  isConversationPane,
+  isPageTabPane,
+  type PortalConversationZones,
+  visibleConversationGroups
+} from './portal-zone-stripless'
 
 export function usePortalConversation(paneId: string) {
   const portal = usePortalShell()
@@ -186,6 +201,9 @@ function conversationZoneChrome(opts: {
  *    +N overflow, side-panel toggle, and View menu.
  *  - Engineer (Advanced) mode side panel: tab row with pinned Overview leftmost + `+` ("Open in this panel"). */
 export const usePortalZoneHeader: ZoneHeaderHook = (node, options) => {
+  // The side panel's ⋮ rows, shared by the dropdown, the tools-cluster right-click,
+  // and the header's empty areas (gapMenu) — one items function for all of them.
+  const panelMenuItems = usePortalPanelMoreItems(options.shown)
   const portal = usePortalShell()
   const advanced = useStore($showsAdvancedChrome)
   const compact = useStore($widthClass) === 'compact'
@@ -246,6 +264,10 @@ export const usePortalZoneHeader: ZoneHeaderHook = (node, options) => {
           <PortalPanelNewTabButton floating />
         </div>
       ),
+      // Right-click on the header's empty areas (gap, padding, spacer) opens the
+      // ⋮ rows at the cursor — the same items the strip's zone menu serves for a
+      // gap press and the tools cluster serves from its own trigger.
+      gapMenu: panelMenuItems,
       hideNewTab: true,
       pinFirstPaneId: OVERVIEW_PANE_ID,
       stripless: true,
@@ -253,10 +275,13 @@ export const usePortalZoneHeader: ZoneHeaderHook = (node, options) => {
         <>
           {overflowCount > 0 && <PortalTabOverflowChip hiddenCount={overflowCount} tabs={toOverflowEntries()} />}
           {advanced ? (
-            <>
-              <PortalPanelAddToolMenu groupId={node.id} shownPanes={options.shown} />
-              <PortalPanelMoreMenu shownPanes={options.shown} />
-            </>
+            /* Right-click the `+` / ⋮ cluster: the ⋮ menu's exact rows at the cursor. */
+            <PortalPanelMoreContextMenu shownPanes={options.shown}>
+              <div className="flex items-center [-webkit-app-region:no-drag]" data-slot="portal-panel-tools">
+                <PortalPanelAddToolMenu groupId={node.id} shownPanes={options.shown} />
+                <PortalPanelMoreMenu shownPanes={options.shown} />
+              </div>
+            </PortalPanelMoreContextMenu>
           ) : (
             <PortalPanelNewTabButton />
           )}
@@ -267,57 +292,15 @@ export const usePortalZoneHeader: ZoneHeaderHook = (node, options) => {
   }
 
   if (zoneKind === 'conversation') {
-    if (!advanced) {
-      // One chat keeps the lone floating toggle: no top bar, no tabs. Stacked chats (session tabs
-      // and Group Chat tabs share this column) use one unified 48px bar with the tab strip and
-      // Simple's two toggles (no double-stacked headers, no Engineer View menu).
-      const stacked = options.shown.length > 1
-
-      if (stacked) {
-        return {
-          conversationBar: true,
-          conversationHeader: <PortalSimpleStackedTools paneId={options.active} />,
-          headerLeading: compact ? <PortalCompactNavToggle paneId={options.active} /> : null,
-          hideNewTab: true,
-          stripless: true,
-          stripVisible: true
-        }
-      }
-
-      return {
-        conversationBar: false,
-        conversationHeader: <PortalSimpleFloatingToggle groupId={node.id} paneId={options.active} />,
-        hideNewTab: true,
-        stripless: true,
-        stripVisible: false
-      }
-    }
-
-    const overflowCount = Math.max(0, options.shown.length - 5)
-    const closeAllExtra = () => {
-      for (const id of options.shown) {
-        if (id !== 'workspace') {
-          closeTabPane(id)
-        }
-      }
-    }
-
-    return {
-      conversationBar: true,
-      conversationHeader: <PortalConversationHeader paneId={options.active} />,
-      headerLeading: compact ? <PortalCompactNavToggle paneId={options.active} /> : null,
-      stripless: true,
-      stripTrailing:
-        overflowCount > 0 ? (
-          <PortalTabOverflowChip
-            hiddenCount={overflowCount}
-            onCloseAll={closeAllExtra}
-            searchable
-            tabs={toOverflowEntries()}
-          />
-        ) : null,
-      stripVisible: true
-    }
+    return conversationZoneChrome({
+      compact,
+      isAdvanced: advanced,
+      node,
+      overflowTabs: toOverflowEntries,
+      shown: options.shown,
+      active: options.active,
+      zones: conversationZones
+    })
   }
 
   if (zoneKind === 'page') {
@@ -640,7 +623,7 @@ function PortalViewMenu() {
         <DropdownMenuLabel className="normal-case tracking-normal">{t.keybinds.categories.view}</DropdownMenuLabel>
         <DropdownMenuItem onSelect={() => right.toggle()}>
           <Codicon name="layout-sidebar-right" />
-          <span className="flex-1">{t.titlebar.showRightSidebar.replace(/^Show\s+/i, '')}</span>
+          <span className="flex-1 [&:lang(en)]:capitalize">{t.rightSidebar.aria}</span>
           {right.open && <Codicon className="text-(--portal-text-brand)" name="check" size="0.8125rem" />}
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => toggleTerminalPane()}>

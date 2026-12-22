@@ -1,7 +1,6 @@
 """The release workflow's dependency graph enforces publication ordering."""
 import json
 import os
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -24,33 +23,6 @@ def workflow(name):
 def direct_needs(jobs, name):
     needs = jobs[name].get("needs", [])
     return [needs] if isinstance(needs, str) else needs
-
-
-# The Windows and macOS half of the release graph sits behind this input, which defaults to false:
-# the lane table says which jobs the graph would run, and this input decides whether the non-Linux
-# half may run at all. A test that asserts such a job runs turns the gate on, and it also asserts
-# that the same job stays off with the gate at its default — so a job that loses the gate, or one
-# that names a non-Linux lane without reading it, fails the test instead of running its lane.
-NON_LINUX_INPUT = "non_linux_lanes"
-NON_LINUX_LANE = re.compile(r"windows|win32|macos|darwin")
-
-
-def lane_inputs(**extra):
-    """The inputs a release run carries when the non-Linux gate is on."""
-    return {NON_LINUX_INPUT: True, **extra}
-
-
-# Windows and macOS lanes in stable-release.yml that still have no gate on their job. Both are real
-# gaps in the workflow, reported to the maintainer on 2026-12-18: gating them changes what a release
-# builds, so the tests record them instead of failing on them. Shrink this set when the workflow
-# gates them — the assertion inside the lane-table test fails once an entry is no longer needed.
-UNGATED_NON_LINUX = {
-    "transitions-darwin-arm64", "transitions-win32", "windows-baseline", "windows-packaged-wait",
-}
-
-
-def non_linux_lane(job):
-    return any(NON_LINUX_LANE.search(lane) for lane in lane_set.JOB_LANES.get(job, ()))
 
 
 def ancestors(jobs, name):
@@ -269,20 +241,11 @@ def test_every_lane_controlled_job_runs_exactly_when_the_lane_table_says(lanes, 
     for name, wanted in runs.items():
         assert name in jobs, name
         needs = {need: result(need) for need in direct_needs(jobs, name)}
-        expr = jobs[name].get("if", "true")
-        assert gate(expr, lane_inputs(), needs) == wanted, (name, sorted(lanes))
-        # A Windows or macOS lane sits behind the gate, which defaults to false: with the gate off
-        # the job must not run, whether or not its own condition still reads the input. A job that
-        # loses the gate therefore fails here instead of quietly running its lane.
-        if wanted and non_linux_lane(name) and name not in UNGATED_NON_LINUX:
-            assert not gate(expr, {}, needs), (name, sorted(lanes))
+        assert gate(jobs[name].get("if", "true"), {}, needs) == wanted, (name, sorted(lanes))
     # A job that is not lane-controlled never skips with the lanes.
     for name in set(jobs) - set(runs) - {"admit", "acceptance", "publication", "complete",
                                          "candidate-manifest", "publish-bundles"}:
         assert "outputs.jobs" not in str(jobs[name].get("if", "")), name
-    # The recorded gaps must still be gaps; an entry that gains the gate is deleted from the set.
-    for name in UNGATED_NON_LINUX:
-        assert f"inputs.{NON_LINUX_INPUT}" not in str(jobs[name].get("if", "true")), name
 
 
 @pytest.mark.parametrize("policy", ("stable", "canary"))
@@ -307,11 +270,7 @@ def test_a_retry_runs_every_consumer_of_a_reused_build(policy):
 
     for name in chosen.fresh | {job for job in runs if job not in resume.JOB_STAGE and runs[job]}:
         needs = {need: result(need) for need in direct_needs(jobs, name)}
-        expr = jobs[name].get("if", "true")
-        assert gate(expr, lane_inputs(), needs), name
-        # Same rule as the lane table: gate off, no non-Linux lane.
-        if non_linux_lane(name) and name not in UNGATED_NON_LINUX:
-            assert not gate(expr, {}, needs), name
+        assert gate(jobs[name].get("if", "true"), {}, needs), name
 
 
 def test_a_canary_runs_every_stable_job_with_every_lane_and_differs_only_in_publication():
@@ -441,12 +400,9 @@ def test_canary_publication_follows_its_claims_green_policy_and_never_touches_st
     assert not gate(bundles["if"], {}, accepted)
     store = workflow("desktop-release-publish.yml")["jobs"]["stable-store"]["if"]
     publish_phase = {"skip-store": False}
-    gated = lane_inputs(**publish_phase)
-    assert gate(store, {**gated, "tag": "rc.1-v1.2.3"}, {"validate": {"result": "success"}})
-    assert not gate(store, {**gated, "tag": "canary.20261021T064100Z-v1.2.3"},
+    assert gate(store, {**publish_phase, "tag": "rc.1-v1.2.3"}, {"validate": {"result": "success"}})
+    assert not gate(store, {**publish_phase, "tag": "canary.20261021T064100Z-v1.2.3"},
                     {"validate": {"result": "success"}})
-    # The Store lane is a non-Linux lane: gate off, no publication whatever the tag.
-    assert not gate(store, {**publish_phase, "tag": "rc.1-v1.2.3"}, {"validate": {"result": "success"}})
     # Publication runs the canary controller under the job's own needs, with the pinned candidate.
     steps = publish["steps"]
     assert any("release_artifacts publish" in step.get("run", "") for step in steps)
@@ -887,11 +843,9 @@ def test_macos_smoke_runs_without_a_receipt_outside_the_candidate_phase(arch):
     inputs = {"release-phase": "", "upload_release": True, "skip-tests": False}
     skipped = {**base, f"stage-receipt-darwin-{arch}": {"result": "skipped"}}
     staged = {**base, f"stage-receipt-darwin-{arch}": {"result": "success"}}
-    assert gate(smoke, lane_inputs(**inputs), skipped)
-    assert not gate(smoke, lane_inputs(**{**inputs, "release-phase": "candidate"}), skipped)
-    assert gate(smoke, lane_inputs(**{**inputs, "release-phase": "candidate"}), staged)
-    # macOS is a non-Linux lane: gate off, the smoke never runs even when everything is staged.
-    assert not gate(smoke, inputs, staged)
+    assert gate(smoke, inputs, skipped)
+    assert not gate(smoke, {**inputs, "release-phase": "candidate"}, skipped)
+    assert gate(smoke, {**inputs, "release-phase": "candidate"}, staged)
 
 
 def test_docker_alias_steps_use_docker_driver_buildx_not_blacksmith_builder():

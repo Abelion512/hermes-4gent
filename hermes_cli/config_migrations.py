@@ -1104,6 +1104,20 @@ def _migrate_to_61(config: dict[str, Any], results: dict[str, Any], quiet: bool)
             "Set voice.gpt_live.model: gpt-live-1.1 to pin the older model everywhere.")
 
 
+_LSP_DEFAULTS = (
+    ("enabled", True, False, "disabled automatic language servers",
+     "  ✓ Background language servers are off. To opt back in: hermes config set lsp.enabled true"),
+    ("install_strategy", "auto", "manual", "changed lsp.install_strategy to manual",
+     "  ✓ Language server downloads are manual. To restore: hermes config set lsp.install_strategy auto"),
+)
+
+
+def pending_lsp_defaults(doc: dict[str, Any]) -> dict[str, Any]:
+    """The v60 resets owed by a never-stamped home, including on its first ordinary save."""
+    lsp = _dict_at(doc, "lsp")
+    return {key: new for key, old, new, *_ in _LSP_DEFAULTS if lsp.get(key) == old}
+
+
 MIGRATIONS: tuple[tuple[int, Callable[[dict[str, Any], dict[str, Any], bool], None]], ...] = (
     (12, _migrate_to_12),
     (13, _migrate_to_13),
@@ -1284,7 +1298,8 @@ MIGRATIONS: tuple[tuple[int, Callable[[dict[str, Any], dict[str, Any], bool], No
 #: provenance the config stamp says nothing about. v56 is in: a retired model id is dead whoever
 #: wrote it. v58 is in: an unset voice_chat_mode in an existing file was chained voice, and keeping
 #: it is the side that never starts billing a live engine (fresh installs are stamped 58 already).
-LEGACY_KEY_STEPS = frozenset({12, 14, 16, 17, 29, 33, 38, 39, 42, 43, 46, 50, 51, 52, 56, 58})
+#: v60 resets LSP once even on unstamped installs with the previous defaults written out.
+LEGACY_KEY_STEPS = frozenset({12, 14, 16, 17, 29, 33, 38, 39, 42, 43, 46, 50, 51, 52, 56, 58, 60})
 
 #: Legacy-key steps that run on every migration pass whatever the stamp says, because a stamp at
 #: or past their version does not prove they ran: unreleased builds of the gateway-runtime branch

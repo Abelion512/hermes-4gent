@@ -187,7 +187,7 @@ def _memory(agent, args: dict, ctx: InlineToolContext) -> Any:
             ("action", "action"), ("target", "target"), ("content", "content"),
             ("old_text", "old_text"), ("new_text", "new_text"), ("operations", "operations"),
         ),
-        store=agent._memory_store, review_view=getattr(agent, "_review_memory_view", None),
+        store=agent._memory_store,
     )
     captured_version = consume_last_committed_scope_version()
     # Mirror built-in memory writes to external providers; gating lives in
@@ -253,9 +253,8 @@ def _preview_is_default_vault_target(agent, task_id: str) -> bool:
 def _browser_vault(agent, args: dict, ctx: InlineToolContext) -> Any:
     # The preview transport is the agent's GUI callback, which registry dispatch never forwards.
     import tools.browser_vault_tool  # registers the real handler
-    from tools.calls import _approval_observability
+    from tools.calls import _approval_observability, dispatch_registry
     from tools.context import CallIds
-    from tools.registry import registry
 
     task_id = ctx.effective_task_id or "default"
     if "target" not in args and (args.get("action") in ("fill", "save_login", "enter_code")

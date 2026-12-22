@@ -58,7 +58,6 @@ export const frRedesign: RedesignOverlay = {
   boot: {
     steps: {
       connectingGateway: 'Connexion à la machine',
-      waitingForGateway: attempt => `Toujours en attente de la machine… (tentative ${attempt})`,
       loadingSessions: 'Chargement des discussions récentes'
     },
     errors: {

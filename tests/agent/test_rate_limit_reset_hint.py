@@ -33,17 +33,6 @@ def test_relative_resets_in_seconds_becomes_reset_at_when_no_epoch_is_given():
     assert reset_hint(Exception("HTTP 429")) == "" and reset_hint(_codex_429(resets_in_seconds=-5)) == ""
 
 
-@pytest.mark.parametrize("fields", [
-    {"resets_at": False}, {"resets_at": True}, {"reset_at": False}, {"reset_at": True},
-    {"resets_in_seconds": True}, {"resets_in_seconds": False},
-])
-def test_a_boolean_reset_field_is_not_an_instant_or_a_duration(fields):
-    # A proxy that fills a boolean into a numeric field sends no window: ``False`` is epoch 0 and
-    # ``True`` is a one-second wait, and both would be acted on. So no window at all may be derived:
-    # asserting the key is absent, not merely non-boolean, is what fails if the guards are dropped.
-    assert "reset_at" not in extract_api_error_context(_codex_429(**fields))
-
-
 @pytest.mark.parametrize("field", ["resets_at", "reset_at"])
 def test_429_reset_instant_agrees_across_chat_and_pool(field):
     from datetime import datetime

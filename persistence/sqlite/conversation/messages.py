@@ -47,7 +47,7 @@ from ._store.messages import (
 from ._store.reply_delivery import pending_reply_holds, settle_reply_visibility
 from ._store.prune_rewrite import rewrite_pruned_rows, rewritten_held_row_ids
 from ._store.rewind import plan_user_turn_rewind, retain_refused_turn_for_display, rewind_user_turn
-from ._store.rules import DB_ROW_SNAPSHOT, RESTORED_FROM_STORE, SPILLOVER_SQL_FILTER
+from ._store.rules import DB_ROW_SNAPSHOT, RESTORED_FROM_STORE, SPILLOVER_SQL_FILTER, TOOL_WRITE_RETRY
 from ._store.search import SUPERSEDED_ORIGINAL_SQL, get_anchored_view
 from ._store.todo import get_latest_todo_result
 from ._store.tool_preview import get_display_message
@@ -139,6 +139,8 @@ def _message_dict(message: NewMessage) -> dict[str, Any]:
         msg["_absorbed_row_ids"] = [int(i) for i in message.absorbed_row_ids]
     if message.restored_from_store:
         msg[RESTORED_FROM_STORE] = True
+        if message.tool_write_retry:
+            msg[TOOL_WRITE_RETRY] = True
     return msg
 
 
@@ -356,6 +358,41 @@ class SQLiteMessageRepository:
             )
             raise
         return BatchAppendResult(outcomes=tuple(committed))
+
+    def record_tool_attempt(self, session_id: SessionId, *, message_uid: str, call_id: str, call_uid: str,
+                            attempt_uid: str, turn_lease_holder: str) -> bool:
+        if not all((message_uid, call_id, call_uid, attempt_uid, turn_lease_holder)):
+            return False
+        holder = self._store.holder()
+
+        def _do(conn):
+            _check_transcript_write_guards(holder, conn, session_id, None, turn_lease_holder=turn_lease_holder)
+            row = _active_logical_message_row(conn, session_id, "assistant", message_uid)
+            if row is None or _uid_map(row["tool_call_uids"]).get(call_id) != call_uid:
+                return False
+            return conn.execute(
+                "INSERT INTO tool_attempts(request_row, call_uid, attempt_uid) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+                (row["id"], call_uid, attempt_uid),
+            ).rowcount == 1
+
+        with _refusals(holder, session_id):
+            return holder._execute_write(_do)
+
+    def tool_attempt_counts(self, session_id: SessionId, message_uid: str) -> dict[str, int]:
+        holder = self._store.holder()
+
+        def _read(conn):
+            # Same lookup as record_tool_attempt; attempts on a row since re-issued are not found and read as unmarked.
+            row = _active_logical_message_row(conn, session_id, "assistant", message_uid)
+            if row is None:
+                return []
+            return conn.execute(
+                "SELECT call_uid, COUNT(*) FROM tool_attempts WHERE request_row = ? GROUP BY call_uid", (row["id"],),
+            ).fetchall()
+
+        with _refusals(holder, session_id):
+            rows = holder._read_retrying_ioerr(_read)
+        return {uid: count for uid, count in rows}
 
     def append_delegation_delivery(self, session_id: SessionId, delivery: DelegationDelivery) -> MessageId:
         holder = self._store.holder()

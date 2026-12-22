@@ -80,7 +80,7 @@ jobs:
     name: Desktop core E2E (Linux, ${{ matrix.shard }}/${{ strategy.job-total }})
     # Direct dispatch defines specs and app_run_id, not the caller's run_core switch.
     if: github.event_name == 'workflow_dispatch' || inputs.run_core == true
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     # Each shard stops after 5 failures (maxFailures); this bound is for a hang.
     timeout-minutes: 30
     strategy:
@@ -93,7 +93,7 @@ jobs:
     env:
       APP_RUN_ID: ${{ inputs.app_run_id }}
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           # A saved app is tested by the dispatched ref's specs; `commit` names a build.
           ref: ${{ inputs.app_run_id == '' && inputs.commit || '' }}
@@ -125,7 +125,7 @@ jobs:
 
       - name: Download the app a previous run built
         if: env.APP_RUN_ID != ''
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: desktop-core-app
           path: ${{ runner.temp }}/desktop-core-app
@@ -171,7 +171,7 @@ jobs:
 
       - name: Keep this build for single-spec re-runs
         if: matrix.shard == 1 && env.APP_RUN_ID == ''
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: desktop-core-app
           path: ${{ runner.temp }}/desktop-core-app.tar
@@ -234,22 +234,9 @@ jobs:
           NOUS_API_KEY: ''
           ANTHROPIC_API_KEY: ''
 
-      # The update-dialog specs (update-changelog-shot, update-changelog-reopen,
-      # update-after-success) write the dialog with its changelog; those PNGs are the proof a
-      # reviewer reads on the PR, so they upload on success too.
-      - name: Upload the update-dialog screenshots
-        if: always() && matrix.shard == 1
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: update-dialog-shots-${{ inputs.commit || github.sha }}
-          path: apps/desktop/test-results/core/shots
-          retention-days: 14
-          overwrite: true
-          if-no-files-found: ignore
-
       - name: Upload failure artifacts
         if: failure() || cancelled() || steps.run.outputs.flaky == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: desktop-core-e2e-${{ inputs.commit || github.sha }}-shard-${{ matrix.shard }}
           path: |
@@ -263,7 +250,7 @@ jobs:
   deflake:
     name: Desktop core E2E deflake (Linux)
     if: inputs.deflake_specs != ''
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     # Five passes of the six slowest specs in shard-weights.json take ~63 minutes
     # on one worker. Leave room for setup, packaging and runner variance.
     timeout-minutes: 90

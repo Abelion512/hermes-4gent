@@ -106,8 +106,12 @@ function ownerRow(row: SessionInfo, owner: AgentSidebarOwner): SessionInfo {
   }
 }
 
-async function callGetSession(id: string, scope: ReturnType<typeof scopeForPortalOwner>): Promise<SessionInfo> {
-  return getSession(id, scope)
+function callGetSession(id: string, scope: ReturnType<typeof scopeForPortalOwner>): Promise<SessionInfo> {
+  try {
+    return Promise.resolve(getSession(id, scope))
+  } catch (error) {
+    return Promise.reject(error)
+  }
 }
 
 /** Only a not-found answer proves the chat is gone; anything else may answer on a later try. */

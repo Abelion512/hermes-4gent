@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import sys
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -142,17 +143,20 @@ def test_rank_4_an_unknown_author_with_no_upstream_commit_is_red(upstream, tmp_p
     assert "association none" in verdict["violations"][0]["reason"]
 
 
-def test_an_unreadable_association_fails_closed(upstream, tmp_path):
-    """A 403 on the lookup must not read as "upstream's own": it falls to rank 4 and the SHA decides."""
-    class Denied(Associations):
-        def __call__(self, login):
-            self.notes.append(f"the association of {login} could not be read: 403")
-            return ""
+def test_an_unreadable_association_is_neither_a_pass_nor_a_violation(upstream, tmp_path):
+    """A 429 on the lookup says nothing about the commit: the verdict is "could not verify"."""
+    def refused(path):
+        raise urllib.error.HTTPError(path, 429, "rate limited", None, None)
 
+    from upstream_identity import Associations as LiveAssociations
+
+    association = LiveAssociations(refused)
     commit_row = one("c" * 41, "Unreadable", "unreadable@example.com", login="unreadable")
-    verdict = verdict_of(upstream, [commit_row], Denied(), tmp_path)
+    verdict = verdict_of(upstream, [commit_row], association, tmp_path)
+    assert association.unreadable == {"unreadable"}
     assert verdict["notes"]
-    assert len(verdict["violations"]) == 1, "an unreadable association must not pass anyone"
+    assert verdict["violations"] == [], "an unread field must not accuse anyone"
+    assert [item["field"] for item in verdict["unverifiable"]] == ["author"]
 
 
 def test_rank_3_an_account_holder_passes(upstream, tmp_path):
@@ -167,6 +171,19 @@ def test_an_account_holder_claiming_upstream_work_is_red(upstream, tmp_path):
     commit_row = one("1" * 40, "Abelion512", "agen.salva@gmail.com", message)
     verdict = verdict_of(upstream, [commit_row], Associations({}), tmp_path, fork_branch="upstream/merge-foo")
     assert "claims upstream commit" in verdict["violations"][0]["reason"]
+
+
+def test_a_commit_upstream_contains_is_not_judged_by_its_committer(upstream, tmp_path):
+    """Upstream's own commit, committed by an upstream contributor who is rank 4.
+
+    The SHA is upstream's, so the committer field cannot have been rewritten here: judging it would
+    accuse upstream of its own commit, which is what turned a clean merge red.
+    """
+    commit_row = one(upstream["main"], "Upstream Person", "up@example.com", login="upstream-person",
+                     committer=("kshitij", "82637225+kshitijk4poor@users.noreply.github.com"))
+    verdict = verdict_of(upstream, [commit_row], Associations({"upstream-person": "CONTRIBUTOR"}), tmp_path)
+    assert verdict["violations"] == []
+    assert verdict["upstream_own"]
 
 
 def test_a_committer_outside_the_accounts_is_red(upstream, tmp_path):
@@ -188,14 +205,32 @@ def test_a_named_bot_passes(upstream, tmp_path):
     assert verdict["violations"] == []
 
 
-def test_an_unreadable_association_is_a_note(upstream, tmp_path):
-    class Broken(Associations):
-        def __call__(self, login):
-            self.notes.append(f"the association of {login} could not be read: 403")
-            return ""
+def test_an_unreadable_committer_association_is_could_not_verify(upstream, tmp_path):
+    """The author passes on rank 3; the committer's lookup fails, so the committer is not judged."""
+    def refused(path):
+        raise urllib.error.HTTPError(path, 503, "server error", None, None)
 
-    verdict = verdict_of(upstream, [one("5" * 40, "X", "x@example.com", login="x")], Broken(), tmp_path)
-    assert verdict["notes"]
+    commit_row = one("5" * 40, "Abelion512", "agen.salva@gmail.com",
+                     committer=("Somebody", "123+somebody@users.noreply.github.com"))
+    from upstream_identity import Associations as LiveAssociations
+
+    verdict = verdict_of(upstream, [commit_row], LiveAssociations(refused), tmp_path)
+    assert verdict["violations"] == []
+    assert [item["field"] for item in verdict["unverifiable"]] == ["committer"]
+
+
+def test_a_read_field_still_decides_when_another_field_could_not_be_read(upstream, tmp_path):
+    """One unreadable login does not excuse a stranger whose own lookup answered."""
+    def refused(path):
+        raise urllib.error.HTTPError(path, 429, "rate limited", None, None)
+
+    readable = one("6" * 40, "Abelion512", "agen.salva@gmail.com")
+    unreadable = one("7" * 40, "Unreadable", "unreadable@example.com", login="unreadable")
+    from upstream_identity import Associations as LiveAssociations
+
+    verdict = verdict_of(upstream, [readable, unreadable], LiveAssociations(refused), tmp_path)
+    assert verdict["violations"] == []
+    assert len(verdict["unverifiable"]) == 1
 
 
 def test_branch_candidates_strip_the_fork_prefix_and_match_the_tail():

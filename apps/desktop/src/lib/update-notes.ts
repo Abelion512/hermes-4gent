@@ -6,9 +6,7 @@
  * caller keeps the commit changelog when nothing comes back.
  */
 
-import { plainUserTitle } from '@/lib/commit-changelog'
-
-const REPOSITORY = 'Abelion512/hermes-4gent'
+const REPOSITORY = 'NousResearch/hermes-agent'
 const API = `https://api.github.com/repos/${REPOSITORY}`
 const SITE = `https://github.com/${REPOSITORY}`
 const MAX_ITEMS = 5
@@ -132,30 +130,12 @@ export function latestMergedPrTitles(
   const shas = commits.map(commit => commit.sha).filter(isSha)
   const complete = shas.length > 0 && behind === shas.length
 
-  const rewritten = pulls
+  return pulls
     .filter(pull => pull.merged_at && pull.title?.trim())
     .filter(pull => !complete || shas.some(sha => pull.merge_commit_sha?.startsWith(sha)))
     .sort((a, b) => String(b.merged_at).localeCompare(String(a.merged_at)))
-    .map(pull => plainUserTitle((pull.title ?? '').replace(/\s+/g, ' ').trim()))
-    .filter((title): title is string => title !== null)
-
-  // Distinct PRs can rewrite to the same benefit sentence; show it once, and
-  // dedupe before the cap so a duplicate cannot crowd out a unique title.
-  const seen = new Set<string>()
-
-  return rewritten
-    .filter(title => {
-      const key = title.toLowerCase()
-
-      if (seen.has(key)) {
-        return false
-      }
-
-      seen.add(key)
-
-      return true
-    })
     .slice(0, max)
+    .map(pull => (pull.title ?? '').replace(/\s+/g, ' ').trim())
 }
 
 async function getJson(url: string): Promise<unknown> {

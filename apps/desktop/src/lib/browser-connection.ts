@@ -146,13 +146,8 @@ export function createBrowserConnectionBridge({
   // The gateway's own profile, or another one it serves: the only profiles this tab's socket reaches.
   const reachesSocket = (profile?: null | string) => !ridesWithProfile(profile) || served.serves(profile)
 
-  // `join: false`: the pick's own read after a create. It goes foreground so the transport
-  // does not join the shared background read that may have gone out before the create.
-  const getProfiles = async (join = true) => {
-    const result = await api<{ profiles?: { name?: string }[] }>({
-      path: '/api/profiles',
-      ...(join ? {} : { priority: 'foreground' as const })
-    })
+  const getProfiles = async () => {
+    const result = await api<{ profiles?: { name?: string }[] }>({ path: '/api/profiles' })
 
     return [...new Set((result.profiles || []).map(profile => String(profile.name || '').trim()).filter(Boolean))]
   }
@@ -166,7 +161,7 @@ export function createBrowserConnectionBridge({
       return profilesRead
     }
 
-    const read = getProfiles(join)
+    const read = getProfiles()
 
     const settle = () => {
       if (profilesRead === read) {

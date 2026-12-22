@@ -50,12 +50,6 @@
       "sha256": "059b55f07cee2088b9fae1191fd9e8034544224990f7104cc14b1f40bdb6e9bb"
     },
     {
-      "file": "hermes_cli/local_runtime/sideload.py",
-      "name": "resolve_sideload_source",
-      "trusted_for": "Settles a sideload request's path before anything opens it: absolute, existing, a .gguf file, symlinks resolved, and inside the user's home, the managed model dirs or local_models.sideload_roots; raises otherwise. hermes/py/path-injection treats the Path() it builds from that argument as confined by the rest of the function.",
-      "sha256": "2c8fd9cb3e51909ae4b1c0bcd4f320f5ce6d093e20a099cd8ec7152c6566099c"
-    },
-    {
       "file": "hermes_cli/web_routers/files.py",
       "name": "fs_write_text",
       "trusted_for": "The spot-editor save route. hermes/py/path-injection does not report it, because writing a caller-chosen path is its purpose; its own authentication and write denylist are the control.",

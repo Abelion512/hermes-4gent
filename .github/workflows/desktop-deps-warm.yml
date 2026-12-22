@@ -18,9 +18,21 @@ on:
     # Runner images roll weekly; four warms a day keep a release at most ~6 h
     # behind a new image or toolchain.
     - cron: '23 */6 * * *'
-  # No push trigger: the warm job is gated to the upstream repository
-  # (`github.repository == 'NousResearch/hermes-agent'`), so a merge here only
-  # ever produced a skipped check. The schedule and dispatch still warm.
+  push:
+    branches: [main]
+    paths:
+      - 'uv.lock'
+      - 'pyproject.toml'
+      - 'pnpm-lock.yaml'
+      - 'pm/lock.json'
+      - 'pm/uv.lock'
+      - 'pm/pyproject.toml'
+      - 'scripts/windows-build-deps.ps1'
+      - 'scripts/build/windows-deps.ps1'
+      - 'scripts/bundles/desktop_toolchain.py'
+      - 'scripts/ci/desktop_build_cache.py'
+      - '.github/actions/desktop-build-cache/**'
+      - '.github/workflows/desktop-deps-warm.yml'
   workflow_dispatch:
 
 permissions:
@@ -71,7 +83,7 @@ jobs:
           }
           try { Set-MpPreference -DisableRealtimeMonitoring $true } catch { Write-Host 'Could not disable windows defender' }
 
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 1
@@ -79,7 +91,7 @@ jobs:
 
       # pm-bundle bootstraps with this interpreter; the desktop leg uses the image's.
       - if: matrix.producer == 'payload-test'
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.13"
 

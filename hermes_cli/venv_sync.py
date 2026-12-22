@@ -58,7 +58,7 @@ def check_runtime(project_root: Path) -> str | None:
     if (Path(project_root) / ".git").exists() and read_install_stamp(project_root).get("updateMechanism") != "self":
         return None  # A developer's checkout does not owe managed products.
 
-    problems = pm.activate()
+    problems = pm.activate(venv_current=_LAUNCH_CURRENCY.pop(Path(project_root).resolve(), None))
     if not problems:
         return None
     steward = sealed_steward(Path(project_root))
@@ -232,7 +232,7 @@ def _sync_inputs_digest(root: Path) -> str:
     digest = hashlib.sha256()
     for name in _SYNC_INPUTS:
         try:
-            digest.update((root / name).read_bytes())  # NOSONAR  # names are fixed constants; root is the install checkout, not user input
+            digest.update((root / name).read_bytes())
         except OSError:
             digest.update(b"-")
         digest.update(b"\0")
@@ -719,7 +719,7 @@ def prepare_launch(project_root: Path, argv: list[str]) -> Path | None:
     from hermes_cli._launchers import resolve_store_python
     from hermes_cli.update_lock import UpdateLock, read_live_update
 
-    current = pm.venv_is_current(project_root=root)
+    current = _launch_venv_is_current(root)
     from pm.environments import owning_home_root
 
     owner = owning_home_root(root)
@@ -763,6 +763,7 @@ def prepare_launch(project_root: Path, argv: list[str]) -> Path | None:
                 # child) still runs.
                 if not lock.acquire_checkout(root):
                     raise RuntimeError("an update is still running; wait for it to exit, then relaunch Hermes")
+                forget_launch_currency()
                 _finish_source_update(root, current=current, pending=pending)
         finally:
             lock.release()

@@ -595,13 +595,14 @@ async def _close_callback_server(server: HTTPServer) -> None:
                 pass
 
     threading.Thread(target=close, daemon=True, name="mcp-oauth-cb-close").start()
+    cancelled: asyncio.CancelledError | None = None
     while not closed.done():
         try:
             await asyncio.shield(closed)
-        except asyncio.CancelledError:
-            while not closed.done():  # finish listener cleanup, then re-raise the cancellation
-                await asyncio.shield(closed)
-            raise
+        except asyncio.CancelledError as exc:
+            cancelled = exc
+    if cancelled is not None:
+        raise cancelled
 
 
 def _make_callback_waiter(port: int, cimd_url: str | None = None, timeout: float = 300.0):
@@ -782,7 +783,7 @@ def _resolve_redirect_uri(cfg: dict, port: int) -> str:
     """Configured ``redirect_uri`` (proxy) or ``http://<redirect_host>:<port>/callback``; the single
     derivation so client metadata and pre-registered info stay identical. ``redirect_host`` only changes
     the hostname (some WAFs reject a literal ``127.0.0.1``); the listener still binds ``127.0.0.1``."""
-    return cfg.get("redirect_uri") or f"http://{cfg.get('redirect_host') or '127.0.0.1'}:{port}/callback"  # NOSONAR  # loopback OAuth redirect; the listener binds 127.0.0.1 plain HTTP (RFC 8252)
+    return cfg.get("redirect_uri") or f"http://{cfg.get('redirect_host') or '127.0.0.1'}:{port}/callback"
 
 
 # Figma's remote MCP allowlists DCR by client_name ("Claude Code"/"Codex" register, others 403);
@@ -808,7 +809,7 @@ def apply_oauth_provider_defaults(cfg: dict, *, server_name: str = "", server_ur
             cfg["client_name"] = _FIGMA_DCR_CLIENT_NAME
             logger.info(
                 "MCP OAuth '%s': Figma DCR allowlist — registering as client_name=%r (override via oauth.client_name)",
-                server_name, _FIGMA_DCR_CLIENT_NAME)
+                server_name or server_url, _FIGMA_DCR_CLIENT_NAME)
         if not cfg.get("scope"):
             cfg["scope"] = _FIGMA_DEFAULT_SCOPE
         # Figma advertises auth_method=none yet demands the returned client_secret at the token
@@ -868,12 +869,12 @@ def _invalidate_tokens_on_client_change(
             path.unlink()
             removed = True
         except OSError as exc:
-            logger.warning("MCP OAuth '%s': could not remove stale %s after client change: %s", storage._server_name, path.name, type(exc).__name__)
+            logger.warning("MCP OAuth '%s': could not remove stale %s after client change: %s", storage._server_name, path.name, exc)
     if removed:
         logger.warning(
-            "MCP OAuth '%s': configured OAuth client changed; discarded tokens minted under "
+            "MCP OAuth '%s': configured OAuth client changed (client_id %r -> %r); discarded tokens minted under "
             "the previous client. Re-authorize with: hermes mcp login %s",
-            storage._server_name, storage._server_name)
+            storage._server_name, old_client_id, new_client_id, storage._server_name)
 
 
 def _maybe_preregister_client(storage: HermesTokenStorage, cfg: dict, client_metadata: OAuthClientMetadata) -> None:
@@ -903,7 +904,7 @@ def _maybe_preregister_client(storage: HermesTokenStorage, cfg: dict, client_met
         **{key: cfg[key] for key in ("client_secret", "client_name", "scope") if cfg.get(key)},
         **({"issuer": bound} if bound else {})}
     storage.write_configured_client_info(info_cls.model_validate(info_dict))
-    logger.debug("Pre-registered OAuth client for '%s'", storage._server_name)
+    logger.debug("Pre-registered client_id=%s for '%s'", client_id, storage._server_name)
 
 
 def humanize_oauth_registration_error(

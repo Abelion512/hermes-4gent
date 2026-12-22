@@ -147,23 +147,13 @@ def is_api_turn_without_approver() -> bool:
     if live is None:
         return False
     with live.event_stream.lock:
-        has_subscriber = any(
+        cur_admission = (getattr(live.event_stream, "execution", None) or {}).get("admission_id")
+        has_observer = any(
+            getattr(obs, "_api_admission_id", None) in (None, cur_admission)
+            for obs in live.event_stream.observers
+        )
+        return not has_observer and not any(
             "session:approve" in member.capabilities for member in live.subscribers.values())
-    if has_subscriber:
-        return False
-    # The observer list alone cannot answer this: it matches an observer only while the stream carries
-    # the executing admission, and a request that subscribed at its commit, or whose drain started
-    # before the stream published that execution, is watching with nothing to match against. The
-    # sticky watch mark (observe_api_controls, _watched_if) is the admission's own record of having an
-    # approver, and it is what keeps a disconnected client its approver for the turn's remainder.
-    from approval import notify_lease  # health: allow PLC0415 -- approval.gate imports this module at load
-    lease = notify_lease.current(get_current_session_key())
-    if lease is not None and lease.had_client:
-        # A background child keeps the dispatching turn's approver: its prompts go through the lease,
-        # which reaches a later turn's notifier for the same chat, so it is not without an approver.
-        return False
-    from gateway.session_api_turn import api_turn_unwatched  # health: allow PLC0415 -- gateway is optional here
-    return api_turn_unwatched()
 
 
 def set_current_session_key(session_key: str) -> contextvars.Token[str]:

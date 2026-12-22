@@ -97,6 +97,7 @@ declare global {
       getProfileRoutes: (profiles: string[], connectionId?: string) => Promise<DesktopPluginProfileRoute[]>
       // Loopback origin serving the YouTube player wrapper (packaged file:// renderer).
       getEmbedHostOrigin?: () => Promise<string>
+      relayOwnerId?: () => Promise<string>
       // Reconnect-after-wake recovery: liveness-probe the cached PRIMARY backend
       // and drop it if a remote one has gone unreachable, so the next
       // getConnection() rebuilds a reachable descriptor instead of the renderer
@@ -1157,13 +1158,6 @@ export interface DesktopUpdateStatus {
   held?: 'downgrade'
   targetSha?: string
   commits?: DesktopUpdateCommit[]
-  /** Why the count is unknown: the backend could not read the list (`compare-failed`) or could
-   *  not resolve the repository. A list that could not be read is not an empty list. */
-  behindReason?: 'compare-failed' | 'repository-unresolved'
-  /** Set when a re-read failed and `commits` still holds the last list that was read. */
-  listFailedAt?: number
-  /** When the rows in `commits` were read, so a stale list cannot pass for the newest one. */
-  listReadAt?: number
   dirty?: boolean
   fetchedAt?: number
 }
@@ -2082,7 +2076,6 @@ export interface HermesReadDirEntry {
 export interface HermesReadDirResult {
   entries: HermesReadDirEntry[]
   error?: string
-  isSymbolicLink?: boolean
 }
 
 export interface HermesPreviewFileChanged {

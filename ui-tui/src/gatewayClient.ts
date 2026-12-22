@@ -13,20 +13,10 @@ const REQUEST_TIMEOUT_MS = Math.max(30000, parseInt(process.env.HERMES_TUI_RPC_T
 
 const envUrl = (name: 'HERMES_TUI_GATEWAY_URL' | 'HERMES_TUI_SIDECAR_URL') => () => process.env[name]?.trim() || null
 
-/** The dashboard hands this child a credential-free attach URL plus the credential itself in
- *  `HERMES_TUI_GATEWAY_AUTH`; it rides the `hermes-gateway-internal.` subprotocol (a handshake
- *  header) so it never appears in a URL. Protocol names: `gateway/session_contract.py`. */
-const authProtocols = (): null | string[] => {
-  const credential = process.env.HERMES_TUI_GATEWAY_AUTH?.trim()
-
-  return credential ? ['hermes-gateway-v1', `hermes-gateway-internal.${credential}`] : null
-}
-
 export class GatewayClient extends SharedGatewayClient {
   constructor(bootstrap: ConnectGateway = bootstrapLocalGateway) {
     super({
       attachUrl: envUrl('HERMES_TUI_GATEWAY_URL'),
-      authProtocols,
       connect: bootstrap,
       fallbackWebSocket: UndiciWebSocket as unknown as typeof WebSocket,
       terminalConnectFailure: error =>

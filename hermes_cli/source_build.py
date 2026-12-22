@@ -7,8 +7,6 @@ import shutil
 import subprocess
 import sys
 
-from hermes_cli.webapp import WebappBuildError
-
 
 def source_product_current(project_root: Path, product: str, out: Path) -> bool:
     """Read the compiler's receipt without acquiring tools or dependencies."""
@@ -196,11 +194,7 @@ class ProductBuildError(RuntimeError):
 
     def __init__(self, failures: list[tuple[str, BaseException]]):
         self.failures = failures
-        self.webapp_failed = any(isinstance(exc, WebappBuildError) for _, exc in failures)
         super().__init__("; ".join(f"{name}: {_failure_text(exc)}" for name, exc in failures))
-        if self.webapp_failed:
-            # Keep the hint in standalone tracebacks, not in the update receipt.
-            self.add_note("Run `hermes webapp` to rebuild the Webapp.")
 
 
 def _failure_text(exc: BaseException) -> str:
@@ -234,8 +228,7 @@ def build_update_products(project_root: Path, *, desktop: bool, after_dependenci
             step()
             return True
         except Exception as exc:  # health: allow BLE001 -- collected and raised after the independent steps
-            if not isinstance(exc, WebappBuildError):
-                print(f"  ⚠ {name} failed: {_failure_text(exc)}")
+            print(f"  ⚠ {name} failed: {_failure_text(exc)}")
             failures.append((name, exc))
             return False
 
@@ -339,7 +332,8 @@ def _rebuild_served_webapp(project_root: Path, publish_stage) -> None:
         prepare_webapp_renderer(project_root, explicit=True)
     except BaseException:
         try:
-            mark_webapp_stale(project_root)
+            if mark_webapp_stale(project_root):
+                print("  ⓘ The Webapp stays unavailable until `hermes webapp` rebuilds it.")
         except OSError as exc:
             print(f"  ⚠ Could not mark the Webapp out of date: {exc}")
         raise
@@ -367,13 +361,10 @@ def _build_desktop_product(project_root: Path, env: dict, publish_stage) -> None
         build_lock = DesktopBuildLock(project_root)
         build_lock.acquire(wait=True)
         try:
-            from hermes_cli.main_desktop_pending import settle_pending_desktop_update
-
-            if not settle_pending_desktop_update(desktop_dir, project_root):
-                build_prepared_desktop(
-                    desktop_dir, source_mode=False,
-                    pnpm=shutil.which("pnpm", path=env["PATH"]), env=env, icons=project_root,
-                )
+            build_prepared_desktop(
+                desktop_dir, source_mode=False,
+                pnpm=shutil.which("pnpm", path=env["PATH"]), env=env, icons=project_root,
+            )
         finally:
             build_lock.release()
     # A current release/ can still sit beside a stale installed copy (an earlier

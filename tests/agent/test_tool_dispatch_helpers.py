@@ -251,8 +251,6 @@ class TestElisionNoticeWiring:
     def _elided(self) -> str:
         return '{"items": ["' + "x" * 1_200 + '"], "has_more": true}'
 
-    # The trusted/untrusted decision moved to the caller (make_tool_result_message): the notice helper
-    # only judges the markers it sees. These tests assert each guarantee where it now lives.
     def test_notice_appended_for_mcp_tool(self):
         from agent.tool_dispatch_helpers import (
             _UPSTREAM_ELISION_NOTICE,
@@ -262,9 +260,8 @@ class TestElisionNoticeWiring:
         assert out.endswith(_UPSTREAM_ELISION_NOTICE)
 
     def test_trusted_tool_never_annotated(self):
-        from agent.tool_dispatch_helpers import make_tool_result_message
         content = self._elided()
-        assert make_tool_result_message("terminal", content, "call_trusted")["content"] is content
+        assert make_tool_result_message("terminal", content, "call_1")["content"] == content
 
     def test_untrusted_without_markers_unchanged(self):
         from agent.tool_dispatch_helpers import _maybe_append_elision_notice

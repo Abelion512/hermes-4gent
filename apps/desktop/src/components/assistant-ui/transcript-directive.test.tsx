@@ -23,7 +23,6 @@ describe('paragraphPlainText', () => {
 
   it('disqualifies paragraphs with element children', () => {
     expect(paragraphPlainText(['::tasks ', <b key="x">bold</b>])).toBeNull()
-    expect(paragraphPlainText(['intro', <br key="b" />, '::tasks'])).toBe('intro\n::tasks')
     expect(paragraphPlainText(null)).toBeNull()
     expect(paragraphPlainText([])).toBeNull()
   })

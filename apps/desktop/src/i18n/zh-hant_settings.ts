@@ -223,7 +223,8 @@ export const zhHantSettings = {
         notInstalled: name => `未偵測到。安裝 ${name} 命令列工具並登入後，Hermes 會自動偵測。`,
         disabledDesc: '已偵測到，但已為 Hermes 關閉。',
         lockedDesc: '已偵測到。代理需要登入資訊時會請你解鎖，也可立即解鎖。',
-        unlockedDesc: '本工作階段已解鎖。閒置 30 分鐘或關閉 Hermes 後會自動鎖定。',
+        unlockedDesc:
+          '在你選擇「鎖定」或 Hermes 停止執行之前，密碼管理員會保持解鎖，排程工作和聊天可繼續存取。1Password 的互動式工作階段可能會提前到期。',
         statusLocked: '已鎖定',
         statusNotDetected: '未偵測到',
         statusOff: '已關閉',
@@ -926,9 +927,6 @@ export const zhHantSettings = {
       autosaveFailed: '自動儲存失敗',
       imported: '設定已匯入',
       invalidJson: '設定 JSON 無效',
-      importMustBeObject: '設定檔必須是 JSON 物件',
-      importConfirmTitle: '匯入此設定？',
-      importConfirmBody: '匯入的鍵會套用到此設定檔現有的設定上。檔案中未包含的欄位保持不變。',
       keepAwakeTitle: '保持電腦喚醒',
       keepAwakeDesc:
         '阻止本機睡眠。「執行期間」僅在有回合進行時生效，整夜執行得以持續，又不會讓筆電整週保持喚醒。螢幕仍可變暗。',
@@ -1200,7 +1198,8 @@ export const zhHantSettings = {
           '需要 Git for Windows 才能在此執行命令。請從 git-scm.com 安裝，然後重新啟動 Hermes。',
         computerUseOn: '電腦操控可用。',
         computerUseOff: '此電腦未安裝電腦操控。',
-        failed: '無法變更此設定'
+        failed: '無法變更此設定',
+        notAsked: '尚未詢問：該代理第一次想使用這台電腦時，Hermes 會先問你。'
       }
     },
     keys: {
@@ -1947,6 +1946,7 @@ export const zhHantSettings = {
   modelVisibility: {
     title: '模型',
     search: '搜尋模型',
+    noAuthenticatedProviders: '沒有已驗證的提供方。',
     addProvider: '新增提供方…',
     addCustomModel: '新增自訂模型',
     removeCustomModel: '移除自訂模型',

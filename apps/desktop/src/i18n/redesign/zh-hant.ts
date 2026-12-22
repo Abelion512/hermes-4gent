@@ -24,7 +24,6 @@ export const zhHantRedesign: RedesignOverlay = {
   boot: {
     steps: {
       connectingGateway: '正在連線機器',
-      waitingForGateway: attempt => `仍在等待機器…（第 ${attempt} 次嘗試）`,
       loadingSessions: '正在載入最近對話'
     },
     errors: {
@@ -224,9 +223,9 @@ export const zhHantRedesign: RedesignOverlay = {
       remoteTitle: '遠端機器',
       probing: '正在檢查此機器的驗證方式…',
       probeError: '暫時無法連線此機器。請檢查 URL；機器回應後將顯示驗證方式。',
-      authSignedInPassword: '此機器使用帳號和密碼。您已登入，工作階段會自動重新整理。', // NOSONAR  # UI copy mentioning passwords, not a credential
+      authSignedInPassword: '此機器使用帳號和密碼。您已登入，工作階段會自動重新整理。',
       authSignedInOauth: '此機器使用 OAuth。您已登入，工作階段會自動重新整理。',
-      authNeedsPassword: '此機器使用帳號和密碼。請登入以授權此桌面應用程式。', // NOSONAR  # UI copy mentioning passwords, not a credential
+      authNeedsPassword: '此機器使用帳號和密碼。請登入以授權此桌面應用程式。',
       authNeedsOauth: provider => `此機器使用 OAuth。請使用 ${provider} 登入以授權此桌面應用程式。`,
       plainTextConfirmTitle: '以純文字儲存存取 Token？',
       keychainEncryptionDesc:

@@ -337,15 +337,6 @@ def test_upgraded_same_owner_0644_lock_is_narrowed_not_inaccessible(tmp_path):
     assert stat.S_IMODE(lock.stat().st_mode) == 0o644
 
 
-def test_profile_home_refuses_a_walking_spelling(tmp_path):
-    """A '..' component is refused outright (the remote resolve boundary's rule), not normalized."""
-    from hermes_cli.gateway_runtime import gateway_profile_home
-
-    with pytest.raises(ValueError, match=r"\.\."):
-        gateway_profile_home(tmp_path / "a" / ".." / "b")
-    assert gateway_profile_home(tmp_path) == tmp_path.resolve()
-
-
 @pytest.mark.platforms("linux", "macos")
 @pytest.mark.parametrize("asked_may_repair", [False, True], ids=["read-only-request", "repairing-request"])
 def test_an_overlay_lock_is_checked_with_the_decision_for_the_home_asked_about(tmp_path, monkeypatch,

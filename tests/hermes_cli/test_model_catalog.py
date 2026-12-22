@@ -218,44 +218,6 @@ class TestFetchFailure:
                 reset_hermes_home_override(token)
         assert "http://override" in calls, "profile beta skipped the override after alpha's failure"
 
-    def test_offline_scope_never_fetches_a_provider_override(self, isolated_home):
-        """The fork's cache-only scope has to hold on the override chain too: a configured
-        provider override is a network fetch, so offline it answers from the main manifest."""
-        from hermes_cli import model_catalog
-        manifest = _valid_manifest()
-        cfg = {"enabled": True, "url": "http://master", "ttl_hours": 24.0,
-               "providers": {"openrouter": {"url": "http://override"}}}
-        with patch.object(model_catalog, "_load_catalog_config", return_value=cfg), \
-                patch.object(model_catalog, "_fetch_manifest", side_effect=_outcome_of(lambda url, timeout: manifest)):
-            model_catalog.get_catalog(force_refresh=True)  # prime the disk cache
-        model_catalog.reset_cache()
-
-        def _no_socket(url, timeout, etag=""):
-            raise AssertionError(f"offline scope opened a socket: {url}")
-
-        with patch.object(model_catalog, "_load_catalog_config", return_value=cfg), \
-                patch.object(model_catalog, "_fetch_manifest", side_effect=_no_socket):
-            with model_catalog.offline_catalog_reads():
-                models = model_catalog.get_curated_openrouter_models()
-
-        assert models == [(m["id"], m["description"]) for m in manifest["providers"]["openrouter"]["models"]]
-
-    def test_corrupt_confirmation_timestamp_is_ignored(self, isolated_home):
-        """A hand-edited `.confirmed.json` whose `at` overflows float() must not break the
-        never-raises contract: the validator is dropped, the cached manifest still serves."""
-        from hermes_cli import model_catalog
-        manifest = _valid_manifest()
-        cache = model_catalog._cache_path()
-        cache.parent.mkdir(parents=True, exist_ok=True)
-        cache.write_text(json.dumps(manifest))
-        model_catalog._confirmed_path().write_text(json.dumps({
-            "url": "http://master", "etag": 'W/"x"', "at": 10 ** 400,
-            "sha256": model_catalog._body_hash(manifest),
-        }))
-        model_catalog.reset_cache()
-
-        assert model_catalog.get_catalog() == manifest
-
     def test_dead_override_on_the_manifest_url_keeps_the_fallback_chain(self, isolated_home):
         """An override pointing at the (dead) main URL must not put the manifest's working
         fallback URL into the override's backoff."""

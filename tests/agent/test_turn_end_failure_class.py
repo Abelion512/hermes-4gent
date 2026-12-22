@@ -32,11 +32,7 @@ def _run(tmp_path, monkeypatch, script, *, max_retries, backoff=0.0, interrupt_a
         return real_invoke(name, **kwargs)
 
     with FakeLLMServer(script) as srv:
-        # This fork rotates between fallback routes on a limit (fallback.auto_rotate, see
-        # agent/auto_rotate_walk.py); upstream has no such walk, so these turn-end contracts are
-        # pinned to the legacy chain the assertions describe.
-        home = write_hermes_home(tmp_path / ".hermes", srv.base_url,
-                                 extra_config="fallback:\n  auto_rotate: false\n")
+        home = write_hermes_home(tmp_path / ".hermes", srv.base_url)
         config = home / "config.yaml"
         config.write_text(config.read_text().replace("api_max_retries: 1", (
             f"api_max_retries: {max_retries}\n  auto_recovery_cycles: {recovery_cycles}")))

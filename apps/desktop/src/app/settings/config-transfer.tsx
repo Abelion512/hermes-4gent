@@ -25,9 +25,7 @@ export function useConfigTransfer(importInputRef: RefObject<HTMLInputElement | n
 
   const exportConfig = async () => {
     try {
-      // Export the user's saved choices only: defaults are noise, and expanded env secrets
-      // must never leave the gateway through a download.
-      const cfg = await getHermesConfigRecord(scope, { includeDefaults: false })
+      const cfg = await getHermesConfigRecord(scope)
       const blob = new Blob([JSON.stringify(cfg, null, 2)], { type: 'application/json' })
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')

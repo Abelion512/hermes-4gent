@@ -11,7 +11,7 @@ vi.mock('@/themes/context', () => ({
 import { PALETTE_AREA, type PaletteContribution } from '@/app/command-palette/contrib'
 import { useKeybinds } from '@/app/hooks/use-keybinds'
 import { $terminalCollapsedRail, $terminalTakeover, setTerminalTakeover } from '@/app/right-sidebar/store'
-import { installTerminalStripFocus, terminalPaletteToggle } from '@/app/right-sidebar/terminal/reveal-focus'
+import { terminalPaletteToggle } from '@/app/right-sidebar/terminal/reveal-focus'
 import { useStatusbarItems } from '@/app/shell/hooks/use-statusbar-items'
 import { group, split } from '@/components/pane-shell/tree/model'
 import {
@@ -78,7 +78,6 @@ beforeAll(() => {
     () => setTerminalTakeover(true),
     $terminalCollapsedRail
   )
-  installTerminalStripFocus()
 })
 
 beforeEach(() => {
@@ -127,28 +126,10 @@ function mountTerminal(visible: boolean): HTMLTextAreaElement {
   const host = document.createElement('div')
 
   host.dataset.terminal = ''
-  host.dataset.interactiveTerminal = ''
 
   if (!visible) {
     host.className = 'invisible pointer-events-none'
   }
-
-  const textarea = document.createElement('textarea')
-
-  textarea.className = 'xterm-helper-textarea'
-  host.append(textarea)
-  document.body.append(host)
-
-  return textarea
-}
-
-// A surface that shares only the [data-terminal] marker with the PTY — the
-// read-only agent mirror and the bot remote screen both look like this. It is
-// a keyboard owner of its own, never the terminal pane's focus target.
-function mountSharedTerminalSurface(): HTMLTextAreaElement {
-  const host = document.createElement('div')
-
-  host.dataset.terminal = ''
 
   const textarea = document.createElement('textarea')
 
@@ -359,77 +340,6 @@ describe('terminal reveal keyboard focus', () => {
     frame()
     expect(document.activeElement).toBe(visible)
   })
-
-  // The pane-shell tab strip activates panes directly, never through
-  // toggleTerminalPane: a tap on the Terminal tab while the pane is already
-  // visible is a reveal the toggle paths never hear about, and the composer
-  // keeps the keyboard unless the strip path claims it back.
-  it('takes focus when the pane-strip Terminal tab is tapped with the pane visible', () => {
-    const frame = installRaf()
-    const visible = mountTerminal(true)
-    const composer = mountComposer()
-
-    showTerminalPane()
-    expect(isPaneVisible('terminal')).toBe(true)
-    composer.focus()
-
-    const tab = document.createElement('button')
-
-    tab.dataset.treeTab = 'terminal'
-    document.body.append(tab)
-    tab.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }))
-    frame()
-
-    expect(document.activeElement).toBe(visible)
-
-    // The composer steals the next frame; the re-assert takes it back.
-    composer.focus()
-    frame()
-    expect(document.activeElement).toBe(visible)
-  })
-
-  it('does not move focus when another pane\u2019s strip tab is tapped', () => {
-    const frame = installRaf()
-    const visible = mountTerminal(true)
-    const composer = mountComposer()
-
-    showTerminalPane()
-    composer.focus()
-
-    const tab = document.createElement('button')
-
-    tab.dataset.treeTab = 'workspace'
-    document.body.append(tab)
-    tab.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }))
-    frame()
-    frame()
-    frame()
-
-    expect(document.activeElement).toBe(composer)
-    expect(document.activeElement).not.toBe(visible)
-  })
-
-  it('does not pull focus onto a pane the strip tap left hidden', () => {
-    const frame = installRaf()
-    const visible = mountTerminal(true)
-    const composer = mountComposer()
-
-    hideTerminal()
-    expect(isPaneVisible('terminal')).toBe(false)
-    composer.focus()
-
-    const tab = document.createElement('button')
-
-    tab.dataset.treeTab = 'terminal'
-    document.body.append(tab)
-    tab.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }))
-    frame()
-    frame()
-    frame()
-
-    expect(document.activeElement).toBe(composer)
-    expect(document.activeElement).not.toBe(visible)
-  })
 })
 
 it.each([false, true])('hides the closed terminal rail only in the redesign (%s), preserving shells on reopen', redesigned => {
@@ -456,134 +366,4 @@ it.each([false, true])('hides the closed terminal rail only in the redesign (%s)
     $activeTerminalId.set(null)
     $shellChoice.set(null)
   }
-})
-
-// The terminal pane keeps its xterm mounted while panes and tabs move around it,
-// so the keyboard can land on the document body with no click behind it — and
-// the next keystroke then becomes a chat draft through type-to-focus. Two-way:
-// the guard claims the keyboard only when nothing else owns it.
-describe('terminal focus drift guard', () => {
-  const tick = () => new Promise<void>(resolve => window.setTimeout(resolve, 0))
-  const pointerDown = (target: Element) =>
-    target.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true }))
-
-  it('gives the keyboard back when it falls to the page with no click behind it', async () => {
-    const frame = installRaf()
-    const visible = mountTerminal(true)
-
-    showTerminalPane()
-    visible.focus()
-    expect(document.activeElement).toBe(visible)
-
-    // A remount or a pane move drops the kept terminal's focus to <body>.
-    visible.blur()
-    expect(document.activeElement).toBe(document.body)
-
-    await tick()
-    frame()
-
-    expect(document.activeElement).toBe(visible)
-  })
-
-  it('leaves the keyboard alone after a click outside the terminal', async () => {
-    const frame = installRaf()
-    const visible = mountTerminal(true)
-    const composer = mountComposer()
-
-    showTerminalPane()
-    visible.focus()
-
-    pointerDown(composer)
-    composer.focus()
-    await tick()
-    frame()
-    frame()
-
-    expect(document.activeElement).toBe(composer)
-  })
-
-  it('does not claim the keyboard for a pane that is not on screen', async () => {
-    const frame = installRaf()
-    const visible = mountTerminal(true)
-    const composer = mountComposer()
-
-    showTerminalPane()
-    visible.focus()
-    hideTerminal()
-    composer.focus()
-    await tick()
-    frame()
-    frame()
-
-    expect(document.activeElement).toBe(composer)
-  })
-
-  it('takes the keyboard when the terminal surface itself is clicked', () => {
-    const frame = installRaf()
-    const visible = mountTerminal(true)
-    const host = visible.parentElement as HTMLElement
-    const composer = mountComposer()
-
-    showTerminalPane()
-    composer.focus()
-    pointerDown(host)
-    frame()
-
-    expect(document.activeElement).toBe(visible)
-  })
-
-  it('leaves a control inside the terminal pane its own focus', () => {
-    const frame = installRaf()
-    const visible = mountTerminal(true)
-    const host = visible.parentElement as HTMLElement
-    const composer = mountComposer()
-
-    showTerminalPane()
-    composer.focus()
-
-    const button = document.createElement('button')
-
-    host.append(button)
-    pointerDown(button)
-    frame()
-    frame()
-
-    expect(document.activeElement).toBe(composer)
-  })
-
-  it('does not take the keyboard when a shared-marker surface is clicked', () => {
-    const frame = installRaf()
-    const visible = mountTerminal(true)
-    const shared = mountSharedTerminalSurface()
-    const composer = mountComposer()
-
-    showTerminalPane()
-    composer.focus()
-    pointerDown(shared.parentElement as HTMLElement)
-    frame()
-    frame()
-
-    expect(document.activeElement).toBe(composer)
-    expect(document.activeElement).not.toBe(visible)
-    expect(document.activeElement).not.toBe(shared)
-  })
-
-  it('does not reclaim the keyboard when focus leaves a shared-marker surface', async () => {
-    const frame = installRaf()
-    const visible = mountTerminal(true)
-    const shared = mountSharedTerminalSurface()
-
-    showTerminalPane()
-    shared.focus()
-    expect(document.activeElement).toBe(shared)
-
-    shared.blur()
-    expect(document.activeElement).toBe(document.body)
-
-    await tick()
-    frame()
-
-    expect(document.activeElement).toBe(document.body)
-    expect(document.activeElement).not.toBe(visible)
-  })
 })

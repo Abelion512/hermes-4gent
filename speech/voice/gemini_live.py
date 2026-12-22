@@ -27,7 +27,6 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import uuid
 from typing import Any, Optional
 
 from agent.voice_turn_route import voice_instructions
@@ -333,23 +332,6 @@ def build_gemini_setup(
     return setup
 
 
-def history_digest(history: Optional[list[Any]]) -> dict[str, Any]:
-    """Size and fingerprint of the seeded history block, for the session log.
-
-    Counts and hashes only: the block is the user's own conversation, so the line has to stay
-    safe in a shared log. ``turn_sha256`` lets a later incident be matched back to stored
-    messages by hashing them the same way, without ever writing their text.
-    """
-    brief = history_brief(history)
-    lines = brief.split("\n")[1:] if brief else []
-    return {
-        "turns": len(lines),
-        "chars": len(brief),
-        "sha256": hashlib.sha256(brief.encode("utf-8")).hexdigest()[:16] if brief else "",
-        "turn_sha256": [hashlib.sha256(line.encode("utf-8")).hexdigest()[:8] for line in lines],
-    }
-
-
 def create_gemini_session(
     history: Optional[list[Any]] = None,
     *,
@@ -389,18 +371,6 @@ def create_gemini_session(
         setup["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"]
     )
 
-    # What rode into this session's system instruction, as numbers and hashes only. The setup is
-    # locked server-side inside the ephemeral token, so without this line nothing on disk records
-    # what the model was told at session start.
-    session_ref = uuid.uuid4().hex[:12]
-    digest = history_digest(history)
-    logger.info(
-        "voice-live gemini session ref=%s history_turns=%d history_chars=%d history_sha256=%s "
-        "turn_sha256=%s resume=%s",
-        session_ref, digest["turns"], digest["chars"], digest["sha256"] or "-",
-        ",".join(digest["turn_sha256"]) or "-", bool(handle),
-    )
-
     now = _dt.datetime.now(_dt.UTC)
     expires = now + _dt.timedelta(minutes=TOKEN_TTL_MINUTES)
     token_payload = _google_request(
@@ -420,7 +390,6 @@ def create_gemini_session(
 
     return {
         "token": token_name,
-        "session_ref": session_ref,
         "ws_url": WS_URL,
         "model": resolved_model,
         "voice": resolved_voice,

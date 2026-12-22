@@ -47,7 +47,6 @@ export const esRedesign: RedesignOverlay = {
   boot: {
     steps: {
       connectingGateway: 'Conectando con la máquina',
-      waitingForGateway: attempt => `Seguimos esperando la máquina… (intento ${attempt})`,
       loadingSessions: 'Cargando chats recientes'
     },
     failure: {

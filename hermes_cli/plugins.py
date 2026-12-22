@@ -881,8 +881,6 @@ def _clear_plugin_submodules(manager: Optional[PluginManager]) -> None:
     """
     if manager is None:
         return
-    # Snapshot: the teardown reset runs while a test's own background thread may still be
-    # registering directory plugins, and mutating the dict mid-iteration raised RuntimeError.
     for loaded in list(getattr(manager, "_plugins", {}).values()):  # tolerates test-double managers
         module_name = getattr(getattr(loaded, "module", None), "__name__", None)
         if not module_name or not module_name.startswith(f"{_NS_PARENT}."):

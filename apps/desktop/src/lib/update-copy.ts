@@ -26,14 +26,8 @@ export interface UpdateCopyStrings {
 
 export interface ResolveUpdateCopyInput {
   target: UpdateTarget
-  /** Number of commit rows actually shown in the changelog. 0 → no rows to list. */
+  /** Number of commit rows actually shown in the changelog. 0 → no notes. */
   shownItems: number
-  /**
-   * Exact commits behind, when the backend could count them (null/absent otherwise).
-   * `0` rows with a positive count is not a missing changelog: the commits exist and every
-   * one of them was filtered as internal noise, so the body must not blame the install type.
-   */
-  behind?: null | number
   /**
    * 'stable': the update is a release, so the body names its tag and the
    * commit-changelog wording never appears (a release feed carries no
@@ -80,7 +74,6 @@ export function rollbackSentence(
 export function resolveUpdateCopy({
   target,
   shownItems,
-  behind = null,
   channel = 'main',
   latestTag = null,
   mechanism,
@@ -101,14 +94,8 @@ export function resolveUpdateCopy({
     return { title, body: latestTag ? copy.availableBodyRelease(latestTag) : copy.availableBody }
   }
 
-  // Zero rows with a count the backend did produce means the filter hid every row, not that this
-  // install type carries no notes (a git checkout reports `1 commit behind main` in the statusbar
-  // at the same moment). The list's own empty state says why the rows are gone; the body names the
-  // update. Only an uncountable or already-current target degrades to the no-changelog copy.
-  const countedButFiltered = shownItems === 0 && (behind ?? 0) > 0
-
   const body =
-    shownItems === 0 && !countedButFiltered
+    shownItems === 0
       ? copy.availableBodyNoChangelog
       : target === 'backend'
         ? copy.availableBodyBackend

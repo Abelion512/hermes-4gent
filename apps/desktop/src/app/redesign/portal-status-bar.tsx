@@ -17,7 +17,7 @@ import {
   useSortable
 } from '@dnd-kit/sortable'
 import { useStore } from '@nanostores/react'
-import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef } from 'react'
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router'
 
@@ -30,9 +30,9 @@ import {
   StatusbarItemView,
   StatusbarVisibilityRows
 } from '@/app/shell/statusbar-controls'
-import { HermesStatusStrip } from '@/components/hermes-status-strip'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu'
 import { Tip, TipKeybindLabel } from '@/components/ui/tooltip'
+import { $browserShortViewport, $virtualKeyboardOpen } from '@/lib/browser-viewport'
 import { ESCAPE_PRIORITY, pushEscapeLayer } from '@/lib/escape-layers'
 import { $gateway } from '@/store/gateway'
 import { $showsAdvancedChrome } from '@/store/interface-mode'
@@ -49,7 +49,6 @@ import {
 } from '@/store/statusbar-prefs'
 
 import { usePortalStatusBarCopy } from './portal-status-bar-copy'
-import { useBarHiddenByViewport, useStatusBarHostsReadouts } from './status-bar-presence'
 
 /** The classic statusbar's live readouts that belong on the redesign's bar, in bar order:
  *  workspace first, then turn/cache/usage/resource readouts, then approval mode. */
@@ -76,6 +75,37 @@ const CARRIED_BY_CHROME = new Set(['command-center', 'gateway-health', 'terminal
 
 /** The frame makes room for the open bar off this attribute (portal-status-bar.css). */
 const OPEN_ATTRIBUTE = 'data-portal-status-bar'
+
+/** Must match the phone breakpoint in portal-status-bar.css, which takes the whole bar off screen. */
+const BAR_HIDDEN_QUERY = '(max-width: 639.98px), (max-height: 30rem)'
+
+/** Whether the responsive CSS has taken the bar off screen: the phone breakpoint, or a browser's
+ *  short-viewport or raised-keyboard signal (lib/browser-viewport.ts). The bar's preference can still
+ *  say "open" there, so the System popover has to take over everything the bar would have carried. */
+function useBarHiddenByViewport(): boolean {
+  const short = useStore($browserShortViewport)
+  const keyboard = useStore($virtualKeyboardOpen)
+
+  const [hidden, setHidden] = useState(
+    () => typeof window.matchMedia === 'function' && window.matchMedia(BAR_HIDDEN_QUERY).matches
+  )
+
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') {
+      return
+    }
+
+    const query = window.matchMedia(BAR_HIDDEN_QUERY)
+    const sync = () => setHidden(query.matches)
+
+    sync()
+    query.addEventListener('change', sync)
+
+    return () => query.removeEventListener('change', sync)
+  }, [])
+
+  return hidden || short || keyboard
+}
 
 /** The classic approval pill fetches its mode from the statusbar surface, which the redesign only
  *  mounts while the bar is open. Read it here while the bar is collapsed, so the System popover's
@@ -159,6 +189,7 @@ export function PortalStatusBar({ children }: { children?: ReactNode }) {
   const effectiveOpen = shown && open
   const copy = usePortalStatusBarCopy()
   const label = open ? copy.collapse : copy.open
+
   useCollapsedApprovalModeSync(portal, effectiveOpen)
 
   useEffect(() => {
@@ -261,89 +292,6 @@ function StaticStatusChip({ children, item }: { children: ReactNode; item: Statu
 }
 
 /** The open bar's chips, rendered where the status data lives. */
-/** The bar's chip row: a scroller with a fade on whichever end still has chips past it. The readouts
- *  stay outside it (portal-status-bar.tsx), so panning the chips never moves the numbers. */
-export function StatusChipScroller({ children }: { children: ReactNode }) {
-  const rowRef = useChipRowScroll()
-
-  return (
-    <div data-slot="portal-status-bar-scroll">
-      <div data-slot="portal-status-bar-items" ref={rowRef}>
-        {children}
-      </div>
-    </div>
-  )
-}
-
-/** The chip row pans when the bar is narrower than its chips. The fade on each end follows what is
- *  actually left to reach, so it shows on the side with chips past it and nowhere else. Written
- *  straight onto the wrapper's attributes: this runs on every scroll frame, and the chips below it
- *  are a drag surface that should not re-render for a fade. */
-function useChipRowScroll() {
-  const ref = useRef<HTMLDivElement | null>(null)
-
-  useEffect(() => {
-    const node = ref.current
-    const wrapper = node?.parentElement
-
-    if (!node || !wrapper) {
-      return
-    }
-
-    // The row opens at its start, where the machine numbers are: at a narrow width the chips pan off
-    // the end, and the numbers the bar exists for stay in sight.
-    const sync = () => {
-      const max = node.scrollWidth - node.clientWidth
-
-      wrapper.toggleAttribute('data-fade-start', node.scrollLeft > 1)
-      wrapper.toggleAttribute('data-fade-end', max > 1 && node.scrollLeft < max - 1)
-    }
-
-    // A wheel with no sideways intent pans the row instead of the page under it, but only while
-    // there is something to pan to. The vertical wheel is inverted on purpose: wheel up walks the row
-    // to the right, wheel down to the left, the way the row would move under a hand pushing it. A
-    // trackpad's own horizontal gesture (deltaX) keeps its natural direction and is left alone.
-    const onWheel = (event: WheelEvent) => {
-      if (node.scrollWidth - node.clientWidth < 1 || Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
-        return
-      }
-
-      event.preventDefault()
-      node.scrollLeft -= event.deltaY
-    }
-
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(sync)
-
-    // Chips appear and disappear with the gateway, so the observed set follows the row's children.
-    const watch = () => {
-      observer?.disconnect()
-      observer?.observe(node)
-
-      for (const child of Array.from(node.children)) {
-        observer?.observe(child)
-      }
-
-      sync()
-    }
-
-    const mutation = typeof MutationObserver === 'undefined' ? null : new MutationObserver(watch)
-
-    mutation?.observe(node, { childList: true, subtree: true })
-    node.addEventListener('scroll', sync, { passive: true })
-    node.addEventListener('wheel', onWheel, { passive: false })
-    watch()
-
-    return () => {
-      node.removeEventListener('scroll', sync)
-      node.removeEventListener('wheel', onWheel)
-      observer?.disconnect()
-      mutation?.disconnect()
-    }
-  }, [])
-
-  return ref
-}
-
 export function PortalStatusBarItems(props: { contributed: ReadonlySet<string>; items: readonly StatusbarItem[] }) {
   const navigate = useNavigate()
   const hiddenIds = useStore($statusbarHiddenIds)
@@ -359,9 +307,7 @@ export function PortalStatusBarItems(props: { contributed: ReadonlySet<string>; 
   // A small travel before a press becomes a move, so a click still opens a chip's popover or runs it.
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
-    useSensor(KeyboardSensor, {
-      coordinateGetter: sortableKeyboardCoordinates
-    })
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   )
 
   useEffect(
@@ -446,19 +392,10 @@ export function PortalStatusBarItems(props: { contributed: ReadonlySet<string>; 
     </ContextMenuContent>
   )
 
-  // The readouts ride the same scroller as the chips: one row, one track, so a narrow bar pans the
-  // whole line instead of dropping items off it. Asked here rather than in the frame because the
-  // scroller lives here, and the question is the same one the chat column asks, so exactly one of the
-  // two mounts at a time.
-  const hostsReadouts = useStatusBarHostsReadouts()
-
   const chips = (
-    <StatusChipScroller>
-      {hostsReadouts && <HermesStatusStrip />}
+    <div data-slot="portal-status-bar-items">
       <DndContext
-        accessibility={{
-          screenReaderInstructions: { draggable: copy.reorderInstructions }
-        }}
+        accessibility={{ screenReaderInstructions: { draggable: copy.reorderInstructions } }}
         collisionDetection={closestCenter}
         onDragCancel={endMove}
         onDragEnd={handleDragEnd}
@@ -487,7 +424,7 @@ export function PortalStatusBarItems(props: { contributed: ReadonlySet<string>; 
         </StaticStatusChip>
       ))}
       {inFrameMenu && menu}
-    </StatusChipScroller>
+    </div>
   )
 
   // In the bar the frame is the target, so its toggle and empty space reach the menu even when

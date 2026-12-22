@@ -507,15 +507,14 @@ def _probe_single_server(
                         return False
                     return advertised_caps is None or getattr(advertised_caps, cap, None) is not None
 
-                session = server.session
-                if session is not None and _wanted("prompts"):
+                if _wanted("prompts"):
                     try:
-                        details["prompts"] = len((await session.list_prompts()).prompts)
+                        details["prompts"] = len((await server.session.list_prompts()).prompts)
                     except Exception:
                         pass
-                if session is not None and _wanted("resources"):
+                if _wanted("resources"):
                     try:
-                        details["resources"] = len((await session.list_resources()).resources)
+                        details["resources"] = len((await server.session.list_resources()).resources)
                     except Exception:
                         pass
         finally:
@@ -736,8 +735,7 @@ def save_mcp_server_enabled(name: str, enabled: bool) -> bool:
             tools_map = plugins_cfg.get("mcp_tools")
             if not isinstance(tools_map, dict):
                 tools_map = {}
-            raw_entry = tools_map.get(name)
-            entry = dict(raw_entry) if isinstance(raw_entry, dict) else {}
+            entry = dict(tools_map.get(name)) if isinstance(tools_map.get(name), dict) else {}
             if desired:
                 entry.pop("enabled", None)
             else:

@@ -113,7 +113,7 @@ function persistedMediaRefs(text: string) {
     .join('')
     .trim()
 
-  return { cleanedText, refs: media.map(({ path }) => `@file:${formatRefValue(path)}`) }
+  return { cleanedText, refs: media.map(({ path }) => `@file:${formatRefValue(path, 'file')}`) }
 }
 
 /** A stored user prompt's text minus the refs its bubble shows in the attachment row below it:
@@ -292,27 +292,6 @@ function parseDisplayMetadata(metadata: SessionMessage['display_metadata']): nul
   }
 
   return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null
-}
-
-// A history page drops a row's reasoning unless the caller asked for it, and marks the rows that had
-// some (`display_metadata.has_reasoning`): the block renders collapsed with an empty body, and opening
-// it fetches that one row (store/reasoning-expansion).
-function rowKeepsReasoningOnDemand(message: SessionMessage): boolean {
-  return parseDisplayMetadata(message.display_metadata)?.has_reasoning === true
-}
-
-// The reasoning part a row contributes: its text when the page carried one, otherwise the empty
-// on-demand block, otherwise nothing.
-function reasoningPartForRow(message: SessionMessage, reasoning: string | undefined): ChatMessagePart | undefined {
-  if (message.role !== 'assistant') {
-    return undefined
-  }
-
-  if (reasoning) {
-    return reasoningPart(reasoning, message.timestamp)
-  }
-
-  return rowKeepsReasoningOnDemand(message) ? reasoningPart('', message.timestamp, { onDemand: true }) : undefined
 }
 
 // A micro-compaction merge (`display_metadata.model_only`) is the model's copy of prompts whose originals
@@ -593,10 +572,7 @@ function timelineDisplayContent(message: SessionMessage, content: string): strin
   return content
 }
 
-/** Each text or reasoning part keeps the stored row it came from, its session, and whether
- *  compaction archived it. The reasoning part needs the row as much as a text part does: a history
- *  page drops the thought and leaves an empty on-demand block, and opening that block fetches the
- *  row through the `sourceRowId` the renderer reads off the reasoning part. */
+/** Each text part keeps the stored row it came from, its session, and whether compaction archived it. */
 function stampSourceRow(parts: ChatMessagePart[], message: SessionMessage, rowId: number | undefined) {
   if (rowId === undefined) {
     return
@@ -606,7 +582,7 @@ function stampSourceRow(parts: ChatMessagePart[], message: SessionMessage, rowId
   const session = typeof message.session_id === 'string' && message.session_id ? message.session_id : undefined
 
   for (const part of parts) {
-    if (part.type === 'text' || part.type === 'reasoning') {
+    if (part.type === 'text') {
       part.sourceRowId = rowId
 
       if (archived) {
@@ -886,10 +862,9 @@ export function toChatMessages(messages: SessionMessage[]): ChatMessage[] {
     const reasoning = textFromUnknown(
       message.display_reasoning !== undefined ? message.display_reasoning : rawReasoning
     )
-    const reasoningBlock = reasoningPartForRow(message, reasoning)
 
-    if (reasoningBlock) {
-      parts.push(reasoningBlock)
+    if (reasoning && message.role === 'assistant') {
+      parts.push(reasoningPart(reasoning, message.timestamp))
     }
 
     const reply = message.display_content !== undefined ? displayContent : displayContent || codexText?.reply

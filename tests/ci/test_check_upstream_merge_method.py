@@ -244,3 +244,57 @@ def test_an_anonymous_answer_that_disallows_merges_still_fails(repo, step):
                           GITHUB_TOKEN="spent", _HERMES_API_BASE=server.base)
         assert failed.returncode == 1, failed.stdout
         assert "cannot merge one" in failed.stdout
+
+
+class _ForeignPullServer:
+    """An API where #174211 does not exist here: 404 for it, 200 for the repo settings."""
+
+    def __init__(self):
+        self.paths: list[str] = []
+
+    def __enter__(self) -> _ForeignPullServer:
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        import threading
+
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                outer.paths.append(self.path)
+                if "/pulls/174211" in self.path:
+                    status, body = 404, {"message": "Not Found"}
+                elif self.path.rstrip("/").endswith("/repos/o/r"):
+                    status, body = 200, {"allow_merge_commit": False}
+                else:
+                    status, body = 404, {"message": "Not Found"}
+                payload = json.dumps(body).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *_args):
+                return
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.base = f"http://127.0.0.1:{self.server.server_address[1]}"
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def test_a_squash_that_names_an_upstream_pr_is_not_ours_and_passes(repo, step):
+    """#174211 is a PR in the upstream repository; the push must not go red over a number we never had."""
+    before = _base(repo)
+    commit(repo, {"a": "1"}, "chore: pin main to upstream (#174211)")
+    with _ForeignPullServer() as server:
+        passed = step.run(repo, "--merged", _HERMES_PUSH_BEFORE=before, _HERMES_PUSH_AFTER="HEAD",
+                          _HERMES_API_BASE=server.base)
+        assert passed.returncode == 0, passed.stdout
+        assert "#174211 is not a pull request in o/r" in passed.stdout
+        assert any("/pulls/174211" in path for path in server.paths)

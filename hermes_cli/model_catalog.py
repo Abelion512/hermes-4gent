@@ -197,7 +197,7 @@ def _read_validator(body: dict[str, Any]) -> _Validator | None:
         if not isinstance(raw.get("url"), str) or not isinstance(raw.get("etag"), str):
             return None
         return _Validator(raw["url"], raw["etag"], float(raw["at"]))
-    except (OSError, ValueError, KeyError, TypeError, OverflowError):
+    except (OSError, ValueError, KeyError, TypeError):
         return None
 
 
@@ -362,6 +362,13 @@ def _remember(data: dict[str, Any], mtime: float) -> dict[str, Any]:
     return data
 
 
+def _in_process_catalog() -> dict[str, Any] | None:
+    """The in-process copy when it mirrors the ACTIVE profile's cache file, else None."""
+    if _catalog_cache is not None and _catalog_cache_source_path == str(_cache_path()):
+        return _catalog_cache
+    return None
+
+
 # Cache-only reads for hot paths that must never open a socket (a turn's failure path, the
 # fallback-discovery walk). Inside this scope get_catalog() serves whatever is on disk and
 # never fetches or schedules a refresh.
@@ -380,13 +387,6 @@ def offline_catalog_reads():
 
 def catalog_reads_offline() -> bool:
     return bool(_offline_scope.get())
-
-
-def _in_process_catalog() -> dict[str, Any] | None:
-    """The in-process copy when it mirrors the ACTIVE profile's cache file, else None."""
-    if _catalog_cache is not None and _catalog_cache_source_path == str(_cache_path()):
-        return _catalog_cache
-    return None
 
 
 def get_catalog(*, force_refresh: bool = False) -> dict[str, Any]:

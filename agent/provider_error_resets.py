@@ -15,24 +15,6 @@ from agent.credential_pool_timestamps import _parse_absolute_timestamp
 from agent.retry_utils import http_date_timestamp, parse_retry_after_seconds
 
 
-def responses_reset_fields(error: Any) -> dict[str, Any]:
-    """Keep structured reset hints across raw Responses frames and SDK error objects.
-
-    A non-positive number is dropped: as a duration it names a deadline at or before now, and as an
-    epoch it is already in the past. Either way the pool would bench the credential until an expired
-    instant and re-select it at once, so a single-key pool retries in a tight loop.
-    """
-    fields = {}
-    for key in ("resets_at", "reset_at", "resets_in_seconds", "retry_after"):
-        value = error.get(key) if isinstance(error, dict) else getattr(error, key, None)
-        if not isinstance(value, (str, int, float)) or isinstance(value, bool) or value == "":
-            continue
-        if isinstance(value, (int, float)) and value <= 0:
-            continue
-        fields[key] = value
-    return fields
-
-
 def body_reset(payload: dict[str, Any], *, keep_expired: bool = False) -> Optional[tuple[Any, float]]:
     """Return the pool's original instant and the classifier's remaining seconds, in that order."""
     for key in ("resets_at", "reset_at"):

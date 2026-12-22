@@ -5,7 +5,6 @@ import { $apiRequestScope } from '@/api/client'
 import { resolveVersionStatus } from '@/lib/version-status'
 import {
   $backendUpdateWait,
-  connectionKey,
   formatWaitDuration,
   ingestBackendWaitStatus,
   refreshBackendUpdatePreflight,
@@ -55,31 +54,6 @@ vi.mock('@/api/system', async importOriginal => ({
 vi.mock('@/store/gateway-reconnect', () => ({
   reconnectGateway: vi.fn().mockResolvedValue(undefined)
 }))
-
-describe('connectionKey', () => {
-  it('keys local/null/remote targets; profile disambiguates same-baseUrl remotes', () => {
-    const base = {
-      baseUrl: 'https://gw.example.com',
-      isFullscreen: false,
-      logs: [],
-      nativeOverlayWidth: 0,
-      token: 't',
-      wsUrl: 'ws://x'
-    } as const
-
-    const cases: Array<[string, any, string]> = [
-      ['null', null, 'undefined'],
-      ['local', { ...base, mode: 'local' }, 'local'],
-      ['remote default profile', { ...base, mode: 'remote' }, 'remote:https://gw.example.com'],
-      ['remote profile A (same baseUrl)', { ...base, mode: 'remote', profile: 'work' }, 'remote:https://gw.example.com:work'],
-      ['remote profile B (same baseUrl)', { ...base, mode: 'remote', profile: 'personal' }, 'remote:https://gw.example.com:personal']
-    ]
-
-    for (const [name, conn, expected] of cases) {
-      expect(connectionKey(conn), name).toBe(expected)
-    }
-  })
-})
 
 describe('backend update wait store (HADESK-425)', () => {
   beforeEach(() => {

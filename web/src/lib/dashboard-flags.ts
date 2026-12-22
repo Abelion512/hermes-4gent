@@ -7,7 +7,6 @@ declare global {
      * it directly and for parity with the server's bootstrap script.
      */
     __HERMES_DASHBOARD_EMBEDDED_CHAT__?: boolean;
-    __HERMES_DASHBOARD_WORKFLOWS__?: boolean;
   }
 }
 
@@ -22,9 +21,4 @@ declare global {
  */
 export function isDashboardEmbeddedChatEnabled(): boolean {
   return true;
-}
-
-/** Show the editor only on a Dashboard that opted into workflow authoring. */
-export function isDashboardWorkflowsEnabled(): boolean {
-  return window.__HERMES_DASHBOARD_WORKFLOWS__ === true;
 }

@@ -4904,11 +4904,11 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
         animations = [img for img in images if is_anim(img[0])]
         photos = [img for img in images if not is_anim(img[0])]
         from plugins.platforms.telegram.telegram_album import send_animations, send_photo_album
-        delivered, ambiguous = await send_animations(self, chat_id, animations, metadata, human_delay)  # a lost GIF receipt stays unknown
+        delivered, ambiguous, linked = await send_animations(self, chat_id, animations, metadata, human_delay)  # a lost GIF receipt stays unknown
         if not photos:
-            return SendResult(success=delivered, error=None if delivered else "all images failed to send",
+            return SendResult(success=delivered, error=None if delivered else "all images failed to send", link_fallback=bool(linked) and not delivered,
                               raw_response={"ambiguous": True} if ambiguous else None)
-        return await send_photo_album(self, chat_id, photos, metadata, human_delay, delivered=delivered, ambiguous=ambiguous)
+        return await send_photo_album(self, chat_id, photos, metadata, human_delay, delivered=delivered, ambiguous=ambiguous, linked=linked)
 
     async def send_image_file(
         self, chat_id: str, image_path: str, caption: Optional[str] = None, reply_to: Optional[str] = None,
@@ -4926,22 +4926,18 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             if "Photo_invalid_dimensions" in error_str or "PHOTO_INVALID_DIMENSIONS" in error_str:
                 logger.info("[%s] Image dimensions exceed Telegram photo limits, sending as document: %s", self.name, image_path)
             else:
-                # _redact_telegram_error_text force-redacts secrets; CodeQL does not model it.
                 logger.warning(
                     "[%s] Failed to send Telegram local image as photo, trying document fallback: %s", self.name,
-                    # codeql[py/clear-text-logging-sensitive-data]
-                    _redact_telegram_error_text(e))
+                    _redact_telegram_error_text(e), exc_info=e)
             # Document has no dimension limit (50MB only); if even that fails, base adapter text.
             try:
                 return await self.send_document(
                     chat_id=chat_id, file_path=actual_path, caption=caption, file_name=doc_name,
                     reply_to=reply_to, metadata=metadata)
-            except Exception as doc_err:  # health: allow BLE001 -- fallback boundary logs redacted text only; traceback may echo secrets
+            except Exception as doc_err:
                 logger.error(
                     "[%s] Failed to send Telegram local image as document, falling back to base adapter: %s",
-                    self.name,
-                    # codeql[py/clear-text-logging-sensitive-data]
-                    _redact_telegram_error_text(doc_err))
+                    self.name, doc_err, exc_info=True)
                 return await super(TelegramAdapter, self).send_image_file(chat_id, image_path, caption, reply_to, metadata=metadata)
 
         try:
@@ -5679,10 +5675,10 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             event.text = self._append_observed_note(event.text, "[Observed Telegram attachment could not be read, not cached.]")
             return
         if status == "ok":
-            event.media_urls = []
-            event.media_types = []
-            event.media_text_inlined = []
-            self._attach_cached(event, cached, observed_media_note(cached), "[Telegram] Cached observed group %s at %s")
+            event.media_urls, event.media_types, event.media_text_inlined = [], [], []
+            note = observed_media_note(cached)
+            event.__dict__["_observed_media"] = {"kind": cached.kind, "name": cached.display_name, "length": len(note)}
+            self._attach_cached(event, cached, note, "[Telegram] Cached observed group %s at %s")
 
     def _attach_cached(self, event: MessageEvent, cached, note: str, log_fmt: str, *, retype: bool = True) -> None:
         """Append a cached attachment to the event (with ``retype``, the first one's kind sets the message type)."""
@@ -5761,15 +5757,15 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
         try:
             event = event or self._build_message_event(message, msg_type, update_id=update_id)
             session_entry = store.get_or_create_session(self._telegram_group_observe_shared_source(event.source))
-            entry = {
-                "role": "user", "content": self._telegram_group_observe_attributed_text(event),
-                "timestamp": time.time(), "observed": True}
+            entry = {"role": "user", "content": self._telegram_group_observe_attributed_text(event),
+                     "timestamp": time.time(), "observed": True}
+            if media := getattr(event, "_observed_media", None):
+                entry["display_metadata"] = {"observed_media": media}
             if event.message_id:
                 entry["message_id"] = str(event.message_id)
             self._accept_update()
             store.append_to_transcript(session_entry.session_id, entry)
-            logger.info(
-                "[%s] Telegram group message observed (no bot trigger): chat=%s from=%s", adapter_name,
+            logger.info("[%s] Telegram group message observed (no bot trigger): chat=%s from=%s", adapter_name,
                 getattr(getattr(message, "chat", None), "id", "unknown"), event.source.user_id or "unknown")
         except Exception as exc:
             self._fail_update_preparation()

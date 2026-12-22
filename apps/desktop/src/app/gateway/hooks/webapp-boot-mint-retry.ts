@@ -7,18 +7,13 @@ import {
   BrowserReauthRequiredError,
   BrowserTimeoutError
 } from '@/lib/browser-transport'
-import { GATEWAY_TICKET_MINT_TIMEOUT_MS } from '@/lib/browser-transport'
 import { resolveDesktopGatewayWsUrl } from '@/lib/gateway-ws-url'
 import { hasBrowserHostBootstrap, isBrowserHostedDesktop } from '@/lib/platform'
 import { RECONNECT_ATTEMPT_TIMEOUT_MS, withTimeout } from '@/lib/with-timeout'
 
 export const WEBAPP_BOOT_RETRY_BASE_DELAY_MS = 500
 export const WEBAPP_BOOT_RETRY_CAP_MS = 4_000
-// A browser-hosted boot on a phone pays 16-25 s per attempt (the backend assembles its payload before
-// the socket is open), so a 60 s budget spent itself in three attempts and dropped the user on the
-// setup screen. Three minutes rides out a cold phone boot; the status line counts the attempts and
-// the failure surface still offers Retry.
-export const WEBAPP_BOOT_RETRY_MAX_ELAPSED_MS = 180_000
+export const WEBAPP_BOOT_RETRY_MAX_ELAPSED_MS = 60_000
 
 const RETRYABLE_WEBAPP_MINT_STATUSES = new Set([502, 503, 504])
 
@@ -103,13 +98,7 @@ export async function decideBootRetry(input: BootRetryDecisionInput): Promise<Bo
       capMs: WEBAPP_BOOT_RETRY_CAP_MS
     })
 
-    // The budget pays for the whole attempt, not just the wait before it: an attempt whose own
-    // deadline would land past the budget is not started, so the boot fails while the budget is
-    // still the thing that decided it instead of after a last attempt that could never finish.
-    const attemptCostMs =
-      input.stage === 'minting' ? GATEWAY_TICKET_MINT_TIMEOUT_MS : RECONNECT_ATTEMPT_TIMEOUT_MS
-
-    if (elapsed + delayMs + attemptCostMs >= WEBAPP_BOOT_RETRY_MAX_ELAPSED_MS) {
+    if (elapsed >= WEBAPP_BOOT_RETRY_MAX_ELAPSED_MS || elapsed + delayMs >= WEBAPP_BOOT_RETRY_MAX_ELAPSED_MS) {
       return { retry: false }
     }
 

@@ -1690,8 +1690,12 @@ const detachedRetryTimers = new Map<string, { at: number; timer: ReturnType<type
 
 const detachedFailureKey = (ownerKey: string, sessionId: string) => `${ownerKey}\0${sessionId}`
 
-async function callGetSessionSafe(id: string, scope: ReturnType<typeof scopeForPortalOwner>): Promise<SessionInfo> {
-  return getSession(id, scope)
+function callGetSessionSafe(id: string, scope: ReturnType<typeof scopeForPortalOwner>): Promise<SessionInfo> {
+  try {
+    return Promise.resolve(getSession(id, scope))
+  } catch (error) {
+    return Promise.reject(error)
+  }
 }
 
 function isDetachedGoneLookup(error: unknown): boolean {

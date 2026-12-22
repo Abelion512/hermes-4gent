@@ -436,12 +436,6 @@ def _probe_options(manifest: dict) -> dict:
     # Exclusive providers register through their family's collector, not PluginContext.
     contexts = (PluginContext, ComputerUseCollector, CronCollector, SecretStoreCollector)
     public = [n for n in dir(PluginContext) if not n.startswith("_")]
-    # Exclusive computer-use, cron-scheduler and secret-store plugins are loaded with their family's
-    # collector, not PluginContext, so its registrar is part of the surface they run against. A
-    # general plugin gets only PluginContext: allowing a collector's registrar there hides a runtime
-    # AttributeError.
-    if str(manifest.get("kind") or "") != "exclusive":
-        contexts = (PluginContext,)
     return {
         "kind": str(manifest.get("kind") or ""),
         "context_methods": sorted({

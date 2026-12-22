@@ -166,21 +166,14 @@ export function flattenSessionsWithBranches(
     }
   }
 
-  // Only a collapsed row can leave a branch pointing at an absent tip.
-  // In the usual case every input id is already in byVisibleId.
-  if (sessions.length < input.length) {
-    const survivorByLineage = new Map(sessions.map(session => [lineageKey(session), session]))
+  // A collapsed stale tip still names its conversation: its /branch children nest under the survivor.
+  const survivorByLineage = new Map(sessions.map(session => [lineageKey(session), session]))
 
-    for (const session of input) {
-      if (byVisibleId.has(session.id)) {
-        continue
-      }
+  for (const session of input) {
+    const survivor = survivorByLineage.get(lineageKey(session))
 
-      const survivor = survivorByLineage.get(lineageKey(session))
-
-      if (survivor) {
-        byVisibleId.set(session.id, survivor)
-      }
+    if (survivor && !byVisibleId.has(session.id)) {
+      byVisibleId.set(session.id, survivor)
     }
   }
 

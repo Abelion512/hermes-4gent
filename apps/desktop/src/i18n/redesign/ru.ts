@@ -37,7 +37,6 @@ export const ruRedesign: RedesignOverlay = {
   boot: {
     steps: {
       connectingGateway: 'Подключение к компьютеру',
-      waitingForGateway: attempt => `Всё ещё ожидаем ответа от компьютера… (попытка ${attempt})`,
       loadingSessions: 'Загрузка последних чатов'
     },
     errors: {

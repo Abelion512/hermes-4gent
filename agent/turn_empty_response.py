@@ -27,12 +27,6 @@ logger = logging.getLogger("agent.conversation_loop")
 
 _INLINE_THINK_RE = re.compile(r'<think>|<thinking>|<reasoning>', re.IGNORECASE)
 
-# The persisted user-row display kinds the gateway types as machinery: the self-injected
-# internal_notification turn plus the producer-notice cards (background-process completions,
-# async delegation results). Mirrors gateway.response_filters.MACHINERY_DISPLAY_KINDS;
-# agent/ cannot import gateway/.
-_MACHINERY_DISPLAY_KINDS = frozenset({"internal_notification", "process_complete", "async_delegation_complete"})
-
 # Loop exit stamped when a machinery turn ends with the model adding nothing.
 NOTIFICATION_NO_REPLY_EXIT = "notification_no_reply"
 
@@ -61,7 +55,7 @@ def _notification_turn_without_tool_round(messages: list[dict[str, Any]]) -> boo
         if msg.get("role") == "tool":
             return False
         if msg.get("role") == "user":
-            return msg.get("display_kind") in _MACHINERY_DISPLAY_KINDS
+            return msg.get("display_kind") in MACHINERY_DISPLAY_KINDS
     return False
 
 

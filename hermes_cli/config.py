@@ -43,24 +43,14 @@ from hermes_constants import (
     apply_secure_dir_policy, get_managed_system)
 # Re-export from hermes_constants — canonical definition lives there.
 from hermes_constants import LAUNCH_ONLY_ENV_KEYS, get_hermes_home, is_launch_only_env_key, get_process_hermes_home
-from hermes_platform.host.runtime import is_container_in
 from utils import atomic_replace, fast_safe_load, file_cache_version, file_signature, mkstemp_beside
 from hermes_cli.config_set_scalars import _SCALAR_WORDS, _coerce_float, _coerce_int, _legacy_boolean_word, _quoted_bool
 from hermes_cli.config_issues import ConfigIssue, _issue
-from hermes_cli.config_env_refs import (
-    _ENV_REF_RE,
-    _env_ref_lookup,
-    _env_ref_var_name,
-    _env_ref_snapshot,
-    _expand_env_vars,
-    env_snapshot_current,
-    one_override_scope_per_read,
-    process_env_key,
-)
+from hermes_cli.config_env_refs import _env_ref_lookup, env_snapshot_current, one_override_scope_per_read, process_env_key
 from hermes_cli.config_credential_values import (
     _check_non_ascii_credential, normalize_env_value_for_write, refuse_redacted_config_credentials)
 from hermes_cli.config_backend import (
-    ConfigWriteError, config_cache_version, config_destination, config_exists,
+    ConfigWriteError, config_cache_version, config_destination, config_exists, file_mode_manager,
     get_config_backend, path_write_lock as _path_write_lock, probe_config_readable, read_config_doc, refuse_ignored_write,
     supports_file_tooling, user_config_ignored, versioned_cache_entry, versioned_cache_value,
     write_config_document)
@@ -184,10 +174,6 @@ _CONFIG_LOCK = threading.RLock()
 # path -> last successfully loaded (expanded) config; served after a parse failure so a
 # mid-edit broken YAML never silently drops user overrides (e.g. approvals.deny rules).
 _LAST_EXPANDED_CONFIG_BY_PATH: dict[str, Any] = {}
-# path -> last successfully loaded config with ``${VAR}`` templates intact. Served to the
-# dashboard's ``load_config(expand_env=False)`` reads after a parse failure, so the fallback
-# never re-expands the very secrets the caller asked to keep verbatim.
-_LAST_UNEXPANDED_CONFIG_BY_PATH: dict[str, Any] = {}
 # path -> (user_mtime_ns, user_size, managed_mtime_ns, managed_size, merged, env_ref_snapshot).
 # load_config() returns a deepcopy of the cached value while the signature matches (skips
 # safe_load + merge + normalize + expand, ~13 ms). Writers use the config writer seam (fresh inode
@@ -500,7 +486,7 @@ def _secure_dir(path):
 def _secure_file(path):
     """chmod a file 0600. Skipped when managed (activation sets 0640 group-readable) or in a
     container (mounts often need broader permissions)."""
-    if is_managed() or _container_or_chmod_skipped():
+    if file_mode_manager(Path(path)) or _container_or_chmod_skipped():
         return
     try:
         if os.path.exists(str(path)):
@@ -601,7 +587,7 @@ from hermes_cli.personality import (
 # because callers and tests import these from hermes_cli.config)
 
 from hermes_cli.config_version_stamp import (
-    check_config_version, newer_stamp_message, note_first_stamp, read_config_version_stamp, stamp_missing_config)
+    check_config_version, edit_for_config_set, newer_stamp_message, note_first_stamp, read_config_version_stamp, stamp_missing_config)
 from hermes_cli.config_secret_display import _maskable_secret_text, redact_config_value
 
 
@@ -1347,6 +1333,86 @@ def _strip_dotted_keys(cfg: dict, dotted_keys: set) -> tuple[dict, set]:
     return cfg, stripped
 
 
+_ENV_REF_RE = re.compile(r"\${([^}]+)}")
+
+
+def _env_expand_match(m: re.Match) -> str:
+    """Expand one ``${VAR}`` (legacy bare name) or ``${env:VAR}`` (Cursor-style SecretRef).
+    Other SecretRef sources (``file:``, ``bitwarden:``, ``vault:``...) are NOT resolved here:
+    external backends inject their values into the environment at startup (the ``secrets:``
+    block), so a config ref only ever needs the env shape. Unresolved refs stay verbatim so
+    callers can detect them."""
+    raw = m.group(0)
+    inner = m.group(1).strip()
+    name = _env_ref_var_name(inner)
+    if name is None:
+        if not inner.startswith("env:") and _is_non_env_secret_ref(inner):
+            logger.warning(
+                "Config ref %r uses source %r which is not resolvable in "
+                "config.yaml — external secret sources inject env vars at "
+                "startup, so reference the variable as ${env:NAME} instead",
+                raw, inner.split(":", 1)[0])
+        return raw  # non-env source, or empty ``${env:}``
+    val = _env_ref_lookup(name)
+    if val is not None:
+        return val
+    if inner.startswith("env:"):
+        logger.warning(
+            "Config ref %r: %s is not set (check ~/.hermes/.env); "
+            "keeping the literal placeholder", raw, name)
+    return raw
+
+
+def _is_non_env_secret_ref(ref: str) -> bool:
+    """True for a SecretRef body with a non-``env`` source (``bitwarden:FOO``, ``vault:...``)."""
+    return ":" in ref and re.match(r"^[a-z][a-z0-9_-]*:", ref) is not None
+
+
+def _env_ref_var_name(ref: str) -> Optional[str]:
+    """Env-var name a ``${...}`` body reads, or None for a non-env source / empty ``env:``."""
+    ref = ref.strip()
+    if ref.startswith("env:"):
+        return ref[len("env:"):].strip() or None
+    if _is_non_env_secret_ref(ref):
+        return None
+    return ref
+
+
+def _expand_env_vars(obj):
+    """Recursively expand ``${VAR}`` / ``${env:VAR}`` in string values (keys/non-strings untouched)."""
+    if isinstance(obj, str):
+        return _ENV_REF_RE.sub(_env_expand_match, obj)
+    if isinstance(obj, dict):
+        return {k: _expand_env_vars(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_expand_env_vars(item) for item in obj]
+    return obj
+
+
+def _env_ref_snapshot(obj, snapshot=None):
+    """Map each env-sourced ``${...}`` ref in *obj* to its current value.
+    Stored with cached ``load_config()`` results so a cache hit can detect that the expansion was
+    made against a different environment (load before ``load_hermes_dotenv()``, in-process
+    rotation) — file mtime/size alone cannot see either.
+
+    See #58514.
+    """
+    if snapshot is None:
+        snapshot = {}
+    if isinstance(obj, str):
+        for raw in _ENV_REF_RE.findall(obj):
+            name = _env_ref_var_name(raw)
+            if name is not None:
+                snapshot[name] = _env_ref_lookup(name)
+    elif isinstance(obj, dict):
+        for value in obj.values():
+            _env_ref_snapshot(value, snapshot)
+    elif isinstance(obj, list):
+        for item in obj:
+            _env_ref_snapshot(item, snapshot)
+    return snapshot
+
+
 def _items_by_unique_name(items):
     """Return a name-indexed dict only when all items have unique string names."""
     if not isinstance(items, list):
@@ -1708,19 +1774,15 @@ def atomic_config_replace(
         config_path, data, allow_omissions=True, extra_content_on_create=extra_content_on_create)
 
 
-def load_config(*, expand_env: bool = True) -> dict[str, Any]:
-    """Load the merged configuration (DEFAULT_CONFIG + config.yaml + managed scope, env-expanded).
-
-    ``expand_env=False`` leaves ``${VAR}`` templates unresolved so a dashboard read can never turn a
-    template into a credential; the default keeps the upstream expanded read for every other caller.
-    """
-    return ConfigStore.active().read(ConfigLayer.MERGED, expand_env=expand_env)
+def load_config() -> dict[str, Any]:
+    """Load the merged configuration (DEFAULT_CONFIG + config.yaml + managed scope, env-expanded)."""
+    return ConfigStore.active().read(ConfigLayer.MERGED)
 
 
-def load_config_readonly(*, expand_env: bool = True) -> dict[str, Any]:
+def load_config_readonly() -> dict[str, Any]:
     """``load_config()`` without the defensive deepcopy. **Mutating the returned dict (or any
     nested structure) corrupts the in-process cache for every subsequent caller.**"""
-    return ConfigStore.active().read(ConfigLayer.MERGED, readonly=True, expand_env=expand_env)
+    return ConfigStore.active().read(ConfigLayer.MERGED, readonly=True)
 
 
 def _ensure_dict(parent: dict[str, Any], key: str) -> dict[str, Any]:
@@ -1809,9 +1871,7 @@ def _load_config_cache_sig(config_path: Path, *, ignore_user: bool = False) -> t
     return user_sig, (*(user_sig or (0, 0, 0, 0, "")), *managed_sig)
 
 
-def _last_known_good_fallback(
-    config_path: Path, path_key: str, cache_sig, exc: Exception, *, expand_env: bool = True,
-) -> Optional[dict[str, Any]]:
+def _last_known_good_fallback(config_path: Path, path_key: str, cache_sig, exc: Exception) -> Optional[dict[str, Any]]:
     """Warn about a parse failure and return the last-known-good config, or None (-> defaults).
     A parse failure must not silently replace the effective config with defaults — that drops
     EVERY user override, including security-critical ``approvals.deny`` rules, when a gateway
@@ -1820,15 +1880,9 @@ def _last_known_good_fallback(
     # ``approvals.deny`` rules, which are supposed to block commands even under yolo. Within a running
     # process we still have the last successfully loaded config — keep serving it until the file is fixed.
     # See #31188.
-    # Key the backup-vs-tombstone decision on the same map the read came from: an unexpanded
-    # read whose own map holds a last-good must not be overwritten by a backup, and one whose
-    # map is unpopulated must still reach the backup even if an expanded load populated its map.
-    last_good_by_path = (
-        _LAST_EXPANDED_CONFIG_BY_PATH if expand_env else _LAST_UNEXPANDED_CONFIG_BY_PATH
-    )
-    lkg = last_good_by_path.get(path_key)
+    lkg = _LAST_EXPANDED_CONFIG_BY_PATH.get(path_key)
     fallback = "last-known-good"
-    if path_key not in last_good_by_path:  # an empty load's tombstone falls to defaults, not backups
+    if path_key not in _LAST_EXPANDED_CONFIG_BY_PATH:  # an empty load's tombstone falls to defaults, not backups
         # Fresh process (CLI restart, `hermes config get`): nothing loaded yet in this process, so
         # fall back to the newest byte-exact copy the last successful parse left in backups/config/.
         # It holds the raw file (``${VAR}`` templates intact), so it goes through the same
@@ -1841,44 +1895,37 @@ def _last_known_good_fallback(
             merged_good = _deep_merge(copy.deepcopy(DEFAULT_CONFIG), raw_good)
             apply_user_moa_presets(merged_good, raw_good)
             normalized = _canonicalize_config(merged_good)
-            merged_good = _expand_env_vars(normalized) if expand_env else normalized
-            lkg, _ = _merge_managed_overlay(merged_good, expand_env=expand_env)
+            expanded_good: dict[str, Any] = _expand_env_vars(normalized)  # type: ignore[assignment]
+            lkg, _ = _merge_managed_overlay(expanded_good)
             fallback = "last-known-good-backup"
     _warn_config_parse_failure(
         config_path, exc, fallback=fallback if lkg is not None else "defaults")
     if lkg is None:
         return None
     # save_config() stores the pre-expansion dict (templates preserved); the load path stores the
-    # expanded one. Expand defensively — idempotent when already expanded. Unexpanded reads keep
-    # the templates verbatim; re-expanding there would leak the credential this caller refused.
-    lkg_copy = FailedConfigRead(
-        _expand_env_vars(copy.deepcopy(lkg)) if expand_env else copy.deepcopy(lkg), error=exc)
-    if expand_env:
-        if cache_sig is not None:
-            # Cache under the failed file's signature (empty env snapshot: always valid) so repeated
-            # loads don't re-parse the fallback; fixing the file changes the signature and reloads
-            # normally, and a read error is re-probed on every hit (_load_config_cache_hit).
-            _LOAD_CONFIG_CACHE[path_key] = (*cache_sig, lkg_copy, {})
-    else:
-        _LAST_UNEXPANDED_CONFIG_BY_PATH[path_key] = copy.deepcopy(lkg)
+    # expanded one. Expand defensively — idempotent when already expanded.
+    lkg_copy = FailedConfigRead(_expand_env_vars(copy.deepcopy(lkg)), error=exc)
+    if cache_sig is not None:
+        # Cache under the failed file's signature (empty env snapshot: always valid) so repeated
+        # loads don't re-parse the fallback; fixing the file changes the signature and reloads
+        # normally, and a read error is re-probed on every hit (_load_config_cache_hit).
+        _LOAD_CONFIG_CACHE[path_key] = (*cache_sig, lkg_copy, {})
     return lkg_copy
 
 
-def _merge_managed_overlay(expanded: dict[str, Any], *, expand_env: bool = True) -> tuple[dict[str, Any], Any]:
+def _merge_managed_overlay(expanded: dict[str, Any]) -> tuple[dict[str, Any], Any]:
     """Apply the managed-scope overlay; returns ``(merged, managed_config_or_falsy)``.
     Managed wins at the leaf and is applied AFTER user expansion so a user ``${VAR}`` cannot shadow
     a managed literal: managed values expand only against the process environment. This
     deliberately inverts the usual env-over-config precedence for the keys the managed layer pins
-    (docs/design/managed-scope.md §4.1). ``expand_env=False`` keeps managed ``${VAR}`` templates
-    verbatim for dashboard reads."""
+    (docs/design/managed-scope.md §4.1)."""
     managed_config = managed_scope.load_managed_config()
     if not managed_config:
         return expanded, managed_config
     # The same bare-model rule as managed_scope.apply_managed_overlay.
     expanded, managed_normalized = managed_scope.promote_bare_models(
         expanded, _normalize_root_model_keys(managed_config))
-    managed_values = _expand_env_vars(managed_normalized) if expand_env else managed_normalized
-    return _deep_merge(expanded, managed_values), managed_config
+    return _deep_merge(expanded, _expand_env_vars(managed_normalized)), managed_config
 
 
 def _load_config_cache_hit(path_key: str, cache_sig: Any) -> Optional[dict[str, Any]]:
@@ -1913,7 +1960,6 @@ def _load_config_impl(
     backup: bool = True,
     allow_backup: Optional[bool] = None,
     fail_closed: bool = False,
-    expand_env: bool = True,
 ) -> dict[str, Any]:
     explicit = config_path is not None
     write_backup = backup if allow_backup is None else allow_backup
@@ -1925,7 +1971,7 @@ def _load_config_impl(
     try:
         fast_path = config_path if explicit else get_config_path()
         fast_key = f"{fast_path}\0ignored" if ignored else str(fast_path)
-        if expand_env and fast_key in _LOAD_CONFIG_CACHE:
+        if fast_key in _LOAD_CONFIG_CACHE:
             _, fast_sig = _load_config_cache_sig(fast_path, ignore_user=ignored)
             if (hit := _usable_load_hit(fast_key, fast_sig, fail_closed)) is not None:
                 return copy_config(hit) if want_deepcopy else hit
@@ -1947,43 +1993,30 @@ def _load_config_impl(
             except Exception as e:
                 if fail_closed:
                     raise
-                lkg = _last_known_good_fallback(
-                    target_path, path_key, cache_sig if backup else None, e, expand_env=expand_env)
+                lkg = _last_known_good_fallback(target_path, path_key, cache_sig if backup else None, e)
                 if lkg is not None:
                     return copy.deepcopy(lkg) if want_deepcopy else lkg
-                fallback_config = _canonicalize_config(config)
                 fb = FailedConfigRead(
-                    _merge_managed_overlay(
-                        _expand_env_vars(fallback_config) if expand_env else fallback_config,
-                        expand_env=expand_env,
-                    )[0],
-                    error=e,
-                    fallback="defaults",
-                )
-                if expand_env and cache_sig is not None and backup:
+                    _merge_managed_overlay(_expand_env_vars(_canonicalize_config(config)))[0], error=e, fallback="defaults")
+                if cache_sig is not None and backup:
                     _LOAD_CONFIG_CACHE[path_key] = (*cache_sig, fb, {})
                 return copy.deepcopy(fb) if want_deepcopy else fb
         normalized = _canonicalize_config(config)
-        resolved = _expand_env_vars(normalized) if expand_env else normalized
-        expanded, managed_config = _merge_managed_overlay(resolved, expand_env=expand_env)
+        expanded, managed_config = _merge_managed_overlay(_expand_env_vars(normalized))
         has_user = bool(user_sig is not None and user_config)
         if backup:
-            last_good = copy.deepcopy(expanded) if has_user else None
-            if expand_env:
-                _LAST_EXPANDED_CONFIG_BY_PATH[path_key] = last_good
-            else:
-                _LAST_UNEXPANDED_CONFIG_BY_PATH[path_key] = last_good
+            _LAST_EXPANDED_CONFIG_BY_PATH[path_key] = copy.deepcopy(expanded) if has_user else None
         expanded = expanded if (has_user or ignored) else EmptyConfigRead(expanded)
         if not explicit:
             _note_policy("note_config_policy", (expanded.get("security") or {}).get("redact_secrets"))
-        if expand_env and cache_sig is not None and backup:
+        if cache_sig is not None and backup:
             cached_copy = copy.deepcopy(expanded)
             env_snapshot = _env_ref_snapshot(normalized)
             if managed_config:
                 _env_ref_snapshot(managed_config, env_snapshot)
             _LOAD_CONFIG_CACHE[path_key] = (*cache_sig, cached_copy, env_snapshot)
             return expanded if want_deepcopy else cached_copy
-        if expand_env and cache_sig is None and backup:
+        if cache_sig is None and backup:
             _LOAD_CONFIG_CACHE.pop(path_key, None)
         return expanded
 
@@ -2977,7 +3010,7 @@ def set_config_value(key: str, value: str, force: bool = False):
 
     from hermes_cli.config_secret_refs import masked_display_value
     config_path = get_config_path()
-    with user_config_edit(config_path) as user_config:
+    with edit_for_config_set(config_path, key, value, force) as user_config:
         key, value, _route_notice = _set_user_key(config_path, user_config, key, value, legacy_key, force)
 
     # Keep .env in sync: terminal_tool reads TERMINAL_ENV etc. directly from env vars.

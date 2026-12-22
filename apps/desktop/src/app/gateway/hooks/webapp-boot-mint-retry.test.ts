@@ -108,30 +108,6 @@ describe('decideBootRetry', () => {
     expect(budgetExhausted).toEqual({ retry: false })
   })
 
-  it('does not start an attempt whose own deadline would land past the budget', async () => {
-    document.documentElement.dataset.hermesDesktopHost = 'browser'
-    vi.spyOn(Math, 'random').mockReturnValue(0.5)
-
-    const base = {
-      attempt: 2,
-      bootFailureIsRetryable: async () => false,
-      connection: { connectionId: 'local' },
-      defaultBaseDelayMs: 2_000,
-      error: new BrowserTimeoutError('/api/webapp/socket-ticket', 20_000),
-      maxAttempts: 10,
-      stage: 'minting' as const,
-      startedAt: 0
-    }
-
-    // 165 s in, 15 s of budget left: less than the 20 s a mint attempt needs.
-    const tooLate = await decideBootRetry({ ...base, now: WEBAPP_BOOT_RETRY_MAX_ELAPSED_MS - 15_000 })
-    expect(tooLate).toEqual({ retry: false })
-
-    // 120 s in: the attempt fits, so the retry still happens.
-    const fits = await decideBootRetry({ ...base, now: WEBAPP_BOOT_RETRY_MAX_ELAPSED_MS - 60_000 })
-    expect(fits.retry).toBe(true)
-  })
-
   it('does not apply Webapp mint retry to native hosts or relayed secondary connections', async () => {
     const nativeDecision = await decideBootRetry({
       attempt: 0,

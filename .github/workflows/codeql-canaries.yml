@@ -14,7 +14,6 @@ on:
     paths:
       - '.github/codeql/**'
       - '.github/workflows/codeql.yml'
-      - '.github/workflows/codeql-scan.yml'
       - '.github/workflows/codeql-canaries.yml'
       - 'scripts/ci/check_codeql_canaries.py'
       - 'scripts/ci/codeql_alert_drift.py'
@@ -38,9 +37,6 @@ jobs:
       actions: read
       contents: read
       issues: write
-      # codeql.yml's `detect` job reads the pull request's diff through the compare API, and
-      # a called workflow can only use permissions its caller's job grants.
-      pull-requests: read
       security-events: write
     uses: ./.github/workflows/codeql.yml
     with:

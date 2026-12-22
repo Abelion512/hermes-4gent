@@ -50,7 +50,6 @@ async def test_owner_serves_existing_routes_and_ws_without_signal_ownership(monk
         ref = authority.register(SessionSource(platform=Platform.TELEGRAM, chat_id='api-test', user_id='fixture'))
         request.update(method='session.resume', params={'session_id': ref.session_id})
     before = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
-    other = None
     handle = await start_gateway_api(runner)
     try:
         assert handle.api_origin == f"http://127.0.0.1:{web.app.state.bound_port}"
@@ -79,20 +78,12 @@ async def test_owner_serves_existing_routes_and_ws_without_signal_ownership(monk
                 assert reply['result'].get('authority_epoch') == authority.epoch, reply
                 assert reply['result']['session_id'] == ref.session_id
                 assert len(authority.sessions[ref.session_id].subscribers) == 1
-        # Two listeners for the same runner are the supported shape now (the private API beside a
-        # hot-managed Webapp share one ref-counted app host), so the "already started" guard is
-        # exercised where it still holds: a second gateway in a process that owns one already.
-        other = GatewayRunner(GatewayConfig(sessions_dir=tmp_path / "other-gateway-sessions"))
         with pytest.raises(RuntimeError, match="already"):
-            await start_gateway_api(other)
+            await start_gateway_api(runner)
     finally:
         await stop_gateway_api(handle)
-        # ``GatewayRunner.__init__`` opens its session DB, so both runners own a handle to close
-        # (the second one is refused at start, never stopped, and would otherwise leak a SQLite
-        # file under tmp_path for the rest of the process).
-        for owned in (runner, other):
-            if owned is not None and owned._session_db is not None:
-                owned._session_db.close()
+        if runner._session_db is not None:
+            runner._session_db.close()
     await stop_gateway_api(handle)
     assert web.app.state.session_authority is None
     assert before == {sig: signal.getsignal(sig) for sig in before}

@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 from typing import Callable
 
-from hermes_cli.gateway_resume import add_resume_parser
 from hermes_cli.subcommands._shared import add_accept_hooks_flag
 
 
@@ -145,6 +144,7 @@ def build_gateway_parser(
                "4 authorization/profile mismatch; 5 deadline; 6 draining/update-paused; "
                "7 inaccessible/conflicting supervisor. Pending startup is not readiness.")
     _flag(gateway_ensure, "--json", help="Emit one credential-free JSON result (default)")
+    _flag(gateway_ensure, "--no-replace", help="Start a missing gateway but never replace a running owner")
     gateway_ensure.add_argument("--timeout", default="60",
                                 help="Total startup deadline in seconds (default: 60)")
     gateway_ensure.set_defaults(func=cmd_gateway_ensure)
@@ -276,7 +276,6 @@ def build_gateway_parser(
     gateway_subparsers.add_parser("list", help="List all profiles and their gateway status")
 
     gateway_subparsers.add_parser("setup", help="Configure messaging platforms")
-    add_resume_parser(gateway_subparsers)
 
     gateway_migrate_legacy = gateway_subparsers.add_parser(
         "migrate-legacy", help="Remove legacy hermes.service units from pre-rename installs",

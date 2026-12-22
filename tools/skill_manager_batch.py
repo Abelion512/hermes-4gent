@@ -293,7 +293,6 @@ def _rollback(snapshots, results, claims):
         except Exception as exc:
             notes.append(f"ROLLBACK FAILED for '{nm}' ({exc})"
                          + (f"; snapshot preserved at '{snap}'" if snap is not None else ""))
-    rollback_background_review_marks(read_marks, restored)
     return ("; ".join(notes) if notes else "all touched skills rolled back"), bool(notes)
 
 
@@ -360,7 +359,6 @@ def _skill_manage_batch(operations, default_name: str | None = None, task_id: st
         if snap_err is not None:
             shutil.rmtree(snap_root, ignore_errors=True)
             return tool_error(snap_err, success=False)
-        read_marks = background_review_marks_checkpoint()
         # Single-op path with the gate bypassed (the batch already cleared/staged it).
         results = []
         rollback_failed = False

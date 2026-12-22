@@ -9,8 +9,6 @@ import { $goalDialogDrafts } from '@/store/goal-editor-drafts'
 import { $sessionsLimit, resetSessionsLimit, SIDEBAR_SESSIONS_PAGE_SIZE } from '@/store/layout'
 import { $notifications, clearNotifications, notify } from '@/store/notifications'
 import { $projectScope, ALL_PROJECTS } from '@/store/project-scope'
-import { clearReasoningExpansions } from '@/store/reasoning-expansion'
-import type * as ReasoningExpansionModule from '@/store/reasoning-expansion'
 import {
   $activeSessionId,
   $cronSessions,
@@ -69,11 +67,6 @@ vi.mock('@/lib/query-client', () => ({
   invalidateProfileScopedQueries: vi.fn()
 }))
 
-vi.mock('@/store/reasoning-expansion', async importOriginal => ({
-  ...(await importOriginal<typeof ReasoningExpansionModule>()),
-  clearReasoningExpansions: vi.fn()
-}))
-
 vi.mock('@/lib/github-pr-links', () => ({
   resetGithubPrPreviews: vi.fn()
 }))
@@ -121,16 +114,6 @@ describe('wipeSessionListsForGatewaySwitch', () => {
     setSessionsLoading(true)
     $gatewaySwitching.set(false)
     clearTranscriptTailPaging()
-  })
-
-  it('drops the on-demand reasoning cache with the outgoing backend', () => {
-    // A different backend recycles stored ids, so a thought cached from the previous gateway would be
-    // served as the new one's row under the same scope/session/row key.
-    vi.mocked(clearReasoningExpansions).mockClear()
-
-    wipeSessionListsForGatewaySwitch()
-
-    expect(clearReasoningExpansions).toHaveBeenCalledTimes(1)
   })
 
   it('isolates new-chat history across live gateway picks and soft re-homes', async () => {

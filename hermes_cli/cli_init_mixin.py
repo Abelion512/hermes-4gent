@@ -175,7 +175,6 @@ class CLIInitMixin:
         self.verbose = bool(verbose) if verbose is not None else False
 
         self.streaming_enabled = display.get("streaming", False)
-        self._interim_assistant_messages = display.get("interim_assistant_messages", True)
         self.show_timestamps = display.get("timestamps", False)
         self.timestamp_format = display.get("timestamp_format", "%H:%M")
         _frm = str(display.get("final_response_markdown", "strip")).strip().lower()
@@ -577,7 +576,7 @@ class CLIInitMixin:
         self._pending_agent_seed = None  # one-shot seed from a slash handler
         self._secret_deadline = 0
         self._tool_start_time: float = 0.0
-        self._pending_tool_info: dict = {}  # function_name -> [(preview, args)] for stacked scrollback
+        self._pending_tool_info: dict = {}  # function_name -> [(tool_call_id, args)] for stacked scrollback
         self._spinner_text = self._command_status = ""
         self._last_scrollback_tool: str = ""  # "new" mode dedup
         self._command_running = self._command_blocks_input = False

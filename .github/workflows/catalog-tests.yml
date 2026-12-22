@@ -17,11 +17,6 @@ on:
         description: Commit to test. Empty keeps the triggering commit.
         type: string
         default: ''
-      lane:
-        description: detect's lane flag for this workflow. False keeps the job (and its required
-          check names) reporting while every step is gated off.
-        type: boolean
-        default: true
 
 permissions:
   contents: read
@@ -34,28 +29,15 @@ jobs:
   catalog-tests:
     name: Catalog tests
     runs-on: ubuntu-24.04
-    # The lane gate sits on each step, not on the job. A job skipped by ``if:`` never expands its
-    # matrix, and a required check name carrying a raw ``${{ matrix.shard }}`` matches nothing in
-    # the ruleset, so the PR would wait on a check that never arrives. With the gate on the steps,
-    # an unselected lane still produces every required check name, green, having done no work.
     timeout-minutes: 15
     steps:
       - name: Checkout code
-        if: ${{ inputs.lane && !(github.event_name == 'pull_request' || github.event_name == 'push') }}
-        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+        uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ inputs.commit }}
           persist-credentials: false
 
-      - name: Checkout code
-        if: ${{ inputs.lane && (github.event_name == 'pull_request' || github.event_name == 'push') }}
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.commit || github.sha }}
-          persist-credentials: false
-
       - name: Set up locked Python and test dependencies
-        if: ${{ inputs.lane }}
         uses: ./.github/actions/setup-pm
         with:
           extras: '[]'
@@ -63,7 +45,6 @@ jobs:
           prune-python-cache: true
 
       - name: Run the catalog tests
-        if: ${{ inputs.lane }}
         env:
           OPENROUTER_API_KEY: ""
           OPENAI_API_KEY: ""
@@ -75,5 +56,4 @@ jobs:
           scripts/run_tests.sh "${FILES[@]}"
 
       - name: Check the checkout is clean
-        if: ${{ inputs.lane }}
         uses: ./.github/actions/check-clean-worktree

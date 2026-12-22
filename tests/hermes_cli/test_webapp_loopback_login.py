@@ -360,10 +360,7 @@ def test_gateway_dashboard_mount_loopback_webapp_stays_launch_link_only(tmp_path
     async def scenario():
         web = await mount.ensure()
         try:
-            # ``ui_surface`` is scoped to the listener (LISTENER_STATE_KEYS), and the mount mirrors only
-            # the boundary keys onto the shared app state, so read this listener's own state.
-            listener = mount.state
-            assert (listener.auth_required, listener.ui_surface, listener.withhold_session_token) == (
+            assert (web.app.state.auth_required, web.app.state.ui_surface, web.app.state.withhold_session_token) == (
                 False, "webapp", True
             )
             transport = httpx.ASGITransport(app=mount)
@@ -374,11 +371,7 @@ def test_gateway_dashboard_mount_loopback_webapp_stays_launch_link_only(tmp_path
                 assert "<form" not in login_page.text
                 assert "set-cookie" not in login_page.headers
 
-                # A gateway Webapp listener holds its own browser credential, isolated from the
-                # process/private-listener ``web_server._SESSION_TOKEN``.
-                from hermes_cli.web_server_surface import session_token_for
-                token = session_token_for(mount.state)
-                headers = {"X-Hermes-Session-Token": token}
+                headers = {"X-Hermes-Session-Token": web._SESSION_TOKEN}
                 assert (await client.get("/api/auth/providers")).status_code == 401
                 assert (await client.get("/api/auth/providers", headers=headers)).json() == {"providers": []}
 

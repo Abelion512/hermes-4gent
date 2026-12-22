@@ -1,4 +1,4 @@
-import type { CronJob, CronJobMutation } from "./api-cron";
+import type { CronJob, CronJobMutation } from "./api";
 
 export interface CronJobFormState {
   name: string;

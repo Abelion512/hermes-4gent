@@ -20,8 +20,6 @@ import threading
 import time
 from unittest.mock import patch
 
-import pytest
-
 
 def _wait_until(predicate, timeout=10.0, interval=0.005):
     """Block until ``predicate()`` is truthy or ``timeout`` elapses.
@@ -403,34 +401,6 @@ def test_fire_due_forwards_manual_force_to_store_claim(monkeypatch):
     # the default (webhook / misfire) fire keeps the occurrence stamp.
     assert InProcessCronScheduler().fire_due("j1", manual=True) is True
     assert claims[-1] == ("j1", {"manual": True, "return_job": True})
-
-
-def test_fire_due_never_passes_keep_paused_to_a_claim_fire_that_predates_it():
-    """A provider may inherit fire_due and override claim_fire with the older signature: an
-    ordinary fire must not send it the new keyword, and keep_paused must be refused clearly."""
-    from cron.scheduler_provider import CronScheduler
-
-    class LegacyClaim(CronScheduler):
-        @property
-        def name(self):
-            return "legacy"
-
-        def start(self, stop_event, **kwargs):
-            return None
-
-        def claim_fire(self, job_id, *, force=False, manual=False, occurrence=None):
-            self.claimed = {"job_id": job_id, "force": force, "manual": manual}
-            return {"id": job_id}
-
-        def fire_claimed(self, claimed_job, **kwargs):
-            return True
-
-    provider = LegacyClaim()
-
-    assert provider.fire_due("j1") is True
-    assert provider.claimed == {"job_id": "j1", "force": False, "manual": False}
-    with pytest.raises(TypeError, match="cannot run a paused job without resuming it"):
-        provider.fire_due("j1", force=True, keep_paused=True)
 
 
 def test_fire_due_lost_claim_does_not_run(monkeypatch):

@@ -39,41 +39,7 @@ from typing import Optional
 logger = logging.getLogger(__name__)
 
 _TASK_NS = "{http://schemas.microsoft.com/windows/2004/02/mit/task}"
-
-
-def _split_task_headers(text: str) -> list[str]:
-    """Split a ``schtasks /Query /XML`` dump on its ``<!-- \\Folder\\Task -->`` headers.
-
-    Returns ``[before, path, body, path, body, ...]``, the shape ``re.split`` gives for one capture group.
-    A header is ``<!--``, optional blanks, a backslash, then everything up to the first ``>``, which must close
-    the comment with ``-->``; the path is that text without its trailing blanks. This is a scanner rather than
-    a regex because the equivalent pattern backtracks quadratically on long blank or repeated-fragment input.
-    Every ``find`` resumes where the last one stopped, so the cost is linear in the text.
-    """
-    parts: list[str] = []
-    last = pos = 0
-    while True:
-        start = text.find("<!--", pos)
-        if start < 0:
-            break
-        k = start + 4
-        while k < len(text) and text[k].isspace():
-            k += 1
-        if k >= len(text) or text[k] != "\\":
-            pos = start + 1
-            continue
-        close = text.find(">", k)
-        if close < 0:
-            break  # no later header can close either
-        if text[close - 2:close] != "--":
-            pos = close + 1
-            continue
-        parts += [text[last:start], text[k:close - 2].rstrip()]
-        last = pos = close + 1
-    parts.append(text[last:])
-    return parts
-
-
+_TASK_HEADER = re.compile(r"<!--\s*(\\[^>]*?)\s*-->")
 _XML_DECL = re.compile(r"<\?xml[^>]*\?>")
 _TASKS_OPEN = re.compile(r"[\s\ufeff]*(?:<\?xml[^>]*\?>\s*)?<Tasks\b[^>]*?(/?)>")  # the dump's wrapper, when it has one
 _CUT_SHORT = "(the task list is cut short)"  # stands in *unread* for the tasks a cut dump does not show
@@ -397,9 +363,7 @@ def tasks_running(xml_text: str, argv: list[str], *, unread: Optional[list[str]]
             text, whole = "", not (text + closing + after).strip()
         elif not closing or after.strip():
             text, whole = text + closing + after, False
-    # The fork's linear scanner, not upstream's `_TASK_HEADER` regex: the equivalent pattern
-    # backtracks quadratically on a long blank or repeated-fragment dump. Same split shape.
-    parts = _split_task_headers(text)
+    parts = _TASK_HEADER.split(text)
     whole = whole and not parts[0].strip()  # text before the first named task is no task
     for path, body in zip(parts[1::2], parts[2::2]):
         end = body.rfind("</Task>") + len("</Task>")  # what follows a task is the next one's name, or nothing

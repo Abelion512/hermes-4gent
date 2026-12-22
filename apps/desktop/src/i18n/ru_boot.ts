@@ -12,7 +12,6 @@ export const ruBoot = {
       loadingSettings: 'Загрузка настроек Hermes',
       loadingSessions: 'Загрузка последних сеансов',
       retryingRemoteBackend: 'Переподключение к удалённому бэкенду Hermes…',
-      waitingForGateway: attempt => `Всё ещё ожидаем ответа от шлюза… (попытка ${attempt})`,
       startingDesktopConnection: 'Запуск подключения приложения',
       startingHermesDesktop: 'Запуск Hermes Desktop…'
     },

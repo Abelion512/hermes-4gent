@@ -447,27 +447,6 @@ Pausing prevents automatic fires, not operator overrides: existing
 explicit **Run now** / force-run behavior remains available and can resume and run
 the job. It is not a security boundary against an operator who can run jobs.
 
-### Checking a run before Run now
-
-In the Desktop **Routines** page, **Run now** first shows what one real run will do,
-read from the same resolvers the scheduler uses and without starting anything: the
-agent (profile), where the output is sent (each `platform:chat` destination, or
-"Kept in Runs only" when there is none), which tools can change things (every toolset
-outside a short read-only list; every MCP server counts as able to change things),
-the script, working folder and model. **Cancel** runs nothing. A real run still sends
-to the real destinations; this is a check, not a sandbox.
-
-The check appears every time for a paused routine and for a run the scheduler would
-refuse (it shows the scheduler's own error instead). For an active routine it appears
-before the first manual run of a given setup, unless the last scheduled run already
-ran with exactly that setup. A paused routine runs once and **stays paused**
-(`POST /api/cron/jobs/{id}/trigger?keep_paused=true`); without that flag Run now
-resumes a paused job, as before.
-
-Every attempt, scheduled or manual, records a digest of the setup it actually ran
-with on its execution record, so the check can say whether a manual run matches the
-last scheduled one. The read-only endpoint is `GET /api/cron/jobs/{id}/run-preview`.
-
 ## Agent-managed scheduling (cron jobs that manage cron jobs)
 
 By default, agents launched *by* the scheduler cannot use the `cronjob_manage` tool —
@@ -833,12 +812,17 @@ A failed delivery stays visible after later runs:
   tick sends nothing, so it keeps the previous send's error. Only a later send
   clears it.
 - **`hermes cron runs` prints each run's delivery outcome**: `delivered`,
-  `NOT delivered`, `delivery pending`, `not delivered: no target`,
-  `nothing sent` (a silent run) or `notice withheld`.
+  `NOT delivered`, `unknown (may have arrived)` (a send cut off mid-way, which
+  is never retried), `delivery pending`, `not delivered: no target`,
+  `nothing sent` (a silent run) or `notice withheld`. When the delivery queue
+  file exists but cannot be read, a failed send shows as
+  `failed or cut off (queue unreadable)` and a warning in the log names the file.
 - **Continuity says when the user never saw the last output.** With
   `continuity=true`, if the previous run's message was refused, had no target,
   or was never confirmed, the injected "previous output" block says so. The
-  next run then doesn't treat it as already reported.
+  next run then doesn't treat it as already reported. When the send was cut off
+  mid-way, the block says the message may already have arrived and that missing
+  confirmation alone is no reason to resend it.
 
 ### Inbox delivery (`inbox`)
 
@@ -1462,18 +1446,6 @@ Times accept `9am`, `9:30pm`, `14:00`, bare 24-hour hours (`at 7`), `noon`, and 
 ```text
 2026-03-15T09:00:00    → One-time at March 15, 2026 9:00 AM
 ```
-
-### When you come back (recurring)
-
-```text
-on return                        → Each time you come back after 30 minutes or more away
-on return after 2h               → Each time you come back after 2 hours or more away
-when I come back after 45m away  → Same thing in other words
-```
-
-A return routine never runs on the clock. It runs when you come back to Hermes Desktop or the Webapp after at least that long without touching it (5 minutes at the least), for example "When I'm back after 8 hours, brief me on what came in overnight". The run's prompt says how long you were away and when you were last active. In Desktop, pick **When I come back** under Frequency.
-
-Presence comes from the Desktop and Webapp windows: on macOS and Windows the computer's own idle clock (working in another app still counts as being there), on Linux and in a browser only input inside the Hermes window. A message sent from a script or the CLI does not count as you coming back. The gateway keeps the time of your last input in `cron/presence.json`, so a gateway restarted while you were away still sees the gap. The away time is measured on the gateway's 60-second tick, so it can read up to a minute long.
 
 ## Repeat behavior
 

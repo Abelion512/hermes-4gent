@@ -14,7 +14,6 @@ export const zhHantBoot = {
       loadingSettings: '正在載入 Hermes 設定',
       loadingSessions: '正在載入最近工作階段',
       retryingRemoteBackend: '正在重新連線遠端 Hermes 後端…',
-      waitingForGateway: attempt => `仍在等待閘道…（第 ${attempt} 次嘗試）`,
       startingDesktopConnection: '正在啟動桌面連線',
       startingHermesDesktop: '正在啟動 Hermes Desktop…'
     },

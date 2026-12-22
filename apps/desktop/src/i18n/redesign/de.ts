@@ -48,7 +48,6 @@ export const deRedesign: RedesignOverlay = {
   boot: {
     steps: {
       connectingGateway: 'Verbindung zum Rechner wird hergestellt',
-      waitingForGateway: attempt => `Warte weiterhin auf den Rechner… (Versuch ${attempt})`,
       loadingSessions: 'Letzte Chats werden geladen'
     },
     errors: {

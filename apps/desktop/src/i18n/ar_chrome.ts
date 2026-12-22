@@ -102,7 +102,7 @@ export const arChrome = {
       'composer.reasoningUp': 'رفع مستوى التفكير',
       'composer.reasoningDown': 'خفض مستوى التفكير',
       'view.toggleSidebar': 'تبديل الشريط الجانبي للجلسات',
-      'view.toggleRightSidebar': 'تبديل متصفح الملفات',
+      'view.toggleRightSidebar': 'تبديل الشريط الأيمن',
       'view.toggleReview': 'تبديل لوحة المراجعة',
       'view.showFiles': 'إظهار متصفح الملفات',
       'view.showBrowser': 'تبديل المتصفح',
@@ -209,7 +209,6 @@ export const arChrome = {
     searchPlaceholder: 'البحث في الجلسات...',
     clearSearch: 'مسح البحث',
     noMatch: query => `لا توجد جلسات تطابق "${query}"`,
-    searchFailed: 'البحث غير متاح حاليًا. حاول مرة أخرى بعد قليل.',
     results: 'النتائج',
     pinned: 'المثبتة',
     resizePinned: 'تغيير حجم المثبتة (انقر نقرًا مزدوجًا لإعادة الضبط)',
@@ -221,7 +220,6 @@ export const arChrome = {
     review: 'المراجعة',
     logs: 'السجلات',
     cronJobs: 'المهام المجدولة',
-    workflows: 'سير العمل',
     groupAriaGrouped: 'الجلسات مجمعة حسب مساحة العمل',
     groupAriaUngrouped: 'الجلسات غير مجمعة',
     showProjects: 'عرض المشاريع',
@@ -647,7 +645,6 @@ export const arChrome = {
     terminalGatewayTooOldBody: 'إصدار Hermes على هذه البوابة قديم جدًا ولا يدعم الطرفيات البعيدة. حدّث Hermes هناك، ثم افتح طرفية جديدة.',
     terminalGatewayUnresolvedBody: 'تعذّر على Desktop تحميل البوابات المحفوظة، لذا لا يمكن فتح هذه الطرفية بعد. ستُفتح بمجرد تحميلها.',
     terminalDisconnectedBody: 'انقطع اتصال الطرفية. اضغط Enter لبدء صدفة جديدة؛ يُحفظ سجل التمرير.',
-    terminalExitedBody: (status: string) => `انتهت الصدفة (${status}). اضغط Enter لبدء صدفة جديدة؛ يُحفظ سجل التمرير.`,
     addToChat: 'إضافة للمحادثة'
   },
   zones: {

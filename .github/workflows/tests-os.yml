@@ -12,7 +12,7 @@ name: OS-specific tests
 # is where those markers actually execute:
 #
 #   macos    → ``-m platforms``    on macos-latest
-#   windows  → ``-m platforms``    on windows-latest and windows-latest-16-core-arm
+#   windows  → ``-m platforms``    on windows-2025 and windows-latest-16-core-arm
 #
 # (tests/conftest.py's ``pytest_collection_modifyitems`` hook skips
 # foreign-OS ``platforms(...)`` markers on each host, so one shared ``-m
@@ -29,14 +29,6 @@ name: OS-specific tests
 on:
   workflow_call:
     inputs:
-      # Linux only: this fork runs Linux. The macOS and Windows legs stay defined so a
-      # reconcile with upstream does not conflict; this switch is what stops them, and
-      # no caller passes it. A job-level `if:` cannot test `matrix` (GitHub rejects the
-      # named-value), so the gate is an input the callers simply never set.
-      non_linux_lanes:
-        description: Run the macOS and Windows legs. Off by default; this fork is Linux only.
-        type: boolean
-        default: false
       commit:
         description: Commit to test and build. Empty keeps the triggering commit.
         type: string
@@ -93,12 +85,6 @@ jobs:
   os-tests:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
-    # Linux only. The matrix keeps upstream's macOS and Windows entries on purpose: a
-    # reconcile with upstream would otherwise fight over them every time. The
-    # `non_linux_lanes` input switch (default false, passed by no caller) is what
-    # keeps those legs from starting - a skipped job takes no runner and holds no
-    # queue slot. tests/ci/test_linux_only_lanes.py fails if this gate disappears.
-    if: ${{ inputs.non_linux_lanes }}
     timeout-minutes: ${{ matrix.timeout || 30 }}
     strategy:
       fail-fast: false
@@ -119,7 +105,7 @@ jobs:
           # CPU-count parallelism already starves cold child startup before the
           # fixture's idle deadline.
           - name: Windows-only tests
-            runner: windows-latest
+            runner: windows-2025
             marker: windows
             workers: '16'
     steps:
@@ -167,7 +153,7 @@ jobs:
           rm -rf "$seed"
 
       - name: Checkout code
-        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+        uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ inputs.commit }}
 
@@ -377,15 +363,12 @@ jobs:
     # Separated from os-tests so pull requests outside ARM64 paths skip it while
     # push, dispatch, and release runs still execute it.
     name: Windows-only tests (arm64)
-    # Linux only: the job stays so a reconcile with upstream does not conflict, and
-    # the `non_linux_lanes` switch (never passed by any caller) is what stops it.
-    # tests/ci/test_linux_only_lanes.py fails if that gate disappears.
-    if: ${{ inputs.non_linux_lanes && inputs.windows_arm64 }}
+    if: inputs.windows_arm64
     runs-on: windows-latest-16-core-arm
     timeout-minutes: 60
     steps:
       - name: Checkout code
-        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+        uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ inputs.commit }}
 
@@ -467,10 +450,7 @@ jobs:
     # interpreter selection, non-ASCII profile paths and tool ACLs, partial-clone fetch and
     # venv holders. Its own workflow so wine2e-install/** pushes can run it alone.
     name: Windows install + update E2E
-    # Linux only: the job stays so a reconcile with upstream does not conflict, and
-    # the `non_linux_lanes` switch (never passed by any caller) is what stops it.
-    # tests/ci/test_linux_only_lanes.py fails if that gate disappears.
-    if: ${{ inputs.non_linux_lanes && inputs.e2e_upgrade }}
+    if: inputs.e2e_upgrade
     uses: ./.github/workflows/windows-install-update-e2e.yml
     with:
       commit: ${{ inputs.commit }}
@@ -490,18 +470,15 @@ jobs:
     # Windows race that passes on retry is still a race. Tracked Windows bugs are strict
     # xfails (per-file KNOWN tables), so a fix turns this job red until the entry goes.
     name: Windows E2E (real processes)
-    # Linux only: the job stays so a reconcile with upstream does not conflict, and
-    # the `non_linux_lanes` switch (never passed by any caller) is what stops it.
-    # tests/ci/test_linux_only_lanes.py fails if that gate disappears.
-    if: ${{ inputs.non_linux_lanes && inputs.e2e }}
+    if: inputs.e2e
     # Seven files, six at a time, each spawning process trees; on the 4-vCPU image the
     # suite step took 153-171 s (job 4.7-5.6 min), on 32 cores 124 s (job 3.1 min). 8 cores
     # measured as fast as 32 (job 3.4 vs 3.45 min).
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 25
     steps:
       - name: Checkout code
-        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+        uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ inputs.commit }}
 
@@ -532,7 +509,7 @@ jobs:
         # or a detached grandchild some test's cleanup missed, leaves an interpreter behind
         # (Windows never re-parents, so nothing reaps it). The runner itself runs no
         # python.exe / hermes.exe once the suite is done.
-        if: always() && runner.os == 'Windows'
+        if: always()
         shell: pwsh
         run: |
           $names = 'python.exe', 'pythonw.exe', 'hermes.exe'

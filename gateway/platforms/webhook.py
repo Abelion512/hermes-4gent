@@ -49,9 +49,7 @@ from gateway.platforms import webhook_replay
 from gateway.platforms.webhook_batch import (
     CronEventBatcher, handle_batch_control, queue_cron_event, run_cron_batch, validate_batch_config)
 from gateway.platforms.webhook_coalesce import WebhookCoalescer, validate_coalesce_config
-from gateway.platforms.webhook_filters import (
-    DEFAULT_SCRIPT_TIMEOUT_SECONDS, WebhookRouteProcessor, parse_route_branches,
-)
+from gateway.platforms.webhook_filters import DEFAULT_SCRIPT_TIMEOUT_SECONDS, WebhookRouteProcessor
 from gateway.platforms.webhook_mcp_events import (
     handle_mcp_event_control, mcp_event_delivery_id, render_mcp_event_prompt)
 from gateway.response_filters import is_autonomous_silence_response
@@ -277,8 +275,6 @@ class WebhookAdapter(BasePlatformAdapter):
         # Durable admission reloads routes under the target profile, and an embedding host may
         # mirror a served profile into HERMES_HOME; the store belongs to the launch listener.
         self._subscriptions_path = get_routing_process_hermes_home() / _DYNAMIC_ROUTES_FILENAME
-        self._branches = {name: parse_route_branches(name, route) for name, route in self._static_routes.items()
-                          if isinstance(route, dict) and "branches" in route}
         self._dynamic_routes: dict[str, dict] = {}
         self._dynamic_routes_stat: Optional[tuple] = None
         self._routes: dict[str, dict] = dict(self._static_routes)
@@ -338,14 +334,6 @@ class WebhookAdapter(BasePlatformAdapter):
                 raise ValueError(f"[webhook] Route '{name}' sets both deliver_only and cron_job. They are mutually "
                                  f"exclusive: deliver_only pushes the rendered template as a message, cron_job fires "
                                  f"an existing cron job (which handles its own delivery).")
-        if "workflow" in route:
-            from hermes_cli.workflows.graph import identifier
-
-            identifier(route["workflow"])
-            if secret == _INSECURE_NO_AUTH or route.get("signature") not in ("generic", "github", "linear"):
-                raise ValueError(f"[webhook] Workflow route '{name}' requires a pinned signing scheme and secret")
-            if {"cron_job", "deliver_only", "coalesce", "branches", "mcp_event"} & route.keys():
-                raise ValueError(f"[webhook] Workflow route '{name}' sets a conflicting dispatch mode")
         validate_coalesce_config(name, route)
         validate_batch_config(name, route)
 
@@ -541,9 +529,6 @@ class WebhookAdapter(BasePlatformAdapter):
     def _dynamic_route_allowed(self, name: str, route: dict) -> bool:
         """Reject dynamic routes whose effective secret is missing, blank, or not a string
         (_is_usable_secret); INSECURE_NO_AUTH is loopback-only."""
-        if "branches" in route or "workflow" in route:
-            logger.warning("[webhook] Dynamic route '%s' skipped: branches and workflows require a static route", name)
-            return False
         effective_secret = route.get("secret", self._global_secret)
         if not _is_usable_secret(effective_secret):
             logger.warning("[webhook] Dynamic route '%s' skipped: 'secret' is missing, blank, or not a string. "
@@ -798,7 +783,7 @@ class WebhookAdapter(BasePlatformAdapter):
         return route_name, route_config, profile, None
 
     @staticmethod
-    def _apply_skills(prompt: str, skills: list | tuple[str, ...]) -> str:
+    def _apply_skills(prompt: str, skills: list) -> str:
         """Inject the first matching skill via build_skill_invocation_message() directly — /skill-name slash
         commands would be intercepted by the command parser."""
         try:
@@ -816,45 +801,13 @@ class WebhookAdapter(BasePlatformAdapter):
             logger.warning("[webhook] Skill loading failed: %s", e)
         return prompt
 
-    async def _prepare_content(self, route_name: str, route_config: dict, profile: Optional[str],
-                               payload: dict, event_type: str, headers: Any) -> tuple[dict, str, Optional[str]]:
-        """Transform and select work in the profile that authenticated this route."""
-        branches = self._branches.get(route_name)
-        with self._profile_scope(profile):
-            if script := route_config.get("script"):
-                keep, transformed = await asyncio.to_thread(self._route_processor.run_route_script, script, payload)
-                if not keep:
-                    logger.info("[webhook] script ignored event=%s route=%s", event_type, route_name)
-                    return payload, "", "script"
-                # For a branch predicate an empty transform is still replacement data.
-                if transformed or ((branches or route_config.get("workflow")) and transformed is not None):
-                    payload = transformed
-            if route_config.get("workflow"):
-                return payload, "", None
-            if branches:
-                branch = self._route_processor.select_branch(branches, payload, event_type, headers)
-                if branch is None or branch.prompt is None:
-                    return payload, "", "branch"
-                template = branch.prompt
-                skills = branch.skills if branch.skills is not None else route_config.get("skills", [])
-            else:
-                template, skills = route_config.get("prompt", ""), route_config.get("skills", [])
-            prompt = (render_mcp_event_prompt(self, route_config, payload, event_type, route_name)
-                      or self._render_prompt(template, payload, event_type, route_name))
-            # A cron job loads its own skills. The rendered webhook prompt is only per-run context.
-            if skills and not route_config.get("cron_job"):
-                prompt = self._apply_skills(prompt, skills)
-            return payload, prompt, None
-
     async def _handle_webhook(self, request: web.Request) -> web.Response:
         """POST /webhooks/{route_name} — receive and process a webhook event."""
-        assert web is not None  # aiohttp is imported by the time a request reaches the adapter
         route_name, route_config, profile, error_response = self._resolve_route(request)
         if error_response is None:
             raw_body, family, error_response = await self._read_authenticated_body(request, route_name, route_config)
         if error_response is not None:
             return error_response
-        assert route_config is not None  # a route that failed to resolve returned error_response above
         headers = request.headers
         delivery_id = _delivery_id(family, headers, raw_body)
         # A parked profile is retried, before any delivery id is recorded. The check resolves
@@ -871,13 +824,10 @@ class WebhookAdapter(BasePlatformAdapter):
         payload = self._parse_body(raw_body)
         if payload is _UNPARSEABLE:
             return _json_error("Cannot parse body", 400)
-        if not isinstance(payload, dict):
-            return _json_error("Webhook body must be an object", 400)
-        assert isinstance(payload, dict)  # narrowed for the type checker: the body is an object here on
         mcp_control = await handle_mcp_event_control(self, route_name, route_config, payload, profile)
         if mcp_control is not None:
             return mcp_control
-        mcp_delivery_id = mcp_event_delivery_id(route_config, payload)
+        mcp_delivery_id = mcp_event_delivery_id(route_config, payload)  # ty: ignore[invalid-argument-type]
         # An MCP event's own id was its key on earlier builds too: no pre-upgrade lookup for it.
         pre_upgrade_id = None if mcp_delivery_id else _pre_upgrade_delivery_id(family, headers)
         delivery_id = mcp_delivery_id or delivery_id
@@ -891,29 +841,38 @@ class WebhookAdapter(BasePlatformAdapter):
         if not self._route_processor.route_filters_match(route_config, payload, event_type, request.headers):
             logger.info("[webhook] filtered event=%s route=%s", event_type, route_name)
             return web.json_response({"status": "ignored", "reason": "filter", "route": route_name})
+        # Script, prompt render and skill lookup read the profile's home (skills/, config); the runner
+        # only enters the routed profile's scope later around handle_message, so enter it here.
+        # See #67277.
+        with self._profile_scope(profile):
+            script = route_config.get("script")
+            if script:
+                # Shells out (up to its timeout) — worker thread so the loop isn't blocked; to_thread
+                # copies contextvars so the profile scope follows.
+                keep, transformed_payload = await asyncio.to_thread(
+                    self._route_processor.run_route_script, script, payload)
+                if not keep:
+                    logger.info("[webhook] script ignored event=%s route=%s", event_type, route_name)
+                    return web.json_response({"status": "ignored", "reason": "script", "route": route_name})
+                payload = transformed_payload or payload
+            prompt = (render_mcp_event_prompt(self, route_config, payload, event_type, route_name)
+                      or self._render_prompt(route_config.get("prompt", ""), payload, event_type, route_name))
+            # cron_job routes: the job's own skills apply; the rendered prompt is only per-run context.
+            if (skills := route_config.get("skills", [])) and not route_config.get("cron_job"):
+                prompt = self._apply_skills(prompt, skills)
+            receipt_home = get_hermes_home()  # the routed profile's home keeps its replay receipts
         now = time.time()  # idempotency: skip duplicate deliveries (webhook retries)
         delivery_identity = _WebhookDeliveryIdentity.from_parts(profile, route_name, delivery_id)
         coalesce = route_config.get("coalesce")
         # deliver_only, cron_job and coalesced events act before (or without) a durable admission, so
         # the ledger cannot dedupe a provider retry or a replayed signed delivery; the route-scoped
-        # guard (in memory, plus a receipt persisted before the effect so a restart cannot re-arm it)
-        # is their replay defence. It has to run BEFORE the route script: that script is operator
-        # code with side effects, and a replayed delivery must not execute it a second time.
+        # guard (in memory, plus a receipt persisted before the effect so a restart
+        # cannot re-arm it) is their replay defence.
         non_durable = bool(route_config.get("deliver_only") or route_config.get("cron_job")
                            or isinstance(coalesce, dict))
-        if non_durable:
-            with self._profile_scope(profile):
-                receipt_home = get_hermes_home()  # the routed profile's home keeps its replay receipts
-            if refused := await self._claim_non_durable_delivery(delivery_identity, receipt_home, now):
-                return refused
-        payload, prompt, ignored = await self._prepare_content(route_name, route_config, profile,
-                                                               payload, event_type, headers)
-        if ignored:
-            return web.json_response({"status": "ignored", "reason": ignored, "route": route_name})
-        if workflow := route_config.get("workflow"):
-            with self._profile_scope(profile):
-                return await self._dispatch_workflow(workflow, route_name, payload, raw_body, headers)
-        if route_config.get("cron_job"):
+        if non_durable and (refused := await self._claim_non_durable_delivery(delivery_identity, receipt_home, now)):
+            return refused
+        if route_config is not None and route_config.get("cron_job"):
             if isinstance(route_config.get("batch"), dict):
                 return await queue_cron_event(self, route_config, route_name, event_type, delivery_id, profile, prompt)
             return self._handle_cron_trigger(prompt, route_config, route_name, event_type, delivery_id, profile)
@@ -930,33 +889,6 @@ class WebhookAdapter(BasePlatformAdapter):
         if non_durable and resp.status == 503:
             await self._release_deliveries(profile, route_name, (delivery_id,))
         return resp
-
-    async def _dispatch_workflow(self, workflow, route, payload, raw_body, headers):
-        """Admit an authenticated and filtered event into the routed profile's workflow store.
-
-        Acknowledge only after the store commits the run or identifies a duplicate.
-        """
-        assert web is not None  # aiohttp is imported by the time a request reaches the adapter
-        from hermes_cli.workflows.runner import start
-        from hermes_constants import get_hermes_home
-
-        # Standard Webhooks authenticates the ID. Body-only signatures and generic V2
-        # cannot authenticate a caller-supplied delivery ID, so dedupe those by body.
-        signed_id = (headers.get("svix-id") or headers.get("webhook-id")) if (
-            headers.get("svix-signature") or headers.get("webhook-signature")) else None
-        delivery = "id:" + signed_id if signed_id else "body:" + hashlib.sha256(raw_body).hexdigest()
-        try:
-            run, created = await asyncio.to_thread(start, get_hermes_home(), workflow, payload,
-                                                   f"webhook:{route}", delivery)
-        except KeyError:
-            return _json_error("Workflow not found", 404)
-        except ValueError:
-            return _json_error("Invalid workflow payload", 400)
-        except Exception:
-            logger.exception("[webhook] Could not admit workflow %s", workflow)
-            return _json_error("Admission unavailable; retry this delivery", 503)
-        return web.json_response({"run_id": run["id"], "status": "accepted" if created else "duplicate"},
-                                 status=202 if created else 200)
 
     async def _dispatch_agent_run(self, request, route_config: dict, route_name: str, profile, payload: Any, prompt: str,
                             event_type: str, delivery_id: str, now: float,

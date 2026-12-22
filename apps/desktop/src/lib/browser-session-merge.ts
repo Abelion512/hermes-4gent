@@ -792,7 +792,7 @@ export async function fetchMergedBrowserSessions<T>(
   bootstrapFor: (connectionId: string) => BrowserBootstrap,
   options?: { pinnedConnectionId?: null | string }
 ): Promise<T> {
-  const parsed = new URL(request.path, 'http://webapp.local') // NOSONAR -- dummy base for parsing only; only pathname+search are returned
+  const parsed = new URL(request.path, 'http://webapp.local')
   const timeoutMs = Math.min(request.timeoutMs ?? RELAYED_SESSION_LIST_TIMEOUT_MS, RELAYED_SESSION_LIST_TIMEOUT_MS)
 
   // A relayed secondary pop-out is pinned to one saved gateway (HADESK-151):

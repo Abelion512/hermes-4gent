@@ -339,16 +339,6 @@ describe('PluginsTab', () => {
     expect(screen.getByRole('switch', { name: 'Agent: Media Studio' }).getAttribute('aria-checked')).toBe('false')
   })
 
-  it('shows the exported id and the folder controlling a mismatched plugin', () => {
-    $pluginRecords.set({
-      accent: { id: 'accent', folder: 'accent-picker', name: 'Accent Picker', kind: 'disk', status: 'loaded' }
-    })
-    renderPlugins({ profile: null })
-    expect(
-      screen.getByText('Exports id "accent" from folder "accent-picker"; its on/off choice follows the folder.')
-    ).toBeTruthy()
-  })
-
   it('offers "Install here" for a desktop half whose agent half is not in the selected profile', async () => {
     $pluginRecords.set({
       media: {
@@ -1090,7 +1080,7 @@ describe('PluginsTab catalog UX', () => {
         agentPage()
       })
 
-      expect(window.document.querySelector('[data-capability-skeleton]')).not.toBeNull()
+      expect(document.querySelector('[data-capability-skeleton]')).not.toBeNull()
       expect(screen.queryByText(TRANSLATIONS.en.catalog.noResults)).toBeNull()
       expect(screen.queryByText(TRANSLATIONS.en.skills.plugins.emptyAll)).toBeNull()
     })
@@ -1103,11 +1093,11 @@ describe('PluginsTab catalog UX', () => {
       await act(async () => {
         agentPage()
       })
-      expect(window.document.querySelector('[data-capability-skeleton]')).not.toBeNull()
+      expect(document.querySelector('[data-capability-skeleton]')).not.toBeNull()
 
       act(() => $agentPluginsStatus.set('error'))
 
-      expect(window.document.querySelector('[data-capability-skeleton]')).toBeNull()
+      expect(document.querySelector('[data-capability-skeleton]')).toBeNull()
     })
 
     it('splits the app’s desktop plugins into Runs in the app, beside the agent’s own plugins', async () => {
@@ -1579,12 +1569,12 @@ describe('PluginsTab on the redesigned page', () => {
     })
 
     expect(screen.getAllByRole('article').length).toBeGreaterThan(0)
-    expect(window.document.querySelector('[data-catalog-list]')).toBeNull()
+    expect(document.querySelector('[data-catalog-list]')).toBeNull()
     expect(screen.queryByRole('button', { name: 'List view' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Card view' })).toBeNull()
 
     // Row 1 carries the tabs only; its controls slot stays empty.
-    const stickyRow = window.document.querySelector<HTMLElement>('[data-slot="page-sticky-row"]')!
+    const stickyRow = document.querySelector<HTMLElement>('[data-slot="page-sticky-row"]')!
     expect(stickyRow.querySelector('.portal-page-sticky-controls')?.textContent).toBe('')
     // The stored classic preference is untouched.
     expect($catalogCardView.get()).toBe(false)

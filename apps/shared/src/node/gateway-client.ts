@@ -60,10 +60,6 @@ export interface GatewayClientOptions {
   attachUrl?: () => null | string
   /** A socket every event frame is mirrored to (Ink: `HERMES_TUI_SIDECAR_URL`). */
   sidecarUrl?: () => null | string
-  /** Subprotocols for the `attachUrl` / `sidecarUrl` dials, offered as the handshake header. The
-   *  dashboard hands its PTY child a credential-free URL plus `HERMES_TUI_GATEWAY_AUTH`, so the
-   *  credential never rides a URL (proxy logs, crash dumps, process listings all copy those). */
-  authProtocols?: () => null | string[]
   /** How long a dial may take to reach `gateway.ready` before `gateway.start_timeout` (default 15 s). */
   startupTimeoutMs?: number
   /** Default per-request deadline (default 120 s). */
@@ -484,7 +480,7 @@ export class GatewayClient extends EventEmitter {
     }
 
     try {
-      const ws = new WebSocketCtor(this.sidecarUrl, this.options.authProtocols?.() ?? undefined)
+      const ws = new WebSocketCtor(this.sidecarUrl)
 
       this.sidecarWs = ws
       ws.addEventListener('close', () => {
@@ -792,7 +788,7 @@ export class GatewayClient extends EventEmitter {
       this.isCanonical = false
       this.creationContract = undefined
       this.runtimeCapabilities = []
-      this.startAttachedGateway(attachUrl, this.options.authProtocols?.() ?? undefined)
+      this.startAttachedGateway(attachUrl)
 
       return
     }

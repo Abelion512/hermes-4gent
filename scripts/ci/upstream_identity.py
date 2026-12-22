@@ -176,6 +176,8 @@ class Associations:
         self.upstream = upstream
         self.seen: dict[str, str] = {}
         self.notes: list[str] = []
+        # Logins whose association could not be read: an unread field is not a verdict.
+        self.unreadable: set[str] = set()
 
     def __call__(self, login: str) -> str:
         login = (login or "").strip().lower()
@@ -189,6 +191,7 @@ class Associations:
             found = self.fetch(f"/search/issues?{query}")
         except (urllib.error.URLError, ValueError, OSError) as failure:  # a note, never a verdict
             self.notes.append(f"the association of {login} could not be read: {failure}")
+            self.unreadable.add(login)
             found = None
         items = (found or {}).get("items") or [] if isinstance(found, dict) else []
         value = str(items[0].get("author_association") or "") if items else ""
@@ -202,6 +205,8 @@ def decide(commits: list[dict], ctx: dict, fork_branch: str, upstream_url: str, 
     branches = branch_candidates(fork_branch, upstream_branch_names(upstream_url))
     contained = contained_shas(upstream_url, branches, workdir)
     violations: list[dict] = []
+    unverifiable: list[dict] = []
+    unreadable = getattr(association, "unreadable", set())
     upstream_own: list[dict] = []
     for commit in commits:
         sha = commit["sha"]
@@ -229,6 +234,12 @@ def decide(commits: list[dict], ctx: dict, fork_branch: str, upstream_url: str, 
             upstream_own.append({"sha": sha, "rank": rank, "association": assoc})
         elif sha in contained:
             upstream_own.append({"sha": sha, "rank": "contributor", "association": assoc})
+        elif login and login in unreadable:
+            # The association read failed, so this identity cannot be judged either way.
+            unverifiable.append({"sha": sha, "field": "author", "name": author.get("name", ""),
+                                 "email": author.get("email", ""),
+                                 "reason": f"the association of {login} could not be read"})
+            continue
         else:
             violations.append({"sha": sha, "field": "author", "name": author.get("name", ""),
                                "email": author.get("email", ""),
@@ -242,14 +253,25 @@ def decide(commits: list[dict], ctx: dict, fork_branch: str, upstream_url: str, 
         committer_login = (((commit.get("committer") or {}).get("login") or "").strip().lower()
                            or login_of(committer.get("email", "")))
         committer_assoc = association(committer_login) if (association is not None and committer_login) else ""
+        if sha in contained:
+            # Upstream's own refs hold this exact commit, so upstream recorded its committer: a
+            # committer rewritten here would be a different SHA. Judging the field would accuse
+            # upstream of its own commit.
+            upstream_own.append({"sha": sha, "rank": "contained", "association": committer_assoc})
+            continue
         if rank_of(committer, committer_assoc, ctx) == "":
-            violations.append({"sha": sha, "field": "committer", "name": committer.get("name", ""),
-                               "email": committer.get("email", ""),
-                               "reason": "not one of the four allowed accounts, and not upstream's own"})
+            if committer_login and committer_login in unreadable:
+                unverifiable.append({"sha": sha, "field": "committer", "name": committer.get("name", ""),
+                                     "email": committer.get("email", ""),
+                                     "reason": f"the association of {committer_login} could not be read"})
+            else:
+                violations.append({"sha": sha, "field": "committer", "name": committer.get("name", ""),
+                                   "email": committer.get("email", ""),
+                                   "reason": "not one of the four allowed accounts, and not upstream's own"})
     notes = list(getattr(association, "notes", []) or [])
     notes += list(getattr(finder, "notes", []) or [])
     return {"branches": branches, "contained": len(contained), "violations": violations,
-            "upstream_own": upstream_own, "notes": notes}
+            "unverifiable": unverifiable, "upstream_own": upstream_own, "notes": notes}
 
 
 def load_ranks(path: Path) -> dict:
@@ -311,6 +333,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::notice::{note}", file=sys.stderr)
     for item in verdict["violations"]:
         print("\t".join([item["sha"], item["field"], item["name"], item["email"], item["reason"]]))
+    if verdict.get("unverifiable"):
+        # The API could not be read for these identities. Say so and let the workflow ask for a
+        # re-run: a gate that cannot see must not accuse.
+        for item in verdict["unverifiable"]:
+            print(f"::warning::{item['sha'][:12]} {item['field']}: {item['reason']}", file=sys.stderr)
+        print(f"::error::could not verify {len(verdict['unverifiable'])} identity field(s): the GitHub API "
+              "could not be read (rate limit or server error). Re-run the job.", file=sys.stderr)
+        # Leave no verdict behind: the workflow reads an empty verdict as "could not decide" and asks
+        # for a re-run, while a verdict with no violations would read as a pass.
+        Path(args.out).unlink(missing_ok=True)
+        return 2
     print(f"upstream refs read: {', '.join(verdict['branches']) or 'main only'}; "
           f"{len(verdict['upstream_own'])} commit(s) are upstream's own", file=sys.stderr)
     return 1 if verdict["violations"] else 0

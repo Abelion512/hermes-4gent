@@ -33,24 +33,6 @@ export default defineConfig(
         }
       },
       {
-        // First-party bundled adapter (defaultEnabled: false) that supplies the
-        // WorkflowHost implementation to the shared workflows editor; its plugin
-        // entry must live under src/plugins/workflows/ for the glob loader
-        // (src/contrib/plugins.ts), and the shared editor + desktop UI endpoints
-        // it adapts (@hermes/shared/workflows/*, @/components/ui/*, hermesApi) are
-        // exactly what it wires together. All other plugins remain fenced.
-        files: ['src/plugins/workflows/**/*.{ts,tsx}'],
-        rules: { 'no-restricted-imports': 'off' }
-      },
-      {
-        // The aero plugin entry is still the thing that registers the transcript directives, and
-        // the OpenUI renderer it registers is core UI now (src/openui), not plugin code. The fence
-        // stays for the rest of the plugin; this entry keeps its imports until the registration
-        // itself moves to core, at which point this exemption goes with it.
-        files: ['src/plugins/aero/plugin.ts'],
-        rules: { 'no-restricted-imports': 'off' }
-      },
-      {
         // Redesign-only markup (mixed files with a classic branch are not judged yet).
         files: [
           'src/app/redesign/**/*.tsx',

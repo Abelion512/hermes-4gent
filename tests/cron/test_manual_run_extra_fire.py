@@ -18,7 +18,6 @@ from cron.jobs import (
     heartbeat_fire_claim,
     load_jobs,
     mark_job_run,
-    pause_job,
     save_jobs,
     trigger_job,
 )
@@ -141,28 +140,6 @@ def test_crash_mid_manual_run_leaves_the_scheduled_oneshot_due(clock):
     clock["now"] += timedelta(minutes=30, seconds=5)
     assert [d["id"] for d in get_due_jobs()] == [job["id"]]
     assert get_job(job["id"])["repeat"]["completed"] == 0
-
-
-def test_keep_paused_run_is_extra_even_when_its_slot_is_overdue(clock):
-    """Run once on a paused job leaves it paused and spends nothing, even when the stored
-    occurrence has already passed (no future slot for extra_fire to preserve)."""
-    job = create_job("remind me", "in 30m", name="reminder")
-    pause_job(job["id"])
-    clock["now"] += timedelta(minutes=31)
-
-    _fire(job["id"], force=True, keep_paused=True)
-
-    after = get_job(job["id"])
-    assert (after["state"], after["enabled"]) == ("paused", False)
-    assert after["repeat"] == {"times": 1, "completed": 0}
-
-    digest = create_job("digest", "every 60m", name="digest", repeat=2)
-    pause_job(digest["id"])
-    clock["now"] += timedelta(minutes=61)
-
-    _fire(digest["id"], force=True, keep_paused=True)
-
-    assert get_job(digest["id"])["repeat"] == {"times": 2, "completed": 0}
 
 
 def test_run_at_or_after_the_due_slot_is_the_scheduled_fire(clock):

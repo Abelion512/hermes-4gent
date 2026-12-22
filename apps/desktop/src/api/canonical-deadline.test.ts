@@ -152,36 +152,3 @@ test('a zero timeout is no deadline on the canonical socket: the request is sent
     client.close()
   }
 })
-
-test('connect forwards the per-call timeoutMs to the transport dial budget', async () => {
-  // A socket that never opens: the dial can only fail by exhausting its budget, so the budget
-  // named in the failure is the one the transport actually used. HermesGateway hardcodes its
-  // socketFactory, so the stuck socket arrives via the global WebSocket that factory constructs;
-  // the base dial timer itself runs for real. The instance default is 15 s — the per-call 20 ms
-  // must win when the subclass forwards it (the boot path relies on this).
-  class StuckSocket extends EventTarget {
-    static readonly OPEN = 1
-
-    readyState = 0
-
-    send(): void {}
-
-    close(): void {
-      this.readyState = 3
-    }
-  }
-
-  vi.stubGlobal('WebSocket', StuckSocket)
-  const client = new HermesGateway()
-  const started = Date.now()
-
-  try {
-    await expect(
-      client.connect('ws://localhost/api/ws?native_dial=fixture&ticket=fixture', { timeoutMs: 20 })
-    ).rejects.toThrow('20 ms')
-    expect(Date.now() - started).toBeLessThan(1_000)
-  } finally {
-    client.close()
-    vi.unstubAllGlobals()
-  }
-})

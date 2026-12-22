@@ -1,6 +1,6 @@
 # tools/ — model tools
 
-Applies on top of the root `AGENTS.md`: settle the **Footprint Ladder** (`CONTRIBUTING.md` § Contribution rubric) before adding anything here.
+Applies on top of the root `AGENTS.md`: settle the **Footprint Ladder** before adding anything here.
 Most capabilities should NOT be core tools. Long-form: `apps/docs/content/en/developer-guide/adding-tools.md`,
 `tools-runtime.md`.
 

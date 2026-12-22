@@ -19,10 +19,6 @@ run-name: ${{ startsWith(inputs.tag, 'canary.') && 'Canary' || startsWith(inputs
 on:
   workflow_dispatch:
     inputs:
-      non_linux_lanes:
-        description: Run the Windows and macOS jobs. Off by default; this fork is Linux only.
-        type: boolean
-        default: false
       tag:
         description: Exact annotated claim tag (rc.N-vX.Y.Z), or a canary tag (canary.<stamp>-vX.Y.Z). Admission resolves it to the commit under test
         required: true
@@ -111,7 +107,7 @@ jobs:
       win32-bundle-receipt-url: ${{ steps.admit.outputs.win32-bundle-receipt-url }}
       win32-bundle-receipt-sha256: ${{ steps.admit.outputs.win32-bundle-receipt-sha256 }}
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -193,7 +189,7 @@ jobs:
 
   windows-live:
     needs: admit
-    if: fromJSON(needs.admit.outputs.jobs)['windows-live'] && inputs.non_linux_lanes
+    if: fromJSON(needs.admit.outputs.jobs)['windows-live']
     uses: ./.github/workflows/windows-venv-e2e.yml
     with:
       commit: ${{ needs.admit.outputs.test-commit || needs.admit.outputs.commit }}
@@ -230,7 +226,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -249,7 +245,7 @@ jobs:
     if: >-
       !cancelled() && needs.admit.result == 'success'
       && (needs.archive-inputs.result == 'success' || contains(fromJSON(needs.admit.outputs.reused), 'archive-inputs'))
-      && fromJSON(needs.admit.outputs.jobs)['candidates-darwin-arm64'] && inputs.non_linux_lanes
+      && fromJSON(needs.admit.outputs.jobs)['candidates-darwin-arm64']
     permissions:
       contents: write
       actions: read
@@ -275,7 +271,7 @@ jobs:
     if: >-
       !cancelled() && needs.admit.result == 'success'
       && (needs.archive-inputs.result == 'success' || contains(fromJSON(needs.admit.outputs.reused), 'archive-inputs'))
-      && fromJSON(needs.admit.outputs.jobs)['candidates-win32-arm64'] && inputs.non_linux_lanes
+      && fromJSON(needs.admit.outputs.jobs)['candidates-win32-arm64']
     permissions:
       contents: write
       actions: read
@@ -303,7 +299,7 @@ jobs:
     if: >-
       !cancelled() && needs.admit.result == 'success'
       && (needs.archive-inputs.result == 'success' || contains(fromJSON(needs.admit.outputs.reused), 'archive-inputs'))
-      && fromJSON(needs.admit.outputs.jobs)['candidates-win32-x64'] && inputs.non_linux_lanes
+      && fromJSON(needs.admit.outputs.jobs)['candidates-win32-x64']
     permissions:
       contents: write
       actions: read
@@ -331,7 +327,7 @@ jobs:
     if: >-
       !cancelled() && needs.admit.result == 'success' && fromJSON(needs.admit.outputs.jobs)['candidates-win32-bundle']
       && (needs.candidates-win32-arm64.result == 'success' || contains(fromJSON(needs.admit.outputs.reused), 'candidates-win32-arm64'))
-      && (needs.candidates-win32-x64.result == 'success' || contains(fromJSON(needs.admit.outputs.reused), 'candidates-win32-x64')) && inputs.non_linux_lanes
+      && (needs.candidates-win32-x64.result == 'success' || contains(fromJSON(needs.admit.outputs.reused), 'candidates-win32-x64'))
     permissions:
       contents: write
       actions: read
@@ -383,7 +379,7 @@ jobs:
     if: >-
       !cancelled() && needs.admit.result == 'success'
       && fromJSON(needs.admit.outputs.jobs)['smoke-darwin-arm64']
-      && (needs.candidates-darwin-arm64.result == 'success' || contains(fromJSON(needs.admit.outputs.reused), 'candidates-darwin-arm64')) && inputs.non_linux_lanes
+      && (needs.candidates-darwin-arm64.result == 'success' || contains(fromJSON(needs.admit.outputs.reused), 'candidates-darwin-arm64'))
     permissions:
       contents: read
     strategy:
@@ -414,7 +410,7 @@ jobs:
     if: >-
       !cancelled() && needs.admit.result == 'success'
       && fromJSON(needs.admit.outputs.jobs)['smoke-win32-x64']
-      && (needs.candidates-win32-x64.result == 'success' || contains(fromJSON(needs.admit.outputs.reused), 'candidates-win32-x64')) && inputs.non_linux_lanes
+      && (needs.candidates-win32-x64.result == 'success' || contains(fromJSON(needs.admit.outputs.reused), 'candidates-win32-x64'))
     permissions:
       contents: read
     uses: ./.github/workflows/desktop-bundle-smoke.yml
@@ -442,7 +438,7 @@ jobs:
     if: >-
       !cancelled() && needs.admit.result == 'success'
       && fromJSON(needs.admit.outputs.jobs)['smoke-win32-arm64']
-      && (needs.candidates-win32-arm64.result == 'success' || contains(fromJSON(needs.admit.outputs.reused), 'candidates-win32-arm64')) && inputs.non_linux_lanes
+      && (needs.candidates-win32-arm64.result == 'success' || contains(fromJSON(needs.admit.outputs.reused), 'candidates-win32-arm64'))
     permissions:
       contents: read
     uses: ./.github/workflows/desktop-bundle-smoke.yml
@@ -521,7 +517,7 @@ jobs:
       macos: ${{ steps.plan.outputs.macos }}
       baseline: ${{ steps.plan.outputs.baseline }}
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -559,7 +555,7 @@ jobs:
       macos: ${{ steps.plan.outputs.macos }}
       baseline: ${{ steps.plan.outputs.baseline }}
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -609,7 +605,7 @@ jobs:
       CLOUDFLARE_R2_BUCKET: ${{ vars.CLOUDFLARE_R2_BUCKET }}
       CLOUDFLARE_R2_PUBLIC_URL: ${{ vars.CLOUDFLARE_R2_PUBLIC_URL }}
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -635,7 +631,7 @@ jobs:
       windows: ${{ steps.plan.outputs.windows }}
       baseline: ${{ steps.plan.outputs.baseline }}
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -660,7 +656,7 @@ jobs:
     needs: [admit, windows-baseline]
     # Without a published stable baseline there is no OLD package to upgrade from, and an OLD
     # without the package-update drain (#168133) cannot update in-app (not-applicable).
-    if: fromJSON(needs.admit.outputs.jobs)['windows-packaged'] && !contains(fromJSON('["none", "not-applicable"]'), needs.windows-baseline.outputs.baseline) && inputs.non_linux_lanes
+    if: fromJSON(needs.admit.outputs.jobs)['windows-packaged'] && !contains(fromJSON('["none", "not-applicable"]'), needs.windows-baseline.outputs.baseline)
     permissions:
       contents: read
       actions: read
@@ -728,7 +724,7 @@ jobs:
     # implicit success() would inherit and skip this test with.
     if: >-
       !cancelled() && needs.admit.result == 'success' && needs.transitions-darwin-arm64.result == 'success'
-      && fromJSON(needs.admit.outputs.jobs)['macos-packaged-arm64'] && needs.transitions-darwin-arm64.outputs.baseline != 'none' && inputs.non_linux_lanes
+      && fromJSON(needs.admit.outputs.jobs)['macos-packaged-arm64'] && needs.transitions-darwin-arm64.outputs.baseline != 'none'
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.transitions-darwin-arm64.outputs.macos) }}
@@ -751,7 +747,7 @@ jobs:
     if: fromJSON(needs.admit.outputs.jobs)['bootstrap-version']
     runs-on: ubuntu-24.04
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ needs.admit.outputs.commit }}
       - name: Stamp and verify the Cargo and Tauri release identity
@@ -797,7 +793,7 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
       - uses: ./.github/actions/setup-pm
@@ -820,7 +816,7 @@ jobs:
       - name: Upload the failure report
         if: ${{ !cancelled() }}
         continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: release-failure-report
           # A rerun's report replaces the earlier attempt's.
@@ -886,7 +882,7 @@ jobs:
     timeout-minutes: 15
     steps:
       # stable.complete reads the annotated claim tag, like complete's own checkout.
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -956,7 +952,7 @@ jobs:
       CLOUDFLARE_R2_BUCKET: ${{ vars.CLOUDFLARE_R2_BUCKET }}
       CLOUDFLARE_R2_PUBLIC_URL: ${{ vars.CLOUDFLARE_R2_PUBLIC_URL }}
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
           # Custody reads the canary tag object and its ancestry on the default branch.
@@ -1023,7 +1019,7 @@ jobs:
       CLOUDFLARE_R2_BUCKET: ${{ vars.CLOUDFLARE_R2_BUCKET }}
       CLOUDFLARE_R2_PUBLIC_URL: ${{ vars.CLOUDFLARE_R2_PUBLIC_URL }}
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -1069,7 +1065,7 @@ jobs:
       CLOUDFLARE_R2_BUCKET: ${{ vars.CLOUDFLARE_R2_BUCKET }}
       CLOUDFLARE_R2_PUBLIC_URL: ${{ vars.CLOUDFLARE_R2_PUBLIC_URL }}
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -1109,7 +1105,7 @@ jobs:
       CLOUDFLARE_R2_BUCKET: ${{ vars.CLOUDFLARE_R2_BUCKET }}
       CLOUDFLARE_R2_PUBLIC_URL: ${{ vars.CLOUDFLARE_R2_PUBLIC_URL }}
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
       - uses: ./.github/actions/setup-pm
@@ -1128,7 +1124,7 @@ jobs:
     needs: [admit, acceptance, publish-docker, publish-bundles, publish-canary, publish-commit]
     runs-on: ubuntu-24.04
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
       - uses: ./.github/actions/setup-pm
@@ -1162,7 +1158,7 @@ jobs:
       contents: write
       actions: read
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -1181,14 +1177,14 @@ jobs:
         if: >-
           ${{ !cancelled() && needs.admit.outputs.policy == 'canary'
           && needs.publish-docker.result == 'success' && needs.publish-canary.result == 'success' }}
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
         with:
           driver: docker  # no builder: imagetools then reads no registry config
       - name: Log in to Docker Hub for the canary aliases
         if: >-
           ${{ !cancelled() && needs.admit.outputs.policy == 'canary'
           && needs.publish-docker.result == 'success' && needs.publish-canary.result == 'success' }}
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -1259,12 +1255,12 @@ jobs:
       # stable/latest Docker aliases and the Store submission. A canary published in publish-canary.
       - name: Set up Docker Buildx for ordered alias promotion
         if: needs.admit.outputs.policy == 'stable'
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
         with:
           driver: docker  # no builder: imagetools then reads no registry config
       - name: Log in to Docker Hub for ordered alias promotion
         if: needs.admit.outputs.policy == 'stable'
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -1348,7 +1344,7 @@ jobs:
       CLOUDFLARE_R2_BUCKET: ${{ vars.CLOUDFLARE_R2_BUCKET }}
       CLOUDFLARE_R2_PUBLIC_URL: ${{ vars.CLOUDFLARE_R2_PUBLIC_URL }}
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -1389,7 +1385,7 @@ jobs:
       actions: read
       issues: write
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
           sparse-checkout: |

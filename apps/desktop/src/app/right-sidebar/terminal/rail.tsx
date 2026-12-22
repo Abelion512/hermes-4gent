@@ -21,7 +21,7 @@ import { usePortalShell } from '@/store/shell-variant'
 import { setTerminalTakeover } from '../store'
 
 import { NewTerminalButton } from './rail-new-terminal'
-import { focusActiveTerminal, toggleTerminalPane } from './reveal-focus'
+import { toggleTerminalPane } from './reveal-focus'
 import { terminalHost, type TerminalHost } from './terminal-gateway'
 import {
   $activeTerminalId,
@@ -154,16 +154,7 @@ function TerminalRailItem({ active, canCloseOthers, horizontal, index, term, tog
               )}
               {...middleClickHandlers(() => closeTerminal(term.id))}
               // ⌘-click closes (the pane-tab gesture); a plain click selects.
-              // Selecting hands the shell the keyboard: tabs stay mounted, so
-              // xterm's own activation effect does not re-run on a switch.
-              onClick={event => {
-                if (isMetaClose(event)) {
-                  closeTerminal(term.id)
-                } else {
-                  selectTerminal(term.id)
-                  focusActiveTerminal()
-                }
-              }}
+              onClick={event => (isMetaClose(event) ? closeTerminal(term.id) : selectTerminal(term.id))}
               role="tab"
               type="button"
             >

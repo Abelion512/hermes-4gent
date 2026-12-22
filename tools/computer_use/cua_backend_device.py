@@ -61,9 +61,9 @@ class _DeviceCuaSession(_CuaDriverSession):
         self._env_for_call = env_for_call
         self._windows = windows
         self._permission_mode = permission_mode
-        self._temp_dir = temp_dir.rstrip("/") or "/tmp"  # NOSONAR -- caller-supplied temp dir on the user's own computer; no-tmp: ok — the user's computer's temp dir
+        self._temp_dir = temp_dir.rstrip("/") or "/tmp"  # no-tmp: ok — the user's computer's temp dir
         # A Unix socket path is capped near 104 bytes (SUN_LEN): a deep temp dir falls back to /tmp.
-        sock_dir = self._temp_dir if windows or len(self._temp_dir) <= _SOCKET_DIR_MAX else "/tmp"  # NOSONAR -- same device-local temp dir as above, uuid-suffixed name; no-tmp: ok — on the user's computer
+        sock_dir = self._temp_dir if windows or len(self._temp_dir) <= _SOCKET_DIR_MAX else "/tmp"  # no-tmp: ok — on the user's computer
         token = uuid.uuid4().hex
         name = "hcua-" + (token if windows else token[:10])
         self._file_prefix = f"{sock_dir}/{name}.sock"
@@ -224,6 +224,6 @@ def device_backend(device_task: str, permission_mode: str) -> DeviceCuaBackend:
     route = env_route_for_task(device_task)
     if route is None:
         raise RuntimeError("the user's computer is not connected to this chat")
-    temp_dir = str(route.descriptor.get("temp_dir") or "/tmp")  # NOSONAR -- descriptor-supplied temp dir on the user's own computer; no-tmp: ok — the user's computer's temp dir
+    temp_dir = str(route.descriptor.get("temp_dir") or "/tmp")  # no-tmp: ok — the user's computer's temp dir
     return DeviceCuaBackend(lambda: _get_file_ops(device_task).env, temp_dir, permission_mode,
                             windows=route.descriptor.get("os") == "windows")

@@ -15,25 +15,9 @@ outputs:
   python:
     description: Run Python tests / ruff / ty / windows-footguns.
     value: ${{ steps.classify.outputs.python }}
-  changed_files_known:
-    description: >-
-      Whether the changed-file list is complete. False when the compare API failed or the
-      list reached GitHub's 300-file cap; every lane is forced on in that case, and a caller
-      that gates work on one lane must treat false as "run it".
-    value: ${{ steps.classify.outputs.changed_files_known }}
   python_prod:
     description: Python changes outside tests/.
     value: ${{ steps.classify.outputs.python_prod }}
-  docs_content:
-    description: >-
-      The diff is docs prose only (docs/, apps/docs/content/, *.md, *.mdx, *.txt). The
-      full Python suite is replaced by the docs-content job that runs tests/docs_site.
-    value: ${{ steps.classify.outputs.docs_content }}
-  ci_config:
-    description: >-
-      The diff changes CI configuration and nothing else. Runs the ci_config lane (tests/ci)
-      instead of every product lane; the edited workflow still runs in its own pull request.
-    value: ${{ steps.classify.outputs.ci_config }}
   frontend:
     description: Run the TypeScript testing matrix + desktop build.
     value: ${{ steps.classify.outputs.frontend }}
@@ -94,18 +78,6 @@ outputs:
   rust:
     description: Run `cargo test` for the Tauri bootstrap installer.
     value: ${{ steps.classify.outputs.rust }}
-  cpp:
-    description: C and C++ sources have changed (the CodeQL cpp configuration).
-    value: ${{ steps.classify.outputs.cpp }}
-  csharp:
-    description: C# sources have changed (the CodeQL csharp configuration).
-    value: ${{ steps.classify.outputs.csharp }}
-  javascript:
-    description: TypeScript/JavaScript sources have changed (the CodeQL javascript-typescript configuration).
-    value: ${{ steps.classify.outputs.javascript }}
-  workflows:
-    description: Something under .github/ has changed (the CodeQL actions configuration).
-    value: ${{ steps.classify.outputs.workflows }}
   remote_backends:
     description: Run the SSH and Docker terminal backends against a real sshd and Docker daemon.
     value: ${{ steps.classify.outputs.remote_backends }}

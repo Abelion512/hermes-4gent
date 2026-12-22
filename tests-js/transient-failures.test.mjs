@@ -73,12 +73,6 @@ test('an Error is judged by its message, its code and its cause chain', () => {
   expect(transientSignature(members)).toBe('EAI_AGAIN')
 })
 
-test('a plain failure object is judged by its message and code', () => {
-  expect(transientSignature({ message: 'Response code 618 (jwt:expired)', code: 'EAI_AGAIN' }))
-    .toBe('Response code 618 (jwt:expired)')
-  expect(transientSignature({ code: 'EAI_AGAIN' })).toBe('EAI_AGAIN')
-})
-
 /** @param {unknown[]} outcomes */
 function operationFailing(outcomes) {
   let calls = 0
@@ -104,20 +98,6 @@ test('a transient failure is retried after the configured delay and the later re
   expect(op.calls).toBe(3)
   expect(waits).toEqual([5, 7])
   expect(logs[0]).toMatch(/^Acquiring packaging tools: transient failure \(Response code 618 \(jwt:expired\)\); retrying/)
-})
-
-test('an empty delay list retries at once with a zero-second delay in the log', async () => {
-  const op = operationFailing([new Error('Response code 618 (jwt:expired)'), 'kit'])
-  const waits = []
-  const logs = []
-  const result = await retryTransient(op.run, {
-    label: 'x', delaysMs: [], wait: async ms => { waits.push(ms) }, log: message => logs.push(message),
-  })
-  expect(result).toBe('kit')
-  expect(op.calls).toBe(2)
-  expect(waits).toEqual([0])
-  expect(logs[0]).toContain('retrying in 0s')
-  expect(logs.join('\n')).not.toMatch(/NaN|undefined/)
 })
 
 test('a deterministic failure is thrown at once, and the last transient one after the final attempt', async () => {

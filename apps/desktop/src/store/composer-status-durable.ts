@@ -186,7 +186,7 @@ function addRosterPlaceholders(
       continue
     }
 
-    const anchor = [...aliases].sort((a, b) => a.localeCompare(b))[0] ?? ''
+    const anchor = [...aliases].sort()[0] ?? ''
 
     for (let index = 0; index < missing; index += 1) {
       claimRows(rowsByAlias, aliases, [

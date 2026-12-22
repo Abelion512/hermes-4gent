@@ -399,9 +399,6 @@ def _history_to_messages(history: list[dict], *, profile_home=None, image_urls: 
             # `context` is an 80-char preview; ship args so a full-call renderer isn't truncated.
             labels = _bridged_tool_labels(name, args)
             messages.append({"role": "tool", "name": name, "context": _tool_ctx(name, args),
-                             # Always present, empty when the row carries none: the mobile apps
-                             # deserialize ``reasoning`` as a required field (see the text rows below).
-                             "reasoning": "",
                              # Edit cards and settled clarify cards need the original result; other
                              # tool outputs remain omitted from this compact display projection.
                              **({"content": m.get("content")} if name in {"write_file", "patch", "skill_manage", "clarify"} else {}),
@@ -431,11 +428,6 @@ def _history_to_messages(history: list[dict], *, profile_home=None, image_urls: 
             msg.update(text=invocation, display_kind="skill_invocation")
         if role == "assistant":
             msg.update((key, m[key]) for key in _HISTORY_ASSISTANT_DETAIL_KEYS if m.get(key) is not None)
-        # ``reasoning`` is always present on a projected row, empty when the row carries none (a
-        # non-reasoning model stores no reasoning text at all, and older rows predate the field).
-        # The mobile apps deserialize it as a required field, so a missing key fails the WHOLE
-        # history read ("Could not read response: Missing reasoning") instead of one row.
-        msg.setdefault("reasoning", "")
         # Display-only timeline metadata (model switches, delegation events).
         display_kind = m.get("display_kind") or _legacy_display_kind(role, content_text)
         if display_kind:

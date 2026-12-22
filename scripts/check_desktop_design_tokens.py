@@ -166,12 +166,11 @@ def parse_css(text: str) -> Block:
     n = len(text)
     pending_exempt = False
     pending_note = ""
-    last_decl: Decl | None = None  # last flushed declaration
-    last_decl_line = 0  # line its ';' was on
+    last_decl: tuple[Decl, int] | None = None  # (decl, line its ';' was on)
     depth = 0
 
     def flush_decl(end_line: int) -> None:
-        nonlocal pending_exempt, pending_note, last_decl, last_decl_line
+        nonlocal pending_exempt, pending_note, last_decl
         stmt = "".join(buf).strip()
         buf.clear()
         if not stmt or ":" not in stmt or stmt.startswith("@"):
@@ -181,8 +180,7 @@ def parse_css(text: str) -> Block:
         prop, _, value = stmt.partition(":")
         decl = Decl(prop.strip(), " ".join(value.split()), buf_line or end_line, pending_exempt, pending_note)
         stack[-1].decls.append(decl)
-        last_decl = decl
-        last_decl_line = end_line
+        last_decl = (decl, end_line)
         pending_exempt = False
         pending_note = ""
 
@@ -193,9 +191,8 @@ def parse_css(text: str) -> Block:
             end = n if end < 0 else end
             body = text[i + 2:end].strip()
             if "token-exempt" in body:
-                prev_decl = last_decl
-                if not "".join(buf).strip() and prev_decl is not None and last_decl_line == line:
-                    prev_decl.exempt = True
+                if not "".join(buf).strip() and last_decl and last_decl[1] == line:
+                    last_decl[0].exempt = True
                 else:
                     pending_exempt = True
             elif not "".join(buf).strip():
@@ -228,7 +225,6 @@ def parse_css(text: str) -> Block:
             pending_exempt = False
             pending_note = ""
             last_decl = None
-            last_decl_line = 0
         elif depth == 0 and ch == ";":
             flush_decl(line)
         elif depth == 0 and ch == "}":
@@ -236,7 +232,6 @@ def parse_css(text: str) -> Block:
             if len(stack) > 1:
                 stack.pop()
             last_decl = None
-            last_decl_line = 0
         else:
             if not ch.isspace() and not "".join(buf).strip():
                 buf_line = line
@@ -451,7 +446,7 @@ _CARD_CHILD_RX = re.compile(rf"\.(?:{_CARD_ALT})\b[^{{}}]*>")
 _SECTION_HEAD_RX = re.compile(r"\.(?:portal-section-head|global-settings-section-head|global-settings-disclosure-title)\b")
 # The one marker of a deliberate full-bleed band (page-section.css / global-overviews.css).
 _FULL_BLEED_RX = re.compile(r"calc\(\s*-1\s*\*\s*var\(\s*--portal-settings-inset\s*\)\s*\)")
-_PARTIAL_FLAT_RX = re.compile(r"(?:^0(?:px|rem|em)?\s+\S)|(?:\s0(?:px|rem|em)?(?:\s|$))")
+_PARTIAL_FLAT_RX = re.compile(r"^0(?:px|rem|em)?\s+\S|\s0(?:px|rem|em)?(?:\s|$)")
 # A genuine negative inline outset: ``calc(-1 * <inset>)`` or ``calc(-1*<inset>)``.
 _NEGATIVE_INLINE_OUTSET_RX = re.compile(r"calc\(\s*-\s*1\s*\*")
 # A field the contract owns. Only its own identity selectors count: an ``input`` nested under a

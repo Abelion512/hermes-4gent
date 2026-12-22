@@ -117,7 +117,7 @@ export async function checkAlgolia({ appId, apiKey, indexName }, { docsUrl, algo
   const failures = [];
   const notes = [];
   const hitUrls = [];
-  const res = await fetch(algoliaQueryUrl(appId, algoliaBase), { // NOSONAR -- operator-chosen probe target (docsUrl/algoliaBase are this check's purpose) with the public search-only key
+  const res = await fetch(algoliaQueryUrl(appId, algoliaBase), {
     method: 'POST',
     headers: {
       'x-algolia-application-id': appId,

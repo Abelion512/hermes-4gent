@@ -170,7 +170,7 @@ def spoken_steer_row(agent: Any, steer_text: str) -> dict[str, Any]:
     from agent.interrupt_control import last_drained_steer_parts, stage_steer_row
     from agent.message_metadata import tag_turn_row
     from agent.prompt_builder import format_steer_marker, steer_user_row
-    row = steer_user_row(steer_text)
+    row = tag_turn_row(steer_user_row(steer_text))
     parts = last_drained_steer_parts(agent, steer_text)
     if any(mode for _, mode in parts):
         row["api_content"] = format_steer_marker(framed_steer_text(parts)).lstrip()

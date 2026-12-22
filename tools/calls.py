@@ -458,9 +458,8 @@ def _execute_tool(function_name: str, function_args: dict[str, Any], original_ar
                 return probe_err
             if (refusal := _policy_refusal(next_args := coerce_tool_args(function_name, next_args))) is not None:
                 return refusal
-        # ``device="user"`` runs the same handler on the user's computer (tools/user_device).
         return device_dispatch(function_name, next_args, dispatch_kwargs, ids.tool_call_id,
-                               lambda args, kwargs: registry.dispatch(function_name, args, **kwargs))
+                               lambda args, kwargs: dispatch_registry(function_name, args, ids, kwargs))
 
     whitelist = tool_context._get_tool_whitelist()
     grant = _ToolGrant(function_name, ids, enabled_tools, enabled_toolsets, disabled_toolsets,

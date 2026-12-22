@@ -40,10 +40,6 @@ name: Install & Update E2E
 on:
   workflow_dispatch:
     inputs:
-      non_linux_lanes:
-        description: Run the Windows and macOS jobs. Off by default; this fork is Linux only.
-        type: boolean
-        default: false
       # Re-run one leg after the run that failed it: dispatch this workflow from the branch
       # with the CI fix, pin the candidate here and select the leg by name in route.
       commit:
@@ -92,10 +88,6 @@ on:
     # manual dispatch — a source (non-bundle) release run passes route=all
     # with empty manifests and gets the source install/update matrix only.
     inputs:
-      non_linux_lanes:
-        description: Run the Windows and macOS jobs. Off by default; this fork is Linux only.
-        type: boolean
-        default: false
       commit:
         description: Commit to test and build. Empty keeps the triggering commit.
         type: string
@@ -167,7 +159,7 @@ jobs:
       # checkout: no blobs (filter), no other files (sparse), but DO fetch
       # tags -- they are the whole input, and the default shallow checkout
       # has none.
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ inputs.tested-commit || inputs.commit }}
           filter: blob:none
@@ -178,7 +170,7 @@ jobs:
       # The sampling policy (which releases are still in support) comes from the
       # workflow's own revision, not the candidate: a rerun of an older candidate
       # must sample the same baselines, and its tree may predate this picker.
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.workflow_sha }}
           path: .release-picker
@@ -290,7 +282,7 @@ jobs:
       macos-legs: ${{ steps.gen.outputs.macos-legs }}
       macos-gui-legs: ${{ steps.gen.outputs.macos_gui-legs }}
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ inputs.tested-commit || inputs.commit }}
           sparse-checkout: scripts/sandbox/generate-e2e-matrix.mjs
@@ -355,7 +347,7 @@ jobs:
       windows-arch: ${{ steps.inputs.outputs.windows-arch }}
       macos-arch: ${{ steps.inputs.outputs.macos-arch }}
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ inputs.tested-commit || inputs.commit }}
       # The repo's engines require the locked Node (>=26); the runner's system Node is older.
@@ -376,7 +368,7 @@ jobs:
 
   windows-bundled:
     name: ${{ matrix.name }}
-    if: inputs.windows-bundle-manifest != '' && contains(fromJSON('["all", "bundled", "windows-bundled"]'), inputs.route) && inputs.non_linux_lanes
+    if: inputs.windows-bundle-manifest != '' && contains(fromJSON('["all", "bundled", "windows-bundled"]'), inputs.route)
     needs: bundle-inputs
     strategy:
       fail-fast: false
@@ -394,7 +386,7 @@ jobs:
 
   macos-bundled:
     name: ${{ matrix.name }}
-    if: inputs.macos-bundle-manifest != '' && contains(fromJSON('["all", "bundled", "macos-bundled"]'), inputs.route) && inputs.non_linux_lanes
+    if: inputs.macos-bundle-manifest != '' && contains(fromJSON('["all", "bundled", "macos-bundled"]'), inputs.route)
     needs: bundle-inputs
     strategy:
       fail-fast: false
@@ -422,7 +414,7 @@ jobs:
     # Its checkout runs setup-pm and saves the tools cache, so it waits for pick-releases'
     # commit check (seconds; the legs wait for generate-matrix after it anyway).
     needs: pick-releases
-    # Best effort, and green: every step is continue-on-error and the step budgets (30 min) fit
+    # Best effort, and green: every step is continue-on-error and the step budgets (28 min) fit
     # the job's, so a runner network blip leaves a warning, never a red job. A red here would
     # read as a planner red to the auto-waiver (the legs need it) and block a release whose only
     # other red is a flaky leg. The job-level continue-on-error stays as a backstop so even a
@@ -434,18 +426,10 @@ jobs:
         include:
           - { os: linux, runner: ubuntu-24.04, packages: ffmpeg, assets: '' }
           - { os: macos, runner: macos-latest, packages: ffmpeg, assets: 'Hermes-Setup.dmg' }
-          - { os: windows, runner: windows-latest, packages: 'ffmpeg,ripgrep', assets: 'Hermes-Setup.exe AutoHotkey_2.0.19.zip' }
+          - { os: windows, runner: windows-2025, packages: 'ffmpeg,ripgrep', assets: 'Hermes-Setup.exe AutoHotkey_2.0.19.zip' }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 32
+    timeout-minutes: 30
     steps:
-      # This job reads three things from the tree it checks out: .github/actions/setup-pm (the
-      # driver tools cache it warms), pm/lock.json and pm/artifact-mirror.json (the pins the
-      # macOS legs copy). It never needs the caller-named overlay commit itself: an overlay must
-      # be a single-parent child of its base and may touch only tests/ (see the validate job),
-      # so those three paths are identical in the base commit and in the overlay. Checking out
-      # this workflow's own commit therefore warms the same cache under the same keys with the
-      # same pins, and actions/checkout is never handed a caller-supplied string - the shape
-      # CodeQL's actions/untrusted-checkout (alert #4322) reports.
       - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
         id: checkout
         # Only the workflow revision may warm shared caches. Off-revision legs fetch their
@@ -453,11 +437,6 @@ jobs:
         if: needs.pick-releases.outputs.candidate == github.sha
         timeout-minutes: 3
         continue-on-error: true
-        with:
-          ref: ${{ github.sha }}
-          # Nothing in this job pushes, so the read-only token stays out of .git/config while
-          # the tree's own setup-pm runs.
-          persist-credentials: false
       # The legs' exact setup-pm inputs: the tools cache key is target + toolchain + packages.
       - name: Warm the driver tools cache
         id: tools
@@ -502,8 +481,7 @@ jobs:
             ls -l "$RUNNER_TEMP/e2e-inputs/$name"
           done
       # HEAD's default tools for the macOS OLD -> HEAD GUI legs (install-e2e-macos-run.yml seeds
-      # them into each leg's PM fetch cache). The base commit's pins, which are the candidate's
-      # too because an overlay may not change pm/; the pinned mirror backs
+      # them into each leg's PM fetch cache). The candidate's own pins; the pinned mirror backs
       # the upstream url, and the hash decides.
       - name: Fetch HEAD's default tool archives once for the macOS GUI legs
         id: pm-fetch
@@ -537,7 +515,7 @@ jobs:
         if: steps.pm-fetch.outcome == 'success'
         timeout-minutes: 2
         continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: install-e2e-pm-fetch-${{ matrix.os }}
           path: ${{ runner.temp }}/pm-fetch
@@ -548,7 +526,7 @@ jobs:
         if: steps.fetch.outcome == 'success'
         timeout-minutes: 2
         continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: install-e2e-inputs-${{ matrix.os }}
           path: ${{ runner.temp }}/e2e-inputs
@@ -587,7 +565,7 @@ jobs:
 
   windows:
     name: ${{ matrix.name }}
-    if: ${{ !cancelled() && needs.generate-matrix.result == 'success' && needs.generate-matrix.outputs.windows-legs != '0' && inputs.non_linux_lanes }}
+    if: ${{ !cancelled() && needs.generate-matrix.result == 'success' && needs.generate-matrix.outputs.windows-legs != '0' }}
     needs: [generate-matrix, prepare-inputs]
     strategy:
       fail-fast: false
@@ -606,7 +584,7 @@ jobs:
 
   macos:
     name: ${{ matrix.name }}
-    if: ${{ !cancelled() && needs.generate-matrix.result == 'success' && needs.generate-matrix.outputs.macos-legs != '0' && inputs.non_linux_lanes }}
+    if: ${{ !cancelled() && needs.generate-matrix.result == 'success' && needs.generate-matrix.outputs.macos-legs != '0' }}
     needs: [generate-matrix, prepare-inputs]
     strategy:
       fail-fast: false
@@ -625,7 +603,7 @@ jobs:
 
   macos-gui:
     name: ${{ matrix.name }}
-    if: ${{ !cancelled() && needs.generate-matrix.result == 'success' && needs.generate-matrix.outputs.macos-gui-legs != '0' && inputs.non_linux_lanes }}
+    if: ${{ !cancelled() && needs.generate-matrix.result == 'success' && needs.generate-matrix.outputs.macos-gui-legs != '0' }}
     needs: [pick-releases, generate-matrix, prepare-inputs]
     strategy:
       fail-fast: false
@@ -656,12 +634,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ inputs.tested-commit || inputs.commit }}
           sparse-checkout: tests/install/e2e-assets/playback.html
           sparse-checkout-cone-mode: false
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: install-e2e-player
           path: tests/install/e2e-assets/playback.html
@@ -722,7 +700,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ inputs.tested-commit || inputs.commit }}
           sparse-checkout: |

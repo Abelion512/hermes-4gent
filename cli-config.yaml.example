@@ -613,7 +613,8 @@ terminal:
 # LSP Diagnostics (post-write lint for write_file / patch)
 # =============================================================================
 # lsp:
-#   enabled: true
+#   enabled: false
+#   install_strategy: manual
 #   # Language servers only load code a project ships (its .venv interpreter,
 #   # node_modules TypeScript, svelte.config.js, cargo/Gradle/mix build files)
 #   # in the git worktree of the directory you launched Hermes in or opened
@@ -1447,6 +1448,12 @@ gateway:
   # where slow storage blocks every platform. "warn" logs each call site once with
   # its stack; "raise" fails the call (CI / development). Off by default.
   # sessiondb_loop_guard: off
+
+  # Linux only: let a managed-worker turn (a Kanban task, a gateway.managed_workers
+  # session) keep running through a gateway stop or restart; the next gateway of
+  # this profile reattaches it. Under systemd it needs the user's session bus
+  # (`loginctl enable-linger <user>` for a system-level unit). Off by default.
+  # detached_workers: false
 
 # =============================================================================
 # Toolsets

@@ -1,8 +1,14 @@
 name: Termux verification
 
 on:
-  # No push trigger: a merge to main is verified by the main gate in ci.yaml.
-  # The Termux lane still runs on every pull_request that touches these paths.
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/termux/**'
+      - 'pm/**'
+      - '!pm/**/*.md'
+      - 'tests/scripts/test_termux*'
+      - '.github/workflows/termux-verify.yml'
   pull_request:
     paths:
       - 'scripts/termux/**'
@@ -36,19 +42,10 @@ concurrency:
 jobs:
   contracts:
     name: Termux packaging contracts on Linux
-    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
-        if: ${{ !(github.event_name == 'pull_request' || github.event_name == 'push') }}
-        with:
-          # A stable run passes the claim commit. Every other event tests its own head SHA.
-          ref: ${{ inputs.commit || github.sha }}
-          persist-credentials: false
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') }}
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           # A stable run passes the claim commit. Every other event tests its own head SHA.
           ref: ${{ inputs.commit || github.sha }}
@@ -75,19 +72,10 @@ jobs:
 
   tui:
     name: Prebuilt TUI checks
-    if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
-        if: ${{ !(github.event_name == 'pull_request' || github.event_name == 'push') }}
-        with:
-          # A stable run passes the claim commit. Every other event tests its own head SHA.
-          ref: ${{ inputs.commit || github.sha }}
-          persist-credentials: false
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') }}
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           # A stable run passes the claim commit. Every other event tests its own head SHA.
           ref: ${{ inputs.commit || github.sha }}
@@ -143,7 +131,7 @@ jobs:
       CLOUDFLARE_R2_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_SECRET_ACCESS_KEY }}
       CLOUDFLARE_R2_BUCKET: ${{ vars.CLOUDFLARE_R2_BUCKET }}
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           # A stable run passes the claim commit. Every other event tests its own head SHA.
           ref: ${{ inputs.commit || github.sha }}

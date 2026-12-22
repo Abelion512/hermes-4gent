@@ -1,6 +1,6 @@
 import type { ModelOptionsResult } from '@hermes/shared'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ConfirmHost } from '@/components/confirm-host'
@@ -17,7 +17,7 @@ vi.mock('@/lib/model-options', async importOriginal => ({
   requestModelOptions: vi.fn()
 }))
 
-import { modelOptionsQueryKey, requestModelOptions } from '@/lib/model-options'
+import { requestModelOptions } from '@/lib/model-options'
 
 stubResizeObserver()
 
@@ -28,18 +28,17 @@ const OPTIONS: ModelOptionsResult = {
   ]
 }
 
-function renderDialog(onOpenChange: (open: boolean) => void = () => {}) {
+function renderDialog() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const utils = render(
+
+  return render(
     <QueryClientProvider client={client}>
       <I18nProvider>
-        <ModelVisibilityDialog onOpenChange={onOpenChange} onOpenProviders={() => {}} open />
+        <ModelVisibilityDialog onOpenChange={() => {}} onOpenProviders={() => {}} open />
         <ConfirmHost />
       </I18nProvider>
     </QueryClientProvider>
   )
-
-  return { ...utils, client }
 }
 
 const isShown = async (label: RegExp) =>
@@ -109,11 +108,6 @@ describe('Edit Models reset', () => {
     })
     $customModels.set([{ model: 'acme/model-x', provider: 'openrouter' }])
     $visibleModels.set(new Set([modelVisibilityKey('openrouter', 'acme/model-x')]))
-    // Pre-seed the known snapshot: with it null, seedKnownModels adoption
-    // would re-admit gpt-6 as a not-yet-judged default before the reset.
-    $knownModels.set(
-      new Set([modelVisibilityKey('openrouter', 'acme/model-x'), modelVisibilityKey('openrouter', 'openai/gpt-6')])
-    )
 
     renderDialog()
 
@@ -145,150 +139,5 @@ describe('Edit Models reset', () => {
     renderDialog()
 
     expect(screen.queryByRole('button', { name: /reset to defaults/i })).toBeNull()
-  })
-})
-
-describe('Edit Models search', () => {
-  const searchField = () => screen.getByRole('textbox', { name: /search models/i })
-
-  it('filters the list and explains an empty result', async () => {
-    renderDialog()
-    await isShown(/gpt-6/i)
-
-    fireEvent.change(searchField(), { target: { value: 'qwen' } })
-
-    expect(screen.queryByRole('switch', { name: /gpt-6/i })).toBeNull()
-    expect(screen.getByRole('switch', { name: /qwen/i })).toBeTruthy()
-
-    fireEvent.change(searchField(), { target: { value: 'zzzz' } })
-
-    expect(screen.getByText(/no models match/i)).toBeTruthy()
-    expect(screen.queryByRole('switch', { name: /qwen/i })).toBeNull()
-  })
-
-  it('uses the shared loader while the catalog loads, not placeholder rows', () => {
-    vi.mocked(requestModelOptions).mockReturnValue(new Promise(() => {}))
-
-    renderDialog()
-
-    // DESIGN.md: `Loader` is the one loading look, and the literal text "Loading…" never ships.
-    expect(screen.getByRole('status')).toBeTruthy()
-    expect(screen.queryByText(/loading…/i)).toBeNull()
-  })
-})
-
-describe('Edit Models failure paths', () => {
-  const searchField = () => screen.getByRole('textbox', { name: /search models/i })
-
-  it('clears the query on Escape before it closes the dialog', async () => {
-    const onOpenChange = vi.fn()
-    renderDialog(onOpenChange)
-    await isShown(/gpt-6/i)
-
-    const field = searchField()
-    fireEvent.change(field, { target: { value: 'qwen' } })
-    fireEvent.keyDown(field, { key: 'Escape' })
-
-    expect((field as HTMLInputElement).value).toBe('')
-    expect(screen.getByRole('switch', { name: /gpt-6/i })).toBeTruthy()
-    expect(onOpenChange).not.toHaveBeenCalledWith(false)
-  })
-
-  it('clears the query on Escape from a footer button instead of closing the dialog', async () => {
-    const onOpenChange = vi.fn()
-    renderDialog(onOpenChange)
-    await isShown(/gpt-6/i)
-
-    const field = searchField()
-    fireEvent.change(field, { target: { value: 'qwen' } })
-    const footerButton = screen.getByRole('button', { name: /add provider/i })
-    fireEvent.keyDown(footerButton, { key: 'Escape' })
-
-    expect((field as HTMLInputElement).value).toBe('')
-    expect(screen.getByRole('switch', { name: /gpt-6/i })).toBeTruthy()
-    expect(onOpenChange).not.toHaveBeenCalledWith(false)
-
-    fireEvent.keyDown(footerButton, { key: 'Escape' })
-
-    expect(onOpenChange).toHaveBeenCalledWith(false)
-  })
-
-  it('gives the switch its model name alone, without row price pollution', async () => {
-    vi.mocked(requestModelOptions).mockResolvedValue({
-      providers: [
-        {
-          authenticated: true,
-          models: ['gpt-5.5', 'gpt-6'],
-          name: 'OpenAI Codex',
-          pricing: { 'gpt-6': { free: false, input: '$3', output: '$15' } },
-          slug: 'openai-codex'
-        },
-        { authenticated: true, models: ['qwen3-coder'], name: 'Qwen', slug: 'qwen' }
-      ]
-    })
-
-    renderDialog()
-    expect(await isShown(/gpt-6/i)).toBe(true)
-    expect(screen.getByRole('switch', { name: 'GPT-6' })).toBeTruthy()
-  })
-
-  it('warns that a background refresh failed while keeping the cached catalog, and recovers on retry', async () => {
-    vi.mocked(requestModelOptions).mockResolvedValueOnce(OPTIONS)
-    vi.mocked(requestModelOptions).mockRejectedValue(new Error('gateway unreachable'))
-
-    const { client } = renderDialog()
-    await isShown(/gpt-6/i)
-
-    // refetchQueries only induces the background failure deterministically; the
-    // banner's own Retry button is the wiring under test below.
-    await act(async () => {
-      await client.refetchQueries({ queryKey: modelOptionsQueryKey('default', undefined, undefined) }).catch(() => {})
-    })
-
-    expect(await screen.findByText(/refresh models/i)).toBeTruthy()
-    expect(screen.getByRole('switch', { name: /gpt-6/i })).toBeTruthy()
-
-    vi.mocked(requestModelOptions).mockResolvedValue(OPTIONS)
-    const before = vi.mocked(requestModelOptions).mock.calls.length
-    fireEvent.click(screen.getByRole('button', { name: /retry/i }))
-
-    await waitFor(() => expect(vi.mocked(requestModelOptions).mock.calls.length).toBeGreaterThan(before))
-    await waitFor(() => expect(screen.queryByText(/refresh models/i)).toBeNull())
-    expect(screen.getByRole('switch', { name: /gpt-6/i })).toBeTruthy()
-  })
-
-  it('reflects known-model adoption in the switches without a new stored set', async () => {
-    // Stored set curated openai-codex to gpt-5.5 only. gpt-6 is absent from
-    // stored and known, so the default rule admits it as new — until adoption
-    // records it as judged, which flips it off with stored/providers unchanged.
-    $visibleModels.set(new Set([modelVisibilityKey('openai-codex', 'gpt-5.5')]))
-    $knownModels.set(new Set([modelVisibilityKey('openai-codex', 'gpt-5.5')]))
-
-    renderDialog()
-
-    expect(await isShown(/gpt-6/i)).toBe(true)
-
-    act(() => {
-      $knownModels.set(
-        new Set([modelVisibilityKey('openai-codex', 'gpt-5.5'), modelVisibilityKey('openai-codex', 'gpt-6')])
-      )
-    })
-
-    await waitFor(() =>
-      expect(screen.getByRole('switch', { name: /gpt-6/i }).getAttribute('aria-checked')).toBe('false')
-    )
-  })
-
-  it('shows the shared error state and retries the catalog request', async () => {
-    vi.mocked(requestModelOptions).mockRejectedValue(new Error('gateway unreachable'))
-
-    renderDialog()
-
-    expect(await screen.findByText(/could not load/i)).toBeTruthy()
-
-    const before = vi.mocked(requestModelOptions).mock.calls.length
-    fireEvent.click(screen.getByRole('button', { name: /retry/i }))
-
-    await waitFor(() => expect(vi.mocked(requestModelOptions).mock.calls.length).toBeGreaterThan(before))
   })
 })

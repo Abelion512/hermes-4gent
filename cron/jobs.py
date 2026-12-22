@@ -40,7 +40,7 @@ from cron.jobs_model_pin import _main_model_pin
 from cron.jobs_normalize import (
     _normalize_base_url, _normalize_context_from, _normalize_failure_deliver, _normalize_job_optional_text,
 )
-from cron import jobs_time, return_trigger
+from cron import jobs_time
 from cron.scheduler_ownership import _claim_owner_is_dead
 from cron import extra_fire, jobs_error_text, store_health
 from typing import Optional, Dict, List, Any, Callable, Set, Tuple, Union, Collection
@@ -787,12 +787,10 @@ def _interval_schedule(minutes: int) -> dict[str, Any]:
 
 
 def parse_schedule(schedule: str, *, timezone: Any = None) -> dict[str, Any]:
-    """Parse a schedule string into ``{"kind": "once"|"interval"|"cron"|"return", ...}``. "30m" and "every
-    30m" are recurring intervals; "every monday 9am" and "0 9 * * *" are cron; "on return after 30m" is
-    ``cron/return_trigger.py``'s; an ISO timestamp is once — offset-less, it is the wall clock of the job's
+    """Parse a schedule string into ``{"kind": "once"|"interval"|"cron", ...}`` with ``run_at`` /
+    ``minutes`` / ``expr``. "30m" and "every 30m" are recurring intervals; "every monday 9am" and
+    "0 9 * * *" are cron; an ISO timestamp is once — offset-less, it is the wall clock of the job's
     pinned *timezone* (record or zone name, as for ``compute_next_run``), else the profile's."""
-    if (on_return := return_trigger.parse_return_schedule(schedule)) is not None:
-        return on_return
     schedule = schedule.strip()
     original = schedule
     schedule_lower = schedule.lower()
@@ -861,7 +859,7 @@ def parse_schedule(schedule: str, *, timezone: Any = None) -> dict[str, Any]:
         f"  - One-shot delay: 'in 30m', 'in 2h' (fires once)\n"
         f"  - Weekly/daily: 'every monday 9am', 'weekdays at 9am' (recurring)\n"
         f"  - Cron: '0 9 * * *' (cron expression)\n"
-        f"  - Timestamp: '2026-02-03T14:00:00' (one-shot at time)\n  - Return: 'on return after 30m' (you come back)"
+        f"  - Timestamp: '2026-02-03T14:00:00' (one-shot at time)"
     )
 
 
@@ -2474,7 +2472,7 @@ def _advance_after_run(job: dict[str, Any], now: str, *, ladder_rung: bool = Fal
 
     job["next_run_at"] = compute_next_run(
         job["schedule"], now, timezone=job.get("timezone"))
-    if job["next_run_at"] is not None or kind == return_trigger.KIND:  # a return job waits for the next one
+    if job["next_run_at"] is not None:
         if job.get("state") != "paused":
             job["state"] = "scheduled"
     elif kind in {"cron", "interval"}:
@@ -2739,7 +2737,7 @@ def _machine_id() -> str:
 
 def claim_job_for_fire(
     job_id: str, *, claim_ttl_seconds: int = FIRE_CLAIM_TTL_SECONDS, force: bool = False,
-    manual: bool = False, return_job: bool = False, occurrence: Optional[str] = None, keep_paused: bool = False,
+    manual: bool = False, return_job: bool = False, occurrence: Optional[str] = None,
 ) -> bool | dict[str, Any]:
     """Atomically claim a job for one external 'fire' (multi-machine at-most-once); True iff THIS
     caller won (``CronScheduler.fire_due``: exactly one of N replicas runs a job). Under the
@@ -2749,7 +2747,7 @@ def claim_job_for_fire(
     resume: no occurrence stamp, so the still-pending ``next_run_at`` slot is not skipped. Lose if a claim younger than
     ``claim_ttl_seconds`` exists (the TTL lets another fire reclaim after a crash; mark_job_run
     clears the claim). Otherwise stamp ``fire_claim`` and, for recurring jobs, advance
-    ``next_run_at``; a re-delivery naming a slot a run already took (``occurrence``) loses too. ``keep_paused``: ``force`` without the resume."""
+    ``next_run_at``; a re-delivery naming a slot a run already took (``occurrence``) loses too."""
     def apply(jobs, _i, job):
         if is_terminal_job(job) and not _is_recoverable_error_job(job):
             return False
@@ -2787,26 +2785,19 @@ def claim_job_for_fire(
                     job["next_run_at"] = nxt
                     save_jobs(jobs)
             return False
-        if force and not keep_paused:
+        if force:
             _activate_job_record(job)
         # Per-acquisition token: a process may legitimately reclaim its own stale lease, and the
         # previous runner must not heartbeat the new claim merely because hostname + PID match.
         job["fire_claim"] = {"at": now.isoformat(), "by": f"{_machine_id()}:{uuid.uuid4().hex}"}
-        # Claimed: the occurrence is now owned by a run (its ledger row + fire claim carry it).
-        job.pop("pending_slot", None)
-        if slot := extra_fire.pending_slot(job, now, manual_fire):
-            extra_fire.stamp_claim(job, slot)  # off-schedule: the pending occurrence stays
-        elif keep_paused:
-            # A keep-paused run is extra even when its stored occurrence is already due: running
-            # it once must not complete a one-shot or spend a recurring job's repeat budget.
-            extra_fire.stamp_keep_paused(job)
-        elif job.get("schedule", {}).get("kind") in {"cron", "interval"}:
-            nxt = compute_next_run(
-                job["schedule"], now.isoformat(), timezone=job.get("timezone"))
-            if nxt:
-                job["next_run_at"] = nxt
+        undo = extra_fire.claim_slot(job, now, manual_fire, save_manual_undo=manual and return_job)
         save_jobs(jobs)
-        return dict(copy.deepcopy(job), _scheduled_instant=instant) if return_job else True
+        if not return_job:
+            return True
+        claimed = dict(copy.deepcopy(job), _scheduled_instant=instant)
+        if undo is not None:
+            claimed["_unstarted_undo"] = undo
+        return claimed
 
     return _under_fire_fence(job_id, lambda: _with_job(job_id, apply, False))
 

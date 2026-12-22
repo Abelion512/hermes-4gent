@@ -40,14 +40,3 @@ it('pages every listing photo in the viewer with the arrow keys, wrapping at the
   })
   expect(shown()).toBe(PHOTOS[4])
 })
-
-it.each([
-  { kind: 'property', title: 'Property' },
-  { kind: 'product', title: 'More product' }
-])('keeps capped fences on the overflow-aware cards with a final $kind entry', last => {
-  const entries = Array.from({ length: 24 }, (_, i) => ({ kind: 'product', title: `Product ${i}` }))
-  const { container } = render(<ListingEmbed code={JSON.stringify([...entries, last])} />)
-
-  expect(container.querySelectorAll('[data-slot="aui_listing-card"]')).toHaveLength(24)
-  expect(screen.getByText('24 / 25')).toBeTruthy()
-})

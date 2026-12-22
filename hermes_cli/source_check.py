@@ -23,15 +23,8 @@ from hermes_cli.source_releases import OFFICIAL_REPOSITORY, _GITHUB_ORIGIN, reso
 logger = logging.getLogger(__name__)
 UPDATE_AVAILABLE_NO_COUNT = -1
 _UPDATE_CHECK_CACHE_SECONDS = 24 * 3600
-# A failed check retries soon: the changelog it could not read is one fetch away, and a stale
-# failure must not outlive the moment that caused it.
-_UPDATE_CHECK_FAILURE_CACHE_SECONDS = 5 * 60
+_UPDATE_CHECK_FAILURE_CACHE_SECONDS = 3600
 _RUNTIME_LOOKUP_SECONDS = 8.0
-# The compare endpoint carries every commit and file it lists: a long gap overflows any
-# fixed read. Too large is a named error, never a silently truncated body.
-_COMPARE_READ_LIMIT = 32 * 1024 * 1024
-# One page of the commits feed, the fallback list when the compare cannot be read.
-_RECENT_COMMITS_LIMIT = 20
 
 
 def _quiet(fn, default=None):
@@ -131,9 +124,9 @@ def _git_ok(args: list[str], **kw) -> bool:
     return result is not None and result.returncode == 0
 
 
-def _git_count(args: list[str], *, cwd: Path, git: str = "git") -> Optional[int]:
+def _git_count(args: list[str], *, cwd: Path) -> Optional[int]:
     """``int`` of a successful ``git rev-list --count``-style command, else None."""
-    result = _git_run(args, cwd=cwd, git=git)
+    result = _git_run(args, cwd=cwd)
     if result is not None and result.returncode == 0:
         return _quiet(lambda: int(result.stdout.strip()))
     return None
@@ -148,8 +141,7 @@ def _github_compare(current_rev: str, target_rev: str, repository: str = OFFICIA
     if not (_is_full_sha(current_rev) and _is_full_sha(target_rev)):
         return None
     payload = _quiet(lambda: json.loads(_request(
-        f"https://api.github.com/repos/{repository}/compare/{current_rev}...{target_rev}",
-        max_bytes=_COMPARE_READ_LIMIT)))
+        f"https://api.github.com/repos/{repository}/compare/{current_rev}...{target_rev}")))
     return payload if isinstance(payload, dict) else None
 
 
@@ -159,7 +151,7 @@ def _github_compare_behind(current_rev: str, target_rev: str, repository: str = 
     return ahead if isinstance(ahead, int) and not isinstance(ahead, bool) and ahead >= 0 else None
 
 
-def _request(url: str, accept: str = "application/vnd.github+json", *, max_bytes: int = 2 * 1024 * 1024) -> str:
+def _request(url: str, accept: str = "application/vnd.github+json") -> str:
     """GET an api.github.com resource with the credential ladder in hermes_cli.github_api.
 
     A token GitHub rejects drops this request to anonymous rather than failing the
@@ -170,7 +162,7 @@ def _request(url: str, accept: str = "application/vnd.github+json", *, max_bytes
 
     token = github_token()
     try:
-        return _request_with(url, accept, token, max_bytes=max_bytes)
+        return _request_with(url, accept, token)
     except urllib.error.HTTPError as exc:
         spent = exc.headers is not None and exc.headers.get("x-ratelimit-remaining") == "0"
         if token is None or exc.code not in (401, 403) or spent:
@@ -178,23 +170,19 @@ def _request(url: str, accept: str = "application/vnd.github+json", *, max_bytes
             raise
         logger.debug("GitHub rejected the configured token; retrying anonymously")
     try:
-        return _request_with(url, accept, None, max_bytes=max_bytes)
+        return _request_with(url, accept, None)
     except urllib.error.HTTPError as exc:
         exc.hermes_authenticated = False
         raise
 
 
-def _request_with(url: str, accept: str, token: str | None, max_bytes: int = 2 * 1024 * 1024) -> str:
+def _request_with(url: str, accept: str, token: str | None) -> str:
     headers = {"Accept": accept, "User-Agent": "hermes-update-check"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=10) as response:
-        body = response.read(max_bytes + 1)
-    if len(body) > max_bytes:
-        # A truncated body would fail to parse and be swallowed as "no answer"; name it instead.
-        raise ValueError(f"response from {url} exceeds {max_bytes} bytes")
-    return body.decode("utf-8-sig").strip()
+        return response.read(2 * 1024 * 1024).decode("utf-8-sig").strip()
 
 
 def _branch_tip(repository: str | None, branch: str, root: Path, git: str,
@@ -235,10 +223,10 @@ def _branch_tip(repository: str | None, branch: str, root: Path, git: str,
                                     else f"`git ls-remote {remote}` returned no tip.")
 
 
-def _commit_rows(entries) -> list[dict]:
-    """Commit rows in the order the payload lists them: ``{sha, summary, author, at}``."""
+def _commits(payload: dict | None) -> list[dict]:
     from datetime import datetime
     rows = []
+    entries = (payload or {}).get("commits", [])
     for entry in entries if isinstance(entries, list) else []:
         if not isinstance(entry, dict) or not isinstance(entry.get("sha"), str):
             continue
@@ -247,29 +235,7 @@ def _commit_rows(entries) -> list[dict]:
         at = _quiet(lambda: int(datetime.fromisoformat(when).timestamp() * 1000), 0)
         rows.append({"sha": entry["sha"], "summary": str(commit.get("message", "")).split("\n", 1)[0],
                      "author": str((commit.get("author") or {}).get("name", "")), "at": at})
-    return rows
-
-
-def _commits(payload: dict | None) -> list[dict]:
-    """Newest-first rows from a compare payload, which lists its commits oldest first."""
-    return _commit_rows((payload or {}).get("commits"))[::-1]
-
-
-def _recent_commits(repository: str | None, branch: str | None,
-                    limit: int = _RECENT_COMMITS_LIMIT) -> list[dict]:
-    """Newest-first rows from the commits feed: the fallback when the compare cannot be read.
-
-    The compare endpoint answers the exact "what am I missing" list, but its body grows with the
-    gap: a checkout that sat unupdated for weeks is hundreds of commits and tens of megabytes, and
-    a read that fails there leaves the update overlay with no rows at all. The commits feed is one
-    small page naming the same newest changes, so the overlay lists them instead of nothing.
-    """
-    if not repository or not branch:
-        return []
-    url = (f"https://api.github.com/repos/{repository}/commits"
-           f"?sha={quote(branch, safe='')}&per_page={limit}")
-    payload = _quiet(lambda: json.loads(_request(url)))
-    return _commit_rows(payload)[:limit]
+    return rows[::-1]
 
 
 @dataclass(frozen=True)
@@ -282,6 +248,7 @@ class _Checkout:
     current_branch: Optional[str]
     origin: str
     repository: Optional[str]
+    dirty: bool
 
 
 def _read_json(path: Path):
@@ -322,20 +289,14 @@ def _installed_git(git: str) -> str:
 
 
 def _read_checkout(root: Path, git: str, embedded: Optional[str]) -> _Checkout:
-    """The checkout's identity: three git processes, paid only when the cache cannot answer.
-
-    ``git status`` is deliberately absent. Nothing reads a worktree-dirty flag from this check
-    (``hermes update`` has its own gate in ``update_cmd_git``), and on a slow filesystem the
-    untracked scan is the most expensive probe of the three: measured over 15 s on a phone, for
-    a field the version check never reports.
-    """
     # An embedded revision has no checkout to ask: it always tracks the official repository.
     head = embedded or _git_stdout(["rev-parse", "HEAD"], cwd=root, git=git)
     current_branch = None if embedded else _git_stdout(["rev-parse", "--abbrev-ref", "HEAD"], cwd=root, git=git)
     origin = "" if embedded else (_git_stdout(["remote", "get-url", "origin"], cwd=root, git=git) or "")
     match = _GITHUB_ORIGIN.fullmatch(origin)
     repository = OFFICIAL_REPOSITORY if embedded else (match[1] if match else None)
-    return _Checkout(root, git, embedded, head, current_branch, origin, repository)
+    dirty = False if embedded else bool(_git_stdout(["status", "--porcelain"], cwd=root, git=git))
+    return _Checkout(root, git, embedded, head, current_branch, origin, repository, dirty)
 
 
 def _configured_branch(desktop_config) -> Optional[str]:
@@ -348,147 +309,28 @@ def _checked_out_branch(current_branch: Optional[str], fallback: Optional[str]) 
     return current_branch if current_branch and current_branch != "HEAD" else fallback
 
 
-_STAMP_TEXT_BYTES = 4096
+def _cached_status(cache_file: Path, identity: dict, now: float) -> Optional[dict]:
+    """A still-fresh supported status cached for exactly this identity, else None.
 
-
-def _git_state_dirs(root: Path) -> Optional[tuple[Path, Path]]:
-    """``(git dir, common dir)`` for *root*, read from disk: no git process.
-
-    ``.git`` is the directory itself or a ``gitdir:`` pointer (linked worktree, submodule).
-    HEAD belongs to the worktree and lives in the git dir; refs, packed-refs and config live in
-    the common dir that ``commondir`` names.
-    """
-    dot = root / ".git"
-    try:
-        if dot.is_dir():
-            git_dir = dot
-        elif dot.is_file():
-            text = dot.read_text(encoding="utf-8-sig", errors="replace").strip()
-            if not text.startswith("gitdir:"):
-                return None
-            git_dir = Path(os.path.normpath(root / text[len("gitdir:"):].strip()))
-        else:
-            return None
-        commondir = git_dir / "commondir"
-        common_dir = (Path(os.path.normpath(git_dir / commondir.read_text(encoding="utf-8-sig", errors="replace").strip()))
-                      if commondir.is_file() else git_dir)
-    except OSError:
-        return None
-    return git_dir, common_dir
-
-
-def _checkout_stamp(root: Path, embedded: Optional[str]) -> Optional[dict]:
-    """A cheap fingerprint of the checkout's Git state: stats and small reads, never a git process.
-
-    The cache below answers only while this fingerprint is unchanged, so the local probes run
-    again when HEAD, a ref, packed-refs or the remote config actually changed. That is the real
-    reason to re-read the checkout: a TTL would either report a stale HEAD for the rest of the
-    day or keep paying for probes that cannot have learned anything. A phone-sized checkout
-    spends seconds per git process, and four of them sat inside the dashboard's 15 s dial budget.
-    """
-    if embedded:
-        return {"embedded": embedded}
-    dirs = _git_state_dirs(root)
-    if dirs is None:
-        return None
-    git_dir, common_dir = dirs
-    paths = [git_dir / "HEAD", git_dir / "config.worktree", common_dir / "packed-refs", common_dir / "config"]
-    refs = common_dir / "refs"
-    if refs.is_dir():
-        paths.extend(sorted(path for path in refs.rglob("*") if path.is_file()))
-    entries = []
-    for path in paths:
-        try:
-            stat = path.stat()
-            # The text makes a loose ref exact: a rewritten ref of the same length within one
-            # timestamp tick would otherwise look unchanged. Larger files fall back to the stat.
-            text = (path.read_text(encoding="utf-8-sig", errors="replace").strip()
-                    if stat.st_size <= _STAMP_TEXT_BYTES else "")
-        except OSError:
-            continue
-        entries.append([str(path), stat.st_mtime_ns, stat.st_size, text])
-    return {"gitDir": str(git_dir), "files": entries}
-
-
-def _cached_record(cache_file: Path, request: dict, stamp: Optional[dict], now: float) -> Optional[dict]:
-    """The still-fresh cache record for exactly this request and checkout state, else None.
-
-    A hit answers without a single git process: *request* holds the facts this call supplies
-    (root, home, channel, branch overrides) and *stamp* says whether the checkout moved since the
-    record was written. The record's own identity must agree with those facts too, so a status
-    written under another channel protocol or another branch selection is never served.
     Failures expire sooner so a transient network error does not hide updates for a day.
     """
     cached = _read_json(cache_file)
-    identity = cached.get("identity") if isinstance(cached, dict) else None
-    if not (isinstance(cached, dict) and cached.get("request") == request and cached.get("stamp") == stamp
-            and isinstance(identity, dict)
-            and all(identity.get(key) == value for key, value in request.items() if key in identity)
+    if not (isinstance(cached, dict) and cached.get("identity") == identity
             and isinstance(cached.get("status"), dict) and cached["status"].get("supported") is True):
         return None
     status = cached.get("status", {})
-    # A compare that failed is a failure even though it carries no ``error``: the count is unknown
-    # (``behindReason``) and the rows are missing. Serving that for a day would hide a changelog the
-    # next check could read, so it expires on the failure TTL like any other failed check.
-    failed = bool(status.get("error") or status.get("behindReason"))
-    ttl = _UPDATE_CHECK_FAILURE_CACHE_SECONDS if failed else _UPDATE_CHECK_CACHE_SECONDS
+    ttl = _UPDATE_CHECK_FAILURE_CACHE_SECONDS if status.get("error") else _UPDATE_CHECK_CACHE_SECONDS
     ts = cached.get("ts")
-    return cached if isinstance(ts, (float, int)) and 0 <= now - ts < ttl else None
+    return status if isinstance(ts, (float, int)) and 0 <= now - ts < ttl else None
 
 
-def _cached_checkout(root: Path, git: str, embedded: Optional[str], record: dict) -> _Checkout:
-    """The checkout facts a cache hit already holds, rebuilt without reading the checkout."""
-    identity, status = record.get("identity") or {}, record.get("status") or {}
-    origin = str(identity.get("origin") or "")
-    match = _GITHUB_ORIGIN.fullmatch(origin)
-    return _Checkout(root, git, embedded, identity.get("head"), status.get("currentBranch"), origin,
-                     OFFICIAL_REPOSITORY if embedded else (match[1] if match else None))
-
-
-def _keep_last_good(result: dict, cache_file: Path, request: dict, stamp: Optional[dict], now: float) -> dict:
-    """A read that failed must not erase the list the last good read produced.
-
-    The stored success keeps its rows and the moment they were read (``listReadAt``); this failure
-    adds its reason and its own timestamp (``listFailedAt``) so the dialog can show the last real
-    changelog with its time and say the newest read failed. The merged record still expires on the
-    failure TTL, so the next check retries soon instead of serving the old list for a day.
-    """
-    if stamp is None or not (result.get("error") or result.get("behindReason")):
-        return result
-    # The commits feed answered this time: those rows are newer than anything stored, so they win.
-    if result.get("commits"):
-        return result
-    record = _read_json(cache_file)
-    previous = record.get("status") if isinstance(record, dict) else None
-    if not (isinstance(record, dict) and isinstance(previous, dict)
-            and record.get("request") == request and record.get("stamp") == stamp
-            and previous.get("supported") is True and not previous.get("error")
-            and isinstance(previous.get("commits"), list) and previous["commits"]):
-        return result
-    merged = dict(previous)
-    for key in ("behind", "updateAvailable", "targetSha", "branch", "channel"):
-        if key in result:
-            merged[key] = result[key]
-    merged["listFailedAt"] = int(now * 1000)
-    merged["listReadAt"] = previous.get("fetchedAt")
-    merged["fetchedAt"] = int(now * 1000)
-    if result.get("behindReason"):
-        merged["behindReason"] = result["behindReason"]
-    if result.get("error"):
-        merged["error"] = result["error"]
-    return merged
-
-
-def _write_cache(cache_file: Path, identity: dict, request: dict, stamp: dict, now: float, result: dict) -> None:
+def _write_cache(cache_file: Path, identity: dict, now: float, result: dict) -> None:
     try:
         from utils import atomic_json_write
         cache_file.parent.mkdir(parents=True, exist_ok=True)
-        atomic_json_write(cache_file, {"identity": identity, "request": request, "stamp": stamp,
-                                       "ts": now, "status": result})
+        atomic_json_write(cache_file, {"identity": identity, "ts": now, "status": result})
     except OSError as exc:
-        # A cache that cannot be written is why the next check pays the probes again: it belongs
-        # in the gateway log, not in a debug line nobody reads.
-        logger.warning("Could not cache source check: %s", exc)
+        logger.debug("Could not cache source check: %s", exc)
 
 
 def _list_directory(directory: str, listed: dict, root_listing, listing) -> bool:
@@ -737,47 +579,17 @@ def _unhealable_reason(co: _Checkout, branch: str) -> Optional[str]:
     return "unmerged"  # Unknown merge state keeps the branch.
 
 
-def _local_behind(co: _Checkout, branch: str, remote: str) -> Optional[int]:
-    """How many commits HEAD is behind the branch's remote-tracking ref, from git alone.
-
-    This answers "is there an update" without GitHub: no compare request, no read cap, no rate
-    limit, so a bad minute on api.github.com can never hide an update. It is as fresh as the last
-    fetch, which is the same thing the user's own `git status` reports.
-    """
-    if co.embedded or not _is_full_sha(co.head):
-        return None
-    ref = f"refs/remotes/{remote}/{branch}"
-    if not _git_ok(["rev-parse", "--verify", "--quiet", ref], cwd=co.root, git=co.git):
-        return None
-    return _git_count(["rev-list", "--count", f"HEAD..{ref}"], cwd=co.root, git=co.git)
-
-
-def _behind_count(co: _Checkout, target: str, branch: str | None = None,
-                  remote: str = "origin") -> tuple[int, list[dict], str | None]:
-    """``(behind, commits, reason)`` for ``target``: the count from git, the rows from GitHub.
-
-    The two questions are answered by different sources on purpose. "Is there an update" is local
-    git, which cannot be rate limited or capped. "What changed" is the compare payload, which can
-    fail; when it does, the count still stands, ``reason`` names why, and the newest commits come
-    from the commits feed (``_recent_commits``) so the overlay still lists real changes.
-    """
+def _behind_count(co: _Checkout, target: str) -> tuple[int, list[dict]]:
+    """``(behind, commits)`` for ``target``: local ancestry first, then the GitHub compare API."""
     if co.head == target or (_commit_is_local(co, target) and _git_ok(
             ["merge-base", "--is-ancestor", target, co.head], cwd=co.root, git=co.git)):
-        return 0, [], None
-    local = _local_behind(co, branch, remote) if branch else None
-    if not co.repository:
-        return (local if local else UPDATE_AVAILABLE_NO_COUNT), [], (
-            None if local else "repository-unresolved")
-    payload = _github_compare(co.head, target, co.repository)
-    ahead = (payload or {}).get("ahead_by")
-    if isinstance(ahead, int) and not isinstance(ahead, bool) and ahead >= 0:
-        # The remote tip knows about commits a stale fetch cannot: take the larger count.
-        count = max(ahead, local or 0)
-        return count, (_quiet(lambda: _commits(payload), []) if count else []), None
-    # The compare failed. The local count still says whether there is an update, and the newest
-    # commits come from the feed so the dialog has real rows instead of an empty list.
-    fallback = _recent_commits(co.repository, branch or co.current_branch or "main")
-    return (local if local else UPDATE_AVAILABLE_NO_COUNT), fallback, "compare-failed"
+        return 0, []
+    if co.repository:
+        payload = _github_compare(co.head, target, co.repository)
+        ahead = (payload or {}).get("ahead_by")
+        if isinstance(ahead, int) and not isinstance(ahead, bool) and ahead >= 0:
+            return ahead, (_quiet(lambda: _commits(payload), []) if ahead else [])
+    return UPDATE_AVAILABLE_NO_COUNT, []
 
 
 def _check_branch(result: dict, co: _Checkout, selected_branch: str, *,
@@ -803,11 +615,9 @@ def _check_branch(result: dict, co: _Checkout, selected_branch: str, *,
                       message=f"Could not resolve the remote branch tip: {failure}" if failure
                       else "Could not resolve the remote branch tip.")
         return
-    behind, commits, reason = _behind_count(co, target, selected_branch, remote)
+    behind, commits = _behind_count(co, target)
     result["commits"] = commits
     result.update(targetSha=target, behind=behind, updateAvailable=behind != 0)
-    if reason:
-        result["behindReason"] = reason
 
 
 def check_for_updates(*, install_root: Path | None = None, home: Path | None = None,
@@ -853,28 +663,11 @@ def check_for_updates(*, install_root: Path | None = None, home: Path | None = N
         channel_config = read_channel_config(raw_home)
     channel = resolve_update_channel(channel_config, root) if channel is None else validate_name(channel)
     forward_only = rides_default_channel(channel_record(channel_config, root), channel, root)
-    git = _installed_git(git)
+    co = _read_checkout(root, _installed_git(git), embedded)
     desktop_config = _read_json(branch_config_path) if branch_config_path else None
     configured_branch = _configured_branch(desktop_config)
-    cache_file = Path(cache_path) if cache_path is not None else home / "source-checks" / f"{install_id(root)}.json"
-    now = time.time()
-    # Answer from the cache BEFORE reading the checkout: the fingerprint proves the cached HEAD is
-    # still this checkout's HEAD, so the probes below run only when HEAD or a ref really moved.
-    # Reading the checkout first made every cached check pay for three git processes, measured
-    # 8 s on a phone inside the dashboard's 15 s WebSocket dial budget, which then failed.
-    request = {"root": str(root), "home": str(home), "requestedBranch": branch, "configuredBranch": configured_branch,
-               "channel": channel, "embedded": embedded, "branchOverride": branch is not None,
-               "channelProtocol": 4, "forwardOnly": forward_only}
-    stamp = _checkout_stamp(root, embedded)
-    record = None if force or stamp is None else _cached_record(cache_file, request, stamp, now)
-    if record is not None:
-        cached = dict(record["status"])
-        if cached.get("channel"):
-            _hold_refused_release(cached, _cached_checkout(root, git, embedded, record), home)
-        return cached
-    co = _read_checkout(root, git, embedded)
     selected_branch = branch or configured_branch or _checked_out_branch(co.current_branch, "main")
-    result.update(supported=True, currentSha=co.head, currentBranch=co.current_branch)
+    result.update(supported=True, currentSha=co.head, currentBranch=co.current_branch, dirty=co.dirty)
     if channel != "main":
         result["channel"] = channel
     else:
@@ -882,6 +675,14 @@ def check_for_updates(*, install_root: Path | None = None, home: Path | None = N
     identity = {"root": str(root), "home": str(home), "head": co.head, "origin": co.origin, "branch": selected_branch,
                 "channel": channel, "embedded": embedded, "branchOverride": branch is not None, "channelProtocol": 4,
                 "forwardOnly": forward_only}
+    cache_file = Path(cache_path) if cache_path is not None else home / "source-checks" / f"{install_id(root)}.json"
+    now = time.time()
+    cached = None if force else _cached_status(cache_file, identity, now)
+    if cached is not None:
+        cached = {**cached, "dirty": co.dirty, "currentBranch": co.current_branch}
+        if cached.get("channel"):
+            _hold_refused_release(cached, co, home)
+        return cached
     result["fetchedAt"] = int(now * 1000)
     source_target = None
     if not _is_full_sha(co.head):
@@ -896,8 +697,7 @@ def check_for_updates(*, install_root: Path | None = None, home: Path | None = N
         heal = branch_config_path and not branch and configured_branch == selected_branch
         _check_branch(result, co, selected_branch,
                       heal=(branch_config_path, desktop_config) if heal else None)
-    result = _keep_last_good(result, cache_file, request, stamp, now)
-    _write_cache(cache_file, identity, request, stamp, now, result)
+    _write_cache(cache_file, identity, now, result)
     if result.get("channel"):
         _hold_refused_release(result, co, home)
     return result

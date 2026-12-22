@@ -7193,8 +7193,6 @@ export interface RpcMethods {
   'delegation.status': { params: ProfileParams; result: DelegationStatusResult }
   /** Upload a force-redacted debug bundle to Nous-internal diagnostics storage. */
   'diagnostics.share_nous': { params: DiagnosticsShareNousParams; result: DiagnosticsShareNousResult }
-  /** Copy out: the screen's X CLIPBOARD text, only for the viewer that holds the lease. */
-  'display.clipboard.read': { params: DisplayClipboardReadParams; result: DisplayClipboardReadResult }
   /** Run the distro package install on the gateway host; progress streams as display.install.log/.done. */
   'display.install': { params: ProfileParams; result: DisplayInstallResult }
   /** Take over: the human named by a viewer id this connection minted controls the screen. */
@@ -7702,7 +7700,6 @@ export const RPC_METHODS = [
   'delegation.pause',
   'delegation.status',
   'diagnostics.share_nous',
-  'display.clipboard.read',
   'display.install',
   'display.lease.acquire',
   'display.lease.release',

@@ -36,8 +36,7 @@ it('exports and resets the Applies-to profile, not the active one', async () => 
   const { result } = renderHook(() => useConfigTransfer(createRef<HTMLInputElement>()))
 
   await act(() => result.current.exportConfig())
-  // The download is the saved config only: no defaults, and no env-expanded secrets.
-  expect(getHermesConfigRecord).toHaveBeenCalledExactlyOnceWith('worker', { includeDefaults: false })
+  expect(getHermesConfigRecord).toHaveBeenCalledExactlyOnceWith('worker')
 
   let reset: Promise<void> | undefined
   act(() => {

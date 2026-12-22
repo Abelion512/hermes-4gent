@@ -20,7 +20,6 @@
  *  - ZERO requests hit Hub's local gateway with `Profile 'agent-a' does not exist`.
  */
 import { spawnSync } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
 import * as fs from 'node:fs'
 import { connect, createServer, type Server } from 'node:net'
 import * as path from 'node:path'
@@ -40,7 +39,11 @@ import {
 } from './harness'
 import { type ScriptedProvider, startScriptedProvider } from './provider'
 
-const nonce = randomBytes(8).toString('hex')
+const nonce = Math.random()
+  .toString(36)
+  .slice(2, 8)
+  .replace(/[^a-z0-9]/g, 'x')
+  .padEnd(4, 'q')
 
 const PYTHON = process.env.HERMES_E2E_PYTHON || 'python3'
 

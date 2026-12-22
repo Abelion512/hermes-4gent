@@ -22,17 +22,6 @@ from providers import register_provider
 from providers.base import ProviderProfile
 from tests.waiting import wait_until
 
-@pytest.fixture(autouse=True)
-def _fresh_provider_catalog():
-    """provider_catalog() caches its descriptors: a catalog built by an earlier test hides the
-    provider this test registers, and the route then answers 400 "Unknown provider"."""
-    from hermes_cli.provider_catalog import invalidate_provider_catalog_cache
-
-    invalidate_provider_catalog_cache()
-    yield
-    invalidate_provider_catalog_cache()
-
-
 # A stand-in for an agent CLI's `auth login`, shaped like Claude Code's: it hands $BROWSER a loopback URL,
 # prints a manual one, then reads codes from a prompt with no newline. "bad" is refused and it keeps waiting;
 # "good#code" signs the directory in and exits 0; "fail" exits 3 after a line of its own.

@@ -560,12 +560,6 @@ async def _build_update_check_payload(*, force: bool, profile: Optional[str]) ->
         behind = None
 
     payload["behind"] = behind
-    if behind is not None and behind < 0 and status.get("behindReason"):
-        # -1 means "an update exists, the count does not": name why instead of a bare number.
-        payload["message"] = (
-            "An update is available, but the number of commits behind could not be counted "
-            f"({status['behindReason']})."
-        )
     if behind is None:
         if status.get("channel") is not None or status.get("branch") is not None:
             payload["channel"] = status.get("channel")

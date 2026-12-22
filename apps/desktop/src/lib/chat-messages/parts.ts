@@ -9,17 +9,8 @@ export function textPart(text: string, timestamp?: number): ChatMessagePart {
   return { type: 'text', text, ...(timestamp !== undefined ? { timestamp } : {}) }
 }
 
-export function reasoningPart(
-  text: string,
-  timestamp?: number,
-  options: { onDemand?: boolean } = {}
-): ChatMessagePart {
-  return {
-    type: 'reasoning',
-    text,
-    ...(timestamp !== undefined ? { timestamp } : {}),
-    ...(options.onDemand ? { reasoningOnDemand: true as const } : {})
-  }
+export function reasoningPart(text: string, timestamp?: number): ChatMessagePart {
+  return { type: 'reasoning', text, ...(timestamp !== undefined ? { timestamp } : {}) }
 }
 
 /** Extract display text from a provider reasoning-details envelope. */

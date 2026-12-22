@@ -20,7 +20,6 @@ import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 from agent.skill_utils import is_excluded_skill_path
-from tools.skill_usage import _skill_mutation_lock
 from tools.skills_guard import ScanResult, content_hash
 from tools.skills_hub_github import GitHubAuth
 from tools.skills_hub_models import (
@@ -220,18 +219,11 @@ def resolve_install_dir(skill_name: str, category: str) -> Path:
 
 def install_from_quarantine(
     quarantine_path: Path, skill_name: str, category: str, bundle: SkillBundle, scan_result: ScanResult,
-    scan_provenance: Optional[dict[str, Any]] = None, expected_hash: Optional[str] = None,
+    scan_provenance: Optional[dict[str, Any]] = None,
 ) -> Path:
-    """Move a scanned skill from quarantine into the skills directory.
-
-    ``expected_hash`` is the installed copy's content hash the caller based its replace decision
-    on (an update that keeps local edits); a copy that no longer matches raises
-    ``LocalEditsChanged`` instead of being replaced. The final checks, the replacement and the
-    lock-file record run under the skill's mutation lock, the one an approved skill write holds,
-    so neither can land inside the other. Every refusal happens before the old copy is removed."""
+    """Move a scanned skill from quarantine into the skills directory."""
     from tools.skills_hub import HubLockFile, _quarantine_dir, _skills_dir, append_audit_log
     safe_skill_name = _validate_skill_name(skill_name)
-    safe_category = _validate_install_parent_path(category) if category else ""
     quarantine_resolved = quarantine_path.resolve()
     if not quarantine_resolved.is_relative_to(_quarantine_dir().resolve()):
         raise ValueError(f"Unsafe quarantine path: {quarantine_path}")
@@ -265,6 +257,14 @@ def install_from_quarantine(
     if quarantine_path.parent.resolve() != _quarantine_dir().resolve():
         with suppress(OSError):
             quarantine_path.parent.rmdir()
+    installed_hash = content_hash(install_dir)
+    HubLockFile().record_install(
+        name=safe_skill_name, source=bundle.source, identifier=bundle.identifier, trust_level=bundle.trust_level,
+        scan_verdict=scan_result.verdict, skill_hash=installed_hash,
+        install_path=install_dir.resolve().relative_to(_skills_dir().resolve()).as_posix(),
+        files=list(bundle.files.keys()), metadata=bundle.metadata,
+        scan_provenance=scan_provenance or getattr(scan_result, "scan_provenance", None),
+    )
     append_audit_log("INSTALL", safe_skill_name, bundle.source, bundle.trust_level, scan_result.verdict,
                      installed_hash)
     try:

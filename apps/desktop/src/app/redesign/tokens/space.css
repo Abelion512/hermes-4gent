@@ -56,9 +56,6 @@
   --portal-sheet-panel-max-width: calc((100vw - 3.5rem) / var(--browser-ui-scale, 1) - var(--portal-rail-width));
   /* The smallest hit area on a coarse pointer (WCAG 2.5.5); a control's visual may stay smaller. */
   --portal-touch-target: 2.75rem;
-  /* The height of one answer row inside a transcript card (Aero): a row you read and pick
-     sits at 44px at every pointer, not only on a coarse one, so it is not --portal-touch-target. */
-  --portal-answer-row-height: 2.75rem;
   /* The smallest hit area on a fine pointer (WCAG 2.5.8, HADESK-322): every icon and text control is at
      least 24px square, however small its glyph; a dense row keeps its rhythm with negative block
      margins rather than a shrunken target. */
@@ -134,6 +131,11 @@
   /* The developer tool panel's default width (Files, Terminal, Review and Browser share one width,
      redesign/developer-tool-panel.ts): room for an 80-column terminal beside the conversation. */
   --portal-tool-panel-width: 23.75rem;
+  /* Dragging the panel's sash this far under its minimum (the Overview tab's 17.5rem floor)
+     folds the panel away — the right side's mirror of --sessions-pane-collapse-width — as the
+     ⌘\ toggle does; a drag that stops short rests at the minimum. Classic has no such width,
+     so its sash never folds. */
+  --developer-tool-panel-collapse-width: calc(17.5rem - 4.5rem);
   /* The least a page's column keeps clear of its stage's sides, when the stage is narrower than the
      column. */
   --page-content-inset: 1.5rem;

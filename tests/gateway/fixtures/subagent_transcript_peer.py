@@ -93,9 +93,6 @@ async def probe():
     authority = await initialize_session_authority(runner, profile_id=str(home), instance_id='subagent-transcript')
     store = authority_persistence(authority)
     api = await start_gateway_api(runner)
-    # Each listener reads its own overlay (gateway/run_api.py _bind_overlay): gated mode has to be
-    # set on the listener this fixture dials, and on the shared mirror for readers outside it.
-    api.app.state.auth_required = True
     web_server.app.state.auth_required = True
     receipt = {}
 

@@ -92,9 +92,8 @@ def _host_user() -> str:
 
 def _ws_upgrade_authorized(ws: WebSocket) -> bool:
     """Authorize a WS upgrade via the dashboard's canonical gates, the same pair every core WS
-    route runs: ``_ws_auth_ok`` (``?token=`` / ``?ticket=`` / the server-spawned child's
-    ``hermes-gateway-internal.`` subprotocol credential) and ``_ws_request_is_allowed``
-    (Host/Origin + loopback-peer guard)."""
+    route runs: ``_ws_auth_ok`` (``?token=`` / ``?ticket=`` / ``?internal=``) and
+    ``_ws_request_is_allowed`` (Host/Origin + loopback-peer guard)."""
     from hermes_cli import web_server_chat as _ws
 
     return bool(_ws._ws_auth_ok(ws)) and bool(_ws._ws_request_is_allowed(ws))

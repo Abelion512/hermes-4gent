@@ -1,14 +1,12 @@
 {
   "version": 1,
-  "description": "Execution-time budgets (seconds, excluding runner queue time) per CI job name or glob pattern. Calibrated from 15 successful main runs (~max * 1.25 headroom for runner variance). Re-measured 2026-12-19 on the runner a pull request and a push actually get, GitHub-hosted ubuntu-24.04 (4 vCPU), because the original numbers came from the 16-core runner those events used before: the six Run tests slices of main b9ead14a, #277, #318 and #266 took 1476-2537 s of test time, so that lane's budget is 2600 s.",
+  "description": "Execution-time budgets (seconds, excluding runner queue time) per CI job name or glob pattern. Calibrated from 15 successful main runs (~max * 1.25 headroom for runner variance).",
   "budgets": [
     { "pattern": "Detect affected areas", "max_s": 60 },
     { "pattern": "Python lints", "max_s": 105 },
-    { "pattern": "docs-content-tests", "max_s": 240, "note": "New lane: one job running tests/docs_site for a docs-prose-only diff. Provisional until its first real run; the suite itself is about 1 s, so the budget is checkout plus tool setup. Re-measure from the first green run." },
-{ "pattern": "ci-config-tests", "max_s": 600, "note": "New lane: one job running tests/ci for a CI-config-only diff. The suite is about 50 s locally; the budget is checkout, the locked toolchain and the suite, with room for a cold cache. Provisional until its first real run." },
     { "pattern": "Repository guards", "max_s": 160 },
     { "pattern": "JS & TS checks (*/*)", "max_s": 270 },
-    { "pattern": "Run tests (*/*)", "max_s": 2600, "note": "1476-2537 s observed on GitHub-hosted ubuntu-24.04 (4 vCPU) on 2026-12-19; the previous 390 s was calibrated on the 16-core runner PR/push no longer use." },
+    { "pattern": "Run tests (*/*)", "max_s": 390 },
     { "pattern": "macOS-only tests", "max_s": 480 },
     { "pattern": "Windows-only tests", "max_s": 350 },
     { "pattern": "Windows-only tests (arm64)", "max_s": 570 },

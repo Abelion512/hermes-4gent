@@ -24,8 +24,12 @@ from agent.turn_truncation import boosted_output_cap
 logger = logging.getLogger("agent.conversation_loop")
 
 
-def _anchors_current_turn(messages: Any, idx: Any, user_message: Any) -> bool:
-    """True when ``messages[idx]`` is this turn's user row (verbatim, or its user-originated view)."""
+def _anchors_current_turn(messages: Any, idx: Any, user_message: Any, turn_uid: Any = None) -> bool:
+    """True when ``messages[idx]`` is this turn's user row: with a staged ``turn_uid`` the row holding it (-1 once
+    no row does: fails closed), else verbatim, or its user-originated view."""
+    if isinstance(turn_uid, str) and turn_uid:
+        from session_rules.turns import turn_row_index
+        return isinstance(idx, int) and turn_row_index(messages, turn_uid) == idx
     if not isinstance(idx, int) or not 0 <= idx < len(messages):
         return False
     msg = messages[idx]
@@ -243,7 +247,8 @@ def prepare_iteration(
     # tool rows: prefix canonicalization then drops the assistant tool_call whose result fell past the
     # split, the orphaned result is sanitized away, and the model silently loses tool output that
     # state.db still holds. A valid index always lands on this turn's user row; re-anchor otherwise.
-    if user_message is not None and not _anchors_current_turn(messages, current_turn_user_idx, user_message):
+    if user_message is not None and not _anchors_current_turn(
+            messages, current_turn_user_idx, user_message, agent._current_turn_message_uid):
         _reanchored_idx = _reanchor(agent, messages, user_message)
         request_logger.info(
             "Re-anchored stale current_turn_user_idx %s -> %s (session=%s)",
@@ -480,12 +485,6 @@ def apply_retry_restarts(
             _turn_exit_reason=_turn_exit_reason,
         )
 
-    # The auto-rotate exemption covers the restart decision of the call the walk armed, and
-    # nothing after it: dropped here as soon as that call does not ask for a rebuilt restart,
-    # so a later stall in the same turn still spends the rebuilt-restart budget.
-    if not _retry.restart_with_rebuilt_messages:
-        agent._auto_rotate_restart_exempt = False
-
     if _retry.restart_with_redirected_messages:
         restart_count += 1
         if restart_count > max_retries:
@@ -500,7 +499,7 @@ def apply_retry_restarts(
             )
             # The correction that tripped the cap was never applied; hand it back as the
             # next user turn (result["pending_steer"]) instead of losing it to clear_interrupt().
-            _unapplied = agent._drain_pending_redirect()
+            _unapplied = agent._drain_pending_redirect(unapplied=True)
             if _unapplied:
                 from agent.voice_turn_route import spoken_mode
                 _voice = spoken_mode(vars(agent).get("_redirect_last_drain_voices") or [None])
@@ -547,32 +546,18 @@ def apply_retry_restarts(
         return _verdict("continue")
 
     if _retry.restart_with_rebuilt_messages:
-        if agent._auto_rotate_restart_exempt:
-            # Armed by an auto-rotate walk activation: the whole bucket walk
-            # is one escalation episode bounded by its tried-set, not a
-            # stall loop — don't spend the rebuilt-restart budget on it.
-            agent._auto_rotate_restart_exempt = False
-        else:
-            restart_count += 1
-            # A rotation restart re-issues the iteration against the next candidate the fallback
-            # walk activated, and the walk tries each candidate at most once, so the number of
-            # rotation restarts is bounded by the chain itself. Counting them against
-            # ``max_retries`` alone cut a longer auto-rotate chain off mid-walk and ended the turn
-            # through the advisory "incomplete" exit instead of letting the chain exhaust and fail
-            # the turn through the terminal provider-error path.
-            _rotation_slack = len(getattr(agent, "_fallback_chain", None) or ())
-            _restart_limit = max_retries + _rotation_slack
-            if restart_count > _restart_limit:
-                # A stall/failure keeps re-escalating to the fallback chain: stop refunding the
-                # iteration budget and re-issuing, or a runaway turn holds the turn lease
-                # indefinitely (rebuilt restarts previously had no bound).
-                _turn_exit_reason = "rebuilt_restart_limit_exceeded"
-                logger.warning(
-                    "Rebuilt-message restart limit (%s) exceeded; ending turn instead of "
-                    "refunding the iteration budget indefinitely.",
-                    _restart_limit,
-                )
-                return _verdict("break")
+        restart_count += 1
+        if restart_count > max_retries:
+            # A stall/failure keeps re-escalating to the fallback chain: stop refunding the
+            # iteration budget and re-issuing, or a runaway turn holds the turn lease
+            # indefinitely (rebuilt restarts previously had no bound).
+            _turn_exit_reason = "rebuilt_restart_limit_exceeded"
+            logger.warning(
+                "Rebuilt-message restart limit (%s) exceeded; ending turn instead of "
+                "refunding the iteration budget indefinitely.",
+                max_retries,
+            )
+            return _verdict("break")
         # A stall/failure escalated to the fallback chain: re-issue against the
         # active fallback provider, refunding budget/count for the stalled attempt.
         api_call_count -= 1

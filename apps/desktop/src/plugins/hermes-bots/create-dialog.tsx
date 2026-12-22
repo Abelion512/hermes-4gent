@@ -541,7 +541,7 @@ function saveCreatedAgentAppearance({
   const color = pickedColor ?? (portal ? avatarColor(null, lookName) : null)
 
   if (!remoteTarget) {
-    void saveBotMeta(
+    saveBotMeta(
       activeConnectionId && activeConnectionId !== 'local' ? { connectionId: activeConnectionId, name: slug } : slug,
       {
         shape: savedShape,

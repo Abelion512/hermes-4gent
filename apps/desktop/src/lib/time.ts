@@ -205,51 +205,41 @@ export function calendarBucket(
   nowMs = Date.now(),
   weekStartsOn = localeWeekStartDay()
 ): SessionBucket {
-  return calendarBucketFor(nowMs, weekStartsOn)(seconds)
-}
-
-// One sidebar pass shares the same local boundaries. Keep these scoped to that
-// pass so the next grouping observes a changed week start, time zone or day.
-export function calendarBucketFor(nowMs: number, weekStartsOn: number): (seconds: number) => SessionBucket {
+  const nominal = nominalDayStart(seconds * SECOND)
   const todayNominal = nominalDayStart(nowMs)
-  const now = new Date(todayNominal)
-  const weekStart = startOfLocalWeek(todayNominal, weekStartsOn)
-  const ws = new Date(weekStart)
-  const previousWeekStart = new Date(ws.getFullYear(), ws.getMonth(), ws.getDate() - 7).getTime()
+  const dayDiff = Math.round((todayNominal - nominal) / DAY)
 
-  return seconds => {
-    const nominal = nominalDayStart(seconds * SECOND)
-    const dayDiff = Math.round((todayNominal - nominal) / DAY)
-
-    if (dayDiff <= 0) {
-      return { at: nominal, key: 'today', kind: 'today' }
-    }
-
-    if (dayDiff === 1) {
-      return { at: nominal, key: 'yesterday', kind: 'yesterday' }
-    }
-
-    if (nominal >= weekStart) {
-      return { at: nominal, key: 'this-week', kind: 'thisWeek' }
-    }
-
-    if (nominal >= previousWeekStart) {
-      return { at: nominal, key: 'last-week', kind: 'lastWeek' }
-    }
-
-    const d = new Date(nominal)
-    const sameYear = d.getFullYear() === now.getFullYear()
-
-    if (sameYear && d.getMonth() === now.getMonth()) {
-      return { at: nominal, key: 'this-month', kind: 'thisMonth' }
-    }
-
-    const ym = `${d.getFullYear()}-${d.getMonth()}`
-
-    return sameYear
-      ? { at: nominal, key: `m-${ym}`, kind: 'month' }
-      : { at: nominal, key: `my-${ym}`, kind: 'monthYear' }
+  if (dayDiff <= 0) {
+    return { at: nominal, key: 'today', kind: 'today' }
   }
+
+  if (dayDiff === 1) {
+    return { at: nominal, key: 'yesterday', kind: 'yesterday' }
+  }
+
+  const weekStart = startOfLocalWeek(todayNominal, weekStartsOn)
+
+  if (nominal >= weekStart) {
+    return { at: nominal, key: 'this-week', kind: 'thisWeek' }
+  }
+
+  const ws = new Date(weekStart)
+
+  if (nominal >= new Date(ws.getFullYear(), ws.getMonth(), ws.getDate() - 7).getTime()) {
+    return { at: nominal, key: 'last-week', kind: 'lastWeek' }
+  }
+
+  const d = new Date(nominal)
+  const now = new Date(todayNominal)
+  const sameYear = d.getFullYear() === now.getFullYear()
+
+  if (sameYear && d.getMonth() === now.getMonth()) {
+    return { at: nominal, key: 'this-month', kind: 'thisMonth' }
+  }
+
+  const ym = `${d.getFullYear()}-${d.getMonth()}`
+
+  return sameYear ? { at: nominal, key: `m-${ym}`, kind: 'month' } : { at: nominal, key: `my-${ym}`, kind: 'monthYear' }
 }
 
 // Localized divider label for a bucket: fixed relative strings from i18n,

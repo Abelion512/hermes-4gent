@@ -22,7 +22,7 @@ We value contributions in this order:
 
 ## Contribution rubric
 
-The project's intent layer, summarised in `CONTRIBUTING.md`; this is the long form with the
+The project's intent layer, summarised in the root `AGENTS.md`; this is the long form with the
 examples. Hermes ships a lot: most merges are bug fixes and the product surface (platforms,
 providers, models, desktop/TUI features) expands on purpose. The restraint targets the core agent
 and the model tool schema, where every addition is paid for on every API call: expansive at the
@@ -322,25 +322,12 @@ real-home I/O. Do not set this marker yourself; set `HERMES_HOME` for a
 disposable development home and let the test runner isolate it.
 
 CI splits the suite into slices (`--slice I/N`). Every slice job computes the
-same partition, longest-first, from **one** input that all six jobs read:
-
-- In CI (`HERMES_TEST_DURATIONS_PINNED=1`): the `test_durations.json` snapshot
-  the `durations-plan` job restores once from the cache and publishes as an
-  artifact. The split follows the measured wall of every file, so the slices
-  stay level instead of following a static table. A per-job cache restore is
-  not an option here: two jobs can restore different generations (a `main` push
-  saves a newer one in between) and the partitions then differ, which drops a
-  file from one slice and runs it twice in another. That is why the snapshot is
-  published once and downloaded, and why a missing download fails the slice
-  instead of falling back on its own.
-- Anywhere else (a local `--slice`, or a caller that restored its own cache):
-  the committed `scripts/run_tests_slice_weights.json`, which lists each file
-  that takes 8 s or more on CI, rounded to a power of two (every other file
-  counts as 2 s).
-
-Stale weights never drop or repeat a file; they only unbalance the slices, and
-the runner notes entries for deleted files. To regenerate them, save the logs
-of all slice jobs of three recent green `main` runs and pass them in together.
+same partition from the checkout alone: longest-first over the committed
+`scripts/run_tests_slice_weights.json`, which lists each file that takes 8 s or
+more on CI, rounded to a power of two (every other file counts as 2 s). Stale
+weights never drop or repeat a file; they only unbalance the slices, and the
+runner notes entries for deleted files. To regenerate them, save the logs of
+all slice jobs of three recent green `main` runs and pass them in together.
 A file's median across the three runs keeps one slow runner, or a flaky file
 whose progress line adds up both attempts, from moving it to another bucket:
 

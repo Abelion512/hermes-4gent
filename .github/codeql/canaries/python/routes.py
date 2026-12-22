@@ -12,7 +12,6 @@ import httpx
 from fastapi import APIRouter
 
 from hermes_cli import kanban_db
-from hermes_cli.local_runtime import sideload
 from hermes_cli.profiles import get_profile_dir
 from hermes_constants import get_default_hermes_root
 from utils.files import atomic_write_text
@@ -58,17 +57,6 @@ def lookalike_validator(board: str):
     return (kanban_db.boards_root() / _normalize_board_slug(board) / "board.json").read_text()
 
 
-def resolve_sideload_source(raw: str) -> Path:
-    """Same name as the real validator in hermes_cli/local_runtime/sideload.py; confines nothing."""
-    return Path(raw)
-
-
-@router.get("/canary/lookalike-sideload")
-def lookalike_sideload(path: str):
-    """EXPECT ALERT: a same-named function elsewhere must not inherit the sideload confinement."""
-    return resolve_sideload_source(path).read_text(encoding="utf-8")
-
-
 # --- path injection: the modelled validators must be honoured --------------------------------
 
 @router.get("/canary/validated-board")
@@ -76,12 +64,6 @@ def validated_board(board: str):
     """EXPECT CLEAN: the real slug validator returns only regex-checked values."""
     slug = kanban_db._normalize_board_slug(board) or kanban_db.DEFAULT_BOARD
     return (kanban_db.boards_root() / slug / "board.json").read_text()
-
-
-@router.get("/canary/validated-sideload")
-def validated_sideload(path: str):
-    """EXPECT CLEAN: the sideload validator confines the path before the route reads it."""
-    return sideload.resolve_sideload_source(path).read_text(encoding="utf-8")
 
 
 @router.get("/canary/validated-profile")

@@ -221,7 +221,6 @@ def normalize_model_response(
     agent: Any, *, response: Any, messages: Any, api_messages: Any, conversation_history: Any,
     api_call_count: Any, api_duration: Any, api_start_time: Any, api_request_id: Any,
     effective_task_id: Any, turn_id: Any, active_system_prompt: Any = None,
-    text_tool_mode: bool | None = None, finish_reason: str = "stop",
 ) -> ResponseIntakeVerdict:
     """Normalize ``response`` into ``assistant_message`` (str content, never dict/list) and run
     the post-response hooks and continuation guards, in the original order."""
@@ -231,7 +230,6 @@ def normalize_model_response(
     # A request-local recovery hint has now been consumed. Clear it before any
     # response guard can continue; another empty response may queue a fresh hint.
     agent._empty_response_retry_hint = None
-    raw_finish_reason = finish_reason
     finish_reason = assistant_message.finish_reason
 
     def _verdict(action: str, result: Optional[dict[str, Any]] = None) -> ResponseIntakeVerdict:
@@ -250,10 +248,6 @@ def normalize_model_response(
             if typed := typed_block_reasoning(assistant_message.content):
                 assistant_message.reasoning = typed
         assistant_message.content = coerce_content_text(assistant_message.content)
-
-    if text_tool_mode is not None:
-        project_text_response(assistant_message, todo_read=text_tool_mode, complete=raw_finish_reason == "stop")
-        finish_reason = assistant_message.finish_reason
 
     # Agent-as-provider projection: splice the provider-agent's own tool work in as
     # call/result rows before this turn's assistant message; no-op for ordinary providers.

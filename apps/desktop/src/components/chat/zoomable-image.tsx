@@ -176,12 +176,12 @@ export function ImageLightbox({
     onSwipe: direction => step(direction > 0 ? gallery?.next : gallery?.previous)
   })
 
-  // Each photo starts at its own fit and center, including gallery steps.
+  // Reset zoom whenever the lightbox opens.
   useEffect(() => {
     if (open) {
       reset()
     }
-  }, [open, reset, src])
+  }, [open, reset])
 
   // A clean click anywhere on the stage closes: on the image, or on the empty
   // part of its box a zoomed-out image no longer covers.
@@ -228,7 +228,7 @@ export function ImageLightbox({
           // thumbnail's ancestors, and the plugin catalog dialog pages on them.
           event.stopPropagation()
 
-          if (hasGallery && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+          if (hasGallery) {
             event.preventDefault()
             step(event.key === 'ArrowLeft' ? gallery?.previous : gallery?.next)
           }

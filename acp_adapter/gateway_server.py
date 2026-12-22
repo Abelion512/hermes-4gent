@@ -20,18 +20,6 @@ from hermes_constants import get_hermes_home
 from acp_adapter.gateway_reply import GatewayReplyMixin, _text
 from acp_adapter.session import _translate_acp_cwd, _normalize_cwd_for_compare
 
-# session.resume is the one RPC the desktop client gives a longer deadline
-# (SESSION_RESUME_TIMEOUT_MS in apps/desktop/src/api/client.ts).
-SLOW_SESSION_RESUME_MS = 5_000
-#: One warning per session per window: a single open adopts, resumes and retries, and each of those
-#: would otherwise stack its own WARNING for the same cold start.
-SLOW_RESUME_WARN_WINDOW_S = 60.0
-
-
-def _resume_clock() -> float:
-    """Seconds on the running loop's clock. A module function so tests drive elapsed time."""
-    return asyncio.get_running_loop().time()
-
 logger = logging.getLogger(__name__)
 
 
@@ -392,32 +380,6 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
             # Boundary: a detached editor or a refused read is not the attach's failure.
             logger.debug("ACP post-attach notices for %s not delivered", session_id, exc_info=True)
 
-    async def _resume_rpc(self, client, session_id, **params):
-        """Run session.resume, logging once per window when the gateway call is slow."""
-        started = _resume_clock()
-        try:
-            return await client.rpc("session.resume", session_id=session_id, **params)
-        finally:
-            elapsed_ms = int((_resume_clock() - started) * 1000)
-            if elapsed_ms >= SLOW_SESSION_RESUME_MS:
-                self._note_slow_resume(session_id, elapsed_ms)
-
-    def _note_slow_resume(self, session_id, elapsed_ms: int) -> None:
-        """One WARNING per session per window, so one cold open does not stack several."""
-        now = _resume_clock()
-        warned = getattr(self, "_slow_resume_warned", None)
-        if warned is None:
-            warned = self._slow_resume_warned = {}
-        last = warned.get(session_id)
-        if last is not None and now - last < SLOW_RESUME_WARN_WINDOW_S:
-            return
-        warned[session_id] = now
-        logger.warning(
-            "slow session.resume: session_id=%s elapsed_ms=%d",
-            session_id,
-            elapsed_ms,
-        )
-
     async def _attach_info(self, client, session_id):
         """``session.info`` for a session to attach. A thread main's in-process server wrote has no
         gateway policy yet; ``session.resume`` is the verb that adopts it (``LEGACY_LOCAL_SOURCES``)."""
@@ -427,7 +389,7 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
         except GatewayRPCError as exc:
             if str(exc) != "not_found":
                 raise
-        adopted = await self._resume_rpc(client, session_id)
+        adopted = await client.rpc("session.resume", session_id=session_id)
         await client.rpc("session.detach", session_id=session_id, subscription_id=adopted["subscription_id"])
         return await client.rpc("session.info", session_id=session_id)
 
@@ -456,14 +418,14 @@ class GatewayACPAgent(GatewayReplyMixin, acp.Agent):
                 raise GatewayClientError("acp_mcp_policy_unavailable")
             resume_params['editor'] = {'mcp_servers': [s.model_dump(by_alias=True) for s in mcp_servers]}
         try:
-            snapshot = await self._resume_rpc(client, session_id, **resume_params)
+            snapshot = await client.rpc("session.resume", session_id=session_id, **resume_params)
         except GatewayRPCError as exc:
             if str(exc) != "acp_mcp_policy_conflict":
                 raise
             # The editor's MCP config changed: the owner re-binds the session's servers (control
             # capability, idle only), as the workspace move above, instead of refusing the thread.
             await self._rebind_editor_mcp(client, session_id, resume_params['editor'])
-            snapshot = await self._resume_rpc(client, session_id, **resume_params)
+            snapshot = await client.rpc("session.resume", session_id=session_id, **resume_params)
         await self._adopt(session_id, snapshot, allow_open=True)
         if 'editor' in resume_params:
             self._editor_mcp[session_id] = resume_params['editor']

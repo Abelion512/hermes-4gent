@@ -105,6 +105,11 @@ class PluginOperationError(Exception):
         if failure_class is not None:
             self.failure_class = failure_class
 
+    def as_markup(self) -> str:
+        # The report already escaped its raw fields. Rich consumes a backslash
+        # even before non-tags like [1], so quote every opening bracket only.
+        return str(self).replace("[", r"\[[none][/]")
+
 
 class PluginSourceMoved(PluginOperationError):
     """The source is no longer at the commit the install dialog reviewed. Clients answer it by reading
@@ -252,7 +257,7 @@ def _scan_plugin_tree(plugin_dir: Path, identifier: str, *, force: bool, scan_de
         notes.extend(f"Security scan: {line}" for line in reviewed_finding_lines(result))
     elif reviewed_note:
         # The reason is catalog text: printed literally, never as Rich markup.
-        _console().print(f"Security scan:{reviewed_note}", highlight=False, markup=False)
+        _console().print(f"Security scan:{reviewed_note}", highlight=False, markup=False, emoji=False)
     return result
 
 
@@ -262,8 +267,10 @@ def _preserved_files_note(exc: PluginScanBlocked, merged: list[str]) -> str:
     findings = exc.scan_result.findings if exc.scan_result is not None else ()
     hits = sorted({f.file for f in findings if f.file in preserved})
     if hits:
+        from tools.skills_guard import _one_line
+
         note = ("These findings come from user files preserved from the installed copy: "
-                f"{', '.join(hits)}. Move or remove them and retry the update.")
+                f"{', '.join(map(_one_line, hits))}. Move or remove them and retry the update.")
     else:
         note = "The scanned tree included user files preserved from the installed copy."
     return f"{exc}\n\n{note}"
@@ -733,9 +740,6 @@ def _set_plugin_enabled(name: str, *, enable: bool, aliases=(), console=None, un
                                    action=f"{'Enable' if enable else 'Disable'} '{name}'",
                                    expected_config=expected_config, plugin=name if enable else None,
                                    settled=(name, *aliases))
-    # The dashboard's schema and provider catalog describe the plugin set this just changed.
-    from hermes_cli.web_server_config import invalidate_web_config_caches
-    invalidate_web_config_caches()
     return True
 
 

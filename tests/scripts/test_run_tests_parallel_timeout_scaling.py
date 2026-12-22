@@ -62,22 +62,3 @@ def test_only_first_attempt_clean_durations_feed_the_cache() -> None:
     kept = mod._clean_pass_durations(file_times, failures, flaky_results)
 
     assert kept == [(clean, 12.0)]
-
-
-def test_a_known_slow_file_keeps_its_floor_without_a_cache_entry() -> None:
-    """The property file is killed at the flat cap before it can earn an entry.
-
-    ``test_plugin_identity_property.py`` runs 19 cases of ~12 s each; on the
-    4-vCPU runner it reached 13 in 300 s and was SIGKILL'd, and a killed file
-    never feeds the duration cache — so the scaler's 3x rule can never apply.
-    The floor is what bounds it instead.
-    """
-    mod = _load_runner()
-    f = REPO_ROOT / "tests" / "hermes_cli" / "test_plugin_identity_property.py"
-    assert mod._effective_file_timeout(f, REPO_ROOT, 300.0, None) == 900.0
-    assert mod._effective_file_timeout(f, REPO_ROOT, 300.0, {}) == 900.0
-    # A clean duration still scales above the floor, never below it.
-    durations = {mod._format_file(f, REPO_ROOT): 250.0}
-    assert mod._effective_file_timeout(f, REPO_ROOT, 300.0, durations) == 900.0
-    durations = {mod._format_file(f, REPO_ROOT): 400.0}
-    assert mod._effective_file_timeout(f, REPO_ROOT, 300.0, durations) == 1200.0

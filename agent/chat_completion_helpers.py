@@ -2125,11 +2125,7 @@ def _planned_summary_attempt(agent, api_messages: list, api_request_id: str):
         from agent.turn_request_assembly import _prepare_moa_request
         prepared, api_messages, _ = _prepare_moa_request(agent, api_messages, None)
     api_messages, prepared, tools = _redecorate_prompt_cache_for_provider(agent, api_messages, moa_prepared=prepared)
-    # A text-only route cannot accept the cached tools prefix; translate its history instead.
-    if needs_text_fallback(agent):
-        summary_kwargs = build_planned_kwargs(agent, text_only_messages(api_messages, todo_read=False), [])
-    else:
-        summary_kwargs = build_planned_kwargs(agent, api_messages, tools)
+    summary_kwargs = build_planned_kwargs(agent, api_messages, tools)
     if prepared is not None and _moa_client_consumes_prepared_request(agent.client):
         summary_kwargs["_moa_prepared_request"] = prepared
     normalize_kwargs = {"strip_tool_prefix": agent._is_anthropic_oauth} if agent.api_mode == "anthropic_messages" else {}
@@ -2784,10 +2780,10 @@ class _StreamingCall(StreamingWaitMonitor):
             return base, cfg, min(base, 60.0)
         read = env_float("HERMES_STREAM_READ_TIMEOUT", 120.0)
         stale = self._stream_stale_timeout
-        if read == 120.0 and waits_like_local(self.agent.base_url, self.agent.provider):  # NOSONAR -- exact sentinel: 120.0 is the env default itself, compared by design
+        if read == 120.0 and waits_like_local(self.agent.base_url, self.agent.provider):
             read = base  # local providers prefill for minutes
             logger.debug("Local provider detected (%s) — stream read timeout raised to %.0fs", self.agent.base_url, read)
-        elif read == 120.0 and stale is not None and stale != float("inf") and stale > read:  # NOSONAR -- exact sentinel, see above
+        elif read == 120.0 and stale is not None and stale != float("inf") and stale > read:
             # Reasoning models pause mid-stream for minutes; the stale detector
             # tolerates that, so the raw read timeout must not fire first.
             read = stale

@@ -166,33 +166,6 @@ def _warm_gateway_module() -> None:
         providers.list_providers()
     except Exception:  # health: allow BLE001 -- best-effort warm-up; discovery reports on real use
         _log.debug("warm-up provider discovery failed", exc_info=True)
-    try:
-        # Warm the dashboard's config cache: the first web boot otherwise pays a
-        # cold disk read plus plugin/skill normalisation (~11 s on a slow host)
-        # while the client waits on /api/config.
-        from hermes_cli.config import load_config
-        from hermes_cli.config_backend import ConfigBackendUnavailable
-        from hermes_cli.web_server_config import _normalize_config_for_web
-
-        _normalize_config_for_web(load_config())
-    except ConfigBackendUnavailable:
-        # A SystemExit, so `except Exception` never sees it: booting on would be worse than useless
-        # here, but killing the server is not this warm-up's call — the first real read reports it.
-        _log.warning("warm-up of web config cache skipped: config backend unavailable", exc_info=True)
-    except Exception:  # health: allow BLE001 -- best-effort warm-up; real use reports
-        _log.debug("warm-up of web config cache failed", exc_info=True)
-    try:
-        # The heavier of the two: /api/config/schema walks the whole schema and rebuilds every
-        # discovery-driven provider option (the page sits on "loading-settings" until it lands).
-        # Running it here also fills the schema cache the route reads.
-        from hermes_cli.config_backend import ConfigBackendUnavailable
-        from hermes_cli.web_server_config import _schema_with_dynamic_provider_options
-
-        _schema_with_dynamic_provider_options()
-    except ConfigBackendUnavailable:
-        _log.warning("warm-up of the web config schema skipped: config backend unavailable", exc_info=True)
-    except Exception:  # health: allow BLE001 -- best-effort warm-up; real use reports
-        _log.debug("warm-up of the web config schema failed", exc_info=True)
 
 
 def _resolve_restart_drain_timeout() -> float:
@@ -656,13 +629,6 @@ def _uvicorn_console_logging() -> None:
     logging.getLogger("uvicorn").setLevel(logging.INFO)
 
 
-# A reverse proxy or tunnel in front of the server reuses idle upstream connections, and uvicorn's
-# 5 s default closes them between the dashboard's and Webapp's 5-10 s polls: every poll pays a new
-# connection, and a request that races the close fails. 120 s outlasts any poll gap and common
-# proxy idle timeouts (Cloudflare Tunnel ~100 s), so the proxy, not the server, ends an idle one.
-KEEP_ALIVE_S = 120
-
-
 def build_listener_server(served_app, host: str, port: int, *, auth_required: bool,
                           ws_ping: Optional[tuple[Optional[float], Optional[float]]] = None,
                           timeout_graceful_shutdown: Optional[float] = 3, lifespan: str = "auto"):
@@ -717,7 +683,6 @@ def build_listener_server(served_app, host: str, port: int, *, auth_required: bo
         ws_ping_timeout=ws_ping[1],
         ws_per_message_deflate=per_message_deflate,
         ws_max_size=_DESKTOP_ATTACHMENT_WS_MAX_BYTES,
-        timeout_keep_alive=KEEP_ALIVE_S,
         # Desktop sends a single SIGTERM and escalates to SIGKILL ~5s later;
         # uvicorn's default (None) waits on lingering ASGI tasks forever, so a
         # mid-turn request orphans the backend past that budget (#76244). 3s

@@ -17,15 +17,6 @@ export function chatLiveHistory(messages: ChatMessage[]): LiveHistoryMessage[] {
   )
 }
 
-/** The chat turns `chatLiveHistory` seeds, by id, for the seed log (never their text). */
-export function chatLiveSeedIds(messages: ChatMessage[]): string[] {
-  return liveSeedIds(
-    messages
-      .filter(m => !m.hidden && (m.role === 'user' || m.role === 'assistant'))
-      .map(m => ({ id: m.id, role: m.role as 'assistant' | 'user', text: chatMessageText(m) }))
-  )
-}
-
 /**
  * Prewarm the next voice call's session grant for this composer's chat and
  * owner: once when the start button shows (and the engine status is known),

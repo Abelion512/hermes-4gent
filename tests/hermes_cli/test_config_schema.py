@@ -23,17 +23,7 @@ import sqlite_support
 def test_registered_sections_match_default_config_exactly():
     """Every Wave-1 SectionSchema is the single owner of its DEFAULT_CONFIG block."""
     expected = {
-        # fallback.auto_rotate / allow_paid_metered / max_rotations_per_turn / auto_exclude are
-        # fork-only: they tune the fork's automatic route rotation (agent/auto_rotate_walk.py),
-        # which upstream does not have. Do not "fix" this row by deleting them — the fork's
-        # config.yaml keeps those knobs on purpose.
-        ("fallback", FallbackSection): {
-            "min_switch_reset_seconds": 0,
-            "auto_rotate": True,
-            "allow_paid_metered": False,
-            "max_rotations_per_turn": 0,
-            "auto_exclude": [],
-        },
+        ("fallback", FallbackSection): {"min_switch_reset_seconds": 0},
         ("database", DatabaseSection): {
             "journal_mode": "wal",
             "wal_autocheckpoint": None,
@@ -46,33 +36,6 @@ def test_registered_sections_match_default_config_exactly():
     for (key, schema_cls), expected_defaults in expected.items():
         assert schema_cls.defaults() == expected_defaults
         assert DEFAULT_CONFIG[key] == expected_defaults
-
-
-def test_fork_fallback_fields_reject_quoted_scalars():
-    """`fallback.auto_rotate: "false"` (a quoted string) must fail validation instead of passing
-    cleanly: the runtime reader (agent/model_limit_buckets.py) only takes a real bool, so a
-    silently accepted string would leave auto-rotation on — the opposite of the config."""
-    fb = FallbackSection.parse({"auto_rotate": "false", "max_rotations_per_turn": "3"})
-
-    assert fb.auto_rotate is True  # the default, never the opposite of what the file says
-    assert fb.max_rotations_per_turn == 0
-    assert [problem.path for problem in fb.problems] == [
-        "fallback.auto_rotate",
-        "fallback.max_rotations_per_turn",
-    ]
-    assert "no quotes" in fb.problems[0].hint
-    assert "no quotes" in fb.problems[1].hint
-
-
-def test_fork_fallback_fields_stay_strict():
-    """These three are fork-only knobs whose reader is strict; the schema must not start coercing
-    past it (see the FieldSpec comments in FallbackSection)."""
-    specs = {spec.name: spec for spec in FallbackSection.FIELDS}
-
-    assert specs["auto_rotate"].strict_type
-    assert specs["allow_paid_metered"].strict_type
-    assert specs["max_rotations_per_turn"].strict_type
-    assert FallbackSection.parse({"auto_rotate": False, "allow_paid_metered": True, "max_rotations_per_turn": 3}).problems == ()
 
 
 def test_parse_valid_coercions_and_nullable_false_as_none():

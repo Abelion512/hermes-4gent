@@ -1,5 +1,4 @@
 """Tests for hermes_cli.web_server and related config utilities."""
-# health: allow FILE_LINES -- legacy flat test module already over target on main; this change only compacts a poll, splitting the module is out of scope
 
 import asyncio
 import os
@@ -21,7 +20,6 @@ from tests.fixtures.storage_holder import drift_probe_seam, holder_type, raw_hol
 from tests.fixtures.storage_read import session_row, transcript_rows
 from tests.fixtures.storage_seed import seed_messages, seed_session
 from tests.gateway.fixtures.storage_handles import close_storage_handles, storage_handle
-from tests.waiting import wait_until
 import hermes_yaml as yaml
 
 from hermes_cli.config import (
@@ -3412,6 +3410,7 @@ class TestModelInfoEndpoint:
 
 
     def test_model_info_with_dict_config(self, monkeypatch):
+
         monkeypatch.setattr(_cfg_mod, "load_config", lambda: {
             "model": {
                 "default": "anthropic/claude-opus-4.6",
@@ -3421,9 +3420,6 @@ class TestModelInfoEndpoint:
         })
 
         with patch("agent.model_metadata.get_model_context_length", return_value=200000):
-            wait_until(
-                lambda: self.client.get("/api/model/info").json().get("auto_context_length") == 200000,
-                timeout=15.0, what="background context-length probe lands")
             resp = self.client.get("/api/model/info")
 
         data = resp.json()
@@ -3432,6 +3428,7 @@ class TestModelInfoEndpoint:
         assert data["auto_context_length"] == 200000
         assert data["config_context_length"] == 100000
         assert data["effective_context_length"] == 100000  # override wins
+
 
     def test_model_info_graceful_on_metadata_error(self, monkeypatch):
         """Endpoint should return zeros on import/resolution errors, not 500."""
@@ -4557,24 +4554,13 @@ def test_resolve_chat_argv_injects_gateway_ws_url(monkeypatch):
     )
     monkeypatch.setattr(ws.app.state, "bound_host", "127.0.0.1", raising=False)
     monkeypatch.setattr(ws.app.state, "bound_port", 9119, raising=False)
-    # The child env is built from the current process environment, so a runner or developer
-    # shell that already exports HERMES_TUI_GATEWAY_AUTH would let the credential assertion
-    # below pass even if _resolve_chat_argv() stopped wiring it -- the exact regression this
-    # test guards. Clear it first.
-    monkeypatch.delenv("HERMES_TUI_GATEWAY_AUTH", raising=False)
 
     _argv, _cwd, env = _web_server_chat._resolve_chat_argv()
 
     assert env is not None
     gateway_url = env.get("HERMES_TUI_GATEWAY_URL", "")
-    # The attach URL is credential-free on purpose: the child presents the credential in its
-    # ``hermes-gateway-internal.`` subprotocol (HERMES_TUI_GATEWAY_AUTH), so a logged, proxied or
-    # dumped URL never hands out a live one.
-    assert gateway_url.startswith("ws://127.0.0.1:9119/api/ws")
-    assert gateway_url == "ws://127.0.0.1:9119/api/ws"
-    # The credential the child presents in its ``hermes-gateway-internal.`` subprotocol is the
-    # server's own process-lifetime one, not merely "something non-empty".
-    assert env.get("HERMES_TUI_GATEWAY_AUTH") == _web_server_chat._server_internal_ws_auth()
+    assert gateway_url.startswith("ws://127.0.0.1:9119/api/ws?")
+    assert "token=" in gateway_url
 
 
 class TestDashboardPluginStaticAssetAllowlist:

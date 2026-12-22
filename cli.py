@@ -35,7 +35,7 @@ from agent.turn_lineage import launched_by_hermes_turn
 from hermes_cli.cli_agent_setup_mixin import CLIAgentSetupMixin
 from hermes_cli.cli_commands_mixin import CLICommandsMixin
 from hermes_cli.cli_billing_mixin import CLIBillingMixin
-from hermes_cli.cli_loops_mixin import CLILoopsMixin
+from hermes_cli.cli_loops_mixin import CLILoopsMixin, preserve_slash_origin
 from hermes_cli.cli_info_mixin import CLIInfoMixin
 from hermes_cli.cli_terminal_mixin import CLITerminalMixin
 from hermes_cli.cli_modal_mixin import CLIModalMixin
@@ -1179,7 +1179,7 @@ class HermesCLI(CLIBacktrackMixin, CLIInitMixin, CLITuiRuntimeMixin, CLIProcessN
     # Shared-metrics surface for user-typed commands; None where another process owns the count
     # (the TUI slash worker: tui_gateway records the command it forwards).
     _slash_metrics_surface: str | None = "cli"
-
+    @preserve_slash_origin
     def process_command(self, command: str, *, redispatch: bool = False) -> bool:
         """Dispatch a slash command; returns False to exit the REPL. ``redispatch`` marks an internal
         re-entry (quick-command alias, prefix expansion) so the user's command is counted once."""
@@ -1797,16 +1797,6 @@ def main(
         python cli.py -w                         # Start in isolated git worktree
         python cli.py -w -q "Fix issue #123"     # Single query in worktree
     """
-    # Warm the model-registry cache off-thread: fallback discovery reads it cache-only, so a home
-    # that never opened the model picker would otherwise have no discovered candidates at all.
-    try:
-        from agent.models_dev import warm_models_dev_catalog
-
-        warm_models_dev_catalog()
-    except Exception:
-        # Warm-up is best-effort: startup must never break, and the warm itself is fire-and-forget.
-        logger.debug("model-registry warm-up failed; fallback discovery starts cold", exc_info=True)
-
     # UTF-8 stdio on Windows before any print (Rich box-drawing would UnicodeEncodeError on cp1252).
     with suppress(Exception):
         from hermes_cli.stdio import configure_windows_stdio

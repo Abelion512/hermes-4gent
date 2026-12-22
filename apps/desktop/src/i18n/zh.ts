@@ -188,7 +188,6 @@ export const zhOverrides = {
       loadingSettings: '正在加载 Hermes 设置',
       loadingSessions: '正在加载最近会话',
       retryingRemoteBackend: '正在重新连接远程 Hermes 后端…',
-      waitingForGateway: attempt => `仍在等待网关…（第 ${attempt} 次尝试）`,
       startingDesktopConnection: '正在启动桌面连接',
       startingHermesDesktop: '正在启动 Hermes 桌面版…'
     },
@@ -488,7 +487,7 @@ export const zhOverrides = {
       'composer.reasoningUp': '提高推理等级',
       'composer.reasoningDown': '降低推理等级',
       'view.toggleSidebar': '切换会话侧边栏',
-      'view.toggleRightSidebar': '切换文件浏览器',
+      'view.toggleRightSidebar': '切换右侧栏',
       'view.toggleReview': '切换审查面板',
       'view.toggleStatusbar': '切换状态栏',
       'view.toggleTabStrip': '切换标签',
@@ -720,7 +719,8 @@ export const zhOverrides = {
         notInstalled: name => `未检测到。安装 ${name} 命令行工具并登录后，Hermes 会自动识别。`,
         disabledDesc: '已检测到，但已为 Hermes 关闭。',
         lockedDesc: '已检测到。智能体需要登录信息时会请你解锁，也可立即解锁。',
-        unlockedDesc: '本会话已解锁。闲置 30 分钟或关闭 Hermes 后会自动锁定。',
+        unlockedDesc:
+          '在你选择“锁定”或 Hermes 停止运行之前，密码管理器会保持解锁，定时任务和聊天可继续访问。1Password 的交互式会话可能会提前过期。',
         statusLocked: '已锁定',
         statusNotDetected: '未检测到',
         statusOff: '已关闭',
@@ -1426,9 +1426,6 @@ export const zhOverrides = {
       autosaveFailed: '自动保存失败',
       imported: '配置已导入',
       invalidJson: '配置 JSON 无效',
-      importMustBeObject: '配置文件必须是 JSON 对象',
-      importConfirmTitle: '导入此配置？',
-      importConfirmBody: '导入的键会应用到此配置的现有设置上。文件中未包含的字段保持不变。',
       toolsetsWipeConfirm:
         '确定移除所有已启用的工具集吗？这将禁用记忆、终端、网络搜索、委派以及大多数其他工具，直到你重新启用它们。',
       keepAwakeTitle: '保持电脑唤醒',
@@ -2361,8 +2358,6 @@ export const zhOverrides = {
       loadFailed: '无法加载 agent 插件',
       toggleFailed: (name: string) => `无法切换 ${name}`,
       restartRequired: '需要重启',
-      folderIdWarning: (id: string, folder: string) =>
-        `文件夹“${folder}”导出的 ID 为“${id}”。开关设置按文件夹保存。`,
       restartRequiredTip: '重启 Hermes 后此插件才会生效。',
       restartRequiredToast: (name: string) => `${name} 已开启。重启 Hermes 后生效。`,
       restartRequiredBanner: (count: number, names: string) =>
@@ -3453,7 +3448,6 @@ export const zhOverrides = {
     searchPlaceholder: '搜索会话…',
     clearSearch: '清除搜索',
     noMatch: query => `没有会话匹配"${query}"。`,
-    searchFailed: '暂时无法搜索，请稍后再试。',
     results: '结果',
     pinned: '已置顶',
     resizePinned: '调整置顶区域大小（双击重置）',
@@ -3465,7 +3459,6 @@ export const zhOverrides = {
     review: '审查',
     logs: '日志',
     cronJobs: '定时任务',
-    workflows: '工作流',
     groupAriaGrouped: '以单一列表显示会话',
     groupAriaUngrouped: '按工作区分组会话',
     showProjects: '显示项目',
@@ -3776,6 +3769,15 @@ export const zhOverrides = {
     queueSend: '发送',
     queueDelete: '删除',
     queueLostNote: '重启期间该轮次已丢失',
+    workerChecking: '正在检查上一次运行',
+    workerPaused: '聊天已暂停。上一次运行可能仍在进行。',
+    workerStillPaused: '聊天仍处于暂停状态。上一次运行可能仍在进行。',
+    workerCheckAgain: '再次检查',
+    workerInspect: '查看进度',
+    workerLeavePaused: '保持暂停',
+    workerCheckFailed: '无法检查上一次运行。聊天仍处于暂停状态。',
+    workerNoProgress: '尚无保存的进度。',
+    workerReadFailed: '无法读取已保存的进度。',
     restoreImageDraft: '恢复图片草稿',
     queueCancelFailed: '无法移除排队的轮次',
     steerAnsweredTitle: '更正已送达智能体',
@@ -3840,16 +3842,7 @@ export const zhOverrides = {
         description: '讲解所选代码的工作方式，并链接到关键文件。',
         text: '请解释这是如何工作的，并指给我关键文件。'
       }
-    },
-    workerCheckAgain: '再次检查',
-    workerCheckFailed: '无法检查上一次运行。聊天仍处于暂停状态。',
-    workerChecking: '正在检查上一次运行',
-    workerInspect: '查看进度',
-    workerLeavePaused: '保持暂停',
-    workerNoProgress: '尚无保存的进度。',
-    workerPaused: '聊天已暂停。上一次运行可能仍在进行。',
-    workerReadFailed: '无法读取已保存的进度。',
-    workerStillPaused: '聊天仍处于暂停状态。上一次运行可能仍在进行。',
+    }
   },
 
   statusStack: {
@@ -4362,6 +4355,7 @@ export const zhOverrides = {
   modelVisibility: {
     title: '模型',
     search: '搜索模型',
+    noAuthenticatedProviders: '没有已认证的提供方。',
     addProvider: '添加提供方…',
     addCustomModel: '添加自定义模型',
     removeCustomModel: '移除自定义模型',
@@ -4634,7 +4628,6 @@ export const zhOverrides = {
     terminalGatewayTooOldBody: '此网关上的 Hermes 版本太旧，不支持远程终端。请在那里更新 Hermes，然后打开新终端。',
     terminalGatewayUnresolvedBody: 'Desktop 未能加载已保存的网关，此终端暂时无法打开。加载完成后会自动打开。',
     terminalDisconnectedBody: '终端已断开。按 Enter 启动新的 shell；滚动记录会保留。',
-    terminalExitedBody: (status: string) => `Shell 已结束（${status}）。按 Enter 启动新的 shell；滚动记录会保留。`,
     addToChat: '添加到对话'
   },
 
@@ -5198,6 +5191,7 @@ export const zhOverrides = {
     sttCheckFailed: '无法确认此智能体是否已启用语音转文字。请重试。',
     stopFailed: '停止失败',
     stopRetry: '重试',
+    stopHoldNotStored: '已停止，但无法保存队列的暂停状态：重启 Hermes 将运行排队的消息。',
     regenerateFailed: '重新生成失败',
     editFailed: '编辑失败',
     editTurnUnavailable: '此回合已不在服务器历史中（可能已被压缩移除）。',

@@ -80,8 +80,8 @@ import type { GatewayRequester } from '../types'
 
 type SessionStateCache = ReturnType<typeof useSessionStateCache>
 
-function missingTileHistory(required?: boolean, refreshed?: number, resumed?: number): boolean {
-  return Boolean(required) && !refreshed && !resumed
+function missingTileHistory(required?: boolean, refreshed?: number, resumed?: number) {
+  return required && !refreshed && !resumed
 }
 
 // Concurrent panes can share the resume RPC but finish separate history reads.

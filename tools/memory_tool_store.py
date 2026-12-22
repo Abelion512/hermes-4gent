@@ -24,7 +24,6 @@ MEMORY_BLOCK_HEADERS = {
     "memory": "MEMORY (your personal notes)", "user": "USER PROFILE (who the user is)"}
 
 ENTRY_DELIMITER = "\n§\n"
-_BLOCK_SEP = "═" * 46
 
 
 def _scan_memory_content(content: str) -> Optional[str]:
@@ -155,27 +154,6 @@ def _over_limit(new_total: int, limit: int) -> str:
 PATCH_DROP_HINT = "To drop text inside an entry, patch a longer span that contains it; 'remove' deletes the whole entry."
 
 
-def _active_memory_provider() -> str:
-    # health: allow PLC0415 -- tools.memory_tool imports this module at load (cycle)
-    from tools.memory_tool import get_builtin_memory_config  # config read failures already return {}
-    provider = get_builtin_memory_config().get("provider")
-    return provider if isinstance(provider, str) else ""
-
-
-def _oversized_entry_message(size: int, limit: int) -> str:
-    """An entry longer than the whole store can never fit, so compaction advice is a dead end:
-    point it at a store that loads on demand and keep only a verified one-line pointer here."""
-    provider = _active_memory_provider()
-    setup = (f"The active memory provider '{provider}' can also hold it with its own tools."
-             if provider else "`hermes memory setup` can add a memory provider that stores long notes "
-                              "outside the prompt.")
-    return (f"This entry is {size:,} chars but the whole store holds {limit:,}, so no compaction can make it "
-            f"fit. Nothing was saved and the text was not truncated. Keep the full text where it loads only "
-            f"when needed: create a skill with skill_manage, confirm it with skill_view, then add a short "
-            f"pointer entry here (e.g. 'Release checklist: see skill <name>'). Add the pointer only after "
-            f"the skill exists so memory never points at a missing note. {setup}")
-
-
 def _repeated_span_message(old_text: str, count: int) -> str:
     return (f"'{old_text}' appears {count} times in the matched entry, and patch edits one span. "
             f"Include more surrounding text so old_text occurs once.")
@@ -211,12 +189,6 @@ def _stale_entry_message(entry: str) -> str:
             f"pending record has been preserved.")
 
 
-def _not_created_message(entry: str) -> str:
-    return (f"'{entry}' was already in memory, so this batch did not create it and its later operations "
-            f"would have edited an entry another session wrote. Nothing was applied; the pending record "
-            f"has been preserved.")
-
-
 # Optional third value of an _apply closure: a dict merged into the success payload —
 # e.g. the full text an entry-level replace overwrote, so a whole-entry write is never
 # silent about the loss (#117952). Same convention as _error(**extra).
@@ -240,8 +212,6 @@ class MemoryStore:
         self.memory_char_limit, self.user_char_limit = memory_char_limit, user_char_limit
         self.memory_enabled, self.user_profile_enabled = memory_enabled, user_profile_enabled
         self._system_prompt_snapshot: dict[str, str] = {"memory": "", "user": ""}
-        # Entries this instance's own writes created (its session saw them in its transcript).
-        self._session_written: dict[str, set[str]] = {"memory": set(), "user": set()}
         self._consolidation_failures = 0  # per turn; reset by reset_consolidation_failures()
 
     # Per-turn counter of failed at-capacity consolidation attempts; reset at each turn boundary by
@@ -387,16 +357,10 @@ class MemoryStore:
         return self._consolidation_failure(
             _error(message, "over_budget", current_entries=self._entries_for(target), usage=self._usage(target)))
 
-    def _oversized_entry_error(self, target: str, size: int, limit: int) -> dict[str, Any]:
-        return self._consolidation_failure(_error(
-            _oversized_entry_message(size, limit), "over_budget", usage=self._usage(target)))
-
     def _add_overflow(self, target: str, content: str, limit: int) -> dict[str, Any]:
         """A lone add over budget, legacy or one-item batch: the model has not consolidated yet,
         so the live entries come back (its prompt snapshot may predate other sessions' writes)."""
         over = len(ENTRY_DELIMITER.join(self._entries_for(target) + [content])) - limit
-        if len(content) > limit:
-            return self._oversized_entry_error(target, len(content), limit)
         return self._failure_with_entries(target, (
             f"Memory at {self._char_count(target):,}/{limit:,} chars; adding this entry ({len(content)} chars) "
             f"would exceed the limit by {over:,} chars. Retry as ONE 'operations' batch that "
@@ -461,7 +425,6 @@ class MemoryStore:
 
             mkdir_under_hermes_home(path.parent)
             self._write_file(path, result[0])
-            self._session_written[target].update(set(result[0]) - set(before))
             self._set_entries(target, result[0])
             _LAST_COMMITTED_SCOPE_VERSION.set(_entries_version(result[0]))
             return self._success_response(target, result[1], **extra_fields)
@@ -522,8 +485,6 @@ class MemoryStore:
             after, message, failure_class = _patch_entry(before, old_text, new_text)
             if after is None:
                 return _error(message, failure_class)
-            if len(after) > limit:
-                return self._oversized_entry_error(target, len(after), limit)
             patched = entries[:idx] + [after] + entries[idx + 1:]
             new_total = len(ENTRY_DELIMITER.join(patched))
             if new_total > limit:
@@ -576,8 +537,6 @@ class MemoryStore:
             replaced = entries[:idx] + ([] if new_content is None else [new_content]) + entries[idx + 1:]
             if new_content is None:
                 return replaced, "Entry removed.", {"removed_entry": entries[idx]}
-            if len(new_content) > limit:
-                return self._oversized_entry_error(target, len(new_content), limit)
             new_total = len(ENTRY_DELIMITER.join(replaced))
             if new_total > limit:
                 return self._failure_with_entries(target, (
@@ -589,24 +548,19 @@ class MemoryStore:
 
     @staticmethod
     def _apply_batch_op(working: list[str], act: str, content: str, old_text: str, pos: str,
-                        matched_entry: Optional[str] = None,
-                        must_create: bool = False) -> tuple[Optional[str], Any, str, Optional[str]]:
+                        matched_entry: Optional[str] = None) -> tuple[Optional[str], Any, str, Optional[str]]:
         """Apply one batch op to *working*; return ``(error message, previous content, failure class,
         patched entry)`` — on a zero-match error the second value is that op's ``closest_entries``
         instead, and the fourth is the entry a patch produced (None for every other op).
         Previous content is captured before each replace/remove, under the store lock.
         It is published only after the entire batch has been validated and persisted.
         A staged op's *matched_entry* selects exactly that entry, as in ``_locate``.
-        An add marked *must_create* (a later op in its batch edits the entry it creates) fails
-        instead of skipping a duplicate, so that op can never land on someone else's entry.
         """
         if act == "add":
             if not content:
                 return f"{pos}: content is required.", None, "missing_content", None
             if content not in working:  # idempotent -- skip duplicate, don't fail the batch
                 working.append(content)
-            elif must_create:
-                return f"{pos}: {_not_created_message(content)}", None, "stale_entry", None
             return None, None, "none", None
         if act not in ("replace", "remove", "patch"):
             return f"{pos}: unknown action. Use add, patch, or remove.", None, "invalid_args", None
@@ -666,11 +620,6 @@ class MemoryStore:
             scan_error = op.get("action") in {"add", "replace"} and op.get("content") and _scan_memory_content(op["content"])
             if scan_error:
                 return _error(f"Operation {i + 1}: {scan_error}", "scan_blocked")
-            if op.get("action") in {"add", "replace"}:
-                content = (op.get("content") or op.get("new_text") or "").strip()
-                limit = self._char_limit(target)
-                if content and len(content) > limit:
-                    return self._oversized_entry_error(target, len(content), limit)
 
         def _apply(entries, limit):
             working = list(entries)  # only committed if the whole batch validates
@@ -686,11 +635,9 @@ class MemoryStore:
                     unchanged.append(i + 1)
                 msg, previous_content, failure_class, after = self._apply_batch_op(
                     working, act, content, old_text, f"Operation {i + 1} ({act or 'unknown'})",
-                    op.get("matched_entry"), bool(op.get("must_create")))
+                    op.get("matched_entry"))
                 if msg:  # a failed op's second value is its closest_entries (or None)
                     return self._batch_failure(target, msg, failure_class, closest_entries=previous_content)
-                if after is not None and len(after) > limit:
-                    return self._oversized_entry_error(target, len(after), limit)
                 matched.append(previous_content)
                 if after is not None:
                     produced[i + 1] = after
@@ -759,23 +706,11 @@ class MemoryStore:
                 **extra,
                 "note": "Write saved. This update is complete — do not repeat it."}
 
-    @staticmethod
-    def prompt_entries(target: str, prompt: str) -> list[str]:
-        """The entries *prompt*'s rendered ``target`` block shows ([] if it has none). The header's
-        char count bounds the content exactly, so an entry followed by other prompt text never
-        reads as a longer or shorter entry."""
-        head = re.compile(re.escape(f"{_BLOCK_SEP}\n{MEMORY_BLOCK_HEADERS[target]} [")
-                          + r"\d+% — ([\d,]+)/[\d,]+ chars\]\n" + re.escape(f"{_BLOCK_SEP}\n"))
-        if not prompt or not (m := head.search(prompt)):
-            return []
-        content = prompt[m.end():m.end() + int(m.group(1).replace(",", ""))]
-        return [e.strip() for e in content.split(ENTRY_DELIMITER) if e.strip()] if content else []
-
     def _render_block(self, target: str, entries: list[str]) -> str:
         """System prompt block: header + usage indicator + entries ("" when empty)."""
         if not entries:
             return ""
-        content, sep = ENTRY_DELIMITER.join(entries), _BLOCK_SEP
+        content, sep = ENTRY_DELIMITER.join(entries), "═" * 46
         title = MEMORY_BLOCK_HEADERS["user" if target == "user" else "memory"]
         return f"{sep}\n{title} [{self._usage_pct(target, len(content))}]\n{sep}\n{content}"
 

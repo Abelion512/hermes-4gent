@@ -106,7 +106,7 @@ async def acquire_refresh_fence(path: Path, *, timeout: float = _REFRESH_FENCE_T
 
         mkdir_under_hermes_home(lock_path.parent)
         secure_parent_dir(lock_path)
-        fd = await asyncio.to_thread(os.open, lock_path, os.O_RDWR | os.O_CREAT, 0o600)
+        fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600)
     except OSError as exc:
         raise RefreshFenceTimeout(
             f"refresh fence unavailable ({lock_path.name}): {exc}"
@@ -469,19 +469,19 @@ class HermesTokenStorage:
         return False
 
     async def get_client_info(self) -> OAuthClientInformationFull | None:
-        path = self._client_info_path()
-        data = _read_json(path)
-        # Judge the record by who wrote it (``_CONFIGURED_CLIENT_MARK``), read in this same load;
-        # the raw rewrite below re-stamps the mark so the configured record stays configured.
-        configured = isinstance(data, dict) and data.pop(_CONFIGURED_CLIENT_MARK, None) is True
-        if isinstance(data, dict) and self._coerce_secret_auth_method(data):
-            _write_json(path, {**data, **({_CONFIGURED_CLIENT_MARK: True} if configured else {})})
+        coerced: list[bool] = []
+        configured: list[bool] = []
 
-        def fixup(raw: dict) -> None:
-            raw.pop(_CONFIGURED_CLIENT_MARK, None)
-
-        info = self._load_model(path, "OAuthClientInformationFull", "client info", fixup)
-        self.loaded_client_configured = info is not None and configured
+        def fixup(data: dict) -> None:
+            configured.append(data.pop(_CONFIGURED_CLIENT_MARK, None) is True)
+            coerced.append(self._coerce_secret_auth_method(data))
+        info = self._load_model(self._client_info_path(), "OAuthClientInformationFull", "client info", fixup)
+        self.loaded_client_configured = info is not None and configured[0]
+        if info is not None and coerced[0]:
+            if self.loaded_client_configured:
+                self.write_configured_client_info(info)
+            else:
+                _write_json(self._client_info_path(), _model_json(info))
         return info
 
     def write_configured_client_info(self, client_info: OAuthClientInformationFull) -> None:

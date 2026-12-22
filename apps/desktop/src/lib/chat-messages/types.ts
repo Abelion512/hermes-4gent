@@ -45,9 +45,6 @@ export interface TimelinePartMetadata {
   resultBytes?: number
   /** Full character length of the stored tool result before preview truncation. */
   resultChars?: number
-  /** A reasoning part whose text the transcript page left out on purpose (the gateway drops
-   *  reasoning from a history page): opening its Thinking block fetches the row itself. */
-  reasoningOnDemand?: true
   /** A clarify row's tie to the session's live request, set by the transcript re-arm
    *  (`restorePendingClarifyToolCall`): the id of the request it bound to this row, or `''` on every
    *  other open clarify row it saw. Only the row carrying the live request's id renders it. */

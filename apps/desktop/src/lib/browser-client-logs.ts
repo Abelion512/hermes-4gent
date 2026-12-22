@@ -56,12 +56,6 @@ export function disposeActiveBrowserClientLogs(): void {
   activeGlobalController = null
 }
 
-/** Append one line to the installed ring buffer, for a diagnostic a later report has to find.
- *  No console output: one line per voice call would be noise in DevTools. */
-export function logBrowserClientLine(line: string): void {
-  activeGlobalController?.logLine(line)
-}
-
 interface RingBuffer {
   clear: () => void
   getLines: () => string[]

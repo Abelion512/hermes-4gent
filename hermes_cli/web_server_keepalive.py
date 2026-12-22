@@ -86,7 +86,7 @@ def _ws_ping_setting(dash_cfg: Mapping[str, Any], key: str) -> Any:
         return DEFAULT_WS_PING_S
     if number == 0:
         return _PING_OFF
-    if number < 0 or not math.isfinite(number):  # negative or non-finite (NaN/inf): not a cadence
+    if number < 0 or number != number:  # negative or NaN: not a cadence
         return DEFAULT_WS_PING_S
     return number
 

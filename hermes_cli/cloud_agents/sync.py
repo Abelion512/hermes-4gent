@@ -230,10 +230,7 @@ def reconcile(
                 _place(connections, listing, machine, released, retired)
         # The launch choices follow the machine to the row that took it over, not back to local.
         launch = {key: released.get(registry[key], registry[key]) for key in ("primary", "lastUsed")}
-        listed = {m["id"] for m in listing.machines}
-        return _without({**registry, **launch, "connections": connections}, lambda c: c["id"] in released or (
-            complete and bool(c.get("autoDiscovered")) and c.get("cloudAccountId") == listing.account_id
-            and c.get("cloudMachineId") not in listed)), None
+        return _without({**registry, **launch, "connections": connections}, lambda c: c["id"] in released), None
 
     return store.mutate_registry(change)
 

@@ -1,4 +1,3 @@
-# health: allow FILE_LINES -- the always-present reasoning field is a seven-line projection guard for the mobile apps reply contract; splitting this module is a separate change
 """OpenAI-compatible API server platform adapter (aiohttp).
 
 Serves /v1/chat/completions, /v1/responses, /v1/models, /v1/capabilities, /api/sessions, /v1/runs, /api/jobs and
@@ -122,7 +121,6 @@ from gateway.platforms.base import (
     MEDIA_TAG_CLEANUP_RE, BasePlatformAdapter, SendResult, _terminal_sentinel_start, is_network_accessible,
     validate_media_delivery_path)
 from gateway.platforms.api_server_run_idempotency import RunIdempotencyStore
-from gateway.platforms.api_server_idempotency_cache import _IdempotencyCache
 from gateway.platforms.api_server_response_store import ResponseStore
 from agent.i18n import t
 from agent.redact import redact_sensitive_text
@@ -785,6 +783,46 @@ def _reserve_pending_api_work(adapter):
     finally:
         if not reservation["detached"]:
             _release_pending_api_work(adapter, reservation)
+
+
+class _IdempotencyCache:
+    """In-memory idempotency cache with TTL and basic LRU semantics."""
+    def __init__(self, max_items: int = 1000, ttl_seconds: int = 300):
+        from collections import OrderedDict
+        self._store = OrderedDict()
+        self._inflight: dict[tuple[str, str], asyncio.Task[Any]] = {}
+        self._ttl = ttl_seconds
+        self._max = max_items
+
+    def _purge(self):
+        now = time.time()
+        expired = [k for k, v in self._store.items() if now - v["ts"] > self._ttl]
+        for k in expired:
+            self._store.pop(k, None)
+        while len(self._store) > self._max:
+            self._store.popitem(last=False)
+
+    async def get_or_set(self, key: str, fingerprint: str, compute_coro):
+        self._purge()
+        item = self._store.get(key)
+        if item and item["fp"] == fingerprint:
+            return item["resp"]
+        inflight_key = (key, fingerprint)
+        task = self._inflight.get(inflight_key)
+        if task is None:
+            async def _compute_and_store():
+                resp = await compute_coro()
+                self._store[key] = {"resp": resp, "fp": fingerprint, "ts": time.time()}
+                self._purge()
+                return resp
+            task = asyncio.create_task(_compute_and_store())
+            self._inflight[inflight_key] = task
+
+            def _clear_inflight(done_task: asyncio.Task[Any]) -> None:
+                if self._inflight.get(inflight_key) is done_task:
+                    self._inflight.pop(inflight_key, None)
+            task.add_done_callback(_clear_inflight)
+        return await asyncio.shield(task)
 
 
 _idem_cache = _IdempotencyCache()
@@ -2158,9 +2196,6 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         if request_service_tier is not _REQUEST_OPTION_MISSING:
             agent_kwargs["service_tier"] = request_service_tier
         agent = AIAgent(**agent_kwargs)
-        if confirmed_runtime_lock:
-            # Auto-rotate must not refill the chain this lock emptied (fallback_model=None).
-            agent._fallback_locked = True
         attach_primary_auth_failure(agent, failure_for_route(_primary_auth_failure, resolved_route, runtime_kwargs))
         route_source = (
             "session_model_lock" if confirmed_runtime_lock
@@ -2385,14 +2420,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
             "id", "session_id", "role", "content", "tool_call_id", "tool_calls", "tool_name",
             "timestamp", "token_count", "finish_reason", "reasoning", "reasoning_content",
             "display_kind", "content_truncated", "content_bytes", "content_chars")
-        payload = {key: message.get(key) for key in safe_keys if key in message}
-        # ``reasoning`` is always present on a real message row, empty when the row carries none:
-        # a client that deserializes it as a required field (the mobile apps) reads a missing key
-        # as a malformed response, and a non-reasoning model stores no reasoning text at all.
-        # Hidden compaction scaffolding keeps omitting it: that reasoning is internal.
-        if payload.get("display_kind") != "hidden":
-            payload.setdefault("reasoning", "")
-        return payload
+        return {key: message.get(key) for key in safe_keys if key in message}
 
     async def _read_json_body(self, request: web.Request) -> tuple[dict[str, Any], Optional[web.Response]]:
         try:
@@ -2631,14 +2659,14 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         """GET /api/sessions/{session_id}/messages."""
         from gateway.platforms.api_server_store import read_session_messages_response
         return await read_session_messages_response(
-            self, request, coerce_bool=_coerce_request_bool, error_response=_error_response, json_response=web.json_response)  # ty: ignore[missing-union-attribute]  # web is None only when aiohttp is absent; handlers run only when it is present
+            self, request, coerce_bool=_coerce_request_bool, error_response=_error_response, json_response=web.json_response)
 
     @_require_auth
-    async def _handle_session_message(self, request: web.Request) -> web.Response:  # ty: ignore[missing-union-attribute]  # web is None only when aiohttp is absent; handlers run only when it is present
+    async def _handle_session_message(self, request: web.Request) -> web.Response:
         """GET /api/sessions/{session_id}/messages/{message_id} — full row expansion for previews."""
         from gateway.platforms.api_server_store import read_session_single_message_response
         return await read_session_single_message_response(
-            self, request, error_response=_error_response, json_response=web.json_response)  # ty: ignore[missing-union-attribute]  # web is None only when aiohttp is absent; handlers run only when it is present
+            self, request, error_response=_error_response, json_response=web.json_response)
 
     @_require_auth
     async def _handle_fork_session(self, request: web.Request) -> web.Response:
@@ -2814,7 +2842,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
         if store is None:
             return None
         home = store.scope.profile_dir
-        from bots.live_delivery import deliver_to_live_owner, find_canonical_live_owner
+        from bots.live_delivery import bot_chat_target, deliver_to_live_owner, find_canonical_live_owner
 
         def _admit() -> Optional[dict[str, Any]]:
             try:
@@ -2823,7 +2851,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
                 # No reachable profile authority to hand the chat to: this process runs the turn.
                 return None
             # Only the canonical Bot Chat's own lineage: a peer turn into any other session runs here.
-            if owner is None or store.lineage.tip(session_id) != owner["session_id"]:
+            if owner is None or not bot_chat_target(store, owner["session_id"], member=session_id):
                 return None
             return deliver_to_live_owner(home, owner, message, author=author)
 
@@ -2999,12 +3027,11 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
             if event_type == "reasoning.available":
                 events.enqueue("tool.progress", {"message_id": message_id, "tool_name": tool_name or "_thinking", "delta": preview or ""})
             elif event_type in {"tool.started", "tool.completed", "tool.failed"}:
-                event_name = (
-                    "tool.failed"
-                    if event_type == "tool.completed" and kwargs.get("is_error")
-                    else event_type
-                )
-                events.enqueue(event_name, {"message_id": message_id, "tool_name": tool_name, "preview": preview, "args": args})
+                event_name = "tool.failed" if event_type == "tool.completed" and kwargs.get("is_error") else event_type
+                payload = {"message_id": message_id, "tool_name": tool_name, "preview": preview, "args": args}
+                if call_id := kwargs.get("tool_call_id"):  # parallel same-name calls finish in any order
+                    payload["tool_call_id"] = call_id
+                events.enqueue(event_name, payload)
 
         def _commentary(text: str, *, already_streamed: bool = False) -> None:
             # Mid-turn assistant commentary (Codex ``phase="commentary"``, text beside tool calls)

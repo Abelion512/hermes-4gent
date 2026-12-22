@@ -812,13 +812,4 @@ export const af: Translations = {
     installed: (title: string) => `${title} geïnstalleer. Voer sy geloofsbriewe in om dit te koppel.`,
     installFailed: (title: string) => `Kon nie ${title} installeer nie`,
   },
-  statusBar: {
-    ariaLabel: "Hermes status",
-    ram: "RAM",
-    temp: "TEMP",
-    load: "LOAD",
-    model: "MODEL",
-    tokens: "TOKENS",
-    unavailable: "—",
-  },
 };

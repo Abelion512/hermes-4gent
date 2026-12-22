@@ -1,11 +1,8 @@
 """Dashboard config schema and model-assignment logic: CONFIG_SCHEMA construction, dynamic provider options, web<->config normalisation, main/aux model assignment.
 """
 
-import copy
 import logging
-import re
 import os
-import threading
 from fastapi import HTTPException
 from typing import Any, Dict, List, Optional, Tuple, TYPE_CHECKING
 from agent.process_transport import is_local_server
@@ -74,6 +71,11 @@ def _select(description: str, *options: str, **extra: Any) -> dict[str, Any]:
 
 # Manual overrides for fields that need select options or custom types.
 _SCHEMA_OVERRIDES: dict[str, dict[str, Any]] = {
+    "fallback.auto_rotate": {
+        "type": "boolean",
+        "description": "Automatically switch model when a limit is hit",
+        "category": "agent",
+    },
     "timezone": _select(
         "IANA timezone (e.g. America/New_York). Blank uses the system timezone.",
         *_timezone_options(), searchable=True, clearable=True,
@@ -260,11 +262,6 @@ _SCHEMA_OVERRIDES: dict[str, dict[str, Any]] = {
             "subagent_stop are never moved onto a timeout worker."
         ),
     },
-    "fallback.auto_rotate": {
-        "type": "boolean",
-        "description": "Automatically switch model when a limit is hit",
-        "category": "agent",
-    },
     "plugins.load_timeout_seconds": {
         "type": "number",
         "description": (
@@ -308,8 +305,7 @@ _CATEGORY_MERGE: dict[str, str] = {
     "nous": "agent",
     "connections": "agent",
     "auth": "security",
-    # `fallback` surfaces the schema fields (min_switch_reset_seconds plus the fork's
-    # auto-rotate knobs); all of them belong to the agent tab.
+    # `fallback.min_switch_reset_seconds` is the only schema-surfaced fallback field.
     "fallback": "agent",
 }
 
@@ -459,84 +455,7 @@ def _schema_select_options(key: str) -> Optional[list[str]]:
     return options if isinstance(options, list) else None
 
 
-_SCHEMA_CACHE_LOCK = threading.Lock()
-# One live stamp is enough: a profile switch or a config edit replaces the entry, so the cache
-# cannot grow with every profile the dashboard visits.
-_SCHEMA_CACHE: dict[tuple[str, ...], dict[str, dict[str, Any]]] = {}
-
-
-def _schema_cache_stamp() -> Optional[tuple[str, ...]]:
-    """What the merged schema is built from: the effective home, its ``config.yaml`` and the plugin
-    directories discovery reads. A change to any of them is a new stamp, so a provider installed
-    mid-session still appears on the next request. ``None`` (something unreadable) keeps the caller
-    on the uncached path rather than serving a schema the stamp cannot vouch for."""
-    from hermes_cli.plugins import get_bundled_plugins_dir
-    from hermes_constants import get_hermes_home
-
-    from hermes_cli import managed_scope
-    from hermes_cli.provider_catalog import provider_catalog_generation
-
-    try:
-        from hermes_cli.config_backend import config_version_or_none
-
-        home = get_hermes_home()
-        parts = [str(home)]
-        managed_dir = managed_scope.get_managed_dir()
-        managed_config = managed_dir / "config.yaml" if managed_dir else None
-        # A config.yaml is stamped through the backend that serves it (a non-file backend keeps its
-        # user layer elsewhere); the plugin directories are plain directories and stay direct.
-        for config_path in (home / "config.yaml", *([managed_config] if managed_config is not None else [])):
-            parts.append(f"{config_path}:{config_version_or_none(config_path)}")
-        for path in (home / "plugins", get_bundled_plugins_dir()):
-            try:
-                info = path.stat()
-            except OSError:
-                parts.append(f"{path}:absent")
-            else:
-                parts.append(f"{path}:{info.st_mtime_ns}:{info.st_size}")
-    except Exception:  # health: allow BLE001 -- an unstampable cache is simply not used
-        return None
-    # A plugin enable/disable changes the provider options without touching the config or the plugin
-    # directories, so the catalog's own generation is part of the stamp.
-    parts.append(f"providers:{provider_catalog_generation()}")
-    return tuple(parts)
-
-
-def invalidate_web_config_caches() -> None:
-    """Drop the cached schema and the cached provider catalog. Called where either input moves under a
-    running server: a plugin enable/disable and a saved config."""
-    from hermes_cli.provider_catalog import invalidate_provider_catalog_cache
-
-    with _SCHEMA_CACHE_LOCK:
-        _SCHEMA_CACHE.clear()
-    invalidate_provider_catalog_cache()
-
-
 def _schema_with_dynamic_provider_options() -> dict[str, dict[str, Any]]:
-    """CONFIG_SCHEMA with discovery-driven ``*.provider`` options merged, cached per stamp.
-
-    Walking the schema and rebuilding every provider option costs ~0.4 s of CPU here and more than
-    15 s on a slow host, once per request: the dashboard asks for it while the page sits on
-    "loading-settings". The result only changes with the config file, the plugin directories or the
-    managed overlay, so it is kept until :func:`_schema_cache_stamp` changes. A deep copy goes out:
-    every entry (``fields[key]["options"]``, the nested ``fields`` of a section) is shared otherwise,
-    and one caller appending to an option list would poison the cache for every later request.
-    """
-    stamp = _schema_cache_stamp()
-    if stamp is not None:
-        with _SCHEMA_CACHE_LOCK:
-            cached = _SCHEMA_CACHE.get(stamp)
-        if cached is not None:
-            return copy.deepcopy(cached)
-    fields = _build_schema_with_dynamic_provider_options()
-    if stamp is not None:
-        with _SCHEMA_CACHE_LOCK:
-            _SCHEMA_CACHE.clear()
-            _SCHEMA_CACHE[stamp] = fields
-    return copy.deepcopy(fields)
-
-
-def _build_schema_with_dynamic_provider_options() -> dict[str, dict[str, Any]]:
     """CONFIG_SCHEMA with per-request discovery-driven ``*.provider`` options merged.
 
     ``_SCHEMA_OVERRIDES`` freezes option lists at import time, so a provider installed after
@@ -617,85 +536,6 @@ def _normalize_config_for_web(config: dict[str, Any]) -> dict[str, Any]:
     else:
         config["model_context_length"] = 0
     return config
-
-
-# ---------------------------------------------------------------------------
-# Secret redaction for the dashboard's config record
-# ---------------------------------------------------------------------------
-
-#: What a redacted value reads as on the wire. A save that sends it back means "leave this alone",
-#: so the form can be submitted without ever holding the secret (see restore_redacted_secrets).
-REDACTED_SECRET = "__hermes_redacted__"
-
-# A config key whose *name* says it holds a credential. Only non-empty strings are masked, so
-# numeric knobs that merely mention a secret (``min_secret_chars``) and booleans stay readable.
-_SECRET_KEY_RE = re.compile(
-    r"(?:^|_)(?:password|passwd|passphrase|secret|token|api_?key|access_?key|private_?key|"
-    r"client_?secret|authorization|cookie|credential)(?:_|$)",
-    re.IGNORECASE,
-)
-
-# Paths that hold a credential without saying so in the key name. ``password_hash`` is a scrypt
-# hash: it is not the password, but it is what an offline attack gets, and the dashboard has no
-# reason to publish it.
-_SECRET_PATHS: frozenset[tuple[str, ...]] = frozenset({
-    ("dashboard", "basic_auth", "password"),
-    ("dashboard", "basic_auth", "password_hash"),
-    ("dashboard", "basic_auth", "secret"),
-})
-
-
-def _is_secret_path(path: tuple[str, ...]) -> bool:
-    if path in _SECRET_PATHS:
-        return True
-    return bool(path) and bool(_SECRET_KEY_RE.search(str(path[-1])))
-
-
-def redact_config_secrets(config: Any, *, _path: tuple[str, ...] = ()) -> Any:
-    """*config* with every credential leaf replaced by :data:`REDACTED_SECRET`.
-
-    Walks mappings and lists. An empty string stays empty (the form must still be able to say
-    "not set"), and anything that is not a non-empty string is left alone. Returns a new structure;
-    the caller's dict is never modified.
-    """
-    if isinstance(config, dict):
-        return {key: redact_config_secrets(value, _path=(*_path, str(key))) for key, value in config.items()}
-    if isinstance(config, list):
-        return [redact_config_secrets(item, _path=_path) for item in config]
-    if isinstance(config, str) and config and _is_secret_path(_path):
-        return REDACTED_SECRET
-    return config
-
-
-def restore_redacted_secrets(incoming: Any, existing: Any, *, _path: tuple[str, ...] = ()) -> Any:
-    """*incoming* with every :data:`REDACTED_SECRET` replaced by the value *existing* holds there.
-
-    A PUT built from the redacted GET carries the sentinel for every field the user did not touch;
-    merging that literally would overwrite the stored credential with the sentinel (or with an empty
-    string), which is how a redaction turns into lost data. A sentinel with nothing behind it is
-    dropped from the incoming document so the deep merge keeps whatever disk has.
-    """
-    if isinstance(incoming, dict):
-        out: dict[str, Any] = {}
-        for key, value in incoming.items():
-            child_path = (*_path, str(key))
-            if value == REDACTED_SECRET and not isinstance(value, dict):
-                previous = existing.get(key) if isinstance(existing, dict) else None
-                if previous is not None:
-                    out[key] = previous
-                continue
-            out[key] = restore_redacted_secrets(
-                value, existing.get(key) if isinstance(existing, dict) else None, _path=child_path)
-        return out
-    if isinstance(incoming, list):
-        previous_list = existing if isinstance(existing, list) else []
-        return [
-            restore_redacted_secrets(item, previous_list[index] if index < len(previous_list) else None, _path=_path)
-            for index, item in enumerate(incoming)
-        ]
-    if incoming == REDACTED_SECRET:
-        return existing if isinstance(existing, str) else incoming
-    return incoming
 
 
 # ---------------------------------------------------------------------------

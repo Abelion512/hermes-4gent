@@ -716,6 +716,37 @@ class GatewaySlashCommandsMixin(
             count = self._running_agent_count()
             return t("gateway.draining", count=count) if count else EphemeralReply(t("gateway.restart.in_progress"))
 
+        # A service manager restarts us; everything else needs a detached helper. Verify that a
+        # runnable copy of Hermes exists BEFORE any observable step: a Microsoft Store (MSIX)
+        # update deletes the versioned package folder (and its python.exe) while this gateway
+        # keeps serving. ACKing and stopping first would leave nothing to respawn it — fail
+        # closed here and keep the gateway up instead.
+        from gateway.restart import is_container_restart_context, is_gateway_supervisor_process
+        via_service = is_gateway_supervisor_process() or is_container_restart_context()
+        if not via_service:
+            # Bound before the probe: if the probe's own import is what fails (the package was
+            # replaced on disk), the refusal below still has its message.
+            refusal = None
+            try:
+                from gateway.restart_launch import plan_detached_restart, restart_abort_message
+                from gateway.run import _resolve_hermes_bin
+                refusal = restart_abort_message
+                viable = plan_detached_restart(
+                    _resolve_hermes_bin(), windows=sys.platform == "win32")
+            except Exception:
+                logger.warning("Could not verify a detached restart command for /restart", exc_info=True)
+                viable = None
+            if viable is None:
+                logger.warning(
+                    "Aborted /restart: no live Hermes interpreter or launcher is reachable (the "
+                    "install was likely updated or moved while the gateway was running); the "
+                    "gateway keeps running")
+                if refusal is None:
+                    return ("⚠️ /restart was not started: this install could not verify a working "
+                            "copy of Hermes to relaunch itself with. The gateway is still up and "
+                            "serving.")
+                return refusal()
+
         async def _write_marker(name: str, build, label: str) -> None:
             try:
                 await asyncio.to_thread(atomic_json_write, _hermes_home / name, build(), indent=None)
@@ -758,81 +789,9 @@ class GatewaySlashCommandsMixin(
         ack = t("gateway.draining", count=active_agents) if active_agents else EphemeralReply(t("gateway.restart.restarting"))
         sent = not active_agents and await send_restart_ack(self, self._delivery_adapter_for(event.source), event, ack)
         # Under a service manager (systemd/launchd) or Docker/Podman, exit 75 so the supervisor /
-        # restart policy restarts us — detached setsid+bash fails there (systemd KillMode=mixed kills
-        # the cgroup; tini exits with the gateway). The explicit marker covers ``sudo env -i`` wrappers.
-        from gateway.restart import is_container_restart_context, is_gateway_supervisor_process
-        via_service = is_gateway_supervisor_process() or is_container_restart_context()
+        # restart policy restarts us — the detached helper is not used there.
         self.request_restart(detached=not via_service, via_service=via_service)
         return None if sent else ack
-
-    async def _handle_maintenance_command(self, event: MessageEvent) -> str:
-        """Handle /maintenance [on|off|status|msg <text>] — global maintenance mode (owner only)."""
-        from gateway.gateway_modes import is_owner_event, load_modes, save_modes
-        if not is_owner_event(self, event, event.source):
-            return "⛔ Perintah /maintenance hanya untuk owner."
-        args = event.get_command_args().strip()
-        lower = args.lower()
-        modes = load_modes()
-
-        if not lower or lower == "status":
-            state = "ON (aktif)" if modes.get("maintenance") else "OFF (nonaktif)"
-            return f"🔧 Mode Maintenance: *{state}*\nPesan: {modes.get('maintenance_message')}"
-        if lower in ("on", "enable", "1", "true"):
-            modes["maintenance"] = True
-            save_modes(modes)
-            return f"🔧 Mode Maintenance *AKTIF* (global).\nNon-owner akan dibalas:\n{modes.get('maintenance_message')}\n\nKetik `/maintenance off` untuk menonaktifkan."
-        if lower in ("off", "disable", "0", "false"):
-            modes["maintenance"] = False
-            save_modes(modes)
-            return "✅ Mode Maintenance *NONAKTIF*. Jarvis kembali normal."
-        if lower.startswith(("msg ", "message ")):
-            custom_msg = args.split(None, 1)[1].strip()
-            if not custom_msg:
-                return "Format: `/maintenance msg <pesan maintenance>`"
-            modes["maintenance_message"] = custom_msg
-            save_modes(modes)
-            return f"📝 Pesan maintenance diperbarui:\n{custom_msg}"
-        return "Format: `/maintenance [on | off | status | msg <teks>]`"
-
-    async def _handle_norespon_command(self, event: MessageEvent) -> str:
-        """Handle /norespon [on|off|status|global on|global off] — silent mode (owner only)."""
-        from gateway.gateway_modes import is_owner_event, load_modes, save_modes
-        if not is_owner_event(self, event, event.source):
-            return "⛔ Perintah /norespon hanya untuk owner."
-        args = event.get_command_args().strip().lower()
-        chat_id = str(getattr(event.source, "chat_id", "") or "")
-        modes = load_modes()
-        chats = set(modes.get("norespon_chats") or [])
-
-        if not args or args == "status":
-            g = "ON" if modes.get("norespon_global") else "OFF"
-            c = "ON" if (chat_id and chat_id in chats) else "OFF"
-            return f"🔇 Status No-Respon:\n- Global: *{g}*\n- Chat ini: *{c}*"
-        if args in ("global on", "global enable"):
-            modes["norespon_global"] = True
-            save_modes(modes)
-            return "🔇 Mode No-Respon *GLOBAL AKTIF*. Jarvis akan diam di semua chat sampai `/norespon global off`."
-        if args in ("global off", "global disable"):
-            modes["norespon_global"] = False
-            save_modes(modes)
-            return "🔊 Mode No-Respon *GLOBAL NONAKTIF*."
-        if args in ("on", "enable", "1", "true"):
-            if chat_id:
-                chats.add(chat_id)
-                modes["norespon_chats"] = sorted(chats)
-                save_modes(modes)
-            return "🔇 Mode No-Respon *AKTIF* untuk chat ini. Jarvis akan diam total di chat ini sampai `/norespon off`."
-        if args in ("off", "disable", "0", "false"):
-            changed = False
-            if chat_id and chat_id in chats:
-                chats.discard(chat_id)
-                modes["norespon_chats"] = sorted(chats)
-                changed = True
-            if not changed and modes.get("norespon_global"):
-                return "ℹ️ Chat ini tidak ada di daftar per-chat, tapi *No-Respon Global* masih aktif. Ketik `/norespon global off` untuk mematikan global."
-            save_modes(modes)
-            return "🔊 Mode No-Respon *NONAKTIF* untuk chat ini."
-        return "Format: `/norespon [on | off | status | global on | global off]`"
 
     async def _handle_autoprune_command(self, event: MessageEvent) -> str:
         """Handle /autoprune — the low-disk auto-prune decision (same text as the CLI)."""

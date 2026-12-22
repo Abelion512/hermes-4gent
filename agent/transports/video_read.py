@@ -76,16 +76,6 @@ def model_reads_video(model: Any) -> bool:
 
 
 def video_id_for(path: str) -> str:
-    return "v-" + hashlib.sha256(path.encode("utf-8", "replace"), usedforsecurity=False).hexdigest()[:10]
-
-
-def legacy_video_id_for(path: str) -> str:
-    """The ``v-`` id this path carried before the sha256 switch.
-
-    A session persisted under the sha1 build keeps that id verbatim in its stored tool-call
-    arguments, and replay resends them, so resolution has to answer both digests. Lookup only:
-    nothing here is a security boundary, and new references are always the sha256 id.
-    """
     return "v-" + hashlib.sha1(path.encode("utf-8", "replace"), usedforsecurity=False).hexdigest()[:10]
 
 
@@ -138,8 +128,7 @@ def replace_video_groups(content: Any) -> tuple[Any, int]:
 
 def conversation_videos(messages: Any) -> dict[str, str]:
     """``video_id -> path`` for every real video group in *messages*' user turns: exactly the
-    references the converter sends for this conversation (plus the pre-sha256 id of each), and
-    nothing else."""
+    references the converter sends for this conversation, and nothing else."""
     found: dict[str, str] = {}
     for msg in messages if isinstance(messages, list) else ():
         content = msg.get("content") if isinstance(msg, dict) and msg.get("role") == "user" else None

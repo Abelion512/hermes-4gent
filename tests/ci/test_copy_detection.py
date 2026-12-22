@@ -92,6 +92,64 @@ def test_an_api_failure_is_a_notice_not_a_silent_pass():
     assert ours.notes and "could not read" in ours.notes[0]
 
 
+class Contents:
+    """The commits fixture plus the contents endpoint, so a restore can be told from a copy."""
+
+    def __init__(self, commit: dict, fork_blob: str, upstream_blob: str, upstream_main_blob: str | None = None):
+        self.commit = commit
+        self.fork_blob = fork_blob
+        self.upstream_blob = upstream_blob
+        self.upstream_main_blob = upstream_blob if upstream_main_blob is None else upstream_main_blob
+
+    def __call__(self, path: str):
+        if path.startswith("/repos/NousResearch/hermes-agent/commits?"):
+            return [{"sha": self.commit["sha"]}]
+        if "/contents/" in path:
+            name = path.split("/contents/", 1)[1].split("?", 1)[0]
+            if path.startswith("/repos/NousResearch/hermes-agent/"):
+                blob = self.upstream_main_blob if "ref=main" in path else self.upstream_blob
+            else:
+                blob = self.fork_blob
+            return {"path": name, "sha": blob, "type": "file"}
+        return self.commit
+
+
+def test_a_file_restored_from_upstream_is_not_a_copy():
+    """The commit put upstream's own file back: identical content, so the provenance action stands."""
+    commit = upstream_commit()
+    api = Contents(commit, fork_blob="a" * 40, upstream_blob="a" * 40)
+    ours = Finder(api, "NousResearch/hermes-agent", "Abelion512/hermes-4gent")
+    assert ours.check_commit("7" * 40, commit["date"]) is None
+    assert any("restores upstream's own" in note for note in ours.notes)
+
+
+def test_a_copy_into_a_different_file_is_still_caught():
+    """Upstream's lines, this repository's own file: different content, so it is a copy."""
+    commit = upstream_commit()
+    api = Contents(commit, fork_blob="b" * 40, upstream_blob="c" * 40)
+    ours = Finder(api, "NousResearch/hermes-agent", "Abelion512/hermes-4gent")
+    copy = ours.check_commit("8" * 40, commit["date"])
+    assert copy is not None
+    assert copy["copy_of"] == commit["sha"]
+
+
+def test_an_unreadable_file_is_not_a_restoration():
+    """No blob to compare means the copy stands: the exemption must never be the safe default."""
+    commit = upstream_commit()
+    api = Contents(commit, fork_blob="", upstream_blob="")
+    ours = Finder(api, "NousResearch/hermes-agent", "Abelion512/hermes-4gent")
+    assert ours.check_commit("9" * 40, commit["date"]) is not None
+
+
+def test_a_file_restored_from_upstreams_current_ref_is_not_a_copy():
+    """The restore put back upstream's newest file, not the commit whose patch it resembles."""
+    commit = upstream_commit()
+    api = Contents(commit, fork_blob="d" * 40, upstream_blob="e" * 40, upstream_main_blob="d" * 40)
+    ours = Finder(api, "NousResearch/hermes-agent", "Abelion512/hermes-4gent")
+    assert ours.check_commit("a" * 40, commit["date"]) is None
+    assert any("restores upstream's own" in note for note in ours.notes)
+
+
 def test_a_tiny_change_is_never_judged():
     """Under the minimum added lines there is nothing to compare, so nothing is accused."""
     api = Api(["5" * 40], {"sha": "5" * 40, "commit": {"author": {}}, "files": [

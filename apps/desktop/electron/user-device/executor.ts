@@ -5,7 +5,6 @@
 // timeout or cancel: a script that backgrounds a job (`server &`, a nohup wrapper)
 // returns when the shell exits, and the job keeps running.
 import { execFile, spawn } from 'node:child_process'
-import path from 'node:path'
 
 /** The last this many bytes of output are kept; earlier output is dropped and `truncated` set. */
 export const DEVICE_EXEC_OUTPUT_CAP = 1024 * 1024
@@ -98,7 +97,7 @@ function killTree(pid: number | undefined, isWindows: boolean) {
   }
 
   if (isWindows) {
-    execFile(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe'), ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => undefined)
+    execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => undefined)
 
     return
   }
@@ -114,7 +113,7 @@ export function runDeviceExec(spec: DeviceExecSpec): RunningDeviceExec {
   const output = new TailBuffer(spec.outputCap ?? DEVICE_EXEC_OUTPUT_CAP)
   const args = [spec.login ? '-lc' : '-c', scriptFor(spec)]
 
-  const child = spawn(spec.shell, args, { // NOSONAR -- consent-gated paired-device exec; shell is picked locally by descriptor detection, command is the consented request itself // codeql[js/command-line-injection]
+  const child = spawn(spec.shell, args, {
     cwd: spec.spawnCwd,
     detached: !spec.isWindows,
     env: spec.env,

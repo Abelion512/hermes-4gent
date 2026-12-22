@@ -73,6 +73,9 @@ def files_of(commit: dict) -> dict[str, str]:
     return {entry["filename"]: entry.get("patch") or "" for entry in commit.get("files") or []}
 
 
+UPSTREAM_REF = "main"
+
+
 class Finder:
     """Candidate selection and comparison for one pull request's commits, through the API."""
 
@@ -119,6 +122,31 @@ class Finder:
             return None
         return self.check(sha, files_of(detail), committed_at)
 
+    def _blob(self, repo: str, name: str, ref: str) -> str:
+        """The git blob SHA of one file at one commit, or "" when it cannot be read.
+
+        A response without the file's own path is not that file: the fake and the API both answer
+        other shapes on the same fetch, and a guess here would excuse a real copy.
+        """
+        query = urllib.parse.urlencode({"ref": ref})
+        found = self._get(f"/repos/{repo}/contents/{name}?{query}")
+        if not isinstance(found, dict) or found.get("path") != name:
+            return ""
+        return str(found.get("sha") or "")
+
+    def _restores_upstream(self, name: str, sha: str, upstream_sha: str) -> bool:
+        """True when this commit's file is byte-identical to upstream's own copy of that file.
+
+        Restoring a file upstream owns is a legitimate provenance action, and the added lines alone
+        cannot tell it from a copy. The blob SHA can: the matched commit is upstream's version, and
+        so is upstream's current ref, because a restore usually puts back the newest upstream file
+        rather than the one whose patch it most resembles.
+        """
+        ours = self._blob(self.repo, name, sha)
+        if not ours:
+            return False
+        return any(ours == self._blob(self.upstream, name, ref) for ref in (upstream_sha, UPSTREAM_REF))
+
     def check(self, sha: str, files: dict[str, str], committed_at: str) -> dict | None:
         """The upstream commit this one copies, or None when nothing compared matches."""
         ours = {name: added_lines(patch) for name, patch in files.items()}
@@ -138,6 +166,11 @@ class Finder:
                 if name not in theirs:
                     continue
                 score = similarity(lines, added_lines(theirs[name]))
+                if score >= self.threshold and self._restores_upstream(name, sha, candidate):
+                    # Upstream owns this file and this commit put upstream's own copy back: the
+                    # lines are identical because the file is identical, not because it was lifted.
+                    self.notes.append(f"{sha[:12]} restores upstream's own {name} from {candidate[:12]}")
+                    continue
                 if score >= self.threshold and (best is None or score > best["score"]):
                     best = {"copy_of": candidate, "file": name, "score": round(score, 2),
                             "author": (detail.get("commit", {}).get("author") or {}).get("name", ""),

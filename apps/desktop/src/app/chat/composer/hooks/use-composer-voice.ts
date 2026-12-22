@@ -298,16 +298,7 @@ export function useComposerVoice({
   }
 
   /** Recent text turns of this chat, as the live voice model's startup history. */
-  const seedLiveHistory = () => {
-    const messages = $messages.get()
-    const history = chatLiveHistory(messages)
-
-    // Which turns rode into the live session's system instruction. Ids only, never text: this
-    // line is the record of the seed when a call answers with an unrelated thread's content.
-    logBrowserClientLine(`[voice-live-seed] turns=${history.length} ids=${chatLiveSeedIds(messages).join(',')}`)
-
-    return history
-  }
+  const seedLiveHistory = () => chatLiveHistory($messages.get())
 
   /** The tool Hermes is running right now, for quiet progress in the voice. */
   const activeTool = (): null | VoiceToolActivity => {

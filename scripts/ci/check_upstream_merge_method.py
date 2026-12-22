@@ -93,6 +93,28 @@ def _api(path: str, token: str | None = None) -> object | None:
         return None
 
 
+def _pull_exists(repo: str, number: int) -> bool | None:
+    """Whether ``number`` is a pull request in THIS repository; None when the API did not answer.
+
+    A squash subject carries the number of the PR that was squashed, and a commit that came from
+    upstream carries upstream's number. That PR does not exist here, which the API answers with 404.
+    Reading that as "could not read" turned every pin merge red forever, so the two answers are kept
+    apart: 404 is "not ours", silence is still "unverified".
+    """
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
+    request = urllib.request.Request(f"{_api_base()}/repos/{repo}/pulls/{number}", headers={
+        "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
+        **({"Authorization": f"Bearer {token}"} if token else {}),
+    })
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return response.status == 200
+    except urllib.error.HTTPError as error:
+        return False if error.code == 404 else None
+    except (urllib.error.URLError, TimeoutError):
+        return None
+
+
 def carries_upstream(commit: dict) -> bool:
     """A commit is upstream work when its author is not ours, or when its message says so."""
     author = commit.get("author") or {}
@@ -168,6 +190,10 @@ def check_merged(repo: str, base: str, head: str) -> int:
         number = int(match.group("number"))
         commits = pull_commits(repo, number)
         if commits is None:
+            if _pull_exists(repo, number) is False:
+                print(f"::notice::#{number} is not a pull request in {repo}: the squash subject names "
+                      "an upstream PR, so this push cannot be a squash of one of ours")
+                continue
             return _fail("Squash merge could not be read",
                          f"PR #{number} was squashed, and its own commits could not be read.",
                          f"{commit['sha'][:10]} is the squash merge of #{number}.\n"

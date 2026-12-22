@@ -511,8 +511,10 @@ export function toLiveHistory(
       content: [{ text, type: turn.role === 'assistant' ? 'output_text' : 'input_text' }],
       role: turn.role,
       type: 'message'
-    }
-  })
+    })
+  }
+
+  return out
 }
 
 async function waitForIceGathering(connection: RTCPeerConnection): Promise<void> {

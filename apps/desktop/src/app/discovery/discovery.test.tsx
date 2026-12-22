@@ -270,7 +270,7 @@ describe('the notifications tray', () => {
     expect(screen.getByRole('dialog', { name: copy.tray.title })).toBeTruthy()
     expect(bell.getAttribute('aria-expanded')).toBe('true')
 
-    fireEvent.keyDown(window.document, { key: 'Escape' })
+    fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.queryByRole('dialog', { name: copy.tray.title })).toBeNull()
     expect(bell.getAttribute('aria-expanded')).toBe('false')
   })
@@ -284,7 +284,7 @@ describe('the notifications tray', () => {
     fireEvent.click(bell)
     expect(bell.getAttribute('aria-expanded')).toBe('true')
 
-    fireEvent.keyDown(window.document, { key: 'Escape' })
+    fireEvent.keyDown(document, { key: 'Escape' })
     expect(bell.getAttribute('aria-expanded')).toBe('false')
   })
 

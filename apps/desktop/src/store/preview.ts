@@ -1077,19 +1077,7 @@ export function isRenamedPreviewTarget(target: PreviewTarget, previousPath: stri
 function stripTrailingRenameSeparator(path: string): string {
   const cleaned = path.replace(/^file:\/\//, '')
 
-  let result = cleaned
-
-  if (isWindowsAbsolutePath(cleaned)) {
-    while (result.endsWith('/') || result.endsWith('\\')) {
-      result = result.slice(0, -1)
-    }
-  } else {
-    while (result.endsWith('/')) {
-      result = result.slice(0, -1)
-    }
-  }
-
-  return result
+  return isWindowsAbsolutePath(cleaned) ? cleaned.replace(/[\\/]+$/, '') : cleaned.replace(/\/+$/, '')
 }
 
 function sessionConnectionId(sessionId: null | string | undefined): string | undefined {

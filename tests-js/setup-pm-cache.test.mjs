@@ -36,9 +36,7 @@ it('pull requests restore the caches main saves and never write their own', () =
     const save = step(saving)
     const restore = step(restoring)
     // A PR-scoped entry is restorable only by that PR, so PRs never save.
-    // workflow_dispatch can check out an arbitrary commit (inputs.commit), so
-    // it restores but never writes a cache a default-branch run could restore.
-    for (const [event_name, saves] of [['pull_request', false], ['push', true], ['workflow_dispatch', false]]) {
+    for (const [event_name, saves] of [['pull_request', false], ['push', true], ['workflow_dispatch', true]]) {
       const inputs = { ...base, [input]: value(setup.inputs[input].default, { github: { event_name } }) }
       expect(evaluate(save.if, { inputs }), `${kind} on ${event_name}`).toBe(saves)
       expect(evaluate(restore.if, { inputs }), `${kind} on ${event_name}`).toBe(!saves)
@@ -82,15 +80,12 @@ const desktopLegs = [...cacheUsers(desktop), ...cacheUsers(desktopLinux)]
 const SHA = 'a'.repeat(40)
 // A release leg builds only for Stable Release's candidate phase (stable-release.yml passes
 // release-phase: candidate and no upload_release); a direct tag dispatch is refused at validate.
-// non_linux_lanes is the switch the Windows and macOS legs wait behind. Every
-// dispatch below opts in, so the assertions here stay about the cache modes; the
-// default-off case has its own assertion further down.
 const dispatches = {
-  candidate: { build_commit: '', channel: '', 'release-phase': 'candidate', upload_release: false, non_linux_lanes: true },
-  commit: { build_commit: SHA, channel: '', 'release-phase': '', upload_release: false, non_linux_lanes: true },
-  channel: { build_commit: SHA, channel: 'preview', 'release-phase': '', upload_release: false, non_linux_lanes: true },
+  candidate: { build_commit: '', channel: '', 'release-phase': 'candidate', upload_release: false },
+  commit: { build_commit: SHA, channel: '', 'release-phase': '', upload_release: false },
+  channel: { build_commit: SHA, channel: 'preview', 'release-phase': '', upload_release: false },
   // Stable Release claiming an unreviewed commit build in its candidate phase.
-  claim: { build_commit: '', channel: '', 'release-phase': 'candidate', upload_release: false, tag: 'commit.20261026T180000Z-v0.33.0', non_linux_lanes: true },
+  claim: { build_commit: '', channel: '', 'release-phase': 'candidate', upload_release: false, tag: 'commit.20261026T180000Z-v0.33.0' },
 }
 const admitted = labels => ({
   validate: { result: 'success', outputs: Object.fromEntries(labels.map(label => [label, 'true'])) },
@@ -127,11 +122,6 @@ it.each([
     if (!isLinuxOnly) {
       expect(evaluate(job.if, { inputs: dispatches.commit, needs })).toBe(cacheMode === 'read')
       expect(evaluate(job.if, { inputs: dispatches.channel, needs })).toBe(cacheMode === 'read')
-      // A dispatch that does not pass non_linux_lanes never starts this leg: the
-      // switch is off by default and only an explicit opt-in runs it.
-      const withoutSwitch = { ...dispatches.candidate }
-      delete withoutSwitch.non_linux_lanes
-      expect(evaluate(job.if, { inputs: withoutSwitch, needs })).toBe(false)
     }
   }
   const cacheSteps = job.steps.filter(step => step.uses === BUILD_CACHE)

@@ -549,9 +549,9 @@ function useUserBubbleClamp(readOnly: boolean, touch: boolean) {
       const clamped = outer.classList.contains('sticky-human-clamp')
 
       outer.classList.add('sticky-human-clamp')
-      const max = Number.parseFloat(getComputedStyle(outer).maxHeight)
+      const max = parseFloat(getComputedStyle(outer).maxHeight)
       outer.classList.toggle('sticky-human-clamp', clamped)
-      const lineHeight = Number.parseFloat(getComputedStyle(inner).lineHeight) || 20
+      const lineHeight = parseFloat(getComputedStyle(inner).lineHeight) || 20
 
       clampHeightRef.current = Number.isFinite(max) ? max : lineHeight * 2
     }

@@ -813,13 +813,4 @@ export const uk: Translations = {
     installed: (title: string) => `${title} встановлено. Введіть облікові дані, щоб підключити його.`,
     installFailed: (title: string) => `Не вдалося встановити ${title}`,
   },
-  statusBar: {
-    ariaLabel: "Hermes status",
-    ram: "RAM",
-    temp: "TEMP",
-    load: "LOAD",
-    model: "MODEL",
-    tokens: "TOKENS",
-    unavailable: "—",
-  },
 };

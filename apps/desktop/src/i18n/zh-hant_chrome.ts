@@ -97,7 +97,6 @@ export const zhHantChrome = {
     searchPlaceholder: '搜尋工作階段…',
     clearSearch: '清除搜尋',
     noMatch: query => `沒有工作階段符合「${query}」。`,
-    searchFailed: '目前無法搜尋，請稍後再試。',
     results: '結果',
     pinned: '已釘選',
     resizePinned: '調整釘選區大小（按兩下重設）',
@@ -109,7 +108,6 @@ export const zhHantChrome = {
     review: '審查',
     logs: '記錄',
     cronJobs: '排程任務',
-    workflows: '工作流程',
     groupAriaGrouped: '以單一清單顯示工作階段',
     groupAriaUngrouped: '依工作區分組工作階段',
     showProjects: '顯示專案',
@@ -587,7 +585,6 @@ export const zhHantChrome = {
     terminalGatewayTooOldBody: '此閘道上的 Hermes 版本太舊，不支援遠端終端機。請在那裡更新 Hermes，然後開啟新的終端機。',
     terminalGatewayUnresolvedBody: 'Desktop 無法載入已儲存的閘道，此終端機暫時無法開啟。載入完成後會自動開啟。',
     terminalDisconnectedBody: '終端機已中斷連線。按 Enter 啟動新的 shell；捲動記錄會保留。',
-    terminalExitedBody: (status: string) => `Shell 已結束（${status}）。按 Enter 啟動新的 shell；捲動記錄會保留。`,
     addToChat: '新增至聊天'
   },
 

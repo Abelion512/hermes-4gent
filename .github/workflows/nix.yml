@@ -12,24 +12,8 @@ name: Nix flake check
 
 on:
   pull_request:
-    # What the flake consumes, read out of the flake itself (nix/lib.nix):
-    # `pythonSrc` filters the Python source tree, `npmWorkspaceFiles` the JS
-    # workspaces, and the bundled-skills / bundled-locales checks read skills/
-    # and locales/; the checks under nix/ read nix/ itself. Everything below is
-    # outside all of that, so a PR that touches only these trees cannot change
-    # what `nix flake check` builds and should not pay for the 60-minute lane.
-    # `.github/` is deliberately absent: a change to this workflow or to a nix
-    # path in another one must still exercise the lane.
-    paths-ignore:
-      - "docs/**"
-      - "website/**"
-      - "tests/**"
-      - "plans/**"
-      - "packaging/**"
-      - "infographic/**"
-      - "datagen-config-examples/**"
-  # No push trigger: a merge to main is verified by the main gate in ci.yaml.
-  # The flake is still checked on every pull_request and on release callers.
+  push:
+    branches: [main]
   workflow_call:
     inputs:
       commit:
@@ -50,8 +34,6 @@ on:
 
 permissions:
   contents: read
-  # The prune step below deletes older nix-* caches through the cache API.
-  actions: write
 
 # A workflow_call run (stable release) is never cancelled: its group uses
 # github.run_id so a parent rerun cannot kill this child mid-flight, and
@@ -80,14 +62,7 @@ jobs:
     outputs:
       nix: ${{ steps.classify.outputs.nix }}
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
-        if: ${{ !(github.event_name == 'pull_request' || github.event_name == 'push') }}
-        with:
-          # A stable run passes the claim commit. Every other event tests its own head SHA.
-          ref: ${{ inputs.commit || github.sha }}
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') }}
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           # A stable run passes the claim commit. Every other event tests its own head SHA.
           ref: ${{ inputs.commit || github.sha }}
@@ -101,21 +76,15 @@ jobs:
   pnpm-deps-hash:
     name: pnpm deps hash
     needs: [detect]
-    if: (needs.detect.outputs.nix == 'true' || inputs.release == true) && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: needs.detect.outputs.nix == 'true' || inputs.release == true
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
-        if: ${{ !(github.event_name == 'pull_request' || github.event_name == 'push') }}
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ inputs.commit || github.sha }}
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') }}
-        with:
-          ref: ${{ inputs.commit || github.sha }}
-
-      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: cachix/install-nix-action@630ae543ea3a38a9a4166f03376c02c50f408342 # v31.11.0
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
@@ -136,7 +105,7 @@ jobs:
     needs: [detect]
     # Release runs force the lane: a stable candidate must build the flake
     # no matter what its diff touches.
-    if: (needs.detect.outputs.nix == 'true' || inputs.release == true) && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: needs.detect.outputs.nix == 'true' || inputs.release == true
     # The build compiles the package and its whole dependency closure, so this
     # takes minutes and not seconds when the cache misses. `nix flake check`
     # builds 21 checks, and --max-jobs defaults to the core count. It uses the
@@ -145,21 +114,13 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Checkout code
-        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
-        if: ${{ !(github.event_name == 'pull_request' || github.event_name == 'push') }}
-        with:
-          # A stable run passes the claim commit. Every other event tests its own head SHA.
-          ref: ${{ inputs.commit || github.sha }}
-
-      - name: Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') }}
+        uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           # A stable run passes the claim commit. Every other event tests its own head SHA.
           ref: ${{ inputs.commit || github.sha }}
 
       - name: Install Nix
-        uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        uses: cachix/install-nix-action@630ae543ea3a38a9a4166f03376c02c50f408342 # v31.11.0
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
@@ -201,7 +162,7 @@ jobs:
           # each merge until GitHub removes the entry, and the next PR then
           # gets nothing. This number is the size of the store and not the
           # size of the compressed archive.
-          gc-max-store-size-linux: 2G
+          gc-max-store-size-linux: 5G
 
           # Delete the caches that this key replaces. GitHub removes caches by
           # least recent use across the whole repository, so a Nix store that
@@ -210,37 +171,6 @@ jobs:
           purge-prefixes: nix-${{ runner.os }}-
           purge-created: 0
           purge-primary-key: never
-
-      # The action's own purge left two 1.9 GB stores behind (three live entries
-      # inside 16 hours on 2026-12-18), so the store is pruned here instead of
-      # trusted: keep the entry this run just wrote, delete every other nix-*
-      # cache for this runner OS. A cache that survives pushes out the rest of
-      # the repository's 10 GB.
-      - name: Prune older Nix store caches
-        if: github.event_name != 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          NIX_CACHE_PREFIX: nix-${{ runner.os }}-
-        run: |
-          set -euo pipefail
-          keep=$(gh cache list --key "$NIX_CACHE_PREFIX" --limit 100 \
-                   --json id,key,createdAt \
-                 | jq -r --arg p "$NIX_CACHE_PREFIX" \
-                     '[.[] | select(.key | startswith($p))]
-                      | sort_by(.createdAt) | reverse | .[0].id // empty')
-          if [ -z "$keep" ]; then
-            echo "::notice::no $NIX_CACHE_PREFIX cache found to keep; nothing pruned"
-            exit 0
-          fi
-          echo "keeping cache id $keep"
-          gh cache list --key "$NIX_CACHE_PREFIX" --limit 100 --json id,key,createdAt \
-            | jq -r --arg p "$NIX_CACHE_PREFIX" --arg keep "$keep" \
-                '.[] | select(.key | startswith($p)) | select(.id != ($keep | tonumber)) | .id' \
-            | while read -r id; do
-                echo "deleting cache id $id"
-                gh cache delete "$id" || echo "::warning::could not delete cache $id"
-              done
 
       - name: Prepare isolated release source
         if: inputs.release == true

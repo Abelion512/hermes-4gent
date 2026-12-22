@@ -20,7 +20,6 @@ import { invalidateProfileListFetches } from '@/store/profile'
 import { exitProjectScope } from '@/store/project-scope'
 import { resetProviderAuthHealthForGatewaySwitch } from '@/store/provider-auth-health'
 import { clearLiveReactionOverlays } from '@/store/reactions-local'
-import { clearReasoningExpansions } from '@/store/reasoning-expansion'
 import { $seenGroupRooms } from '@/store/seen-group-rooms'
 import {
   $unreadFinishedSessionIds,
@@ -328,10 +327,6 @@ export function wipeSessionListsForGatewaySwitch(): void {
   clearLatestSessionMessagesPrefetch()
   clearTranscriptTailPaging()
   clearToolOutputExpansions()
-  // On-demand Thinking blocks cache one stored row's reasoning per (scope, session, row id), and a
-  // different backend recycles stored ids: a survivor here would paint the previous gateway's
-  // thought under the new one's row.
-  clearReasoningExpansions()
 
   // Narrowed: account/marketplace/onboarding caches are global, not gateway-
   // scoped, so a mode swap must not refetch them.

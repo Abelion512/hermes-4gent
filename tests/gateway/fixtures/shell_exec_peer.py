@@ -25,10 +25,6 @@ async def probe():
     runner = GatewayRunner()
     await initialize_session_authority(runner, profile_id=str(home), instance_id='shell')
     api = await start_gateway_api(runner)
-    # Each listener reads its own overlay, not the shared dashboard state
-    # (gateway/run_api.py _bind_overlay), so gated mode is set on the listener this
-    # fixture dials; the shared mirror keeps readers outside a listener in step.
-    api.app.state.auth_required = True
     web_server.app.state.auth_required = True
     receipt = {'owner_cwd': os.getcwd(), 'session_cwd': str(work)}
     try:

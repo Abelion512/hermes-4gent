@@ -268,6 +268,25 @@ def _query_ro_sqlite(path: Path, fn):
         _close_quietly(conn)
 
 
+@contextmanager
+def _file_read_errors():
+    """The contract's errors for a read of any file; unlike ``translated()``, a disk-full error here says nothing about
+    the current root's disk, so its emergency reserve stays."""
+    try:
+        yield
+    except sqlite3.Error as exc:
+        raise _store_error(exc) from exc
+
+
+def _read_only_file(path: Path, timeout_s: float) -> closing[sqlite3.Connection]:
+    """One tracked ``mode=ro`` connection to *path* that waits at most ``timeout_s`` for a lock, closed on exit."""
+    try:
+        uri = read_only_db_uri(path)
+    except RuntimeError as exc:  # a symlink loop on Python 3.11 and 3.12; later versions fail the open instead
+        raise sqlite3.OperationalError(f"unable to open database file: {exc}") from exc
+    return closing(connect_tracked(uri, uri=True, timeout=timeout_s, tracking_path=path, connect_fn=sqlite3.connect))
+
+
 def _probe_verdict(exc: BaseException) -> Optional[bool]:
     """Only SQLite reporting bad bytes (NOTADB/CORRUPT) accuses the file; failing to open or read it
     (CANTOPEN, IOERR, BUSY, a Windows sharing violation) proves nothing, so the verdict is ``None``."""

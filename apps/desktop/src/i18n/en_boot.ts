@@ -12,7 +12,6 @@ export const enBoot = {
       loadingSettings: 'Loading Hermes settings',
       loadingSessions: 'Loading recent sessions',
       retryingRemoteBackend: 'Reconnecting to the remote Hermes backend…',
-      waitingForGateway: attempt => `Still waiting for the gateway… (attempt ${attempt})`,
       startingDesktopConnection: 'Starting desktop connection',
       startingHermesDesktop: 'Starting Hermes Desktop…'
     },

@@ -1,20 +1,20 @@
 # Hermes Agent - Development Guide
 
-This root file is a hub: what applies everywhere, then a routing table. Each area's `AGENTS.md`
-loads automatically when you work in that directory; read it before editing there.
-`python scripts/check` caps this file at 12k chars and every root-to-area chain at 30k: long form
-goes in `apps/docs/content/en/developer-guide/`.
+Read each area's auto-loaded `AGENTS.md` before editing. `scripts/check`: 12k chars here,
+30k per chain. Long form: `apps/docs/content/en/developer-guide/`.
 
 **Never give up on the right solution.**
 
-## What Hermes Is
+## Design and review rules
 
-Hermes is a personal AI agent that runs one agent core across a CLI, a TUI, an Electron desktop
-app, a web dashboard, ACP editors and a messaging gateway (25+ platform plugins). It is extended
-through **plugins and skills**, not by growing the core.
+One core serves CLI, TUI, Desktop, web, ACP and messaging. Extend via plugins and skills.
 
-Two invariants shape almost every design decision and are the lens for reviewing any change:
-
+- **Make every effort to keep existing workflows working across updates.** When making
+  changes or reviewing PRs, ask: what might users reasonably rely on today, even if it’s
+  undocumented? A new prompt can break an unattended job even when the feature still works
+  interactively. Take that risk seriously, including for security fixes. Look for a way to
+  preserve the workflow and the protection. Weigh any unavoidable disruption against the
+  benefit before recommending the change.
 - **Per-conversation prompt caching is sacred.** Mutating past context, swapping toolsets,
   reloading memories or rebuilding the system prompt mid-conversation breaks the cached prefix and
   multiplies the user's cost; the ONE exception is context compression. Slash commands that change
@@ -29,10 +29,35 @@ A change to the stock system prompt or `tools[]` fails `tests/ci/test_prompt_sur
 
 ## Contribution rubric
 
-Moved to `CONTRIBUTING.md` § Contribution rubric — the project's intent layer, for contributors
-and the triage sweeper (it may close only on `implemented_on_main`, `cannot_reproduce` or
-`incoherent`; taste is a maintainer's call). Long form:
+Triage sweeper: close only on `implemented_on_main`, `cannot_reproduce` or `incoherent`.
+Maintainers decide taste; if unsure, leave open. Examples:
 `apps/docs/content/en/developer-guide/contributing.md` § Contribution rubric.
+
+**Wanted:** real bug fixes (repro on `main`, the exact line, the whole class incl. sibling paths);
+reach at the edges (adapters, providers, models, UI features) wired into the existing setup UX;
+god-file → module refactors; extending before duplicating (3+ PRs in one category → an ABC +
+orchestrator); behaviour-contract tests; E2E with real imports against a temp `HERMES_HOME` for
+resolution, config, security and I/O changes; salvage by cherry-pick so authorship survives.
+
+**Rejected even when well-built:** hooks with no concrete consumer; new `HERMES_*` env vars for
+non-secret config (`.env` is secrets only, behaviour goes in `config.yaml`); a new core tool when
+terminal + file or a skill already does the job; `offset`/`limit` pagination on instructional tools;
+"fixes" that destroy the feature they secure; outbound telemetry without an opt-in gate;
+change-detector tests; plugins that touch core files; third-party products in the core tree (ship a
+standalone plugin repo).
+
+**Before you call it a bug,** verify the claim AND the intent (`git log -p -S "<symbol>"`): the
+isolation is often the design (profiles are islands on purpose), an absence can be load-bearing,
+and a fix that cannot point to the line where the bug manifests has an unverified premise.
+
+**Security:** `SECURITY.md` is the scope authority. A §3.1 finding goes private (GitHub Security
+Advisories or security@nousresearch.com), never into a public issue, PR, commit or comment; §3.2
+hardening is ordinary public work. Name the §2 boundary crossed, with a repro on `main`.
+
+**Footprint ladder** (take the highest rung that solves it): extend existing code → CLI command +
+skill → service-gated tool (`check_fn` answers reachability/opt-in, never per-session surface) →
+plugin → MCP server in the catalog → new core tool (fundamental, broadly useful, unreachable
+otherwise).
 
 ## Development Environment
 
@@ -101,6 +126,7 @@ per variant and a name → variant table (`terminal_backends/`, its table still 
   explicitly; `os.environ`, module globals and import-time values hold the launch profile's, so an
   unbound read is a silent default-profile leak. Binding points and seams: `gateway/AGENTS.md`
   § Profile scope (HX002/HX004/HX005/HX012, PS-P05/P06).
+- **state.db only via `persistence_assembly`** (`persistence/AGENTS.md`).
 - **Machine facts and executable lookup go through `hermes_platform`.**
 - **Dependencies carry upper bounds** (`>=floor,<next_major`; git URLs and Actions pinned to a SHA);
   after editing `pyproject.toml` run `hermes pm lock` and commit `uv.lock`; never mutate a Hermes
@@ -114,31 +140,11 @@ per variant and a name → variant table (`terminal_backends/`, its table still 
   are baselined; `scripts/boundary_lint.py` fails the test suite (not `scripts/check`) on new ones.
 - **A new config key or slash command ships with its docs** (`tests/ci/test_docs_drift.py`).
 - **Commits and PRs:** rebase onto `main` before merging (a squash from a stale branch silently
-  reverts newer fixes); 1–2 invariant tests per fix, proven red on the base. Push with a personal
-  token: a conflicted PR gets no run, so check one exists before waiting.
-- **Parallel work:** claim the case, one writer per branch, one merge gate: `docs/engineering/parallel-work.md`.
-- **Taking over a PR:** see `docs/engineering/taking-over-a-pr.md`.
-- **Commit identity:** Instinct commits as `Abelion512 <agen.salva@gmail.com>`; other agents as
-  `belbelion <chrysler2530@gmail.com>`. Never another person's name or email; `.mailmap` maps aliases.
+  reverts newer fixes); 1–2 invariant tests per fix, proven red on the base.
 - **Tests:** always `scripts/run_tests.sh`, never bare `pytest`; behaviour contracts (and
   Hypothesis for property/stateful contracts), never change-detectors or source-reading tests;
   OS-specific code runs on that OS via `@pytest.mark.platforms(...)`, never by faking
   `sys.platform`; never write to `~/.hermes/`.
-
-## Fork sync: reconcile first
-
-- **Upstream owns this code.** A patch applied here is lost or re-conflicts at the next reconcile, so it belongs upstream.
-- **A compare between upstream `main` and this fork's `main` starts one reconcile PR.** Whichever direction, when Abelion opens it or says merge / sync / "bereskan", open one PR that brings the fork's `main` up to upstream `main`, carrying nothing else.
-- **Never merge upstream PRs one at a time here, and never patch upstream code to turn a check green.** An upstream fix goes to `NousResearch/hermes-agent` as its own PR; the fork carries the merge commit.
-- **A reconcile PR that needs a fork-only change** names it in the PR body with the reason it cannot live upstream, in its own commit.
-- **Bring the whole upstream branch, never a selection.** Fetch it (every commit, SHA intact), then merge it with a **merge commit**. No cherry-pick of a few commits or one by one, no squash, no rebase of that branch: a copy gets a new SHA, so the original never becomes an ancestor and the compare still counts it missing — same content is not proof it is in. Name the fork branch after the upstream one, so the author gate finds its SHA.
-
-## Lessons learned
-
-Findings verified after the fact; new entries come from evaluations.
-
-- **Batch fixes into one push per PR.** Every push restarts CodeQL (~21 min) and the CI matrix.
-- **Re-fetch before quoting counts when rate-limited.** A 429 body once read as "10 workflows"; it was 3.
 
 ## Routing Table
 

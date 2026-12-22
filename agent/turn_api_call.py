@@ -76,7 +76,7 @@ def perform_api_call(
     agent: Any, *, api_kwargs: Any, _original_api_kwargs: Any, _llm_middleware_trace: Any,
     _moa_prepared_request: Any, _retry: Any, thinking_spinner: Any, retry_count: Any,
     api_call_count: Any, api_request_id: Any, effective_task_id: Any, turn_id: Any,
-    interrupted: Any, text_tool_mode: bool | None = None,
+    interrupted: Any,
 ) -> ApiCallVerdict:
     """Issue the request (see ``_should_stream`` for the streaming decision)."""
     response = None
@@ -94,8 +94,7 @@ def perform_api_call(
         nonlocal thinking_spinner
         thinking_spinner = stop_thinking_spinner(agent, thinking_spinner)
 
-    # Text frames are control messages until parsed; never stream them to the user.
-    _use_streaming = text_tool_mode is None and _should_stream(agent)
+    _use_streaming = _should_stream(agent)
 
     def _perform_api_call(next_api_kwargs):
         if agent.api_mode == "codex_responses":

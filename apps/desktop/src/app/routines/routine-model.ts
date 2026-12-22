@@ -52,7 +52,7 @@ export function routinePaused(job: CronJob): boolean {
   return state === 'paused' || state === 'disabled'
 }
 
-const RECURRING = new Set(['cron', 'interval', 'return'])
+const RECURRING = new Set(['cron', 'interval'])
 
 /** True when the scheduler holds no further run for the routine: it finished, or it is a one-off
  *  whose run failed. A recurring routine in `error` still has its schedule. The scheduler refuses
@@ -64,17 +64,15 @@ export function routineSpent(job: CronJob): boolean {
 }
 
 export function routineGroup(job: CronJob, nowMs = Date.now()): RoutineGroup {
-  // Paused first: a resting routine's last failure is history, not work to do, and nothing
-  // acknowledges it — the other order left it in Needs attention until it was deleted or resumed.
-  if (routinePaused(job)) {
-    return 'paused'
-  }
-
   if (routineIssue(job, nowMs)) {
     return 'attention'
   }
 
-  return jobState(job) === 'completed' ? 'finished' : 'scheduled'
+  if (jobState(job) === 'completed') {
+    return 'finished'
+  }
+
+  return routinePaused(job) ? 'paused' : 'scheduled'
 }
 
 /** Every routine in the panel's order: its groups top to bottom, each by title. */

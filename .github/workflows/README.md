@@ -1,6 +1,6 @@
 # GitHub Actions workflows
 
-This directory has 56 workflow files. Most of them are **reusable workflows**
+This directory has 47 workflow files. Most of them are **reusable workflows**
 (`on: workflow_call`). They never start on their own; an entry-point workflow
 calls them. This README covers what starts each workflow, which jobs it skips
 and why, how to run it by hand, and how a regular CI run differs from a
@@ -23,19 +23,12 @@ workflow wins. Fix this file in the same PR.
 
 ---
 
-> **Temporary OS-lane policy (2026-11-29):** macOS/Windows jobs are off only for
-> automatic `pull_request` and `push` runs. Manual `workflow_dispatch` and release
-> callers keep every lane, including Windows/macOS artifact builds. Linux tests
-> and security checks are unchanged. Workflows, markers, code, dependencies and
-> installers are kept; remove the added `if` guards to re-enable the automatic
-> lanes.
-
 ## Map
 
 ```
 pull_request / push main
  ├─ ci.yaml  (CI)  ── detect ──┬─ tests.yml ─────────────── (e2e jobs: release/dispatch only)
- │                             ├─ tests-os.yml ──────────── windows-install-update-e2e.yml (PR/push: off)
+ │                             ├─ tests-os.yml ──────────── windows-install-update-e2e.yml
  │                             ├─ lint.yml, js-tests.yml, rust-tests.yml, catalog-tests.yml
  │                             ├─ remote-backends.yml, bootstrap-installer.yml, docs-site-checks.yml
  │                             ├─ e2e-desktop-core.yml (full: release/dispatch; deflake: PRs touching core specs)
@@ -46,16 +39,11 @@ pull_request / push main
  │                                                   (+ the CI timing report steps)
  ├─ docker.yml   (own run; build/test, push :main on main)
  ├─ nix.yml      (own run; nix flake check)
- └─ path-filtered: pm-bundle (PR/push: Linux only), termux-verify, plugin-catalog-ci, sandbox-image, windows-bundle-sdk (PR: off),
+ └─ path-filtered: pm-bundle, termux-verify, plugin-catalog-ci, sandbox-image, windows-bundle-sdk,
                     codeql-canaries
 
-workflow_run CI started  → ci-review-comment.yml (live PR comment; upstream only)
-workflow_run CI finished → ci-review-comment-fork.yml (this fork's review comment: cache hits, timings, budgets)
+workflow_run CI started  → ci-review-comment.yml (live PR comment)
 PR labeled run-e2e       → label-rerun.yml (reruns CI, Docker, Nix)
-PR opened/sync           → labeler.yml (path labels)
-PR opened/reopened/ready → auto-reviewers.yml (one reviewer)
-PR labeled automerge     → auto-merge.yml (squash merge when its gate is green)
-cron every 5 min         → auto-merge.yml (poll opt-in PRs; catches resolved threads)
 PR comment /preview      → docker-preview.yml (a member's request: build and publish a preview image)
 
 schedule daily 06:41 UTC → canary-release.yml → (release.py dispatches) stable-release.yml
@@ -145,10 +133,7 @@ did not select it. In release mode a skipped required job **fails** the gate
   `termux-verify` → `r2-provisioned`. An unprovisioned fork or environment
   stays green and does not go red. `purge-cdn` (CDN77, `CDN77_API_TOKEN` /
   `CDN77_CDN_ID`) warns and exits 0 when unprovisioned, and cannot redden a run.
-- `ci-review-comment.yml` skips PRs from forks (it needs a write token), and its job
-  checks `github.repository == 'NousResearch/hermes-agent'`, so it never runs here.
-  `ci-review-comment-fork.yml` is this fork's copy of that comment: same poller,
-  gated to `Abelion512/hermes-4gent`, fired when the `CI` run finishes.
+- `ci-review-comment.yml` skips PRs from forks (it needs a write token).
 
 ### Events created by `GITHUB_TOKEN` do not start workflows
 
@@ -169,21 +154,32 @@ starts no `workflow_run` workflow when it completes. This is why:
 
 ### Runners
 
-Every job runs on GitHub-hosted runners: `ubuntu-24.04` (`ubuntu-24.04-arm` for native
-arm64), `windows-latest`, `macos-latest`. This fork has no Blacksmith app installed, so the
-`blacksmith-*` labels the upstream repo uses have no runner behind them here and any job
-asking for one sat queued forever; the labels are gone. The consequence is capacity, not
-correctness: jobs that used to ask for 8, 16 or 32 vCPU now get 4, so the widest lanes take
-longer. The org-created Windows arm64 larger runners (`windows-latest-8-core-arm`,
-`windows-latest-16-core-arm`, `windows-latest-32-arm-core`) are still used for the Windows
-arm64 legs. Jobs that launch the installed MSIX exe (the x64 MSIX smoke in
+Every job runs on a GitHub-hosted label: `ubuntu-24.04` (`-arm` for native arm64),
+`windows-2025` and `macos-15`. Jobs that used to be right-sized on larger machines
+(`2vcpu`/`4vcpu` for small jobs, `8vcpu`/`16vcpu`/`32vcpu` for test suites and builds) now
+share the standard runner of their OS. The one exception is the org-created Windows arm64
+larger runners (`windows-latest-8-core-arm`, `windows-latest-16-core-arm`,
+`windows-latest-32-arm-core`), because GitHub ships no standard Windows arm64 runner.
+Jobs that launch the installed MSIX exe (the x64 MSIX smoke in
 `desktop-bundle-smoke.yml` and the x64 packaged-bundle leg in `install-e2e-windows-bundled.yml`,
-which runs the Windows signed-package acceptance) run on the standard `windows-2025`.
-`tests/ci/test_msix_launch_runners.py` keeps them there. No workflow runs on Intel macOS.
-Jobs that only run `docker buildx imagetools` (manifest lists, alias promotion) set up buildx
-with `docker/setup-buildx-action` and `driver: docker`, never
-`useblacksmith/setup-docker-builder`: its no-`cache-key` fallback builder marks docker.io
-plain-HTTP, so the manifest PUT is redirected into a GET and the commit 404s.
+which runs the Windows signed-package acceptance) run on the standard `windows-2025`: a
+larger Windows runner can deny `CreateProcess` on `C:\Program Files\WindowsApps\...\*.exe`
+(`Access is denied.`). `tests/ci/test_msix_launch_runners.py` keeps them there. The arm64 OS tests run on 16 cores and the arm64 PM bundle on 8: most of their time
+is setup or a native build that does not scale with cores.
+No workflow runs on Intel macOS. Jobs that only run `docker buildx imagetools`
+(manifest lists, alias promotion) set up buildx with `docker/setup-buildx-action`
+and `driver: docker`, never `useblacksmith/setup-docker-builder`: its no-`cache-key`
+fallback builder marks docker.io plain-HTTP, so the manifest PUT is redirected into a
+GET and the commit 404s.
+Image builds (`docker.yml` build, `sandbox-image.yml` build) pass one `cache-key` per
+variant and architecture for every event. Blacksmith sticky disks are repo-wide per key,
+so this relies on the org's sticky-disk **Branch Protection** (dashboard → Caching):
+only default-branch push, schedule and `workflow_dispatch` jobs commit a disk, and a pull
+request builds on a private clone that Blacksmith discards when the job ends.
+PR checks can use a key before the workflow that names it merges, so a key first used
+while protection was off may hold a PR-written snapshot: give the disk a new key (bump
+the `image-vN` segment) rather than trusting it, unless protection was on from its
+first use.
 
 ---
 
@@ -261,10 +257,10 @@ of every suite that reads it.
 | ↳ `Run tests (1/6 … 6/6)` | | always inside `tests.yml` | |
 | ↳ `e2e` | | `e2e` lane (release or dispatch) | every PR and every push to `main` |
 | ↳ `e2e-upgrade-plan`, `e2e-upgrade (shard)` | | `e2e_upgrade` lane (release or dispatch) | every PR and every push |
-| OS-specific tests | `tests-os.yml` | `python` or `desktop_updater` or `windows_arm64` or `e2e` or `e2e_upgrade`; **caller off on PR/push** | none of those lanes, every PR and every push to main (caller guard) |
+| OS-specific tests | `tests-os.yml` | `python` or `desktop_updater` or `windows_arm64` or `e2e` or `e2e_upgrade` | none of those |
 | ↳ macOS, Windows x64 | | always inside `tests-os.yml`; the real Windows hand-off tests only with `desktop_updater` | |
 | ↳ Windows arm64 | | `windows_arm64` lane (path-gated on PRs; always on for push, dispatch, and release) | PRs outside ARM64 paths |
-| ↳ Windows install + update E2E: `Plan Windows install + update journeys`, then one job per journey (a file, or each module-fixture group of a file with several: `scripts/ci/windows_journeys.py`) | `windows-install-update-e2e.yml` | `e2e_upgrade` (release or dispatch); **push off** | PRs and pushes |
+| ↳ Windows install + update E2E: `Plan Windows install + update journeys`, then one job per journey (a file, or each module-fixture group of a file with several: `scripts/ci/windows_journeys.py`) | `windows-install-update-e2e.yml` | `e2e_upgrade` (release or dispatch) | PRs and pushes |
 | ↳ Windows E2E (real processes) | | `e2e` (release or dispatch) | PRs and pushes |
 | Python lints | `lint.yml` (one job) | `python` or `frontend`; the job itself skips a frontend-only push | neither |
 | ↳ Windows footguns + sibling guards, `ruff check --config ruff.toml .` (steps) | | `python` | frontend-only |
@@ -375,14 +371,13 @@ branch protection.
 |---|---|---|---|
 | `docker.yml`, **Docker Build, Test, and Publish** | `pull_request`, `push: main`, `workflow_call` (stable) | **PR:** `mode` (phase + classification, one job) → `build` only when the `docker` slow lane is on (Docker meta, dependency manifests, `pm/`, `tests/docker/`, webapp build recipe, or the `run-e2e` label). Builds slim+desktop × amd64+arm64 and runs the docker integration tests. Never pushes. **Push to `main` on the upstream repo:** always builds, then `publish` (env `container-publish`) and `merge` push `:main` / `:main-desktop` only (never `:latest`). **Stable `release-phase: test`:** builds the claim commit, tests it (unless the claim has no `docker-tests` lane), and archives the exact image. **`release-phase: publish`:** pushes the archived bytes under the attempt ref and returns the manifest digest. No `release: published` trigger, on purpose. | none (`gh run rerun`) |
 | `nix.yml`, **Nix flake check** | `pull_request`, `push: main`, `workflow_call` | `flake-check` runs when the `nix` lane is on (`nix/`, `flake.*`, dependency/npm manifests, `.github/`, `run-e2e` label). Every push to `main` turns it on. `release: true` forces it. | none |
-| `pm-bundle.yml`, **PM Bundle** | `pull_request` on `pm/**` (not `*.md`), `scripts/bundles/**`, the Windows build deps, `uv.lock`, `pyproject.toml`, itself; `workflow_dispatch`; `workflow_call` (stable) | Stages and smoke-tests `hermes pm bundle` on linux-x64, linux-arm64, darwin-arm64, win32-x64, win32-arm64. There is no Intel macOS leg. **PR/push rows are Linux-only for now; dispatch/call keep the full matrix.** | `gh workflow run pm-bundle.yml [-f ref=<sha>]` |
+| `pm-bundle.yml`, **PM Bundle** | `pull_request` on `pm/**` (not `*.md`), `scripts/bundles/**`, the Windows build deps, `uv.lock`, `pyproject.toml`, itself; `workflow_dispatch`; `workflow_call` (stable) | Stages and smoke-tests `hermes pm bundle` on linux-x64, linux-arm64, darwin-arm64, win32-x64, win32-arm64. There is no Intel macOS leg. | `gh workflow run pm-bundle.yml [-f ref=<sha>]` |
 | `desktop-deps-warm.yml`, **Desktop dependency cache warm** | every 6 h `schedule`; `push: main` on the dependency locks, the Windows build deps, `scripts/bundles/desktop_toolchain.py`, the desktop cache transport, itself; `workflow_dispatch` | Upstream `main` only. Prepares win32-arm64 dependencies for the `desktop` producer (release runner label) and `payload-test` (pm-bundle's) and saves the exact keys those legs restore, so a release never compiles native sdists (obstore, cryptography) or re-uploads the snapshot. | `gh workflow run desktop-deps-warm.yml` |
 | `termux-verify.yml`, **Termux verification** | `push: main` / `pull_request` on `scripts/termux/**`, `pm/**` (not `*.md`), `tests/scripts/test_termux*`, itself; `workflow_dispatch`; `workflow_call` (stable) | `contracts` and `tui` always run. `r2-provisioned` is skipped on PRs. `native-runtime` (arm64) runs only when R2 secrets exist or `release: true`. A release run fails loudly without R2. | `gh workflow run termux-verify.yml` |
 | `plugin-catalog-ci.yml`, **Plugin Catalog CI** | `pull_request` on `plugin-catalog/**` | `structural` (schema) and `pinned-source-validate` (the pinned SHA is reachable and the plugin passes `hermes plugins validate`; inner steps skip when no entry file changed). | none |
 | `sandbox-image.yml`, **Sandbox desktop image** | `pull_request` on its Dockerfile and smoke script; `workflow_run` of a successful Stable Release; weekly `schedule`; `workflow_dispatch` (`publish`) | `build`+smoke on the upstream repo only. `publish`/`merge` (push `nousresearch/hermes-sandbox:desktop`, plus `:v<version>-desktop` after a stable release) on those three, a dispatch only with `publish=true`; publishing builds skip the layer cache to pick up base and apt fixes. The weekly run rolls `:desktop` from main's Dockerfile, so a Dockerfile change reaches users within a week. Never on `main` pushes. | `gh workflow run sandbox-image.yml -f publish=true` |
-| `windows-bundle-sdk.yml`, **Windows bundle SDK** | `pull_request` on the Windows bundle and signing scripts plus their tests; `workflow_dispatch` | Runs the real Windows SDK downloader on cold Windows runners. **PR runs are temporarily off; dispatch still works.** | `gh workflow run windows-bundle-sdk.yml --ref <branch>` |
+| `windows-bundle-sdk.yml`, **Windows bundle SDK** | `pull_request` on the Windows bundle and signing scripts plus their tests; `workflow_dispatch` | Runs the real Windows SDK downloader on cold Windows runners. | `gh workflow run windows-bundle-sdk.yml --ref <branch>` |
 | `codeql-canaries.yml`, **CodeQL canaries** | `pull_request` on `.github/codeql/**`, `codeql.yml`, itself, `scripts/ci/check_codeql_canaries.py` and `scripts/ci/codeql_alert_drift.py`; weekly `schedule`; `workflow_dispatch` | Calls `codeql.yml` with `canaries: true`: one full scan with the detection canaries in `.github/codeql/canaries` included, fails if any case gives the wrong result, uploads nothing. Also compares the alert counts with main's last scan (advisory). | `gh workflow run codeql-canaries.yml` |
-| `commit-identity.yml`, **Commit identity** | `pull_request` (opened, synchronize, reopened) | One job, no checkout, about ten seconds: reads the PR's commits from the API and fails when an author or committer is outside the four accounts `AGENTS.md` allows (plus GitHub's own web-flow committer and the `dependabot[bot]`, `github-actions[bot]` and `renovate[bot]` identities, each by its own noreply address). Posts one comment naming the sha, both identities and what is wrong, and drops it again when a later run passes. A PR passes without a rewrite only when its commits outside the four are upstream's own, meaning upstream's `main` or the same-named upstream branch contains them; its title and branch name never decide that. | none |
 
 ---
 
@@ -394,10 +389,6 @@ branch protection.
 | `plugin-catalog-trusted-tier.yml`, **Plugin catalog trusted tier** | `workflow_run` of the relay | Posts the required `Plugin catalog trusted-tier approval` commit status on every PR head: failure while the PR adds an entry at `official`/`verified`, moves one onto those tiers or newly sets `default: true` without an approval from teknium1 or unsupportedpastels, success otherwise. Not `pull_request_target`: that event ends in `startup_failure` in this organisation. Runs the default branch's script and reads the PR only through the API, so a PR cannot edit the gate judging it. |
 | `plugin-catalog-review-relay.yml`, **Plugin catalog review relay** | `pull_request` (opened, synchronize, reopened, edited); `pull_request_review` (submitted, edited, dismissed) | No logic, no permissions: its completion wakes the trusted-tier gate so every push and review re-evaluates the status. Its run title `Relay PR <n>` tells the gate which PR to read, since `workflow_run` carries no PR for a fork. |
 | `label-rerun.yml`, **Label rerun** | `pull_request: labeled` | Only for the `run-e2e` label. Cancels the head commit's `ci.yaml`, `docker.yml` and `nix.yml` runs if they are still going, then reruns them. Their `detect` reads the live labels, so Docker and Nix build. Exits if the PR head moved. The E2E suites stay off. |
-| `ci-review-comment-fork.yml`, **CI review comment (fork)** | `workflow_run` of `CI`, `types: [completed]`; `workflow_dispatch` (`run_id`, `pr_number`) | This fork's copy of the comment above. Runs the default branch's `scripts/ci/live_comment.py` once the `CI` run finishes (and the sibling Docker run, or 50 min), then posts or updates one comment per PR: job results, `CI caches` (hits / attempts, MiB restored, not restored), `CI timings` and the execution budgets. `completed` instead of `in_progress` because a live poller holds a runner for the whole ~40-minute run. **Skips** a run that is not the `CI` workflow, not a pull request, cancelled, or from a fork — checked against the resolved run on both entry points. A dispatch reports on an older run, for a backfill; it is limited to the default branch, because it checks out the ref it was dispatched on. |
-| `labeler.yml`, **PR labeler** | `pull_request_target: opened/synchronize/reopened` | Adds labels from `.github/labeler.yml` by changed path. Skips PRs with >500 changed files and caps new labels at 4. No PR code is checked out. The PR that introduces the workflow is not labeled (base-branch config). Open PRs are not backfilled. |
-| `auto-reviewers.yml`, **auto-reviewers** | `pull_request_target: opened/reopened/ready_for_review` | Requests one reviewer: `Abelion512` when `belbelion` opened the PR, otherwise `belbelion`. Skips drafts and PRs that already have any review request. No PR code is checked out. |
-| `auto-merge.yml`, **auto-merge** | `pull_request_target` (label and head changes), `pull_request_review`, `check_suite: completed`, cron every 5 min | Only PRs with the `automerge` label. Squash-merges when: not draft, no `DO NOT MERGE` label, at least one approval, all review threads resolved, no pending/failed check runs, and no merge conflict. Skips when >100 review threads. No PR code is checked out. The cron is the real driver: `pull_request_review_thread` is not an Actions trigger, and `check_suite` does not fire for suites created by Actions. |
 | `docker-preview.yml`, **Docker preview image** | `issue_comment` (`created`) | An `all-of-nous` member's exact `/preview <full head SHA>` builds that PR head and publishes it to Docker Hub (`nousresearch/hermes-agent`, `-pr<N>-` tags), with a "started" comment edited at the end. See [Preview images](#preview-images-preview). |
 
 ---
@@ -635,7 +626,6 @@ are never proposed automatically; update `plugin-catalog/hermes-language-packs.y
 
 | Workflow | Schedule (UTC) | Other triggers | What it does |
 |---|---|---|---|
-| `auto-merge.yml` | every 5 min | PR target, review, check_suite | Squash-merges opt-in PRs whose gate is green. See [PR helpers](#pr-helpers). |
 | `canary-release.yml` | daily 06:41 | dispatch | See [Canary](#canary-releases) |
 | `skills-index.yml` | 06:00, 18:00 | push, dispatch | See above |
 | `skills-index-freshness.yml` | every 4 h | dispatch | Upstream only. Opens an issue if `hermes-assets.nousresearch.com/api/skills-index.json` (the copy clients read first) is more than 26 h stale, missing, or a source collapsed. Also checks CORS on `/docs/api/plugins.json`. |
@@ -854,20 +844,15 @@ gh workflow run windows-install-update-e2e.yml --ref <branch> -f strict_acceptan
 | File | Name | Triggers | Called by |
 |---|---|---|---|
 | `archive-inputs.yml` | Archive pinned PM inputs | main (paths), dispatch, call | none |
-| `auto-merge.yml` | auto-merge | PR target (label/head), review, check_suite, cron 5 min | none |
-| `auto-reviewers.yml` | auto-reviewers | PR target (opened/reopened/ready) | none |
 | `bootstrap-installer-build.yml` | Bootstrap installer build | dispatch | none |
-| `bootstrap-installer.yml` | Bootstrap installer | R | ci (PR/push: Windows job off) |
+| `bootstrap-installer.yml` | Bootstrap installer | R | ci |
 | `canary-e2e.yml` | Canary E2E | dispatch | none |
 | `canary-release.yml` | Canary Release | cron daily 06:41, dispatch | none |
-| `catalog-core-imports.yml` | Catalog core imports index | cron, dispatch | none |
-| `catalog-dead-repos.yml` | Catalog dead repos | cron, dispatch | none |
 | `catalog-tests.yml` | Catalog tests | R | ci |
 | `ci-review-comment.yml` | CI review comment | workflow_run(CI in_progress) | none |
-| `ci-review-comment-fork.yml` | CI review comment (fork) | workflow_run(CI completed), dispatch | none |
 | `ci.yaml` | CI | PR, main, dispatch, call | stable, canary-e2e |
 | `codeql-canaries.yml` | CodeQL canaries | cron Mon 09:45, PR (paths), dispatch | none |
-| `codeql.yml` | CodeQL | PR, main, cron Mon 07:45, dispatch, call | codeql-canaries |
+| `codeql.yml` | CodeQL | cron Mon 07:45, dispatch, call | codeql-canaries |
 | `deploy-docs-vercel.yml` | Deploy Docs (Vercel) | main (paths), dispatch | none |
 | `deploy-site.yml` | Deploy Site | main (paths), release published, dispatch | skills-index (dispatch) |
 | `desktop-bundled-release.yml` | Desktop Bundled Release | dispatch, call | stable; commit/channel builds (dispatch) |
@@ -888,7 +873,6 @@ gh workflow run windows-install-update-e2e.yml --ref <branch> -f strict_acceptan
 | `js-autofix.yml` | auto-fix lint issues & formatting | main (paths), dispatch | none |
 | `js-tests.yml` | JS Tests | R | ci |
 | `label-rerun.yml` | Label rerun | PR labeled | none |
-| `labeler.yml` | PR labeler | PR target (opened/synchronize/reopened) | none |
 | `lint.yml` | Lint (ruff + ty) | R | ci |
 | `live-providers.yml` | Live provider canaries | tags `v*`, dispatch | none |
 | `nix.yml` | Nix flake check | PR, main, call | stable |
@@ -896,7 +880,7 @@ gh workflow run windows-install-update-e2e.yml --ref <branch> -f strict_acceptan
 | `plugin-catalog-ci.yml` | Plugin Catalog CI | PR (paths) | none |
 | `plugin-catalog-review-relay.yml` | Plugin catalog review relay | PR, PR review | none |
 | `plugin-catalog-trusted-tier.yml` | Plugin catalog trusted tier | workflow_run(review relay) | none |
-| `pm-bundle.yml` | PM Bundle | PR/push (paths; Linux rows only), dispatch, call | stable |
+| `pm-bundle.yml` | PM Bundle | PR (paths), dispatch, call | stable |
 | `remote-backends.yml` | Remote terminal backends | R | ci |
 | `repo-guards.yml` | Repository guards | R | ci |
 | `rust-tests.yml` | Rust tests | R | ci |
@@ -907,12 +891,12 @@ gh workflow run windows-install-update-e2e.yml --ref <branch> -f strict_acceptan
 | `stable-release-publication.yml` | Stable Release Publication | workflow_run(Stable Release completed), dispatch | none |
 | `stable-release.yml` | Stable Release | dispatch | release.py |
 | `termux-verify.yml` | Termux verification | PR/main (paths), dispatch, call | stable |
-| `tests-os.yml` | OS-specific tests | R | ci (PR/push: off) |
+| `tests-os.yml` | OS-specific tests | R | ci |
 | `tests.yml` | Tests | R | ci |
-| `windows-bundle-sdk.yml` | Windows bundle SDK | PR (paths; temporarily off), dispatch | none |
-| `windows-desktop-attach-e2e.yml` | Windows Desktop attach E2E | push `wine2e-desktop/**` (off), dispatch | none |
-| `windows-install-update-e2e.yml` | Windows install + update E2E | push `wine2e-install/**` (off), dispatch, call | tests-os |
-| `windows-venv-e2e.yml` | Windows venv-holder live E2E | push `wine2e/**` (off), call | stable, canary-e2e |
+| `windows-bundle-sdk.yml` | Windows bundle SDK | PR (paths), dispatch | none |
+| `windows-desktop-attach-e2e.yml` | Windows Desktop attach E2E | push `wine2e-desktop/**`, dispatch | none |
+| `windows-install-update-e2e.yml` | Windows install + update E2E | push `wine2e-install/**`, dispatch, call | tests-os |
+| `windows-venv-e2e.yml` | Windows venv-holder live E2E | push `wine2e/**`, call | stable, canary-e2e |
 
 ---
 

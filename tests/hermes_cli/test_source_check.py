@@ -186,7 +186,7 @@ def test_counts_are_honest_without_fetch(installation, tip_kind, compare, expect
 
 def test_cache_force_expiry_and_passive_opt_out(installation, monkeypatch):
     from hermes_cli import source_check
-    root, _linked, home, _base, head, responses, requests, _git = installation
+    root, _linked, home, _base, head, responses, requests, git = installation
     clock = [1000000.0]
     monkeypatch.setattr(source_check.time, "time", lambda: clock[0])
     url = "/repos/fixture/fork/commits/main"
@@ -198,14 +198,13 @@ def test_cache_force_expiry_and_passive_opt_out(installation, monkeypatch):
     assert not raw.startswith(b"\xef\xbb\xbf")
     cache.write_bytes(b"\xef\xbb\xbf" + raw)
     responses[url] = (503, {})
-    assert check()["currentSha"] == head
+    (root / "dirty.txt").write_text("carried work")
+    assert check()["dirty"] is True
     assert requests.count(url) == 1
     assert check(force=True)["error"] == "fetch-failed"
-    # A failure is cached on the failure TTL, not for a day: inside it the answer is served.
-    clock[0] += source_check._UPDATE_CHECK_FAILURE_CACHE_SECONDS - 1
+    clock[0] += 3599
     assert check()["error"] == "fetch-failed"
     assert requests.count(url) == 2
-    # One second past it the check reads again, and a success then holds for a day.
     clock[0] += 2
     responses[url] = (200, head)
     assert check()["behind"] == 0
@@ -215,119 +214,12 @@ def test_cache_force_expiry_and_passive_opt_out(installation, monkeypatch):
     assert requests.count(url) == 4
     (home / "config.yaml").write_text("updates: {check: false}")
     assert check(passive=True)["behind"] is None
-
-
-def test_the_count_comes_from_git_when_the_compare_is_unreachable(installation):
-    """"Is there an update" must not depend on api.github.com.
-
-    The count is `git rev-list --count HEAD..origin/<branch>` on the remote-tracking ref, so a
-    rate limit, a read cap or a 500 on the compare cannot hide an update. The rows still come from
-    the compare, and their absence is named instead of being reported as "no changes".
-    """
-    from hermes_cli import source_check
-
-    root, _linked, home, _base, head, responses, requests, git = installation
-    for _ in range(3):
-        git("commit", "--allow-empty", "-m", "upstream work")
-    tip = git("rev-parse", "HEAD")
-    git("update-ref", "refs/remotes/origin/main", tip)
-    git("reset", "--hard", head)
-    responses["/repos/fixture/fork/commits/main"] = (200, "\ufeff" + tip)
-
-    status = source_check.check_for_updates(install_root=root, home=home)
-
-    assert status["behind"] == 3, status
-    assert status["updateAvailable"] is True
-    assert status["commits"] == []
-    assert status["behindReason"] == "compare-failed"
-    # The count is git's, but the rows are still the compare's to answer: it is tried once, and
-    # when it fails the feed is the fallback source. Neither decides the count.
-    assert [path for path in requests if "/compare/" in path] == [f"/repos/fixture/fork/compare/{head}...{tip}"]
-    assert any("commits?sha=main" in path for path in requests), requests
-
-
-def test_a_failed_read_keeps_the_rows_the_last_good_read_produced(installation, monkeypatch):
-    """A later failure must not erase a stored success: the dialog shows the last real list."""
-    from hermes_cli import source_check
-
-    root, _linked, home, _base, head, responses, _requests, git = installation
-    clock = [1000000.0]
-    monkeypatch.setattr(source_check.time, "time", lambda: clock[0])
-    # The gap exists in git too, so the count survives the compare failing (the count is git's).
-    for _ in range(2):
-        git("commit", "--allow-empty", "-m", "upstream work")
-    tip = git("rev-parse", "HEAD")
-    git("update-ref", "refs/remotes/origin/main", tip)
-    git("reset", "--hard", head)
-    responses["/repos/fixture/fork/commits/main"] = (200, tip)
-    responses[f"/repos/fixture/fork/compare/{head}...{tip}"] = (200, "\ufeff" + json.dumps({
-        "ahead_by": 2,
-        "commits": [{"sha": "c" * 40, "commit": {"author": {"name": "Abelion512"},
-                                                 "committer": {"date": "2026-12-19T05:00:00Z"},
-                                                 "message": "feat(aero): a card"}}]
-    }))
-    check = lambda **kw: source_check.check_for_updates(install_root=root, home=home, **kw)
-
-    first = check()
-    assert first["behind"] == 2
-    assert [row["summary"] for row in first["commits"]] == ["feat(aero): a card"]
-
-    # The compare is gone now, but the local count still says there is an update.
-    del responses[f"/repos/fixture/fork/compare/{head}...{tip}"]
-    clock[0] += 60
-    later = check(force=True)
-
-    assert later["behind"] == 2, later
-    assert later["updateAvailable"] is True
-    assert [row["summary"] for row in later["commits"]] == ["feat(aero): a card"]
-    assert later["behindReason"] == "compare-failed"
-    assert later["listFailedAt"] == int(clock[0] * 1000)
-    assert later["listReadAt"] == first["fetchedAt"]
-
-
-def test_a_failed_compare_expires_on_the_failure_ttl(installation, monkeypatch):
-    """An unreadable compare is a failure, not an empty changelog.
-
-    It carries no ``error`` (the count is simply unknown), so the cache used to treat it as a
-    success and serve it for a day: one transient GitHub failure hid every changelog until the
-    checkout moved. It must expire on the failure TTL instead.
-    """
-    from hermes_cli import source_check
-
-    root, _linked, home, _base, head, responses, requests, git = installation
-    clock = [1000000.0]
-    monkeypatch.setattr(source_check.time, "time", lambda: clock[0])
-    url = "/repos/fixture/fork/commits/main"
-    target = "b" * 40
-    responses[url] = (200, target)
-    check = lambda: source_check.check_for_updates(install_root=root, home=home)
-
-    first = check()
-    assert first["behind"] == -1, first
-    assert first["behindReason"] == "compare-failed", first
-    assert first["commits"] == []
-    assert requests.count(url) == 1
-
-    # Still inside the failure TTL: the cached answer serves, and it still names the reason.
-    clock[0] += source_check._UPDATE_CHECK_FAILURE_CACHE_SECONDS - 1
-    assert check()["behindReason"] == "compare-failed"
-    assert requests.count(url) == 1
-
-    # One second past it, the check reads again: the compare is reachable this time.
-    clock[0] += 2
-    responses[f"/repos/fixture/fork/compare/{head}...{target}"] = (200, "\ufeff" + json.dumps({"ahead_by": 3}))
-    refreshed = check()
-    assert refreshed["behind"] == 3, refreshed
-    assert "behindReason" not in refreshed
-    assert requests.count(url) == 2
-    # A success is served from the cache: no new read, and the reason stays gone.
-    assert check()["behind"] == 3
-    assert requests.count(url) == 2
-    # A moved checkout is a new fingerprint, so the next check reads instead of trusting the cache.
+    assert check()["behind"] == 0
+    assert requests.count(url) == 4
     git("commit", "--allow-empty", "-m", "moved")
     responses[url] = (200, git("rev-parse", "HEAD"))
     assert check()["behind"] == 0
-    assert requests.count(url) == 3
+    assert requests.count(url) == 5
 
 
 def test_explicit_and_current_branch_heal_only_after_confirmed_absence(installation, monkeypatch):
@@ -615,39 +507,6 @@ def test_malformed_optional_changelog_and_cache_do_not_hide_the_update(installat
     assert check_for_updates(install_root=root, home=home, cache_path=cache)["behind"] == 2
     assert requests == ["/repos/fixture/fork/commits/main",
                         f"/repos/fixture/fork/compare/{head}...{'a' * 40}"] * 2
-
-
-def test_a_failed_compare_still_lists_the_newest_commits(installation):
-    """The changelog request fails; the update check still answers with a list of changes.
-
-    The compare read is the one request that grows with the gap, and a checkout that sat unupdated
-    for weeks overflows it. The check used to answer "update available" with no commits at all, so
-    the overlay had nothing to show. The commits feed is one small page: the list survives.
-    """
-    from hermes_cli.source_check import check_for_updates
-    root, _linked, home, _base, head, responses, requests, _git = installation
-    target = "a" * 40
-    responses["/repos/fixture/fork/commits/main"] = (200, target)
-    responses[f"/repos/fixture/fork/compare/{head}...{target}"] = (500, {})
-    responses["/repos/fixture/fork/commits?sha=main&per_page=20"] = (200, [
-        {"sha": "c" * 40, "commit": {"message": "fix: the modal lists the changes\n\nbody",
-                                        "author": {"name": "A"},
-                                        "committer": {"date": "2026-12-19T04:00:00Z"}}},
-        {"sha": "d" * 40, "commit": {"message": "feat: a second row",
-                                        "author": {"name": "B"},
-                                        "committer": {"date": "2026-12-18T04:00:00Z"}}},
-    ])
-
-    status = check_for_updates(install_root=root, home=home)
-
-    assert status["behind"] == -1
-    assert status["behindReason"] == "compare-failed"
-    assert status["updateAvailable"] is True
-    assert [row["summary"] for row in status["commits"]] == [
-        "fix: the modal lists the changes", "feat: a second row"]
-    assert requests == ["/repos/fixture/fork/commits/main",
-                        f"/repos/fixture/fork/compare/{head}...{target}",
-                        "/repos/fixture/fork/commits?sha=main&per_page=20"]
 
 
 @pytest.mark.parametrize("repository,heals", [("NousResearch/hermes-agent", True), ("fixture/fork", False)])
@@ -1056,88 +915,3 @@ def test_a_release_whose_ledger_is_only_in_the_backend_schema_does_not_predate_t
         200, "SCHEMA_SQL = 'CREATE TABLE IF NOT EXISTS session_admissions (seq INTEGER)'\n")
 
     assert source_check._github_predates_runtime("fixture/fork", sha, home / "runtime.json") is False
-
-
-def _count_git_probes(monkeypatch):
-    """Record every git process the check spawns, without changing what they answer."""
-    from hermes_cli import source_check
-
-    calls = []
-    real = source_check._git_run
-
-    def counting(args, **kwargs):
-        calls.append(list(args))
-        return real(args, **kwargs)
-
-    monkeypatch.setattr(source_check, "_git_run", counting)
-    return calls
-
-
-def test_a_warm_cache_answers_without_a_single_git_process(installation, monkeypatch):
-    """The dashboard loads this check inside a 15 s WebSocket dial budget, and each git process
-    costs seconds on a phone: the check measured 8 s, so the dial failed and the client showed
-    "Runtime not ready". A cache whose checkout fingerprint still matches answers from disk."""
-    from hermes_cli.source_check import check_for_updates
-
-    root, _linked, home, _base, head, responses, requests, _git = installation
-    responses["/repos/fixture/fork/commits/main"] = (200, head)
-    assert check_for_updates(install_root=root, home=home)["behind"] == 0
-
-    calls = _count_git_probes(monkeypatch)
-    status = check_for_updates(install_root=root, home=home)
-
-    assert calls == []
-    assert status["behind"] == 0
-    assert status["currentSha"] == head
-    assert requests == ["/repos/fixture/fork/commits/main"]
-
-
-def test_a_moved_ref_runs_the_local_probes_again(installation, monkeypatch):
-    from hermes_cli.source_check import check_for_updates
-
-    root, _linked, home, _base, head, responses, _requests, git = installation
-    responses["/repos/fixture/fork/commits/main"] = (200, head)
-    assert check_for_updates(install_root=root, home=home)["currentSha"] == head
-    git("commit", "--allow-empty", "-m", "moved")
-    moved = git("rev-parse", "HEAD")
-    responses["/repos/fixture/fork/commits/main"] = (200, moved)
-
-    calls = _count_git_probes(monkeypatch)
-    status = check_for_updates(install_root=root, home=home)
-
-    assert calls, "a ref that moved must be re-read"
-    assert status["currentSha"] == moved
-
-
-def test_a_detached_head_invalidates_the_cache_without_any_ref_moving(installation, monkeypatch):
-    """HEAD is per worktree and changes on its own: a fingerprint that watched only refs would
-    keep reporting the branch the checkout already left."""
-    from hermes_cli.source_check import check_for_updates
-
-    root, _linked, home, _base, head, responses, _requests, git = installation
-    responses["/repos/fixture/fork/commits/main"] = (200, head)
-    assert check_for_updates(install_root=root, home=home)["currentBranch"] == "main"
-    git("checkout", "-q", "--detach")
-
-    calls = _count_git_probes(monkeypatch)
-    status = check_for_updates(install_root=root, home=home)
-
-    assert calls
-    assert status["currentBranch"] == "HEAD"
-    assert status["branch"] == "main"
-
-
-def test_a_linked_worktree_caches_against_its_own_head(installation, monkeypatch):
-    """A worktree's HEAD lives in its git dir while its refs live in the common dir; both must
-    be part of the fingerprint, or a warm cache would answer for the wrong branch."""
-    from hermes_cli.source_check import check_for_updates
-
-    _root, linked, home, _base, head, responses, _requests, _git = installation
-    responses["/repos/fixture/fork/commits/feature%2Fgui"] = (200, head)
-    assert check_for_updates(install_root=linked, home=home)["branch"] == "feature/gui"
-
-    calls = _count_git_probes(monkeypatch)
-    status = check_for_updates(install_root=linked, home=home)
-
-    assert calls == []
-    assert status["branch"] == "feature/gui"

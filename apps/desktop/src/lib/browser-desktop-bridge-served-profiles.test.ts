@@ -308,14 +308,10 @@ describe('the served set read', () => {
 
     gateway.profiles = ['default', 'fresh']
     gateway.status = reports(['default', 'fresh'])
+    await desktop.refreshServedProfile?.('fresh')
+    await expect(desktop.getConnection('fresh')).resolves.toMatchObject({ sharedPrimary: true })
 
-    try {
-      await desktop.refreshServedProfile?.('fresh')
-      await expect(desktop.getConnection('fresh')).resolves.toMatchObject({ sharedPrimary: true })
-    } finally {
-      release()
-    }
-
+    release()
     await roster
   })
 

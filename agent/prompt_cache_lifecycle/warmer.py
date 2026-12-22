@@ -319,10 +319,7 @@ class PromptCacheWarmer:
             return self._stop(decision.stop_reason, lifecycle=True)
         turn = getattr(agent, "_user_turn_count", None)
         with self._lock:
-            if self._budget is None or self._budget.turn != turn:
-                self._budget = _Budget(turn)
-                self._spent = None
-            budget = self._budget
+            budget = self._budget if self._budget is not None and self._budget.turn == turn else _Budget(turn)
         run = _Run(
             api_kwargs=self._replay_kwargs(api_kwargs), client=client, model=getattr(agent, "model", ""),
             cached_tokens=cached_tokens, uncached_tokens=uncached_tokens, ttl_s=window[1], deadline_at=window[0],

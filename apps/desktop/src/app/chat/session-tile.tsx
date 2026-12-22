@@ -1337,7 +1337,11 @@ export function SessionTileTabLead({ storedSessionId }: { storedSessionId: strin
   }
 
   return (
-    <SessionStatusDot session={tileStoredRow(storedSessionId)} storedSessionId={storedSessionId} />
+    <SessionStatusDot
+      botChatTab={canonicalBotChat}
+      session={tileStoredRow(storedSessionId)}
+      storedSessionId={storedSessionId}
+    />
   )
 }
 

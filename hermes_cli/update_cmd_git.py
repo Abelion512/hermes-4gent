@@ -178,14 +178,12 @@ def _branch_head_suffix(git_cmd=None, cwd=None) -> str:
 def _assess_parked_branch_switch(git_cmd: list[str], cwd: Path, current_branch: str, target_branch: str) -> tuple[bool, str]:
     """Decide whether a parked feature branch may be auto-switched back to the update target.
 
-    - (True, "") — tracked tree clean and every parked commit is in ``origin/<target>`` (no ``git cherry +``).
-    - (True, "unmerged:<n>") — tracked tree clean but commits not in target; switching is safe (checkout keeps
+    - (True, "") — tree clean and every parked commit is in ``origin/<target>`` (no ``git cherry +``).
+    - (True, "unmerged:<n>") — tree clean but commits not in target; switching is safe (checkout keeps
       committed work) but caller must print a LOUD notice. Non-interactive callers (desktop, gateway
       /update, cron) can't resolve a skip, so a clean checkout must reach target.
-    - (False, "disabled"|"dirty"|"unverifiable") — caller must NOT touch the branch. Dirty means
-      tracked uncommitted work riding an autostash across branches. Untracked files alone do NOT
-      block: the later stash scan leaves non-colliding files in place and stashes colliding ones,
-      exactly as it already does when the checkout is on the target branch.
+    - (False, "disabled"|"dirty"|"unverifiable") — caller must NOT touch the branch. Dirty is the
+      genuinely unsafe case: uncommitted work riding an autostash across branches.
     A config read failure must not disable the safety checks: fall through with the default."""
     from hermes_cli.update_cmd_git import _git_run
     try:
@@ -195,18 +193,10 @@ def _assess_parked_branch_switch(git_cmd: list[str], cwd: Path, current_branch: 
             return False, "disabled"
     except Exception as exc:
         logger.debug("Could not read updates.auto_switch_parked_branch: %s", exc)
-    # Only tracked changes block the switch. Untracked files alone do not
-    # (explicit mode also defeats a user ``status.showUntrackedFiles`` config):
-    # the stash scan that follows leaves non-colliding files in place and
-    # stashes colliding ones, exactly as on the target branch.
-    # Fork exception: their scan is unscoped (untracked_targets=() in
-    # _prepare_checkout_for_update, because the upstream-sync ref is fetched only
-    # later), so on a fork every untracked file rides the autostash.
-    tracked = _git_run(
-        git_cmd, ["status", "--porcelain", "--untracked-files=no"], cwd)
-    if tracked.returncode != 0:
+    status = _git_run(git_cmd, ["status", "--porcelain"], cwd)
+    if status.returncode != 0:
         return False, "unverifiable"
-    if tracked.stdout.strip():
+    if status.stdout.strip():
         return False, "dirty"
     # Count parked-only commits from the commit graph first: rev-list needs no trees,
     # so a treeless (tree:0) partial clone answers from local objects. `git cherry`'s

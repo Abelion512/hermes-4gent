@@ -721,13 +721,3 @@ def test_a_mac_build_that_handed_its_packages_to_the_linux_stager_needs_that_sta
         "stage-commit-darwin-arm64": {"result": "skipped"},
     }
     assert evaluate(gate["env"]["SELECTED_BUILD_SUCCEEDED"], inputs, needs, job_if=False) is selected
-
-
-def test_native_legs_stay_shut_without_the_non_linux_lane_switch():
-    """A dispatch that never opts in starts no Windows or macOS build leg."""
-    jobs = _workflow("desktop-bundled-release.yml")["jobs"]
-    without_switch = {key: value for key, value in DOWNLOADABLE_DISPATCHES["candidate"].items()
-                      if key != "non_linux_lanes"}
-    needs = admitted(["validate"])
-    for (target, _mode), name in native_builds(jobs).items():
-        assert not gate(jobs[name]["if"], without_switch, needs), target

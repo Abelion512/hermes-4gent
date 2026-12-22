@@ -969,15 +969,4 @@ export interface Translations {
     installed: (title: string) => string;
     installFailed: (title: string) => string;
   };
-
-  // ── Chat status line (RAM / temp / load / model / tokens) ──
-  statusBar: {
-    ariaLabel: string;
-    ram: string;
-    temp: string;
-    load: string;
-    model: string;
-    tokens: string;
-    unavailable: string;
-  };
 }

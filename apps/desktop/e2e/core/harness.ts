@@ -15,7 +15,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import { _electron, type Browser, chromium, type ElectronApplication, expect, type Locator, type Page, test } from '@playwright/test'
+import { _electron, type Browser, chromium, type ElectronApplication, expect, type Page, test } from '@playwright/test'
 
 import {
   type DiscoverySplashPolicy,
@@ -871,20 +871,4 @@ export async function renderedTranscript(page: Page): Promise<{ bubbles: Rendere
 
     return { bubbles, fullText: (viewport as HTMLElement).innerText.replace(/\s+/g, ' ') }
   })
-}
-
-/**
- * Screenshot ONE element, tolerating the re-mount a settling card does.
- *
- * A card that has just been drawn is re-rendered when the stream settles, which
- * replaces the DOM node. Playwright resolves a locator, then captures: a node
- * replaced in that gap fails with "Element is not attached to the DOM". The
- * locator is re-resolved on every attempt here, so the same card is photographed
- * on the next pass. This retries the CAPTURE only — every assertion that the
- * card is drawn still runs once, above.
- */
-export async function shootElement(target: Locator, file: string, timeout = 30_000): Promise<void> {
-  await expect(async () => {
-    await target.screenshot({ path: file })
-  }).toPass({ timeout })
 }
