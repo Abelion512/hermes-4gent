@@ -606,6 +606,7 @@ class RepinResult(NamedTuple):
 # Surfaces a re-pin can widen without the user seeing a diff: each is a list of identifiers the
 # new manifest adds (``desktop`` = a Desktop half appeared). Compared as sets — removals are not consent events.
 _SURFACE_LABELS = {"capabilities": "host capabilities", "tools": "tools", "hooks": "hooks",
+                   "middleware": "middleware", "model_providers": "model provider packages",
                    "python_dependencies": "Python dependencies", "desktop": "Desktop UI half",
                    "requires_auth": "your sign-in for", "oauth": "your OAuth sign-in for"}
 
@@ -626,6 +627,8 @@ def plugin_surface(manifest: dict, tree: Path) -> dict[str, set]:
     return {
         "capabilities": set(_declared_capabilities_from_manifest(manifest, str(manifest.get("name") or "?"))),
         "tools": _list("provides_tools"), "hooks": _list("provides_hooks", "hooks"),
+        "middleware": _list("provides_middleware"),
+        "model_providers": _list("provides_model_providers"),
         "python_dependencies": _list("python_dependencies"), "requires_auth": _list("requires_auth"),
         "oauth": oauth_surface(manifest),
         "desktop": _desktop_surface(tree),
@@ -951,7 +954,7 @@ def _entry_from_file(path: str) -> PluginCatalogEntry:
 
 
 def cmd_validate(path: str, as_json: bool = False, install_deps: bool = False,
-                 catalog_entry: Optional[str] = None) -> None:
+                 catalog_entry: Optional[str] = None, *, require_sdk: bool = False) -> None:
     """Catalog-admission validation of a plugin directory (the CI gate); exits 0/1. *install_deps*
     installs the declared Python deps first so the capability probe imports what an install would.
     *catalog_entry* is the entry YAML being admitted (CI passes it): its maintainer-reviewed scanner
@@ -974,20 +977,7 @@ def cmd_validate(path: str, as_json: bool = False, install_deps: bool = False,
                 probe = (venv_command(root, selected_venv(root)), activation_environment(root))
         except Exception as exc:  # validation still runs; the probe reports what is missing
             print(f"dependency preparation failed: {exc}", file=sys.stderr)
-    report = validate_plugin_dir(Path(path), probe, entry)
-    # Detail/warning text quotes plugin-controlled strings (probe stderr, catalog reasons):
-    # redact secret-shaped spans before the report leaves this process on either output path.
-    from agent.redact import redact_sensitive_text
-
-    def _redacted(text: str) -> str:
-        return redact_sensitive_text(text, force=True, redact_url_credentials=True)
-
-    report.checks = [(name, ok, _redacted(detail)) for name, ok, detail in report.checks]
-    report.warnings = [_redacted(warning) for warning in report.warnings]
-    if report.isolation:
-        for _key in ("reasons", "notes"):
-            if _key in report.isolation:
-                report.isolation[_key] = [_redacted(item) for item in report.isolation[_key]]
+    report = validate_plugin_dir(Path(path), probe, entry, require_sdk=require_sdk)
     if as_json:
         # Local CLI: the user asked for the JSON validation report of their own plugin dir.
         print(json.dumps(report.to_dict(), indent=2))  # codeql[py/clear-text-logging-sensitive-data]
