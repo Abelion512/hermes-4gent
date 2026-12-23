@@ -113,12 +113,36 @@ jobs:
             exit 1
           fi
 
+          # The comment is bookkeeping, never the verdict. Reading, writing or clearing it is retried,
+          # and a rate limit that outlasts the retries says so and lets the verdict stand: a 403 here
+          # used to kill the step with `curl: (22)` after the check itself had already decided.
+          comment_failed() {
+            # stderr: this runs inside a command substitution that reads the comment's id from stdout.
+            echo "::warning::the commit identity comment could not be $1 (rate limit or API error); the verdict stands" >&2
+          }
+          comment_id() {
+            local id=""
+            id=$(api_retry "$GITHUB_API_URL/repos/$REPO/issues/$PR/comments?per_page=100" \
+              | jq -r '[.[] | select(.body | startswith("<!-- commit-identity-check -->"))][0].id // empty') \
+              || { comment_failed read; id=""; }
+            printf '%s' "$id"
+          }
+          comment_write() {
+            local method=$1 path=$2 payload=${3:-}
+            if [ -n "$payload" ]; then
+              api_retry -X "$method" "$path" -d "$payload" >/dev/null || comment_failed written
+            else
+              api_retry -X "$method" "$path" >/dev/null || comment_failed written
+            fi
+            return 0
+          }
+
           # Green: drop the comment a previous run left, so a fixed pull request does not keep a red note.
           clear_comment() {
             local id
-            id=$(api "$GITHUB_API_URL/repos/$REPO/issues/$PR/comments?per_page=100" \
-              | jq -r '[.[] | select(.body | startswith("<!-- commit-identity-check -->"))][0].id // empty')
-            if [ -n "$id" ]; then api -X DELETE "$GITHUB_API_URL/repos/$REPO/issues/comments/$id" >/dev/null; fi
+            id=$(comment_id)
+            if [ -n "$id" ]; then comment_write DELETE "$GITHUB_API_URL/repos/$REPO/issues/comments/$id"; fi
+            return 0
           }
 
           if [ -z "$violations" ]; then
@@ -157,15 +181,14 @@ jobs:
             '' \
             "Rewrite the identity of $list (\`git commit --amend --author=...\` or \`git rebase\`) and push again. A commit upstream's own refs contain passes without a rewrite; a title or branch name that says \"sync\" does not make it upstream's.")
 
-          id=$(api "$GITHUB_API_URL/repos/$REPO/issues/$PR/comments?per_page=100" \
-            | jq -r '[.[] | select(.body | startswith("<!-- commit-identity-check -->"))][0].id // empty')
+          id=$(comment_id)
           bodyfile=$(mktemp)
           printf '%s' "$body" >"$bodyfile"
           payload=$(jq -n --rawfile b "$bodyfile" '{body: $b}')
           if [ -n "$id" ]; then
-            api -X PATCH "$GITHUB_API_URL/repos/$REPO/issues/comments/$id" -d "$payload" >/dev/null
+            comment_write PATCH "$GITHUB_API_URL/repos/$REPO/issues/comments/$id" "$payload"
           else
-            api -X POST "$GITHUB_API_URL/repos/$REPO/issues/$PR/comments" -d "$payload" >/dev/null
+            comment_write POST "$GITHUB_API_URL/repos/$REPO/issues/$PR/comments" "$payload"
           fi
 
           echo "::error::$fields identity field(s) outside the four allowed accounts, and not upstream's."

@@ -114,12 +114,17 @@ def upstream_branch_names(url: str) -> list[str]:
 
 
 def contained_shas(url: str, branches: list[str], workdir: Path) -> set[str]:
-    """Every SHA upstream's main and the candidate branches contain, in one commit-only fetch."""
+    """Every SHA upstream's main and the candidate branches contain, in one fetch of commits and trees.
+
+    ``--filter=blob:none`` keeps the trees and skips upstream's file contents, so the containment
+    test stays local and the copy check can read a file's blob SHA from this same clone instead of
+    spending one API call per file.
+    """
     workdir.mkdir(parents=True, exist_ok=True)
     git("init", "-q", str(workdir))
     refspecs = ["+refs/heads/main:refs/remotes/upstream/main"]
     refspecs += [f"+refs/heads/{b}:refs/remotes/upstream/branch-{i}" for i, b in enumerate(branches)]
-    fetched = git("fetch", "-q", "--filter=tree:0", "--no-tags", url, *refspecs, cwd=str(workdir))
+    fetched = git("fetch", "-q", "--filter=blob:none", "--no-tags", url, *refspecs, cwd=str(workdir))
     if fetched.returncode != 0:
         raise RuntimeError(f"fetching upstream refs failed: {fetched.stderr.strip()[:400]}")
     return set(git("rev-list", "--all", cwd=str(workdir)).stdout.split())
@@ -216,6 +221,7 @@ def decide(commits: list[dict], ctx: dict, fork_branch: str, upstream_url: str, 
     contained = contained_shas(upstream_url, branches, workdir)
     violations: list[dict] = []
     unverifiable: list[dict] = []
+    merge_notes: list[str] = []
     unreadable = getattr(association, "unreadable", set())
     upstream_own: list[dict] = []
     for commit in commits:
@@ -232,7 +238,13 @@ def decide(commits: list[dict], ctx: dict, fork_branch: str, upstream_url: str, 
                                    "email": author.get("email", ""),
                                    "reason": f"claims upstream commit {claims[0][:12]}, which this commit is not"})
                 continue
-            if finder is not None:
+            if finder is not None and len(commit.get("parents") or []) > 1:
+                # A merge commit is not a copy: its patch against its first parent is the whole
+                # branch it merged, and comparing that against upstream reads thousands of files
+                # for a commit whose identity the ranks above have already judged. Its identity is
+                # still judged below, like any other commit's; only the copy check skips it.
+                merge_notes.append(f"{sha[:12]} is a merge commit; the copy check skips it")
+            elif finder is not None:
                 copy = finder.check_commit(sha, author.get("date", ""))
                 if copy:
                     violations.append({"sha": sha, "field": "author", "name": author.get("name", ""),
@@ -281,6 +293,7 @@ def decide(commits: list[dict], ctx: dict, fork_branch: str, upstream_url: str, 
                                    "reason": "not one of the four allowed accounts, and not upstream's own"})
     notes = list(getattr(association, "notes", []) or [])
     notes += list(getattr(finder, "notes", []) or [])
+    notes += merge_notes
     return {"branches": branches, "contained": len(contained), "violations": violations,
             "unverifiable": unverifiable, "upstream_own": upstream_own, "notes": notes}
 
@@ -335,7 +348,7 @@ def main(argv: list[str] | None = None) -> int:
         if not args.no_association:
             association = Associations(api_fetch(args.api_url, token))
         if not args.no_copy_check and args.repo:
-            finder = Finder(api_fetch(args.api_url, token), UPSTREAM, args.repo)
+            finder = Finder(api_fetch(args.api_url, token), UPSTREAM, args.repo, workdir=Path(args.workdir))
         verdict = decide(commits, ctx, args.fork_branch, args.upstream_url, Path(args.workdir),
                          association, finder)
     except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError,
