@@ -75,12 +75,42 @@
 
 :root[data-shell='portal'] [data-slot='portal-status-bar-items'] {
   display: flex;
+  /* Grow into the bar so the container is bounded by the bar's width: without this the box
+     stays as wide as its chips and the bar clips the overflow instead of scrolling it. */
+  flex: 1 1 auto;
   min-width: 0;
   height: 100%;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: var(--portal-status-bar-gap);
-  overflow-x: clip;
+  /* The bar scrolls sideways instead of clipping, so a narrow window keeps every readout
+     reachable: trackpad, shift+wheel, or the thin scrollbar below. `flex-start` (not
+     `flex-end`) because a right-aligned scroll container strands the overflow off its
+     start edge, where no scroll position can reach it. */
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ui-stroke-secondary) transparent;
+}
+
+/* Right-aligned when it fits, scrollable when it does not: `margin-left: auto` on the first
+   chip pushes the run of items to the end without the stranded-overflow problem. */
+:root[data-shell='portal'] [data-slot='portal-status-bar-items'] > :first-child {
+  margin-left: auto;
+}
+
+/* A 4px scrollbar on a 20px bar: grabbable, quiet. */
+:root[data-shell='portal'] [data-slot='portal-status-bar-items']::-webkit-scrollbar {
+  height: 4px;
+}
+
+:root[data-shell='portal'] [data-slot='portal-status-bar-items']::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+:root[data-shell='portal'] [data-slot='portal-status-bar-items']::-webkit-scrollbar-thumb {
+  border-radius: var(--portal-radius-round);
+  background: var(--ui-stroke-secondary);
 }
 
 /* Every item sits in its own box on the bar (portal-status-bar.tsx): the box is what a drag moves
@@ -94,7 +124,7 @@
   touch-action: none;
 }
 
-/* Inset: the strip clips on x (`overflow-x: clip` above), so an outset ring would lose its sides. */
+/* Inset: the strip scrolls on x, so an outset ring would be clipped at its edges. */
 :root[data-shell='portal'] [data-slot='portal-status-bar-chip']:focus-visible {
   outline: var(--portal-focus-ring-width) solid var(--portal-focus-ring-color);
   outline-offset: var(--portal-focus-ring-inset);

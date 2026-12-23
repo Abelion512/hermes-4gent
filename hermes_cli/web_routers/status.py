@@ -770,7 +770,10 @@ def get_system_stats():  # sync: FastAPI runs it on a worker (psutil.cpu_percent
         "arch": _platform.machine(), "hostname": _platform.node(),
         "python_version": _platform.python_version(),
         "python_impl": _platform.python_implementation(),
-        "hermes_version": get_version_info().base_version, "cpu_count": os.cpu_count()}
+        "hermes_version": get_version_info().base_version, "cpu_count": os.cpu_count(),
+        # Filled below only when the host exposes a sensor; a machine without one
+        # reports None rather than a made-up number.
+        "cpu_temp_c": None}
 
     def _disk():
         du = psutil.disk_usage(str(get_hermes_home()))
@@ -781,6 +784,17 @@ def get_system_stats():  # sync: FastAPI runs it on a worker (psutil.cpu_percent
         la = getattr(psutil, "getloadavg", None)
         if la:
             info["load_avg"] = list(la())
+
+    def _cpu_temp():
+        read = getattr(psutil, "sensors_temperatures", None)
+        if read is None:  # Windows and macOS builds expose no thermal zones here
+            return
+        readings = read() or {}
+        # A virtual sensor can report 0: that is not a real temperature, so it counts as no reading.
+        hottest = [entry.current for entries in readings.values() for entry in entries
+                   if getattr(entry, "current", None) not in (None, 0)]
+        if hottest:
+            info["cpu_temp_c"] = round(max(hottest), 1)
 
     def _uptime():
         info["uptime_seconds"] = int(time.time() - psutil.boot_time())
@@ -797,7 +811,7 @@ def get_system_stats():  # sync: FastAPI runs it on a worker (psutil.cpu_percent
         vm = psutil.virtual_memory()
         info["memory"] = {"total": vm.total, "available": vm.available, "used": vm.used,
                           "percent": vm.percent}
-        for fill in (_disk, _cpu, _uptime, _process):
+        for fill in (_disk, _cpu, _cpu_temp, _uptime, _process):
             try:
                 fill()
             except Exception:

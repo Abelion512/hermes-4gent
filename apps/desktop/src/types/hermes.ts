@@ -1614,6 +1614,32 @@ export interface LocalModelsStatus {
   models_dir: string
 }
 
+/** ``GET /api/system/stats``: the host numbers the System page shows, and the
+ *  RAM/temperature/load readouts on the status bar. Platform identity is always
+ *  present; every psutil-sourced field is optional, because a host without
+ *  psutil (or without a thermal sensor) simply omits it. */
+export interface SystemStats {
+  arch: string
+  cpu_count: number | null
+  cpu_percent?: number
+  /** Hottest CPU sensor reading; absent on a host that exposes none. */
+  cpu_temp_c?: number | null
+  disk?: { free: number; percent: number; total: number; used: number }
+  hermes_version: string
+  hostname: string
+  load_avg?: number[]
+  memory?: { available: number; percent: number; total: number; used: number }
+  os: string
+  os_release: string
+  os_version: string
+  platform: string
+  process?: { create_time: number; num_threads: number; pid: number; rss: number }
+  psutil: boolean
+  python_impl: string
+  python_version: string
+  uptime_seconds?: number
+}
+
 export interface LocalHardware {
   uma: boolean
   vram_total_bytes: number

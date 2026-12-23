@@ -14,6 +14,7 @@ import { useFocusedApprovalOwner } from '@/app/shell/approval-owner'
 import { ContextMeterDetail, ContextUsagePanel } from '@/app/shell/context-usage-panel'
 import { GatewayMenuPanel } from '@/app/shell/gateway-menu-panel'
 import { useCompactConversation } from '@/app/shell/hooks/use-compact-conversation'
+import { useHostMetricsStatusbarItems } from '@/app/shell/host-metrics-statusbar'
 import { useContextBreakdown } from '@/app/shell/hooks/use-context-breakdown'
 import { rowOnOtherGateway, useFocusedSessionRow } from '@/app/shell/hooks/use-focused-session-row'
 import { usePromptCacheStatusbarItem } from '@/app/shell/prompt-cache-statusbar'
@@ -496,6 +497,8 @@ export function useStatusbarItems({
   const approvalModeItem = useApprovalModeStatusbarItem(useFocusedApprovalOwner(), gatewayState, activeSocket)
 
   const systemResourcesItem = useSystemResourcesStatusbarItem()
+  // RAM / TEMP / LOAD: one poll behind three items, and the bar opens with them.
+  const hostMetricsItems = useHostMetricsStatusbarItems()
   const promptCacheItem = usePromptCacheStatusbarItem(currentUsage.cache_warm_until)
 
   const gatewayMenuContent = useMemo(
@@ -768,6 +771,7 @@ export function useStatusbarItems({
 
   const coreRightStatusbarItems = useMemo<readonly StatusbarItem[]>(
     () => [
+      ...hostMetricsItems,
       {
         detail: <LiveDuration since={turnStartedAt} />,
         hidden: !busy || !turnStartedAt,
@@ -887,6 +891,7 @@ export function useStatusbarItems({
       copy,
       currentUsage.compressions,
       gaugeUsage,
+      hostMetricsItems,
       sessionStartedAt,
       gatewayState,
       planGauge,

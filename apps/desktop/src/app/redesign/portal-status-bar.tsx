@@ -51,8 +51,12 @@ import {
 import { usePortalStatusBarCopy } from './portal-status-bar-copy'
 
 /** The classic statusbar's live readouts that belong on the redesign's bar, in bar order:
- *  workspace first, then turn/cache/usage/resource readouts, then approval mode. */
+ *  the host numbers first (RAM, temperature, load), then workspace, then the turn/cache/usage
+ *  readouts, then approval mode. */
 const CHAT_STATUS_IDS: readonly string[] = [
+  'host-ram',
+  'host-temp',
+  'host-load',
   'workspace-cwd',
   'running-timer',
   'context-usage',
