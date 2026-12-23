@@ -16,6 +16,7 @@ These assert behavior contracts, not message snapshots.
 """
 
 from agent.agent_runtime_helpers import trailing_continue_intent
+from agent.tool_dispatch_helpers import make_tool_result_message
 from agent.tool_guardrails import (
     IDENTICAL_RESULT_STUB_MIN_CHARS,
     STALL_GUARD_IDENTICAL_CALL_THRESHOLD,
@@ -203,6 +204,27 @@ def test_no_stub_below_min_chars():
     r2 = agent._append("web_search", args, small, tool_call_id="c2")
     assert "byte-identical" not in r2
     assert r2.startswith(small)  # full payload kept (pre-existing warning suffix allowed)
+
+
+def test_no_stub_below_min_chars_when_result_is_wrapped():
+    """The stub threshold measures the payload, not the ~334-char untrusted envelope."""
+    payload = "x" * 200
+    wrapped = make_tool_result_message("web_search", payload, "call-1")["content"]
+    assert len(wrapped) >= IDENTICAL_RESULT_STUB_MIN_CHARS  # the envelope alone crosses it
+    controller = ToolCallGuardrailController()
+    controller.observe_call("web_search", {"query": "hermes"}, wrapped, tool_call_id="c1")
+    observation = controller.observe_call("web_search", {"query": "hermes"}, wrapped, tool_call_id="c2")
+    assert observation.stub is None
+
+
+def test_stub_above_min_chars_when_result_is_wrapped():
+    payload = "x" * 600
+    wrapped = make_tool_result_message("web_search", payload, "call-3")["content"]
+    controller = ToolCallGuardrailController()
+    controller.observe_call("web_search", {"query": "hermes"}, wrapped, tool_call_id="c3")
+    observation = controller.observe_call("web_search", {"query": "hermes"}, wrapped, tool_call_id="c4")
+    assert observation.stub is not None
+    assert "byte-identical" in observation.stub
 
 
 def test_no_stub_for_error_results():

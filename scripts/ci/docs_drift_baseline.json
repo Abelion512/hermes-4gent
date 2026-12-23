@@ -1,4 +1,11 @@
 {
  "config": [],
+ "slash_args": [
+  "cron",
+  "prompt",
+  "refine",
+  "review",
+  "rollback"
+ ],
  "slash_commands": []
 }

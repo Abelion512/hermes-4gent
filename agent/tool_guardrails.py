@@ -22,7 +22,7 @@ from utils import safe_json_loads
 from tools.results import (
     GUARDRAIL_REFUSAL_KEY, shape_failure_error, file_mutation_result_landed, has_failure_marker, is_guardrail_refusal, is_rate_limited,
     is_user_decline, tool_may_have_side_effect)
-from agent.tool_dispatch_helpers import _append_subdir_hint_to_multimodal
+from agent.tool_dispatch_helpers import _append_subdir_hint_to_multimodal, _untrusted_payload_length
 from session_rules.turns import _is_multimodal_tool_result
 
 
@@ -585,7 +585,7 @@ class ToolCallGuardrailController:
             kind = "identical_success_streak"
 
         stub = None
-        if is_plain_str and count >= 2 and not failed and len(result) >= IDENTICAL_RESULT_STUB_MIN_CHARS:
+        if is_plain_str and count >= 2 and not failed and _untrusted_payload_length(result) >= IDENTICAL_RESULT_STUB_MIN_CHARS:
             stub = self._build_result_reference_stub(tool_name, args)
         if steer is not None:
             notice = toolguard_note(steer)  # the steer supersedes the advisory notice it escalates
