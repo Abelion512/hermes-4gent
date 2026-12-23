@@ -145,6 +145,7 @@ jobs:
     name: Build and test image (${{ matrix.variant }}/${{ matrix.arch }})
     needs: [mode]
     if: >-
+      (github.event_name != 'pull_request' || github.event.pull_request.draft == false) &&
       !cancelled() && needs.mode.result == 'success' &&
       ((needs.mode.outputs.release != 'true' && github.repository == 'NousResearch/hermes-agent' && needs.mode.outputs.build == 'true') || needs.mode.outputs.phase == 'test')
     strategy:

@@ -106,6 +106,10 @@ jobs:
 
   flake-check:
     name: nix flake check
+    # A draft PR runs nothing heavy: the flake check is minutes of build, and a
+    # draft is not asking for a verdict yet. push, workflow_call and dispatch
+    # keep their own behaviour (pull_request is null there).
+    if: (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     # The build compiles the package and its whole dependency closure, so this
     # takes minutes and not seconds when the cache misses. `nix flake check`
     # builds 21 checks, and --max-jobs defaults to the core count. It uses the
