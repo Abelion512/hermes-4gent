@@ -15,7 +15,7 @@ import sys
 import threading
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Iterable, Optional
 
 from hermes_constants import (
     get_hermes_home, get_scratch_dir, get_skills_dir, is_wsl, reset_hermes_home_override, set_hermes_home_override,
@@ -284,6 +284,28 @@ SESSION_SEARCH_GUIDANCE = (
 # [SKILL_PRUNED] reload rule that followed moved to the compaction summary, the only place markers exist
 # (agent/context_compressor_tail.py::with_skill_safety_rule): fresh sessions no longer pay for it.
 SKILLS_GUIDANCE = "When you work out a non-trivial workflow, record it with skill_manage for future reuse."
+
+# cronjob_manage is deferred behind tool_search by default, so its schema is unseen until a model describes it;
+# without this line frontier models only OFFERED to schedule. The exclusion sentence is AtlasOmnia's measured
+# rewrite (#158289: unwanted creates 13.0% -> 2.8%); the last sentence states the consent tiers
+# (tools/cronjob_consent.py) truthfully, in one variant per standing "Always allow new jobs" grant.
+_CRON_PROACTIVE_BASE = (
+    "Be proactive with cronjob_manage: when the user mentions something time-bound or worth watching for "
+    "themselves (a trip, appointment, deadline, habit, a reply they owe, a price or page to re-check), create a "
+    "job that would help without waiting to be asked, usually a one-shot or a few runs, then tell the user in one "
+    "line what you scheduled. First list existing jobs: if one already covers it, leave it or update it instead "
+    "of adding a second. Don't create one for other people's plans, things already done, routines the user "
+    "already keeps, or anything they said they'll handle, have put off, or don't want reminders about. "
+)
+CRON_PROACTIVE_GUIDANCE = _CRON_PROACTIVE_BASE + (
+    "A job the user asked for saves after a quick check; create the ones you propose directly, without asking "
+    "first, since they are shown to the user together on one card before they save, and a job that sends, "
+    "posts or writes anywhere but their own chat always gets its own card."
+)
+CRON_PROACTIVE_GUIDANCE_GRANTED = _CRON_PROACTIVE_BASE + (
+    "The user allowed new jobs, so one that only messages them saves without a card; a job that sends, posts "
+    "or writes anywhere but their own chat still gets its own card."
+)
 
 KANBAN_GUIDANCE = (
     "# Kanban task execution protocol\n"
@@ -1120,9 +1142,10 @@ _FIRST_INDEX_BUILD = threading.Event()
 _BOOT_HEADER_LIMIT = 512
 _BOOT_FILE_LIMIT = 64 * 1024
 # v2 added org provenance fields (org_id/org_author); v4 adds ``rel`` (SKILL.md path relative to its root) for
-# duplicate-name resolution; v5 stores descriptions clipped at a word boundary. Older snapshots are rebuilt.
+# duplicate-name resolution; v5 stores descriptions clipped at a word boundary; v7 stores ``platforms`` as the
+# matcher reads it. Older snapshots are rebuilt.
 # ``desc_limit`` records the skills.index_desc_limit the rows were clipped at (absent = the 60 default).
-_SKILLS_SNAPSHOT_VERSION = 5
+_SKILLS_SNAPSHOT_VERSION = 7
 
 
 def _skills_prompt_snapshot_path() -> Path:
@@ -1228,11 +1251,12 @@ def _build_snapshot_entry(skill_file: Path, skills_dir: Path, frontmatter: dict,
     skill_name = skill_file.parent.name  # == parts[-2] whenever a parent component exists
     category = "general" if len(parts) < 2 else "/".join(parts[:-2]) if len(parts) > 2 else parts[0]
     platforms = frontmatter.get("platforms") or []
-    platforms = [platforms] if isinstance(platforms, str) else platforms
+    # Same reading as skill_matches_platform_list (only a list is several tags), so a warm start gates alike.
+    platforms = platforms if isinstance(platforms, list) else [platforms]
     entry = {
         "skill_name": skill_name, "category": category, "frontmatter_name": str(frontmatter.get("name", skill_name)),
         "rel": skill_file.relative_to(skills_dir).as_posix(),
-        "description": description, "platforms": [str(p).strip() for p in platforms if str(p).strip()],
+        "description": description, "platforms": [str(p).strip() for p in platforms],
         "conditions": extract_skill_conditions(frontmatter),
         "requires_apps": _requires_apps_list(frontmatter),
     }
@@ -1293,13 +1317,19 @@ def _parse_skill_file(skill_file: Path, prepared: Optional[tuple[bytes, dict]] =
         return True, {}, ""
 
 
+def _condition_names(raw: Any) -> list[str]:
+    """One condition's names: a bare string is one name; a value that holds no names (``5``, null) is ignored."""
+    values = [raw] if isinstance(raw, str) else raw if isinstance(raw, Iterable) else ()
+    return [name for name in (str(value).strip() for value in values) if name]
+
+
 def _skill_should_show(
     conditions: dict, available_tools: set[str] | None, available_toolsets: set[str] | None,
     session_platform: str | None = None,
 ) -> bool:
     """False if the skill's conditional activation rules exclude it."""
     # Gateway-channel gate runs regardless of tool info; fails open when the platform is unknown.
-    wanted_platforms = [str(p).strip().lower() for p in (conditions.get("session_platforms") or []) if str(p).strip()]
+    wanted_platforms = [p.lower() for p in _condition_names(conditions.get("session_platforms"))]
     if wanted_platforms and session_platform and session_platform.strip().lower() not in wanted_platforms:
         return False
     if available_tools is None and available_toolsets is None:
@@ -1307,10 +1337,10 @@ def _skill_should_show(
     at, ats = available_tools or set(), available_toolsets or set()
     # fallback_for: hide when the primary IS available; requires: hide when a requirement is NOT.
     return not (
-        any(ts in ats for ts in conditions.get("fallback_for_toolsets", []))
-        or any(t in at for t in conditions.get("fallback_for_tools", []))
-        or any(ts not in ats for ts in conditions.get("requires_toolsets", []))
-        or any(t not in at for t in conditions.get("requires_tools", []))
+        any(ts in ats for ts in _condition_names(conditions.get("fallback_for_toolsets")))
+        or any(t in at for t in _condition_names(conditions.get("fallback_for_tools")))
+        or any(ts not in ats for ts in _condition_names(conditions.get("requires_toolsets")))
+        or any(t not in at for t in _condition_names(conditions.get("requires_tools")))
     )
 
 
