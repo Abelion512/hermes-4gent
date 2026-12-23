@@ -27,6 +27,7 @@ from hermes_cli.focus_view import (
     resolve_focus_arg,
     would_display_tool_line,
 )
+from agent.tool_dispatch_helpers import _unwrap_untrusted_tool_result
 from hermes_cli.cli_commands_mixin import CLICommandsMixin
 
 
@@ -311,7 +312,10 @@ class TestModelFacingMessagesUnchanged:
         )
         # Sanity: the turn really did produce tool results to compare.
         assert [m["role"] for m in focus_on].count("tool") == 3
-        assert json.loads(focus_on[-1]["content"]) == {"ok": "gamma"}
+        # web_search is an untrusted tool, so its result arrives inside the untrusted-data
+        # envelope: assert the boundary is there, then read the payload out of it.
+        assert focus_on[-1]["content"].startswith('<untrusted_tool_result source="web_search">')
+        assert json.loads(_unwrap_untrusted_tool_result(focus_on[-1]["content"])) == {"ok": "gamma"}
 
 
 # =========================================================================

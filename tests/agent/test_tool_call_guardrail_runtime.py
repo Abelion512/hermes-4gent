@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from agent.tool_dispatch_helpers import _unwrap_untrusted_tool_result
 from run_agent import AIAgent
 
 
@@ -213,7 +214,10 @@ def test_config_enabled_hard_stop_concurrent_path_does_not_submit_blocked_calls_
     assert executed == [("web_search", allowed_args, "c-allow")]
     assert [m["tool_call_id"] for m in messages] == ["c-block", "c-allow"]
     assert "repeated_exact_failure_steer" in messages[0]["content"]
-    assert json.loads(messages[1]["content"]) == {"ok": "allowed"}
+    # web_search is an untrusted tool, so its result arrives inside the untrusted-data
+    # envelope: assert the boundary is there, then read the payload out of it.
+    assert messages[1]["content"].startswith('<untrusted_tool_result source="web_search">')
+    assert json.loads(_unwrap_untrusted_tool_result(messages[1]["content"])) == {"ok": "allowed"}
     assert starts == [("c-allow", "web_search", allowed_args)]
     started_events = [event for event in progress_events if event[0] == "tool.started"]
     completed_events = [event for event in progress_events if event[0] == "tool.completed"]
