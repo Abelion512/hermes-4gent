@@ -1,0 +1,189 @@
+name: Cancel stale queued runs
+
+# The runner queue is one account-wide ceiling (20 concurrent jobs). A run whose
+# branch moved on, or whose PR is already closed, keeps a slot for work nobody
+# is waiting for any more: on 2026-12-23 nineteen such runs sat queued for up to
+# 23 hours while the newest main run waited behind them.
+#
+# This sweeper cancels ONLY a run that is still queued, older than the age
+# threshold, AND no longer the head of its branch. It never touches an
+# in-progress run, and it never touches the default branch: a main run is the
+# post-merge verdict even when a newer commit has landed since.
+#
+# It runs on the repository's own GITHUB_TOKEN, which carries actions: write
+# inside this repository — no personal token, no extra secret.
+#
+# Closing a PR already cancels its runs (cancel-closed-pr-runs.yml); this is the
+# backstop for everything else: deleted branches, superseded heads, PRs whose
+# close event never fired a cancel.
+
+on:
+  schedule:
+    # Every 30 minutes. GitHub's scheduler can run late under load; the sweep is
+    # idempotent, so a late run simply cancels whatever is still stale.
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: cancel-stale-queued-runs
+  cancel-in-progress: false
+
+jobs:
+  sweep:
+    name: Cancel queued runs that are no longer their branch head
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Sweep the queue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          MAX_AGE_MINUTES: '60'
+        run: |
+          python3 - <<'PY'
+          import datetime
+          import json
+          import os
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          repo = os.environ["REPO"]
+          max_age = datetime.timedelta(minutes=int(os.environ["MAX_AGE_MINUTES"]))
+          default_branch = os.environ["DEFAULT_BRANCH"]
+          api = "https://api.github.com/repos/" + repo
+          headers = {
+              "Accept": "application/vnd.github+json",
+              "Authorization": "Bearer " + os.environ["GH_TOKEN"],
+              "X-GitHub-Api-Version": "2022-11-28",
+              "User-Agent": "cancel-stale-queued-runs",
+          }
+
+          def call(path, method="GET"):
+              request = urllib.request.Request(api + path, headers=headers, method=method)
+              try:
+                  with urllib.request.urlopen(request, timeout=30) as response:
+                      body = response.read()
+                      return response.status, (json.loads(body) if body else None)
+              except urllib.error.HTTPError as exc:
+                  return exc.code, None
+
+          # Every queued run, newest first, until the listing runs out. The page
+          # bound is only a runaway guard; if it is ever reached, the run says so
+          # instead of silently sweeping a prefix of the queue.
+          queued = []
+          page = 1
+          page_bound = 50
+          while page <= page_bound:
+              status, payload = call(f"/actions/runs?status=queued&per_page=100&page={page}")
+              if status != 200 or not payload:
+                  print(f"::error::Could not list queued runs (HTTP {status}).")
+                  raise SystemExit(1)
+              batch = payload.get("workflow_runs", [])
+              queued.extend(batch)
+              if len(batch) < 100:
+                  break
+              page += 1
+          else:
+              print(
+                  f"::warning::stopped listing queued runs at {page_bound} pages "
+                  f"({len(queued)} runs); anything older than that was not swept this time."
+              )
+
+          DELETED = object()
+          now = datetime.datetime.now(datetime.timezone.utc)
+          heads = {}
+          cancelled = []
+          kept = []
+          failed = []
+
+          for run in queued:
+              branch = run.get("head_branch")
+              run_id = run.get("id")
+              if not branch:
+                  kept.append((run, "no head branch (tag or deleted ref)"))
+                  continue
+              if branch == default_branch:
+                  kept.append((run, "default branch is never swept"))
+                  continue
+              created = datetime.datetime.fromisoformat(
+                  run["created_at"].replace("Z", "+00:00")
+              )
+              age = now - created
+              if age <= max_age:
+                  kept.append((run, f"younger than {int(max_age.total_seconds() // 60)} minutes"))
+                  continue
+
+              if branch not in heads:
+                  status, payload = call("/branches/" + urllib.parse.quote(branch, safe=""))
+                  if status == 200 and payload:
+                      heads[branch] = payload["commit"]["sha"]
+                  elif status == 404:
+                      # A deleted branch is the strongest reason to cancel: nothing
+                      # will ever read that run again.
+                      heads[branch] = DELETED
+                  else:
+                      # A rate limit, a 5xx or any other answer says nothing about
+                      # the branch. Reading it as "deleted" would cancel work
+                      # someone is still waiting on, so the runs are left alone.
+                      heads[branch] = None
+                      print(
+                          f"::warning::could not read branch {branch} (HTTP {status}); "
+                          "its queued runs are left alone this time"
+                      )
+              head_sha = heads[branch]
+              if head_sha is None:
+                  kept.append((run, "branch lookup failed"))
+                  continue
+              if head_sha is DELETED:
+                  reason = "branch deleted"
+              elif head_sha == run.get("head_sha"):
+                  kept.append((run, "still the branch head"))
+                  continue
+              else:
+                  reason = "superseded by " + head_sha[:10]
+              status, _ = call(f"/actions/runs/{run_id}/cancel", method="POST")
+              if status in (201, 202):
+                  cancelled.append((run, reason))
+              elif status == 409:
+                  # Finished between the listing and the cancel: the outcome this
+                  # job wanted anyway.
+                  kept.append((run, "already finished"))
+              else:
+                  failed.append((run, reason, status))
+
+          def label(run):
+              minutes = int(
+                  (now - datetime.datetime.fromisoformat(
+                      run["created_at"].replace("Z", "+00:00")
+                  )).total_seconds() // 60
+              )
+              return (
+                  f"#{run.get('run_number')} {run.get('name')} on {run.get('head_branch')} "
+                  f"@ {str(run.get('head_sha'))[:10]} ({minutes}m queued, id {run.get('id')})"
+              )
+
+          for run, reason in cancelled:
+              print(f"cancelled: {label(run)} — {reason}")
+          for run, reason, status in failed:
+              print(f"::warning::could not cancel {label(run)} — {reason} (HTTP {status})")
+          for run, reason in kept:
+              print(f"kept: {label(run)} — {reason}")
+
+          summary = (
+              f"Swept {len(queued)} queued run(s): {len(cancelled)} cancelled, "
+              f"{len(kept)} kept, {len(failed)} could not be cancelled."
+          )
+          print(summary)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+              out.write("### " + summary + "\n\n")
+              if cancelled:
+                  out.write("| cancelled run | why |\n| --- | --- |\n")
+                  for run, reason in cancelled:
+                      out.write(f"| {label(run)} | {reason} |\n")
+          PY
