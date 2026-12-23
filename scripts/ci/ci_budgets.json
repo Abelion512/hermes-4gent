@@ -7,6 +7,8 @@
     { "pattern": "Repository guards", "max_s": 160 },
     { "pattern": "JS & TS checks (*/*)", "max_s": 270 },
     { "pattern": "Run tests (*/*)", "max_s": 390 },
+    { "pattern": "Timing budgets (single worker)", "max_s": 600 },
+    { "pattern": "Main green", "max_s": 120 },
     { "pattern": "macOS-only tests", "max_s": 480 },
     { "pattern": "Windows-only tests", "max_s": 350 },
     { "pattern": "Windows-only tests (arm64)", "max_s": 570 },
