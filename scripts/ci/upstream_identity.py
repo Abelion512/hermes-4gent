@@ -144,19 +144,29 @@ def login_for(commit: dict) -> str:
     return resolved or login_of(git_identity(commit, "author").get("email", ""))
 
 
-def rank_of(who: dict, association: str, ctx: dict) -> str:
+def rank_of(who: dict, association: str, ctx: dict, *, login: str = "", account: str | None = None) -> str:
     """The rank an identity belongs to, from its own identity and its association with upstream.
 
     OWNER and MEMBER are rank 1, COLLABORATOR rank 2. CONTRIBUTOR, NONE, or no association at all
     (nobody who never opened a pull request upstream) is rank 4, which has to prove itself against
     upstream's refs.
+
+    A bot or the web-flow identity counts only when the GitHub account behind the field is that
+    account too. Its name and address are public strings anyone can type into `git -c user.name=...`
+    - the dependabot address is in this repository's own data file - and this rank is accepted
+    without any ref check, so the identity string alone would be a way in. No login, or the wrong
+    one, falls through to the association test like any other stranger.
     """
     name = (who.get("name") or "").strip()
     email = (who.get("email") or "").strip().lower()
+    # The account is the API's own resolution, never the login derived from a noreply address:
+    # that address is part of the identity string being checked, so deriving the account from it
+    # would accept the very forgery this guards against.
+    who_login = (login if account is None else account or "").strip().lower()
     if (name.lower(), email) == ctx["web_flow"]:
-        return "web-flow"
+        return "web-flow" if who_login == ctx["web_flow_login"] else ""
     if ctx["bots"].get(name.lower()) == email:
-        return "bot"
+        return "bot" if who_login == ctx["bot_logins"].get(name.lower()) else ""
     if email in ctx["accounts"]:
         return "rank3"
     return ASSOCIATION_RANKS.get((association or "").strip().upper(), "")
@@ -212,8 +222,9 @@ def decide(commits: list[dict], ctx: dict, fork_branch: str, upstream_url: str, 
         sha = commit["sha"]
         author = git_identity(commit, "author")
         login = login_for(commit)
+        account = ((commit.get("author") or {}).get("login") or "").strip().lower()
         assoc = association(login) if association is not None else ""
-        rank = rank_of(author, assoc, ctx)
+        rank = rank_of(author, assoc, ctx, login=login, account=account)
         claims = claim_shas((commit.get("commit") or {}).get("message", ""))
         if rank == "rank3":
             if claims and sha not in contained:
@@ -250,8 +261,8 @@ def decide(commits: list[dict], ctx: dict, fork_branch: str, upstream_url: str, 
         # The API names the committer account, and upstream maintainers commit with real
         # addresses: reading only a noreply address rejected a maintainer who committed with his
         # own email.
-        committer_login = (((commit.get("committer") or {}).get("login") or "").strip().lower()
-                           or login_of(committer.get("email", "")))
+        committer_account = ((commit.get("committer") or {}).get("login") or "").strip().lower()
+        committer_login = committer_account or login_of(committer.get("email", ""))
         committer_assoc = association(committer_login) if (association is not None and committer_login) else ""
         if sha in contained:
             # Upstream's own refs hold this exact commit, so upstream recorded its committer: a
@@ -259,7 +270,7 @@ def decide(commits: list[dict], ctx: dict, fork_branch: str, upstream_url: str, 
             # upstream of its own commit.
             upstream_own.append({"sha": sha, "rank": "contained", "association": committer_assoc})
             continue
-        if rank_of(committer, committer_assoc, ctx) == "":
+        if rank_of(committer, committer_assoc, ctx, login=committer_login, account=committer_account) == "":
             if committer_login and committer_login in unreadable:
                 unverifiable.append({"sha": sha, "field": "committer", "name": committer.get("name", ""),
                                      "email": committer.get("email", ""),
@@ -290,7 +301,12 @@ def load_ranks(path: Path) -> dict:
             web_flow = (name.lower(), email.lower())
         else:
             bots[name.lower()] = email.lower()
-    return {"accounts": accounts, "bots": bots, "web_flow": web_flow}
+    # The GitHub account each of those identities signs in as: the name in the data file is the
+    # login for a bot, and the web editor commits as `web-flow`. Checked per field, so a commit that
+    # only copies the public address is judged as the stranger it is.
+    bot_logins = {name: name for name in bots}
+    return {"accounts": accounts, "bots": bots, "web_flow": web_flow, "bot_logins": bot_logins,
+            "web_flow_login": "web-flow"}
 
 
 def main(argv: list[str] | None = None) -> int:

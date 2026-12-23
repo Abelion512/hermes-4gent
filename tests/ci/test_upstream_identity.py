@@ -63,10 +63,11 @@ def upstream(tmp_path: Path) -> dict:
 
 def one(sha: str, name: str, email: str, message: str = "c",
         committer: tuple[str, str] = ("Abelion512", "agen.salva@gmail.com"),
-        login: str = "") -> dict:
+        login: str = "", committer_login: str = "") -> dict:
     """A commit shaped like the API returns it: the git identity nested under `commit`."""
     return {"sha": sha,
             "author": {"login": login} if login else None,
+            "committer": {"login": committer_login} if committer_login else None,
             "commit": {"message": message,
                        "author": {"name": name, "email": email, "date": "2026-12-21T00:00:00Z"},
                        "committer": {"name": committer[0], "email": committer[1], "date": "2026-12-21T00:00:00Z"}}}
@@ -194,13 +195,15 @@ def test_a_committer_outside_the_accounts_is_red(upstream, tmp_path):
 
 
 def test_githubs_web_flow_committer_passes(upstream, tmp_path):
-    commit_row = one("3" * 40, "Abelion512", "agen.salva@gmail.com", committer=("GitHub", "noreply@github.com"))
+    commit_row = one("3" * 40, "Abelion512", "agen.salva@gmail.com", committer=("GitHub", "noreply@github.com"),
+                     committer_login="web-flow")
     verdict = verdict_of(upstream, [commit_row], Associations({}), tmp_path)
     assert verdict["violations"] == []
 
 
 def test_a_named_bot_passes(upstream, tmp_path):
-    commit_row = one("4" * 40, "dependabot[bot]", "49699333+dependabot[bot]@users.noreply.github.com")
+    commit_row = one("4" * 40, "dependabot[bot]", "49699333+dependabot[bot]@users.noreply.github.com",
+                     login="dependabot[bot]")
     verdict = verdict_of(upstream, [commit_row], Associations({}), tmp_path)
     assert verdict["violations"] == []
 
@@ -362,3 +365,45 @@ def test_the_script_leaves_no_verdict_when_it_cannot_decide(upstream, tmp_path):
         assert result.returncode == 2, result.stdout + result.stderr
         assert "Traceback" not in result.stderr
         assert not verdict.exists(), "a run that could not decide must not leave a verdict"
+
+
+def test_a_forged_bot_identity_is_red(upstream, tmp_path):
+    """The dependabot address is public: copying it into user.name/user.email must not buy rank bot.
+
+    That rank is accepted without any ref check, so the identity string alone used to be a way in.
+    What decides is the account behind the field, and this commit is not upstream's.
+    """
+    commit_row = one("b" * 40, "dependabot[bot]",
+                     "49699333+dependabot[bot]@users.noreply.github.com", login="someone-else")
+    verdict = verdict_of(upstream, [commit_row], Associations({}), tmp_path)
+
+    assert [v["field"] for v in verdict["violations"]] == ["author"]
+    assert "not one of the four allowed accounts" in verdict["violations"][0]["reason"]
+
+
+def test_a_forged_bot_identity_with_no_login_at_all_is_red(upstream, tmp_path):
+    commit_row = one("9" * 40, "dependabot[bot]", "49699333+dependabot[bot]@users.noreply.github.com")
+    verdict = verdict_of(upstream, [commit_row], Associations({}), tmp_path)
+
+    assert [v["field"] for v in verdict["violations"]] == ["author"]
+
+
+def test_a_forged_web_flow_committer_is_red(upstream, tmp_path):
+    """`GitHub <noreply@github.com>` is as public as the bot addresses."""
+    commit_row = one("7" * 40, "Abelion512", "agen.salva@gmail.com",
+                     committer=("GitHub", "noreply@github.com"), committer_login="someone-else")
+    verdict = verdict_of(upstream, [commit_row], Associations({}), tmp_path)
+
+    assert [v["field"] for v in verdict["violations"]] == ["committer"]
+
+
+def test_a_genuine_bot_commit_still_passes(upstream, tmp_path):
+    """The fix must not block the dependency bots it exists to allow."""
+    for name, address, login in (
+        ("dependabot[bot]", "49699333+dependabot[bot]@users.noreply.github.com", "dependabot[bot]"),
+        ("github-actions[bot]", "41898282+github-actions[bot]@users.noreply.github.com", "github-actions[bot]"),
+        ("renovate[bot]", "29139614+renovate[bot]@users.noreply.github.com", "renovate[bot]"),
+    ):
+        commit_row = one("8" * 40, name, address, login=login)
+        verdict = verdict_of(upstream, [commit_row], Associations({}), tmp_path)
+        assert verdict["violations"] == [], name
