@@ -39,10 +39,9 @@ concurrency:
 jobs:
   sign:
     name: Sign on-demand Windows llama.cpp archives
-    if: >-
-      github.repository == 'NousResearch/hermes-agent' &&
-      github.event_name != 'pull_request' &&
-      github.event_name != 'pull_request_target'
+    # Parked for pull_request and push by the Linux-first decision (28 Nov 2026):
+    # the lane stays defined, it just does not start on those events.
+    if: ${{ github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && (github.event_name != 'push' || github.ref_type == 'tag') && github.repository == 'NousResearch/hermes-agent' }}
     runs-on: windows-2025
     environment: release-signing
     timeout-minutes: 45

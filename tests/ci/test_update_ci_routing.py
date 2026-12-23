@@ -125,8 +125,12 @@ def _inputs_for(called: str, given: dict[str, Any]) -> dict[str, Any]:
 
 
 def _run_workflow(rel: str, *, inputs: dict[str, Any], detect: dict[str, Any] | None = None,
-                  event_name: str = "pull_request") -> dict:
+                  event_name: str = "workflow_dispatch") -> dict:
     """Which jobs of ``rel`` run on ``event_name``, recursing into called workflows.
+
+    A dispatch by default: the macOS and Windows lanes are parked for pull requests and
+    branch pushes (see tests/ci/test_parked_non_linux_lanes.py), so a lane's route to its
+    suites is replayed on the event that still runs it.
 
     Returns ``{job: {"inputs": ..., "jobs": <child result>}}`` for every job that runs.
     ``detect`` (ci.yaml only) is the replayed ``detect`` job's outputs. A called
@@ -153,7 +157,8 @@ def _run_workflow(rel: str, *, inputs: dict[str, Any], detect: dict[str, Any] | 
             all_ran = all(n in ran for n in needs)
             ctx = {
                 "inputs": inputs,
-                "github": {"event_name": event_name, "ref_type": "branch"},
+                "github": {"event_name": event_name, "ref_type": "branch",
+                           "ref": "refs/heads/main"},
                 "needs": {n: {"outputs": (ran.get(n) or {}).get("outputs", {}),
                               "result": "success" if n in ran else "skipped"} for n in needs},
                 "__status__": {"always": True, "success": all_ran, "failure": False, "cancelled": False},
@@ -883,13 +888,19 @@ def test_run_tests_forwards_the_strict_switch():
     assert allow and "HERMES_E2E_STRICT_ACCEPTANCE" in allow.group(1).split()
 
 
-def test_windows_arm64_is_path_gated_on_prs_and_fails_open_on_push_and_release():
+def test_windows_arm64_is_path_gated_and_only_runs_outside_a_pr_or_branch_push():
+    """The arm64 Windows lane is path-gated, and parked for pull requests and branch pushes.
+
+    The path gate is checked on the events that still run the lane: a dispatch, where an
+    ARM64 path fails open, and a release call. A pull request and a branch push reach
+    neither the arm64 lane nor the macOS/Windows unit legs.
+    """
     pr_plain = _run_workflow(
         ".github/workflows/ci.yaml", inputs={},
         detect=_detect_outputs(cc.classify(["agent/x.py"]), "pull_request"),
         event_name="pull_request",
     )
-    assert _reached(pr_plain, "tests-os", "os-tests") is not None
+    assert _reached(pr_plain, "tests-os", "os-tests") is None
     assert _reached(pr_plain, "tests-os", "os-tests-win-arm64") is None
 
     pr_arm64 = _run_workflow(
@@ -897,14 +908,29 @@ def test_windows_arm64_is_path_gated_on_prs_and_fails_open_on_push_and_release()
         detect=_detect_outputs(cc.classify(["pm/packages.py"]), "pull_request"),
         event_name="pull_request",
     )
-    assert _reached(pr_arm64, "tests-os", "os-tests-win-arm64") is not None
+    assert _reached(pr_arm64, "tests-os", "os-tests-win-arm64") is None
+
+    dispatch_plain = _run_workflow(
+        ".github/workflows/ci.yaml", inputs={},
+        detect=_detect_outputs(cc.classify(["agent/x.py"]), "workflow_dispatch"),
+        event_name="workflow_dispatch",
+    )
+    assert _reached(dispatch_plain, "tests-os", "os-tests") is not None
+    assert _reached(dispatch_plain, "tests-os", "os-tests-win-arm64") is None
+
+    dispatch_arm64 = _run_workflow(
+        ".github/workflows/ci.yaml", inputs={},
+        detect=_detect_outputs(cc.classify(["pm/packages.py"]), "workflow_dispatch"),
+        event_name="workflow_dispatch",
+    )
+    assert _reached(dispatch_arm64, "tests-os", "os-tests-win-arm64") is not None
 
     push_main = _run_workflow(
         ".github/workflows/ci.yaml", inputs={},
         detect=_detect_outputs(cc.classify([]), "push"),
         event_name="push",
     )
-    assert _reached(push_main, "tests-os", "os-tests-win-arm64") is not None
+    assert _reached(push_main, "tests-os", "os-tests-win-arm64") is None
 
     release_run = _run_workflow(
         ".github/workflows/ci.yaml", inputs={"release": True},

@@ -135,6 +135,9 @@ jobs:
 
   windows:
     name: install.ps1 protocol surface
+    # Parked for pull_request and push by the Linux-first decision (28 Nov 2026):
+    # the lane stays defined, it just does not start on those events.
+    if: ${{ github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && (github.event_name != 'push' || github.ref_type == 'tag') }}
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
