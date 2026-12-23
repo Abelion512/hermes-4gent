@@ -13,6 +13,25 @@ from hermes_cli import update_cmd_fleet as fleet
 from hermes_cli import update_cmd_fleet_unit_budget as budget
 from hermes_cli import update_cmd_posix_pause as pause
 
+
+@pytest.fixture(autouse=True)
+def _no_live_recovery_watchdog(monkeypatch):
+    """Keep the pause path's recovery watchdog off the live system.
+
+    ``update_cmd_posix_pause._stop_unit`` arms a real ``systemd-run`` recovery timer before it
+    stops the unit (#393), and disarms it through ``systemctl --user stop`` afterwards. These
+    tests drive that path against a fake ``systemctl``, so the watchdog's own subprocess would
+    be the only real one: the live-system guard refuses it (``tests/_fixtures/live_system_guard.py``)
+    and the test fails with a guard RuntimeError instead of the pause behaviour it asserts.
+    The watchdog's own calls are covered by ``test_update_recovery_watchdog.py``.
+    """
+    from hermes_cli import update_recovery_watchdog
+
+    armed, disarmed = [], []
+    monkeypatch.setattr(update_recovery_watchdog, "arm", lambda unit, **kw: armed.append(unit))
+    monkeypatch.setattr(update_recovery_watchdog, "disarm", lambda name, **kw: disarmed.append(name))
+    yield armed, disarmed
+
 UNIT = "hermes-gateway"
 SCOPE = ["systemctl", "--user"]
 MANAGE = [*SCOPE, "--no-ask-password"]
