@@ -4,12 +4,28 @@
 Behavior tests: tests/ci/test_required_results.py
 
 Input: the JSON ``toJSON(needs)`` of the all-checks-pass job on stdin.
-Failures always fail the gate. A skipped or missing update/E2E consumer also
-fails whenever ``detect.outputs`` selects its lane. Other skips additionally
-fail in release mode unless the job is in :data:`EXCLUDED_JOBS` (the deferred
-Desktop E2E). The PR-only checks are steps of ``repo-guards``, a job that runs
-on every event, so none of them reaches the gate as a skip. The OSV scan is
-advisory in its findings only — its execution is required.
+
+The gate is fail-closed, because it is the only required check on ``main``:
+whatever it does not notice, nothing else will.
+
+* A job that failed, was cancelled, or reported any other non-success fails.
+* A job that never reported at all fails. A job missing from ``needs`` used to
+  pass whenever no lane selected it, so a pipeline that never started its
+  jobs read the same as one that ran and skipped them.
+* ``detect`` must report every lane this gate reads (``LANE_JOBS`` and
+  ``REPO_GUARD_LANES``) as an explicit ``true`` or ``false``. A lane missing
+  from its outputs resolves to ``''`` in every job's ``if``: the job skips,
+  the gate sees a skip of an unselected lane, and the required check goes
+  green over a pipeline that ran nothing. That is the failure this check
+  exists for; an empty classification fails it by name.
+* A job whose lanes are all off may skip: that is the path filter working,
+  not a hole. In release mode a skip additionally fails unless the job is in
+  :data:`EXCLUDED_JOBS` (the deferred Desktop E2E).
+
+The PR-only checks are steps of ``repo-guards``, a job that runs on every
+event, so none of them reaches the gate as a skip. The OSV scan runs weekly
+and on pushes to ``main`` (``osv-scanner.yml``), never per PR, and is not part
+of this gate.
 
 ``--allow-superseded`` (pull_request runs only, never release): GitHub can
 deliver the same ``pull_request`` event twice for one push (seen when the push
@@ -47,18 +63,48 @@ EXCLUDED_JOBS = frozenset(DEFERRED_JOBS)
 
 NEEDS_JSON_OUTPUT = "needs-json"
 
-# Reusable-workflow parents of the update/E2E consumers, and of the real
-# remote-backend and catalog lanes. The actual detect outputs already arrive in
-# toJSON(needs); a selected consumer cannot skip merely because this is a PR
-# rather than a release.
-_UPDATE_CONSUMER_LANES = {
+# Every job in the gate's ``needs`` and the lanes that select it, mirroring
+# the ``if:`` on each job in ci.yaml. A job runs when any of its lanes is
+# true. ``tests/ci/test_required_results.py`` reads ci.yaml and fails
+# when a job in the gate's needs is missing from this map, so a lane added
+# upstream cannot join the pipeline unnoticed.
+LANE_JOBS: dict[str, tuple[str, ...]] = {
     "tests": ("python", "e2e", "e2e_upgrade"),
     "tests-os": ("python", "desktop_updater", "windows_arm64", "e2e", "e2e_upgrade"),
-    "e2e-desktop-core": ("e2e_desktop_core", "desktop_core_deflake"),
-    "e2e-desktop-update": ("e2e_desktop_update",),
+    "lint": ("python", "frontend"),
+    "js-tests": ("frontend",),
+    "rust-tests": ("rust",),
     "remote-backends": ("remote_backends",),
     "catalog-tests": ("catalog",),
+    "bootstrap-installer": ("bootstrap",),
+    "e2e-desktop-core": ("e2e_desktop_core", "desktop_core_deflake"),
+    "e2e-desktop-update": ("e2e_desktop_update",),
+    "docs-site": ("site",),
 }
+
+# Jobs with no lane gate: they run on every event, so a skip, a failure or a
+# missing result there is a broken pipeline rather than a path filter.
+ALWAYS_JOBS: tuple[str, ...] = ("detect", "repo-guards")
+
+# Lanes the gate reads only through repo-guards' step gates. The job runs on
+# every event, but a lane that never reached it skips that check silently, so
+# the classification must name them too.
+REPO_GUARD_LANES: tuple[str, ...] = ("scan", "deps", "npm_lock", "uv_lock", "docker_meta")
+
+# Every lane the gate reads. ``detect`` must report each one as true/false;
+# anything else is a classification that never ran.
+CONSUMED_LANES: tuple[str, ...] = tuple(sorted(
+    {lane for lanes in LANE_JOBS.values() for lane in lanes} | set(REPO_GUARD_LANES)
+))
+
+
+def _lane_value(value: Any) -> bool | None:
+    """A lane as ``detect`` writes it, or None when it never reported one."""
+    if value is True or value == "true":
+        return True
+    if value is False or value == "false":
+        return False
+    return None
 
 
 def evaluate_gate(
@@ -67,30 +113,72 @@ def evaluate_gate(
 ) -> dict[str, Any]:
     """Verdict for a ``needs`` context; see the module docstring.
 
-    Returns ``ok``, plus sorted ``failed`` (every non-success, non-allowed
-    entry) and ``allowed_skips``.
+    Returns ``ok``, plus sorted ``failed`` (every job that failed or never
+    reported), ``allowed_skips`` (jobs no lane selected) and ``lane_errors``
+    (classification holes, which fail the gate on their own).
     """
     failed: list[str] = []
     allowed_skips: list[str] = []
+    lane_errors: list[str] = []
     entries = needs or {}
-    lanes = (entries.get("detect") or {}).get("outputs") or {}
-    required = {job for job, keys in _UPDATE_CONSUMER_LANES.items()
-                if any(lanes.get(key) in ("true", True) for key in keys)}
     if not entries:
-        failed.append("<no-needs>")
-    failed.extend(required - entries.keys())
+        return {"ok": False, "failed": ["<no-needs>"], "allowed_skips": [],
+                "lane_errors": []}
+
+    lanes = (entries.get("detect") or {}).get("outputs") or {}
+    if not lanes:
+        lane_errors.append(
+            "detect reported no lanes: every lane reads as false and the whole "
+            "pipeline would skip"
+        )
+    else:
+        for lane in CONSUMED_LANES:
+            if _lane_value(lanes.get(lane)) is None:
+                lane_errors.append(
+                    f"detect did not report lane {lane} as true/false: the job it "
+                    "selects would skip without a result"
+                )
+
+    selected = {
+        job: any(_lane_value(lanes.get(lane)) is True for lane in keys)
+        for job, keys in LANE_JOBS.items()
+    }
+
+    for job in (*ALWAYS_JOBS, *LANE_JOBS):
+        if job not in entries:
+            failed.append(job)
+            continue
+        result = (entries[job] or {}).get("result")
+        if result == "success":
+            continue
+        if (
+            result == "skipped"
+            and job not in ALWAYS_JOBS
+            and not selected.get(job, False)
+            and (not release or job in EXCLUDED_JOBS)
+        ):
+            allowed_skips.append(job)
+            continue
+        failed.append(job)
+
+    # A job this map does not know (a new one mid-rollout) keeps the plain
+    # policy: success or an unselected skip passes, anything else fails.
     for name, info in entries.items():
+        if name in LANE_JOBS or name in ALWAYS_JOBS:
+            continue
         result = (info or {}).get("result")
         if result == "success":
             continue
-        if result == "skipped" and name not in required and (not release or name in EXCLUDED_JOBS):
+        if result == "skipped" and (not release or name in EXCLUDED_JOBS):
             allowed_skips.append(name)
             continue
         failed.append(name)
+
     return {
-        "ok": not failed,
+        "ok": not failed and not lane_errors,
         "failed": sorted(failed),
         "allowed_skips": sorted(allowed_skips),
+        "lane_errors": lane_errors,
     }
 
 
@@ -208,6 +296,8 @@ def render_report(needs: dict[str, dict[str, Any]] | None, verdict: dict[str, An
         result = (needs[name] or {}).get("result", "unknown")
         icon = {"success": "✅", "skipped": "⏭️"}.get(result, "❌")
         lines.append(f"{icon} {name}: {result}")
+    for error in verdict.get("lane_errors") or ():
+        lines.append(f"::error::{error}")
     if verdict["failed"]:
         failed = verdict["failed"]
         lines.append(f"::error::{len(failed)} job(s) failed: {', '.join(failed)}")
