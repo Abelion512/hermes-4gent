@@ -13,7 +13,7 @@ const row = (role: ChatMessage['role'], extra: Partial<ChatMessage> = {}) =>
 
 describe('currentTurnMessages', () => {
   it('reads nothing from a chat that has no user row', () => {
-    const messages = [row('assistant', { error: 'loop_error' }), row('system', { failedTurnRetry: true })]
+    const messages = [row('assistant', { error: 'loop_error' }), row('system', { failedTurnRetry: { prompt: 'resend the last prompt' } })]
 
     expect(currentTurnMessages(messages)).toEqual([])
   })
