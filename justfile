@@ -112,6 +112,12 @@ test +args:
 test-all:
     scripts/run_tests.sh
 
+# The Python shards: everything except the tests that carry a wall-clock budget.
+# Those run in the single-worker timing lane, where their budgets hold.
+[group('test')]
+test-shards:
+    scripts/run_tests.sh -m 'not integration and not live and not timing'
+
 # Run every JS workspace's tests (builds @hermes/ink first, as the TUI's check does)
 [group('test')]
 test-js:

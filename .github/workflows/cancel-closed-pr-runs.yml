@@ -1,0 +1,57 @@
+name: Cancel closed PR runs
+
+# A closed or merged PR leaves its runs behind. While the runner queue is backed up (2026-12-21:
+# 29 queued runs, the oldest waiting 180 minutes behind the account's 20-job ceiling) those runs
+# keep claiming slots for a PR nobody is waiting on any more. Cancel them the moment the PR
+# closes, so the queue only carries work that still has a reader.
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  actions: write
+  pull-requests: read
+
+concurrency:
+  group: cancel-closed-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  cancel:
+    name: Cancel the closed PR's queued and running runs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Cancel every queued or running workflow for the PR head
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -uo pipefail
+          # Two pull requests can carry the same head commit (a rebuilt branch, a replaced PR), so the
+          # SHA alone does not say whose runs these are: closing one PR cancelled the other's checks.
+          # A run is this pull request's only when its own PR metadata names this number; a run without
+          # that metadata (a push run, or a run whose metadata was cleared when the PR closed) is left
+          # alone, because cancelling it might stop work someone is still waiting on.
+          ids=$(gh api -X GET "repos/$REPO/actions/runs" -f head_sha="$HEAD_SHA" -f per_page=100 \
+                  --jq --arg pr "$PR_NUMBER" '
+                    .workflow_runs[]
+                    | select(.status == "queued" or .status == "in_progress")
+                    | select(any(.pull_requests[]?; .number == ($pr | tonumber)))
+                    | .id' || true)
+          if [ -z "$ids" ]; then
+            echo "No queued or running workflows of pull request #$PR_NUMBER for $HEAD_SHA."
+            exit 0
+          fi
+          # A run that finished between the listing and the cancel answers 409: that is the
+          # outcome this job wanted anyway, so it is reported, not retried.
+          for id in $ids; do
+            if gh api -X POST "repos/$REPO/actions/runs/$id/cancel" > /dev/null 2>&1; then
+              echo "Cancelled run $id"
+            else
+              echo "Run $id was already finished or could not be cancelled"
+            fi
+          done

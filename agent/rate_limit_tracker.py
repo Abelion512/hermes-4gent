@@ -28,6 +28,8 @@ class RateLimitBucket:
     remaining: int = 0
     reset_seconds: float = 0.0
     captured_at: float = 0.0  # time.time() when this was captured
+    # Whether a remaining header was actually present: absence is not zero.
+    remaining_present: bool = False
 
     @property
     def used(self) -> int:
@@ -99,6 +101,7 @@ def parse_rate_limit_headers(headers: Mapping[str, str], provider: str = "") -> 
             remaining=_safe_int(lowered.get(f"x-ratelimit-remaining-{tag}")),
             reset_seconds=_safe_float(lowered.get(f"x-ratelimit-reset-{tag}")),
             captured_at=now,
+            remaining_present=f"x-ratelimit-remaining-{tag}" in lowered,
         )
         for attr, tag in _BUCKET_TAGS
     }

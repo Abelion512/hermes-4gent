@@ -887,7 +887,13 @@ class PluginDispatchMixin:
         of ``original_<key>`` so an in-place edit cannot leak.
         """
         from agent.safe_worker_policy import safe_worker_enabled
-        from hermes_cli.middleware import RequestBlocked, SdkMiddlewareError, _safe_copy
+        from hermes_cli.middleware import (
+            PermissionMiddlewareError,
+            RequestBlocked,
+            SdkMiddlewareError,
+            _safe_copy,
+            is_permission_middleware,
+        )
 
         if safe_worker_enabled():
             return []
@@ -912,4 +918,9 @@ class PluginDispatchMixin:
             except (Exception, SystemExit) as exc:
                 # Runs once per tool call like a hook, so a mis-declared callback floods identically.
                 self._report_hook_failure(kind, cb, kwargs, exc, surface="Middleware")
+                if is_permission_middleware(cb):
+                    # A permission callback that could not answer is a refusal: skipping it would let
+                    # the call through on the strength of a check that never ran.
+                    raise PermissionMiddlewareError(
+                        f"permission middleware failed for {kind}: {type(exc).__name__}") from exc
         return results

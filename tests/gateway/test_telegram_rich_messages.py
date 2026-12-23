@@ -158,6 +158,7 @@ def test_literal_hash_fences_close_like_commonmark(content, expected):
     assert escape_literal_hash_prefixes(content) == expected
 
 
+@pytest.mark.timing
 def test_rich_payload_is_linear_in_unclosed_backtick_runs():
     """A full rich-cap reply of unclosed backtick runs of distinct lengths (`a``a```a...) builds its
     payload well inside one second; a per-run rescan blocked the event loop for seconds."""

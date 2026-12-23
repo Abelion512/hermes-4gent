@@ -33,6 +33,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # min_switch_reset_seconds: opt-in (0 = off). When a rate-limited primary declares a reset
     # sooner than this many seconds, stay on it (the retry backoff rides out the window) instead
     # of switching the turn to a fallback model.
+    # auto_rotate / allow_paid_metered / max_rotations_per_turn / auto_exclude (fork-only): the
+    # automatic rotation between fallback routes when the primary hits a limit
+    # (agent/model_limit_buckets.py). auto_rotate=false restores the legacy chain.
     "fallback": FallbackSection.defaults(),
     "credential_pool_strategies": {},
     "toolsets": ["hermes-cli"],

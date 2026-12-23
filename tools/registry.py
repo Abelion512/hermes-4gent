@@ -536,6 +536,8 @@ class ToolRegistry:
 
     def __init__(self):
         self._tools: dict[str, ToolEntry] = {}  # built-in / process-global registrations
+        # Tools whose check_fn dropped them, with the reason the model and the user can read.
+        self._absent_tools: dict[str, dict[str, str]] = {}
         # Plugin overlays keyed by resolved HERMES_HOME; a profile sees its overlay first.
         self._scoped_tools: dict[str, dict[str, ToolEntry]] = {}
         # Plugin namespace -> operator opt-in for built-in override (lifecycle-managed);
@@ -970,9 +972,32 @@ class ToolRegistry:
             if entry.check_fn and not _memo_check(entry.check_fn, check_results):
                 if not quiet:
                     logger.debug("Tool %s unavailable (check failed)", name)
+                # A tool dropped by its probe leaves a trace the model and the user can read, not
+                # only a log line: absence is a capability the planner has to account for. Written
+                # under the registry lock: schemas are built from more than one thread, and the
+                # readers below walk this mapping.
+                with self._lock:
+                    self._absent_tools[name] = {
+                        "tool": name,
+                        "toolset": entry.toolset,
+                        "reason": _absence_reason(entry),
+                    }
                 continue
+            with self._lock:
+                self._absent_tools.pop(name, None)
             result.append(self._definition(entry))
         return result
+
+    def absent_tool_notes(self) -> list[dict]:
+        """Tools this process dropped because their ``check_fn`` failed, with a readable reason."""
+        with self._lock:
+            return [dict(note) for _, note in sorted(self._absent_tools.items())]
+
+    def absence_reason(self, name: str) -> Optional[str]:
+        """Why ``name`` is unavailable here, or None when it was never dropped."""
+        with self._lock:
+            note = self._absent_tools.get(name)
+        return note["reason"] if note else None
 
     def definition_for(self, name: str) -> Optional[dict]:
         """``name``'s definition as ``get_definitions`` builds it (runtime overrides applied), without the
@@ -1026,6 +1051,8 @@ class ToolRegistry:
             return tool_error(refusal)
         entry = self.get_entry(name, scope=scope)
         if not entry:
+            if (reason := self.absence_reason(name)) is not None:
+                return tool_error(f"'{name}' is not available here: {reason}. Nothing ran.")
             return tool_error(f"Unknown tool: {name}")
         from tools.arg_validation import check_tool_args, flag_unknown_args
         refusal, unknown, valid = check_tool_args(entry, args)
@@ -1156,8 +1183,16 @@ class ToolRegistry:
             else:
                 unavailable.append({
                     "name": ts, "env_vars": groups[ts][0].requires_env,
+                    "reason": _absence_reason(groups[ts][0]),
                     "tools": [entry.name for entry in groups[ts]]})
         return available, unavailable
+
+
+def _absence_reason(entry: ToolEntry) -> str:
+    """Readable why for a tool its own probe dropped: the missing requirement, else the probe."""
+    if entry.requires_env:
+        return "needs " + ", ".join(entry.requires_env)
+    return "its availability check failed in this process"
 
 
 def _unique_env(entries: list[ToolEntry]) -> list:

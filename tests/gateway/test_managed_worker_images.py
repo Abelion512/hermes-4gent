@@ -13,6 +13,7 @@ from tests.gateway.fixtures.local_recovery_probe import Model, child_env, daemon
 
 @pytest.mark.parametrize('mode', ['normal', 'managed', 'safe'])
 @pytest.mark.parametrize('model', ['gpt-4o', 'image-fixture'])
+@pytest.mark.timing
 def test_admitted_images_reach_managed_worker(tmp_path, mode, model):
     root = Path(__file__).resolve().parents[2]
     home, user = tmp_path / 'state', tmp_path / 'user'

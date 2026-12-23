@@ -1,0 +1,61 @@
+name: Dependency review
+
+# Per-PR diff of dependency changes: fails when a newly added or bumped package
+# has a known vulnerability at moderate severity or higher. Requires the
+# dependency graph to be enabled in the repository settings.
+#
+# No `paths:` filter on the trigger. A workflow filtered out by `paths` never
+# runs, so its check is never created and a ruleset that requires this check
+# blocks every PR that does not touch a dependency manifest - a test-only PR
+# waited on it forever. The workflow now runs on every pull request and decides
+# inside the job whether a manifest changed; a PR without one reports this check
+# green having reviewed nothing, which is the truth about it.
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read # the manifest check lists the pull request's changed files
+
+jobs:
+  dependency-review:
+    name: Dependency review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Did this pull request change a dependency manifest?
+        id: manifests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          if [ -z "$PR" ]; then
+            # Only pull_request starts this workflow; an empty number is a shape this file does
+            # not know, so review rather than silently pass.
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[].filename' > "$RUNNER_TEMP/changed.txt"
+          if grep -Eq '(^|/)(uv\.lock|pyproject\.toml|pnpm-lock\.yaml|package\.json)$' "$RUNNER_TEMP/changed.txt"; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Nothing to review
+        if: ${{ steps.manifests.outputs.changed != 'true' }}
+        run: echo "No dependency manifest changed, so there is no dependency diff to review."
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ steps.manifests.outputs.changed == 'true' }}
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        if: ${{ steps.manifests.outputs.changed == 'true' }}
+        with:
+          fail-on-severity: moderate
+          comment-summary-in-pr: never

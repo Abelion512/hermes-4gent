@@ -80,7 +80,7 @@ jobs:
     name: Desktop core E2E (Linux, ${{ matrix.shard }}/${{ strategy.job-total }})
     # Direct dispatch defines specs and app_run_id, not the caller's run_core switch.
     if: github.event_name == 'workflow_dispatch' || inputs.run_core == true
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     # Each shard stops after 5 failures (maxFailures); this bound is for a hang.
     timeout-minutes: 30
     strategy:
@@ -250,7 +250,7 @@ jobs:
   deflake:
     name: Desktop core E2E deflake (Linux)
     if: inputs.deflake_specs != ''
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     # Five passes of the six slowest specs in shard-weights.json take ~63 minutes
     # on one worker. Leave room for setup, packaging and runner variance.
     timeout-minutes: 90

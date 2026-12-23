@@ -73,7 +73,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────
   detect:
     name: Detect affected areas
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 3
     outputs:
       python: ${{ steps.gate-lanes.outputs.python }}
@@ -417,7 +417,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
       needs-json: ${{ steps.evaluate.outputs.needs-json }}
@@ -590,3 +590,98 @@ jobs:
         with:
           path: ci-timings-baseline.json
           key: ci-timings-baseline-${{ github.run_id }}
+
+
+  # ─────────────────────────────────────────────────────────────────────
+  # main-green: one number for "is main healthy?", instead of reading 28
+  # check runs one at a time. Runs on a push to main only, after every lane
+  # (including the aggregate gate) has finished, and fails when any lane
+  # failed or was cancelled.
+  #
+  # It is NOT a required check and the ruleset is untouched: required stays
+  # ``All required checks pass (v2)``. This job is the report, not the gate.
+  #
+  # A lane that was skipped is reported, not failed: on a push to main the
+  # parked non-Linux lanes and the E2E lanes are off by design, and a green
+  # main that ran every Linux lane it selects is still green. The advisory
+  # Desktop perf comparison is listed but never decides the verdict.
+  # ─────────────────────────────────────────────────────────────────────
+  main-green:
+    name: Main green
+    needs:
+      - detect
+      - tests
+      - tests-os
+      - lint
+      - js-tests
+      - rust-tests
+      - remote-backends
+      - catalog-tests
+      - bootstrap-installer
+      - e2e-desktop-core
+      - e2e-desktop-update
+      - e2e-desktop-perf
+      - docs-site
+      - repo-guards
+      - all-checks-pass
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Summarise every lane
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+
+          needs = json.loads(os.environ["NEEDS"])
+          advisory = {"e2e-desktop-perf"}
+          bad_results = {"failure", "cancelled"}
+
+          rows = []
+          blocking = []
+          for name, data in needs.items():
+              result = (data or {}).get("result") or "unknown"
+              kind = "advisory" if name in advisory else "lane"
+              rows.append((name, result, kind))
+              if name not in advisory and result in bad_results:
+                  blocking.append((name, result))
+
+          width = max(len(name) for name, _, _ in rows)
+          lines = [f"{name.ljust(width)}  {result}  ({kind})" for name, result, kind in rows]
+          failed = sum(
+              1 for name, result, _ in rows if result in bad_results and name not in advisory
+          )
+          advisory_failed = sum(
+              1 for name, result, _ in rows if result in bad_results and name in advisory
+          )
+          skipped = sum(1 for _, result, _ in rows if result == "skipped")
+          passed = sum(1 for _, result, _ in rows if result == "success")
+
+          verdict = "RED" if blocking else "GREEN"
+          summary = (
+              f"main {os.environ['HEAD_SHA'][:10]}: {verdict} — "
+              f"{passed} passed, {failed} failed, {skipped} skipped of {len(rows)} jobs"
+              + (f" ({advisory_failed} advisory failed)" if advisory_failed else "")
+          )
+          print(summary)
+          print("\n".join(lines))
+          print(os.environ["RUN_URL"])
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+              out.write("## " + summary + "\n\n")
+              out.write("| job | result | kind |\n| --- | --- | --- |\n")
+              for name, result, kind in rows:
+                  out.write(f"| {name} | {result} | {kind} |\n")
+
+          if blocking:
+              names = ", ".join(name for name, _ in blocking)
+              print(f"::error::main is red: {names}")
+              raise SystemExit(1)
+          PY

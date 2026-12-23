@@ -47,6 +47,15 @@ class RateLimitCreditsMixin:
                 self._rate_limit_state = state
         except Exception:
             pass  # Never let header parsing break the agent loop
+        else:
+            if state is not None:
+                # No-op-safe learned-state recording: headers present only;
+                # the helper never raises and never learns "unlimited".
+                try:
+                    from agent.model_limit_buckets import record_learning_from_headers
+                    record_learning_from_headers(self, state)
+                except Exception:
+                    logger.error("model-limit learning from success headers failed", exc_info=True)
 
     def get_rate_limit_state(self):
         """Return the last captured RateLimitState, or None."""

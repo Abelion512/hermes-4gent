@@ -747,6 +747,10 @@ _PER_TURN_RESET_STATE: tuple[tuple[str, Any], ...] = (
     ("_run_budget_wrapup_injected", False), ("_verification_stop_nudges", 0),
     ("_pre_verify_nudges", 0), ("_lsp_turn_end_notes", 0),
     ("_finite_completion_rounds", 0), ("_finite_completion_timed_out", False), ("_finite_completion_deadline", None),
+    # Auto-rotate stash + restart exemption are per-turn: a stale classified/needs pair from a
+    # previous turn must not drive this turn's first activation (fork-only state).
+    ("_auto_rotate_last_classified", None), ("_auto_rotate_stashed_needs", None),
+    ("_auto_rotate_restart_exempt", False),
 )
 
 

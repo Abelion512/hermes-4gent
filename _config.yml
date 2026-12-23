@@ -1,0 +1,60 @@
+# GitHub Pages publishes this repository through its legacy Jekyll pipeline: the
+# "pages build and deployment" workflow builds the default branch as-is. The
+# repository root is not a Jekyll site. The documentation site lives in apps/docs
+# (Next.js + fumadocs) and is published by the "Deploy Docs (Vercel)" workflow, and
+# the Actions-based Pages deploy in "Deploy Site" is gated to the upstream
+# repository, so it never runs here.
+#
+# Jekyll still renders every Markdown file in the tree, and the docs contain text
+# that reads as Liquid, for example this Python f-string on line 145 of
+# apps/docs/content/zh-Hans/user-guide/skills/bundled/research/research-arxiv.md:
+#   print(f'@article{{{last_name}{year}_{raw_id.replace(".", "")},')
+# The build stopped there with:
+#   Liquid Exception: Variable '{{{last_name}' was not properly terminated
+#
+# Excluding the source trees leaves Jekyll with the root-level Markdown (README
+# and friends) and the root's remaining files (scripts, manifests, lockfiles),
+# which render cleanly, so the build succeeds without touching a single line of
+# documentation. Add a new top-level source directory to this list when one is
+# added to the repository.
+exclude:
+  - acp_adapter
+  - agent
+  - approval
+  - apps
+  - assets
+  - bots
+  - browser
+  - contributors
+  - cron
+  - docker
+  - docs
+  - evals
+  - gateway
+  - hermes_agent
+  - hermes_cli
+  - hermes_platform
+  - hermes_sdk
+  - hermes_secret_port
+  - locales
+  - nix
+  - optional-skills
+  - persistence
+  - plugin-catalog
+  - plugins
+  - pm
+  - providers
+  - scripts
+  - session_rules
+  - skills
+  - speech
+  - templates
+  - terminal_backends
+  - tests
+  - tests-js
+  - tools
+  - tui_gateway
+  - ui-tui
+  - utils
+  - web
+  - website

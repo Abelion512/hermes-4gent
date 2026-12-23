@@ -108,6 +108,7 @@ def test_reads_and_unprotected_paths_stay_clean(home, template):
     assert detect_dangerous_command(command) == (False, None, None), command
 
 
+@pytest.mark.timing
 def test_repeated_verb_words_stay_linear(home):
     # The unanchored store rules rescanned from every repeated verb word (quadratic); anchored at a
     # command position they are tried only at command starts.

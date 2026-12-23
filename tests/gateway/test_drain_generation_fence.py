@@ -163,6 +163,7 @@ class _SlowSendAdapter(_Adapter):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("internal", [False, True], ids=["human", "wake"])
 @pytest.mark.parametrize("stop_at", ["reply_send", "cache_refresh"])
+@pytest.mark.timing
 async def test_followup_invalidated_while_first_reply_sends_starts_no_turn(monkeypatch, tmp_path, internal, stop_at):
     """The old turn wakes from delivering its reply (or from the follow-up's last await, the cache
     re-baseline) after /stop or /new took the session: the follow-up it dequeued must not start a
