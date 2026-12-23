@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="600" viewBox="0 0 1000 600" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <rect width="1000" height="600" fill="#ffffff"/>
+  <text x="40" y="52" font-size="24" font-weight="600" fill="#111827">Live voice: the note a settled turn leaves</text>
+  <text x="40" y="78" font-size="14" fill="#4b5563">apps/desktop/src/lib/voice-progress.ts · live-voice-finished-note.ts · speech/voice/live_delegation.py</text>
+
+  <defs>
+    <marker id="a" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto">
+      <path d="M0,0 L10,4 L0,8 z" fill="#6b7280"/>
+    </marker>
+  </defs>
+
+  <!-- decision column -->
+  <g font-size="14" fill="#111827">
+    <rect x="40" y="110" width="360" height="64" rx="8" fill="#f3f4f6" stroke="#9ca3af"/>
+    <text x="60" y="138" font-weight="600">Hermes turn settles</text>
+    <text x="60" y="160" fill="#4b5563" font-size="13">what it said, if anything, was already spoken</text>
+
+    <rect x="40" y="206" width="360" height="64" rx="8" fill="#fef2f2" stroke="#ef4444"/>
+    <text x="60" y="234" font-weight="600">Failed turn?</text>
+    <text x="60" y="256" fill="#4b5563" font-size="13">last assistant line carries error / failed_turn row</text>
+
+    <rect x="40" y="302" width="360" height="64" rx="8" fill="#f3f4f6" stroke="#9ca3af"/>
+    <text x="60" y="330" font-weight="600">A tool step ran in the turn?</text>
+    <text x="60" y="352" fill="#4b5563" font-size="13">stepsDone &gt; 0</text>
+
+    <rect x="40" y="398" width="360" height="64" rx="8" fill="#f3f4f6" stroke="#9ca3af"/>
+    <text x="60" y="426" font-weight="600">Otherwise</text>
+    <text x="60" y="448" fill="#4b5563" font-size="13">no result, no tool step</text>
+  </g>
+
+  <!-- outcome column -->
+  <g font-size="14">
+    <rect x="520" y="196" width="440" height="84" rx="8" fill="#fef2f2" stroke="#ef4444"/>
+    <text x="540" y="222" font-weight="600" fill="#991b1b">Failure note</text>
+    <text x="540" y="244" font-size="13" fill="#4b5563">"the task stopped before it was done: the work is not done</text>
+    <text x="540" y="262" font-size="13" fill="#4b5563">and there is no result to say" · never says finished</text>
+
+    <rect x="520" y="296" width="440" height="76" rx="8" fill="#f0fdf4" stroke="#16a34a"/>
+    <text x="540" y="322" font-weight="600" fill="#166534">Finished note, result to repeat</text>
+    <text x="540" y="342" font-size="13" fill="#4b5563">when the turn did have a reply to say (driveReply):</text>
+    <text x="540" y="360" font-size="13" fill="#4b5563">"the task is finished and its result was already said: '&lt;gist&gt;'"</text>
+
+    <rect x="520" y="386" width="440" height="84" rx="8" fill="#eff6ff" stroke="#2563eb"/>
+    <text x="540" y="412" font-weight="600" fill="#1e40af">Finished note, nothing to invent</text>
+    <text x="540" y="434" font-size="13" fill="#4b5563">"the task is finished and left no result to repeat …</text>
+    <text x="540" y="452" font-size="13" fill="#4b5563">never invent a result"</text>
+
+    <rect x="520" y="482" width="440" height="84" rx="8" fill="#fffbeb" stroke="#d97706"/>
+    <text x="540" y="508" font-weight="600" fill="#92400e">Unfinished nudge (ID + EN)</text>
+    <text x="540" y="530" font-size="13" fill="#4b5563">"nothing was done yet … Tugasnya belum dikerjakan</text>
+    <text x="540" y="548" font-size="13" fill="#4b5563">dan belum ada hasil"</text>
+  </g>
+
+  <!-- arrows -->
+  <g stroke="#6b7280" stroke-width="2" fill="none" marker-end="url(#a)">
+    <path d="M400,238 L512,238"/>
+    <path d="M400,334 L512,334"/>
+    <path d="M400,430 L512,428"/>
+    <path d="M220,174 L220,204"/>
+    <path d="M220,270 L220,300"/>
+    <path d="M220,366 L220,396"/>
+  </g>
+  <g font-size="13" fill="#6b7280">
+    <text x="430" y="230">yes</text>
+    <text x="430" y="326">yes</text>
+    <text x="232" y="292">no</text>
+  </g>
+</svg>

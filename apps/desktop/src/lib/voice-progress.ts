@@ -108,16 +108,42 @@ export function voiceProgressNote(progress: VoiceTurnProgress): null | string {
   return `${NOTE_LABEL} the task is still running, nothing is finished; ${fields}.`
 }
 
+/** The quiet note for a turn that failed: the work is not done, so the voice is never told the task
+ *  is complete and never has a result to dress up. */
+export function voiceFailedNote(): string {
+  return (
+    `${NOTE_LABEL} the task stopped before it was done: the work is not done and there is no result to say. ` +
+    'If asked, say it did not go through and offer to run it again; never claim a result and never say the task is complete.'
+  )
+}
+
+/** The quiet note for a turn that ended with nothing to show for it: no tool ran and there was no
+ *  result to say. A finish claim needs one of the two, so the voice is nudged to say it is not done
+ *  yet, in both languages the user speaks, so the line it says aloud fits either. */
+export function voiceUnfinishedNote(): string {
+  return (
+    `${NOTE_LABEL} the task ended with no result to say and no tool having run: nothing was done yet. ` +
+    'If asked, say it is not done yet and offer to run it again. ' +
+    'Tugasnya belum dikerjakan dan belum ada hasil; kalau ditanya, bilang belum selesai dan tawarkan untuk dijalankan lagi.'
+  )
+}
+
 const GIST_MAX_CHARS = 220
 
 /** The quiet note a live voice gets once the task is over, so a later "how far along are you?" is
  *  answered "That's done: …" instead of from the last progress note. `result` is what was (or, with
- *  `said` false, is about to be) said: a status question can land as the result arrives. */
-export function voiceFinishedNote(result: null | string, said = true): string {
+ *  `said` false, is about to be) said: a status question can land as the result arrives. `failed`
+ *  (the turn ended in Hermes' failed-turn boundary) gets the failure note instead: no result, and
+ *  nothing the voice could say as "done". */
+export function voiceFinishedNote(result: null | string, said = true, failed = false): string {
+  if (failed) {
+    return voiceFailedNote()
+  }
+
   const clean = result?.replace(/\s+/g, ' ').trim() ?? ''
 
   if (!clean) {
-    return `${NOTE_LABEL} the task is finished; there was no result to say. If asked how it is going, say it is done.`
+    return `${NOTE_LABEL} the task is finished and left no result to repeat. If asked how it is going, say it is done and that there is nothing to add; never invent a result.`
   }
 
   const first = clean.split(/(?<=[.!?])\s+/)[0] ?? clean

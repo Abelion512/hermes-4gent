@@ -6,7 +6,7 @@ import { $apiRequestScope, type OwnerScope } from '@/api/client'
 import { useSessionView } from '@/app/chat/session-view'
 import type { GatewayRequester } from '@/app/contrib/types'
 import { useI18n } from '@/i18n'
-import { chatMessageText } from '@/lib/chat-messages'
+import { type ChatMessage, chatMessageText } from '@/lib/chat-messages'
 import { triggerHaptic } from '@/lib/haptics'
 import { adoptSpokenReplySession } from '@/lib/spoken-reply'
 import { CONVERSATION_LEASE, READ_ALOUD_LEASE, syncTtsLease } from '@/lib/tts-lease'
@@ -71,6 +71,14 @@ import { chatLiveHistory } from './use-voice-live-prewarm'
 import { useVoiceActionHost } from './use-voice-live-status'
 import { useVoiceRecorder } from './use-voice-recorder'
 import { useVoiceSpokenLineBinding } from './use-voice-spoken-line-binding'
+
+/** The rows after the chat's last user message: the turn on screen. Without a user row the slice
+ *  would start at 0 and read an earlier turn's assistant error or retry notice as this turn's. */
+export const currentTurnMessages = (messages: ChatMessage[]): ChatMessage[] => {
+  const lastUser = messages.findLastIndex(message => message.role === 'user')
+
+  return lastUser === -1 ? [] : messages.slice(lastUser + 1)
+}
 
 interface UseComposerVoiceArgs {
   busy: boolean
@@ -329,7 +337,7 @@ export function useComposerVoice({
   /** How far the running turn has got, for the live voice's status notes. */
   const turnProgress = (): VoiceTurnProgress => {
     const messages = $messages.get()
-    const turn = messages.slice(messages.findLastIndex(m => m.role === 'user') + 1)
+    const turn = currentTurnMessages(messages)
     const assistant = turn.filter(m => m.role === 'assistant' && !m.hidden)
     const stepsDone = assistant
       .flatMap(m => m.parts)
@@ -350,6 +358,17 @@ export function useComposerVoice({
         : undefined,
       tool: activeTool()
     }
+  }
+
+  /** The turn on screen ended in Hermes' failed-turn boundary: its last assistant line carries the
+   *  error (agent/conversation_loop.py's failed_turn row, or the retry notice bound to it), so what
+   *  it said is not a result and the live voice must not report the task as done. */
+  const lastTurnFailed = (): boolean => {
+    const messages = $messages.get()
+    const turn = currentTurnMessages(messages)
+    const last = turn.filter(m => m.role === 'assistant' && !m.hidden).at(-1)
+
+    return Boolean(last?.error || turn.some(m => m.role === 'system' && m.failedTurnRetry))
   }
 
   const wakePausedRef = useRef(false)
@@ -609,6 +628,7 @@ export function useComposerVoice({
   }
 
   const liveConversation = useVoiceLiveConversation({
+    turnFailed: lastTurnFailed,
     turnProgress,
     voicePrompts,
     beforeMicOpen: () => wakePauseBarrierRef.current ?? undefined,

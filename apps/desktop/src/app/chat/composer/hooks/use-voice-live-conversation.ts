@@ -17,7 +17,12 @@ import {
 import { LIVE_ENGINES } from '@/lib/voice-live-engines'
 import { ProgressCadence, VoiceFloor } from '@/lib/voice-live-floor'
 import { replyHandOff, replySentences, SpokenLedger, unheardAnswerContext } from '@/lib/voice-live-reply'
-import { voiceFinishedNote, voiceProgressNote, type VoiceTurnProgress } from '@/lib/voice-progress'
+import {
+  voiceFinishedNote,
+  voiceProgressNote,
+  type VoiceTurnProgress,
+  voiceUnfinishedNote
+} from '@/lib/voice-progress'
 import { capSpokenReply, cutReplyClosing } from '@/lib/voice-reply-length'
 import { isVoiceStatusQuestion, isVoiceStopCommand, withoutStatusQuestions } from '@/lib/voice-stop-word'
 import type { BusyInputMode } from '@/store/busy-input-mode'
@@ -116,6 +121,9 @@ interface VoiceLiveConversationOptions {
   seedHistory: () => LiveHistoryMessage[]
   /** How far the running turn has got (quiet progress for the voice). */
   turnProgress?: () => null | VoiceTurnProgress
+  /** The turn ended in Hermes' failed-turn boundary: what it said is not a result, so the voice is
+   *  told the task stopped instead of that it is done. */
+  turnFailed?: () => boolean
   /** A clarify question or approval the turn is blocked on: asked aloud, answered by voice. */
   voicePrompts?: VoicePrompts
   beforeMicOpen?: () => Promise<void> | void
@@ -206,6 +214,7 @@ export function useVoiceLiveConversation({
   pendingResponse,
   consumePendingResponse,
   seedHistory,
+  turnFailed,
   turnStarts,
   admissionStatus,
   cancelAdmission,
@@ -364,6 +373,7 @@ export function useVoiceLiveConversation({
   )
 
   const latest = useRef({
+    turnFailed,
     turnProgress,
     voicePrompts,
     beforeMicOpen,
@@ -388,6 +398,7 @@ export function useVoiceLiveConversation({
   })
 
   latest.current = {
+    turnFailed,
     turnProgress,
     voicePrompts,
     beforeMicOpen,
@@ -1391,6 +1402,17 @@ export function useVoiceLiveConversation({
       }
     }
 
+    /** The note a turn with nothing to say leaves the voice. A finish claim needs a result or a tool
+     *  step in the turn: with neither, the voice is nudged that nothing was done, and a failed turn
+     *  is never told it is done at all. */
+    const settledNote = (): string => {
+      if (latest.current.turnFailed?.() === true) {
+        return voiceFinishedNote(null, true, true)
+      }
+
+      return (latest.current.turnProgress?.()?.stepsDone ?? 0) > 0 ? voiceFinishedNote(null) : voiceUnfinishedNote()
+    }
+
     /** Before any reply: ask a blocking card aloud once, or say a progress line on a long silence. */
     const speakWhileWaiting = (now: number, hasReply: boolean) => {
       const prompts = latest.current.voicePrompts
@@ -1437,11 +1459,14 @@ export function useVoiceLiveConversation({
 
       // A turn another admission's turn followed is over, though busy now reads that one.
       const final = !response.pending && (over || !busyRef.current)
+      // The turn's own boundary says it failed: its words are not a result, and no note may tell the
+      // voice the task is done (voice-progress.ts::voiceFailedNote).
+      const failed = latest.current.turnFailed?.() === true
 
       // The voice may be asked how it is going before it says the answer: from now on it is done.
       if (final && doneNotedRef.current !== delegationId) {
         doneNotedRef.current = delegationId
-        session.think(delegationId, voiceFinishedNote(response.text, false))
+        session.think(delegationId, voiceFinishedNote(response.text, false, failed))
       }
 
       // A long answer: its start is spoken, the rest stays in the chat (closed by wrapUp below).
@@ -1564,9 +1589,12 @@ export function useVoiceLiveConversation({
       reportWhileRunning(over, response, now)
 
       if (response) {
+        // The turn's own boundary says it failed: the settled note must not claim the task is done.
+        const failed = latest.current.turnFailed?.() === true
+
         if (driveReply(response, now, idleSettled, over, turn, stopped)) {
           handOver()
-          finishedNote.schedule(session, delegationId, response.text)
+          finishedNote.schedule(session, delegationId, voiceFinishedNote(response.text, true, failed))
           refreshStatus()
         }
 
@@ -1586,7 +1614,7 @@ export function useVoiceLiveConversation({
         handOver()
 
         if (saidNothing) {
-          finishedNote.schedule(session, delegationId, null)
+          finishedNote.schedule(session, delegationId, settledNote())
         }
 
         refreshStatus()
