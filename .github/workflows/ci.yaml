@@ -650,7 +650,7 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          HEAD_SHA: ${{ github.sha }}
+          HEAD_SHA: ${{ github.event.after }}
         run: |
           python3 - <<'PY'
           import json
