@@ -758,7 +758,7 @@ def finalize_turn(
         if not final_response:
             # The turn-completion explainer opt-out must not reintroduce the silent stop.
             final_response = (
-                "No reply: the turn stopped while a tool result was still pending. "
+                "No reply: the turn stopped after a tool call that had already finished. "
                 "Send `continue` to let the model summarize."
             )
 
