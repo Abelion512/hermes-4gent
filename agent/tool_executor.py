@@ -823,16 +823,11 @@ def _run_agent_tool_execution_middleware(
             ref = _ToolCallRef(function_name, relay_args, effective_task_id, tool_call_id, trace)
             return _refused_request_result(agent, ref, refusal, begin_execution)
         except PermissionMiddlewareError as refusal:
-            # Permission-class middleware answered nothing: the call is refused, not run, and the
-            # model is told why instead of seeing the middleware's failure as a skip.
-            state.dispatched = True
-            state.blocked = True
+            state.dispatched = state.blocked = True
             state.result = _blocked_tool_result(
-                agent,
-                _ToolCallRef(function_name, function_args, effective_task_id, tool_call_id, trace),
+                agent, _ToolCallRef(function_name, function_args, effective_task_id, tool_call_id, trace),
                 block_body={"error": f"Refused: {refusal}. The call did not run."},
-                block_error_type="middleware_permission_failed",
-                guardrail_decision=None,
+                block_error_type="middleware_permission_failed", guardrail_decision=None,
             )
             return state.result
         request_args = request_result.payload if isinstance(request_result.payload, dict) else relay_args

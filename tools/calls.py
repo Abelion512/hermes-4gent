@@ -261,6 +261,40 @@ def _apply_request_middleware(
         return function_args, dict(function_args), trace
 
 
+def _emit_tool_result(
+    result: Any, *, function_name: str, function_args: dict[str, Any], ids: CallIds,
+    trace: list[dict[str, Any]], **extra: Any,
+) -> Any:
+    """Emit post_tool_call with this call's identity fields; returns *result*."""
+    _emit_post_tool_call_hook(function_name=function_name, function_args=function_args, result=result,
+                              **asdict(ids), middleware_trace=list(trace), **extra)
+    return result
+
+
+def _request_middleware_step(
+    function_name: str, function_args: dict[str, Any], ids: CallIds, trace: list[dict[str, Any]], skip: bool,
+) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]], Optional[Any]]:
+    """Run the tool_request middleware, turning a middleware refusal into the result to emit.
+
+    Returns ``(args, original_args, trace, blocked)``; ``blocked`` is None when the call may run.
+    """
+    if skip:
+        return function_args, dict(function_args), trace, None
+    try:
+        args, original_args, trace = _apply_request_middleware(function_name, function_args, ids, trace)
+        return args, original_args, trace, None
+    except middleware.SdkMiddlewareError as refusal:
+        return function_args, function_args, trace, _emit_tool_result(
+            tool_error(refusal, error_type="invalid_arguments"), function_name=function_name,
+            function_args=function_args, ids=ids, trace=trace, status="blocked",
+            error_type="invalid_arguments", error_message=str(refusal))
+    except middleware.PermissionMiddlewareError as _refusal:
+        return function_args, function_args, trace, _emit_tool_result(
+            tool_error(f"Refused: {_refusal}. The call did not run."), function_name=function_name,
+            function_args=function_args, ids=ids, trace=trace,
+            status="blocked", error_type="middleware_permission_failed")
+
+
 def _pre_dispatch_guards(function_name: str, function_args: dict[str, Any], skip_pre_tool_call_hook: bool,
                          ids: CallIds, middleware_trace: list[dict[str, Any]],
                          ) -> tuple[dict[str, Any], Optional[tuple[Any, str, Optional[str]]]]:
@@ -549,9 +583,8 @@ def handle_function_call(
 
     def _emit(result: Any, **extra: Any) -> Any:
         """Emit post_tool_call with this call's identity fields; returns *result*."""
-        _emit_post_tool_call_hook(function_name=function_name, function_args=function_args, result=result,
-                                  **asdict(ids), middleware_trace=list(trace), **extra)
-        return result
+        return _emit_tool_result(result, function_name=function_name, function_args=function_args,
+                                 ids=ids, trace=trace, **extra)
 
     # Tool Search bridge: tool_search / tool_describe are catalog reads handled
     # inline; tool_call is unwrapped so every downstream hook (pre/post, edit
@@ -599,18 +632,10 @@ def handle_function_call(
     original_args = dict(function_args)
     if receipt := fenced_refusal(ids.session_id, function_name, original_args):
         return _emit(receipt, status="blocked", error_type="effect_fence", error_message=receipt)
-    if not skip_tool_request_middleware:
-        from hermes_cli.middleware import PermissionMiddlewareError
-
-        try:
-            function_args, original_args, trace = _apply_request_middleware(function_name, function_args, ids, trace)
-        except middleware.SdkMiddlewareError as refusal:
-            return _emit(tool_error(refusal, error_type="invalid_arguments"), status="blocked",
-                         error_type="invalid_arguments", error_message=str(refusal))
-        except PermissionMiddlewareError as _refusal:
-            return _emit(tool_error(f"Refused: {_refusal}. The call did not run."),
-                         status="blocked", error_type="middleware_permission_failed")
-
+    function_args, original_args, trace, mw_blocked = _request_middleware_step(
+        function_name, function_args, ids, trace, skip_tool_request_middleware)
+    if mw_blocked is not None:
+        return mw_blocked
     try:
         if function_name in _AGENT_LOOP_TOOLS:
             return tool_error(f"{function_name} must be handled by the agent loop")
