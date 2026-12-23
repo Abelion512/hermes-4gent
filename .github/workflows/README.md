@@ -1,6 +1,6 @@
 # GitHub Actions workflows
 
-This directory has 47 workflow files. Most of them are **reusable workflows**
+This directory has 63 workflow files. Most of them are **reusable workflows**
 (`on: workflow_call`). They never start on their own; an entry-point workflow
 calls them. This README covers what starts each workflow, which jobs it skips
 and why, how to run it by hand, and how a regular CI run differs from a
@@ -102,7 +102,7 @@ The pattern repeats across files:
   cancelled. A parent rerun cannot kill a child that is still running.
 - **Release controllers:** `canary-release`, `stable-release`
   (shared with `stable-release-publication`), `pages` (deploy),
-  `docs-search-monitor`, `install-e2e-red-tracker`. All of them queue
+  `install-e2e-red-tracker`. All of them queue
   (`cancel-in-progress: false`).
   GitHub keeps only one *pending* run per group unless the workflow sets
   `queue: max`, as `canary-release` does. `install-e2e-red-tracker-auto` serializes
@@ -143,7 +143,7 @@ events made with the default `GITHUB_TOKEN`. `workflow_dispatch` and
 starts no `workflow_run` workflow when it completes. This is why:
 
 - Release controllers start their follow-up builds with explicit
-  `gh workflow run` dispatches (`release.py`, `skills-index.yml` → `deploy-site.yml`).
+  `gh workflow run` dispatches (`release.py`).
 - Tags and releases that automation creates with `GITHUB_TOKEN` (canary
   tags, final `vX.Y.Z` receipts, GitHub release publication by the sequencer)
   do **not** start the `push: tags` / `release: published` triggers below.
@@ -476,8 +476,8 @@ Security notes:
   whatever the token request asks for. `auth` runs no PR code and passes the key only to the
   pinned `actions/create-github-app-token`. Adding Members: Read-only to the App also gives that
   read to every other workflow's token from that App (`catalog-core-imports.yml`,
-  `catalog-dead-repos.yml`, `deploy-site.yml`, `js-autofix.yml`, `language-packs-pin.yml`, `skills-index.yml`,
-  `skills-index-freshness.yml`); the org owner should know this before accepting it.
+  `catalog-dead-repos.yml`, `deploy-site.yml`, `js-autofix.yml`, `language-packs-pin.yml`);
+  the org owner should know this before accepting it.
 - Each `auth` and `publish` run records a deployment in `trusted-automation` and
   `container-publish` next to the release deployments; nothing reads them.
 - Required reviewers added later to `container-publish` or `trusted-automation` would hold every
@@ -587,9 +587,7 @@ merge:
 | `js-autofix.yml`, **auto-fix lint issues & formatting** | `push: main` touching `*.js/cjs/mjs/ts/tsx` or npm manifests; `workflow_dispatch` | `generate-patch` (no write access) runs `oxlint --fix`. `apply-patch` (write access, never runs repo code) runs only when there are fixes. It pushes `bot/js-autofix` and opens an auto-merge PR. |
 | `archive-inputs.yml`, **Archive pinned PM inputs** | `push: main` on `pm/lock.json`, `pm/artifact-mirror.json`, `scripts/termux/runtime_libs.json`, its script, itself; `workflow_dispatch`; `workflow_call(sha)` | Verifies every pinned HTTP input and archives it to R2 (env `release-signing`). The archive step is skipped with a notice when R2 secrets are missing. |
 | `sign-pm-inputs.yml`, **Sign pinned Windows PM inputs** | `push: main` on `pm/lock.json`, `pm/artifact-mirror.json`, `pm/signed-artifacts.json`, `apps/desktop/scripts/sign-pm-directory.mjs`, its script, itself; `workflow_dispatch(force)`; `workflow_call(sha)` | Signs on-demand Windows `llama.cpp` ZIPs on Windows with Azure Trusted Signing (env `release-signing`), uploads verified immutable copies to R2 `signed/sha256/`, and opens/replaces a `bot/signed-pm-artifacts` PR via `trusted-automation` after a public HEAD check. Skips with a notice when R2 or Azure signing credentials are missing. |
-| `deploy-site.yml`, **Deploy Site** | `push: main` on `apps/docs/**`, `website/**`, `skills/**`, `optional-skills/**`, `plugin-catalog/**`, itself; `release: published`; `workflow_dispatch` (`skills_index_run_id`, `rebuild_skills_index`) | `deploy-docs` (GitHub Pages, upstream repo only) runs on every trigger. `deploy-vercel` (Vercel hook) runs only on `release` or dispatch, **not** on path pushes. `publish-catalog-feeds` (`release-signing`) runs on `push` and dispatch on `main` (not `release`), so the scheduled skills-index refresh reaches the mirror too; only the newest such run uploads. It mirrors `model-catalog.json`, `plugin-catalog.json`, `skills-index.json`, `plugins.json` and `plugin-stars.json` to R2 `api/`, then purges CDN77 with the release workflows' `cdn77 purge --since <run creation>`. Shared `pages` group, queued. |
-| `deploy-docs-vercel.yml`, **Deploy Docs (Vercel)** | `push: main` on `apps/docs/**`, itself; `workflow_dispatch` | Upstream `main` only (a branch dispatch is skipped before it can take the concurrency slot). Uploads `apps/docs` (no Git history, so no page dates) as the `hermes-docs` production deployment (`hermesagent.com/docs`) and lets Vercel build it, since Vercel's own builds receive the microfrontends routing and a CI token cannot read it. Signs in through the Vercel OIDC policy `hermes-agent-docs-main` (this repo's `main`, `hermes-docs` only). Fails when production does not serve the new deployment (usually an Instant Rollback) or the installation page does not answer 200. Job-level `docs-vercel-production` group; a newer pending run replaces an older one, since each deploys the tip of `main`. |
-| `skills-index.yml`, **Build Skills Index** | `schedule` 06:00 and 18:00 UTC; `push: main` on its script or itself; `workflow_dispatch` | `build-index` runs on the upstream repo only. `trigger-deploy` dispatches `deploy-site.yml` with the new index, and only on schedule or dispatch (not on the path push). |
+| `deploy-site.yml`, **Deploy Site** | `push: main` on `apps/docs/**`, `website/**`, `skills/**`, `optional-skills/**`, `plugin-catalog/**`, itself; `release: published`; `workflow_dispatch` (`skills_index_run_id`, `rebuild_skills_index`) | `deploy-docs` (GitHub Pages, upstream repo only) runs on every trigger. `deploy-vercel` (Vercel hook) runs only on `release` or dispatch, **not** on path pushes. `publish-catalog-feeds` (`release-signing`) runs on `push` and dispatch on `main` (not `release`); only the newest such run uploads. It mirrors `model-catalog.json`, `plugin-catalog.json`, `skills-index.json`, `plugins.json` and `plugin-stars.json` to R2 `api/`, then purges CDN77 with the release workflows' `cdn77 purge --since <run creation>`. Shared `pages` group, queued. |
 
 ---
 
@@ -637,9 +635,6 @@ are never proposed automatically; update `plugin-catalog/hermes-language-packs.y
 | Workflow | Schedule (UTC) | Other triggers | What it does |
 |---|---|---|---|
 | `canary-release.yml` | daily 06:41 | dispatch | See [Canary](#canary-releases) |
-| `skills-index.yml` | 06:00, 18:00 | push, dispatch | See above |
-| `skills-index-freshness.yml` | every 4 h | dispatch | Upstream only. Opens an issue if `hermes-assets.nousresearch.com/api/skills-index.json` (the copy clients read first) is more than 26 h stale, missing, or a source collapsed. Also checks CORS on `/docs/api/plugins.json`. |
-| `docs-search-monitor.yml` | every 6 h at :17 | `workflow_run` after every **Deploy Site** and **Deploy Docs (Vercel)**; dispatch | Upstream only. Live Algolia and headless-browser probe of docs search. A red run is the alert. |
 | `codeql.yml` | Mondays 07:45 | dispatch; called by `codeql-canaries.yml` | CodeQL scan of Python, JS/TS, Actions and Rust. Results go to the Security tab. Then compares alert counts with the previous scan; a failed scheduled run opens an issue. Setup: `.github/codeql/README.md`. |
 | `codeql-canaries.yml` | Mondays 09:45 | PR (paths: the CodeQL setup), dispatch | Runs the `codeql.yml` scan with the detection canaries included, fails if a canary gives the wrong result, and uploads nothing. |
 | `osv-scanner.yml` | push to `main`; Mondays 09:00 | dispatch | OSV scan of `uv.lock`, `pnpm-lock.yaml` and the nested `package-lock.json` files. Results go to the Security tab. Advisory (does not fail on vulnerabilities), so it is not per-PR: it cannot block a merge, and 62 of 1,778 runs failed on the action rather than a CVE. |
@@ -863,15 +858,13 @@ gh workflow run windows-install-update-e2e.yml --ref <branch> -f strict_acceptan
 | `ci.yaml` | CI | PR, main, dispatch, call | stable, canary-e2e |
 | `codeql-canaries.yml` | CodeQL canaries | cron Mon 09:45, PR (paths), dispatch | none |
 | `codeql.yml` | CodeQL | cron Mon 07:45, dispatch, call | codeql-canaries |
-| `deploy-docs-vercel.yml` | Deploy Docs (Vercel) | main (paths), dispatch | none |
-| `deploy-site.yml` | Deploy Site | main (paths), release published, dispatch | skills-index (dispatch) |
+| `deploy-site.yml` | Deploy Site | main (paths), release published, dispatch | none |
 | `desktop-bundled-release.yml` | Desktop Bundled Release | dispatch, call | stable; commit/channel builds (dispatch) |
 | `desktop-bundle-smoke.yml` | Desktop bundle smoke | dispatch, call | desktop-bundled-release |
 | `desktop-deps-warm.yml` | Desktop dependency cache warm | cron 6 h, main (paths), dispatch | none |
 | `desktop-perf.yml` | Desktop perf | dispatch, call | ci |
 | `docker-preview.yml` | Docker preview image | issue_comment (created) | none |
 | `docker.yml` | Docker Build, Test, and Publish | PR, main, call | stable |
-| `docs-search-monitor.yml` | Docs Search Monitor | cron 6 h, workflow_run(Deploy Site, Deploy Docs (Vercel)), dispatch | none |
 | `docs-site-checks.yml` | Docs Site Checks | R | ci |
 | `e2e-desktop-core.yml` | E2E Desktop core | R | ci |
 | `e2e-desktop-update.yml` | E2E Desktop update | R | ci |
@@ -896,8 +889,6 @@ gh workflow run windows-install-update-e2e.yml --ref <branch> -f strict_acceptan
 | `rust-tests.yml` | Rust tests | R | ci |
 | `sandbox-image.yml` | Sandbox desktop image | PR (paths), workflow_run(Stable Release completed), cron weekly, dispatch | none |
 | `sign-pm-inputs.yml` | Sign pinned Windows PM inputs | main (paths), dispatch, call | none |
-| `skills-index-freshness.yml` | Skills Index Freshness Check | cron 4 h, dispatch | none |
-| `skills-index.yml` | Build Skills Index | cron 06:00/18:00, main (paths), dispatch | none |
 | `stable-release-publication.yml` | Stable Release Publication | workflow_run(Stable Release completed), dispatch | none |
 | `stable-release.yml` | Stable Release | dispatch | release.py |
 | `termux-verify.yml` | Termux verification | PR/main (paths), dispatch, call | stable |
