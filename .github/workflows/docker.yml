@@ -14,7 +14,38 @@ on:
   # event must never rebuild or rewrite the stable Docker channel. This staged
   # path publishes only immutable version tags; the ordered stable publication
   # controller moves stable/latest from the receipt-bound registry digest.
+  #
+  # The ``docker`` lane's paths, mirroring _DOCKER_PATHS in
+  # scripts/ci/classify_changes.py: the image files, the dependency manifests
+  # and the PM manifests the image build reads.
+  # tests/ci/test_docker_workflow_paths.py fails when this list and the
+  # classifier drift, so the filter cannot silently stop covering a path the
+  # lane would have selected.
+  #
+  # A pull request that can reach none of these starts no run at all, instead
+  # of starting one whose first job classifies it and whose build is then
+  # skipped. Two things follow from a filter: it cannot see the `run-e2e`
+  # label the classifier read through the API, so a label no longer forces
+  # this workflow; and it applies only to `pull_request`, so the push and
+  # workflow_call triggers below still run whatever changed.
   pull_request:
+    paths:
+      - "docker/**"
+      - ".hadolint.yaml"
+      - "Dockerfile"
+      - ".dockerignore"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "setup.py"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "pm/**"
+      - "tests/docker/**"
+      - "apps/desktop/package.json"
+      - "apps/desktop/scripts/build-webapp.mjs"
+      - "apps/shared/package.json"
+      - "scripts/build/**"
   push:
     branches: [main]
   workflow_call:
