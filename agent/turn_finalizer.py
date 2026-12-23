@@ -722,9 +722,24 @@ def finalize_turn(
     # exit reason, fail the turn, and synthesize the visible close so the tail close in
     # ``_persist_step`` persists an assistant row. A turn that already streamed text is
     # left alone: ``_recover_final_from_stream`` owns that recovery (#95514).
+    # A loop exit that already carries its own explanation keeps that cause. Relabelling it
+    # here told the person "a tool result was still pending" when the receipt was in the
+    # transcript and the tool had finished (a real turn reported the PR it had just created),
+    # and ``failed=True`` turned an advisory exit the gateway may still continue into a
+    # failed one. Only a stop with no recorded cause is the silent stop this close is for.
+    _recorded_exit_explains_itself = False
+    if str(_turn_exit_reason) not in ("", "unknown"):
+        try:
+            _recorded_exit_explains_itself = bool(
+                agent._format_turn_completion_explanation(_turn_exit_reason, None)
+            )
+        except Exception:
+            _recorded_exit_explains_itself = False
+
     if (
         not final_response
         and not interrupted
+        and not _recorded_exit_explains_itself
         # A known storage failure keeps its cause and warning; a synthetic tail result must not relabel it.
         and _turn_exit_reason != "session_persistence_failed"
         and trailing_tool_run_has_receipt(messages)
