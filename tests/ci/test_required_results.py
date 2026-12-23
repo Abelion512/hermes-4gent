@@ -107,11 +107,29 @@ def test_an_always_job_may_never_skip(job, release):
     assert verdict["failed"] == [job]
 
 
-@pytest.mark.parametrize("job", ALL_JOBS)
-def test_a_job_that_never_reported_fails(job):
+@pytest.mark.parametrize("job", ALWAYS_JOBS)
+def test_an_always_job_that_never_reported_fails(job):
     needs = green_needs()
     del needs[job]
     verdict = evaluate_gate(needs)
+    assert verdict["ok"] is False
+    assert verdict["failed"] == [job]
+
+
+@pytest.mark.parametrize("job", sorted(LANE_JOBS))
+def test_an_unselected_job_that_never_reported_is_allowed(job):
+    """The path filter never started it, so it can never report: the gate stays green."""
+    needs = green_needs()
+    del needs[job]
+    verdict = evaluate_gate(needs)
+    assert verdict == {"ok": True, "failed": [], "allowed_skips": [job], "lane_errors": []}
+
+
+@pytest.mark.parametrize("job", sorted(LANE_JOBS))
+def test_an_unselected_job_that_never_reported_fails_in_release_mode(job):
+    needs = green_needs()
+    del needs[job]
+    verdict = evaluate_gate(needs, release=True)
     assert verdict["ok"] is False
     assert verdict["failed"] == [job]
 

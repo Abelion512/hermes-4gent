@@ -9,9 +9,10 @@ The gate is fail-closed, because it is the only required check on ``main``:
 whatever it does not notice, nothing else will.
 
 * A job that failed, was cancelled, or reported any other non-success fails.
-* A job that never reported at all fails. A job missing from ``needs`` used to
-  pass whenever no lane selected it, so a pipeline that never started its
-  jobs read the same as one that ran and skipped them.
+* A job that never reported at all fails, unless no lane selected it. A job the
+  path filter never started cannot report, and reading that absence as a hole
+  left the required check hanging on a pipeline that was in fact green. A job
+  whose lane was selected and never reported still fails, by name.
 * ``detect`` must report every lane this gate reads (``LANE_JOBS`` and
   ``REPO_GUARD_LANES``) as an explicit ``true`` or ``false``. A lane missing
   from its outputs resolves to ``''`` in every job's ``if``: the job skips,
@@ -146,6 +147,13 @@ def evaluate_gate(
 
     for job in (*ALWAYS_JOBS, *LANE_JOBS):
         if job not in entries:
+            # A job no lane selected never starts, so it can never report: the
+            # path filter working is not a hole. Once a lane selects it, an
+            # absent result is a pipeline that never ran the job it promised.
+            if (job in LANE_JOBS and not selected.get(job, False)
+                    and (not release or job in EXCLUDED_JOBS)):
+                allowed_skips.append(job)
+                continue
             failed.append(job)
             continue
         result = (entries[job] or {}).get("result")
