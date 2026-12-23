@@ -275,7 +275,10 @@ test('built web freshness follows shared sources and build inputs, not mtimes or
   expect(productCurrent({ source, product: 'desktop', out })).toBe(false)
   rmSync(path.join(out, 'favicon.ico'))
   expect(productCurrent({ source, product: 'web', out })).toBe(false)
-}, 30_000)
+  // Two vite builds and a private pnpm install run inside this test: 11.2s on an idle
+  // machine and 30.0s on a loaded runner, where the old 30s bound expired before the
+  // build finished. 90s waits for the build, not for the assertion.
+}, 90_000)
 
 test('built TUI stays current after documentation, test and unrelated recipe changes', async () => {
   const { productCurrent } = await import('../scripts/build/freshness.mjs')
