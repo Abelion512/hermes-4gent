@@ -51,7 +51,7 @@ def answer_wrap_from_config(display: dict) -> bool:
 
 # Markdown that must never be re-broken: a fence line, an indented code line, a table row. A fence
 # may open on a list item's own line ("- ```sh"), as it does when a step carries its command.
-_FENCE_ROW_RE = re.compile(r"^(?:\s*>\s?)*\s*(?:(?:[-*+]|\d{1,3}[.)])\s+)?(`{3,}|~{3,})")
+_FENCE_ROW_RE = re.compile(r"^(?:\s*+>\s?+)*+\s*+(?:(?:[-*+]|\d{1,3}[.)])\s+)?(`{3,}|~{3,})")
 _CODE_ROW_RE = re.compile(r"^(?:\t| {4,})")
 _LIST_MARKER_RE = re.compile(r"^(?:[-*+]|\d{1,3}[.)])\s+")
 # The prefix a wrapped row keeps on every continuation: leading whitespace, plus any "> " quote markers.
@@ -134,7 +134,7 @@ def _fence_marker(row: str) -> tuple[str, int] | None:
 
 # A CLOSING fence carries nothing but whitespace after the run (after the same "> " prefixes the
 # opener allows); ```literal is an opener, not a close.
-_FENCE_CLOSE_RE = re.compile(r"^(?:\s*>\s?)*\s*(?:`{3,}|~{3,})\s*$")
+_FENCE_CLOSE_RE = re.compile(r"^(?:\s*+>\s?+)*+\s*+(?:`{3,}|~{3,})\s*$")
 
 
 def _next_fence(source: str, fence: tuple[str, int] | None) -> tuple[bool, tuple[str, int] | None]:

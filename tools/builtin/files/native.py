@@ -68,8 +68,9 @@ def atomic_write(path: str, data: bytes) -> Optional[str]:
         except FileNotFoundError:
             mode = None
         tmp = os.path.join(parent, f".hermes-tmp.{secrets.token_hex(6)}")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_CLOEXEC", 0),
-                     0o666 if mode is None else 0o600)
+        # Always 0o600, including for a target that does not exist yet: the mode a plain create
+        # would have produced is never worth a window where the temp is group/world readable.
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_CLOEXEC", 0), 0o600)
     except OSError as e:
         return f"{e.strerror or e}: {e.filename or target}"
     try:
