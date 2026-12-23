@@ -662,6 +662,10 @@ def _run_one_file(
 _FLAKY_RESULTS: list[tuple[Path, str]] = []
 _flaky_lock = threading.Lock()
 
+# Files whose pooled batch ran out of wall clock and that passed once they had the runner to
+# themselves. Not flaky and not failures: the batch's shared clock, not the file, ran out.
+_BATCH_OVERRUN_RECOVERIES: list[Path] = []
+
 
 def _run_one_file_once(
     file: Path,
@@ -1286,6 +1290,8 @@ def _collection_error_reason(output: str) -> str:
 
 def _failure_cause(summary: dict[str, int]) -> str:
     """Bucket key for one failing file, most specific diagnosis first."""
+    if summary.get("watchdog"):
+        return "timeout"
     if summary.get("crashed"):
         return "crashed"
     if summary.get("collect_error"):
@@ -1306,6 +1312,11 @@ _FAILURE_BUCKETS: dict[str, tuple[str, Callable[[str, dict[str, int]], str]]] = 
         "where the interpreter CRASHED mid-run (native fault — a real bug, not a "
         "collection error; the tests that did run are not counted)",
         lambda out, _s: out.splitlines()[0],
+    ),
+    "timeout": (
+        "killed by the batch watchdog (slow or wedged, not a native fault — raise the budget "
+        "or split the file; the tests that did run are not counted)",
+        lambda out, _s: out.splitlines()[0] if out.splitlines() else "",
     ),
     "collect": (
         "that FAILED AT IMPORT/COLLECTION (0 tests ran)",
@@ -1873,6 +1884,15 @@ def main() -> int:
         for f, output in _FLAKY_RESULTS:
             print(f"  {_format_file(f, repo_root)}")
             print(output.rstrip())
+
+    # Files a batch watchdog kill took down with the file that was actually slow or wedged.
+    # Reported so a budget problem stays visible, and kept out of the failure count because
+    # each of them passed on its own.
+    if _BATCH_OVERRUN_RECOVERIES:
+        print()
+        print(f"=== {len(_BATCH_OVERRUN_RECOVERIES)} file{'s' if len(_BATCH_OVERRUN_RECOVERIES) != 1 else ''} recovered after their pooled batch ran out of wall clock (not flaky) ===")
+        for f in _BATCH_OVERRUN_RECOVERIES:
+            print(f"  {_format_file(f, repo_root)}")
 
     # Save durations for future runs (LPT slicing and the per-file timeout
     # scaler, see _effective_file_timeout). _save_durations merges with any

@@ -386,9 +386,23 @@ def _handle_failed_batch_files(
     timeout_durations: dict[str, float],
     strict_pooled: bool,
 ) -> list[FileOutcome]:
-    """Fail immediately on kills/timeouts/strict/zero-retries, else retry solo."""
+    """Fail immediately on signal kills/strict/zero-retries, else retry solo.
+
+    A watchdog kill (``rc == 124``) is the batch running out of wall clock, not evidence
+    about any file in it: the batch holds up to ``--batch-size`` unrelated files, so failing
+    them all turns one slow or wedged file into thirty red ones. Those files are retried in
+    isolation, where a wedged file pays its own ``file_timeout`` and the rest report what they
+    actually do. A signal kill (``rc < 0`` or ``rc > 128``) is a real interpreter death and
+    still fails every file in the batch without a retry.
+    """
     killed = _is_killed_or_timed_out(batch_rc)
-    if killed or args.file_retries <= 0 or strict_pooled:
+    # A watchdog kill is the clock, not evidence about a file: it can take down the whole
+    # batch, and the hang it caught is often the batch's own history rather than the test
+    # (tests/hermes_cli/test_update_finish.py wedged at its 16th test inside its batch and
+    # passed in 6s in a fresh process). So every watchdog kill is retried in isolation; the
+    # solo attempt is what says whether a file is really wedged.
+    watchdog_timeout = batch_rc == 124
+    if (killed and not watchdog_timeout) or args.file_retries <= 0 or strict_pooled:
         results: list[FileOutcome] = []
         for fpath in failed_files:
             rel = _rel_posix(fpath, repo_root)
@@ -396,6 +410,9 @@ def _handle_failed_batch_files(
             summary = _entry_to_summary(ent) if ent else runner_mod._parse_pytest_summary(batch_output)
             if killed:
                 summary["crashed"] = 1
+                if batch_rc == 124:
+                    # A watchdog kill is not a native fault; say so where the reader looks.
+                    summary["watchdog"] = 1
             elif not summary.get("failed") and not summary.get("errors"):
                 summary["failed"] = 1
             results.append(
@@ -419,10 +436,15 @@ def _handle_failed_batch_files(
         )
         if solo_rc == 0:
             with runner_mod._flaky_lock:
-                runner_mod._FLAKY_RESULTS.append((
-                    fpath,
-                    f"--- Pooled batch failed (rc={batch_rc}); isolated solo retry PASSED ---\n{batch_output[-2500:]}\n",
-                ))
+                # A batch overrun is not a flake: the file passed the moment it had the
+                # runner to itself, so it is reported apart from the flaky list.
+                if watchdog_timeout:
+                    runner_mod._BATCH_OVERRUN_RECOVERIES.append(fpath)
+                else:
+                    runner_mod._FLAKY_RESULTS.append((
+                        fpath,
+                        f"--- Pooled batch failed (rc={batch_rc}); isolated solo retry PASSED ---\n{batch_output[-2500:]}\n",
+                    ))
             results.append(FileOutcome(fpath, 0, solo_out, solo_summary, solo_wall))
         else:
             results.append(FileOutcome(fpath, solo_rc, solo_out, solo_summary, solo_wall))

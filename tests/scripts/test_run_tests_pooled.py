@@ -170,7 +170,14 @@ def test_real_conftest_hook_shuffles_items_when_wal_is_usable(monkeypatch):
     assert after != before
 
 
-def test_killed_batch_is_never_retried_and_worker_exception_fails_all_files(tmp_path, monkeypatch):
+def test_watchdog_killed_batch_retries_each_file_solo(tmp_path, monkeypatch):
+    """A batch that runs out of wall clock is retried file by file, not failed wholesale.
+
+    The batch shares one deadline across up to --batch-size unrelated files, so one slow or
+    wedged file used to mark all of them crashed (CI: 10 files at 602s, 12 at 618s, one batch
+    each). The solo retry pays the wedged file's own timeout and lets the rest report.
+    """
+    import threading
     from types import SimpleNamespace
     from scripts import run_tests_pooled as rp
 
@@ -186,15 +193,51 @@ def test_killed_batch_is_never_retried_and_worker_exception_fails_all_files(tmp_
         _effective_file_timeout=lambda *_a: 60.0,
         _parse_pytest_summary=lambda _out: {},
         _run_one_file=lambda p, *_a: solo_calls.append(p) or (p, 0, "", {"passed": 1}, 0.1),
+        _BATCH_OVERRUN_RECOVERIES=[],
+        _FLAKY_RESULTS=[],
+        _flaky_lock=threading.Lock(),
+    )
+    args = SimpleNamespace(batch_size=10, shuffle=None, strict_pooled=False, jobs=1, file_timeout=60, file_retries=1)
+
+    monkeypatch.setattr(rp, "_run_one_batch", lambda *_a: (
+        [f1, f2], 124, "(pooled batch 600s exceeded; process tree SIGKILL'd)", {}, 600.0))
+    recorded: list[tuple[Path, int, dict[str, int]]] = []
+    rp.execute_pooled_work(fake_runner, [f1, f2], args, [], tmp_path, lambda p, rc, _o, s, _w: recorded.append((p, rc, s)))
+
+    assert solo_calls == [f1, f2]
+    assert [(p, rc) for p, rc, _s in recorded] == [(f1, 0), (f2, 0)]
+    assert fake_runner._BATCH_OVERRUN_RECOVERIES == [f1, f2]
+    assert fake_runner._FLAKY_RESULTS == []
+
+
+def test_signal_killed_batch_is_never_retried_and_worker_exception_fails_all_files(tmp_path, monkeypatch):
+    """A real interpreter death (signal) still fails every file in the batch, unretried."""
+    from types import SimpleNamespace
+    from scripts import run_tests_pooled as rp
+
+    f1 = tmp_path / "tests" / "a" / "test_one.py"
+    f2 = tmp_path / "tests" / "a" / "test_two.py"
+    f1.parent.mkdir(parents=True)
+    f1.write_text("def test_1(): pass\n", encoding="utf-8")
+    f2.write_text("def test_2(): pass\n", encoding="utf-8")
+
+    solo_calls: list[Path] = []
+    fake_runner = SimpleNamespace(
+        _load_durations=lambda _root: {},
+        _effective_file_timeout=lambda *_a: 60.0,
+        _parse_pytest_summary=lambda _out: {},
+        _run_one_file=lambda p, *_a: solo_calls.append(p) or (p, 0, "", {"passed": 1}, 0.1),
+        _BATCH_OVERRUN_RECOVERIES=[],
+        _FLAKY_RESULTS=[],
     )
     args = SimpleNamespace(batch_size=10, shuffle=None, strict_pooled=False, jobs=1, file_timeout=60, file_retries=2)
 
-    # 1. Timeout/signal kill (rc=124) must NOT trigger solo retries.
-    monkeypatch.setattr(rp, "_run_one_batch", lambda *_a: ([f1, f2], 124, "timed out", {}, 1.0))
+    # 1. Signal kill (rc=-9, the interpreter died) must NOT trigger solo retries.
+    monkeypatch.setattr(rp, "_run_one_batch", lambda *_a: ([f1, f2], -9, "killed", {}, 1.0))
     recorded: list[tuple[Path, int, dict[str, int]]] = []
     rp.execute_pooled_work(fake_runner, [f1, f2], args, [], tmp_path, lambda p, rc, _o, s, _w: recorded.append((p, rc, s)))
     assert solo_calls == []
-    assert [(p, rc, s.get("crashed")) for p, rc, s in recorded] == [(f1, 124, 1), (f2, 124, 1)]
+    assert [(p, rc, s.get("crashed")) for p, rc, s in recorded] == [(f1, -9, 1), (f2, -9, 1)]
 
     # 2. Unexpected worker exception (e.g. mkdtemp/Popen OSError) fails every file in batch.
     def _boom(*_a):
@@ -221,3 +264,69 @@ def test_killed_batch_is_never_retried_and_worker_exception_fails_all_files(tmp_
     passed_rows, failed_files = rp._split_batch_outcomes(fake_runner, [f1, f2], 1, "session teardown error", clean_report, 0.3, tmp_path)
     assert passed_rows == []
     assert failed_files == [f1, f2]
+
+
+def test_lone_file_watchdog_timeout_is_retried_and_labelled_a_timeout(tmp_path, monkeypatch):
+    """A single-file batch killed by the watchdog is retried too, and never called a crash.
+
+    The hang a watchdog catches is often the batch's own history rather than the test, so the
+    solo attempt - not the batch kill - decides whether the file is really wedged. When the
+    retry is spent and the file is still killed, the report must not call it a native fault.
+    """
+    import threading
+    from types import SimpleNamespace
+    from scripts import run_tests_pooled as rp
+    from scripts.run_tests_parallel import _failure_cause
+
+    f1 = tmp_path / "tests" / "a" / "test_wedged.py"
+    f1.parent.mkdir(parents=True)
+    f1.write_text("def test_1(): pass\n", encoding="utf-8")
+
+    solo_calls: list[Path] = []
+    fake_runner = SimpleNamespace(
+        _load_durations=lambda _root: {},
+        _effective_file_timeout=lambda *_a: 60.0,
+        _parse_pytest_summary=lambda _out: {},
+        _run_one_file=lambda p, *_a: solo_calls.append(p) or (p, 124, "(60s exceeded)", {"crashed": 1}, 60.0),
+        _BATCH_OVERRUN_RECOVERIES=[],
+        _FLAKY_RESULTS=[],
+        _flaky_lock=threading.Lock(),
+    )
+    args = SimpleNamespace(batch_size=10, shuffle=None, strict_pooled=False, jobs=1, file_timeout=60, file_retries=1)
+
+    monkeypatch.setattr(rp, "_run_one_batch", lambda *_a: (
+        [f1], 124, "(pooled batch 657s exceeded; process tree SIGKILL'd)", {}, 657.0))
+    recorded: list[tuple[Path, int, dict[str, int]]] = []
+    rp.execute_pooled_work(fake_runner, [f1], args, [], tmp_path, lambda p, rc, _o, s, _w: recorded.append((p, rc, s)))
+
+    assert solo_calls == [f1]
+    assert [(p, rc) for p, rc, _s in recorded] == [(f1, 124)]
+
+
+def test_watchdog_kill_without_retries_is_labelled_a_timeout_not_a_crash(tmp_path, monkeypatch):
+    """With retries off, a watchdog kill still must not read as an interpreter crash."""
+    from types import SimpleNamespace
+    from scripts import run_tests_pooled as rp
+    from scripts.run_tests_parallel import _failure_cause
+
+    f1 = tmp_path / "tests" / "a" / "test_slow.py"
+    f1.parent.mkdir(parents=True)
+    f1.write_text("def test_1(): pass\n", encoding="utf-8")
+
+    fake_runner = SimpleNamespace(
+        _load_durations=lambda _root: {},
+        _effective_file_timeout=lambda *_a: 60.0,
+        _parse_pytest_summary=lambda _out: {},
+        _run_one_file=lambda p, *_a: (p, 0, "", {"passed": 1}, 0.1),
+        _BATCH_OVERRUN_RECOVERIES=[],
+        _FLAKY_RESULTS=[],
+    )
+    args = SimpleNamespace(batch_size=10, shuffle=None, strict_pooled=False, jobs=1, file_timeout=60, file_retries=0)
+
+    monkeypatch.setattr(rp, "_run_one_batch", lambda *_a: (
+        [f1], 124, "(pooled batch 657s exceeded; process tree SIGKILL'd)", {}, 657.0))
+    recorded: list[tuple[Path, int, dict[str, int]]] = []
+    rp.execute_pooled_work(fake_runner, [f1], args, [], tmp_path, lambda p, rc, _o, s, _w: recorded.append((p, rc, s)))
+
+    assert recorded[0][2].get("watchdog") == 1
+    assert _failure_cause(recorded[0][2]) == "timeout"
