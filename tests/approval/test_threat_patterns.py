@@ -277,6 +277,7 @@ class TestInvisibleUnicode:
 
 
 class TestReDoSHardening:
+    @pytest.mark.timing
     def test_long_near_miss_runtime_is_bounded(self):
         # Exercises formerly ambiguous filler patterns such as
         # ``ignore\s+(?:\w+\s+)*...`` on a long near-miss.

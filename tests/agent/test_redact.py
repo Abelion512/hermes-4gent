@@ -1876,6 +1876,7 @@ class TestPasswordOnlyConnStrings:
     def test_hosts_ports_and_lookalikes_are_untouched(self, text):
         assert redact_sensitive_text(text, force=True) == text
 
+    @pytest.mark.timing
     def test_repeated_scheme_prefixes_scan_in_linear_time(self):
         import time
         for unit in ("redis://:", "redis://u:"):

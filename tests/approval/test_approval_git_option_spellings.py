@@ -64,6 +64,7 @@ def test_a_push_argument_ending_in_git_does_not_hide_a_later_force_flag():
         assert detect_dangerous_command(command)[0], command
 
 
+@pytest.mark.timing
 def test_options_ending_in_git_are_read_in_linear_time():
     """Each inner `git` word starts its own search; every search must stop within a few words."""
     units = ["-C a/git ", "-c git ", f"--git-dir={REPO}/.git ", "--opt a/.git -q ", "-C a/git -c a -c a "]

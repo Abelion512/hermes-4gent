@@ -196,6 +196,7 @@ def test_malformed_quoted_executable_payloads_fail_closed(command):
     assert description == "command parser limit or malformed executable payload"
 
 
+@pytest.mark.timing
 def test_max_accepted_separator_free_input_is_fast():
     from approval.detection.patterns import _MAX_SEPARATOR_FREE_COMMAND_CHARS
 

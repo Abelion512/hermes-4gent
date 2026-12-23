@@ -149,6 +149,7 @@ def _elapsed(fn, command):
     return time.perf_counter() - start
 
 
+@pytest.mark.timing
 def test_long_benign_heredoc_write_is_linear():
     body = "\n".join(f"line {i}: it's a plain sentence with words" for i in range(300))
     command = f"cat > notes.md <<'EOF'\n{body}\nEOF"
