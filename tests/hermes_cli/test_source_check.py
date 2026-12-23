@@ -915,3 +915,22 @@ def test_a_release_whose_ledger_is_only_in_the_backend_schema_does_not_predate_t
         200, "SCHEMA_SQL = 'CREATE TABLE IF NOT EXISTS session_admissions (seq INTEGER)'\n")
 
     assert source_check._github_predates_runtime("fixture/fork", sha, home / "runtime.json") is False
+
+
+def test_status_reports_the_repository_the_install_checks_out(installation):
+    """The dialog's "see all changes" link follows the checkout's origin, not the upstream constant."""
+    from hermes_cli.source_check import check_for_updates
+
+    root, _linked, home, _base, _head, _responses, _requests, _git = installation
+    status = check_for_updates(install_root=root, home=home, force=True)
+    assert status["repository"] == "fixture/fork", status
+
+
+def test_status_falls_back_to_the_official_repository_when_the_origin_is_not_github(installation):
+    """An origin that is not a GitHub repository names no source: the official repository stands in."""
+    from hermes_cli.source_check import OFFICIAL_REPOSITORY, check_for_updates
+
+    root, _linked, home, _base, _head, _responses, _requests, git = installation
+    git("remote", "set-url", "origin", str(home / "no-such-remote"))
+    status = check_for_updates(install_root=root, home=home, force=True)
+    assert status["repository"] == OFFICIAL_REPOSITORY, status

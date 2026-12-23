@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { extractReleaseHighlights, latestMergedPrTitles, updateNotesSource } from './update-notes'
+import { extractReleaseHighlights, latestMergedPrTitles, updateNotesSource, updateNotesUrl } from './update-notes'
 
 describe('update notes', () => {
   it('summarizes a release as its highlight headlines, and falls back to the first bullet list', () => {
@@ -36,6 +36,24 @@ describe('update notes', () => {
     ).toEqual(['Spoofed headers reset limits'])
     // The dialog clamps the display; the item keeps its whole text for hover.
     expect(extractReleaseHighlights(`## Highlights\n- **${'word '.repeat(60).trim()}**`)[0]).toHaveLength(299)
+  })
+
+  it('links to the update source repository, falling back to the official one', () => {
+    expect(updateNotesUrl({ kind: 'prs' }, { repository: 'Abelion512/hermes-4gent' })).toBe(
+      'https://github.com/Abelion512/hermes-4gent/commits/main'
+    )
+    expect(
+      updateNotesUrl(
+        { kind: 'prs' },
+        { repository: 'Abelion512/hermes-4gent', currentSha: 'aaaaaaa1', targetSha: 'bbbbbbb1' }
+      )
+    ).toBe('https://github.com/Abelion512/hermes-4gent/compare/aaaaaaa1...bbbbbbb1')
+    // An unreadable origin leaves the backend without a repository: the official link stands.
+    expect(updateNotesUrl({ kind: 'prs' }, {})).toBe('https://github.com/NousResearch/hermes-agent/commits/main')
+    // Release notes and their page stay the official ones, whatever the install tracks.
+    expect(updateNotesUrl({ kind: 'release', tag: 'v0.22.0' }, { repository: 'Abelion512/hermes-4gent' })).toBe(
+      'https://github.com/NousResearch/hermes-agent/releases/tag/v0.22.0'
+    )
   })
 
   it('lists the newest merged PRs, pinned to the update when its commit list is complete', () => {

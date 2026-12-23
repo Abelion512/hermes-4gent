@@ -702,7 +702,8 @@ def check_for_updates(*, install_root: Path | None = None, home: Path | None = N
     desktop_config = _read_json(branch_config_path) if branch_config_path else None
     configured_branch = _configured_branch(desktop_config)
     selected_branch = branch or configured_branch or _checked_out_branch(co.current_branch, "main")
-    result.update(supported=True, currentSha=co.head, currentBranch=co.current_branch, dirty=co.dirty)
+    result.update(supported=True, currentSha=co.head, currentBranch=co.current_branch, dirty=co.dirty,
+                  repository=co.repository or OFFICIAL_REPOSITORY)
     if channel != "main":
         result["channel"] = channel
     else:
