@@ -29,7 +29,9 @@ class ApiEndpoint:
 class Completions(Protocol):
     """``client.chat.completions`` of a process client. ``create(stream=True)`` returns an iterator of chunks."""
 
-    def create(self, **kwargs: object) -> object: ...
+    def create(self, **kwargs: object) -> object:
+        """Send one chat completion request."""
+        ...
 
 
 class AsyncCompletions(Completions, Protocol):
@@ -42,7 +44,9 @@ class AsyncCompletions(Completions, Protocol):
     refused, since a live client cannot cross the plugin host.
     """
 
-    async def acreate(self, **kwargs: object) -> object: ...
+    async def acreate(self, **kwargs: object) -> object:
+        """Send one chat completion request without blocking the event loop."""
+        ...
 
 
 class Chat(Protocol):
@@ -51,13 +55,21 @@ class Chat(Protocol):
 
 
 class ProcessClient(Protocol):
-    @property
-    def chat(self) -> Chat: ...
+    """The client an `ExternalProcess` factory returns."""
 
-    def close(self) -> None: ...
+    @property
+    def chat(self) -> Chat:
+        """The object that holds `completions`."""
+        ...
+
+    def close(self) -> None:
+        """Release the client's process and connections."""
+        ...
 
 
 class ClientOptions(TypedDict, total=False):
+    """Keyword arguments Hermes can pass to a client factory."""
+
     api_key: str | None
     base_url: str | None
     default_headers: dict[str, str] | None
@@ -73,7 +85,11 @@ EnvBuilder = Callable[[tuple[str, ...]], dict[str, str]]
 
 
 class ClientFactory(Protocol):
-    def __call__(self, **kwargs: Unpack[ClientOptions]) -> ProcessClient: ...
+    """Builds a `ProcessClient` for an `ExternalProcess`."""
+
+    def __call__(self, **kwargs: Unpack[ClientOptions]) -> ProcessClient:
+        """Build a client. Hermes supplies only the options that apply."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -330,6 +346,7 @@ def cost_result(cost: "UsageCost") -> "CostResult":
     from decimal import Decimal
 
     from agent.usage_pricing import CostResult
+    from hermes_sdk.models import CostBreakdown
 
     if not isinstance(cost, Mapping):
         raise TypeError(f"Expected UsageCost, got {type(cost).__name__}")
@@ -341,10 +358,17 @@ def cost_result(cost: "UsageCost") -> "CostResult":
     if amount is not None and (amount < 0 or not Decimal(str(amount)).is_finite()):
         return CostResult(amount_usd=None, status="unknown", source="none", label="n/a")
     priced = amount is not None and status in ("actual", "estimated")
+    breakdown = cost.get("breakdown") or {}
+    if unknown := set(breakdown) - CostBreakdown.__annotations__.keys():
+        raise ValueError(f"Unknown cost breakdown: {sorted(map(str, unknown))}")
+    if any(isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value < math.inf
+           for value in breakdown.values()):
+        raise TypeError("UsageCost breakdown amounts must be finite numbers of dollars")
     return CostResult(
         amount_usd=None if amount is None else Decimal(str(amount)), status=status,
         source="provider_cost_api" if priced else "none", label=str(cost["label"]),
         notes=tuple(str(note) for note in cost.get("notes", ())),
+        breakdown=tuple((kind, Decimal(str(value))) for kind, value in breakdown.items()),
     )
 
 

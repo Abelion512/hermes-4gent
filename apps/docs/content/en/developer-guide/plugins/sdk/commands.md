@@ -13,9 +13,10 @@ Part of the [Python plugin SDK reference](./index.md).
 
 ## CliArgument [#cli-argument]
 
-One declared positional or long option.
+One declared positional, long option or one-letter option.
 
-A flag is `False` unless supplied. A `negatable` flag also accepts
+`--long-name` and `-y` are options; any other name is a positional. The handler reads the
+value under the name without its dashes. Hermes reads `-h`, `-p`, `-c` and `-r` itself. A flag is `False` unless supplied. A `negatable` flag also accepts
 `--no-<name>` and is `None` unless supplied. `kind` converts each value.
 `choices` and `default` use converted values. `optional` applies only to a
 positional. `repeat` collects every option occurrence into a tuple.
@@ -39,6 +40,22 @@ CliArgument(
 ```
 
 See [`CliValue`](./commands.md#cli-value).
+
+### CliArgument.is_option [#cli-argument-is-option]
+
+Whether the name declares an option rather than a positional.
+
+```python
+CliArgument.is_option: bool
+```
+
+### CliArgument.dest [#cli-argument-dest]
+
+The key the handler reads this value under.
+
+```python
+CliArgument.dest: str
+```
 
 ## CliContext [#cli-context]
 
@@ -99,13 +116,19 @@ class CliUI: ...
 
 ### CliUI.choose [#cli-ui-choose]
 
+Pick one choice and return its value. `None` when canceled or when there are no choices.
+
+`description` stays on screen above the list. `searchable` lets `/` filter it.
+
 ```python
-CliUI.choose(title: str, choices: Sequence[Choice], *, selected: str = '') -> str | None
+CliUI.choose(title: str, choices: Sequence[Choice], *, selected: str = '', description: str = '', searchable: bool = False) -> str | None
 ```
 
 See [`Choice`](./services.md#choice).
 
 ### CliUI.checklist [#cli-ui-checklist]
+
+Pick any number of choices and return their values. `None` when canceled.
 
 ```python
 CliUI.checklist(title: str, choices: Sequence[Choice], *, selected: Sequence[str] = ()) -> tuple[str, ...] | None
@@ -115,11 +138,15 @@ See [`Choice`](./services.md#choice).
 
 ### CliUI.ask [#cli-ui-ask]
 
+Prompt for text. `secret=True` hides the input.
+
 ```python
 CliUI.ask(prompt: str, *, default: str = '', secret: bool = False) -> str | None
 ```
 
 ### CliUI.confirm [#cli-ui-confirm]
+
+Ask a yes or no question.
 
 ```python
 CliUI.confirm(prompt: str, *, default: bool = False) -> bool
@@ -129,8 +156,11 @@ CliUI.confirm(prompt: str, *, default: bool = False) -> bool
 
 Pick one model from the supplied identifiers.
 
+With `provider`, the provider ID that serves them, the list shows Hermes' prices and an
+expensive choice asks for confirmation.
+
 ```python
-CliUI.prompt_model(models: Sequence[str], *, current: str = '', title: str = 'Select model:') -> str | None
+CliUI.prompt_model(models: Sequence[str], *, current: str = '', title: str = 'Select model:', provider: str | None = None) -> str | None
 ```
 
 ## CommandContext [#command-context]
@@ -150,6 +180,8 @@ class CommandContext:
 
 ### CommandContext.services [#command-context-services]
 
+The serving profile's services. Raises `RuntimeError` when none are bound.
+
 ```python
 CommandContext.services: Services
 ```
@@ -157,6 +189,8 @@ CommandContext.services: Services
 See [`Services`](./services.md#services).
 
 ### CommandContext.session [#command-context-session]
+
+The chat behind this call. Raises `RuntimeError` when there is none.
 
 ```python
 CommandContext.session: SessionService
@@ -178,6 +212,8 @@ CommandContext.ask_choice(title: str, choices: Sequence[Choice]) -> str | None
 See [`Choice`](./services.md#choice).
 
 ## CliValue [#cli-value]
+
+A parsed CLI value: a scalar, a tuple for a repeated option, or `None` when omitted.
 
 `from hermes_sdk.commands import CliValue`
 

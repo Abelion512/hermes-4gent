@@ -65,10 +65,6 @@ class Wrapper:
     callback: Callable[..., object]
 
 
-def _cli_dest(arg: CliArgument) -> str:
-    return arg.name.removeprefix("--").replace("-", "_")
-
-
 def _cli_options(arg: CliArgument) -> set[str]:
     """Every name argparse accepts for *arg*, including a negatable flag's ``--no-<name>``."""
     return {arg.name, f"--no-{arg.name.removeprefix('--')}"} if arg.negatable else {arg.name}
@@ -90,16 +86,26 @@ def _check_cli_tree(items: tuple[Extension, ...]) -> None:
         children = [other for other in commands if other.name.startswith(command.name + " ")]
         if not children:
             continue
-        if any(not arg.name.startswith("--") for arg in command.arguments):
+        if any(not arg.is_option for arg in command.arguments):
             raise ValueError(f"{command.name}: a command with subcommands cannot take positional arguments")
-        parent_dests = {_cli_dest(arg) for arg in command.arguments}
+        parent_dests = {arg.dest for arg in command.arguments}
         parent_options = {option for arg in command.arguments for option in _cli_options(arg)}
         for child in children:
             for arg in child.arguments:
-                if _cli_dest(arg) in parent_dests or _cli_options(arg) & parent_options:
+                if arg.dest in parent_dests or _cli_options(arg) & parent_options:
                     raise ValueError(
                         f"{child.name}: {arg.name} repeats an argument of a parent command ({command.name})"
                     )
+
+
+def _platform_names(names: Sequence[str] | None) -> tuple[str, ...]:
+    if names is None:
+        return ()
+    # A one-shot iterator would be spent by the check and leave the tool unrestricted.
+    if (not isinstance(names, Sequence) or isinstance(names, (str, bytes))
+            or not all(isinstance(name, str) and name.strip() for name in names)):
+        raise TypeError("default_platforms must be a sequence of platform names")
+    return tuple(name.strip().lower() for name in names)
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,10 +198,12 @@ class Plugin:
 
     @property
     def providers(self) -> tuple["Provider", ...]:
+        """Provider instances in registration order."""
         return tuple(self._providers.values())
 
     @property
     def provider_factories(self) -> tuple[ProviderFactory, ...]:
+        """Provider factories in registration order."""
         return tuple(self._factories)
 
     def model_provider(self, factory: ModelFactory) -> None:
@@ -205,6 +213,7 @@ class Plugin:
 
     @property
     def model_factories(self) -> tuple[ModelFactory, ...]:
+        """Model provider factories in registration order."""
         return tuple(self._models)
 
     def speech(self, factory: SpeechFactory) -> None:
@@ -214,6 +223,7 @@ class Plugin:
 
     @property
     def speech_factories(self) -> tuple[SpeechFactory, ...]:
+        """Speech provider factories in registration order."""
         return tuple(self._speech)
 
     def memory(self, factory: Callable[[], "MemoryProvider"]) -> None:
@@ -225,10 +235,12 @@ class Plugin:
 
     @property
     def memory_factory(self) -> Callable[[], "MemoryProvider"] | None:
+        """The declared memory provider factory, if any."""
         return self._memory
 
     @property
     def extensions(self) -> tuple[Extension, ...]:
+        """Commands, skills, RPC methods, auxiliary tasks, locale directories and idle tasks in registration order."""
         return tuple(self._extensions.values())
 
     def _add(self, item: Extension) -> None:
@@ -297,7 +309,7 @@ class Plugin:
                 raise TypeError(
                     "CLI commands must return a string or None synchronously"
                 )
-            if len({_cli_dest(a) for a in arguments}) != len(arguments):
+            if len({a.dest for a in arguments}) != len(arguments):
                 raise ValueError("Duplicate CLI arguments")
             self._add(
                 CliCommand(
@@ -481,7 +493,10 @@ class Plugin:
     def system_prompt_section(
         self, id: str, content: surface.PromptContent, *, max_chars: int = 4_000
     ) -> None:
-        """Add text or a renderer receiving a PromptSession. Oversize sections are skipped."""
+        """Add text or a renderer receiving a PromptSession. Oversize sections are skipped.
+
+        A renderer that declares a `services` parameter also receives this activation's Services.
+        """
         if not isinstance(content, str) and (
             not callable(content) or iscoroutinefunction(content)
         ):
@@ -520,14 +535,17 @@ class Plugin:
 
     @property
     def initializer(self) -> Setup | None:
+        """The declared setup callback, if any."""
         return self._setup
 
     @property
     def tools(self) -> tuple[Tool, ...]:
+        """Tool declarations in registration order."""
         return tuple(self._tools.values())
 
     @property
     def subscriptions(self) -> tuple[Subscription, ...]:
+        """Hook subscriptions in registration order."""
         return tuple(self._subscriptions)
 
     @overload
@@ -540,6 +558,7 @@ class Plugin:
         summary: str = "",
         emoji: str = "",
         requires_env: tuple[str, ...] = (),
+        default_platforms: Sequence[str] | None = None,
     ) -> _F: ...
 
     @overload
@@ -551,6 +570,7 @@ class Plugin:
         summary: str = "",
         emoji: str = "",
         requires_env: tuple[str, ...] = (),
+        default_platforms: Sequence[str] | None = None,
     ) -> Callable[[_F], _F]: ...
 
     def tool(
@@ -562,10 +582,15 @@ class Plugin:
         summary: str = "",
         emoji: str = "",
         requires_env: tuple[str, ...] = (),
+        default_platforms: Sequence[str] | None = None,
     ) -> Callable[..., object]:
         """Declare a tool. The toolset defaults to the plugin ID. Keep an existing toolset
         name to preserve user selections. The display icon and environment names describe
         the tool; only `available` controls listing. Hermes supplies the first `ToolCall`.
+
+        `default_platforms` names the platforms where the tool starts enabled until the user saves
+        a choice in `hermes tools`. A toolset is limited this way only when each of its tools
+        names platforms; without it the tool starts enabled everywhere.
         """
         check = availability_check(available) if available is not None else None
         if toolset is not None and (
@@ -580,9 +605,11 @@ class Plugin:
             isinstance(name, str) and name.strip() for name in requires_env
         ):
             raise TypeError("requires_env must be a tuple of environment names")
+        platforms = _platform_names(default_platforms)
 
         def declare(callback: Callable[..., object]) -> Callable[..., object]:
-            tool = declare_tool(callback, check, toolset, emoji, requires_env, summary=summary.strip())
+            tool = declare_tool(callback, check, toolset, emoji, requires_env, summary=summary.strip(),
+                                default_platforms=platforms)
             if tool.name in self._tools:
                 raise ValueError(f"Duplicate tool: {tool.name}")
             self._tools[tool.name] = tool

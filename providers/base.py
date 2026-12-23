@@ -404,6 +404,7 @@ class ProviderProfile:
     # String-only hooks must not coerce a command-backed key or fall back to
     # another login. Only hooks accepting the callable itself may opt in.
     supports_callable_usage_key: ClassVar[bool] = False
+    """Whether `fetch_account_usage` accepts a callable API key."""
 
     def fetch_account_usage(
         self, *, base_url: str | None = None, api_key: str | None = None
@@ -420,8 +421,8 @@ class ProviderProfile:
     def account_usage_policy(self) -> Mapping[str, Any] | None:
         """How surfaces fetch and display this provider's account usage (see :class:`AccountUsagePolicy`).
 
-        None (the default) keeps the built-in behavior: background cache refresh, a chip only when
-        nearly spent. Return a plain ``dict``; unknown keys and bad values are ignored.
+        None (the default) keeps the built-in behavior: background cache refresh and a chip in
+        the model picker. Return a plain ``dict``; unknown keys and bad values are ignored.
         """
         return None
 

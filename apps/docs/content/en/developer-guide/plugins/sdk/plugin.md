@@ -35,6 +35,8 @@ class HookContext:
 
 ### HookContext.services [#hook-context-services]
 
+The serving profile's services. Raises `RuntimeError` when none are bound.
+
 ```python
 HookContext.services: Services
 ```
@@ -42,6 +44,8 @@ HookContext.services: Services
 See [`Services`](./services.md#services).
 
 ### HookContext.session [#hook-context-session]
+
+The chat behind this call. Raises `RuntimeError` when there is none.
 
 ```python
 HookContext.session: SessionService
@@ -80,11 +84,15 @@ Plugin.provider(instance: Provider | ProviderFactory) -> None
 
 ### Plugin.providers [#plugin-providers]
 
+Provider instances in registration order.
+
 ```python
 Plugin.providers: tuple[Provider, ...]
 ```
 
 ### Plugin.provider_factories [#plugin-provider-factories]
+
+Provider factories in registration order.
 
 ```python
 Plugin.provider_factories: tuple[ProviderFactory, ...]
@@ -100,6 +108,8 @@ Plugin.model_provider(factory: ModelFactory) -> None
 
 ### Plugin.model_factories [#plugin-model-factories]
 
+Model provider factories in registration order.
+
 ```python
 Plugin.model_factories: tuple[ModelFactory, ...]
 ```
@@ -113,6 +123,8 @@ Plugin.speech(factory: SpeechFactory) -> None
 ```
 
 ### Plugin.speech_factories [#plugin-speech-factories]
+
+Speech provider factories in registration order.
 
 ```python
 Plugin.speech_factories: tuple[SpeechFactory, ...]
@@ -130,6 +142,8 @@ See [`MemoryProvider`](./providers.md#memory-provider).
 
 ### Plugin.memory_factory [#plugin-memory-factory]
 
+The declared memory provider factory, if any.
+
 ```python
 Plugin.memory_factory: Callable[[], MemoryProvider] | None
 ```
@@ -137,6 +151,8 @@ Plugin.memory_factory: Callable[[], MemoryProvider] | None
 See [`MemoryProvider`](./providers.md#memory-provider).
 
 ### Plugin.extensions [#plugin-extensions]
+
+Commands, skills, RPC methods, auxiliary tasks, locale directories and idle tasks in registration order.
 
 ```python
 Plugin.extensions: tuple[Extension, ...]
@@ -310,6 +326,8 @@ See [`Presenter`](./surface.md#presenter).
 
 Add text or a renderer receiving a PromptSession. Oversize sections are skipped.
 
+A renderer that declares a `services` parameter also receives this activation's Services.
+
 ```python
 Plugin.system_prompt_section(id: str, content: surface.PromptContent, *, max_chars: int = 4000) -> None
 ```
@@ -344,17 +362,23 @@ Plugin.setup(fn: _Setup) -> _Setup
 
 ### Plugin.initializer [#plugin-initializer]
 
+The declared setup callback, if any.
+
 ```python
 Plugin.initializer: Setup | None
 ```
 
 ### Plugin.tools [#plugin-tools]
 
+Tool declarations in registration order.
+
 ```python
 Plugin.tools: tuple[Tool, ...]
 ```
 
 ### Plugin.subscriptions [#plugin-subscriptions]
+
+Hook subscriptions in registration order.
 
 ```python
 Plugin.subscriptions: tuple[Subscription, ...]
@@ -366,9 +390,13 @@ Declare a tool. The toolset defaults to the plugin ID. Keep an existing toolset
 name to preserve user selections. The display icon and environment names describe
 the tool; only `available` controls listing. Hermes supplies the first `ToolCall`.
 
+`default_platforms` names the platforms where the tool starts enabled until the user saves
+a choice in `hermes tools`. A toolset is limited this way only when each of its tools
+names platforms; without it the tool starts enabled everywhere.
+
 ```python
-Plugin.tool(fn: _F, *, available: Callable[[], bool] | Callable[[Services], bool] | None = None, toolset: str | None = None, summary: str = '', emoji: str = '', requires_env: tuple[str, ...] = ()) -> _F
-Plugin.tool(*, available: Callable[[], bool] | Callable[[Services], bool] | None = None, toolset: str | None = None, summary: str = '', emoji: str = '', requires_env: tuple[str, ...] = ()) -> Callable[[_F], _F]
+Plugin.tool(fn: _F, *, available: Callable[[], bool] | Callable[[Services], bool] | None = None, toolset: str | None = None, summary: str = '', emoji: str = '', requires_env: tuple[str, ...] = (), default_platforms: Sequence[str] | None = None) -> _F
+Plugin.tool(*, available: Callable[[], bool] | Callable[[Services], bool] | None = None, toolset: str | None = None, summary: str = '', emoji: str = '', requires_env: tuple[str, ...] = (), default_platforms: Sequence[str] | None = None) -> Callable[[_F], _F]
 ```
 
 See [`Services`](./services.md#services).
@@ -423,6 +451,8 @@ Plugin.declarations() -> dict[str, list[str]]
 The calling chat and its optional task. A task can change within one chat.
 
 Outside a chat the session ID is empty. Without a task, `task_id` is `None`.
+`conversation_id` stays the same when compression moves a chat to a new session ID.
+`user_task` is the user's request the agent is working on. Each is `None` when the caller gave none.
 
 `from hermes_sdk import ToolCall`
 
@@ -431,9 +461,13 @@ Outside a chat the session ID is empty. Without a task, `task_id` is `None`.
 class ToolCall:
     session_id: str
     task_id: str | None = None
+    conversation_id: str | None = field(default=None, kw_only=True)
+    user_task: str | None = field(default=None, kw_only=True)
 ```
 
 ### ToolCall.services [#tool-call-services]
+
+The serving profile's services. Raises `RuntimeError` when none are bound.
 
 ```python
 ToolCall.services: Services
@@ -442,6 +476,8 @@ ToolCall.services: Services
 See [`Services`](./services.md#services).
 
 ### ToolCall.session [#tool-call-session]
+
+The chat behind this call. Raises `RuntimeError` when there is none.
 
 ```python
 ToolCall.session: SessionService
@@ -496,14 +532,19 @@ _Event = TypeVar('_Event')
 _Answer = TypeVar('_Answer')
 Handler = Callable[[HookContext, _Event], _Answer]
 RpcHandler = Callable[[RpcContext, Mapping[str, object]], object]
+_SHORT_OPTION = re.compile('-[A-Za-z]')
+_HOST_SHORT_OPTIONS = frozenset({'-h', '-p', '-c', '-r'})
 CliScalar = str | int | float | bool
 CliValue = CliScalar | tuple[CliScalar, ...] | None
 SlashHandler = Callable[[CommandContext, str], str | None | Awaitable[str | None]]
 CliHandler = Callable[[CliContext, Mapping[str, CliValue]], str | CliResult | None]
 IdleHandler = Callable[[Services, 'IdleTaskRun'], str | None]
 Extension = SlashCommand | CliCommand | Skill | AuxiliaryTask | Rpc | LocaleDir | IdleTask
-_GATEWAY_ADAPTER_EXPORTS = frozenset({'ApprovalCard', 'Attachment', 'ButtonPress', 'ChatInfo', 'ClarifyCard', 'Dispatch', 'Inbound', 'Media', 'Outbound', 'PlatformAdapter', 'Receipt', 'ReportFailure', 'RouteRequest', 'RouteResponse', 'VoiceTransport'})
+_GATEWAY_ADAPTER_EXPORTS = frozenset({'ApprovalCard', 'Attachment', 'Authorized', 'ButtonPress', 'ChatInfo', 'ClarifyCard', 'Dispatch', 'EditTransport', 'HomeChat', 'Inbound', 'Media', 'Outbound', 'PlatformAdapter', 'PlatformSettings', 'ProcessingTransport', 'Receipt', 'ReportFailure', 'ReportStatus', 'RouteRequest', 'RouteResponse', 'TypingTransport', 'VoiceTransport'})
 _PLUGIN_ADAPTER_EXPORTS = frozenset({'PluginAdapter', 'CardAdapter'})
+_ENV_NAME = re.compile('[A-Z][A-Z0-9_]*')
+_ENV_FIELDS = ('home_channel_env', 'allowed_users_env', 'allow_all_env', 'allow_bots_env', 'group_allowed_chats_env', 'dm_policy_env', 'group_policy_env')
+_CALLBACK_FIELDS = ('available', 'create', 'configured', 'seed', 'credential', 'standalone_send', 'parse_target', 'setup')
 ButtonHandler = Callable[[Services, 'ButtonPress'], str | None | Awaitable[str | None]]
 RouteHandler = Callable[[Services, 'RouteRequest'], 'RouteResponse | Awaitable[RouteResponse]']
 HttpMethod = Literal['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
@@ -511,4 +552,5 @@ _PREFIX = re.compile('[a-z][a-z0-9-]{3,15}')
 _PATH = re.compile('(?:/[A-Za-z0-9._~-]+|/\\{[a-z_][a-z0-9_]*\\})+')
 _TELEGRAM_DATA_BYTES = 64
 Provider = BrowserProvider | BrowserPageBackend | ModelProvider | ImageGenProvider | TTSProvider | TerminalEnvironmentProvider | TranscriptionProvider | VideoGenProvider | ProviderProfile | ContextEngine | ContextReferenceProvider | DelegationProvider | WebSearchProvider | SecretSource | ComputerUseProvider
+_remote_interrupt: Callable[[], bool] | None = None
 ```
