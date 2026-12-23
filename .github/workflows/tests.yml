@@ -119,13 +119,23 @@ jobs:
         # No --files: the runner discovers the suite itself. The discovered
         # set is identical to the list the removed matrix job used to pass in.
         # `test-shards` deselects the wall-clock-budget tests: they run in the
-        # single-worker `timing` job below, where 24 workers cannot dilate them.
+        # single-worker `timing` job below, where the slice lanes cannot dilate them.
         run: just test-shards
         env:
           HERMES_TEST_SLICE: ${{ matrix.slice }}/6
           HERMES_TEST_FORKSERVER: "1"
           HERMES_TEST_POOLED: "1"
-          HERMES_TEST_WORKERS: 24
+          # 8, not 24: the runner is a 4 vCPU hosted box, so 24 files in flight is 6x
+          # oversubscription. Every file's wall dilated 13-27x against the same file run
+          # alone locally (test_managed_worker_launch 19.2s -> 528.6s, test_guard_invariants
+          # 26.6s -> 477.0s, test_context_compressor 27.8s -> 369.3s), the per-file tail grew
+          # past the gateway-ready deadlines (40s in tests/acp_adapter/conftest.py, 60s in
+          # test_dashboard_port_free_parity.py), and two of six slices hit the 45-minute job
+          # cap without finishing. At 8 the same work gets ~3x more CPU per file: the summed
+          # file durations drop with it, so the slice wall (summed durations / workers) stays
+          # flat or improves while the tail shrinks. Do not raise the 600s file cap or the
+          # job timeout instead; that hides the dilation rather than removing it.
+          HERMES_TEST_WORKERS: 8
           HERMES_TEST_FILE_TIMEOUT: 600
           # Ensure tests don't accidentally call real APIs
           OPENROUTER_API_KEY: ""
