@@ -167,6 +167,9 @@ def _bundled_manifest_cache():
     return {}
 
 
+_BUNDLED_LEVEL_ROWS: dict = {}
+
+
 @pytest.fixture(autouse=True)
 def _bundled_level_once(monkeypatch):
     """Scan the bundled plugin tree once for the whole file, not once per case.
@@ -180,16 +183,15 @@ def _bundled_level_once(monkeypatch):
     from hermes_cli import plugins_cmd
 
     real = plugins_cmd._scan_level
-    cache = {}
 
     def scan_level(base, source, skip, prefix, depth, seen, broken, errors):
         if source == "bundled" and depth == 0 and prefix == "":
             key = (str(base), frozenset(skip))
-            if key not in cache:
+            if key not in _BUNDLED_LEVEL_ROWS:
                 rows, broken_rows, errs = {}, {}, {}
                 real(base, source, skip, prefix, depth, rows, broken_rows, errs)
-                cache[key] = (rows, broken_rows, errs)
-            rows, broken_rows, errs = cache[key]
+                _BUNDLED_LEVEL_ROWS[key] = (rows, broken_rows, errs)
+            rows, broken_rows, errs = _BUNDLED_LEVEL_ROWS[key]
             for name, row in rows.items():
                 seen.setdefault(name, row)
             for name, row in broken_rows.items():

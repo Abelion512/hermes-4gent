@@ -87,12 +87,12 @@ the allow-list, and they are the same four in AGENTS.md ("Commit identity").
 
 | login | email | source |
 | --- | --- | --- |
-| `Abelion512` | `agen.salva@gmail.com` | user-stated allow-list; `.mailmap` (canonical line) |
-| `belbelion` | `chrysler2530@gmail.com` | user-stated allow-list; `.mailmap` |
-| `abeliondev` | `ihsanuddin20250200128@sibermu.ac.id` | user-stated allow-list; `.mailmap` |
-| `Ch4oyue` | `ihsanuddin151@sma.belajar.id` | user-stated allow-list; `.mailmap` |
+| `Abelion512` | `agen.salva@gmail.com` | user-stated allow-list; `scripts/ci/commit_author_ranks.json` (`rank3_accounts`) |
+| `belbelion` | `chrysler2530@gmail.com` | user-stated allow-list; `scripts/ci/commit_author_ranks.json` (`rank3_accounts`) |
+| `abeliondev` | `ihsanuddin20250200128@sibermu.ac.id` | user-stated allow-list; `scripts/ci/commit_author_ranks.json` (`rank3_accounts`) |
+| `Ch4oyue` | `ihsanuddin151@sma.belajar.id` | user-stated allow-list; `scripts/ci/commit_author_ranks.json` (`rank3_accounts`) |
 
-Aliases that resolve to `Abelion512` in this repository's history, all mapped in `.mailmap`:
+Aliases that resolve to `Abelion512` for the gate, all listed in `scripts/ci/commit_author_ranks.json` (`rank3_aliases`):
 `dev@abelion.dev`, `abelion512@users.noreply.github.com`, `206803862+Abelion512@users.noreply.github.com`,
 `agent@instinct.com`, `agent@instinct.local`, `instinct@local`.
 
@@ -128,7 +128,7 @@ noreply ids taken from each account's own `GET /users/<login>` id.
 | case | today | should be | why |
 | --- | --- | --- | --- |
 | #475: a fork branch named `upstream/merge-responses-quota-deadlines` carrying upstream's `fix/responses-quota-deadlines` whole | 76 identity fields red | green | two faults: the gate asked upstream for a branch with the fork's name and compared only against upstream's `main`, and it had no rank above the four accounts, so `teknium1`'s commits (`COLLABORATOR`, rank 2) were judged as strangers |
-| #471: two commits authored by `teknium1` (rank 1) with `cherry picked from` trailers, committer `Abelion512` | red | green | rank 1 passes without a ref check; a copy has a new SHA, so the ref check could never pass it. Whether the copy was the right way to bring the work is a separate question, answered by `check_commit_provenance.py` and `check_upstream_merge_method.py`, not by this gate |
+| #471: two commits authored by `teknium1` (rank 2) with `cherry picked from` trailers, committer `Abelion512` | red | green | rank 2 passes without a ref check; a copy has a new SHA, so the ref check could never pass it. Whether the copy was the right way to bring the work is a separate question, answered by `check_commit_provenance.py` and `check_upstream_merge_method.py`, not by this gate |
 | a commit authored `Abelion512 <agen.salva@gmail.com>` whose content is upstream's commit, with a `cherry picked from` trailer naming it | green | red | the four accounts pass on identity alone, so nothing looked at the claim. The trailer says the content is upstream's while the commit is not |
 | a commit authored by an upstream contributor whose SHA upstream contains, on a differently named fork branch | red | green | same branch-name bug as #475; the SHA was in upstream's refs, the gate never fetched them |
 | a commit authored `Someone <someone@example.com>` with a SHA upstream does not have | red | red | not one of the four accounts, and not upstream's |
