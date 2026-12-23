@@ -69,3 +69,12 @@ def _mask_value(value: str) -> str:
 def unlisted_masking_helper(api_key: str):
     """EXPECT ALERT: a helper that merely sounds like masking is not trusted."""
     print(f"Current key: {_mask_value(api_key)}")
+
+
+def _render_text(verdict: dict):
+    """EXPECT ALERT (hermes/py/credential-in-output): the preview's shape, and its function name,
+    outside its own file, is still output: the carve-out names the source's file, function and
+    variable together, so neither the name alone nor the shape alone is enough to silence it."""
+    for variant in verdict["normalized_variants"]:
+        token = variant
+        print(f"  - {token}")

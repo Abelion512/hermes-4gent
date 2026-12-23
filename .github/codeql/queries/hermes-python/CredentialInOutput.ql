@@ -32,8 +32,43 @@ private import semmle.python.dataflow.new.DataFlow
 private import semmle.python.security.dataflow.CleartextLoggingCustomizations
 import HermesCredentials
 
+/**
+ * ACCEPTED BY DESIGN, not a credential. The flow this rule reports starts at `token = args[index]`
+ * in `_read_tool_exec_flag` (`approval/detection/patterns.py`): a word of the command the user asked
+ * about, named `token` because that is what the flag parser calls it, and the name is the whole
+ * reason the source heuristic matched. From there it reaches the `hermes approvals test` preview
+ * (`hermes_cli/approvals_test.py`, five results on the same flow), whose job is to print the command
+ * as the detectors will judge it, normalized variants included. Nothing from a secret store is
+ * involved, and masking the preview would remove the one thing it exists to show.
+ *
+ * The exclusion is on the source, not on the prints. Every other credential still alerts at every
+ * print in the preview, and the canary below keeps the same shape alerting outside this file. What
+ * the exclusion removes is the whole of this one definition — file, function and variable together
+ * — as a source, so no flow from `token` in `_read_tool_exec_flag` is reported, to the preview's
+ * prints or to any other sink. That is the width of the carve-out, stated as it is: a source
+ * carve-out, not a print carve-out. A future assignment of a real credential to a variable named
+ * `token` inside that one function would be excluded too.
+ *
+ * The canary in `.github/codeql/canaries/python/output.py` (`_render_text`, EXPECT ALERT) keeps the
+ * same shape reporting outside that file. Residual risk, recorded rather than hidden: whoever runs
+ * `hermes approvals test` with a real credential inside the command prints that credential, in a
+ * terminal or in a CI log that keeps the output.
+ */
+class AcceptedCommandWordSource extends DataFlow::Node {
+  AcceptedCommandWordSource() {
+    exists(DefinitionNode def |
+      def.(NameNode).getId() = "token" and
+      def.getScope().getName() = "_read_tool_exec_flag" and
+      def.getLocation().getFile().getRelativePath() = "approval/detection/patterns.py" and
+      this.asCfgNode() = def.getValue()
+    )
+  }
+}
+
 private module CredentialInOutputConfig implements DataFlow::ConfigSig {
-  predicate isSource(DataFlow::Node source) { source instanceof NamedCredential }
+  predicate isSource(DataFlow::Node source) {
+    source instanceof NamedCredential and not source instanceof AcceptedCommandWordSource
+  }
 
   predicate isSink(DataFlow::Node sink) { sink instanceof CleartextLogging::Sink }
 
