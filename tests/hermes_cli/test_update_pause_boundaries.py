@@ -23,6 +23,25 @@ def _wait(path, process):
         time.sleep(0.01)
 
 
+def _wait_json(path, process):
+    """Wait until *path* exists **and** its content parses, then return the value.
+
+    ``_wait`` waits for the file, not for its bytes: a writer that creates the path before the
+    content lands (``Path.write_text`` truncates, then writes) leaves a window where the reader
+    parses an empty file. On a loaded runner that window is wide enough to lose the race - this
+    consumer took 443.19s in CI, and the read below got ``''``. The same 30s deadline bounds the
+    wait, and a dead child still fails immediately.
+    """
+    deadline = time.monotonic() + 30
+    while True:
+        assert process.poll() is None, process.communicate()
+        assert time.monotonic() < deadline, str(path)
+        try:
+            return json.loads(path.read_text(encoding="utf-8-sig"))
+        except (FileNotFoundError, json.JSONDecodeError):
+            time.sleep(0.01)
+
+
 @pytest.fixture
 def cell(tmp_path):
     # An unchanged copy owns its private checkout lock/root; never the live install's.
@@ -114,8 +133,7 @@ def test_consumption_checkpoints_debt_before_unlink_and_producer_death(cell, cla
         ''', base / "claimed", base / "recover")
         _wait(base / "claimed", recovery)
     (base / "consume").touch()
-    _wait(base / "consumed", consumer)
-    assert json.loads((base / "consumed").read_text(encoding="utf-8-sig")) is True
+    assert _wait_json(base / "consumed", consumer) is True
     assert not (home / ".gateway-planned-stop.json").exists()
     if owner.poll() is None:
         owner.kill()
