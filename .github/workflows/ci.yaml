@@ -366,13 +366,22 @@ jobs:
   # Gate: runs after everything. ``if: always()`` ensures it reports a
   # status even when some deps were skipped.
   #
-  #   Non-release (PR/push): failure fails. Update/E2E consumers selected
-  #   by detect.outputs must succeed; only unselected consumers may skip.
+  #   Non-release (PR/push): fail-closed. A failure fails, and so does a job
+  #   that never reported and a lane detect never reported: a lane missing
+  #   from the classifier's outputs resolves to '' in every `if`, so the job
+  #   skips, the gate sees an unselected skip, and the required check goes
+  #   green over a pipeline that ran nothing. A job may skip only when its
+  #   lanes are all off (the path filter working).
   #   Release (inputs.release): strict — every required job must be
   #   `success`. A skipped required lane fails the gate; only the deferred
   #   Desktop E2E (e2e-desktop) may skip. The PR-only guards are steps of
-  #   repo-guards, which itself runs on every event. The OSV scan's
-  #   findings are advisory, but its execution is required.
+  #   repo-guards, which itself runs on every event. OSV runs on a weekly
+  #   schedule and on pushes to main, never per PR, and is not part of this
+  #   gate.
+  #
+  # The lane map the gate reads (which lanes select which job) lives in
+  # scripts/ci/required_results.py; tests/ci/test_required_results.py fails
+  # when it drifts from this file.
   #
   # Branch protection should require ONLY this check.
   #
@@ -404,10 +413,11 @@ jobs:
       - docs-site
       - repo-guards
       # e2e-desktop-perf is advisory and stays out of this list on purpose.
-      # OSV runs weekly against main (osv-scanner.yml schedule), not per PR:
+      # OSV runs weekly and on pushes to main (osv-scanner.yml), never per PR:
       # every PR was reporting the same repo-wide baseline of pinned-dep CVEs
       # in its review comment, and the SARIF upload tripped GitHub's
-      # per-installation API rate limit during merge trains.
+      # per-installation API rate limit during merge trains. It cannot block
+      # anything (fail-on-vuln is off), so it is not a lane here.
       # The image build runs in its own workflow (docker.yml) and reports
       # its own check. It was never required here, because it is too slow
       # to block a merge. A separate run also stops it from holding this
