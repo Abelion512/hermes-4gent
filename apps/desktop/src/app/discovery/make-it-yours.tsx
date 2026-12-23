@@ -19,6 +19,7 @@ import {
   NO_ARTWORK,
   setArtworkShown
 } from '../redesign/artwork'
+import { artworkAvailableOn } from '../redesign/artwork-themes'
 import { appearanceAdvancedCopy } from '../settings/appearance-advanced-copy'
 import { appearanceOverviewCopy } from '../settings/appearance-overview-copy'
 
@@ -42,7 +43,7 @@ export function MakeItYours() {
     compact: t.settings.appearance.sessionDensityCompact
   }
   const { defaultThemeName, mode, setMode, setTheme, themeName } = useTheme()
-  const ownsArtwork = themeName === defaultThemeName
+  const ownsArtwork = artworkAvailableOn(themeName)
   const density = useStore($portalDensity)
   const group = useId()
 

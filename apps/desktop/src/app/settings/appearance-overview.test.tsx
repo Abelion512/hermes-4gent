@@ -246,27 +246,28 @@ describe('Appearance overview sidebar view', () => {
   })
 })
 
-describe('Appearance overview artwork on a custom skin', () => {
+describe('Appearance overview artwork on every theme', () => {
   let theme: ThemeContextValue | null = null
 
   afterEach(() => {
     act(() => theme?.setTheme('portal'))
     theme = null
+    localStorage.removeItem('hermes.desktop.portalArtwork.v1')
   })
 
-  it('keeps the artwork picker and toggle disabled, then re-enables both when Portal returns', () => {
-    function Harness() {
-      theme = useTheme()
+  function Harness() {
+    theme = useTheme()
 
-      return (
-        <AppearanceOverview
-          advanced={<div>Advanced</div>}
-          search={{ isSearching: false, query: '', results: [], setQuery: vi.fn() }}
-        />
-      )
-    }
+    return (
+      <AppearanceOverview
+        advanced={<div>Advanced</div>}
+        search={{ isSearching: false, query: '', results: [], setQuery: vi.fn() }}
+      />
+    )
+  }
 
-    const { container } = render(
+  function renderOnTheme(name: string) {
+    const view = render(
       <MemoryRouter>
         <QueryClientProvider client={new QueryClient()}>
           <ThemeProvider>
@@ -275,30 +276,62 @@ describe('Appearance overview artwork on a custom skin', () => {
         </QueryClientProvider>
       </MemoryRouter>
     )
+
+    act(() => theme?.setTheme(name))
+
+    return view
+  }
+
+  function artworkRow(container: HTMLElement) {
+    const row = container.ownerDocument.getElementById(settingElementId(SETTING_IDS.appearance.artwork))!
     const copy = appearanceOverviewCopy('en')
 
-    act(() => theme?.setTheme('noir'))
+    return {
+      copy,
+      row,
+      switch: within(row).getByRole('switch', { name: copy.artwork }) as HTMLButtonElement
+    }
+  }
 
+  it('leaves the picker and the switch enabled on a theme that is not the default', () => {
+    const { container } = renderOnTheme('noir')
     const gallery = container.querySelector<HTMLFieldSetElement>('.discovery-artworks')!
     const radios = Array.from(gallery.querySelectorAll<HTMLInputElement>('input[type="radio"]'))
-    const row = container.ownerDocument.getElementById(settingElementId(SETTING_IDS.appearance.artwork))!
-    const artworkSwitch = within(row).getByRole('switch', { name: copy.artwork }) as HTMLButtonElement
+    const { copy, row, switch: artworkSwitch } = artworkRow(container)
 
     expect(theme?.themeName).toBe('noir')
-    expect(gallery.disabled).toBe(true)
-    expect(radios.length).toBeGreaterThan(0)
-    expect(radios.every(radio => radio.disabled)).toBe(true)
-    expect(artworkSwitch.disabled).toBe(true)
-    expect(within(row).getByText(copy.artworkDisabledNote)).not.toBeNull()
-
-    const switches = within(container).getAllByRole('button', { name: copy.switchToPortal })
-
-    expect(switches).toHaveLength(2)
-    fireEvent.click(switches[0])
-
-    expect(theme?.themeName).toBe('portal')
     expect(gallery.disabled).toBe(false)
+    expect(radios.length).toBeGreaterThan(0)
     expect(radios.every(radio => !radio.disabled)).toBe(true)
     expect(artworkSwitch.disabled).toBe(false)
+    // The Portal-only sentence is gone: nothing on this row tells the reader to switch theme.
+    expect(within(row).queryByText(copy.artworkDisabledNote)).toBeNull()
+    expect(within(row).queryByText(copy.switchToPortal)).toBeNull()
+    expect(within(row).getByText(copy.artworkDescription)).not.toBeNull()
+  })
+
+  it('turns artwork on in that theme, keeps it for the next launch, and turns it off again', () => {
+    const { container, unmount } = renderOnTheme('noir')
+    const { switch: artworkSwitch } = artworkRow(container)
+
+    expect(artworkSwitch.getAttribute('aria-checked')).toBe('false')
+
+    fireEvent.click(artworkSwitch)
+
+    // The persisted value is what the next launch reads back (persistentAtom's storage key).
+    expect(localStorage.getItem('hermes.desktop.portalArtwork.v1')).toBe('rotate')
+    expect(artworkSwitch.getAttribute('aria-checked')).toBe('true')
+
+    // A reload: the same row mounts again and reads the stored choice.
+    unmount()
+    const again = renderOnTheme('noir')
+    const { switch: afterReload } = artworkRow(again.container)
+
+    expect(afterReload.getAttribute('aria-checked')).toBe('true')
+
+    fireEvent.click(afterReload)
+
+    expect(localStorage.getItem('hermes.desktop.portalArtwork.v1')).toBe('none')
+    expect(afterReload.getAttribute('aria-checked')).toBe('false')
   })
 })

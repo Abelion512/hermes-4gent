@@ -51,6 +51,9 @@ it('marks every non-Portal skin, both modes, and clears it when Portal returns',
   act(() => seen?.setTheme('everforest'))
   expect(window.document.documentElement.dataset.hermesTheme).toBe('everforest')
   expect(window.document.documentElement.dataset.customSkin).toBe('')
+  // A built-in palette paints its own seeds but is not a skin the person brought, so the artwork
+  // layer still draws behind it (portal-artwork.css keys on data-user-skin, not data-custom-skin).
+  expect(window.document.documentElement.hasAttribute('data-user-skin')).toBe(false)
 
   act(() => seen?.setMode('light'))
   expect(window.document.documentElement.hasAttribute('data-custom-skin')).toBe(true)
@@ -75,7 +78,7 @@ it('follows a highlight preview and restores the committed skin on clear', () =>
   expect(window.document.documentElement.hasAttribute('data-custom-skin')).toBe(false)
 })
 
-it('keeps the Portal artwork gallery visible but disabled on a non-Portal skin', async () => {
+it('keeps the artwork gallery usable on every skin, Portal or not', async () => {
   const { MakeItYours } = await import('@/app/discovery/make-it-yours')
   $shellChoice.set(true)
 
@@ -99,23 +102,27 @@ it('keeps the Portal artwork gallery visible but disabled on a non-Portal skin',
   expect(gallery()!.disabled).toBe(false)
   expect(container.textContent).not.toContain(copy.artworkDisabledNote)
 
+  // A theme that is not the default keeps the picker: the artwork follows the theme's own canvas
+  // now, so there is nothing left for the old Portal-only gate to protect.
   for (const skin of ['noir', 'everforest']) {
     act(() => seen?.setTheme(skin))
 
     expect(gallery()).not.toBeNull()
-    expect(gallery()!.disabled).toBe(true)
-    expect(gallery()!.getAttribute('data-disabled')).toBe('true')
-    expect(container.textContent).toContain(copy.artworkDisabledNote)
+    expect(gallery()!.disabled).toBe(false)
+    expect(gallery()!.getAttribute('data-disabled')).toBeNull()
+    expect(container.textContent).not.toContain(copy.artworkDisabledNote)
     expect(radios().length).toBeGreaterThan(1)
-    expect(radios().every(radio => radio.disabled)).toBe(true)
+    expect(radios().every(radio => !radio.disabled)).toBe(true)
   }
 
   const before = $artworkChoice.get()
   fireEvent.click(radios()[1])
-  expect($artworkChoice.get()).toBe(before)
 
-  fireEvent.click(container.querySelector<HTMLButtonElement>('.discovery-artworks-reset')!)
-  expect(seen?.themeName).toBe('portal')
+  expect($artworkChoice.get()).not.toBe(before)
+  expect(seen?.themeName).toBe('everforest')
+
+  act(() => seen?.setTheme('portal'))
+
   expect(gallery()!.disabled).toBe(false)
   expect(radios().every(radio => !radio.disabled)).toBe(true)
 })

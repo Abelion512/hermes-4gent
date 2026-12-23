@@ -494,16 +494,44 @@ test('the two selected-marker looks, in every skin the owner asked for', async (
           // mounted at the moment, so a card caught mid-re-render failed the whole spec on a
           // build that was fine. Poll until two consecutive readings agree and keep that
           // one: only a card that has stopped moving has numbers worth recording.
+          // Every read below is raced against a clock. `measure()` runs inside the page, and a
+          // renderer busy re-rendering an answer can leave an `evaluate` unresolved for minutes: the
+          // loop's own deadline only helps if each iteration can come back. Run 50910587780 hung
+          // here, after `weight-settled` and before `measured`, and spent the rest of the 900 s
+          // budget inside one of these awaits without printing which one.
+          const withDeadline = async <T>(work: Promise<T>, ms: number, label: string): Promise<T | null> => {
+            const started = Date.now()
+            const raced = await Promise.race([
+              work.then(value => ({ value })),
+              new Promise<null>(resolve => setTimeout(() => resolve(null), ms))
+            ])
+
+            if (raced === null) {
+              console.log(`AERO SETTLE ${shot.skin}/${shot.viewport} ${label} timed out after ${Date.now() - started}ms`)
+
+              return null
+            }
+
+            return raced.value
+          }
+
           const settleDeadline = Date.now() + 20_000
           let numbers: Awaited<ReturnType<typeof measure>> = null
           let previousReading: string | null = null
           let scrolled = false
+          let attempt = 0
           while (Date.now() < settleDeadline) {
+            attempt += 1
             if (!scrolled) {
-              await picked.scrollIntoViewIfNeeded().catch(() => undefined)
+              await withDeadline(picked.scrollIntoViewIfNeeded().catch(() => undefined), 5_000, 'scroll')
               scrolled = true
             }
-            const reading = await measure()
+            const reading = await withDeadline(measure(), 5_000, `measure#${attempt}`)
+            // Printed on every pass: a run that dies here has to say what it saw, not only that it
+            // ran out of time.
+            console.log(
+              `AERO SETTLE ${shot.skin}/${shot.viewport} #${attempt} reading=${reading ? JSON.stringify(reading).slice(0, 120) : 'null'}`
+            )
             if (reading) {
               const stamp = JSON.stringify(reading)
               if (stamp === previousReading) {
@@ -530,7 +558,11 @@ test('the two selected-marker looks, in every skin the owner asked for', async (
 
           await page.screenshot({
             path: join(out, `openui-${variant.style}-${shot.skin}-${shot.viewport}-selected.png`),
-            fullPage: true
+            fullPage: true,
+            // A full-page capture waits for the page to stop moving, and an answer that is still
+            // streaming keeps it moving. Freeze animations for the frame instead of waiting.
+            animations: 'disabled',
+            timeout: 30_000
           })
           mark('screenshot')
 

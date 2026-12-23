@@ -45,7 +45,7 @@ import {
 import { $pendingModeApply } from './request'
 import { retintTheme } from './retint'
 import type { DesktopTheme, DesktopThemeColors, DesktopThemeTypography } from './types'
-import { $userThemes, listAllThemes, resolveTheme } from './user-themes'
+import { $userThemes, isUserTheme, listAllThemes, resolveTheme } from './user-themes'
 
 // Legacy global skin (pre per-profile themes). Still the inheritance fallback
 // for any profile without its own assignment, so single-profile users and old
@@ -357,6 +357,19 @@ function holdTransitionsThroughModeSwitch(root: HTMLElement, rendered: 'dark' | 
   requestAnimationFrame(() => requestAnimationFrame(() => delete root.dataset.themeSwitching))
 }
 
+// A skin the person brought — a VS Code Marketplace theme, a local YAML skin, a plugin theme.
+// Deliberately NOT the same flag as `data-custom-skin`: every built-in palette that is not Portal
+// sets that one too, because it paints the shell from its own seeds (tokens/color.css), and the
+// artwork layer keys on this attribute instead (portal-artwork.css) so a built-in theme keeps its
+// background artwork while a user skin keeps its own canvas.
+function applyUserSkinFlag(root: HTMLElement, skinName: string) {
+  if (isUserTheme(skinName)) {
+    root.dataset.userSkin = ''
+  } else {
+    delete root.dataset.userSkin
+  }
+}
+
 function applyTheme(theme: DesktopTheme, mode: 'light' | 'dark', chatFontFamily = $chatFontFamily.get()) {
   if (typeof document === 'undefined') {
     return
@@ -386,6 +399,8 @@ function applyTheme(theme: DesktopTheme, mode: 'light' | 'dark', chatFontFamily 
   } else {
     delete root.dataset.customSkin
   }
+
+  applyUserSkinFlag(root, skinName)
 
   root.classList.toggle('dark', isDark)
 

@@ -3,11 +3,13 @@
 // it yours" (Onboarding 18695:18059), which it then paints for good. The art itself is CSS
 // (portal-artwork.css); this module only decides which one and mirrors it onto <html>.
 import { randomUuid } from '@hermes/shared'
-import { atom, computed } from 'nanostores'
+import { atom } from 'nanostores'
 
 import { persistentAtom } from '@/lib/persisted'
 import { readJson, readKey, writeJson } from '@/lib/storage'
 import { $portalShell } from '@/store/shell-variant'
+
+import { artworkAvailableOn } from './artwork-themes'
 
 /** The cycle every theme walks, and the order "Make it yours" offers them: the picker's own order
  *  (Onboarding 18695:18059, 18695:18219: Ascend, Cathedral, Forest, Angel, Sword, Throne, Lattice),
@@ -146,25 +148,56 @@ export function installArtworkAttributes(root: HTMLElement = document.documentEl
     return launchPick
   }
 
-  return computed([$portalShell, $artworkChoice], (portal, choice) => ({ portal, choice })).subscribe(
-    ({ choice, portal }) => {
-      if (!portal) {
-        delete root.dataset.artworkDark
-        delete root.dataset.artworkLight
-        $paintedArtwork.set(null)
+  const clear = () => {
+    delete root.dataset.artworkDark
+    delete root.dataset.artworkLight
+    $paintedArtwork.set(null)
+  }
 
-        return
-      }
+  const paint = () => {
+    if (!$portalShell.get()) {
+      clear()
 
-      const pick = choice === null || choice === ROTATE_ARTWORK ? launchArtwork() : choice
-      const painted =
-        pick === NO_ARTWORK
-          ? { dark: pick, light: pick }
-          : { dark: artworkForMode(pick, 'dark'), light: artworkForMode(pick, 'light') }
-
-      root.dataset.artworkDark = painted.dark
-      root.dataset.artworkLight = painted.light
-      $paintedArtwork.set(painted)
+      return
     }
-  )
+
+    // A theme the contrast gate blocks paints no artwork at all, not just a disabled picker: a stored
+    // pick, or one seeded before the theme was blocked, would otherwise still draw behind its text.
+    if (!artworkAvailableOn(root.dataset.hermesTheme ?? '')) {
+      clear()
+
+      return
+    }
+
+    const choice = $artworkChoice.get()
+    const pick = choice === null || choice === ROTATE_ARTWORK ? launchArtwork() : choice
+    const painted =
+      pick === NO_ARTWORK
+        ? { dark: pick, light: pick }
+        : { dark: artworkForMode(pick, 'dark'), light: artworkForMode(pick, 'light') }
+
+    root.dataset.artworkDark = painted.dark
+    root.dataset.artworkLight = painted.light
+    $paintedArtwork.set(painted)
+  }
+
+  // Subscribed per atom: a `computed` over them only re-notifies when its own value changes, and
+  // this one has none.
+  const unsubscribeShell = $portalShell.subscribe(paint)
+  const unsubscribeChoice = $artworkChoice.subscribe(paint)
+
+  // The theme decides whether a pick may paint, and it lands on the root after this module runs, so
+  // the attributes are re-decided whenever the painted skin changes.
+  // A MutationObserver rather than a store subscription: the theme lands on the root from
+  // themes/context.tsx, which this module must not depend on (that module is the lower layer).
+  const observer = new MutationObserver(paint)
+
+  observer.observe(root, { attributeFilter: ['data-hermes-theme'] })
+  paint()
+
+  return () => {
+    observer.disconnect()
+    unsubscribeShell()
+    unsubscribeChoice()
+  }
 }

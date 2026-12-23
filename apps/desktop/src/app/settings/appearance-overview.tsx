@@ -18,6 +18,7 @@ import { useTheme } from '@/themes/context'
 
 import { ArtworkPicker } from '../discovery/make-it-yours'
 import { $artworkChoice, NO_ARTWORK, setArtworkShown } from '../redesign/artwork'
+import { artworkAvailableOn } from '../redesign/artwork-themes'
 
 import { appearanceOverviewCopy } from './appearance-overview-copy'
 import { AccentRow, ColorModeRow, SidebarViewRow } from './appearance-theme-rows'
@@ -45,7 +46,7 @@ export function AppearanceOverview({ advanced, search }: AppearanceOverviewProps
   const copy = appearanceOverviewCopy(locale)
   const pages = useSettingsPagesCopy()
   const { defaultThemeName, setTheme, themeName } = useTheme()
-  const ownsArtwork = themeName === defaultThemeName
+  const ownsArtwork = artworkAvailableOn(themeName)
   const chatTextScale = useStore($chatTextScale)
   const composerAutopredict = useStore($composerAutopredict)
   const edgeHoverReveal = useStore($edgeHoverReveal)
@@ -82,8 +83,8 @@ export function AppearanceOverview({ advanced, search }: AppearanceOverviewProps
               <span className="portal-section-meta">{forHost(pages.savedHere)}</span>
             </div>
           </div>
-          {/* Color mode, accent and sidebar view as titled rows (HADESK-644); Spacing stays in Layout
-              below, since it also sizes every other list. */}
+          {/* Color mode, accent and sidebar view as titled rows (HADESK-644); Spacing stays in Window &
+              layout and Advanced › Layout, since it also sizes every other list. */}
           <SettingsCard>
             <ColorModeRow />
             <AccentRow />
@@ -99,7 +100,8 @@ export function AppearanceOverview({ advanced, search }: AppearanceOverviewProps
 
         <SettingsGroup meta={forHost(pages.savedHere)} title={copy.reading}>
           <SettingsCard>
-            {/* Simple | Advanced sits near the top of the page so switching modes is immediate. */}
+            {/* Simple | Advanced sits on the overview itself: switching modes must never require
+                opening Advanced or finding Window & layout. */}
             <InterfaceModeSettings includeShellToggle={false} />
             <RedesignedInterfaceToggle />
             <ToggleRow
@@ -139,7 +141,8 @@ export function AppearanceOverview({ advanced, search }: AppearanceOverviewProps
               id={settingElementId(ids.language)}
               title={t.language.label}
             />
-            {/* The one tips switch: it answers both tips and tours deep links and keeps the spent-tip reset. */}
+            {/* The one tips switch (Advanced repeats neither half): it answers both settings'
+                deep links and keeps the spent-tip reset. */}
             <div id={settingElementId(ids.tours)}>
               <ToggleRow
                 below={

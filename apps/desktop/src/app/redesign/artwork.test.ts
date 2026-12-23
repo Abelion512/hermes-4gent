@@ -186,6 +186,24 @@ describe('installArtworkAttributes', () => {
     freshShell.set(null)
   })
 
+  it('paints nothing on a theme the contrast gate blocks, and paints again when the theme changes', () => {
+    $artworkChoice.set('rotate')
+    root.dataset.hermesTheme = 'solarized'
+    dispose = installArtworkAttributes(root)
+
+    // The gate is not only a disabled picker: a stored pick must not draw behind blocked text.
+    expect(root.dataset.artworkDark).toBeUndefined()
+    expect(root.dataset.artworkLight).toBeUndefined()
+    expect($paintedArtwork.get()).toBeNull()
+
+    root.dataset.hermesTheme = 'paper'
+    dispose()
+    dispose = installArtworkAttributes(root)
+
+    expect(root.dataset.artworkDark).not.toBeUndefined()
+    expect(root.dataset.artworkDark).not.toBe('none')
+  })
+
   it('paints no artwork when it is turned off, in both themes, without spending a launch pick', () => {
     $artworkChoice.set('none')
     dispose = installArtworkAttributes(root)
