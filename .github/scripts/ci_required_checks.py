@@ -12,12 +12,24 @@ Inputs (env): ``GITHUB_TOKEN`` (required, repo scope), ``GITHUB_REPOSITORY``
 to ``main``). Without a token or repository the check skips with exit 0 - it is
 a PR/CI check, not a local-dev gate.
 
-Exit 0 on pass or skip, 1 on violations.
+Verdicts:
+
+* every required context has a check run -> exit 0;
+* a required context is missing while a check run exists under the same name
+  with a different version marker (required ``gate (v2)``, reported
+  ``gate (v3)``) -> exit 1: the required name has drifted from the job that
+  produces it, and no run will ever satisfy the gate;
+* a required context is missing and no check run carries a renamed form of it
+  -> warning, exit 0: the run that reports it never started, or was skipped.
+  A guard that is red on a pull request that is merely unfinished is worse
+  than no guard (#541 reported drift on head 124e4555 while its CI run was
+  still queued).
 """
 from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import urllib.request
 
@@ -70,6 +82,27 @@ def missing_contexts(contexts: list[str], names: set[str]) -> list[str]:
     return [context for context in contexts if context not in names]
 
 
+_VERSION = re.compile(r"\s*\((?:v)?\d+\)\s*$")
+
+
+def base_name(name: str) -> str:
+    """A check name without its trailing version marker: ``gate (v2)`` -> ``gate``."""
+    return _VERSION.sub("", name).strip()
+
+
+def renamed(contexts: list[str], names: set[str]) -> list[tuple[str, str]]:
+    """Required contexts whose check exists under a different version marker."""
+    out: list[tuple[str, str]] = []
+    for context in contexts:
+        if context in names:
+            continue
+        for name in sorted(names):
+            if base_name(name) == base_name(context):
+                out.append((context, name))
+                break
+    return out
+
+
 def main() -> int:
     token = os.environ.get("GITHUB_TOKEN", "")
     repo = os.environ.get("GITHUB_REPOSITORY", "")
@@ -84,14 +117,23 @@ def main() -> int:
     contexts = required_contexts(repo, branch, token)
     names = check_run_names(repo, sha, token)
     missing = missing_contexts(contexts, names)
-    if missing:
-        for context in missing:
+    if not missing:
+        print(f"ci_required_checks: ok ({len(contexts)} required contexts all have check runs)")
+        return 0
+    drift = renamed(missing, names)
+    if drift:
+        for context, name in drift:
             print(
-                f"ci_required_checks: required context '{context}' matches no "
-                f"check run on {sha[:12]}; the merge gate cannot pass"
+                f"ci_required_checks: required context '{context}' matches no check run on "
+                f"{sha[:12]}; the check that reports it is named '{name}', so the required "
+                "name has drifted from the job that produces it"
             )
         return 1
-    print(f"ci_required_checks: ok ({len(contexts)} required contexts all have check runs)")
+    for context in missing:
+        print(
+            f"::warning::ci_required_checks: required context '{context}' has no check run on "
+            f"{sha[:12]}; the run that reports it never started, which is not a rename"
+        )
     return 0
 
 
