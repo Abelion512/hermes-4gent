@@ -812,6 +812,7 @@ markers = [
   "no_isolate: opt out of per-file subprocess isolation (tests share mutable module-level state)",
   "ssh: marks tests requiring a reachable SSH server (skipped in normal CI)",
   "platforms(*specs, arch=None, arch_negate=False): run only on hosts matching at least one spec — linux/macos/windows/posix/any, 'not X' negation, optional arch filter",
+  "timing: carries a wall-clock budget (a linearity bound, a clock comparison, a subprocess timeout) calibrated on a 16 vCPU runner; the Python shards deselect it and the single-worker timing lane runs it",
 ]
 # integration tests take way too long to run in the normal CI environments
 addopts = "-m 'not integration and not live'"

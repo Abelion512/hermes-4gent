@@ -8,6 +8,7 @@ import pytest
 
 
 @pytest.mark.asyncio
+@pytest.mark.timing
 async def test_removed_sessions_keep_profile_idle_watermark(tmp_path, monkeypatch):
     import time
     from pathlib import Path

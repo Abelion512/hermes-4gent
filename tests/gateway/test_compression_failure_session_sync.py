@@ -5,6 +5,8 @@ import types
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+
 import gateway.run as gateway_run
 from gateway.config import Platform
 from gateway.session import SessionSource
@@ -164,6 +166,7 @@ def _run_compression_failure_turn(runner, source, *, run_generation=None):
     )
 
 
+@pytest.mark.timing
 def test_failed_turn_still_syncs_compression_session_split(monkeypatch):
     _install_compression_failure_agent(monkeypatch)
 
@@ -219,6 +222,7 @@ class _EmptyRateLimitFailureAgent(_CompressionThenFailureAgent):
         }
 
 
+@pytest.mark.timing
 def test_empty_rate_limit_response_preserves_failure_metadata(monkeypatch):
     """Sibling of the non-empty path (#64686): the empty-response return
     branch in _run_agent must also forward failure_reason, or downstream

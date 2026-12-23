@@ -169,6 +169,7 @@ def test_wedged_dispatch_does_not_starve_later_tools(monkeypatch):
         )
 
 
+@pytest.mark.timing
 def test_gate_timeout_stays_under_the_batch_deadline(monkeypatch):
     """The gate bound must clamp below the batch deadline it sits under.
 

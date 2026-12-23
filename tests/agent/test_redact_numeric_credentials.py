@@ -5,6 +5,8 @@ import json
 import re
 import time
 
+import pytest
+
 from agent.redact import (
     clear_vault_redaction_values,
     redact_sensitive_text,
@@ -58,6 +60,7 @@ def test_key_with_literal_backslash_before_escaped_quote_is_masked():
         assert str(SECRET) not in out and out.endswith(('\\"***\\"', '\\"***\\"}')), out
 
 
+@pytest.mark.timing
 def test_long_backslash_run_redacts_in_linear_time():
     # Untrusted tool output: a match starting inside a backslash run rescanned the run (quadratic).
     start = time.perf_counter()

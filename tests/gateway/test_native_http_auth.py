@@ -93,6 +93,7 @@ async def reject_ws(origin, token):
 
 
 @pytest.mark.platforms("linux")
+@pytest.mark.timing
 def test_native_http_grants_are_single_use_and_bound_to_daemon(tmp_path):
     with daemon(tmp_path) as (home, descriptor), httpx.Client(
             base_url=descriptor['api_origin'], trust_env=False) as client:

@@ -1512,6 +1512,7 @@ class TestSecretFileAssignmentRedaction:
         assert sentinel in out
         assert out.split(sentinel)[0].rstrip(" ='\"") in text  # key, gutter and quoting survive
 
+    @pytest.mark.timing
     def test_unclassified_read_and_non_secret_scalars_are_untouched(self):
         for text in ("MAX_TOKENS: 100", '{"apiKey": "test"}', "api_key: test", f"5|ADS_API_TOKEN: {self.SYNTH}"):
             assert redact_sensitive_text(text, force=True, file_read=True) == text
@@ -1993,7 +1994,6 @@ class TestPasswordOnlyConnStrings:
 
     def test_repeated_scheme_prefixes_scan_in_linear_time(self):
         import time
-
         for unit in ("redis://:", "redis://u:"):
             text = unit * (100_000 // len(unit))
             t0 = time.perf_counter()
