@@ -25,6 +25,8 @@ const OUT = (fallback: string) => process.env.AERO_E2E_OUT || fallback
 
 /** The one switch. `0` turns every OpenUI surface off without a rebuild. */
 const SWITCH = 'hermes.aero.openui'
+/** The one door out of OpenUI, read from the address bar (see openui-surface.tsx). */
+const OPENUI_DOOR = 'openui'
 
 type Card = { kind: string; marker: string; directive: string }
 
@@ -159,7 +161,7 @@ const countCards = (page: Parameters<typeof send>[0]) =>
     }
   })
 
-test('the switch off draws the baseline card and no OpenUI card at all', async ({}, testInfo) => {
+test('the door closed leaves the directive as prose and no OpenUI card at all', async ({}, testInfo) => {
   test.setTimeout(900_000)
 
   await withWebapp('openui-chat-off', async (sandbox, provider, browser) => {
@@ -170,29 +172,33 @@ test('the switch off draws the baseline card and no OpenUI card at all', async (
     mkdirSync(out, { recursive: true })
 
     const context = await browser.newContext({ colorScheme: 'dark', viewport: { width: 1280, height: 900 } })
-    await context.addInitScript((key: string) => window.localStorage.setItem(key, '0'), SWITCH)
     const page = await context.newPage()
 
     try {
-      await page.goto(webappLaunchLink(sandbox))
+      // The switch that used to live in localStorage (`hermes.aero.openui`) is
+      // gone with the flag; the one door left is the address bar. Open the app
+      // with it closed — in the query and in the hash, whichever the launch
+      // redirect keeps.
+      const link = webappLaunchLink(sandbox)
+      await page.goto(`${link.replace('#', `?${OPENUI_DOOR}=0#`)}&${OPENUI_DOOR}=0`)
       await expect(composer(page)).toBeVisible({ timeout: 120_000 })
 
       await send(page, `${choice.marker} tampilkan kartu`)
 
-      // The baseline card, drawn the way it was before OpenUI: the same hook the
-      // Aero geometry spec measures, and nothing of OpenUI's in the DOM.
-      const baseline = page.locator('[data-aero-kind="choice"]').last()
-      await expect(baseline, 'the baseline choice card rendered').toBeVisible({ timeout: 120_000 })
-      await expect(page.locator('[data-aero-openui="card"]'), 'no OpenUI card with the switch off').toHaveCount(0)
+      // With the door closed the core registers none of the three names, so the
+      // directive stays the prose it arrived as and no OpenUI surface mounts.
+      await expect(page.locator('[data-aero-openui]'), 'no OpenUI surface with the door closed').toHaveCount(0)
+      await expect(page.getByText('::ui{', { exact: false }).first(), 'the directive stayed prose').toBeVisible({
+        timeout: 120_000
+      })
 
       const counts = await countCards(page)
       expect(counts.openui, 'OpenUI drew nothing').toBe(0)
-      expect(counts.baseline, 'the baseline drew the card').toBeGreaterThan(0)
 
       await page.screenshot({ path: join(out, 'openui-chat-off-full.png'), fullPage: true })
       writeFileSync(
         join(out, 'openui-chat-off.txt'),
-        `switch=${SWITCH}=0 openui=${counts.openui} baseline=${counts.baseline} rejected=${counts.rejected} unavailable=${counts.unavailable}\n`
+        `openui=${OPENUI_DOOR}=0 openui=${counts.openui} baseline=${counts.baseline} rejected=${counts.rejected} unavailable=${counts.unavailable}\n`
       )
     } finally {
       await context.close()
