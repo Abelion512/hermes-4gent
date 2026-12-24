@@ -16,6 +16,7 @@ from agent.codex_responses_adapter import _summarize_user_message_for_log
 from agent.delegation_context import is_dispatcher_owned_worker_context
 from agent.interrupt_control import interrupted_during_api_call_reason
 from agent.turn_failure_copy import exit_reason_failure, stamp_failure
+from agent.turn_bound_stamp import stamp_bound_failure_attempts
 from agent.context_compressor import _DB_PERSISTED_MARKER
 from session_rules.recovery import trailing_tool_run_has_receipt
 from session_rules.turns import flatten_message_text
@@ -1014,12 +1015,8 @@ def finalize_turn(
         if failed:
             result["error"] = final_response or str(_turn_exit_reason)
         stamp_failure(result, _exit_failure.reason, _exit_failure.retryable)
-        # The rebuilt-restart bound exits under the provider reason that kept re-activating the
-        # fallback chain; the failed requests it counted on the route are the same number the
-        # provider-failure result stamps, so cron and the dashboard see the real attempts.
-        _bound_attempts = getattr(agent, "_rebuilt_restart_failure_attempts", None)
-        if isinstance(_bound_attempts, int) and not isinstance(_bound_attempts, bool) and _bound_attempts > 0:
-            result["failure_attempts"] = _bound_attempts
+        # The bound's own attempts, for this turn only (agent/turn_bound_stamp.py).
+        stamp_bound_failure_attempts(agent, result, _turn_exit_reason)
     _stamp_unsaved(agent, result, saved)
     # Cleanup failures are surfaced, but the response is returned either way (#8049).
     if _cleanup_errors:

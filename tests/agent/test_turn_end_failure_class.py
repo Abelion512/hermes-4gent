@@ -21,7 +21,7 @@ _PROVIDER_TEXT = "slow down: provider-body-marker-7f3a"
 
 
 def _run(tmp_path, monkeypatch, script, *, max_retries, backoff=0.0, interrupt_after=None, recovery_cycles=0,
-         extra_config=""):
+         extra_config="", fallback_models=None):
     from run_agent import AIAgent
     from tests.fakes.fake_llm_provider import FakeLLMServer, write_hermes_home
 
@@ -44,7 +44,9 @@ def _run(tmp_path, monkeypatch, script, *, max_retries, backoff=0.0, interrupt_a
             + "fallback:\n  auto_rotate: false\n")
         monkeypatch.setenv("HERMES_HOME", str(home))
         agent = AIAgent(model="fake-model", provider="custom", base_url=srv.base_url, api_key="fake-key",
-                        quiet_mode=True, skip_context_files=True, skip_memory=True, enabled_toolsets=["memory"])
+                        quiet_mode=True, skip_context_files=True, skip_memory=True, enabled_toolsets=["memory"],
+                        fallback_model=[{"provider": "custom", "model": m, "base_url": srv.base_url}
+                                        for m in (fallback_models or [])] or None)
         if interrupt_after is not None:
             def _interrupt():
                 srv.wait_for_requests(interrupt_after)
@@ -115,20 +117,21 @@ def test_rebuilt_restart_bound_stops_a_chain_that_keeps_failing(tmp_path, monkey
     from agent.turn_iteration_prep import MAX_REBUILT_RESTARTS
 
     # A chain far longer than the bound: the guard has to stop the turn, not the chain's end.
-    rungs = "".join(
-        "  - provider: custom\n"
-        "    model: fake-model\n"
-        "    base_url: {base_url}\n"
-        for _ in range(MAX_REBUILT_RESTARTS * 2 + 4)
-    )
+    # The chain goes to the agent the way the CLI hands it over (`fallback_model`, a list of
+    # entries). Writing it into config.yaml under `fallback_providers` left the chain empty - that
+    # alias is not read at init - so this test used to pass on a single 429 without ever reaching
+    # the bound it exists to prove.
     result, ends = _run(
         tmp_path, monkeypatch,
         [Error(429, _PROVIDER_TEXT)] * (MAX_REBUILT_RESTARTS * 2 + 6),
-        max_retries=1, extra_config="fallback_providers:\n" + rungs,
+        max_retries=1,
+        fallback_models=[f"fake-model-fb{i}" for i in range(1, MAX_REBUILT_RESTARTS * 2 + 5)],
     )
 
     assert result["failed"]
-    assert result["final_response"]
+    # No answer is the point: the bound ends a turn that never got one, so the failure carries the
+    # error and not a final response (an advisory exit here would read as a completed turn).
+    assert result["error"]
     assert len(ends) == 1, ends
     assert ends[0]["failed"] and not ends[0]["completed"]
     assert ends[0]["failure_class"] == "rate_limit"
@@ -136,6 +139,31 @@ def test_rebuilt_restart_bound_stops_a_chain_that_keeps_failing(tmp_path, monkey
     # Stopped by the bound, not by running out of rungs: the chain held 20 and the turn made
     # far fewer requests than that.
     assert result["api_calls"] <= MAX_REBUILT_RESTARTS + 3, result["api_calls"]
+
+
+def test_the_rebuilt_restart_bound_reads_the_agents_config(tmp_path, monkeypatch):
+    """`agent.max_rebuilt_restarts` is the bound's override, and init fills it from config.yaml.
+
+    Without the wiring the getter always fell back to the constant, so the documented override
+    did nothing at all.
+    """
+    from agent.turn_iteration_prep import MAX_REBUILT_RESTARTS, rebuilt_restart_budget
+    from run_agent import AIAgent
+    from tests.fakes.fake_llm_provider import FakeLLMServer, write_hermes_home
+
+    with FakeLLMServer([]) as srv:
+        home = write_hermes_home(tmp_path / ".hermes", srv.base_url)
+        config = home / "config.yaml"
+        config.write_text(config.read_text().replace(
+            "api_max_retries: 1", "api_max_retries: 1\n  max_rebuilt_restarts: 3"))
+        monkeypatch.setenv("HERMES_HOME", str(home))
+        agent = AIAgent(model="fake-model", provider="custom", base_url=srv.base_url, api_key="fake-key",
+                        quiet_mode=True, skip_context_files=True, skip_memory=True, enabled_toolsets=["memory"])
+    assert rebuilt_restart_budget(agent) == 3
+    assert MAX_REBUILT_RESTARTS == 8
+    # Unset, the constant is the bound (the same agent, a config without the key).
+    config.write_text(config.read_text().replace("\n  max_rebuilt_restarts: 3", ""))
+    assert rebuilt_restart_budget(agent) == MAX_REBUILT_RESTARTS
 
 
 def test_interrupt_during_retry_delay_reports_interruption_not_failure(tmp_path, monkeypatch):

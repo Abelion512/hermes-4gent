@@ -1994,8 +1994,8 @@ def try_activate_fallback(agent, reason: FailoverReason | None = None, reset_at=
     The walk itself lives in ``agent.auto_rotate_walk``.
     """
     from agent.auto_rotate_walk import try_activate_fallback as _walk_try_activate_fallback
-
-    return _walk_try_activate_fallback(agent, reason, reset_at)
+    from agent.turn_bound_stamp import record_fallback_reason
+    return record_fallback_reason(agent, reason, _walk_try_activate_fallback(agent, reason, reset_at))
 
 
 # Keys outside the Chat Completions schema that strict gateways (Fireworks-backed OpenCode

@@ -25,9 +25,28 @@ from typing import Any, Dict, List, Tuple
 MAX_REBUILT_RESTARTS = 8
 
 
+def _configured_rebuilt_restart_budget() -> Any:
+    """``agent.max_rebuilt_restarts`` from config.yaml, or None when it is unset or unreadable."""
+    try:
+        from hermes_cli.config import load_config
+        section = (load_config() or {}).get("agent")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        # A config read must never end a turn: load_config() can also hand back something
+        # that is not a mapping, and .get() on it raises AttributeError, not TypeError.
+        return None
+    return section.get("max_rebuilt_restarts") if isinstance(section, dict) else None
+
+
 def rebuilt_restart_budget(agent: Any) -> int:
-    """The rebuilt-restart bound for *agent*: ``max_rebuilt_restarts``, else the constant."""
+    """The rebuilt-restart bound for *agent*: its attribute, the config key, else the constant.
+
+    ``max_rebuilt_restarts`` sits in the ``agent:`` section next to ``api_max_retries``, which is
+    where an operator already tunes retries. Reading it here rather than at init keeps this bound
+    the only place that knows its own number.
+    """
     raw = getattr(agent, "max_rebuilt_restarts", None)
+    if raw is None:
+        raw = _configured_rebuilt_restart_budget()
     if isinstance(raw, bool) or not isinstance(raw, (int, str)):
         return MAX_REBUILT_RESTARTS
     try:
@@ -604,11 +623,17 @@ def apply_retry_restarts(
             # A stall/failure keeps re-escalating to the fallback chain: stop refunding the
             # iteration budget and re-issuing, or a runaway turn holds the turn lease
             # indefinitely (rebuilt restarts previously had no bound).
-            _rebuilt_reason = str(getattr(_retry, "rebuilt_restart_reason", "") or "")
+            _rebuilt_reason = str(getattr(_retry, "rebuilt_restart_reason", "")
+                                  or getattr(agent, "_last_fallback_reason", "") or "")
             if _rebuilt_reason:
                 _turn_exit_reason = _rebuilt_reason
-                agent._rebuilt_restart_failure_attempts = int(
-                    getattr(_retry, "failed_on_route", 0) or 0)
+                # Stamped together so the finalizer can tell this turn's bound from a stale count:
+                # the reason is what the exit carries, and it is cleared when the stamp is read.
+                agent._rebuilt_restart_bound_reason = _rebuilt_reason
+                # The failed requests on this route; the restart count stands in when the route
+                # counter was never filled (every restart followed a failed request).
+                agent._rebuilt_restart_failure_attempts = (
+                    int(getattr(_retry, "failed_on_route", 0) or 0) or restart_count)
             else:
                 _turn_exit_reason = "rebuilt_restart_limit_exceeded"
             logger.warning(

@@ -351,13 +351,12 @@ def nous_rate_limit_guard(
                      if isinstance(getattr(agent, "api_key", None), str) else None},
                     config=_cfg, learned=load_learned_state(), now=_now,
                 )
-                # A rate-limited primary spends its retry budget on itself before the chain
-                # rotates away from it: the bench is recorded by the 429 that just arrived, and
-                # rotating on that first 429 abandoned a provider that only needed the wait (a
-                # short rate limit cost the whole route, and every rotation also counted against
-                # the rebuilt-restart bound). The retry loop's own backoff bounds the waiting, so
-                # a primary that stays limited still rotates the moment its budget is spent.
-                if is_benched(_primary_view, _now) and retry_count >= int(getattr(agent, "_api_max_retries", 0) or 0):
+                # This runs on the turn's first call only, so the bench it reads was recorded by an
+                # earlier turn: no 429 from this turn can be behind it yet. Gating it on the retry
+                # budget made it unreachable (the loop's bound is that same number) and cost the
+                # turn N futile 429s on a bucket already known benched. Mid-turn rotation is the
+                # retry loop's job (agent/turn_api_error.py), not this breaker's.
+                if is_benched(_primary_view, _now):
                     _old_provider, _old_model = agent.provider, agent.model
                     _reset_at = (
                         _primary_view.reset_at
