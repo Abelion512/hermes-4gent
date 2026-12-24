@@ -5,7 +5,7 @@
   "private": true,
   "scripts": {
     "preinstall": "node -e \"const ua=(process.env.npm_config_user_agent||'').split(' ')[0];if(ua.startsWith('bun/'))process.exit(0);console.error('This repository installs with bun (packageManager in package.json), found '+(ua||'no user agent')+': run bun install at the repository root');process.exit(1)\"",
-    "postinstall": "echo '\u2705 Node dependencies installed. Run: python run_agent.py --help'",
+    "postinstall": "node scripts/build/git-hooks.mjs && echo '\u2705 Node dependencies installed. Run: python run_agent.py --help'",
     "install:root": "bun install --filter .",
     "install:web": "bun install --filter web...",
     "install:tui": "bun install --filter hermes-tui...",
@@ -18,7 +18,7 @@
     "audit:fix:tui": "bun audit fix",
     "check": "bun run --filter '*' check",
     "fix": "bun run --filter '*' fix",
-    "prepare": "node -e \"const {existsSync}=require('fs');const {spawnSync}=require('child_process');const ci=process.env.CI;if(ci&&ci!=='0'&&ci!=='false')process.exit(0);if(existsSync('.git'))spawnSync('lefthook',['install'],{stdio:'inherit',shell:true})\""
+    "prepare": "node scripts/build/git-hooks.mjs"
   },
   "repository": {
     "type": "git",
