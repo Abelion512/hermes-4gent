@@ -20,7 +20,8 @@ export function parseBunLock(text) {
  */
 export function lockWorkspaces(text) {
   const lock = parseBunLock(text)
-  const dirs = Object.keys(lock.workspaces ?? {}).map(dir => dir.replace(/\/$/, ''))
+  // bun records the root project as "" beside the workspace directories.
+  const dirs = Object.keys(lock.workspaces ?? {}).map(dir => dir.replace(/\/$/, '')).filter(dir => dir && dir !== '.')
   if (!dirs.length) throw new Error('bun.lock: no workspaces')
-  return Object.fromEntries(['.', ...dirs.filter(dir => dir !== '.')].map(dir => [dir, true]))
+  return Object.fromEntries(['.', ...dirs].map(dir => [dir, true]))
 }

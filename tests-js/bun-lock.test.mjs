@@ -60,6 +60,7 @@ test('the standalone lock reader sees every workspace and refuses a broken lock'
   const text = read('bun.lock')
   const dirs = lockWorkspaces(text)
   expect(Object.keys(dirs)[0]).toBe('.')
+  expect(Object.keys(dirs)).not.toContain('')
   for (const dir of ['web', 'tests-js', 'ui-tui']) expect(dirs[dir]).toBe(true)
   expect(parseBunLock(text).lockfileVersion).toBeGreaterThanOrEqual(1)
   expect(() => parseBunLock('{"lockfileVersion": 1,')).toThrow(/not a JSON document/)

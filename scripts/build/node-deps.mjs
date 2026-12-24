@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { constants as osConstants } from 'node:os'
 import { basename, delimiter, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -9,77 +9,63 @@ import { parseArgs } from 'node:util'
 
 import { prepareElectronRuntime } from './electron-runtime.mjs'
 import { JOB_SIGNALS, lockCheckout } from './node-deps-lock.mjs'
-import { lockImporters } from './pnpm-lock.mjs'
+import { lockWorkspaces } from './bun-lock.mjs'
 
-// pnpm 12 is a native executable (pnpm.exe on Windows, never a .cmd shim), so it
-// runs without a shell and paths stay argv. Nix's pnpm is a shell wrapper that
-// execFile runs through its shebang.
-export function pnpmCommand({ env = process.env } = {}) {
-  const name = process.platform === 'win32' ? 'pnpm.exe' : 'pnpm'
+// bun ships one native executable (bun.exe on Windows, never a .cmd shim), so it
+// runs without a shell and paths stay argv.
+export function bunCommand({ env = process.env } = {}) {
+  const name = process.platform === 'win32' ? 'bun.exe' : 'bun'
   for (const dir of (env.PATH || env.Path || '').split(delimiter)) {
     const bin = dir && join(dir, name)
     if (bin && existsSync(bin)) return bin
   }
-  // Under `pnpm run`, the pnpm running this script: it was started by path, not from PATH.
-  const running = env.npm_execpath
-  if (running && basename(running) === name && existsSync(running)) return running
-  throw new Error('pnpm is required on PATH')
+  // A checkout installed through the PM toolchain keeps bun outside PATH for a
+  // process started without `source ./activate`.
+  const installed = env.BUN_INSTALL && join(env.BUN_INSTALL, 'bin', name)
+  if (installed && existsSync(installed)) return installed
+  // Under `bun run`, this process is bun: it was started by path, not from PATH.
+  if (basename(process.execPath) === name && existsSync(process.execPath)) return process.execPath
+  throw new Error('bun is required on PATH')
 }
 
-// The native package ships its manifest beside the executable: no child spawn,
-// which runs before the reuse short-circuit. Layouts without one (Nix) fall back
-// to asking pnpm.
-function pnpmVersion(pnpm, { source, env }) {
-  try {
-    return JSON.parse(readFileSync(join(dirname(realpathSync(pnpm)), 'package.json'), 'utf8')).version
-  } catch {
-    return execFileSync(pnpm, ['--version'], { cwd: source, env, encoding: 'utf8' }).trim()
-  }
+function bunVersion(bun, { source, env }) {
+  return execFileSync(bun, ['--version'], { cwd: source, env, encoding: 'utf8' }).trim()
 }
 
-// PM's pnpm pin: the pnpm this checkout's lockfile is written and installed with.
-function pinnedPnpm(source) {
-  const path = join(source, 'pm/lock.json')
-  let version
+// The pin the lockfile is written and installed with: packageManager in package.json.
+function pinnedBun(source) {
+  const path = join(source, 'package.json')
+  let declared
   try {
-    version = JSON.parse(readFileSync(path, 'utf8')).packages?.pnpm?.version
+    declared = JSON.parse(readFileSync(path, 'utf8')).packageManager
   } catch (error) {
-    throw new Error(`cannot read the pnpm pin from ${path}: ${error.message}`)
+    throw new Error(`cannot read the bun pin from ${path}: ${error.message}`)
   }
-  if (typeof version !== 'string') throw new Error(`${path} pins no pnpm (packages.pnpm.version)`)
+  const version = typeof declared === 'string' && declared.startsWith('bun@') ? declared.slice(4) : undefined
+  if (!version) throw new Error(`${path} pins no bun (packageManager: bun@<version>)`)
   return version
 }
 
-// Every package directory pnpm linked: each locked direct dependency of an installed
-// project, and every entry of every virtual-store slot (the package itself plus links
-// to its dependencies, so a removed slot shows up as a dangling link). Optional
-// dependencies are skipped on hosts they do not support.
-function linkedPackageDirs(source, installedLock) {
+// Every package directory an installed project links: each direct dependency of each
+// selected project. bun keeps one hoisted store under node_modules/.bun and links each
+// project's tree into it, so a removed slot shows up here as a directory with no
+// manifest. Optional dependencies are skipped: the host may not support them.
+function linkedPackageDirs(source, projects) {
   const dirs = []
-  for (const [project, fields] of Object.entries(lockImporters(readFileSync(installedLock, 'utf8')))) {
-    for (const name of Object.keys({ ...fields.dependencies, ...fields.devDependencies })) {
+  for (const project of projects) {
+    const manifestPath = join(source, project, 'package.json')
+    if (!existsSync(manifestPath)) continue
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+    for (const name of Object.keys({ ...manifest.dependencies, ...manifest.devDependencies })) {
       dirs.push(join(source, project, 'node_modules', name))
-    }
-  }
-  const virtualStore = join(source, 'node_modules/.pnpm')
-  for (const slot of readdirSync(virtualStore, { withFileTypes: true })) {
-    if (!slot.isDirectory() || slot.name === 'node_modules') continue
-    const modules = join(virtualStore, slot.name, 'node_modules')
-    for (const entry of existsSync(modules) ? readdirSync(modules, { withFileTypes: true }) : []) {
-      const path = join(modules, entry.name)
-      if (entry.name.startsWith('@') && entry.isDirectory()) {
-        dirs.push(...readdirSync(path).map(scoped => join(path, scoped)))
-      } else {
-        dirs.push(path)
-      }
     }
   }
   return dirs
 }
 
-function completedInstallMatches({ source, receipt, installedLock, key, nativeKey }) {
-  if (!existsSync(receipt) || !existsSync(installedLock)) return false
-  const expected = `${key}\n${createHash('sha256').update(readFileSync(installedLock)).digest('hex')}\n`
+function completedInstallMatches({ source, receipt, projects, lockText, key, nativeKey }) {
+  if (!existsSync(receipt)) return false
+  const expected = `${key}\n${createHash('sha256').update(lockText).digest('hex')}\n`
   if (nativeKey !== undefined) {
     const nativeReceipt = `${receipt}.native-toolchain`
     if (!existsSync(nativeReceipt) || readFileSync(nativeReceipt, 'utf8') !== `${expected}${nativeKey}\n`) return false
@@ -88,7 +74,7 @@ function completedInstallMatches({ source, receipt, installedLock, key, nativeKe
   // or snapshot restore can leave gutted directories behind, and product builders
   // resolve tools through these manifests (#128935).
   return readFileSync(receipt, 'utf8') === expected
-    && linkedPackageDirs(source, installedLock).every(dir => existsSync(join(dir, 'package.json')))
+    && linkedPackageDirs(source, projects).every(dir => existsSync(join(dir, 'package.json')))
 }
 
 // The reuse check reads the trees: an error from a run that lost its lock meanwhile (the new owner
@@ -102,15 +88,13 @@ function reusable(lock, paths) {
   }
 }
 
-// pnpm's frozen install is incremental: it trusts its record of what is installed,
-// so it neither restores a gutted package nor reruns dependency builds for a changed
-// toolchain or configuration. Every install starts from empty trees, as npm ci did;
-// the store keeps that local. This also removes an npm-made tree, which pnpm would
-// move aside and leave behind.
-// The previous trees are moved aside, not deleted, until the install succeeds: the
-// first pnpm install runs on an empty store, so an unreachable registry would
-// otherwise leave no node_modules at all (#150031). Both generations are on disk
-// while pnpm runs. `pnpm fetch` would download every workspace (it takes no filter).
+// A frozen bun install trusts the trees it finds, so it neither restores a gutted
+// package nor reruns dependency builds for a changed toolchain or configuration.
+// Every install starts from empty trees; bun's global cache keeps that local, and an
+// npm-made tree goes with them instead of being left behind.
+// The previous trees are moved aside, not deleted, until the install succeeds: an
+// unreachable registry would otherwise leave no node_modules at all (#150031). Both
+// generations are on disk while bun runs.
 // .cache/node-deps-previous holds trees.json (written first: the projects whose trees
 // move, and those with none, whose partial trees a restore removes), each
 // <project>/node_modules, and `complete` once every tree has moved.
@@ -119,8 +103,8 @@ function previousTrees(source, check) {
   const aside = join(cache, 'node-deps-previous')
   const record = join(aside, 'trees.json')
   const complete = join(aside, 'complete')
-  // pnpm writes this last, and only when an install succeeds.
-  const finished = join(source, 'node_modules/.pnpm-workspace-state-v1.json')
+  // bun writes its hoisted store last, and only when an install succeeds.
+  const finished = join(source, 'node_modules/.bun')
   // Renamed away first: a delete killed halfway must never leave a partial set
   // under the name restore reads.
   // Every step that changes the trees first checks that this run still holds the lock.
@@ -156,7 +140,7 @@ function previousTrees(source, check) {
     }
     discard()
   }
-  // A set left aside means a run was killed. Once every tree had moved, a pnpm
+  // A set left aside means a run was killed. Once every tree had moved, a bun
   // install that finished since (that run's, or a manual one) is newer than the set
   // and stays; otherwise the move or a restore was cut short and is completed.
   const recover = () => (existsSync(complete) && existsSync(finished) ? discard() : restore())
@@ -198,29 +182,14 @@ function moveTree(from, to) {
   }
 }
 
-// pnpm's record of the trees it just wrote (node_modules/.pnpm/lock.yaml) must be the source
-// lockfile's for the selected projects and every other project it installed: no other run's.
-// An optional dependency this host skips is left out of the record, never changed.
-function installedLockMatches(lockText, installedLock, selected) {
-  if (!existsSync(installedLock)) return false
-  const wanted = lockImporters(lockText)
-  const installed = lockImporters(readFileSync(installedLock, 'utf8'))
-  const same = (a = {}, b = {}) => JSON.stringify(a) === JSON.stringify(b)
-  return ['.', ...selected].every(project => project in installed)
-    && Object.entries(installed).every(([project, fields]) => project in wanted
-      && same(fields.dependencies, wanted[project].dependencies)
-      && same(fields.devDependencies, wanted[project].devDependencies)
-      && Object.entries(fields.optionalDependencies ?? {})
-        .every(([name, entry]) => same(entry, wanted[project].optionalDependencies?.[name])))
-}
-
 // What this run installs and the key its receipt carries, read once the run holds the lock: an
 // update that changed them while this run waited is installed, not judged against older files.
 function dependencyInputs({ source, workspaces, env, nativeToolchain, electron }) {
-  const lockText = readFileSync(join(source, 'pnpm-lock.yaml'), 'utf8')
-  const projects = Object.keys(lockImporters(lockText)).sort()
+  const lockText = readFileSync(join(source, 'bun.lock'), 'utf8')
+  const projects = Object.keys(lockWorkspaces(lockText)).sort()
   const selected = [...new Set(workspaces.map(workspace => {
-    // pnpm ignores a filter that matches nothing, so an unknown path must fail here.
+    // bun installs the whole workspace set from the root lock, so a path it does not
+    // record can never be installed: fail here rather than report a tree it lacks.
     if (workspace === '.' || !projects.includes(workspace) || !existsSync(join(source, workspace, 'package.json'))) {
       throw new Error(`Unknown or missing locked workspace: ${workspace}`)
     }
@@ -228,33 +197,30 @@ function dependencyInputs({ source, workspaces, env, nativeToolchain, electron }
   }))].sort()
   const prepareElectron = electron && selected.includes('apps/desktop')
     && Boolean(JSON.parse(readFileSync(join(source, 'apps/desktop/package.json'), 'utf8')).devDependencies?.electron)
-  const pnpm = pnpmCommand({ env })
-  const version = pnpmVersion(pnpm, { source, env })
-  // pnpm never checks its own version here (pmOnFail: ignore keeps the lock one YAML
-  // document): PM's pin is the one this checkout's lockfile was written with.
-  const pinned = pinnedPnpm(source)
+  const bun = bunCommand({ env })
+  const version = bunVersion(bun, { source, env })
+  // packageManager is the pin this checkout's lockfile was written with.
+  const pinned = pinnedBun(source)
   if (pinned !== version) {
-    throw new Error(`pnpm ${pinned} is required (pm/lock.json), found ${version} at ${pnpm}`)
+    throw new Error(`bun ${pinned} is required (package.json packageManager), found ${version} at ${bun}`)
   }
-  // The root project is always installed with a filtered install. The release-age
-  // policy is enforced where the lockfile is written (CI), not re-fetched per user.
-  const args = ['install', '--frozen-lockfile', '--trust-lockfile', '--prod=false',
-    ...selected.flatMap(workspace => ['--filter', `{./${workspace}}...`]),
-  ]
+  // bun installs every workspace from one lock; the selection names the trees this run
+  // must prove installed, not a subset to fetch.
+  const args = ['install', '--frozen-lockfile']
   const inputs = createHash('sha256').update(JSON.stringify({
-    node: process.versions.node, pnpm: version, platform: process.platform, arch: process.arch, args,
-    // Windows Python uppercases inherited keys. Cache, store and state locations
-    // change where pnpm keeps data, and the retry policy how it downloads, not what it installs.
-    config: Object.entries(env).filter(([key]) => /^p?npm_config_/i.test(key)
-      && !/^p?npm_config_(cache|cache_dir|store_dir|state_dir|offline|prefer_offline|fetch_retries|fetch_retry_\w+)$/i.test(key))
+    node: process.versions.node, bun: version, platform: process.platform, arch: process.arch, args,
+    // Windows Python uppercases inherited keys. Cache locations change where bun keeps
+    // data, and the retry policy how it downloads, not what it installs.
+    config: Object.entries(env).filter(([key]) => /^(p?npm_config_|bun_install_)/i.test(key)
+      && !/^(p?npm_config_(cache|cache_dir|store_dir|state_dir|offline|prefer_offline|fetch_retries|fetch_retry_\w+)|bun_install_cache_dir)$/i.test(key))
       .map(([key, value]) => [key.toLowerCase(), value]).sort(),
   }))
-  const files = ['pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', ...projects.map(path => join(path, 'package.json'))].sort()
+  const files = ['bun.lock', 'package.json', '.npmrc', ...projects.filter(path => path !== '.').map(path => join(path, 'package.json'))].sort()
   for (const file of files) {
     inputs.update(file).update('\0').update(existsSync(join(source, file)) ? readFileSync(join(source, file)) : '<missing>').update('\0')
   }
   const nativeKey = nativeToolchain === undefined ? undefined : JSON.stringify(nativeToolchain)
-  return { lockText, projects, selected, prepareElectron, pnpm, args, key: inputs.digest('hex'), nativeKey }
+  return { lockText, projects, selected, prepareElectron, bun, args, key: inputs.digest('hex'), nativeKey }
 }
 
 /** Install the full requested workspace union in one strict, locked operation.
@@ -270,19 +236,17 @@ export function prepareNodeDependencies({ source, workspaces, env = process.env,
   // Ordinary product builders consume the baseline receipt; preparation also
   // binds lifecycle outputs to its compiler/SDK identity.
   const nativeReceipt = `${receipt}.native-toolchain`
-  // pnpm's copy of the lockfile it last installed.
-  const installedLock = join(source, 'node_modules/.pnpm/lock.yaml')
   const lock = lockCheckout(source)
   let selected
   try {
     const inputs = dependencyInputs({ source, workspaces, env, nativeToolchain, electron })
-    const { lockText, projects, prepareElectron, pnpm, args, key, nativeKey } = inputs
+    const { lockText, projects, prepareElectron, bun, args, key, nativeKey } = inputs
     selected = inputs.selected
     const previous = previousTrees(source, lock.check)
     previous.recover()
     // `reinstall` (`hermes desktop --force-build`) installs over a matching receipt, which proves
     // only each package's manifest: a package missing other files is repaired, and re-receipted.
-    if (reuse && !reinstall && reusable(lock, { source, receipt, installedLock, key, nativeKey })) {
+    if (reuse && !reinstall && reusable(lock, { source, receipt, projects, lockText, key, nativeKey })) {
       lock.check()
       if (prepareElectron) prepareElectronRuntime({ source, install, env, run: lock.run })
       console.log(`node-deps: reusing completed install (${selected.join(', ')})`)
@@ -293,11 +257,13 @@ export function prepareNodeDependencies({ source, workspaces, env = process.env,
     // The receipts live inside the trees, so they leave and return with them.
     previous.moveAside(projects)
     try {
-      console.log(`node-deps: installing workspace dependencies with pnpm (${selected.join(', ')})...`)
+      console.log(`node-deps: installing workspace dependencies with bun (${selected.join(', ')})...`)
       lock.check()
-      lock.run(pnpm, args, { cwd: source, env })
-      if (!installedLockMatches(lockText, installedLock, selected)) {
-        throw new Error(`pnpm did not record the locked install of ${selected.join(', ')} in ${installedLock}`)
+      lock.run(bun, args, { cwd: source, env })
+      // bun records nothing about which trees it linked: the trees are the record.
+      const missing = linkedPackageDirs(source, ['.', ...selected]).filter(dir => !existsSync(join(dir, 'package.json')))
+      if (missing.length) {
+        throw new Error(`bun did not link ${missing.length} installed package(s) of ${selected.join(', ')}, e.g. ${missing[0]}`)
       }
       lock.check()
       if (prepareElectron) prepareElectronRuntime({ source, install, env, run: lock.run })
@@ -309,7 +275,7 @@ export function prepareNodeDependencies({ source, workspaces, env = process.env,
       throw error
     }
     if (reuse) {
-      const completed = `${key}\n${createHash('sha256').update(readFileSync(installedLock)).digest('hex')}\n`
+      const completed = `${key}\n${createHash('sha256').update(readFileSync(join(source, 'bun.lock'))).digest('hex')}\n`
       lock.check()
       writeFileSync(receipt, completed)
       if (nativeKey !== undefined) {
@@ -340,8 +306,8 @@ export function prepareNodeDependencies({ source, workspaces, env = process.env,
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   // The Python bundle driver uses this same resolver, not a second layout probe.
-  if (process.argv[2] === '--pnpm') {
-    const child = spawnSync(pnpmCommand(), process.argv.slice(3), { stdio: 'inherit' })
+  if (process.argv[2] === '--bun') {
+    const child = spawnSync(bunCommand(), process.argv.slice(3), { stdio: 'inherit' })
     if (child.error) throw child.error
     process.exit(child.status ?? 1)
   }
