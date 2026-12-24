@@ -584,7 +584,11 @@ def _check_tree(
     return f"{label}: {actual}"
 
 
-def main(argv: list[str] | None = None) -> int:
+class UsageError(RuntimeError):
+    """A usage, input or validation problem that should exit 2."""
+
+
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -633,62 +637,56 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--json", action="store_true", help="emit the JSON summary instead of the table"
     )
-    args = parser.parse_args(argv)
+    return parser
 
-    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
-    pytest_args = (
-        list(DEFAULT_PYTEST_ARGS)
-        if args.pytest_args is None
-        else shlex.split(args.pytest_args)
+
+def _from_run(
+    args: argparse.Namespace, token: str | None
+) -> tuple[dict, list[str], str | None]:
+    """Failing tests and job names for one run, plus the head SHA to compare with."""
+    if not token:
+        raise UsageError("--run-id needs GH_TOKEN or GITHUB_TOKEN to read job logs")
+    try:
+        details = run_details(args.repo, args.run_id, token)
+    except ApiError as exc:
+        raise UsageError(f"cannot read run {args.run_id}: {exc}") from exc
+    if details.get("status") != "completed":
+        raise UsageError(
+            f"run {args.run_id} is {details.get('status')}; wait for it to finish"
+        )
+    head_sha = args.head_sha or details.get("head_sha")
+    try:
+        tests, job_names = collect_from_run(args.repo, args.run_id, token)
+    except ApiError as exc:
+        raise UsageError(f"cannot read the jobs of run {args.run_id}: {exc}") from exc
+    return tests, job_names, head_sha
+
+
+def _from_file(args: argparse.Namespace) -> tuple[dict, list[str], str | None]:
+    try:
+        tests = read_tests_file(args.tests_file)
+    except OSError as exc:
+        raise UsageError(f"cannot read --tests-file {args.tests_file}: {exc}") from exc
+    return tests, [], args.head_sha
+
+
+def resolve_tests(
+    args: argparse.Namespace, token: str | None
+) -> tuple[dict, list[str], str | None]:
+    """Where the failing tests come from: a run's logs or a file."""
+    tests, job_names, head_sha = (
+        _from_run(args, token) if args.run_id else _from_file(args)
     )
-
-    head_sha = args.head_sha
-    job_names: list[str] = []
-    if args.run_id:
-        if not token:
-            print(
-                "error: --run-id needs GH_TOKEN or GITHUB_TOKEN to read job logs",
-                file=sys.stderr,
-            )
-            return 2
-        try:
-            details = run_details(args.repo, args.run_id, token)
-        except ApiError as exc:
-            print(f"error: cannot read run {args.run_id}: {exc}", file=sys.stderr)
-            return 2
-        if details.get("status") != "completed":
-            print(
-                f"error: run {args.run_id} is {details.get('status')}; wait for it to finish",
-                file=sys.stderr,
-            )
-            return 2
-        head_sha = head_sha or details.get("head_sha")
-        try:
-            tests, job_names = collect_from_run(args.repo, args.run_id, token)
-        except ApiError as exc:
-            print(
-                f"error: cannot read the jobs of run {args.run_id}: {exc}",
-                file=sys.stderr,
-            )
-            return 2
-    else:
-        try:
-            tests = read_tests_file(args.tests_file)
-        except OSError as exc:
-            print(
-                f"error: cannot read --tests-file {args.tests_file}: {exc}",
-                file=sys.stderr,
-            )
-            return 2
-
     if not tests:
-        print("error: no failing tests found", file=sys.stderr)
-        return 2
+        raise UsageError("no failing tests found")
     for tree in (args.fork_tree, args.upstream_tree):
         if not os.path.isdir(tree):
-            print(f"error: not a directory: {tree}", file=sys.stderr)
-            return 2
+            raise UsageError(f"not a directory: {tree}")
+    return tests, job_names, head_sha
 
+
+def verify_checkouts(args: argparse.Namespace, head_sha: str | None) -> list[str]:
+    """Refuse to compare two trees that are not the commits they claim to be."""
     try:
         checks = [
             _check_tree("fork", args.fork_tree, head_sha, args.allow_tree_mismatch),
@@ -700,37 +698,34 @@ def main(argv: list[str] | None = None) -> int:
             ),
         ]
     except SystemExit as exc:  # a checkout that is not the commit it claims to be
-        print(exc, file=sys.stderr)
-        return 2
+        raise UsageError(str(exc)) from exc
     for check in checks:
         print(check, file=sys.stderr)
+    return checks
 
-    state = (
-        ancestry(args.repo, args.upstream_sha, head_sha, token)
-        if head_sha
-        else "unverified"
-    )
+
+def ancestry_state(
+    args: argparse.Namespace, head_sha: str | None, token: str | None
+) -> str:
+    if not head_sha:
+        return "unverified"
+    state = ancestry(args.repo, args.upstream_sha, head_sha, token)
     if state == "not-an-ancestor":
-        print(
-            f"error: upstream {args.upstream_sha} is not an ancestor of head {head_sha}; "
-            "the comparison would not mean anything",
-            file=sys.stderr,
+        raise UsageError(
+            f"upstream {args.upstream_sha} is not an ancestor of head {head_sha}; "
+            "the comparison would not mean anything"
         )
-        return 2
+    return state
 
-    fingerprint = {
-        "upstream_sha": args.upstream_sha,
-        "head_sha": head_sha,
-        "pytest_args": pytest_args,
-        "fork_tree": os.path.abspath(args.fork_tree),
-        "upstream_tree": os.path.abspath(args.upstream_tree),
-    }
-    try:
-        cached = load_cache(args.cache, fingerprint) if args.cache else {}
-    except CacheError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 2
 
+def classify_all(
+    args: argparse.Namespace,
+    tests: dict[str, dict],
+    pytest_args: list[str],
+    cached: dict[str, dict],
+    fingerprint: dict,
+) -> list[dict]:
+    """Run every failing test in both checkouts, reusing cached results."""
     results = []
     for node in sorted(tests):
         if node in cached:
@@ -753,7 +748,71 @@ def main(argv: list[str] | None = None) -> int:
         if args.cache:
             cached[node] = results[-1]
             save_cache(args.cache, fingerprint, cached)
+    return results
 
+
+def emit(summary: dict, results: list[dict], args: argparse.Namespace) -> None:
+    """The JSON summary, or the table plus the two lists that matter."""
+    if args.json:
+        print(json.dumps(summary, indent=2))
+        return
+    print(
+        f"run {args.run_id or '(offline)'}  head {summary['head_sha'] or '?'}  "
+        f"upstream {summary['upstream_sha']}"
+    )
+    print(
+        f"ancestry: {summary['ancestry']}   pytest args: "
+        f"{' '.join(summary['pytest_args']) or '(none)'}"
+    )
+    for check in summary["trees"]:
+        print(check)
+    if summary["jobs_read"]:
+        print(f"jobs read: {', '.join(summary['jobs_read'])}")
+    print()
+    print(render_table(results))
+    print()
+    counts = summary["counts"]
+    print(
+        "summary: "
+        + "  ".join(f"{label}={counts[label]}" for label in LABELS)
+        + f"  total={len(results)}"
+    )
+    for label, heading in (
+        ("inherited", "inherited (not the fork's to fix)"),
+        ("fork_caused", "fork-caused (the fork's to fix)"),
+    ):
+        nodes = [item["node"] for item in results if item["classification"] == label]
+        if nodes:
+            print(f"\n{heading}:")
+            for node in nodes:
+                print(f"  {node}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    pytest_args = (
+        list(DEFAULT_PYTEST_ARGS)
+        if args.pytest_args is None
+        else shlex.split(args.pytest_args)
+    )
+    try:
+        tests, job_names, head_sha = resolve_tests(args, token)
+        checks = verify_checkouts(args, head_sha)
+        state = ancestry_state(args, head_sha, token)
+        fingerprint = {
+            "upstream_sha": args.upstream_sha,
+            "head_sha": head_sha,
+            "pytest_args": pytest_args,
+            "fork_tree": os.path.abspath(args.fork_tree),
+            "upstream_tree": os.path.abspath(args.upstream_tree),
+        }
+        cached = load_cache(args.cache, fingerprint) if args.cache else {}
+    except (UsageError, CacheError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    results = classify_all(args, tests, pytest_args, cached, fingerprint)
     summary = {
         "repo": args.repo,
         "run_id": args.run_id,
@@ -766,38 +825,7 @@ def main(argv: list[str] | None = None) -> int:
         "counts": summarise(results),
         "tests": results,
     }
-
-    if args.json:
-        print(json.dumps(summary, indent=2))
-    else:
-        print(
-            f"run {args.run_id or '(offline)'}  head {head_sha or '?'}  upstream {args.upstream_sha}"
-        )
-        print(f"ancestry: {state}   pytest args: {' '.join(pytest_args) or '(none)'}")
-        for check in checks:
-            print(check)
-        if job_names:
-            print(f"jobs read: {', '.join(job_names)}")
-        print()
-        print(render_table(results))
-        print()
-        counts = summary["counts"]
-        print(
-            "summary: "
-            + "  ".join(f"{label}={counts[label]}" for label in LABELS)
-            + f"  total={len(results)}"
-        )
-        inherited = [r["node"] for r in results if r["classification"] == "inherited"]
-        if inherited:
-            print("\ninherited (not the fork's to fix):")
-            for node in inherited:
-                print(f"  {node}")
-        caused = [r["node"] for r in results if r["classification"] == "fork_caused"]
-        if caused:
-            print("\nfork-caused (the fork's to fix):")
-            for node in caused:
-                print(f"  {node}")
-
+    emit(summary, results, args)
     return 1 if summary["counts"]["unknown"] else 0
 
 
