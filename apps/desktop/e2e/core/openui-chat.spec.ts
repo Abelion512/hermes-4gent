@@ -176,24 +176,30 @@ test('the door closed leaves the directive as prose and no OpenUI card at all', 
 
     try {
       // The switch that used to live in localStorage (`hermes.aero.openui`) is
-      // gone with the flag; the one door left is the address bar. Open the app
-      // with it closed — in the query and in the hash, whichever the launch
-      // redirect keeps.
-      const link = webappLaunchLink(sandbox)
-      await page.goto(`${link.replace('#', `?${OPENUI_DOOR}=0#`)}&${OPENUI_DOOR}=0`)
+      // gone with the flag; the one door left is the address bar, read when the
+      // app boots. The launch page drops its own query on the way to the app, so
+      // the app is loaded once to earn its session, then booted again with the
+      // door closed on the app's own URL.
+      await page.goto(webappLaunchLink(sandbox))
+      await expect(composer(page)).toBeVisible({ timeout: 120_000 })
+
+      const appUrl = new URL(page.url())
+      appUrl.hash = `${appUrl.hash.replace(/^#/, '')}&${OPENUI_DOOR}=0`
+      await page.goto(appUrl.toString())
       await expect(composer(page)).toBeVisible({ timeout: 120_000 })
 
       await send(page, `${choice.marker} tampilkan kartu`)
 
-      // With the door closed the core registers none of the three names, so the
-      // directive stays the prose it arrived as and no OpenUI surface mounts.
-      await expect(page.locator('[data-aero-openui]'), 'no OpenUI surface with the door closed').toHaveCount(0)
+      // The door being closed is a POSITIVE fact: the directive comes back as
+      // the prose it arrived as. Assert that first — a card count of zero on a
+      // page that has not drawn anything yet proves nothing.
       await expect(page.getByText('::ui{', { exact: false }).first(), 'the directive stayed prose').toBeVisible({
         timeout: 120_000
       })
 
       const counts = await countCards(page)
       expect(counts.openui, 'OpenUI drew nothing').toBe(0)
+      await expect(page.locator('[data-aero-openui]'), 'no OpenUI surface with the door closed').toHaveCount(0)
 
       await page.screenshot({ path: join(out, 'openui-chat-off-full.png'), fullPage: true })
       writeFileSync(
