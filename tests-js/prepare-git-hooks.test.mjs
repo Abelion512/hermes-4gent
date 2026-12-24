@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
-import { pnpmCommand } from '../scripts/build/node-deps.mjs'
+import { bunCommand } from '../scripts/build/node-deps.mjs'
 
 const prepare = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).scripts.prepare
 const roots = []
@@ -48,12 +48,12 @@ function runPrepare({ ci, gitLayout = 'directory', hookStatus = 0, managedInstal
     // Written outside CI: with CI set pnpm refuses to create a lockfile.
     const lockEnv = { ...env }
     delete lockEnv.CI
-    execFileSync(pnpmCommand({ env }), ['install', '--lockfile-only', '--offline'], { cwd: root, env: lockEnv, stdio: 'pipe' })
+    execFileSync(bunCommand({ env }), ['install', '--lockfile-only'], { cwd: root, env: lockEnv, stdio: 'pipe' })
     rmSync(log, { force: true })
   }
   // The arguments scripts/build/node-deps.mjs passes pnpm for a managed build.
   const [command, ...args] = managedInstall
-    ? [pnpmCommand({ env }), 'install', '--frozen-lockfile', '--trust-lockfile', '--prod=false', '--offline',
+    ? [bunCommand({ env }), 'install', '--frozen-lockfile', '--offline',
       '--filter', '{./apps/demo}...']
     : [prepare]
   const result = spawnSync(command, args, { cwd: root, env, shell: !managedInstall, windowsHide: true,

@@ -41,10 +41,10 @@ function readManifest(file: string): Manifest {
   return JSON.parse(fs.readFileSync(file, 'utf-8')) as Manifest
 }
 
-/** Every workspace manifest, resolved from the ``pnpm-workspace.yaml`` package globs. */
+/** Every workspace manifest, resolved from the ``workspaces`` globs in package.json. */
 function workspaceManifests(): { name: string, manifest: Manifest }[] {
-  const workspace = load(fs.readFileSync(path.join(REPO_ROOT, 'pnpm-workspace.yaml'), 'utf-8')) as { packages?: string[] }
-  const patterns = workspace.packages ?? []
+  const workspace = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf-8')) as { workspaces?: string[] }
+  const patterns = (workspace.workspaces ?? []).filter(pattern => !pattern.startsWith('!'))
   const found: { name: string, manifest: Manifest }[] = []
 
   for (const pattern of patterns) {
