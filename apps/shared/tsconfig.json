@@ -8,6 +8,7 @@
     "forceConsistentCasingInFileNames": true,
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
     "isolatedModules": true,
     "noEmit": true
   },
