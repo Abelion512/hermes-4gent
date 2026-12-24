@@ -63,9 +63,11 @@ pull request itself broke. ``main`` has been red since 2026-12-20, so every PR
 that touches Python - which is most of them - runs the whole six-shard suite and
 goes red on failures it never touched; a required check that is red before the
 PR exists stops carrying information. With the flag, a required job that failed
-is excused when **every** check run it produced is also failing on the newest
-completed push or nightly run of this workflow on ``main``: that failure is
-inherited, not introduced. A job that adds any failing check run ``main`` does not have keeps
+is excused when **every** check run it produced also fails in at least one of
+the last three completed push or nightly runs of this workflow on ``main``: that
+failure is inherited, not introduced. The window is three runs, not one, because
+a single green snapshot of a flaky check (``tests/gateway/test_authority_stream``
+on 2026-12-24) turned that flake into a red on every pull request. A job that adds any failing check run ``main`` does not have keeps
 failing the gate, and the excused and newly-failing checks are named in the log,
 so the verdict says which of the two it is instead of a bare red.
 
@@ -303,10 +305,13 @@ def excuse_inherited_failures(
 ) -> tuple[dict[str, Any], dict[str, list[str]], list[str]]:
     """Excuse the failed jobs whose every failing check run also fails on ``main``.
 
-    Returns the verdict in the same shape, the excused ``{job: [check names]}``,
-    and the check names that fail here but not on the baseline. Anything the
-    baseline cannot explain stays a failure: an unattributable job, a cancelled
-    or never-reported one, and every classification error.
+    ``baseline_jobs`` is the job list of every run in the baseline window
+    (``_BASELINE_WINDOW`` runs), concatenated: a check run is inherited when it
+    failed in any of them. Returns the verdict in the same shape, the excused
+    ``{job: [check names]}``, and the check names that fail here but not on the
+    baseline. Anything the baseline cannot explain stays a failure: an
+    unattributable job, a cancelled or never-reported one, and every
+    classification error.
     """
     inherited = failing_checks(baseline_jobs)
     here = failing_checks(current_jobs)
@@ -474,9 +479,16 @@ def _run_jobs(fetch: Callable[[str], Any], run_id: int) -> list[dict[str, Any]]:
     return jobs
 
 
-# How many of main's newest completed runs to look through for a push or a
-# nightly one: a dispatch or a release run can sit in front of it.
-_BASELINE_RUNS = 10
+# How many of main's newest completed runs to list when looking for the ones
+# that count: a dispatch or a release run can sit in front of them.
+_BASELINE_LISTING = 30
+# How many of those runs make up the baseline window. One run is not enough: a
+# flaky check that happened to pass in the newest run (test_authority_stream,
+# 2026-12-24) then reads as "this PR broke it" on every pull request. A check
+# counts as inherited when it failed in ANY of the window's runs, so a flake
+# stops being a false positive while a check that never failed on main still
+# blocks the PR.
+_BASELINE_WINDOW = 3
 # The events whose runs describe ``main``'s own state. A manual dispatch or a
 # release run on ``main`` does not: a release forces lanes a pull request never
 # runs, and a dispatch can be green in a lane the last push found red, which
@@ -484,19 +496,20 @@ _BASELINE_RUNS = 10
 _BASELINE_EVENTS = ("push", "schedule")
 
 
-def baseline_run_id(fetch: Callable[[str], Any] = _github_get) -> int | None:
-    """The newest completed push or nightly run of this workflow on ``main``.
+def baseline_run_ids(fetch: Callable[[str], Any] = _github_get) -> list[int]:
+    """The newest completed push or nightly runs of this workflow on ``main``.
 
-    This run's own workflow id comes from the API rather than a constant, so a
-    renamed workflow file still compares like with like. The newest few runs are
-    listed because the newest one overall may be a dispatch or a release; when
-    none of them is a push or a schedule run the answer is None and the caller
+    At most :data:`_BASELINE_WINDOW` of them, newest first, and only those two
+    events: a cancelled run measured nothing about ``main``, so it does not use
+    up a place in the window. This run's own workflow id comes from the API
+    rather than a constant, so a renamed workflow file still compares like with
+    like. An empty list means there is nothing to compare with, and the caller
     keeps the plain verdict.
     """
     repo = os.environ["GITHUB_REPOSITORY"]
     own = fetch(f"repos/{repo}/actions/runs/{int(os.environ['GITHUB_RUN_ID'])}")
     query = urllib.parse.urlencode(
-        {"branch": "main", "status": "completed", "per_page": _BASELINE_RUNS}
+        {"branch": "main", "status": "completed", "per_page": _BASELINE_LISTING}
     )
     runs = (
         fetch(
@@ -504,10 +517,12 @@ def baseline_run_id(fetch: Callable[[str], Any] = _github_get) -> int | None:
         ).get("workflow_runs")
         or []
     )
-    for run in runs:
-        if run.get("event") in _BASELINE_EVENTS:
-            return int(run["id"])
-    return None
+    window = [
+        int(run["id"])
+        for run in runs
+        if run.get("event") in _BASELINE_EVENTS and run.get("conclusion") != "cancelled"
+    ]
+    return window[:_BASELINE_WINDOW]
 
 
 def compact_results(needs: dict[str, dict[str, Any]] | None) -> dict[str, str]:
@@ -588,17 +603,21 @@ def main(
         # classification error is never excused either, so detect failing keeps
         # the plain verdict without spending an API call on it.
         try:
-            baseline = baseline_run_id(fetch)
-            if baseline is None:
+            baselines = baseline_run_ids(fetch)
+            if not baselines:
                 print(
-                    "No completed run on main to compare against, keeping the failure"
+                    "No completed push or nightly run on main to compare against, "
+                    "keeping the failure"
                 )
             else:
+                baseline_jobs: list[dict[str, Any]] = []
+                for run_id in baselines:
+                    baseline_jobs += _run_jobs(fetch, run_id)
                 verdict, excused, introduced = excuse_inherited_failures(
                     needs,
                     verdict,
                     _run_jobs(fetch, int(os.environ["GITHUB_RUN_ID"])),
-                    _run_jobs(fetch, baseline),
+                    baseline_jobs,
                 )
         except (
             OSError,

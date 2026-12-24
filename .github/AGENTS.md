@@ -35,8 +35,8 @@ work around it. Add future retrospective findings here.
   A job may skip only when its lanes are all off. Adding a job to `all-checks-pass.needs` means adding
   it to `LANE_JOBS`; a test reads `ci.yaml` and fails when the two disagree.
 - **A PR is judged on what it broke, not on what main already has (2026-12-24).** Pull request runs
-  pass `--inherited-baseline`: a required job whose every failing check run is also failing on the
-  newest completed push or nightly run of `ci.yaml` on `main` is excused, and one that adds any failing check run
+  pass `--inherited-baseline`: a required job whose every failing check run also failed in one of
+  the last three completed push or nightly runs of `ci.yaml` on `main` is excused, and one that adds any failing check run
   `main` does not have still fails, by name. The baseline is read from the Actions API, never from a
   file a PR can edit, and every lookup error keeps the strict verdict. The check-run name of each
   gate job lives in `JOB_CHECK_NAMES` and is tested against `ci.yaml`; a renamed job fails that test

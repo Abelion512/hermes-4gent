@@ -334,8 +334,12 @@ ones. OSV runs on a weekly schedule.
   Python runs six shards of failures it did not cause and the required check
   stops meaning "this PR is fine". A required job that failed is excused when
   **every** check run it produced (one per shard, per OS, per called-workflow
-  job, matched by the `name:` prefix in `JOB_CHECK_NAMES`) is also failing on
-  the newest completed push or nightly run of this workflow on `main`. A job that adds any
+  job, matched by the `name:` prefix in `JOB_CHECK_NAMES`) also failed in at
+  least one of the last three completed push or nightly runs of this workflow on
+  `main`. Three runs, not one: a flaky check that happened to pass in the newest
+  run (`tests/gateway/test_authority_stream.py`, 2026-12-24) otherwise reads as
+  "this PR broke it" on every pull request. Cancelled runs are skipped, since
+  they measured nothing, and a dispatch or release run on `main` never counts. A job that adds any
   failing check run `main` does not have still fails, and the log names both
   sets: `::notice::Inherited from main …` and `::error::Failing here but not on
   main: …`. The baseline comes from the Actions API, never from a file the PR

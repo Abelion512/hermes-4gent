@@ -637,8 +637,16 @@ def _main_runs(*runs):
     return [{"id": run, "event": "push"} if isinstance(run, int) else run for run in runs]
 
 
-def _baseline_fetch(current, baseline=_MAIN_RED, main_run=42):
-    """Serve this run, its job list, the newest completed main run and its jobs."""
+def _baseline_fetch(current, baseline=_MAIN_RED, main_run=42, older=()):
+    """Serve this run, its job list, main's run listing and each baseline run's jobs.
+
+    *older* is one job list per additional (older) main run, newest first; the
+    baseline window is the newest run plus those.
+    """
+    newer = main_run if isinstance(main_run, dict) else {"id": main_run, "event": "push"}
+    newer.setdefault("conclusion", "failure")
+    extra = [{"id": 43 + i, "event": "push", "conclusion": "failure"} for i in range(len(older))]
+
     def fetch(path):
         if path == "repos/o/r/actions/runs/1":
             return _OWN
@@ -646,12 +654,15 @@ def _baseline_fetch(current, baseline=_MAIN_RED, main_run=42):
         params = dict(urllib.parse.parse_qsl(query))
         if route == "repos/o/r/actions/workflows/7/runs":
             assert params["branch"] == "main" and params["status"] == "completed"
-            return {"workflow_runs": _main_runs(main_run)}
+            return {"workflow_runs": [newer, *extra]}
         if route == "repos/o/r/actions/runs/1/jobs":
             assert params["page"] == "1"
             return current
-        if route == f"repos/o/r/actions/runs/{main_run}/jobs":
+        if route == f"repos/o/r/actions/runs/{newer['id']}/jobs":
             return baseline
+        for i, jobs in enumerate(older):
+            if route == f"repos/o/r/actions/runs/{43 + i}/jobs":
+                return jobs
         raise AssertionError(path)
     return fetch
 
@@ -815,7 +826,7 @@ def test_a_dispatch_run_on_main_is_not_the_baseline(monkeypatch, capsys):
         return fetch(path)
     code, out = _run_main(monkeypatch, capsys, _red_tests_needs(), ["--inherited-baseline"], guarded)
     assert code == 1
-    assert "No completed run on main" in out
+    assert "No completed push or nightly run on main" in out
     assert "tests" in failed_jobs(out)
 
 
@@ -832,5 +843,67 @@ def test_the_newest_push_run_wins_over_a_newer_dispatch(monkeypatch, capsys):
                                       {"id": 42, "event": "push"}]}
         return inner(path)
     code, out = _run_main(monkeypatch, capsys, _red_tests_needs(), ["--inherited-baseline"], two_runs)
+    assert code == 0
+    assert "Inherited from main" in out
+
+
+def test_a_flake_in_an_older_main_run_is_inherited(monkeypatch, capsys):
+    """The newest main run passing a flaky check must not make every PR red on it."""
+    fetch = _baseline_fetch(
+        {"jobs": [{"name": "Python tests / Run tests (4/6)", "conclusion": "failure"}]},
+        baseline={"jobs": [{"name": "Python tests / Run tests (4/6)", "conclusion": "success"}]},
+        older=[{"jobs": [{"name": "Python tests / Run tests (4/6)", "conclusion": "failure"}]}],
+    )
+    code, out = _run_main(monkeypatch, capsys, _red_tests_needs(), ["--inherited-baseline"], fetch)
+    assert code == 0
+    assert "Inherited from main" in out
+
+
+def test_a_check_red_in_no_main_run_still_fails(monkeypatch, capsys):
+    """Three green runs are three green runs: the PR introduced this one."""
+    green = {"jobs": [{"name": "Python tests / Run tests (4/6)", "conclusion": "success"}]}
+    fetch = _baseline_fetch(
+        {"jobs": [{"name": "Python tests / Run tests (4/6)", "conclusion": "failure"}]},
+        baseline=green,
+        older=[green, green],
+    )
+    code, out = _run_main(monkeypatch, capsys, _red_tests_needs(), ["--inherited-baseline"], fetch)
+    assert code == 1
+    assert "Failing here but not on main: Python tests / Run tests (4/6)" in out
+
+
+def test_only_the_newest_three_main_runs_count(monkeypatch, capsys):
+    """A check red in the fourth-newest run is not inherited any more."""
+    red = {"jobs": [{"name": "Python tests / Run tests (4/6)", "conclusion": "failure"}]}
+    green = {"jobs": [{"name": "Python tests / Run tests (4/6)", "conclusion": "success"}]}
+    fetch = _baseline_fetch(
+        {"jobs": [{"name": "Python tests / Run tests (4/6)", "conclusion": "failure"}]},
+        baseline=green,
+        older=[green, green, red],
+    )
+    code, out = _run_main(monkeypatch, capsys, _red_tests_needs(), ["--inherited-baseline"], fetch)
+    assert code == 1
+    assert "Failing here but not on main" in out
+
+
+def test_a_cancelled_run_on_main_does_not_use_up_the_window(monkeypatch, capsys):
+    """A cancelled run measured nothing, so the window reaches past it."""
+    red = {"jobs": [{"name": "Python tests / Run tests (4/6)", "conclusion": "failure"}]}
+    green = {"jobs": [{"name": "Python tests / Run tests (4/6)", "conclusion": "success"}]}
+    fetch = _baseline_fetch(
+        {"jobs": [{"name": "Python tests / Run tests (4/6)", "conclusion": "failure"}]},
+        baseline=green,
+        older=[red, green],
+    )
+    inner = fetch
+
+    def with_cancelled(path):
+        if path.startswith("repos/o/r/actions/workflows/7/runs"):
+            listed = inner(path)["workflow_runs"]
+            cancelled = {"id": 99, "event": "push", "conclusion": "cancelled"}
+            return {"workflow_runs": [cancelled, *listed]}
+        return inner(path)
+    code, out = _run_main(monkeypatch, capsys, _red_tests_needs(), ["--inherited-baseline"],
+                          with_cancelled)
     assert code == 0
     assert "Inherited from main" in out

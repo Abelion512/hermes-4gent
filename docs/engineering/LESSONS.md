@@ -91,8 +91,8 @@ serialized behind an aggregate check whose red meant "main is red", not "this PR
 
 **Guard.** `scripts/ci/required_results.py --inherited-baseline`, wired into `ci.yaml` for
 `pull_request` runs only: a required job is excused when every failing check run it produced is
-also failing on the newest completed run of this workflow on `main`, and a job that adds any
-failing check run `main` does not have still fails, by name. `ci.yaml` also gains a nightly full
+also failing in one of the last three completed push or nightly runs of this workflow on
+`main`, and a job that adds any failing check run none of them has still fails, by name. `ci.yaml` also gains a nightly full
 run on `main` (`0 19 * * *`), which re-measures every lane daily and is the baseline the next PRs
 are compared with. Fail-closed everywhere: an unreadable baseline, no completed run on `main`, an
 unattributable or cancelled job, and any classification error keep the strict verdict.
