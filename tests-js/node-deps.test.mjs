@@ -87,7 +87,7 @@ test('native toolchain admission rejects a changed compiler without breaking ord
   prepareNodeDependencies({ ...options, install: false, nativeToolchain: 'native-first' })
   expect(() => prepareNodeDependencies({ ...options, install: false, nativeToolchain: 'native-second' })).toThrow(/disabled/)
   expect(readFileSync(join(webOnly(source), 'built'), 'utf8')).toBe(built)
-  execFileSync(process.execPath, cli(source, '--workspace', 'web', '--reuse', '--native-toolchain', 'native-second'), { env, stdio: 'pipe' })
+  execFileSync('node', cli(source, '--workspace', 'web', '--reuse', '--native-toolchain', 'native-second'), { env, stdio: 'pipe' })
   expect(readFileSync(join(webOnly(source), 'built'), 'utf8')).not.toBe(built)
   prepareNodeDependencies({ ...options, install: false, nativeToolchain: 'native-second' })
   prepareNodeDependencies({ ...options, install: false })
@@ -107,7 +107,7 @@ test('one locked preparation retains the requested union without provisioning de
   // so desktop's postinstall runs even though the selection never named it.
   expect(existsSync(join(source, 'apps/desktop/electron-provisioned'))).toBe(true)
   expect(readFileSync(join(source, 'bun.lock'))).toEqual(lock)
-  execFileSync(process.execPath, cli(source, '--workspace', 'ui-tui', '--workspace', 'web'), { cwd: tmpdir(), env, stdio: 'pipe' })
+  execFileSync('node', cli(source, '--workspace', 'ui-tui', '--workspace', 'web'), { cwd: tmpdir(), env, stdio: 'pipe' })
   expect(createRequire(join(source, 'web/package.json'))('web-only')).toBe('web-only')
 }, 30000)
 
@@ -150,7 +150,7 @@ test('a restored completed install retains postinstall outputs only for matching
   cpSync(source, restored, { recursive: true, verbatimSymlinks: true })
   prepareNodeDependencies({ env, reuse: true, source: restored, workspaces: ['web', 'ui-tui'] })
   expect(readFileSync(join(restored, artifact), 'utf8')).toBe('built')
-  execFileSync(process.execPath, cli(restored, '--workspace', 'web', '--workspace', 'ui-tui', '--reuse'), { cwd: tmpdir(), env, stdio: 'pipe' })
+  execFileSync('node', cli(restored, '--workspace', 'web', '--workspace', 'ui-tui', '--reuse'), { cwd: tmpdir(), env, stdio: 'pipe' })
   expect(readFileSync(join(restored, artifact), 'utf8')).toBe('built')
   expect(createRequire(join(restored, 'web/package.json'))('web-only')).toBe('web-only')
 
@@ -244,7 +244,7 @@ test('a failed install restores the previously installed trees', () => {
     name: 'web',
     version: '1.0.0'
   })
-  expect(() => execFileSync(process.execPath, cli(source, '--workspace', 'ui-tui', '--workspace', 'web', '--reuse'), { env, stdio: 'pipe' })).toThrow(/frozen/)
+  expect(() => execFileSync('node', cli(source, '--workspace', 'ui-tui', '--workspace', 'web', '--reuse'), { env, stdio: 'pipe' })).toThrow(/frozen/)
 
   for (const [workspace, name] of [['ui-tui', 'tui-only'], ['web', 'web-only']]) {
     expect(createRequire(join(source, workspace, 'package.json'))(name)).toBe(name)

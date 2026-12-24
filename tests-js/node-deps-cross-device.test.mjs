@@ -38,17 +38,14 @@ function fixture() {
   const base = mkdtempSync(join(tmpdir(), 'node-deps cross device-'))
   roots.push(base)
   const source = join(base, 'source')
-  const env = { ...process.env, pnpm_config_offline: 'true', pnpm_config_store_dir: join(base, 'store'),
-    pnpm_config_cache_dir: join(base, 'cache'), pnpm_config_state_dir: join(base, 'state') }
+  const env = { ...process.env, BUN_INSTALL_CACHE_DIR: join(base, 'cache') }
   json(join(source, 'vendor/web-only/package.json'), { name: 'web-only', version: '1.0.0', main: 'index.cjs' })
   writeFileSync(join(source, 'vendor/web-only/index.cjs'), "module.exports = 'web-only'")
-  json(join(source, 'package.json'), { name: 'fixture', private: true })
-  writeFileSync(join(source, 'pnpm-workspace.yaml'), 'packages:\n  - web\n')
+  // bun takes the workspace list and the pin from package.json alone.
+  const version = execFileSync(bunCommand(), ['--version'], { cwd: source, env, encoding: 'utf8' }).trim()
+  json(join(source, 'package.json'), { name: 'fixture', packageManager: `bun@${version}`, private: true, workspaces: ['web'] })
   json(join(source, 'web/package.json'), { name: 'web', version: '1.0.0', dependencies: { 'web-only': 'file:../vendor/web-only' } })
   execFileSync(bunCommand(), ['install', '--lockfile-only'], { cwd: source, env, stdio: 'pipe' })
-  // PM's pnpm pin, the one node-deps requires.
-  const version = execFileSync(bunCommand(), ['--version'], { cwd: source, env, encoding: 'utf8' }).trim()
-  json(join(source, 'pm/lock.json'), { schema: 1, packages: { pnpm: { version, artifacts: {} } } })
   return { source, env }
 }
 

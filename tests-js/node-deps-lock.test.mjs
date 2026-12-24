@@ -119,18 +119,18 @@ test.skipIf(process.platform === 'win32')('waiting for a live install gives up w
 test.skipIf(process.platform === 'win32').each([
   ['failed', 'rc=1'],
   ['succeeded', `'${bunCommand()}' "$@"; rc=$?`]
-])('a run resumed after losing its lock touches nothing: its pnpm %s', async (_, install) => {
+])('a run resumed after losing its lock touches nothing: its bun %s', async (_, install) => {
   const { env, source } = fixture()
   prepareNodeDependencies({ env, nativeToolchain: 'first', reuse: true, source, workspaces: ['web'] })
   const dir = dirname(source)
   const shim = (name, body) => {
     mkdirSync(join(dir, name))
     writeFileSync(
-      join(dir, name, 'pnpm'),
+      join(dir, name, 'bun'),
       ['#!/bin/sh', `if [ "$1" = install ]; then ${body}; fi`, `exec '${bunCommand()}' "$@"`, ''].join('\n')
     )
-    chmodSync(join(dir, name, 'pnpm'), 0o755)
-    json(join(dir, name, 'package.json'), { name: 'pnpm', version: bunVersion() })
+    chmodSync(join(dir, name, 'bun'), 0o755)
+    json(join(dir, name, 'package.json'), { name: 'bun', version: bunVersion() })
 
     return { ...env, PATH: `${join(dir, name)}${delimiter}${env.PATH}` }
   }
@@ -180,13 +180,13 @@ test.skipIf(process.platform === 'win32').each([
   expect(() => prepareNodeDependencies({ env, install: false, nativeToolchain: 'third', reuse: true, source, workspaces: ['web'] })).toThrow(/disabled/)
 }, 60000)
 
-test.skipIf(process.platform === 'win32')("an owner stopped during its pnpm install cannot write into the next owner's trees", async () => {
+test.skipIf(process.platform === 'win32')("an owner stopped during its bun install cannot write into the next owner's trees", async () => {
   const { env, source } = fixture()
   prepareNodeDependencies({ env, nativeToolchain: 'first', reuse: true, source, workspaces: ['web'] })
   const dir = dirname(source)
   mkdirSync(join(dir, 'owner'))
   writeFileSync(
-    join(dir, 'owner/pnpm'),
+    join(dir, 'owner/bun'),
     [
       '#!/bin/sh',
       'if [ "$1" = install ]; then',
@@ -197,8 +197,8 @@ test.skipIf(process.platform === 'win32')("an owner stopped during its pnpm inst
       ''
     ].join('\n')
   )
-  chmodSync(join(dir, 'owner/pnpm'), 0o755)
-  json(join(dir, 'owner/package.json'), { name: 'pnpm', version: bunVersion() })
+  chmodSync(join(dir, 'owner/bun'), 0o755)
+  json(join(dir, 'owner/package.json'), { name: 'bun', version: bunVersion() })
   const owner = background(
     source,
     { ...env, PATH: `${join(dir, 'owner')}${delimiter}${env.PATH}` },
@@ -226,13 +226,13 @@ test.skipIf(process.platform === 'win32')("an owner stopped during its pnpm inst
   prepareNodeDependencies({ env, install: false, nativeToolchain: 'second', reuse: true, source, workspaces: ['web'] })
 }, 60000)
 
-test.skipIf(process.platform === 'win32')('a stopped owner still loses its pnpm when the relay was stopped before sending the child pid', async () => {
+test.skipIf(process.platform === 'win32')('a stopped owner still loses its bun when the relay was stopped before sending the child pid', async () => {
   const { env, source } = fixture()
   prepareNodeDependencies({ env, nativeToolchain: 'first', reuse: true, source, workspaces: ['web'] })
   const dir = dirname(source)
   mkdirSync(join(dir, 'owner'))
   writeFileSync(
-    join(dir, 'owner/pnpm'),
+    join(dir, 'owner/bun'),
     [
       '#!/bin/sh',
       'if [ "$1" = install ]; then',
@@ -243,8 +243,8 @@ test.skipIf(process.platform === 'win32')('a stopped owner still loses its pnpm 
       ''
     ].join('\n')
   )
-  chmodSync(join(dir, 'owner/pnpm'), 0o755)
-  json(join(dir, 'owner/package.json'), { name: 'pnpm', version: bunVersion() })
+  chmodSync(join(dir, 'owner/bun'), 0o755)
+  json(join(dir, 'owner/package.json'), { name: 'bun', version: bunVersion() })
   const fault = join(dir, 'drop-watcher-pid.cjs')
   writeFileSync(
     fault,

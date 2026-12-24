@@ -93,7 +93,9 @@ export function slowBun(roots, delay) {
 }
 
 export function background(source, env, ...args) {
-  const child = spawn(process.execPath, cli(source, ...args), { detached: true, env, stdio: 'pipe' })
+  // Production runs this script with node (hermes_cli/source_build.py); spawn the same
+  // runtime the product uses instead of whatever runtime is running the tests.
+  const child = spawn('node', cli(source, ...args), { detached: true, env, stdio: 'pipe' })
   let output = ''
   child.stdout.on('data', data => { output += data })
   child.stderr.on('data', data => { output += data })
