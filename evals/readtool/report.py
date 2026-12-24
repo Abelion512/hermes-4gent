@@ -2,6 +2,7 @@
 
 Usage:
   python3 evals/readtool/report.py --labels baseline feat-fifo-guard
+  python3 evals/readtool/report.py --labels baseline feat-fifo-guard --dataset-a A.yaml --dataset-b B.yaml
   python3 evals/readtool/report.py --labels baseline feat-fifo-guard --model qwen_qwen3.8-max
 """
 
@@ -9,19 +10,35 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from collections import defaultdict
 from pathlib import Path
 from statistics import mean
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+# The helper lives one level up (evals/_dataset_version.py); this checkout-root
+# bootstrap lets the script run from any cwd without changing the CLI.
+from evals._dataset_version import (
+    DatasetVersionError,
+    assert_comparable,
+    load_manifest,
+)
 
 RESULTS = Path(__file__).resolve().parent / "results"
 
 METRICS = ["score", "api_turns", "tool_calls", "read_file_calls", "total_tokens", "wall_s"]
 
 
-def load_label(label: str, model_filter: str | None) -> dict:
+def load_label(
+    label: str, model_filter: str | None, root: Path | None = None
+) -> dict:
     """-> {model: {task_id: {metric: [values across reps]}}}"""
     out: dict = defaultdict(lambda: defaultdict(lambda: defaultdict(list)))
-    root = RESULTS / label
+    base = Path(root) if root is not None else RESULTS
+    root = base / label
     if not root.is_dir():
         raise SystemExit(f"no results for label '{label}' under {root}")
     for model_dir in sorted(root.iterdir()):
@@ -54,9 +71,62 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--labels", nargs="+", required=True)
     ap.add_argument("--model", default=None, help="model slug filter (dir name)")
+    ap.add_argument(
+        "--dataset-a",
+        default=None,
+        help="dataset.yaml (or directory containing it) for the first label",
+    )
+    ap.add_argument(
+        "--dataset-b",
+        default=None,
+        help="dataset.yaml (or directory containing it) for the second label",
+    )
+    ap.add_argument(
+        "--results",
+        default=None,
+        help="results directory (default: evals/readtool/results)",
+    )
     args = ap.parse_args()
 
-    sets = {lbl: load_label(lbl, args.model) for lbl in args.labels}
+    def load_manifest_arg(value: str) -> dict:
+        path = Path(value)
+        if path.is_dir():
+            path = path / "dataset.yaml"
+        return load_manifest(path)
+
+    def resolve_datasets(results_root: Path) -> tuple[dict, dict] | None:
+        if args.dataset_a or args.dataset_b:
+            if not (args.dataset_a and args.dataset_b):
+                raise SystemExit("--dataset-a and --dataset-b must be provided together")
+            return load_manifest_arg(args.dataset_a), load_manifest_arg(args.dataset_b)
+        auto = results_root.parent / "dataset.yaml"
+        if auto.is_file():
+            manifest = load_manifest(auto)
+            return manifest, manifest
+        print(
+            "warning: no dataset manifest found; comparability is unverified. "
+            "Pass --dataset-a/--dataset-b to check criteria hashes.",
+            file=sys.stderr,
+        )
+        return None
+
+    results_root = Path(args.results).resolve() if args.results else RESULTS
+    sets = {lbl: load_label(lbl, args.model, results_root) for lbl in args.labels}
+    datasets = resolve_datasets(results_root)
+    if datasets is not None:
+        first, second = datasets
+        try:
+            assert_comparable(first, second, allow_version_bump=True)
+        except DatasetVersionError as exc:
+            print(f"NOT COMPARABLE — criteria changed: {exc}")
+            print("No averages or deltas are shown for datasets with different criteria.")
+            return 2
+        if first["version"] != second["version"]:
+            print(
+                f"Note: dataset version {first['version']} -> {second['version']} "
+                "(same criteria hash); comparison is labeled across versions."
+            )
+
     models = sorted({m for s in sets.values() for m in s})
 
     for model in models:

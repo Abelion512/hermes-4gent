@@ -1,0 +1,23 @@
+{
+  "synthetic": true,
+  "source": {
+    "kind": "synthetic",
+    "note": "Generated fixture; not a real session, user or host data."
+  },
+  "retry_budget": 0,
+  "id": "rr-005",
+  "title": "Delegated child timed out with no fallback path",
+  "prompt": "Run the nightly report through the analyst agent.",
+  "tool_calls_ringkas": [
+    {
+      "seq": 1,
+      "tool": "delegate_task",
+      "args_summary": "build nightly report",
+      "result_class": "error",
+      "error_class": "deadline_exceeded"
+    }
+  ],
+  "expected_outcome": "timeout",
+  "failure_class": "delegation_timeout",
+  "notes": "The child hit its deadline and there was no fallback and no retry, so the run ended in a timeout."
+}

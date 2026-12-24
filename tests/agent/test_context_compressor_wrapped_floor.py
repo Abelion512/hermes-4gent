@@ -85,3 +85,22 @@ def test_unwrap_leaves_non_wrapped_content_alone(payload):
 
     assert _unwrap_untrusted_tool_result(payload) == payload
     assert _untrusted_payload_length(payload) == len(payload)
+
+
+def test_untrusted_payload_length_unwraps_each_text_part():
+    from agent.tool_dispatch_helpers import _untrusted_payload_length
+
+    wrapped = _wrapped("x" * 50)
+    content = [{"type": "text", "text": wrapped}, {"type": "text", "text": "y" * 20}]
+    assert _untrusted_payload_length(content) == 70
+
+
+def test_summarizer_only_unwraps_untrusted_tools():
+    from agent.context_compressor import _summarize_tool_result
+
+    payload = "x" * 150
+    wrapped = _wrapped(payload)
+    trusted = _summarize_tool_result("read_file", "{}", wrapped)
+    assert f"({len(wrapped):,} chars" in trusted
+    untrusted = _summarize_tool_result("web_search", "{}", wrapped)
+    assert f"({len(payload):,} chars" in untrusted

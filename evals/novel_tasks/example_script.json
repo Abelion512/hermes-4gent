@@ -1,0 +1,10 @@
+{
+  "csv_drop_invalid_rows": [
+    { "error": "simulated transient failure" },
+    { "answer": "2" },
+    {
+      "files": { "clean.csv": "id,item,qty\n1,pen,2\n5,clip,7\n" },
+      "answer": "2"
+    }
+  ]
+}

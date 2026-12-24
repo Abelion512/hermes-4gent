@@ -821,7 +821,7 @@ def _untrusted_payload_length(content: Any) -> int:
     if isinstance(content, str):
         return len(_untrusted_payload(content))
     if isinstance(content, list):
-        return sum(len(item["text"]) for item in content if _is_text_item(item))
+        return sum(len(_untrusted_payload(item["text"])) for item in content if _is_text_item(item))
     return 0
 
 

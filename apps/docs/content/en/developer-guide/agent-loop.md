@@ -267,3 +267,4 @@ After each turn:
 - [Context Compression & Prompt Caching](./context-compression-and-caching.md)
 - [Tools Runtime](./tools-runtime.md)
 - [Architecture Overview](./architecture.md)
+- [12-Factor Audit: Agent Loops](./12-factor-audit.md)

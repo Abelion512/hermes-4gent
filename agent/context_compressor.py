@@ -59,7 +59,7 @@ from agent.model_metadata import (
     CHARS_PER_TOKEN, MINIMUM_CONTEXT_LENGTH, get_model_context_length, estimate_messages_tokens_rough, estimate_tokens_rough,
 )
 from agent.replayed_reasoning import codex_reasoning_replay_tokens, strip_opaque_replay_items
-from agent.tool_dispatch_helpers import _unwrap_untrusted_tool_result, _untrusted_payload, _untrusted_payload_length
+from agent.tool_dispatch_helpers import _is_untrusted_tool, _unwrap_untrusted_tool_result, _untrusted_payload, _untrusted_payload_length
 from agent.context_default_record import last_defaulted_context_length
 from agent.redact import redact_derived_text, redact_sensitive_text
 from session_rules import turns as _turns, voice_transcripts as _voice_transcripts
@@ -1458,10 +1458,10 @@ def _str_arg(args: dict, key: str, default: str = "") -> str:
 def _summarize_tool_result(tool_name: str, tool_args: str, tool_content: str) -> str:
     """1-line summary of a tool call + result. Never raises: a malformed historical call must not crash-loop compression."""
     try:
-        return _summarize_tool_result_unguarded(tool_name, tool_args, _unwrap_untrusted_tool_result(tool_content))
+        return _summarize_tool_result_unguarded(tool_name, tool_args, _unwrap_untrusted_tool_result(tool_content) if _is_untrusted_tool(tool_name) else tool_content)
     except Exception as exc:
         logger.debug("Tool-result summary failed for %s: %s", tool_name, exc)
-        return f"[{tool_name}] ({_untrusted_payload_length(tool_content):,} chars result)"
+        return f"[{tool_name}] ({(_untrusted_payload_length(tool_content) if _is_untrusted_tool(tool_name) else (len(tool_content) if isinstance(tool_content, str) else 0)):,} chars result)"
 
 
 def _sum_terminal(name, args, content, content_len, line_count):

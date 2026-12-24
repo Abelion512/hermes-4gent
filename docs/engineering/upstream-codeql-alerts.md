@@ -1,9 +1,9 @@
 # Static-analysis alerts inherited from upstream
 
-Every alert below is on code that came from `NousResearch/hermes-agent` main - at
-`e74fcb0b` (merged here in `938038c0a`) or at `fb241c64aa` (merged here in `2a71c9d89e`) - not
-from a fork-side change. The merge
-resolved conflicts without editing any of these lines.
+Every alert below is on code that came from `NousResearch/hermes-agent` main - at one of the
+upstream commits recorded for it (for example `e74fcb0b`, merged here in `938038c0a`, or
+`fb241c64aa`, merged here in `2a71c9d89e`) - not from a fork-side change. The merge resolved
+conflicts without editing any of these lines.
 
 This file exists because GitHub Issues is disabled in this repository: the PR threads
 for each alert are answered with a pointer here and resolved, so the merge is not
@@ -149,8 +149,8 @@ Why it is not patched instead:
 
 The next upstream import brought sixteen CodeQL alerts on code this fork does not own. Every file
 below is byte-identical to upstream `fb241c64aa` (blob comparison, not a diff of a hunk), and the
-two dependency alerts sit on packages pinned to upstream's exact versions (`pillow 13.0.0`,
-`pypdf 6.21.4`; the `pypdf==6.21.4` line in `pyproject.toml` is upstream's line verbatim).
+two dependency alerts sit on packages pinned to upstream's exact versions at the time of the
+alert (`pillow 13.0.0`; `pypdf 6.21.4`, later bumped to 7.4.2 by #555).
 
 Each row carries its owner and the reading of the flow, so a later reconcile can re-check it
 instead of re-deriving it. `REAL` means the flow is genuinely reachable; `TERBATAS` means the
@@ -176,7 +176,7 @@ not what the rule says it is.
 | #4506 | `uv.lock:1` | `CVE-2026-137940` | warning | REAL | upstream | Pillow 13.0.0, advisory GHSA-rr9w-vmjp-9cg9: rentan `<= 13.0.0`, `first_patched_version` null. Tidak ada versi patch; pin sama dengan upstream. |
 | #4516 | `uv.lock:1` | `CVE-2026-150312` | warning | REAL | upstream | pypdf 6.21.4, GHSA-vxwm-8m4v-3m2w: rentan `< 7.2.0`, patched 7.2.0. Ditutup oleh #555 (6.21.4 -> 7.4.2), bukan carry. |
 
-Two rows are open decisions rather than closures:
+Three rows are open decisions rather than closures:
 
 - **#4200 and #4201 (`py/redos`)** are real and measurable: the `(?:\s*>\s?)*` prefix in
   `hermes_cli/cli_modern_layout.py` backtracks exponentially on a row of `>` and tab, 41
@@ -224,7 +224,7 @@ Two things a later reconcile needs to know about these three:
 This list is a waiting list, not a permanent exemption. Every reconcile with upstream
 starts by re-reading it:
 
-1. For each alert below, check whether upstream has closed it (the alert no longer
+1. For each alert above, check whether upstream has closed it (the alert no longer
    appears on the branch after the merge, or the upstream commit that fixes it is in
    the reconciled range).
 2. Strike the closed ones from the tables above and note the upstream commit that

@@ -242,6 +242,22 @@ def test_a_copy_under_another_author_fails_even_with_no_claim(repo, monkeypatch)
     assert "cherry-pick" not in found[0]
 
 
+def test_a_cherry_pick_with_unreadable_author_has_one_notice(repo, monkeypatch):
+    original = commit(repo, {"up": "1"}, "fix(up): theirs",
+                      author=("Upstream Person", "up@example.com"))
+    commit(repo, {"ours": "1"}, f"fix(up): theirs\n\n(cherry picked from commit {original})",
+           author=("Upstream Person", "up@example.com"))
+    monkeypatch.chdir(repo)
+    from scripts.ci import check_commit_provenance as guard
+
+    monkeypatch.setattr(guard, "author_of", lambda sha: None)
+    guard.UNVERIFIED.clear()
+    assert guard.problems(_base(repo), "HEAD") == []
+    assert len(guard.UNVERIFIED) == 1, guard.UNVERIFIED
+    assert "cherry-pick of" in guard.UNVERIFIED[0]
+    guard.UNVERIFIED.clear()
+
+
 def test_a_copy_under_the_same_author_passes(repo, monkeypatch):
     """A real cherry-pick keeps the credit, so the content tier has nothing to say."""
     commit(repo, {"a": "1"}, "feat: taken work", author=("Upstream Person", "up@example.com"))

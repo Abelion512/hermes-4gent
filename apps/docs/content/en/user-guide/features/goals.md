@@ -224,6 +224,20 @@ Default is 250 continuation turns (`goals.max_turns` in `config.yaml`). When the
 
 If you pause at 8/12, `/goal resume` keeps you at 8/12 with four turns left. At 12/12, resuming gives you another 12 turns. `/goal resume 5` explicitly starts a new five-turn round.
 
+### Fresh context vs. checkpoint
+
+Each goal iteration reuses the same transcript: a continuation is a new user message appended to the same session, so context grows until compaction runs (`agent/context_compressor*.py`). Goal state itself is stored in the session store (`state_meta` keyed by `goal:<session_id>`), not in the transcript, so compression does not reset `turns_used`.
+
+Checkpoints (`/rollback`, `~/.hermes/checkpoints/`) snapshot the working tree before destructive file/terminal changes — at most one checkpoint per directory per turn. They are not a task-state log: they restore files, not your decisions, evidence, or criteria.
+
+For a clean restart, either:
+
+1. `/goal clear` and start a new session with a handoff block — the objective, each criterion with its status, the last report's conclusion, and open risks;
+2. delegate the remaining work to a fresh child with that block as its context (delegation docs, "fresh context"), or
+3. commit the working tree first, then `/rollback N` if the work must be rewound to a file state.
+
+There is no built-in "resume this goal turn with a fresh context" yet; this is a documentation boundary, not a promise of a flag.
+
 ### User messages always preempt
 
 Any real message you send while a goal is active takes priority over the continuation loop. On the CLI your message lands in `_pending_input` ahead of the queued continuation; on the gateway it goes through the adapter FIFO the same way. The judge runs again after your turn — so if your message happens to complete the goal, the judge will catch it and stop.

@@ -59,9 +59,12 @@ curator:
   archive_after_days: 30
   consolidate: false           # LLM umbrella-building pass — opt-in (prune-only by default)
   prune_builtins: false        # opt in to archiving unused bundled built-in skills too (hub skills always exempt)
+  require_held_out: false      # opt-in held-out gate: skip the LLM fork until a held-out set passes
 ```
 
 To disable entirely, set `curator.enabled: false`. To keep the always-on pruning but opt into LLM consolidation, set `curator.consolidate: true`.
+
+`curator.require_held_out` gates the LLM consolidation fork: when `true`, the fork is skipped and the run reports `llm: skipped (held-out not verified)` unless `.curator_state` records `last_held_out_ok: true`. Nothing in the repo writes that key yet, so the gate stays closed until an eval harness or operator writes it after a held-out set passes; a missing key means "not verified", never "verified". Default `false`, so current behavior is unchanged.
 
 ### Running the review on a cheaper aux model
 
@@ -96,6 +99,7 @@ Earlier releases used a one-off `curator.auxiliary.{provider,model}` block. That
 
 ```bash
 hermes curator status         # last run, counts, pinned list, LRU top 5
+hermes curator status --duplicates   # also list near-duplicate agent-created skills (read-only scan)
 hermes curator usage          # usage counts for every skill, with where each came from
 hermes curator usage --provenance plugin  # only skills of one origin: agent, bundled, hub, external or plugin
 hermes curator usage --sort recent --json # sort by activity (default), recent or name; --json for the full report
@@ -155,6 +159,22 @@ Set `curator.backup.enabled: false` to disable automatic snapshotting. The manua
 `hermes curator status` also lists the five least-recently-used skills — a quick way to see what's likely to become stale next.
 
 The same subcommands are available as the `/curator` slash command inside a running session (CLI or gateway platforms).
+
+## Possible duplicates (read-only)
+
+`hermes curator status --duplicates` pairs agent-created skills whose `SKILL.md`
+bodies or heading outlines are near-identical (normalized text similarity via
+`difflib`, default cutoff 0.82; shared heading outlines are reported separately).
+It writes nothing — no rename, merge, archive or delete — and the output is a
+review aid: a shared topic is not a duplicate. The same pairs land in
+`possible_duplicates` in every curator run's `run.json` and in a "Possible
+duplicates (review only)" section of `REPORT.md`, so a periodic run gives a
+history of what looked similar.
+
+This is a deterministic text signal, not semantic search: paraphrases that share
+no wording won't appear, and skills that legitimately overlap will. Confirm by
+reading both skills before merging anything; the curator itself never acts on the
+list.
 
 ## Audit ledger and single-edit rollback
 

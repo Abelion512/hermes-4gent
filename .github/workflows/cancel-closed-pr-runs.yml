@@ -36,12 +36,15 @@ jobs:
           # A run is this pull request's only when its own PR metadata names this number; a run without
           # that metadata (a push run, or a run whose metadata was cleared when the PR closed) is left
           # alone, because cancelling it might stop work someone is still waiting on.
-          ids=$(gh api -X GET "repos/$REPO/actions/runs" -f head_sha="$HEAD_SHA" -f per_page=100 \
+          if ! ids=$(gh api -X GET "repos/$REPO/actions/runs" -f head_sha="$HEAD_SHA" -f per_page=100 \
                   --jq --arg pr "$PR_NUMBER" '
                     .workflow_runs[]
                     | select(.status == "queued" or .status == "in_progress")
                     | select(any(.pull_requests[]?; .number == ($pr | tonumber)))
-                    | .id' || true)
+                    | .id'); then
+            echo "::error::Could not list queued or running workflow runs for pull request #$PR_NUMBER ($HEAD_SHA)."
+            exit 1
+          fi
           if [ -z "$ids" ]; then
             echo "No queued or running workflows of pull request #$PR_NUMBER for $HEAD_SHA."
             exit 0

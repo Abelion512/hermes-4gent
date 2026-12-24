@@ -11,7 +11,7 @@ check and nothing says so.
 import importlib.util
 from pathlib import Path
 
-import pytest
+from ruamel.yaml import YAML
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -25,8 +25,7 @@ _spec.loader.exec_module(classify_changes)
 
 
 def _workflow(name):
-    yaml = pytest.importorskip("ruamel.yaml")
-    return yaml.YAML(typ="base").load((ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8"))
+    return YAML(typ="base").load((ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8"))
 
 
 def _classifier_paths():
@@ -42,16 +41,21 @@ def test_the_pull_request_filter_is_the_nix_lane():
     assert set(paths) == _classifier_paths()
 
 
+def _matches(path, changed):
+    """GitHub paths-filter matching: ``dir/**`` is a prefix, a bare path is exact."""
+    return changed.startswith(path[:-2]) if path.endswith("/**") else changed == path
+
+
 def test_the_filter_selects_every_path_the_lane_selects():
     """Spot-check the classifier itself, so a constant that changed meaning fails here."""
     paths = set(_workflow("nix.yml")["on"]["pull_request"]["paths"])
     for changed in ("nix/checks.nix", "flake.nix", "flake.lock", "uv.lock",
                     "pyproject.toml", "pnpm-lock.yaml", "package.json"):
         assert classify_changes.classify([changed])["nix"] is True, changed
-        assert any(changed.startswith(path.removesuffix("**")) for path in paths), changed
+        assert any(_matches(path, changed) for path in paths), changed
     for changed in ("hermes_agent/cli.py", "README.md", "apps/desktop/package.json"):
         assert classify_changes.classify([changed])["nix"] is False, changed
-        assert not any(changed.startswith(path.removesuffix("**")) for path in paths), changed
+        assert not any(_matches(path, changed) for path in paths), changed
 
 
 def test_a_push_to_main_and_a_release_call_are_not_filtered():

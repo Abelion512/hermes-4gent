@@ -125,6 +125,17 @@ def _cmd_status(args) -> int:
     if pinned:
         print(f"\npinned ({len(pinned)}): {', '.join(pinned)}")
     _print_unmanaged_summary()  # the curation blind spot matters on the managed path too
+
+    if getattr(args, "duplicates", False):
+        pairs = curator._safe_duplicates()
+        if pairs:
+            print("\npossible duplicates (review only, no action taken):")
+            for p in pairs:
+                print(f"  {p['skill_a']} ↔ {p['skill_b']}  "
+                      f"similarity={p['similarity']}  headings={p['heading_overlap']}  ({p['reason']})")
+        else:
+            print("\npossible duplicates: none above the similarity threshold")
+
     # Views and edits count as activity: a skill must not read as "never used" right after
     # skill_view()/skill_manage() touched it. Recency (last_activity_at) and frequency
     # (activity_count) are different signals, so both top-5s are shown.
@@ -669,7 +680,9 @@ _STORE_TRUE = dict(action="store_true")
 
 # argparse wiring: (name, help, handler, *(flags, add_argument kwargs))
 _SUBCOMMANDS = (
-    ("status", "Show curator status and skill stats", _cmd_status),
+    ("status", "Show curator status and skill stats", _cmd_status,
+     _arg("--duplicates", **_STORE_TRUE,
+          help="Also list near-duplicate agent-created skills (read-only similarity scan; no action is taken)")),
     (
         "usage", "Show usage telemetry for ALL skills (built-in, hub, agent, plugin) with provenance",
         _cmd_usage,

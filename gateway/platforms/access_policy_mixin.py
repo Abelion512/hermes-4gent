@@ -23,6 +23,11 @@ OPTIN_TRUTHY = frozenset({"true", "1", "yes"})
 
 class OwnAccessPolicyMixin:
     ALLOW_ALL_ENV_PREFIX: str = ""
+    # Fail-closed defaults: a host that does not declare a policy denies instead of
+    # raising AttributeError out of the intake path. Adapters with their own policy
+    # set both in __init__ (whatsapp_cloud, plugin) or per the host contract.
+    _dm_policy: str = "disabled"
+    _group_policy: str = "disabled"
 
     def __init_subclass__(cls, **kwargs):
         super().__init_subclass__(**kwargs)

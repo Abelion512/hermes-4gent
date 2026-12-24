@@ -445,7 +445,7 @@ def _matches_this_process(create_time: Any, boot: Optional[float]) -> bool:
             else:
                 try:
                     live_boot = boot_start(psutil.Process(os.getpid()))
-                except (psutil.Error, OSError, AttributeError):
+                except (psutil.Error, OSError, AttributeError, TypeError, ValueError):
                     live_boot = None
             if live_boot is not None:
                 return live_boot == boot_value

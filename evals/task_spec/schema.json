@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "evals/task_spec/schema.json",
+  "title": "Hermes declarative task spec",
+  "description": "Data for scoring candidate prompts on a train/held-out split. No code, no model, no tool definitions.",
+  "type": "object",
+  "required": ["schema", "id", "tasks", "train_ids", "heldout_ids", "budget", "variants"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": { "const": 1 },
+    "id": { "type": "string", "minLength": 1 },
+    "tasks": {
+      "type": "array",
+      "minItems": 2,
+      "items": { "$ref": "#/$defs/task" }
+    },
+    "train_ids": { "$ref": "#/$defs/idList" },
+    "heldout_ids": { "$ref": "#/$defs/idList" },
+    "budget": { "$ref": "#/$defs/budget" },
+    "variants": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/variant" }
+    },
+    "max_variants": { "type": "integer", "minimum": 1 }
+  },
+  "$defs": {
+    "idList": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "task": {
+      "type": "object",
+      "required": ["id", "prompt", "metric"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" },
+        "prompt": { "type": "string", "minLength": 1 },
+        "fixtures": {
+          "type": "object",
+          "description": "Relative path -> exact file content.",
+          "additionalProperties": { "type": "string" }
+        },
+        "metric": { "enum": ["exact", "contains", "rubric"] },
+        "expected": { "type": "string", "description": "metric=exact" },
+        "must_contain": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "metric=contains, all must appear"
+        },
+        "criteria": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/criterion" },
+          "description": "metric=rubric, weighted keywords"
+        }
+      }
+    },
+    "criterion": {
+      "type": "object",
+      "required": ["contains"],
+      "additionalProperties": false,
+      "properties": {
+        "contains": { "type": "string" },
+        "weight": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "required": ["max_turns", "max_tool_calls", "max_seconds"],
+      "additionalProperties": false,
+      "properties": {
+        "max_turns": { "type": "integer", "minimum": 1 },
+        "max_tool_calls": { "type": "integer", "minimum": 1 },
+        "max_seconds": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "variant": {
+      "type": "object",
+      "required": ["name", "instruction"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "instruction": { "type": "string" }
+      }
+    }
+  }
+}

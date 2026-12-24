@@ -251,6 +251,11 @@ AUTHZ = {
 `_is_user_authorized()` reads every gate through `_shared.platform_gate_env` (`_auth_env`), which
 answers from the routed profile's secret scope under multiplex — never add an `os.getenv` here.
 
+Adapters that gate DMs/groups themselves set `_dm_policy` and `_group_policy` on the instance
+(`open` | `allowlist` | `disabled` | `pairing`) in `__init__`, along with `ALLOW_ALL_ENV_PREFIX`.
+Declare both explicitly: a host that leaves them unset now fails closed (`disabled`) instead of
+raising, so a forgotten policy denies rather than errors — but it should not be the documented path.
+
 ---
 
 ## 5. Session Source (`gateway/session.py`)
