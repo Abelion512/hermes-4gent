@@ -632,6 +632,11 @@ def _red_tests_needs():
     return needs
 
 
+def _main_runs(*runs):
+    """main's newest completed runs, as the workflows listing returns them."""
+    return [{"id": run, "event": "push"} if isinstance(run, int) else run for run in runs]
+
+
 def _baseline_fetch(current, baseline=_MAIN_RED, main_run=42):
     """Serve this run, its job list, the newest completed main run and its jobs."""
     def fetch(path):
@@ -641,7 +646,7 @@ def _baseline_fetch(current, baseline=_MAIN_RED, main_run=42):
         params = dict(urllib.parse.parse_qsl(query))
         if route == "repos/o/r/actions/workflows/7/runs":
             assert params["branch"] == "main" and params["status"] == "completed"
-            return {"workflow_runs": [{"id": main_run}] if main_run else []}
+            return {"workflow_runs": _main_runs(main_run)}
         if route == "repos/o/r/actions/runs/1/jobs":
             assert params["page"] == "1"
             return current
@@ -795,3 +800,37 @@ def test_main_gets_a_nightly_full_run():
     assert any(job.get("cron") for job in triggers["schedule"])
     main_green = doc["jobs"]["main-green"]["if"]
     assert "schedule" in main_green and "push" in main_green
+
+
+def test_a_dispatch_run_on_main_is_not_the_baseline(monkeypatch, capsys):
+    """A release/dispatch run can be green where main's own push run is red."""
+    fetch = _baseline_fetch(
+        {"jobs": [{"name": "Python tests / Run tests (1/6)", "conclusion": "failure"}]},
+        main_run={"id": 77, "event": "workflow_dispatch"},
+    )
+    # The dispatch run's job list is what would be read; it must not be.
+    def guarded(path):
+        if path.startswith("repos/o/r/actions/runs/77/jobs"):
+            raise AssertionError("a dispatch run became the baseline")
+        return fetch(path)
+    code, out = _run_main(monkeypatch, capsys, _red_tests_needs(), ["--inherited-baseline"], guarded)
+    assert code == 1
+    assert "No completed run on main" in out
+    assert "tests" in failed_jobs(out)
+
+
+def test_the_newest_push_run_wins_over_a_newer_dispatch(monkeypatch, capsys):
+    fetch = _baseline_fetch(
+        {"jobs": [{"name": "Python tests / Run tests (1/6)", "conclusion": "failure"}]},
+        main_run=42,
+    )
+    inner = fetch
+
+    def two_runs(path):
+        if path.startswith("repos/o/r/actions/workflows/7/runs"):
+            return {"workflow_runs": [{"id": 91, "event": "workflow_dispatch"},
+                                      {"id": 42, "event": "push"}]}
+        return inner(path)
+    code, out = _run_main(monkeypatch, capsys, _red_tests_needs(), ["--inherited-baseline"], two_runs)
+    assert code == 0
+    assert "Inherited from main" in out

@@ -335,7 +335,7 @@ ones. OSV runs on a weekly schedule.
   stops meaning "this PR is fine". A required job that failed is excused when
   **every** check run it produced (one per shard, per OS, per called-workflow
   job, matched by the `name:` prefix in `JOB_CHECK_NAMES`) is also failing on
-  the newest completed run of this workflow on `main`. A job that adds any
+  the newest completed push or nightly run of this workflow on `main`. A job that adds any
   failing check run `main` does not have still fails, and the log names both
   sets: `::notice::Inherited from main …` and `::error::Failing here but not on
   main: …`. The baseline comes from the Actions API, never from a file the PR
@@ -361,8 +361,8 @@ When a new job joins the required set, bump the version here and in the
 | E2E suites | off | off | off | on | on |
 | PR-only jobs | on | skip | skip | skip | skip |
 | Gate | lenient, and scoped to what the PR broke | lenient | lenient | lenient (strict with `-f release=true`) | strict |
-| Cancelled by a newer push | yes | orchestrator no; `ref`-keyed children (`tests.yml`, `lint.yml`, …) can be | orchestrator no; unpinned children can be on the same branch, even with `release=true` | no (`run_id` group) |
-| Commit tested | PR merge ref | `main` head | dispatched ref | claim commit via `commit` |
+| Cancelled by a newer push | yes | orchestrator no; `ref`-keyed children (`tests.yml`, `lint.yml`, …) can be | orchestrator no; `ref`-keyed children can be | orchestrator no; unpinned children can be on the same branch, even with `release=true` | no (`run_id` group) |
+| Commit tested | PR merge ref | `main` head | `main` head | dispatched ref | claim commit via `commit` |
 
 ### Triggering CI by hand
 
