@@ -3,7 +3,7 @@ name: Repository guards
 # Every cheap repository check that ci.yaml starts right after `detect`, as ONE job on one runner.
 #
 # Each of these used to be its own job (most of them their own workflow file) on the same
-# blacksmith-4vcpu-ubuntu-2404 runner: a 2s checkout, 0-13s of work, and a full billed minute.
+# ubuntu-24.04 runner: a 2s checkout, 0-13s of work, and a full billed minute.
 # They share the trigger (after detect), the OS and the architecture, so they now share the
 # checkout. What told them apart is kept per step: the lane gate in each step's `if:`, the
 # step name, and the review-status-* artifact the live PR comment reads.
@@ -65,12 +65,21 @@ permissions:
 jobs:
   guards:
     name: Repository guards
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+        if: ${{ !(github.event_name == 'pull_request' || github.event_name == 'push') }}
         with:
           ref: ${{ inputs.commit }}
+          # Full history: merge bases (history, contributors, prompt surface, lockfile diff,
+          # supply chain) and the base branch tip (blob size compares against HEAD^1).
+          fetch-depth: 0
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') }}
+        with:
+          ref: ${{ inputs.commit || github.sha }}
           # Full history: merge bases (history, contributors, prompt surface, lockfile diff,
           # supply chain) and the base branch tip (blob size compares against HEAD^1).
           fetch-depth: 0
@@ -199,10 +208,103 @@ jobs:
       - name: Upload review status artifact (history check)
         if: always() && steps.merge-base-check.outcome != 'skipped'
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: review-status-history-check
           path: ${{ runner.temp }}/review-status/history-check/review-status.json
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: ignore
+
+      # ── Pull requests: the author of a taken upstream commit ──────────────────────────────
+
+      # AGENTS.md ("Fork sync: reconcile first") says a taken commit keeps its author. #429/#430/
+      # #431 credited the upstream author in an `Original-Author:` trailer while the commit itself
+      # carried his own name, and named only an `Upstream-PR:` with no commit to check. A commit
+      # that claims nothing is his own work and is never judged here. Local:
+      # `python3 scripts/ci/check_commit_provenance.py --base origin/main --head HEAD`.
+      # The check also compares an unclaimed commit's content against upstream's own commits, which
+      # needs upstream indexed. The index is only valid for the upstream head it was built from, and
+      # a per-run key plus a `upstream-patch-index-` prefix handed every PR the newest index, which
+      # was for an older head: the restore succeeded, matched nothing, and the 2000-commit
+      # `git log -p` walk ran again on every run (repo-guards job 156832513727 ran out of its 300s).
+      # Keying on upstream's own head makes a restore either the index this run can use, or a miss.
+      - id: upstream_head
+        name: Read upstream's head for the index cache key
+        if: ${{ !cancelled() && inputs.event_name == 'pull_request' }}
+        env:
+          _HERMES_UPSTREAM_URL: ${{ vars.HERMES_UPSTREAM_URL }}
+        run: |
+          url="${_HERMES_UPSTREAM_URL:-https://github.com/NousResearch/hermes-agent.git}"
+          # No prompt, and a ceiling: a hanging remote must not hold a required check open.
+          sha=$(GIT_TERMINAL_PROMPT=0 timeout 30 git ls-remote "$url" refs/heads/main 2>/dev/null | cut -f1 || true)
+          # A rolling key per upstream head: the index is only valid for the head it was built
+          # from, so a per-run key rebuilt 2000 commits of `git log -p` on every PR. When the
+          # lookup itself fails, fall back to a per-run key and let the restore-keys prefix
+          # hand over the newest index this repository already has.
+          if [ -z "$sha" ]; then sha="run-${{ github.run_id }}"; fi
+          echo "key=upstream-patch-index-$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Restore upstream patch index
+        if: ${{ !cancelled() && inputs.event_name == 'pull_request' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/upstream-patch-index
+          key: ${{ steps.upstream_head.outputs.key }}
+          restore-keys: |
+            upstream-patch-index-
+
+      - id: provenance-check
+        name: Reject commits that rewrite a taken upstream commit
+        if: ${{ !cancelled() && inputs.event_name == 'pull_request' }}
+        env:
+          _HERMES_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          _HERMES_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          _HERMES_CHECK_COPIED_CONTENT: "1"
+          _HERMES_PATCH_INDEX_DIR: ${{ runner.temp }}/upstream-patch-index
+        run: python3 scripts/ci/check_commit_provenance.py
+
+      - name: Save upstream patch index
+        if: always() && inputs.event_name == 'pull_request'
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/upstream-patch-index
+          key: ${{ steps.upstream_head.outputs.key }}
+
+      - name: Upload review status artifact (author preserved)
+        if: always() && steps.provenance-check.outcome != 'skipped'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: review-status-author-preserved
+          path: ${{ runner.temp }}/review-status/author-preserved/review-status.json
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: ignore
+
+      # ── Pull requests: the merge method a PR carrying upstream work needs ─────────────────
+
+      # A squash writes a new SHA and the compare counts SHAs, not content (CONTRIBUTING.md,
+      # "Bringing upstream work in"). GitHub does not expose the button that will be pressed, so this
+      # step refuses the case it can see: upstream commits in a repository that offers no merge
+      # commit. The push-side check lives in upstream-merge-method.yml.
+      - id: method-check
+        name: Reject an upstream PR this repo can only merge by rewriting it
+        if: ${{ !cancelled() && inputs.event_name == 'pull_request' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          _HERMES_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          _HERMES_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 scripts/ci/check_upstream_merge_method.py
+
+      - name: Upload review status artifact (upstream method)
+        if: always() && steps.method-check.outcome != 'skipped'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: review-status-upstream-method
+          path: ${{ runner.temp }}/review-status/upstream-method/review-status.json
           retention-days: 1
           overwrite: true
           if-no-files-found: ignore
@@ -217,7 +319,7 @@ jobs:
       - name: Upload review status artifact (contributor check)
         if: always() && steps.check-emails.outcome != 'skipped'
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: review-status-contributor-check
           path: ${{ runner.temp }}/review-status/contributor-check/review-status.json
@@ -248,7 +350,7 @@ jobs:
       - name: Upload review status artifact (prompt surface)
         if: always() && steps.prompt-emit.outcome != 'skipped'
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: review-status-prompt-surface
           path: ${{ runner.temp }}/review-status/prompt-surface/review-status.json
@@ -280,7 +382,7 @@ jobs:
       - name: Upload review status artifact (lockfile diff)
         if: always() && steps.lockfile-emit.outcome != 'skipped'
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: review-status-lockfile-diff
           path: ${{ runner.temp }}/review-status/lockfile-diff/review-status.json
@@ -290,7 +392,7 @@ jobs:
 
       - name: Upload lockfile diff artifact
         if: ${{ !cancelled() && steps.lockfile-emit.outcome == 'success' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lockfile-diff
           path: ${{ runner.temp }}/lockfile-diff.md
@@ -361,7 +463,7 @@ jobs:
       - name: Upload review status artifact (supply chain)
         if: always() && steps.supply-chain-merge.outcome != 'skipped'
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: review-status-supply-chain
           path: ${{ runner.temp }}/review-status/supply-chain/review-status.json
@@ -420,7 +522,7 @@ jobs:
       - name: Upload review status artifact (catalog core imports)
         if: always() && steps.catalog-core-imports.outcome != 'skipped'
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: review-status-catalog-core-imports
           path: ${{ runner.temp }}/review-status/catalog-core-imports/review-status.json
@@ -446,7 +548,7 @@ jobs:
       - name: Upload review status artifact (uv.lock)
         if: always() && steps.verify-lock.outcome != 'skipped'
         continue-on-error: true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: review-status-uv-lockfile
           path: ${{ runner.temp }}/review-status/uv-lockfile/review-status.json

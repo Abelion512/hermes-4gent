@@ -1,11 +1,15 @@
 """Clarification response survives viewer detach through the real gateway worker."""
 import os
-from pathlib import Path
 import subprocess
 import sys
+from pathlib import Path
+
+import pytest
+
 from tests.fixtures.child_env import hermes_child_env
 
 
+@pytest.mark.timing
 def test_real_shared_clarify_survives_detach(tmp_path):
     home, state = tmp_path / 'home', tmp_path / 'state'
     home.mkdir()

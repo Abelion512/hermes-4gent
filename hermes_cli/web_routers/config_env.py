@@ -20,7 +20,7 @@ from hermes_cli.config_backend import CONFIG_MUTATION_LOCK, ConfigBackendUnavail
 from hermes_cli.web_deps import late
 from hermes_cli.web_server_config import (
     _denormalize_config_from_web, _normalize_config_for_web, _schema_with_dynamic_provider_options,
-    _validated_main_model_selection,
+    _validated_main_model_selection, redact_config_secrets, restore_redacted_secrets,
 )
 from hermes_cli.web_server_profiles import (
     _approval_mode_of, _broadcast_gateway_session_info, _is_other_profile, _parse_model_entries,
@@ -90,8 +90,9 @@ async def get_config(profile: Optional[str] = None, include_defaults: bool = Tru
     config = await scoped_to_thread(
         profile, lambda: _normalize_config_for_web(load_config() if include_defaults else read_raw_config())
     )
-    # Strip internal keys that the frontend shouldn't see or send back
-    return {k: v for k, v in config.items() if not k.startswith("_")}
+    # Strip internal keys that the frontend shouldn't see or send back, then mask every credential
+    # leaf: a logged-in session must not be able to read the dashboard's own basic-auth password.
+    return redact_config_secrets({k: v for k, v in config.items() if not k.startswith("_")})
 
 
 @config_router.get("/api/config/issues")
@@ -208,6 +209,9 @@ async def update_config(
                 # would save the PUT body alone over the whole file.
                 existing = require_readable_config_before_write()
                 incoming = _denormalize_config_from_web(body.config)
+                # A PUT built from the redacted GET carries the sentinel for every credential the
+                # form did not touch; put the stored value back so a save never writes it to disk.
+                incoming = restore_redacted_secrets(incoming, existing)
                 merged = _deep_merge(_without_paths(existing, body.unset), incoming)
                 _drop_carried_route_state(existing, merged)
                 # Compare normalized approvals.mode across the in-memory

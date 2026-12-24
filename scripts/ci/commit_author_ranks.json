@@ -1,0 +1,30 @@
+{
+  "//": "Who may author a commit here, in four ranks. Documented in docs/engineering/commit-author-ranks.md, read by scripts/ci/upstream_identity.py. Only the static part lives here: rank 1 and rank 2 are read live from GitHub's author_association, and rank 4 is whoever upstream's refs contain, so neither is a list in this file.",
+  "upstream": "NousResearch/hermes-agent",
+  "rank1_rule": "author_association OWNER or MEMBER: the repository's owner and its organisation's members",
+  "rank2_rule": "author_association COLLABORATOR: an outside collaborator with write access",
+  "rank1_2_source": "the author_association field of the newest pull request that login opened in NousResearch/hermes-agent (GET /search/issues?q=repo:NousResearch/hermes-agent is:pr author:<login>). The commit endpoint does not carry the field and GET /repos/NousResearch/hermes-agent/collaborators answers 403 to a fork's token, so the pull request is the path that does. A login with no pull request upstream has no association to read: that is rank 4, and its SHA decides.",
+  "rank3_accounts": {
+    "agen.salva@gmail.com": "Abelion512",
+    "chrysler2530@gmail.com": "belbelion",
+    "ihsanuddin20250200128@sibermu.ac.id": "abeliondev",
+    "ihsanuddin151@sma.belajar.id": "Ch4oyue"
+  },
+  "rank3_aliases": {
+    "dev@abelion.dev": "Abelion512",
+    "abelion512@users.noreply.github.com": "Abelion512",
+    "206803862+abelion512@users.noreply.github.com": "Abelion512",
+    "agent@instinct.com": "Abelion512",
+    "agent@instinct.local": "Abelion512",
+    "instinct@local": "Abelion512"
+  },
+  "rank3_evidence": "the four accounts are the user's own, confirmed by him 2026-12-15 as the allow-list (also in AGENTS.md, Commit identity, and .mailmap); the aliases are this fork's .mailmap entries",
+  "rank4_rule": "author_association CONTRIBUTOR or NONE, or no association at all: passes only when the commit's own SHA is in upstream's refs (main, or the upstream branch this pull request took, matched after the fork's prefixes and verbs are stripped). Read live, never listed here.",
+  "excluded_identities": {
+    "GitHub <noreply@github.com>": "web-flow committer: what the web editor and the merge button sign a commit with",
+    "dependabot[bot] <49699333+dependabot[bot]@users.noreply.github.com>": "dependency bot, named one by one, never a *[bot] pattern",
+    "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>": "dependency bot",
+    "renovate[bot] <29139614+renovate[bot]@users.noreply.github.com>": "dependency bot"
+  },
+  "excluded_evidence": "the bots map in .github/workflows/commit-identity.yml, with each noreply id taken from GET /users/<login>"
+}

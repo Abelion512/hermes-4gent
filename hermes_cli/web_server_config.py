@@ -2,6 +2,7 @@
 """
 
 import logging
+import re
 import os
 from fastapi import HTTPException
 from typing import Any, Dict, List, Optional, Tuple, TYPE_CHECKING
@@ -71,6 +72,11 @@ def _select(description: str, *options: str, **extra: Any) -> dict[str, Any]:
 
 # Manual overrides for fields that need select options or custom types.
 _SCHEMA_OVERRIDES: dict[str, dict[str, Any]] = {
+    "fallback.auto_rotate": {
+        "type": "boolean",
+        "description": "Automatically switch model when a limit is hit",
+        "category": "agent",
+    },
     "timezone": _select(
         "IANA timezone (e.g. America/New_York). Blank uses the system timezone.",
         *_timezone_options(), searchable=True, clearable=True,
@@ -531,6 +537,85 @@ def _normalize_config_for_web(config: dict[str, Any]) -> dict[str, Any]:
     else:
         config["model_context_length"] = 0
     return config
+
+
+# ---------------------------------------------------------------------------
+# Secret redaction for the dashboard's config record
+# ---------------------------------------------------------------------------
+
+#: What a redacted value reads as on the wire. A save that sends it back means "leave this alone",
+#: so the form can be submitted without ever holding the secret (see restore_redacted_secrets).
+REDACTED_SECRET = "__hermes_redacted__"
+
+# A config key whose *name* says it holds a credential. Only non-empty strings are masked, so
+# numeric knobs that merely mention a secret (``min_secret_chars``) and booleans stay readable.
+_SECRET_KEY_RE = re.compile(
+    r"(?:^|_)(?:password|passwd|passphrase|secret|token|api_?key|access_?key|private_?key|"
+    r"client_?secret|authorization|cookie|credential)(?:_|$)",
+    re.IGNORECASE,
+)
+
+# Paths that hold a credential without saying so in the key name. ``password_hash`` is a scrypt
+# hash: it is not the password, but it is what an offline attack gets, and the dashboard has no
+# reason to publish it.
+_SECRET_PATHS: frozenset[tuple[str, ...]] = frozenset({
+    ("dashboard", "basic_auth", "password"),
+    ("dashboard", "basic_auth", "password_hash"),
+    ("dashboard", "basic_auth", "secret"),
+})
+
+
+def _is_secret_path(path: tuple[str, ...]) -> bool:
+    if path in _SECRET_PATHS:
+        return True
+    return bool(path) and bool(_SECRET_KEY_RE.search(str(path[-1])))
+
+
+def redact_config_secrets(config: Any, *, _path: tuple[str, ...] = ()) -> Any:
+    """*config* with every credential leaf replaced by :data:`REDACTED_SECRET`.
+
+    Walks mappings and lists. An empty string stays empty (the form must still be able to say
+    "not set"), and anything that is not a non-empty string is left alone. Returns a new structure;
+    the caller's dict is never modified.
+    """
+    if isinstance(config, dict):
+        return {key: redact_config_secrets(value, _path=(*_path, str(key))) for key, value in config.items()}
+    if isinstance(config, list):
+        return [redact_config_secrets(item, _path=_path) for item in config]
+    if isinstance(config, str) and config and _is_secret_path(_path):
+        return REDACTED_SECRET
+    return config
+
+
+def restore_redacted_secrets(incoming: Any, existing: Any, *, _path: tuple[str, ...] = ()) -> Any:
+    """*incoming* with every :data:`REDACTED_SECRET` replaced by the value *existing* holds there.
+
+    A PUT built from the redacted GET carries the sentinel for every field the user did not touch;
+    merging that literally would overwrite the stored credential with the sentinel (or with an empty
+    string), which is how a redaction turns into lost data. A sentinel with nothing behind it is
+    dropped from the incoming document so the deep merge keeps whatever disk has.
+    """
+    if isinstance(incoming, dict):
+        out: dict[str, Any] = {}
+        for key, value in incoming.items():
+            child_path = (*_path, str(key))
+            if value == REDACTED_SECRET and not isinstance(value, dict):
+                previous = existing.get(key) if isinstance(existing, dict) else None
+                if previous is not None:
+                    out[key] = previous
+                continue
+            out[key] = restore_redacted_secrets(
+                value, existing.get(key) if isinstance(existing, dict) else None, _path=child_path)
+        return out
+    if isinstance(incoming, list):
+        previous_list = existing if isinstance(existing, list) else []
+        return [
+            restore_redacted_secrets(item, previous_list[index] if index < len(previous_list) else None, _path=_path)
+            for index, item in enumerate(incoming)
+        ]
+    if incoming == REDACTED_SECRET:
+        return existing if isinstance(existing, str) else incoming
+    return incoming
 
 
 # ---------------------------------------------------------------------------

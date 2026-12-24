@@ -10,6 +10,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "scripts" / "check_subprocess_stdin.py"
 
@@ -22,6 +24,7 @@ def _load_guard():
     return mod
 
 
+@pytest.mark.timing
 def test_all_tui_subprocess_calls_have_stdin():
     """Every subprocess.run/Popen in TUI-context code must set stdin=."""
     result = subprocess.run(

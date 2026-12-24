@@ -55,8 +55,43 @@ concurrency:
   cancel-in-progress: ${{ inputs.release != true }}
 
 jobs:
+  # Parked for pull_request and push by the Linux-first decision (28 Nov 2026): the
+  # macOS and Windows targets stay defined below and still build on a release tag or a
+  # workflow_dispatch, they just do not start on a pull request or a branch push. The
+  # list is chosen here because a job-level `if:` cannot read `matrix`.
+  targets:
+    name: Choose bundle targets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      targets: ${{ steps.pick.outputs.targets }}
+    steps:
+      - name: Pick the targets this event builds
+        id: pick
+        env:
+          LINUX_ONLY: >-
+            [{"label":"linux-x64","runner":"ubuntu-24.04"},
+             {"label":"linux-arm64","runner":"ubuntu-24.04-arm"}]
+          ALL_TARGETS: >-
+            [{"label":"linux-x64","runner":"ubuntu-24.04"},
+             {"label":"linux-arm64","runner":"ubuntu-24.04-arm"},
+             {"label":"darwin-arm64","runner":"macos-15"},
+             {"label":"win32-x64","runner":"windows-2025"},
+             {"label":"win32-arm64","runner":"windows-latest-8-core-arm"}]
+        run: |
+          # A branch push and a pull request get the Linux targets only; a tag push,
+          # workflow_dispatch and a release call (event workflow_dispatch or a tag ref)
+          # get every target.
+          if [ "${{ github.event_name }}" = "pull_request" ] || [ "${{ github.event_name }}" = "pull_request_target" ] \
+            || { [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref_type }}" != "tag" ]; }; then
+            printf 'targets<<PM_TARGETS\n%s\nPM_TARGETS\n' "$LINUX_ONLY" >> "$GITHUB_OUTPUT"
+          else
+            printf 'targets<<PM_TARGETS\n%s\nPM_TARGETS\n' "$ALL_TARGETS" >> "$GITHUB_OUTPUT"
+          fi
+
   bundle:
     name: bundle ${{ matrix.target.label }}
+    needs: targets
     runs-on: ${{ matrix.target.runner }}
     # Leave time for setup, cache saves and smoke tests around the wheel build: the
     # slowest leg (win32-arm64) took 22 min cold and 14 warm, so a hang fails in an hour.
@@ -64,20 +99,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target:
-          - label: linux-x64
-            runner: blacksmith-8vcpu-ubuntu-2404
-          - label: linux-arm64
-            runner: blacksmith-8vcpu-ubuntu-2404-arm
-          - label: darwin-arm64
-            runner: blacksmith-12vcpu-macos-15
-          - label: win32-x64
-            runner: blacksmith-8vcpu-windows-2025
-          - label: win32-arm64
-            # 8 cores: the native dependency build is not core-bound. "Prepare native
-            # payload dependencies" took 980 s warm / 1235 s cold on 8 cores, 904 / 1085 s
-            # on 16 and 900-1001 s on 32 (benchmark runs 46730071083, 46771413306).
-            runner: windows-latest-8-core-arm
+        target: ${{ fromJSON(needs.targets.outputs.targets) }}
     steps:
       - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:

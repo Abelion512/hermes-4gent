@@ -1,0 +1,35 @@
+{
+  "note": "Upstream commits this fork has merged, and therefore must keep as ancestors of main. A reconcile that sets main's tree to upstream's tree instead of merging drops the commits that carry these SHAs, so `git log -- <path>` shows nothing and the loss is silent. Add an entry whenever a reconcile brings a new upstream tip in; never rewrite the history that contains one.",
+  "anchors": [
+    {
+      "sha": "733fcab6f8c9ec9982b0fe26b60d4ccf68f8f625",
+      "source": "upstream main tip at the #596 reconcile (224 commits)",
+      "recorded_at": "2026-12-24"
+    },
+    {
+      "sha": "b15b1618534a3ae6ae334320a86e7e1141fc865e",
+      "source": "second parent of the Upstream:main merge #563",
+      "recorded_at": "2026-12-24"
+    },
+    {
+      "sha": "fb241c64aa2bec7739e203c776907a28c7b38125",
+      "source": "second parent of the Upstream:main merge #551",
+      "recorded_at": "2026-12-24"
+    },
+    {
+      "sha": "7fb1e9942cd032306c8975e6bb096ef4c2054874",
+      "source": "upstream PR #175138 merge carried by a reconcile",
+      "recorded_at": "2026-12-24"
+    },
+    {
+      "sha": "ffa0ce5219b95055e80728180a07a0d450b8a96a",
+      "source": "upstream PR #172094 merge carried by a reconcile",
+      "recorded_at": "2026-12-24"
+    },
+    {
+      "sha": "85a0223d5270982fbb698c44f10193e9d3ee350f",
+      "source": "upstream PR #174862 merge carried by a reconcile",
+      "recorded_at": "2026-12-24"
+    }
+  ]
+}

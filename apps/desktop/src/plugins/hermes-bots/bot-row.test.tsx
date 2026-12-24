@@ -171,6 +171,8 @@ describe('remote Bot Chat status', () => {
   })
 
   it('shows a background Bot Chat reply only on its owning Classic tab until focus', async () => {
+    const { $sessionTiles } = await import('@/store/session-states')
+    const { setPortalPreferred } = await import('@/store/shell-variant')
     const { dispose, publish } = await liveStudio()
     const chat = { ...peer(1), remoteSource: false, canonical_session: { id: 'root', resolved_id: 'shared' } }
     const tile = (connectionId: string) => ({
@@ -179,7 +181,13 @@ describe('remote Bot Chat status', () => {
       workspaceTabTitle: 'Research',
       ownerRoute: { connectionId, profile: 'research' }
     })
+    // The reply wait is a real 20 s timer (waitForBotChatReply arms
+    // DEFAULT_SESSION_HYDRATION_TIMEOUT_MS); with the transcript unavailable this test
+    // only reaches its assertion by letting that timer expire. Fake timers advance it
+    // instantly, so the assertion is the same one, not a longer budget.
+    const { DEFAULT_SESSION_HYDRATION_TIMEOUT_MS } = await import('@hermes/plugin-sdk')
     setPortalPreferred(false)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       $lastRoster.set([chat])
       setSessionOwnerHint('shared', peer(1).route!)
@@ -189,6 +197,9 @@ describe('remote Bot Chat status', () => {
       act(() => publish(true))
       expect(tab.getByRole('status', { name: 'Session running' })).toBeTruthy()
       act(() => publish(false))
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(DEFAULT_SESSION_HYDRATION_TIMEOUT_MS)
+      })
       expect($unreadFinishedSessionIds.get()).not.toContain('shared')
       expect(unread()).toBeTruthy()
       act(() => $sessionTiles.set([tile('other')]))
@@ -198,6 +209,7 @@ describe('remote Bot Chat status', () => {
       act(() => $selectedStoredSessionId.set('shared'))
       expect(unread()).toBeNull()
     } finally {
+      vi.useRealTimers()
       act(() => {
         $sessionTiles.set([])
         dispose()

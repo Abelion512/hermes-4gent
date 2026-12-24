@@ -253,6 +253,7 @@ async def _thread_event(event, timeout=5):
 
 
 @pytest.mark.asyncio
+@pytest.mark.timing
 async def test_turn_hold_keeps_admission_and_adopts_watermark_fenced_summary(monkeypatch, tmp_path):
     """A watermark-fenced worker keeps its commit admission at turn-hold
     expiry; its late summary is ADOPTED (committed), not discarded — while

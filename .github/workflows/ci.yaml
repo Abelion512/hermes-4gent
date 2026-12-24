@@ -39,8 +39,26 @@ on:
         type: boolean
         default: false
   pull_request:
+    # ready_for_review is not one of the default activity types. Without it a
+    # draft PR's gate (which tolerates the test lanes skipping on a draft) would
+    # stay green after the PR left draft, and the required verdict would come
+    # from a run that was never asked to run the tests.
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
+  # Nightly full run on main: the net under the pull-request gate.
+  #
+  # A pull request is judged against main's own red checks
+  # (scripts/ci/required_results.py --inherited-baseline): a failure that is
+  # already red on main does not block it, so a break in an area the PR never
+  # touched is carried onto main by the merge instead of being caught before it.
+  # A push to main already runs every lane, and this run re-measures them daily
+  # when nothing was pushed - main's newest completed run is the baseline every
+  # PR is compared with, and a baseline that never refreshes ages into "all of
+  # it is inherited". E2E lanes stay off, as on any push: they run on a release
+  # or a manual dispatch.
+  schedule:
+    - cron: '0 19 * * *'
 
 permissions:
   contents: read
@@ -73,7 +91,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────
   detect:
     name: Detect affected areas
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 3
     outputs:
       python: ${{ steps.gate-lanes.outputs.python }}
@@ -193,7 +211,9 @@ jobs:
     needs: detect
     # Its E2E jobs are lanes of their own: a lane the classifier sets must reach
     # its job whatever `python` says (tests/ci/test_update_ci_routing.py).
-    if: needs.detect.outputs.python == 'true' || needs.detect.outputs.e2e == 'true' || needs.detect.outputs.e2e_upgrade == 'true'
+    if: >-
+      (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+      && (needs.detect.outputs.python == 'true' || needs.detect.outputs.e2e == 'true' || needs.detect.outputs.e2e_upgrade == 'true')
     uses: ./.github/workflows/tests.yml
     with:
       commit: ${{ inputs.commit }}
@@ -210,7 +230,11 @@ jobs:
   tests-os:
     name: OS-specific tests
     needs: detect
-    if: needs.detect.outputs.python == 'true' || needs.detect.outputs.desktop_updater == 'true' || needs.detect.outputs.windows_arm64 == 'true' || needs.detect.outputs.e2e == 'true' || needs.detect.outputs.e2e_upgrade == 'true'
+    if: >-
+      (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+      && (needs.detect.outputs.python == 'true' || needs.detect.outputs.desktop_updater == 'true'
+      || needs.detect.outputs.windows_arm64 == 'true' || needs.detect.outputs.e2e == 'true'
+      || needs.detect.outputs.e2e_upgrade == 'true')
     uses: ./.github/workflows/tests-os.yml
     with:
       commit: ${{ inputs.commit }}
@@ -366,13 +390,34 @@ jobs:
   # Gate: runs after everything. ``if: always()`` ensures it reports a
   # status even when some deps were skipped.
   #
-  #   Non-release (PR/push): failure fails. Update/E2E consumers selected
-  #   by detect.outputs must succeed; only unselected consumers may skip.
+  #   Non-release (PR/push): fail-closed. A failure fails, and so does a job
+  #   that never reported and a lane detect never reported: a lane missing
+  #   from the classifier's outputs resolves to '' in every `if`, so the job
+  #   skips, the gate sees an unselected skip, and the required check goes
+  #   green over a pipeline that ran nothing. A job may skip only when its
+  #   lanes are all off (the path filter working).
   #   Release (inputs.release): strict — every required job must be
   #   `success`. A skipped required lane fails the gate; only the deferred
   #   Desktop E2E (e2e-desktop) may skip. The PR-only guards are steps of
-  #   repo-guards, which itself runs on every event. The OSV scan's
-  #   findings are advisory, but its execution is required.
+  #   repo-guards, which itself runs on every event. OSV runs on a weekly
+  #   schedule and on pushes to main, never per PR, and is not part of this
+  #   gate.
+  #
+  #   Pull request (--inherited-baseline): the lanes still decide which jobs
+  #   are required, but a required job that failed only on check runs that are
+  #   ALSO failing on main's newest completed run does not block the PR. Main
+  #   has been red since 2026-12-20, so without this every PR that touches
+  #   Python ran six shards of inherited red and the required check stopped
+  #   meaning "this PR is fine". A job that adds any failing check run main
+  #   does not have still fails, and the log names both sets. The baseline is
+  #   read from the Actions API, never from a file the PR can edit; any lookup
+  #   failure keeps the strict verdict (fail closed). Push, dispatch, the
+  #   nightly run and release are never scoped - they are what produce the
+  #   baseline.
+  #
+  # The lane map the gate reads (which lanes select which job) lives in
+  # scripts/ci/required_results.py; tests/ci/test_required_results.py fails
+  # when it drifts from this file.
   #
   # Branch protection should require ONLY this check.
   #
@@ -404,10 +449,11 @@ jobs:
       - docs-site
       - repo-guards
       # e2e-desktop-perf is advisory and stays out of this list on purpose.
-      # OSV runs weekly against main (osv-scanner.yml schedule), not per PR:
+      # OSV runs weekly and on pushes to main (osv-scanner.yml), never per PR:
       # every PR was reporting the same repo-wide baseline of pinned-dep CVEs
       # in its review comment, and the SARIF upload tripped GitHub's
-      # per-installation API rate limit during merge trains.
+      # per-installation API rate limit during merge trains. It cannot block
+      # anything (fail-on-vuln is off), so it is not a lane here.
       # The image build runs in its own workflow (docker.yml) and reports
       # its own check. It was never required here, because it is too slow
       # to block a merge. A separate run also stops it from holding this
@@ -417,7 +463,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
       needs-json: ${{ steps.evaluate.outputs.needs-json }}
@@ -443,15 +489,25 @@ jobs:
         # workflow on the same head SHA, branch and head repository, whose gate
         # is the real verdict. Only a first executed attempt delegates, and only
         # forward, so no cycles.
+        # --inherited-baseline (PR runs only): a job that failed only on check
+        # runs that are already failing on main does not block the PR; see this
+        # job's comment above and scripts/ci/required_results.py.
         env:
           NEEDS: ${{ toJSON(needs) }}
           RELEASE: ${{ inputs.release }}
           EVENT_NAME: ${{ github.event_name }}
+          # Draft PRs skip the test lanes on purpose (their `if:` asks for a
+          # non-draft PR), so the gate must not read that skip as a failure.
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
           GH_TOKEN: ${{ github.token }}
         run: |
           args=()
           if [ "$RELEASE" = true ]; then args+=(--release);
-          elif [ "$EVENT_NAME" = pull_request ]; then args+=(--allow-superseded); fi
+          elif [ "$EVENT_NAME" = pull_request ]; then
+            args+=(--allow-superseded)
+            args+=(--inherited-baseline)
+            if [ "$PR_DRAFT" = true ]; then args+=(--draft); fi
+          fi
           printf '%s' "$NEEDS" | python3 scripts/ci/required_results.py "${args[@]}"
 
       # ───────────────────────────────────────────────────────────────────
@@ -590,3 +646,100 @@ jobs:
         with:
           path: ci-timings-baseline.json
           key: ci-timings-baseline-${{ github.run_id }}
+
+
+  # ─────────────────────────────────────────────────────────────────────
+  # main-green: one number for "is main healthy?", instead of reading 28
+  # check runs one at a time. Runs on a push to main and on the nightly
+  # schedule, after every lane (including the aggregate gate) has finished, and
+  # fails when any lane failed or was cancelled.
+  #
+  # It is NOT a required check and the ruleset is untouched: required stays
+  # ``All required checks pass (v2)``. This job is the report, not the gate.
+  #
+  # A lane that was skipped is reported, not failed: on a push to main the
+  # parked non-Linux lanes and the E2E lanes are off by design, and a green
+  # main that ran every Linux lane it selects is still green. The advisory
+  # Desktop perf comparison is listed but never decides the verdict.
+  # ─────────────────────────────────────────────────────────────────────
+  main-green:
+    name: Main green
+    needs:
+      - detect
+      - tests
+      - tests-os
+      - lint
+      - js-tests
+      - rust-tests
+      - remote-backends
+      - catalog-tests
+      - bootstrap-installer
+      - e2e-desktop-core
+      - e2e-desktop-update
+      - e2e-desktop-perf
+      - docs-site
+      - repo-guards
+      - all-checks-pass
+    if: >-
+      always() && (github.event_name == 'push' || github.event_name == 'schedule')
+      && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Summarise every lane
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          HEAD_SHA: ${{ github.event.after || github.sha }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+
+          needs = json.loads(os.environ["NEEDS"])
+          advisory = {"e2e-desktop-perf"}
+          bad_results = {"failure", "cancelled"}
+
+          rows = []
+          blocking = []
+          for name, data in needs.items():
+              result = (data or {}).get("result") or "unknown"
+              kind = "advisory" if name in advisory else "lane"
+              rows.append((name, result, kind))
+              if name not in advisory and result in bad_results:
+                  blocking.append((name, result))
+
+          width = max(len(name) for name, _, _ in rows)
+          lines = [f"{name.ljust(width)}  {result}  ({kind})" for name, result, kind in rows]
+          failed = sum(
+              1 for name, result, _ in rows if result in bad_results and name not in advisory
+          )
+          advisory_failed = sum(
+              1 for name, result, _ in rows if result in bad_results and name in advisory
+          )
+          skipped = sum(1 for _, result, _ in rows if result == "skipped")
+          passed = sum(1 for _, result, _ in rows if result == "success")
+
+          verdict = "RED" if blocking else "GREEN"
+          summary = (
+              f"main {os.environ['HEAD_SHA'][:10]}: {verdict} — "
+              f"{passed} passed, {failed} failed, {skipped} skipped of {len(rows)} jobs"
+              + (f" ({advisory_failed} advisory failed)" if advisory_failed else "")
+          )
+          print(summary)
+          print("\n".join(lines))
+          print(os.environ["RUN_URL"])
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+              out.write("## " + summary + "\n\n")
+              out.write("| job | result | kind |\n| --- | --- | --- |\n")
+              for name, result, kind in rows:
+                  out.write(f"| {name} | {result} | {kind} |\n")
+
+          if blocking:
+              names = ", ".join(name for name, _ in blocking)
+              print(f"::error::main is red: {names}")
+              raise SystemExit(1)
+          PY

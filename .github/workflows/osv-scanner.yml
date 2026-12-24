@@ -1,10 +1,14 @@
 name: OSV-Scanner
 
 # Scans lockfiles (uv.lock, pnpm-lock.yaml, package-lock.json) against the OSV vulnerability
-# database. Runs on a weekly schedule against main (and on manual dispatch);
-# it is deliberately NOT part of per-PR CI — the findings are the repo-wide
-# baseline of pinned-dep CVEs, identical for every PR, and belong in the
-# Security tab, not in each PR's review comment.
+# database. Runs on pushes to main and on a weekly schedule against main.
+#
+# No per-PR run. It cannot gate anything: fail-on-vuln is off, so a finding lands in the
+# Security tab and never fails the job, and of 1,778 runs 62 failed for reasons unrelated to
+# a CVE (action outages, a lockfile the action could not parse) — a red check on a PR that
+# said nothing about that PR. The ruleset now requires one check, ``All required checks pass
+# (v2)``, so no PR is left waiting on this one either. A push to main keeps the post-merge
+# signal the weekly scan alone would leave up to 7 days stale.
 #
 # This is detection-only — OSV-Scanner does NOT open PRs or modify pins.
 # It reports known CVEs in currently-pinned dependency versions so we can
@@ -22,6 +26,8 @@ name: OSV-Scanner
 # vulnerabilities in pinned deps that we may need to patch deliberately.
 
 on:
+  push:
+    branches: [main]
   schedule:
     # Weekly scan against main — catches CVEs published after merge for
     # deps that haven't changed since.

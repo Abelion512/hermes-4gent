@@ -537,6 +537,7 @@ def test_stop_that_fails_after_shutdown_began_disarms_the_watchdog(tmp_path):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("service_restart, code", [(False, 1), (True, 75)], ids=["stop", "service_restart"])
+@pytest.mark.timing
 async def test_start_gateway_turns_a_failed_stop_into_an_exit_verdict(monkeypatch, service_restart, code):
     """A stop that failed after the shutdown began reaches start_gateway()'s caller as a SystemExit, which
     the entry points send to their hard exit, never as the raw exception: that one would reach interpreter

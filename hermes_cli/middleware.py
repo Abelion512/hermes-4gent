@@ -37,6 +37,22 @@ VALID_MIDDLEWARE: set[str] = {
 _MODEL_KINDS = (LLM_REQUEST_MIDDLEWARE, LLM_EXECUTION_MIDDLEWARE)
 
 
+# Two middleware classes share one registry. Observers advise: a callback that fails is reported and
+# skipped, so a broken observer can never take a tool call down with it. Permission middleware decides
+# whether a call may run at all, so its failure is a refusal, not a skip: an unanswered permission
+# question must never be read as consent. A callback opts in by setting this attribute on itself.
+PERMISSION_MIDDLEWARE_ATTR = "hermes_permission_middleware"
+
+
+def is_permission_middleware(callback: Any) -> bool:
+    """True when ``callback`` belongs to the fail-closed permission class."""
+    return bool(getattr(callback, PERMISSION_MIDDLEWARE_ATTR, False))
+
+
+class PermissionMiddlewareError(RuntimeError):
+    """A permission-class middleware raised instead of answering: the call must not run."""
+
+
 @dataclass
 class RequestMiddlewareResult:
     """Result of applying request middleware to a mutable payload."""

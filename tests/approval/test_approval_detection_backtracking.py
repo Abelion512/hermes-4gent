@@ -100,6 +100,7 @@ def test_sequential_substitutions_with_a_quoted_literal_opener_are_not_nesting()
     assert detect_dangerous_command(command) == (False, None, None)
 
 
+@pytest.mark.timing
 def test_nesting_minted_by_the_escape_strip_finishes_quickly():
     # The raw text nests once or not at all, but normalization strips `\\$\\(` and `\\")\\"`
     # into deep `$(` nesting that every scanner pass rescans (> 40 s on main). A syntactic count
