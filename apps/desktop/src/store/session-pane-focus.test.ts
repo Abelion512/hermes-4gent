@@ -142,7 +142,14 @@ describe('Portal sidebar session targeting', () => {
     $shellChoice.set(false)
     openSession('classic', navigate, 'sidebar')
     expect(navigate).toHaveBeenCalledWith(sessionRoute('classic'))
-    expect(groupOf('right').panes).toEqual([pane('right')])
+
+    // The shell switch swaps the arrangement, so the active canvas is the classic
+    // one and its own tree is what the open lands in — not the previous canvas's
+    // tile group, which is not here at all.
+    expect(model.findGroupOfPane(tree.$layoutTree.get()!, 'workspace')).not.toBeNull()
+
+    // And the previous canvas's tab does not follow the switch onto this one.
+    expect(states.$sessionTiles.get().map(tile => tile.storedSessionId)).not.toContain('right')
   })
 
   it('does not replace a stacked tab in a single chat pane', () => {
