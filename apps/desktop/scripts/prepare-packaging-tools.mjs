@@ -4,7 +4,7 @@ import path from 'node:path'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
-import { lockImporters } from '../../../scripts/build/pnpm-lock.mjs'
+import { lockedDependency } from '../../../scripts/build/bun-lock.mjs'
 import { isMain } from './utils.mjs'
 import { publishPackagingInputs, readPackagingInputs, treeDigest } from './prepared-packaging.mjs'
 import { ensureWindowsBundleTools } from './windows-bundle-tools.mjs'
@@ -23,10 +23,9 @@ export function pinnedPackageRoot(source, name) {
     directory = parent
   }
   const installed = JSON.parse(fs.readFileSync(path.join(directory, 'package.json'), 'utf8'))
-  const desktop = lockImporters(fs.readFileSync(path.join(source, 'pnpm-lock.yaml'), 'utf8'))['apps/desktop'] ?? {}
-  const locked = desktop.devDependencies?.[name] ?? desktop.dependencies?.[name]
-  // A locked version carries its peer resolution as a suffix: 1.2.3(react@19.3.0).
-  if (!locked || locked.version.replace(/\(.*$/, '') !== installed.version || installed.name !== name) {
+  const lock = fs.readFileSync(path.join(source, 'bun.lock'), 'utf8')
+  const locked = lockedDependency(lock, 'apps/desktop', name) ?? lockedDependency(lock, 'apps/desktop', name, 'dependencies')
+  if (!locked || locked !== installed.version || installed.name !== name) {
     throw new Error(`Installed ${name} is not the source's lock-pinned package; prepare Node dependencies first`)
   }
   return directory

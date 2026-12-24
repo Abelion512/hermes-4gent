@@ -46,7 +46,7 @@ function loadedModules() {
   return [...new Set(modules)].filter(module => !module.startsWith('..') && !module.split('/').includes('node_modules')).sort()
 }
 
-// A minimal source tree describe_cache accepts: one pnpm workspace plus the lock inputs.
+// A minimal source tree describe_cache accepts: one bun workspace plus the lock inputs.
 function sourceTree(modules) {
   const base = mkdtempSync(join(tmpdir(), 'desktop cache inputs-'))
   roots.push(base)
@@ -56,8 +56,7 @@ function sourceTree(modules) {
     writeFileSync(join(source, name), text)
   }
   write('package.json', JSON.stringify({ name: 'root' }))
-  write('pnpm-workspace.yaml', 'packages: []\n')
-  write('pnpm-lock.yaml', "lockfileVersion: '9.0'\n\nimporters:\n\n  .: {}\n")
+  write('bun.lock', JSON.stringify({ lockfileVersion: 1, workspaces: { '': {} } }))
   for (const module of modules) {
     mkdirSync(dirname(join(source, module)), { recursive: true })
     copyFileSync(join(repo, module), join(source, module))

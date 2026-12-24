@@ -45,7 +45,7 @@ test('desktop development composition restages native inputs only when their rec
   recordNativeInputs({ source: input.source, out: nativeDeps, platform: process.platform, arch: process.arch, degraded: true })
   expect(staged()).toBe(true) // a soft-failed component restages until the host can complete it
   recordNativeInputs({ source: input.source, out: nativeDeps, platform: process.platform, arch: process.arch })
-  put(join(input.source, 'bun.lock'), JSON.stringify({ lockfileVersion: 1, workspaces: { '': {} } }))
+  put(join(input.source, 'bun.lock'), JSON.stringify({ lockfileVersion: 1, workspaces: { '': {}, 'web': {} } }))
   expect(staged()).toBe(true) // a dependency pin moved
 })
 function put(path, text) { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, text) }

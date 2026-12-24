@@ -8,8 +8,8 @@ import { withCompilerCache } from './compiler-cache.mjs'
 
 function setup() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'compiler-cache-'))
-  const lock = path.join(root, 'pnpm-lock.yaml')
-  fs.writeFileSync(lock, "lockfileVersion: '9.0'")
+  const lock = path.join(root, 'bun.lock')
+  fs.writeFileSync(lock, JSON.stringify({ lockfileVersion: 1 }))
   const calls = []
   const plugin = () => ({
     transform: {
