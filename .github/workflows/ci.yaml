@@ -230,11 +230,14 @@ jobs:
   tests-os:
     name: OS-specific tests
     needs: detect
-    if: >-
-      (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
-      && (needs.detect.outputs.python == 'true' || needs.detect.outputs.desktop_updater == 'true'
-      || needs.detect.outputs.windows_arm64 == 'true' || needs.detect.outputs.e2e == 'true'
-      || needs.detect.outputs.e2e_upgrade == 'true')
+    # Release and dispatch only, because every job inside tests-os.yml carries
+    # ``github.event_name != 'pull_request'`` (the non-Linux lanes are parked by
+    # decision, and the OS-marked suites need a Windows or macOS runner): a pull
+    # request or a push to main can only ever skip this call. Selecting it by
+    # lane made the gate demand a result the workflow cannot produce - "tests-os"
+    # skipped while detect said python=true failed every Python PR - so the
+    # selector is the event, and ``LANE_JOBS`` carries no lane for it.
+    if: inputs.release == true || github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/tests-os.yml
     with:
       commit: ${{ inputs.commit }}

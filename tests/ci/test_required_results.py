@@ -22,6 +22,9 @@ evaluate_gate = required_results.evaluate_gate
 LANE_JOBS = required_results.LANE_JOBS
 ALWAYS_JOBS = required_results.ALWAYS_JOBS
 ALL_JOBS = (*ALWAYS_JOBS, *LANE_JOBS)
+# Jobs a lane can select. ``tests-os`` has none: every job in its workflow
+# refuses a pull request, so ci.yaml selects the call by event instead.
+LANED_JOBS = sorted(job for job, lanes in LANE_JOBS.items() if lanes)
 
 
 def green_needs(**overrides):
@@ -62,7 +65,7 @@ def test_any_non_success_result_fails(job, result):
     assert verdict["lane_errors"] == []
 
 
-@pytest.mark.parametrize("job", sorted(LANE_JOBS))
+@pytest.mark.parametrize("job", LANED_JOBS)
 @pytest.mark.parametrize("release", [False, True])
 def test_a_selected_job_must_succeed(job, release):
     """A lane the classifier turned on must produce a result: a skip is not a pass."""
@@ -75,7 +78,7 @@ def test_a_selected_job_must_succeed(job, release):
     assert verdict["allowed_skips"] == []
 
 
-@pytest.mark.parametrize("job", sorted(LANE_JOBS))
+@pytest.mark.parametrize("job", LANED_JOBS)
 @pytest.mark.parametrize("release", [False, True])
 def test_a_selected_job_that_never_reported_fails(job, release):
     lane = LANE_JOBS[job][0]
@@ -526,7 +529,7 @@ def test_gate_scripts_run_from_the_gate_jobs_sparse_checkout(tmp_path):
 # a hole. Only a skip is tolerated on a draft; everything else still fails.
 
 
-@pytest.mark.parametrize("job", sorted(LANE_JOBS))
+@pytest.mark.parametrize("job", LANED_JOBS)
 def test_a_draft_may_skip_a_selected_lane(job):
     lane = LANE_JOBS[job][0]
     needs = green_needs(detect=lanes(**{lane: True}))
@@ -535,7 +538,7 @@ def test_a_draft_may_skip_a_selected_lane(job):
     assert verdict == {"ok": True, "failed": [], "allowed_skips": [job], "lane_errors": []}
 
 
-@pytest.mark.parametrize("job", sorted(LANE_JOBS))
+@pytest.mark.parametrize("job", LANED_JOBS)
 @pytest.mark.parametrize("result", ["failure", "cancelled", "timed_out", "action_required"])
 def test_a_draft_does_not_tolerate_a_real_failure(job, result):
     needs = green_needs(detect=lanes(**{LANE_JOBS[job][0]: True}))
@@ -907,3 +910,30 @@ def test_a_cancelled_run_on_main_does_not_use_up_the_window(monkeypatch, capsys)
                           with_cancelled)
     assert code == 0
     assert "Inherited from main" in out
+
+
+def test_a_job_whose_workflow_cannot_run_is_not_required_but_still_fails():
+    """tests-os: a skip is the only outcome a pull request can produce there."""
+    assert LANE_JOBS["tests-os"] == ()
+    skipped = evaluate_gate(green_needs(**{"tests-os": {"result": "skipped"}}))
+    assert skipped["ok"] is True and skipped["allowed_skips"] == ["tests-os"]
+    broken = evaluate_gate(green_needs(**{"tests-os": {"result": "failure"}}))
+    assert broken["ok"] is False and broken["failed"] == ["tests-os"]
+    # A release still demands it: that is the run where its jobs can execute.
+    assert evaluate_gate(green_needs(**{"tests-os": {"result": "skipped"}}), release=True)["ok"] is False
+
+
+def test_the_os_specific_workflow_refuses_a_pull_request():
+    """The reason tests-os carries no lane: every job in it needs another event."""
+    yaml = pytest.importorskip("hermes_yaml")
+    root = SCRIPT.parents[2]
+    doc = yaml.safe_load((root / ".github/workflows/tests-os.yml").read_text(encoding="utf-8-sig"))
+    for name, job in doc["jobs"].items():
+        assert "pull_request" in str(job.get("if", "")), name
+
+
+def test_the_gate_selects_no_job_by_a_lane_its_workflow_refuses():
+    """A lane that can only produce a skip is a gate that can never pass."""
+    tests_os = _ci_doc()["jobs"]["tests-os"]["if"]
+    assert "outputs." not in tests_os
+    assert "release" in tests_os and "workflow_dispatch" in tests_os

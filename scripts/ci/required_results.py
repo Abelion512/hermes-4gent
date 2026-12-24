@@ -111,7 +111,10 @@ NEEDS_JSON_OUTPUT = "needs-json"
 # upstream cannot join the pipeline unnoticed.
 LANE_JOBS: dict[str, tuple[str, ...]] = {
     "tests": ("python", "e2e", "e2e_upgrade"),
-    "tests-os": ("python", "desktop_updater", "windows_arm64", "e2e", "e2e_upgrade"),
+    # No lane: every job in tests-os.yml refuses a pull request, so ci.yaml
+    # selects the call by event (release or dispatch) instead. A lane here
+    # made the gate demand a skip it had itself made impossible.
+    "tests-os": (),
     "lint": ("python", "frontend"),
     "js-tests": ("frontend",),
     "rust-tests": ("rust",),

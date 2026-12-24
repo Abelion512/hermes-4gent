@@ -260,7 +260,7 @@ of every suite that reads it.
 | ↳ `Run tests (1/6 … 6/6)` | | always inside `tests.yml` | |
 | ↳ `e2e` | | `e2e` lane (release or dispatch) | every PR and every push to `main` |
 | ↳ `e2e-upgrade-plan`, `e2e-upgrade (shard)` | | `e2e_upgrade` lane (release or dispatch) | every PR and every push |
-| OS-specific tests | `tests-os.yml` | `python` or `desktop_updater` or `windows_arm64` or `e2e` or `e2e_upgrade` | none of those |
+| OS-specific tests | `tests-os.yml` | `release` or `workflow_dispatch` only: every job inside it carries `github.event_name != 'pull_request'` (the non-Linux lanes are parked, and the OS-marked suites need a Windows or macOS runner), so a PR or a push to `main` can only skip the call | every PR and every push to `main` |
 | ↳ macOS, Windows x64 | | always inside `tests-os.yml`; the real Windows hand-off tests only with `desktop_updater` | |
 | ↳ Windows arm64 | | `windows_arm64` lane (path-gated on PRs; always on for push, dispatch, and release) | PRs outside ARM64 paths |
 | ↳ Windows install + update E2E: `Plan Windows install + update journeys`, then one job per journey (a file, or each module-fixture group of a file with several: `scripts/ci/windows_journeys.py`) | `windows-install-update-e2e.yml` | `e2e_upgrade` (release or dispatch) | PRs and pushes |
