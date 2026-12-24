@@ -58,7 +58,32 @@ attempt 2 of a fork run whose attempt 1 only waited for approval. Any other
 rerun, failure, missing job, API error or lack of such a run keeps the gate
 failing.
 
-    echo "$NEEDS" | python3 scripts/ci/required_results.py [--release | --allow-superseded]
+``--inherited-baseline`` (pull_request runs only) scopes the verdict to what the
+pull request itself broke. ``main`` has been red since 2026-12-20, so every PR
+that touches Python - which is most of them - runs the whole six-shard suite and
+goes red on failures it never touched; a required check that is red before the
+PR exists stops carrying information. With the flag, a required job that failed
+is excused when **every** check run it produced is also failing on the newest
+completed run of this workflow on ``main``: that failure is inherited, not
+introduced. A job that adds any failing check run ``main`` does not have keeps
+failing the gate, and the excused and newly-failing checks are named in the log,
+so the verdict says which of the two it is instead of a bare red.
+
+The scoping is deliberately narrow and fails closed:
+
+* Pull requests only. Release runs are strict, and a push to ``main``, a
+  dispatch and the nightly full run judge every lane they started - those are
+  the runs that produce the baseline, so they can never be excused by it.
+* The baseline is read from the Actions API, never from a file the PR could
+  edit. An unreadable baseline, no completed run on ``main``, a failed job with
+  no check run this map can attribute, a cancelled or never-reported job, and
+  any classification error all keep the plain verdict.
+* The granularity is the check run (one per shard, per OS, per workflow job),
+  which is what GitHub itself gates on. A new failure inside a shard that is
+  already red on ``main`` is invisible to it; the nightly full run on ``main``
+  is the net that catches what that misses.
+
+    echo "$NEEDS" | python3 scripts/ci/required_results.py [--release | --allow-superseded | --inherited-baseline]
 """
 
 from __future__ import annotations
@@ -118,6 +143,35 @@ CONSUMED_LANES: tuple[str, ...] = tuple(
         {lane for lanes in LANE_JOBS.values() for lane in lanes} | set(REPO_GUARD_LANES)
     )
 )
+
+# The check-run name of each job in the gate's ``needs``, as GitHub reports it.
+# A called workflow's jobs come back as ``<caller name> / <called name>``, so the
+# caller's ``name:`` is the prefix that attributes a failing check run to the
+# ``needs`` entry that produced it - which is what ``--inherited-baseline`` needs
+# to tell a failure this run introduced from one it inherited from ``main``.
+# ``tests/ci/test_required_results.py`` reads ci.yaml and fails when a job's
+# ``name:`` drifts from this map: a stale prefix would quietly stop excusing
+# inherited failures, and a wrong one could excuse a job's own failure.
+JOB_CHECK_NAMES: dict[str, str] = {
+    "detect": "Detect affected areas",
+    "tests": "Python tests",
+    "tests-os": "OS-specific tests",
+    "lint": "Python lints",
+    "js-tests": "JS & TS checks",
+    "rust-tests": "Rust tests",
+    "remote-backends": "Remote terminal backends",
+    "catalog-tests": "Catalog tests",
+    "bootstrap-installer": "Bootstrap installer",
+    "e2e-desktop-core": "Desktop core E2E",
+    "e2e-desktop-update": "Desktop update E2E",
+    "docs-site": "Docs Site",
+    "repo-guards": "Repository guards",
+}
+
+# Conclusions that mean the job ran and failed. ``cancelled``, ``skipped`` and a
+# job that never reported are pipeline states, never evidence about the code, so
+# the inherited baseline must not excuse them.
+_FAILING_CONCLUSIONS = frozenset({"failure", "timed_out"})
 
 
 def _lane_value(value: Any) -> bool | None:
@@ -219,6 +273,69 @@ def evaluate_gate(
     }
 
 
+def failing_checks(jobs: list[dict[str, Any]] | None) -> set[str]:
+    """Names of the check runs that failed or timed out in one run's job list."""
+    return {
+        str(job.get("name"))
+        for job in jobs or ()
+        if job.get("conclusion") in _FAILING_CONCLUSIONS
+    }
+
+
+def attributed_checks(job: str, jobs: list[dict[str, Any]] | None) -> list[str]:
+    """The check runs one ``needs`` entry produced, called-workflow jobs included."""
+    prefix = JOB_CHECK_NAMES.get(job)
+    if not prefix:
+        return []
+    names = []
+    for entry in jobs or ():
+        name = str(entry.get("name"))
+        if name == prefix or name.startswith(f"{prefix} / "):
+            names.append(name)
+    return names
+
+
+def excuse_inherited_failures(
+    needs: dict[str, dict[str, Any]] | None,
+    verdict: dict[str, Any],
+    current_jobs: list[dict[str, Any]] | None,
+    baseline_jobs: list[dict[str, Any]] | None,
+) -> tuple[dict[str, Any], dict[str, list[str]], list[str]]:
+    """Excuse the failed jobs whose every failing check run also fails on ``main``.
+
+    Returns the verdict in the same shape, the excused ``{job: [check names]}``,
+    and the check names that fail here but not on the baseline. Anything the
+    baseline cannot explain stays a failure: an unattributable job, a cancelled
+    or never-reported one, and every classification error.
+    """
+    inherited = failing_checks(baseline_jobs)
+    here = failing_checks(current_jobs)
+    excused: dict[str, list[str]] = {}
+    still_failed: list[str] = []
+    introduced: list[str] = []
+    for job in verdict.get("failed") or ():
+        result = ((needs or {}).get(job) or {}).get("result")
+        failing = sorted(
+            name for name in attributed_checks(job, current_jobs) if name in here
+        )
+        if (
+            result not in _FAILING_CONCLUSIONS
+            or not failing
+            or not set(failing) <= inherited
+        ):
+            still_failed.append(job)
+            introduced += [name for name in failing if name not in inherited]
+            continue
+        excused[job] = failing
+    scoped = {
+        "ok": not still_failed and not verdict.get("lane_errors"),
+        "failed": sorted(still_failed),
+        "allowed_skips": verdict.get("allowed_skips") or [],
+        "lane_errors": verdict.get("lane_errors") or [],
+    }
+    return scoped, excused, sorted(set(introduced))
+
+
 _LIVE_STATUSES = frozenset({"queued", "in_progress", "waiting", "pending", "requested"})
 
 
@@ -291,6 +408,9 @@ def find_superseding_run(own: dict[str, Any], runs: list[dict[str, Any]]) -> int
 
 _RUNS_PER_PAGE = 100
 _MAX_RUN_PAGES = 10
+# One run's job list, paged: the biggest run here has ~30 jobs, and a cap keeps a
+# pathological listing from holding the required check open.
+_MAX_JOB_PAGES = 5
 
 
 def _github_get(path: str) -> Any:
@@ -339,6 +459,43 @@ def superseding_run_id(fetch: Callable[[str], Any] = _github_get) -> int | None:
     return None
 
 
+def _run_jobs(fetch: Callable[[str], Any], run_id: int) -> list[dict[str, Any]]:
+    """Every job of one run, read page by page (at most ``_MAX_JOB_PAGES``)."""
+    repo = os.environ["GITHUB_REPOSITORY"]
+    jobs: list[dict[str, Any]] = []
+    for page in range(1, _MAX_JOB_PAGES + 1):
+        query = urllib.parse.urlencode({"per_page": _RUNS_PER_PAGE, "page": page})
+        batch = (
+            fetch(f"repos/{repo}/actions/runs/{run_id}/jobs?{query}").get("jobs") or []
+        )
+        jobs += batch
+        if len(batch) < _RUNS_PER_PAGE:
+            break
+    return jobs
+
+
+def baseline_run_id(fetch: Callable[[str], Any] = _github_get) -> int | None:
+    """The newest completed run of this workflow on ``main``, or None.
+
+    This run's own workflow id comes from the API rather than a constant, so a
+    renamed workflow file still compares like with like.
+    """
+    repo = os.environ["GITHUB_REPOSITORY"]
+    own = fetch(f"repos/{repo}/actions/runs/{int(os.environ['GITHUB_RUN_ID'])}")
+    query = urllib.parse.urlencode(
+        {"branch": "main", "status": "completed", "per_page": 1}
+    )
+    runs = (
+        fetch(
+            f"repos/{repo}/actions/workflows/{int(own['workflow_id'])}/runs?{query}"
+        ).get("workflow_runs")
+        or []
+    )
+    if not runs:
+        return None
+    return int(runs[0]["id"])
+
+
 def compact_results(needs: dict[str, dict[str, Any]] | None) -> dict[str, str]:
     """{job_name: result} for every entry, for the PR comment assembler."""
     return {
@@ -383,11 +540,21 @@ def main(
         action="store_true",
         help="Pass a gate failed only by cancelled jobs when a newer duplicate run of the same head SHA is live.",
     )
+    parser.add_argument(
+        "--inherited-baseline",
+        action="store_true",
+        help=(
+            "Pull request only: a job whose every failing check run also fails on the "
+            "newest completed run of this workflow on main does not block this run."
+        ),
+    )
     args = parser.parse_args(argv)
     if args.release and args.allow_superseded:
         parser.error("--allow-superseded never applies to release runs")
     if args.release and args.draft:
         parser.error("--draft never applies to release runs")
+    if args.release and args.inherited_baseline:
+        parser.error("--inherited-baseline never applies to release runs")
 
     needs = json.load(sys.stdin)
     verdict = evaluate_gate(needs, release=args.release, draft=args.draft)
@@ -399,6 +566,36 @@ def main(
             fh.write(f"{NEEDS_JSON_OUTPUT}={json.dumps(compact)}\n")
 
     print(f"{NEEDS_JSON_OUTPUT}={json.dumps(compact)}")
+    excused: dict[str, list[str]] = {}
+    introduced: list[str] = []
+    if args.inherited_baseline and not verdict["ok"] and not verdict["lane_errors"]:
+        # Read the baseline only when the verdict is already a failure: a green
+        # run needs no excuse, and an API blip must not cost a pass. A
+        # classification error is never excused either, so detect failing keeps
+        # the plain verdict without spending an API call on it.
+        try:
+            baseline = baseline_run_id(fetch)
+            if baseline is None:
+                print(
+                    "No completed run on main to compare against, keeping the failure"
+                )
+            else:
+                verdict, excused, introduced = excuse_inherited_failures(
+                    needs,
+                    verdict,
+                    _run_jobs(fetch, int(os.environ["GITHUB_RUN_ID"])),
+                    _run_jobs(fetch, baseline),
+                )
+        except (
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+            AttributeError,
+        ) as exc:  # fail closed
+            print(
+                f"Inherited-failure baseline lookup failed, keeping the failure: {exc}"
+            )
     duplicate = None
     if args.allow_superseded and only_cancellations(needs, verdict):
         try:
@@ -414,6 +611,15 @@ def main(
     for line in render_report(needs, verdict):
         if duplicate is None or not line.startswith("::error::"):
             print(line)
+    if excused:
+        named = "; ".join(
+            f"{job} ({', '.join(checks)})" for job, checks in sorted(excused.items())
+        )
+        print(
+            f"::notice::Inherited from main, not introduced by this pull request: {named}"
+        )
+    if introduced:
+        print(f"::error::Failing here but not on main: {', '.join(introduced)}")
     if duplicate is not None:
         print(
             f"::notice::Cancelled duplicate run: run {duplicate} on the same head SHA "
@@ -427,6 +633,8 @@ def main(
             print(
                 "All checks passed (draft pull request: unrun lanes were skipped on purpose)"
             )
+        elif excused:
+            print("All checks passed (the only failures are inherited from main)")
         else:
             print("All checks passed (or were skipped)")
     return 0 if verdict["ok"] else 1

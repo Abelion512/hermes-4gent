@@ -74,3 +74,29 @@ durasi di `tests/**`: mana yang membandingkan durasi terukur dengan angka (masuk
 mana yang cuma wait longgar atau aritmetika nilai internal (bukan budget). Angka "diperiksa /
 benar-benar budget / mirip tapi bukan" dicatat di badan PR, supaya cakupannya bisa diperiksa
 dan tidak ada yang tertinggal diam-diam.
+
+## 2026-12-24 — Instinct — the required check counted `main`'s own reds as the PR's failure
+
+**What happened.** `All required checks pass (v2)` judged every job the classifier selected, and
+the classifier selects `python` for almost any file. Once `main` went red on 2026-12-20 (four
+Python shards, Python lints), every PR that touched Python ran the full six-shard suite and failed
+on tests it never touched. #618 fixed four ruff errors in one test file and was blocked by four
+shards it does not appear in. A required check that is red before the PR exists carries no
+information, and "CI is red" stopped being a signal anyone could act on: 5 of the last 20 PR runs
+were red only for inherited reasons.
+
+**Cost, measured.** Every Python PR paid a full six-shard run to learn nothing, and each red had
+to be classified by hand against `main` before anyone could merge. Two days of merges were
+serialized behind an aggregate check whose red meant "main is red", not "this PR is broken".
+
+**Guard.** `scripts/ci/required_results.py --inherited-baseline`, wired into `ci.yaml` for
+`pull_request` runs only: a required job is excused when every failing check run it produced is
+also failing on the newest completed run of this workflow on `main`, and a job that adds any
+failing check run `main` does not have still fails, by name. `ci.yaml` also gains a nightly full
+run on `main` (`0 19 * * *`), which re-measures every lane daily and is the baseline the next PRs
+are compared with. Fail-closed everywhere: an unreadable baseline, no completed run on `main`, an
+unattributable or cancelled job, and any classification error keep the strict verdict.
+`tests/ci/test_required_results.py` covers the excuse, the new failure, the unattributable job and
+every fail-closed path. Known limit, stated in the PR: the granularity is the check run, so a new
+failure inside a shard that is already red on `main` is invisible to it, the nightly run is the
+net under that.

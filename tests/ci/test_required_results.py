@@ -606,3 +606,192 @@ def test_cli_rejects_conflicting_modes(argv):
     child = _run_cli(argv, green_needs())
     assert child.returncode == 2
     assert "never applies to release runs" in child.stderr
+
+
+# ── --inherited-baseline: main's own reds do not block a pull request ──────
+# main has been red since 2026-12-20 (four Python shards + Python lints), so
+# every PR that touches Python ran six shards of inherited red and the required
+# check went red on failures the PR never touched. With the flag, a required job
+# that failed only on check runs main is ALSO failing does not block the run; a
+# job that adds any failing check run main does not have still fails.
+
+_MAIN_RED = {
+    "jobs": [
+        {"name": "Python tests / Run tests (1/6)", "conclusion": "failure"},
+        {"name": "Python tests / Run tests (4/6)", "conclusion": "success"},
+        {"name": "Repository guards / Repository guards", "conclusion": "success"},
+        {"name": "Detect affected areas", "conclusion": "success"},
+    ]
+}
+
+
+def _red_tests_needs():
+    """A PR that touched Python: the `tests` job ran and failed."""
+    needs = green_needs(detect=lanes(python=True))
+    needs["tests"] = {"result": "failure"}
+    return needs
+
+
+def _baseline_fetch(current, baseline=_MAIN_RED, main_run=42):
+    """Serve this run, its job list, the newest completed main run and its jobs."""
+    def fetch(path):
+        if path == "repos/o/r/actions/runs/1":
+            return _OWN
+        route, _, query = path.partition("?")
+        params = dict(urllib.parse.parse_qsl(query))
+        if route == "repos/o/r/actions/workflows/7/runs":
+            assert params["branch"] == "main" and params["status"] == "completed"
+            return {"workflow_runs": [{"id": main_run}] if main_run else []}
+        if route == "repos/o/r/actions/runs/1/jobs":
+            assert params["page"] == "1"
+            return current
+        if route == f"repos/o/r/actions/runs/{main_run}/jobs":
+            return baseline
+        raise AssertionError(path)
+    return fetch
+
+
+def test_an_inherited_failure_does_not_block_a_pull_request(monkeypatch, capsys):
+    fetch = _baseline_fetch(
+        {"jobs": [{"name": "Python tests / Run tests (1/6)", "conclusion": "failure"}]}
+    )
+    code, out = _run_main(monkeypatch, capsys, _red_tests_needs(), ["--inherited-baseline"], fetch)
+    assert code == 0
+    assert "Inherited from main, not introduced by this pull request: tests" in out
+    assert "Python tests / Run tests (1/6)" in out
+    assert "::error::" not in out
+    assert "the only failures are inherited from main" in out
+
+
+def test_a_failure_main_does_not_have_still_fails(monkeypatch, capsys):
+    fetch = _baseline_fetch(
+        {"jobs": [{"name": "Python tests / Run tests (4/6)", "conclusion": "failure"}]}
+    )
+    code, out = _run_main(monkeypatch, capsys, _red_tests_needs(), ["--inherited-baseline"], fetch)
+    assert code == 1
+    assert "tests" in failed_jobs(out)
+    assert "::error::Failing here but not on main: Python tests / Run tests (4/6)" in out
+
+
+def test_one_new_failure_among_inherited_ones_still_fails(monkeypatch, capsys):
+    """The excuse is per job, but it only covers the check runs main also fails."""
+    fetch = _baseline_fetch({"jobs": [
+        {"name": "Python tests / Run tests (1/6)", "conclusion": "failure"},
+        {"name": "Python tests / Run tests (2/6)", "conclusion": "failure"},
+    ]})
+    code, out = _run_main(monkeypatch, capsys, _red_tests_needs(), ["--inherited-baseline"], fetch)
+    assert code == 1
+    assert "Failing here but not on main: Python tests / Run tests (2/6)" in out
+
+
+def test_a_job_that_failed_green_on_main_still_fails(monkeypatch, capsys):
+    """repo-guards is always-on and green on main: a PR that breaks it is its own."""
+    needs = green_needs()
+    needs["repo-guards"] = {"result": "failure"}
+    fetch = _baseline_fetch(
+        {"jobs": [{"name": "Repository guards / Repository guards", "conclusion": "failure"}]}
+    )
+    code, out = _run_main(monkeypatch, capsys, needs, ["--inherited-baseline"], fetch)
+    assert code == 1
+    assert "repo-guards" in failed_jobs(out)
+    assert "Repository guards / Repository guards" in out
+
+
+@pytest.mark.parametrize("result", ["cancelled", "skipped", "action_required"])
+def test_only_a_real_failure_is_excused(monkeypatch, capsys, result):
+    """A cancelled or never-run job is a pipeline state, not evidence about the code."""
+    needs = _red_tests_needs()
+    needs["tests"] = {"result": result}
+    fetch = _baseline_fetch(
+        {"jobs": [{"name": "Python tests / Run tests (1/6)", "conclusion": result}]}
+    )
+    code, out = _run_main(monkeypatch, capsys, needs, ["--inherited-baseline"], fetch)
+    assert code == 1
+    assert "tests" in failed_jobs(out)
+
+
+def test_a_failed_job_with_no_attributable_check_run_is_not_excused(monkeypatch, capsys):
+    fetch = _baseline_fetch({"jobs": [{"name": "Something else", "conclusion": "failure"}]})
+    code, out = _run_main(monkeypatch, capsys, _red_tests_needs(), ["--inherited-baseline"], fetch)
+    assert code == 1
+    assert "tests" in failed_jobs(out)
+
+
+def test_a_classification_error_never_consults_the_baseline(monkeypatch, capsys):
+    """detect could not name the lanes: the strict verdict stands, no API call."""
+    def fetch(path):
+        raise AssertionError(f"unexpected API call {path}")
+    code, out = _run_main(monkeypatch, capsys, green_needs(detect={"result": "success", "outputs": {}}),
+                          ["--inherited-baseline"], fetch)
+    assert code == 1
+    assert "::error::detect reported no lanes" in out
+
+
+@pytest.mark.parametrize("fetch", [
+    _api_down,
+    lambda path: {"workflow_runs": []},
+    lambda path: {},
+])
+def test_an_unreadable_baseline_fails_closed(monkeypatch, capsys, fetch):
+    code, out = _run_main(monkeypatch, capsys, _red_tests_needs(), ["--inherited-baseline"], fetch)
+    assert code == 1
+    assert "keeping the failure" in out or "No completed run on main" in out
+    assert "tests" in failed_jobs(out)
+
+
+def test_without_the_flag_a_red_main_still_blocks(monkeypatch, capsys):
+    def fetch(path):
+        raise AssertionError(f"unexpected API call {path}")
+    code, out = _run_main(monkeypatch, capsys, _red_tests_needs(), [], fetch)
+    assert code == 1
+    assert "tests" in failed_jobs(out)
+
+
+def test_release_rejects_inherited_baseline(monkeypatch, capsys):
+    with pytest.raises(SystemExit) as exc:
+        _run_main(monkeypatch, capsys, _red_tests_needs(), ["--release", "--inherited-baseline"],
+                  lambda path: None)
+    assert exc.value.code == 2
+
+
+# --- the workflow the flag is wired into --------------------------------------
+
+def _ci_doc():
+    yaml = pytest.importorskip("hermes_yaml")
+    root = SCRIPT.parents[2]
+    return yaml.safe_load((root / ".github/workflows/ci.yaml").read_text(encoding="utf-8-sig"))
+
+
+def _gate_step(step_id):
+    gate = _ci_doc()["jobs"]["all-checks-pass"]
+    return next(step for step in gate["steps"] if step.get("id") == step_id)
+
+
+def test_every_gate_job_has_the_check_name_github_reports():
+    """A stale prefix would silently stop excusing inherited failures."""
+    jobs = _ci_doc()["jobs"]
+    assert {job: jobs[job]["name"] for job in ALL_JOBS} == required_results.JOB_CHECK_NAMES
+
+
+def test_the_baseline_flag_is_wired_into_pull_requests_only():
+    run = _gate_step("evaluate")["run"]
+    assert run.count("--inherited-baseline") == 1
+    pull_request_branch = run.split('elif [ "$EVENT_NAME" = pull_request ]')[1].split("fi")[0]
+    assert "--inherited-baseline" in pull_request_branch
+    assert "--inherited-baseline" not in run.split('elif [ "$EVENT_NAME" = pull_request ]')[0]
+
+
+def test_the_gate_job_may_read_the_actions_api():
+    """The baseline and the job lists are Actions API reads."""
+    assert _ci_doc()["jobs"]["all-checks-pass"]["permissions"]["actions"] == "read"
+
+
+def test_main_gets_a_nightly_full_run():
+    """The net under the scoped gate: every lane re-measured daily on main."""
+    doc = _ci_doc()
+    # YAML 1.1 reads the bare ``on:`` key as the boolean True (hermes_yaml keeps
+    # that schema on purpose), so both spellings have to be looked for.
+    triggers = doc.get("on") or doc.get(True) or {}
+    assert any(job.get("cron") for job in triggers["schedule"])
+    main_green = doc["jobs"]["main-green"]["if"]
+    assert "schedule" in main_green and "push" in main_green

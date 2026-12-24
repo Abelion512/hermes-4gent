@@ -34,5 +34,15 @@ work around it. Add future retrospective findings here.
   every job's `if`, skips the whole lane, and the gate used to pass over a pipeline that ran nothing.
   A job may skip only when its lanes are all off. Adding a job to `all-checks-pass.needs` means adding
   it to `LANE_JOBS`; a test reads `ci.yaml` and fails when the two disagree.
+- **A PR is judged on what it broke, not on what main already has (2026-12-24).** Pull request runs
+  pass `--inherited-baseline`: a required job whose every failing check run is also failing on the
+  newest completed run of `ci.yaml` on `main` is excused, and one that adds any failing check run
+  `main` does not have still fails, by name. The baseline is read from the Actions API, never from a
+  file a PR can edit, and every lookup error keeps the strict verdict. The check-run name of each
+  gate job lives in `JOB_CHECK_NAMES` and is tested against `ci.yaml`; a renamed job fails that test
+  instead of quietly losing its excuse. Push, dispatch, the nightly full run (`0 19 * * *`) and
+  release are never scoped, because they are what produce the baseline. The granularity is the
+  check run: a new failure inside a shard that is already red on `main` is invisible to the gate,
+  and the nightly run is the net under it.
 - **A CodeQL language runs only when the diff touches it (2026-12-19).** `codeql.yml` classifies the changed files with `.github/actions/detect-changes` and runs a language only for its own lane; the scan body is `codeql-scan.yml`, called once per language. All five configurations stay in the workflow - four languages, with Rust scanned once per shipped target - and no category, path or query is removed; a push to main, a dispatch and a canary run scan all five. The gate fails open: a detect job that failed or was cancelled, a diff the classifier could not read, a file list at GitHub's 300-file compare cap, or a canary run runs every configuration. A gate that reads a lane must also read `needs.detect.result` and `needs.detect.outputs.known`; without them a failed detect is a silently skipped scan.
 - **A code-scanning rule needs analyses for the head commit, and a scope change makes old runs useless.** This ruleset kept reporting "Code scanning is still expecting 2 results from CodeQL for <sha>" for a head whose CodeQL run had succeeded with six languages: the workflow has since changed which configurations it runs (today: `actions`, `javascript-typescript`, `python`, `rust-windows`, `rust-macos`), so the old run could never satisfy the rule. A fresh push that runs the current workflow is the fix; `--admin` does not bypass a ruleset, and narrowing the scanned scope is not a fix either.

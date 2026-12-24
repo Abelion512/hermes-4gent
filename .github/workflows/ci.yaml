@@ -46,6 +46,19 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
+  # Nightly full run on main: the net under the pull-request gate.
+  #
+  # A pull request is judged against main's own red checks
+  # (scripts/ci/required_results.py --inherited-baseline): a failure that is
+  # already red on main does not block it, so a break in an area the PR never
+  # touched is carried onto main by the merge instead of being caught before it.
+  # A push to main already runs every lane, and this run re-measures them daily
+  # when nothing was pushed - main's newest completed run is the baseline every
+  # PR is compared with, and a baseline that never refreshes ages into "all of
+  # it is inherited". E2E lanes stay off, as on any push: they run on a release
+  # or a manual dispatch.
+  schedule:
+    - cron: '0 19 * * *'
 
 permissions:
   contents: read
@@ -390,6 +403,18 @@ jobs:
   #   schedule and on pushes to main, never per PR, and is not part of this
   #   gate.
   #
+  #   Pull request (--inherited-baseline): the lanes still decide which jobs
+  #   are required, but a required job that failed only on check runs that are
+  #   ALSO failing on main's newest completed run does not block the PR. Main
+  #   has been red since 2026-12-20, so without this every PR that touches
+  #   Python ran six shards of inherited red and the required check stopped
+  #   meaning "this PR is fine". A job that adds any failing check run main
+  #   does not have still fails, and the log names both sets. The baseline is
+  #   read from the Actions API, never from a file the PR can edit; any lookup
+  #   failure keeps the strict verdict (fail closed). Push, dispatch, the
+  #   nightly run and release are never scoped - they are what produce the
+  #   baseline.
+  #
   # The lane map the gate reads (which lanes select which job) lives in
   # scripts/ci/required_results.py; tests/ci/test_required_results.py fails
   # when it drifts from this file.
@@ -464,6 +489,9 @@ jobs:
         # workflow on the same head SHA, branch and head repository, whose gate
         # is the real verdict. Only a first executed attempt delegates, and only
         # forward, so no cycles.
+        # --inherited-baseline (PR runs only): a job that failed only on check
+        # runs that are already failing on main does not block the PR; see this
+        # job's comment above and scripts/ci/required_results.py.
         env:
           NEEDS: ${{ toJSON(needs) }}
           RELEASE: ${{ inputs.release }}
@@ -477,6 +505,7 @@ jobs:
           if [ "$RELEASE" = true ]; then args+=(--release);
           elif [ "$EVENT_NAME" = pull_request ]; then
             args+=(--allow-superseded)
+            args+=(--inherited-baseline)
             if [ "$PR_DRAFT" = true ]; then args+=(--draft); fi
           fi
           printf '%s' "$NEEDS" | python3 scripts/ci/required_results.py "${args[@]}"
@@ -621,9 +650,9 @@ jobs:
 
   # ─────────────────────────────────────────────────────────────────────
   # main-green: one number for "is main healthy?", instead of reading 28
-  # check runs one at a time. Runs on a push to main only, after every lane
-  # (including the aggregate gate) has finished, and fails when any lane
-  # failed or was cancelled.
+  # check runs one at a time. Runs on a push to main and on the nightly
+  # schedule, after every lane (including the aggregate gate) has finished, and
+  # fails when any lane failed or was cancelled.
   #
   # It is NOT a required check and the ruleset is untouched: required stays
   # ``All required checks pass (v2)``. This job is the report, not the gate.
@@ -651,7 +680,9 @@ jobs:
       - docs-site
       - repo-guards
       - all-checks-pass
-    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: >-
+      always() && (github.event_name == 'push' || github.event_name == 'schedule')
+      && github.ref == 'refs/heads/main'
     permissions:
       contents: read
     runs-on: ubuntu-24.04
@@ -661,7 +692,7 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          HEAD_SHA: ${{ github.event.after }}
+          HEAD_SHA: ${{ github.event.after || github.sha }}
         run: |
           python3 - <<'PY'
           import json

@@ -195,6 +195,7 @@ first use.
 |---|---|
 | `pull_request` (any branch, any path) | The classifier selects lanes from the PR diff. Full E2E lanes are forced **off**. With fewer than 300 changed files, PRs adding, modifying or renaming 1–6 `apps/desktop/e2e/core/*.spec.ts` files run the deflake pass (`--repeat-each=5 --retries=0`). |
 | `push` to `main` | Every lane is on (a push has no PR diff, so the classifier fails open). E2E lanes are forced **off**. PR-only jobs skip. |
+| `schedule` (nightly, `0 19 * * *` = 02:00 WIB) | The full run on `main`, and the net under the scoped PR gate: every lane is on, E2E off, nothing is scoped. It re-measures `main` even on days nothing was pushed, and its job list is the baseline the next pull requests are compared with. `Main green` reports on it as it does on a push. |
 | `workflow_dispatch` | Every lane is on, **E2E included**. Inputs: `release` (strict gate), `strict_acceptance`. |
 | `workflow_call` from `stable-release.yml` or `canary-e2e.yml` | `release: true` and `commit: <claim or canary commit>`. Every lane is forced on, E2E included, with the strict gate. |
 
@@ -289,6 +290,7 @@ of every suite that reads it.
 | ↳ Lint Docker scripts (steps) | | `docker_meta` | no Docker meta change |
 | ↳ Supply-chain scan / PyPI upper bounds (steps) | | PR and `scan` / `deps` | push, or neither lane |
 | All required checks pass (v2) | inline | `always()` | never |
+| ↳ Inherited-baseline lookup (part of the evaluate step, PR only) | | PR, and only when the run is already failing: reads this run's jobs and the newest completed `main` run's jobs | push, dispatch, nightly, release, and any run that is green |
 | ↳ CI timing report and execution budget check (advisory steps of the gate job) | | `always()`. Saves a baseline on `main`; makes a diff report on PRs and checks per-lane execution budgets (`scripts/ci/ci_budgets.json`) | never |
 
 Steps inside one job keep what told the old jobs apart: the lane gate is the step's
@@ -327,6 +329,23 @@ ones. OSV runs on a weekly schedule.
   first). A run cancelled while still waiting in the concurrency group never
   runs its gate at all, so it leaves no gate behind. Otherwise it fails as
   before.
+- **Inherited baseline (PR runs, `--inherited-baseline`):** `main` has been red
+  since 2026-12-20 (four Python shards, Python lints), so a PR that touches
+  Python runs six shards of failures it did not cause and the required check
+  stops meaning "this PR is fine". A required job that failed is excused when
+  **every** check run it produced (one per shard, per OS, per called-workflow
+  job, matched by the `name:` prefix in `JOB_CHECK_NAMES`) is also failing on
+  the newest completed run of this workflow on `main`. A job that adds any
+  failing check run `main` does not have still fails, and the log names both
+  sets: `::notice::Inherited from main …` and `::error::Failing here but not on
+  main: …`. The baseline comes from the Actions API, never from a file the PR
+  could edit; an unreadable baseline, no completed run on `main`, a failed job
+  with no attributable check run, a `cancelled` or never-reported job, and any
+  classification error all keep the plain verdict. Push, dispatch, the nightly
+  run and release are never scoped - they are what produce the baseline. The
+  granularity is the check run, which is what GitHub gates on: a new failure
+  inside a shard that is already red on `main` is invisible to it, and the
+  nightly full run is the net that catches what that misses.
 - **Release mode:** every required job must be `success`. The PR-only checks are steps of `repo-guards`, which
   runs on every event, so they never reach the gate as a skip.
 
@@ -336,12 +355,12 @@ When a new job joins the required set, bump the version here and in the
 
 ### Release mode (`inputs.release == true`)
 
-| | Regular PR | Push to `main` | Manual dispatch | Release (`stable-release.yml`) |
-|---|---|---|---|---|
-| Lanes | diff-selected | all except E2E | all incl. E2E | all incl. E2E (forced) |
-| E2E suites | off | off | on | on |
-| PR-only jobs | on | skip | skip | skip |
-| Gate | lenient | lenient | lenient (strict with `-f release=true`) | strict |
+| | Regular PR | Push to `main` | Nightly run | Manual dispatch | Release (`stable-release.yml`) |
+|---|---|---|---|---|---|
+| Lanes | diff-selected | all except E2E | all except E2E | all incl. E2E | all incl. E2E (forced) |
+| E2E suites | off | off | off | on | on |
+| PR-only jobs | on | skip | skip | skip | skip |
+| Gate | lenient, and scoped to what the PR broke | lenient | lenient | lenient (strict with `-f release=true`) | strict |
 | Cancelled by a newer push | yes | orchestrator no; `ref`-keyed children (`tests.yml`, `lint.yml`, …) can be | orchestrator no; unpinned children can be on the same branch, even with `release=true` | no (`run_id` group) |
 | Commit tested | PR merge ref | `main` head | dispatched ref | claim commit via `commit` |
 
