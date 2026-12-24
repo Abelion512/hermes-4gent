@@ -614,7 +614,15 @@ def test_pre_push_runs_without_the_activation_sentinel(tmp_path):
 
     Run with __HERMES_ACTIVATED/HERMES_HOME/HERMES_RUNTIME_DIR removed, the script must still plan and
     run the cheap guards (here: a dry run showing the real job list), not stop with "not activated".
+
+    The repo is the test's own two-commit one: a depth-1 CI checkout has no ``HEAD~1``, and the
+    base ref is this test's business, not the checkout's history.
     """
+    repo = _init_repo(tmp_path)
+    (repo / "scripts/check").write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+    (repo / "pkg/a.py").write_text("def a() -> int:\n    return 2\n", encoding="utf-8")
+    _git(repo, "add", "--all")
+    _git(repo, "commit", "-q", "-m", "change")
     env = {
         k: v
         for k, v in os.environ.items()
@@ -628,16 +636,16 @@ def test_pre_push_runs_without_the_activation_sentinel(tmp_path):
             sys.executable,
             str(REPO / "scripts" / "pre_push.py"),
             "--repo",
-            str(REPO),
+            str(repo),
             "--base",
             "HEAD~1",
             "--head",
             "HEAD",
             "--files",
-            "scripts/pre_push.py",
+            "pkg/a.py",
             "--dry-run",
         ],
-        cwd=REPO,
+        cwd=repo,
         env=env,
         capture_output=True,
         text=True,
