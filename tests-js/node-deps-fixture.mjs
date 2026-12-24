@@ -6,7 +6,7 @@ import { delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { lockTiming } from '../scripts/build/node-deps-lock.mjs'
-import { pnpmCommand } from '../scripts/build/node-deps.mjs'
+import { bunCommand } from '../scripts/build/node-deps.mjs'
 
 export const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -23,8 +23,11 @@ export function vendor(source, name, scripts) {
   writeFileSync(join(source, 'vendor', name, 'index.cjs'), `module.exports = '${name}'`)
 }
 
-export function pinPnpm(source, version) {
-  json(join(source, 'pm/lock.json'), { packages: { pnpm: { artifacts: {}, version } }, schema: 1 })
+export function pinBun(source, version) {
+  const path = join(source, 'package.json')
+  const manifest = JSON.parse(readFileSync(path, 'utf8'))
+  manifest.packageManager = `bun@${version}`
+  json(path, manifest)
 }
 
 export function installs(source) {
@@ -60,32 +63,31 @@ export async function until(check) {
   }
 }
 
-// Build the base pnpm workspace template once per worker (tarballs + lockfile + pnpm version pin)
-// and copy it into each test's isolated temp directory to avoid repeating pnpm pack/lockfile spawns.
+// Build the base bun workspace template once per worker (tarballs + lockfile + bun version pin)
+// and copy it into each test's isolated temp directory to avoid repeating bun pack/lockfile spawns.
 let cachedTemplate = null
-let cachedPnpmVersion = null
+let cachedBunVersion = null
 
-export function pnpmVersion() {
-  cachedPnpmVersion ??= execFileSync(pnpmCommand(), ['--version'], { encoding: 'utf8' }).trim()
+export function bunVersion() {
+  cachedBunVersion ??= execFileSync(bunCommand(), ['--version'], { encoding: 'utf8' }).trim()
 
-  return cachedPnpmVersion
+  return cachedBunVersion
 }
 
-export function slowPnpm(roots, delay) {
-  const dir = mkdtempSync(join(tmpdir(), 'slow pnpm-'))
+export function slowBun(roots, delay) {
+  const dir = mkdtempSync(join(tmpdir(), 'slow bun-'))
   roots.push(dir)
   const started = join(dir, 'started')
   writeFileSync(
-    join(dir, 'pnpm'),
+    join(dir, 'bun'),
     [
       '#!/bin/sh',
       `if [ "$1" = install ]; then trap 'kill $! 2>/dev/null; exit 130' INT; sleep ${delay} & echo "$$" >> '${started}'; wait $!; trap - INT; fi`,
-      `exec '${pnpmCommand()}' "$@"`,
+      `exec '${bunCommand()}' "$@"`,
       ''
     ].join('\n')
   )
-  chmodSync(join(dir, 'pnpm'), 0o755)
-  json(join(dir, 'package.json'), { name: 'pnpm', version: pnpmVersion() })
+  chmodSync(join(dir, 'bun'), 0o755)
 
   return { env: env => ({ ...env, PATH: `${dir}${delimiter}${env.PATH}` }), started }
 }
@@ -123,13 +125,7 @@ function getTemplate() {
 
   const base = mkdtempSync(join(tmpdir(), 'node union template-'))
   const source = join(base, 'source')
-  const env = {
-    ...process.env,
-    pnpm_config_cache_dir: join(base, 'cache'),
-    pnpm_config_offline: 'true',
-    pnpm_config_state_dir: join(base, 'state'),
-    pnpm_config_store_dir: join(base, 'store')
-  }
+  const env = { ...process.env, BUN_INSTALL_CACHE_DIR: join(base, 'cache') }
 
   vendor(source, 'root-only')
   vendor(source, 'tui-only')
@@ -138,7 +134,7 @@ function getTemplate() {
   })
 
   for (const name of ['tui-only', 'web-only']) {
-    execFileSync(pnpmCommand(), ['pack', '--pack-destination', join(source, 'vendor')], {
+    execFileSync(bunCommand(), ['pm', 'pack', '--destination', join(source, 'vendor')], {
       cwd: join(source, 'vendor', name),
       env,
       stdio: 'pipe'
@@ -149,21 +145,12 @@ function getTemplate() {
     dependencies: { 'root-only': 'file:vendor/root-only' },
     name: 'fixture',
     private: true,
-    scripts: { postinstall: `node -e "require('node:fs').appendFileSync('installs', 'x')"` }
+    scripts: { postinstall: `node -e "require('node:fs').appendFileSync('installs', 'x')"` },
+    // bun installs these workspaces from the root lock and runs the vendor build only
+    // for a name it trusts.
+    trustedDependencies: ['web-only'],
+    workspaces: ['ui-tui', 'web', 'apps/desktop']
   })
-  writeFileSync(
-    join(source, 'pnpm-workspace.yaml'),
-    [
-      'packages:',
-      '  - ui-tui',
-      '  - web',
-      '  - apps/desktop',
-      'sideEffectsCache: false',
-      'allowBuilds:',
-      "  'web-only@file:vendor/web-only-1.0.0.tgz': true",
-      ''
-    ].join('\n')
-  )
   json(join(source, 'ui-tui/package.json'), {
     dependencies: { 'tui-only': 'file:../vendor/tui-only-1.0.0.tgz' },
     name: 'tui',
@@ -179,8 +166,8 @@ function getTemplate() {
     scripts: { postinstall: 'node -e "require(\'fs\').writeFileSync(\'electron-provisioned\',\'yes\')"' },
     version: '1.0.0'
   })
-  execFileSync(pnpmCommand(), ['install', '--lockfile-only'], { cwd: source, env, stdio: 'pipe' })
-  pinPnpm(source, pnpmVersion())
+  execFileSync(bunCommand(), ['install', '--lockfile-only'], { cwd: source, env, stdio: 'pipe' })
+  pinBun(source, bunVersion())
   cachedTemplate = { base, source }
 
   return cachedTemplate
@@ -202,13 +189,7 @@ export function createFixture(roots) {
   const source = join(base, 'source')
   cpSync(template.source, source, { recursive: true })
 
-  const env = {
-    ...process.env,
-    pnpm_config_cache_dir: join(base, 'cache'),
-    pnpm_config_offline: 'true',
-    pnpm_config_state_dir: join(base, 'state'),
-    pnpm_config_store_dir: join(base, 'store')
-  }
+  const env = { ...process.env, BUN_INSTALL_CACHE_DIR: join(base, 'cache') }
 
   return { env, source }
 }
@@ -220,5 +201,5 @@ export function addExtraOnly(source, env) {
     name: 'web',
     version: '1.0.0'
   })
-  execFileSync(pnpmCommand(), ['install', '--lockfile-only'], { cwd: source, env, stdio: 'pipe' })
+  execFileSync(bunCommand(), ['install', '--lockfile-only'], { cwd: source, env, stdio: 'pipe' })
 }
