@@ -93,8 +93,13 @@ the allow-list, and they are the same four in AGENTS.md ("Commit identity").
 | `Ch4oyue` | `ihsanuddin151@sma.belajar.id` | user-stated allow-list; `scripts/ci/commit_author_ranks.json` (`rank3_accounts`) |
 
 Aliases that resolve to `Abelion512` for the gate, all listed in `scripts/ci/commit_author_ranks.json` (`rank3_aliases`):
-`dev@abelion.dev`, `abelion512@users.noreply.github.com`, `206803862+Abelion512@users.noreply.github.com`,
-`agent@instinct.com`, `agent@instinct.local`, `instinct@local`.
+`dev@abelion.dev`, `abelion512@users.noreply.github.com`, `206803862+Abelion512@users.noreply.github.com`.
+
+The platform's own identity is not one of them. `agent@instinct.com`, `agent@instinct.local` and
+`instinct@local` are listed under `denied_identities`, and the script reads that list before any rank,
+for the author and the committer both. They were aliases until 2026-12-24, which is how two commits
+written as `Instinct Agent <agent@instinct.com>` passed this gate; the deny list wins over an alias,
+so adding one back cannot reopen it. `test_the_denied_identity_wins_over_an_alias` holds that.
 
 Not one of the four: the GitHub account `abelion`. The user has said it is not his (2026-11-18), and
 a commit authored under it is a rank 4 commit like any other stranger's.

@@ -160,6 +160,38 @@ def test_an_unreadable_association_is_neither_a_pass_nor_a_violation(upstream, t
     assert [item["field"] for item in verdict["unverifiable"]] == ["author"]
 
 
+def test_the_platform_identity_may_not_author_a_commit(upstream, tmp_path):
+    """The hole that let two commits through: agent@instinct.com was an alias of a rank 3 account."""
+    commit_row = one("7" * 40, "Instinct Agent", "agent@instinct.com")
+    verdict = verdict_of(upstream, [commit_row], Associations({}), tmp_path)
+    assert [item["field"] for item in verdict["violations"]] == ["author"]
+    assert verdict["violations"][0]["reason"].startswith("denied identity")
+
+
+def test_the_platform_identity_may_not_commit_either(upstream, tmp_path):
+    commit_row = one("8" * 40, "Abelion512", "agen.salva@gmail.com",
+                     committer=("Instinct Agent", "agent@instinct.com"))
+    verdict = verdict_of(upstream, [commit_row], Associations({}), tmp_path)
+    assert [item["field"] for item in verdict["violations"]] == ["committer"]
+    assert verdict["violations"][0]["reason"].startswith("denied identity")
+
+
+@pytest.mark.parametrize("email", ["agent@instinct.com", "agent@instinct.local", "instinct@local"])
+def test_the_denied_identity_wins_over_an_alias(upstream, tmp_path, email):
+    """Re-adding the address as an alias must not reopen the hole: the deny list is read first."""
+    ranks = json.loads(RANKS.read_text(encoding="utf-8"))
+    ranks["rank3_aliases"][email] = "Abelion512"
+    patched = tmp_path / "ranks.json"
+    patched.write_text(json.dumps(ranks), encoding="utf-8")
+
+    from upstream_identity import decide, load_ranks
+
+    commit_row = one("9" * 40, "Instinct Agent", email)
+    verdict = decide([commit_row], load_ranks(patched), "", upstream["url"], tmp_path / "scratch", Associations({}))
+    assert [item["field"] for item in verdict["violations"]] == ["author"]
+    assert verdict["violations"][0]["reason"].startswith("denied identity")
+
+
 def test_rank_3_an_account_holder_passes(upstream, tmp_path):
     commit_row = one("f" * 40, "Abelion512", "agen.salva@gmail.com")
     verdict = verdict_of(upstream, [commit_row], Associations({}), tmp_path)
@@ -254,6 +286,9 @@ def test_the_data_file_holds_only_what_cannot_be_read_live():
                                             "ihsanuddin151@sma.belajar.id"}
     assert "rank1_maintainers" not in ranks and "rank2_collaborators" not in ranks
     assert ranks["rank1_2_source"] and ranks["rank4_rule"] and ranks["rank3_evidence"]
+    # The platform's own identity is denied, never an alias of one of the four accounts.
+    assert set(ranks["denied_identities"]) == {"agent@instinct.com", "agent@instinct.local", "instinct@local"}
+    assert not set(ranks["denied_identities"]) & set(ranks["rank3_aliases"])
     assert "teknium1" not in json.dumps(ranks), "no maintainer may be hardcoded: author_association decides"
 
 

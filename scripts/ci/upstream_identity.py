@@ -22,6 +22,11 @@ pull request. Every commit's author and committer is judged, in this order:
   4. anyone else is a violation, and so is a committer outside all of the above except GitHub's own
      web-flow signature and the three dependency bots, named one by one.
 
+One identity is denied outright, before any of that: ``denied_identities`` in the data file, which
+holds the platform's own ``agent@instinct.com`` and its two spellings. It is checked for both the
+author and the committer, and it wins over an alias, so an address listed as an alias cannot make
+it pass again.
+
 Prints the violations as TSV (sha, field, name, email, reason) and writes the whole verdict as JSON
 to ``--out``. Exit codes: 0 = nothing to fix, 1 = at least one violation, 2 = the check could not
 decide (a fetch or a file failed) so the caller must fail closed.
@@ -230,6 +235,12 @@ def decide(commits: list[dict], ctx: dict, fork_branch: str, upstream_url: str, 
         login = login_for(commit)
         account = ((commit.get("author") or {}).get("login") or "").strip().lower()
         assoc = association(login) if association is not None else ""
+        denied = ctx.get("denied", {}).get((author.get("email") or "").strip().lower(), "")
+        if denied:
+            violations.append({"sha": sha, "field": "author", "name": author.get("name", ""),
+                               "email": author.get("email", ""),
+                               "reason": f"denied identity: {denied}"})
+            continue
         rank = rank_of(author, assoc, ctx, login=login, account=account)
         claims = claim_shas((commit.get("commit") or {}).get("message", ""))
         if rank == "rank3":
@@ -276,6 +287,12 @@ def decide(commits: list[dict], ctx: dict, fork_branch: str, upstream_url: str, 
         committer_account = ((commit.get("committer") or {}).get("login") or "").strip().lower()
         committer_login = committer_account or login_of(committer.get("email", ""))
         committer_assoc = association(committer_login) if (association is not None and committer_login) else ""
+        committer_denied = ctx.get("denied", {}).get((committer.get("email") or "").strip().lower(), "")
+        if committer_denied:
+            violations.append({"sha": sha, "field": "committer", "name": committer.get("name", ""),
+                               "email": committer.get("email", ""),
+                               "reason": f"denied identity: {committer_denied}"})
+            continue
         if sha in contained:
             # Upstream's own refs hold this exact commit, so upstream recorded its committer: a
             # committer rewritten here would be a different SHA. Judging the field would accuse
@@ -318,8 +335,13 @@ def load_ranks(path: Path) -> dict:
     # login for a bot, and the web editor commits as `web-flow`. Checked per field, so a commit that
     # only copies the public address is judged as the stranger it is.
     bot_logins = {name: name for name in bots}
+    # Identities that may never author or commit here, whatever an alias says: the platform's own
+    # ("Instinct Agent <agent@instinct.com>") was an alias for one of the four accounts until
+    # 2026-12-24, and two commits written with it passed this gate. The deny list is read first and
+    # wins over an alias, so re-adding one cannot reopen that hole.
+    denied = {str(k).strip().lower(): str(v) for k, v in (ranks.get("denied_identities") or {}).items()}
     return {"accounts": accounts, "bots": bots, "web_flow": web_flow, "bot_logins": bot_logins,
-            "web_flow_login": "web-flow"}
+            "web_flow_login": "web-flow", "denied": denied}
 
 
 def main(argv: list[str] | None = None) -> int:

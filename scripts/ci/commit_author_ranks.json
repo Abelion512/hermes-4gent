@@ -13,12 +13,14 @@
   "rank3_aliases": {
     "dev@abelion.dev": "Abelion512",
     "abelion512@users.noreply.github.com": "Abelion512",
-    "206803862+abelion512@users.noreply.github.com": "Abelion512",
-    "agent@instinct.com": "Abelion512",
-    "agent@instinct.local": "Abelion512",
-    "instinct@local": "Abelion512"
+    "206803862+abelion512@users.noreply.github.com": "Abelion512"
   },
-  "rank3_evidence": "the four accounts are the user's own, confirmed by him 2026-12-15 as the allow-list (also in AGENTS.md, Commit identity, and .mailmap); the aliases are this fork's .mailmap entries",
+  "denied_identities": {
+    "agent@instinct.com": "the platform's own identity, never the user's: it may not author or commit anything here",
+    "agent@instinct.local": "the platform's own identity, never the user's",
+    "instinct@local": "the platform's own identity, never the user's"
+  },
+  "rank3_evidence": "the four accounts are the user's own, confirmed by him 2026-12-15 as the allow-list (also in AGENTS.md, Commit identity); the aliases are extra addresses the user's own account signs with. The platform's own identity sits under denied_identities instead: it was an alias here until 2026-12-24, which is how two commits written as \"Instinct Agent <agent@instinct.com>\" passed this gate.",
   "rank4_rule": "author_association CONTRIBUTOR or NONE, or no association at all: passes only when the commit's own SHA is in upstream's refs (main, or the upstream branch this pull request took, matched after the fork's prefixes and verbs are stripped). Read live, never listed here.",
   "excluded_identities": {
     "GitHub <noreply@github.com>": "web-flow committer: what the web editor and the merge button sign a commit with",
