@@ -172,6 +172,8 @@ CONTROLLER_REFERENCES = (
     ("(inputs.channel-build != '' || startsWith(inputs.tag, 'commit.')) && inputs.controller-sha",
      "smoke tests a staged channel or commit-claim artifact with the controller's scripts"),
     ("cancel-in-progress: ${{ inputs.release != true &&", "only decides whether a side-branch dispatch supersedes its predecessor; a stable run short-circuits on inputs.release"),
+    ("github.ref == 'refs/heads/main'",
+     "the main-green summary job only decides whether it runs on main, never which commit a lane tests"),
 )
 FALLBACK = re.compile(r"inputs\.(commit|ref|sha) \|\|")
 REFERENCE = re.compile(r"GITHUB_SHA|github\.sha|github\.ref_name|github\.ref\b|GITHUB_REF")
