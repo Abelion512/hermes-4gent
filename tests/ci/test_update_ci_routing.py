@@ -810,7 +810,13 @@ def test_pull_requests_and_main_pushes_never_run_e2e(event_name):
         assert not any(_consumers_reached(run, lane).values()), f"{event_name}: {lane} ran"
     assert "e2e-desktop-core" not in run
     assert "e2e-desktop-perf" not in run
-    assert "tests" in run and "tests-os" in run  # the unit lanes still run
+    assert "tests" in run  # the unit lanes still run
+    # tests-os is parked on these two events on purpose: every job in tests-os.yml is
+    # event-gated to release/dispatch, so the lane could only ever be a skipped run
+    # that the required-checks gate counted as a failure. Its reachability where its
+    # jobs can actually execute is asserted in
+    # test_windows_arm64_is_path_gated_and_only_runs_outside_a_pr_or_branch_push.
+    assert "tests-os" not in run
 
 
 def test_a_canary_e2e_run_reaches_every_e2e_suite():
