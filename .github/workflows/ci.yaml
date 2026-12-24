@@ -683,9 +683,9 @@ jobs:
       - docs-site
       - repo-guards
       - all-checks-pass
-    if: >-
-      always() && (github.event_name == 'push' || github.event_name == 'schedule')
-      && github.ref == 'refs/heads/main'
+    # `on.push` is main-only and a schedule always runs on the default branch, so the
+    # event names already say "main": no ref check is needed here.
+    if: always() && (github.event_name == 'push' || github.event_name == 'schedule')
     permissions:
       contents: read
     runs-on: ubuntu-24.04
