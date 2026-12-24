@@ -600,6 +600,10 @@ def handle_function_call(
     if receipt := fenced_refusal(ids.session_id, function_name, original_args):
         return _emit(receipt, status="blocked", error_type="effect_fence", error_message=receipt)
     if not skip_tool_request_middleware:
+        from hermes_cli.middleware import PermissionMiddlewareError
+
+        try:
+            function_args, original_args, trace = _apply_request_middleware(function_name, function_args, ids, trace)
         except middleware.SdkMiddlewareError as refusal:
             return _emit(tool_error(refusal, error_type="invalid_arguments"), status="blocked",
                          error_type="invalid_arguments", error_message=str(refusal))
