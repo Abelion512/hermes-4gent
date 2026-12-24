@@ -148,8 +148,12 @@ describe('Portal sidebar session targeting', () => {
     // tile group, which is not here at all.
     expect(model.findGroupOfPane(tree.$layoutTree.get()!, 'workspace')).not.toBeNull()
 
-    // And the previous canvas's tab does not follow the switch onto this one.
+    // And the previous canvas's tab does not follow the switch onto this one —
+    // checked in the tree as well as in the store: the store's filtered list is
+    // the implementation, the twin pane in the wrong canvas is the symptom.
     expect(states.$sessionTiles.get().map(tile => tile.storedSessionId)).not.toContain('right')
+    expect(model.findGroupOfPane(tree.$layoutTree.get()!, pane('right'))).toBeNull()
+    expect(model.findGroupOfPane(tree.$layoutTree.get()!, pane('middle'))).toBeNull()
   })
 
   it('does not replace a stacked tab in a single chat pane', () => {
