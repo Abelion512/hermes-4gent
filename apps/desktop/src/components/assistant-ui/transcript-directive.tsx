@@ -1,6 +1,6 @@
 import { useStore } from '@nanostores/react'
 import type { FC, ReactNode } from 'react'
-import { useMemo } from 'react'
+import { isValidElement, useMemo } from 'react'
 
 import { useSessionView } from '@/app/chat/session-view'
 import { type Contribution, useContributions } from '@/contrib'
@@ -27,15 +27,43 @@ import {
 /** Extract the paragraph's text when it is text-only — directives never carry
  *  inline markup, so any non-string child disqualifies the paragraph. */
 export function paragraphPlainText(children: ReactNode): string | null {
-  if (typeof children === 'string') {
-    return children
+  const parts: string[] = []
+
+  /** Text, numbers, arrays of them, and the `<br>` a soft break becomes: a
+   *  model that writes its directive on the next line gets a hard break from
+   *  `remarkSoftBreaks`, and disqualifying the paragraph for that would keep
+   *  the card from ever being claimed. Any other element still disqualifies. */
+  const take = (node: ReactNode): boolean => {
+    if (typeof node === 'string') {
+      parts.push(node)
+
+      return true
+    }
+
+    if (typeof node === 'number') {
+      parts.push(String(node))
+
+      return true
+    }
+
+    if (Array.isArray(node)) {
+      return node.every(take)
+    }
+
+    if (isValidElement(node) && node.type === 'br') {
+      parts.push('\n')
+
+      return true
+    }
+
+    return false
   }
 
-  if (Array.isArray(children) && children.length > 0 && children.every(child => typeof child === 'string')) {
-    return children.join('')
+  if (children === null || children === undefined || !take(children)) {
+    return null
   }
 
-  return null
+  return parts.length > 0 ? parts.join('') : null
 }
 
 /** The contribution claiming `name`, if any. First registration wins. */
