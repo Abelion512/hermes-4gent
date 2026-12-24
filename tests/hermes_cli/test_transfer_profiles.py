@@ -15,6 +15,14 @@ import pytest
 
 from tests.waiting import wait_until
 
+# Wall-clock budgets, not assertions: the routes, the pack, the import and the delete are real, and
+# the waits below (``timeout=60`` for the run, ``timeout=30`` for the upload to open) are sized for
+# an otherwise idle machine. In a slice lane sharing a 4 vCPU runner with seven other files those
+# windows expire and the run is still ``import_running`` when the test expects it finished. The
+# single-worker ``timing`` lane is where a wall-clock budget is measured honestly; the numbers stay
+# as they are.
+pytestmark = pytest.mark.timing
+
 
 def _chats(db: Path, tag: str, count: int) -> None:
     from hermes_state import SessionDB
