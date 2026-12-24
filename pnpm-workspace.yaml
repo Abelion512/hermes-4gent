@@ -60,6 +60,13 @@ peerDependencyRules:
     zustand: '5'
 
 overrides:
+  # OpenUI's react-ui/react-headless ask for zustand ^4.5.5, and letting pnpm
+  # resolve that literally puts a second zustand (4.5.7) under @assistant-ui,
+  # which imports useShallow from zustand/shallow — an export only zustand 5
+  # has. OpenUI touches only the named store API (createStore, useStore,
+  # zustand/middleware, zustand/react/shallow), which zustand 5 keeps, so one
+  # copy serves both.
+  zustand: 5.1.0
   # @openuidev/react-headless 0.20.6 pins @ag-ui/core 0.0.53 exactly, and every
   # 0.0.x release of @ag-ui/core depends on zod ^3.22.4. zod has no patched 3.x:
   # GHSA-mrhx-c7xc-m3w5 (high) is fixed only in 4.6.6, and @ag-ui/core calls
