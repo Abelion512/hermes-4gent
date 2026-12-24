@@ -29,9 +29,9 @@ on:
   #
   # Two things follow from a filter: it cannot see the `run-e2e` label the old
   # detect job read through the API, so a label no longer forces this workflow
-  # (`gh workflow run nix.yml --ref <branch>` does); and it applies only to
-  # `pull_request`, so the push and workflow_call triggers below still run
-  # whatever changed.
+  # (`gh workflow run nix.yml --ref <branch>` does); and the same list now filters
+  # `push` to `main`, so a merge that touches none of the lane's paths starts no
+  # run at all. `workflow_call` stays unfiltered: a stable release forces the lane.
   pull_request:
     paths:
       - "nix/**"
@@ -43,8 +43,30 @@ on:
       - "package.json"
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
+      # scripts/ci/classify_changes.py selects every lane for any .github/ change, this
+      # one included: a workflow edit can change what CI proves. Without this line the
+      # filter drops that case, so a PR that only edits a workflow ran no flake check.
+      - ".github/**"
   push:
     branches: [main]
+    # The same list as the pull_request filter above, for the same reason: a merge
+    # can only change what the flake builds through these paths, so a merge that
+    # touches none of them cannot change the answer the PR run already gave. A
+    # merge that does touch them still builds here.
+    paths:
+      - "nix/**"
+      - "flake.nix"
+      - "flake.lock"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "setup.py"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      # The same .github/ case as the pull_request filter above, for the same reason: a
+      # merge that only edits a workflow file still runs the lane, because the classifier
+      # selects it for this lane.
+      - ".github/**"
   workflow_call:
     inputs:
       commit:

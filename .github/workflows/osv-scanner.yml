@@ -1,7 +1,7 @@
 name: OSV-Scanner
 
 # Scans lockfiles (uv.lock, pnpm-lock.yaml, package-lock.json) against the OSV vulnerability
-# database. Runs on pushes to main and on a weekly schedule against main.
+# database. Runs on a push to main that changes a scanned lockfile, and weekly against main.
 #
 # No per-PR run. It cannot gate anything: fail-on-vuln is off, so a finding lands in the
 # Security tab and never fails the job, and of 1,778 runs 62 failed for reasons unrelated to
@@ -28,6 +28,19 @@ name: OSV-Scanner
 on:
   push:
     branches: [main]
+    # The five lockfiles the scan reads, the manifest that resolves ``uv.lock``,
+    # and this file. A finding can only change when one of them changes; the
+    # weekly schedule below still catches a CVE published after the last merge,
+    # which is the case the push trigger was added for. Before this filter, every
+    # merge to main re-scanned identical lockfiles.
+    paths:
+      - "uv.lock"
+      - "pnpm-lock.yaml"
+      - "apps/docs/package-lock.json"
+      - "plugins/platforms/photon/sidecar/package-lock.json"
+      - "scripts/whatsapp-bridge/package-lock.json"
+      - "pyproject.toml"
+      - ".github/workflows/osv-scanner.yml"
   schedule:
     # Weekly scan against main — catches CVEs published after merge for
     # deps that haven't changed since.

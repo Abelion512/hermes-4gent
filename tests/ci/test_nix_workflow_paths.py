@@ -29,11 +29,16 @@ def _workflow(name):
 
 
 def _classifier_paths():
-    """The lane's paths as the filter spells them: a directory gets ``**``."""
+    """The lane's paths as the filter spells them: a directory gets ``**``.
+
+    Plus ``.github/**``: the classifier selects every lane for any ``.github/`` change, so
+    a filter without it drops a case the lane would have run - a pull request or a merge
+    that only edits a workflow file.
+    """
     return {
         f"{path}**" if path.endswith("/") else path
         for path in classify_changes._NIX_LANE_PATHS
-    }
+    } | {".github/**"}
 
 
 def test_the_pull_request_filter_is_the_nix_lane():
@@ -58,10 +63,28 @@ def test_the_filter_selects_every_path_the_lane_selects():
         assert not any(_matches(path, changed) for path in paths), changed
 
 
-def test_a_push_to_main_and_a_release_call_are_not_filtered():
-    """A merge must build the flake whatever it touched, and a stable release forces it."""
+def test_the_filter_selects_a_workflow_only_change():
+    """A change to any .github/ file is a change the classifier selects for this lane."""
+    paths = set(_workflow("nix.yml")["on"]["pull_request"]["paths"])
+    for changed in (".github/workflows/nix.yml", ".github/workflows/ci.yml",
+                    ".github/actions/setup/action.yml"):
+        assert classify_changes.classify([changed])["nix"] is True, changed
+        assert any(_matches(path, changed) for path in paths), changed
+
+
+def test_a_push_to_main_runs_the_same_lane_filter_as_the_pull_request():
+    """A merge uses the lane filter too; only a stable release forces the lane.
+
+    Every merge to main used to build the whole flake whatever it touched. The
+    pull request filter had already proved the same inputs for the same commit,
+    and a merge that changes none of the lane's paths cannot change the build, so
+    the push now runs on the lane's paths instead of on everything. A merge that
+    does touch them still builds, and ``workflow_call`` stays unfiltered so a
+    stable release still forces the lane.
+    """
     triggers = _workflow("nix.yml")["on"]
-    assert triggers["push"] == {"branches": ["main"]}
+    assert triggers["push"]["branches"] == ["main"]
+    assert set(triggers["push"]["paths"]) == set(triggers["pull_request"]["paths"])
     assert "workflow_call" in triggers
 
 
