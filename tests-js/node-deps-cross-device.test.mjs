@@ -21,7 +21,7 @@ vi.mock('node:fs', async importOriginal => {
   }
 })
 
-const { pnpmCommand, prepareNodeDependencies } = await import('../scripts/build/node-deps.mjs')
+const { bunCommand, prepareNodeDependencies } = await import('../scripts/build/node-deps.mjs')
 
 const roots = []
 afterEach(() => {
@@ -45,9 +45,9 @@ function fixture() {
   json(join(source, 'package.json'), { name: 'fixture', private: true })
   writeFileSync(join(source, 'pnpm-workspace.yaml'), 'packages:\n  - web\n')
   json(join(source, 'web/package.json'), { name: 'web', version: '1.0.0', dependencies: { 'web-only': 'file:../vendor/web-only' } })
-  execFileSync(pnpmCommand(), ['install', '--lockfile-only'], { cwd: source, env, stdio: 'pipe' })
+  execFileSync(bunCommand(), ['install', '--lockfile-only'], { cwd: source, env, stdio: 'pipe' })
   // PM's pnpm pin, the one node-deps requires.
-  const version = execFileSync(pnpmCommand(), ['--version'], { cwd: source, env, encoding: 'utf8' }).trim()
+  const version = execFileSync(bunCommand(), ['--version'], { cwd: source, env, encoding: 'utf8' }).trim()
   json(join(source, 'pm/lock.json'), { schema: 1, packages: { pnpm: { version, artifacts: {} } } })
   return { source, env }
 }

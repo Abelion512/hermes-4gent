@@ -6,7 +6,7 @@ import { delimiter, dirname, join } from 'node:path'
 
 import { afterAll, afterEach, expect, test } from 'vitest'
 
-import { pnpmCommand, prepareNodeDependencies } from '../scripts/build/node-deps.mjs'
+import { bunCommand, prepareNodeDependencies } from '../scripts/build/node-deps.mjs'
 import {
   addExtraOnly,
   background,
@@ -15,8 +15,8 @@ import {
   disposeTemplate,
   FAST_DEAD_LOCK,
   json,
-  pnpmVersion,
-  slowPnpm,
+  bunVersion,
+  slowBun,
   until,
   webOnly,
   withLockTiming
@@ -39,7 +39,7 @@ test.skipIf(process.platform === 'win32')('a reuse check waits for an install ru
   const { env, source } = fixture()
   prepareNodeDependencies({ env, reuse: true, source, workspaces: ['web'] })
   addExtraOnly(source, env)
-  const pnpm = slowPnpm(roots, 1)
+  const pnpm = slowBun(roots, 1)
   const install = background(source, pnpm.env(env), '--workspace', 'web', '--reuse')
   await until(() => existsSync(pnpm.started))
   const reader = background(source, env, '--workspace', 'web', '--reuse', '--no-install')
@@ -100,7 +100,7 @@ test.skipIf(process.platform === 'win32')('waiting for a live install gives up w
   const { env, source } = fixture()
   prepareNodeDependencies({ env, reuse: true, source, workspaces: ['web'] })
   addExtraOnly(source, env)
-  const pnpm = slowPnpm(roots, 30)
+  const pnpm = slowBun(roots, 30)
   const install = background(source, pnpm.env(env), '--workspace', 'web', '--reuse')
   await until(() => existsSync(pnpm.started))
 
@@ -118,7 +118,7 @@ test.skipIf(process.platform === 'win32')('waiting for a live install gives up w
 
 test.skipIf(process.platform === 'win32').each([
   ['failed', 'rc=1'],
-  ['succeeded', `'${pnpmCommand()}' "$@"; rc=$?`]
+  ['succeeded', `'${bunCommand()}' "$@"; rc=$?`]
 ])('a run resumed after losing its lock touches nothing: its pnpm %s', async (_, install) => {
   const { env, source } = fixture()
   prepareNodeDependencies({ env, nativeToolchain: 'first', reuse: true, source, workspaces: ['web'] })
@@ -127,10 +127,10 @@ test.skipIf(process.platform === 'win32').each([
     mkdirSync(join(dir, name))
     writeFileSync(
       join(dir, name, 'pnpm'),
-      ['#!/bin/sh', `if [ "$1" = install ]; then ${body}; fi`, `exec '${pnpmCommand()}' "$@"`, ''].join('\n')
+      ['#!/bin/sh', `if [ "$1" = install ]; then ${body}; fi`, `exec '${bunCommand()}' "$@"`, ''].join('\n')
     )
     chmodSync(join(dir, name, 'pnpm'), 0o755)
-    json(join(dir, name, 'package.json'), { name: 'pnpm', version: pnpmVersion() })
+    json(join(dir, name, 'package.json'), { name: 'pnpm', version: bunVersion() })
 
     return { ...env, PATH: `${join(dir, name)}${delimiter}${env.PATH}` }
   }
@@ -156,7 +156,7 @@ test.skipIf(process.platform === 'win32').each([
   const takeover = shim(
     'takeover',
     [
-      `'${pnpmCommand()}' "$@" || exit 1`,
+      `'${bunCommand()}' "$@" || exit 1`,
       `cp web/node_modules/web-only/built '${dir}/takeover.built'`,
       `kill -CONT "$(cat '${dir}/owner.pid')"`,
       `while [ ! -s '${dir}/owner.exit' ]; do sleep 0.05; done`,
@@ -191,14 +191,14 @@ test.skipIf(process.platform === 'win32')("an owner stopped during its pnpm inst
       '#!/bin/sh',
       'if [ "$1" = install ]; then',
       `  touch '${dir}/owner.started'; sleep 1`,
-      `  echo third > node_modules/.written-by-the-stopped-pnpm; '${pnpmCommand()}' "$@"; exit $?`,
+      `  echo third > node_modules/.written-by-the-stopped-pnpm; '${bunCommand()}' "$@"; exit $?`,
       'fi',
-      `exec '${pnpmCommand()}' "$@"`,
+      `exec '${bunCommand()}' "$@"`,
       ''
     ].join('\n')
   )
   chmodSync(join(dir, 'owner/pnpm'), 0o755)
-  json(join(dir, 'owner/package.json'), { name: 'pnpm', version: pnpmVersion() })
+  json(join(dir, 'owner/package.json'), { name: 'pnpm', version: bunVersion() })
   const owner = background(
     source,
     { ...env, PATH: `${join(dir, 'owner')}${delimiter}${env.PATH}` },
@@ -237,14 +237,14 @@ test.skipIf(process.platform === 'win32')('a stopped owner still loses its pnpm 
       '#!/bin/sh',
       'if [ "$1" = install ]; then',
       `  touch '${dir}/owner.started'; sleep 1`,
-      `  echo third > node_modules/.written-by-the-stopped-pnpm; '${pnpmCommand()}' "$@"; exit $?`,
+      `  echo third > node_modules/.written-by-the-stopped-pnpm; '${bunCommand()}' "$@"; exit $?`,
       'fi',
-      `exec '${pnpmCommand()}' "$@"`,
+      `exec '${bunCommand()}' "$@"`,
       ''
     ].join('\n')
   )
   chmodSync(join(dir, 'owner/pnpm'), 0o755)
-  json(join(dir, 'owner/package.json'), { name: 'pnpm', version: pnpmVersion() })
+  json(join(dir, 'owner/package.json'), { name: 'pnpm', version: bunVersion() })
   const fault = join(dir, 'drop-watcher-pid.cjs')
   writeFileSync(
     fault,
@@ -307,7 +307,7 @@ test.skipIf(process.platform === 'win32')('a transient heartbeat error does not 
     }
   `
   )
-  const pnpm = slowPnpm(roots, 30)
+  const pnpm = slowBun(roots, 30)
   const install = spawn(process.execPath, ['--require', fault, ...cli(source, '--workspace', 'web', '--reuse')], {
     detached: true,
     env: pnpm.env(env),

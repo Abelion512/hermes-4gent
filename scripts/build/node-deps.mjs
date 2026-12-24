@@ -209,6 +209,9 @@ function dependencyInputs({ source, workspaces, env, nativeToolchain, electron }
   const args = ['install', '--frozen-lockfile']
   const inputs = createHash('sha256').update(JSON.stringify({
     node: process.versions.node, bun: version, platform: process.platform, arch: process.arch, args,
+    // bun installs the whole set for any selection, so the selection is part of what a
+    // receipt certifies: a narrower run must not reuse a wider run's receipt.
+    selected,
     // Windows Python uppercases inherited keys. Cache locations change where bun keeps
     // data, and the retry policy how it downloads, not what it installs.
     config: Object.entries(env).filter(([key]) => /^(p?npm_config_|bun_install_)/i.test(key)

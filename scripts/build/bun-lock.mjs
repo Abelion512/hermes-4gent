@@ -25,3 +25,13 @@ export function lockWorkspaces(text) {
   if (!dirs.length) throw new Error('bun.lock: no workspaces')
   return Object.fromEntries(['.', ...dirs].map(dir => [dir, true]))
 }
+
+/**
+ * The version the lock resolves `name` to for one project's dependency field, or undefined.
+ * bun records each workspace's own fields under `workspaces[project]`, the root as "".
+ */
+export function lockedDependency(text, project, name, field = 'devDependencies') {
+  const lock = parseBunLock(text)
+  const entry = (lock.workspaces ?? {})[project === '.' ? '' : project]
+  return entry?.[field]?.[name]
+}

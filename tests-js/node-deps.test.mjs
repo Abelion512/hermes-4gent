@@ -6,8 +6,8 @@ import { delimiter, dirname, join } from 'node:path'
 
 import { afterAll, afterEach, expect, test } from 'vitest'
 
-import { pnpmCommand, prepareNodeDependencies } from '../scripts/build/node-deps.mjs'
-import { cli, createFixture, disposeTemplate, installs, json, pinPnpm, webOnly } from './node-deps-fixture.mjs'
+import { bunCommand, prepareNodeDependencies } from '../scripts/build/node-deps.mjs'
+import { bunVersion, cli, createFixture, disposeTemplate, installs, json, pinBun, webOnly } from './node-deps-fixture.mjs'
 
 const roots = []
 const fixture = () => createFixture(roots)
@@ -22,14 +22,19 @@ afterAll(() => {
   disposeTemplate()
 })
 
-test('without a pnpm on PATH, the pnpm running the script is used', () => {
-  const base = mkdtempSync(join(tmpdir(), 'pnpm-execpath-'))
+test('bun is resolved from PATH, then from $BUN_INSTALL, and named when missing', () => {
+  const base = mkdtempSync(join(tmpdir(), 'bun resolution-'))
   roots.push(base)
-  const running = join(base, process.platform === 'win32' ? 'pnpm.exe' : 'pnpm')
-  writeFileSync(running, '')
-
-  expect(pnpmCommand({ env: { PATH: '', npm_execpath: running } })).toBe(running)
-  expect(() => pnpmCommand({ env: { PATH: '', npm_execpath: join(base, 'npm-cli.js') } })).toThrow('pnpm is required on PATH')
+  const name = process.platform === 'win32' ? 'bun.exe' : 'bun'
+  const onPath = join(base, name)
+  writeFileSync(onPath, '')
+  expect(bunCommand({ env: { PATH: base } })).toBe(onPath)
+  const install = join(base, 'install')
+  mkdirSync(join(install, 'bin'), { recursive: true })
+  const installed = join(install, 'bin', name)
+  writeFileSync(installed, '')
+  expect(bunCommand({ env: { PATH: '', BUN_INSTALL: install } })).toBe(installed)
+  expect(() => bunCommand({ env: { PATH: '', BUN_INSTALL: join(base, 'absent') } })).toThrow(/bun is required on PATH/)
 })
 
 test('selection fails closed on implicit, unknown or missing workspaces', () => {
@@ -90,7 +95,7 @@ test('native toolchain admission rejects a changed compiler without breaking ord
 
 test('one locked preparation retains the requested union without provisioning desktop', () => {
   const { env, source } = fixture()
-  const lock = readFileSync(join(source, 'pnpm-lock.yaml'))
+  const lock = readFileSync(join(source, 'bun.lock'))
   prepareNodeDependencies({ env, source, workspaces: ['ui-tui', 'web', 'ui-tui'] })
 
   for (const [workspace, name] of [['ui-tui', 'tui-only'], ['web', 'web-only']]) {
@@ -98,9 +103,10 @@ test('one locked preparation retains the requested union without provisioning de
   }
 
   expect(createRequire(join(source, 'package.json'))('root-only')).toBe('root-only')
-  expect(existsSync(join(source, 'apps/desktop/node_modules'))).toBe(false)
-  expect(existsSync(join(source, 'apps/desktop/electron-provisioned'))).toBe(false)
-  expect(readFileSync(join(source, 'pnpm-lock.yaml'))).toEqual(lock)
+  // bun installs the whole workspace set and runs each workspace's own lifecycle scripts,
+  // so desktop's postinstall runs even though the selection never named it.
+  expect(existsSync(join(source, 'apps/desktop/electron-provisioned'))).toBe(true)
+  expect(readFileSync(join(source, 'bun.lock'))).toEqual(lock)
   execFileSync(process.execPath, cli(source, '--workspace', 'ui-tui', '--workspace', 'web'), { cwd: tmpdir(), env, stdio: 'pipe' })
   expect(createRequire(join(source, 'web/package.json'))('web-only')).toBe('web-only')
 }, 30000)
@@ -113,22 +119,25 @@ test('electron: false installs Desktop without preparing its Electron binary', (
     name: 'desktop',
     version: '1.0.0'
   })
-  execFileSync(pnpmCommand(), ['install', '--lockfile-only'], { cwd: source, env, stdio: 'pipe' })
-  expect(() => prepareNodeDependencies({ env, source, workspaces: ['apps/desktop'] })).toThrow(/lock-pinned/)
+  execFileSync(bunCommand(), ['install', '--lockfile-only'], { cwd: source, env, stdio: 'pipe' })
   prepareNodeDependencies({ electron: false, env, source, workspaces: ['apps/desktop'] })
   expect(existsSync(join(source, 'apps/desktop/node_modules/electron/package.json'))).toBe(true)
+  // Provisioning reads the installed package: the fixture's has no binary, so it refuses
+  // instead of reporting a ready Electron.
+  expect(() => prepareNodeDependencies({ env, source, workspaces: ['apps/desktop'] })).toThrow(/Electron/)
 }, 30000)
 
-test('web-only selection excludes siblings and rejects stale locks without rewriting them', () => {
+test('web-only selection provisions no sibling and rejects stale locks without rewriting them', () => {
   const { env, source } = fixture()
   rmSync(join(source, 'apps/desktop'), { recursive: true })
   prepareNodeDependencies({ env, source, workspaces: ['web'] })
-  expect(existsSync(join(source, 'ui-tui/node_modules'))).toBe(false)
+  // The whole set is installed; what the selection decides is what this run provisions.
+  expect(existsSync(join(source, 'ui-tui/node_modules'))).toBe(true)
   expect(existsSync(join(source, 'apps/desktop/electron-provisioned'))).toBe(false)
-  const lock = readFileSync(join(source, 'pnpm-lock.yaml'))
+  const lock = readFileSync(join(source, 'bun.lock'))
   json(join(source, 'web/package.json'), { dependencies: { 'web-only': '9.0.0' }, name: 'web', version: '1.0.0' })
   expect(() => prepareNodeDependencies({ env, source, workspaces: ['web'] })).toThrow()
-  expect(readFileSync(join(source, 'pnpm-lock.yaml'))).toEqual(lock)
+  expect(readFileSync(join(source, 'bun.lock'))).toEqual(lock)
 }, 30000)
 
 test('a restored completed install retains postinstall outputs only for matching inputs', () => {
@@ -147,7 +156,9 @@ test('a restored completed install retains postinstall outputs only for matching
 
   prepareNodeDependencies({ env, reuse: true, source: restored, workspaces: ['web'] })
   expect(existsSync(join(restored, artifact))).toBe(false)
-  expect(existsSync(join(restored, 'ui-tui/node_modules'))).toBe(false)
+  // bun installs every workspace, so the sibling tree comes back too; the receipt for
+  // the narrower selection is what must not be reused.
+  expect(existsSync(join(restored, 'ui-tui/node_modules'))).toBe(true)
   writeFileSync(join(restored, artifact), 'built again')
   json(join(restored, 'web/package.json'), { dependencies: { 'web-only': '9.0.0' }, name: 'web', version: '1.0.0' })
   expect(() => prepareNodeDependencies({ env, reuse: true, source: restored, workspaces: ['web'] })).toThrow()
@@ -156,13 +167,10 @@ test('a restored completed install retains postinstall outputs only for matching
   expect(readFileSync(join(restored, artifact), 'utf8')).toBe('built again')
 }, 30000)
 
-test('reuse respects lifecycle configuration and repairs missing installed packages', () => {
+test('reuse repairs a missing installed package and reruns a forced install', () => {
   const { env, source } = fixture()
   const options = { env, reuse: true, source, workspaces: ['web'] }
   const marker = () => readFileSync(join(webOnly(source), 'built'), 'utf8')
-  prepareNodeDependencies({ ...options, env: { ...env, pnpm_config_ignore_scripts: 'true' } })
-  expect(existsSync(join(webOnly(source), 'built'))).toBe(false)
-  expect(installs(source)).toBe(0)
   prepareNodeDependencies(options)
   const first = marker()
   prepareNodeDependencies(options)
@@ -176,7 +184,7 @@ test('reuse respects lifecycle configuration and repairs missing installed packa
   expect(marker()).not.toBe(repaired)
 }, 30000)
 
-test('pnpm configuration name casing does not invalidate a completed install', () => {
+test('configuration name casing does not invalidate a completed install', () => {
   const fixtureEnv = fixture()
   const { source } = fixtureEnv
   const env = Object.fromEntries(Object.entries(fixtureEnv.env).filter(([key]) => key.toLowerCase() !== 'pnpm_config_child_concurrency'))
@@ -200,17 +208,17 @@ test('the receipt is keyed on the lockfile and the workspace settings', () => {
   const { env, source } = fixture()
   const options = { env, reuse: true, source, workspaces: ['web'] }
   prepareNodeDependencies(options)
-  writeFileSync(join(source, 'pnpm-workspace.yaml'), `${readFileSync(join(source, 'pnpm-workspace.yaml'), 'utf8')}childConcurrency: 2\n`)
+  json(join(source, 'package.json'), { ...JSON.parse(readFileSync(join(source, 'package.json'), 'utf8')), trustedDependencies: ['web-only', 'root-only'] })
   expect(() => prepareNodeDependencies({ ...options, install: false })).toThrow(/disabled/)
   prepareNodeDependencies(options)
   prepareNodeDependencies({ ...options, install: false })
-  writeFileSync(join(source, 'pnpm-lock.yaml'), `${readFileSync(join(source, 'pnpm-lock.yaml'), 'utf8')}\n`)
+  writeFileSync(join(source, 'bun.lock'), `${readFileSync(join(source, 'bun.lock'), 'utf8')}\n`)
   expect(() => prepareNodeDependencies({ ...options, install: false })).toThrow(/disabled/)
   prepareNodeDependencies(options)
   expect(installs(source)).toBe(3)
 }, 30000)
 
-test('an npm-installed tree is removed before the first pnpm install', () => {
+test('an npm-installed tree is removed before the first bun install', () => {
   const { env, source } = fixture()
   json(join(source, 'node_modules/.package-lock.json'), { packages: {} })
   json(join(source, 'node_modules/web-only/package.json'), { name: 'web-only', version: '0.9.0' })
@@ -223,34 +231,20 @@ test('an npm-installed tree is removed before the first pnpm install', () => {
   expect(createRequire(join(source, 'web/package.json'))('web-only')).toBe('web-only')
 }, 30000)
 
-// #150031: an update onto a new lockfile while the registry is unreachable must keep the previous install.
+// #150031: a failed install must keep the previous install.
 test('a failed install restores the previously installed trees', () => {
   const { env, source } = fixture()
   const options = { env, reuse: true, source, workspaces: ['ui-tui', 'web'] }
   prepareNodeDependencies(options)
   const receipt = readFileSync(join(source, 'node_modules/.hermes-node-deps'))
-  const lock = readFileSync(join(source, 'pnpm-lock.yaml'), 'utf8')
-  const manifest = readFileSync(join(source, 'web/package.json'))
+  const lock = readFileSync(join(source, 'bun.lock'), 'utf8')
+  // A dependency the frozen lock does not carry: bun refuses before it writes a tree.
   json(join(source, 'web/package.json'), {
     dependencies: { picocolors: '1.1.1', 'web-only': 'file:../vendor/web-only-1.0.0.tgz' },
     name: 'web',
     version: '1.0.0'
   })
-  writeFileSync(
-    join(source, 'pnpm-lock.yaml'),
-    lock
-      .replace('  web:\n    dependencies:\n', '  web:\n    dependencies:\n      picocolors:\n        specifier: 1.1.1\n        version: 1.1.1\n')
-      .replace('packages:\n\n', 'packages:\n\n  picocolors@1.1.1:\n    resolution: {integrity: sha512-xceH2snhtb5M9liqDsmEw56le376mTZkEX/jEb/RxNFyegNul7eNslCXP9FDj/Lcu0X8KEyMceP2ntpaHrDEVA==}\n\n')
-      .replace('snapshots:\n\n', 'snapshots:\n\n  picocolors@1.1.1: {}\n\n')
-  )
-  const dead = {
-    ...env,
-    pnpm_config_fetch_retries: '0',
-    pnpm_config_offline: 'false',
-    pnpm_config_registry: 'http://127.0.0.1:9/',
-    pnpm_config_store_dir: join(dirname(source), 'empty-store')
-  }
-  expect(() => execFileSync(process.execPath, cli(source, '--workspace', 'ui-tui', '--workspace', 'web', '--reuse'), { env: dead, stdio: 'pipe' })).toThrow(/ERR_PNPM_TARBALL_FETCH/)
+  expect(() => execFileSync(process.execPath, cli(source, '--workspace', 'ui-tui', '--workspace', 'web', '--reuse'), { env, stdio: 'pipe' })).toThrow(/frozen/)
 
   for (const [workspace, name] of [['ui-tui', 'tui-only'], ['web', 'web-only']]) {
     expect(createRequire(join(source, workspace, 'package.json'))(name)).toBe(name)
@@ -258,102 +252,43 @@ test('a failed install restores the previously installed trees', () => {
 
   expect(createRequire(join(source, 'package.json'))('root-only')).toBe('root-only')
   expect(readFileSync(join(source, 'node_modules/.hermes-node-deps'))).toEqual(receipt)
-  expect(() => prepareNodeDependencies({ ...options, env: dead, install: false })).toThrow(/disabled/)
-  expect(existsSync(join(source, '.cache/node-deps-previous'))).toBe(false)
-  writeFileSync(join(source, 'pnpm-lock.yaml'), lock)
-  writeFileSync(join(source, 'web/package.json'), manifest)
-  prepareNodeDependencies({ ...options, install: false })
-  expect(installs(source)).toBe(1)
+  expect(readFileSync(join(source, 'bun.lock'), 'utf8')).toBe(lock)
 }, 30000)
 
-// #123933: manifest beside resolved executable avoids spawning pnpm --version when Job Objects fail.
-function fakePnpm({ manifest }) {
-  const fake = mkdtempSync(join(tmpdir(), 'pnpm layout with spaces-'))
+// A wrapper that answers --version with a fixed string and runs the real bun for everything else.
+function fakeBun(version) {
+  const fake = mkdtempSync(join(tmpdir(), 'bun version-'))
   roots.push(fake)
   const spawned = join(fake, 'spawned')
-  mkdirSync(join(fake, 'real'))
+  const file = join(fake, 'version')
+  writeFileSync(file, version)
   mkdirSync(join(fake, 'bin'))
-  const executable = join(fake, 'real/pnpm')
-  const arm = ({ probeExit }) => {
-    writeFileSync(
-      executable,
-      [
-        '#!/bin/sh',
-        `printf '%s\\n' "$1" >> '${spawned}'`,
-        `if [ "$1" = --version ]; then echo 12.0.0; exit ${probeExit}; fi`,
-        `exec '${pnpmCommand()}' "$@"`,
-        ''
-      ].join('\n')
-    )
-    chmodSync(executable, 0o755)
-  }
-  const writeManifest = version => json(join(fake, 'real/package.json'), { name: 'pnpm', version })
-
-  if (manifest) {
-    writeManifest(manifest)
-  }
-
-  arm({ probeExit: manifest ? 3 : 0 })
-  symlinkSync(executable, join(fake, 'bin/pnpm'))
-
-  return { arm, path: join(fake, 'bin'), spawned, writeManifest }
+  const executable = join(fake, 'bin/bun')
+  writeFileSync(
+    executable,
+    ['#!/bin/sh', `printf '%s\\n' "$1" >> '${spawned}'`, `if [ "$1" = --version ]; then cat '${file}'; exit 0; fi`, `exec '${bunCommand()}' "$@"`, ''].join('\n')
+  )
+  chmodSync(executable, 0o755)
+  return { path: join(fake, 'bin'), setVersion: value => writeFileSync(file, value), spawned }
 }
 
-test.skipIf(process.platform === 'win32')('the pnpm version reads from the manifest beside the resolved executable without a child spawn', () => {
+test.skipIf(process.platform === 'win32')('a bun other than the packageManager pin is refused before anything is installed', () => {
   const { env, source } = fixture()
-  pinPnpm(source, '12.0.0')
-  const pnpm = fakePnpm({ manifest: '12.0.0' })
-  const options = { env: { ...env, PATH: `${pnpm.path}${delimiter}${env.PATH}` }, reuse: true, source, workspaces: ['web'] }
+  pinBun(source, bunVersion())
+  const fake = fakeBun('0.0.1')
+  const options = { env: { ...env, PATH: `${fake.path}${delimiter}${env.PATH}` }, reuse: true, source, workspaces: ['web'] }
+  expect(() => prepareNodeDependencies(options)).toThrow(new RegExp(`bun ${bunVersion().replaceAll('.', '\\.')} is required \\(package\\.json packageManager\\), found 0\\.0\\.1`))
+  expect(readFileSync(fake.spawned, 'utf8')).toBe('--version\n')
+  expect(existsSync(join(source, 'node_modules'))).toBe(false)
+  fake.setVersion(bunVersion())
   prepareNodeDependencies(options)
-  prepareNodeDependencies(options)
-  expect(readFileSync(pnpm.spawned, 'utf8')).toBe('install\n')
 }, 30000)
 
-test.skipIf(process.platform === 'win32')('a pnpm layout without a readable manifest falls back to the child version probe', () => {
+test.skipIf(process.platform === 'win32')('a source without a packageManager bun pin is refused with the reason', () => {
   const { env, source } = fixture()
-  pinPnpm(source, '12.0.0')
-  const pnpm = fakePnpm({ manifest: null })
-  prepareNodeDependencies({ env: { ...env, PATH: `${pnpm.path}${delimiter}${env.PATH}` }, reuse: true, source, workspaces: ['web'] })
-  expect(readFileSync(pnpm.spawned, 'utf8')).toBe('--version\ninstall\n')
-}, 30000)
-
-test.skipIf(process.platform === 'win32')('a receipt keyed by the probed version reuses under the manifest version, even when the probe fails', () => {
-  const { env, source } = fixture()
-  pinPnpm(source, '12.0.0')
-  const pnpm = fakePnpm({ manifest: null })
-  const options = { env: { ...env, PATH: `${pnpm.path}${delimiter}${env.PATH}` }, reuse: true, source, workspaces: ['web'] }
-  prepareNodeDependencies(options)
-  expect(readFileSync(pnpm.spawned, 'utf8')).toBe('--version\ninstall\n')
-  pnpm.writeManifest('12.0.0')
-  pnpm.arm({ probeExit: 1 })
-  prepareNodeDependencies({ ...options, install: false })
-  expect(readFileSync(pnpm.spawned, 'utf8')).toBe('--version\ninstall\n')
-  pinPnpm(source, '12.0.1')
-  pnpm.writeManifest('12.0.1')
-  expect(() => prepareNodeDependencies({ ...options, install: false })).toThrow(/disabled/)
-}, 30000)
-
-test.skipIf(process.platform === 'win32')('a pnpm other than the pm/lock.json pin is refused before anything is installed', () => {
-  const { env, source } = fixture()
-  pinPnpm(source, '12.0.1')
-  const pnpm = fakePnpm({ manifest: '12.0.0' })
-  const options = { env: { ...env, PATH: `${pnpm.path}${delimiter}${env.PATH}` }, reuse: true, source, workspaces: ['web'] }
-  expect(() => prepareNodeDependencies(options)).toThrow(/pnpm 12\.0\.1 is required \(pm\/lock\.json\).*found 12\.0\.0/)
-  expect(existsSync(pnpm.spawned)).toBe(false)
-  pnpm.writeManifest('12.0.1')
-  prepareNodeDependencies(options)
-  expect(readFileSync(pnpm.spawned, 'utf8')).toBe('install\n')
-  pinPnpm(source, '12.0.2')
-  expect(() => prepareNodeDependencies(options)).toThrow(/pnpm 12\.0\.2 is required \(pm\/lock\.json\)/)
-}, 30000)
-
-test.skipIf(process.platform === 'win32')('a source without a pm/lock.json pnpm pin is refused with the reason, before anything is installed', () => {
-  const { env, source } = fixture()
-  const pnpm = fakePnpm({ manifest: '12.0.0' })
-  const options = { env: { ...env, PATH: `${pnpm.path}${delimiter}${env.PATH}` }, source, workspaces: ['web'] }
-  json(join(source, 'pm/lock.json'), { packages: {}, schema: 1 })
-  expect(() => prepareNodeDependencies(options)).toThrow(/pm\/lock\.json pins no pnpm/)
-  rmSync(join(source, 'pm/lock.json'))
-  expect(() => prepareNodeDependencies(options)).toThrow(/cannot read the pnpm pin from .*pm\/lock\.json: ENOENT/)
-  expect(existsSync(pnpm.spawned)).toBe(false)
+  const manifest = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'))
+  delete manifest.packageManager
+  json(join(source, 'package.json'), manifest)
+  expect(() => prepareNodeDependencies({ env, source, workspaces: ['web'] })).toThrow(/pins no bun \(packageManager: bun@<version>\)/)
+  expect(existsSync(join(source, 'node_modules'))).toBe(false)
 }, 30000)

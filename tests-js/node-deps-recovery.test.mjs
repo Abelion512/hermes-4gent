@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 
 import { afterAll, afterEach, expect, test } from 'vitest'
 
-import { pnpmCommand, prepareNodeDependencies } from '../scripts/build/node-deps.mjs'
+import { bunCommand, prepareNodeDependencies } from '../scripts/build/node-deps.mjs'
 import {
   addExtraOnly,
   background,
@@ -17,8 +17,8 @@ import {
   FAST_DEAD_LOCK,
   installs,
   json,
-  pnpmVersion,
-  slowPnpm,
+  bunVersion,
+  slowBun,
   until,
   withLockTiming
 } from './node-deps-fixture.mjs'
@@ -40,14 +40,14 @@ test.skipIf(process.platform === 'win32')('a run killed mid-install gets the pre
   const { env, source } = fixture()
   const options = { env, reuse: true, source, workspaces: ['web'] }
   prepareNodeDependencies(options)
-  const old = { lock: readFileSync(join(source, 'pnpm-lock.yaml')), manifest: readFileSync(join(source, 'web/package.json')) }
+  const old = { lock: readFileSync(join(source, 'bun.lock')), manifest: readFileSync(join(source, 'web/package.json')) }
   addExtraOnly(source, env)
-  const pnpm = slowPnpm(roots, 30)
+  const pnpm = slowBun(roots, 30)
   const run = background(source, pnpm.env(env), '--workspace', 'web', '--reuse')
   await until(() => existsSync(pnpm.started))
   run.kill()
   expect((await run.exit).signal).toBe('SIGKILL')
-  writeFileSync(join(source, 'pnpm-lock.yaml'), old.lock)
+  writeFileSync(join(source, 'bun.lock'), old.lock)
   writeFileSync(join(source, 'web/package.json'), old.manifest)
   withLockTiming(FAST_DEAD_LOCK, () => {
     prepareNodeDependencies({ ...options, install: false })
@@ -75,12 +75,12 @@ test.skipIf(process.platform === 'win32').each([
       `  trap 'echo TERM >> "${dir}/got"; kill $!; exit 143' TERM`,
       `  sleep 30 & touch '${dir}/started'; wait $!; exit 1`,
       'fi',
-      `exec '${pnpmCommand()}' "$@"`,
+      `exec '${bunCommand()}' "$@"`,
       ''
     ].join('\n')
   )
   chmodSync(join(dir, 'pnpm'), 0o755)
-  json(join(dir, 'package.json'), { name: 'pnpm', version: pnpmVersion() })
+  json(join(dir, 'package.json'), { name: 'pnpm', version: bunVersion() })
   const run = background(source, { ...env, PATH: `${dir}${delimiter}${env.PATH}` }, '--workspace', 'web', '--reuse')
   await until(() => existsSync(join(dir, 'started')))
   run.signal(signal, target === 'group')
@@ -102,7 +102,7 @@ test.skipIf(process.platform === 'win32').each([
   const { env, source } = fixture()
   prepareNodeDependencies({ env, reuse: true, source, workspaces: ['web'] })
   addExtraOnly(source, env)
-  const pnpm = slowPnpm(roots, 30)
+  const pnpm = slowBun(roots, 30)
   const run = background(source, pnpm.env(env), '--workspace', 'web', '--reuse')
   await until(() => existsSync(pnpm.started))
   run.signal(signal, true)
@@ -129,7 +129,7 @@ test.skipIf(process.platform === 'win32')('an install whose lock watcher cannot 
       : spawn(file, args, ...rest)
   `
   )
-  const pnpm = slowPnpm(roots, 1)
+  const pnpm = slowBun(roots, 1)
   const run = background(source, { ...pnpm.env(env), NODE_OPTIONS: `--require ${JSON.stringify(fault)}` }, '--workspace', 'web', '--reuse')
   const { code, output } = await run.exit
 
@@ -156,7 +156,7 @@ test.skipIf(process.platform === 'win32')('an install whose lock watcher exits d
     fault,
     "if (process.argv[1]?.endsWith('node-deps-watcher.mjs')) process.exit(1)\n"
   )
-  const pnpm = slowPnpm(roots, 1)
+  const pnpm = slowBun(roots, 1)
   const run = background(source, { ...pnpm.env(env), NODE_OPTIONS: `--require ${JSON.stringify(fault)}` }, '--workspace', 'web', '--reuse')
   const { code, output } = await run.exit
 
@@ -208,12 +208,12 @@ test.skipIf(process.platform === 'win32')('a run killed mid-install does not res
   const { env, source } = fixture()
   prepareNodeDependencies({ env, reuse: true, source, workspaces: ['web'] })
   addExtraOnly(source, env)
-  const pnpm = slowPnpm(roots, 30)
+  const pnpm = slowBun(roots, 30)
   const run = background(source, pnpm.env(env), '--workspace', 'web', '--reuse')
   await until(() => existsSync(pnpm.started))
   run.kill()
   await run.exit
-  execFileSync(pnpmCommand(), ['install', '--frozen-lockfile'], { cwd: source, env, stdio: 'pipe' })
+  execFileSync(bunCommand(), ['install', '--frozen-lockfile'], { cwd: source, env, stdio: 'pipe' })
   withLockTiming(FAST_DEAD_LOCK, () => {
     expect(() => prepareNodeDependencies({ env, install: false, reuse: true, source, workspaces: ['web'] })).toThrow(/disabled/)
   })

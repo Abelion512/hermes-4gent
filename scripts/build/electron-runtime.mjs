@@ -6,7 +6,7 @@ import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
-import { lockImporters } from './pnpm-lock.mjs'
+import { lockedDependency } from './bun-lock.mjs'
 
 // Do not require('electron'): Electron 42's entry point can acquire a binary.
 // Only this explicit preparation phase may execute the installed installer.
@@ -18,15 +18,13 @@ export function prepareElectronRuntime({ source, install = true, env = process.e
   source = resolve(source)
   const link = join(source, 'apps/desktop/node_modules/electron/package.json')
   if (!existsSync(link)) throw new Error('Missing prepared Electron dependency; install the locked desktop workspace first')
-  // The workspace entry is a link into pnpm's virtual store, where Electron's own
-  // dependencies (@electron-internal/extract-zip) resolve from.
+  // The workspace entry is a link into bun's store, where Electron's own dependencies
+  // (@electron-internal/extract-zip) resolve from.
   const manifest = realpathSync(link)
   const packageRoot = dirname(manifest)
   const { version, dependencies } = JSON.parse(readFileSync(manifest, 'utf8'))
   const desktop = JSON.parse(readFileSync(join(source, 'apps/desktop/package.json'), 'utf8'))
-  const locked = lockImporters(readFileSync(join(source, 'pnpm-lock.yaml'), 'utf8'))['apps/desktop']?.devDependencies?.electron
-  // A locked version carries its peer resolution as a suffix: 44.9.3(supports-color@10.2.2).
-  const lockedVersion = locked?.version?.replace(/\(.*$/, '')
+  const lockedVersion = lockedDependency(readFileSync(join(source, 'bun.lock'), 'utf8'), 'apps/desktop', 'electron')
   if (version !== desktop.devDependencies?.electron || version !== lockedVersion) {
     throw new Error('Installed Electron is not the desktop lock-pinned version')
   }
