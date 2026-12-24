@@ -20,16 +20,16 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from hermes_agent.compat.paths import current_path
-from scripts.ci.pnpm_lock import section_keys
+from scripts.ci.bun_lock import section_keys
 from scripts.ci.setup_toolchain import current_target, file_commands
 
 
-CACHE_DOMAINS = ("tools", "python/runtime", "python/build", "pnpm/store", "native", "packager")
+CACHE_DOMAINS = ("tools", "python/runtime", "python/build", "bun/store", "native", "packager")
 _INPUT_FILES = (
-    "pnpm-lock.yaml", "pnpm-workspace.yaml",
+    "bun.lock", "package.json",
     "pyproject.toml", "uv.lock", "pm/lock.json", "pm/pyproject.toml", "pm/uv.lock",
-    "scripts/ci/desktop_build_cache.py", "scripts/ci/setup_toolchain.py", "scripts/ci/pnpm_lock.py",
-    "scripts/build/node-deps.mjs", "scripts/build/electron-runtime.mjs", "scripts/build/pnpm-lock.mjs",
+    "scripts/ci/desktop_build_cache.py", "scripts/ci/setup_toolchain.py", "scripts/ci/bun_lock.py",
+    "scripts/build/node-deps.mjs", "scripts/build/electron-runtime.mjs", "scripts/build/bun-lock.mjs",
     "scripts/build/node-deps-lock.mjs", "scripts/build/node-deps-heartbeat.mjs",
     "scripts/build/node-deps-watcher.mjs", "scripts/build/node-deps-relay.mjs",
     "scripts/build/frontend-common.mjs", "scripts/build/python.mjs",
@@ -101,7 +101,7 @@ def describe_cache(source: Path, cache: Path, producer: str, *, work: Path | Non
         raise ValueError("cache must be separate from HERMES_HOME")
     payload_only = producer == "payload-test"
     importers = [] if payload_only else section_keys(
-        (source / "pnpm-lock.yaml").read_text(encoding="utf-8-sig"), "importers")
+        (source / "bun.lock").read_text(encoding="utf-8-sig"), "workspaces")
     # node_modules is never transported: it lives in the checkout, which no cache
     # path may contain. pnpm's content-addressed store (pnpm/store) is what saves
     # work on the next run.
