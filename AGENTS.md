@@ -1,7 +1,10 @@
 # Hermes Agent - Development Guide
 
-Read each area's auto-loaded `AGENTS.md` before editing. `scripts/check`: 12k chars here,
+Read each area's auto-loaded `AGENTS.md` first. `scripts/check`: 12k chars here,
 30k per chain. Long form: `apps/docs/content/en/developer-guide/`.
+
+Read `docs/engineering/LESSONS.md` first; a repeat becomes a test.
+Workflow baru harus menggantikan yang lama di PR yang sama, bukan ditambahkan di sampingnya.
 
 **Never give up on the right solution.**
 
@@ -9,12 +12,11 @@ Read each area's auto-loaded `AGENTS.md` before editing. `scripts/check`: 12k ch
 
 One core serves CLI, TUI, Desktop, web, ACP and messaging. Extend via plugins and skills.
 
-- **Make every effort to keep existing workflows working across updates.** When making
-  changes or reviewing PRs, ask: what might users reasonably rely on today, even if it’s
-  undocumented? A new prompt can break an unattended job even when the feature still works
-  interactively. Take that risk seriously, including for security fixes. Look for a way to
-  preserve the workflow and the protection. Weigh any unavoidable disruption against the
-  benefit before recommending the change.
+- **Keep existing workflows working across updates.** When making changes or reviewing PRs, ask:
+  what might users reasonably rely on today, even if it’s undocumented? A new prompt can break
+  an unattended job that still works interactively. Take it seriously, including for security
+  fixes. Look for a way to keep both. Weigh the disruption against the benefit before
+  recommending it.
 - **Per-conversation prompt caching is sacred.** Mutating past context, swapping toolsets,
   reloading memories or rebuilding the system prompt mid-conversation breaks the cached prefix and
   multiplies the user's cost; the ONE exception is context compression. Slash commands that change
@@ -48,7 +50,7 @@ standalone plugin repo).
 
 **Before you call it a bug,** verify the claim AND the intent (`git log -p -S "<symbol>"`): the
 isolation is often the design (profiles are islands on purpose), an absence can be load-bearing,
-and a fix that cannot point to the line where the bug manifests has an unverified premise.
+and a fix that cannot name the line has an unverified premise.
 
 **Security:** `SECURITY.md` is the scope authority. A §3.1 finding goes private (GitHub Security
 Advisories or security@nousresearch.com), never into a public issue, PR, commit or comment; §3.2
@@ -61,7 +63,7 @@ otherwise).
 
 ## Development Environment
 
-`source ./activate` (`activate.fish`, `activate.ps1`) provisions and activates the PM environment; pick an isolated `HERMES_HOME`/`HERMES_RUNTIME_DIR` first
+`source ./activate` (`activate.fish`, `activate.ps1`) provisions the PM environment; pick an isolated `HERMES_HOME`/`HERMES_RUNTIME_DIR` first
 (`apps/docs/content/en/reference/package-management.md#developer-workflow`). Tests need the separate test
 environment in `CONTRIBUTING.md`. **`python scripts/check`** (`just check`) runs every blocking
 lint check CI runs, with CI's pinned tools; `--install-hook pre-push` runs it on every push (re-run
