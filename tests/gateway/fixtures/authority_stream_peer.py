@@ -13,6 +13,16 @@ import traceback
 from tests.waiting import async_wait_until
 import time
 
+# How long one paced frame may wait for the healthy observer's ack. That ack is a
+# localhost round trip that normally lands in milliseconds, so 15 s of slack held
+# while the suite ran inside its budget. It stopped holding on a 4-vCPU runner
+# running 5.7x over it (shard 4/6, run 51578621609: 36m54s against a 6m30s
+# budget, other files in the same shard at 78.8 s and 40.5 s), where the ack
+# queue raised Empty, the handler died mid-stream and the probe read that as a
+# truncated response. The bound stays: a healthy observer that stops acking must
+# still fail the probe, it just fails on a message that names the chunk.
+ACK_TIMEOUT_S = 60.0
+
 
 class ModelPeer(BaseHTTPRequestHandler):
     def log_message(self, *args):
@@ -47,14 +57,26 @@ class ModelPeer(BaseHTTPRequestHandler):
                 # Incompressible data and healthy-reader pacing fill ONLY the stalled peer.
                 deltas += [{'content': f'CHUNK_{i:04d}_' + os.urandom(2048).hex()} for i in range(330)]
             deltas += [{'content': 'STREAM_'}, {'content': 'FINISHED'}]
+        paced_total = sum(1 for d in deltas if str(d.get('content', '')).startswith('CHUNK_'))
+        paced_index = 0
         for delta in deltas + [{}]:
             frame = {'id': 'local-stream', 'object': 'chat.completion.chunk', 'created': 1,
                      'model': 'local-stream', 'choices': [{'index': 0, 'delta': delta,
                      'finish_reason': None if delta else ('tool_calls' if tool else 'stop')}]}
             self.wfile.write(('data: ' + json.dumps(frame) + '\n\n').encode())
             self.wfile.flush()
-            if delta.get('content', '').startswith('CHUNK_'):
-                assert self.server.acks.get(timeout=15) == delta['content'][:11]
+            if str(delta.get('content', '')).startswith('CHUNK_'):
+                paced_index += 1
+                try:
+                    acked = self.server.acks.get(timeout=ACK_TIMEOUT_S)
+                except queue.Empty:
+                    raise AssertionError(
+                        f'the healthy observer acked no frame for chunk {paced_index}/'
+                        f'{paced_total} within {ACK_TIMEOUT_S:.0f}s; a stalled peer paces this '
+                        'stream on those acks, so a starved runner is the usual cause rather '
+                        'than the code under test'
+                    ) from None
+                assert acked == delta['content'][:11], (acked, delta['content'][:11])
         self.wfile.write(b'data: [DONE]\n\n')
         self.wfile.flush()
 
