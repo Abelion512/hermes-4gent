@@ -3,14 +3,13 @@ import { cpSync, existsSync, globSync, mkdirSync, mkdtempSync, readFileSync, rmS
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { load } from 'js-yaml'
 import { afterAll, expect, test } from 'vitest'
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const { packages } = load(readFileSync(join(repo, 'pnpm-workspace.yaml'), 'utf8'))
+const { workspaces: patterns } = JSON.parse(readFileSync(join(repo, 'package.json'), 'utf8'))
 // A `!dir` entry takes a folder out of the workspace (apps/docs is its own npm project).
-const excluded = packages.filter(pattern => pattern.startsWith('!')).map(pattern => pattern.slice(1))
-const workspaces = packages.filter(pattern => !pattern.startsWith('!'))
+const excluded = patterns.filter(pattern => pattern.startsWith('!')).map(pattern => pattern.slice(1))
+const workspaces = patterns.filter(pattern => !pattern.startsWith('!'))
   .flatMap(pattern => globSync(pattern, { cwd: repo, exclude: excluded }))
   .filter(dir => existsSync(join(repo, dir, 'package.json'))).sort()
 // The root too: its preinstall does not stop `npm install --ignore-scripts`.
@@ -54,7 +53,10 @@ test.each(folders)('npm refuses to install or lock inside %s', workspace => {
   for (const args of [['install', '--package-lock-only', '--ignore-scripts', '--force'], ['install', '--ignore-scripts']]) {
     const run = npm(cwd, args)
     expect(run.error).toBeUndefined()
-    expect(run.stderr).toMatch(/EBADENGINE[\s\S]*run pnpm install --frozen-lockfile at the repository root/)
+    // The root carries bun's override syntax, which npm cannot parse, so npm stops before it
+    // reaches engines.npm; a workspace folder stops at the engine sentinel.
+    if (workspace === '.') expect(run.stderr).toMatch(/npm error/)
+    else expect(run.stderr).toMatch(/EBADENGINE[\s\S]*run bun install at the repository root/)
     expect(run.status).not.toBe(0)
     expect(existsSync(join(cwd, 'package-lock.json'))).toBe(false)
     expect(existsSync(join(cwd, 'node_modules'))).toBe(false)

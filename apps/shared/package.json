@@ -2,7 +2,7 @@
   "name": "@hermes/shared",
   "private": true,
   "engines": {
-    "npm": "npm is refused here: run pnpm install --frozen-lockfile at the repository root"
+    "npm": "npm is refused here: run bun install at the repository root"
   },
   "version": "0.0.0",
   "type": "module",
@@ -46,9 +46,9 @@
   "scripts": {
     "lint": "oxlint --deny-warnings src/",
     "lint:fix": "oxlint --fix src/",
-    "fix": "pnpm run lint:fix",
+    "fix": "bun run lint:fix",
     "typecheck": "node ../../scripts/build/run-tsrs.mjs -p . --noEmit && node ../../scripts/build/run-tsrs.mjs -p tsconfig.node.json --noEmit",
-    "check": "pnpm run typecheck && pnpm run test && pnpm run lint",
+    "check": "bun run typecheck && bun run test && bun run lint",
     "test": "vitest run"
   },
   "devDependencies": {

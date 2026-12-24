@@ -2,10 +2,10 @@
   "name": "@hermes/bootstrap-installer",
   "private": true,
   "engines": {
-    "npm": "npm is refused here: run pnpm install --frozen-lockfile at the repository root"
+    "npm": "npm is refused here: run bun install at the repository root"
   },
   "version": "0.0.0",
-  "description": "Hermes Setup — signed installer that drives scripts/install.ps1 with a polished native UI.",
+  "description": "Hermes Setup \u2014 signed installer that drives scripts/install.ps1 with a polished native UI.",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5175",
@@ -16,10 +16,10 @@
     "tauri:build": "tauri build",
     "tauri:build:debug": "tauri build --debug",
     "typecheck": "node ../../scripts/build/run-tsrs.mjs -p . --noEmit",
-    "check": "pnpm run typecheck && pnpm run lint",
+    "check": "bun run typecheck && bun run lint",
     "lint": "oxlint --deny-warnings src/",
     "lint:fix": "oxlint --fix src/",
-    "fix": "pnpm run lint:fix"
+    "fix": "bun run lint:fix"
   },
   "dependencies": {
     "@nanostores/react": "1.1.0",

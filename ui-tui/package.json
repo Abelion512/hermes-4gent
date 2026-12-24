@@ -3,23 +3,23 @@
   "version": "0.0.1",
   "private": true,
   "engines": {
-    "npm": "npm is refused here: run pnpm install --frozen-lockfile at the repository root"
+    "npm": "npm is refused here: run bun install at the repository root"
   },
   "type": "module",
   "scripts": {
-    "dev": "pnpm run build:ink && tsx --watch src/entry.tsx",
+    "dev": "bun run build:ink && tsx --watch src/entry.tsx",
     "start": "tsx src/entry.tsx",
     "build": "node ../scripts/build/tui.mjs",
     "i18n:keys": "tsx scripts/i18n-keys.ts",
     "i18n:keys:check": "tsx scripts/i18n-keys.ts --check",
-    "build:ink": "pnpm --dir packages/hermes-ink run build",
+    "build:ink": "cd packages/hermes-ink && bun run build",
     "visual": "node scripts/visual/run.mjs",
     "typecheck": "node ../scripts/build/run-tsrs.mjs --noEmit -p tsconfig.json",
     "lint": "node ../scripts/ci/oxlint-check.mjs src/",
     "lint:fix": "oxlint --fix src/",
     "fmt": "oxfmt --write 'src/**/*.{ts,tsx}' 'packages/**/*.{ts,tsx}'",
-    "fix": "pnpm run lint:fix && pnpm run fmt",
-    "check": "pnpm run build:ink && pnpm run typecheck && pnpm run i18n:keys:check && pnpm run test && pnpm run lint",
+    "fix": "bun run lint:fix && bun run fmt",
+    "check": "bun run build:ink && bun run typecheck && bun run i18n:keys:check && bun run test && bun run lint",
     "test": "vitest run",
     "test:watch": "vitest"
   },

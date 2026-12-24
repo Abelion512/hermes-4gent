@@ -14,8 +14,8 @@
     "audit:web": "bun audit",
     "audit:tui": "bun audit",
     "audit:fix:root": "bun audit fix",
-    "audit:fix:web": "pnpm audit --fix --filter web",
-    "audit:fix:tui": "pnpm audit --fix --filter hermes-tui",
+    "audit:fix:web": "bun audit fix",
+    "audit:fix:tui": "bun audit fix",
     "check": "bun run --filter '*' check",
     "fix": "bun run --filter '*' fix",
     "prepare": "node -e \"const {existsSync}=require('fs');const {spawnSync}=require('child_process');const ci=process.env.CI;if(ci&&ci!=='0'&&ci!=='false')process.exit(0);if(existsSync('.git'))spawnSync('lefthook',['install'],{stdio:'inherit',shell:true})\""
