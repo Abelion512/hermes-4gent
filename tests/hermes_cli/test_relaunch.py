@@ -90,6 +90,12 @@ class TestRelaunch:
 
         monkeypatch.setattr(relaunch_mod.os, "execvp", fake_execvp)
         monkeypatch.setattr(relaunch_mod, "resolve_hermes_bin", lambda: "/usr/bin/hermes")
+        # Pin the argv relaunch() inherits from. It preserves the parent's own flags, and under
+        # the CI lane that parent is pytest with `-m "not integration and not live and not timing"`
+        # on its command line: `-m` is a top-level flag that takes a value, so the inherited argv
+        # never matched the one this test asserts. The failure was the runner's argv, not
+        # relaunch()'s behaviour, and the Windows test below pins it for the same reason.
+        monkeypatch.setattr(relaunch_mod.sys, "argv", ["/usr/bin/hermes"])
 
         with pytest.raises(SystemExit):
             relaunch_mod.relaunch(["--resume", "abc"])
