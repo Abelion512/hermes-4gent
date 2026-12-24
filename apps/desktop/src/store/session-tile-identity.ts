@@ -99,6 +99,10 @@ export function mergeSessionTile(previous: SessionTile, next: SessionTile, store
     merged.workspaceTabTitle = next.workspaceTabTitle
   }
 
+  if (next.arrangement !== undefined) {
+    merged.arrangement = next.arrangement
+  }
+
   return merged
 }
 
@@ -108,6 +112,7 @@ export function mergeSessionTile(previous: SessionTile, next: SessionTile, store
 export type StoredTile = Pick<
   SessionTile,
   | 'anchor'
+  | 'arrangement'
   | 'before'
   | 'dir'
   | 'ownerProfile'
@@ -120,6 +125,7 @@ export type StoredTile = Pick<
 
 export const toStoredTile = (t: SessionTile): StoredTile => ({
   anchor: t.anchor,
+  ...(t.arrangement ? { arrangement: t.arrangement } : {}),
   before: t.before,
   dir: t.dir,
   ...(t.ownerProfile ? { ownerProfile: t.ownerProfile } : {}),
@@ -149,6 +155,7 @@ export function parseTileList(value: unknown): StoredTile[] {
                 ? raw.anchor
                 : undefined,
             before: typeof raw.before === 'string' || raw.before === null ? raw.before : undefined,
+            ...(typeof raw.arrangement === 'string' ? { arrangement: raw.arrangement } : {}),
             dir: raw.dir,
             ownerProfile: typeof raw.ownerProfile === 'string' ? normalizeProfileKey(raw.ownerProfile) : undefined,
             ownerRoute:

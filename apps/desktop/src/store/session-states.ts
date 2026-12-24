@@ -36,6 +36,7 @@ import { resolveRememberedActivePane, workspaceScopeKey } from '@/components/pan
 import type { WorkspaceMode } from '@/contrib/types'
 import { dropBrowserProfilePrefs, migrateBrowserProfilePrefs } from '@/lib/browser-profile-prefs'
 import { finalizeInterruptedMessages, sealOpenToolParts } from '@/lib/chat-messages'
+import { layoutScopeId } from '@/lib/layout-persistence'
 import { tileFocusStampOnFocusChange } from '@/lib/session-timer-since'
 import { stableArray } from '@/lib/stable-array'
 import { readJson, writeJson } from '@/lib/storage'
@@ -45,6 +46,7 @@ import { dropAgentSidebarPreferences, migrateAgentSidebarPreferences } from './a
 import { dropQueuedLaunchPicksForProfile, migrateQueuedLaunchPicksForProfile } from './composer-queued-pick'
 import { dropStatusDrawersForProfile, migrateStatusDrawersForProfile } from './composer-status-drawer'
 import { registryConnectionKind } from './connection-registry-state'
+import { modeLayout } from './interface-mode'
 import { dropDesktopMetricsForProfile, migrateDesktopMetricsForProfile, recordDislike } from './desktop-metrics'
 import { clearDurableStatusState } from './durable-status-holds'
 import { dialedGatewayModeFor } from './gateway'
@@ -1154,6 +1156,9 @@ export interface SessionTile {
   ownerRoute?: SessionOwnerRoute
   /** Stable title for hidden relationship chats absent from the Sessions list. */
   workspaceTabTitle?: string
+  /** The layout scope (interface mode × shell) whose canvas holds this tab's pane. A tile only
+   *  shows on the canvas that owns its pane — see {@link tileArrangement}. */
+  arrangement?: string
 }
 
 export interface SessionTileWorkspaceScope {
@@ -1259,6 +1264,21 @@ let tileConnectionId = tileConnectionScopeId($connection.get())
 const tileScopeKey = () => backendScopeKey(tileConnectionId, profileKey())
 let visibleTileScope = tileScopeKey()
 
+// A tile's PANE lives in the layout tree, and the tree is stored per interface
+// mode × shell (lib/layout-persistence.ts). A tab minted on one canvas has no
+// pane on the other, so the visible set carries only this canvas's tabs. Left
+// unscoped, the other shell's Bot tab counts as "already open": `existing`
+// suppresses portalMainCopyIsOpen's dedupe (the chat then renders beside main
+// on Portal's one canvas) and focusOpenSession fronts the stray tile instead of
+// main on a sidebar click.
+const tileArrangement = () => layoutScopeId(modeLayout.scope)
+let visibleArrangement = tileArrangement()
+
+/** Tabs of THIS canvas. A tab stored without an arrangement predates the split (or was just
+ *  minted in memory) and belongs to whichever canvas is showing it. */
+const tilesOnThisCanvas = (bucket: StoredTile[] | undefined): StoredTile[] =>
+  (bucket ?? []).filter(tile => tile.arrangement === undefined || tile.arrangement === tileArrangement())
+
 // Runtime ids are process-scoped — never trust a persisted one, so the live
 // atom hydrates from the stored (runtime-less) tiles for the active profile.
 // A secondary window (single-chat pop-out) shows ONLY its routed session — no
@@ -1294,7 +1314,10 @@ export function setZoneParkedTiles(zoneKey: string, storedSessionIds: readonly s
 export const $sessionTiles = atom<SessionTile[]>(
   isSecondaryWindow() || isBrowserWindow()
     ? []
-    : [...(tilesByProfile[visibleTileScope] ?? []), ...(tilesByProfile[BOTS_TILE_BUCKET] ?? [])]
+    : [
+        ...tilesOnThisCanvas(tilesByProfile[visibleTileScope]),
+        ...tilesOnThisCanvas(tilesByProfile[BOTS_TILE_BUCKET])
+      ]
 )
 
 function persistTiles() {
@@ -1308,18 +1331,28 @@ function persistTiles() {
 }
 
 export function saveTiles(tiles: SessionTile[]) {
-  const stored = tiles.map(toStoredTile)
+  const arrangement = tileArrangement()
+  const stored = tiles.map(tile => ({ ...toStoredTile(tile), arrangement }))
   const sessionTiles = stored.filter(tile => tile.workspaceMode !== 'bots')
   const botTiles = stored.filter(tile => tile.workspaceMode === 'bots')
 
-  if (sessionTiles.length > 0) {
-    tilesByProfile[visibleTileScope] = sessionTiles
+  // One bucket per profile (and one shared Bot bucket), so it also holds the
+  // OTHER canvas's tabs: rewrite only this canvas's share, or switching shells
+  // would delete the tabs the other one is holding.
+  const kept = (bucket: StoredTile[] | undefined) =>
+    (bucket ?? []).filter(tile => tile.arrangement !== undefined && tile.arrangement !== arrangement)
+
+  const nextSession = [...kept(tilesByProfile[visibleTileScope]), ...sessionTiles]
+  const nextBots = [...kept(tilesByProfile[BOTS_TILE_BUCKET]), ...botTiles]
+
+  if (nextSession.length > 0) {
+    tilesByProfile[visibleTileScope] = nextSession
   } else {
     delete tilesByProfile[visibleTileScope]
   }
 
-  if (botTiles.length > 0) {
-    tilesByProfile[BOTS_TILE_BUCKET] = botTiles
+  if (nextBots.length > 0) {
+    tilesByProfile[BOTS_TILE_BUCKET] = nextBots
   } else {
     delete tilesByProfile[BOTS_TILE_BUCKET]
   }
@@ -1340,19 +1373,25 @@ function saveTileBucket(bucket: string, tiles: SessionTile[]) {
   persistTiles()
 }
 
-// Profile or connection switch: surface only this backend's stored tiles.
-// Null connection is a reconnect blip, not a switch; keep the last scope.
-// A secondary window never carries tiles, so it stays out entirely.
+// Profile, connection, mode or shell switch: surface only the stored tiles of
+// this backend AND this canvas. Null connection is a reconnect blip, not a
+// switch; keep the last scope. A secondary window never carries tiles, so it
+// stays out entirely.
 if (!isSecondaryWindow() && !isBrowserWindow()) {
   const restoreVisibleTiles = () => {
     const nextScope = tileScopeKey()
+    const nextArrangement = tileArrangement()
 
-    if (nextScope === visibleTileScope) {
+    if (nextScope === visibleTileScope && nextArrangement === visibleArrangement) {
       return
     }
 
     visibleTileScope = nextScope
-    $sessionTiles.set([...(tilesByProfile[nextScope] ?? []), ...(tilesByProfile[BOTS_TILE_BUCKET] ?? [])])
+    visibleArrangement = nextArrangement
+    $sessionTiles.set([
+      ...tilesOnThisCanvas(tilesByProfile[nextScope]),
+      ...tilesOnThisCanvas(tilesByProfile[BOTS_TILE_BUCKET])
+    ])
   }
 
   $activeGatewayProfile.subscribe(restoreVisibleTiles)
@@ -1364,6 +1403,9 @@ if (!isSecondaryWindow() && !isBrowserWindow()) {
     tileConnectionId = tileConnectionScopeId(connection)
     restoreVisibleTiles()
   })
+  // Mode or shell switch swaps the arrangement under the same profile, so the
+  // canvas that comes back gets ITS tabs back (and stops seeing the other's).
+  modeLayout.onRestore(restoreVisibleTiles)
 }
 
 export function patchSessionTile(storedSessionId: string, patch: Partial<SessionTile>) {

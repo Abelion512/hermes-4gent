@@ -43,7 +43,11 @@ const SCOPE_SUFFIX: Record<LayoutShell, Record<InterfaceMode, string>> = {
   portal: { advanced: '.portal', simple: '.portal.simple' }
 }
 
-const scopeId = (scope: LayoutScope) => SCOPE_SUFFIX[scope.shell][scope.mode]
+/** The suffix a scope appends to every stored layout key. Also the identity of the canvas its
+ *  session tiles belong to (store/session-states.ts): a tile's pane lives in this scope's tree. */
+export const layoutScopeId = (scope: LayoutScope) => SCOPE_SUFFIX[scope.shell][scope.mode]
+
+const scopeId = layoutScopeId
 
 // Only classic Simple has a pre-scope legacy record to fall back to (see migrateLayoutScopes).
 const hasLegacyFallback = (scope: LayoutScope) => scope.shell === 'classic' && scope.mode === 'simple'
