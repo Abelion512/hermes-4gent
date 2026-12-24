@@ -39,6 +39,11 @@ on:
         type: boolean
         default: false
   pull_request:
+    # ready_for_review is not one of the default activity types. Without it a
+    # draft PR's gate (which tolerates the test lanes skipping on a draft) would
+    # stay green after the PR left draft, and the required verdict would come
+    # from a run that was never asked to run the tests.
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 
@@ -463,11 +468,17 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           RELEASE: ${{ inputs.release }}
           EVENT_NAME: ${{ github.event_name }}
+          # Draft PRs skip the test lanes on purpose (their `if:` asks for a
+          # non-draft PR), so the gate must not read that skip as a failure.
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
           GH_TOKEN: ${{ github.token }}
         run: |
           args=()
           if [ "$RELEASE" = true ]; then args+=(--release);
-          elif [ "$EVENT_NAME" = pull_request ]; then args+=(--allow-superseded); fi
+          elif [ "$EVENT_NAME" = pull_request ]; then
+            args+=(--allow-superseded)
+            if [ "$PR_DRAFT" = true ]; then args+=(--draft); fi
+          fi
           printf '%s' "$NEEDS" | python3 scripts/ci/required_results.py "${args[@]}"
 
       # ───────────────────────────────────────────────────────────────────

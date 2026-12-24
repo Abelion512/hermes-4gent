@@ -22,6 +22,19 @@ whatever it does not notice, nothing else will.
 * A job whose lanes are all off may skip: that is the path filter working,
   not a hole. In release mode a skip additionally fails unless the job is in
   :data:`EXCLUDED_JOBS` (the deferred Desktop E2E).
+* A **draft** pull request may skip any lane job, whatever ``detect`` said:
+  the test lanes carry ``github.event.pull_request.draft == false`` in their
+  ``if:`` on purpose, so on a draft they skip while ``detect`` still reports
+  the lane true. Reading that deliberate skip as a failure turned every draft
+  PR red for a pipeline that had not been asked to run yet, and a false red
+  that common is how a real one stops being visible. Draft is a pre-merge
+  state: the required verdict comes from the run that ``ready_for_review``
+  (or a later push) starts, which is why ``ci.yaml`` listens for that event.
+  ``ALWAYS_JOBS`` still fail on a skip in draft mode, and so does a job whose
+  result is failure, cancelled or timed_out: only a skip is tolerated, and
+  only on a draft. A job that never reported at all still fails: a declared
+  ``needs`` entry always reports something, so an absence there is a broken
+  pipeline rather than a draft.
 
 The PR-only checks are steps of ``repo-guards``, a job that runs on every
 event, so none of them reaches the gate as a skip. The OSV scan runs weekly
@@ -90,13 +103,21 @@ ALWAYS_JOBS: tuple[str, ...] = ("detect", "repo-guards")
 # Lanes the gate reads only through repo-guards' step gates. The job runs on
 # every event, but a lane that never reached it skips that check silently, so
 # the classification must name them too.
-REPO_GUARD_LANES: tuple[str, ...] = ("scan", "deps", "npm_lock", "uv_lock", "docker_meta")
+REPO_GUARD_LANES: tuple[str, ...] = (
+    "scan",
+    "deps",
+    "npm_lock",
+    "uv_lock",
+    "docker_meta",
+)
 
 # Every lane the gate reads. ``detect`` must report each one as true/false;
 # anything else is a classification that never ran.
-CONSUMED_LANES: tuple[str, ...] = tuple(sorted(
-    {lane for lanes in LANE_JOBS.values() for lane in lanes} | set(REPO_GUARD_LANES)
-))
+CONSUMED_LANES: tuple[str, ...] = tuple(
+    sorted(
+        {lane for lanes in LANE_JOBS.values() for lane in lanes} | set(REPO_GUARD_LANES)
+    )
+)
 
 
 def _lane_value(value: Any) -> bool | None:
@@ -111,6 +132,7 @@ def _lane_value(value: Any) -> bool | None:
 def evaluate_gate(
     needs: dict[str, dict[str, Any]] | None,
     release: bool = False,
+    draft: bool = False,
 ) -> dict[str, Any]:
     """Verdict for a ``needs`` context; see the module docstring.
 
@@ -123,8 +145,12 @@ def evaluate_gate(
     lane_errors: list[str] = []
     entries = needs or {}
     if not entries:
-        return {"ok": False, "failed": ["<no-needs>"], "allowed_skips": [],
-                "lane_errors": []}
+        return {
+            "ok": False,
+            "failed": ["<no-needs>"],
+            "allowed_skips": [],
+            "lane_errors": [],
+        }
 
     lanes = (entries.get("detect") or {}).get("outputs") or {}
     if not lanes:
@@ -150,8 +176,11 @@ def evaluate_gate(
             # A job no lane selected never starts, so it can never report: the
             # path filter working is not a hole. Once a lane selects it, an
             # absent result is a pipeline that never ran the job it promised.
-            if (job in LANE_JOBS and not selected.get(job, False)
-                    and (not release or job in EXCLUDED_JOBS)):
+            if (
+                job in LANE_JOBS
+                and not selected.get(job, False)
+                and (not release or job in EXCLUDED_JOBS)
+            ):
                 allowed_skips.append(job)
                 continue
             failed.append(job)
@@ -162,7 +191,7 @@ def evaluate_gate(
         if (
             result == "skipped"
             and job not in ALWAYS_JOBS
-            and not selected.get(job, False)
+            and (draft or not selected.get(job, False))
             and (not release or job in EXCLUDED_JOBS)
         ):
             allowed_skips.append(job)
@@ -193,19 +222,26 @@ def evaluate_gate(
 _LIVE_STATUSES = frozenset({"queued", "in_progress", "waiting", "pending", "requested"})
 
 
-def only_cancellations(needs: dict[str, dict[str, Any]] | None, verdict: dict[str, Any]) -> bool:
+def only_cancellations(
+    needs: dict[str, dict[str, Any]] | None, verdict: dict[str, Any]
+) -> bool:
     """True when the gate failed solely because jobs were ``cancelled``."""
     failed = verdict["failed"]
     entries = needs or {}
     return bool(failed) and all(
-        name in entries and (entries[name] or {}).get("result") == "cancelled" for name in failed
+        name in entries and (entries[name] or {}).get("result") == "cancelled"
+        for name in failed
     )
 
 
 def _entry_order(run: dict[str, Any]) -> tuple[str, int] | None:
     """When the run's current attempt entered the concurrency group (ties: higher id)."""
     started, run_id = run.get("run_started_at"), run.get("id")
-    return (started, run_id) if isinstance(started, str) and isinstance(run_id, int) else None
+    return (
+        (started, run_id)
+        if isinstance(started, str) and isinstance(run_id, int)
+        else None
+    )
 
 
 def _head_identity(run: dict[str, Any]) -> tuple[str, int] | None:
@@ -217,7 +253,11 @@ def _head_identity(run: dict[str, Any]) -> tuple[str, int] | None:
     """
     branch, repo = run.get("head_branch"), run.get("head_repository")
     repo_id = repo.get("id") if isinstance(repo, dict) else None
-    return (branch, repo_id) if isinstance(branch, str) and isinstance(repo_id, int) else None
+    return (
+        (branch, repo_id)
+        if isinstance(branch, str) and isinstance(repo_id, int)
+        else None
+    )
 
 
 def find_superseding_run(own: dict[str, Any], runs: list[dict[str, Any]]) -> int | None:
@@ -236,7 +276,9 @@ def find_superseding_run(own: dict[str, Any], runs: list[dict[str, Any]]) -> int
         order = _entry_order(run)
         if order is None or order <= own_order:
             continue
-        if any(run.get(key) != own.get(key) for key in ("workflow_id", "head_sha", "event")):
+        if any(
+            run.get(key) != own.get(key) for key in ("workflow_id", "head_sha", "event")
+        ):
             continue
         if _head_identity(run) != own_head:
             continue
@@ -274,15 +316,20 @@ def superseding_run_id(fetch: Callable[[str], Any] = _github_get) -> int | None:
     # attempt 1 only waited for a maintainer to approve a fork run.
     if own["run_attempt"] != 1 and not (
         own["run_attempt"] == 2
-        and fetch(f"repos/{repo}/actions/runs/{own['id']}/attempts/1")["conclusion"] == "action_required"
+        and fetch(f"repos/{repo}/actions/runs/{own['id']}/attempts/1")["conclusion"]
+        == "action_required"
     ):
         return None
     base = f"repos/{repo}/actions/workflows/{int(own['workflow_id'])}/runs"
     for page in range(1, _MAX_RUN_PAGES + 1):
-        query = urllib.parse.urlencode({
-            "head_sha": own["head_sha"], "event": own["event"],
-            "per_page": _RUNS_PER_PAGE, "page": page,
-        })
+        query = urllib.parse.urlencode(
+            {
+                "head_sha": own["head_sha"],
+                "event": own["event"],
+                "per_page": _RUNS_PER_PAGE,
+                "page": page,
+            }
+        )
         runs = fetch(f"{base}?{query}").get("workflow_runs") or []
         found = find_superseding_run(own, runs)
         if found is not None:
@@ -294,14 +341,19 @@ def superseding_run_id(fetch: Callable[[str], Any] = _github_get) -> int | None:
 
 def compact_results(needs: dict[str, dict[str, Any]] | None) -> dict[str, str]:
     """{job_name: result} for every entry, for the PR comment assembler."""
-    return {name: (info or {}).get("result", "") for name, info in (needs or {}).items()}
+    return {
+        name: (info or {}).get("result", "") for name, info in (needs or {}).items()
+    }
 
 
-def render_report(needs: dict[str, dict[str, Any]] | None, verdict: dict[str, Any]) -> list[str]:
+def render_report(
+    needs: dict[str, dict[str, Any]] | None, verdict: dict[str, Any]
+) -> list[str]:
     """Per-job lines plus ::error:: annotations for the failed set."""
     lines: list[str] = []
-    for name in sorted(needs or {}):
-        result = (needs[name] or {}).get("result", "unknown")
+    entries = needs or {}
+    for name in sorted(entries):
+        result = (entries[name] or {}).get("result", "unknown")
         icon = {"success": "✅", "skipped": "⏭️"}.get(result, "❌")
         lines.append(f"{icon} {name}: {result}")
     for error in verdict.get("lane_errors") or ():
@@ -312,12 +364,19 @@ def render_report(needs: dict[str, dict[str, Any]] | None, verdict: dict[str, An
     return lines
 
 
-def main(argv: list[str] | None = None, fetch: Callable[[str], Any] = _github_get) -> int:
+def main(
+    argv: list[str] | None = None, fetch: Callable[[str], Any] = _github_get
+) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
         "--release",
         action="store_true",
         help="Strict mode: a skipped excluded job is the only tolerated skip.",
+    )
+    parser.add_argument(
+        "--draft",
+        action="store_true",
+        help="Pull request is a draft: a skipped lane job is tolerated, a failed one is not.",
     )
     parser.add_argument(
         "--allow-superseded",
@@ -327,9 +386,11 @@ def main(argv: list[str] | None = None, fetch: Callable[[str], Any] = _github_ge
     args = parser.parse_args(argv)
     if args.release and args.allow_superseded:
         parser.error("--allow-superseded never applies to release runs")
+    if args.release and args.draft:
+        parser.error("--draft never applies to release runs")
 
     needs = json.load(sys.stdin)
-    verdict = evaluate_gate(needs, release=args.release)
+    verdict = evaluate_gate(needs, release=args.release, draft=args.draft)
     compact = compact_results(needs)
 
     output_file = os.environ.get("GITHUB_OUTPUT")
@@ -342,17 +403,32 @@ def main(argv: list[str] | None = None, fetch: Callable[[str], Any] = _github_ge
     if args.allow_superseded and only_cancellations(needs, verdict):
         try:
             duplicate = superseding_run_id(fetch)
-        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:  # fail closed
+        except (
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+            AttributeError,
+        ) as exc:  # fail closed
             print(f"Superseding-run lookup failed, keeping the failure: {exc}")
     for line in render_report(needs, verdict):
         if duplicate is None or not line.startswith("::error::"):
             print(line)
     if duplicate is not None:
-        print(f"::notice::Cancelled duplicate run: run {duplicate} on the same head SHA "
-              "carries the required verdict")
+        print(
+            f"::notice::Cancelled duplicate run: run {duplicate} on the same head SHA "
+            "carries the required verdict"
+        )
         return 0
     if verdict["ok"]:
-        print("All checks passed" if args.release else "All checks passed (or were skipped)")
+        if args.release:
+            print("All checks passed")
+        elif args.draft:
+            print(
+                "All checks passed (draft pull request: unrun lanes were skipped on purpose)"
+            )
+        else:
+            print("All checks passed (or were skipped)")
     return 0 if verdict["ok"] else 1
 
 

@@ -471,7 +471,7 @@ def test_release_rejects_allow_superseded(monkeypatch, capsys):
 def _ci_jobs():
     yaml = pytest.importorskip("hermes_yaml")
     root = SCRIPT.parents[2]
-    return yaml.safe_load((root / ".github/workflows/ci.yaml").read_text(encoding="utf-8"))["jobs"]
+    return yaml.safe_load((root / ".github/workflows/ci.yaml").read_text(encoding="utf-8-sig"))["jobs"]
 
 
 def test_every_job_the_gate_waits_for_has_a_lane_map():
@@ -498,7 +498,7 @@ def test_gate_scripts_run_from_the_gate_jobs_sparse_checkout(tmp_path):
     required check red on every PR, and the report steps' failure would pass silently."""
     yaml = pytest.importorskip("hermes_yaml")
     root = SCRIPT.parents[2]
-    gate = yaml.safe_load((root / ".github/workflows/ci.yaml").read_text(encoding="utf-8"))["jobs"]["all-checks-pass"]
+    gate = yaml.safe_load((root / ".github/workflows/ci.yaml").read_text(encoding="utf-8-sig"))["jobs"]["all-checks-pass"]
     sparse = next(s["with"]["sparse-checkout"] for s in gate["steps"] if "sparse-checkout" in s.get("with", {}))
     for rel in sparse.split():
         (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -517,3 +517,92 @@ def test_gate_scripts_run_from_the_gate_jobs_sparse_checkout(tmp_path):
     report = subprocess.run([sys.executable, "-I", "-S", "scripts/ci/timings_report.py", "--help"], cwd=tmp_path, env=env,
                             capture_output=True, text=True, timeout=60, check=False)
     assert report.returncode == 0, report.stderr
+
+
+# ── draft pull requests: the test lanes skip on purpose ─────────────────────
+# #591's gate failed with "2 job(s) failed: tests, tests-os" while both jobs
+# were `skipped`: the lanes carry `draft == false` in their `if:` while
+# `detect` reported the python lane true, so the gate read a deliberate skip as
+# a hole. Only a skip is tolerated on a draft; everything else still fails.
+
+
+@pytest.mark.parametrize("job", sorted(LANE_JOBS))
+def test_a_draft_may_skip_a_selected_lane(job):
+    lane = LANE_JOBS[job][0]
+    needs = green_needs(detect=lanes(**{lane: True}))
+    needs[job] = {"result": "skipped"}
+    verdict = evaluate_gate(needs, draft=True)
+    assert verdict == {"ok": True, "failed": [], "allowed_skips": [job], "lane_errors": []}
+
+
+@pytest.mark.parametrize("job", sorted(LANE_JOBS))
+@pytest.mark.parametrize("result", ["failure", "cancelled", "timed_out", "action_required"])
+def test_a_draft_does_not_tolerate_a_real_failure(job, result):
+    needs = green_needs(detect=lanes(**{LANE_JOBS[job][0]: True}))
+    needs[job] = {"result": result}
+    verdict = evaluate_gate(needs, draft=True)
+    assert verdict["ok"] is False
+    assert verdict["failed"] == [job]
+
+
+@pytest.mark.parametrize("job", sorted(ALWAYS_JOBS))
+def test_a_draft_does_not_tolerate_an_always_job_skip(job):
+    """detect and repo-guards run on every event; a skip there is a broken pipeline."""
+    needs = green_needs(**{job: {"result": "skipped"}})
+    verdict = evaluate_gate(needs, draft=True)
+    assert verdict["ok"] is False
+    assert verdict["failed"] == [job]
+
+
+def test_release_mode_ignores_draft():
+    needs = green_needs(detect=lanes(python=True))
+    needs["tests"] = {"result": "skipped"}
+    assert evaluate_gate(needs, draft=True)["ok"] is True
+    assert evaluate_gate(needs, release=True, draft=True)["ok"] is False
+
+
+def test_a_draft_still_fails_on_an_empty_classification():
+    verdict = evaluate_gate(green_needs(detect={"result": "success", "outputs": {}}), draft=True)
+    assert verdict["ok"] is False
+    assert verdict["lane_errors"]
+
+
+def test_a_draft_still_fails_a_lane_that_never_reported():
+    needs = green_needs(detect=lanes(python=True))
+    del needs["tests"]
+    verdict = evaluate_gate(needs, draft=True)
+    assert verdict["ok"] is False
+    assert verdict["failed"] == ["tests"]
+
+
+def _run_cli(argv, needs):
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), *argv],
+        input=json.dumps(needs), capture_output=True, text=True, timeout=30,
+        env={**os.environ, "GITHUB_OUTPUT": os.devnull}, check=False,
+    )
+
+
+def test_cli_draft_tolerates_a_selected_skip():
+    needs = green_needs(detect=lanes(python=True))
+    needs["tests"] = {"result": "skipped"}
+    needs["tests-os"] = {"result": "skipped"}
+    child = _run_cli(["--draft"], needs)
+    assert child.returncode == 0, child.stderr
+    assert "draft pull request" in child.stdout
+    assert "job(s) failed" not in child.stdout
+
+
+def test_cli_draft_still_fails_a_real_failure():
+    needs = green_needs(detect=lanes(python=True))
+    needs["tests"] = {"result": "failure"}
+    child = _run_cli(["--draft"], needs)
+    assert child.returncode == 1, child.stdout
+    assert "::error::1 job(s) failed: tests" in child.stdout
+
+
+@pytest.mark.parametrize("argv", [["--release", "--draft"], ["--release", "--allow-superseded"]])
+def test_cli_rejects_conflicting_modes(argv):
+    child = _run_cli(argv, green_needs())
+    assert child.returncode == 2
+    assert "never applies to release runs" in child.stderr
