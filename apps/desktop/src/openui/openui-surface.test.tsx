@@ -4,19 +4,17 @@ import { readFileSync } from 'node:fs'
 import { cleanup, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { createPluginContext } from '@/contrib/plugin'
 import { registry } from '@/contrib/registry'
 import { TRANSCRIPT_DIRECTIVE_AREA, type TranscriptDirectiveContribution } from '@/lib/transcript-directives'
 
-import plugin from '../plugins/aero/plugin'
-
-import { OPENUI_FLAG_KEY, openuiEnabled } from './openui-surface'
+import { openUiNativeContributions } from './openui-native'
+import { OPENUI_DOOR_PARAM, openuiEnabled } from './openui-surface'
 
 /**
- * The switch is the whole contract: on (the default) means the directive is
- * registered and OpenUI draws the card; off means neither. The OpenUI packages
- * are stubbed here so these tests run without them installed and can count
- * whether anything reached for them.
+ * The hidden door is the whole contract: open (the default) means the directive
+ * is registered and OpenUI draws the card; `?openui=0` means neither. The
+ * OpenUI packages are stubbed here so these tests run without them installed
+ * and can count whether anything reached for them.
  */
 const loaded = vi.hoisted(() => ({ renderer: 0, library: 0 }))
 
@@ -42,42 +40,59 @@ afterEach(() => {
   cleanup()
 })
 
+/** The address bar is the door; `null` closes nothing. */
+const setDoor = (value: null | string) => {
+  window.history.replaceState({}, '', value === null ? '/' : `/?${OPENUI_DOOR_PARAM}=${value}`)
+}
+
 beforeEach(() => {
-  localStorage.clear()
+  setDoor(null)
 })
 
-const mount = () => plugin.register(createPluginContext('aero', dispose => disposers.push(dispose)))
+afterEach(() => {
+  setDoor(null)
+})
+
+const mount = () => {
+  const dispose = registry.registerMany(openUiNativeContributions)
+
+  disposers.push(dispose)
+}
 
 const directives = (): TranscriptDirectiveContribution[] =>
   registry.getArea(TRANSCRIPT_DIRECTIVE_AREA).map(c => c.data as TranscriptDirectiveContribution)
 
 const directive = (name: string) => directives().find(candidate => candidate.name === name)
 
-describe('openui switch', () => {
+describe('the openui door', () => {
   it('is on by default, so the path renders in the product', () => {
     expect(openuiEnabled()).toBe(true)
   })
 
-  it('reads the switch key, and an explicit off wins', () => {
-    localStorage.setItem(OPENUI_FLAG_KEY, '0')
+  it('reads the address bar, and an explicit off wins', () => {
+    setDoor('0')
     expect(openuiEnabled()).toBe(false)
 
-    localStorage.setItem(OPENUI_FLAG_KEY, '1')
+    setDoor('false')
+    expect(openuiEnabled()).toBe(false)
+
+    setDoor('1')
     expect(openuiEnabled()).toBe(true)
   })
 })
 
 describe('the openui directive', () => {
-  it('is not registered when the switch is off', () => {
-    localStorage.setItem(OPENUI_FLAG_KEY, '0')
+  it('is not registered while the door is closed', () => {
+    setDoor('0')
     mount()
 
     expect(directive('openui')).toBeUndefined()
-    expect(directives().map(candidate => candidate.name)).toContain('ui')
+    // Every OpenUI name is the core's now, so the closed door takes all of them.
+    expect(directives().map(candidate => candidate.name)).toEqual([])
   })
 
-  it('never reaches for the renderer when the switch is off', () => {
-    localStorage.setItem(OPENUI_FLAG_KEY, '0')
+  it('never reaches for the renderer while the door is closed', () => {
+    setDoor('0')
     const before = loaded.renderer
 
     mount()
@@ -112,7 +127,7 @@ describe('the openui directive', () => {
   })
 
   it('shows the words as prose when the data is not a choice', () => {
-    localStorage.setItem(OPENUI_FLAG_KEY, '1')
+    setDoor(null)
     mount()
 
     const renderDirective = directive('openui')?.render
@@ -121,11 +136,11 @@ describe('the openui directive', () => {
     )
 
     expect(container.textContent).toBe('Pilih')
-    expect(container.querySelector('[data-aero-fallback="openui"]')).not.toBeNull()
+    expect(container.querySelector('[data-openui-fallback="openui"]')).not.toBeNull()
   })
 
   it('draws nothing while the answer is still streaming', () => {
-    localStorage.setItem(OPENUI_FLAG_KEY, '1')
+    setDoor(null)
     mount()
 
     const renderDirective = directive('openui')?.render

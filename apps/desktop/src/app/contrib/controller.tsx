@@ -63,6 +63,7 @@ import {
 } from '@/lib/icons'
 import { type KeybindContribution, KEYBINDS_AREA } from '@/lib/keybinds/actions'
 import { TRANSCRIPT_DIRECTIVE_AREA, type TranscriptDirectiveContribution } from '@/lib/transcript-directives'
+import { openUiNativeContributions } from '@/openui/openui-native'
 import { setYoloEnabled } from '@/lib/yolo-session'
 import { $connectionsRegistry } from '@/store/connection-registry-state'
 import { watchDeadSessionPrune } from '@/store/dead-session-prune'
@@ -405,6 +406,9 @@ registry.registerMany([
       run: () => void discoverRuntimePlugins()
     } satisfies PaletteContribution
   },
+  // OpenUI is native: the core claims `::ui`, `::openui` and `::intelligentui`
+  // itself, so a page with no plugin installed still draws OpenUI cards.
+  ...openUiNativeContributions,
   // The core `::preview{file="…"}` transcript directive — the model (or a
   // skill) renders a workspace HTML file LIVE inside its own message
   // (sandboxed srcdoc iframe; falls back to the classic preview card for
