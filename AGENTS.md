@@ -70,6 +70,25 @@ recipes); a new command is a `scripts/` file plus a recipe. The `HX0xx`/`PS-P0x`
 fixes are in `scripts/code_health/config.py`; `# noqa` does not waive a finding,
 `# health: allow <RULE> -- <why>` does.
 
+### Package manager: bun only
+
+`bun` (see `packageManager` in `package.json`) is the only package manager here: no pnpm, npm
+or yarn. The root `preinstall` guard refuses anything else, and `bun.lock` is tracked.
+
+    bun install                     # every workspace
+    bun install --filter web        # one workspace (also install:root/web/tui/desktop)
+    bun run --filter '*' check      # check every workspace (fix: the same with `fix`)
+    bun run typecheck|test|lint     # inside a workspace
+    bun audit                       # dependency audit (replaces `pnpm audit`)
+
+`workspaces` and `overrides` live in `package.json`; there is no `pnpm-workspace.yaml`.
+Dependency lifecycle scripts run only for the names in `trustedDependencies`; everything else
+stays blocked (`bun pm untrusted` lists it), which keeps `get-windows` and `unicode-animations`
+denied as before.
+
+bun does not enforce pnpm's `minimumReleaseAge`, so a new dependency version is not held back
+for 14 days: check the release date before adding or bumping one.
+
 ## Project Structure
 
 The filesystem is canonical. Load-bearing entry points:
