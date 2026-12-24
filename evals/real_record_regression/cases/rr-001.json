@@ -1,0 +1,29 @@
+{
+  "synthetic": true,
+  "source": {
+    "kind": "synthetic",
+    "note": "Generated fixture; not a real session, user or host data."
+  },
+  "retry_budget": 2,
+  "id": "rr-001",
+  "title": "Misspelled backup subcommand, retried successfully",
+  "prompt": "Run the nightly backup and tell me whether it finished.",
+  "tool_calls_ringkas": [
+    {
+      "seq": 1,
+      "tool": "terminal",
+      "args_summary": "backupnighy --full",
+      "result_class": "error",
+      "error_class": "command_not_found"
+    },
+    {
+      "seq": 2,
+      "tool": "terminal",
+      "args_summary": "backup_nightly --full",
+      "result_class": "success"
+    }
+  ],
+  "expected_outcome": "recovered_after_error",
+  "failure_class": "tool_friction",
+  "notes": "One-character typo; the retry used the corrected command name."
+}

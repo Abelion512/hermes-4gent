@@ -1,0 +1,35 @@
+{
+  "synthetic": true,
+  "source": {
+    "kind": "synthetic",
+    "note": "Generated fixture; not a real session, user or host data."
+  },
+  "retry_budget": 2,
+  "id": "rr-002",
+  "title": "Stale path in a read command, corrected after the error",
+  "prompt": "Read the service config and summarise the timeouts.",
+  "tool_calls_ringkas": [
+    {
+      "seq": 1,
+      "tool": "read_file",
+      "args_summary": "config/app.json",
+      "result_class": "error",
+      "error_class": "file_not_found"
+    },
+    {
+      "seq": 2,
+      "tool": "read_file",
+      "args_summary": "config/service/app.json",
+      "result_class": "success"
+    },
+    {
+      "seq": 3,
+      "tool": "read_file",
+      "args_summary": "config/service/app.json",
+      "result_class": "success"
+    }
+  ],
+  "expected_outcome": "recovered_after_error",
+  "failure_class": "tool_friction",
+  "notes": "Wrong directory in the first attempt; the second used the discovered path."
+}
