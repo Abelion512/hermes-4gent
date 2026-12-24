@@ -36,9 +36,7 @@ import {
   markAllSessionsRead,
   setSessionOwnerHint
 } from '@/store/session'
-import { $sessionTiles } from '@/store/session-states'
 import { $unreadFinishedMarkers, markSessionUnreadFinished } from '@/store/session-unread'
-import { setPortalPreferred } from '@/store/shell-variant'
 
 import { BotRow, GroupRow } from './bot-row'
 import { $openBotChat } from './bot-state'
