@@ -14,14 +14,13 @@ from tests.waiting import async_wait_until
 import time
 
 # How long one paced frame may wait for the healthy observer's ack. That ack is a
-# localhost round trip that normally lands in milliseconds, so 15 s of slack held
-# while the suite ran inside its budget. It stopped holding on a 4-vCPU runner
-# running 5.7x over it (shard 4/6, run 51578621609: 36m54s against a 6m30s
-# budget, other files in the same shard at 78.8 s and 40.5 s), where the ack
-# queue raised Empty, the handler died mid-stream and the probe read that as a
-# truncated response. The bound stays: a healthy observer that stops acking must
-# still fail the probe, it just fails on a message that names the chunk.
-ACK_TIMEOUT_S = 60.0
+# localhost round trip that normally lands in milliseconds, so 15 s is already
+# four orders of slack - but only on a machine that is not also running five
+# other test files. This probe carries several budgets of that shape (this one,
+# the 15 s RPC deadline in Observer.rpc, and the waits below), which is why the
+# test is marked `timing`: the shards deselect it and the single-worker timing
+# lane runs it. The message below names the chunk so a miss reads as what it is.
+ACK_TIMEOUT_S = 15.0
 
 
 class ModelPeer(BaseHTTPRequestHandler):
