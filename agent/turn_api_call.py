@@ -290,6 +290,7 @@ def nous_rate_limit_guard(
                 agent._buffer_diagnostic_status(f"⏳ {_nous_msg}")
                 if agent._try_activate_fallback():
                     logger.warning("%sNous rate limit recorded (resets in %s) — switched to fallback", agent.log_prefix, reset)
+                    _retry.rebuilt_restart_reason = FailoverReason.rate_limit.value
                     active_system_prompt = _arm_fallback_restart(
                         agent, api_messages, active_system_prompt, _retry)
                     retry_count = 0
@@ -350,7 +351,13 @@ def nous_rate_limit_guard(
                      if isinstance(getattr(agent, "api_key", None), str) else None},
                     config=_cfg, learned=load_learned_state(), now=_now,
                 )
-                if is_benched(_primary_view, _now):
+                # A rate-limited primary spends its retry budget on itself before the chain
+                # rotates away from it: the bench is recorded by the 429 that just arrived, and
+                # rotating on that first 429 abandoned a provider that only needed the wait (a
+                # short rate limit cost the whole route, and every rotation also counted against
+                # the rebuilt-restart bound). The retry loop's own backoff bounds the waiting, so
+                # a primary that stays limited still rotates the moment its budget is spent.
+                if is_benched(_primary_view, _now) and retry_count >= int(getattr(agent, "_api_max_retries", 0) or 0):
                     _old_provider, _old_model = agent.provider, agent.model
                     _reset_at = (
                         _primary_view.reset_at
@@ -364,6 +371,7 @@ def nous_rate_limit_guard(
                             "%sPrimary %s/%s benched — switched to fallback",
                             getattr(agent, "log_prefix", ""), _old_provider, _old_model,
                         )
+                        _retry.rebuilt_restart_reason = FailoverReason.rate_limit.value
                         active_system_prompt = _arm_fallback_restart(
                             agent, api_messages, active_system_prompt, _retry)
                         retry_count = 0

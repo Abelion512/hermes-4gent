@@ -1014,6 +1014,12 @@ def finalize_turn(
         if failed:
             result["error"] = final_response or str(_turn_exit_reason)
         stamp_failure(result, _exit_failure.reason, _exit_failure.retryable)
+        # The rebuilt-restart bound exits under the provider reason that kept re-activating the
+        # fallback chain; the failed requests it counted on the route are the same number the
+        # provider-failure result stamps, so cron and the dashboard see the real attempts.
+        _bound_attempts = getattr(agent, "_rebuilt_restart_failure_attempts", None)
+        if isinstance(_bound_attempts, int) and not isinstance(_bound_attempts, bool) and _bound_attempts > 0:
+            result["failure_attempts"] = _bound_attempts
     _stamp_unsaved(agent, result, saved)
     # Cleanup failures are surfaced, but the response is returned either way (#8049).
     if _cleanup_errors:

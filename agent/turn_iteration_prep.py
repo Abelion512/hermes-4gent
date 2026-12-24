@@ -16,6 +16,27 @@ from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, Dict, List, Tuple
 
+#: Rebuilt-message restarts one turn may refund. Deliberately NOT ``max_retries``: a retry
+#: budget bounds attempts against one provider, while a rebuilt restart is what ACTIVATES the
+#: next provider in the chain. Sharing the number spent the budget twice and fired the bound
+#: while the chain was still walking toward a healthy provider - a 429, a 429, then a good
+#: answer ended as a failure with no reply. The runaway guard is this bound, not that one;
+#: override it per deployment with ``max_rebuilt_restarts`` in ``config.yaml``.
+MAX_REBUILT_RESTARTS = 8
+
+
+def rebuilt_restart_budget(agent: Any) -> int:
+    """The rebuilt-restart bound for *agent*: ``max_rebuilt_restarts``, else the constant."""
+    raw = getattr(agent, "max_rebuilt_restarts", None)
+    if isinstance(raw, bool) or not isinstance(raw, (int, str)):
+        return MAX_REBUILT_RESTARTS
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return MAX_REBUILT_RESTARTS
+    return value if value > 0 else MAX_REBUILT_RESTARTS
+
+
 from agent.display import KawaiiSpinner
 from agent.interrupt_control import interrupt_issuer, interrupted_during_api_call_reason
 from agent.route_verdicts import route_visit
@@ -582,15 +603,22 @@ def apply_retry_restarts(
 
     if _retry.restart_with_rebuilt_messages:
         restart_count += 1
-        if restart_count > max_retries:
+        _rebuilt_budget = rebuilt_restart_budget(agent)
+        if restart_count > _rebuilt_budget:
             # A stall/failure keeps re-escalating to the fallback chain: stop refunding the
             # iteration budget and re-issuing, or a runaway turn holds the turn lease
             # indefinitely (rebuilt restarts previously had no bound).
-            _turn_exit_reason = "rebuilt_restart_limit_exceeded"
+            _rebuilt_reason = str(getattr(_retry, "rebuilt_restart_reason", "") or "")
+            if _rebuilt_reason:
+                _turn_exit_reason = _rebuilt_reason
+                agent._rebuilt_restart_failure_attempts = int(
+                    getattr(_retry, "failed_on_route", 0) or 0)
+            else:
+                _turn_exit_reason = "rebuilt_restart_limit_exceeded"
             logger.warning(
                 "Rebuilt-message restart limit (%s) exceeded; ending turn instead of "
                 "refunding the iteration budget indefinitely.",
-                max_retries,
+                _rebuilt_budget,
             )
             return _verdict("break")
         # A stall/failure escalated to the fallback chain: re-issue against the

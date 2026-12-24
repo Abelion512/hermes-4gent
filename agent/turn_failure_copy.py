@@ -157,6 +157,10 @@ _EXIT_REASON_FAILURES: tuple[tuple[str, str, bool, bool], ...] = (
     # Advisory: the loop ends these as an incomplete (not failed) turn with an explainer.
     ("redirect_restart_limit_exceeded", "loop_error", True, False),
     ("rebuilt_restart_limit_exceeded", "loop_error", True, False),
+    (FailoverReason.rate_limit.value, FailoverReason.rate_limit.value, True, True),
+    (FailoverReason.overloaded.value, FailoverReason.overloaded.value, True, True),
+    (FailoverReason.server_error.value, FailoverReason.server_error.value, True, True),
+    (FailoverReason.timeout.value, FailoverReason.timeout.value, True, True),
 )
 
 
