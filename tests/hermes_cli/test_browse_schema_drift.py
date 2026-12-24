@@ -430,6 +430,7 @@ def test_stuck_maintenance_holder_gets_busy_retry_not_a_gateway_remedy(tmp_path)
 
 
 @pytest.mark.platforms("linux", "macos")
+@pytest.mark.timing
 def test_gateway_boot_reserve_waits_out_a_browse_reconcile(tmp_path):
     """P3-1: a gateway booting while a browse reconcile holds gateway.lock waits for it (bounded)
     instead of exiting as though another gateway owned the profile. A real owner still refuses."""
@@ -481,6 +482,7 @@ time.sleep(float(sys.argv[2]))
 
 
 @pytest.mark.platforms("linux", "macos")
+@pytest.mark.timing
 def test_gateway_boot_waits_while_the_holder_has_not_published_its_record(tmp_path):
     """R2-1: reserve() takes the flock before it writes the purpose record. A boot that loses the
     flock in that window must retry (bounded), not abort as though a gateway owned the profile."""
@@ -580,6 +582,7 @@ except HTTPException as exc:
 
 @pytest.mark.platforms("linux", "macos")
 @pytest.mark.parametrize("phase", ["ddl"])
+@pytest.mark.timing
 def test_slow_browse_reconcile_gives_up_inside_its_budget_and_boot_waits_it_out(tmp_path, phase):
     """R2-2: the busy timeout bounds lock contention, not SQL execution. A slow DDL must be
     interrupted at the browse budget (rolled back, retryable 503), and gateway boot's wait must

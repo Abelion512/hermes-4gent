@@ -20,6 +20,19 @@ from gateway.run import GatewayRunner
 from tests.waiting import async_wait_until
 from hermes_constants import get_hermes_home
 
+# These tests race a gateway boot against a 5 s deadline: the fake install thread
+# releases itself after ``release.wait(timeout=5)``, so a boot slower than 5 s sets
+# ``installed`` and fails the "boot did not wait for the install" assertion even
+# though the behaviour under test is correct. On the 4 vCPU shard runner that is
+# exactly what happens while 8 test files share the box: CI run 51462317487 shard
+# 1/6 and run 51477509800 shard 6/6 both failed
+# test_boot_serves_other_platforms_while_one_installs_its_dependencies with "boot
+# waited for the dependency install before serving the other platforms". The 5 s
+# deadline is the evidence, so the module runs in the timing lane, one file at a
+# time, instead of the deadline being widened.
+pytestmark = pytest.mark.timing
+
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("install_ok", [True, False])
