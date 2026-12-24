@@ -14,20 +14,23 @@ function json(file, value) {
   writeFileSync(file, JSON.stringify(value))
 }
 
+// bun.lock: the workspace entry records the version the lock resolves for electron.
 function lock(version) {
-  return ["lockfileVersion: '9.0'", '', 'importers:', '', '  apps/desktop:', '    devDependencies:', '      electron:',
-    '        specifier: 42.11.12', `        version: ${version}`, ''].join('\n')
+  return JSON.stringify({
+    lockfileVersion: 1,
+    workspaces: { '': {}, 'apps/desktop': { devDependencies: { electron: version } } },
+  })
 }
 
-// pnpm's isolated layout: the workspace entry links into the virtual store, where
+// bun's hoisted store: the workspace entry links into node_modules/.bun, where
 // Electron's own dependencies are its siblings.
 function fixture() {
   const source = mkdtempSync(join(tmpdir(), 'electron preparation with spaces-'))
   roots.push(source)
-  const slot = join(source, 'node_modules/.pnpm/electron@42.11.12/node_modules')
+  const slot = join(source, 'node_modules/.bun/electron@42.11.12/node_modules')
   const packageRoot = join(slot, 'electron')
   json(join(source, 'apps/desktop/package.json'), { devDependencies: { electron: '42.11.12' } })
-  writeFileSync(join(source, 'pnpm-lock.yaml'), lock('42.11.12(supports-color@10.2.2)'))
+  writeFileSync(join(source, 'bun.lock'), lock('42.11.12'))
   json(join(packageRoot, 'package.json'), { name: 'electron', version: '42.11.12', main: 'index.js', dependencies: { '@electron-internal/extract-zip': '1.0.0' } })
   json(join(slot, '@electron-internal/extract-zip/package.json'), { name: '@electron-internal/extract-zip', version: '1.0.0', main: 'index.js' })
   writeFileSync(join(slot, '@electron-internal/extract-zip/index.js'), 'module.exports = true')
@@ -53,7 +56,7 @@ function fixture() {
   return { source, packageRoot, executable: join(packageRoot, 'dist', binaryName) }
 }
 
-test('explicitly prepares a fresh locked runtime once, inside the virtual store', () => {
+test('explicitly prepares a fresh locked runtime once, inside the hoisted store', () => {
   const { source, packageRoot, executable } = fixture()
   const env = { ...process.env, ELECTRON_SKIP_BINARY_DOWNLOAD: '1', ELECTRON_OVERRIDE_DIST_PATH: 'foreign',
     ELECTRON_INSTALL_PLATFORM: 'foreign', ELECTRON_INSTALL_ARCH: 'foreign' }
@@ -98,9 +101,9 @@ test('propagates installer failure and rejects success without a complete runtim
 
 test('refuses a foreign installed or locked version before running its installer', () => {
   const { source, packageRoot } = fixture()
-  writeFileSync(join(source, 'pnpm-lock.yaml'), lock('41.10.6'))
+  writeFileSync(join(source, 'bun.lock'), lock('41.10.6'))
   expect(() => prepareElectronRuntime({ source })).toThrow(/lock-pinned/)
-  writeFileSync(join(source, 'pnpm-lock.yaml'), lock('42.11.12'))
+  writeFileSync(join(source, 'bun.lock'), lock('42.11.12'))
   json(join(packageRoot, 'package.json'), { version: '41.10.6' })
   expect(() => prepareElectronRuntime({ source })).toThrow(/lock-pinned/)
   expect(existsSync(join(packageRoot, 'installer-calls'))).toBe(false)
