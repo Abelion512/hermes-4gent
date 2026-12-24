@@ -62,11 +62,7 @@ export function connectionAddress(conn: DesktopRegistryConnection): string {
 
   if (conn.url && URL.canParse(conn.url)) {
     const url = new URL(conn.url)
-    let path = url.pathname
-
-    while (path.endsWith('/')) {
-      path = path.slice(0, -1)
-    }
+    const path = url.pathname.replace(/\/+$/, '')
 
     return `${url.host}${path}`
   }

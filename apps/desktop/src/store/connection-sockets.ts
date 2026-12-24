@@ -44,24 +44,18 @@ const RANK: Record<ConnectionSocketState, number> = { closed: 0, connecting: 1, 
 
 function publish(): void {
   // `settled` only ever holds connections with no live socket (a report clears it).
-  const merged = new Map<string, ConnectionSocketState>(
-    [...settled].map(([connectionId, { state }]) => [connectionId, state])
-  )
-
-  for (const { connectionId, state } of live.values()) {
-    const seen = merged.get(connectionId)
-
-    if (!seen || RANK[state] > RANK[seen]) {
-      merged.set(connectionId, state)
-    }
-  }
-
-  // `socketRecord()` is the null-prototype record the atom expects: a connection id such as
-  // `__proto__` or `constructor` must stay an ordinary key, not reach Object.prototype.
   const next = socketRecord()
 
-  for (const [connectionId, state] of merged) {
+  for (const [connectionId, { state }] of settled) {
     next[connectionId] = state
+  }
+
+  for (const { connectionId, state } of live.values()) {
+    const seen = next[connectionId]
+
+    if (!seen || RANK[state] > RANK[seen]) {
+      next[connectionId] = state
+    }
   }
 
   const current = $connectionSockets.get()

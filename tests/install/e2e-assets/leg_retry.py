@@ -79,7 +79,6 @@ _TRANSIENT_FAILURES = Path(__file__).resolve().parents[3] / "scripts" / "build" 
 # bootstrap installer's, the update handoff's). Earlier lines carry routine retry warnings of
 # downloads that went on to succeed.
 _JUDGED_LINES = 600
-_RETRY_ANNOUNCEMENT = re.compile(r"retrying in \d+(?:\.\d+)?s\b", re.IGNORECASE)
 
 
 def _parse(argv: list[str]) -> argparse.Namespace:
@@ -243,15 +242,8 @@ class _Echo(threading.Thread):
         self._end: int | None = None
         self._last = b"\n"
 
-    @staticmethod
-    def _write(data: bytes) -> None:
-        # A text-only stdout (a captured stream with no .buffer) takes decoded text.
-        stdout = sys.stdout
-        sink = getattr(stdout, "buffer", stdout)
-        sink.write(data.decode("utf-8", errors="replace") if sink is stdout else data)
-        sink.flush()
-
     def run(self) -> None:
+        sink = sys.stdout.buffer
         with self._path.open("rb") as source:
             while True:
                 # Sampled before the read: the phase's last write can land between an empty
@@ -259,7 +251,8 @@ class _Echo(threading.Thread):
                 end = self._end if self._done.is_set() else None
                 chunk = source.read(1 << 16 if end is None else max(0, min(1 << 16, end - source.tell())))
                 if chunk:
-                    self._write(chunk)
+                    sink.write(chunk)
+                    sink.flush()
                     self._last = chunk[-1:]
                 elif end is not None:
                     return
@@ -275,7 +268,8 @@ class _Echo(threading.Thread):
         if self.is_alive():
             print("\n::warning title=install/update leg::the phase's output did not finish copying", flush=True)
         elif self._last != b"\n":
-            self._write(b"\n")
+            sys.stdout.buffer.write(b"\n")
+            sys.stdout.buffer.flush()
 
 
 # The exit code of a pass its --pass-timeout stopped, as coreutils timeout(1) reports one.
@@ -343,7 +337,7 @@ def transient_signature(console: Path) -> str | None:
     # read_text's universal newlines would turn each bare \r into a line of its own.
     lines = re.split(r"\r?\n", console.read_bytes().decode("utf-8", errors="replace"))[-_JUDGED_LINES:]
     hits = [line.strip() for line in lines
-            if not _RETRY_ANNOUNCEMENT.search(line) and any(pattern.search(line) for pattern in patterns)]
+            if "retrying" not in line.lower() and any(pattern.search(line) for pattern in patterns)]
     # Signed asset URLs make the line long; the annotation needs only its start.
     return hits[-1][:300] if hits else None
 

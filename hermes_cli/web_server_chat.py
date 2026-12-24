@@ -171,7 +171,6 @@ def _ws_request_is_allowed(ws: WebSocket) -> bool:
 from hermes_cli.web_server_boundary import (
     _GATEWAY_WS_PROTOCOL,
     _GATEWAY_WS_TICKET_PROTOCOL_PREFIX,
-    _gateway_ws_internal_from_subprotocol,
     _gateway_ws_ticket_from_subprotocol,
 )
 
@@ -204,80 +203,6 @@ def _ws_request_view(ws: WebSocket, app) -> Request:
     })
 
 
-def _ws_gated_session_token_verdict(ws: WebSocket, token: str, reject, stamp_identity
-                                    ) -> tuple[Optional[str], str]:
-    """A ``?token=`` session access token on a gated listener: ``(reason, credential)``.
-
-    Verified against the dashboard auth session providers — the SAME ``verify_session`` seam the
-    native bearer REST leg uses (``_verify_access_token``). A token-mode Remote desktop connection
-    bakes its stored session token into the WS URL (buildGatewayWsUrl), so before this leg existed
-    the only credentials gated mode accepted were browser-minted tickets and the WS upgrade 403'd
-    forever. The legacy in-process ``_SESSION_TOKEN`` never reaches this check: the caller falls
-    through to its explicit rejection (leaked-constant safety), and a provider-verified token is
-    accepted on identity merit. On the gateway's Webapp it follows the bearer header's rule
-    (``verify_bearer``): only a token no browser login there can hold works on its own, so a
-    browser login's tokens work only as its cookies, which sign-out ends.
-    """
-    from hermes_cli.dashboard_auth.audit import AuditEvent, audit_log
-    from hermes_cli.dashboard_auth.base import ProviderError
-    from hermes_cli.dashboard_auth.middleware import verify_bearer
-    from hermes_cli.web_server import app
-
-    try:
-        session = verify_bearer(_ws_request_view(ws, app), token)
-    except ProviderError as exc:
-        # All providers unreachable (IDP outage) — reject without crashing the upgrade; the REST
-        # bearer leg answers 503, and the WS accept path has no status channel, only close codes.
-        reject(f"session token verify unavailable: {exc}")
-        return "token_unavailable", "token"
-    if session is None:
-        audit_log(AuditEvent.TOKEN_AUTH_FAILURE, reason="session_token_invalid",
-                  ip=(ws.client.host if ws.client else ""), path=ws.url.path)
-        return "token_invalid", "token"
-    stamp_identity({"user_id": getattr(session, "user_id", None),
-                    "provider": getattr(session, "provider", None)})
-    audit_log(AuditEvent.TOKEN_AUTH_SUCCESS, provider=getattr(session, "provider", None),
-              user_id=getattr(session, "user_id", None),
-              ip=(ws.client.host if ws.client else ""), path=ws.url.path)
-    return None, "token"
-
-
-def _ws_internal_subprotocol_verdict(ws: WebSocket, *, auth_required: bool, webapp: bool,
-                                     allow_internal: bool) -> Optional[tuple[Optional[str], str]]:
-    """The server-spawned WS child (the dashboard PTY's TUI) and its process-lifetime credential.
-
-    The child presents it in the ``hermes-gateway-internal.`` subprotocol. A URL is copied into
-    proxy logs, crash dumps and process listings; a Sec-WebSocket-Protocol header is not, and the
-    client can still reconnect with it (unlike a single-use ticket, which a slow cold boot can
-    outlive). ``None`` when the upgrade presents no such subprotocol, so the caller judges it by
-    its other credentials."""
-    internal_credential, internal_reason = _gateway_ws_internal_from_subprotocol(ws)
-    if internal_reason == "none":
-        return None
-    reject = (functools.partial(_audit_ws_rejection, ws) if auth_required
-              else _ignore_rejection)
-    if internal_reason == "invalid":
-        reject("internal: ambiguous subprotocol set")
-        return "internal_invalid", "internal-subprotocol"
-    if webapp and not allow_internal:
-        reject("internal: endpoint not allowed")
-        return "internal_not_allowed", "internal-subprotocol"
-    from hermes_cli.dashboard_auth.ws_tickets import TicketInvalid, consume_internal_credential
-
-    try:
-        info = consume_internal_credential(internal_credential)
-    except TicketInvalid as exc:
-        reject(f"internal: {exc}")
-        return "internal_invalid", "internal-subprotocol"
-    if auth_required:
-        # Gated mode stamps the server-internal identity, as the ``?internal=`` leg did. The
-        # loopback gate admits its child without one, exactly as its ``?token=`` leg does.
-        ws._hermes_auth_identity = {
-            "user_id": info.get("user_id"), "provider": info.get("provider")}
-    ws._hermes_ws_subprotocol = _GATEWAY_WS_PROTOCOL
-    return None, "internal-subprotocol"
-
-
 def _ws_auth_reason(ws: WebSocket, *, allow_internal: bool = False,
                     socket: Optional[str] = None) -> tuple[Optional[str], str]:
     """Validate WS-upgrade auth; return ``(reason, credential)``.
@@ -289,18 +214,12 @@ def _ws_auth_reason(ws: WebSocket, *, allow_internal: bool = False,
     ``HOST_TERMINAL_SOCKET`` or one of ``AUDIO_SOCKETS``): a ticket minted for
     one socket opens no other, and the host terminal opens only with its own ticket.
 
-    Either mode: the server's own WS child (the dashboard PTY's TUI) presents the
-    process-lifetime internal credential in the ``hermes-gateway-internal.``
-    subprotocol — a header, never a URL — so it stays out of proxy logs, crash
-    dumps and process listings. It is multi-use (the child reuses it on every
-    reconnect), never injected into the SPA, and on the gateway's Webapp it opens
-    only the sockets that pass *allow_internal*. A ``?internal=`` credential in
-    the URL is refused (``internal_in_url``): the credential belongs in the
-    subprotocol.
-
     Loopback / ``--insecure``: legacy ``?token=`` (constant-time compared); on the
     gateway's Webapp a one-use socket ticket first (``/api/webapp/socket-ticket``).
-    Gated: ``?ticket=`` (browser-minted, single-use, 30s TTL), or ``?token=`` holding a
+    Gated: ``?ticket=`` (browser-minted, single-use, 30s TTL) or ``?internal=``
+    (process-lifetime, multi-use, only for server-spawned WS clients so the PTY
+    child can reconnect; never injected into the SPA; on the gateway's Webapp it
+    opens only the sockets that pass *allow_internal*), or ``?token=`` holding a
     user session access token (verified against the dashboard auth session
     providers — the same ``verify_session`` seam the native bearer REST leg
     uses — e.g. a token-mode Remote desktop connection; on the gateway's Webapp
@@ -320,9 +239,8 @@ def _ws_auth_reason(ws: WebSocket, *, allow_internal: bool = False,
     in its gateway subprotocol (``redeem_audio_ws``), stamped on ``_hermes_native_grant``.
     """
     from hermes_cli.dashboard_auth.native_http import HEADER, authenticate_native_ws, redeem_audio_ws
-    from hermes_cli.web_server import app
+    from hermes_cli.web_server import _SESSION_TOKEN, app
     from hermes_cli.web_server_boundary import _PLUGIN_WS_PROTOCOL
-    from hermes_cli.web_server_surface import session_token_for, surface
     from hermes_cli.browser_credential import generation_of
     from hermes_cli.web_session_sockets import (
         OWN_TICKET_SOCKETS, authenticate_plugin_ws, gate_admitted_plugin_ws, track)
@@ -355,14 +273,11 @@ def _ws_auth_reason(ws: WebSocket, *, allow_internal: bool = False,
         ws._hermes_native_grant = grant
         ws._hermes_ws_subprotocol = _GATEWAY_WS_PROTOCOL
         return None, "native"
-    internal_verdict = _ws_internal_subprotocol_verdict(
-        ws, auth_required=auth_required, webapp=webapp, allow_internal=allow_internal)
-    if internal_verdict is not None:
-        return internal_verdict
     if auth_required:
         # Lazy import — keeps this function importable in test harnesses
         # that don't bring in the dashboard_auth layer.
         from hermes_cli.dashboard_auth.audit import AuditEvent, audit_log
+        from hermes_cli.dashboard_auth.ws_tickets import TicketInvalid, consume_internal_credential
 
         _reject = functools.partial(_audit_ws_rejection, ws)
 
@@ -379,18 +294,69 @@ def _ws_auth_reason(ws: WebSocket, *, allow_internal: bool = False,
 
         internal = ws.query_params.get("internal", "")
         if internal:
-            # A standing credential belongs in the subprotocol above, never in a URL.
-            _reject("internal: credential in the URL")
-            return "internal_in_url", "internal"
+            if webapp and not allow_internal:
+                _reject("internal: endpoint not allowed")
+                return "internal_not_allowed", "internal"
+            try:
+                _stamp_identity(consume_internal_credential(internal))
+                return None, "internal"
+            except TicketInvalid as exc:
+                _reject(f"internal: {exc}")
+                return "internal_invalid", "internal"
 
         consumed = _consume_ws_ticket(ws, _reject, socket, auth_required=True)
         if consumed is not None:
             return consumed
 
-        # A ``?token=`` session access token is judged on its own, in gated mode only.
+        # A user session access token (``?token=``) is verified against the
+        # dashboard auth session providers — the SAME ``verify_session`` seam
+        # the native bearer REST leg uses (``_verify_access_token``). A
+        # token-mode Remote desktop connection bakes its stored session token
+        # into the WS URL (buildGatewayWsUrl), so before this leg existed the
+        # only credentials gated mode accepted were browser-minted tickets and
+        # the WS upgrade 403'd forever. The legacy in-process
+        # ``_SESSION_TOKEN`` never reaches this check: gated mode falls
+        # through to the explicit rejection below (leaked-constant safety),
+        # and a provider-verified token is accepted on identity merit. On the
+        # gateway's Webapp it follows the bearer header's rule (``verify_bearer``):
+        # only a token no browser login there can hold works on its own, so a
+        # browser login's tokens work only as its cookies, which sign-out ends.
         token = ws.query_params.get("token", "")
         if token:
-            return _ws_gated_session_token_verdict(ws, token, _reject, _stamp_identity)
+            from hermes_cli.dashboard_auth.base import ProviderError
+            from hermes_cli.dashboard_auth.middleware import verify_bearer
+
+            try:
+                request = _ws_request_view(ws, app)
+                session = verify_bearer(request, token)
+            except ProviderError as exc:
+                # All providers unreachable (IDP outage) — reject without
+                # crashing the upgrade; the REST bearer leg answers 503, and
+                # the WS accept path has no status channel, only close codes.
+                _reject(f"session token verify unavailable: {exc}")
+                return "token_unavailable", "token"
+            if session is not None:
+                if login := getattr(request.state, "webapp_sign_in", None):
+                    track(ws, login)
+                _stamp_identity({
+                    "user_id": getattr(session, "user_id", None),
+                    "provider": getattr(session, "provider", None),
+                })
+                audit_log(
+                    AuditEvent.TOKEN_AUTH_SUCCESS,
+                    provider=getattr(session, "provider", None),
+                    user_id=getattr(session, "user_id", None),
+                    ip=(ws.client.host if ws.client else ""),
+                    path=ws.url.path,
+                )
+                return None, "token"
+            audit_log(
+                AuditEvent.TOKEN_AUTH_FAILURE,
+                reason="session_token_invalid",
+                ip=(ws.client.host if ws.client else ""),
+                path=ws.url.path,
+            )
+            return "token_invalid", "token"
 
         return "no_credential", "none"
 
@@ -402,11 +368,8 @@ def _ws_auth_reason(ws: WebSocket, *, allow_internal: bool = False,
     token = ws.query_params.get("token", "")
     if not token:
         return "no_credential", "none"
-    ws_state = getattr(getattr(ws, "app", None), "state", None) or app.state
-    expected_token = session_token_for(ws_state)
-    if expected_token and hmac.compare_digest(token.encode(), expected_token.encode()):
-        if surface(ws_state) == "webapp":
-            track(ws, generation_of(token))
+    if hmac.compare_digest(token.encode(), _SESSION_TOKEN.encode()):
+        track(ws, generation_of(token))
         return None, "token"
     from hermes_cli.web_server_boundary import matches_loopback_session_token
     if matches_loopback_session_token(token, "", app.state):
@@ -639,11 +602,6 @@ def _resolve_chat_argv(
     # it never spawns a standalone `tui_gateway.entry` writer.
     if profile_dir is None and (gateway_ws_url := _build_gateway_ws_url()):
         env["HERMES_TUI_GATEWAY_URL"] = gateway_ws_url
-    if env.get("HERMES_TUI_GATEWAY_URL") or env.get("HERMES_TUI_SIDECAR_URL"):
-        # The child presents this in its ``hermes-gateway-internal.`` subprotocol. It rides the
-        # environment only: the URLs above stay credential-free so a logged, proxied or dumped
-        # URL never hands out a live credential.
-        env["HERMES_TUI_GATEWAY_AUTH"] = _server_internal_ws_auth()
 
     return list(argv), str(cwd) if cwd else None, env
 
@@ -666,35 +624,27 @@ def _resolve_client_ws_host() -> Optional[str]:
     return "127.0.0.1" if host in _WILDCARD_HOSTS else host
 
 
-def _server_internal_ws_auth() -> str:
-    """The credential a server-spawned WS client presents in its ``hermes-gateway-internal.``
-    subprotocol.
-
-    Process-lifetime and multi-use, NOT a single-use browser ticket: the child reuses it on every
-    reconnect, and a 30s-TTL ticket can expire before a slow cold boot dials. It reaches the child
-    through ``HERMES_TUI_GATEWAY_AUTH`` only — never a URL, which ends up in proxy logs, crash
-    dumps and process listings.
-    """
-    from hermes_cli.dashboard_auth.ws_tickets import internal_ws_credential
-
-    return internal_ws_credential()
-
-
 def _server_internal_ws_url(path: str, **extra_qs) -> Optional[str]:
-    """``ws://<host>:<port><path>[?<extra>]`` for server-spawned WS clients, or None when unbound.
+    """``ws://<host>:<port><path>?<auth>&<extra>`` for server-spawned WS clients,
+    or None when unbound.
 
-    The URL carries no credential: ``_server_internal_ws_auth`` hands that to the child separately
-    and the child offers it as the ``hermes-gateway-internal.`` subprotocol.
+    Gated mode uses the process-lifetime internal credential, NOT a single-use
+    browser ticket: the child reads the URL once and reuses it on every
+    reconnect, and a 30s-TTL ticket can expire before a slow cold boot dials.
     """
-    from hermes_cli.web_server import app
-
+    from hermes_cli.web_server import _SESSION_TOKEN, app
     host = _resolve_client_ws_host()
     port = getattr(app.state, "bound_port", None)
     if not host or not port:
         return None
     netloc = f"[{host}]:{port}" if ":" in host and not host.startswith("[") else f"{host}:{port}"
-    query = urllib.parse.urlencode(extra_qs)
-    return f"ws://{netloc}{path}" + (f"?{query}" if query else "")
+    if getattr(app.state, "auth_required", False):
+        from hermes_cli.dashboard_auth.ws_tickets import internal_ws_credential
+
+        auth = {"internal": internal_ws_credential()}
+    else:
+        auth = {"token": _SESSION_TOKEN}
+    return f"ws://{netloc}{path}?{urllib.parse.urlencode({**auth, **extra_qs})}"
 
 
 def _build_gateway_ws_url() -> Optional[str]:

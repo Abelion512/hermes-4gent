@@ -230,39 +230,6 @@ webhooks:
 
 ---
 
-## 将签名的 webhook 路由到工作流 [#route-a-signed-webhook-to-a-workflow]
-
-在 Hermes Desktop 或 Hermes Webapp 中打开 **Capabilities → Plugins** 并启用
-**Workflows**。对于独立的 `hermes dashboard`，先在 Web Dashboard 文档中启用
-**Automation**，再打开 **Automation → Workflows**。从画布工具栏添加
-**Webhook trigger**，并设置它的 **Webhook route** 名称。保存工作流后，在网关配置的
-静态签名路由中使用它的 **Workflow ID** 和同一个路由名称。
-
-```yaml
-platforms:
-  webhook:
-    enabled: true
-    extra:
-      host: 127.0.0.1
-      routes:
-        intake:
-          signature: generic
-          secret: "${INTAKE_WEBHOOK_SECRET}"
-          workflow: workflow-your-id
-```
-
-沿用上文的签名流程。该路由仍可保留事件与 payload 过滤器以及运行前转换。只有路由名称匹配的
-触发器会启动。分发由工作流图负责，因此 `workflow` 不能与 `branches`、`coalesce`、
-`cron_job`、`deliver_only` 或 MCP 订阅同时使用。若指定了 owner，请设置路由的 `profile`，
-并在服务该 profile 的网关上使用 `/p/<profile>/webhooks/intake`。
-
-请求成功返回 HTTP 202 和 `run_id`。重试返回相同的 ID 和 HTTP 200。Standard Webhooks
-的重试使用经过认证的事件 ID。GitHub、Linear 和通用 V2 投递使用请求体去重，因为它们的投递
-ID 未签名。当连续事件可能具有相同请求体时，请使用 Standard Webhooks。请让网关持续运行，
-以支持无人值守的运行。
-
----
-
 ## GitHub PR 审查（分步说明） [#github-pr-review]
 
 本演练将为每个 pull request 设置自动代码审查。

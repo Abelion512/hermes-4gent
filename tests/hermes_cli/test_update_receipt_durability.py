@@ -245,3 +245,15 @@ def test_linux_boot_start_distinguishes_rapid_pid_reuse_and_survives_clock_step(
     }
     assert result["after_step"] == {"own": True, "live_other": True}
     assert result["persisted_keys"] == {"boot_id": True, "pid_boot_start": True, "writer_boot_start": True}
+
+
+def test_matches_this_process_ignores_boot_start_errors(monkeypatch):
+    from hermes_cli import process_identity
+    from hermes_cli.update_receipt import _matches_this_process
+
+    monkeypatch.setattr(process_identity, "_process_create_time", lambda pid: 100.0)
+    for error in (TypeError, ValueError):
+        def fail(_pid, exc=error):
+            raise exc("unsupported clock")
+        monkeypatch.setattr(process_identity, "boot_start", fail)
+        assert _matches_this_process(100.0, 1234.0) is True

@@ -21,33 +21,10 @@ import hermes_cli.auth
 import providers
 from hermes_cli import auth_oauth_pkce_plugin as pkce
 from hermes_cli.auth_constants import AuthError
-from hermes_cli.auth_plugin_providers import PLUGIN_AUTH_ACTIONS
 from providers import register_provider
 from providers.base import ProviderProfile
 from tests.providers.fake_pkce_idp import FakeIdP
 from tests.waiting import wait_until
-
-
-@pytest.fixture(autouse=True)
-def _fresh_provider_catalog():
-    """provider_catalog() caches its descriptors: a catalog built by an earlier test hides the
-    provider this test registers, and the route then answers 400 "Unknown provider"."""
-    from hermes_cli.provider_catalog import invalidate_provider_catalog_cache
-
-    invalidate_provider_catalog_cache()
-    yield
-    invalidate_provider_catalog_cache()
-
-
-def test_default_oauth_timeout_is_ten_minutes_and_disconnect_action_registered():
-    cfg = pkce.OAuthPKCEConfig(
-        client_id="cid",
-        authorize_url="https://accounts.google.com/o/oauth2/v2/auth",
-        token_url="https://oauth2.googleapis.com/token",
-    )
-    assert pkce.DEFAULT_OAUTH_TIMEOUT_SECONDS == 600.0
-    assert cfg.timeout_seconds == 600.0
-    assert "disconnect" in PLUGIN_AUTH_ACTIONS
 
 
 def test_loopback_timeout_closes_listener_and_frees_port(monkeypatch, tmp_path):
@@ -599,15 +576,11 @@ def test_manual_pkce_submit_stays_pending_during_exchange_and_honors_cancellatio
     t = threading.Thread(target=run_submit, daemon=True)
     t.start()
     assert exchange_started.wait(timeout=5.0)
-    # Wait until THIS session's loopback poller exits after submit_code() closes the listener.
-    # Scoped to the session's thread name (oauth-poll-<session prefix>): a bare "oauth-" match
-    # also catches pollers a slower container has not reaped yet, which made this test flaky
-    # rather than wrong.
-    poller_name = f"oauth-poll-{started['session_id'][:6]}"
+    # Wait until the loopback poller thread exits after submit_code() closes the listener.
     wait_until(
-        lambda: not any(th.is_alive() and th.name == poller_name for th in threading.enumerate()),
-        timeout=15.0,
-        what=f"loopback PKCE poller {poller_name} exits after submit_code() closes the listener",
+        lambda: not any(th.is_alive() and th.name.startswith("oauth-") for th in threading.enumerate()),
+        timeout=5.0,
+        what="loopback PKCE poller threads exit after submit_code() closes the listener",
     )
 
     # While exchange is in flight, poll MUST remain pending and nothing persisted.

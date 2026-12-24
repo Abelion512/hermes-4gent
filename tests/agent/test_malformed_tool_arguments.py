@@ -6,6 +6,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from agent.tool_dispatch_helpers import _unwrap_untrusted_tool_result
 from run_agent import AIAgent
 
 
@@ -94,4 +95,7 @@ def test_malformed_arguments_are_rejected_without_blocking_valid_sibling(
 
     assert '"error": "Invalid tool arguments"' in messages[0]["content"]
     assert "JSON object" in messages[0]["content"]
-    assert json.loads(messages[1]["content"]) == {"ok": "valid"}
+    # web_search is one of the untrusted tools, so its result arrives inside the
+    # untrusted-data envelope: assert the boundary is there, then read the payload.
+    assert messages[1]["content"].startswith('<untrusted_tool_result source="web_search">')
+    assert json.loads(_unwrap_untrusted_tool_result(messages[1]["content"])) == {"ok": "valid"}

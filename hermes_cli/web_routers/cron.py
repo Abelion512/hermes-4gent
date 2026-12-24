@@ -22,7 +22,7 @@ from fastapi.responses import JSONResponse
 from hermes_cli.web_deps import late
 from hermes_cli.isolated_scope import scope_to_launch_profile
 from hermes_cli.web_server_cron import (
-    _create_cron_job_sync, _cron_optional_text, _cron_store_scope, _keep_paused_kwarg, _cron_string_list, _keep_zero_tool_allowlist, _mutate_cron_for_profile, _normalize_dashboard_cron_script, _raise_if_cron_registration_error, _run_cron_dashboard_io, _validate_dashboard_cron_context_from, _validate_dashboard_cron_effective_job, _validate_dashboard_cron_security,
+    _create_cron_job_sync, _cron_optional_text, _cron_string_list, _keep_zero_tool_allowlist, _mutate_cron_for_profile, _normalize_dashboard_cron_script, _raise_if_cron_registration_error, _run_cron_dashboard_io, _validate_dashboard_cron_context_from, _validate_dashboard_cron_effective_job, _validate_dashboard_cron_security,
 )
 from hermes_cli.web_models import AutomationBlueprintInstantiate, CronJobCreate, CronJobUpdate
 from hermes_cli.web_routers._common import log as _log
@@ -154,26 +154,10 @@ def _found(job):
     return job
 
 
-def _label_workflow_jobs(jobs: list[dict], profile: str) -> list[dict]:
-    """Resolve generated launcher destinations in the owning profile only."""
-    if not any(job.get("no_agent") and str(job.get("script") or "").startswith("hermes-workflow-")
-               for job in jobs if isinstance(job, dict)):
-        return jobs
-    from hermes_cli.web_server_profiles import _resolve_profile_dir
-    from hermes_cli.workflows.schedule import launcher_targets
-
-    targets = launcher_targets(_resolve_profile_dir(profile))
-    return [
-        {**job, "workflow_target": targets[job["script"]]}
-        if isinstance(job, dict) and job.get("no_agent") and job.get("script") in targets else job
-        for job in jobs
-    ]
-
-
 def _list_cron_jobs_sync(profile: str = "all"):
     requested = (profile or "all").strip()
     if requested.lower() != "all":
-        return _label_workflow_jobs(_call_cron_for_profile(requested, "list_jobs", True), requested)
+        return _call_cron_for_profile(requested, "list_jobs", True)
 
     # Aggregating across profiles can surface the SAME job id more than once —
     # e.g. a job copied into a second profile's cron/jobs.json during profile
@@ -187,7 +171,7 @@ def _list_cron_jobs_sync(profile: str = "all"):
         if not name:
             continue
         try:
-            all_jobs.extend(_label_workflow_jobs(_call_cron_for_profile(name, "list_jobs", True), name))
+            all_jobs.extend(_call_cron_for_profile(name, "list_jobs", True))
         except Exception:
             _log.exception("Failed to list cron jobs for profile %s", name)
 
@@ -757,9 +741,8 @@ def _resume_cron_job_sync(job_id: str, profile: Optional[str] = None):
     return _found(_mutate_cron_for_profile(_job_profile(job_id, profile), "resume_job", job_id))
 
 
-def _trigger_cron_job_sync(job_id: str, profile: Optional[str] = None, app: Any = None, keep_paused: bool = False):
-    """``app``: serve's app; while it relays its chats to the gateway, the gateway runs the job.
-    ``keep_paused``: a paused job runs once and stays paused (by default Run now resumes it)."""
+def _trigger_cron_job_sync(job_id: str, profile: Optional[str] = None, app: Any = None):
+    """``app``: serve's app; while it relays its chats to the gateway, the gateway runs the job."""
     selected = _job_profile(job_id, profile)
     job = _found(_call_cron_for_profile(selected, "resolve_job_ref", job_id))
     # Never expose the job as due before claiming it: the built-in ticker and
@@ -767,14 +750,13 @@ def _trigger_cron_job_sync(job_id: str, profile: Optional[str] = None, app: Any 
     # this run even racing across processes. Active jobs keep the legacy call
     # shape; paused jobs need the explicit force flag to resume + claim atomically.
     force = not job.get("enabled", True) or job.get("state") == "paused"
-    extra = _keep_paused_kwarg(force and keep_paused)
     # The relay serve started with owns the decision (config is read once, at startup, as for the
     # chats); per-profile attach-only and gateway ensure are handled in _run_cron_job_on_gateway.
     relay = getattr(app.state, "session_relay", None) if app is not None else None
     if relay is not None:
-        ran = _run_cron_job_on_gateway(selected, job["id"], force=force, relay=relay, **extra)
+        ran = _run_cron_job_on_gateway(selected, job["id"], force=force, relay=relay)
     else:
-        ran = _fire_cron_job_for_profile(selected, job["id"], force=force, **extra)
+        ran = _fire_cron_job_for_profile(selected, job["id"], force=force)
     refreshed = _call_cron_for_profile(selected, "get_job", job["id"])
     if refreshed and refreshed.get("last_run_at") != job.get("last_run_at"):
         return refreshed
@@ -788,18 +770,6 @@ def _trigger_cron_job_sync(job_id: str, profile: Optional[str] = None, app: Any 
     return {**job, "enabled": False, "state": "completed"}
 
 
-def _preview_cron_job_run_sync(job_id: str, profile: Optional[str] = None):
-    """What Run now would start with (``cron/run_preview.py``), read in the owner's profile scope
-    so its config, secrets (home channels) and execution ledger are that profile's. Runs nothing."""
-    selected = _job_profile(job_id, profile)
-    job = _found(_call_cron_for_profile(selected, "resolve_job_ref", job_id))
-    _profile_name, home = _cron_profile_home(selected)
-    from cron.run_preview import preview_run  # lazy like the other cron routes: loads the scheduler
-
-    with _config_profile_scope(selected), _cron_store_scope(home):
-        return preview_run(job)
-
-
 def _cancel_cron_job_sync(job_id: str, profile: Optional[str] = None):
     """Stop the job's live run; ``cancelled: false`` when nothing is in flight. Schedule untouched."""
     selected = _job_profile(job_id, profile)
@@ -809,14 +779,21 @@ def _cancel_cron_job_sync(job_id: str, profile: Optional[str] = None):
     return {**result, "job_id": job["id"]}
 
 
-def _delete_cron_job_sync(job_id: str, profile: Optional[str] = None):
+def _delete_cron_job_sync(job_id: str, profile: Optional[str] = None, undo_session: Optional[str] = None):
     selected = _job_profile(job_id, profile)
+    existing = _call_cron_for_profile(selected, "get_job", job_id) if undo_session else None
     try:
         removed = _mutate_cron_for_profile(selected, "remove_job", job_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not removed:
         raise _job_not_found()
+    if undo_session and existing:  # Desktop's Undo: the chat that saved the job hears it at its next turn
+        from cron.session_notes import add_session_note
+        from hermes_cli.web_server_cron import _cron_store_scope
+        with _cron_store_scope(_cron_profile_home(selected)[1]):
+            add_session_note(undo_session, f'[Schedule] The user removed "{existing.get("name") or job_id}" '
+                                           "with Undo; it is no longer scheduled.")
     return {"ok": True}
 
 
@@ -922,15 +899,9 @@ async def resume_cron_job(job_id: str, profile: Optional[str] = None):
 
 @router.post("/api/cron/jobs/{job_id}/trigger")
 async def trigger_cron_job(job_id: str, profile: Optional[str] = None,
-                           request: Request = None,  # type: ignore[assignment]  # None when awaited in-process
-                           keep_paused: bool = False):
+                           request: Request = None):  # type: ignore[assignment]  # None when awaited in-process
     return await _run_cron_dashboard_io(_trigger_cron_job_sync, job_id, profile,
-                                        request.app if request is not None else None, keep_paused)
-
-
-@router.get("/api/cron/jobs/{job_id}/run-preview")
-async def preview_cron_job_run(job_id: str, profile: Optional[str] = None):
-    return await _run_cron_dashboard_io(_preview_cron_job_run_sync, job_id, profile)
+                                        request.app if request is not None else None)
 
 
 @router.post("/api/cron/jobs/{job_id}/cancel")
@@ -939,8 +910,8 @@ async def cancel_cron_job(job_id: str, profile: Optional[str] = None):
 
 
 @router.delete("/api/cron/jobs/{job_id}")
-async def delete_cron_job(job_id: str, profile: Optional[str] = None):
-    return await _run_cron_dashboard_io(_delete_cron_job_sync, job_id, profile)
+async def delete_cron_job(job_id: str, profile: Optional[str] = None, undo_session: Optional[str] = None):
+    return await _run_cron_dashboard_io(_delete_cron_job_sync, job_id, profile, undo_session)
 
 
 @router.post("/api/cron/fire")

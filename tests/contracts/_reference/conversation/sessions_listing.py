@@ -14,6 +14,7 @@ from persistence.authority.vocabulary import OwnerRule
 from persistence.conversation.sessions import (
     AUTO_LOAD_SCAFFOLD_PREFIX,
     BOUNDARY_END_REASONS,
+    BotChatHead,
     CANONICAL_BOT_CHAT_TITLE,
     END_REASON_COMPRESSION,
     INTERNAL_LISTING_SOURCES,
@@ -276,6 +277,7 @@ class SessionListingMixin:
             session_id=tip.session_id, ended_at=tip.ended_at, end_reason=tip.end_reason, message_count=tip.message_count,
             tool_call_count=tip.tool_call_count, title=tip.title if tip.title is not None else root.title, model=tip.model,
             system_prompt=tip.system_prompt, cwd=tip.cwd, git_branch=tip.git_branch, git_repo_root=tip.git_repo_root,
+            transcript_revision=tip.transcript_revision,
         )
 
     def _entry(
@@ -420,7 +422,8 @@ class SessionListingMixin:
         record = self._listed_record(scope, row)
         return SessionListRow(
             session_id=record.session_id, source=record.source, title=record.title, started_at=record.started_at,
-            ended_at=record.ended_at, message_count=record.message_count, model=record.model, hidden=record.hidden,
+            ended_at=record.ended_at, end_reason=record.end_reason, parent_session_id=record.parent_session_id,
+            message_count=record.message_count, model=record.model, hidden=record.hidden,
             archived=record.archived,
         )
 
@@ -821,10 +824,17 @@ class SessionListingMixin:
     # ── the Bots roster ───────────────────────────────────────────────────
 
     def _roster_session(self, scope: ProfileScope, table: Mapping[str, Mapping[str, Any]], root: Mapping[str, Any]) -> RosterSession:
-        """A roster conversation: the root, its compression tip's columns and the tip's latest dialogue line."""
+        """A roster conversation: the root, its current transcript's columns and the tip's latest dialogue line."""
         from .lineage import compression_tip
 
-        tip = compression_tip(self._backend, scope, root["session_id"])
+        canonical = root["title"] == CANONICAL_BOT_CHAT_TITLE
+        if canonical:
+            head = BotChatHead.resolve(SessionId(root["session_id"]), self._backend.bindings.lineage_owner,
+                                       self._backend.lineage.current_segments)
+            root = table.get(head.owner) or root
+            tip = head.tip
+        else:
+            tip = compression_tip(self._backend, scope, root["session_id"])
         target = table.get(tip) or root
         transcript = self._transcripts(scope).get(tip)
         lines = [
@@ -836,7 +846,7 @@ class SessionListingMixin:
         return RosterSession(
             id=SessionId(root["session_id"]),
             resolved_id=SessionId(tip),
-            title=target["title"] or "",
+            title=BotChatHead.display_title(root["title"], root["end_reason"], target["title"]) if canonical else target["title"] or "",
             root_title=root["title"] or "",
             preview=text[:80] + "..." if len(text) > 80 else text,
             started_at=target["started_at"].timestamp(),

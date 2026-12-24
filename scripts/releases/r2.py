@@ -450,10 +450,10 @@ def stream_file(path: str, chunk_size: int = 1024 * 1024) -> Iterable[bytes]:
 
 def file_sha256(path: str | bytes | os.PathLike[str]) -> str:
     if not _ACTIVE_CANCELS.get():
-        with open(path, "rb") as handle:  # NOSONAR -- local release artifact path chosen by the operator; hashing only reads it
+        with open(path, "rb") as handle:
             return hashlib.file_digest(handle, "sha256").hexdigest()
     digest = hashlib.sha256()
-    with open(path, "rb") as handle:  # NOSONAR -- local release artifact path chosen by the operator; hashing only reads it
+    with open(path, "rb") as handle:
         while chunk := handle.read(4 * 1024 * 1024):
             if _is_cancelled():
                 raise _DownloadCancelled()
@@ -1437,7 +1437,7 @@ def package_filename(stanza: str) -> str:
     for line in stanza.splitlines():
         if line.startswith((" ", "\t")) and previous not in ("", "package", "filename"):
             continue  # Description and other multiline fields do not identify the artifact.
-        match = re.fullmatch(r"([A-Za-z][A-Za-z0-9-]*+):[ \t]*+(.*)", line)
+        match = re.fullmatch(r"([A-Za-z][A-Za-z0-9-]*):[ \t]*(.*)", line)
         if match is None or match[1].lower() in fields:
             raise ValueError("Malformed or duplicate APT field")
         previous = match[1].lower()

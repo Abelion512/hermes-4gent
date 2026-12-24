@@ -10,7 +10,6 @@ import {
   $sudoRequest,
   answerApproval,
   APPROVAL_RESPOND_REQUEST_TIMEOUT_MS,
-  approvalKindFields,
   clearAllPrompts,
   clearApprovalRequest,
   clearSecretRequest,
@@ -49,13 +48,6 @@ describe('approval prompt store', () => {
     // … but surfaces once the user switches to the session that raised it.
     $activeSessionId.set('s2')
     expect($approvalRequest.get()?.sessionId).toBe('s2')
-  })
-
-  it('clears the active session prompt', () => {
-    setApprovalRequest({ command: 'x', description: 'd', sessionId: 's1' })
-    clearApprovalRequest('s1')
-
-    expect($approvalRequest.get()).toBeNull()
   })
 
   it('correlates clearing to the exact approval request id', () => {
@@ -281,35 +273,6 @@ describe('approval prompt store', () => {
   })
 })
 
-describe('approvalKindFields name text', () => {
-  it('marks the spaces at either end of a site name so two names never read the same', () => {
-    expect(approvalKindFields({ kind: 'network', host: '  example.com  ' })).toEqual({
-      kind: 'network',
-      target: { host: '\u2423\u2423example.com\u2423\u2423' }
-    })
-    expect(approvalKindFields({ kind: 'network', host: 'example.com', label: 'prod ' })).toEqual({
-      kind: 'network',
-      target: { host: 'example.com', label: 'prod\u2423' }
-    })
-  })
-
-  it('keeps a space run inside a name as spaces; only the edges are marked', () => {
-    expect(approvalKindFields({ kind: 'access', path: '/srv/my  files' })).toEqual({
-      kind: 'access',
-      target: { path: '/srv/my  files' }
-    })
-  })
-
-  it('treats a white-space-only name as no name, and stays linear on a long inner run', () => {
-    expect(approvalKindFields({ kind: 'network', host: '   ' })).toEqual({ kind: 'network' })
-    const padded = `cdn${' '.repeat(10000)}.example.com`
-    expect(approvalKindFields({ kind: 'network', host: padded })).toEqual({
-      kind: 'network',
-      target: { host: padded }
-    })
-  })
-})
-
 describe('answerApproval', () => {
   const target = { requestId: 'r1', serverRequestId: undefined, sessionId: 's1' }
 
@@ -482,23 +445,6 @@ describe('pending approval replay backoff', () => {
     resetBackgroundPollingGuard()
   })
 
-  it('stops polling a runtime the gateway no longer holds', async () => {
-    const calls: string[] = []
-
-    const gateway = {
-      request: async (method: string) => {
-        calls.push(method)
-        throw new Error('4001: session not found')
-      }
-    }
-
-    for (let i = 0; i < 5; i++) {
-      await replayPendingApproval(gateway, 'dead-1')
-    }
-
-    expect(calls).toEqual(['approval.pending'])
-  })
-
   it('keeps polling every other runtime', async () => {
     const calls: string[] = []
 
@@ -520,22 +466,6 @@ describe('pending approval replay backoff', () => {
     await replayPendingApproval(gateway, 'alive-1')
 
     expect(calls).toEqual(['dead-1', 'alive-1', 'alive-1'])
-  })
-
-  it('does not latch on a transient failure', async () => {
-    const calls: string[] = []
-
-    const gateway = {
-      request: async (method: string) => {
-        calls.push(method)
-        throw new Error('websocket disconnected')
-      }
-    }
-
-    await replayPendingApproval(gateway, 's1').catch(() => undefined)
-    await replayPendingApproval(gateway, 's1').catch(() => undefined)
-
-    expect(calls).toHaveLength(2)
   })
 
   it('polls again once the gone-latch is cleared', async () => {

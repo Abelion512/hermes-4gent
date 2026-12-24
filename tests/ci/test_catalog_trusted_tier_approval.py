@@ -21,18 +21,16 @@ import catalog_trusted_tier_approval as gate
 
 ENTRY = 'name: {name}\nrepo: https://github.com/o/{name}\nsha: "{sha}"\n'
 TEKNIUM, MARK, OTHER = {"id": 127238744}, {"id": 274530371}, {"id": 1}
-# The owner of ``o/r`` as the API reports it: an id, not a login the fork could rename.
-OWNER = {"id": 4242}
 
 
 def _pr(number: int, files: list[dict], reviews: list[dict], changed_files: int | None = None,
         into: str = "main", fork: bool | str = False, indexed: bool = True,
-        base_repo: str = "o/r", author: dict | None = None) -> dict:
+        base_repo: str = "o/r") -> dict:
     """An open PR on head ``h``; a fork PR (``fork`` = its owner, or True) is invisible to the
     commit lookup, as on GitHub. ``base_repo`` other than ``o/r`` is a PR filed in another repo
     (e.g. a fork's own PR whose head is our branch): the commit lookup returns it, but
     ``/repos/o/r/pulls/<n>`` does not know it."""
-    return {"number": number, "state": "open", "user": author,
+    return {"number": number, "state": "open",
             "base": {"sha": "b", "ref": into, "repo": {"full_name": base_repo}},
             "head": {"sha": "h", "ref": "topic", "repo": {"owner": {"login": (fork if isinstance(fork, str) else "fork") if fork else "o"}}},
             "changed_files": len(files) if changed_files is None else changed_files,
@@ -51,8 +49,6 @@ def _github(base: dict[str, str], head: dict[str, str], prs: list[dict], search_
             posted.append(body)
             return 201, {}
         route, _, query = path.partition("?")
-        if route == "/repos/o/r":
-            return 200, {"owner": OWNER}
         if "/contents/" in route:
             text = trees[query.split("ref=")[1]].get(route.split("/contents/")[1])
             if text is None:
@@ -197,35 +193,6 @@ def test_the_head_needs_a_named_standing_approval_on_a_pr_into_main(monkeypatch)
     elsewhere = _pr(132, promotion, [], base_repo="someone/fork-of-r", indexed=False)
     fetch, posted = _github(base, head, [approved, elsewhere])
     assert _status(monkeypatch, fetch, posted, relayed=7) == "success"
-
-def test_an_owner_authored_promotion_is_reported_unreviewed_not_failed(monkeypatch):
-    """The owner cannot approve their own PR and a single-maintainer fork has no second approver,
-    so that head goes green carrying the fact in words: unreviewed by a second person, never
-    approved. Anyone else's PR keeps the ordinary demand."""
-    base = {"plugin-catalog/x.yaml": ENTRY.format(name="x", sha="a" * 40)}
-    head = {"plugin-catalog/x.yaml": base["plugin-catalog/x.yaml"] + "tier: verified\n"}
-    promotion = [{"filename": "plugin-catalog/x.yaml", "status": "modified"}]
-
-    fetch, posted = _github(base, head, [_pr(7, promotion, [], author=OWNER)])
-    assert _status(monkeypatch, fetch, posted) == "success"
-    description = posted[-1]["description"]
-    assert "not reviewed by a second person" in description
-    assert "approved" not in description.lower()
-
-    # Somebody else's promotion still needs a named approver, and a named approval still settles it.
-    fetch, posted = _github(base, head, [_pr(7, promotion, [], author=OTHER)])
-    assert _status(monkeypatch, fetch, posted) == "failure"
-    fetch, posted = _github(base, head, [_pr(7, promotion, [
-        {"user": MARK, "state": "APPROVED", "commit_id": "h"}], author=OTHER)])
-    assert _status(monkeypatch, fetch, posted) == "success"
-    assert "approved by unsupportedpastels" in posted[-1]["description"]
-
-    # A duplicate at the same head from another author keeps the demand: the exemption belongs to
-    # the owner's own PR, never to a name another PR can borrow.
-    fetch, posted = _github(base, head, [_pr(7, promotion, [], author=OWNER),
-                                         _pr(9, promotion, [], author=OTHER)])
-    assert _status(monkeypatch, fetch, posted, relayed=9) == "failure"
-
 
 def test_reviewed_scan_findings_need_a_named_approval_when_added_changed_or_carried_to_a_new_pin():
     """The list lets a scanner finding through at a pin: adding it, editing it or bumping the pin under

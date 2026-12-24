@@ -47,7 +47,6 @@ export const esRedesign: RedesignOverlay = {
   boot: {
     steps: {
       connectingGateway: 'Conectando con la máquina',
-      waitingForGateway: attempt => `Seguimos esperando la máquina… (intento ${attempt})`,
       loadingSessions: 'Cargando chats recientes'
     },
     failure: {
@@ -850,6 +849,20 @@ export const esRedesign: RedesignOverlay = {
       targetProfile: (profile: string) => `Se instala para tu agente ${profile}`
     },
     tool: {
+      cronRow: {
+        running: 'Configurando una rutina',
+        leftOutUnnamed: 'Rutina excluida',
+        done: {
+          create: name => `Configurada «${name}»`
+        },
+        unnamed: {
+          create: 'Rutina configurada',
+          update: 'Rutina actualizada',
+          remove: 'Rutina eliminada',
+          pause: 'Rutina pausada',
+          resume: 'Rutina reanudada'
+        }
+      },
       titles: {
         cronjob: {
           done: 'Rutina',

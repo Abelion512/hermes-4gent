@@ -12,10 +12,11 @@
 # The build stopped there with:
 #   Liquid Exception: Variable '{{{last_name}' was not properly terminated
 #
-# Excluding the source trees leaves Jekyll with the root-level Markdown only
-# (README and friends), which renders cleanly, so the build succeeds without
-# touching a single line of documentation. Add a new top-level source directory
-# to this list when one is added to the repository.
+# Excluding the source trees leaves Jekyll with the root-level Markdown (README
+# and friends) and the root's remaining files (scripts, manifests, lockfiles),
+# which render cleanly, so the build succeeds without touching a single line of
+# documentation. Add a new top-level source directory to this list when one is
+# added to the repository.
 exclude:
   - acp_adapter
   - agent
@@ -33,6 +34,7 @@ exclude:
   - hermes_agent
   - hermes_cli
   - hermes_platform
+  - hermes_sdk
   - hermes_secret_port
   - locales
   - nix

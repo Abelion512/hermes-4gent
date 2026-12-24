@@ -812,13 +812,4 @@ export const hu: Translations = {
     installed: (title: string) => `${title} telepítve. Add meg a hitelesítő adatait a csatlakoztatáshoz.`,
     installFailed: (title: string) => `Nem sikerült telepíteni: ${title}`,
   },
-  statusBar: {
-    ariaLabel: "Hermes status",
-    ram: "RAM",
-    temp: "TEMP",
-    load: "LOAD",
-    model: "MODEL",
-    tokens: "TOKENS",
-    unavailable: "—",
-  },
 };

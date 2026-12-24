@@ -15,13 +15,10 @@ _leases = WeakSet()  # Guarded by approval._lock; does not keep completed worker
 
 
 class NotifyLease:
-    def __init__(self, session_key, callback, had_client=False):
+    def __init__(self, session_key, callback):
         self.session_key = session_key
         self.callback = callback
         self.active = True
-        # Whether the dispatching turn could show prompts at all; a session that never could has nobody
-        # to strand.
-        self.had_client = had_client
 
     def _target_locked(self):
         """The lease's own transport. A surface that published none (CLI, TUI, ACP) keeps main's
@@ -69,13 +66,7 @@ def acquire(session_key):
     from approval import gate as approval
     with approval._lock:
         # Only a transport built to outlive its turn is kept; a turn-scoped callback is not.
-        notifier = approval._gateway_notify_cbs.get(session_key)
-        had_client = notifier is not None
-        if had_client:
-            # health: allow PLC0415 -- the canonical API session stack is a gateway process's; only a registered notifier reaches it
-            from gateway.session_api_turn import api_turn_unwatched
-            had_client = not api_turn_unwatched()  # a canonical API turn registers one with no client watching
-        lease = NotifyLease(session_key, getattr(notifier, "background_notify", None), had_client=had_client)
+        lease = NotifyLease(session_key, getattr(approval._gateway_notify_cbs.get(session_key), "background_notify", None))
         _leases.add(lease)
         return lease
 

@@ -118,5 +118,23 @@ def test_platform_prefix_env_name_is_scoped_and_fail_closed(monkeypatch):
     assert Host()._allow_all_env_names() == ("GATEWAY_ALLOW_ALL_USERS", "DEMO_ALLOW_ALL_USERS")
     with _scope({}):  # secondary profile: scope installed, key absent
         assert Host()._is_dm_allowed("anyone") is False
-    with _scope({"DEMO_ALLOW_ALL_USERS": "yes"}):
-        assert Host()._is_dm_allowed("anyone") is True
+
+
+def test_adapter_without_policy_attributes_fails_closed_at_intake():
+    """A host that forgets ``_dm_policy``/``_group_policy`` must be denied, not crash.
+
+    Both predicates read the attributes directly, so a missing attribute used to
+    raise AttributeError out of the gateway intake path. Denying is the verdict the
+    missing configuration deserves, and it keeps the failure inside the policy
+    engine instead of turning an adapter bug into an inbound error.
+    """
+
+    class Host(OwnAccessPolicyMixin):
+        ALLOW_ALL_ENV_PREFIX = "DEMO"
+        _allow_from, _group_allow_from = [], []
+        # deliberately no _dm_policy / _group_policy
+
+    host = Host()
+    assert host._is_dm_intake_allowed("alice") is False
+    assert host._is_dm_allowed("alice") is False
+    assert host._is_group_allowed("room-1") is False

@@ -18,8 +18,8 @@ import { clearNotifications } from '@/store/notifications'
 import { resetPendingOnboardingDecision } from '@/store/onboarding-run'
 import { invalidateProfileListFetches } from '@/store/profile'
 import { exitProjectScope } from '@/store/project-scope'
+import { resetProviderAuthHealthForGatewaySwitch } from '@/store/provider-auth-health'
 import { clearLiveReactionOverlays } from '@/store/reactions-local'
-import { clearReasoningExpansions } from '@/store/reasoning-expansion'
 import { $seenGroupRooms } from '@/store/seen-group-rooms'
 import {
   $unreadFinishedSessionIds,
@@ -27,7 +27,6 @@ import {
   setCronSessions,
   setCurrentBranch,
   setCurrentCwdTransient,
-  setFreshDraftReady,
   setMessages,
   setMessagingListServer,
   setMessagingPlatformTotals,
@@ -241,6 +240,7 @@ export function wipeSessionListsForGatewaySwitch(): void {
   // would ride the new connection (and could hit an unrelated same-id copy),
   // so drop the entry and its toast with the rest of that backend's state.
   resetArchiveUndoHistory()
+  resetProviderAuthHealthForGatewaySwitch()
   clearNotifications()
   // Project ids belong to the outgoing backend's projects.db; a scope left
   // entered would root the next draft's cwd in the old source's project.
@@ -293,7 +293,10 @@ export function wipeSessionListsForGatewaySwitch(): void {
   setActiveSessionId(null)
   setSelectedStoredSessionId(null)
   setMessages([])
-  setFreshDraftReady(true)
+  // Whether the pane is a ready blank draft is the lifecycle's call
+  // (beforeConnectionSwitch): a chat the address still names stays un-bound
+  // so route resume reopens it. Forcing a draft here left that address on a
+  // spinner nothing resolves (#174092).
 
   // The draft workspace belongs to the outgoing backend. Nothing downstream
   // clears it: ensureDefaultWorkspaceCwd only seeds a NON-empty remembered
@@ -326,10 +329,6 @@ export function wipeSessionListsForGatewaySwitch(): void {
   clearLatestSessionMessagesPrefetch()
   clearTranscriptTailPaging()
   clearToolOutputExpansions()
-  // On-demand Thinking blocks cache one stored row's reasoning per (scope, session, row id), and a
-  // different backend recycles stored ids: a survivor here would paint the previous gateway's
-  // thought under the new one's row.
-  clearReasoningExpansions()
 
   // Narrowed: account/marketplace/onboarding caches are global, not gateway-
   // scoped, so a mode swap must not refetch them.

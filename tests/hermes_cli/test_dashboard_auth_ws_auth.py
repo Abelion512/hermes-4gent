@@ -340,7 +340,6 @@ class TestWsAuthOkGated:
         clients dial (``/api/ws``, ``/api/pub``)."""
         monkeypatch.setattr(web_server.app.state, "ui_surface", "webapp", raising=False)
         credential = internal_ws_credential()
-        protocols = ("hermes-gateway-v1", f"hermes-gateway-internal.{credential}")
 
         for path in (
             "/api/pty",
@@ -348,14 +347,14 @@ class TestWsAuthOkGated:
             "/api/events",
             "/api/audio/speak-stream",
         ):
-            ws = _fake_ws(query={}, path=path, protocols=protocols)
+            ws = _fake_ws(query={"internal": credential}, path=path)
             assert _web_server_chat._ws_auth_reason(ws) == (
                 "internal_not_allowed",
-                "internal-subprotocol",
+                "internal",
             )
 
-        gateway = _fake_ws(query={}, path="/api/ws", protocols=protocols)
-        publisher = _fake_ws(query={}, path="/api/pub", protocols=protocols)
+        gateway = _fake_ws(query={"internal": credential}, path="/api/ws")
+        publisher = _fake_ws(query={"internal": credential}, path="/api/pub")
         assert _web_server_chat._ws_auth_ok(gateway, allow_internal=True) is True
         assert _web_server_chat._ws_auth_ok(publisher, allow_internal=True) is True
 
@@ -366,11 +365,10 @@ class TestWsAuthOkGated:
         socket their gate judges, plugin sockets included, as on main."""
         monkeypatch.setattr(web_server.app.state, "ui_surface", surface, raising=False)
         credential = internal_ws_credential()
-        protocols = ("hermes-gateway-v1", f"hermes-gateway-internal.{credential}")
         paths = ("/api/pty", "/api/console", "/api/events", "/api/audio/speak-stream", "/api/plugins/kanban/events")
         for path in paths:
-            assert _web_server_chat._ws_auth_reason(_fake_ws(query={}, path=path, protocols=protocols)) == (
-                None, "internal-subprotocol"), path
+            assert _web_server_chat._ws_auth_reason(_fake_ws(query={"internal": credential}, path=path)) == (
+                None, "internal"), path
 
     def test_session_token_accepted_in_gated_mode(self, gated_app):
         """A provider-verified session access token (?token=) is accepted in
@@ -594,25 +592,21 @@ class TestWsHostOriginGuardOrigins:
 
 
 class TestSidecarUrl:
-    def test_loopback_url_carries_no_credential(self, loopback_app):
+    def test_loopback_uses_session_token(self, loopback_app):
         url = _web_server_chat._build_sidecar_url("ch-1")
         assert url is not None
-        # The credential travels in HERMES_TUI_GATEWAY_AUTH and the child's subprotocol, never the URL.
-        assert "token=" not in url
-        assert "internal=" not in url
+        assert f"token={web_server._SESSION_TOKEN}" in url
         assert "ticket=" not in url
-        assert url.endswith("?channel=ch-1")
 
-    def test_gated_url_carries_no_credential(self, gated_app):
+    def test_gated_uses_internal_credential(self, gated_app):
         url = _web_server_chat._build_sidecar_url("ch-1")
         assert url is not None
         assert "token=" not in url
         assert "ticket=" not in url
-        assert "internal=" not in url
-        assert url.endswith("?channel=ch-1")
-        # The credential itself is the live process-lifetime internal credential,
+        assert "internal=" in url
+        # The value should be the live process-lifetime internal credential,
         # multi-use so the child can reconnect /api/pub.
-        cred = _web_server_chat._server_internal_ws_auth()
+        cred = url.split("internal=")[1].split("&")[0]
         info = consume_internal_credential(cred)
         assert info["user_id"] == "server-internal"
         assert info["provider"] == "server-internal"
@@ -629,8 +623,8 @@ class TestSidecarUrl:
 
 # ---------------------------------------------------------------------------
 # _build_gateway_ws_url — the TUI child's primary JSON-RPC backend WS.
-# Neither mode puts a credential in the URL: the child presents the multi-use
-# internal credential in its subprotocol (NOT a single-use ticket — it reconnects).
+# Loopback uses ?token=; gated mode uses the multi-use internal credential
+# (NOT a single-use ticket — the child reuses this URL across reconnects).
 # ---------------------------------------------------------------------------
 
 
@@ -643,105 +637,7 @@ class TestGatewayWsUrl:
         gw = _web_server_chat._build_gateway_ws_url()
         sc = _web_server_chat._build_sidecar_url("ch-1")
         assert gw is not None and sc is not None
-        assert "?" not in gw
-        assert sc.endswith("/api/pub?channel=ch-1")
-        assert "internal=" not in gw + sc and "token=" not in gw + sc
-        assert _web_server_chat._server_internal_ws_auth() == internal_ws_credential()
-
-
-# ---------------------------------------------------------------------------
-# The server-spawned child's credential: a handshake header, never a URL.
-# ---------------------------------------------------------------------------
-
-
-def _internal_protocols(credential: str) -> tuple[str, str]:
-    return ("hermes-gateway-v1", f"hermes-gateway-internal.{credential}")
-
-
-class TestInternalCredentialSubprotocol:
-
-    def test_connection_without_the_header_is_rejected(self, gated_app):
-        """No credential at all: the upgrade is refused, exactly as before."""
-        ws = _fake_ws(query={}, path="/api/ws")
-        assert _web_server_chat._ws_auth_reason(ws, allow_internal=True) == ("no_credential", "none")
-
-    def test_credential_in_the_query_string_is_rejected(self, gated_app):
-        """The old ``?internal=`` transport is gone: a standing credential does not ride a URL."""
-        ws = _fake_ws(query={"internal": internal_ws_credential()}, path="/api/ws")
-        assert _web_server_chat._ws_auth_reason(ws, allow_internal=True) == ("internal_in_url", "internal")
-
-    def test_connection_with_the_header_is_accepted(self, gated_app):
-        credential = internal_ws_credential()
-        ws = _fake_ws(query={}, path="/api/ws", protocols=_internal_protocols(credential))
-        assert _web_server_chat._ws_auth_reason(ws, allow_internal=True) == (None, "internal-subprotocol")
-        assert ws._hermes_auth_identity == {"user_id": "server-internal", "provider": "server-internal"}
-        # Only the public protocol is selected; the credential-bearing one is never echoed back.
-        assert ws._hermes_ws_subprotocol == "hermes-gateway-v1"
-
-    def test_wrong_credential_in_the_header_is_rejected(self, gated_app):
-        ws = _fake_ws(query={}, path="/api/ws", protocols=_internal_protocols("not-the-credential"))
-        assert _web_server_chat._ws_auth_reason(ws, allow_internal=True) == (
-            "internal_invalid", "internal-subprotocol")
-
-    def test_ambiguous_subprotocol_set_is_rejected(self, gated_app):
-        credential = internal_ws_credential()
-        ws = _fake_ws(query={}, path="/api/ws", protocols=(
-            "hermes-gateway-v1",
-            f"hermes-gateway-internal.{credential}",
-            f"hermes-gateway-internal.{credential}",
-        ))
-        assert _web_server_chat._ws_auth_reason(ws, allow_internal=True) == (
-            "internal_invalid", "internal-subprotocol")
-
-    def test_loopback_accepts_the_same_header(self, loopback_app):
-        """The loopback gate admits its child by the same header, without stamping an identity —
-        the shape its ``?token=`` leg has."""
-        credential = internal_ws_credential()
-        ws = _fake_ws(query={}, path="/api/ws", protocols=_internal_protocols(credential))
-        assert _web_server_chat._ws_auth_reason(ws) == (None, "internal-subprotocol")
-        assert not hasattr(ws, "_hermes_auth_identity")
-
-    def test_sidecar_upgrade_takes_the_header_and_echoes_only_the_public_protocol(self, gated_app):
-        """Wire level: the real /api/pub upgrade, not the helper alone. The credential-bearing
-        protocol is a credential and must never be reflected back to the client."""
-        from starlette.websockets import WebSocketDisconnect
-
-        credential = internal_ws_credential()
-        protocols = ["hermes-gateway-v1", f"hermes-gateway-internal.{credential}"]
-        # A fresh header dict per dial: TestClient's websocket_connect() writes the subprotocol
-        # into the dict it is given.
-        host = lambda: {"host": "fly-app.fly.dev"}
-
-        with gated_app.websocket_connect(
-                "/api/pub?channel=ch-1", subprotocols=protocols, headers=host()) as ws:
-            assert ws.accepted_subprotocol == "hermes-gateway-v1"
-            ws.send_text("{}")
-
-        with pytest.raises(WebSocketDisconnect) as exc:
-            with gated_app.websocket_connect("/api/pub?channel=ch-1", headers=host()):
-                pass
-        assert exc.value.code == 4401
-
-        with pytest.raises(WebSocketDisconnect) as exc:
-            with gated_app.websocket_connect(
-                    f"/api/pub?channel=ch-1&internal={credential}", headers=host()):
-                pass
-        assert exc.value.code == 4401
-
-        with pytest.raises(WebSocketDisconnect) as exc:
-            with gated_app.websocket_connect(
-                    "/api/pub?channel=ch-1",
-                    subprotocols=["hermes-gateway-v1", "hermes-gateway-internal.wrong"],
-                    headers=host()):
-                pass
-        assert exc.value.code == 4401
-
-    def test_built_urls_never_carry_the_credential(self, gated_app):
-        credential = _web_server_chat._server_internal_ws_auth()
-        assert credential
-        for url in (_web_server_chat._build_gateway_ws_url(),
-                    _web_server_chat._build_sidecar_url("ch-1")):
-            assert url is not None
-            assert credential not in url
-            assert "internal=" not in url and "token=" not in url and "ticket=" not in url
+        gw_cred = gw.split("internal=")[1].split("&")[0]
+        sc_cred = sc.split("internal=")[1].split("&")[0]
+        assert gw_cred == sc_cred
 

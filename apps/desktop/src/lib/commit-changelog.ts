@@ -38,9 +38,8 @@ interface BuildOptions {
   /** Per-group display labels (e.g. localized). A group without an entry
    *  keeps its English default. */
   labels?: Partial<Record<CommitGroupId, string>>
-  /** Label + item for the empty-state fallback group. ``null`` returns no groups at all, so a
-   * caller can say why the list is empty instead of printing a placeholder as if it were one. */
-  fallback?: { label: string; item: string } | null
+  /** Label + item for the empty-state fallback group. */
+  fallback?: { label: string; item: string }
 }
 
 const GROUP_META: Record<CommitGroupId, { label: string; order: number }> = {
@@ -82,104 +81,7 @@ const HIDDEN_TYPES = new Set([
   'wip'
 ])
 
-export const PLAIN_FALLBACK_ITEM = 'Improvements and fixes'
-/** Honest stand-ins for the two empty states: what happened, never a changelog that isn't one. */
-export const PLAIN_UNAVAILABLE_ITEM = 'Could not load what changed in this update'
-export const PLAIN_EMPTY_ITEM = 'No user-facing changes to list in this update'
-/** No check has produced a list yet: not "nothing changed", just "nothing read". */
-export const PLAIN_NOT_CHECKED_ITEM = 'This update has not been checked yet'
-/** Said beside rows that came from an earlier read: the newest read failed. */
-export const PLAIN_STALE_LIST_NOTE =
-  'The newest changes could not be read, so this list is from the last check that could'
-
-/** When the rows on screen were read, so a stale list cannot pass for the newest one. */
-export function plainListAsOf(readAt: number | undefined): string | null {
-  if (!readAt) {
-    return null
-  }
-
-  const when = new Date(readAt)
-  const pad = (value: number): string => String(value).padStart(2, '0')
-
-  return `Changes as of ${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())} ${pad(when.getHours())}:${pad(when.getMinutes())}`
-}
-
-const FALLBACK_GROUP: CommitGroup = { id: 'other', items: [PLAIN_FALLBACK_ITEM], label: 'In this update' }
-
-/**
- * Plain-language rules for titles shown to non-technical users.
- *
- * Raw commit/PR titles routinely describe internal chores that mean nothing
- * outside the repo: dependency version pins (`Override css-what to 8.1.0`),
- * merge commits (`Merge commit 'abc…' into HEAD`), and CI/security-scanner
- * upkeep (`Align win32 azure/login pin …`). Showing those verbatim is the bug
- * this fixes — the modal must either say something a user understands or say
- * nothing for that row. Detection stays generic (merge/pin/version/proxy
- * shape) rather than naming individual packages: a future dependency bump
- * still carries a version number, and a user-facing fix that merely mentions
- * a platform token (win32, sidecar) must not be hidden.
- */
-const INTERNAL_TITLE_PATTERNS: RegExp[] = [
-  /^merge\b/i,
-  /\bcodeql\b/i,
-  /\b(action|login|workflow|ci|runner)\b[^.]*\bpin/i,
-  /\bpin\b[^.]*(\bv?\d|action|login|workflow|\bsha\b)/i,
-  /\b(bump|upgrade|update|override|pin)\b[^.]*\b(to\s+)?v?\d+\.\d+(\.\d+)?\b/i,
-  /\bproxy\b[^.]*\b(guard|path)\b/i
-]
-
-function isInternalTitle(subject: string): boolean {
-  return INTERNAL_TITLE_PATTERNS.some(pattern => pattern.test(subject))
-}
-
-/**
- * Benefit rewrites for titles that DO matter to users but are phrased in
- * developer language. Matched on the tidied subject; the result is a plain
- * benefit sentence, never the raw title.
- */
-const BENEFIT_REWRITES: { pattern: RegExp; benefit: string }[] = [
-  {
-    // The update dialog's own error surface, named in dev language: rewritten only when the title
-    // also names the plumbing behind it (an update, the proxy, raw HTML). A plain user-facing fix
-    // such as "Fix login error message typo" is already readable and keeps its own words.
-    pattern: /(?=.*\b(update|updater|proxy|html)\b)(?=.*\berror (box|message|display)\b)/i,
-    benefit: 'Update error messages are clearer when something goes wrong'
-  },
-  {
-    pattern: /\braw\b[^.]*\bhtml\b[^.]*\b(error|leak\w*|fill\w*)\b/i,
-    benefit: 'Update errors no longer show confusing technical text'
-  }
-]
-
-/**
- * Turn a raw commit/PR title into something a non-technical user understands.
- * Returns null for internal-only churn (merge commits, dependency pins,
- * CI/scanner upkeep) that should not be shown at all.
- */
-export function plainUserTitle(rawSubject: string): string | null {
-  // No capitalization here: commit subjects are capitalized by their caller
-  // (tidySubject), but PR titles from GitHub keep their author's casing.
-  const cleaned = rawSubject
-    .replace(/\s*\(#\d+\)\s*[.;,]*$/, '')
-    .replace(/\s+/g, ' ')
-    .replace(/[.;,\s]+$/, '')
-    .trim()
-
-  if (!cleaned) {
-    return null
-  }
-
-  // Benefit rewrites first: a user-facing fix phrased in dev language (raw
-  // proxy HTML filling the error box) must be rewritten, not hidden — even
-  // though it mentions internal plumbing.
-  const rewrite = BENEFIT_REWRITES.find(entry => entry.pattern.test(cleaned))
-
-  if (rewrite) {
-    return rewrite.benefit
-  }
-
-  return isInternalTitle(cleaned) ? null : cleaned
-}
+const FALLBACK_GROUP: CommitGroup = { id: 'other', items: ['Improvements and fixes'], label: 'In this update' }
 
 const CONVENTIONAL_HEADER = /^(?<type>[a-zA-Z][a-zA-Z0-9_-]*)(?:\((?<scope>[^)]+)\))?(?<bang>!)?:\s+(?<subject>.+)$/
 
@@ -244,8 +146,7 @@ export function buildCommitChangelog(
     }
 
     const groupId: CommitGroupId = parsed.type ? (TYPE_TO_GROUP[parsed.type] ?? 'other') : 'other'
-    const plain = plainUserTitle(parsed.subject)
-    const subject = plain ? capitalize(plain) : null
+    const subject = tidySubject(parsed.subject)
 
     if (!subject) {
       continue
@@ -277,10 +178,6 @@ export function buildCommitChangelog(
 
   if (result.length === 0) {
     const fallback = options.fallback
-
-    if (fallback === null) {
-      return []
-    }
 
     return [
       {

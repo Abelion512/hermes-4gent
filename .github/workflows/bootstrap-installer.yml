@@ -15,10 +15,6 @@ on:
         description: Commit to test and build. Empty keeps the triggering commit.
         type: string
         default: ''
-      non_linux_lanes:
-        description: Also run the Windows install.ps1 protocol surface. This fork runs Linux only, so the job stays off unless a caller passes true.
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -36,18 +32,9 @@ jobs:
     # env — a job-env `${{ runner.temp }}` makes GitHub reject the workflow
     # graph at dispatch (0 jobs). Each step that needs these exports them.
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
-        if: ${{ !(github.event_name == 'pull_request' || github.event_name == 'push') }}
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ inputs.commit }}
-          # The mirror step pushes HEAD to a fresh bare repo — a shallow
-          # checkout can't (git: "shallow update not allowed").
-          fetch-depth: 0
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') }}
-        with:
-          ref: ${{ inputs.commit || github.sha }}
           # The mirror step pushes HEAD to a fresh bare repo — a shallow
           # checkout can't (git: "shallow update not allowed").
           fetch-depth: 0
@@ -147,16 +134,14 @@ jobs:
         run: bash scripts/run_tests.sh tests/scripts/test_fresh_source_install.py -q -j 1
 
   windows:
-    # Linux only (owner decision). The job stays so a reconcile with upstream does not
-    # conflict; the shared non_linux_lanes switch is what stops it, off by default and
-    # passed true by no caller. The install.ps1 protocol surface is therefore not
-    # exercised by CI.
-    if: ${{ inputs.non_linux_lanes }}
     name: install.ps1 protocol surface
-    runs-on: windows-latest
+    # Parked for pull_request and push by the Linux-first decision (28 Nov 2026):
+    # the lane stays defined, it just does not start on those events.
+    if: ${{ github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && (github.event_name != 'push' || github.ref_type == 'tag') }}
+    runs-on: windows-2025
     timeout-minutes: 10
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ inputs.commit }}
       # Windows PowerShell 5.1 is what ships with Windows and what `irm | iex`

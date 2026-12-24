@@ -5,24 +5,22 @@ from __future__ import annotations
 import os
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Optional
+from typing import Optional
 
 META_PREFIX = "\0HERMES_TERMINAL_META:"
 
 
-def request_allowed(state: Any = None) -> bool:
+def request_allowed() -> bool:
     """Allow host shells only for Webapp on loopback or behind authentication."""
+    from hermes_cli.web_server import app
     from hermes_cli.web_server_chat import _LOOPBACK_HOSTS
     from hermes_cli.web_server_surface import policy
 
-    if state is None:
-        from hermes_cli.web_server import app
-        state = app.state
-    if not policy(state).host_terminal:
+    if not policy(app.state).host_terminal:
         return False
-    if getattr(state, "auth_required", False):
+    if getattr(app.state, "auth_required", False):
         return True
-    return (getattr(state, "bound_host", "") or "").strip().lower() in _LOOPBACK_HOSTS
+    return (getattr(app.state, "bound_host", "") or "").strip().lower() in _LOOPBACK_HOSTS
 
 
 def shell_command(candidate: str) -> Optional[str]:

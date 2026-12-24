@@ -153,10 +153,9 @@ def _ticket_principal(request: Request) -> tuple[dict, str | None]:
     if not getattr(request.app.state, "auth_required", False):
         from hermes_cli import web_server
         from hermes_cli.web_server_boundary import loopback_browser_token
-        from hermes_cli.web_server_surface import session_token_for
         if web_server._has_valid_session_token(request):
             return dict(SESSION_TOKEN_OWNER), loopback_browser_token(
-                request, session_token_for(request.app.state), web_server._SESSION_HEADER_NAME)
+                request, web_server._SESSION_TOKEN, web_server._SESSION_HEADER_NAME)
     raise HTTPException(status_code=401, detail="Unauthorized")
 
 
@@ -303,22 +302,6 @@ def _check_socket_surface(request: Request, socket: str) -> bool:
     return checks_profile
 
 
-def _profile_home_contained(home) -> bool:
-    """Ticket-scope containment for a validated profile home: the resolved path is the
-    default home or directly under the profiles root — or the home is an operator
-    symlink at the profile dir itself whose lexical path stays under that root
-    (a relocated profile home; the lexical path is what gets dialed)."""
-    from hermes_cli.profiles import _get_default_hermes_home, _get_profiles_root
-
-    resolved_home = home.resolve()  # codeql[py/path-injection]
-    if resolved_home == _get_default_hermes_home().resolve() or resolved_home.parent == _get_profiles_root().resolve():
-        return True
-    if not home.is_symlink():  # codeql[py/path-injection] codeql[hermes/py/path-injection]
-        return False
-    lexical_parent = os.path.dirname(os.path.normpath(os.fspath(home)))
-    return lexical_parent == os.path.normpath(os.fspath(_get_profiles_root()))
-
-
 def _ticket_scope(socket: str, checks_profile: bool, profile: str | None, plugin: str | None,
                   connection_id: str | None) -> dict:
     """What one *socket* ticket is bound to (``mint_socket_ticket``'s scope keywords), validated:
@@ -340,29 +323,16 @@ def _ticket_scope(socket: str, checks_profile: bool, profile: str | None, plugin
     if checks_profile:
         if connection_id is not None:
             raise HTTPException(400, "Connection scope is only valid for relayed plugin tickets")
-        if profile:
-            # Name barrier before any path is built from it; _cron_profile_home re-validates.
-            from hermes_constants import PROFILE_ID_RE
-
-            _raw_name = profile.strip().lower()
-            if _raw_name != "default" and not PROFILE_ID_RE.fullmatch(_raw_name):
-                raise HTTPException(400, "Invalid profile")
         if socket == PLUGIN_SOCKET:
             if profile is not None and not _is_current_profile(profile):
                 _name, home = _cron_profile_home(profile)
-                # _cron_profile_home already normalized/validated the name and confirmed the
-                # profile exists; the containment check below re-validates the path.
-                if not _profile_home_contained(home):
-                    raise HTTPException(400, "Invalid profile")
-                profile_home = str(home.resolve())  # codeql[py/path-injection] codeql[hermes/py/path-injection]
+                profile_home = str(home.resolve())
             else:
                 profile_home = str(get_process_hermes_home().resolve())
         else:
             _name, home = _cron_profile_home(profile)
             if socket == GATEWAY_SOCKET and profile:
-                if not _profile_home_contained(home):
-                    raise HTTPException(400, "Invalid profile")
-                profile_home = str(home)  # codeql[py/path-injection] codeql[hermes/py/path-injection]
+                profile_home = str(home)
     elif socket == RELAY_SOCKET and validated_plugin is not None:
         from hermes_cli.profiles import normalize_profile_name, validate_profile_name
 

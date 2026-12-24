@@ -107,6 +107,7 @@ def test_browsed_download_stages_and_bounces(client, tmp_path, monkeypatch):
     from tests.hermes_cli.test_local_models_routes import _FakeRangeOpener
 
     monkeypatch.setattr("pm.downloader._OPENER", _FakeRangeOpener(body))
+    monkeypatch.setattr("hermes_cli.local_runtime.binaries.installed_engine", lambda backend="auto": object())
     bounced = {}
     monkeypatch.setattr(
         "hermes_cli.local_runtime.bootstrap.refresh_local_runtime",
@@ -144,9 +145,7 @@ def test_browsed_download_rejects_non_gguf(client):
 def test_sideload_links_and_bounces(client, tmp_path, monkeypatch):
     src = tmp_path / "My-Local-Model-Q5_K_M.gguf"
     src.write_bytes(b"GGUF" + b"\x00" * 32)
-    # A sideload source is confined to the user's own directories; this test's source is a tmp dir,
-    # so it is declared as the allowed root (the same seam a real external drive uses).
-    monkeypatch.setattr("hermes_cli.local_runtime.sideload.sideload_source_roots", lambda: [tmp_path])
+    monkeypatch.setattr("hermes_cli.local_runtime.binaries.installed_engine", lambda backend="auto": object())
     bounced = {}
     monkeypatch.setattr(
         "hermes_cli.local_runtime.bootstrap.refresh_local_runtime",

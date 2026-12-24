@@ -97,6 +97,7 @@ declare global {
       getProfileRoutes: (profiles: string[], connectionId?: string) => Promise<DesktopPluginProfileRoute[]>
       // Loopback origin serving the YouTube player wrapper (packaged file:// renderer).
       getEmbedHostOrigin?: () => Promise<string>
+      relayOwnerId?: () => Promise<string>
       // Reconnect-after-wake recovery: liveness-probe the cached PRIMARY backend
       // and drop it if a remote one has gone unreachable, so the next
       // getConnection() rebuilds a reachable descriptor instead of the renderer
@@ -258,7 +259,9 @@ declare global {
       // Desktop only: the Webapp's own source is the gateway serving it.
       transferSource?: (profile?: null | string) => Promise<string>
       saveConnectionConfig: (payload: DesktopConnectionConfigInput) => Promise<DesktopConnectionConfig>
-      applyConnectionConfig: (payload: DesktopConnectionConfigInput) => Promise<DesktopConnectionConfig>
+      /** Light preflights in selection order. Only the picker can receive a failed pick. */
+      applyConnectionConfig(payload: DesktopConnectionConfigInput & { cloudSelection: DesktopCloudAgent[] }): Promise<DesktopConnectionConfig | { failedPick: number }>
+      applyConnectionConfig(payload: DesktopConnectionConfigInput): Promise<DesktopConnectionConfig>
       testConnectionConfig: (payload: DesktopConnectionConfigInput) => Promise<DesktopConnectionTestResult>
       // Plugin SDK host.setProfileBackend / clearProfileBackend. Main confirms
       // natively; `confirm*` asks first and returns a one-time grant.
@@ -310,10 +313,8 @@ declare global {
       sshConfigHosts: () => Promise<DesktopSshHostsResult>
       sshResolveHost: (host: string) => Promise<DesktopSshResolveResult>
       probeConnectionConfig: (remoteUrl: string) => Promise<DesktopConnectionProbeResult>
-      oauthLoginConnectionConfig: (
-        remoteUrl: string,
-        options?: DesktopOauthLoginOptions
-      ) => Promise<DesktopOauthLoginResult>
+      oauthLoginConnectionConfig: (remoteUrl: string, options?: DesktopOauthLoginOptions) => Promise<DesktopOauthLoginResult>
+      onRemoteLogout?: (callback: (id: string) => void) => () => void
       oauthLogoutConnectionConfig: (remoteUrl: string) => Promise<DesktopOauthLogoutResult>
       // Hermes Cloud: one system-browser sign-in powers discovery + silent
       // per-agent sign-in (portal token exchange). `agentId` is an optional
@@ -380,7 +381,7 @@ declare global {
           title: string
         } | null
       } | null>
-      readFileDataUrl: (filePath: string) => Promise<string | HermesReadFileErrorResult>
+      readFileDataUrl: (filePath: string, mode?: 'automatic') => Promise<string | HermesReadFileErrorResult>
       /** Remote non-image attach: higher dedicated cap than preview/Settings default. */
       readFileDataUrlForAttach?: (filePath: string) => Promise<string | HermesReadFileErrorResult>
       /** Settings → Chat: max size for local files loaded as data URLs (attach/preview). */
@@ -390,7 +391,7 @@ declare global {
       }
       readFileText: (
         filePath: string,
-        options?: { full?: boolean }
+        options?: { automatic?: boolean; full?: boolean; workspaceRoot?: string }
       ) => Promise<HermesReadFileTextResult | HermesReadFileErrorResult>
       /** Full-source read for runtime desktop plugins (readFileText truncates
        *  at the default preview cap unless `{ full: true }`). Absent on older
@@ -473,7 +474,7 @@ declare global {
       getStagedFileDisplayName?: (path: string) => string | undefined
       /** Webapp: MIME of an audio/video clip already staged on the server (/api/chat/media-upload). */
       getStagedMediaMime?: (path: string) => string | undefined
-      normalizePreviewTarget: (target: string, baseDir?: string) => Promise<HermesPreviewTarget | null>
+      normalizePreviewTarget: (target: string, baseDir?: string, mode?: 'automatic') => Promise<HermesPreviewTarget | null>
       /** Resolves to `HermesReadFileErrorResult` when the watched file was
        *  already gone at call time (a restored tab probing a deleted path) —
        *  structured data instead of a rejection, matching the read handlers. */
@@ -498,6 +499,8 @@ declare global {
       translucencySupported?: boolean
       /** Feature flag: the local-models UI is enabled. */
       localModelsEnabled?: boolean
+      /** Artifact capability, not a restriction on opted-in device tools. */
+      remoteOnlyBackend?: boolean
       /** Dev-only launch flag (`--fresh-install`, unpackaged builds): onboarding treats this launch as a fresh install. */
       assumeFreshInstall?: boolean
       /** Main-process fact: this app launch's id, the same in every window until the app quits. */
@@ -762,6 +765,8 @@ declare global {
         newProfile: string
       }) => Promise<{ ok: boolean }>
       dropPreviewSigninsForProfile?: (request: { profile: string }) => Promise<{ ok: boolean }>
+      /** The saved gateway getConnection(profile) dials for this window, before it answers. */
+      getConnectionTarget?: (profile?: null | string) => Promise<null | string>
       setActiveConnectionRoute?: (
         route: {
           connectionId?: null | string
@@ -1159,13 +1164,6 @@ export interface DesktopUpdateStatus {
   held?: 'downgrade'
   targetSha?: string
   commits?: DesktopUpdateCommit[]
-  /** Why the count is unknown: the backend could not read the list (`compare-failed`) or could
-   *  not resolve the repository. A list that could not be read is not an empty list. */
-  behindReason?: 'compare-failed' | 'repository-unresolved'
-  /** Set when a re-read failed and `commits` still holds the last list that was read. */
-  listFailedAt?: number
-  /** When the rows in `commits` were read, so a stale list cannot pass for the newest one. */
-  listReadAt?: number
   dirty?: boolean
   fetchedAt?: number
 }
@@ -1491,6 +1489,7 @@ export interface DesktopRegistryConnection {
   // user saved by hand). See electron/cloud-machines-types.ts.
   cloudAccountId?: string
   cloudMachineId?: string
+  portalAgentId?: string
   autoDiscovered?: boolean
 }
 
@@ -1697,6 +1696,8 @@ export interface DesktopOauthLoginResult {
 }
 
 export interface DesktopOauthLogoutResult {
+  remoteConfirmed?: boolean
+  replaced?: boolean
   ok: boolean
   connected: boolean
 }
@@ -2082,7 +2083,6 @@ export interface HermesReadDirEntry {
 export interface HermesReadDirResult {
   entries: HermesReadDirEntry[]
   error?: string
-  isSymbolicLink?: boolean
 }
 
 export interface HermesPreviewFileChanged {

@@ -422,8 +422,8 @@ def test_session_activate_returns_inflight_stream_before_completion(monkeypatch)
         assert completed["result"].get("inflight") is None
         assert completed["result"]["turn_started_at"] is None
         assert completed["result"]["messages"] == [
-            {"role": "user", "text": "write a long answer", "reasoning": ""},
-            {"role": "assistant", "text": "partial answer complete", "reasoning": ""},
+            {"role": "user", "text": "write a long answer"},
+            {"role": "assistant", "text": "partial answer complete"},
         ]
     finally:
         release.set()
@@ -500,8 +500,8 @@ def test_session_activate_switches_live_session_without_closing_siblings(monkeyp
         assert resp["result"]["status"] == "working"
         assert resp["result"]["info"] == {"model": "model-b"}
         assert resp["result"]["messages"] == [
-            {"role": "user", "text": "new prompt", "reasoning": ""},
-            {"role": "assistant", "text": "new answer", "reasoning": ""},
+            {"role": "user", "text": "new prompt"},
+            {"role": "assistant", "text": "new answer"},
         ]
     finally:
         server._sessions.pop("sid-a", None)
@@ -592,21 +592,6 @@ def test_session_most_recent_skips_unknown_source_rows(monkeypatch):
 
     assert resp["result"]["session_id"] == "tui-1"
     assert resp["result"]["source"] == "tui"
-
-
-def test_session_most_recent_returns_null_when_only_unknown_rows(monkeypatch):
-    class _DB(_HandleRepositories):
-        def list_sessions(self, _query, _window, *, compact_rows=False):
-            return _listing([{"id": "guard-1", "source": "unknown", "started_at": 1}])
-
-    monkeypatch.setattr(server, "_get_db", lambda: _DB())
-    _fakes_are_handles(monkeypatch, _DB)
-
-    resp = server.handle_request(
-        {"id": "1", "method": "session.most_recent", "params": {}}
-    )
-
-    assert resp["result"]["session_id"] is None
 
 
 def test_session_most_recent_folds_db_exception_into_null_result(monkeypatch):

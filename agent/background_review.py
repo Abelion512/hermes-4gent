@@ -72,8 +72,6 @@ class _BackgroundReviewRun:
         self._lock = threading.Lock()
         self._review_agent = None
         self._request_finished = self._cancel_dispatched = False
-        # Memory entries on disk when the review was spawned (see _capture_review_memory_view).
-        self.memory_view: Optional[dict[str, list[str]]] = None
         # The fork's model loop ran to completion: its snapshot was fully examined, so a cancel
         # that lands afterwards (a live turn during teardown) leaves nothing to redo.
         self.examined = False
@@ -1323,23 +1321,6 @@ def _plugin_skips_skill_review(
     return any(isinstance(r, dict) and r.get("action") == "skip_skills" for r in results or [])
 
 
-def _capture_review_memory_view(agent: Any) -> Optional[dict[str, list[str]]]:
-    """Snapshot the memory files the review is about to judge, limited to entries the fork is shown
-    (the parent's cached prompt it inherits, restored verbatim on resume) or this session wrote.
-    Its patch/remove ops bind to these entries, so a correction another session wrote before or
-    during the review is never consolidated away (LIFE-054). None (no store, or the read failed)
-    leaves memory ops unbound as before."""
-    store = getattr(agent, "_memory_store", None)
-    if store is None:
-        return None
-    try:
-        from tools.memory_tool import capture_review_view
-        return capture_review_view(store, getattr(agent, "_cached_system_prompt", None))
-    except Exception:
-        logger.debug("Could not snapshot memory for the background review", exc_info=True)
-        return None
-
-
 _NATIVE_MEDIA_KINDS = ("image", "audio", "video")
 
 
@@ -1485,13 +1466,9 @@ def _run_review_fork(
     so the caller's error path still sees usage and the fork to clean up. ``explicit`` (/refine)
     keeps the ``background_review`` origin (curator/skill guards still apply) but marks the fork
     attended, so the unattended-only memory delete gate leaves the full operation set available."""
-    memory_view = getattr(review_run, "memory_view", None)
-    if memory_view is None:  # direct callers without a spawn-time snapshot
-        memory_view = _capture_review_memory_view(agent)
     st.review_agent, _rt, _routed = build_cache_parity_fork(
         agent, task_cfg, max_iterations=_REVIEW_MAX_ITERATIONS)
     st.review_agent._review_attended = explicit
-    st.review_agent._review_memory_view = memory_view
     skip_skills = not explicit and _plugin_skips_skill_review(agent, st.review_agent, _routed, review_memory)
     if skip_skills and not review_memory:
         # Skill-only automatic review vetoed: no provider request is ever made.
@@ -1620,8 +1597,6 @@ def _run_review_in_thread(
         with thread_scoped_silence(), bind_turn_secret_capture(_bg_review_skip_secret):
             _run_review_fork(agent, messages_snapshot, prompt, task_cfg, review_run, st, review_memory, explicit,
                              media=media)
-        # Muting controls delivery, not the outcome recorded in the completion log.
-        mode = str(getattr(agent, "memory_notifications", "on") or "on").lower()
         # A buggy/legacy tool response shape must NOT take down the whole review (the outer
         # except would discard every action the fork DID complete), so coerce to an empty list.
         try:
@@ -1635,7 +1610,8 @@ def _run_review_in_thread(
             # empty actions list so the partial valid actions from earlier in the messages are returned
             # instead.
             actions = summarize_background_review_actions(
-                st.review_messages, messages_snapshot, notification_mode="on" if mode == "off" else mode,
+                st.review_messages, messages_snapshot,
+                notification_mode=getattr(agent, "memory_notifications", "on"),
             )
         except Exception as e:
             logger.warning(
@@ -1646,7 +1622,7 @@ def _run_review_in_thread(
             )
             actions = []
         _log_review_completion(st.review_usage, _classify_review_result(actions))
-        if actions and mode != "off":
+        if actions:
             _publish_review_summary(agent, actions)
     except Exception as e:
         logger.warning("Background memory/skill review failed: %s", e)
@@ -1691,8 +1667,6 @@ def spawn_background_review_thread(
     request as native parts; callers check it first with :func:`check_review_media`."""
     if task_cfg is None:
         task_cfg = _background_review_task_config()
-    if review_run is not None:  # the review starts from THIS moment's memory, not staging time's
-        review_run.memory_view = _capture_review_memory_view(agent)
     # Per-agent overrides (agent._MEMORY_REVIEW_PROMPT etc.) keep working.
     name = _PROMPT_NAME_BY_SCOPE[(review_memory, review_skills)]
     prompt = getattr(agent, name, globals()[name])

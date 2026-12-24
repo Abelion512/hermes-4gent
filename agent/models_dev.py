@@ -107,10 +107,6 @@ class ModelCapabilities:
     context_window: int = 200000
     max_output_tokens: Optional[int] = None
     model_family: str = ""
-    # Model-level metadata only. Unknown capability declarations stay unknown.
-    supports_structured_output: Optional[bool] = None
-    supports_json_mode: Optional[bool] = None
-    supports_streaming: Optional[bool] = None
 
 
 # Hermes provider names → models.dev provider IDs
@@ -475,21 +471,6 @@ def _background_refresh_models_dev() -> None:
             _models_dev_refresh_in_flight = False
 
 
-def warm_models_dev_catalog() -> None:
-    """Kick one background registry refresh so cache-only readers have data.
-
-    Fallback discovery reads the registry cache-only (a turn must never open a
-    socket), so a home whose cache was never populated would discover no
-    candidates at all. This warms it off-thread at startup: fire-and-forget,
-    never blocks, never raises, and the existing in-flight guard plus failure
-    backoff keep it to one worker.
-    """
-    try:
-        _start_background_refresh_models_dev()
-    except Exception:  # health: allow BLE001 -- a warm-up failure must never break startup
-        logger.debug("models.dev catalog warm-up failed", exc_info=True)
-
-
 def _start_background_refresh_models_dev() -> None:
     """Start one daemon refresh worker if none is running and the failure backoff has elapsed."""
     global _models_dev_refresh_in_flight
@@ -517,16 +498,6 @@ def fetch_models_dev(force_refresh: bool = False, *, allow_network: bool = True)
     ``force_refresh=True`` bypasses the cache fast paths and the backoff, falling back to cached data
     only if the call fails. ``allow_network=False`` returns any memory/disk cache and never makes a request."""
     global _models_dev_cache, _models_dev_cache_time, _models_dev_retry_after
-    if allow_network:
-        # A caller inside an offline catalog scope (a turn's failure path, fallback discovery)
-        # reads whatever cache exists and never downloads the registry.
-        try:
-            from hermes_cli.model_catalog import catalog_reads_offline
-
-            allow_network = not catalog_reads_offline()
-        except Exception:
-            # The scope helper is advisory: an unreadable scope must not break the registry read.
-            logger.debug("models.dev offline-scope check failed; reading as networked", exc_info=True)
     if not allow_network:
         if not _models_dev_cache and (disk_data := _load_disk_cache()):
             _models_dev_cache = disk_data
@@ -710,8 +681,7 @@ def lookup_models_dev_context(provider: str, model: str, *, allow_network: bool 
 
 # Per-model overrides (config.yaml → model_overrides). Canonical schema (the ONLY key space consumers
 # accept): context_window, supports_tools, supports_vision, supports_reasoning,
-# supports_structured_output, supports_json_mode, supports_streaming, model_family.
-# ``<provider>.<model_id>`` is an explicit partial patch that always wins over the
+# model_family. ``<provider>.<model_id>`` is an explicit partial patch that always wins over the
 # catalog. ``<provider>._default`` / top-level ``_default`` are FILL-GAP defaults: they apply ONLY to
 # models the catalog does not know and never displace catalog data. Provider keys accept the Hermes
 # or models.dev id; model ids match exactly, then case-insensitively (mirroring catalog lookup).
@@ -909,13 +879,6 @@ def _default_override_context(provider: str) -> Optional[int]:
     return _override_int(default, "context_window") if default is not None else None
 
 
-_OUTPUT_CAPABILITY_FIELDS = {
-    "supports_structured_output": "structured_output",
-    "supports_json_mode": "json_mode",
-    "supports_streaming": "streaming",
-}
-
-
 def _override_to_catalog_shape(override: dict[str, Any]) -> tuple[dict[str, Any], Optional[bool]]:
     """Translate canonical override keys into a models.dev-shaped patch. Returns ``(patch, vision)`` —
     vision is out-of-band because it maps onto the ``modalities.input`` list rather than a scalar field."""
@@ -929,10 +892,6 @@ def _override_to_catalog_shape(override: dict[str, Any]) -> tuple[dict[str, Any]
     for override_key, catalog_key in (("supports_tools", "tool_call"), ("supports_reasoning", "reasoning")):
         if override_key in override:
             patch[catalog_key] = bool(override[override_key])
-    for override_key, catalog_key in _OUTPUT_CAPABILITY_FIELDS.items():
-        value = override.get(override_key)
-        if isinstance(value, bool):
-            patch[catalog_key] = value
     vision: Optional[bool] = None
     if "supports_vision" in override:
         vision = patch["attachment"] = bool(override["supports_vision"])
@@ -1085,14 +1044,10 @@ def get_model_capabilities(
     """
     models = _get_provider_models(provider, allow_network=allow_network, config=config)
     entry = _find_model_entry(models, model, provider) if models is not None else None
-    builtin = _builtin_model_metadata(provider, model, config=config) if entry is None else None
-    unknown_base = entry is None and builtin is None
-    if provider == "openrouter":
-        from hermes_cli.models_reasoning_caps import openrouter_catalog_output_capabilities
-
-        output_caps = openrouter_catalog_output_capabilities(openrouter_variant_base(model) or model)
-        if output_caps:
-            entry = {**(entry or builtin or _UNKNOWN_MODEL_BASE), **output_caps}
+    unknown_base = (
+        entry is None
+        and _builtin_model_metadata(provider, model, config=config) is None
+    )
     raw = _apply_overrides(provider, model, entry, config=config, override_provider=override_provider)
     if raw is None:
         if _is_claude_vision_fill_gap(provider, model, config=config):
@@ -1119,8 +1074,6 @@ def get_model_capabilities(
         context_window=_extract_limit(raw, "context") or 200000,
         max_output_tokens=_extract_limit(raw, "output"),
         model_family=raw.get("family", "") or "",
-        **{field: value for field, key in _OUTPUT_CAPABILITY_FIELDS.items()
-           if isinstance(value := raw.get(key), bool)},
     )
 
 

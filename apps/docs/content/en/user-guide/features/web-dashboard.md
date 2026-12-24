@@ -353,29 +353,12 @@ Usage and cost analytics computed from session history. Select a time period (7,
 - **Daily breakdown table** — date, session count, input tokens, output tokens, cache hit rate, and cost for each day
 - **Per-model breakdown** — table showing each model used, its session count, token usage, and estimated cost
 
-### Automation
-
-Set `dashboard.workflows` to `true` in the profile that launches the standalone
-Dashboard and restart `hermes dashboard`.
-
-```yaml
-dashboard:
-  workflows: true
-```
-
-The sidebar groups **Workflows**, **Cron**, and **Webhooks** under **Automation**.
-Use **Workflows** to edit the graph, test a draft, and inspect each run. Select the
-owner from the profile switcher to work in that profile. Enabling the editor lets
-authenticated Dashboard users write Python and JavaScript steps that run on the
-Hermes host. Enable it on a Dashboard whose users are trusted to run host code.
-See [workflow triggers and run history](../messaging/webhooks.mdx#edit-and-review-workflow-runs).
-
 ### Cron
 
-Create and manage scheduled jobs that run an agent, a script, or a workflow on a recurring schedule.
+Create and manage scheduled cron jobs that run agent prompts on a recurring schedule.
 
 - **Create** — fill in a name (optional), prompt, cron expression (e.g. `0 9 * * *`), and delivery target (local, Telegram, Discord, Slack, or email)
-- **Job list** — each job shows its name, schedule, state, execution type, delivery destination, and run times. Workflow schedules link to the editor when it is enabled.
+- **Job list** — each job shows its name, prompt preview, schedule expression, state badge (enabled/paused/error), delivery target, last run time, and next run time
 - **Pause / Resume** — toggle a job between active and paused states
 - **Edit** — open a pre-filled modal to change a job's prompt, schedule, name, or delivery target
 - **Trigger now** — immediately execute a job outside its normal schedule
@@ -425,7 +408,7 @@ hint when it isn't.
 
 - **Create** — name, description, event filter, delivery target, optional direct-delivery mode, and an agent prompt. On creation the page surfaces the route URL and the one-time HMAC secret to copy.
 - **Enable / disable** — toggle a subscription on or off. Disabled routes stay in the subscriptions file but the gateway rejects their incoming events (403). The gateway hot-reloads the file, so the change takes effect on the next event — no restart needed.
-- **List** — each route shows its URL, events, and destination. Configured gateway routes are read-only. Workflow destinations link to the editor when it is enabled.
+- **List** — each subscription shows its URL, events, and delivery target
 - **Delete** — remove a subscription
 
 ![Webhooks admin page — subscriptions with enable/disable toggles](/img/dashboard/admin-webhooks.png)
@@ -1064,6 +1047,16 @@ Use `hermes webapp` to configure and serve authenticated remote access — do no
 - **Public URL (`webapp.public_url`), `dashboard.trusted_proxies`, custom `DashboardAuthProvider` plugins, bearer/drain auth, and `/api/peer` passes:** see [Webapp Authentication](./webapp-auth.md).
 
 For connecting Hermes Desktop to a remote machine, see [Desktop → Connecting to a remote backend](../desktop.md#connecting-to-a-remote-backend) and [Webapp Authentication](./webapp-auth.md).
+
+## Cookie writes behind a reverse proxy
+
+On a standalone `hermes dashboard` with sign-in enabled, browser writes (including sign-out)
+must match the dashboard's origin: scheme, host and port. Set `dashboard.public_url` to the
+browser-facing URL. Otherwise Hermes uses the first `X-Forwarded-Host` with the first
+`X-Forwarded-Proto` (or the request scheme), falling back to `Host` and the request scheme
+when `X-Forwarded-Host` is absent. Preserve `Origin` and overwrite forwarded headers at the
+proxy rather than passing client values through. A mismatch returns HTTP 403.
+
 ## CORS
 
 The web server grants CORS, and accepts browser WebSocket upgrades, only for its own origin: a

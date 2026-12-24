@@ -29,11 +29,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Callable
 
+from tools.user_device.routes import without_asking_user
 from terminal_backends.environment import FileFetchError
 from tools.computer_use.cua_backend import CuaDriverBackend
-from tools.computer_use.cua_backend_session import _NO_JSON, _AsyncBridge, _CuaDriverSession, _cli_result, cli_json
+from tools.computer_use.cua_backend_session import (
+    _NO_JSON, _AsyncBridge, _CuaDriverSession, _cli_result, _outcome_unknown, cli_json)
 from tools.builtin.files.tool import _get_file_ops
 from tools.user_device.binding import env_route_for_task
+from tools.user_device.routes import NOT_RUN_PREFIX
 
 logger = logging.getLogger("tools.computer_use.cua_backend")
 
@@ -52,6 +55,10 @@ _MCP_LIST_TOOLS = "\n".join(json.dumps(m) for m in (
     {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})) + "\n"
 
 
+class _ReplyLost(RuntimeError):
+    """The driver call may have run, but its answer never arrived."""
+
+
 class _DeviceCuaSession(_CuaDriverSession):
     """``_CuaDriverSession``'s surface over the user's computer's shell (see the module docstring)."""
 
@@ -61,9 +68,9 @@ class _DeviceCuaSession(_CuaDriverSession):
         self._env_for_call = env_for_call
         self._windows = windows
         self._permission_mode = permission_mode
-        self._temp_dir = temp_dir.rstrip("/") or "/tmp"  # NOSONAR -- caller-supplied temp dir on the user's own computer; no-tmp: ok — the user's computer's temp dir
+        self._temp_dir = temp_dir.rstrip("/") or "/tmp"  # no-tmp: ok — the user's computer's temp dir
         # A Unix socket path is capped near 104 bytes (SUN_LEN): a deep temp dir falls back to /tmp.
-        sock_dir = self._temp_dir if windows or len(self._temp_dir) <= _SOCKET_DIR_MAX else "/tmp"  # NOSONAR -- same device-local temp dir as above, uuid-suffixed name; no-tmp: ok — on the user's computer
+        sock_dir = self._temp_dir if windows or len(self._temp_dir) <= _SOCKET_DIR_MAX else "/tmp"  # no-tmp: ok — on the user's computer
         token = uuid.uuid4().hex
         name = "hcua-" + (token if windows else token[:10])
         self._file_prefix = f"{sock_dir}/{name}.sock"
@@ -124,7 +131,12 @@ class _DeviceCuaSession(_CuaDriverSession):
     def call_tool(self, name: str, args: dict[str, Any], timeout: float = 30.0) -> dict[str, Any]:
         if not self._started:
             self.start()
-        result = self._call_tool_via_cli(name, args, timeout)
+        try:
+            result = self._call_tool_via_cli(name, args, timeout)
+        except _ReplyLost as exc:
+            if name in self._TRANSPORT_REPLAY_SAFE_TOOLS | _SHOT_TOOLS | self._LIFECYCLE_CALLS:
+                raise
+            return _outcome_unknown(name, exc, "transport_outcome_unknown")
         if name == "start_session" and result.get("isError") is not True and isinstance(args.get("session"), str):
             self._declared_session_id = args["session"]
         return result
@@ -143,11 +155,14 @@ class _DeviceCuaSession(_CuaDriverSession):
         output = str(ran.get("output") or "").strip()
         try:
             parsed = cli_json(output, "", name)
-        except RuntimeError:
+        except RuntimeError as exc:
             self._started = False  # the daemon died: the next call starts (and redeclares) a fresh one; this one
-            raise                  # is not replayed, its outcome is unknown
+            raise _ReplyLost(str(exc)) from exc  # is not replayed, its outcome is unknown
         if parsed is _NO_JSON:
-            raise RuntimeError(f"cua-driver {name} on the user's computer printed no JSON: {output[-300:]}")
+            # Only an explicit refusal or a missing driver (the shell's 127) proves it was never called.
+            never_ran = output.startswith(NOT_RUN_PREFIX) or ran.get("returncode") == 127
+            lost = RuntimeError if never_ran else _ReplyLost
+            raise lost(f"cua-driver {name} on the user's computer printed no JSON: {output[-300:]}")
         if not isinstance(parsed, dict) or parsed.get("screenshot_png_b64"):
             return _cli_result(parsed, None)
         # Fetch our generated file via Git Bash, not the extended Windows path returned by the driver.
@@ -209,10 +224,11 @@ class DeviceCuaBackend(CuaDriverBackend):
 
     def stop(self) -> None:
         self.notebook.close()
-        if self._session._started:
-            self._best_effort("end_session failed (continuing teardown)",
-                              self._session.call_tool, "end_session", {"session": self._session_id})
-        self._session.stop()
+        with without_asking_user():  # a closing chat must not wait on a consent card
+            if self._session._started:
+                self._best_effort("end_session failed (continuing teardown)",
+                                  self._session.call_tool, "end_session", {"session": self._session_id})
+            self._session.stop()
 
     def is_available(self) -> bool:
         return True
@@ -224,6 +240,6 @@ def device_backend(device_task: str, permission_mode: str) -> DeviceCuaBackend:
     route = env_route_for_task(device_task)
     if route is None:
         raise RuntimeError("the user's computer is not connected to this chat")
-    temp_dir = str(route.descriptor.get("temp_dir") or "/tmp")  # NOSONAR -- descriptor-supplied temp dir on the user's own computer; no-tmp: ok — the user's computer's temp dir
+    temp_dir = str(route.descriptor.get("temp_dir") or "/tmp")  # no-tmp: ok — the user's computer's temp dir
     return DeviceCuaBackend(lambda: _get_file_ops(device_task).env, temp_dir, permission_mode,
                             windows=route.descriptor.get("os") == "windows")

@@ -114,7 +114,7 @@ def test_ipv6_loopback_eaddrnotavail_falls_back_immediately_without_retrying(mon
         session_control_server=GatewayControlServer(home),
     )
     asyncio.run(run_runtime_listener.start_gateway_runtime_api(runner, address_wait=5.0))
-    assert calls == ["127.0.0.1", "::1"]
+    assert calls == ["::1", "127.0.0.1"]
     assert runner.webapp_status["state"] == "unavailable"
 
 
@@ -124,21 +124,6 @@ def test_the_wait_is_bounded_and_the_last_error_is_raised(fast):
         _start(api, wait_seconds=0.05)
     assert caught.value.errno == errno.EADDRNOTAVAIL
     assert len(calls) > 1, "it retried before giving up"
-
-
-def test_zero_disables_the_wait(fast):
-    api, calls = _api([OSError(errno.EADDRNOTAVAIL, "address not assigned to an interface")])
-    with pytest.raises(OSError):
-        _start(api, wait_seconds=0.0)
-    assert len(calls) == 1, "one attempt, then the usual 'Webapp unavailable' report"
-
-
-def test_a_busy_port_is_not_waited_for(fast):
-    api, calls = _api([OSError(errno.EADDRINUSE, "Address already in use")])
-    with pytest.raises(OSError) as caught:
-        _start(api)
-    assert caught.value.errno == errno.EADDRINUSE
-    assert len(calls) == 1, "another process holding the port does not clear up by waiting"
 
 
 def test_the_loopback_companion_failure_is_not_waited_for(fast):
@@ -256,20 +241,6 @@ def test_cancellation_during_wait_sleep_propagates(monkeypatch):
     asyncio.run(run_and_cancel())
 
 
-def test_cancellation_during_bind_propagates_without_retrying(fast):
-    sleeps = []
-
-    async def record_sleep(delay):
-        sleeps.append(delay)
-
-    fast.setattr(run_runtime_listener.asyncio, "sleep", record_sleep)
-    api, calls = _api([asyncio.CancelledError()])
-    with pytest.raises(asyncio.CancelledError):
-        _start(api)
-    assert len(calls) == 1
-    assert sleeps == []
-
-
 def test_operator_stop_during_wait_aborts_without_rebinding_or_private_fallback(monkeypatch, tmp_path):
     import signal
 
@@ -314,7 +285,7 @@ def test_operator_stop_during_wait_aborts_without_rebinding_or_private_fallback(
 
         async def start(r, *, host="127.0.0.1", port=0, webapp=None):
             calls.append((host, completed.is_set()))
-            if webapp is not None:
+            if len(calls) == 1:
                 asyncio.get_running_loop().call_soon(stop_handler, signal.SIGINT)
                 raise OSError(errno.EADDRNOTAVAIL, "address not assigned to an interface")
             return types.SimpleNamespace(api_origin="http://127.0.0.1:50001")
@@ -322,7 +293,7 @@ def test_operator_stop_during_wait_aborts_without_rebinding_or_private_fallback(
         monkeypatch.setattr(run_api, "start_gateway_api", start)
         await asyncio.wait_for(run_runtime_listener.start_gateway_runtime_api(runner, address_wait=5.0), timeout=2.0)
         assert completed.is_set(), "operator stop ran while the address wait was active"
-        assert calls == [("127.0.0.1", False), ("192.0.2.77", False)], "no retry after operator stop"
+        assert calls == [("192.0.2.77", False)], "no retry and no private fallback after operator stop"
         assert runner.session_api is None
         assert runner.webapp_status["state"] != "serving"
         assert "api_origin" not in runner.session_runtime_descriptor
@@ -353,12 +324,12 @@ def test_restart_requested_during_wait_aborts_without_binding(monkeypatch):
 
 
 @pytest.mark.parametrize(("failure", "binds", "closed"), [
-    (None, 2, 2),
+    (None, 1, 1),
     (OSError(errno.EADDRINUSE, "Address already in use"), 2, 1),
-    (SystemExit("the sign-in gate refused"), 2, 1),
-], ids=["webapp-bound", "private-and-webapp-error", "webapp-refused"])
+    (SystemExit("the sign-in gate refused"), 1, 0),
+], ids=["webapp-bound", "private-fallback-bound", "webapp-refused"])
 def test_a_stop_during_a_bind_publishes_no_listener(monkeypatch, tmp_path, failure, binds, closed):
-    """A stop that begins while a listener binds: nothing is published after teardown, all bound handles closed."""
+    """A stop that begins while a listener binds: nothing is published after teardown, no fallback starts."""
     home = tmp_path / "home"
     home.mkdir()
     (home / "config.yaml").write_text(
@@ -369,11 +340,12 @@ def test_a_stop_during_a_bind_publishes_no_listener(monkeypatch, tmp_path, failu
 
     async def start(r, *, host="127.0.0.1", port=0, webapp=None):
         calls.append(host)
-        if webapp is not None:
-            r._stop_requested_by_signal = True  # the stop lands while webapp binds or fails
-            if failure is not None:
-                raise failure
-        return types.SimpleNamespace(api_origin="http://127.0.0.1:50001", server=object())
+        if webapp is not None and failure is not None:
+            if isinstance(failure, SystemExit):
+                r._stop_requested_by_signal = True  # the stop lands while the gate refuses
+            raise failure
+        r._stop_requested_by_signal = True  # the stop lands while this bind succeeds
+        return types.SimpleNamespace(api_origin="http://127.0.0.1:50001")
 
     async def stop(handle):
         stopped.append(handle)

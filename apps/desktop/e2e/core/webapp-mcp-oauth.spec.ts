@@ -13,13 +13,12 @@
  * Linux (127.0.0.0/8 alias); needs the Webapp renderer (`pnpm run build:webapp`) and Chromium.
  */
 import { spawnSync } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
 import * as fs from 'node:fs'
 import * as http from 'node:http'
 import { connect, createServer, type Server as NetServer } from 'node:net'
 import * as path from 'node:path'
 
-import { type Browser, chromium, expect, type Page, test } from '@playwright/test'
+import { type Browser, expect, type Page, test } from '@playwright/test'
 
 import {
   composer,
@@ -27,6 +26,7 @@ import {
   type CoreSandbox,
   createCoreSandbox,
   DESKTOP_ROOT,
+  launchCoreChromium,
   REPO_ROOT,
   sandboxProcesses,
   writeProviderHome
@@ -299,7 +299,7 @@ test('Webapp MCP OAuth completes through the serving gateway public callback on 
   const model = await startScriptedProvider()
   const mcp = await startMockOAuthMcp()
   const sandbox = createCoreSandbox('webapp-mcp-oauth')
-  const password = `throwaway-${randomBytes(9).toString('hex')}`
+  const password = `throwaway-${Math.random().toString(36).slice(2, 14)}`
   let forwarder: NetServer | null = null
   let browser: Browser | null = null
 
@@ -326,7 +326,7 @@ test('Webapp MCP OAuth completes through the serving gateway public callback on 
     expect(started.code, started.output).toBe(0)
     forwarder = await forward('127.0.0.2', port)
 
-    browser = await chromium.launch({ executablePath: process.env.HERMES_E2E_CHROMIUM || undefined })
+    browser = await launchCoreChromium()
     const context = await browser.newContext({ viewport: { height: 860, width: 1280 } })
     const page = await context.newPage()
 

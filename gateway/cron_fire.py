@@ -206,7 +206,7 @@ def _run_now(runner: Any, loop: Any, params: dict, profile: Optional[str], recei
     """The dashboard's Run now, claimed with the in-process path's own keywords
     (``hermes_cli.web_server_cron._fire_cron_job_for_profile``) and run detached like a fire."""
     from cron.scheduler_provider import (provider_fire_due_accepts, provider_supports_force_fire,
-                                         provider_supports_keep_paused, provider_supports_split_fire)
+                                         provider_supports_split_fire)
     job_id, force = params.get("job_id"), params.get("force") is True
     if not job_id or not isinstance(job_id, str):
         return _answer(400, error="missing job_id")
@@ -219,11 +219,6 @@ def _run_now(runner: Any, loop: Any, params: dict, profile: Optional[str], recei
                                       "does not support atomic forced firing of paused jobs")
         # Off-tick: never stamp next_run_at as the occurrence (#104790).
         claim = {"force": True} if force else {"manual": True} if provider_fire_due_accepts(provider, "manual") else {}
-        if force and params.get("keep_paused") is True:
-            if not provider_supports_keep_paused(provider):
-                return _answer(409, error=f"Cron provider '{getattr(provider, 'name', 'custom')}' "
-                                          "cannot run a paused job without resuming it")
-            claim["keep_paused"] = True
         run_kwargs = {"adapters": _delivery_adapters(runner, profile), "loop": loop}
         if not provider_supports_split_fire(provider):
             _run_detached(job_id, _ADMISSIONS.release, provider.fire_due, job_id, **claim, **run_kwargs)
@@ -246,7 +241,6 @@ def cron_run_now_verb(runner: Any, loop: Any) -> Callable[[dict], dict]:
     whose chats the session relay hands to this gateway (``dashboard.sessions: gateway``), so the run
     and its delivery live here, with the live adapters. Owner-only like the socket's other private
     verbs; no fire token, since no external scheduler is calling. Params: ``job_id``, ``home`` (the
-    job's profile home), ``force`` (a paused job: resume and claim atomically) and ``keep_paused``
-    (with ``force``: run it once and leave it paused). Answers once the
+    job's profile home) and ``force`` (a paused job: resume and claim atomically). Answers once the
     claim is decided: ``claimed`` true (202) or false (200, another scheduler holds it)."""
     return _profile_verb(runner, loop, _run_now)

@@ -12,6 +12,7 @@ import pytest
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
+@pytest.mark.timing
 @pytest.mark.parametrize("build", [
     # A busybox run after a blank-line run: every newline re-split the `busybox ` repeats.
     '"echo hi" + "\\n" * 400 + "busybox " * 50 + "x"',

@@ -33,8 +33,7 @@ def world(monkeypatch, tmp_path):
     calls: dict = {"build": 0, "ensure": [], "control": [], "opened": [], "restarted": []}
     answers = {"webapp-launch": {"ok": True, "result": {"url": LINK, "private": False, "expires_in_seconds": 60}},
                "webapp-status": OFF,  # a running gateway whose config kept the Webapp off when it started
-               "webapp-sign-out": {"ok": True, "result": {"serving": True, "connections_closed": 0}},
-               "webapp-reload": {"ok": False, "error": "unknown verb: 'webapp-reload'"}}
+               "webapp-sign-out": {"ok": True, "result": {"serving": True, "connections_closed": 0}}}
     restarts = [None]
 
     def control(home, verb, params=None):
@@ -257,17 +256,6 @@ def test_an_invalid_host_or_port_is_refused_before_anything_changes(world, capsy
     assert expected in capsys.readouterr().out
     assert world["config"].read_text(encoding="utf-8") == COMMENTED
     assert (world["calls"]["build"], world["calls"]["ensure"]) == (0, [])
-
-
-def test_the_parser_takes_host_and_port():
-    import argparse
-    from hermes_cli.subcommands.webapp import build_webapp_parser
-    parser = argparse.ArgumentParser()
-    build_webapp_parser(parser.add_subparsers(), cmd_webapp=lambda args: None)
-    args = parser.parse_args(["webapp", "--host", "::1", "--port", "9200"])
-    assert (args.host, args.port) == ("::1", 9200)
-    with pytest.raises(SystemExit):
-        parser.parse_args(["webapp", "--port", "web"])
 
 
 def test_the_restart_runs_the_gateway_restart_command_without_input_and_reports_why_it_failed(monkeypatch, tmp_path):

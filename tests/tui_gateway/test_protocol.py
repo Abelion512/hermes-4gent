@@ -798,9 +798,9 @@ def test_session_resume_returns_hydrated_messages(server, monkeypatch):
     assert "error" not in resp
     assert resp["result"]["message_count"] == 3
     assert resp["result"]["messages"] == [
-        {"role": "user", "text": "hello", "reasoning": ""},
+        {"role": "user", "text": "hello"},
         {"role": "assistant", "text": "yo", "reasoning": "thoughts"},
-        {"role": "tool", "name": "tool", "context": "", "reasoning": ""},
+        {"role": "tool", "name": "tool", "context": ""},
     ]
 
 

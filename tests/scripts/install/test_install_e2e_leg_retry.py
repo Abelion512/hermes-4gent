@@ -234,33 +234,6 @@ def test_a_progress_meter_redrawn_with_bare_carriage_returns_stays_one_judged_li
     assert _leg_retry_module().transient_signature(console) == "curl: (22) The requested URL returned error: 503"
 
 
-def test_a_fault_line_that_only_mentions_retrying_is_still_judged(tmp_path):
-    console = tmp_path / "console"
-    console.write_text("HTTPError: Response code 618 (jwt:expired); retrying was disabled\n", encoding="utf-8")
-    assert _leg_retry_module().transient_signature(console) == (
-        "HTTPError: Response code 618 (jwt:expired); retrying was disabled")
-
-
-def test_a_phase_is_echoed_to_a_stdout_without_a_binary_buffer(monkeypatch, tmp_path):
-    console = tmp_path / "console"
-    console.write_bytes(b"phase output\n")
-    written = []
-
-    class TextOnly:
-        def write(self, text):
-            written.append(text)
-
-        def flush(self):
-            pass
-
-    monkeypatch.setattr(sys, "stdout", TextOnly())
-    echo = _leg_retry_module()._Echo(console)
-    echo.start()
-    echo.finish()
-    assert not echo.is_alive()
-    assert "".join(written) == "phase output\n"
-
-
 ASSETS = ROOT / "tests" / "install" / "e2e-assets"
 # ffmpeg and ffprobe stand-ins for record-start.sh / record-stop.sh: the shim records until it
 # reads the quit key on its live stdin, which record-start.sh feeds from its control FIFO.

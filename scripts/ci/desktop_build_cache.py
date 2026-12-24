@@ -38,8 +38,10 @@ _INPUT_FILES = (
     "apps/desktop/scripts/stage-native-deps.mjs", "apps/desktop/scripts/prepare-packaging-tools.mjs",
     "apps/desktop/scripts/utils.mjs", "apps/desktop/scripts/macos-sysroot.mjs",
     "apps/desktop/scripts/build-command-screenshot-monitor.mjs",
+    "apps/desktop/scripts/build-device-exec-host.mjs",
     "apps/desktop/scripts/build-hud-modifier-monitor.mjs",
     "apps/desktop/electron/native/command-screenshot-monitor.m",
+    "apps/desktop/electron/native/device-exec-host.cs",
     "apps/desktop/electron/native/hud-modifier-gesture.h",
     "apps/desktop/electron/native/hud-modifier-gesture.cs",
     "apps/desktop/electron/native/hud-modifier-monitor.m",
@@ -272,7 +274,6 @@ def main() -> None:
         return
     if args.work is None:
         parser.error(f"{args.phase} requires --work")
-        raise SystemExit(2)
     if args.phase == "record-restore":
         state = record_restore(args.cache, args.work, matched_key=args.matched_key, input_prefix=args.input_prefix)
         print(json.dumps(state))

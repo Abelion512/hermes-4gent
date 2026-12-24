@@ -76,16 +76,6 @@ def model_reads_video(model: Any) -> bool:
 
 
 def video_id_for(path: str) -> str:
-    return "v-" + hashlib.sha256(path.encode("utf-8", "replace"), usedforsecurity=False).hexdigest()[:10]
-
-
-def legacy_video_id_for(path: str) -> str:
-    """The ``v-`` id this path carried before the sha256 switch.
-
-    A session persisted under the sha1 build keeps that id verbatim in its stored tool-call
-    arguments, and replay resends them, so resolution has to answer both digests. Lookup only:
-    nothing here is a security boundary, and new references are always the sha256 id.
-    """
     return "v-" + hashlib.sha1(path.encode("utf-8", "replace"), usedforsecurity=False).hexdigest()[:10]
 
 
@@ -138,8 +128,7 @@ def replace_video_groups(content: Any) -> tuple[Any, int]:
 
 def conversation_videos(messages: Any) -> dict[str, str]:
     """``video_id -> path`` for every real video group in *messages*' user turns: exactly the
-    references the converter sends for this conversation (plus the pre-sha256 id of each), and
-    nothing else."""
+    references the converter sends for this conversation, and nothing else."""
     found: dict[str, str] = {}
     for msg in messages if isinstance(messages, list) else ():
         content = msg.get("content") if isinstance(msg, dict) and msg.get("role") == "user" else None
@@ -149,8 +138,13 @@ def conversation_videos(messages: Any) -> dict[str, str]:
             path = _real_group_path(content, index)
             if path:
                 found[video_id_for(path)] = path
-                # A session stored before the sha256 switch still names this path by its old id.
-                found[legacy_video_id_for(path)] = path
+                # The request copy can name the same file by its short hard link. Keep both
+                # IDs for replay, and always serve the conversation's original retained path.
+                if "native-inputs" in path:
+                    from gateway.session_ingress_media import native_inputs_root, short_media_path
+                    original = Path(path)
+                    if original.parent.parent == native_inputs_root() and (alias := short_media_path(original)):
+                        found[video_id_for(str(alias))] = path
     return found
 
 

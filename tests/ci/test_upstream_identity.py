@@ -11,6 +11,7 @@ import json
 import os
 import subprocess
 import sys
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -62,10 +63,11 @@ def upstream(tmp_path: Path) -> dict:
 
 def one(sha: str, name: str, email: str, message: str = "c",
         committer: tuple[str, str] = ("Abelion512", "agen.salva@gmail.com"),
-        login: str = "") -> dict:
+        login: str = "", committer_login: str = "") -> dict:
     """A commit shaped like the API returns it: the git identity nested under `commit`."""
     return {"sha": sha,
             "author": {"login": login} if login else None,
+            "committer": {"login": committer_login} if committer_login else None,
             "commit": {"message": message,
                        "author": {"name": name, "email": email, "date": "2026-12-21T00:00:00Z"},
                        "committer": {"name": committer[0], "email": committer[1], "date": "2026-12-21T00:00:00Z"}}}
@@ -142,17 +144,52 @@ def test_rank_4_an_unknown_author_with_no_upstream_commit_is_red(upstream, tmp_p
     assert "association none" in verdict["violations"][0]["reason"]
 
 
-def test_an_unreadable_association_fails_closed(upstream, tmp_path):
-    """A 403 on the lookup must not read as "upstream's own": it falls to rank 4 and the SHA decides."""
-    class Denied(Associations):
-        def __call__(self, login):
-            self.notes.append(f"the association of {login} could not be read: 403")
-            return ""
+def test_an_unreadable_association_is_neither_a_pass_nor_a_violation(upstream, tmp_path):
+    """A 429 on the lookup says nothing about the commit: the verdict is "could not verify"."""
+    def refused(path):
+        raise urllib.error.HTTPError(path, 429, "rate limited", None, None)
 
+    from upstream_identity import Associations as LiveAssociations
+
+    association = LiveAssociations(refused)
     commit_row = one("c" * 41, "Unreadable", "unreadable@example.com", login="unreadable")
-    verdict = verdict_of(upstream, [commit_row], Denied(), tmp_path)
+    verdict = verdict_of(upstream, [commit_row], association, tmp_path)
+    assert association.unreadable == {"unreadable"}
     assert verdict["notes"]
-    assert len(verdict["violations"]) == 1, "an unreadable association must not pass anyone"
+    assert verdict["violations"] == [], "an unread field must not accuse anyone"
+    assert [item["field"] for item in verdict["unverifiable"]] == ["author"]
+
+
+def test_the_platform_identity_may_not_author_a_commit(upstream, tmp_path):
+    """The hole that let two commits through: agent@instinct.com was an alias of a rank 3 account."""
+    commit_row = one("7" * 40, "Instinct Agent", "agent@instinct.com")
+    verdict = verdict_of(upstream, [commit_row], Associations({}), tmp_path)
+    assert [item["field"] for item in verdict["violations"]] == ["author"]
+    assert verdict["violations"][0]["reason"].startswith("denied identity")
+
+
+def test_the_platform_identity_may_not_commit_either(upstream, tmp_path):
+    commit_row = one("8" * 40, "Abelion512", "agen.salva@gmail.com",
+                     committer=("Instinct Agent", "agent@instinct.com"))
+    verdict = verdict_of(upstream, [commit_row], Associations({}), tmp_path)
+    assert [item["field"] for item in verdict["violations"]] == ["committer"]
+    assert verdict["violations"][0]["reason"].startswith("denied identity")
+
+
+@pytest.mark.parametrize("email", ["agent@instinct.com", "agent@instinct.local", "instinct@local"])
+def test_the_denied_identity_wins_over_an_alias(upstream, tmp_path, email):
+    """Re-adding the address as an alias must not reopen the hole: the deny list is read first."""
+    ranks = json.loads(RANKS.read_text(encoding="utf-8"))
+    ranks["rank3_aliases"][email] = "Abelion512"
+    patched = tmp_path / "ranks.json"
+    patched.write_text(json.dumps(ranks), encoding="utf-8")
+
+    from upstream_identity import decide, load_ranks
+
+    commit_row = one("9" * 40, "Instinct Agent", email)
+    verdict = decide([commit_row], load_ranks(patched), "", upstream["url"], tmp_path / "scratch", Associations({}))
+    assert [item["field"] for item in verdict["violations"]] == ["author"]
+    assert verdict["violations"][0]["reason"].startswith("denied identity")
 
 
 def test_rank_3_an_account_holder_passes(upstream, tmp_path):
@@ -169,6 +206,19 @@ def test_an_account_holder_claiming_upstream_work_is_red(upstream, tmp_path):
     assert "claims upstream commit" in verdict["violations"][0]["reason"]
 
 
+def test_a_commit_upstream_contains_is_not_judged_by_its_committer(upstream, tmp_path):
+    """Upstream's own commit, committed by an upstream contributor who is rank 4.
+
+    The SHA is upstream's, so the committer field cannot have been rewritten here: judging it would
+    accuse upstream of its own commit, which is what turned a clean merge red.
+    """
+    commit_row = one(upstream["main"], "Upstream Person", "up@example.com", login="upstream-person",
+                     committer=("kshitij", "82637225+kshitijk4poor@users.noreply.github.com"))
+    verdict = verdict_of(upstream, [commit_row], Associations({"upstream-person": "CONTRIBUTOR"}), tmp_path)
+    assert verdict["violations"] == []
+    assert verdict["upstream_own"]
+
+
 def test_a_committer_outside_the_accounts_is_red(upstream, tmp_path):
     commit_row = one("2" * 40, "Abelion512", "agen.salva@gmail.com",
                      committer=("Somebody", "somebody@example.com"))
@@ -177,25 +227,45 @@ def test_a_committer_outside_the_accounts_is_red(upstream, tmp_path):
 
 
 def test_githubs_web_flow_committer_passes(upstream, tmp_path):
-    commit_row = one("3" * 40, "Abelion512", "agen.salva@gmail.com", committer=("GitHub", "noreply@github.com"))
+    commit_row = one("3" * 40, "Abelion512", "agen.salva@gmail.com", committer=("GitHub", "noreply@github.com"),
+                     committer_login="web-flow")
     verdict = verdict_of(upstream, [commit_row], Associations({}), tmp_path)
     assert verdict["violations"] == []
 
 
 def test_a_named_bot_passes(upstream, tmp_path):
-    commit_row = one("4" * 40, "dependabot[bot]", "49699333+dependabot[bot]@users.noreply.github.com")
+    commit_row = one("4" * 40, "dependabot[bot]", "49699333+dependabot[bot]@users.noreply.github.com",
+                     login="dependabot[bot]")
     verdict = verdict_of(upstream, [commit_row], Associations({}), tmp_path)
     assert verdict["violations"] == []
 
 
-def test_an_unreadable_association_is_a_note(upstream, tmp_path):
-    class Broken(Associations):
-        def __call__(self, login):
-            self.notes.append(f"the association of {login} could not be read: 403")
-            return ""
+def test_an_unreadable_committer_association_is_could_not_verify(upstream, tmp_path):
+    """The author passes on rank 3; the committer's lookup fails, so the committer is not judged."""
+    def refused(path):
+        raise urllib.error.HTTPError(path, 503, "server error", None, None)
 
-    verdict = verdict_of(upstream, [one("5" * 40, "X", "x@example.com", login="x")], Broken(), tmp_path)
-    assert verdict["notes"]
+    commit_row = one("5" * 40, "Abelion512", "agen.salva@gmail.com",
+                     committer=("Somebody", "123+somebody@users.noreply.github.com"))
+    from upstream_identity import Associations as LiveAssociations
+
+    verdict = verdict_of(upstream, [commit_row], LiveAssociations(refused), tmp_path)
+    assert verdict["violations"] == []
+    assert [item["field"] for item in verdict["unverifiable"]] == ["committer"]
+
+
+def test_a_read_field_still_decides_when_another_field_could_not_be_read(upstream, tmp_path):
+    """One unreadable login does not excuse a stranger whose own lookup answered."""
+    def refused(path):
+        raise urllib.error.HTTPError(path, 429, "rate limited", None, None)
+
+    readable = one("6" * 40, "Abelion512", "agen.salva@gmail.com")
+    unreadable = one("7" * 40, "Unreadable", "unreadable@example.com", login="unreadable")
+    from upstream_identity import Associations as LiveAssociations
+
+    verdict = verdict_of(upstream, [readable, unreadable], LiveAssociations(refused), tmp_path)
+    assert verdict["violations"] == []
+    assert len(verdict["unverifiable"]) == 1
 
 
 def test_branch_candidates_strip_the_fork_prefix_and_match_the_tail():
@@ -216,6 +286,9 @@ def test_the_data_file_holds_only_what_cannot_be_read_live():
                                             "ihsanuddin151@sma.belajar.id"}
     assert "rank1_maintainers" not in ranks and "rank2_collaborators" not in ranks
     assert ranks["rank1_2_source"] and ranks["rank4_rule"] and ranks["rank3_evidence"]
+    # The platform's own identity is denied, never an alias of one of the four accounts.
+    assert set(ranks["denied_identities"]) == {"agent@instinct.com", "agent@instinct.local", "instinct@local"}
+    assert not set(ranks["denied_identities"]) & set(ranks["rank3_aliases"])
     assert "teknium1" not in json.dumps(ranks), "no maintainer may be hardcoded: author_association decides"
 
 
@@ -327,3 +400,45 @@ def test_the_script_leaves_no_verdict_when_it_cannot_decide(upstream, tmp_path):
         assert result.returncode == 2, result.stdout + result.stderr
         assert "Traceback" not in result.stderr
         assert not verdict.exists(), "a run that could not decide must not leave a verdict"
+
+
+def test_a_forged_bot_identity_is_red(upstream, tmp_path):
+    """The dependabot address is public: copying it into user.name/user.email must not buy rank bot.
+
+    That rank is accepted without any ref check, so the identity string alone used to be a way in.
+    What decides is the account behind the field, and this commit is not upstream's.
+    """
+    commit_row = one("b" * 40, "dependabot[bot]",
+                     "49699333+dependabot[bot]@users.noreply.github.com", login="someone-else")
+    verdict = verdict_of(upstream, [commit_row], Associations({}), tmp_path)
+
+    assert [v["field"] for v in verdict["violations"]] == ["author"]
+    assert "not one of the four allowed accounts" in verdict["violations"][0]["reason"]
+
+
+def test_a_forged_bot_identity_with_no_login_at_all_is_red(upstream, tmp_path):
+    commit_row = one("9" * 40, "dependabot[bot]", "49699333+dependabot[bot]@users.noreply.github.com")
+    verdict = verdict_of(upstream, [commit_row], Associations({}), tmp_path)
+
+    assert [v["field"] for v in verdict["violations"]] == ["author"]
+
+
+def test_a_forged_web_flow_committer_is_red(upstream, tmp_path):
+    """`GitHub <noreply@github.com>` is as public as the bot addresses."""
+    commit_row = one("7" * 40, "Abelion512", "agen.salva@gmail.com",
+                     committer=("GitHub", "noreply@github.com"), committer_login="someone-else")
+    verdict = verdict_of(upstream, [commit_row], Associations({}), tmp_path)
+
+    assert [v["field"] for v in verdict["violations"]] == ["committer"]
+
+
+def test_a_genuine_bot_commit_still_passes(upstream, tmp_path):
+    """The fix must not block the dependency bots it exists to allow."""
+    for name, address, login in (
+        ("dependabot[bot]", "49699333+dependabot[bot]@users.noreply.github.com", "dependabot[bot]"),
+        ("github-actions[bot]", "41898282+github-actions[bot]@users.noreply.github.com", "github-actions[bot]"),
+        ("renovate[bot]", "29139614+renovate[bot]@users.noreply.github.com", "renovate[bot]"),
+    ):
+        commit_row = one("8" * 40, name, address, login=login)
+        verdict = verdict_of(upstream, [commit_row], Associations({}), tmp_path)
+        assert verdict["violations"] == [], name

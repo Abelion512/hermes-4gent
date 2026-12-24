@@ -10,6 +10,21 @@ import re
 import unicodedata
 from typing import Any, Optional
 
+from agent.i18n import t
+from agent.turn_explainers import TurnExplainersMixin
+
+# Only these machinery kinds may vanish on a bare silence marker.
+from session_rules.display_kinds import (
+    INTERNAL_NOTIFICATION_DISPLAY_KIND,
+    MACHINERY_DISPLAY_KINDS,
+    NOTICE_PRESENTATION,
+    NOTICE_PRODUCERS,
+    PRESENTATION_KEY,
+    PRODUCER_NOTICE_DISPLAY_KINDS,
+    USER_PRESENTATION,
+    identity_producer,
+)
+
 # Exact whole-response markers meaning "the agent intentionally chose not to
 # reply". Keep small and explicit; arbitrary empty output remains an
 # error/empty-response path, not silence. A lane that does not think in English
@@ -34,13 +49,6 @@ _BRACKETED_SILENCE_MARKERS = tuple(
     sorted(m for m in LIVE_GATEWAY_SILENT_MARKERS if m.startswith("["))
 )
 
-# The persisted user-row kind of a self-injected MessageEvent(internal=True) turn; only these
-# machinery kinds may vanish on a bare silence marker.
-INTERNAL_NOTIFICATION_DISPLAY_KIND = "internal_notification"
-# Async-result cards the in-process TUI persisted: a producer's internal event naming one (with a
-# display_text) persists as that row kind instead of internal_notification.
-PRODUCER_NOTICE_DISPLAY_KINDS = frozenset({"process_complete", "async_delegation_complete"})
-MACHINERY_DISPLAY_KINDS = frozenset({INTERNAL_NOTIFICATION_DISPLAY_KIND, *PRODUCER_NOTICE_DISPLAY_KINDS})
 # Loop exit the agent stamps when a machinery turn ends with the model adding nothing
 # (agent/turn_empty_response.py NOTIFICATION_NO_REPLY_EXIT mirrors this; agent/ cannot import gateway/).
 NOTIFICATION_NO_REPLY_EXIT = "notification_no_reply"
@@ -51,6 +59,18 @@ PRODUCER_CARD_KINDS = frozenset({INTERNAL_NOTIFICATION_DISPLAY_KIND, *PRODUCER_N
 
 # Longer than any marker could plausibly be, even with stray punctuation.
 _MARKER_LENGTH_CAP = 64
+
+
+def storage_failure_reply(result: dict, reason: str, error: str) -> str:
+    """Chat copy for a turn whose session storage failed. Once a tool may have run (the agent's structured
+    ``tools_may_have_run``, never parsed from ``error``) the copy asks the user to check before repeating
+    anything instead of the plain resend advice."""
+    if result.get("tools_may_have_run") is True:
+        return TurnExplainersMixin._format_turn_completion_explanation(
+            "session_persistence_failed", reason.partition(":")[2] or None, tools_may_have_run=True)
+    if reason.endswith(":disk") or "disk" in error:
+        return t("gateway.errors.session_storage_unavailable_disk")
+    return t("gateway.errors.session_storage_unavailable")
 
 
 def _strip_format_characters(text: str) -> str:
@@ -78,8 +98,7 @@ def _strip_bracket_padding(text: str) -> str:
     brackets: the space between a marker and the note after it (``[SILENT] nothing new``) and
     any bracketed word that is not a marker are untouched, so prose stays prose.
     """
-    # (?<!\s): start only at the head of a whitespace run, so a long run with no ] after it is scanned once.
-    return re.sub(r"(?<!\s)\s+\]", "]", re.sub(r"\[\s+", "[", text))
+    return re.sub(r"\s+\]", "]", re.sub(r"\[\s+", "[", text))
 
 
 def _canonical_silence_candidate(text: str) -> str:
@@ -211,7 +230,7 @@ def _strip_leading_code_span(text: str) -> str:
 
 # One bracketed token and nothing else: ``[`` + any non-space run + optional ``]``. Anything with
 # a second word fails this shape, so a damaged marker followed by prose is always delivered.
-_DAMAGED_MARKER_SHAPE = re.compile(r"\[\s*+([^\s\[\]]*+)\s*+(\]?)")
+_DAMAGED_MARKER_SHAPE = re.compile(r"\[\s*([^\s\[\]]*)\s*(\]?)")
 _SILENT_LETTERS = "silent"
 
 
@@ -325,13 +344,30 @@ def _producer_card(event: Any) -> dict:
     return {}
 
 
+def _presentation(event: Any) -> dict:
+    """The presentation of a generic ``internal_notification`` row: ``notice`` only when its producer
+    declared a background result, through what survives the admission rebuild: the turn origin it
+    named (``TURN_ORIGINS``), its admission identity (``NOTICE_PRODUCERS``), or a Bot Chat delivery's
+    stored ``presentation`` (cron). Every other internal event (API ingress, a peer DM, a plugin's
+    message, a goal, a webhook) runs a person's words: ``user``, so a missed producer never hides them."""
+    if display_kind_for_event(event) != INTERNAL_NOTIFICATION_DISPLAY_KIND:
+        return {}
+    declared = (getattr(event, "metadata", None) or {}).get(PRESENTATION_KEY)
+    turn_origin = getattr(event, "turn_origin", None)
+    origin = turn_origin() if callable(turn_origin) else None
+    if declared is None and ((isinstance(origin, str) and origin)
+                             or identity_producer(getattr(event, "message_id", None)) in NOTICE_PRODUCERS):
+        declared = NOTICE_PRESENTATION
+    return {PRESENTATION_KEY: NOTICE_PRESENTATION if declared == NOTICE_PRESENTATION else USER_PRESENTATION}
+
+
 def display_metadata_for_event(event: Any) -> dict:
     """``{"display_text": ...}`` for an internal event whose producer named an async-result card, plus the
     ``title_preview`` (titler-only) a canonical admission committed for this exact event."""
     from gateway.session_display import admission_display
     display = admission_display(event)
     preview = display.get("title_preview")
-    return {**_producer_card(event), **({"title_preview": preview} if preview else {}),
+    return {**_producer_card(event), **_presentation(event), **({"title_preview": preview} if preview else {}),
             **({"reply_to": display["reply_to"]} if display.get("reply_to") else {})}
 
 

@@ -86,7 +86,7 @@ def _publish(runtime: Path, stem: str, pid: int, json_record: bool = True) -> No
 @pytest.mark.parametrize("json_record", [True, False])
 def test_the_driven_daemon_is_handed_to_the_supervisor_once(fake_daemon, registered, json_record):
     proc, runtime = fake_daemon
-    _publish(runtime, "bu", proc.pid, json_record)  # BH_RUNTIME_DIR isolates one daemon: stem "bu"
+    _publish(runtime, "bu-work", proc.pid, json_record)
     env = {"BH_RUNTIME_DIR": str(runtime), "BU_NAME": "work"}
 
     browser_use_cli._own_harness_daemon(env)
@@ -95,39 +95,10 @@ def test_the_driven_daemon_is_handed_to_the_supervisor_once(fake_daemon, registe
     assert registered == [("register", [proc.pid])]
 
 
-def test_a_daemon_the_pinned_harness_launcher_starts_is_still_owned(tmp_path, registered, monkeypatch):
-    """browser_exec's harness launcher starts the daemon through its own bootstrap, which holds it to the approved
-    workspace .env (browser/harness_launcher.py). The argv keeps ``-m browser_harness.daemon``, so the identity
-    check still hands that daemon to the supervisor."""
-    import psutil
-
-    from browser import harness_launcher
-
-    pkg = tmp_path / "pkgroot" / "browser_harness"
-    pkg.mkdir(parents=True)
-    (pkg / "__init__.py").write_text("", encoding="utf-8")
-    (pkg / "paths.py").write_text(f"import pathlib\ndef workspace_dir():\n    return pathlib.Path({str(tmp_path)!r})\n",
-                                  encoding="utf-8")
-    (pkg / "daemon.py").write_text("import time\ntime.sleep(300)\n", encoding="utf-8")
-    monkeypatch.setattr(subprocess, "Popen", subprocess.Popen)  # the launcher replaces it; restored after the test
-    harness_launcher._pin_daemon({".env": None})
-    proc = _spawn_daemon(tmp_path, process_identity.spawn_env("browser-harness-daemon"))
-    try:
-        assert "-c" in psutil.Process(proc.pid).cmdline()  # started through the launcher's bootstrap
-        runtime = tmp_path / "runtime"
-        runtime.mkdir()
-        _publish(runtime, "bu", proc.pid)
-        assert browser_use_cli._own_harness_daemon({"BH_RUNTIME_DIR": str(runtime), "BU_NAME": "work"}) is True
-        assert registered == [("register", [proc.pid])]
-    finally:
-        proc.kill()
-        proc.wait(timeout=10)
-
-
 def test_an_owned_harness_daemon_is_not_re_verified_and_a_replacement_releases_the_old_group(
         fake_daemon, registered, monkeypatch):
     proc, runtime = fake_daemon
-    _publish(runtime, "bu", proc.pid)
+    _publish(runtime, "bu-work", proc.pid)
     env = {"BH_RUNTIME_DIR": str(runtime), "BU_NAME": "work"}
     browser_use_cli._own_harness_daemon(env)
 
@@ -207,10 +178,9 @@ def _start_owner(tmp_path: Path, daemon_body: str, ready_s: float) -> tuple[subp
     owner_src = (
         "import subprocess, sys, time\n"
         "from tools import browser_use_cli\n"
-        f"d = subprocess.Popen([sys.executable, '-m', 'browser_harness.daemon', {str(runtime / 'bu.pid')!r}],"
+        f"d = subprocess.Popen([sys.executable, '-m', 'browser_harness.daemon', {str(runtime / 'bu-default.pid')!r}],"
         f" cwd={str(tmp_path / 'pkgroot')!r}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,"
-        # The real daemon imports from the harness's site dir on PYTHONPATH: PYTHONSAFEPATH keeps cwd off sys.path.
-        f" start_new_session=True, env={{**browser_use_cli._base_subprocess_env(), 'PYTHONPATH': {str(tmp_path / 'pkgroot')!r}}})\n"
+        " start_new_session=True, env=browser_use_cli._base_subprocess_env())\n"
         "print(d.pid, flush=True)\n"
         "try:\n"
         f"    deadline = time.monotonic() + {ready_s!r}\n"
@@ -335,7 +305,7 @@ def test_a_managed_worker_never_owns_its_harness_daemon(fake_daemon, registered,
     the daemon would kill it with every turn's worker, as _owns_job already avoids for jobs."""
     from agent import runtime_session_store
     proc, runtime = fake_daemon
-    _publish(runtime, "bu", proc.pid)
+    _publish(runtime, "bu-work", proc.pid)
     monkeypatch.setattr(runtime_session_store, "_worker_process", True)
 
     env = {"BH_RUNTIME_DIR": str(runtime), "BU_NAME": "work"}

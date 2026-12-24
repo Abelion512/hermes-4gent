@@ -15,6 +15,8 @@ import logging
 from dataclasses import asdict, replace
 from functools import partial
 
+from persistence.core.answering import awaited_task, to_thread
+
 logger = logging.getLogger(__name__)
 
 
@@ -126,38 +128,12 @@ def _mcp_servers(policy, config, live, toolsets, secrets, replaced):
         config.pop('mcp_servers', None)
     replaced.add('mcp_servers')
     servers = selected & enabled & picked if picked else selected & enabled
-    drop = _server_toolsets(set(sections[0]) | set(sections[1]), servers)
-    return tuple(sorted((set(toolsets) - drop) | servers))
+    return tuple(sorted((set(toolsets) - set(sections[0]) - set(sections[1])) | servers))
 
 
 def _server_name(servers, name):
     """The server a pick name selects: ``mcp-<server>`` is its bare alias unless a server has that name."""
     return name[4:] if name.startswith('mcp-') and name not in servers else name
-
-
-def _server_toolsets(names, kept):
-    """Toolset names owned by these MCP server keys.
-
-    A server's toolset is its key. ``mcp-<key>`` names the same server
-    (``_server_name``) unless a server is literally called ``mcp-<key>``.
-    A built-in or plugin toolset that shares the key stays: discovery
-    registers that server as ``mcp-<key>``, and that form is the server's
-    own toolset to drop once the server is no longer selected. A disabled
-    ``mcp_servers.memory`` entry therefore leaves the built-in ``memory``
-    toolset on a refreshed local session.
-    """
-    from tools.toolsets import TOOLSETS, _get_plugin_toolset_keys
-
-    protected = set(TOOLSETS) | _get_plugin_toolset_keys()
-    known = set(names)
-    owned = {name for name in known if name not in protected}
-    for name in known & protected:
-        if name in kept:
-            continue
-        alias = f'mcp-{name}'
-        if _server_name(known, alias) == name and alias not in protected:
-            owned.add(alias)
-    return owned
 
 
 def _prepare(authority, session_id, mcp_only=False, adopt_only=False):
@@ -241,7 +217,8 @@ async def commit_refresh(authority, ref, *, mcp_only=False, adopt_only=False):
     from gateway.session_runtime_workers import track_mutation
     await refresh_settled(authority, ref.session_id)
     refreshes = _in_flight(authority)
-    task = refreshes[ref.session_id] = track_mutation(authority, _commit_refresh(authority, ref, mcp_only, adopt_only))
+    task = refreshes[ref.session_id] = track_mutation(
+        authority, awaited_task(_commit_refresh(authority, ref, mcp_only, adopt_only)))
     task.add_done_callback(lambda done: refreshes.pop(ref.session_id, None) if refreshes.get(ref.session_id)
                            is done else None)
     return await asyncio.shield(task)
@@ -250,7 +227,7 @@ async def commit_refresh(authority, ref, *, mcp_only=False, adopt_only=False):
 async def _commit_refresh(authority, ref, mcp_only, adopt_only=False):
     from gateway.session_persistence import authority_persistence
     from gateway.session_runtime_workers import tracked_write
-    prepared = await asyncio.to_thread(_prepare, authority, ref.session_id, mcp_only, adopt_only)
+    prepared = await to_thread(_prepare, authority, ref.session_id, mcp_only, adopt_only)
     # An MCP-only refresh never runs follow_bot_chat: it neither settles nor commits an adoption, so it
     # leaves a pending one for the next open.
     pending = _pending_adoptions(authority) if not mcp_only else set()

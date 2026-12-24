@@ -124,7 +124,7 @@ class NousDashboardAuthProvider(JwtOAuthProvider):
         import jwt  # lazy, as verify_jwt
 
         try:
-            claims = jwt.decode(token, options={"verify_signature": False})  # NOSONAR -- unverified pre-filter only; verify_session verifies the signature
+            claims = jwt.decode(token, options={"verify_signature": False})
         except jwt.InvalidTokenError:
             return False
         sid = claims.get("sid")
@@ -231,7 +231,7 @@ def _settings() -> dict:
 def register(ctx) -> None:
     """Register ``NousDashboardAuthProvider`` when a client_id is configured."""
     global LAST_SKIP_REASON
-    listener_client.offer(_swap_provider, owner="dashboard_auth/nous")
+    listener_client.offer(_swap_provider)
     LAST_SKIP_REASON = ""
     kwargs, LAST_SKIP_REASON = register_provider(ctx, logger, _TAG, NousDashboardAuthProvider, _settings)
     if kwargs is not None:

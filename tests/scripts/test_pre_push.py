@@ -6,6 +6,7 @@ import io
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -606,6 +607,50 @@ def test_omitted_checks_notice_lists_ty_and_unhandled_scripts_check_guards(tmp_p
     _git(repo, "commit", "-q", "-m", "docs only")
     assert pre_push.main(["--repo", str(repo), "--base", docs_base, "--head", "HEAD"]) == 0
     assert "not run:" not in capsys.readouterr().out
+
+
+def test_pre_push_runs_without_the_activation_sentinel(tmp_path):
+    """The fast path needs no dev-environment sentinel: the hook gate and the guards are separate.
+
+    Run with __HERMES_ACTIVATED/HERMES_HOME/HERMES_RUNTIME_DIR removed, the script must still plan and
+    run the cheap guards (here: a dry run showing the real job list), not stop with "not activated".
+    """
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in {"__HERMES_ACTIVATED", "HERMES_HOME", "HERMES_RUNTIME_DIR"}
+    }
+    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+    assert "__HERMES_ACTIVATED" not in env
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(REPO / "scripts" / "pre_push.py"),
+            "--repo",
+            str(REPO),
+            "--base",
+            "HEAD~1",
+            "--head",
+            "HEAD",
+            "--files",
+            "scripts/pre_push.py",
+            "--dry-run",
+        ],
+        cwd=REPO,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+    assert proc.returncode == 0, proc.stderr
+    assert "not activated" not in proc.stderr
+    # The cheap guards are planned, not skipped: no sentinel, no fallback, still the real job list.
+    assert "ruff (changed .py)" in proc.stdout
+    assert "no-tmp (--base)" in proc.stdout
+    assert "fast guards" in proc.stdout
 
 
 def test_hook_from_linked_worktree_runs_subdirectory_checks_against_the_worktree_root(tmp_path, monkeypatch):

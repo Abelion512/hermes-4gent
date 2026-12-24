@@ -17,7 +17,6 @@ import time
 import traceback
 
 from tests.waiting import async_wait_until
-from gated_mode import require_gated_mode
 
 ORCHESTRATOR = 'Subagent Spawning (Orchestrator Role)'
 SUBAGENT = 'You are a focused subagent'
@@ -101,12 +100,13 @@ async def probe(release, started):
     from gateway.run import GatewayRunner
     from gateway.run_api import start_gateway_api, stop_gateway_api
     from gateway.session_authority import initialize_session_authority
+    from hermes_cli import web_server
     from hermes_cli.dashboard_auth.ws_tickets import mint_ticket
 
     runner = GatewayRunner()
     await initialize_session_authority(runner, profile_id='fixture', instance_id='subagent-live')
     api = await start_gateway_api(runner)
-    require_gated_mode(api)
+    web_server.app.state.auth_required = True
     origin = api.api_origin.replace('http:', 'ws:')
 
     async def viewer(actor):

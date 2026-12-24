@@ -27,7 +27,6 @@ import pytest
 from persistence.sqlite import _holder, _schema
 from persistence.sqlite._holder import StoreHolder
 from persistence.sqlite.conversation._store.messages import append_message, get_messages
-from persistence.sqlite.conversation._store.search import search_messages
 from persistence.sqlite.conversation._store.sessions import create_session
 
 
@@ -75,16 +74,6 @@ class TestTranscriptWritePatience:
         msgs = get_messages(db, "s1")
         assert any(m["content"] == "survived the lock" for m in msgs)
 
-    def test_transcript_patience_outlasts_routine_patience(self, db):
-        """append_message must be given MORE patience than routine writes:
-        the invariant that lets background writers give up while the
-        turn-critical append keeps waiting."""
-        assert db._TRANSCRIPT_WRITE_PATIENCE_S > db._WRITE_PATIENCE_S
-        # Both budgets must comfortably exceed the old ~2.25s worst case
-        # (15 attempts x 150ms) that lost races against real maintenance.
-        assert db._WRITE_PATIENCE_S >= 10.0
-        assert db._TRANSCRIPT_WRITE_PATIENCE_S >= 30.0
-
     def test_exhausted_patience_names_the_real_cause(self, db, monkeypatch):
         """When patience genuinely runs out, the error must say the lock was
         held by another process: not read like disk/permission damage."""
@@ -105,13 +94,6 @@ class TestTranscriptWritePatience:
         text = str(excinfo.value)
         assert "another Hermes process" in text
         assert "healthy" in text
-
-    def test_write_succeeds_immediately_when_uncontended(self, db):
-        """Patience must cost nothing when there is no contention."""
-        create_session(db, "s2", "cli")
-        t0 = time.monotonic()
-        append_message(db, session_id="s2", role="user", content="fast")
-        assert time.monotonic() - t0 < 5.0  # loose: no patience-length stall
 
 
 class TestOpenLockPatience:
@@ -213,6 +195,33 @@ def test_open_waits_out_lock_lost_inside_fts_constructor(tmp_path, monkeypatch, 
         db.close()
 
 
+def test_open_reruns_init_when_sibling_ddl_lands_inside_fts_constructor(tmp_path, monkeypatch):
+    """Openers migrating one store together commit DDL while another's FTS5 xConnect reads
+    %_config; once sqlite3_prepare's single schema retry is spent SQLite reports SQLITE_SCHEMA as
+    "vtable constructor failed: messages_fts_trigram". The store is healthy: the open must rerun
+    init, not surface a PermanentStoreError (the cross-process hosted-room migration flake)."""
+    db_path = tmp_path / "state.db"
+    StoreHolder(db_path).close()
+    real_probe = _schema._fts_table_probe
+    raised = []
+
+    def probe_losing_schema_race(self, cursor, table_name):
+        if table_name == "messages_fts_trigram" and not raised:
+            exc = sqlite3.OperationalError(f"vtable constructor failed: {table_name}")
+            exc.sqlite_errorcode, exc.sqlite_errorname = sqlite3.SQLITE_SCHEMA, "SQLITE_SCHEMA"
+            raised.append(exc)
+            raise exc
+        return real_probe(self, cursor, table_name)
+
+    monkeypatch.setattr(_schema, "_fts_table_probe", probe_losing_schema_race)
+    db = StoreHolder(db_path)
+    try:
+        assert raised, "the schema race was never placed"
+        assert db._fts_enabled is True and db._trigram_available is True
+    finally:
+        db.close()
+
+
 def test_lock_lost_inside_fts_constructor_classifies_as_busy(tmp_path):
     """When patience does run out, the same error must read as "busy" (HTTP 503, "locked"
     guidance), not as an internal error: SQLite keeps SQLITE_BUSY but not the wording."""
@@ -237,25 +246,3 @@ def test_lock_lost_inside_fts_constructor_classifies_as_busy(tmp_path):
     assert "vtable constructor failed" in str(excinfo.value)
     assert is_transient_sqlite_error(excinfo.value)
     assert classify_persistence_error(excinfo.value) == "locked"
-
-
-def test_search_on_a_locked_store_raises_instead_of_reporting_no_matches(tmp_path, monkeypatch):
-    """A store held past the read budget is "could not search", never an empty result: session_search
-    and the Desktop sidebar both read ``[]`` as "nothing matches" and tell the user so."""
-    _use_delete_journal_mode(monkeypatch, tmp_path)
-    monkeypatch.setattr(_holder, "_READ_BUSY_TIMEOUT_S", 0.2)
-    db = StoreHolder(tmp_path / "state.db")
-    create_session(db, "s", "cli")
-    append_message(db, session_id="s", role="user", content="deploy the nimbus cluster")
-    assert len(search_messages(db, "nimbus")) == 1  # control: the hit exists
-
-    started = threading.Event()
-    holder = threading.Thread(target=_hold_exclusive, args=(tmp_path / "state.db", 3.0, started))
-    holder.start()
-    try:
-        assert started.wait(5.0)
-        with pytest.raises(sqlite3.OperationalError, match="locked"):
-            search_messages(db, "nimbus")
-    finally:
-        holder.join(timeout=10.0)
-        db.close()

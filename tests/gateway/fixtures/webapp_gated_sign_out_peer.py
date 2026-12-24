@@ -73,7 +73,7 @@ def _refusal(response):
     return [response.status_code, error, response.headers.get("location", "").split("?", 1)[0]]
 
 
-async def across_sign_out(runner, origin, native_origin, ask):
+async def across_sign_out(runner, origin, ask):
     import httpx
     from websockets.asyncio.client import connect
 
@@ -84,7 +84,6 @@ async def across_sign_out(runner, origin, native_origin, ask):
     # A harmless program stands in for the user's login shell.
     web_host_terminal.shell_spec = lambda: ([sys.executable, "-c", "import time; time.sleep(120)"], "python")
     sockets = origin.replace("http:", "ws:")
-    native_sockets = native_origin.replace("http:", "ws:")
     page = {"Origin": origin, "Sec-Fetch-Site": "same-origin"}  # the Webapp's own page
     report = {}
 
@@ -115,7 +114,7 @@ async def across_sign_out(runner, origin, native_origin, ask):
                            subprotocols=chat_protocols(await ticket(browser, "gateway"))) as chat, \
                 connect(f"{sockets}/api/host-terminal?ticket={await ticket(browser, 'host-terminal')}",
                         origin=origin) as terminal, \
-                connect(f"{native_sockets}/api/ws", subprotocols=chat_protocols(native_ticket)) as native:
+                connect(f"{sockets}/api/ws", subprotocols=chat_protocols(native_ticket)) as native:
             report["terminal_open"] = (await terminal.recv()).startswith(web_host_terminal.META_PREFIX)
             report["chat_open"] = "result" in await rpc(chat, "session.list")
             answer = ask("webapp-sign-out")
@@ -172,22 +171,19 @@ async def probe(port):
     await initialize_session_authority(runner, profile_id=str(home), instance_id="webapp-gated")
     await start_gateway_runtime_api(runner)
     api = runner.session_api
-    webapp_api = runner.webapp_api
-    webapp_state = webapp_api.app.state
+    from hermes_cli import web_server
 
     def ask(verb):
         raw = json.dumps({"protocol": 1, "verb": verb, "id": 1, "params": {}}).encode()
         return json.loads(runner.session_control_server.handle_request_line(raw, "fixture-same-user"))
 
-    report = {"api_origin": api.api_origin, "webapp_origin": webapp_api.api_origin,
-              "status": ask("webapp-status").get("result"),
+    report = {"api_origin": api.api_origin, "status": ask("webapp-status").get("result"),
               "providers": sorted(p.name for p in list_providers()),
-              "gate_engaged": bool(getattr(webapp_state, "auth_required", False)),
-              "surface": getattr(webapp_state, "ui_surface", None)}
+              "gate_engaged": bool(getattr(web_server.app.state, "auth_required", False)),
+              "surface": getattr(web_server.app.state, "ui_surface", None)}
     try:
-        report.update(await across_sign_out(runner, webapp_api.api_origin, api.api_origin, ask))
+        report.update(await across_sign_out(runner, api.api_origin, ask))
     finally:
-        await stop_gateway_api(webapp_api)
         await stop_gateway_api(api)
     return report
 

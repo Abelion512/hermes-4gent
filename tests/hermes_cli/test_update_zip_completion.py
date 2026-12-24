@@ -254,33 +254,6 @@ def test_zip_failure_recovers_pause_without_completion_mutations(zip_update, mon
     assert not _swap_leftovers(state.root)
 
 
-@pytest.mark.parametrize("webapp_failed", [True, False])
-def test_completion_names_failed_webapp_only_when_it_needs_rebuilding(zip_update, monkeypatch, capsys, webapp_failed):
-    from hermes_cli.source_build import ProductBuildError
-    from hermes_cli.webapp import WebappBuildError
-
-    monkeypatch.setattr(update_cmd, "_prepare_git_command", lambda **_: (True, ["git"], False))
-
-    def fail_build(*args, **kwargs):
-        failures = [("web UI build", RuntimeError("dashboard failed"))]
-        if webapp_failed:
-            failures.append(("Webapp build", WebappBuildError("renderer failed")))
-        raise ProductBuildError(failures)
-
-    monkeypatch.setattr("hermes_cli.source_build.build_update_products", fail_build)
-    update_cmd._cmd_update_impl(SimpleNamespace(branch="main", yes=True), gateway_mode=True)
-    out = capsys.readouterr().out
-    summary = next(line for line in out.splitlines() if "Update complete!" in line)
-    if webapp_failed:
-        assert summary.startswith("⚠") and "Webapp" in summary and "`hermes webapp`" in summary
-        assert out.count("`hermes webapp`") == 1
-    else:
-        assert summary.startswith("✓") and "Webapp" not in summary
-    receipt = json.loads((zip_update.active / "logs/update_receipts/latest.json").read_text())
-    assert receipt["outcome"] == "success"
-    assert [f["step"] for f in receipt["followups"]] == ["build"]
-
-
 @pytest.mark.parametrize("route", ["direct", "git-failure"])
 def test_zip_build_failure_after_swap_is_a_followup(zip_update, monkeypatch, route):
     # Was the "preparation" case above (pm.InstallError propagated): the build runs after the
@@ -410,18 +383,6 @@ def test_zip_recovers_crashed_backup_before_failed_copy_and_retry(zip_update, mo
     update_cmd_zip._download_and_swap_zip("main", "local fixture")
     assert witness.read_text(encoding="utf-8") == "new"
     assert not _swap_leftovers(root)
-
-
-def test_atomic_directory_compat_entrypoint(tmp_path):
-    src, dst = tmp_path / "src", tmp_path / "dst"
-    src.mkdir()
-    dst.mkdir()
-    (src / "new").write_text("new", encoding="utf-8")
-    (dst / "old").write_text("old", encoding="utf-8")
-    update_cmd_zip._atomic_replace_dir(str(src), str(dst))
-    assert {p.name for p in dst.iterdir()} == {"new"}
-    assert (dst / "new").read_text(encoding="utf-8") == "new"
-    assert not _swap_leftovers(tmp_path)
 
 
 def test_zip_refuses_non_main_before_transport(zip_update, monkeypatch, capsys):

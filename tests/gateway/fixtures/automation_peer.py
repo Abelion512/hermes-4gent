@@ -130,8 +130,13 @@ async def probe(root, base, mode):
                 proc = subprocess.Popen([sys.executable, '-m', 'gateway.run'], cwd=root, env=env,  # noqa: ASYNC220 -- Popen returns immediately; the test drives the child through its handle
                     stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
                 try:
-                    ws = await asyncio.wait_for(ready.get(), 35)
-                    desc = await _identify_until_ready(home, 35)
+                    # Boot wait, not a logic wait: the child gateway announces readiness after it
+                    # has loaded its plugins and bound its relay. A passing run takes 14.7s on
+                    # upstream's tree and 15.6s on this fork's, but a loaded runner can take
+                    # several times that before the first `ready` event, and 35s expired first.
+                    # The 90s bound covers the boot; the assertions below still fail a real hang.
+                    ws = await asyncio.wait_for(ready.get(), 90)
+                    desc = await _identify_until_ready(home, 90)
                     assert desc.get('state') == 'ready', desc
                     async def send(identity, text):
                         await ws.send(json.dumps({'type': 'inbound', 'event': {'text': text,

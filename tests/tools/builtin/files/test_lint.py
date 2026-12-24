@@ -16,7 +16,6 @@ from hypothesis import strategies as st
 
 from terminal_backends.local import LocalEnvironment
 from tools.builtin.files.operations import ExecuteResult, ShellFileOperations
-from agent.lsp.check import _format_lsp_block, _post_deferred, _queue_late_verdict
 from tools.builtin.files.lint import (
     _lint_json_inproc as _lint_json,
     _lint_python_inproc as _lint_python,
@@ -24,6 +23,9 @@ from tools.builtin.files.lint import (
     _lint_yaml_inproc as _lint_yaml,
     _looks_like_linter_unusable,
 )
+from agent.lsp.check import _format_lsp_block, _post_deferred, _queue_late_verdict
+from agent.lsp.manager import ResolveResult
+from agent.lsp.servers import SERVERS
 from tools.builtin.files.tool import write_file_tool
 
 
@@ -66,6 +68,12 @@ def test_inproc_python_matches_ast_parse(src):
     except SyntaxError:
         expected = False
     assert ok is expected
+
+
+def test_python_lint_checks_scope_without_running_the_module():
+    assert _lint_python("raise RuntimeError('not executed')\n") == (True, "")
+    ok, error = _lint_python("def export():\n    break\n")
+    assert not ok and "break" in error and "line 2" in error
 
 
 def test_inproc_parsers_cover_errors_coding_cookies_and_missing_yaml(monkeypatch):
@@ -186,15 +194,19 @@ def test_linter_check_edge_cases_cat_failure_unusable_and_delta(tmp_path, monkey
     d_pre = ops.linter.delta("/remote/d.py", pre_content=pre_broken, post_content=post_same)
     assert not d_pre.success and "pre-existing" in (d_pre.message or "").lower()
 
-    # Only the in-process linters diff pre_content: a shell linter reads the file on disk, which
-    # already holds the edit, so its pre-check would re-lint the post-edit text and report every
-    # error as pre-existing.  ``.py`` is in-process, so the mixed pre/post case is exercised there.
     with patch.object(ops.linter, "check", side_effect=[
         SimpleNamespace(success=False, skipped=False, output="err1\nerr2", message=""),
         SimpleNamespace(success=False, skipped=False, output="err1", message=""),
     ]):
         d_mix = ops.linter.delta("/remote/m.py", pre_content="old", post_content="new")
         assert not d_mix.success and "err2" in d_mix.output and "err1" not in d_mix.output
+
+    # A shell linter reads the file on disk, never ``pre_content``: its errors are reported as they
+    # are, from one run, not relabelled as pre-existing.
+    before = len(js_ops.env.commands)
+    d_shell = js_ops.linter.delta("/remote/bad.js", pre_content="let ok = 1\n", post_content="let = \n")
+    assert not d_shell.success and "SyntaxError" in d_shell.output and not d_shell.message
+    assert len([c for c in js_ops.env.commands[before:] if "node --check" in c]) == 1
 
 
 @pytest.mark.platforms("posix")
@@ -279,9 +291,9 @@ def test_lsp_diagnostics_pipeline_all_verdict_paths(tmp_path, monkeypatch):
 
     # 1. future is None -> restores carried note, returns "".
     svc = MagicMock()
-    svc.enabled_for.return_value = True
+    svc.resolve_server.return_value = ResolveResult(server=SERVERS[0], root=str(tmp_path))
     svc.start_edit_check.return_value = None
-    with patch("agent.lsp.check._service", return_value=svc), \
+    with patch("agent.lsp.get_service", return_value=svc), \
          patch.object(deferred, "current_owner", return_value=owner), \
          patch.object(deferred, "take", return_value="older-note"), \
          patch.object(deferred, "restore") as mock_restore:
@@ -291,7 +303,7 @@ def test_lsp_diagnostics_pipeline_all_verdict_paths(tmp_path, monkeypatch):
     # 2. Inline TimeoutError -> tracks pending and attaches deferred callback.
     pending_fut: concurrent.futures.Future = concurrent.futures.Future()
     svc.start_edit_check.return_value = pending_fut
-    with patch("agent.lsp.check._service", return_value=svc), \
+    with patch("agent.lsp.get_service", return_value=svc), \
          patch.object(deferred, "current_owner", return_value=owner), \
          patch.object(deferred, "take", return_value=None), \
          patch("agent.lsp.check.inline_wait", return_value=0.001), \
@@ -311,7 +323,7 @@ def test_lsp_diagnostics_pipeline_all_verdict_paths(tmp_path, monkeypatch):
     sup_fut: concurrent.futures.Future = concurrent.futures.Future()
     sup_fut.set_result(SimpleNamespace(superseded=True, diagnostics=None, carry=()))
     svc.start_edit_check.return_value = sup_fut
-    with patch("agent.lsp.check._service", return_value=svc), \
+    with patch("agent.lsp.get_service", return_value=svc), \
          patch.object(deferred, "current_owner", return_value=owner), \
          patch.object(deferred, "take", return_value=None):
         assert ops.linter.lsp_diagnostics(str(target)) == ""
@@ -319,7 +331,7 @@ def test_lsp_diagnostics_pipeline_all_verdict_paths(tmp_path, monkeypatch):
     none_fut: concurrent.futures.Future = concurrent.futures.Future()
     none_fut.set_result(SimpleNamespace(superseded=False, diagnostics=None, carry=("c1",)))
     svc.start_edit_check.return_value = none_fut
-    with patch("agent.lsp.check._service", return_value=svc), \
+    with patch("agent.lsp.get_service", return_value=svc), \
          patch.object(deferred, "current_owner", return_value=owner), \
          patch.object(deferred, "take", return_value=None), \
          patch.object(deferred, "restore") as mock_restore:
@@ -330,7 +342,7 @@ def test_lsp_diagnostics_pipeline_all_verdict_paths(tmp_path, monkeypatch):
     err_fut: concurrent.futures.Future = concurrent.futures.Future()
     err_fut.set_exception(RuntimeError("boom"))
     svc.start_edit_check.return_value = err_fut
-    with patch("agent.lsp.check._service", return_value=svc), \
+    with patch("agent.lsp.get_service", return_value=svc), \
          patch.object(deferred, "current_owner", return_value=owner), \
          patch.object(deferred, "take", return_value="old"), \
          patch.object(deferred, "restore") as mock_restore:

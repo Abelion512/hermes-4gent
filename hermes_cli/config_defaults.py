@@ -860,10 +860,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "persist_prompts": True,  # one-line scrollback summary of resolved approval/clarify prompts
         "inline_diffs": True,     # inline diff previews for write_file/patch/skill_manage
         "inline_images": "auto",  # CLI/TUI transcript images (attachments, tool results): auto|kitty|iterm|unicode|off
-        # Append a one-line advisory to the final response when a write_file/patch failed this turn
-        # and was never superseded by a successful write to the same path (catches "half the
-        # parallel patches failed, model claims success").
-        "file_mutation_verifier": True,
         # Nous credits status-bar notices (usage bands, grant-spent, depleted/restored). False mutes
         # them; balance data and /usage keep working.
         "credits_notices": True,
@@ -977,8 +973,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     },
     "webapp": {"enabled": False, "host": "127.0.0.1", "port": 9120, "public_url": "", "isolate_listener": False},
     "dashboard": {
-        "theme": "default",  # default | midnight | ember | mono | cyberpunk | rose
-        "workflows": False,  # Enables host-local script authoring in the standalone Dashboard.
+        # Visual theme: "default" | "midnight" | "ember" | "mono" | "cyberpunk" | "rose"
+        "theme": "default",
         # Process-isolation rollout controls. Read via the raw config loader, so tui_gateway.server
         # also owns explicit defaults.
         "turn_isolation": False,
@@ -1316,7 +1312,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "reasoning_effort": "",
         # Max parallel children per batch AND concurrent background units (async beyond it runs sync). Floor 1.
         "max_concurrent_children": 10,
-        "prefix_stagger_seconds": 0,  # max s siblings wait for the 1st child's 1st chunk (not a stagger); 0 = off
+        "prefix_stagger_seconds": 0,  # max s a cache group waits for its 1st child's 1st chunk; 0 = off
         # Background fan-outs return as ONE message when the whole call finishes. true = each task
         # (or `group`) returns on its own as it finishes — more new turns for the orchestrator.
         "independent_completions": False,
@@ -1656,16 +1652,16 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # their own per-entry `timeout`. 0 = no cap (sync call on agent thread). Max 600.
         "hook_callback_timeout": 30,
         # Deadline (seconds) for one plugin's import + register() at load. A plugin that overruns it is
-        # skipped with the reason "load timed out" and the rest keep loading; the stuck worker thread is
-        # abandoned. 0 = no deadline (load inline). Max 600.
+        # skipped ("load timed out"), its stuck thread abandoned. 0 = no deadline (load inline). Max 600.
         "load_timeout_seconds": 10,
         # Plugin update-check cadence, hours (gateway tick; 0 disables checks AND auto_apply below).
-        # Updates found are applied by auto_apply; `hermes plugins update <name>` applies one now
-        # (catalog and tracked git plugins, scan-gated by that same pipeline).
+        # auto_apply applies what it finds; `hermes plugins update <name>` applies one now (same scan gate).
         "auto_update_check_hours": 24,
         # Unattended apply, on by default (off: `hermes plugins auto-update off` / Desktop's Plugins
         # tab). Same scan/consent pipeline as the manual update; anything needing consent is skipped.
         "auto_apply": True,
+        # Characters all plugin system-prompt sections share. 0 = what a file such as AGENTS.md gets.
+        "system_prompt_sections_max_chars": 0,
         # Where third-party Python plugins run. in_process: imported into Hermes (default).
         # host: one plugin-host process per profile runs them and they reach Hermes only through
         # ctx (a crashing or hanging plugin takes down its host, which restarts; Hermes keeps
@@ -1738,11 +1734,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
 
     "cron": {
         "catch_up_missed": True,  # False skips recurring misses beyond the local grace window.
-        # Let cron-spawned agents use the cronjob toolset (the "cron-librarian" pattern). Off by
-        # default: policy-denied in cron context to prevent unattended scheduling loops. Jobs
-        # created this way are user-owned in the same flat jobs table. Interactive toolsets
-        # (messaging/clarify) stay denied in cron regardless.
+        # Let cron-spawned agents use the cronjob toolset (the "cron-librarian" pattern). Off by default:
+        # policy-denied in cron to prevent unattended scheduling loops (messaging/clarify stay denied).
         "allow_agent_scheduling": False,
+        # Hermes proposes jobs and adds suggestions on its own (off, or an unreadable value: only what you ask for).
+        "proactive": True,
         # Pre-dispatch validation: before building any agent machinery, verify the provider API key
         # resolves (unless a fallback chain exists), attached skills are ready, and delivery
         # platforms are configured. Failure -> last_status=blocked_config, ONE alert, no LLM call.
@@ -1987,10 +1983,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # providers: {openrouter: {url: https://example.com/my-curation.json}}.
         "providers": {},
     },
-    # Per-model metadata overrides: context_window, supports_tools, supports_vision, supports_reasoning,
-    # supports_json_mode, supports_structured_output, supports_streaming, model_family.
-    # Exact <provider>.<model_id> fields win over models.dev/OpenRouter/hardcoded defaults.
-    # <provider>._default and top-level _default fill gaps ONLY for models
+    # Per-model metadata overrides. Fields: context_window, supports_tools,
+    # supports_vision, supports_reasoning, model_family. <provider>.<model_id> wins over
+    # models.dev/OpenRouter/hardcoded defaults for the fields it sets (chain order in
+    # agent/model_metadata.py). <provider>._default and top-level _default fill gaps ONLY for models
     # the catalog does not know, so they never clamp known models. Unknown ids start from safe
     # defaults (200K context, tools on) and get patched; supports_vision / supports_reasoning stay
     # UNKNOWN (fail-open) unless the override sets them — a context_window-only entry must not turn
@@ -2306,10 +2302,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # stay in a git stash). discard = stash and drop after the pull (stash-and-drop, not reset
         # --hard + clean -fd, so ignored paths like node_modules/venv are never touched).
         "non_interactive_local_changes": "stash",
-        # If the checkout is parked on a feature branch and the tracked tree is clean, switch to
-        # the update target (commits stay on the branch; a loud notice names it) so non-interactive
-        # updates keep working; untracked files alone no longer block — on non-fork installs only
-        # colliding ones ride the autostash (all of them on forks, whose scan is unscoped). A DIRTY tracked tree blocks the switch and the update is SKIPPED; False = never auto-switch.
+        # If the checkout is parked on a feature branch and the tree is clean, switch to the update
+        # target (commits stay on the branch; a loud notice names it) so non-interactive updates
+        # keep working. A DIRTY tree blocks the switch and the code update is SKIPPED with a loud
+        # warning. False = never auto-switch.
         "auto_switch_parked_branch": True,
         # Clean parked branch with unmerged commits: switch = move to the update target, commits
         # stay on the branch (never conflicts). update_in_place = for a maintained custom branch:
@@ -2324,7 +2320,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # write_file/patch. Runs only when the cwd or edited file is inside a git worktree; otherwise
     # dormant and the in-process syntax check is the only tier.
     "lsp": {
-        "enabled": True,  # False disables the whole subsystem: no servers, no event loop, no cost.
+        "enabled": False,  # Opt in before starting language servers, even when already installed.
         # document = wait up to wait_timeout seconds for the current file's diagnostics; full = also
         # request workspace-wide diagnostics (slower).
         "wait_mode": "document",
@@ -2350,9 +2346,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # project code start, pinned to Hermes-side tools, and the npx tsc / rustfmt lint fallbacks
         # are skipped.
         "trusted_workspaces": [],
-        # Missing server binaries: auto = install via npm/go/pip into <HERMES_HOME>/lsp/bin/ on
-        # first use; manual = only binaries on PATH; off = alias for manual.
-        "install_strategy": "auto",
+        # manual = use servers already in <HERMES_HOME>/lsp/bin/, Hermes tool envs or on PATH, download
+        # nothing; auto = also npm/go/pip-install a missing one there on first use; off = manual.
+        "install_strategy": "manual",
         # Node package manager for the npm-recipe servers: npm | pnpm | yarn. Installs still land in
         # <HERMES_HOME>/lsp/node_modules; a configured manager that is not installed, or an unknown
         # value, skips the install (no silent fallback to npm) so a pnpm/yarn supply-chain policy is
@@ -2654,7 +2650,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # Extra ports detection probes for an external llama-server (besides 8080).
         "detect_ports": [],
     },
-    "_config_version": 59,  # Config schema version - bump this when adding new required fields
+    "_config_version": 61,  # Config schema version - bump this when adding new required fields
 }
 
 

@@ -6,9 +6,7 @@
   position: fixed;
   z-index: var(--portal-layer-status-bar);
   inset-block-end: calc(var(--portal-workspace-inset-bottom) + var(--portal-status-bar-corner));
-  inset-inline-end: calc(
-    var(--portal-workspace-inset-end) + var(--portal-page-scrollbar-gutter) + var(--portal-status-bar-corner)
-  );
+  inset-inline-end: calc(var(--portal-workspace-inset-end) + var(--portal-page-scrollbar-gutter) + var(--portal-status-bar-corner));
   display: flex;
   max-width: calc(100vw - var(--global-nav-width) - 2 * var(--portal-workspace-inset-end));
   height: var(--portal-status-bar-height);
@@ -75,71 +73,44 @@
   }
 }
 
-/* The chip row is wider than the bar at narrow widths, so it pans instead of clipping: a horizontal
-   scroller with no visible scrollbar, and a mask that fades the chips out at whichever end still has
-   chips past it. A mask, not a colour laid over the bar: the bar sits on artwork, so a painted fade
-   would show its own rectangle. The readouts are outside this scroller (portal-status-bar.tsx), so
-   they stay put while the chips move. */
-:root[data-shell='portal'] [data-slot='portal-status-bar-scroll'] {
+:root[data-shell='portal'] [data-slot='portal-status-bar-items'] {
   display: flex;
+  /* Grow into the bar so the container is bounded by the bar's width: without this the box
+     stays as wide as its chips and the bar clips the overflow instead of scrolling it. */
   flex: 1 1 auto;
   min-width: 0;
   height: 100%;
   align-items: center;
-  justify-content: flex-end;
-}
-
-:root[data-shell='portal'] [data-slot='portal-status-bar-items'] {
-  display: flex;
-  min-width: 0;
-  width: 100%;
-  height: 100%;
-  align-items: center;
+  justify-content: flex-start;
   gap: var(--portal-status-bar-gap);
+  /* The bar scrolls sideways instead of clipping, so a narrow window keeps every readout
+     reachable: trackpad, shift+wheel, or the thin scrollbar below. `flex-start` (not
+     `flex-end`) because a right-aligned scroll container strands the overflow off its
+     start edge, where no scroll position can reach it. */
   overflow-x: auto;
   overscroll-behavior-x: contain;
-  scrollbar-width: none;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ui-stroke-secondary) transparent;
 }
 
-:root[data-shell='portal'] [data-slot='portal-status-bar-items']::-webkit-scrollbar {
-  display: none;
-}
-
-/* `justify-content: flex-end` leaves the start of an overflowing row unreachable, so the chips are
-   pushed to the end by the first one's auto margin instead: that margin collapses once the row
-   overflows and the row then starts at its first chip. */
+/* Right-aligned when it fits, scrollable when it does not: `margin-left: auto` on the first
+   chip pushes the run of items to the end without the stranded-overflow problem. */
 :root[data-shell='portal'] [data-slot='portal-status-bar-items'] > :first-child {
-  margin-inline-start: auto;
+  margin-left: auto;
 }
 
-:root[data-shell='portal']
-  [data-slot='portal-status-bar-scroll'][data-fade-start]
-  [data-slot='portal-status-bar-items'] {
-  mask-image: linear-gradient(
-    to right,
-    transparent,
-    var(--portal-raw-black) calc(var(--portal-space-compact) + var(--portal-space-tight))
-  );
+/* A 4px scrollbar on a 20px bar: grabbable, quiet. */
+:root[data-shell='portal'] [data-slot='portal-status-bar-items']::-webkit-scrollbar {
+  height: 4px;
 }
 
-:root[data-shell='portal'] [data-slot='portal-status-bar-scroll'][data-fade-end] [data-slot='portal-status-bar-items'] {
-  mask-image: linear-gradient(
-    to left,
-    transparent,
-    var(--portal-raw-black) calc(var(--portal-space-compact) + var(--portal-space-tight))
-  );
+:root[data-shell='portal'] [data-slot='portal-status-bar-items']::-webkit-scrollbar-track {
+  background: transparent;
 }
 
-:root[data-shell='portal']
-  [data-slot='portal-status-bar-scroll'][data-fade-start][data-fade-end]
-  [data-slot='portal-status-bar-items'] {
-  mask-image: linear-gradient(
-    to right,
-    transparent,
-    var(--portal-raw-black) calc(var(--portal-space-compact) + var(--portal-space-tight)),
-    var(--portal-raw-black) calc(100% - var(--portal-space-compact) - var(--portal-space-tight)),
-    transparent
-  );
+:root[data-shell='portal'] [data-slot='portal-status-bar-items']::-webkit-scrollbar-thumb {
+  border-radius: var(--portal-radius-round);
+  background: var(--ui-stroke-secondary);
 }
 
 /* Every item sits in its own box on the bar (portal-status-bar.tsx): the box is what a drag moves
@@ -153,7 +124,7 @@
   touch-action: none;
 }
 
-/* Inset: the row pans on x (`overflow-x: auto` above), so an outset ring would lose its sides. */
+/* Inset: the strip scrolls on x, so an outset ring would be clipped at its edges. */
 :root[data-shell='portal'] [data-slot='portal-status-bar-chip']:focus-visible {
   outline: var(--portal-focus-ring-width) solid var(--portal-focus-ring-color);
   outline-offset: var(--portal-focus-ring-inset);
@@ -200,60 +171,6 @@
 :root[data-shell='portal'] [data-slot='portal-status-bar-chip'][data-status-item='workspace-cwd'] > * {
   flex: 0 1 auto;
   min-width: 0;
-}
-
-/* The machine readouts (RAM, TEMP, LOAD) are items of the bar's own row, built from the chips' own
-   tokens: the same box (surface radius, bar height), the same inner element (chip fill, surface
-   radius, 0.375rem inline padding, primary ink, the signal face, the micro type step, the display
-   weight), the same bar gap between them. No value here is new — every one is the token the chip
-   rules above already use, which is what keeps the numbers reading as part of the row instead of
-   text dropped beside it. */
-:root[data-shell='portal'] [data-slot='portal-status-bar'] [data-slot='hermes-status-strip'] {
-  display: flex;
-  flex: none;
-  flex-wrap: nowrap;
-  height: 100%;
-  align-items: center;
-  gap: var(--portal-status-bar-gap);
-  /* The component carries the standalone line's px-3 pb-1; on the bar the chips own that spacing. */
-  padding: 0;
-}
-
-:root[data-shell='portal'] [data-slot='portal-status-bar'] [data-slot='portal-status-bar-readout'] {
-  display: flex;
-  flex: none;
-  height: 100%;
-  border-radius: var(--portal-radius-surface);
-}
-
-:root[data-shell='portal'] [data-slot='portal-status-bar'] [data-slot='portal-status-bar-readout'] > * {
-  display: flex;
-  flex: none;
-  height: 100%;
-  align-items: center;
-  gap: var(--portal-space-tight);
-  padding: 0 0.375rem;
-  border-radius: var(--portal-radius-surface);
-  background: var(--portal-status-chip-fill);
-  color: var(--portal-text-primary);
-  font-family: var(--portal-font-signal);
-  font-size: var(--portal-type-micro-size);
-  font-weight: var(--portal-weight-display);
-}
-
-/* A chip that has to give way truncates inside its own box: the box shrinks, the label ends in an
-   ellipsis, and nothing paints over the chip beside it. Without this the workspace chip's text kept
-   its full width while its box shrank, so it ran under Smart and the row read "p Smart". */
-:root[data-shell='portal'] [data-slot='portal-status-bar-chip'],
-:root[data-shell='portal'] [data-slot='portal-status-bar'] [data-slot='portal-status-bar-readout'] {
-  overflow: hidden;
-}
-
-:root[data-shell='portal'] [data-slot='portal-status-bar-chip'] > *,
-:root[data-shell='portal'] [data-slot='portal-status-bar'] [data-slot='portal-status-bar-readout'] > * {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* The toggle (Footer toggle / pixel 1265:8520): a 13px glyph at the open bar's end, on a chip like

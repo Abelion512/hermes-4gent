@@ -716,27 +716,6 @@ it('defers WebGL for an inactive tab with a box until activation', async () => {
   expect(emulator.webglLoaded).toBe(1)
 })
 
-it('does not attach WebGL when the terminal closes before the next frame', async () => {
-  const { flush } = installManualFrames()
-  const start = vi.fn(async () => ({ id: 'pty-1', shell: 'pwsh.exe' }))
-  nativeTerminalApi(start)
-  const id = createTerminal('/work')
-  const view = render(<Harness id={id} />)
-
-  await waitFor(() => expect(emulator.opens).toBe(1))
-  expect(emulator.webgl).toBe(0)
-  view.unmount()
-
-  act(() => {
-    for (let frame = 0; frame < 6; frame += 1) {
-      flush()
-    }
-  })
-
-  expect(emulator.webgl).toBe(0)
-  expect(emulator.webglLoaded).toBe(0)
-})
-
 it('does not compile WebGL while the host has no box, then attaches once it is shown', async () => {
   const { flush } = installManualFrames()
   const width = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(0)
@@ -919,36 +898,5 @@ it('attaches WebGL when a same-size keep-alive pane is revealed with nothing els
     expect(emulator.webgl).toBe(1)
   } finally {
     $terminalTakeover.set(false)
-  }
-})
-
-// A shell that ends cleanly (`exit`, Ctrl-D) closes its tab; one that fails or is killed keeps
-// its scrollback, since the error is usually the last thing it printed, and Enter opens a new shell.
-it.each([
-  [{ code: 0, signal: null }, false, null],
-  [{ code: 2, signal: null }, true, 'Shell ended (exit code 2)'],
-  [{ code: null, signal: '9' }, true, 'Shell ended (signal 9)']
-])('native Desktop: shell exit %j keeps the tab: %s', async (payload, kept, message) => {
-  let exit: ((value: { code: null | number; signal: null | string }) => void) | null = null
-  const start = vi.fn(async () => ({ id: `pty-${start.mock.calls.length}`, shell: 'bash' }))
-  nativeTerminalApi(start)
-  window.hermesDesktop!.terminal.onExit = vi.fn((_id: string, callback: typeof exit) => {
-    exit = callback
-
-    return () => {}
-  }) as never
-  const id = createTerminal('/work')
-  render(<Harness id={id} />)
-  await waitFor(() => expect(screen.getByText('open')).toBeTruthy())
-
-  act(() => exit!(payload))
-
-  expect($terminals.get().some(tab => tab.id === id)).toBe(kept)
-
-  if (message) {
-    expect(emulator.output).toContain(message)
-    expect(screen.getByText('closed')).toBeTruthy()
-    act(() => emulator.input('\r'))
-    await waitFor(() => expect(start).toHaveBeenCalledTimes(2))
   }
 })

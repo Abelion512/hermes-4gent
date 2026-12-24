@@ -119,8 +119,13 @@ def main() -> int:
         return 4
 
     writer = PdfWriter()
+    # pypdf 7 removed merging into a page that is not attached to a writer
+    # (`PageObject.replace_contents()` on a foreign page). Copy the pages into
+    # the writer first, then stamp the writer's own page objects -- the same
+    # order pdf_watermark.py uses.
+    writer.append(reader)
     overlay_cache: dict[tuple[float, float], object] = {}
-    for idx, page in enumerate(reader.pages, start=1):
+    for idx, page in enumerate(writer.pages, start=1):
         if idx in pages:
             size = (float(page.mediabox.width), float(page.mediabox.height))
             if size not in overlay_cache:
@@ -131,7 +136,6 @@ def main() -> int:
                 page.merge_page(stamp, over=False)
             else:
                 page.merge_page(stamp)
-        writer.add_page(page)
     with open(args.output, "wb") as fh:
         writer.write(fh)
     print(json.dumps({"output": args.output, "stamped_pages": sorted(pages),

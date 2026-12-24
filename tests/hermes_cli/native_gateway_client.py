@@ -43,14 +43,7 @@ def native_desktop_client(monkeypatch, profiles: dict[str, Path] | None = None) 
         if scope["type"] == "http":
             named = parse_qs(scope.get("query_string", b"").decode()).get("profile", [""])[0]
             ticket = store.mint(profile_id=str(homes.get(named, home)), subject="desktop", purpose="native-http")
-            # A real client dials the interface it was given, so its Host matches the bound one. The
-            # TestClient's default "testclient" is neither loopback nor the bound host, which the
-            # app's DNS-rebinding gate refuses; send the host this listener bound instead.
-            bound = str(getattr(web_server.app.state, "bound_host", "") or "")
-            host = bound if bound and bound not in {"0.0.0.0", "::"} else "127.0.0.1"
-            headers = [(name, value) for name, value in scope["headers"] if name.lower() != b"host"]
-            scope = {**scope, "headers": [(b"host", host.encode()), *headers,
-                                          (b"x-hermes-gateway-ticket", ticket.encode())],
+            scope = {**scope, "headers": [*scope["headers"], (b"x-hermes-gateway-ticket", ticket.encode())],
                      "hermes.gateway_socket_peer": ("127.0.0.1", 50000)}
         await web_server.app(scope, receive, send)
 

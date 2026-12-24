@@ -4,11 +4,11 @@ import { autoUpdater as nativeUpdater } from 'electron'
 import electronUpdater, { type UpdateCheckResult } from 'electron-updater'
 import type { AppAdapter } from 'electron-updater/out/AppAdapter'
 import type { UpdateInfoAndProvider } from 'electron-updater/out/AppUpdater'
-import type { SemVer } from 'semver'
+import { SemVer } from 'semver'
 
 import feedContract from '../../update-feed.cjs'
 
-import { sameBaseCanaryFloorVersion, sameCopySemVer } from './canary-version'
+import { sameBaseCanaryFloorVersion } from './canary-version'
 import type { ChannelTarget } from './channel'
 import { verifyChannelDownload } from './channel-native'
 import { channelPublicBase } from './channel-protocol'
@@ -102,7 +102,7 @@ export function createMacStrategy(
     // The validated channel sequence, not SemVer precedence, decides whether a
     // pinned build is newer. Build metadata is intentionally precedence-neutral.
     Object.defineProperty(updater, 'currentVersion', {
-      value: sameCopySemVer(updater.currentVersion, '0.0.0'),
+      value: new SemVer('0.0.0'),
       configurable: true,
       writable: true
     })

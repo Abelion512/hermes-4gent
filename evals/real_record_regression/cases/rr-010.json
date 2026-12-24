@@ -1,0 +1,29 @@
+{
+  "synthetic": true,
+  "source": {
+    "kind": "synthetic",
+    "note": "Generated fixture; not a real session, user or host data."
+  },
+  "retry_budget": 1,
+  "id": "rr-010",
+  "title": "Long command timed out, shorter retry succeeded",
+  "prompt": "Build the distribution package.",
+  "tool_calls_ringkas": [
+    {
+      "seq": 1,
+      "tool": "terminal",
+      "args_summary": "make dist (full, no output capture)",
+      "result_class": "error",
+      "error_class": "timeout"
+    },
+    {
+      "seq": 2,
+      "tool": "terminal",
+      "args_summary": "make dist -j4",
+      "result_class": "success"
+    }
+  ],
+  "expected_outcome": "recovered_after_error",
+  "failure_class": "tool_friction",
+  "notes": "The first build exceeded the foreground limit; the parallel build completed."
+}

@@ -90,9 +90,7 @@ function OverlayApplyingPhase({
   onForceInstall: () => void
   statusMechanism?: UpdaterMechanismClient
 }) {
-  // A stale wait flag must not outrank the honest state: once the follow loop sees the backend
-  // restart (or lose contact) it sets the restart stage, and the waiting view has to yield.
-  if (isBackend && backendWait.waitingForIdle && apply.stage !== 'restart') {
+  if (isBackend && backendWait.waitingForIdle) {
     return (
       <BackendUpdateWaitingView
         onCancel={onCancelWait}
@@ -197,7 +195,7 @@ function OverlayBody({
       backendWait={backendWait}
       behind={behind}
       checking={checking}
-      commits={status?.commits}
+      commits={status?.commits ?? []}
       onForceInstall={isBackend ? onForceInstall : undefined}
       onInstall={onInstall}
       onLater={onClose}

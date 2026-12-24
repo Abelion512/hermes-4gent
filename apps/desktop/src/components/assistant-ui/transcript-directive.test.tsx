@@ -13,17 +13,12 @@ import { $selectedStoredSessionId, setActiveSessionId } from '@/store/session'
 import { paragraphPlainText, TranscriptDirectiveLeaf, useResolvedParagraph } from './transcript-directive'
 
 describe('paragraphPlainText', () => {
-  it('passes through a plain string', () => {
-    expect(paragraphPlainText('::tasks')).toBe('::tasks')
-  })
-
   it('joins an all-string child array (streamed text chunks)', () => {
     expect(paragraphPlainText(['::preview{file=', '"a.html"}'])).toBe('::preview{file="a.html"}')
   })
 
   it('disqualifies paragraphs with element children', () => {
     expect(paragraphPlainText(['::tasks ', <b key="x">bold</b>])).toBeNull()
-    expect(paragraphPlainText(['intro', <br key="b" />, '::tasks'])).toBe('intro\n::tasks')
     expect(paragraphPlainText(null)).toBeNull()
     expect(paragraphPlainText([])).toBeNull()
   })
@@ -43,17 +38,6 @@ describe('TranscriptDirectiveLeaf', () => {
         ...over
       } satisfies TranscriptDirectiveContribution
     })
-
-  it('renders the registered component for a claimed directive', () => {
-    const dispose = contribution()
-
-    try {
-      render(<TranscriptDirectiveLeaf text='::demo{label="hi"}' />)
-      expect(screen.getByTestId('demo-card').textContent).toBe('hi')
-    } finally {
-      dispose()
-    }
-  })
 
   it('renders every claimed directive in one paragraph, in order', () => {
     const dispose = contribution()

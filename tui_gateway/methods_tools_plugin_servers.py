@@ -23,7 +23,7 @@ def _plugin_server_rows(
         return []
     server_name_for = _tools_mod("hermes_cli.plugins_manifest").portable_mcp_server_name
     liveness = _tools_mod("tools.mcp.errors")
-    store = _tools_mod("tools.mcp.models").get_runtime_store()  # ty: ignore[unresolved-reference]  # _tools_mod is rebound from server globals at install
+    store = _tools_mod("tools.mcp.models").get_runtime_store()
     resolve_key = _tools_mod("tools.mcp.models")._resolve_server_key
     # The server sentence's app name: the curated catalog title when the package is a catalog
     # install, else the manifest name, else the server slug the declaration carries — a raw
@@ -31,7 +31,7 @@ def _plugin_server_rows(
     # (one live-catalog resolution per listing): a per-plugin ``get_live_catalog_entry`` would
     # re-resolve the whole catalog once per installed plugin.
     display_name = str(package.manifest.get("name") or "") or None
-    sidecar = _tools_mod("hermes_cli.plugins_cmd_catalog").catalog_install_record(plugin_dir)
+    sidecar = _tools_mod("hermes_cli.plugins_cmd_catalog").catalog_install_record(plugin_dir, linked=True)
     if sidecar:
         title = (catalog_titles or {}).get(str(sidecar.get("catalog_name") or ""))
         if title:
@@ -73,7 +73,7 @@ def _portable_server_tools(manager, native: dict) -> dict[str, set[str]]:
     """Tools each portable package's own MCP servers registered: live connections plus lazily
     cached (not yet connected) ones. A name the user's native config claims for a different server
     credits no package: the native entry is the one that runs (``_portable_mcp_servers``)."""
-    store = _tools_mod("tools.mcp.models").get_runtime_store()  # ty: ignore[unresolved-reference]  # _tools_mod is rebound from server globals at install
+    store = _tools_mod("tools.mcp.models").get_runtime_store()
     resolve_key = _tools_mod("tools.mcp.models")._resolve_server_key
     declared = manager.get_portable_mcp_servers()
     listed: dict[str, set[str]] = {}

@@ -6,11 +6,11 @@
  * caller keeps the commit changelog when nothing comes back.
  */
 
-import { plainUserTitle } from '@/lib/commit-changelog'
-
-const REPOSITORY = 'Abelion512/hermes-4gent'
-const API = `https://api.github.com/repos/${REPOSITORY}`
-const SITE = `https://github.com/${REPOSITORY}`
+// Release notes and their pages are always the official ones; an update's own
+// source is the repository the installation checks out (status.repository).
+const OFFICIAL_REPOSITORY = 'NousResearch/hermes-agent'
+const OFFICIAL_API = `https://api.github.com/repos/${OFFICIAL_REPOSITORY}`
+const OFFICIAL_SITE = `https://github.com/${OFFICIAL_REPOSITORY}`
 const MAX_ITEMS = 5
 // Recent merges move constantly; re-read them, but not on every dialog open.
 const PULLS_TTL_MS = 10 * 60_000
@@ -20,6 +20,7 @@ export type UpdateNotesSource = { kind: 'release'; tag: null | string } | { kind
 interface NotesStatus {
   branch?: string
   channel?: string
+  repository?: string
   commits?: readonly { sha?: string }[]
   behind?: null | number
   currentSha?: string
@@ -33,6 +34,15 @@ interface PullRow {
   title?: string
   merged_at?: null | string
   merge_commit_sha?: null | string
+}
+
+function apiBase(repository: string): string {
+  return `https://api.github.com/repos/${repository}`
+}
+
+/** The repository an update comes from: the checkout's origin, official when it is not a GitHub one. */
+function repositoryFor(status: NotesStatus): string {
+  return status.repository || OFFICIAL_REPOSITORY
 }
 
 /** The release a stable update installs: packaged feeds name a tag, source checks a version. */
@@ -59,12 +69,16 @@ const isSha = (value?: string): value is string => Boolean(value && /^[0-9a-f]{7
 /** Where "more info" lives: the release page, or the compare view of exactly this update. */
 export function updateNotesUrl(source: UpdateNotesSource, status: NotesStatus): string {
   if (source.kind === 'release') {
-    return source.tag ? `${SITE}/releases/tag/${encodeURIComponent(source.tag)}` : `${SITE}/releases/latest`
+    return source.tag
+      ? `${OFFICIAL_SITE}/releases/tag/${encodeURIComponent(source.tag)}`
+      : `${OFFICIAL_SITE}/releases/latest`
   }
 
+  const site = `https://github.com/${repositoryFor(status)}`
+
   return isSha(status.currentSha) && isSha(status.targetSha)
-    ? `${SITE}/compare/${status.currentSha}...${status.targetSha}`
-    : `${SITE}/commits/main`
+    ? `${site}/compare/${status.currentSha}...${status.targetSha}`
+    : `${site}/commits/main`
 }
 
 // Full text: the dialog clamps the display and keeps the whole item for hover.
@@ -132,30 +146,12 @@ export function latestMergedPrTitles(
   const shas = commits.map(commit => commit.sha).filter(isSha)
   const complete = shas.length > 0 && behind === shas.length
 
-  const rewritten = pulls
+  return pulls
     .filter(pull => pull.merged_at && pull.title?.trim())
     .filter(pull => !complete || shas.some(sha => pull.merge_commit_sha?.startsWith(sha)))
     .sort((a, b) => String(b.merged_at).localeCompare(String(a.merged_at)))
-    .map(pull => plainUserTitle((pull.title ?? '').replace(/\s+/g, ' ').trim()))
-    .filter((title): title is string => title !== null)
-
-  // Distinct PRs can rewrite to the same benefit sentence; show it once, and
-  // dedupe before the cap so a duplicate cannot crowd out a unique title.
-  const seen = new Set<string>()
-
-  return rewritten
-    .filter(title => {
-      const key = title.toLowerCase()
-
-      if (seen.has(key)) {
-        return false
-      }
-
-      seen.add(key)
-
-      return true
-    })
     .slice(0, max)
+    .map(pull => (pull.title ?? '').replace(/\s+/g, ' ').trim())
 }
 
 async function getJson(url: string): Promise<unknown> {
@@ -172,22 +168,26 @@ async function getJson(url: string): Promise<unknown> {
 }
 
 const releases = new Map<string, Promise<string[]>>()
-let pulls: null | { at: number; rows: Promise<readonly PullRow[]> } = null
+const pulls = new Map<string, { at: number; rows: Promise<readonly PullRow[]> }>()
 
-function recentPulls(): Promise<readonly PullRow[]> {
-  if (!pulls || Date.now() - pulls.at > PULLS_TTL_MS) {
+function recentPulls(repository: string): Promise<readonly PullRow[]> {
+  const cached = pulls.get(repository)
+
+  if (!cached || Date.now() - cached.at > PULLS_TTL_MS) {
     // Recently updated closed PRs hold the newest merges; one request, no auth.
-    const rows = getJson(`${API}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100`).then(
-      (json): readonly PullRow[] => (Array.isArray(json) ? json : [])
-    )
+    const rows = getJson(
+      `${apiBase(repository)}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100`
+    ).then((json): readonly PullRow[] => (Array.isArray(json) ? json : []))
 
-    pulls = { at: Date.now(), rows }
+    pulls.set(repository, { at: Date.now(), rows })
     rows.catch(() => {
-      pulls = null
+      pulls.delete(repository)
     })
+
+    return rows
   }
 
-  return pulls.rows
+  return cached.rows
 }
 
 function releaseHighlights(tag: null | string): Promise<string[]> {
@@ -198,9 +198,9 @@ function releaseHighlights(tag: null | string): Promise<string[]> {
     return cached
   }
 
-  const pending = getJson(tag ? `${API}/releases/tags/${encodeURIComponent(tag)}` : `${API}/releases/latest`).then(
-    release => extractReleaseHighlights(String((release as { body?: unknown })?.body ?? ''))
-  )
+  const pending = getJson(
+    tag ? `${OFFICIAL_API}/releases/tags/${encodeURIComponent(tag)}` : `${OFFICIAL_API}/releases/latest`
+  ).then(release => extractReleaseHighlights(String((release as { body?: unknown })?.body ?? '')))
 
   releases.set(key, pending)
   pending.catch(() => releases.delete(key))
@@ -213,7 +213,9 @@ export function fetchUpdateNoteItems(source: UpdateNotesSource, status: NotesSta
   const items =
     source.kind === 'release'
       ? releaseHighlights(source.tag)
-      : recentPulls().then(rows => latestMergedPrTitles(rows, status.commits ?? [], status.behind))
+      : recentPulls(repositoryFor(status)).then(rows =>
+          latestMergedPrTitles(rows, status.commits ?? [], status.behind)
+        )
 
   return items.catch(() => [])
 }

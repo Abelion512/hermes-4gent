@@ -431,8 +431,7 @@ class SimplexAdapter(BasePlatformAdapter):
         try:
             await asyncio.sleep(self._file_wait_seconds)
         except asyncio.CancelledError:
-            self._pending_file_timeouts.pop(key, None)
-            raise
+            return
         self._pending_file_timeouts.pop(key, None)
         pending = self._pending_file_transfers.pop(key, None)
         if pending is None:

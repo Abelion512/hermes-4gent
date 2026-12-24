@@ -5,7 +5,6 @@ import logging
 from typing import Any
 
 from agent.error_classifier import classify_api_error
-from agent.provider_error_resets import responses_reset_fields
 from agent.route_verdicts import route_visit
 from agent.turn_retry_state import TurnRetryState
 
@@ -90,7 +89,7 @@ def _recover_stale_codex_reasoning(
 
 
 def _codex_soft_failure_error(response: Any) -> dict[str, Any]:
-    """``response.error`` of a Codex ``failed``/``cancelled`` Response with its reset hints
+    """``response.error`` of a Codex ``failed``/``cancelled`` Response as ``{"code", "message"}``
     (the SDK types it as ``ResponseError``; the raw-SSE assembler keeps the dict); ``{}`` when absent."""
     error_obj = getattr(response, "error", None)
     if not error_obj:
@@ -98,11 +97,10 @@ def _codex_soft_failure_error(response: Any) -> dict[str, Any]:
     if isinstance(error_obj, dict):
         fields = error_obj
     elif hasattr(error_obj, "code") or hasattr(error_obj, "message"):
-        fields = {key: getattr(error_obj, key, None) for key in ("code", "message", "type")}
+        fields = {"code": getattr(error_obj, "code", None), "message": getattr(error_obj, "message", None)}
     else:
         fields = {"message": str(error_obj)}
-    result = {k: v for k, v in fields.items() if isinstance(v, str) and v.strip()}
-    return {**result, **responses_reset_fields(error_obj)}
+    return {k: v for k, v in fields.items() if isinstance(v, str) and v.strip()}
 
 
 class _CodexSoftFailure(Exception):

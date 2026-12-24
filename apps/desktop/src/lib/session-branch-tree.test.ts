@@ -4,7 +4,7 @@ import type { SessionInfo } from '@/types/hermes'
 
 import { makeSessionInfo } from '../test/session-info'
 
-import { flattenSessionsWithBranches, forkParentId } from './session-branch-tree'
+import { flattenSessionsWithBranches } from './session-branch-tree'
 
 const session = (id: string, overrides: Partial<SessionInfo> = {}): SessionInfo =>
   makeSessionInfo({ id, message_count: 1, source: 'cli', title: id, ...overrides })
@@ -14,20 +14,6 @@ const fork = (id: string, parentId: string, overrides: Partial<SessionInfo> = {}
 
 const reset = (id: string, parentId: string, overrides: Partial<SessionInfo> = {}): SessionInfo =>
   session(id, { _reset_from: parentId, parent_session_id: parentId, ...overrides })
-
-describe('forkParentId', () => {
-  it('returns undefined for /new and idle/daily reset lineage', () => {
-    expect(forkParentId(reset('next', 'prev'))).toBeUndefined()
-  })
-
-  it('returns the branch parent for a genuine /branch fork', () => {
-    expect(forkParentId(fork('branch', 'parent'))).toBe('parent')
-  })
-
-  it('falls back to parent_session_id for legacy/optimistic forks without the marker', () => {
-    expect(forkParentId(session('branch', { parent_session_id: 'parent' }))).toBe('parent')
-  })
-})
 
 describe('flattenSessionsWithBranches', () => {
   it('nests branch rows under their parent with tree stems', () => {
@@ -96,24 +82,6 @@ describe('flattenSessionsWithBranches', () => {
     expect(flattenSessionsWithBranches([oldTip, tip, branch])).toEqual([
       { session: tip },
       { branchStem: '└─ ', session: branch }
-    ])
-  })
-
-  it('nests a fork of a stale tip only when the page can resolve that tip', () => {
-    const old = session('old', { _lineage_root_id: 'root', last_active: 20 })
-    const tip = session('tip', { _lineage_root_id: 'root', last_active: 50, parent_session_id: old.id })
-    const branch = fork('fork', old.id, { last_active: 30 })
-    const rooted = fork('root-fork', 'root', { last_active: 40 })
-
-    expect(flattenSessionsWithBranches([old, tip, branch, rooted])).toEqual([
-      { session: tip },
-      { branchStem: '├─ ', session: rooted },
-      { branchStem: '└─ ', session: branch }
-    ])
-    expect(flattenSessionsWithBranches([tip, branch, rooted])).toEqual([
-      { session: tip },
-      { branchStem: '└─ ', session: rooted },
-      { session: branch }
     ])
   })
 

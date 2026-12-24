@@ -29,6 +29,10 @@ on:
         type: boolean
         default: true
 
+permissions:
+  contents: write # tag push + release create/delete for prune
+  actions: write # release.py dispatches the Stable Release pipeline on the canary tag
+
 concurrency:
   group: canary-release
   cancel-in-progress: false
@@ -38,17 +42,14 @@ jobs:
   tag:
     name: Tag, draft, and start the canary build
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write # tag push + release create
-      actions: write # release.py dispatches the Stable Release pipeline on the canary tag
     # Neither a nightly nor a catch-up should redispatch the other's in-flight claim.
     concurrency:
       group: canary-release-pipeline
       queue: max
     # A dispatch from a feature branch would tag unmerged code as the canary.
-    if: github.repository == 'NousResearch/hermes-agent' && github.ref_name == github.event.repository.default_branch
+    if: github.ref_name == github.event.repository.default_branch
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           # The changelog walks commits since the previous canary tag
           fetch-depth: 0
@@ -73,14 +74,12 @@ jobs:
   prune:
     name: Prune canaries older than 14 days
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write # release create/delete for prune
     needs: tag
     environment: release-signing
     # Prune even when this run had nothing new to tag. The release pipeline
     # runs in its own workflow run, so this does not wait on it — the
     # window is 14 days, far wider than any build.
-    if: github.repository == 'NousResearch/hermes-agent' && always() && !inputs.catch_up && needs.tag.result != 'cancelled' && needs.tag.result != 'skipped'
+    if: always() && !inputs.catch_up && needs.tag.result != 'cancelled' && needs.tag.result != 'skipped'
     # Job-level so the R2 prune step can gate on `env` (a step `if` cannot
     # read `secrets`): an unprovisioned release-signing environment skips
     # the R2 prune instead of failing the canary run.
@@ -90,7 +89,7 @@ jobs:
       CLOUDFLARE_R2_SECRET_ACCESS_KEY: ${{ secrets.CLOUDFLARE_R2_SECRET_ACCESS_KEY }}
       CLOUDFLARE_R2_BUCKET: ${{ vars.CLOUDFLARE_R2_BUCKET }}
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           fetch-depth: 0
           fetch-tags: true

@@ -7,18 +7,26 @@ import {
   BrowserReauthRequiredError,
   BrowserTimeoutError
 } from '@/lib/browser-transport'
-import { GATEWAY_TICKET_MINT_TIMEOUT_MS } from '@/lib/browser-transport'
 import { resolveDesktopGatewayWsUrl } from '@/lib/gateway-ws-url'
 import { hasBrowserHostBootstrap, isBrowserHostedDesktop } from '@/lib/platform'
 import { RECONNECT_ATTEMPT_TIMEOUT_MS, withTimeout } from '@/lib/with-timeout'
 
+// Bounded self-heal for a failed REMOTE boot (#82679): main classifies every
+// fault it can see (via getBootProgress().retryable); the renderer adds the one
+// it cannot — a valid remote WebSocket dial that fails before becoming usable.
+// The renderer re-attempts the whole boot with the same full-jitter backoff the
+// post-boot reconnect loop uses, up to this many attempts. Retries are bounded
+// and end in the real recovery affordance (the boot-failure overlay with
+// Retry / Settings), never an infinite spinner. Local failures and confirmed
+// reauth rejections never enter this loop.
+const BOOT_RETRY_MAX_ATTEMPTS = 5
+// Base delay for boot retries. Deliberately slower than the socket reconnect
+// loop's 300ms: each attempt may rebuild an SSH master + remote dashboard.
+const BOOT_RETRY_BASE_DELAY_MS = 2_000
+
 export const WEBAPP_BOOT_RETRY_BASE_DELAY_MS = 500
 export const WEBAPP_BOOT_RETRY_CAP_MS = 4_000
-// A browser-hosted boot on a phone pays 16-25 s per attempt (the backend assembles its payload before
-// the socket is open), so a 60 s budget spent itself in three attempts and dropped the user on the
-// setup screen. Three minutes rides out a cold phone boot; the status line counts the attempts and
-// the failure surface still offers Retry.
-export const WEBAPP_BOOT_RETRY_MAX_ELAPSED_MS = 180_000
+export const WEBAPP_BOOT_RETRY_MAX_ELAPSED_MS = 60_000
 
 const RETRYABLE_WEBAPP_MINT_STATUSES = new Set([502, 503, 504])
 
@@ -71,9 +79,9 @@ export interface BootRetryDecisionInput {
   attempt: number
   bootFailureIsRetryable: () => Promise<boolean>
   connection: Pick<HermesConnection, 'connectionId' | 'registryScoped'> | null
-  defaultBaseDelayMs: number
+  defaultBaseDelayMs?: number
   error: unknown
-  maxAttempts: number
+  maxAttempts?: number
   now?: number
   signal?: AbortSignal
   stage: BootStage
@@ -83,7 +91,7 @@ export interface BootRetryDecisionInput {
 export type BootRetryDecision = { delayMs: number; retry: true } | { retry: false }
 
 export async function decideBootRetry(input: BootRetryDecisionInput): Promise<BootRetryDecision> {
-  if (input.signal?.aborted || input.attempt >= input.maxAttempts) {
+  if (input.signal?.aborted || input.attempt >= (input.maxAttempts ?? BOOT_RETRY_MAX_ATTEMPTS)) {
     return { retry: false }
   }
 
@@ -103,13 +111,7 @@ export async function decideBootRetry(input: BootRetryDecisionInput): Promise<Bo
       capMs: WEBAPP_BOOT_RETRY_CAP_MS
     })
 
-    // The budget pays for the whole attempt, not just the wait before it: an attempt whose own
-    // deadline would land past the budget is not started, so the boot fails while the budget is
-    // still the thing that decided it instead of after a last attempt that could never finish.
-    const attemptCostMs =
-      input.stage === 'minting' ? GATEWAY_TICKET_MINT_TIMEOUT_MS : RECONNECT_ATTEMPT_TIMEOUT_MS
-
-    if (elapsed + delayMs + attemptCostMs >= WEBAPP_BOOT_RETRY_MAX_ELAPSED_MS) {
+    if (elapsed >= WEBAPP_BOOT_RETRY_MAX_ELAPSED_MS || elapsed + delayMs >= WEBAPP_BOOT_RETRY_MAX_ELAPSED_MS) {
       return { retry: false }
     }
 
@@ -118,7 +120,7 @@ export async function decideBootRetry(input: BootRetryDecisionInput): Promise<Bo
 
   if (input.stage === 'dialing' || (await input.bootFailureIsRetryable())) {
     return {
-      delayMs: reconnectBackoffDelayMs(input.attempt, { baseDelayMs: input.defaultBaseDelayMs }),
+      delayMs: reconnectBackoffDelayMs(input.attempt, { baseDelayMs: input.defaultBaseDelayMs ?? BOOT_RETRY_BASE_DELAY_MS }),
       retry: true
     }
   }

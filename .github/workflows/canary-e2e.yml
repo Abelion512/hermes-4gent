@@ -11,10 +11,6 @@ run-name: Canary E2E on ${{ inputs.commit || github.sha }}
 on:
   workflow_dispatch:
     inputs:
-      non_linux_lanes:
-        description: Run the Windows and macOS jobs. Off by default; this fork is Linux only.
-        type: boolean
-        default: false
       commit:
         description: 'Full 40-hex SHA to test. Empty tests the dispatched ref.'
         required: false
@@ -93,7 +89,6 @@ jobs:
       tag-count: '3'
 
   windows-live:
-    if: ${{ inputs.non_linux_lanes }}
     needs: resolve
     uses: ./.github/workflows/windows-venv-e2e.yml
     with:

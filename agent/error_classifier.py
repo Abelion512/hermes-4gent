@@ -216,13 +216,6 @@ _PAYLOAD_TOO_LARGE_PATTERNS = (
     "request exceeds the maximum size",
 )
 
-# Request-BODY byte caps that byte-limited gateways report as a 400 (not 413) in wordings the exact list
-# above misses: "RequestSize(bytes): 34021227, Limit(bytes): 33554432", "request body too large, must be
-# less than 20MB" (Novita), "Request size exceeds the limit of {0}" (Z.AI). Without a match they fell to
-# format_error or token-overflow, and an image-heavy session (large in bytes, small in tokens) re-sent
-# the same oversized history. A subject AND an overflow signal are both required so field-level length
-# complaints ("tools[0].description content length exceeds maximum allowed") stay out; a
-# response-scoped subject never matches, because shrinking the request cannot fix a large response.
 # Mask response caps, except tool/function history and shared request/response limits.
 _RESPONSE_SIZE = re.compile(
     r"(?<!tool )(?<!function )(?<!function_response\.)(?<!request/)(?<!request and )(?<!request or )"

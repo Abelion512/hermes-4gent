@@ -20,7 +20,8 @@ _FAILURE_KEYS = {"failure_class", "failure_retryable", "failure_resets_at", "fai
 _PROVIDER_TEXT = "slow down: provider-body-marker-7f3a"
 
 
-def _run(tmp_path, monkeypatch, script, *, max_retries, backoff=0.0, interrupt_after=None, recovery_cycles=0):
+def _run(tmp_path, monkeypatch, script, *, max_retries, backoff=0.0, interrupt_after=None, recovery_cycles=0,
+         extra_config=""):
     from run_agent import AIAgent
     from tests.fakes.fake_llm_provider import FakeLLMServer, write_hermes_home
 
@@ -32,14 +33,15 @@ def _run(tmp_path, monkeypatch, script, *, max_retries, backoff=0.0, interrupt_a
         return real_invoke(name, **kwargs)
 
     with FakeLLMServer(script) as srv:
-        # This fork rotates between fallback routes on a limit (fallback.auto_rotate, see
-        # agent/auto_rotate_walk.py); upstream has no such walk, so these turn-end contracts are
-        # pinned to the legacy chain the assertions describe.
         home = write_hermes_home(tmp_path / ".hermes", srv.base_url,
-                                 extra_config="fallback:\n  auto_rotate: false\n")
+                                 extra_config=extra_config.format(base_url=srv.base_url))
         config = home / "config.yaml"
+        # No network park: the fallback chain's real providers are unreachable from a hermetic
+        # runner, and a 360-minute offline wait turns this classification test into a hang.
         config.write_text(config.read_text().replace("api_max_retries: 1", (
-            f"api_max_retries: {max_retries}\n  auto_recovery_cycles: {recovery_cycles}")))
+            f"api_max_retries: {max_retries}\n  auto_recovery_cycles: {recovery_cycles}"))
+            .replace("agent:", "agent:\n  offline_wait_minutes: 0", 1)
+            + "fallback:\n  auto_rotate: false\n")
         monkeypatch.setenv("HERMES_HOME", str(home))
         agent = AIAgent(model="fake-model", provider="custom", base_url=srv.base_url, api_key="fake-key",
                         quiet_mode=True, skip_context_files=True, skip_memory=True, enabled_toolsets=["memory"])
@@ -100,6 +102,40 @@ def test_failure_attempts_counts_every_failed_request_on_the_route(
     result, ends = _run(tmp_path, monkeypatch, script, max_retries=2, recovery_cycles=cycles)
     assert result["failed"] and len(ends) == 1, ends
     assert (ends[0]["failure_class"], ends[0]["failure_attempts"]) == (failure_class, attempts)
+
+
+def test_rebuilt_restart_bound_stops_a_chain_that_keeps_failing(tmp_path, monkeypatch):
+    """The runaway guard, and its verdict.
+
+    Every rung of the configured chain answers 429, so the turn keeps re-issuing against the next
+    provider. It must stop at the rebuilt-restart bound instead of holding the turn lease, and the
+    result must be the provider failure that ended it (``failed``, the last class, the attempts),
+    not an unexplained loop exit - a turn with no answer is a failure for cron and the dashboard.
+    """
+    from agent.turn_iteration_prep import MAX_REBUILT_RESTARTS
+
+    # A chain far longer than the bound: the guard has to stop the turn, not the chain's end.
+    rungs = "".join(
+        "  - provider: custom\n"
+        "    model: fake-model\n"
+        "    base_url: {base_url}\n"
+        for _ in range(MAX_REBUILT_RESTARTS * 2 + 4)
+    )
+    result, ends = _run(
+        tmp_path, monkeypatch,
+        [Error(429, _PROVIDER_TEXT)] * (MAX_REBUILT_RESTARTS * 2 + 6),
+        max_retries=1, extra_config="fallback_providers:\n" + rungs,
+    )
+
+    assert result["failed"]
+    assert result["final_response"]
+    assert len(ends) == 1, ends
+    assert ends[0]["failed"] and not ends[0]["completed"]
+    assert ends[0]["failure_class"] == "rate_limit"
+    assert ends[0]["failure_attempts"] >= 1
+    # Stopped by the bound, not by running out of rungs: the chain held 20 and the turn made
+    # far fewer requests than that.
+    assert result["api_calls"] <= MAX_REBUILT_RESTARTS + 3, result["api_calls"]
 
 
 def test_interrupt_during_retry_delay_reports_interruption_not_failure(tmp_path, monkeypatch):

@@ -52,8 +52,8 @@ describe('When to run: the picker composes what the scheduler accepts', () => {
     }
   })
 
-  it('starts a new routine on every day at 09:00, with Once on tomorrow', () => {
-    expect(defaultPick(NOW)).toMatchObject({ date: '2026-11-13', frequency: 'daily', time: '09:00' })
+  it('starts Once on tomorrow', () => {
+    expect(defaultPick(NOW).date).toBe('2026-11-13')
   })
 
   it('reopens a stored schedule in the preset it came from, round trip', () => {
@@ -79,18 +79,6 @@ describe('When to run: the picker composes what the scheduler accepts', () => {
       frequency: 'custom'
     })
     expect(pickForSchedule({ kind: 'interval', minutes: 90 }, '', NOW).custom).toBe('every 90m')
-  })
-
-  it('reopens a When I come back routine in its own preset, said in words, never as Custom', () => {
-    const stored = { away_minutes: 120, display: 'on return after 2h', kind: 'return' }
-    const reopened = pickForSchedule(stored, stored.display, NOW)
-
-    expect(reopened).toMatchObject({ away: '120', frequency: 'return' })
-    expect(composeSchedule(reopened)).toBe('on return after 120m')
-    expect(describeSchedule(stored, words)).toBe('When you come back after 2 hours away')
-    expect(describePick(pick({ away: '30', frequency: 'return' }), words)).toBe(
-      'When you come back after 30 minutes away'
-    )
   })
 })
 

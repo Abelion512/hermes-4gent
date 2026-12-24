@@ -145,13 +145,6 @@ def unsupported_requirements(specs: tuple[str, ...] | list[str]) -> tuple[str, .
     return tuple(spec for spec in specs if Requirement(spec).url)
 
 
-def _uv_table(document: Mapping) -> Mapping:
-    """``[tool.uv]`` as a mapping; a malformed scalar table reads as empty."""
-    tool = document.get("tool", {})
-    uv = tool.get("uv", {}) if isinstance(tool, Mapping) else {}
-    return uv if isinstance(uv, Mapping) else {}
-
-
 def read_python_declaration(plugin_dir: Path) -> PythonDeclaration:
     """One effective surface for consent, membership, builds and currency.
 
@@ -162,40 +155,23 @@ def read_python_declaration(plugin_dir: Path) -> PythonDeclaration:
     never initializes a home, discovers code, or depends on the caller's CLI
     import state.
     """
-    # Fixed leaf names under a caller-chosen dir: every stat and read goes through the resolved
-    # root, and a leaf symlink that resolves outside it is not read at all. Reported paths stay as
-    # built, so a caller's diagnostics name the path it passed.
-    root = plugin_dir.resolve()
-
-    def contained(name: str) -> Path | None:
-        """The resolved path of the fixed-name leaf *name* when it exists inside *root*.
-
-        ``None`` when it is absent or when a symlink makes it resolve outside the directory: the
-        containment proof and the read are then the same path, so a swap between them cannot
-        redirect the read. Callers read this path, never ``root / name`` again.
-        """
-        try:
-            resolved = (root / name).resolve()
-        except OSError:
-            return None
-        return resolved if resolved.is_relative_to(root) and resolved.is_file() else None
-
     native = native_manifest_file(plugin_dir)
-    if native is not None and contained(native.name) is None:
-        raise ValueError(f"Plugin manifest {native} resolves outside {root}")
     files = [native] if native is not None else []
-    manifest = read_native_manifest(root / native.name) if native is not None else {}
+    manifest = read_native_manifest(native) if native is not None else {}
     if native is None:
         portable = plugin_dir / "plugin.json"
-        if contained("plugin.json") is not None:
+        try:
+            portable.lstat()
+        except FileNotFoundError:
+            pass
+        else:
             from hermes_cli.agent_plugins import read_agent_plugin_manifest
 
-            manifest, _diagnostics = read_agent_plugin_manifest(root)
+            manifest, _diagnostics = read_agent_plugin_manifest(plugin_dir)
             files.append(portable)
     project = plugin_dir / "pyproject.toml"
     try:
-        contained_project = contained("pyproject.toml")
-        text = contained_project.read_text(encoding="utf-8-sig") if contained_project is not None else None
+        text = project.read_text(encoding="utf-8-sig")
     except FileNotFoundError:
         text = None
     if text is not None:
@@ -210,7 +186,7 @@ def read_python_declaration(plugin_dir: Path) -> PythonDeclaration:
                 requires_python = metadata.get("requires-python")
                 if requires_python is not None and not isinstance(requires_python, str):
                     raise ValueError(f"invalid project.requires-python: {project}")
-                uv = _uv_table(document)
+                uv = document.get("tool", {}).get("uv", {})
                 installs = ("build-system" in document or uv.get("package") is True
                             or any(metadata.get("optional-dependencies", {}).values())
                             or any(document.get("dependency-groups", {}).values())
@@ -250,7 +226,7 @@ def _eval_marker(marker_text: str | None, env: Mapping[str, str]) -> bool:
 
     try:
         return bool(Marker(marker_text).evaluate(env))
-    except (InvalidMarker, UndefinedComparison, UndefinedEnvironmentName, ValueError, KeyError, TypeError):
+    except (InvalidMarker, UndefinedComparison, UndefinedEnvironmentName):
         return False
 
 
@@ -353,6 +329,27 @@ def read_core_base_closure(
     return result
 
 
+# A package's ``sdist = { ... }`` line and ``wheels = [ ... ]`` block, as uv writes them: one
+# inline table per line, the block's entries indented and its ``]`` at column 0. They are ~90% of
+# uv.lock's bytes and the closure walk reads none of them. Every entry starts with the artifact's
+# location, so an extra or dependency group named ``wheels`` (entries ``{ name = ... }``) stays.
+_LOCK_ARTIFACTS = re.compile(
+    r"^sdist = \{ (?:url|path|filename) = [^\n]*\}\n"
+    r"|^wheels = \[\n(?:[ \t]+\{ (?:url|path|filename) = [^\n]*\n)+\]\n", re.MULTILINE)
+
+
+def _load_lock_graph(text: str) -> dict:
+    """uv.lock's dependency graph: the document without its artifact URLs and hashes.
+
+    Pure-Python ``tomllib`` spends ~0.2 s (0.3 s on a 2 vCPU host) on the full megabyte-class lock,
+    and every launch's currency check walks it. Dropping the artifact entries first cuts that ~10x.
+    Artifact entries the pattern does not match stay in the text; the closure never reads them. A
+    hand-written lock the pattern cuts mid-value can fail to parse here; its closure is then None
+    (:func:`_parse_core_base_closure`), as a corrupt lock's is.
+    """
+    return tomllib.loads(_LOCK_ARTIFACTS.sub("", text))
+
+
 def _select_lock_root(packages: list, project_root: Path, canonicalize_name) -> dict | None:
     roots = [pkg for pkg in packages if isinstance(pkg, dict) and pkg.get("source") in _ROOT_SOURCES]
     if len(roots) > 1:
@@ -423,7 +420,7 @@ def _parse_core_base_closure(
     root_extras: tuple[str, ...] = (),
 ) -> CoreBaseClosure | None:
     try:
-        data = tomllib.loads(lock_path.read_text(encoding="utf-8-sig"))
+        data = _load_lock_graph(lock_path.read_text(encoding="utf-8-sig"))
     except (OSError, tomllib.TOMLDecodeError):
         return None
     supported = data.get("supported-markers")
@@ -499,20 +496,65 @@ def _packed_versions(path: Path, mtime_ns: int, size: int) -> tuple[tuple[str, s
     return tuple(versions)
 
 
-def _site_versions(search_paths: list[str]) -> Iterable[tuple[str, str]]:
-    import importlib.metadata
+@dataclass(frozen=True)
+class _SiteEntry:
+    path: Path
+    # None means an archive or legacy egg. An absent path contributes no distributions.
+    infos: tuple[tuple[Path, tuple[int, ...]], ...] | None = ()
+    stamp: tuple[int, ...] = ()
 
-    loose = []
-    for entry in search_paths:
-        path = Path(entry)
-        if path.suffix == ".hpkg" and path.is_file():
+
+def _metadata_stamp(info: Path) -> tuple[int, ...]:
+    for file in (info / "METADATA", info / "PKG-INFO", info):
+        try:
+            stat = file.stat()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        return stat.st_mtime_ns, stat.st_size, stat.st_ctime_ns, stat.st_ino
+    return ()
+
+
+def _search_path_stamp(entry: str) -> _SiteEntry | None:
+    """Capture the listing once. Never confuse an unreadable path with an absent one."""
+    from stat import S_ISDIR
+
+    path = Path(entry)
+    try:
+        try:
             stat = path.stat()
-            yield from _packed_versions(path, stat.st_mtime_ns, stat.st_size)
-        else:
-            loose.append(entry)
-    for dist in importlib.metadata.distributions(path=loose):
-        if dist.metadata is not None:
-            yield dist.metadata.get("Name", ""), dist.version
+        except FileNotFoundError:
+            return _SiteEntry(path)
+        if not S_ISDIR(stat.st_mode) or path.suffix.lower() == ".egg":
+            return _SiteEntry(path, None, (stat.st_mtime_ns, stat.st_size))
+        infos = sorted(child for child in path.iterdir() if child.name.lower().endswith((".dist-info", ".egg-info")))
+        return _SiteEntry(path, tuple((info, _metadata_stamp(info)) for info in infos), (stat.st_mtime_ns,))
+    except OSError:
+        return None
+
+
+def _site_versions(entries: tuple[_SiteEntry, ...]) -> Iterable[tuple[str, str]]:
+    """Read exactly the distributions in the cache key, not a second directory listing."""
+    from importlib.metadata import Distribution, distributions
+
+    for entry in entries:
+        if entry.infos is None:
+            if entry.path.suffix == ".hpkg":
+                yield from _packed_versions(entry.path, entry.stamp[0], entry.stamp[1])
+            else:
+                for dist in distributions(path=[str(entry.path)]):
+                    if (metadata := dist.metadata) is not None:
+                        yield metadata.get("Name", ""), metadata.get("Version", "")
+            continue
+        for info, _ in entry.infos:
+            dist = Distribution.at(info)
+            # importlib can suppress a transient PermissionError. Retry just this file once.
+            for _attempt in range(2):
+                metadata = dist.metadata
+                name = metadata.get("Name", "") if metadata else ""
+                version = metadata.get("Version", "") if metadata else ""
+                if name and version:
+                    break
+            yield name, version
 
 
 def _read_site_packages_distributions(site_dir: Path) -> dict[str, frozenset[str]] | None:
@@ -520,10 +562,11 @@ def _read_site_packages_distributions(site_dir: Path) -> dict[str, frozenset[str
     ``.pth`` files add (what the environment's interpreter imports from).
 
     Returns ``None`` if *site_dir* is missing or unreadable so callers fail conservatively.
+
+    Workspace-membership checks call this once per plugin, so the metadata scan is cached per
+    process on a stamp of every search path (see ``_search_path_stamp``); callers get a fresh dict.
     """
     import importlib
-    from packaging.utils import canonicalize_name
-    from packaging.version import InvalidVersion, Version
 
     # v0.23.6 processes cache pm.environments at boot before site_import_paths existed.
     site_import_paths = getattr(importlib.import_module("pm.environments"), "site_import_paths", None)
@@ -531,19 +574,64 @@ def _read_site_packages_distributions(site_dir: Path) -> dict[str, frozenset[str
     try:
         if not site_dir.is_dir():
             return None
-        found: dict[str, set[str]] = {}
         search_paths = site_import_paths(site_dir) if site_import_paths is not None else [str(site_dir)]
-        for raw_name, raw_version in _site_versions(search_paths):
-            if not raw_name or not raw_version:
-                continue
-            try:
-                Version(raw_version)
-            except InvalidVersion:
-                continue
-            found.setdefault(canonicalize_name(raw_name), set()).add(raw_version)
+        entries = []
+        cacheable = True
+        for path in search_paths:
+            entry = _search_path_stamp(path)
+            if entry is None:
+                cacheable = False
+                entry = _search_path_stamp(path)
+            if entry is not None:
+                entries.append(entry)
+        if not cacheable:
+            return _collect_site_distributions(tuple(entries))
+        return dict(_scan_site_distributions(tuple(entries)))
+    except _IncompleteScan as scan:
+        return scan.found
     except (OSError, UnicodeDecodeError, zipfile.BadZipFile):
         return None
-    return {name: frozenset(vers) for name, vers in found.items()}
+
+
+class _IncompleteScan(Exception):
+    """A distribution came back without a name or version. ``importlib.metadata`` hides a ``PermissionError`` that
+    way, and regaining access moves no stamp, so *found* answers this call only."""
+
+    def __init__(self, found: dict[str, frozenset[str]]) -> None:
+        super().__init__()
+        self.found = found
+
+
+def _collect_site_distributions(stamp: tuple[_SiteEntry, ...]) -> dict[str, frozenset[str]]:
+    """The uncached scan behind ``_read_site_packages_distributions``, keyed on its search-path stamp. A read
+    failure or an incomplete scan raises, so only a complete scan is kept."""
+    from packaging.utils import canonicalize_name
+    from packaging.version import InvalidVersion, Version
+
+    found: dict[str, set[str]] = {}
+    complete = True
+    for raw_name, raw_version in _site_versions(stamp):
+        if not raw_name or not raw_version:
+            complete = False
+            continue
+        try:
+            Version(raw_version)
+        except InvalidVersion:
+            continue
+        found.setdefault(canonicalize_name(raw_name), set()).add(raw_version)
+    result = {name: frozenset(vers) for name, vers in found.items()}
+    if not complete:
+        raise _IncompleteScan(result)
+    return result
+
+
+@lru_cache(maxsize=32)
+def _scan_site_distributions(entries: tuple[_SiteEntry, ...]) -> dict[str, frozenset[str]]:
+    found = _collect_site_distributions(entries)
+    # A listed metadata file might itself have been replaced while reading it.
+    if any(_metadata_stamp(info) != stamp for entry in entries for info, stamp in entry.infos or ()):
+        raise _IncompleteScan(found)
+    return found
 
 
 def _intersect_closure_with_site(
@@ -626,7 +714,7 @@ def _pyproject_uv_sources(pyproject: Path | None) -> frozenset[str] | None:
         document = _load_toml(pyproject)
     except (OSError, tomllib.TOMLDecodeError):
         return None
-    sources = _uv_table(document).get("sources")
+    sources = document.get("tool", {}).get("uv", {}).get("sources")
     if sources is None:
         return frozenset()
     if not isinstance(sources, Mapping):
@@ -869,7 +957,7 @@ def _unsatisfied_specs(
             try:
                 if not req.marker.evaluate(env):
                     continue
-            except (UndefinedComparison, UndefinedEnvironmentName, ValueError, KeyError, TypeError):
+            except (UndefinedComparison, UndefinedEnvironmentName):
                 unsatisfied.append(spec)
                 continue
         if req.url:

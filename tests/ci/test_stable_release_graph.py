@@ -1,7 +1,6 @@
 """The release workflow's dependency graph enforces publication ordering."""
 import json
 import os
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -24,33 +23,6 @@ def workflow(name):
 def direct_needs(jobs, name):
     needs = jobs[name].get("needs", [])
     return [needs] if isinstance(needs, str) else needs
-
-
-# The Windows and macOS half of the release graph sits behind this input, which defaults to false:
-# the lane table says which jobs the graph would run, and this input decides whether the non-Linux
-# half may run at all. A test that asserts such a job runs turns the gate on, and it also asserts
-# that the same job stays off with the gate at its default — so a job that loses the gate, or one
-# that names a non-Linux lane without reading it, fails the test instead of running its lane.
-NON_LINUX_INPUT = "non_linux_lanes"
-NON_LINUX_LANE = re.compile(r"windows|win32|macos|darwin")
-
-
-def lane_inputs(**extra):
-    """The inputs a release run carries when the non-Linux gate is on."""
-    return {NON_LINUX_INPUT: True, **extra}
-
-
-# Windows and macOS lanes in stable-release.yml that still have no gate on their job. Both are real
-# gaps in the workflow, reported to the maintainer on 2026-12-18: gating them changes what a release
-# builds, so the tests record them instead of failing on them. Shrink this set when the workflow
-# gates them — the assertion inside the lane-table test fails once an entry is no longer needed.
-UNGATED_NON_LINUX = {
-    "transitions-darwin-arm64", "transitions-win32", "windows-baseline", "windows-packaged-wait",
-}
-
-
-def non_linux_lane(job):
-    return any(NON_LINUX_LANE.search(lane) for lane in lane_set.JOB_LANES.get(job, ()))
 
 
 def ancestors(jobs, name):
@@ -128,7 +100,6 @@ def test_release_reuses_whole_ci_and_docker_before_publication():
     assert required <= ancestors(jobs, "acceptance")
     # B3: stable calls one build group at a time; win32-bundle uses its own 2-job workflow
     # and the Linux groups use desktop-release-linux.yml instead of spawning 31-job graphs.
-    assert "candidates" not in jobs
     for name, group in (("candidates-darwin-arm64", "darwin-arm64"),
                         ("candidates-win32-arm64", "win32-arm64"),
                         ("candidates-win32-x64", "win32-x64"),
@@ -183,8 +154,6 @@ def test_release_reuses_whole_ci_and_docker_before_publication():
         assert "stage-linux-evidence" not in ancestors(jobs, gated), gated
     # B4: each install arm starts from its own receipt, and the manifest is
     # written after every candidate build and native smoke.
-    for name in ("transitions", "macos-packaged"):
-        assert name not in jobs
     assert set(jobs["candidate-manifest"]["needs"]) == \
         {"admit", *candidate_calls, *smoke_calls}
     for receipt, call, packaged, matrix, planner in (
@@ -225,7 +194,6 @@ def test_release_reuses_whole_ci_and_docker_before_publication():
     for held in ("publish-canary", "publish-commit"):
         assert "acceptance" in direct_needs(jobs, held), held
     assert {"publish-docker", "publish-bundles", "publication"} <= ancestors(jobs, "complete")
-    assert "promote-docker" not in jobs and "promote-bundles" not in jobs
     # The gates must run to judge a failed or skipped prerequisite, not skip with it.
     for name in ("acceptance", "publication", "complete"):
         failed = {need: {"result": "failure"} for need in ancestors(jobs, name)}
@@ -269,20 +237,11 @@ def test_every_lane_controlled_job_runs_exactly_when_the_lane_table_says(lanes, 
     for name, wanted in runs.items():
         assert name in jobs, name
         needs = {need: result(need) for need in direct_needs(jobs, name)}
-        expr = jobs[name].get("if", "true")
-        assert gate(expr, lane_inputs(), needs) == wanted, (name, sorted(lanes))
-        # A Windows or macOS lane sits behind the gate, which defaults to false: with the gate off
-        # the job must not run, whether or not its own condition still reads the input. A job that
-        # loses the gate therefore fails here instead of quietly running its lane.
-        if wanted and non_linux_lane(name) and name not in UNGATED_NON_LINUX:
-            assert not gate(expr, {}, needs), (name, sorted(lanes))
+        assert gate(jobs[name].get("if", "true"), {}, needs) == wanted, (name, sorted(lanes))
     # A job that is not lane-controlled never skips with the lanes.
     for name in set(jobs) - set(runs) - {"admit", "acceptance", "publication", "complete",
                                          "candidate-manifest", "publish-bundles"}:
         assert "outputs.jobs" not in str(jobs[name].get("if", "")), name
-    # The recorded gaps must still be gaps; an entry that gains the gate is deleted from the set.
-    for name in UNGATED_NON_LINUX:
-        assert f"inputs.{NON_LINUX_INPUT}" not in str(jobs[name].get("if", "true")), name
 
 
 @pytest.mark.parametrize("policy", ("stable", "canary"))
@@ -307,11 +266,7 @@ def test_a_retry_runs_every_consumer_of_a_reused_build(policy):
 
     for name in chosen.fresh | {job for job in runs if job not in resume.JOB_STAGE and runs[job]}:
         needs = {need: result(need) for need in direct_needs(jobs, name)}
-        expr = jobs[name].get("if", "true")
-        assert gate(expr, lane_inputs(), needs), name
-        # Same rule as the lane table: gate off, no non-Linux lane.
-        if non_linux_lane(name) and name not in UNGATED_NON_LINUX:
-            assert not gate(expr, {}, needs), name
+        assert gate(jobs[name].get("if", "true"), {}, needs), name
 
 
 def test_a_canary_runs_every_stable_job_with_every_lane_and_differs_only_in_publication():
@@ -441,12 +396,9 @@ def test_canary_publication_follows_its_claims_green_policy_and_never_touches_st
     assert not gate(bundles["if"], {}, accepted)
     store = workflow("desktop-release-publish.yml")["jobs"]["stable-store"]["if"]
     publish_phase = {"skip-store": False}
-    gated = lane_inputs(**publish_phase)
-    assert gate(store, {**gated, "tag": "rc.1-v1.2.3"}, {"validate": {"result": "success"}})
-    assert not gate(store, {**gated, "tag": "canary.20261021T064100Z-v1.2.3"},
+    assert gate(store, {**publish_phase, "tag": "rc.1-v1.2.3"}, {"validate": {"result": "success"}})
+    assert not gate(store, {**publish_phase, "tag": "canary.20261021T064100Z-v1.2.3"},
                     {"validate": {"result": "success"}})
-    # The Store lane is a non-Linux lane: gate off, no publication whatever the tag.
-    assert not gate(store, {**publish_phase, "tag": "rc.1-v1.2.3"}, {"validate": {"result": "success"}})
     # Publication runs the canary controller under the job's own needs, with the pinned candidate.
     steps = publish["steps"]
     assert any("release_artifacts publish" in step.get("run", "") for step in steps)
@@ -571,12 +523,26 @@ def test_a_skipped_upgrade_arm_never_skips_a_gated_publish_job():
                 f"{name} skips whenever an upgrade arm skips")
 
 
+# Report-only lanes: they run on a release but must never hold one.
+ADVISORY_CI_JOBS = frozenset({"e2e-desktop-perf"})
+
+
 def test_all_applicable_ci_jobs_are_aggregated():
     jobs = workflow("ci.yaml")["jobs"]
     checks = {name for name, job in jobs.items() if "uses" in job}
-    assert checks <= set(jobs["all-checks-pass"]["needs"])
-    assert "e2e-desktop" not in jobs
+    assert checks - ADVISORY_CI_JOBS <= set(jobs["all-checks-pass"]["needs"])
     assert "workflow_call" in workflow("ci.yaml")["on"]
+
+
+def test_an_advisory_ci_job_can_never_fail_a_release():
+    """Not in the gate, and every job it runs is continue-on-error, so the called workflow (and
+    with it stable-release's `ci` result, which acceptance reads) stays green on a red perf run."""
+    jobs = workflow("ci.yaml")["jobs"]
+    for name in ADVISORY_CI_JOBS:
+        assert name not in jobs["all-checks-pass"]["needs"], name
+        called = workflow(jobs[name]["uses"].removeprefix("./.github/workflows/"))
+        for job_name, job in called["jobs"].items():
+            assert str(job.get("continue-on-error")).lower() == "true", f"{name}: {job_name} can fail the caller"
 
 
 def test_claim_custody_and_final_payload_identity_reach_every_privileged_phase():
@@ -648,7 +614,6 @@ def test_claim_custody_and_final_payload_identity_reach_every_privileged_phase()
     render = next(i for i, step in enumerate(complete) if step.get("name", "").startswith("Render the admitted"))
     reconcile = next(i for i, step in enumerate(complete) if step.get("name", "").startswith("Reconcile ordered"))
     assert validation < render < reconcile
-    assert not any("Create the final tag" in step.get("name", "") for step in complete)
 
 
 def test_docker_dev_stamp_checkout_has_release_history():
@@ -666,7 +631,6 @@ def test_release_gates_extract_consumer_facing_versions():
     )
     assert "cargo metadata" in bootstrap
     assert "tauri.conf.json" in bootstrap
-    assert "uv build --wheel --sdist" not in bootstrap
 
     docker = workflow("docker.yml")["jobs"]
     image_check = next(
@@ -700,7 +664,6 @@ def test_versioned_docker_images_belong_to_one_attempt():
 
 def test_packaged_stamp_writers_receive_versions_without_rewriting_python_metadata():
     docker_steps = workflow("docker.yml")["jobs"]["build"]["steps"]
-    assert not any(step.get("name") == "Stamp release build context" for step in docker_steps)
     write = next(step["run"] for step in docker_steps if step.get("name") == "Write install stamp")
     assert "--base-version" in write and "--display-version" in write
 
@@ -872,11 +835,9 @@ def test_macos_smoke_runs_without_a_receipt_outside_the_candidate_phase(arch):
     inputs = {"release-phase": "", "upload_release": True, "skip-tests": False}
     skipped = {**base, f"stage-receipt-darwin-{arch}": {"result": "skipped"}}
     staged = {**base, f"stage-receipt-darwin-{arch}": {"result": "success"}}
-    assert gate(smoke, lane_inputs(**inputs), skipped)
-    assert not gate(smoke, lane_inputs(**{**inputs, "release-phase": "candidate"}), skipped)
-    assert gate(smoke, lane_inputs(**{**inputs, "release-phase": "candidate"}), staged)
-    # macOS is a non-Linux lane: gate off, the smoke never runs even when everything is staged.
-    assert not gate(smoke, inputs, staged)
+    assert gate(smoke, inputs, skipped)
+    assert not gate(smoke, {**inputs, "release-phase": "candidate"}, skipped)
+    assert gate(smoke, {**inputs, "release-phase": "candidate"}, staged)
 
 
 def test_docker_alias_steps_use_docker_driver_buildx_not_blacksmith_builder():

@@ -213,15 +213,32 @@ When a file exceeds the configured limit, the truncation message reads:
 [...truncated AGENTS.md: kept 14000+4000 of 25000 chars. Use file tools to read the full file.]
 ```
 
+### How short should AGENTS.md be?
+
+Aim for a few hundred lines and well under 8,000 characters for a repo-root file. The hard limit is `context_file_max_chars` (20,000 floor), but that is a safety cap, not a target: the file is re-sent every turn, and its tokens are not available for the task.
+
+Subdirectory hints are capped at 32,000 characters per file and are a preview — the code comment calls ~8k the target, because that text lands in a tool result the first time the agent touches the directory (`agent/subdirectory_hints.py`). If a file is larger, keep the durable rules in `AGENTS.md` and push detail into `references/` files the agent reads on demand.
+
+### When two files disagree
+
+"First match wins" decides the file *type* (`.hermes.md` beats `AGENTS.md` beats `CLAUDE.md` beats `.cursorrules`), not the whole chain. `AGENTS.md` is a merged chain from the git root down to your working directory: every directory contributes its own `AGENTS.override.md` / `AGENTS.md` / `agents.md` (first name wins per directory), deeper files come later in the prompt, so the most specific one wins in practice. `AGENTS.override.md` beats `AGENTS.md` within the same directory.
+
+That ordering does not resolve contradictions by itself: if the root says "use tabs" and `backend/AGENTS.md` says "use spaces", the agent follows the later file and may still be confused. Keep one rule in one place, and make exceptions explicit ("in `backend/`, use X instead of Y").
+
+### Mid-session rules are tool output, not system prompt
+
+A context file discovered while the agent works is appended to a tool result (`agent/subdirectory_hints.py`), so it does not change the system prompt and keeps prompt caching intact. Treat it as guidance the agent can follow, but review it like any other file the agent can read; the startup prompt is the stable, higher-privilege place for rules you depend on.
+
 ## Tips for Effective Context Files
 
 :::tip[Best practices for AGENTS.md]
-1. **Keep it concise** — stay under your configured `context_file_max_chars`; the agent reads it every turn
+1. **Keep it concise** — aim for a few hundred lines and well under 8,000 characters; the hard cap (`context_file_max_chars`, 20,000 floor) is a safety limit, not a target, and the file is re-sent every turn
 2. **Structure with headers** — use `##` sections for architecture, conventions, important notes
 3. **Include concrete examples** — show preferred code patterns, API shapes, naming conventions
 4. **Mention what NOT to do** — "never modify migration files directly"
 5. **List key paths and ports** — the agent uses these for terminal commands
 6. **Update as the project evolves** — stale context is worse than no context
+7. **Check what actually loaded** — run `/context`; make sure your file shows `loaded`, not `truncated` or `blocked` (`agent/context_file_sources.py`)
 :::
 
 ### Per-Subdirectory Context

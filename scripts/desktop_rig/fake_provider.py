@@ -16,9 +16,6 @@ every reply by <s> seconds.
 Usage: fake_provider.py <port> <requests.jsonl>. Streams when asked to; logs each request's
 path, message count and last role so a scenario can assert a turn reached the model.
 
-A user message containing ``RIG_TERMINAL: <command>`` is answered with one ``terminal`` tool
-call running that command (approval-card scenarios); the tool's result then gets "done".
-
 A scenario can make the model call a tool: each ``rig-tool-call: {"name": "terminal",
 "arguments": {...}}`` in the user's message becomes one tool call of the reply; the turn's next
 request, which carries the tool results, gets "done" as usual.
@@ -33,7 +30,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PORT = int(sys.argv[1])
 LOG = sys.argv[2]
 MODEL = "fake-model"
-TERMINAL_MARKER = "RIG_TERMINAL:"
 SLOW = re.compile(r"\[\[slow: (\d+)\]\]")
 TOOL_LOOP = re.compile(r"\[\[tool-loop: (\d+)\]\]")
 BG_TOOL_LOOP = re.compile(r"\[\[bg-tool-loop: (\d+)\]\]")
@@ -41,19 +37,6 @@ BG_NOTICE = "[IMPORTANT: Background process"
 USER_TERMINAL = re.compile(r"\[\[user-terminal: (.+?)\]\]\s*$", re.DOTALL)
 STREAM = re.compile(r"\[\[stream: (\d+)\]\]")
 TOOL_CALL_MARK = "rig-tool-call:"
-
-
-def _terminal_command(msgs: list) -> str | None:
-    """The command a ``RIG_TERMINAL:`` user turn asks for, or None (also after the tool ran)."""
-    last = msgs[-1]
-    if last.get("role") != "user":
-        return None
-    content = last.get("content")
-    if isinstance(content, list):
-        content = " ".join(part.get("text", "") for part in content if isinstance(part, dict))
-    if not isinstance(content, str) or TERMINAL_MARKER not in content:
-        return None
-    return content.split(TERMINAL_MARKER, 1)[1].strip().splitlines()[0].strip() or None
 
 
 def _text(message: dict) -> str:
@@ -134,9 +117,6 @@ class Handler(BaseHTTPRequestHandler):
         if slow:
             time.sleep(int(slow.group(1)))
         usage = {"prompt_tokens": 10, "completion_tokens": 1, "total_tokens": 11}
-        command = _terminal_command(msgs)
-        if command is not None:
-            return self._tool_reply(req, _call({"command": command}), None, usage)
         if calls:
             return self._tool_reply(req, calls, None, usage)
         scripted = _tool_call(msgs)

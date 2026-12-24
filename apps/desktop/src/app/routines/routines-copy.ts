@@ -14,7 +14,7 @@ export interface RunDayWords {
 }
 
 export interface RoutinesCopy {
-  groups: { attention: string; scheduled: string; paused: string; finished: string }
+  groups: { attention: string; scheduled: string; external: string; paused: string; finished: string }
   search: string
   status: {
     failed: string
@@ -82,7 +82,6 @@ export interface RoutinesCopy {
     weekdays: string
     weekly: string
     monthly: string
-    return: string
     custom: string
   }
   at: string
@@ -97,9 +96,6 @@ export interface RoutinesCopy {
   noChannels: string
   instructionRequired: string
   scheduleRequired: string
-  /** Label before the away-time choice of a "When I come back" routine. */
-  awayAtLeast: string
-  awayFor: (minutes: number) => string
   schedule: {
     once: (date: string, time: string) => string
     hourly: string
@@ -111,7 +107,6 @@ export interface RoutinesCopy {
     everyMinutes: (count: number) => string
     everyHours: (count: number) => string
     everyDays: (count: number) => string
-    onReturn: (away: string) => string
     custom: string
   }
   askInChatPrompt: string
@@ -121,8 +116,8 @@ export interface RoutinesCopy {
   lastRan: string
   nextRunLabel: string
   notScheduled: string
-  /** Next run of a When I come back routine. */
-  nextOnReturn: string
+  /** Under Next run, for a routine configured to use an external scheduler. */
+  externalSchedulerHint: string
   missedRunsHint: string
   /** The accessible name of a field's info button, whose tooltip holds its description. */
   aboutField: (label: string) => string
@@ -163,30 +158,12 @@ export interface RoutinesCopy {
   saveRoutine: string
   agentRoutinesHint: string
   openRoutines: string
-  /** Run now's review: what one real run will do, shown before it starts. */
-  runReview: {
-    title: (name: string) => string
-    intro: string
-    agent: string
-    sendsTo: string
-    canChange: string
-    everyTool: string
-    noTools: string
-    folder: string
-    script: string
-    sameAsScheduled: string
-    changedSinceScheduled: string
-    staysPaused: string
-    wouldFail: string
-    previewFailed: string
-    confirm: string
-  }
 }
 
 const plural = (count: number, one: string, other: string) => (count === 1 ? one : other)
 
 const en: RoutinesCopy = {
-  groups: { attention: 'Needs attention', scheduled: 'Scheduled', paused: 'Paused', finished: 'Finished' },
+  groups: { attention: 'Needs attention', scheduled: 'Scheduled', external: 'External scheduler', paused: 'Paused', finished: 'Finished' },
   search: 'Search routines',
   status: {
     failed: 'Failed',
@@ -261,7 +238,6 @@ const en: RoutinesCopy = {
     weekdays: 'Weekdays',
     weekly: 'Every week',
     monthly: 'Every month',
-    return: 'When I come back',
     custom: 'Custom'
   },
   at: 'at',
@@ -276,8 +252,6 @@ const en: RoutinesCopy = {
   noChannels: 'No messaging channel is connected to this agent yet.',
   instructionRequired: 'Tell the agent what to do.',
   scheduleRequired: 'Choose when it runs.',
-  awayAtLeast: 'after',
-  awayFor: m => (m % 60 === 0 ? `${m / 60} ${plural(m / 60, 'hour', 'hours')}` : `${m} minutes`),
   schedule: {
     once: (date, time) => `Once, on ${date} at ${time}`,
     hourly: 'Every hour',
@@ -289,7 +263,6 @@ const en: RoutinesCopy = {
     everyMinutes: count => `Every ${count} ${plural(count, 'minute', 'minutes')}`,
     everyHours: count => `Every ${count} ${plural(count, 'hour', 'hours')}`,
     everyDays: count => `Every ${count} ${plural(count, 'day', 'days')}`,
-    onReturn: away => `When you come back after ${away} away`,
     custom: 'On a custom schedule'
   },
   askInChatPrompt: 'Set up a routine that ',
@@ -299,7 +272,7 @@ const en: RoutinesCopy = {
   lastRan: 'Last ran',
   nextRunLabel: 'Next run',
   notScheduled: 'Not scheduled',
-  nextOnReturn: 'Next time you come back',
+  externalSchedulerHint: 'Configured to use an external scheduler. Hermes can’t verify this run’s status from here.',
   missedRunsHint: 'What to do with runs missed while Hermes was not running.',
   aboutField: label => `About ${label}`,
   runColumns: { when: 'When', duration: 'Duration', outcome: 'Outcome' },
@@ -335,28 +308,11 @@ const en: RoutinesCopy = {
   savedPaused: 'Paused until you resume it',
   saveRoutine: 'Save & update routine',
   agentRoutinesHint: 'Routines are created and changed on the Routines page.',
-  openRoutines: 'Open Routines',
-  runReview: {
-    title: name => `Run “${name}” now?`,
-    intro: 'This is a real run, not a test: it sends its results and can use the tools listed here.',
-    agent: 'Agent',
-    sendsTo: 'Sends results to',
-    canChange: 'Can make changes with',
-    everyTool: 'Every tool this agent allows',
-    noTools: 'Nothing that makes changes',
-    folder: 'Works in',
-    script: 'Runs script',
-    sameAsScheduled: 'Same setup as its last scheduled run.',
-    changedSinceScheduled: 'The setup changed since its last scheduled run.',
-    staysPaused: 'Runs once. The routine stays paused.',
-    wouldFail: 'This run would not start:',
-    previewFailed: 'Couldn’t check what this run would do. Nothing was started.',
-    confirm: 'Run once'
-  }
+  openRoutines: 'Open Routines'
 }
 
 const fr: RoutinesCopy = {
-  groups: { attention: 'À vérifier', scheduled: 'Planifiées', paused: 'En pause', finished: 'Terminées' },
+  groups: { attention: 'À vérifier', scheduled: 'Planifiées', external: 'Planificateur externe', paused: 'En pause', finished: 'Terminées' },
   search: 'Rechercher des routines',
   status: {
     failed: 'Échec',
@@ -431,7 +387,6 @@ const fr: RoutinesCopy = {
     weekdays: 'En semaine',
     weekly: 'Chaque semaine',
     monthly: 'Chaque mois',
-    return: 'À mon retour',
     custom: 'Personnalisé'
   },
   at: 'à',
@@ -446,8 +401,6 @@ const fr: RoutinesCopy = {
   noChannels: 'Aucune messagerie n’est encore connectée à cet agent.',
   instructionRequired: 'Dites à l’agent quoi faire.',
   scheduleRequired: 'Choisissez quand elle s’exécute.',
-  awayAtLeast: 'après',
-  awayFor: m => (m % 60 === 0 ? `${m / 60} ${plural(m / 60, 'heure', 'heures')}` : `${m} minutes`),
   schedule: {
     once: (date, time) => `Une fois, le ${date} à ${time}`,
     hourly: 'Toutes les heures',
@@ -459,7 +412,6 @@ const fr: RoutinesCopy = {
     everyMinutes: count => `Toutes les ${count} minutes`,
     everyHours: count => (count === 1 ? 'Toutes les heures' : `Toutes les ${count} heures`),
     everyDays: count => (count === 1 ? 'Tous les jours' : `Tous les ${count} jours`),
-    onReturn: away => `À votre retour après ${away} d’absence`,
     custom: 'Selon un horaire personnalisé'
   },
   askInChatPrompt: 'Crée une routine qui ',
@@ -469,7 +421,7 @@ const fr: RoutinesCopy = {
   lastRan: 'Dernière exécution',
   nextRunLabel: 'Prochaine exécution',
   notScheduled: 'Non planifiée',
-  nextOnReturn: 'À votre prochain retour',
+  externalSchedulerHint: 'Configurée pour utiliser un planificateur externe. Hermes ne peut pas vérifier l’état de cette exécution d’ici.',
   missedRunsHint: 'Que faire des exécutions manquées pendant que Hermes ne tournait pas.',
   aboutField: label => `À propos : ${label}`,
   runColumns: { when: 'Quand', duration: 'Durée', outcome: 'Résultat' },
@@ -505,28 +457,11 @@ const fr: RoutinesCopy = {
   savedPaused: 'En pause jusqu’à ce que vous la repreniez',
   saveRoutine: 'Enregistrer la routine',
   agentRoutinesHint: 'Les routines se créent et se modifient sur la page Routines.',
-  openRoutines: 'Ouvrir Routines',
-  runReview: {
-    title: name => `Exécuter « ${name} » maintenant ?`,
-    intro: 'C’est une vraie exécution, pas un test : elle envoie ses résultats et peut utiliser les outils listés ici.',
-    agent: 'Agent',
-    sendsTo: 'Envoie les résultats à',
-    canChange: 'Peut modifier avec',
-    everyTool: 'Tous les outils autorisés pour cet agent',
-    noTools: 'Rien qui modifie quoi que ce soit',
-    folder: 'Travaille dans',
-    script: 'Exécute le script',
-    sameAsScheduled: 'Même configuration que sa dernière exécution planifiée.',
-    changedSinceScheduled: 'La configuration a changé depuis sa dernière exécution planifiée.',
-    staysPaused: 'Une seule exécution. La routine reste en pause.',
-    wouldFail: 'Cette exécution ne démarrerait pas :',
-    previewFailed: 'Impossible de vérifier ce que ferait cette exécution. Rien n’a été lancé.',
-    confirm: 'Exécuter une fois'
-  }
+  openRoutines: 'Ouvrir Routines'
 }
 
 const de: RoutinesCopy = {
-  groups: { attention: 'Braucht Aufmerksamkeit', scheduled: 'Geplant', paused: 'Pausiert', finished: 'Beendet' },
+  groups: { attention: 'Braucht Aufmerksamkeit', scheduled: 'Geplant', external: 'Externer Planer', paused: 'Pausiert', finished: 'Beendet' },
   search: 'Routinen suchen',
   status: {
     failed: 'Fehlgeschlagen',
@@ -601,7 +536,6 @@ const de: RoutinesCopy = {
     weekdays: 'Werktags',
     weekly: 'Wöchentlich',
     monthly: 'Monatlich',
-    return: 'Wenn ich zurückkomme',
     custom: 'Benutzerdefiniert'
   },
   at: 'um',
@@ -616,8 +550,6 @@ const de: RoutinesCopy = {
   noChannels: 'Mit diesem Agenten ist noch kein Messaging-Kanal verbunden.',
   instructionRequired: 'Sag dem Agenten, was er tun soll.',
   scheduleRequired: 'Wähle, wann sie läuft.',
-  awayAtLeast: 'nach',
-  awayFor: m => (m % 60 === 0 ? `${m / 60} ${plural(m / 60, 'Stunde', 'Stunden')}` : `${m} Minuten`),
   schedule: {
     once: (date, time) => `Einmal, am ${date} um ${time}`,
     hourly: 'Jede Stunde',
@@ -629,7 +561,6 @@ const de: RoutinesCopy = {
     everyMinutes: count => `Alle ${count} ${plural(count, 'Minute', 'Minuten')}`,
     everyHours: count => `Alle ${count} ${plural(count, 'Stunde', 'Stunden')}`,
     everyDays: count => `Alle ${count} ${plural(count, 'Tag', 'Tage')}`,
-    onReturn: away => `Wenn du nach ${away} Abwesenheit zurückkommst`,
     custom: 'Nach eigenem Zeitplan'
   },
   askInChatPrompt: 'Richte eine Routine ein, die ',
@@ -639,7 +570,7 @@ const de: RoutinesCopy = {
   lastRan: 'Zuletzt gelaufen',
   nextRunLabel: 'Nächster Lauf',
   notScheduled: 'Nicht geplant',
-  nextOnReturn: 'Wenn du das nächste Mal zurückkommst',
+  externalSchedulerHint: 'Für die Verwendung eines externen Planers konfiguriert. Hermes kann den Status dieser Ausführung von hier aus nicht prüfen.',
   missedRunsHint: 'Was mit Läufen geschieht, die verpasst wurden, während Hermes nicht lief.',
   aboutField: label => `Über „${label}“`,
   runColumns: { when: 'Wann', duration: 'Dauer', outcome: 'Ergebnis' },
@@ -675,28 +606,11 @@ const de: RoutinesCopy = {
   savedPaused: 'Pausiert, bis du sie fortsetzt',
   saveRoutine: 'Routine speichern',
   agentRoutinesHint: 'Routinen werden auf der Seite Routinen erstellt und geändert.',
-  openRoutines: 'Routinen öffnen',
-  runReview: {
-    title: name => `„${name}“ jetzt ausführen?`,
-    intro: 'Das ist eine echte Ausführung, kein Test: Sie sendet ihre Ergebnisse und kann die hier aufgeführten Werkzeuge nutzen.',
-    agent: 'Agent',
-    sendsTo: 'Sendet Ergebnisse an',
-    canChange: 'Kann Änderungen vornehmen mit',
-    everyTool: 'Alle Werkzeuge, die dieser Agent erlaubt',
-    noTools: 'Nichts, was Änderungen vornimmt',
-    folder: 'Arbeitet in',
-    script: 'Führt Skript aus',
-    sameAsScheduled: 'Gleiche Einrichtung wie bei der letzten geplanten Ausführung.',
-    changedSinceScheduled: 'Die Einrichtung hat sich seit der letzten geplanten Ausführung geändert.',
-    staysPaused: 'Läuft einmal. Die Routine bleibt pausiert.',
-    wouldFail: 'Diese Ausführung würde nicht starten:',
-    previewFailed: 'Es konnte nicht geprüft werden, was dieser Lauf tun würde. Es wurde nichts gestartet.',
-    confirm: 'Einmal ausführen'
-  }
+  openRoutines: 'Routinen öffnen'
 }
 
 const es: RoutinesCopy = {
-  groups: { attention: 'Requieren atención', scheduled: 'Programadas', paused: 'En pausa', finished: 'Terminadas' },
+  groups: { attention: 'Requieren atención', scheduled: 'Programadas', external: 'Programador externo', paused: 'En pausa', finished: 'Terminadas' },
   search: 'Buscar rutinas',
   status: {
     failed: 'Falló',
@@ -771,7 +685,6 @@ const es: RoutinesCopy = {
     weekdays: 'Entre semana',
     weekly: 'Cada semana',
     monthly: 'Cada mes',
-    return: 'Cuando vuelva',
     custom: 'Personalizado'
   },
   at: 'a las',
@@ -786,8 +699,6 @@ const es: RoutinesCopy = {
   noChannels: 'Este agente aún no tiene ningún canal de mensajería conectado.',
   instructionRequired: 'Dile al agente qué hacer.',
   scheduleRequired: 'Elige cuándo se ejecuta.',
-  awayAtLeast: 'tras',
-  awayFor: m => (m % 60 === 0 ? `${m / 60} ${plural(m / 60, 'hora', 'horas')}` : `${m} minutos`),
   schedule: {
     once: (date, time) => `Una vez, el ${date} a las ${time}`,
     hourly: 'Cada hora',
@@ -799,7 +710,6 @@ const es: RoutinesCopy = {
     everyMinutes: count => `Cada ${count} ${plural(count, 'minuto', 'minutos')}`,
     everyHours: count => `Cada ${count} ${plural(count, 'hora', 'horas')}`,
     everyDays: count => `Cada ${count} ${plural(count, 'día', 'días')}`,
-    onReturn: away => `Cuando vuelvas tras ${away} fuera`,
     custom: 'Con un horario personalizado'
   },
   askInChatPrompt: 'Configura una rutina que ',
@@ -809,7 +719,7 @@ const es: RoutinesCopy = {
   lastRan: 'Última ejecución',
   nextRunLabel: 'Próxima ejecución',
   notScheduled: 'Sin programar',
-  nextOnReturn: 'La próxima vez que vuelvas',
+  externalSchedulerHint: 'Configurada para usar un programador externo. Hermes no puede comprobar el estado de esta ejecución desde aquí.',
   missedRunsHint: 'Qué hacer con las ejecuciones perdidas mientras Hermes no estaba en marcha.',
   aboutField: label => `Acerca de «${label}»`,
   runColumns: { when: 'Cuándo', duration: 'Duración', outcome: 'Resultado' },
@@ -845,28 +755,11 @@ const es: RoutinesCopy = {
   savedPaused: 'En pausa hasta que la reanudes',
   saveRoutine: 'Guardar rutina',
   agentRoutinesHint: 'Las rutinas se crean y se cambian en la página Rutinas.',
-  openRoutines: 'Abrir Rutinas',
-  runReview: {
-    title: name => `¿Ejecutar “${name}” ahora?`,
-    intro: 'Es una ejecución real, no una prueba: envía sus resultados y puede usar las herramientas que aparecen aquí.',
-    agent: 'Agente',
-    sendsTo: 'Envía resultados a',
-    canChange: 'Puede hacer cambios con',
-    everyTool: 'Todas las herramientas que este agente permite',
-    noTools: 'Nada que haga cambios',
-    folder: 'Trabaja en',
-    script: 'Ejecuta el script',
-    sameAsScheduled: 'La misma configuración que su última ejecución programada.',
-    changedSinceScheduled: 'La configuración cambió desde su última ejecución programada.',
-    staysPaused: 'Se ejecuta una vez. La rutina sigue en pausa.',
-    wouldFail: 'Esta ejecución no empezaría:',
-    previewFailed: 'No se pudo comprobar qué haría esta ejecución. No se inició nada.',
-    confirm: 'Ejecutar una vez'
-  }
+  openRoutines: 'Abrir Rutinas'
 }
 
 const ja: RoutinesCopy = {
-  groups: { attention: '要確認', scheduled: 'スケジュール済み', paused: '一時停止中', finished: '終了' },
+  groups: { attention: '要確認', scheduled: 'スケジュール済み', external: '外部スケジューラー', paused: '一時停止中', finished: '終了' },
   search: 'ルーティンを検索',
   status: {
     failed: '失敗',
@@ -941,7 +834,6 @@ const ja: RoutinesCopy = {
     weekdays: '平日',
     weekly: '毎週',
     monthly: '毎月',
-    return: '戻ったとき',
     custom: 'カスタム'
   },
   at: '時刻',
@@ -956,8 +848,6 @@ const ja: RoutinesCopy = {
   noChannels: 'このエージェントにはまだメッセージチャンネルが接続されていません。',
   instructionRequired: 'エージェントにしてほしいことを書いてください。',
   scheduleRequired: '実行タイミングを選んでください。',
-  awayAtLeast: '離席',
-  awayFor: m => (m % 60 === 0 ? `${m / 60} 時間` : `${m} 分`),
   schedule: {
     once: (date, time) => `1 回だけ、${date} ${time}`,
     hourly: '毎時',
@@ -969,7 +859,6 @@ const ja: RoutinesCopy = {
     everyMinutes: count => `${count} 分ごと`,
     everyHours: count => `${count} 時間ごと`,
     everyDays: count => `${count} 日ごと`,
-    onReturn: away => `${away}以上離れてから戻ったとき`,
     custom: 'カスタムスケジュール'
   },
   askInChatPrompt: '次のことをするルーティンを作って：',
@@ -979,7 +868,7 @@ const ja: RoutinesCopy = {
   lastRan: '前回の実行',
   nextRunLabel: '次回の実行',
   notScheduled: '予定なし',
-  nextOnReturn: '次に戻ったとき',
+  externalSchedulerHint: '外部スケジューラーを使用する設定です。ここからはこの実行の状態を確認できません。',
   missedRunsHint: 'Hermes が起動していなかった間に実行できなかった分の扱いです。',
   aboutField: label => `${label} について`,
   runColumns: { when: '日時', duration: '所要時間', outcome: '結果' },
@@ -1015,28 +904,11 @@ const ja: RoutinesCopy = {
   savedPaused: '再開するまで一時停止中',
   saveRoutine: 'ルーティンを保存',
   agentRoutinesHint: 'ルーティンの作成と変更はルーティンページで行います。',
-  openRoutines: 'ルーティンを開く',
-  runReview: {
-    title: name => `「${name}」を今すぐ実行しますか?`,
-    intro: 'これはテストではなく実際の実行です。結果を送信し、ここに表示されたツールを使えます。',
-    agent: 'エージェント',
-    sendsTo: '結果の送信先',
-    canChange: '変更に使えるツール',
-    everyTool: 'このエージェントで許可されたすべてのツール',
-    noTools: '変更を加えるものはありません',
-    folder: '作業フォルダー',
-    script: '実行するスクリプト',
-    sameAsScheduled: '前回の予定実行と同じ設定です。',
-    changedSinceScheduled: '前回の予定実行から設定が変わっています。',
-    staysPaused: '1回だけ実行します。ルーティンは一時停止のままです。',
-    wouldFail: 'この実行は開始されません:',
-    previewFailed: 'この実行の内容を確認できませんでした。何も開始していません。',
-    confirm: '1回実行'
-  }
+  openRoutines: 'ルーティンを開く'
 }
 
 const zh: RoutinesCopy = {
-  groups: { attention: '需要处理', scheduled: '已计划', paused: '已暂停', finished: '已结束' },
+  groups: { attention: '需要处理', scheduled: '已计划', external: '外部调度器', paused: '已暂停', finished: '已结束' },
   search: '搜索例行任务',
   status: {
     failed: '失败',
@@ -1111,7 +983,6 @@ const zh: RoutinesCopy = {
     weekdays: '工作日',
     weekly: '每周',
     monthly: '每月',
-    return: '我回来时',
     custom: '自定义'
   },
   at: '时间',
@@ -1126,8 +997,6 @@ const zh: RoutinesCopy = {
   noChannels: '这个智能体还没有连接任何消息渠道。',
   instructionRequired: '请告诉智能体要做什么。',
   scheduleRequired: '请选择运行时间。',
-  awayAtLeast: '离开至少',
-  awayFor: m => (m % 60 === 0 ? `${m / 60} 小时` : `${m} 分钟`),
   schedule: {
     once: (date, time) => `仅一次，${date} ${time}`,
     hourly: '每小时',
@@ -1139,7 +1008,6 @@ const zh: RoutinesCopy = {
     everyMinutes: count => `每 ${count} 分钟`,
     everyHours: count => `每 ${count} 小时`,
     everyDays: count => `每 ${count} 天`,
-    onReturn: away => `离开 ${away} 后回来时`,
     custom: '自定义计划'
   },
   askInChatPrompt: '帮我设置一个例行任务：',
@@ -1149,7 +1017,7 @@ const zh: RoutinesCopy = {
   lastRan: '上次运行',
   nextRunLabel: '下次运行',
   notScheduled: '未安排',
-  nextOnReturn: '下次回来时',
+  externalSchedulerHint: '已配置为使用外部调度器。Hermes 无法在此核实这次运行的状态。',
   missedRunsHint: 'Hermes 未运行期间错过的运行如何处理。',
   aboutField: label => `关于“${label}”`,
   runColumns: { when: '时间', duration: '耗时', outcome: '结果' },
@@ -1185,28 +1053,11 @@ const zh: RoutinesCopy = {
   savedPaused: '已暂停，恢复后才会运行',
   saveRoutine: '保存例行任务',
   agentRoutinesHint: '例行任务在“例行任务”页面创建和修改。',
-  openRoutines: '打开例行任务',
-  runReview: {
-    title: name => `现在运行“${name}”?`,
-    intro: '这是一次真实运行,不是测试:它会发送结果,并可使用这里列出的工具。',
-    agent: '智能体',
-    sendsTo: '结果发送到',
-    canChange: '可用于更改的工具',
-    everyTool: '此智能体允许的所有工具',
-    noTools: '没有会做更改的工具',
-    folder: '工作目录',
-    script: '运行脚本',
-    sameAsScheduled: '与上次定时运行的设置相同。',
-    changedSinceScheduled: '自上次定时运行以来设置已更改。',
-    staysPaused: '只运行一次。例行任务保持暂停。',
-    wouldFail: '此次运行无法开始:',
-    previewFailed: '无法检查此次运行会做什么。未启动任何运行。',
-    confirm: '运行一次'
-  }
+  openRoutines: '打开例行任务'
 }
 
 const zhHant: RoutinesCopy = {
-  groups: { attention: '需要處理', scheduled: '已排程', paused: '已暫停', finished: '已結束' },
+  groups: { attention: '需要處理', scheduled: '已排程', external: '外部排程器', paused: '已暫停', finished: '已結束' },
   search: '搜尋例行任務',
   status: {
     failed: '失敗',
@@ -1281,7 +1132,6 @@ const zhHant: RoutinesCopy = {
     weekdays: '平日',
     weekly: '每週',
     monthly: '每月',
-    return: '我回來時',
     custom: '自訂'
   },
   at: '時間',
@@ -1296,8 +1146,6 @@ const zhHant: RoutinesCopy = {
   noChannels: '這個智慧體還沒有連接任何訊息管道。',
   instructionRequired: '請告訴智慧體要做什麼。',
   scheduleRequired: '請選擇執行時間。',
-  awayAtLeast: '離開至少',
-  awayFor: m => (m % 60 === 0 ? `${m / 60} 小時` : `${m} 分鐘`),
   schedule: {
     once: (date, time) => `僅一次，${date} ${time}`,
     hourly: '每小時',
@@ -1309,7 +1157,6 @@ const zhHant: RoutinesCopy = {
     everyMinutes: count => `每 ${count} 分鐘`,
     everyHours: count => `每 ${count} 小時`,
     everyDays: count => `每 ${count} 天`,
-    onReturn: away => `離開 ${away} 後回來時`,
     custom: '自訂排程'
   },
   askInChatPrompt: '幫我設定一個例行任務：',
@@ -1319,7 +1166,7 @@ const zhHant: RoutinesCopy = {
   lastRan: '上次執行',
   nextRunLabel: '下次執行',
   notScheduled: '未安排',
-  nextOnReturn: '下次回來時',
+  externalSchedulerHint: '已設定為使用外部排程器。Hermes 無法在此核實這次執行的狀態。',
   missedRunsHint: 'Hermes 未執行期間錯過的執行如何處理。',
   aboutField: label => `關於「${label}」`,
   runColumns: { when: '時間', duration: '耗時', outcome: '結果' },
@@ -1355,24 +1202,7 @@ const zhHant: RoutinesCopy = {
   savedPaused: '已暫停，恢復後才會執行',
   saveRoutine: '儲存例行任務',
   agentRoutinesHint: '例行任務在「例行任務」頁面建立和修改。',
-  openRoutines: '開啟例行任務',
-  runReview: {
-    title: name => `現在執行「${name}」?`,
-    intro: '這是一次真實執行,不是測試:它會傳送結果,並可使用這裡列出的工具。',
-    agent: '代理程式',
-    sendsTo: '結果傳送到',
-    canChange: '可用於變更的工具',
-    everyTool: '此代理程式允許的所有工具',
-    noTools: '沒有會做變更的工具',
-    folder: '工作資料夾',
-    script: '執行指令碼',
-    sameAsScheduled: '與上次排程執行的設定相同。',
-    changedSinceScheduled: '自上次排程執行以來設定已變更。',
-    staysPaused: '只執行一次。例行任務保持暫停。',
-    wouldFail: '此次執行無法開始:',
-    previewFailed: '無法檢查此次執行會做什麼。未啟動任何執行。',
-    confirm: '執行一次'
-  }
+  openRoutines: '開啟例行任務'
 }
 
 const RU_PLURAL = (count: number, one: string, few: string, many: string) => {
@@ -1390,6 +1220,7 @@ const ru: RoutinesCopy = {
   groups: {
     attention: 'Требуют внимания',
     scheduled: 'По расписанию',
+    external: 'Внешний планировщик',
     paused: 'Приостановлены',
     finished: 'Завершены'
   },
@@ -1467,7 +1298,6 @@ const ru: RoutinesCopy = {
     weekdays: 'По будням',
     weekly: 'Каждую неделю',
     monthly: 'Каждый месяц',
-    return: 'Когда я вернусь',
     custom: 'Своё'
   },
   at: 'в',
@@ -1482,11 +1312,6 @@ const ru: RoutinesCopy = {
   noChannels: 'К этому агенту пока не подключён ни один мессенджер.',
   instructionRequired: 'Напишите, что должен сделать агент.',
   scheduleRequired: 'Выберите, когда запускать.',
-  awayAtLeast: 'после',
-  awayFor: m =>
-    m % 60 === 0
-      ? `${m / 60} ${RU_PLURAL(m / 60, 'часа', 'часов', 'часов')}`
-      : `${m} ${RU_PLURAL(m, 'минуты', 'минут', 'минут')}`,
   schedule: {
     once: (date, time) => `Один раз, ${date} в ${time}`,
     hourly: 'Каждый час',
@@ -1498,7 +1323,6 @@ const ru: RoutinesCopy = {
     everyMinutes: count => `Каждые ${count} ${RU_PLURAL(count, 'минуту', 'минуты', 'минут')}`,
     everyHours: count => `Каждые ${count} ${RU_PLURAL(count, 'час', 'часа', 'часов')}`,
     everyDays: count => `Каждые ${count} ${RU_PLURAL(count, 'день', 'дня', 'дней')}`,
-    onReturn: away => `Когда вы вернётесь после ${away} отсутствия`,
     custom: 'По своему расписанию'
   },
   askInChatPrompt: 'Настрой регулярную задачу, которая ',
@@ -1509,7 +1333,7 @@ const ru: RoutinesCopy = {
   lastRan: 'Последний запуск',
   nextRunLabel: 'Следующий запуск',
   notScheduled: 'Не запланирован',
-  nextOnReturn: 'Когда вы вернётесь в следующий раз',
+  externalSchedulerHint: 'Настроено использование внешнего планировщика. Hermes не может проверить состояние этого запуска отсюда.',
   missedRunsHint: 'Что делать с запусками, пропущенными, пока Hermes не работал.',
   aboutField: label => `Подробнее: ${label}`,
   runColumns: { when: 'Когда', duration: 'Длительность', outcome: 'Результат' },
@@ -1545,28 +1369,11 @@ const ru: RoutinesCopy = {
   savedPaused: 'На паузе, пока вы её не возобновите',
   saveRoutine: 'Сохранить задачу',
   agentRoutinesHint: 'Регулярные задачи создаются и меняются на странице «Регулярные задачи».',
-  openRoutines: 'Открыть регулярные задачи',
-  runReview: {
-    title: name => `Запустить «${name}» сейчас?`,
-    intro: 'Это настоящий запуск, а не тест: он отправит результаты и может использовать перечисленные здесь инструменты.',
-    agent: 'Агент',
-    sendsTo: 'Отправляет результаты в',
-    canChange: 'Может вносить изменения с помощью',
-    everyTool: 'Все инструменты, разрешённые этому агенту',
-    noTools: 'Ничего, что вносит изменения',
-    folder: 'Рабочая папка',
-    script: 'Запускает скрипт',
-    sameAsScheduled: 'Та же настройка, что и при последнем запуске по расписанию.',
-    changedSinceScheduled: 'Настройка изменилась после последнего запуска по расписанию.',
-    staysPaused: 'Запустится один раз. Задача останется на паузе.',
-    wouldFail: 'Этот запуск не начнётся:',
-    previewFailed: 'Не удалось проверить, что сделает этот запуск. Ничего не запущено.',
-    confirm: 'Запустить один раз'
-  }
+  openRoutines: 'Открыть регулярные задачи'
 }
 
 const ar: RoutinesCopy = {
-  groups: { attention: 'تحتاج إلى انتباه', scheduled: 'مجدولة', paused: 'متوقفة مؤقتًا', finished: 'منتهية' },
+  groups: { attention: 'تحتاج إلى انتباه', scheduled: 'مجدولة', external: 'مُجدوِل خارجي', paused: 'متوقفة مؤقتًا', finished: 'منتهية' },
   search: 'البحث في المهام الروتينية',
   status: {
     failed: 'فشلت',
@@ -1641,7 +1448,6 @@ const ar: RoutinesCopy = {
     weekdays: 'أيام العمل',
     weekly: 'كل أسبوع',
     monthly: 'كل شهر',
-    return: 'عندما أعود',
     custom: 'مخصص'
   },
   at: 'في',
@@ -1656,8 +1462,6 @@ const ar: RoutinesCopy = {
   noChannels: 'لا توجد قناة مراسلة متصلة بهذا الوكيل بعد.',
   instructionRequired: 'أخبر الوكيل بما يفعله.',
   scheduleRequired: 'اختر وقت التشغيل.',
-  awayAtLeast: 'بعد غياب',
-  awayFor: m => (m % 60 === 0 ? `${m / 60} ساعة` : `${m} دقيقة`),
   schedule: {
     once: (date, time) => `مرة واحدة، ${date} في ${time}`,
     hourly: 'كل ساعة',
@@ -1669,7 +1473,6 @@ const ar: RoutinesCopy = {
     everyMinutes: count => `كل ${count} دقيقة`,
     everyHours: count => `كل ${count} ساعة`,
     everyDays: count => `كل ${count} يوم`,
-    onReturn: away => `عند عودتك بعد غياب ${away}`,
     custom: 'وفق جدول مخصص'
   },
   askInChatPrompt: 'أعدّ لي مهمة روتينية ',
@@ -1679,7 +1482,7 @@ const ar: RoutinesCopy = {
   lastRan: 'آخر تشغيل',
   nextRunLabel: 'التشغيل التالي',
   notScheduled: 'غير مجدول',
-  nextOnReturn: 'عند عودتك في المرة القادمة',
+  externalSchedulerHint: 'تم الإعداد لاستخدام مُجدوِل خارجي. لا يستطيع Hermes التحقق من حالة هذا التشغيل من هنا.',
   missedRunsHint: 'ما يحدث لمرات التشغيل الفائتة أثناء توقف Hermes.',
   aboutField: label => `حول ${label}`,
   runColumns: { when: 'الوقت', duration: 'المدة', outcome: 'النتيجة' },
@@ -1715,24 +1518,7 @@ const ar: RoutinesCopy = {
   savedPaused: 'متوقفة مؤقتًا حتى تستأنفها',
   saveRoutine: 'حفظ المهمة الروتينية',
   agentRoutinesHint: 'تُنشأ المهام الروتينية وتُعدَّل في صفحة المهام الروتينية.',
-  openRoutines: 'فتح المهام الروتينية',
-  runReview: {
-    title: name => `تشغيل «${name}» الآن؟`,
-    intro: 'هذا تشغيل حقيقي وليس اختبارًا: يرسل نتائجه ويمكنه استخدام الأدوات المذكورة هنا.',
-    agent: 'الوكيل',
-    sendsTo: 'يرسل النتائج إلى',
-    canChange: 'يمكنه إجراء تغييرات باستخدام',
-    everyTool: 'كل الأدوات التي يسمح بها هذا الوكيل',
-    noTools: 'لا شيء يُجري تغييرات',
-    folder: 'يعمل في',
-    script: 'يشغّل البرنامج النصي',
-    sameAsScheduled: 'الإعداد نفسه كما في آخر تشغيل مجدول.',
-    changedSinceScheduled: 'تغيّر الإعداد منذ آخر تشغيل مجدول.',
-    staysPaused: 'يعمل مرة واحدة. تبقى المهمة الروتينية متوقفة مؤقتًا.',
-    wouldFail: 'لن يبدأ هذا التشغيل:',
-    previewFailed: 'تعذّر التحقق مما سيفعله هذا التشغيل. لم يبدأ أي شيء.',
-    confirm: 'تشغيل مرة واحدة'
-  }
+  openRoutines: 'فتح المهام الروتينية'
 }
 
 const COPY: Record<BundledLocale, RoutinesCopy> = { en, fr, de, es, ja, zh, 'zh-hant': zhHant, ru, ar }

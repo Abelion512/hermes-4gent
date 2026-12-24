@@ -26,10 +26,12 @@ import subprocess
 import sys
 import tempfile
 import time
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
+
+from scripts.run_tests import slots
 
 # Strictly ratcheted quarantine: tests that send process-group signals, spawn
 # interactive TTY loops, or intentionally wedge the interpreter in a pooled run.
@@ -254,6 +256,7 @@ def _run_one_batch(
     env = os.environ.copy()
     env["PYTEST_DEBUG_TEMPROOT"] = temproot
     env["TMPDIR"] = temproot
+    env[slots.WORKER_SLOT_ENV] = "1"
     env["HERMES_TEST_POOLED_REPORT"] = str(report_file)
     # The runner's own knob: tests never see it (start_pytest drops it per file too),
     # or a test driving run_tests_launch in-process starts a real fork server.
@@ -265,31 +268,33 @@ def _run_one_batch(
 
     rel_args = [_rel_posix(p, repo_root) for p in batch]
     cmd = [sys.executable, "-m", "pytest", *pytest_args, *rel_args]
-    t0 = time.monotonic()
     proc: subprocess.Popen[str] | None = None
     pgid: int | None = None
-    try:
-        proc, pgid = _start_pooled_subprocess(cmd, repo_root, env)
+    # One pool slot per pooled pytest process, as the per-file path takes (run_tests_parallel).
+    with slots.worker_slot(os.getcwd()):
+        t0 = time.monotonic()
         try:
-            output, _ = proc.communicate(timeout=batch_timeout)
-            rc = proc.returncode
-        except subprocess.TimeoutExpired:
-            runner_mod._kill_tree(proc, pgid=pgid)
+            proc, pgid = _start_pooled_subprocess(cmd, repo_root, env)
             try:
-                output, _ = proc.communicate(timeout=10)
+                output, _ = proc.communicate(timeout=batch_timeout)
+                rc = proc.returncode
             except subprocess.TimeoutExpired:
-                output = "(pooled batch timeout exceeded; output unavailable)"
-            rc = 124
-            output = f"(pooled batch {batch_timeout:.0f}s exceeded; process tree SIGKILL'd)\n{output}"
-        except BaseException:
-            runner_mod._kill_tree(proc, pgid=pgid)
-            raise
-        else:
-            runner_mod._kill_tree(proc, pgid=pgid)
-    finally:
-        report = _load_batch_report(report_file)
-        runner_mod._kill_detached_leftovers(temproot)
-        runner_mod._rmtree_force(temproot)
+                runner_mod._kill_tree(proc, pgid=pgid)
+                try:
+                    output, _ = proc.communicate(timeout=10)
+                except subprocess.TimeoutExpired:
+                    output = "(pooled batch timeout exceeded; output unavailable)"
+                rc = 124
+                output = f"(pooled batch {batch_timeout:.0f}s exceeded; process tree SIGKILL'd)\n{output}"
+            except BaseException:
+                runner_mod._kill_tree(proc, pgid=pgid)
+                raise
+            else:
+                runner_mod._kill_tree(proc, pgid=pgid)
+        finally:
+            report = _load_batch_report(report_file)
+            runner_mod._kill_detached_leftovers(temproot)
+            runner_mod._rmtree_force(temproot)
 
     wall = time.monotonic() - t0
     if rc == 5:
@@ -381,9 +386,23 @@ def _handle_failed_batch_files(
     timeout_durations: dict[str, float],
     strict_pooled: bool,
 ) -> list[FileOutcome]:
-    """Fail immediately on kills/timeouts/strict/zero-retries, else retry solo."""
+    """Fail immediately on signal kills/strict/zero-retries, else retry solo.
+
+    A watchdog kill (``rc == 124``) is the batch running out of wall clock, not evidence
+    about any file in it: the batch holds up to ``--batch-size`` unrelated files, so failing
+    them all turns one slow or wedged file into thirty red ones. Those files are retried in
+    isolation, where a wedged file pays its own ``file_timeout`` and the rest report what they
+    actually do. A signal kill (``rc < 0`` or ``rc > 128``) is a real interpreter death and
+    still fails every file in the batch without a retry.
+    """
     killed = _is_killed_or_timed_out(batch_rc)
-    if killed or args.file_retries <= 0 or strict_pooled:
+    # A watchdog kill is the clock, not evidence about a file: it can take down the whole
+    # batch, and the hang it caught is often the batch's own history rather than the test
+    # (tests/hermes_cli/test_update_finish.py wedged at its 16th test inside its batch and
+    # passed in 6s in a fresh process). So every watchdog kill is retried in isolation; the
+    # solo attempt is what says whether a file is really wedged.
+    watchdog_timeout = batch_rc == 124
+    if (killed and not watchdog_timeout) or args.file_retries <= 0 or strict_pooled:
         results: list[FileOutcome] = []
         for fpath in failed_files:
             rel = _rel_posix(fpath, repo_root)
@@ -391,6 +410,9 @@ def _handle_failed_batch_files(
             summary = _entry_to_summary(ent) if ent else runner_mod._parse_pytest_summary(batch_output)
             if killed:
                 summary["crashed"] = 1
+                if batch_rc == 124:
+                    # A watchdog kill is not a native fault; say so where the reader looks.
+                    summary["watchdog"] = 1
             elif not summary.get("failed") and not summary.get("errors"):
                 summary["failed"] = 1
             results.append(
@@ -414,10 +436,15 @@ def _handle_failed_batch_files(
         )
         if solo_rc == 0:
             with runner_mod._flaky_lock:
-                runner_mod._FLAKY_RESULTS.append((
-                    fpath,
-                    f"--- Pooled batch failed (rc={batch_rc}); isolated solo retry PASSED ---\n{batch_output[-2500:]}\n",
-                ))
+                # A batch overrun is not a flake: the file passed the moment it had the
+                # runner to itself, so it is reported apart from the flaky list.
+                if watchdog_timeout:
+                    runner_mod._BATCH_OVERRUN_RECOVERIES.append(fpath)
+                else:
+                    runner_mod._FLAKY_RESULTS.append((
+                        fpath,
+                        f"--- Pooled batch failed (rc={batch_rc}); isolated solo retry PASSED ---\n{batch_output[-2500:]}\n",
+                    ))
             results.append(FileOutcome(fpath, 0, solo_out, solo_summary, solo_wall))
         else:
             results.append(FileOutcome(fpath, solo_rc, solo_out, solo_summary, solo_wall))
@@ -498,11 +525,11 @@ def execute_pooled_work(
         work.append((est, "batch", b, b))
     work.sort(key=lambda item: -item[0])
 
-    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+    with slots.executor(args.jobs) as pool:
         futs: list[tuple[list[Path], Future[list[FileOutcome]]]] = []
         for _, kind, payload, targets in work:
             fut = pool.submit(_exec_isolated if kind == "iso" else _exec_batch, payload)
-            fut.add_done_callback(lambda f, t=targets: _on_done(t, f))
+            fut.add_done_callback(slots.unless_stopped(lambda f, t=targets: _on_done(t, f)))
             futs.append((targets, fut))
         for _, fut in futs:
             fut.result()

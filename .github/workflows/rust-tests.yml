@@ -41,16 +41,10 @@ jobs:
       run:
         working-directory: apps/bootstrap-installer/src-tauri
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
-        if: ${{ !(github.event_name == 'pull_request' || github.event_name == 'push') }}
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ inputs.commit }}
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') }}
-
-        with:
-          ref: ${{ inputs.commit || github.sha }}
       # Tauri links against the system webkit2gtk on Linux, so the crate does
       # not compile without these even for `cargo test --lib`.
       - name: Install Tauri system dependencies

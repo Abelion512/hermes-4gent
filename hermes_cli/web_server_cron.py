@@ -195,8 +195,28 @@ def _cron_profile_home(profile: Optional[str]) -> tuple[str, Path]:
     return canon, home
 
 
+def _uses_external_scheduler(heartbeat_age: Optional[float]) -> bool:
+    """Whether the scoped home is configured to use an external scheduler and nothing here shows the
+    built-in ticker in its place: it runs whenever the host has several profiles
+    (``effective_cron_scheduler``), and a recent stamp shows it standing in for an unavailable provider.
+    Never loads the provider: listing jobs must not run plugin code or reach its service."""
+    from cron.scheduler_provider import cron_registry_profile_count
+    from hermes_cli.config import cfg_get, load_config
+    from hermes_cli.config_backend import ConfigBackendUnavailable
+    from hermes_cli.cron import _ticker_age_is_fresh
+    from plugins.cron_providers import _BUILTIN_PROVIDER_NAMES
+    try:
+        name = str(cfg_get(load_config(), "cron", "provider", default="") or "").strip()
+    except (ConfigBackendUnavailable, OSError, ValueError, TypeError, AttributeError):
+        _log.debug("Could not determine cron.provider for the jobs list", exc_info=True)
+        return False  # resolve_cron_scheduler() runs the built-in ticker here too
+    return (name not in _BUILTIN_PROVIDER_NAMES and not _ticker_age_is_fresh(heartbeat_age)
+            and cron_registry_profile_count() <= 1)
+
+
 def _annotate_cron_job(
     job: dict[str, Any], profile: str, home: Path, heartbeat_age: Optional[float] = None,
+    external_scheduler: bool = False,
 ) -> dict[str, Any]:
     return {
         **job,
@@ -207,7 +227,9 @@ def _annotate_cron_job(
         # Seconds since this profile's ticker last iterated (None = never/unknown): a
         # `next_run_at` parked in the past is only explained by a scheduler that stopped
         # ticking, so the dashboard can date it (#114309).
-        "scheduler_heartbeat_age_s": heartbeat_age}
+        "scheduler_heartbeat_age_s": heartbeat_age,
+        # Configured to use an external scheduler. Whether that holds the next run is not known here.
+        "external_scheduler": external_scheduler}
 
 
 @contextlib.contextmanager
@@ -239,10 +261,11 @@ def _call_cron_for_profile(target_profile: Optional[str], func_name: str, *args,
         else:
             result = getattr(cron_jobs, func_name)(*args, **kwargs)
         heartbeat_age = cron_jobs.get_ticker_heartbeat_age()
+        external = isinstance(result, (list, dict)) and bool(result) and _uses_external_scheduler(heartbeat_age)
     if isinstance(result, list):
-        return [_annotate_cron_job(j, profile_name, home, heartbeat_age) for j in result]
+        return [_annotate_cron_job(j, profile_name, home, heartbeat_age, external) for j in result]
     if isinstance(result, dict):
-        return _annotate_cron_job(result, profile_name, home, heartbeat_age)
+        return _annotate_cron_job(result, profile_name, home, heartbeat_age, external)
     return result
 
 
@@ -357,18 +380,16 @@ def _create_cron_job_sync(body: CronJobCreate, profile: Optional[str] = None, dr
         raise HTTPException(status_code=400, detail=str(e))
 
 
-def _fire_cron_job_for_profile(profile: str, job_id: str, *, force: bool = False, keep_paused: bool = False) -> bool:
+def _fire_cron_job_for_profile(profile: str, job_id: str, *, force: bool = False) -> bool:
     """Run ONE due cron job for ``profile`` via the scheduler provider's ``fire_due``.
 
     DEPRECATED for NAS webhook fires — superseded by :func:`_forward_cron_fire_to_gateway`, since
     fires must run in the GATEWAY process (it owns the live adapters; the standalone path here
     cannot serve relay-fronted platforms or E2EE rooms). Retained for the dashboard trigger path
-    and external callers on the web_deps late-binding seam; do not add new uses. ``keep_paused``
-    (with ``force``): run a paused job once and leave it paused.
+    and external callers on the web_deps late-binding seam; do not add new uses.
     """
     _profile_name, home = _cron_profile_home(profile)
-    from cron.scheduler_provider import (effective_cron_scheduler, provider_fire_due_accepts,
-                                         provider_supports_force_fire, provider_supports_keep_paused)
+    from cron.scheduler_provider import effective_cron_scheduler, provider_fire_due_accepts, provider_supports_force_fire
     with _cron_store_scope(home):
         provider = effective_cron_scheduler()
         if force:
@@ -378,12 +399,6 @@ def _fire_cron_job_for_profile(profile: str, job_id: str, *, force: bool = False
                     detail=(
                         f"Cron provider '{getattr(provider, 'name', 'custom')}' "
                         "does not support atomic forced firing of paused jobs"))
-            if keep_paused:
-                if not provider_supports_keep_paused(provider):
-                    raise HTTPException(status_code=409, detail=(
-                        f"Cron provider '{getattr(provider, 'name', 'custom')}' "
-                        "cannot run a paused job without resuming it"))
-                return bool(provider.fire_due(job_id, adapters=None, loop=None, force=True, keep_paused=True))
             return bool(provider.fire_due(job_id, adapters=None, loop=None, force=True))
         # Off-tick run-now: never stamp next_run_at as the occurrence (#104790); third-party
         # providers without the kwarg keep the legacy call.
@@ -569,14 +584,7 @@ def _gateway_discovery_reason(found: Any) -> str:
     return f"gateway_{found.state}:{found.reason_code or 'not_ready'}"
 
 
-def _keep_paused_kwarg(keep_paused: bool) -> dict[str, bool]:
-    """Pass ``keep_paused`` only when set, so callers that predate it keep their call shape."""
-    return {"keep_paused": True} if keep_paused else {}
-
-
-def _run_cron_job_on_gateway(
-    profile: str, job_id: str, *, force: bool, relay: Any = None, keep_paused: bool = False,
-) -> bool:
+def _run_cron_job_on_gateway(profile: str, job_id: str, *, force: bool, relay: Any = None) -> bool:
     """The dashboard's Run now while the session relay hands this process's chats to the gateway
     (``dashboard.sessions: gateway``): the gateway claims and runs it (its ``cron-run-now`` verb,
     ``gateway/cron_fire.py``), never this process. True when the gateway claimed this run.
@@ -594,7 +602,7 @@ def _run_cron_job_on_gateway(
 
     profile_name, home = _cron_profile_home(profile)
     owner_home = gateway_profile_home(home)
-    params = {"job_id": job_id, "home": str(home), "force": force, "keep_paused": keep_paused}
+    params = {"job_id": job_id, "home": str(home), "force": force}
 
     attach_only = session_relay.attach_only_reason(owner_home) is not None
     if attach_only:
@@ -608,7 +616,7 @@ def _run_cron_job_on_gateway(
             else session_relay._resolve_gateway(home, start=True)
         )
         if session_relay._local_owner(found):
-            return _fire_cron_job_for_profile(profile_name, job_id, force=force, **_keep_paused_kwarg(keep_paused))
+            return _fire_cron_job_for_profile(profile_name, job_id, force=force)
         if not attachable(found):
             reason = _gateway_discovery_reason(found)
             _log.warning("cron run-now refused for profile %s: %s%s", profile_name, reason,

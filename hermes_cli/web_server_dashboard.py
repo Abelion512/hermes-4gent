@@ -164,7 +164,7 @@ def mount_spa(application: FastAPI):
     """
     from hermes_cli.web_server import WEB_DIST, _DASHBOARD_EMBEDDED_CHAT_ENABLED
     from hermes_cli.web_deps import _server
-    from hermes_cli.web_server_surface import dashboard_workflows_enabled, policy
+    from hermes_cli.web_server_surface import policy
     from hermes_cli.web_server_static_assets import (
         NO_STORE_STATIC_FILES, is_static_asset_path, public_font_file,
     )
@@ -215,9 +215,7 @@ def mount_spa(application: FastAPI):
             from gateway.webapp_listener import bundle_stale_reason
             stale = bundle_stale_reason(web_dist())
             if stale:
-                from gateway.webapp_restart_page import document_refusal
-                return (document_refusal(request.scope, "not_rebuilt")
-                        or JSONResponse({"error": stale}, status_code=503, headers=_NO_STORE))
+                return _bundle_unavailable(request, stale, 503)
         chat_js = "true" if _DASHBOARD_EMBEDDED_CHAT_ENABLED else "false"
         gated = bool(getattr(application.state, "auth_required", False))
         # Only a host that records its surface (the gateway's Webapp) names it to the page.
@@ -227,10 +225,9 @@ def mount_spa(application: FastAPI):
         # local account, or a sandbox reaching host loopback, can fetch this page. The
         # gateway-hosted listener (gateway/run_api.py) never publishes it either: local clients
         # use tickets.
-        from hermes_cli.web_server_surface import session_token_for
         withheld = (gated or bool(getattr(_server().app.state, "withhold_session_token", False))
                     or not policy(application.state).html_token)
-        token_js = "" if withheld else f'window.__HERMES_SESSION_TOKEN__="{session_token_for(application.state)}";'
+        token_js = "" if withheld else f'window.__HERMES_SESSION_TOKEN__="{_server()._SESSION_TOKEN}";'
         # Launcher-preselected profile (``--open-profile``): the SPA's fallback scope when the URL
         # omits ``?profile=`` (#73085). ``</`` escaped so a hostile name cannot close the script tag.
         initial_profile_js = json.dumps(str(getattr(application.state, "initial_profile", "") or "")).replace("</", "<\\/")
@@ -245,7 +242,6 @@ def mount_spa(application: FastAPI):
         bootstrap_script = (
             f"<script>{token_js}"
             f"window.__HERMES_DASHBOARD_EMBEDDED_CHAT__={chat_js};"
-            f"window.__HERMES_DASHBOARD_WORKFLOWS__={json.dumps(dashboard_workflows_enabled(application.state))};"
             f'window.__HERMES_BASE_PATH__="{prefix}";'
             f"window.__HERMES_AUTH_REQUIRED__={'true' if gated else 'false'};"
             f"window.__HERMES_INITIAL_PROFILE__={initial_profile_js};"
@@ -326,29 +322,19 @@ def mount_spa(application: FastAPI):
             return JSONResponse({"detail": f"No such API endpoint: /{full_path}"}, status_code=404)
         dist = web_dist()
         file_path = dist / full_path
-        # Prevent path traversal via url-encoded sequences (%2e%2e/): resolve()
-        # collapses `.`/`..`/symlinks, and only paths under dist may be served. The
-        # containment check comes before the entry-document check: a symlink or hardlink
-        # inside dist that points elsewhere must not be served, not even as the index.
-        normalized_path = str(file_path.resolve())
-        if normalized_path.startswith(str(dist.resolve()) + os.sep):
-            def _inspect() -> str:
-                path = Path(normalized_path)
-                if not path.is_file():
-                    return "missing"
-                index = dist / "index.html"
-                if (not policy(application.state).html_token and index.is_file()
-                        and path.samefile(index)):
-                    return "index"
-                return "file"
-
-            verdict = await asyncio.to_thread(_inspect) if full_path else "missing"
-            if verdict == "index":
+        # Prevent path traversal via url-encoded sequences (%2e%2e/)
+        if (
+            full_path
+            and file_path.resolve().is_relative_to(dist.resolve())
+            and file_path.exists()
+            and file_path.is_file()
+        ):
+            index = dist / "index.html"
+            if not policy(application.state).html_token and index.is_file() and file_path.samefile(index):
                 # No spelling of the entry document may bypass bootstrap or policy.
                 return _serve_index(request, prefix)
-            if verdict == "file":
-                headers = _NO_STORE if full_path in NO_STORE_STATIC_FILES else None
-                return FileResponse(normalized_path, headers=headers)
+            headers = _NO_STORE if full_path in NO_STORE_STATIC_FILES else None
+            return FileResponse(file_path, headers=headers)
         if is_static_asset_path(full_path):
             font = public_font_file(dist, WEB_DIST, full_path)
             if font is not None:
@@ -831,6 +817,14 @@ def _discover_dashboard_plugins(search_dirs: Optional[list] = None) -> list:
                 _log.warning("Bad dashboard plugin manifest %s: %s", manifest_file, exc)
                 continue
     return plugins
+
+
+def _warn_if_override(plugin: dict[str, Any]) -> None:
+    """A user copy of a bundled dashboard plugin whose API failed: one extra line with its path and the remedy
+    (#125437 R), after the warning above. Hermes never switches copies; nothing is stored."""
+    from hermes_cli.plugins_overrides import warn_if_dashboard_override
+
+    warn_if_dashboard_override(plugin)
 
 
 def _strip_dashboard_manifest(p: dict[str, Any]) -> dict[str, Any]:
@@ -1527,6 +1521,7 @@ def _mount_one_plugin_api(app, plugin: dict[str, Any], enabled_set: set, disable
         return False
     if not api_path.exists():
         _log.warning("Plugin %s declares api=%s but file not found", plugin["name"], api_file_name)
+        _warn_if_override(plugin)
         return False
     try:
         from hermes_cli.plugin_isolation import import_user_code
@@ -1536,9 +1531,11 @@ def _mount_one_plugin_api(app, plugin: dict[str, Any], enabled_set: set, disable
         # string annotations (``from __future__ import annotations``) by module name.
         mod = import_user_code(api_path, f"hermes_dashboard_plugin_{plugin['name']}")
         if mod is None:
+            _warn_if_override(plugin)
             return False
         from hermes_cli.plugin_events import dashboard_router
-        router = dashboard_router(mod, plugin["name"])
+        from hermes_cli.plugin_sdk.dashboard import LocalDashboard
+        router = dashboard_router(mod, plugin["name"], LocalDashboard(plugin["name"], dashboard_dir))
         app.include_router(
             router,
             prefix=f"/api/plugins/{plugin['name']}",
@@ -1548,4 +1545,5 @@ def _mount_one_plugin_api(app, plugin: dict[str, Any], enabled_set: set, disable
         return True
     except Exception as exc:  # health: allow BLE001 -- executes third-party plugin code; any failure must skip that plugin, not crash the server
         _log.warning("Failed to load plugin %s API routes: %s", plugin["name"], exc, exc_info=True)
+        _warn_if_override(plugin)
         return False

@@ -1,6 +1,6 @@
-"""The dashboard hands its PTY child a credential it must never leak into its own children:
-``HERMES_TUI_GATEWAY_AUTH`` (the process-lifetime internal credential the child presents in its
-``hermes-gateway-internal.`` subprotocol) beside the two WebSocket URLs that child dials,
+"""The dashboard hands its PTY child two WebSocket URLs that carry a live dashboard
+credential in the query string (``?token=<_SESSION_TOKEN>`` on a loopback dashboard,
+``?internal=<internal_ws_credential()>`` when the dashboard is gated):
 ``HERMES_TUI_SIDECAR_URL`` and ``HERMES_TUI_GATEWAY_URL``. The TUI process reads them
 once at start-up. The agent's own children never need them, and the scrub denylisted
 only the bare ``HERMES_DASHBOARD_SESSION_TOKEN``, so ``terminal("env")`` showed a
@@ -11,9 +11,8 @@ import pytest
 from tests.tools._child_env_fixtures import child_env, observe_child
 from terminal_backends import local
 
-TUI_URL_VARS = ["HERMES_TUI_SIDECAR_URL", "HERMES_TUI_GATEWAY_URL", "HERMES_TUI_GATEWAY_AUTH"]
+TUI_URL_VARS = ["HERMES_TUI_SIDECAR_URL", "HERMES_TUI_GATEWAY_URL"]
 URL = "ws://127.0.0.1:9119/api/pub?token=0123456789abcdef0123456789abcdef&channel=c1"
-CREDENTIAL = "0123456789abcdef0123456789abcdef"
 # Other HERMES_TUI_* knobs are plain settings and keep flowing to children.
 KEPT = {"HERMES_TUI_MAX_TURNS": "7", "MY_CUSTOM_VAR": "x"}
 
@@ -27,7 +26,7 @@ KEPT = {"HERMES_TUI_MAX_TURNS": "7", "MY_CUSTOM_VAR": "x"}
 @pytest.mark.usefixtures("child_env")
 def test_dashboard_ws_credential_urls_never_reach_spawned_children(monkeypatch, builder):
     for name in TUI_URL_VARS:
-        monkeypatch.setenv(name, URL if name != "HERMES_TUI_GATEWAY_AUTH" else CREDENTIAL)
+        monkeypatch.setenv(name, URL)
     for name, value in KEPT.items():
         monkeypatch.setenv(name, value)
     observed = observe_child(builder(), [*TUI_URL_VARS, *KEPT])

@@ -12,7 +12,6 @@ export const frBoot = {
       loadingSettings: 'Chargement des paramètres Hermes',
       loadingSessions: 'Chargement des sessions récentes',
       retryingRemoteBackend: 'Reconnexion au backend Hermes distant…',
-      waitingForGateway: attempt => `Toujours en attente de la passerelle… (tentative ${attempt})`,
       startingDesktopConnection: 'Démarrage de la connexion desktop',
       startingHermesDesktop: 'Démarrage de Hermes Desktop…'
     },

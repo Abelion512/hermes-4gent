@@ -15,8 +15,7 @@
   "messages": [
     {
       "role": "user",
-      "text": "earlier prompt",
-      "reasoning": ""
+      "text": "earlier prompt"
     }
   ],
   "messages_omitted": false,

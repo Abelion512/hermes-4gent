@@ -84,7 +84,7 @@ def deferred_token_mint():
 # — a from-import would bind the MagicMock permanently and poison every later caller.
 def load_config():
     frozen = _FROZEN_RUNTIME_CONFIG.get()
-    return copy.deepcopy(frozen) if frozen is not None else _config_mod.load_config()
+    return _config_mod.copy_config(frozen) if frozen is not None else _config_mod.load_config()
 
 
 def get_compatible_custom_providers(config=None):
@@ -491,15 +491,18 @@ def _anthropic_cfg_base_url(model_cfg: dict[str, Any]) -> str:
 
 
 def _anthropic_token_or_raise(*, model: str | None = None) -> str:
-    from agent.anthropic_credentials import resolve_anthropic_token
-    token = resolve_anthropic_token(model=model)
+    from agent.anthropic_credentials import capture_claude_code_refusal, resolve_anthropic_token
+    from hermes_cli.auth_constants import CLAUDE_CODE_REFRESH_BLOCKED, CLAUDE_CODE_RENEWAL_MESSAGE
+    with capture_claude_code_refusal() as refused:
+        token = resolve_anthropic_token(model=model)
+        blocked = refused()
     if not token:
         # A benched key is not a missing credential; telling the user to re-authenticate
         # would send them chasing a cooldown that lifts on its own.
         from agent.auxiliary_unavailable import pool_cooldown_message
         if cooldown := pool_cooldown_message("anthropic", rate_limited_only=True):
             raise AuthError(cooldown, provider="anthropic", code=MODEL_RATE_LIMITED_CODE)
-        if model and (unscoped := resolve_anthropic_token()):
+        if model and not blocked and (unscoped := resolve_anthropic_token()):
             raise AuthError(_anthropic_model_refusal(unscoped, model), provider="anthropic",
                             code=MODEL_RATE_LIMITED_CODE)
         # Every stored login cooling for this model: the model-less lookup above is refused by the same
@@ -509,6 +512,9 @@ def _anthropic_token_or_raise(*, model: str | None = None) -> str:
             raise AuthError(f"Every Anthropic credential is rate-limited for {model} until {format_local_reset(reset)}; "
                             "other Claude models remain available (see `hermes auth list`).",
                             provider="anthropic", code=MODEL_RATE_LIMITED_CODE)
+        if blocked:
+            raise AuthError(CLAUDE_CODE_RENEWAL_MESSAGE, provider="anthropic", code=CLAUDE_CODE_REFRESH_BLOCKED,
+                            retryable=False)
         raise AuthError(_NO_ANTHROPIC_CREDENTIALS_MSG, provider="anthropic")
     return token
 
@@ -642,8 +648,9 @@ def _auto_detect_local_model(base_url: str) -> str:
 def _get_model_config() -> dict[str, Any]:
     """``model`` config section with ``model`` accepted as an alias for ``default``, a dict
     ``default`` split into model/provider, and a local single-model server auto-detected."""
-    config = load_config()
-    model_cfg = config.get("model")
+    frozen = _FROZEN_RUNTIME_CONFIG.get()
+    # A frozen route reads this several times per resolve: copy its model section, not the whole config.
+    model_cfg = copy.deepcopy(frozen.get("model")) if frozen is not None else load_config().get("model")
     if isinstance(model_cfg, str) and model_cfg.strip():
         return {"default": model_cfg.strip()}
     if not isinstance(model_cfg, dict):
@@ -902,6 +909,14 @@ class PoolChoice:
             logger.info("Credential pool entry %s left the pool before its first request", self.picked.entry.id)
 
 
+def _optional_runtime_pool(provider: str) -> Optional[CredentialPool]:
+    """Preview and execution both continue to the singleton if the pool cannot be loaded."""
+    try:
+        return load_pool(provider)
+    except Exception:  # health: allow BLE001 -- preserve the runtime's optional pool fallback
+        return None
+
+
 def _resolve_from_pool(provider: str, requested_provider: str, model_cfg: dict[str, Any], explicit_api_key, explicit_base_url,
                        target_model) -> Optional[dict[str, Any]]:
     """Runtime from the provider's credential pool, or None to continue down the ladder."""
@@ -914,10 +929,7 @@ def _resolve_from_pool(provider: str, requested_provider: str, model_cfg: dict[s
     cfg_url = _anthropic_cfg_base_url(model_cfg) if provider == "anthropic" else ""
     should_use_pool = provider != "openrouter" or _openrouter_should_use_pool(requested_provider, model_cfg, explicit_api_key,
                                                                              explicit_base_url)
-    try:
-        pool = load_pool(provider) if should_use_pool else None
-    except Exception:
-        pool = None
+    pool = _optional_runtime_pool(provider) if should_use_pool else None
     if base_url_host_matches(cfg_url, "azure.com"):
         pool = anthropic_foundry_pool(pool, cfg_url)
     picked = choose_pool_key(pool, provider, model=target_model)
@@ -1319,15 +1331,37 @@ def _resolve_requested_shortcuts(requested_provider, explicit_api_key, explicit_
     return None
 
 
+def nous_welcome_selected(model: str, *, auto: bool = False) -> bool:
+    """Preview the Nous endpoint without selecting, consuming or refreshing a pool key."""
+    from hermes_cli.anon_auth import free_tier_route, has_free_tier_account, route_is_welcome_host
+
+    if auto and not free_tier_route():
+        return False
+    override = _nous_inference_env_override()
+    if override:
+        return route_is_welcome_host(override)
+    try:
+        picked = choose_pool_key(_optional_runtime_pool("nous"), "nous", model=model, mode="choose")
+    except (OSError, ValueError):
+        return False
+    if picked is not None:
+        return route_is_welcome_host(_pool_entry_base_url(picked.entry))
+    return auto or has_free_tier_account()
+
+
+def uses_local_endpoint(model_cfg: dict[str, Any]) -> bool:
+    """Whether this profile bypasses auto provider selection for a non-cloud endpoint."""
+    url = str(model_cfg.get("base_url") or "").strip()
+    return bool(url and _cfg_provider(model_cfg) in ("auto", "")
+                and not any(base_url_host_matches(url, host) for host in _LOCAL_BYPASS_CLOUD_HOSTS))
+
+
 def _local_endpoint_bypass(requested_provider: str, explicit_api_key, explicit_base_url) -> Optional[dict[str, Any]]:
     """provider "auto"/unset with a config base_url at a custom/local endpoint routes through the
     OpenAI-compatible resolver, so resolve_provider() cannot pick up an env ANTHROPIC/OPENAI key
     and send the request to a cloud API. Only non-cloud roots take the bypass; match on HOST, not
     substring, so a look-alike (api.anthropic.com.attacker.test) cannot leak a cloud credential."""
-    model_cfg = _get_model_config()
-    cfg_base_url = str(model_cfg.get("base_url") or "").strip()
-    if (not cfg_base_url or _cfg_provider(model_cfg) not in ("auto", "")
-            or any(base_url_host_matches(cfg_base_url, host) for host in _LOCAL_BYPASS_CLOUD_HOSTS)):
+    if not uses_local_endpoint(_get_model_config()):
         return None
     return _openrouter_fallback(requested_provider, explicit_api_key, explicit_base_url)
 

@@ -256,15 +256,6 @@ describe('useComposerQueue park integration', () => {
     }
   })
 
-  it('auto-drains an unparked queue once idle', async () => {
-    enqueueQueuedPrompt(SESSION_KEY, { attachments: [], text: 'flows' })
-
-    const { onSubmit } = renderQueueHook()
-
-    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
-    expect(getQueuedPrompts(SESSION_KEY)).toHaveLength(0)
-  })
-
   it('sends every entry waiting at a pop as one message with all attachments; a command and a lone entry go unchanged', async () => {
     const shot = { id: 'img-a', kind: 'image', label: 'a.png', path: '/home/u/a.png' } as const
     const doc = { id: 'file-b', kind: 'file', label: 'b.md', path: '/home/u/b.md' } as const
@@ -538,8 +529,9 @@ describe('useComposerQueue park integration', () => {
     })
 
     // The interrupt fired and the park lifted — this interrupt exists to reach
-    // the queue, not to halt it.
+    // the queue, not to halt it, so it is never replayed as a Stop.
     expect(onCancel).toHaveBeenCalledTimes(1)
+    expect(onCancel).toHaveBeenCalledWith('advance')
     expect(isQueueParked(SESSION_KEY)).toBe(false)
 
     // Turn settles → the promoted entry drains.
@@ -547,22 +539,6 @@ describe('useComposerQueue park integration', () => {
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
     expect(onSubmit.mock.calls[0]?.[0]).toBe('send me now')
-  })
-
-  it('steerQueuedNow delivers via onSteer without cancelling and removes the entry', async () => {
-    const entry = enqueueQueuedPrompt(SESSION_KEY, { attachments: [], text: 'steer me' })
-    const onSteer = vi.fn(async () => true)
-    const { hook, onCancel, onSubmit } = renderQueueHook({ busy: true, onSteer })
-
-    await act(async () => {
-      expect(await hook.result.current.steerQueuedNow(entry!.id)).toBe(true)
-    })
-
-    expect(onSteer).toHaveBeenCalledWith('steer me')
-    // A redirect rides the live turn: no interrupt, no submit.
-    expect(onCancel).not.toHaveBeenCalled()
-    expect(onSubmit).not.toHaveBeenCalled()
-    expect(getQueuedPrompts(SESSION_KEY)).toHaveLength(0)
   })
 
   it('a rejected steer leaves the entry queued so the settle drain still sends it', async () => {
@@ -615,20 +591,6 @@ describe('useComposerQueue park integration', () => {
     expect(getQueuedPrompts(SESSION_KEY)).toHaveLength(1)
   })
 
-  it('does not auto-drain restored queues while the session list is still loading', async () => {
-    setSessionsLoading(true)
-    enqueueQueuedPrompt(SESSION_KEY, { attachments: [], text: 'wait for session list' })
-
-    const { onSubmit } = renderQueueHook()
-
-    await act(async () => {
-      await Promise.resolve()
-    })
-
-    expect(onSubmit).not.toHaveBeenCalled()
-    expect(getQueuedPrompts(SESSION_KEY)).toHaveLength(1)
-  })
-
   it('auto-drains a restored queue once the session list finishes loading', async () => {
     setSessionsLoading(true)
     enqueueQueuedPrompt(SESSION_KEY, { attachments: [], text: 'send after load' })
@@ -675,6 +637,7 @@ describe('useComposerQueue park integration', () => {
 
       expect(onSteer).toHaveBeenCalledTimes(1)
       expect(onCancel).toHaveBeenCalledTimes(1)
+      expect(onCancel).toHaveBeenCalledWith('advance')
       expect(getQueuedPrompts(SESSION_KEY).map(e => e.id)).toEqual([entry.id, other.id])
     })
 

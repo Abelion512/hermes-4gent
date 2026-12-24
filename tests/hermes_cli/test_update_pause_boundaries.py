@@ -23,6 +23,25 @@ def _wait(path, process):
         time.sleep(0.01)
 
 
+def _wait_json(path, process):
+    """Wait until *path* exists **and** its content parses, then return the value.
+
+    ``_wait`` waits for the file, not for its bytes: a writer that creates the path before the
+    content lands (``Path.write_text`` truncates, then writes) leaves a window where the reader
+    parses an empty file. On a loaded runner that window is wide enough to lose the race - this
+    consumer took 443.19s in CI, and the read below got ``''``. The same 30s deadline bounds the
+    wait, and a dead child still fails immediately.
+    """
+    deadline = time.monotonic() + 30
+    while True:
+        assert process.poll() is None, process.communicate()
+        assert time.monotonic() < deadline, str(path)
+        try:
+            return json.loads(path.read_text(encoding="utf-8-sig"))
+        except (FileNotFoundError, json.JSONDecodeError):
+            time.sleep(0.01)
+
+
 @pytest.fixture
 def cell(tmp_path):
     # An unchanged copy owns its private checkout lock/root; never the live install's.
@@ -71,13 +90,17 @@ def test_consumption_checkpoints_debt_before_unlink_and_producer_death(cell, cla
     base, home, launch = cell
     consumer = launch('''
         from gateway.status import consume_planned_stop_marker_for_self
-        Path(sys.argv[2]).write_text(str(os.getpid()), encoding="utf-8")
+        ready = Path(sys.argv[2])
+        ready.with_suffix(".tmp").write_text(str(os.getpid()), encoding="utf-8")
+        ready.with_suffix(".tmp").replace(ready)
         while not Path(sys.argv[3]).exists(): time.sleep(.01)
         accepted = consume_planned_stop_marker_for_self()
         Path(sys.argv[4]).write_text(json.dumps(accepted), encoding="utf-8")
         while True: time.sleep(.05)
     ''', base / "ready", base / "consume", base / "consumed")
     _wait(base / "ready", consumer)
+    # On Windows Popen.pid can identify the venv launcher, not the marker consumer.
+    consumer_pid = int((base / "ready").read_text(encoding="utf-8"))
     owner = launch('''
         from hermes_cli import update_cmd_windows as w
         from types import SimpleNamespace
@@ -92,9 +115,9 @@ def test_consumption_checkpoints_debt_before_unlink_and_producer_death(cell, cla
         def on_request(pid):
             Path(sys.argv[3]).touch()
             while True: time.sleep(.05)
-        w._request_socket_pauses([pid], {pid: SimpleNamespace(profile="default", path=home)},
-                                 set(), on_request=on_request)
-    ''', consumer.pid, base / "published")
+        w._stop_windows_gateways([pid], {pid: SimpleNamespace(profile="default", path=home)},
+                                set(), [], [], on_request=on_request)
+    ''', consumer_pid, base / "published")
     _wait(base / "published", owner)
     recovery = None
     if claim_first:
@@ -110,8 +133,7 @@ def test_consumption_checkpoints_debt_before_unlink_and_producer_death(cell, cla
         ''', base / "claimed", base / "recover")
         _wait(base / "claimed", recovery)
     (base / "consume").touch()
-    _wait(base / "consumed", consumer)
-    assert json.loads((base / "consumed").read_text(encoding="utf-8-sig")) is True
+    assert _wait_json(base / "consumed", consumer) is True
     assert not (home / ".gateway-planned-stop.json").exists()
     if owner.poll() is None:
         owner.kill()
@@ -126,8 +148,8 @@ def test_consumption_checkpoints_debt_before_unlink_and_producer_death(cell, cla
         ''')
     after = _result(recovery)
     assert len(after) == 1, "consumed request lost all durable restart debt"
-    assert after[0]["profiles"] == {"default": consumer.pid}
-    assert after[0]["stop_sent"] == [str(consumer.pid)]
+    assert after[0]["profiles"] == {"default": consumer_pid}
+    assert after[0]["stop_sent"] == [str(consumer_pid)]
 
 
 def test_failed_consumer_checkpoint_keeps_request_and_user_stop_is_not_update_debt(cell):

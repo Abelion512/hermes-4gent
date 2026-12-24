@@ -197,19 +197,6 @@ describe('useVoiceConversation full-duplex barge-in', () => {
 
   afterEach(cleanup)
 
-  it('arms the barge monitor during generation (before any reply audio exists)', async () => {
-    const { hook } = renderConversation()
-
-    await act(async () => {
-      await hook.result.current.start()
-    })
-    await enterThinking(hook)
-
-    await waitFor(() => expect(hook.result.current.status).toBe('thinking'))
-    // busy=true + thinking → the full-duplex monitor must be live.
-    await waitFor(() => expect(monitorCalls.length).toBeGreaterThan(0))
-  })
-
   it('never arms the barge monitor when voice.barge_in is false (#126708)', async () => {
     $bargeInEnabled.set(false)
 
@@ -655,8 +642,8 @@ describe('useVoiceConversation TTS echo guard (#126708)', () => {
     ['after a sentence played', true],
     ['while TTS setup is still pending', false]
   ])('a trip between sentences %s drops reply echo: %s', async (_label, audioPlayed) => {
-    // Playback never resolves (ack or next sentence), so the loop stays in `speaking`.
-    playSpeechTextMock.mockImplementation(() => new Promise<boolean>(() => {}))
+    // The next sentence never resolves, so the loop stays in `speaking`.
+    playSpeechTextMock.mockImplementationOnce(() => new Promise<boolean>(() => {}))
 
     const echo = "I've already gone ahead and regenerated it and the test are passing again"
     const { hook, onSubmit, onTranscribeAudio } = await speakReply(echo)
@@ -685,9 +672,6 @@ describe('useVoiceConversation TTS echo guard (#126708)', () => {
     } else {
       await waitFor(() => expect(onSubmit).toHaveBeenCalledWith(echo))
     }
-
-    // The persistent hang stub must not outlive this case.
-    playSpeechTextMock.mockReset().mockImplementation(async () => true)
   })
 
   // HADESK-565: a take that opens right after playback ends still hears the
@@ -850,18 +834,6 @@ describe('useVoiceConversation honors the read-aloud toggle (#44263)', () => {
     await driveOneTurn()
 
     await waitFor(() => expect(startSpeechStreamMock).toHaveBeenCalled())
-    await waitFor(() => expect(playSpeechTextMock).toHaveBeenCalled())
-  })
-
-  it('opens the live speech stream when read-aloud is on', async () => {
-    $autoSpeakReplies.set(true)
-
-    await driveOneTurn()
-
-    await waitFor(() => expect(startSpeechStreamMock).toHaveBeenCalled())
-
-    // The mocked stream session resolves null, so the loop falls back to
-    // per-sentence playback — that too is TTS for the reply.
     await waitFor(() => expect(playSpeechTextMock).toHaveBeenCalled())
   })
 

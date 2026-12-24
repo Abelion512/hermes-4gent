@@ -741,13 +741,4 @@ export const ar = defineLocale({
     installed: (title: string) => `تم تثبيت ${title}. أدخل بيانات الاعتماد الخاصة بها لربطها.`,
     installFailed: (title: string) => `تعذّر تثبيت ${title}`,
   },
-  statusBar: {
-    ariaLabel: "حالة Hermes",
-    ram: "RAM",
-    temp: "TEMP",
-    load: "LOAD",
-    model: "MODEL",
-    tokens: "TOKENS",
-    unavailable: "—",
-  },
 });

@@ -42,9 +42,10 @@ from agent.replay_cleanup import canonicalize_replay_history
 from agent.reasoning_effort import session_effort_wire
 from agent.voice_turn_route import session_runtime_view
 from agent.compaction_display import project_compaction_message_for_display
-from session_rules.turns import describe_skill_invocation
+from session_rules.turns import describe_skill_invocation, stamp_message_uid
 from agent.conversation_loop import INTERRUPT_WAITING_FOR_MODEL_PREFIX
 from tui_gateway import git_probe, stream_segments, user_device_sidecar  # user_device_sidecar: for the method modules
+from tui_gateway.contracts import approval_answer as _approval_contract  # also read by methods_prompt
 from tui_gateway.checkpoints import (_load_checkpoints_enabled, _resolve_checkpoint_hash,
                                      resolve_checkpoints_enabled as _resolve_checkpoints_enabled)
 from tui_gateway._env import env_float, env_int
@@ -202,10 +203,6 @@ _LONG_HANDLERS = frozenset({
     "setup.runtime_check", "setup.status", "free_tier.provision", "voice.toggle", "voice.record", "voice.tts", "wake.start",
     "wake.status", "session.active_list", "session.branch", "session.compress", "session.list",
     "session.resume", "session.save", "session.undo", "session.workspace.move", "shell.exec", "skills.manage", "slash.exec",
-    # create/branch_stored persist a seeded row, resolve the project row and schedule the agent build;
-    # session.workspace.move is already here for the same class of work (git subprocess probes on an
-    # arbitrary, maybe slow mount). On the reader they starve approval.respond and session.interrupt.
-    "session.create", "session.branch_stored",
     "subagent.list", "subagent.tail", "subagent.interrupt",
     "onboarding.start", "onboarding.state", "onboarding.set_run", "subagent.roster",
     "command.dispatch",  # /goal draft invokes the auxiliary model; never block the RPC reader
@@ -640,8 +637,7 @@ def _broadcast_global_event(event: str, payload: dict | None = None, *, skip=fro
     frame = _event_frame(event, "", payload)
     for transport in targets:
         try:
-            # The change watcher's thread must never block on one peer's socket.
-            (getattr(transport, "write_nowait", None) or transport.write)(frame)
+            transport.write(frame)
         except Exception:  # one wedged peer must not stall the rest; disconnect teardown unregisters it
             logger.debug("global-event broadcast write failed type=%s", event, exc_info=True)
 
@@ -656,16 +652,7 @@ def _approval_request_payload(data: dict | None) -> dict:
             if payload.get("allow_permanent") is not False:
                 choices.append("always")
         payload["choices"] = choices + ["deny"]
-    from gateway.run import _redact_approval_command  # description too: consent prompts carry MCP/vault text
-    payload.update({k: _redact_approval_command(payload[k]) for k in ("command", "description", "path", "host", "label", "risk", "why") if k in payload})
-    if "effect" in payload:
-        from tools.connectors.effects import redact_effect
-        try:
-            payload["effect"] = redact_effect(payload["effect"])
-        except Exception:  # a card without its effect beats no card at all
-            logger.debug("approval effect redaction failed", exc_info=True)
-            payload.pop("effect", None)
-    return payload
+    return _approval_contract.redacted(payload)
 
 
 def _open_requests(sid: str) -> list[dict]:
@@ -732,8 +719,12 @@ def _emit_approval_request(sid: str, data: dict | None) -> None:
                                                     "(update the Hermes app)")
             return
         choice = str(result.get("choice") or "deny")
-        _approval.resolve_gateway_approval(session_key, choice, resolve_all=bool(result.get("all")),
-                                           request_id=request_id or None)
+        try:
+            _approval.resolve_gateway_approval(session_key, choice, resolve_all=bool(result.get("all")),
+                                               request_id=request_id or None, **_approval_contract.approval_answer(result))
+        except ValueError as malformed:  # an unreadable job selection saves nothing, never "all of them"
+            _approval.resolve_gateway_approval(session_key, "deny", request_id=request_id or None,
+                                               reason=f"the app sent an unreadable answer: {malformed}")
 
     settle = server_requests.send_async("approval", sid, payload, on_result)
     # The wait can end between the frame going out and the hook attaching (the client answered by RPC, another
@@ -1208,7 +1199,6 @@ def _append_model_switch_marker(session: dict | None, *, model: str, provider: s
                 # The in-memory strip above keeps one marker; the durable rows need the same invariant or N
                 # switches leave N active rows that all replay on resume (#65891 kept it in memory only).
                 persistence.messages.deactivate_messages_by_display_kind(target, "model_switch")
-                from agent.message_metadata import stamp_message_uid
                 entry["_row_id"] = persistence.messages.append(target, NewMessage(
                     role="user", content=marker, display_kind="model_switch", message_uid=stamp_message_uid(entry)))
                 entry[_DB_PERSISTED_MARKER] = True
@@ -1986,7 +1976,8 @@ from . import (
     methods_connectors as _methods_connectors, methods_connectors_account as _methods_connectors_account,
     methods_display as _methods_display, methods_display_watch as _methods_display_watch,
     methods_onboarding as _methods_onboarding, methods_i18n as _methods_i18n, methods_machine as _methods_machine,
-    methods_shared_metrics as _methods_shared_metrics, methods_plugin_catalog as _methods_plugin_catalog)
+    methods_shared_metrics as _methods_shared_metrics, methods_plugin_catalog as _methods_plugin_catalog,
+    methods_provider_auth as _methods_provider_auth)
 
 for _m in (
     _session_registry, _agent_factory, _slash_worker_client, _store_handles,
@@ -2000,6 +1991,6 @@ for _m in (
     _methods_bot_relay, _prompt_turn, _billing_view, _methods_projects, _methods_session_foreign,
     _methods_session_control, _methods_subagents, _methods_vault, _methods_free_tier, _methods_connectors,
     _methods_connectors_account, _methods_display, _methods_display_watch, _methods_onboarding,
-    _methods_i18n, _methods_machine, _methods_shared_metrics, _methods_plugin_catalog):
+    _methods_i18n, _methods_machine, _methods_shared_metrics, _methods_plugin_catalog, _methods_provider_auth):
     _m.register(sys.modules[__name__])
 del _m

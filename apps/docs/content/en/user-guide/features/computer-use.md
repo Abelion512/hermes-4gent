@@ -88,6 +88,14 @@ Each `yield refresh()` runs the preceding inputs, then refreshes `ax`, `tree`
 and `find` without a model round trip. Use at most four refreshes and 16 inputs
 in total. If a later group stops, earlier actions still count. Never replay them.
 
+For a control that appears asynchronously in the same window, use
+`yield refresh("Next")` instead of guessing a sleep duration. Hermes asks the
+installed driver to wait for the text (1.5-second sampling budget), then checks
+for one exact label in a fresh, complete control list. This spends one of the
+four reads. Missing or duplicate labels, incomplete scans, unsupported drivers
+and changed windows stop the program. Inspect the receipt instead of repeating
+earlier clicks. A label does not prove a control is enabled.
+
 Keep a window reference with `var editor = bindApp()`. In a later cell,
 `editor.press("Save")` by itself looks up a unique exact label in that same
 window. Use `parent_index` and `depth` when supplied to understand groups.
@@ -193,7 +201,7 @@ platform-appropriate prereqs:
 
 | Platform | Prereqs |
 |---|---|
-| **macOS** | System Settings → Privacy & Security → **Accessibility** + **Screen Recording**. Grant the identity named by `hermes computer-use doctor` (CuaDriver, `com.trycua.driver`, in every permission mode — the driver daemon always launches through `CuaDriver.app`). |
+| **macOS** | System Settings → Privacy & Security → **Accessibility** + **Screen & System Audio Recording** (named **Screen Recording** on macOS 14 and earlier). Grant the identity named by `hermes computer-use doctor` (CuaDriver, `com.trycua.driver`, in every permission mode — the driver daemon always launches through `CuaDriver.app`). |
 | **Windows** | None at install time. If you're driving over SSH (not RDP / console), you need the autostart pattern — see [cua.ai/docs/how-to-guides/driver/windows-ssh](https://cua.ai/docs/how-to-guides/driver/windows-ssh) for the Session 0 ↔ Session 1+ proxy. |
 | **Linux** | A reachable display server: `DISPLAY` set for X11, or `XDG_SESSION_TYPE=wayland`. Wayland sessions need an XWayland bridge for capture. AT-SPI must be on (default on GNOME/KDE/Xfce). |
 
@@ -252,6 +260,16 @@ source (unsigned), opt in explicitly:
 computer_use:
   allow_unsigned_driver: true   # local driver development only
 ```
+
+In the default (standard) mode the driver's own verbs (`mcp`, `permissions
+status`, `permissions grant`) start a shared daemon when none is running, and
+the driver hardcodes `/Applications/CuaDriver.app` for that. Hermes installs
+its pinned bundle under `~/.hermes/tools/`, so before the `computer_use`
+session, `hermes computer-use doctor`, the permissions status check and
+`hermes computer-use permissions grant`, it starts that daemon from the pinned
+`CuaDriver.app` itself (same signature check, at most 15 seconds). No
+`/Applications` copy is needed, and a different-version one there is not
+used.
 
 Each MCP transport owns a private lifecycle session inside its runtime. A
 public session name is only a label for cursor identity and session-scoped

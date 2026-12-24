@@ -5,12 +5,9 @@ Extracted from ``hermes_cli.web_server``; helpers/state that tests monkeypatch o
 """
 
 import contextlib
-import copy
 import logging
-import os
 import re
 import asyncio
-import threading
 import time
 import urllib.parse
 from fastapi import APIRouter
@@ -23,14 +20,13 @@ from hermes_cli.config_backend import CONFIG_MUTATION_LOCK, ConfigBackendUnavail
 from hermes_cli.web_deps import late
 from hermes_cli.web_server_config import (
     _denormalize_config_from_web, _normalize_config_for_web, _schema_with_dynamic_provider_options,
-    REDACTED_SECRET, restore_redacted_secrets,
     _validated_main_model_selection,
 )
 from hermes_cli.web_server_profiles import (
     _approval_mode_of, _broadcast_gateway_session_info, _is_other_profile, _parse_model_entries,
 )
 from fastapi import HTTPException, Request
-from hermes_cli.config import DEFAULT_CONFIG, format_managed_message, get_env_path, is_managed, OPTIONAL_ENV_VARS, read_raw_config, require_readable_config_before_write, custom_endpoint_key_env, coerce_provider_id, find_provider_entry, get_compatible_custom_providers, _ENV_REF_RE, _deep_merge, _is_secret_config_key
+from hermes_cli.config import DEFAULT_CONFIG, OPTIONAL_ENV_VARS, read_raw_config, require_readable_config_before_write, custom_endpoint_key_env, coerce_provider_id, find_provider_entry, get_compatible_custom_providers, _ENV_REF_RE, _deep_merge
 from hermes_cli.config_providers import (
     _CAMEL_ALIASES, ENDPOINT_ADDRESS_FIELDS, _canonical_api_mode, _custom_provider_entry_to_provider_config,
 )
@@ -84,184 +80,16 @@ def _env_write_errors(log_msg: str):
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-# The wire mask is the shared sentinel (``restore_redacted_secrets`` on PUT); the legacy
-# bare ``***`` mask from older pages is still recognised on the way back in.
-_WEB_SECRET_MASK = REDACTED_SECRET
-# A secret only counts as indirection when the WHOLE value is a template (or a scheme-prefixed
-# one: ``Bearer ${TOKEN}``). A literal key that merely contains ``${...}`` must still be masked.
-_ENV_REFERENCE_RE = re.compile(r"^\s*(?:[A-Za-z0-9_.-]+\s+)?\$\{[^}]+\}\s*$")
-# Secret name leaves the generic classifier misses (``password_hash`` is a credential, not a count).
-_WEB_SECRET_EXTRA_KEYS = frozenset({"password_hash"})
-# `record_key` is a keyboard shortcut, not a credential (the generic ``*_key`` suffix would mask it).
-_WEB_NON_SECRET_PATHS = frozenset({"voice.record_key"})
-
-
-def _is_env_reference(value: Any) -> bool:
-    """True only for a whole-value ``${VAR}`` / ``${env:VAR}`` template, optionally carrying an
-    auth scheme (``Bearer ${TOKEN}``). Indirection is not the secret, so the dashboard receives
-    it verbatim instead of an expanded credential."""
-    return isinstance(value, str) and _ENV_REFERENCE_RE.match(value) is not None
-
-
-def _is_web_secret_key(key: Any, path: tuple[str, ...] = ()) -> bool:
-    """Secret-name classifier for dashboard responses, including header-name folded forms and
-    credential leaves the shared config classifier does not list. ``path`` carries the dotted
-    config path so a non-secret hotkey like ``voice.record_key`` is exempted."""
-    if ".".join((*path, str(key))) in _WEB_NON_SECRET_PATHS:
-        return False
-    leaf = str(key).rsplit(".", 1)[-1].lower().replace("-", "_")
-    return _is_secret_config_key(str(key)) or leaf in _WEB_SECRET_EXTRA_KEYS
-
-
-def _masked_secret_value(value: Any) -> Any:
-    """Mask one literal credential. Empty values and whole-value env references pass through;
-    YAML may parse an all-digit password as int, so numeric scalars count too."""
-    if isinstance(value, bool) or value is None:
-        return value
-    if isinstance(value, str):
-        return value if not value.strip() or _is_env_reference(value) else _WEB_SECRET_MASK
-    if isinstance(value, (int, float)):
-        return _WEB_SECRET_MASK
-    return value
-
-
-#: A key *segment* that names a credential, the same shape the shared config classifier used before
-#: this module redacted on its own: ``db_passphrase``, ``session_cookie``, ``token_value``. Broader
-#: than the exact-name/suffix classifier, which is why it is only trusted for string values: a knob
-#: like ``min_secret_chars`` names a secret but holds a number the form must read.
-_SECRET_PATH_RE = re.compile(
-    r"(?:^|_)(?:password|passwd|passphrase|secret|token|api_?key|access_?key|private_?key|"
-    r"client_?secret|authorization|cookie|credential)s?(?:_|$)",
-    re.IGNORECASE,
-)
-
-
-def _names_credential(key: Any) -> bool:
-    """Whether a key's last segment names a credential by the broader path rule."""
-    return bool(_SECRET_PATH_RE.search(str(key).rsplit(".", 1)[-1]))
-
-
-def _redact_literal_secrets(value: Any, path: tuple[str, ...] = ()) -> Any:
-    """Copy *value* masking literal credentials at every depth (dicts and lists of dicts).
-
-    Covers ``api_key`` / ``*_token`` / ``*_secret`` / ``*_password`` / ``private_key`` /
-    ``client_secret`` / ``authorization`` by name, ``password_hash``, MCP header/env maps,
-    ``webhooks.secret`` / ``webhooks.routes.*.secret``, ``hooks.outbound[*].secret``,
-    ``dashboard.basic_auth.*``, and provider/custom-endpoint ``extra_headers``. ``${VAR}`` /
-    ``${env:VAR}`` templates stay verbatim so the client round-trips indirection, never the secret.
-    """
-    if isinstance(value, dict):
-        out = {}
-        for key, child in value.items():
-            child_path = (*path, str(key))
-            exact = _is_web_secret_key(key, path)
-            named = exact or _names_credential(key)
-            if named and isinstance(child, list):
-                # A credential can be stored as a list of literals (``api_keys: [...]``). Its scalar
-                # elements are the credential; a dict element gets its own key-based pass.
-                out[key] = [
-                    _redact_literal_secrets(item, child_path) if isinstance(item, (dict, list))
-                    else _masked_secret_value(item) if isinstance(item, str) or exact else item
-                    for item in child
-                ]
-            elif named and not isinstance(child, (dict, list)):
-                # The broader path rule is only trusted for strings: ``min_secret_chars`` names a
-                # secret but holds a number the form still has to read.
-                out[key] = _masked_secret_value(child) if exact or isinstance(child, str) else child
-            else:
-                out[key] = _redact_literal_secrets(child, child_path)
-        return out
-    if isinstance(value, list):
-        return [_redact_literal_secrets(item, path) for item in value]
-    return value
-
-
-def _is_masked_secret(value: Any) -> bool:
-    """True for a value the dashboard emitted instead of a real credential."""
-    return isinstance(value, str) and (
-        value == _WEB_SECRET_MASK or value == "***" or is_redacted_credential_preview(value))
-
-
-def _is_real_secret(value: Any) -> bool:
-    if value is None or isinstance(value, (dict, list, bool)):
-        return False
-    if isinstance(value, str):
-        return bool(value.strip()) and not _is_masked_secret(value)
-    return True
-
-
-def _existing_item_for(item: Any, existing_items: list[Any], index: int) -> Any:
-    """Match a list entry to its on-disk counterpart by ``name`` / ``id`` / ``key``.
-
-    Imports may reorder entries, so a named/id'd entry only matches its own identity. Falling
-    back to the same index would transplant an unrelated entry's secret onto a newly imported
-    provider/hook. Positional matching is safe only when NEITHER side carries an identity.
-    """
-    if isinstance(item, dict):
-        for id_key in ("name", "id", "key"):
-            ident = item.get(id_key)
-            if not ident:
-                continue
-            for candidate in existing_items:
-                if isinstance(candidate, dict) and candidate.get(id_key) == ident:
-                    return candidate
-            return None  # identity present but unmatched: never inherit another entry's value
-    candidate = existing_items[index] if index < len(existing_items) else None
-    if isinstance(candidate, dict) and any(
-            candidate.get(id_key) for id_key in ("name", "id", "key")):
-        return None  # the on-disk entry is identity-bound; this unkeyed item is not its match
-    return candidate
-
-
-def _restore_masked_secrets(value: Any, existing: Any, path: tuple[str, ...] = ()) -> Any:
-    """Rebuild a PUT body that carries dashboard masks.
-
-    A masked leaf is display-only state, never a credential: restore the real on-disk value when
-    this profile has one, or drop the leaf when it does not (importing an export into a fresh
-    profile must not persist ``"***"`` or trip the redacted-credential write refusal).
-    """
-    if isinstance(value, dict):
-        existing_dict = existing if isinstance(existing, dict) else {}
-        out = {}
-        for key, child in value.items():
-            child_path = (*path, str(key))
-            existing_child = existing_dict.get(key)
-            if (_is_web_secret_key(key, path) and not isinstance(child, (dict, list))
-                    and _is_masked_secret(child)):
-                if _is_real_secret(existing_child):
-                    out[key] = copy.deepcopy(existing_child)
-                continue
-            out[key] = _restore_masked_secrets(child, existing_child, child_path)
-        return out
-    if isinstance(value, list):
-        existing_list = existing if isinstance(existing, list) else []
-        return [
-            _restore_masked_secrets(item, _existing_item_for(item, existing_list, index), path)
-            for index, item in enumerate(value)
-        ]
-    return value
-
-
-def _config_for_web(include_defaults: bool) -> dict[str, Any]:
-    """The dashboard's config record: unexpanded templates, literal secrets masked."""
-    config = load_config(expand_env=False) if include_defaults else read_raw_config()
-    return _redact_literal_secrets(_normalize_config_for_web(config))
-
-
 @config_router.get("/api/config")
 async def get_config(profile: Optional[str] = None, include_defaults: bool = True):
     # _profile_scope blocks on the process-wide _SKILLS_PROFILE_LOCK and
-    # reads from disk; a slow lock-holder on the event loop froze the whole
-    # gateway for >1s. asyncio.to_thread copies the contextvar context, so the
-    # profile override stays scoped to the worker thread.
+    # load_config() reads from disk; a slow lock-holder on the event loop froze
+    # the whole gateway for >1s. asyncio.to_thread copies the contextvar
+    # context, so the profile override stays scoped to the worker thread.
     # Opt in to saved values so clients can distinguish user choices from defaults.
-    # Every credential leaf leaves this route redacted: the caller is an authenticated dashboard
-    # session, not necessarily someone allowed to read the dashboard's own basic-auth password or the
-    # provider keys. A field the form does not touch comes back as the sentinel and is restored on
-    # save, so redaction never costs the user their stored value. ``_config_for_web`` reads
-    # unexpanded (``expand_env=False``) so a ``${VAR}`` template can never resolve into the
-    # credential it names, and masks with the shared sentinel.
-    config = await scoped_to_thread(profile, lambda: _config_for_web(include_defaults))
+    config = await scoped_to_thread(
+        profile, lambda: _normalize_config_for_web(load_config() if include_defaults else read_raw_config())
+    )
     # Strip internal keys that the frontend shouldn't see or send back
     return {k: v for k, v in config.items() if not k.startswith("_")}
 
@@ -315,8 +143,9 @@ def _drop_carried_route_state(existing: dict, merged: dict) -> None:
     from hermes_cli.config_route_guard import drop_carried_route_state
     drop_carried_route_state(existing.get("model"), merged.get("model"), merged)
     deleg = merged.get("delegation")
-    # A keyless delegation.base_url runs on the PARENT's key (_resolve_delegation_credentials), so a drop
-    # there sends the main model's key to the new URL; only a named provider resolves its own key.
+    # A keyless delegation.base_url on the parent's origin runs on the PARENT's key
+    # (_resolve_delegation_credentials), so a drop there sends the main model's key to the new URL; only
+    # a named provider resolves its own key.
     if not (isinstance(deleg, dict) and deleg.get("base_url")
             and str(deleg.get("provider") or "").strip().lower() in ("", "custom", "auto")):
         drop_carried_route_state(existing.get("delegation"), deleg, merged)
@@ -379,14 +208,6 @@ async def update_config(
                 # would save the PUT body alone over the whole file.
                 existing = require_readable_config_before_write()
                 incoming = _denormalize_config_from_web(body.config)
-                # The dashboard masks credentials on read. A PUT that echoes one back (GET →
-                # edit → PUT, or an exported config imported elsewhere) must not persist the
-                # display mask: restore the on-disk secret or drop the masked leaf. The
-                # identity-aware pass runs first (a reordered/new list entry never inherits
-                # another entry's secret); the shared sentinel restore then covers any
-                # sentinel left at a non-credential path.
-                incoming = _restore_masked_secrets(incoming, existing)
-                incoming = restore_redacted_secrets(incoming, existing)
                 merged = _deep_merge(_without_paths(existing, body.unset), incoming)
                 _drop_carried_route_state(existing, merged)
                 # Compare normalized approvals.mode across the in-memory
@@ -403,9 +224,6 @@ async def update_config(
                     save_config(
                         merged, preserve_keys={("display", "language")} if preserve_language else None
                     )
-                # The schema and the provider catalog are built from what just changed.
-                from hermes_cli.web_server_config import invalidate_web_config_caches
-                invalidate_web_config_caches()
         # REST saves bypass the config.set RPC (which re-emits itself), so
         # refresh live sessions' cached approval/YOLO indicators after a mode
         # change. Own-profile saves only: a profile-scoped save targets a
@@ -520,52 +338,14 @@ def _catalog_provider_env_metadata() -> dict:
 
 @router.get("/api/env")
 async def get_env_vars(profile: Optional[str] = None):
-    # The .env read, catalog discovery and channel-key lookup all touch disk —
-    # keep the whole build off the event loop.
+    # _profile_scope takes _SKILLS_PROFILE_LOCK and load_env()/catalog
+    # discovery read from disk — keep the whole build off the event loop.
     return await asyncio.to_thread(_get_env_vars_sync, profile)
 
 
-# The Keys page reads /api/env on every poll. Reading the CURRENT profile's .env needs no
-# process-wide lock: nothing here publishes a HERMES_HOME override (only a ?profile= naming
-# ANOTHER profile does) and the read mutates nothing. Taking _SKILLS_PROFILE_LOCK anyway put
-# every poll behind whatever scoped work held it, and a session.create holds that lock for its
-# whole span — /api/env went from ~0.8s to ~5.6s whenever a chat was being created. The snapshot
-# below keeps the parse off that path entirely and still notices a write, because its key is the
-# file's own (mtime_ns, size).
-_ENV_SNAPSHOT_LOCK = threading.Lock()
-_ENV_SNAPSHOT_MAX_HOMES = 8
-_env_snapshots: dict[str, tuple[tuple[int, int], dict[str, str]]] = {}
-
-
-def _env_snapshot(env_path) -> dict[str, str]:
-    """Parsed ``.env`` of the current home, cached until the file's own bytes move."""
-    try:
-        stat = os.stat(env_path)
-        stamp = (stat.st_mtime_ns, stat.st_size)
-    except OSError:
-        stamp = (-1, -1)
-    key = str(env_path)
-    with _ENV_SNAPSHOT_LOCK:
-        cached = _env_snapshots.get(key)
-    if cached is not None and cached[0] == stamp:
-        return dict(cached[1])
-    env = load_env()
-    with _ENV_SNAPSHOT_LOCK:
-        _env_snapshots[key] = (stamp, dict(env))
-        while len(_env_snapshots) > _ENV_SNAPSHOT_MAX_HOMES:
-            _env_snapshots.pop(next(iter(_env_snapshots)))
-    return env
-
-
 def _get_env_vars_sync(profile: Optional[str] = None):
-    if _is_other_profile(profile):
-        # A request naming ANOTHER profile: that scope is what publishes the other home's
-        # HERMES_HOME, and the process lock is what keeps the scoped read from racing a scoped
-        # config read-modify-write. Keep that path exactly as it was.
-        with _profile_scope(profile):
-            env_on_disk = load_env()
-    else:
-        env_on_disk = _env_snapshot(get_env_path())
+    with _profile_scope(profile):
+        env_on_disk = load_env()
     channel_keys = _channel_managed_env_keys()
     catalog_meta = _catalog_provider_env_metadata()
 

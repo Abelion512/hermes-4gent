@@ -87,23 +87,7 @@ describe('Webapp boot snapshot handoff', () => {
 
       getCalls += 1
 
-      const result = onGet(getCalls)
-      const signal = init?.signal
-
-      if (!signal) {
-        return result
-      }
-
-      // Real fetch rejects on abort; a hanging handler must too, or the timed-out read stays
-      // shared in runSharedRead and the retry never issues a second GET.
-      const abort = () => signal.reason ?? new DOMException('The operation was aborted.', 'AbortError')
-
-      return Promise.race([
-        result,
-        new Promise<never>((_, reject) =>
-          signal.aborted ? reject(abort()) : signal.addEventListener('abort', () => reject(abort()), { once: true })
-        )
-      ])
+      return onGet(getCalls)
     })
 
     vi.stubGlobal('fetch', fetchMock)

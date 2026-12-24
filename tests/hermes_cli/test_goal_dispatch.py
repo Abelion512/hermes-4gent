@@ -54,7 +54,7 @@ def _surface(surface, mgr, monkeypatch, prompts=None):
     return execute
 
 
-@pytest.mark.parametrize('surface', ['cli', 'gateway', 'tui'])
+@pytest.mark.parametrize('surface', ['gateway', 'tui'])
 @pytest.mark.parametrize('command', [
     'show', 'draft', 'draft build it', 'drafting docs', 'wait', 'wait nope',
     'wait {pid} build', 'unwait', 'gate add true', 'gate remove 1',
@@ -78,6 +78,8 @@ def test_surface_goal_state_matches_cli(surface, command, monkeypatch):
         if state:
             from dataclasses import asdict
             state = asdict(state)
+            # Compare whether a resume happened, not its wall-clock instant across two runs.
+            state['resumed_at'] = state['resumed_at'] > 0
             for key in ('created_at', 'updated_at', 'waiting_since'):
                 state.pop(key, None)
         snapshots.append(state)

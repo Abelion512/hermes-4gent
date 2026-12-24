@@ -8,7 +8,12 @@ import json
 
 import pytest
 
-from speech.voice.live_delegation import FULL_ANSWER_POINTER, SPOKEN_WORD_CAP, LiveDelegationController
+from speech.voice.live_delegation import (
+    FAILED_TASK_LINE,
+    FULL_ANSWER_POINTER,
+    SPOKEN_WORD_CAP,
+    LiveDelegationController,
+)
 
 
 class _Session:
@@ -137,3 +142,27 @@ def test_an_answer_the_ended_session_cannot_say_goes_back_to_the_surface(call):
     tool("ask_hermes", "c1", request="list the files here")
     session.speak_verbatim = lambda text: False  # the call ended while Hermes worked
     assert not ctrl.on_turn_complete("list the files here", "Two files.")  # the surface delivers it
+
+
+def test_a_failed_turn_never_says_done_and_its_note_never_says_finished(call):
+    """The turn ended in Hermes' failed-turn boundary: an empty reply used to become "That's done.",
+    which told the user a task that never ran was finished."""
+    ctrl, session, _runner, tool = call
+    tool("ask_hermes", "c1", request="set up three new voices")
+    assert ctrl.on_turn_complete("set up three new voices", "", failed=True)
+    assert session.spoken == [FAILED_TASK_LINE]
+    assert session.spoken[0] != "That's done."
+    assert session.notes and "finished" not in session.notes[-1].lower()
+    assert "stopped before it was done" in session.notes[-1]
+    assert not ctrl.consult_active
+
+
+def test_a_failed_turn_with_words_still_notes_that_it_stopped(call):
+    """Words a failed turn did produce are not a result: the note the voice answers status
+    questions from says it stopped, so "how's it going?" cannot come back as "done"."""
+    ctrl, session, _runner, tool = call
+    tool("ask_hermes", "c1", request="set up three new voices")
+    assert ctrl.on_turn_complete("set up three new voices", "I set up three new voices.", failed=True)
+    assert session.spoken == ["I set up three new voices."]
+    assert "finished" not in session.notes[-1].lower()
+    assert "stopped before it was done" in session.notes[-1]

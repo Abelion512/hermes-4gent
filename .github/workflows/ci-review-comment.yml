@@ -30,13 +30,15 @@ permissions:
   actions: read
   pull-requests: write
 
-# One poller per CI run. A new push starts a new CI run, and its poller
-# cancels the poller of the run that GitHub superseded. The group keys
-# on the head repository too: fork PRs often share a branch name
-# (``main``, ``patch-1``), and two PRs must not cancel each other.
+# One poller at a time across the whole repository. Keying the group per head
+# branch let every open PR run its own poller: eight of them held eight runners
+# at once, and each one lives up to 40 minutes. ``cancel-in-progress: false``
+# keeps a poller that is already running: a new one queues behind it instead of
+# stacking a second runner, and a superseded poller still ends on its own
+# timeout.
 concurrency:
-  group: ci-review-comment-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
-  cancel-in-progress: true
+  group: ci-review-comment
+  cancel-in-progress: false
 
 jobs:
   comment:
@@ -44,14 +46,13 @@ jobs:
     # Fork PRs get no comment: the poller needs a write token, and the
     # ``pull_requests`` payload is empty for a fork run.
     if: >-
-      github.repository == 'NousResearch/hermes-agent' &&
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - name: Checkout trusted default branch
-        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+        uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false

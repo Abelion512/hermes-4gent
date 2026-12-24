@@ -26,6 +26,8 @@ admission_author = ContextVar('admission_author', default=None)
 executing_admission = ContextVar('executing_admission', default=False)
 # The live session while the executing turn is one its viewer submitted (``is_viewer_input``), else None.
 viewer_turn: ContextVar = ContextVar('viewer_turn', default=None)
+# The live session of the executing admission, whoever submitted it (a viewer, a teammate bot, a relay).
+admitted_live: ContextVar = ContextVar('admitted_live', default=None)
 # Set by a busy-path caller that must be released once its input is durably queued.
 busy_acceptance = ContextVar('busy_acceptance', default=None)
 # Set beside it by a caller that must also know when the row is durably committed (a busy burst's
@@ -107,7 +109,7 @@ async def admit_message(authority, event):
             del authority.waiters[receipt.admission_id]
         if adopters.get(receipt.admission_id) is event:
             del adopters[receipt.admission_id]
-        return None if status == 'terminal' else pause_notice(authority, receipt.ref, 'unknown_execution')
+        return None if status == 'terminal' else await _redelivered_unknown(authority, admissions, receipt, row)
     if accepted is not None and not accepted.done():
         accepted.set_result(None)
     try:
@@ -279,6 +281,21 @@ _PAUSE_RENOTIFY_INTERVAL_SECONDS = 900.0
 _TRANSIENT_PAUSE_REASONS = frozenset({'runtime_draining', 'session_busy'})
 
 
+async def _redelivered_unknown(authority, admissions, receipt, row):
+    """A redelivered message whose own turn was lost (e.g. before startup recovery reached it): a chat
+    message settles here, exactly once, and the settlement tells the chat. Only a turn that keeps the
+    pause (held, or batched with a Desktop/TUI/API row) is answered with the pause, after re-reading
+    the exact admission and generation: a concurrent drain or recovery may have settled it since (and
+    told the chat itself), so it pauses only while it is still that same unknown execution."""
+    from gateway.session_unattended_unknown import settle_unattended_unknown
+    if await settle_unattended_unknown(authority, receipt.ref):
+        return None
+    now = admissions.get(admission_id=receipt.admission_id)
+    if now is None or now.status != 'unknown' or now.generation != row.generation:
+        return None
+    return pause_notice(authority, receipt.ref, 'unknown_execution')
+
+
 def pause_notice(authority, ref, reason):
     """The committed input stays queued behind a paused FIFO (a turn lost across an owner
     restart, or a head the preflight refused). Tell the platform user through the ordinary
@@ -370,6 +387,7 @@ async def _execute_claimed(authority, ref, row):
     # a relay or restart-recovered row has none, so nothing may be parked there for it (#137565).
     event._adapter_drains_after = native
     event._admission_raw = raw  # its own owner (or none) for its turn and its no-waiter reply
+    event._admission_id = row['admission_id']
     if event.internal and 'gateway_session_id' in event.metadata:
         # Main's ownership proof (802fd5782f3): the session the pre-claim check just validated, so the
         # turn's resolver never re-reads (and on a transient failure drops) an admitted completion.
@@ -381,7 +399,7 @@ async def _execute_claimed(authority, ref, row):
         from gateway.session_ingress_context import restore_provenance
         home = restore_provenance(authority.runner, event.source, provenance)
     from gateway.config import Platform
-    from gateway.session_api_turn import api_execution, forget_api_watch, prepare_api_execution
+    from gateway.session_api_turn import api_execution, prepare_api_execution
     from gateway.session_results import execution_result
     is_api = live.source.platform == Platform.API_SERVER
     if not (event.internal or is_api or live.source.platform == Platform.LOCAL):
@@ -392,6 +410,16 @@ async def _execute_claimed(authority, ref, row):
     author_token = admission_author.set(author if author is not None else row_turn_author(local_policy, row))
     from gateway.session_operator import is_viewer_input
     viewer_token = viewer_turn.set(live if is_viewer_input(row) else None)
+    live_token = admitted_live.set(live)
+    # Capture human text before the handler adds turn context. A mixed claim has a separate
+    # human-only projection, even if its first receipt belonged to a process completion.
+    payload = row['payload']
+    if (admission_author.get() is None and not payload.get('unattended') and 'kanban_card_v1' not in payload
+            and (is_viewer_input(row) or 'native_text_v1' in payload)):
+        from gateway.session_queue_batch import claimed_goal_reply
+        event._goal_reply = claimed_goal_reply(row)
+    else:
+        event._goal_reply = ()
     api_token = api_execution.set(None)
     captured = {}
     result_token = execution_result.set(captured)
@@ -404,13 +432,16 @@ async def _execute_claimed(authority, ref, row):
             if is_api:
                 # Committed media resolves under the owning profile's home, like admission did.
                 prepared = prepare_api_execution(authority, ref, row['payload'])
-                api_execution.set({**prepared, 'admission_id': row['admission_id']})
+                api_execution.set(prepared)
                 if isinstance(event.text, list):
                     # The durable transcript keeps the committed media references (the same
                     # ``[Image attached ...]`` hints native transports persist), not only the caption.
                     event.text = '\n'.join(part['text'] for part in prepared['content'] if part.get('type') == 'text')
                 event.allow_gateway_control = False
                 event.internal = True  # trust comes from the private binding and preclaim, never client JSON
+                # Trusted execution, but the caller's own prompt: its row paints as the caller's words.
+                from session_rules.display_kinds import PRESENTATION_KEY, USER_PRESENTATION
+                event.metadata = {**(event.metadata or {}), PRESENTATION_KEY: USER_PRESENTATION}
             with _adapter_turn(authority.runner._adapter_for_source(event.source), event), \
                     _wait_evidence(authority, ref, row, live.source, event):
                 response = await authority.runner._handle_message(event)
@@ -432,6 +463,8 @@ async def _execute_claimed(authority, ref, row):
             authority.pending_results[row['admission_id']] = {
                 'result': result, 'usage': captured.get('usage', {}),
                 **({'session_usage': captured['session_usage']} if 'session_usage' in captured else {})}
+            from hermes_cli.provider_auth_monitor import notify_failed_turn_result
+            notify_failed_turn_result(result)
             if not is_api and response:
                 adapter = authority.runner._adapter_for_source(event.source)
                 if adapter is not None:
@@ -457,11 +490,9 @@ async def _execute_claimed(authority, ref, row):
         executing_admission.reset(token)
         execution_result.reset(result_token)
         api_execution.reset(api_token)
-        if is_api:
-            # The turn is over: a client that watched it and went away no longer answers for it.
-            forget_api_watch(row['admission_id'])
         admission_author.reset(author_token)
         viewer_turn.reset(viewer_token)
+        admitted_live.reset(live_token)
 
 
 def _wait_evidence(authority, ref, row, source, event):

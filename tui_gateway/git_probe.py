@@ -34,83 +34,8 @@ def run_git(cwd: str, *args: str) -> str:
     return bounded_git_probe(["git", "-C", cwd, *args], timeout=_GIT_TIMEOUT)
 
 
-def _head_stamp(cwd: str) -> tuple[int, int] | None:
-    """``(mtime_ns, size)`` of the ``HEAD`` file that decides the branch, or None outside a repo.
-
-    ``.git`` is a directory in a normal checkout and a ``gitdir: <path>`` pointer file in a linked
-    worktree or submodule, so both spellings resolve to the HEAD the checkout actually reads. A
-    commit does not change HEAD; a checkout or a branch switch does, which is what ``branch()``
-    reports — that is the invalidation key."""
-    git = os.path.join(cwd or "", ".git")
-    try:
-        if os.path.isdir(git):
-            head = os.path.join(git, "HEAD")
-        elif os.path.isfile(git):
-            with open(git, encoding="utf-8", errors="replace") as fh:
-                line = fh.readline().strip()
-            if not line.startswith("gitdir:"):
-                return None
-            target = line.split(":", 1)[1].strip()
-            head = os.path.join(target if os.path.isabs(target) else os.path.join(cwd, target), "HEAD")
-        else:
-            return None
-        info = os.stat(head)
-    except OSError:
-        return None
-    return (info.st_mtime_ns, info.st_size)
-
-
-class _BranchCache:
-    """Branch names keyed by cwd, invalidated by the ``.git/HEAD`` stamp they were read under.
-
-    A branch probe is two ``git`` spawns, and on a proot/Android mount one spawn costs seconds. The
-    stamp makes a cached name as trustworthy as a fresh probe for the thing it reports: it changes
-    exactly when the checkout's HEAD does."""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._entries: dict[str, tuple[tuple[int, int], str]] = {}
-
-    def invalidate(self) -> None:
-        with self._lock:
-            self._entries.clear()
-
-    def get(self, cwd: str) -> str | None:
-        """The cached branch for ``cwd``, or None when nothing valid is cached (never probes)."""
-        stamp = _head_stamp(cwd)
-        if stamp is None:
-            return None
-        with self._lock:
-            hit = self._entries.get(cwd)
-        return hit[1] if hit is not None and hit[0] == stamp else None
-
-    def put(self, cwd: str, value: str) -> None:
-        stamp = _head_stamp(cwd)
-        if stamp is None:
-            return
-        with self._lock:
-            self._entries[cwd] = (stamp, value)
-
-
-_branch_cache = _BranchCache()
-
-
-def cached_branch(cwd: str) -> str | None:
-    """``branch(cwd)`` without spawning git: the cached name when the HEAD stamp still matches,
-    else None. For response paths that must never wait on a subprocess (``session.create``)."""
-    return _branch_cache.get(cwd) if cwd else None
-
-
 def branch(cwd: str) -> str:
-    """Current branch (or short HEAD) for ``cwd``, cached until the checkout's HEAD moves."""
-    if not cwd:
-        return ""
-    if (hit := _branch_cache.get(cwd)) is not None:
-        return hit
-    value = run_git(cwd, "branch", "--show-current") or run_git(cwd, "rev-parse", "--short", "HEAD")
-    if value:
-        _branch_cache.put(cwd, value)
-    return value
+    return run_git(cwd, "branch", "--show-current") or run_git(cwd, "rev-parse", "--short", "HEAD")
 
 
 class _RootCache:
@@ -177,9 +102,8 @@ _cache = _RootCache()
 
 
 def invalidate() -> None:
-    """Drop cached roots and branches after a known mutation (e.g. a worktree was added)."""
+    """Drop cached roots after a known mutation (e.g. a worktree was added)."""
     _cache.invalidate()
-    _branch_cache.invalidate()
 
 
 def repo_root(cwd: str) -> str:

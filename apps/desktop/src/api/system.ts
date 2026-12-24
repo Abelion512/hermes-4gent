@@ -13,6 +13,7 @@ import type {
   MemoryProviderConfig,
   MemoryProviderOAuthStatus,
   MemoryStatusResponse,
+  SystemStats,
   UpdateActiveWorkResponse
 } from '@/types/hermes'
 
@@ -123,6 +124,16 @@ export function getCuratorStatus(): Promise<CuratorStatusResponse> {
   return hermesApi<CuratorStatusResponse>({
     ...profileScoped(),
     path: '/api/curator'
+  })
+}
+
+// Host numbers: the System page's read, and the status bar's RAM/TEMP/LOAD.
+// Non-sensitive (no env values, no paths beyond the hermes home), so it needs
+// no owner.
+export function getSystemStats(): Promise<SystemStats> {
+  return hermesApi<SystemStats>({
+    ...profileScoped(),
+    path: '/api/system/stats'
   })
 }
 
@@ -311,14 +322,18 @@ export const AUDIO_TTS_LEASE_REQUEST_TIMEOUT_MS = 180_000
  * (`active: true`) or release it once no surface needs it (`active: false`).
  * `lease` names the toggle — `desktop:read-aloud`, `desktop:conversation`.
  */
-export function setTtsLease(lease: string, active: boolean): Promise<AudioTtsLeaseResponse> {
-  return hermesApi<AudioTtsLeaseResponse>({
-    ...profileScoped(),
+/** `owner`: the agent whose engine the lease warms (a call's pinned agent); omitted, the active route. */
+export function setTtsLease(lease: string, active: boolean, owner?: ResolvedOwner): Promise<AudioTtsLeaseResponse> {
+  const request = {
     path: '/api/audio/tts-lease',
     method: 'POST',
     body: { active, lease },
     timeoutMs: AUDIO_TTS_LEASE_REQUEST_TIMEOUT_MS
-  })
+  }
+
+  return owner
+    ? hermesApiAs<AudioTtsLeaseResponse>(owner, request)
+    : hermesApi<AudioTtsLeaseResponse>({ ...profileScoped(), ...request })
 }
 
 // Same cold-start class as TTS: acquiring a lease pre-loads the local STT

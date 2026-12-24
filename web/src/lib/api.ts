@@ -17,7 +17,6 @@ export type { SessionQueryOptions };
 
 const mutateSessionHttp = createDashboardSessionMutations(fetchJSON);
 
-import type { CronJob, CronJobMutation } from "./api-cron";
 import type { AuxiliaryModelsResponse, ModelAssignmentResponse } from "./api-aux";
 import type { StatusResponse } from "./api-status";
 import type { ProfileCreateResponse, ProfilesResponse } from "./api-profiles";
@@ -798,22 +797,18 @@ export const api = {
       },
     ),
 
-  // Skills & Toolsets
-  //
-  // All calls accept an optional ``profile`` so the Skills page can manage
-  // any profile's skills/toolsets — not just the one the dashboard process
-  // runs under. Omitted/empty profile = the dashboard's own profile.
+  // Skills & Toolsets (all accept optional `profile`; omitted = dashboard's own).
   getSkills: (profile?: string) =>
     fetchJSON<SkillInfo[]>(`/api/skills${profileQuery(profile)}`),
-  toggleSkill: (name: string, enabled: boolean, profile?: string) =>
+  toggleSkill: (name: string, enabled: boolean, profile?: string, path?: string) =>
     fetchJSON<{ ok: boolean }>("/api/skills/toggle", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, enabled, profile: profile || undefined }),
+      body: JSON.stringify({ name, enabled, profile: profile || undefined, path: path || undefined }),
     }),
-  getSkillContent: (name: string, profile?: string) =>
+  getSkillContent: (name: string, profile?: string, path?: string) =>
     fetchJSON<SkillContent>(
-      `/api/skills/content?name=${encodeURIComponent(name)}${profile ? `&profile=${encodeURIComponent(profile)}` : ""}`,
+      `/api/skills/content?name=${encodeURIComponent(name)}${profile ? `&profile=${encodeURIComponent(profile)}` : ""}${path ? `&path=${encodeURIComponent(path)}` : ""}`,
     ),
   createSkill: (skill: { name: string; content: string; category?: string }, profile?: string) =>
     fetchJSON<SkillWriteResult>("/api/skills", {
@@ -821,11 +816,11 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...skill, profile: profile || undefined }),
     }),
-  updateSkillContent: (name: string, content: string, profile?: string) =>
+  updateSkillContent: (name: string, content: string, profile?: string, path?: string) =>
     fetchJSON<SkillWriteResult>("/api/skills/content", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, content, profile: profile || undefined }),
+      body: JSON.stringify({ name, content, profile: profile || undefined, path: path || undefined }),
     }),
   getToolsets: (profile?: string) =>
     fetchJSON<ToolsetInfo[]>(`/api/tools/toolsets${profileQuery(profile)}`),
@@ -2110,6 +2105,60 @@ export interface ModelsAnalyticsResponse {
   period_days: number;
 }
 
+export interface CronJobRepeat {
+  times: number | null;
+  completed?: number;
+}
+
+export interface CronJobMutation {
+  name?: string;
+  prompt?: string;
+  schedule?: string;
+  deliver?: string;
+  skills?: string[];
+  provider?: string | null;
+  model?: string | null;
+  base_url?: string | null;
+  script?: string | null;
+  no_agent?: boolean;
+  context_from?: string[] | null;
+  enabled_toolsets?: string[] | null;
+  workdir?: string | null;
+}
+
+export interface CronJob {
+  id: string;
+  profile?: string | null;
+  profile_name?: string | null;
+  hermes_home?: string | null;
+  is_default_profile?: boolean;
+  name?: string | null;
+  prompt?: string | null;
+  script?: string | null;
+  skills?: string[] | null;
+  schedule?: { kind?: string; expr?: string; run_at?: string; display?: string };
+  schedule_display?: string | null;
+  repeat?: CronJobRepeat | null;
+  enabled: boolean;
+  state?: string | null;
+  deliver?: string | null;
+  model?: string | null;
+  provider?: string | null;
+  base_url?: string | null;
+  no_agent?: boolean | null;
+  context_from?: string[] | string | null;
+  enabled_toolsets?: string[] | null;
+  workdir?: string | null;
+  last_run_at?: string | null;
+  next_run_at?: string | null;
+  /** Seconds since the job's profile ticker last iterated; null when it cannot be dated. */
+  scheduler_heartbeat_age_s?: number | null;
+  last_status?: string | null;
+  last_error?: string | null;
+  last_delivery_error?: string | null;
+  last_fire_error?: { at?: string | null; detail?: string | null } | null;
+}
+
 export interface CronDeliveryTarget {
   id: string;
   name: string;
@@ -2122,6 +2171,8 @@ export interface SkillInfo {
   description: string;
   category: string;
   enabled: boolean;
+  path?: string;
+  revoked?: string;
 }
 
 export interface SkillContent {

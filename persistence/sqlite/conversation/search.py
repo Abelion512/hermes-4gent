@@ -60,6 +60,11 @@ class SQLiteSessionSearch:
     def retry_deferred_search_recovery(self) -> bool:
         holder = self._store.holder()
         with refusals(holder):
+            # The transcript reads' uid index is built here too, on the post-readiness tick, never at open.
+            from persistence.sqlite.conversation._store.uid_projection import ensure_uid_index
+            ensure_uid_index(holder)
+            from persistence.sqlite.conversation._store.rare_rows import backfill_rare_rows
+            backfill_rare_rows(holder)
             return retry_deferred_fts_recovery(holder)
 
     def search_messages(

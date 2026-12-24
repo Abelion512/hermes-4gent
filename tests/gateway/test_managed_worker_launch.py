@@ -159,7 +159,12 @@ def run_managed_worker_launch_case(tmp_path, worker_action):
             assert 'result' in submitted, submitted
             if peer.control_mode:
                 async def prompt(kind):
-                    deadline = time.monotonic() + 20
+                    # The prompt exists only after the child gateway has booted and its managed
+                    # worker has made its first tool call. A passing run takes 15.6s on upstream's
+                    # tree and 32.2s on this fork's, so the old 20s bound sat inside normal boot
+                    # time: a slow runner expired before the prompt could be raised. 90s waits for
+                    # the boot itself, not for the prompt's logic, and a real hang still fails.
+                    deadline = time.monotonic() + 90
                     while True:
                         snapshot = await rpc(ws, 'session.resume', session_id=sid)
                         found = next((p for p in snapshot['result']['prompts'] if p['kind'] == kind), None)

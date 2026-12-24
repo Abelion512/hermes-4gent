@@ -247,9 +247,6 @@ class PluginSelection:
     def __init__(self, selection: dict):
         self.configs = selection_snapshot()
         self.selection = selection
-        # Unresolved twin of self.home: a dangling symlink AS the home itself
-        # is invisible after resolve(), so publish() checks this form.
-        self._home_unresolved = Path(selection["home"])
         self.home = Path(selection["home"]).resolve()
         if not self.home.is_relative_to(dependency_home_root().resolve()):
             raise ValueError("config path is outside Hermes state")
@@ -293,10 +290,6 @@ class PluginSelection:
         return output.getvalue().encode("utf-8")
 
     def publish(self, project: Path) -> None:
-        if self.previous is None and self._home_unresolved.is_symlink() and not self._home_unresolved.exists():
-            raise ValueError(
-                f"refusing fresh plugin publication through dangling home symlink: {self._home_unresolved}"
-            )
         publish_configs(project, self.configs, [(self.path, self.previous, self.proposed)],
                         lambda _home, current: self._render(current))
 

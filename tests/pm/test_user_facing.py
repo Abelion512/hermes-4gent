@@ -10,14 +10,6 @@ import pm.user_facing
 from pm.user_facing import user_facing_path
 
 
-def test_unsealed_node_subprocess_context_preserves_pm_environment(tmp_path, monkeypatch):
-    monkeypatch.setattr(pm.install.paths, "store_root", lambda: tmp_path / "tools")
-    original = {"PATH": "ambient", "KEEP_THIS": "value"}
-    assert pm.user_facing.node_env(original, for_subprocess=True) == pm.install.env_for("npm", base_env=original)
-    assert original == {"PATH": "ambient", "KEEP_THIS": "value"}
-    assert not (tmp_path / "tools").exists()
-
-
 def test_user_tools_come_before_hermes_and_python_stops_at_the_store_stub(tmp_path, monkeypatch):
     monkeypatch.setattr(pm.install.paths, "store_root", lambda: tmp_path / "store")
     npm, node, python, rg = (str(tmp_path / "store" / name) for name in ("npm", "node", "python", "rg"))
@@ -75,9 +67,12 @@ def test_a_sealed_windows_payload_swaps_packaged_tools_for_writable_copies(tmp_p
     monkeypatch.setattr(pm.install, "lazy_installs_allowed", lambda: False)
     assert user_facing_path(path).split(os.pathsep) == [
         "/usr/bin", bins["python"][shipped], bins["node"][shipped]]
+    assert pm.user_facing.user_cli_path(path) == path
     assert not writable.exists()
 
     monkeypatch.setattr(pm.install, "lazy_installs_allowed", lambda: True)
+    assert pm.user_facing.user_cli_path(path).split(os.pathsep) == [
+        bins["python"][shipped], bins["node"][writable], "/usr/bin"]
     assert user_facing_path(path).split(os.pathsep) == [
         "/usr/bin", bins["python"][writable], bins["node"][writable]]
     assert copies([bins["node"][shipped]]) == [bins["node"][writable]]

@@ -195,10 +195,10 @@ export class DesktopFrameMetrics {
     this.journal = { days: {}, epoch: captured.epoch, maxSpanMs: 0, revision: 0, since: null, updatedAt: Date.now() }
 
     if (pending) {
-      void DesktopFrameMetrics.purge(stateKey, captured) // NOSONAR: purge catches coordination failure internally; ready gates later work
+      void DesktopFrameMetrics.purge(stateKey, captured)
     }
 
-    this.ready = metricsPhase(() => { // NOSONAR: async init is exposed as ready; flush and consent gates await it
+    this.ready = metricsPhase(() => {
       try {
         DesktopFrameMetrics.repairOutgoingOwned(stateKey)
         const stored = readJson<ScopeState>(this.key)
@@ -914,7 +914,7 @@ export class DesktopFrameMetrics {
     const days = [...new Set([
       ...peers.flatMap(peer => Object.keys(peer.days)),
       ...frameKeys(`${this.key}:report:`).map(key => key.slice(-10))
-    ])].sort((a, b) => a.localeCompare(b))
+    ])].sort()
 
     for (const day of days) {
       if (day >= utcDay(now) || day < utcDay(now - RETENTION_MS) ||

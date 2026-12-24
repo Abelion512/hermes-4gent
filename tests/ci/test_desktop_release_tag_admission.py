@@ -313,16 +313,6 @@ def test_downloadable_native_builds_refuse_to_ship_unsigned(tmp_path: Path):
         assert partial.returncode != 0 and "AZURE_CLIENT_ID" in partial.stdout
 
 
-def test_retired_direct_tag_publishing_jobs_are_removed():
-    """Direct release-tag dispatches are rejected by validate; no retired direct-tag
-    publisher or summary job may remain wired in desktop-bundled-release.yml."""
-    jobs = _workflow()["jobs"]
-    for retired in ("publish-win32-updater", "publish-darwin-updater", "publish-canary",
-                    "builds-pending", "builds-table"):
-        assert retired not in jobs, retired
-    assert "canary-table-selected" not in jobs["validate"]["outputs"]
-
-
 def test_shallow_release_build_checkouts_explicitly_fetch_admitted_claim_tag(tmp_path):
     """Depth-1 SHA checkouts must explicitly shallow-fetch refs/tags/<claim> without moving
     HEAD so stable preparation finds the exact claim tag object and tagger metadata."""
@@ -412,13 +402,3 @@ def test_shallow_release_build_checkouts_explicitly_fetch_admitted_claim_tag(tmp
             env={**base_env, "RELEASE_CLAIM_OBJECT": "f" * 40},
         )
         assert bad.returncode != 0
-
-
-def test_native_legs_stay_shut_without_the_non_linux_lane_switch():
-    """A dispatch that never opts in starts no Windows or macOS build leg."""
-    jobs = _workflow()["jobs"]
-    without_switch = {key: value for key, value in DOWNLOADABLE_DISPATCHES["candidate"].items()
-                      if key != "non_linux_lanes"}
-    needs = admitted(["validate"])
-    for (target, _mode), name in native_builds(jobs).items():
-        assert not gate(jobs[name]["if"], without_switch, needs), target

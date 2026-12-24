@@ -252,6 +252,12 @@ that could do it refuses instead of corrupting history:
   batch.
 - **A running gateway** whose checkout is moved back to such a release stops itself
   within about 30 seconds, so the older release can start its own.
+- **A gateway starting on a store a newer release marked as holding work this release
+  cannot read** (a saved-state feature it does not know) refuses to take the store over
+  before it recovers, replays or runs any of that work. For the launch profile the boot
+  fails with `incompatible_saved_state` and names the blocking features; a served secondary
+  profile is parked and the others are served. Go back to the newer release to finish or
+  cancel that work, or restore the pre-update state as below.
 
 To go back anyway, restore the state from before the update instead of running the
 older release on the upgraded database:
@@ -421,16 +427,14 @@ If your local checkout is on a different branch, Hermes auto-stashes any uncommi
 
 ### Checkout parked on a feature branch
 
-If the source checkout was left sitting on a feature branch (by tooling, a worktree experiment, or a manual checkout), `hermes update` switches it back to the update target automatically whenever the tracked tree is clean:
+If the source checkout was left sitting on a feature branch (by tooling, a worktree experiment, or a manual checkout), `hermes update` switches it back to the update target automatically whenever the working tree is clean:
 
 - **Branch fully merged** (every commit already contained in `origin/main` — `git cherry` reports nothing unmerged): the update says so — `Checkout was parked on '<branch>' (fully merged) — switched back to main` — and stays on `main` afterwards.
-- **Branch has unmerged commits** but the tracked tree is clean: the update still switches to `main` so the update can proceed — this is what non-interactive callers (the desktop update button, gateway `/update`, cron) rely on, since they have no way to resolve a skip. Your commits are untouched: `git checkout` never discards committed work, and the update prints a loud notice naming the branch and commit count, plus the `git checkout <branch>` command to pick the work back up later.
+- **Branch has unmerged commits** but the tree is clean: the update still switches to `main` so the update can proceed — this is what non-interactive callers (the desktop update button, gateway `/update`, cron) rely on, since they have no way to resolve a skip. Your commits are untouched: `git checkout` never discards committed work, and the update prints a loud notice naming the branch and commit count, plus the `git checkout <branch>` command to pick the work back up later.
 
 If you *deliberately* run a custom branch (local patches maintained on top of main), set `updates.parked_branch_strategy: update_in_place` in `config.yaml`. The update then merges `origin/main` **into** your branch instead of switching away from it — the checkout never moves, your commits survive, and the running code advances. Fast-forward when possible; on divergence a true merge behind a `pre-update-<stamp>` safety tag, stopping cleanly (nothing changed) on conflict. `hermes update --switch-branch` overrides back to the switch path for one run — useful on a deep feature branch that must not accumulate update-driven merge commits.
 
-**Untracked files alone do not block the update**, parked or not. On a non-fork install, files the update target does not contain stay in place and files it would overwrite ride the same autostash used on `main`: in the default mode they are restored after the update, and named (kept in the stash) if a restore conflict leaves them stashed. Fork installs stash every untracked file instead (their upstream-sync target is fetched only later), `--keep-stash` parks the autostash rather than restoring it, `updates.non_interactive_local_changes: discard` drops it after the pull, and declining the pre-update keep-changes prompt deletes the colliding entries at that point.
-
-When the parked branch has **uncommitted changes to tracked files** (dirty tree), Hermes does **not** touch it. The code update is marked **SKIPPED** with a loud warning naming the branch, how far behind `origin/main` it is, and the exact commands to resolve — instead of pretending the update succeeded. The completion line always shows the actual branch and HEAD (`✓ Update complete! [main @ 30fcf9580]`) so drift is visible at a glance. Set `updates.auto_switch_parked_branch: false` in `config.yaml` to disable the auto-switch entirely (the skip warning still fires).
+When the parked branch has **uncommitted changes** (dirty tree), Hermes does **not** touch it. The code update is marked **SKIPPED** with a loud warning naming the branch, how far behind `origin/main` it is, and the exact commands to resolve — instead of pretending the update succeeded. The completion line always shows the actual branch and HEAD (`✓ Update complete! [main @ 30fcf9580]`) so drift is visible at a glance. Set `updates.auto_switch_parked_branch: false` in `config.yaml` to disable the auto-switch entirely (the skip warning still fires).
 
 ### Local commits on the target branch
 

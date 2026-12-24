@@ -211,74 +211,10 @@ async def standalone_lifespan(app: "FastAPI"):
 
 
 @asynccontextmanager
-async def _bound_host_terminal_lifespan(app: FastAPI, overlay):
-    """Run ``host_terminal_lifespan(app)`` with *overlay* bound on both entry and exit."""
-    from contextlib import nullcontext
-
-    from hermes_cli.web_host_terminal_sessions import host_terminal_lifespan
-    from hermes_cli.web_server_surface import bind_listener_state
-
-    ctx = host_terminal_lifespan(app)
-    with (bind_listener_state(overlay) if overlay is not None else nullcontext()):
-        await ctx.__aenter__()
-    try:
-        yield
-    finally:
-        with (bind_listener_state(overlay) if overlay is not None else nullcontext()):
-            await ctx.__aexit__(None, None, None)
-
-
-_WEBAPP_GATEWAY_CONNECTIONS_LOCK = threading.Lock()
-_WEBAPP_GATEWAY_CONNECTIONS_REFS = 0
-
-
-@asynccontextmanager
-async def webapp_surface_lifespan(app: FastAPI, overlay=None, *, host_terminals: bool = True):
-    """Per-listener resources for a Webapp listener (host terminals, saved-gateway watcher + SSH tunnels).
-
-    Entered by the Webapp listener itself so hot-enabling after boot starts them and stopping the
-    Webapp tears them down cleanly without touching gateway-shared resources (``PTY_REGISTRY``,
-    ``session_authority``, or the private ``session_api`` listener). Overlapping replacement
-    listeners reference-count ``gateway_connections_ssh.close_all`` so retiring an old listener
-    never disconnects the replacement's SSH tunnels until the last Webapp surface exits.
-    """
-    global _WEBAPP_GATEWAY_CONNECTIONS_REFS
-    from contextlib import AsyncExitStack, nullcontext
-
-    from hermes_cli.web_server_surface import bind_listener_state, policy
-
-    with (bind_listener_state(overlay) if overlay is not None else nullcontext()):
-        surface_policy = policy(app.state)
-    async with AsyncExitStack() as surface:
-        # ``host_terminals=False`` for a caller that has no listener context to own the registry:
-        # the registry is listener-scoped state, and a shared app lifespan that started one would
-        # write it through an unbound proxy into the shared state every listener reads.
-        if surface_policy.host_terminal and host_terminals:
-            await surface.enter_async_context(_bound_host_terminal_lifespan(app, overlay))
-        if surface_policy.gateway_connections:
-            from hermes_cli import gateway_connections_ssh
-            from hermes_cli.gateway_connections_watch import watch_store
-
-            async def _release_gateway_connections() -> None:
-                global _WEBAPP_GATEWAY_CONNECTIONS_REFS
-                with _WEBAPP_GATEWAY_CONNECTIONS_LOCK:
-                    _WEBAPP_GATEWAY_CONNECTIONS_REFS = max(0, _WEBAPP_GATEWAY_CONNECTIONS_REFS - 1)
-                    should_close = _WEBAPP_GATEWAY_CONNECTIONS_REFS == 0
-                if should_close:
-                    await asyncio.to_thread(gateway_connections_ssh.close_all)
-
-            with _WEBAPP_GATEWAY_CONNECTIONS_LOCK:
-                _WEBAPP_GATEWAY_CONNECTIONS_REFS += 1
-            # Registered first so it runs last: the watcher stops, then if no replacement Webapp
-            # surface remains active, every SSH tunnel is closed, never orphaned.
-            surface.push_async_callback(_release_gateway_connections)
-            await surface.enter_async_context(watch_store())
-        yield
-
-
-@asynccontextmanager
 async def http_lifespan(app: FastAPI):
     """The gateway already owns schema, rooms, scheduler and model services."""
+    from contextlib import AsyncExitStack
+
     from hermes_cli.cloud_agents import machines
     from hermes_cli.pool_claim import is_pool_unclaimed
     from hermes_cli.web_server import _dashboard_selftest_loop
@@ -298,14 +234,15 @@ async def http_lifespan(app: FastAPI):
     if not is_pool_unclaimed():
         machines.start_discovery("cloud-list-at-boot")
     try:
-        surface_policy = policy(app.state)
-        if surface_policy.host_terminal or surface_policy.gateway_connections:
-            # This lifespan has no listener context: the host-terminal registry belongs to a
-            # listener (gateway/run_api.py binds one per listener), so only the gateway-shared
-            # watchers start here.
-            async with webapp_surface_lifespan(app, host_terminals=False):
-                yield
-        else:
+        async with AsyncExitStack() as surface:
+            await surface.enter_async_context(_host_terminals(app))
+            if policy(app.state).gateway_connections:
+                from hermes_cli import gateway_connections_ssh
+                from hermes_cli.gateway_connections_watch import watch_store
+                # Registered first so it runs last: the watcher stops, then every SSH tunnel this
+                # listener opened (and the remote serve it owns) is closed, never orphaned.
+                surface.push_async_callback(asyncio.to_thread, gateway_connections_ssh.close_all)
+                await surface.enter_async_context(watch_store())
             yield
     finally:
         for task in tasks:

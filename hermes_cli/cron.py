@@ -150,8 +150,6 @@ def _next_run_row(job: dict[str, Any]) -> tuple[str, str]:
     user-visible trace of a dead scheduler; never present it as an upcoming run (#114309).
     """
     stamp = job.get("next_run_at", "?")
-    if stamp is None and (job.get("schedule") or {}).get("kind") == "return" and job.get("state") != "completed":
-        return ("Next run", "when you come back")
     overdue_s = _effective_overdue_seconds(job, stamp)
     if (overdue_s is None or overdue_s <= _OVERDUE_GRACE_SECONDS
             or not job.get("enabled", True) or job.get("state") in {"paused", "completed"}):
@@ -363,10 +361,12 @@ def cron_tick():
     return 0
 
 
-# Ledger ``delivery_outcome`` -> what happened to the run's message, as `cron runs` prints it.
+# What happened to the run's message, as `cron runs` prints it.
 _DELIVERY_OUTCOME_LABELS = {
     "delivered": ("delivered", Colors.GREEN),
     "failed": ("NOT delivered", Colors.RED),
+    "unknown": ("unknown (may have arrived)", Colors.YELLOW),
+    "unverified": ("failed or cut off (queue unreadable)", Colors.YELLOW),
     "queued": ("delivery pending", Colors.YELLOW),
     "not_configured": ("not delivered: no target", Colors.YELLOW),
     "suppressed": ("nothing sent", Colors.DIM),
@@ -383,14 +383,16 @@ def _delivery_outcome_label(outcome: Optional[str]) -> str:
 
 def cron_runs(job_id: Optional[str] = None, limit: int = 20):
     """Show indexed durable cron execution history, with what became of each run's message."""
+    from cron.delivery_outcome import reported_outcomes
     from cron.executions import list_executions
     records = list_executions(job_id=job_id, limit=limit)
     if not records:
         print("No cron execution attempts recorded.")
         return
+    outcomes = reported_outcomes(records)
     for record in records:
         print(f"{record.get('id', '?')}  {record.get('status', '?'):<9}  "
-              f"delivery={_delivery_outcome_label(record.get('delivery_outcome'))}  "
+              f"delivery={_delivery_outcome_label(outcomes[record['id']])}  "
               f"job={record.get('job_id', '?')}  source={record.get('source', '?')}  "
               f"{record.get('claimed_at', '?')}")
         if record.get("error"):
@@ -878,7 +880,7 @@ def cron_create(args):
     if not result.get("job", {}).get("enabled", True):
         print("  Created PAUSED — resume to schedule, or explicitly run now.")
     else:
-        print(f"  Next run: {result['next_run_at'] or 'when you come back'}")
+        print(f"  Next run: {result['next_run_at']}")
     _warn_if_gateway_not_running()
     return 0
 

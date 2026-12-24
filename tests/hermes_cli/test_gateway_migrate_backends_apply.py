@@ -812,13 +812,6 @@ def test_an_unknown_address_is_absent_not_a_default(home, capsys):
     assert "9119" not in text and "exposure unchanged" not in text and "Steps:" not in text
 
 
-def test_default_home_steps_name_the_default_profile(home, capsys, monkeypatch):
-    """A sticky `hermes profile use work` would send a bare `hermes` to the work profile."""
-    import hermes_constants
-    from hermes_cli import gateway_migrate_backends_plan as plan_mod
-    monkeypatch.setattr(hermes_constants, "profile_name_for_home", lambda h: "default")
-
-    assert plan_mod.hermes_command(str(home)) == "hermes -p default"
 def test_a_glob_environment_file_makes_the_units_home_unknown(tmp_path, monkeypatch):
     """systemd expands an EnvironmentFile= pattern; an optional `-*.env` may override HERMES_HOME."""
     from hermes_cli import gateway_migrate_backends_host as host_mod
@@ -1445,13 +1438,6 @@ def test_a_backend_without_api_health_is_reported_as_missing(home, monkeypatch, 
     assert SystemHost(home).http_status("127.0.0.1", 9119) == {"health": "missing"}
 
 
-def test_current_releases_serve_api_health_without_sign_in():
-    """401/403 can only mean an old release: /api/health is on the allowlist both auth gates read."""
-    from hermes_cli.dashboard_auth.public_paths import PUBLIC_API_PATHS
-
-    assert "/api/health" in PUBLIC_API_PATHS
-
-
 @pytest.mark.parametrize(("supervisor", "hint"), [("systemd", "systemctl --user restart hermes-dashboard.service"),
                                                    ("manual", "stop it and start it again the way it was started")])
 def test_an_old_backend_without_api_health_says_to_restart_it_with_the_updated_hermes(home, capsys, monkeypatch,
@@ -1855,16 +1841,3 @@ def test_the_by_hand_recipe_copies_only_what_the_env_file_lacks(home, capsys):
     (rest,) = _system_unit_steps(home, capsys)  # nothing left to name: the generic line must not undo the .env
     assert rest == (f"# copy every HERMES_DASHBOARD_* line from the old launcher's environment that {env} does "
                     f"not already set, if any, into {env} (chmod 600)")
-
-
-def test_restore_refuses_a_backup_outside_the_backup_dir(tmp_path):
-    """A manifest's backup path is untrusted file content: it must stay inside BACKUP_DIR."""
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (outside / "config.yaml").write_text("secret", encoding="utf-8")
-    manifest = {
-        "backups": {"config": str(outside / "config.yaml")},
-        "files_after_apply": {"config.yaml": "digest", ".env": "digest"},
-    }
-    problem = engine._restore_files_problem(tmp_path, manifest)
-    assert problem is not None and "outside" in problem

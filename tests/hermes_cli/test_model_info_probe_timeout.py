@@ -11,27 +11,6 @@ from __future__ import annotations
 
 import time
 
-import pytest
-
-from tests.waiting import wait_until
-
-
-@pytest.fixture(autouse=True)
-def _fresh_model_info_cache():
-    """model info caches one context length per (provider, model, base_url) and answers 0 for an
-    unknown one for a minute: without a clean cache the next test reads the previous test's answer
-    and never probes."""
-    from hermes_cli.web_routers import models as router
-
-    def clear():
-        with router._model_info_cache_lock:
-            router._model_info_cache.clear()
-            router._model_info_inflight.clear()
-
-    clear()
-    yield
-    clear()
-
 
 def _config(model: str, provider: str, base_url: str) -> dict:
     return {"model": {"default": model, "provider": provider, "base_url": base_url}}
@@ -81,10 +60,6 @@ def test_model_info_surfaces_the_context_value_when_the_probe_is_fast(monkeypatc
 
     monkeypatch.setattr(metadata, "get_model_context_length", _fast_probe)
 
-    # model info answers from its cache and fills it from a background probe: wait until
-    # the probed value lands instead of expecting the first call to have waited for it.
-    wait_until(lambda: router.get_model_info()["auto_context_length"],
-               timeout=10.0, what="model-info probe lands")
     info = router.get_model_info()
 
     assert info["model"] == "some-model"

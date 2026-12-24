@@ -67,3 +67,33 @@ results/<label>/<model_slug>/rep<N>.json
 
 `results/` is gitignored except for `SUMMARY.md`, which records the
 verdict + numbers for each feature evaluated.
+
+## Dataset manifests
+
+`evals/readtool/dataset.yaml` records the grading contract for this set. It
+carries `schema_version`, `dataset_id`, `version`, `created_at`, `commit`,
+`cases`, and a `criteria` block with `id`, `text`, and `hash`. The hash is
+`evals._dataset_version.criteria_hash` over whitespace-normalized text, so
+line wrapping and key order do not change it; see the committed manifest for
+a filled example.
+
+`evals/_dataset_version.py` verifies `criteria.hash` against `criteria.text`;
+a stale hash is an error, not a warning. `assert_comparable` requires the
+same `dataset_id` and criteria hash. A version bump with an unchanged hash is
+allowed only when the caller labels the comparison.
+
+Compare manifests explicitly:
+
+```bash
+python3 evals/readtool/report.py \
+  --labels baseline feat \
+  --dataset-a evals/readtool/dataset.yaml \
+  --dataset-b evals/readtool/dataset.yaml
+```
+
+If the criteria hashes differ, the report prints `NOT COMPARABLE` and exits 2
+without per-task tables, averages, or deltas. A version-only difference prints
+a version label and proceeds. With no manifest, the report warns and uses the
+old path, so existing callers still work; comparability is then unverified.
+`record_run` writes result files with `dataset_id`, `version`,
+`criteria_hash`, and `commit` next to the records.

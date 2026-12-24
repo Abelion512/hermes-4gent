@@ -40,34 +40,15 @@ async def _connect_relay(runner: Any) -> None:
     runner._start_relay_provision_retry()
 
 
-async def apply_claim(runner: Any) -> dict[str, Any]:
+async def apply_claim(runner: Any) -> None:
     """Match signed-in startup in place. Cover new services in test_pool_claim_lifecycle.py."""
     from gateway.run import _reload_runtime_env_preserving_config_authority
-    from gateway.run_runtime_listener import _webapp_lifecycle_lock
-    from gateway.webapp_listener import webapp_settings
     from hermes_cli.cloud_agents import machines
     from hermes_cli.pool_claim import claim_marker
-    from hermes_constants import get_process_hermes_home
 
-    # The claim's env vars reached the dashboard's process, not this one: every step below reads them.
     await asyncio.to_thread(_reload_runtime_env_preserving_config_authority)
-    async with _webapp_lifecycle_lock(runner):
-        target_api = getattr(runner, "webapp_api", None) or getattr(runner, "session_api", None)
-        app = getattr(target_api, "app", None)
-        refresh = getattr(app, "refresh_public_url", None)
-        if refresh is not None:
-            public_url = (await asyncio.to_thread(webapp_settings, get_process_hermes_home())).public_url
-            # Same guard as the canonical in-place reload (gateway/run_runtime_listener.py): an unset or
-            # unchanged URL is not refreshed, and a failed refresh must not abort the claim here, after
-            # the cron swap and before the marker and relay steps.
-            if public_url and public_url != getattr(getattr(app, "state", None), "listener_public_url", None):
-                refresh(public_url)
     await _swap_cron_scheduler(runner)
-    # The scale-to-zero watcher is armed by _start_owner_watchers() itself when the slot is opted in
-    # (gateway/run_startup.py); arming it again here would spawn a second, competing sleep watcher.
     runner._start_owner_watchers()
     claim_marker().touch(mode=0o600, exist_ok=False)
     machines.start_discovery("cloud-list-after-claim")
-    # In the background: the claim's answer does not wait on the connector.
     runner._retain_background_task(asyncio.create_task(_connect_relay(runner), name="pool-claim-relay"))
-    return {"applied": True}

@@ -22,6 +22,11 @@ pull request. Every commit's author and committer is judged, in this order:
   4. anyone else is a violation, and so is a committer outside all of the above except GitHub's own
      web-flow signature and the three dependency bots, named one by one.
 
+One identity is denied outright, before any of that: ``denied_identities`` in the data file, which
+holds the platform's own ``agent@instinct.com`` and its two spellings. It is checked for both the
+author and the committer, and it wins over an alias, so an address listed as an alias cannot make
+it pass again.
+
 Prints the violations as TSV (sha, field, name, email, reason) and writes the whole verdict as JSON
 to ``--out``. Exit codes: 0 = nothing to fix, 1 = at least one violation, 2 = the check could not
 decide (a fetch or a file failed) so the caller must fail closed.
@@ -114,12 +119,17 @@ def upstream_branch_names(url: str) -> list[str]:
 
 
 def contained_shas(url: str, branches: list[str], workdir: Path) -> set[str]:
-    """Every SHA upstream's main and the candidate branches contain, in one commit-only fetch."""
+    """Every SHA upstream's main and the candidate branches contain, in one fetch of commits and trees.
+
+    ``--filter=blob:none`` keeps the trees and skips upstream's file contents, so the containment
+    test stays local and the copy check can read a file's blob SHA from this same clone instead of
+    spending one API call per file.
+    """
     workdir.mkdir(parents=True, exist_ok=True)
     git("init", "-q", str(workdir))
     refspecs = ["+refs/heads/main:refs/remotes/upstream/main"]
     refspecs += [f"+refs/heads/{b}:refs/remotes/upstream/branch-{i}" for i, b in enumerate(branches)]
-    fetched = git("fetch", "-q", "--filter=tree:0", "--no-tags", url, *refspecs, cwd=str(workdir))
+    fetched = git("fetch", "-q", "--filter=blob:none", "--no-tags", url, *refspecs, cwd=str(workdir))
     if fetched.returncode != 0:
         raise RuntimeError(f"fetching upstream refs failed: {fetched.stderr.strip()[:400]}")
     return set(git("rev-list", "--all", cwd=str(workdir)).stdout.split())
@@ -144,19 +154,29 @@ def login_for(commit: dict) -> str:
     return resolved or login_of(git_identity(commit, "author").get("email", ""))
 
 
-def rank_of(who: dict, association: str, ctx: dict) -> str:
+def rank_of(who: dict, association: str, ctx: dict, *, login: str = "", account: str | None = None) -> str:
     """The rank an identity belongs to, from its own identity and its association with upstream.
 
     OWNER and MEMBER are rank 1, COLLABORATOR rank 2. CONTRIBUTOR, NONE, or no association at all
     (nobody who never opened a pull request upstream) is rank 4, which has to prove itself against
     upstream's refs.
+
+    A bot or the web-flow identity counts only when the GitHub account behind the field is that
+    account too. Its name and address are public strings anyone can type into `git -c user.name=...`
+    - the dependabot address is in this repository's own data file - and this rank is accepted
+    without any ref check, so the identity string alone would be a way in. No login, or the wrong
+    one, falls through to the association test like any other stranger.
     """
     name = (who.get("name") or "").strip()
     email = (who.get("email") or "").strip().lower()
+    # The account is the API's own resolution, never the login derived from a noreply address:
+    # that address is part of the identity string being checked, so deriving the account from it
+    # would accept the very forgery this guards against.
+    who_login = (login if account is None else account or "").strip().lower()
     if (name.lower(), email) == ctx["web_flow"]:
-        return "web-flow"
+        return "web-flow" if who_login == ctx["web_flow_login"] else ""
     if ctx["bots"].get(name.lower()) == email:
-        return "bot"
+        return "bot" if who_login == ctx["bot_logins"].get(name.lower()) else ""
     if email in ctx["accounts"]:
         return "rank3"
     return ASSOCIATION_RANKS.get((association or "").strip().upper(), "")
@@ -176,6 +196,8 @@ class Associations:
         self.upstream = upstream
         self.seen: dict[str, str] = {}
         self.notes: list[str] = []
+        # Logins whose association could not be read: an unread field is not a verdict.
+        self.unreadable: set[str] = set()
 
     def __call__(self, login: str) -> str:
         login = (login or "").strip().lower()
@@ -189,6 +211,7 @@ class Associations:
             found = self.fetch(f"/search/issues?{query}")
         except (urllib.error.URLError, ValueError, OSError) as failure:  # a note, never a verdict
             self.notes.append(f"the association of {login} could not be read: {failure}")
+            self.unreadable.add(login)
             found = None
         items = (found or {}).get("items") or [] if isinstance(found, dict) else []
         value = str(items[0].get("author_association") or "") if items else ""
@@ -202,13 +225,23 @@ def decide(commits: list[dict], ctx: dict, fork_branch: str, upstream_url: str, 
     branches = branch_candidates(fork_branch, upstream_branch_names(upstream_url))
     contained = contained_shas(upstream_url, branches, workdir)
     violations: list[dict] = []
+    unverifiable: list[dict] = []
+    merge_notes: list[str] = []
+    unreadable = getattr(association, "unreadable", set())
     upstream_own: list[dict] = []
     for commit in commits:
         sha = commit["sha"]
         author = git_identity(commit, "author")
         login = login_for(commit)
+        account = ((commit.get("author") or {}).get("login") or "").strip().lower()
         assoc = association(login) if association is not None else ""
-        rank = rank_of(author, assoc, ctx)
+        denied = ctx.get("denied", {}).get((author.get("email") or "").strip().lower(), "")
+        if denied:
+            violations.append({"sha": sha, "field": "author", "name": author.get("name", ""),
+                               "email": author.get("email", ""),
+                               "reason": f"denied identity: {denied}"})
+            continue
+        rank = rank_of(author, assoc, ctx, login=login, account=account)
         claims = claim_shas((commit.get("commit") or {}).get("message", ""))
         if rank == "rank3":
             if claims and sha not in contained:
@@ -216,7 +249,13 @@ def decide(commits: list[dict], ctx: dict, fork_branch: str, upstream_url: str, 
                                    "email": author.get("email", ""),
                                    "reason": f"claims upstream commit {claims[0][:12]}, which this commit is not"})
                 continue
-            if finder is not None:
+            if finder is not None and len(commit.get("parents") or []) > 1:
+                # A merge commit is not a copy: its patch against its first parent is the whole
+                # branch it merged, and comparing that against upstream reads thousands of files
+                # for a commit whose identity the ranks above have already judged. Its identity is
+                # still judged below, like any other commit's; only the copy check skips it.
+                merge_notes.append(f"{sha[:12]} is a merge commit; the copy check skips it")
+            elif finder is not None:
                 copy = finder.check_commit(sha, author.get("date", ""))
                 if copy:
                     violations.append({"sha": sha, "field": "author", "name": author.get("name", ""),
@@ -229,6 +268,12 @@ def decide(commits: list[dict], ctx: dict, fork_branch: str, upstream_url: str, 
             upstream_own.append({"sha": sha, "rank": rank, "association": assoc})
         elif sha in contained:
             upstream_own.append({"sha": sha, "rank": "contributor", "association": assoc})
+        elif login and login in unreadable:
+            # The association read failed, so this identity cannot be judged either way.
+            unverifiable.append({"sha": sha, "field": "author", "name": author.get("name", ""),
+                                 "email": author.get("email", ""),
+                                 "reason": f"the association of {login} could not be read"})
+            continue
         else:
             violations.append({"sha": sha, "field": "author", "name": author.get("name", ""),
                                "email": author.get("email", ""),
@@ -239,17 +284,35 @@ def decide(commits: list[dict], ctx: dict, fork_branch: str, upstream_url: str, 
         # The API names the committer account, and upstream maintainers commit with real
         # addresses: reading only a noreply address rejected a maintainer who committed with his
         # own email.
-        committer_login = (((commit.get("committer") or {}).get("login") or "").strip().lower()
-                           or login_of(committer.get("email", "")))
+        committer_account = ((commit.get("committer") or {}).get("login") or "").strip().lower()
+        committer_login = committer_account or login_of(committer.get("email", ""))
         committer_assoc = association(committer_login) if (association is not None and committer_login) else ""
-        if rank_of(committer, committer_assoc, ctx) == "":
+        committer_denied = ctx.get("denied", {}).get((committer.get("email") or "").strip().lower(), "")
+        if committer_denied:
             violations.append({"sha": sha, "field": "committer", "name": committer.get("name", ""),
                                "email": committer.get("email", ""),
-                               "reason": "not one of the four allowed accounts, and not upstream's own"})
+                               "reason": f"denied identity: {committer_denied}"})
+            continue
+        if sha in contained:
+            # Upstream's own refs hold this exact commit, so upstream recorded its committer: a
+            # committer rewritten here would be a different SHA. Judging the field would accuse
+            # upstream of its own commit.
+            upstream_own.append({"sha": sha, "rank": "contained", "association": committer_assoc})
+            continue
+        if rank_of(committer, committer_assoc, ctx, login=committer_login, account=committer_account) == "":
+            if committer_login and committer_login in unreadable:
+                unverifiable.append({"sha": sha, "field": "committer", "name": committer.get("name", ""),
+                                     "email": committer.get("email", ""),
+                                     "reason": f"the association of {committer_login} could not be read"})
+            else:
+                violations.append({"sha": sha, "field": "committer", "name": committer.get("name", ""),
+                                   "email": committer.get("email", ""),
+                                   "reason": "not one of the four allowed accounts, and not upstream's own"})
     notes = list(getattr(association, "notes", []) or [])
     notes += list(getattr(finder, "notes", []) or [])
+    notes += merge_notes
     return {"branches": branches, "contained": len(contained), "violations": violations,
-            "upstream_own": upstream_own, "notes": notes}
+            "unverifiable": unverifiable, "upstream_own": upstream_own, "notes": notes}
 
 
 def load_ranks(path: Path) -> dict:
@@ -268,7 +331,17 @@ def load_ranks(path: Path) -> dict:
             web_flow = (name.lower(), email.lower())
         else:
             bots[name.lower()] = email.lower()
-    return {"accounts": accounts, "bots": bots, "web_flow": web_flow}
+    # The GitHub account each of those identities signs in as: the name in the data file is the
+    # login for a bot, and the web editor commits as `web-flow`. Checked per field, so a commit that
+    # only copies the public address is judged as the stranger it is.
+    bot_logins = {name: name for name in bots}
+    # Identities that may never author or commit here, whatever an alias says: the platform's own
+    # ("Instinct Agent <agent@instinct.com>") was an alias for one of the four accounts until
+    # 2026-12-24, and two commits written with it passed this gate. The deny list is read first and
+    # wins over an alias, so re-adding one cannot reopen that hole.
+    denied = {str(k).strip().lower(): str(v) for k, v in (ranks.get("denied_identities") or {}).items()}
+    return {"accounts": accounts, "bots": bots, "web_flow": web_flow, "bot_logins": bot_logins,
+            "web_flow_login": "web-flow", "denied": denied}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -297,7 +370,7 @@ def main(argv: list[str] | None = None) -> int:
         if not args.no_association:
             association = Associations(api_fetch(args.api_url, token))
         if not args.no_copy_check and args.repo:
-            finder = Finder(api_fetch(args.api_url, token), UPSTREAM, args.repo)
+            finder = Finder(api_fetch(args.api_url, token), UPSTREAM, args.repo, workdir=Path(args.workdir))
         verdict = decide(commits, ctx, args.fork_branch, args.upstream_url, Path(args.workdir),
                          association, finder)
     except (OSError, ValueError, RuntimeError, KeyError, TypeError, AttributeError,
@@ -311,6 +384,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::notice::{note}", file=sys.stderr)
     for item in verdict["violations"]:
         print("\t".join([item["sha"], item["field"], item["name"], item["email"], item["reason"]]))
+    if verdict.get("unverifiable"):
+        # The API could not be read for these identities. Say so and let the workflow ask for a
+        # re-run: a gate that cannot see must not accuse.
+        for item in verdict["unverifiable"]:
+            print(f"::warning::{item['sha'][:12]} {item['field']}: {item['reason']}", file=sys.stderr)
+        print(f"::error::could not verify {len(verdict['unverifiable'])} identity field(s): the GitHub API "
+              "could not be read (rate limit or server error). Re-run the job.", file=sys.stderr)
+        # Leave no verdict behind: the workflow reads an empty verdict as "could not decide" and asks
+        # for a re-run, while a verdict with no violations would read as a pass.
+        Path(args.out).unlink(missing_ok=True)
+        return 2
     print(f"upstream refs read: {', '.join(verdict['branches']) or 'main only'}; "
           f"{len(verdict['upstream_own'])} commit(s) are upstream's own", file=sys.stderr)
     return 1 if verdict["violations"] else 0

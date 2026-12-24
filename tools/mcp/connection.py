@@ -31,6 +31,7 @@ from tools.mcp.auth import HermesTokenStorage, _oauth_interactive_enabled
 from tools.mcp.auth.flows import contextvar_set
 from tools.mcp.elicitation import ElicitationHandler, SamplingHandler
 from tools.mcp.structured_output import install_lenient_output_validation
+from tools.mcp.call_failures import _unwrap_exception_group
 from tools.mcp.errors import (
     _MCP_HTTP_MAX_BODY_BYTES,
     McpCredentialsRejectedError,
@@ -40,7 +41,6 @@ from tools.mcp.errors import (
     _is_method_not_found_error,
     _is_streamable_http_rejection,
     _resolve_client_cert,
-    _unwrap_exception_group,
     liveness_for,
     node_abi_error,
 )
@@ -67,7 +67,6 @@ from tools.mcp.models import (
     mcp_server_enabled,
 )
 from tools.mcp.schema import mcp_prefixed_tool_name
-from utils.urls import base_url_hostname
 from tools.mcp.transport import (
     _MCP_CONTENT_TYPES,
     _StderrTee,
@@ -505,7 +504,7 @@ class MCPServerTask:
                         async with self._rpc_lock:
                             await self._keepalive_probe()
                     except Exception as exc:
-                        root = _errors._unwrap_exception_group(exc)
+                        root = _unwrap_exception_group(exc)
                         logger.warning(
                             "MCP server '%s' keepalive failed, triggering reconnect (state: connected → degraded): %s: %s",
                             self.name,
@@ -680,8 +679,8 @@ class MCPServerTask:
         logger.info(
             "MCP server '%s': definition changed in config.yaml (%s -> %s); rebuilding with the new one",
             self.name,
-            base_url_hostname(str(config.get("url") or "")),
-            base_url_hostname(str(fresh.get("url") or "")),
+            config.get("url"),
+            fresh.get("url"),
         )
         self._config = fresh
         self._auth_type = (fresh.get("auth") or "").lower().strip()
@@ -748,7 +747,7 @@ class MCPServerTask:
             self.session = None
             return await self._wait_for_reconnect_or_shutdown() != "shutdown"
         logger.debug("MCP server '%s': reconnecting (OAuth recovery or manual refresh)", self.name)
-        if self._teardown_race:
+        if self._teardown_race and not self._session_proven:
             logger.info(
                 "MCP server '%s': reconnect after teardown race (in-flight calls were failed); "
                 "not charging the rapid-drop budget",
@@ -801,7 +800,7 @@ class MCPServerTask:
 
     async def _on_transport_error(self, exc: Exception, budget: _RetryBudget) -> bool:
         self._connect_failure_seq += 1
-        root = _errors._unwrap_exception_group(exc)
+        root = _unwrap_exception_group(exc)
         failure_class = _errors._classify_mcp_failure(root)
         if self._is_recycled_stdio():
             logger.warning(
@@ -990,32 +989,26 @@ class MCPServerTask:
         self._advance_generation()
         self._shutdown_event.set()
         self._reconnect_event.set()
-        _cancelled = False
-        try:
-            if self._task and not self._task.done():
+        if self._task and not self._task.done():
+            try:
+                await asyncio.wait_for(self._task, timeout=10)
+            except TimeoutError:
+                logger.warning("MCP server '%s' shutdown timed out, cancelling task", self.name)
+                self._task.cancel()
                 try:
-                    await asyncio.wait_for(self._task, timeout=10)
-                except TimeoutError:
-                    logger.warning("MCP server '%s' shutdown timed out, cancelling task", self.name)
-                    self._task.cancel()
-                    try:
-                        await self._task
-                    except asyncio.CancelledError:  # NOSONAR
-                        _cancelled = True
-                        raise
-        finally:
-            if self._pending_refresh_tasks:
-                for task in list(self._pending_refresh_tasks):
-                    task.cancel()
-                await asyncio.gather(*self._pending_refresh_tasks, return_exceptions=True)
-                self._pending_refresh_tasks.clear()
-            self._parked_tool_names.clear()
-            self._adopter_tool_names.clear()
-            self._deregister_tools()
-            self.session = None
-            self._ready.clear()
-        if _cancelled:
-            raise asyncio.CancelledError
+                    await self._task
+                except asyncio.CancelledError:
+                    pass
+        if self._pending_refresh_tasks:
+            for task in list(self._pending_refresh_tasks):
+                task.cancel()
+            await asyncio.gather(*self._pending_refresh_tasks, return_exceptions=True)
+            self._pending_refresh_tasks.clear()
+        self._parked_tool_names.clear()
+        self._adopter_tool_names.clear()
+        self._deregister_tools()
+        self.session = None
+        self._ready.clear()
 
     def _deregister_tools(self) -> None:
         for tool_name in list(getattr(self, "_registered_tool_names", [])):
@@ -1206,16 +1199,17 @@ class MCPServerTask:
         return _owned_client_streams()
 
     def _credentials_rejection_recorded(self) -> bool:
-        return (
-            self._auth_type != "oauth"
-            and self._sends_header_credentials
-            and self._http_rejection.get("status") in (401, 403)
-        )
+        """A 401/403 to configured header credentials, or a 401 to a server sent none: either way
+        every retry with the same inputs gets the same answer, so it is auth, not a transient fault."""
+        status = self._http_rejection.get("status")
+        if self._auth_type == "oauth":
+            return False
+        return status in (401, 403) if self._sends_header_credentials else status == 401
 
     def _credentials_rejection(self, handshake_before) -> Optional[McpCredentialsRejectedError]:
         if not self._credentials_rejection_recorded() or self.initialize_result is not handshake_before:
             return None
-        return _credentials_rejected_error(self.name, self._http_rejection)
+        return _credentials_rejected_error(self.name, self._http_rejection, sent=self._sends_header_credentials)
 
     async def _serve_sse(self, common: tuple, connect_timeout: float, handshake_before, *, read_timeout: Optional[float] = None):
         try:
@@ -1293,7 +1287,7 @@ class MCPServerTask:
         self._resolved_identity = _registration._identity_digest(inputs)
         self._sends_header_credentials = bool(configured_header_names)
         url, headers = inputs
-        logger.debug("MCP server '%s': connecting to %s", self.name, base_url_hostname(url))
+        logger.debug("MCP server '%s': connecting to %s", self.name, url)
         self._http_rejection = {}
         mode = str(config.get("protocol", "auto")).lower().strip()
         if mode in ("legacy", "handshake") and not any(key.lower() == "mcp-protocol-version" for key in headers):
@@ -1398,7 +1392,7 @@ async def _preflight_stdio_command(server_name: str, command: str, args: list) -
         # A sealed Windows payload's own npx cannot start its node through cmd.exe.
         packaged = await asyncio.to_thread(_packaged_npx_entry, command, args)
         if packaged:
-            logger.debug("MCP server '%s': running on the packaged node", server_name)
+            logger.debug("MCP server '%s': running %s on the packaged node", server_name, packaged[1][0])
             return packaged
         cached = _npx_cached_bin(args)
         if cached:

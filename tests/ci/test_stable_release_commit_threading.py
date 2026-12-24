@@ -112,25 +112,7 @@ def test_every_checkout_follows_the_commit_input():
                 if (name, f"{job_name}[{index}]") in CONTROLLER_CHECKOUTS:
                     continue
                 ref = (step.get("with") or {}).get("ref", "")
-                if f"inputs.{key}" in ref:
-                    continue
-                # A checkout may take a commit id resolved earlier in the same job, as long as the
-                # step that resolves it reads the commit input: install-e2e.yml resolves the
-                # tested ref against this repository before checking it out, so the guarantee
-                # (the checkout follows the commit input, never an arbitrary ref) still holds.
-                resolved = RESOLVED_REF.fullmatch(ref.strip())
-                assert resolved, f"{name}:{job_name}[{index}] checks out {ref or 'the default sha'}"
-                producer = next(
-                    (s for s in job.get("steps") or [] if s.get("id") == resolved.group(1)),
-                    None,
-                )
-                assert producer is not None, (
-                    f"{name}:{job_name}[{index}] checks out {ref} from a step that is not in the job"
-                )
-                producer_env = " ".join(str(value) for value in (producer.get("env") or {}).values())
-                assert f"inputs.{key}" in producer_env, (
-                    f"{name}:{job_name}[{index}] resolves {ref} without reading inputs.{key}"
-                )
+                assert f"inputs.{key}" in ref, f"{name}:{job_name}[{index}] checks out {ref or 'the default sha'}"
 
 
 OVERLAY = "${{ needs.admit.outputs.test-commit || needs.admit.outputs.commit }}"
@@ -185,52 +167,23 @@ CONTROLLER_REFERENCES = (
     ("description:", "input documentation"),
     ("HEAD_REF:", "label on the lint summary"),
     ("key: visual-baselines-${{ github.ref_name }}", "restores main's baselines and never writes them for a stable run"),
+    ("GITHUB_SHA=$(git rev-parse HEAD)", "desktop-perf stamps each benchmarked checkout with its own commit"),
     ("inputs.ref == github.sha", "saves candidates only for the triggering commit, so a stable claim never writes"),
     ("(inputs.channel-build != '' || startsWith(inputs.tag, 'commit.')) && inputs.controller-sha",
      "smoke tests a staged channel or commit-claim artifact with the controller's scripts"),
-    ("inputs.lane && github.ref == 'refs/heads/main' && steps.node-modules-cache.outputs.cache-hit",
-     "only decides whether the installed node_modules tree may be saved, never what is tested: a"
-     " tree saved on any other ref is scoped to that ref and read by nothing else, and the cache"
-     " key comes from pm/lock.json, so a tree saved from a run on another commit cannot answer for"
-     " main's lockfile"),
     ("cancel-in-progress: ${{ inputs.release != true &&", "only decides whether a side-branch dispatch supersedes its predecessor; a stable run short-circuits on inputs.release"),
 )
 FALLBACK = re.compile(r"inputs\.(commit|ref|sha) \|\|")
-# A checkout ref produced by an earlier step of the same job (`${{ steps.<id>.outputs.<name> }}`).
-RESOLVED_REF = re.compile(r"\$\{\{\s*steps\.([A-Za-z0-9_-]+)\.outputs\.[A-Za-z0-9_-]+\s*\}\}")
 REFERENCE = re.compile(r"GITHUB_SHA|github\.sha|github\.ref_name|github\.ref\b|GITHUB_REF")
-
-
-def controller_checkout_refs(name: str) -> dict[str, int]:
-    """How many times each `ref:` line of a CONTROLLER_CHECKOUTS-justified checkout may appear.
-
-    The line scan below skips exactly that many occurrences, so a second checkout that copies an
-    allowed ref into a job nobody justified still fails the test."""
-    allowed: dict[str, int] = {}
-    for job_name, job in (load(name).get("jobs") or {}).items():
-        for index, step in enumerate(job.get("steps") or []):
-            if not is_checkout(step):
-                continue
-            if (name, f"{job_name}[{index}]") not in CONTROLLER_CHECKOUTS:
-                continue
-            ref = "ref: " + str((step.get("with") or {}).get("ref", "${{ github.sha }}"))
-            allowed[ref] = allowed.get(ref, 0) + 1
-    return allowed
 
 
 def test_no_lane_uses_the_controller_commit_as_the_commit_under_test():
     for name in reachable():
         if name in SKIP_COMMIT_THREADING:
             continue
-        allowed_refs = controller_checkout_refs(name)
         for number, line in enumerate((WORKFLOWS / name).read_text(encoding="utf-8").splitlines(), 1):
             text = line.strip()
             if text.startswith(("#", "group:")) or not REFERENCE.search(text):
-                continue
-            if allowed_refs.get(text, 0) > 0:
-                # A checkout CONTROLLER_CHECKOUTS justifies, e.g. the shared-cache preparation
-                # that only runs when the resolved candidate equals the controller SHA.
-                allowed_refs[text] -= 1
                 continue
             if FALLBACK.search(text) or "inputs.commit" in text:
                 continue

@@ -621,6 +621,8 @@ _MEDIA_PROXY_REDIRECT_CODES = frozenset({301, 302, 303, 307, 308})
 
 def _media_proxy_host_allowed(host: str) -> bool:
     host = host.lower().rstrip(".")
+    if "%" in host:  # an IPv6 zone ID ("::1%.fal.media") is free text, not a domain suffix
+        return False
     return any(
         host == allowed.lstrip("*.") or (allowed.startswith("*.") and host.endswith(allowed[1:]))
         for allowed in _MEDIA_PROXY_ALLOWED_HOSTS
@@ -1101,12 +1103,10 @@ async def issue_file_ticket(payload: FileTicketRequest, request: Request):
                 authority = await asyncio.to_thread(capture)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail="File ticket profile is unavailable") from exc
-    from hermes_cli.web_server_surface import surface as listener_surface
     query = {"path": payload.path, "profile": payload.profile, "session_id": payload.session_id}
     ticket = file_tickets.mint(
         payload.route, {key: value for key, value in query.items() if value is not None}, authority=authority,
         session_token=file_tickets.session_token_of(request),
-        surface=listener_surface(request.app.state),
     )
     return JSONResponse({"ticket": ticket}, headers={"Cache-Control": "no-store"})
 

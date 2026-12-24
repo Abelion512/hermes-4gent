@@ -507,15 +507,14 @@ def _probe_single_server(
                         return False
                     return advertised_caps is None or getattr(advertised_caps, cap, None) is not None
 
-                session = server.session
-                if session is not None and _wanted("prompts"):
+                if _wanted("prompts"):
                     try:
-                        details["prompts"] = len((await session.list_prompts()).prompts)
+                        details["prompts"] = len((await server.session.list_prompts()).prompts)
                     except Exception:
                         pass
-                if session is not None and _wanted("resources"):
+                if _wanted("resources"):
                     try:
-                        details["resources"] = len((await session.list_resources()).resources)
+                        details["resources"] = len((await server.session.list_resources()).resources)
                     except Exception:
                         pass
         finally:
@@ -736,8 +735,7 @@ def save_mcp_server_enabled(name: str, enabled: bool) -> bool:
             tools_map = plugins_cfg.get("mcp_tools")
             if not isinstance(tools_map, dict):
                 tools_map = {}
-            raw_entry = tools_map.get(name)
-            entry = dict(raw_entry) if isinstance(raw_entry, dict) else {}
+            entry = dict(tools_map.get(name)) if isinstance(tools_map.get(name), dict) else {}
             if desired:
                 entry.pop("enabled", None)
             else:
@@ -1174,7 +1172,8 @@ def probe_failure_class(exc: BaseException) -> str:
 
     if tagged := tagged_failure_class(exc):
         return tagged
-    from tools.mcp.errors import InvalidMcpUrlError, _is_auth_error, _iter_exception_nodes, _unwrap_exception_group
+    from tools.mcp.call_failures import _unwrap_exception_group
+    from tools.mcp.errors import InvalidMcpUrlError, _is_auth_error, _iter_exception_nodes
     from tools.mcp.errors import NodeAbiMismatchError
     try:
         root = _unwrap_exception_group(exc)
@@ -1191,7 +1190,8 @@ def probe_failure_class(exc: BaseException) -> str:
 
 def _probe_failure_next_step(name: str, exc: BaseException) -> str:
     """The one command that fixes the common probe failures (sign-in, missing command, everything else)."""
-    from tools.mcp.errors import _format_connect_error, _is_auth_error, _unwrap_exception_group
+    from tools.mcp.call_failures import _unwrap_exception_group
+    from tools.mcp.errors import _format_connect_error, _is_auth_error
     from tools.mcp.errors import NodeAbiMismatchError
     root = _unwrap_exception_group(exc)
     if _is_auth_error(root) or getattr(getattr(root, "response", None), "status_code", None) in (401, 403):

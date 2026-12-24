@@ -1,7 +1,7 @@
 """Journey: queued followers -> automatic compression -> gateway restart before drain.
 
 One ordinary daemon (real authority, real SQLite, in-process agent loop, loopback model). A turn's
-own overflow-driven compression rotates the transcript while three followers wait behind it; the owner is
+own preflight compression rotates the transcript while three followers wait behind it; the owner is
 stopped before the followers run. After a fresh daemon starts: every admission keeps its identity,
 the followers (one sender, one setting) reach the model once, together, as ONE ordered follow-up
 message on the compressed transcript (one execution, each receipt settled on its own row), the turn
@@ -40,14 +40,7 @@ class CompactingModel(BaseHTTPRequestHandler):
         text = next((m.get('content', '') for m in reversed(messages) if m['role'] == 'user'), '')
         if messages:
             self.server.requests.append({'model': body.get('model'), 'text': str(text), 'wire': wire})
-        # Overflow must fire on the SAME turn every run: a byte threshold drifts whenever
-        # the system prompt grows, which moved the crossing one turn earlier and let raw
-        # PRESSURE_1 ride the protected tail into the child (the CI flake). Count the
-        # PRESSURE_ occurrences instead: 7 user turns + 6 ACKs = 13 exactly at P6's request.
-        # 7 turns also keep the compressible middle far wider than the lean tail floor
-        # (LEAN_TAIL_FLOOR_TOKENS=10k): at 5 turns the middle straddled PRESSURE_1's user
-        # row, so token-estimate drift decided whether P1 was summarized or rode the tail.
-        if body.get('model') == 'original' and wire.count('PRESSURE_') >= 13:
+        if body.get('model') == 'original' and len(wire) > 50000:
             payload = json.dumps({'error': {'message': "This model's maximum context length is 64000 tokens. "
                                                        'However, your messages resulted in 70000 tokens.',
                                             'type': 'invalid_request_error', 'code': 'context_length_exceeded'}}).encode()
@@ -98,12 +91,8 @@ def test_followers_survive_compression_and_restart_in_order_exactly_once(tmp_pat
         'model': {'provider': 'custom', 'default': 'original', 'base_url': url, 'context_length': 64000},
         'auxiliary': {'title_generation': {'enabled': False},
                       'compression': {'provider': 'custom', 'model': 'summary', 'base_url': url}},
-        # Disable token-threshold preflight (12000 was racing the mock: the crossing sat on a
-        # turn boundary, so system-prompt/timestamp drift moved compression one turn earlier and
-        # raw PRESSURE_1 rode the protected tail into the child). The mock's 400 drives the one
-        # compression this scenario wants, at the same turn in every environment.
-        'compression': {'protect_first_n': 1, 'protect_last_n': 2, 'threshold_tokens': 60000,
-                        'threshold': 0.9, 'in_place': False},
+        'compression': {'protect_first_n': 1, 'protect_last_n': 2, 'threshold_tokens': 12000,
+                        'threshold': 0.5, 'in_place': False},
         'platform_toolsets': {'cli': []}}))
     (home / 'models_dev_cache.json').write_text(json.dumps({'custom': {'id': 'custom', 'models': {
         name: {'id': name, 'name': name, 'limit': {'context': 64000 if name == 'original' else 1000000,
@@ -220,10 +209,7 @@ def test_followers_survive_compression_and_restart_in_order_exactly_once(tmp_pat
         wire = next(r['wire'] for r in peer.requests if r['text'] == BATCH)
         # protect_first_n keeps PRESSURE_0 verbatim; the compacted middle is only inside the summary.
         turns = [str(m.get('content', '')) for m in json.loads(wire)]
-        _log = (home / 'restart.log').read_text(errors='replace')
-        _diag = '\n'.join(line for line in _log.splitlines()
-                          if 'compress' in line or 'adopt' in line or 'orphan' in line or 'reopen' in line)
-        assert 'SUMMARY_RETAINED_FACTS' in wire and not any(t.startswith('PRESSURE_1 ') for t in turns), _diag[-3000:]
+        assert 'SUMMARY_RETAINED_FACTS' in wire and not any(t.startswith('PRESSURE_1 ') for t in turns), turns
         settled = admissions()
         assert {r['target_session_id'] for r in settled} == {sid}
         # Each follower keeps its own receipt row (checked above: a retry returns the same admission),

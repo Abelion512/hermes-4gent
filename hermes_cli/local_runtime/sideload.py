@@ -49,7 +49,6 @@ _COMPANION_TOKEN_RE = re.compile(r"(?:^|[-_.])(?:mmproj|mtp)(?=[-_.]|$)", re.IGN
 # Which of several projectors to take: full precision first, it is what llama.cpp's own recipes load.
 _PRECISION_RANK = ("f16", "bf16", "f32", "q8")
 
-
 # A sideload source is a path the dashboard was TOLD about, not one it chose: it is read on the
 # request's word, so it stays inside the user's own directories. An external drive or a shared
 # models volume is opted into with ``local_models.sideload_roots`` in config.yaml (one absolute
@@ -63,7 +62,13 @@ def _configured_source_roots() -> list[Path]:
         from hermes_cli.config import cfg_get, read_raw_config_readonly
 
         configured = cfg_get(read_raw_config_readonly(), *SIDELOAD_SOURCE_ROOTS_CONFIG, default=[])
-    except (OSError, RuntimeError, ValueError):  # a config read never decides whether a request is served
+    except Exception:  # a config read never decides whether a request is served
+        # Deliberately broad: a malformed config.yaml raises the YAML library's own error class,
+        # which is not a ValueError, and no configuration problem may turn a sideload request into
+        # a 500 - the configured roots simply read as none. The traceback goes to the log, because
+        # a swallowed config error is the one thing nobody would otherwise see.
+        logger.warning("local_models.sideload_roots ignored: the config could not be read",
+                       exc_info=True)
         return []
     if not isinstance(configured, list):
         return []
@@ -71,7 +76,12 @@ def _configured_source_roots() -> list[Path]:
     for raw in configured:
         if not isinstance(raw, str) or not raw.strip():
             continue
-        root = Path(raw.strip()).expanduser()
+        try:
+            root = Path(raw.strip()).expanduser()
+        except (RuntimeError, OSError):
+            # ``~`` with no HOME/USERPROFILE to expand it against names no root this host can
+            # place; the entry is skipped, exactly as a root that will not resolve is.
+            continue
         if root.is_absolute():
             roots.append(root)
     return roots
@@ -82,20 +92,29 @@ def sideload_source_roots() -> list[Path]:
     configured extra roots."""
     from hermes_cli.local_runtime.bootstrap import assets_dir, models_dir
 
-    return [Path.home().expanduser(), models_dir(), assets_dir(), *_configured_source_roots()]
+    roots: list[Path] = []
+    for factory in (lambda: Path.home().expanduser(), models_dir, assets_dir):
+        # A host with no HOME/USERPROFILE raises RuntimeError from every one of these; the roots it
+        # can still name are the ones a request may use, and an empty list refuses everything rather
+        # than answering 500.
+        try:
+            roots.append(factory())
+        except (RuntimeError, OSError):
+            continue
+    return [*roots, *_configured_source_roots()]
 
 
 def resolved_source_roots() -> list[Path]:
     """The roots with their symlinks resolved, skipping any that cannot be resolved.
 
-    A root that will not resolve — an unmounted volume, a symlink loop — cannot hold the file, and
+    A root that will not resolve (an unmounted volume, a symlink loop) cannot hold the file, and
     letting it raise would answer the request with a 500 where a path outside the roots deserves the
     same 422 as any other."""
     roots = []
     for root in sideload_source_roots():
         try:
             roots.append(root.resolve())
-        except (OSError, RuntimeError):
+        except (OSError, RuntimeError, ValueError):
             continue
     return roots
 
@@ -104,17 +123,22 @@ def resolve_sideload_source(raw: str) -> Path:
     """The resolved path of the model file a sideload request named.
 
     ``raw`` arrives from an HTTP request, so it is settled before anything opens it: absolute,
-    existing, a ``.gguf`` file and — after symlinks resolve — inside :func:`sideload_source_roots`.
+    existing, a ``.gguf`` file and, after symlinks resolve, inside :func:`sideload_source_roots`.
     Every refusal raises ``ValueError`` carrying the sentence the caller shows the user."""
     text = (raw or "").strip()
     if not text or "\x00" in text:
         raise ValueError("Pick a .gguf model file")
-    candidate = Path(text).expanduser()
+    try:
+        candidate = Path(text).expanduser()
+    except RuntimeError:
+        # ``~`` with no HOME/USERPROFILE to expand it against: the request named a path this host
+        # cannot place, which is the same refusal as any other path that is not absolute.
+        raise ValueError("Pick a .gguf model file by absolute path") from None
     if not candidate.is_absolute():
         raise ValueError("Pick a .gguf model file by absolute path")
     try:
         resolved = candidate.resolve(strict=True)
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError, ValueError):
         raise ValueError("Pick a .gguf model file that exists") from None
     if not resolved.is_file() or resolved.suffix.lower() != ".gguf":
         raise ValueError("Pick a .gguf model file")

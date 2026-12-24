@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "id": "count-lines",
+  "tasks": [
+    {
+      "id": "train-a",
+      "prompt": "Count the lines in notes.txt and reply with only the number.",
+      "fixtures": { "notes.txt": "alpha\nbeta\ngamma\n" },
+      "metric": "exact",
+      "expected": "3"
+    },
+    {
+      "id": "train-b",
+      "prompt": "Count the lines in notes.txt and reply with only the number.",
+      "fixtures": { "notes.txt": "one\ntwo\nthree\nfour\nfive\n" },
+      "metric": "exact",
+      "expected": "5"
+    },
+    {
+      "id": "heldout-a",
+      "prompt": "Count the lines in notes.txt and reply with only the number.",
+      "fixtures": { "notes.txt": "red\ngreen\nblue\nindigo\n" },
+      "metric": "exact",
+      "expected": "4"
+    },
+    {
+      "id": "heldout-b",
+      "prompt": "Count the lines in notes.txt and reply with only the number.",
+      "fixtures": { "notes.txt": "north\nsouth\neast\nwest\nup\ndown\nleft\nright\n" },
+      "metric": "exact",
+      "expected": "8"
+    }
+  ],
+  "train_ids": ["train-a", "train-b"],
+  "heldout_ids": ["heldout-a", "heldout-b"],
+  "budget": { "max_turns": 8, "max_tool_calls": 20, "max_seconds": 60 },
+  "variants": [
+    { "name": "baseline", "instruction": "" },
+    { "name": "brief", "instruction": "Reply with only the number, no other text." }
+  ],
+  "max_variants": 4
+}

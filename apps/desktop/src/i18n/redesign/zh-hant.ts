@@ -24,7 +24,6 @@ export const zhHantRedesign: RedesignOverlay = {
   boot: {
     steps: {
       connectingGateway: '正在連線機器',
-      waitingForGateway: attempt => `仍在等待機器…（第 ${attempt} 次嘗試）`,
       loadingSessions: '正在載入最近對話'
     },
     errors: {
@@ -224,9 +223,9 @@ export const zhHantRedesign: RedesignOverlay = {
       remoteTitle: '遠端機器',
       probing: '正在檢查此機器的驗證方式…',
       probeError: '暫時無法連線此機器。請檢查 URL；機器回應後將顯示驗證方式。',
-      authSignedInPassword: '此機器使用帳號和密碼。您已登入，工作階段會自動重新整理。', // NOSONAR  # UI copy mentioning passwords, not a credential
+      authSignedInPassword: '此機器使用帳號和密碼。您已登入，工作階段會自動重新整理。',
       authSignedInOauth: '此機器使用 OAuth。您已登入，工作階段會自動重新整理。',
-      authNeedsPassword: '此機器使用帳號和密碼。請登入以授權此桌面應用程式。', // NOSONAR  # UI copy mentioning passwords, not a credential
+      authNeedsPassword: '此機器使用帳號和密碼。請登入以授權此桌面應用程式。',
       authNeedsOauth: provider => `此機器使用 OAuth。請使用 ${provider} 登入以授權此桌面應用程式。`,
       plainTextConfirmTitle: '以純文字儲存存取 Token？',
       keychainEncryptionDesc:
@@ -856,6 +855,21 @@ export const zhHantRedesign: RedesignOverlay = {
       targetProfile: profile => `安裝到你的智慧體 ${profile}`
     },
     tool: {
+      cronRow: {
+        running: '正在設定例行任務',
+        leftOutUnnamed: '未選取例行任務',
+        done: {
+          create: name => `已設定「${name}」`,
+          remove: name => `已刪除「${name}」`
+        },
+        unnamed: {
+          create: '例行任務已設定',
+          update: '例行任務已更新',
+          remove: '例行任務已刪除',
+          pause: '例行任務已暫停',
+          resume: '例行任務已恢復'
+        }
+      },
       titles: {
         cronjob: {
           done: '已設定例行任務',

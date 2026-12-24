@@ -51,16 +51,8 @@ export interface Listing {
   images: string[]
   /** Canonical detail-page links; multiple portals mirror one property. */
   links: ListingLink[]
-  /** Why it earns the pick ("Fast charging") — the upside twin of `catches`. */
-  pros: string[]
   /** Stable key for React lists. */
   id: string
-  /**
-   * `product` opts into the compact card + detail popup (shopping, places).
-   * Absent or anything else stays the original property card, so existing
-   * rental/real-estate fences render exactly as before.
-   */
-  variant: 'listing' | 'product'
 }
 
 function text(value: unknown): string | undefined {
@@ -206,9 +198,7 @@ function normalizeListing(raw: unknown, index: number): Listing | null {
     links: linkList(source.links ?? source.url),
     note: text(source.note) ?? text(source.why),
     price: text(source.price),
-    pros: [...new Set(stringList(source.pros))],
-    size: text(source.size) ?? text(source.sqft),
-    variant: text(source.kind)?.toLowerCase() === 'product' ? 'product' : 'listing'
+    size: text(source.size) ?? text(source.sqft)
   }
 }
 
@@ -218,7 +208,7 @@ function normalizeListing(raw: unknown, index: number): Listing | null {
  * empty array on anything unparseable so the caller can fall back to the
  * plain code block.
  */
-function listingEntries(code: string): unknown[] {
+export function parseListings(code: string): Listing[] {
   let data: unknown
 
   try {
@@ -227,21 +217,12 @@ function listingEntries(code: string): unknown[] {
     return []
   }
 
-  return Array.isArray(data)
+  const entries = Array.isArray(data)
     ? data
     : typeof data === 'object' && data !== null && Array.isArray((data as { listings?: unknown }).listings)
       ? (data as { listings: unknown[] }).listings
       : [data]
-}
 
-/**
- * The renderable cards plus the fence's total entry count, from ONE parse.
- * `total` counts every entry in the fence (including ones past the display cap
- * or dropped for having no address), so a card can say "23 / 25" instead of
- * silently reading as if the agent found fewer.
- */
-export function parseListingSet(code: string): { listings: Listing[]; total: number } {
-  const entries = listingEntries(code)
   const listings: Listing[] = []
 
   for (const [index, entry] of entries.slice(0, MAX_LISTINGS).entries()) {
@@ -252,16 +233,7 @@ export function parseListingSet(code: string): { listings: Listing[]; total: num
     }
   }
 
-  return { listings, total: entries.length }
-}
-
-export function parseListings(code: string): Listing[] {
-  return parseListingSet(code).listings
-}
-
-/** A fence renders as the compact product row only when every card opts in. */
-export function isProductSet(listings: Listing[]): boolean {
-  return listings.length > 0 && listings.every(listing => listing.variant === 'product')
+  return listings
 }
 
 /** The metadata line under the address: "3 bd · 2.5 ba · 2,136 sqft". */

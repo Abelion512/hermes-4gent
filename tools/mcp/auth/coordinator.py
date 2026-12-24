@@ -22,7 +22,7 @@ import anyio
 
 from tools.mcp.auth import flows as _auth_flows
 from tools.mcp.auth import storage as _auth_storage
-from tools.mcp.auth.flows import OAuthNonInteractiveError, _is_interactive, force_interactive_oauth, release_refresh_fence
+from tools.mcp.auth.flows import OAuthNonInteractiveError, _is_interactive, force_interactive_oauth
 from tools.mcp.auth.storage import HermesTokenStorage, _get_token_dir, _model_json, _safe_filename, _write_json, remove_oauth_tokens
 from tools.mcp.models import _sanitize_error
 
@@ -661,6 +661,7 @@ class HermesMCPOAuthProvider(_SDKOAuthClientProvider):
         grants = getattr(info, "grant_types", None) or []
         if (getattr(self, "_hermes_oauth_flow", "browser") == "device"
                 or ("urn:ietf:params:oauth:grant-type:device_code" in grants and "authorization_code" not in grants)):
+            from tools.mcp.auth.flows import OAuthNonInteractiveError
             raise OAuthNonInteractiveError(
                 "MCP device authorization requires `hermes mcp login <server> --flow device`; "
                 "background reconnects cannot start a device login")
@@ -961,6 +962,8 @@ class HermesMCPOAuthProvider(_SDKOAuthClientProvider):
 
     async def _hermes_release_refresh_fence(self) -> None:
         """Release the fence if held. Idempotent and never raises."""
+        from tools.mcp.auth.flows import release_refresh_fence
+
         fd, self._hermes_fence = self._hermes_fence, None
         if fd is not None:
             release_refresh_fence(fd)

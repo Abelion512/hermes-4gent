@@ -6,7 +6,7 @@ import { defineConfig } from '@playwright/test'
 /**
  * The core Desktop suite: a small, deterministic, REQUIRED lane.
  *
- * Deliberately different from ../../playwright.config.ts:
+ * Deliberate choices:
  *  - retries: 0 — a required job that retries hides exactly the flake it
  *    should expose (the old lane retried and still went red for weeks).
  *  - no visual baselines / always-on screenshots; artifacts only on failure.
@@ -36,10 +36,6 @@ export default defineConfig({
   outputDir: '../../test-results/core',
   use: {
     screenshot: 'only-on-failure',
-    trace: 'retain-on-failure',
-    // Precise heap readings: without this flag Chromium reports usedJSHeapSize in
-    // coarse buckets, so a memory measurement of the chat layer reads the same
-    // number every time and proves nothing.
-    launchOptions: { args: ['--enable-precise-memory-info'] }
+    trace: 'retain-on-failure'
   }
 })

@@ -568,7 +568,7 @@ function dayKeys(): string[] {
     // Unavailable storage cannot contribute a stored day.
   }
 
-  return days.sort((a, b) => a.localeCompare(b, 'en'))
+  return days.sort()
 }
 
 /** Per-profile metadata: today's dedupe sets and the install-wide onboarding latch. */
@@ -1173,7 +1173,7 @@ export function noteBackendDrop(reason: 'timeout' | null, now = Date.now()): voi
       pendingDrop = null
 
       if (settled) {
-        void recordFriction('backend_disconnect', settled.detail)
+        recordFriction('backend_disconnect', settled.detail)
       }
     }, DROP_SETTLE_MS)
   }

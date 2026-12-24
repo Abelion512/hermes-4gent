@@ -39,7 +39,6 @@ class _AsyncCM:
         return False
 
 
-
 @pytest.fixture(autouse=True)
 def _pm_node(monkeypatch):
     """Stand-in for PM's Node/npm; the user's PATH copy is never picked up."""
@@ -145,8 +144,6 @@ def _fresh_node_modules(bridge_dir: Path) -> None:
     (nm / ".hermes-pkg-hash").write_text(
         _file_content_hash(bridge_dir / "package.json")
     )
-
-
 
 
 class TestStaleBridgeHandshake:
@@ -440,26 +437,6 @@ class TestConfigFingerprintAdoption:
             return await adapter._reuse_running_bridge(bridge_path)
 
     @pytest.mark.asyncio
-    async def test_adopts_bridge_when_fingerprint_matches(self, tmp_path, monkeypatch, capsys):
-        for key in ("WHATSAPP_DM_POLICY", "WHATSAPP_ALLOWED_USERS", "WHATSAPP_MODE", "WHATSAPP_REPLY_PREFIX"):
-            monkeypatch.delenv(key, raising=False)
-        from plugins.platforms.whatsapp.adapter import _bridge_source_hash
-
-        bridge_dir = _setup_bridge_dir(tmp_path)
-        adapter = _make_adapter(
-            bridge_script=str(bridge_dir / "bridge.js"),
-            session_path=tmp_path / "session",
-        )
-        self._record_fingerprint(adapter, adapter._bridge_env())
-
-        with patch("aiohttp.ClientSession", _mock_health(
-            {"status": "connected", "scriptHash": _bridge_source_hash(bridge_dir / "bridge.js"),
-             "sendReadReceipts": False, "uptime": 230000.5})):
-            assert await self._reuse(adapter, bridge_dir / "bridge.js") is True
-
-        assert "uptime: 2d 15h" in capsys.readouterr().out
-
-    @pytest.mark.asyncio
     async def test_restarts_bridge_when_allowlist_changed(self, tmp_path, monkeypatch, capsys):
         for key in ("WHATSAPP_DM_POLICY", "WHATSAPP_ALLOWED_USERS", "WHATSAPP_MODE", "WHATSAPP_REPLY_PREFIX"):
             monkeypatch.delenv(key, raising=False)
@@ -597,8 +574,7 @@ class TestConfigFingerprintAdoption:
         "WHATSAPP_MODE", "WHATSAPP_DM_POLICY", "WHATSAPP_GROUP_POLICY", "WHATSAPP_ALLOWED_USERS",
         "WHATSAPP_GROUP_ALLOWED_USERS", "WHATSAPP_REPLY_PREFIX", "WHATSAPP_SEND_READ_RECEIPTS", "WHATSAPP_DEBUG",
         "WHATSAPP_FORWARD_OWNER_MESSAGES", "WHATSAPP_MAX_MESSAGE_LENGTH", "WHATSAPP_CHUNK_DELAY_MS",
-        "WHATSAPP_SEND_TIMEOUT_MS", "WHATSAPP_SMB_ANDROID_IDENTITY",
-        "HERMES_IMAGE_CACHE_DIR", "HERMES_AUDIO_CACHE_DIR", "HERMES_DOCUMENT_CACHE_DIR",
+        "WHATSAPP_SEND_TIMEOUT_MS", "HERMES_IMAGE_CACHE_DIR", "HERMES_AUDIO_CACHE_DIR", "HERMES_DOCUMENT_CACHE_DIR",
     ])
     def test_every_key_bridge_js_reads_at_startup_is_fingerprinted(self, key):
         from plugins.platforms.whatsapp.adapter import _bridge_config_fingerprint

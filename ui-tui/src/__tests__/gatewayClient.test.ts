@@ -16,12 +16,10 @@ const { FakeWebSocket } = vi.hoisted(() => {
     readyState = FakeWebSocket.CONNECTING
     sent: string[] = []
     readonly url: string
-    readonly protocols: string | string[] | undefined
     private listeners = new Map<string, ListenerEntry[]>()
 
-    constructor(url: string, protocols?: string | string[]) {
+    constructor(url: string) {
       this.url = url
-      this.protocols = protocols
       FakeWebSocket.instances.push(this)
     }
 
@@ -117,12 +115,10 @@ describe('GatewayClient websocket attach mode', () => {
   const originalWebSocket = globalThis.WebSocket
   let originalGatewayUrl: string | undefined
   let originalSidecarUrl: string | undefined
-  let originalGatewayAuth: string | undefined
 
   beforeEach(() => {
     originalGatewayUrl = process.env.HERMES_TUI_GATEWAY_URL
     originalSidecarUrl = process.env.HERMES_TUI_SIDECAR_URL
-    originalGatewayAuth = process.env.HERMES_TUI_GATEWAY_AUTH
     FakeWebSocket.reset()
     ;(globalThis as { WebSocket?: unknown }).WebSocket = FakeWebSocket as unknown as typeof WebSocket
   })
@@ -138,12 +134,6 @@ describe('GatewayClient websocket attach mode', () => {
       delete process.env.HERMES_TUI_SIDECAR_URL
     } else {
       process.env.HERMES_TUI_SIDECAR_URL = originalSidecarUrl
-    }
-
-    if (originalGatewayAuth === undefined) {
-      delete process.env.HERMES_TUI_GATEWAY_AUTH
-    } else {
-      process.env.HERMES_TUI_GATEWAY_AUTH = originalGatewayAuth
     }
 
     FakeWebSocket.reset()
@@ -573,41 +563,6 @@ describe('GatewayClient websocket attach mode', () => {
     socket.message(JSON.stringify({ jsonrpc: '2.0', id: create.id, result: { session_id: 'fresh', info: {} } }))
     await expect(created).resolves.toMatchObject({ session_id: 'fresh' })
     gw.kill()
-  })
-
-  it('offers the dashboard credential as a subprotocol on both dials, never in a URL', () => {
-    process.env.HERMES_TUI_GATEWAY_URL = 'ws://gateway.test/api/ws'
-    process.env.HERMES_TUI_SIDECAR_URL = 'ws://gateway.test/api/pub?channel=c1'
-    process.env.HERMES_TUI_GATEWAY_AUTH = 'internal-credential-xyz'
-    const gw = new GatewayClient()
-
-    try {
-      gw.start()
-      gw.drain()
-      const socket = FakeWebSocket.instances[0]!
-
-      expect(socket.url).toBe('ws://gateway.test/api/ws')
-      expect(socket.protocols).toEqual(['hermes-gateway-v1', 'hermes-gateway-internal.internal-credential-xyz'])
-
-      socket.open()
-
-      const sidecar = FakeWebSocket.instances.at(-1)!
-      expect(sidecar.url).toBe('ws://gateway.test/api/pub?channel=c1')
-      expect(sidecar.protocols).toEqual(['hermes-gateway-v1', 'hermes-gateway-internal.internal-credential-xyz'])
-    } finally { gw.kill() }
-  })
-
-  it('offers no subprotocol when the dashboard handed over no credential', () => {
-    process.env.HERMES_TUI_GATEWAY_URL = 'ws://gateway.test/api/ws'
-    delete process.env.HERMES_TUI_GATEWAY_AUTH
-    const gw = new GatewayClient()
-
-    try {
-      gw.start()
-      gw.drain()
-
-      expect(FakeWebSocket.instances[0]!.protocols).toBeUndefined()
-    } finally { gw.kill() }
   })
 
   it('waits for websocket open and resolves RPC requests', async () => {

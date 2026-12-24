@@ -189,21 +189,6 @@ def grab_jpeg(env: Any, published: dict[str, str], max_size: tuple[int, int], qu
     return proc.stdout
 
 
-def read_clipboard(env: Any, child_env: dict[str, str], argv: list[str], timeout: float):
-    """The sandbox screen's X CLIPBOARD (bots.desktop.clipboard), read INSIDE the sandbox where the X
-    socket lives. None when xclip is missing there or the exec fails; the caller reports that as unavailable."""
-    # clipboard imports this module back for its sandbox branch, so the import stays here.
-    from bots.desktop.clipboard import _from_bytes  # health: allow PLC0415 -- cycle with clipboard
-    try:
-        proc = streams.run_in(env, argv, child_env=child_env, user=_user_for(env), timeout=timeout)
-    except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
-        logger.debug("sandbox clipboard read failed: %s", type(exc).__name__)
-        return None
-    if proc.returncode in (126, 127):  # xclip not in the image
-        return None
-    return _from_bytes(proc.stdout if proc.returncode == 0 else b"")
-
-
 def _user_for(env: Any) -> Optional[str]:
     """DESKTOP_USER when the sandbox has it, else None (exec default). Cached on the env object."""
     cached = getattr(env, "_bd_desktop_user", "unset")

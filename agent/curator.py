@@ -21,6 +21,8 @@ from datetime import datetime, timedelta, timezone, UTC
 from pathlib import Path
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Set
 
+from difflib import SequenceMatcher
+
 from hermes_constants import get_hermes_home
 from agent.skill_utils import get_disabled_skill_names
 from tools import skill_usage
@@ -56,6 +58,7 @@ def load_state() -> dict[str, Any]:
     base: dict[str, Any] = {
         "last_run_at": None, "last_run_duration_seconds": None, "last_run_summary": None,
         "last_run_summary_shown_at": None, "last_report_path": None, "paused": False, "run_count": 0,
+        "last_held_out_ok": None,
     }
     path = _state_file()
     try:
@@ -737,6 +740,7 @@ def _write_run_report(
     tc_counts: dict[str, int] = dict(Counter(tc.get("name", "unknown") for tc in tool_calls))
     cron_rewrites = _rewrite_cron_refs(diff.consolidated, diff.pruned)
     jobs_updated = int(cron_rewrites.get("jobs_updated", 0))
+    duplicates = _safe_duplicates()
     payload = {
         "started_at": started_at.isoformat(), "duration_seconds": round(elapsed_seconds, 2),
         "model": llm_meta.get("model", ""), "provider": llm_meta.get("provider", ""), "auto_transitions": auto_counts,
@@ -750,6 +754,7 @@ def _write_run_report(
         "pruned_names": [p["name"] for p in diff.pruned], "added": diff.added, "state_transitions": transitions, "cron_rewrites": cron_rewrites,
         "llm_final": llm_meta.get("final", ""), "llm_summary": llm_meta.get("summary", ""),
         "llm_error": llm_meta.get("error"), "tool_calls": llm_meta.get("tool_calls", []),
+        "possible_duplicates": duplicates,
     }
     _write_file(run_dir / "run.json", "run.json", payload)
     _write_file(run_dir / "REPORT.md", "REPORT.md", lambda: _render_report_markdown(payload))
@@ -785,6 +790,11 @@ def _cron_rewrite_lines(entry: dict[str, Any]) -> list[str]:
 
 
 # REPORT.md list sections, in order: (payload key, heading, intro, per-entry renderer, cap, overflow hint).
+def _duplicate_lines(entry: dict[str, Any]) -> list[str]:
+    return [f"- `{entry.get('skill_a')}` ↔ `{entry.get('skill_b')}` "
+            f"— similarity {entry.get('similarity')}  ·  headings {entry.get('heading_overlap')}  "
+            f"({entry.get('reason')}); {entry.get('action', 'none — review only')}"]
+
 # Consolidated entries are archived (recoverable by design) but live on inside the umbrella.
 _REPORT_SECTIONS = (
     ("consolidated", "Consolidated into umbrella skills",
@@ -801,6 +811,11 @@ _REPORT_SECTIONS = (
     ("cron_rewrites", "Cron job skill references rewritten",
      "_Cron jobs that referenced a consolidated or pruned skill were updated in-place so they keep loading the right instructions "
      "on their next run. See `cron_rewrites.json` for the full record._\n", _cron_rewrite_lines, 25, "see `cron_rewrites.json`"),
+    ("possible_duplicates", "Possible duplicates (review only)",
+     "_Pairs of agent-created skills whose SKILL.md bodies or heading outlines are near-identical. "
+     "**No action was taken** — this is a recommendation for a human, not a deletion or consolidation. "
+     "Confirm by reading both skills before merging anything; a shared topic is not a duplicate._\n",
+     _duplicate_lines, 15, "see `run.json`"),
 )
 
 
@@ -842,6 +857,98 @@ def _render_report_markdown(p: dict[str, Any]) -> str:
               "- All archives live under `~/.hermes/skills/.archive/` and are recoverable by `mv`",
               "- See `run.json` in this directory for the full machine-readable record.", ""]
     return "\n".join(lines)
+
+
+# --- Read-only duplicate detection -------------------------------------------
+# A near-identical SKILL.md pair is a *signal for a human*, not a finding the
+# curator acts on: this module never calls skill_manage, never writes the skill
+# tree and never archives. It reports into the run payload and REPORT.md only.
+
+_FRONTMATTER_RE = re.compile(r"\A---[ \t]*\r?\n.*?\r?\n---[ \t]*\r?\n?", re.DOTALL)
+_HEADING_RE = re.compile(r"^[ \t]*#{1,6}[ \t]*.*$", re.MULTILINE)
+_HEADING_OVERLAP_RATIO = 0.5
+_MAX_PAIRS = 25
+
+
+def _normalise_skill_text(md: str) -> tuple[str, list[str]]:
+    """(body, headings) for comparison: YAML frontmatter and heading lines are
+    dropped from the body, everything is casefolded and whitespace-collapsed.
+    Headings are compared separately so a shared skeleton with different prose
+    still surfaces as 'overlapping headings'."""
+    body = _FRONTMATTER_RE.sub("", md or "")
+    headings = [re.sub(r"\s+", " ", h).strip().casefold() for h in _HEADING_RE.findall(body)]
+    body = _HEADING_RE.sub("", body)
+    return re.sub(r"\s+", " ", body).casefold().strip(), headings
+
+
+def _heading_overlap(a: list[str], b: list[str]) -> float:
+    """Jaccard over normalised heading lines (0.0 when either side has none)."""
+    if not a or not b:
+        return 0.0
+    sa, sb = set(a), set(b)
+    return len(sa & sb) / len(sa | sb)
+
+
+def _read_skill_md(name: str) -> str:
+    """SKILL.md text for a curator-managed skill, or "" when it is not on disk."""
+    skill_dir = skill_usage._find_skill_dir(name)
+    if skill_dir is None:
+        return ""
+    try:
+        return (skill_dir / "SKILL.md").read_text(encoding="utf-8-sig")
+    except OSError:
+        return ""
+
+
+def _safe_duplicates(min_ratio: float = 0.82) -> list[dict[str, Any]]:
+    """find_possible_duplicates() with failures contained: a broken skill tree must
+    not abort a curator run whose report is still worth writing."""
+    try:
+        return find_possible_duplicates(min_ratio)
+    except Exception as e:  # health: allow BLE001 -- read-only scan boundary: any failure must not abort the curator report; logged and treated as no duplicates
+        logger.debug("Curator duplicate scan failed: %s", e)
+        return []
+
+
+def find_possible_duplicates(min_ratio: float = 0.82, *, limit: int = _MAX_PAIRS) -> list[dict[str, Any]]:
+    """Pairwise similarity over curator-managed (agent-created) skill bodies. Read-only.
+
+    Compares normalised SKILL.md text with difflib.SequenceMatcher (no new
+    dependency, no embeddings) and flags pairs at or above *min_ratio*, plus
+    pairs whose heading outlines overlap heavily even when the bodies differ.
+    Returns best-first pairs capped at *limit*, each with an explicit
+    ``"action": "none — review only"``. A shared topic is not a duplicate:
+    this is a prompt for a human, and the cutoff is reported as a possibility.
+    """
+    texts: dict[str, tuple[str, list[str]]] = {}
+    for row in _safe_curated_report():
+        if row.get("provenance", "agent") != "agent":
+            continue
+        name = row.get("name") or ""
+        body, headings = _normalise_skill_text(_read_skill_md(name))
+        if body:
+            texts[name] = (body, headings)
+
+    pairs: list[dict[str, Any]] = []
+    names = sorted(texts)
+    for i, a in enumerate(names):
+        body_a, head_a = texts[a]
+        for b in names[i + 1:]:
+            body_b, head_b = texts[b]
+            ratio = SequenceMatcher(None, body_a, body_b).ratio()
+            overlap = _heading_overlap(head_a, head_b)
+            if ratio < min_ratio and overlap < _HEADING_OVERLAP_RATIO:
+                continue
+            pairs.append({
+                "skill_a": a,
+                "skill_b": b,
+                "similarity": round(ratio, 3),
+                "heading_overlap": round(overlap, 3),
+                "reason": "similar body" if ratio >= min_ratio else "overlapping headings",
+                "action": "none — review only",
+            })
+    pairs.sort(key=lambda p: (-p["similarity"], -p["heading_overlap"], p["skill_a"], p["skill_b"]))
+    return pairs[:limit]
 
 
 # --- Orchestrator — spawn a forked AIAgent for the LLM review pass ---
@@ -895,6 +1002,21 @@ def _safe_curated_report() -> list[dict[str, Any]]:
     return []
 
 
+def _held_out_verified() -> bool:
+    """Whether the LLM consolidation fork may run.
+
+    Default (no ``curator.require_held_out``) is True, so behavior is unchanged. When opt-in,
+    the fork is refused until a held-out run recorded ``last_held_out_ok`` in ``.curator_state``.
+    A missing key means "not verified", never "verified": an operator or eval harness writes
+    that key after the held-out set passes. Nothing in the repo writes it yet, so enabling the
+    gate before a dataset exists disables the LLM fork rather than curating on unmeasured
+    mutations.
+    """
+    if not _load_config().get("require_held_out"):
+        return True
+    return bool(load_state().get("last_held_out_ok"))
+
+
 def _consolidation_pass(prefix: str, auto_summary: str, dry_run: bool, before_names: set[str]) -> tuple:
     """The LLM half of a run: fork (unless no candidates), then append the rename map (`old-name → umbrella`) so users
     needn't dig into REPORT.md. Returns ``(final_summary, llm_meta)``; never raises."""
@@ -911,8 +1033,14 @@ def _consolidation_pass(prefix: str, auto_summary: str, dry_run: bool, before_na
             prompt = f"{CURATOR_REVIEW_PROMPT.replace('{desc_limit}', str(get_skill_desc_limit()))}\n\n{candidate_list}"
             if dry_run:
                 prompt = f"{CURATOR_DRY_RUN_BANNER}\n\n{prompt}"
-            llm_meta = _run_llm_review(prompt)
-            final_summary = f"{prefix}{auto_summary}; llm: {llm_meta.get('summary', 'no change')}"
+            if not _held_out_verified():
+                # Opt-in gate: no held-out evidence, so no unmeasured mutation. The summary
+                # is recorded in .curator_state and REPORT.md exactly like a fork that ran.
+                llm_meta = _llm_meta("skipped (held-out not verified)")
+                final_summary = f"{prefix}{auto_summary}; llm: skipped (held-out not verified)"
+            else:
+                llm_meta = _run_llm_review(prompt)
+                final_summary = f"{prefix}{auto_summary}; llm: {llm_meta.get('summary', 'no change')}"
     except Exception as e:
         logger.debug("Curator LLM pass failed: %s", e, exc_info=True)
         final_summary = f"{prefix}{auto_summary}; llm: error ({e})"

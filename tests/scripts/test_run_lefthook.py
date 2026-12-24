@@ -177,6 +177,30 @@ def test_hook_job_requires_explicit_roots_before_sync(checkout: Path, just_on_pa
     assert setup_calls.read_text(encoding="utf-8").splitlines() == ["sync"]
 
 
+def test_hook_message_names_ci_and_the_no_verify_escape_hatch(checkout: Path):
+    """The activation error must say CI covers the checks and that --no-verify skips them."""
+    runner = checkout / "scripts" / "run-in-hermes-env"
+    for script in (runner.name, "_activation.sh"):
+        shutil.copy2(REPO_ROOT / "scripts" / script, checkout / "scripts" / script)
+    if shutil.which("just", path="/usr/bin:/bin"):
+        pytest.skip("a system just would take the activated-shell branch")
+    (checkout.parent / "bin" / "just").unlink()
+    home = checkout.parent / "home"
+    home.mkdir()
+    env = {**os.environ, "HOME": posix(home), "PATH": f"{posix(checkout.parent / 'bin')}:/usr/bin:/bin"}
+    for name in ("HERMES_HOME", "HERMES_RUNTIME_DIR", "__HERMES_ACTIVATED"):
+        env.pop(name, None)
+
+    run = subprocess.run(["sh", str(checkout / "scripts" / "hook-just"), "ruff", "a.py"], cwd=checkout,
+                        env=env, capture_output=True, text=True, timeout=60, check=False)
+
+    assert run.returncode != 0
+    assert "source ./activate" in run.stderr
+    assert "CI" in run.stderr
+    assert "--no-verify" in run.stderr
+    assert "skips the guards" in run.stderr
+
+
 def _pinned_lefthook() -> Path | None:
     """The pnpm-installed lefthook of this checkout or its clone's main checkout."""
     common = subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=REPO_ROOT,

@@ -31,15 +31,13 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { HashRouter } from 'react-router'
 
-import { RootTooltipProvider } from '@/components/ui/tooltip'
-
 import App from './app'
 import { scheduleTerminalWorkspacePreload } from './app/right-sidebar/terminal/persistent'
 import { startTerminalFontPrewarm } from './app/right-sidebar/terminal/terminal-font'
 import { installTitlebarBandProperty } from './app/shell/use-touch-titlebar'
 import { RootErrorBoundary } from './components/error-boundary'
 import { HapticsProvider } from './components/haptics-provider'
-import { recordBundledDecisions } from './contrib/plugins-store'
+import { RootTooltipProvider } from './components/ui/tooltip'
 import { ProfileI18nProvider as I18nProvider } from './i18n/profile-provider'
 import { installClipboardShim } from './lib/clipboard'
 import { listenForCloudSignIn } from './lib/cloud-signin'
@@ -50,6 +48,7 @@ import { installRendererAnimationPauseState } from './lib/renderer-loop-pause'
 import { installSelectionCopyColorGuard } from './lib/selection-copy-colors'
 import { isTransparentWindow } from './lib/transparent-windows'
 import { startUiPreferencesSync } from './lib/ui-preferences/sync'
+import { installBrowserTabIcon } from './store/browser-tab-icon'
 import { installBrowserTabTitle } from './store/browser-tab-title'
 import { showCrashRecoveryNotices } from './store/crash-recovery-notice'
 import { installShellAttribute } from './store/shell-variant'
@@ -70,15 +69,11 @@ installImeEscapeGuard()
 // theme's computed colors inlined; without this guard a dark-theme selection
 // pastes as near-white text into light-background targets.
 installSelectionCopyColorGuard()
-// Browser host only: the tab carries session status while the user is away.
+// Browser host only: the tab carries session status while the user is away, and the agent's avatar.
 installBrowserTabTitle()
+installBrowserTabIcon()
 // One preferences store per machine, shared by native Desktop and its Webapp (#145213).
-startUiPreferencesSync(window.hermesDesktop?.uiPreferences, {
-  // Discovery created/adopted the bundled switch map while the app's modules loaded, before
-  // `captureOwnPreferences` could claim it. Publishing it only once the store has answered keeps
-  // the migration a normal write instead of one the first-contact import drops.
-  onSynced: recordBundledDecisions
-})
+startUiPreferencesSync(window.hermesDesktop?.uiPreferences)
 // <html data-shell> gates every redesign rule, including body-portalled surfaces;
 // set it before the first render and keep it in step with runtime toggles.
 installShellAttribute()

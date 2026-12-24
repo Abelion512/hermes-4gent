@@ -9,6 +9,7 @@ or a temp file (local). Cohesive pieces live in sibling modules (``base_output``
 
 import contextvars
 import hashlib
+import inspect
 import logging
 import os
 import shlex
@@ -20,7 +21,7 @@ import uuid
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Callable, Iterable
+from typing import Any, Callable, Iterable
 
 from agent.terminal_env_provider import ShellPolicy
 from hermes_constants import get_hermes_home
@@ -34,7 +35,7 @@ from terminal_backends.environment_output import (
 )
 from terminal_backends.environment_session_env import (
     _SHELL_ENV_NAME_RE, _SNAP_TMP_SUFFIX, _cwd_fallback_marker, _cwd_marker, _pipe_marker, _snapshot_bootstrap_script, _split_cwd_marker,
-    _wrap_command_script,
+    _split_cwd_fallback, _wrap_command_script,
 )
 from terminal_backends.environment_processes import LongLivedProcessMixin
 from terminal_backends.environment_wait import _WaitTrace
@@ -205,6 +206,11 @@ def env_uses_host_filesystem(env: object) -> bool:
 # ---------------------------------------------------------------------------
 # BaseEnvironment
 # ---------------------------------------------------------------------------
+
+
+def _accepts_cwd_fallback(wrap_command: Callable[..., str]) -> bool:
+    params = inspect.signature(wrap_command).parameters
+    return "cwd_fallback" in params or any(p.kind is p.VAR_KEYWORD for p in params.values())
 
 
 class BaseEnvironment(LongLivedProcessMixin, ABC):
@@ -549,19 +555,6 @@ class BaseEnvironment(LongLivedProcessMixin, ABC):
             self._kill_process(proc)
             drain_thread.join(timeout=2)
 
-        def _kill_without_blocking_the_result():
-            """Teardown off the wait thread. The TERM→KILL sequence reaps a process group, which
-            costs its own grace windows plus a tree snapshot that scales with the host's process
-            count; a timeout result that is already decided must not wait for it (a 3 s timeout
-            returned at 8 s, and the outer backstop then started a SECOND teardown on top)."""
-            if getattr(proc, "_hermes_teardown_started", False):
-                return
-            proc._hermes_teardown_started = True
-            threading.Thread(
-                target=self._kill_process, args=(proc,), name="hermes-timeout-kill", daemon=True,
-            ).start()
-            drain_thread.join(timeout=2)
-
         try:
             # Poll every 2 ms for the first 50 ms, then back off toward 200 ms: an exponential
             # schedule from the start finds a 14 ms command at its 21 ms tick, and the early polls
@@ -590,7 +583,7 @@ class BaseEnvironment(LongLivedProcessMixin, ABC):
                     drain_thread = _start_drain_thread(proc, output, drain_stop)
                 if time.monotonic() > deadline:
                     trace.timed_out()
-                    _kill_without_blocking_the_result()
+                    _kill_and_join()
                     rendered = output.render(suffix=f"\n[Command timed out after {timeout}s]")
                     if output.total_chars == 0:
                         rendered = rendered.lstrip()
@@ -763,7 +756,10 @@ class BaseEnvironment(LongLivedProcessMixin, ABC):
 
         if self._shell_policy is not None:
             exec_command = self._shell_policy.prepare(exec_command, effective_cwd)
-        wrapped = self._wrap_command(exec_command, effective_cwd, cwd_fallback=allow_cwd_fallback)
+        # Terminal plugins override _wrap_command(command, cwd) from before cwd_fallback existed.
+        # They still run; they only lose the walk up from a deleted directory.
+        wrap_kwargs = {"cwd_fallback": allow_cwd_fallback} if _accepts_cwd_fallback(self._wrap_command) else {}
+        wrapped = self._wrap_command(exec_command, effective_cwd, **wrap_kwargs)
 
         # Login shell if the snapshot failed (so the user's profile still
         # loads), unless login itself is broken — then non-login is the only path.
@@ -831,6 +827,7 @@ class BaseEnvironment(LongLivedProcessMixin, ABC):
             _on_timeout()
             raise
 
+        result: dict[str, Any]
         if bounded.timed_out:
             suffix = f"\n[Command timed out after {effective_timeout}s]"
             if output_holder:
@@ -844,7 +841,7 @@ class BaseEnvironment(LongLivedProcessMixin, ABC):
         # Housekeeping from "/" (the background poller) or a one-off workdir must not move the session.
         self._update_cwd(result, move_session=moves_session)
         used = output_holder[0].control_value if output_holder else None
-        if allow_cwd_fallback and not used and (split := _split_cwd_marker(result.get("output", ""), self._cwd_fallback_marker)):
+        if allow_cwd_fallback and not used and (split := _split_cwd_fallback(result.get("output", ""), self._cwd_fallback_marker)):
             used, result["output"] = split  # login-shell noise printed ahead of the wrapper's line
         if used:
             cwd_fallback = cwd_fallback or {"requested": effective_cwd, "used": used}
@@ -857,8 +854,6 @@ class BaseEnvironment(LongLivedProcessMixin, ABC):
 
     def _kill_spawned_tree(self, spawned) -> None:
         """Best-effort kill of a wedged spawned process and its tree (backstop path)."""
-        if getattr(spawned, "_hermes_teardown_started", False):
-            return  # the timeout path already started teardown; a second one only delays the result
         try:
             self._kill_process(spawned)
         except Exception:

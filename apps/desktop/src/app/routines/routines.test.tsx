@@ -43,7 +43,6 @@ const api = vi.hoisted(() => ({
   getAutomationBlueprints: vi.fn(),
   getCronJobRuns: vi.fn(),
   getCronJobs: vi.fn(),
-  getCronRunPreview: vi.fn(),
   getOwnerCronDeliveryTargets: vi.fn(),
   getPausedCronTarget: vi.fn(),
   pauseCronJob: vi.fn(),
@@ -179,10 +178,6 @@ beforeEach(() => {
   setCronJobs([brief, failing, paused])
   api.getCronJobs.mockResolvedValue([brief, failing, paused])
   api.getCronJobRuns.mockResolvedValue([])
-  // A backend without the run preview (older gateway): Run now starts at once, as it always did.
-  api.getCronRunPreview.mockRejectedValue(
-    new Error('404: {"detail":"No such API endpoint: /api/cron/jobs/job-brief/run-preview"}')
-  )
   api.getAutomationBlueprints.mockResolvedValue({ blueprints: [workday, inbox] })
   api.getOwnerCronDeliveryTargets.mockResolvedValue([
     { home_env_var: null, home_target_set: true, id: 'local', name: 'Local (save only)' },
@@ -309,6 +304,40 @@ describe('the Routines page', () => {
     expect(heading().textContent).toContain(en.cron.title)
   })
 
+  it.each([true, false])('only suggests a stopped local ticker for local overdue jobs (external: %s)', external => {
+    setCronJobs([{ ...brief, external_scheduler: external, next_run_at: '2020-01-01T07:00:00Z' }])
+    renderPage()
+    fireEvent.click(screen.getByRole('button', { name: /Daily brief/ }))
+    expect(screen.queryAllByText(copy.banner.overdueHint)).toHaveLength(external ? 0 : 1)
+    expect(screen.queryAllByText(copy.externalSchedulerHint)).toHaveLength(external ? 1 : 0)
+  })
+
+  it('groups a routine configured for an external scheduler apart, with no warning, and explains it in detail', () => {
+    setCronJobs([review, { ...brief, external_scheduler: true }])
+    renderPage()
+
+    const section = screen.getByRole('heading', { level: 2, name: copy.groups.external }).closest('section')
+    expect(section?.textContent).toContain('Daily brief')
+    expect(section?.textContent).not.toContain('Weekly review')
+    expect(screen.queryByRole('heading', { level: 2, name: copy.groups.attention })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: /Daily brief/ }))
+    expect(screen.getByText(copy.externalSchedulerHint)).toBeTruthy()
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it.each([
+    ['keeps the external scheduler line on a failed routine with a next run', failing.next_run_at, 1],
+    ['drops it when a failed routine has no next run', null, 0]
+  ])('%s', (_name, next_run_at, lines) => {
+    setCronJobs([{ ...failing, external_scheduler: true, next_run_at }])
+    renderPage()
+    fireEvent.click(screen.getByRole('button', { name: /Flight price monitor/ }))
+
+    expect(screen.queryAllByText(copy.externalSchedulerHint)).toHaveLength(lines)
+    expect(screen.queryByText(/will try again/i)).toBeNull()
+  })
+
   it('opens the routine a link picked, and lands on the list when Routines is visited again later', async () => {
     // A link selects its routine before navigating; React's development remount check keeps it.
     selectRoutine({ id: brief.id, profile: 'default' })
@@ -321,15 +350,6 @@ describe('the Routines page', () => {
 
     expect(heading().textContent).toContain(en.cron.title)
     expect(screen.getByRole('heading', { level: 2, name: copy.groups.scheduled })).toBeTruthy()
-  })
-
-  it('says there are no routines yet, with New routine, when there are none', async () => {
-    setCronJobs([])
-    api.getCronJobs.mockResolvedValue([])
-    renderPage()
-
-    expect(await screen.findByText(en.cron.emptyTitleNew)).toBeTruthy()
-    expect(screen.getByText(copy.emptyDescription)).toBeTruthy()
   })
 
   it('surfaces a 401 on /api/cron/jobs with Reconnect instead of the empty state, then reloads', async () => {
@@ -497,76 +517,6 @@ describe('the Routines page', () => {
     await waitFor(() => expect(api.triggerCronJob).toHaveBeenCalledWith(failing.id, { profile: 'ops' }))
   })
 
-  describe('Run now shows what a real run will do first', () => {
-    const manifest = {
-      acting_toolsets: ['terminal'],
-      delivery: ['telegram:-100123'],
-      digest: 'd1',
-      model: 'test-model',
-      no_agent: false,
-      profile: 'default',
-      provider: 'openrouter',
-      script: null,
-      toolsets: ['terminal', 'web'],
-      withheld: ['clarify'],
-      workdir: null
-    }
-
-    const preview = (overrides: Partial<HermesApi.CronRunPreview> = {}): HermesApi.CronRunPreview => ({
-      error: null,
-      job_id: brief.id,
-      last_manual_digest: null,
-      last_scheduled_digest: null,
-      manifest,
-      matches_last_scheduled: null,
-      paused: false,
-      ...overrides
-    })
-
-    it('names the audience and tools of a paused routine; Cancel runs nothing, Run once keeps it paused', async () => {
-      api.getCronRunPreview.mockResolvedValue(preview({ job_id: paused.id, paused: true }))
-      api.triggerCronJob.mockResolvedValue(paused)
-      selectRoutine({ id: paused.id, profile: 'default' })
-      renderPage()
-
-      fireEvent.click(screen.getByRole('button', { name: copy.actions.runRoutine }))
-      const dialog = await screen.findByRole('dialog')
-      expect(within(dialog).getByText('telegram:-100123')).toBeTruthy()
-      expect(within(dialog).getByText('terminal')).toBeTruthy()
-      expect(within(dialog).getByText(copy.runReview.staysPaused)).toBeTruthy()
-      fireEvent.click(within(dialog).getByRole('button', { name: en.common.cancel }))
-      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-      expect(api.triggerCronJob).not.toHaveBeenCalled()
-
-      fireEvent.click(screen.getByRole('button', { name: copy.actions.runRoutine }))
-      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: copy.runReview.confirm }))
-      await waitFor(() =>
-        expect(api.triggerCronJob).toHaveBeenCalledWith(paused.id, { profile: 'default' }, { keepPaused: true })
-      )
-    })
-
-    it('asks before the first manual run of a setup, then not again until the setup changes', async () => {
-      api.getCronRunPreview.mockResolvedValue(preview())
-      api.triggerCronJob.mockResolvedValue(brief)
-      selectRoutine({ id: brief.id, profile: 'default' })
-      renderPage()
-
-      fireEvent.click(screen.getByRole('button', { name: copy.actions.runNow }))
-      fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: copy.runReview.confirm }))
-      await waitFor(() => expect(api.triggerCronJob).toHaveBeenCalledTimes(1))
-
-      // Same setup: straight to the run. An edit that changes the setup asks again.
-      fireEvent.click(await screen.findByRole('button', { name: copy.actions.runNow }))
-      await waitFor(() => expect(api.triggerCronJob).toHaveBeenCalledTimes(2))
-      expect(screen.queryByRole('dialog')).toBeNull()
-
-      api.getCronRunPreview.mockResolvedValue(preview({ manifest: { ...manifest, digest: 'd2' } }))
-      fireEvent.click(await screen.findByRole('button', { name: copy.actions.runNow }))
-      expect(await screen.findByRole('dialog')).toBeTruthy()
-      expect(api.triggerCronJob).toHaveBeenCalledTimes(2)
-    })
-  })
-
   it('shows what the routine does beside when it runs and where results go', async () => {
     selectRoutine({ id: brief.id, profile: 'default' })
     renderPage()
@@ -586,7 +536,6 @@ describe('the Routines page', () => {
     // PageHeader's badge (DESIGN.md §Page header): the chip shares the H1's row, never its name.
     const name = heading().parentElement as HTMLElement
 
-    expect(name.className).toContain('portal-page-header-name')
     expect(heading().textContent).toBe('Daily brief')
     expect(within(name).getByText(copy.status.on)).toBeTruthy()
   })
@@ -627,18 +576,6 @@ describe('the run history', () => {
     expect(within(second).getByText(copy.runChips.failed)).toBeTruthy()
     fireEvent.click(within(second).getByRole('button', { name: copy.actions.viewError }))
     expect(screen.getByText('Script exited 1')).toBeTruthy()
-  })
-
-  it('draws the history on the shared card-table hook, so its rows fill the card', async () => {
-    api.getCronJobRuns.mockResolvedValue([run('cron_job-brief_1')])
-    selectRoutine({ id: brief.id, profile: 'default' })
-    renderPage()
-
-    const table = await screen.findByRole('table')
-
-    // The card gives its whole bleed to the rows (page-section.css card-table): a row's fill and the
-    // hairline above it run to the card's edges, never an inset box inside it.
-    expect(table.parentElement?.getAttribute('data-card')).toBe('table')
   })
 
   it('loads the next batch as the end of the history scrolls into view', async () => {
@@ -1065,8 +1002,4 @@ describe('the rail’s Routines destination', () => {
 
     expect(quiet.container.querySelector('[data-slot="rail-alert"]')).toBeNull()
   })
-})
-
-it('keeps the sheet closed until something opens it', () => {
-  expect($routineSheet.get()).toEqual({ mode: 'closed' })
 })

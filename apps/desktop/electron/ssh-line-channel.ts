@@ -25,9 +25,7 @@ export const MAX_LINE_BYTES = 256 * 1024
 const STDERR_TAIL = 2048
 const STOP_GRACE_MS = 1500
 
-/** `startMarker`: drop every line up to and including the first one equal to it. */
-export function createChildLineStream(child: any, { startMarker }: { startMarker?: string } = {}): RemoteLineStream {
-  let started = !startMarker
+export function createChildLineStream(child: any): RemoteLineStream {
   const lineListeners: Array<(line: string) => void> = []
   const closeListeners: Array<(info: { code: null | number; stderr: string }) => void> = []
   let buffer = ''
@@ -55,9 +53,7 @@ export function createChildLineStream(child: any, { startMarker }: { startMarker
       const line = buffer.slice(0, newline).replace(/\r$/, '')
       buffer = buffer.slice(newline + 1)
 
-      if (!started) {
-        started = line === startMarker
-      } else if (line) {
+      if (line) {
         for (const listener of lineListeners) {
           listener(line)
         }

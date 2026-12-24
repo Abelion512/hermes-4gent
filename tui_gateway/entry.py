@@ -84,31 +84,13 @@ def _private_rpc_stdin_windows() -> None:
     sys.stdin = rpc
 
 
-# Why an env var and not the alternatives: not config.yaml (a one-process credential, not a
-# setting), not the profile's secret scope (it belongs to one spawn, not the profile), not argv
-# (ps shows arguments to every user; the environment is same-user only, /proc/<pid>/environ).
-# That closes the leak to other users and to logs, not to root or the same user.
-def _sidecar_subprotocols() -> list[str] | None:
-    """Subprotocols the sidecar dial offers: the dashboard hands this process its credential in
-    ``HERMES_TUI_GATEWAY_AUTH`` and the URL stays credential-free, so the credential travels as a
-    handshake header instead."""
-    # health: allow HX002 -- per-spawn credential, not a behavioural setting (see the comment above)
-    credential = (os.environ.get("HERMES_TUI_GATEWAY_AUTH") or "").strip()
-    if not credential:
-        return None
-    from gateway.session_contract import CANONICAL_GATEWAY_PROTOCOL, INTERNAL_CREDENTIAL_PROTOCOL_PREFIX
-
-    return [CANONICAL_GATEWAY_PROTOCOL, INTERNAL_CREDENTIAL_PROTOCOL_PREFIX + credential]
-
-
 def _install_sidecar_publisher() -> None:
     """Mirror every dispatcher emit to the dashboard sidebar via WS when set (best-effort)."""
     url = os.environ.get("HERMES_TUI_SIDECAR_URL")
     if not url:
         return
     from tui_gateway.event_publisher import WsPublisherTransport
-    server._stdio_transport = TeeTransport(server._stdio_transport,
-                                           WsPublisherTransport(url, subprotocols=_sidecar_subprotocols()))
+    server._stdio_transport = TeeTransport(server._stdio_transport, WsPublisherTransport(url))
 
 
 # Grace for orderly shutdown before ``os._exit(0)`` so a worker wedged mid-flush can't
@@ -322,8 +304,8 @@ def _claim_launch_home():
     """Reserve the launch home exactly as the gateway does, or None when it is already owned.
 
     No product surface launches this standalone stdio server any more: Ink and Desktop attach to
-    the profile's gateway over WS (``ui-tui/scripts/gateway_bootstrap.py``). Dev harnesses still
-    run it against a sandbox home (``apps/desktop/e2e/real-session-builder.ts``), and it opens that
+    the profile's gateway over WS (``ui-tui/scripts/gateway_bootstrap.py``). Test harnesses still
+    run it against a sandbox home (``tests/e2e/core/chaos/_tui_rpc.py``), and it opens that
     home's ``state.db`` as a writer, so it must be the home's only owner: the gateway's
     ``gateway.lock`` reservation refuses it beside a live gateway (or a second entry), and holding
     that lock keeps a gateway from starting on the home while this process writes."""

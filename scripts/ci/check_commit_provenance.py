@@ -263,8 +263,10 @@ def problems(base: str, head: str, *, content: bool = False) -> list[str]:
                 continue
             claimed_author = author_of(resolved)
             if claimed_author is None:
-                unverified.append(f"{short} cherry-picks {claim}, whose author this checkout cannot read")
-            elif not same_author(claimed_author, commit["author"]):
+                unverified.append(f"{short} is a cherry-pick of {claim}, whose author this checkout cannot read: "
+                                  f"{CHERRY_PICK_IS_NOT_A_WAY_IN}")
+                continue
+            if not same_author(claimed_author, commit["author"]):
                 found.append(f"{short} cherry-picks {claim} by {claimed_author[0]} "
                              f"<{claimed_author[1]}>, but carries {commit['author'][0]} <{commit['author'][1]}>")
             unverified.append(f"{short} is a cherry-pick of {claim}: {CHERRY_PICK_IS_NOT_A_WAY_IN}")

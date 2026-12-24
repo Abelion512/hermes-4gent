@@ -698,13 +698,17 @@ def update_session_meta(
 
 def update_system_prompt(holder: StoreHolder, session_id: str, system_prompt: Optional[str]) -> None:
     """Store the full assembled system prompt snapshot."""
-    def _do(conn):
-        conn.execute(
-            "UPDATE sessions SET system_prompt_hash = ?, system_prompt = NULL WHERE id = ?",
-            (holder._store_system_prompt(conn, system_prompt), session_id),
-        )
-        _delete_unreferenced_system_prompts(conn)
-    holder._execute_write(_do)
+    holder._execute_write(lambda conn: _update_system_prompt_on_conn(holder, conn, session_id, system_prompt))
+
+
+def _update_system_prompt_on_conn(
+    holder: StoreHolder, conn: sqlite3.Connection, session_id: str, system_prompt: Optional[str],
+) -> None:
+    conn.execute(
+        "UPDATE sessions SET system_prompt_hash = ?, system_prompt = NULL WHERE id = ?",
+        (holder._store_system_prompt(conn, system_prompt), session_id),
+    )
+    _delete_unreferenced_system_prompts(conn)
 
 
 def update_session_tool_names(holder: StoreHolder, session_id: str, pin: Any) -> None:
@@ -849,10 +853,10 @@ def get_session(holder: ReadHolder, session_id: str) -> Optional[dict[str, Any]]
 
 
 def get_session_list_row(holder: StoreHolder, session_id: str) -> Optional[dict[str, Any]]:
-    """Picker columns only: the live listing skips ``get_session``'s prompt/tool JOIN and flush."""
+    """Picker/identity columns only: skips ``get_session``'s prompt/tool JOIN and usage flush (turn-path reads)."""
     row = holder._read_one(
-        "SELECT id, source, title, started_at, ended_at, message_count, model, hidden, archived "
-        "FROM sessions WHERE id = ?",
+        "SELECT id, source, title, started_at, ended_at, end_reason, parent_session_id, message_count, model, "
+        "hidden, archived FROM sessions WHERE id = ?",
         (session_id,),
     )
     return dict(row) if row else None
@@ -910,26 +914,6 @@ def backfill_null_session_profiles(holder: StoreHolder, profile_name: str) -> in
                SET profile_name = ?
              WHERE profile_name IS NULL OR TRIM(profile_name) = ''""",
         (stamp,),
-    ) or 0)
-
-
-def backfill_acp_session_cwd(holder: StoreHolder) -> int:
-    """Promote ``model_config.cwd`` into the cwd column for ACP rows lacking one.
-
-    ACP sessions minted before the adapter populated the column still carry
-    their workspace inside ``model_config``, written by the same adapter that
-    knew the real directory — so this is a record being promoted, not a guess.
-    Only fills NULL/empty; an explicit column value always wins. Returns the
-    number of rows changed.
-    """
-    return int(holder._write_rowcount(
-        """UPDATE sessions
-                  SET cwd = json_extract(model_config, '$.cwd')
-                WHERE source = 'acp'
-                  AND COALESCE(cwd, '') = ''
-                  AND json_valid(model_config)
-                  AND COALESCE(json_extract(model_config, '$.cwd'), '') != ''""",
-        (),
     ) or 0)
 
 
@@ -1102,34 +1086,34 @@ _SESSION_COMPACT_EXCLUDED = frozenset(
 
 
 def _chain_search_where(where_sql: str, id_needle: str, search_needle: str) -> tuple[str, list[Any]]:
-    """Match each filter on the admitted row itself or a member of its compression chain.
-
-    The two filters may match different segments. Keep each OR grouped under the scope filters.
-    """
+    """Extend ``where_sql`` with the id_query / search_query filters: a row is admitted when its own
+    id or any id in its forward compression chain matches (search also matches titles and a
+    punctuation-stripped form so ``an94`` finds ``AN-94``); chain membership bounds the LIKE."""
     params: list[Any] = []
     clauses: list[str] = []
-
-    def match(predicate: str, needles: list[str], *, titles: bool = False) -> None:
-        own = predicate.format(id="s.id", title="s.title")
-        member = predicate.format(id="cq.cur_id", title="cs.title")
-        join = " JOIN sessions cs ON cs.id = cq.cur_id" if titles else ""
-        clauses.append(f"(({own}) OR s.id IN (SELECT cq.root_id FROM chain cq{join} WHERE {member}))")
-        params.extend([f"%{_escape_like(needle)}%" for needle in needles] * 2)
-
+    def like(needle: str) -> str:
+        return f"%{_escape_like(needle)}%"
     if id_needle:
-        match("LOWER({id}) LIKE ? ESCAPE '\\'", [id_needle])
+        clauses.append(
+            "EXISTS (SELECT 1 FROM chain cq        WHERE cq.root_id = s.id"
+            "          AND LOWER(cq.cur_id) LIKE ? ESCAPE '\\')"
+        )
+        params.append(like(id_needle))
     if search_needle:
         compact_needle = re.sub(r"[\W_]+", "", search_needle)
-        predicate = ("LOWER(COALESCE({title}, '')) LIKE ? ESCAPE '\\'"
-                     " OR LOWER({id}) LIKE ? ESCAPE '\\'")
-        needles = [search_needle, search_needle]
+        search_clause = (
+            "EXISTS (SELECT 1 FROM chain cq JOIN sessions cs ON cs.id = cq.cur_id"
+            " WHERE cq.root_id = s.id AND (LOWER(COALESCE(cs.title, '')) LIKE ? ESCAPE '\\'"
+            " OR LOWER(cq.cur_id) LIKE ? ESCAPE '\\'"
+        )
+        params.extend([like(search_needle)] * 2)
         if compact_needle:
-            predicate += (
-                " OR REPLACE(REPLACE(REPLACE(REPLACE(LOWER(COALESCE({title}, '')),"
+            search_clause += (
+                " OR REPLACE(REPLACE(REPLACE(REPLACE(LOWER(COALESCE(cs.title, '')),"
                 " '-', ''), '_', ''), '.', ''), ' ', '') LIKE ? ESCAPE '\\'"
             )
-            needles.append(compact_needle)
-        match(predicate, needles, titles=True)
+            params.append(like(compact_needle))
+        clauses.append(search_clause + "))")
     if not clauses:
         return where_sql, params
     combined = " AND ".join(clauses)
@@ -1378,12 +1362,17 @@ def list_sessions_rich(
         # prompt, the preview subquery over message content — before LIMIT:
         # 4-11s per page at 25k rows, for LIMIT 1 as much as LIMIT 200.
         #
-        # Only compression-ended rows can lead to another segment. All other rows
-        # match their own title/id directly and use their own last-active value.
-        # Seeding every row on search materializes and prices the whole store.
+        # Unless a search needs every row's chain (it matches a row's own id and
+        # title through it), only rows that HAVE a child seed the walk. A
+        # childless row's chain is itself alone, so its MAX is just its own
+        # last_active, which the outer COALESCE reads directly. Seeding every
+        # admitted row made the CTE + GROUP BY materialise the whole table on
+        # every page: ~12s of a 13s list on a 25k-session store where 1 row had
+        # a child, at LIMIT 1 or 200.
         id_needle = (id_query or "").strip().lower()
         search_needle = (search_query or "").strip().lower()
-        seed_where = _where_sql(where_clauses + ["s.end_reason = 'compression'"])
+        seed_where = where_sql if (id_needle or search_needle) else _where_sql(where_clauses + [
+            "EXISTS (SELECT 1 FROM sessions _seed_c WHERE _seed_c.parent_session_id = s.id)"])
         outer_where, id_params = _chain_search_where(where_sql, id_needle, search_needle)
         query = f"""
                 WITH RECURSIVE chain(root_id, cur_id) AS (

@@ -107,37 +107,29 @@ def test_enqueue_coalesces_per_session_newest_wins_oldest_age():
     assert item.enqueued_at == 100.0
 
 
-def test_coalesced_review_keeps_every_review_kind_either_turn_asked_for():
-    """A memory-due turn then a skills-due turn: the one dispatched review covers both."""
-    q, clock = _make_queue()
-    agent = _FakeAgent()
-    q.enqueue(agent, "s1", {"messages_snapshot": ["t1"], "review_memory": True, "review_skills": False, "task_cfg": {}})
-    q.enqueue(agent, "s1", {"messages_snapshot": ["t1", "t2"], "review_memory": False, "review_skills": True,
-                            "task_cfg": {}})
-    q.note_turn_finished()
-    clock["t"] += _IDLE_SETTLE_S + 1
-    q._dispatch(q._pop_dispatchable())
-    assert agent.spawned == [{"messages_snapshot": ["t1", "t2"], "review_memory": True, "review_skills": True,
-                              "task_cfg": {}}]
+def test_merged_reviews_keep_both_scopes_the_newest_snapshot_and_the_retry_cap(monkeypatch):
+    """A preempted memory review stops after three retries even when each one meets a new skill review."""
+    from run_agent import AIAgent
 
-
-def test_preempted_requeue_never_displaces_a_newer_snapshot():
-    """A requeue landing after a newer turn's review was queued keeps the newer snapshot (adding only
-    its review kinds); a turn finishing while a review is dispatched stays queued for the next pass."""
-    q, clock = _make_queue()
-    agent = _FakeAgent()
-    q.enqueue(agent, "s1", {"messages_snapshot": ["t1", "t2"], "review_memory": False, "review_skills": True,
-                            "task_cfg": {}})
-    q.enqueue(agent, "s1", {"messages_snapshot": ["t1"], "review_memory": True, "review_skills": False,
-                            "task_cfg": {}, "_requeue_attempts": 1})
-    q.note_turn_finished()
-    clock["t"] += _IDLE_SETTLE_S + 1
-    item = q._pop_dispatchable()
-    q.enqueue(agent, "s1", {"messages_snapshot": ["t1", "t2", "t3"], "review_memory": True, "task_cfg": {}})
-    q._dispatch(item)
-    assert [(s["messages_snapshot"], s["review_memory"], s["review_skills"]) for s in agent.spawned] == [
-        (["t1", "t2"], True, True)]
-    assert q._pending["s1"].kwargs["messages_snapshot"] == ["t1", "t2", "t3"]
+    q, _clock = _make_queue()
+    monkeypatch.setattr("agent.review_idle_queue.QUEUE", q)
+    monkeypatch.setattr("run_agent._review_should_defer", lambda agent, cfg: True)
+    monkeypatch.setattr("run_agent._review_queue_key", lambda agent: "s1")
+    preempted = types.SimpleNamespace(cancel_requested=threading.Event())
+    preempted.cancel_requested.set()
+    agent = types.SimpleNamespace(_REVIEW_REQUEUE_MAX_ATTEMPTS=AIAgent._REVIEW_REQUEUE_MAX_ATTEMPTS)
+    running = {"messages_snapshot": ["turn 0"], "review_memory": True, "review_skills": False}
+    retries = []
+    for n in range(1, 6):
+        q.enqueue(agent, "s1", {"messages_snapshot": [f"turn {n}"], "review_memory": False, "review_skills": True})
+        attempts = running.get("_requeue_attempts", 0) + 1
+        AIAgent._maybe_requeue_preempted_review(agent, preempted, {**running, "_requeue_attempts": attempts})
+        running = q._pending.pop("s1").kwargs
+        if not running["review_memory"]:
+            break
+        assert running["messages_snapshot"] == [f"turn {n}"] and running["review_skills"]
+        retries.append(running["_requeue_attempts"])
+    assert retries == [1, 2, 3]
 
 
 def test_dispatch_waits_for_sustained_quiet():
@@ -305,26 +297,6 @@ def test_wrapper_cloud_fast_path_skips_runtime_resolution(monkeypatch):
         "agent.background_review._resolve_review_runtime", _explode)
     assert riq.review_targets_managed_local(object(), {}) is False
     assert resolved["count"] == 0
-
-
-def test_dispatcher_rechecks_enabled_gate(monkeypatch):
-    """A review disabled while queued must not be resurrected at dispatch."""
-
-    q, clock = _make_queue()
-    agent = _FakeAgent()
-    q.enqueue(agent, "s1", {"task_cfg": {}})
-    monkeypatch.setattr(
-        "agent.background_review.load_background_review_settings",
-        lambda: (False, {}),
-    )
-    item = None
-    clock["t"] += _IDLE_SETTLE_S + 1
-    q.note_turn_started()
-    q.note_turn_finished()
-    clock["t"] += _IDLE_SETTLE_S + 1
-    item = q._pop_dispatchable()
-    assert item is not None
-    assert q._still_enabled(item) is False
 
 
 # ── requeue on preemption ────────────────────────────────────────

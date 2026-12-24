@@ -25,8 +25,7 @@ def test_mount_waits_for_a_dashboard_import_another_thread_started():
     runner = types.SimpleNamespace(session_authority=object())
     mount = GatewayDashboardMount(runner, types.SimpleNamespace(bound_host="127.0.0.1", bound_port=1))
 
-    with held_import("hermes_cli.web_server", app=app, _configure_auth_gate=lambda *a: None,
-                                     compute_auth_gate_boundary=lambda *a, **k: (False, frozenset(), frozenset())) as held:
+    with held_import("hermes_cli.web_server", app=app, _configure_auth_gate=lambda *a: None) as held:
         web = held.run_during_import(lambda: asyncio.run(mount.ensure()))
 
     assert web.app is app
@@ -50,6 +49,5 @@ def test_listener_start_waits_for_dashboard_import_in_progress():
         finally:
             await stop_gateway_api(handle)
 
-    with held_import("hermes_cli.web_server", app=app, _configure_auth_gate=lambda *a: None,
-                                     compute_auth_gate_boundary=lambda *a, **k: (False, frozenset(), frozenset())) as held:
+    with held_import("hermes_cli.web_server", app=app, _configure_auth_gate=lambda *a: None) as held:
         assert held.run_during_import(lambda: asyncio.run(start_then_stop())) is True

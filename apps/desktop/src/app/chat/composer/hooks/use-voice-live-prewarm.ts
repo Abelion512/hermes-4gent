@@ -1,11 +1,12 @@
-import { useStore } from '@nanostores/react'
 import { useCallback, useEffect } from 'react'
 
 import { type ChatMessage, chatMessageText } from '@/lib/chat-messages'
-import { type LiveHistoryMessage, liveSeedIds, toLiveHistory } from '@/lib/voice-live'
-import { $voiceLiveStatus, prewarmVoiceLive } from '@/store/voice-live'
+import { type LiveHistoryMessage, toLiveHistory } from '@/lib/voice-live'
+import { prewarmVoiceLive } from '@/store/voice-live'
 
 import { useComposerScope } from '../scope'
+
+import { useVoiceLiveStatus } from './use-voice-live-status'
 
 /** A chat's recent text turns, as the live voice model's startup history. */
 export function chatLiveHistory(messages: ChatMessage[]): LiveHistoryMessage[] {
@@ -13,15 +14,6 @@ export function chatLiveHistory(messages: ChatMessage[]): LiveHistoryMessage[] {
     messages
       .filter(m => !m.hidden && (m.role === 'user' || m.role === 'assistant'))
       .map(m => ({ role: m.role as 'assistant' | 'user', text: chatMessageText(m) }))
-  )
-}
-
-/** The chat turns `chatLiveHistory` seeds, by id, for the seed log (never their text). */
-export function chatLiveSeedIds(messages: ChatMessage[]): string[] {
-  return liveSeedIds(
-    messages
-      .filter(m => !m.hidden && (m.role === 'user' || m.role === 'assistant'))
-      .map(m => ({ id: m.id, role: m.role as 'assistant' | 'user', text: chatMessageText(m) }))
   )
 }
 
@@ -33,7 +25,8 @@ export function chatLiveSeedIds(messages: ChatMessage[]): string[] {
  */
 export function useVoiceLivePrewarm(enabled: boolean): () => void {
   const { $messages, connectionId, profile } = useComposerScope()
-  const status = useStore($voiceLiveStatus)
+  // This owner's status: the effect warms the engine THIS composer's next press starts.
+  const status = useVoiceLiveStatus()
 
   const prewarm = useCallback(() => {
     if (enabled) {

@@ -3,10 +3,6 @@ name: Publish desktop release bundles
 on:
   workflow_call:
     inputs:
-      non_linux_lanes:
-        description: Run the Windows and macOS jobs. Off by default; this fork is Linux only.
-        type: boolean
-        default: false
       tag:
         description: 'Release tag to publish (e.g. v1.0.0).'
         required: true
@@ -51,7 +47,7 @@ jobs:
       sha: ${{ steps.admission.outputs.sha }}
       archive-tag: ${{ steps.admission.outputs.archive-tag }}
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -89,7 +85,7 @@ jobs:
       CLOUDFLARE_R2_BUCKET: ${{ vars.CLOUDFLARE_R2_BUCKET }}
       CLOUDFLARE_R2_PUBLIC_URL: ${{ vars.CLOUDFLARE_R2_PUBLIC_URL }}
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ needs.validate.outputs.sha }}
       - uses: ./.github/actions/setup-pm
@@ -106,11 +102,11 @@ jobs:
     # draft no customer sees, never a live build.
     needs: [validate]
     # Never a canary or commit claim: only stable submits a Store package.
-    if: inputs.skip-store != true && !startsWith(inputs.tag, 'canary.') && !startsWith(inputs.tag, 'commit.') && inputs.non_linux_lanes
+    if: inputs.skip-store != true && !startsWith(inputs.tag, 'canary.') && !startsWith(inputs.tag, 'commit.')
     # The Store is not a release gate: a failed submission leaves the release publishable
     # and the summary names the Store package for a manual Partner Center upload.
     continue-on-error: true
-    runs-on: windows-latest
+    runs-on: windows-2025
     environment: release-signing
     timeout-minutes: 60
     env:
@@ -125,7 +121,7 @@ jobs:
       MS_STORE_CLIENT_SECRET: ${{ secrets.MS_STORE_CLIENT_SECRET }}
       MS_STORE_PRODUCT_ID: ${{ vars.MS_STORE_PRODUCT_ID }}
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ needs.validate.outputs.sha }}
       - uses: ./.github/actions/setup-pm
@@ -163,7 +159,7 @@ jobs:
     needs: [validate, stable-publish, stable-store]
     runs-on: ubuntu-24.04
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
       - name: Require publish verification

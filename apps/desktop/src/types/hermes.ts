@@ -3,6 +3,8 @@ import type { ConnectionRequestPayload, FreeTierChallengePayload, FreeTierNotice
 import type { ToolResultMetadata } from '@/lib/tool-result-metadata'
 import type { ApprovalKindFields } from '@/types/hermes-approval'
 
+import type { CatalogManagedInstallation, CatalogProvider } from './skill-catalog'
+
 export type StoredToolCallLabels = Record<string, ToolLabel[]>
 
 export interface ConfigFieldSchema {
@@ -798,6 +800,9 @@ export type TimelineDisplayMetadata =
       display_text?: string
     }
   | { display_text: string }
+  // Who the row's producer says it is from (session_rules/display_kinds.py::PRESENTATION_KEY): a delivered
+  // result (`notice`) or a person's words (`user`). Rows stored before the declaration existed carry none.
+  | { presentation: 'notice' | 'user'; display_text?: string }
   // The prompt this user turn replies to (HADESK-838); optional, older
   // backends/clients simply carry no quote.
   | { reply_to: { author: 'assistant' | 'user'; excerpt: string; message_id?: string; row_id?: number } }
@@ -856,6 +861,7 @@ export interface SessionMessage {
     | 'model_switch'
     | 'personality_switch'
     | 'process_complete'
+    | 'internal_notification'
     | 'steer'
     | string
   /**
@@ -1288,7 +1294,8 @@ export interface ProfilesResponse {
   unfinished_deletes?: UnfinishedProfileDelete[]
 }
 
-export interface SkillInfo {
+export interface SkillInfo extends Partial<CatalogManagedInstallation> {
+  provider?: CatalogProvider
   category: string
   description: string
   enabled: boolean
@@ -1297,9 +1304,11 @@ export interface SkillInfo {
   usage?: number
   /** 'agent' = learned/local (editable), 'bundled' = ships with Hermes, 'hub' = installed,
    * 'external' = mounted from skills.external_dirs (externally authored, still editable). */
-  provenance?: 'agent' | 'bundled' | 'external' | 'hub'
+  provenance?: 'agent' | 'bundled' | 'external' | 'hub' | 'provider'
   /** User lock: the AGENT may not change this skill (the user still can). Absent on older backends. */
   locked?: boolean
+  /** Set when the installed skill is on the revocation list and cannot load. */
+  revoked?: string
 }
 
 /** One entry of the built-in optional-skills catalog (optional-skills/ in the
@@ -1607,6 +1616,32 @@ export interface LocalModelsStatus {
   models_dir: string
 }
 
+/** ``GET /api/system/stats``: the host numbers the System page shows, and the
+ *  RAM/temperature/load readouts on the status bar. Platform identity is always
+ *  present; every psutil-sourced field is optional, because a host without
+ *  psutil (or without a thermal sensor) simply omits it. */
+export interface SystemStats {
+  arch: string
+  cpu_count: number | null
+  cpu_percent?: number
+  /** Hottest CPU sensor reading; absent on a host that exposes none. */
+  cpu_temp_c?: number | null
+  disk?: { free: number; percent: number; total: number; used: number }
+  hermes_version: string
+  hostname: string
+  load_avg?: number[]
+  memory?: { available: number; percent: number; total: number; used: number }
+  os: string
+  os_release: string
+  os_version: string
+  platform: string
+  process?: { create_time: number; num_threads: number; pid: number; rss: number }
+  psutil: boolean
+  python_impl: string
+  python_version: string
+  uptime_seconds?: number
+}
+
 export interface LocalHardware {
   uma: boolean
   vram_total_bytes: number
@@ -1789,13 +1824,6 @@ export interface BackendUpdateCheckResponse {
   update_command: string | null
   message: string | null
   commits?: BackendUpdateCommit[]
-  /** Why `behind` is -1 when the backend could not count: `compare-failed` (the GitHub compare
-   *  request failed) or `repository-unresolved`. Absent when the count is known. */
-  behindReason?: 'compare-failed' | 'repository-unresolved'
-  /** When the newest read of the list failed; the rows above are the last ones it could read. */
-  listFailedAt?: number
-  /** When the rows above were read. */
-  listReadAt?: number
 }
 
 export interface AuxiliaryTaskAssignment {

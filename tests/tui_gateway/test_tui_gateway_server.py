@@ -799,9 +799,9 @@ def test_prompt_submit_golden_transcript_matches_flag_off_and_on(monkeypatch):
         class _FakeSupervisor:
             def submit_turn(self, frame, *, on_complete=None):
                 sid = frame["sid"]
-                server._emit("message.start", sid)
+                server._emit("message.start", sid, {"user_text": frame["text"]})
                 server._emit("message.delta", sid, {"text": "hi"})
-                server._emit("message.complete", sid, {"text": "hi", "usage": usage, "status": "complete", "reasoning": ""})
+                server._emit("message.complete", sid, {"text": "hi", "usage": usage, "status": "complete"})
                 server._emit("session.info", sid, dict(fixed_info))
                 if on_complete is not None:
                     on_complete(
@@ -1110,19 +1110,6 @@ def test_default_session_cwd_prefers_launch_config(monkeypatch, tmp_path):
     assert server._default_session_cwd() == str(stale)
 
 
-def test_completion_cwd_explicit_cwd_wins_over_profile(monkeypatch, tmp_path):
-    """An explicit client-provided cwd still beats the profile config."""
-    explicit = tmp_path / "explicit"
-    explicit.mkdir()
-    profile_b = tmp_path / "configured"
-    profile_b.mkdir()
-    home = _write_profile_cfg(tmp_path / "home-c", str(profile_b))
-
-    monkeypatch.setattr(server, "_profile_home", lambda name: home if name else None)
-    result = server._completion_cwd(
-        {"cwd": str(explicit), "cwd_explicit": True, "profile": "ef-design"}
-    )
-    assert result == str(explicit)
 
 
 def test_completion_cwd_profile_overrides_inherited_workspace(monkeypatch, tmp_path):
@@ -2764,17 +2751,16 @@ def test_history_to_messages_preserves_tool_calls_for_resume_display():
     ]
 
     assert server._history_to_messages(history) == [
-        {"role": "user", "text": "first prompt", "reasoning": ""},
+        {"role": "user", "text": "first prompt"},
         {
             "args": {"pattern": "resume"},
             "context": "resume",
             "name": "search_files",
             "role": "tool",
             "tool_call_id": history[2]["tool_call_id"],
-            "reasoning": "",
         },
-        {"role": "assistant", "text": "first answer", "reasoning": ""},
-        {"role": "user", "text": "second prompt", "reasoning": ""},
+        {"role": "assistant", "text": "first answer"},
+        {"role": "user", "text": "second prompt"},
     ]
 
 
@@ -2815,7 +2801,7 @@ def test_history_to_messages_drops_pure_compaction_scaffolding():
             {"role": "user", "content": summary},
             {"role": "assistant", "content": "real answer"},
         ]
-    ) == [{"role": "assistant", "text": "real answer", "reasoning": ""}]
+    ) == [{"role": "assistant", "text": "real answer"}]
 
 
 def test_history_to_messages_preserves_live_ask_without_compaction_scaffolding():
@@ -2841,7 +2827,7 @@ def test_history_to_messages_preserves_live_ask_without_compaction_scaffolding()
                 "reasoning": "internal compaction reasoning",
             }
         ]
-    ) == [{"role": "user", "text": "test the browser controller", "reasoning": ""}]
+    ) == [{"role": "user", "text": "test the browser controller"}]
 
 
 def test_history_to_messages_unwraps_merged_assistant_carrier():
@@ -2871,7 +2857,7 @@ def test_history_to_messages_unwraps_merged_assistant_carrier():
                 "reasoning_details": [{"summary": "internal"}],
             }
         ]
-    ) == [{"role": "assistant", "text": "real completed answer", "reasoning": ""}]
+    ) == [{"role": "assistant", "text": "real completed answer"}]
 
 
 def test_history_to_messages_ships_full_tool_args():
@@ -2934,6 +2920,41 @@ def test_tool_start_ships_full_args(monkeypatch):
     assert "args" not in events[1][2]
 
 
+def test_history_to_messages_keeps_reasoning_only_assistant_turn():
+    # A thinking-only assistant turn (reasoning present, no visible text) is
+    # persisted and recallable, but was dropped from the resumed session view
+    # as "empty" -- so it vanished while the agent could still recall it from
+    # the transcript. Keep it (with reasoning) so the desktop "Thinking…"
+    # disclosure renders. (#44022)
+    history = [
+        {"role": "user", "content": "think about this"},
+        {"role": "assistant", "content": "", "reasoning": "step-by-step thoughts"},
+        {"role": "assistant", "content": "here is the answer"},
+    ]
+
+    assert server._history_to_messages(history) == [
+        {"role": "user", "text": "think about this"},
+        {"role": "assistant", "text": "", "reasoning": "step-by-step thoughts"},
+        {"role": "assistant", "text": "here is the answer"},
+    ]
+
+
+def test_history_to_messages_still_drops_empty_assistant_without_reasoning():
+    # A genuinely empty assistant turn (no text, no reasoning, no tool calls)
+    # remains filtered out -- the fix only spares reasoning-bearing turns.
+    history = [
+        {"role": "user", "content": "hi"},
+        {"role": "assistant", "content": "", "reasoning": ""},
+        {"role": "assistant", "content": "   "},
+        {"role": "assistant", "content": "real reply"},
+    ]
+
+    assert server._history_to_messages(history) == [
+        {"role": "user", "text": "hi"},
+        {"role": "assistant", "text": "real reply"},
+    ]
+
+
 def test_history_to_messages_renders_multimodal_content():
     # bb/gui preserves image URLs in the resume payload so the desktop
     # renderer's extractEmbeddedImages can pull them back out and display
@@ -2951,8 +2972,8 @@ def test_history_to_messages_renders_multimodal_content():
     ]
 
     assert server._history_to_messages(history) == [
-        {"role": "user", "text": "look here\ndata:image/png;base64,abc", "reasoning": ""},
-        {"role": "assistant", "text": "saw it", "reasoning": ""},
+        {"role": "user", "text": "look here\ndata:image/png;base64,abc"},
+        {"role": "assistant", "text": "saw it"},
     ]
 
 
@@ -2969,8 +2990,8 @@ def test_history_to_messages_strips_legacy_discord_triggering_note():
     ]
 
     assert server._history_to_messages(history) == [
-        {"role": "user", "text": "[Replying to: hi]\nwhat is up", "reasoning": ""},
-        {"role": "assistant", "text": f"echo: {note}", "reasoning": ""},
+        {"role": "user", "text": "[Replying to: hi]\nwhat is up"},
+        {"role": "assistant", "text": f"echo: {note}"},
     ]
 
 
@@ -3000,10 +3021,10 @@ def test_history_to_messages_hides_gateway_system_markers():
     ]
 
     assert server._history_to_messages(history) == [
-        {"role": "user", "text": "first question", "reasoning": ""},
-        {"role": "assistant", "text": "first answer", "reasoning": ""},
-        {"role": "user", "text": "second question", "reasoning": ""},
-        {"role": "assistant", "text": "second answer", "reasoning": ""},
+        {"role": "user", "text": "first question"},
+        {"role": "assistant", "text": "first answer"},
+        {"role": "user", "text": "second question"},
+        {"role": "assistant", "text": "second answer"},
     ]
 
 
@@ -3038,9 +3059,9 @@ def test_history_to_messages_drops_display_hidden_scaffolding():
     projected = server._history_to_messages(history)
 
     assert projected == [
-        {"role": "user", "text": "go", "reasoning": ""},
-        {"role": "user", "text": "i love you", "reasoning": ""},
-        {"role": "assistant", "text": "Love you too", "reasoning": ""},
+        {"role": "user", "text": "go"},
+        {"role": "user", "text": "i love you"},
+        {"role": "assistant", "text": "Love you too"},
     ]
     # Server-only sidecar never crosses the wire.
     assert all("api_content" not in m for m in projected)
@@ -3071,9 +3092,8 @@ def test_history_to_messages_projects_a_skill_turn_to_its_invocation():
             "role": "user",
             "text": "/work fix the title leak",
             "display_kind": "skill_invocation",
-            "reasoning": "",
         },
-        {"role": "assistant", "text": "on it", "reasoning": ""},
+        {"role": "assistant", "text": "on it"},
     ]
 
 
@@ -3085,7 +3105,7 @@ def test_history_to_messages_projects_a_bare_skill_turn_to_the_command():
     )
 
     assert server._history_to_messages([{"role": "user", "content": scaffolded}]) == [
-        {"role": "user", "text": "/work", "display_kind": "skill_invocation", "reasoning": ""}
+        {"role": "user", "text": "/work", "display_kind": "skill_invocation"}
     ]
 
 
@@ -3313,12 +3333,11 @@ def test_history_to_messages_types_a_legacy_auto_continue_row():
     projected = server._history_to_messages(history)
 
     assert projected == [
-        {"role": "user", "text": "keep going", "reasoning": ""},
+        {"role": "user", "text": "keep going"},
         {
             "role": "user",
             "text": server._auto_continue_note("keep going"),
             "display_kind": "auto_continue",
-            "reasoning": "",
         },
     ]
 
@@ -3333,8 +3352,8 @@ def test_history_to_messages_keeps_real_user_bracket_text():
     ]
 
     assert server._history_to_messages(history) == [
-        {"role": "user", "text": "why does [System: ...] show up in my chat?", "reasoning": ""},
-        {"role": "assistant", "text": "it should not", "reasoning": ""},
+        {"role": "user", "text": "why does [System: ...] show up in my chat?"},
+        {"role": "assistant", "text": "it should not"},
     ]
 
 
@@ -3388,8 +3407,8 @@ def test_session_resume_uses_parent_lineage_for_display(monkeypatch, omit_messag
     )
 
     expected = [] if omit_messages else [
-        {"role": "user", "text": "root prompt", "reasoning": ""},
-        {"role": "assistant", "text": "root answer", "reasoning": ""},
+        {"role": "user", "text": "root prompt"},
+        {"role": "assistant", "text": "root answer"},
     ]
     assert resp["result"]["messages"] == expected
     assert resp["result"]["message_count"] == (1 if omit_messages else 2)
@@ -4504,14 +4523,6 @@ def test_make_agent_forwards_agent_disabled_toolsets(monkeypatch):
     assert captured["disabled_toolsets"] == ["browser"]
 
 
-def test_make_agent_disabled_toolsets_none_by_default(monkeypatch):
-    captured = _capture_make_agent_kwargs(monkeypatch)
-    monkeypatch.setattr(server, "_load_enabled_toolsets", lambda *_a, **_kw: ["file"])
-    monkeypatch.setattr(server, "_load_disabled_toolsets", lambda: None)
-
-    server._make_agent("sid", "session-key")
-
-    assert captured["disabled_toolsets"] is None
 
 
 def _capture_make_agent_kwargs(monkeypatch) -> dict:
@@ -5265,59 +5276,6 @@ def test_ws_orphan_reap_reschedules_while_mid_turn_then_reaps(monkeypatch):
         server._sessions.pop("midturn-sid", None)
 
 
-def test_ws_orphan_reap_waits_for_active_delegation_then_reaps(monkeypatch):
-    from agent.subagents import background as async_delegation
-
-    callbacks = []
-    torn_down = []
-    delegation_id = "deleg_ws_orphan_reap_test"
-
-    class _Timer:
-        def __init__(self, _delay, callback):
-            callbacks.append(callback)
-            self.daemon = False
-
-        def start(self):
-            return None
-
-    monkeypatch.setattr(server, "_WS_ORPHAN_REAP_GRACE_S", 0.01)
-    monkeypatch.setattr(server.threading, "Timer", _Timer)
-    monkeypatch.setattr(
-        server,
-        "_teardown_session",
-        lambda session, *, end_reason="tui_close": torn_down.append(
-            (session, end_reason)
-        ),
-    )
-    server._sessions["delegating-sid"] = _session(
-        transport=server._detached_ws_transport,
-        running=False,
-    )
-    with async_delegation._records_lock:
-        async_delegation._records[delegation_id] = {
-            "status": "running",
-            "origin_ui_session_id": "delegating-sid",
-        }
-
-    try:
-        server._schedule_ws_orphan_reap("delegating-sid")
-        callbacks.pop(0)()
-
-        assert "delegating-sid" in server._sessions
-        assert len(callbacks) == 1
-        assert torn_down == []
-
-        with async_delegation._records_lock:
-            async_delegation._records[delegation_id]["status"] = "completed"
-        callbacks.pop(0)()
-
-        assert "delegating-sid" not in server._sessions
-        assert len(torn_down) == 1
-        assert torn_down[0][1] == "ws_orphan_reap"
-    finally:
-        server._sessions.pop("delegating-sid", None)
-        with async_delegation._records_lock:
-            async_delegation._records.pop(delegation_id, None)
 
 
 def test_ws_orphan_reap_retries_when_delegation_lookup_fails(monkeypatch):

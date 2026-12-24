@@ -790,6 +790,7 @@ describe('a Webapp on a machine with saved gateway connections', () => {
       connectionKind: 'remote',
       connectionLabel: 'Mini'
     })
+    // The landing machine's own row carries the saved connection's label, so its default agent reads "Hub".
     expect(roster.agents.find(agent => agent.connectionId === 'local')).toMatchObject({ connectionKind: 'local', connectionLabel: 'Hub' })
   })
 
@@ -1552,13 +1553,9 @@ describe('saved SSH machines in the Webapp', () => {
   it('starts the primary sidebar read without waiting for a stalled cold registry discovery request', async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (url: URL, init?: RequestInit) => {
+      vi.fn(async (url: URL) => {
         if (url.pathname === '/hermes/api/gateway-connections') {
-          return new Promise<Response>((_resolve, reject) => {
-            const { signal } = init ?? {}
-            const abort = () => reject(signal?.reason ?? new DOMException('aborted', 'AbortError'))
-            signal?.aborted ? abort() : signal?.addEventListener('abort', abort, { once: true })
-          })
+          return new Promise(() => undefined)
         }
 
         if (url.pathname === '/hermes/api/profiles/sessions/sidebar') {

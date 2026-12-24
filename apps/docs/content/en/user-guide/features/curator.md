@@ -59,9 +59,12 @@ curator:
   archive_after_days: 30
   consolidate: false           # LLM umbrella-building pass — opt-in (prune-only by default)
   prune_builtins: false        # opt in to archiving unused bundled built-in skills too (hub skills always exempt)
+  require_held_out: false      # opt-in held-out gate: skip the LLM fork until a held-out set passes
 ```
 
 To disable entirely, set `curator.enabled: false`. To keep the always-on pruning but opt into LLM consolidation, set `curator.consolidate: true`.
+
+`curator.require_held_out` gates the LLM consolidation fork: when `true`, the fork is skipped and the run reports `llm: skipped (held-out not verified)` unless `.curator_state` records `last_held_out_ok: true`. Nothing in the repo writes that key yet, so the gate stays closed until an eval harness or operator writes it after a held-out set passes; a missing key means "not verified", never "verified". Default `false`, so current behavior is unchanged.
 
 ### Running the review on a cheaper aux model
 
@@ -96,6 +99,7 @@ Earlier releases used a one-off `curator.auxiliary.{provider,model}` block. That
 
 ```bash
 hermes curator status         # last run, counts, pinned list, LRU top 5
+hermes curator status --duplicates   # also list near-duplicate agent-created skills (read-only scan)
 hermes curator usage          # usage counts for every skill, with where each came from
 hermes curator usage --provenance plugin  # only skills of one origin: agent, bundled, hub, external or plugin
 hermes curator usage --sort recent --json # sort by activity (default), recent or name; --json for the full report
@@ -156,6 +160,22 @@ Set `curator.backup.enabled: false` to disable automatic snapshotting. The manua
 
 The same subcommands are available as the `/curator` slash command inside a running session (CLI or gateway platforms).
 
+## Possible duplicates (read-only)
+
+`hermes curator status --duplicates` pairs agent-created skills whose `SKILL.md`
+bodies or heading outlines are near-identical (normalized text similarity via
+`difflib`, default cutoff 0.82; shared heading outlines are reported separately).
+It writes nothing — no rename, merge, archive or delete — and the output is a
+review aid: a shared topic is not a duplicate. The same pairs land in
+`possible_duplicates` in every curator run's `run.json` and in a "Possible
+duplicates (review only)" section of `REPORT.md`, so a periodic run gives a
+history of what looked similar.
+
+This is a deterministic text signal, not semantic search: paraphrases that share
+no wording won't appear, and skills that legitimately overlap will. Confirm by
+reading both skills before merging anything; the curator itself never acts on the
+list.
+
 ## Audit ledger and single-edit rollback
 
 Whole-run snapshots answer "undo everything the last curator pass did" — but sometimes you want to know *who changed what* and undo exactly one mutation. Every skill mutation — curator auto-transitions, agent `skill_manage` calls, and your own CLI archive/restore/purge — appends one entry to the append-only JSONL ledger at `~/.hermes/skills/.curator_ledger.jsonl`:
@@ -170,6 +190,8 @@ hermes curator ledger                  # newest 20 entries
 hermes curator ledger --skill my-skill --limit 50
 hermes curator rollback <entry-id>     # restore that one mutation's before-state
 ```
+
+After a successful single-entry rollback, use the printed `hermes curator rollback <entry-id>` command to undo it while that entry is retained. It points to the rollback itself, not the earlier safety snapshot: only the rollback records which files were brought back and need to be removed again. This reverses file changes, not folder creation. Empty subfolders may still prevent reusing the skill name. Check for newer edits first. Rolling back an entry replaces or removes affected files, including any later edits to them.
 
 Single-entry rollback restores exactly the files that mutation touched (and removes files it created) from the blob store — nothing else in the skills tree moves. Like whole-tree rollback, it takes a safety ledger entry of the current state first and **fails closed**: if the safety capture can't be written, nothing is changed. Because foreground deletes are ledgered too, `hermes curator rollback <entry-id>` can resurrect a hard-deleted skill.
 
@@ -189,7 +211,7 @@ skills:
 
 ## Archive TTL purge
 
-Archived skills are kept forever by default. If you want `~/.hermes/skills/.archive/` bounded, set a TTL and purge explicitly — purging never runs automatically, and every purged skill is captured into the ledger (with blobs) first, so even a purge leaves an auditable, recoverable trail:
+Archived skills are kept forever by default. If you want `~/.hermes/skills/.archive/` bounded, set a TTL and purge explicitly — purging never runs automatically, and every purged skill is captured into the ledger (with blobs) first. If that undo entry cannot be saved or kept, the archive stays in place and the command exits nonzero. `hermes curator rollback <entry-id>` puts back the files the archive held. With `skills.ledger: false`, purge deletes without undo:
 
 ```yaml
 curator:

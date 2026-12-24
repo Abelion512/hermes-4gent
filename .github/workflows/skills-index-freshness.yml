@@ -2,8 +2,8 @@ name: Skills Index Freshness Check
 
 # Belt-and-suspenders for the twice-daily build_skills_index pipeline.
 # If the live skills-index.json (the hermes-assets mirror clients read first)
-# ever goes more than 26 hours stale OR the file disappears entirely OR a
-# major source has collapsed,
+# ever goes more than 26 hours stale OR the file disappears entirely OR
+# contains a retired source OR a major source has collapsed,
 # this workflow opens a GitHub issue so we hear about it before users do.
 #
 # Triggered every 4 hours so we catch a stuck cron within one tick.
@@ -24,7 +24,7 @@ permissions:
 jobs:
   check-freshness:
     if: github.repository == 'NousResearch/hermes-agent'
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 10
     environment: trusted-automation
     steps:
@@ -34,7 +34,7 @@ jobs:
       # "Can't find 'action.yml' ... under .github/actions/get-app-token"
       # every time the probe is non-ok — i.e. exactly when the watchdog is
       # supposed to file its issue.
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
 
       - name: Probe live index
         id: probe
@@ -85,11 +85,11 @@ jobs:
     # chain lacks Access-Control-Allow-Origin (#136483). The probe above uses
     # curl -L, which never checks CORS, so it stays green while Desktop is blocked.
     if: github.repository == 'NousResearch/hermes-agent'
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 5
     environment: trusted-automation
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
 
       - name: Fetch the plugin catalog the way Desktop does
         id: probe

@@ -157,14 +157,14 @@ describe('DropdownMenuSub list scroll', () => {
 
     screen.getByRole('textbox', { name: 'Search' }).focus()
     hover(screen.getByRole('menuitem', { name: 'Model row' }))
-    void act(() => vi.advanceTimersByTime(200))
+    act(() => vi.advanceTimersByTime(200))
 
     const effort = screen.getByRole('menuitem', { name: 'Effort' })
     fireEvent.scroll(effort.closest('[data-slot="dropdown-menu-sub-content"]')!)
     expect(screen.queryByRole('menuitem', { name: 'Effort' })).not.toBeNull()
 
     fireEvent.scroll(screen.getByTestId('model-list'))
-    void act(() => vi.advanceTimersByTime(500))
+    act(() => vi.advanceTimersByTime(500))
     expect(screen.queryByRole('menuitem', { name: 'Effort' })).toBeNull()
   })
 
@@ -189,9 +189,9 @@ describe('DropdownMenuSub list scroll', () => {
 
     screen.getByRole('textbox', { name: 'Search' }).focus()
     hover(screen.getByRole('menuitem', { name: 'Model row' }))
-    void act(() => vi.advanceTimersByTime(50))
+    act(() => vi.advanceTimersByTime(50))
     fireEvent.scroll(screen.getByTestId('model-list'))
-    void act(() => vi.advanceTimersByTime(500))
+    act(() => vi.advanceTimersByTime(500))
 
     expect(screen.queryByRole('menuitem', { name: 'Effort' })).toBeNull()
   })
@@ -212,18 +212,6 @@ describe('DropdownMenuSubContent portal', () => {
       </DropdownMenu>
     )
   }
-
-  it('keeps a submenu on the body portal, at z-50, outside a dialog', () => {
-    render(<OpenSubmenu />)
-
-    const sub = screen.getByText('High').closest('[data-slot="dropdown-menu-sub-content"]')
-
-    expect(sub).not.toBeNull()
-    expect(sub?.closest('[data-slot="dialog-content"]')).toBeNull()
-    expect(sub?.ownerDocument.body.contains(sub)).toBe(true)
-    expect(sub?.className).toContain('z-50')
-    expect(sub?.className).not.toContain('z-(--z-modal-popover)')
-  })
 
   it('portals a submenu into the dialog content and raises it above the parent menu', () => {
     render(

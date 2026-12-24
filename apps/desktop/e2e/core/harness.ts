@@ -15,7 +15,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
-import { _electron, type Browser, chromium, type ElectronApplication, expect, type Locator, type Page, test } from '@playwright/test'
+import { _electron, type Browser, chromium, type ElectronApplication, expect, type Page, test } from '@playwright/test'
 
 import {
   type DiscoverySplashPolicy,
@@ -26,6 +26,7 @@ import { resolveElectronBinary } from '../electron-binary'
 import { stopSandboxGatewayDaemons } from '../run-tmp-reaper'
 import { DISCOVERY_SPLASHES_SEEN, seedUiPreferences } from '../ui-preferences-seed'
 
+import { installLoopbackNavigationRetry } from './loopback-navigation'
 import { type ProcInfo, sandboxProcessesOf } from './process-census'
 import { type ScriptedProvider, startScriptedProvider } from './provider'
 
@@ -210,6 +211,19 @@ export function webappLaunchLink(sandbox: CoreSandbox, profile?: string): string
   return link!
 }
 
+/**
+ * Launch Chromium for core E2E journeys with loopback `net::ERR_NETWORK_CHANGED` navigation retries
+ * installed on every context and page it creates (including popups).
+ */
+export async function launchCoreChromium(options: Parameters<typeof chromium.launch>[0] = {}): Promise<Browser> {
+  const launchOptions =
+    options.channel || options.executablePath !== undefined
+      ? options
+      : { ...options, executablePath: process.env.HERMES_E2E_CHROMIUM || undefined }
+
+  return installLoopbackNavigationRetry(await chromium.launch(launchOptions))
+}
+
 /** One Webapp journey: a sandbox gateway serving the built renderer to a fresh Chromium, the model scripted. */
 export async function withWebapp(
   label: string,
@@ -232,7 +246,7 @@ export async function withWebapp(
   let browser: Browser | null = null
 
   try {
-    browser = await chromium.launch({ executablePath: process.env.HERMES_E2E_CHROMIUM || undefined })
+    browser = await launchCoreChromium()
     await body(sandbox, provider, browser)
   } finally {
     await browser?.close().catch(() => undefined)
@@ -857,20 +871,4 @@ export async function renderedTranscript(page: Page): Promise<{ bubbles: Rendere
 
     return { bubbles, fullText: (viewport as HTMLElement).innerText.replace(/\s+/g, ' ') }
   })
-}
-
-/**
- * Screenshot ONE element, tolerating the re-mount a settling card does.
- *
- * A card that has just been drawn is re-rendered when the stream settles, which
- * replaces the DOM node. Playwright resolves a locator, then captures: a node
- * replaced in that gap fails with "Element is not attached to the DOM". The
- * locator is re-resolved on every attempt here, so the same card is photographed
- * on the next pass. This retries the CAPTURE only — every assertion that the
- * card is drawn still runs once, above.
- */
-export async function shootElement(target: Locator, file: string, timeout = 30_000): Promise<void> {
-  await expect(async () => {
-    await target.screenshot({ path: file })
-  }).toPass({ timeout })
 }

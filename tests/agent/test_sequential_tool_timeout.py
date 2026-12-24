@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from agent.tool_dispatch_helpers import _unwrap_untrusted_tool_result
 from agent.tool_executor import execute_tool_calls_sequential
 from run_agent import AIAgent
 from approval.clarify_gateway import resolve_clarify_timeout
@@ -195,7 +196,10 @@ def test_sequential_tool_timeout_emits_result_and_continues(tmp_path, monkeypatc
     assert [message["tool_call_id"] for message in messages] == ["hung", "next"]
     assert "timed out after 1.0s" in messages[0]["content"]
     assert messages[0]["effect_disposition"] == "unknown"
-    assert messages[1]["content"] == "second result"
+    # web_extract is an untrusted tool: its result arrives inside the untrusted-data
+    # envelope, so read the payload out of it (the boundary stays asserted).
+    assert messages[1]["content"].startswith('<untrusted_tool_result source="web_extract">')
+    assert _unwrap_untrusted_tool_result(messages[1]["content"]) == "second result"
     timeout_events = [event for event in terminal_events if event.get("error_type") == "tool_timeout"]
     assert len(timeout_events) == 1
     assert timeout_events[0]["status"] == "timeout"
@@ -382,5 +386,23 @@ def test_sequential_timeout_does_not_cut_clarify_human_wait(
     payload = json.loads(messages[0]["content"])
     assert payload["responses"][0]["user_response"] == "A"
     assert "timed out" not in messages[0]["content"]
-    assert messages[1]["content"] == "second result"
+    # web_extract is an untrusted tool: its result arrives inside the untrusted-data
+    # envelope, so read the payload out of it (the boundary stays asserted).
+    assert messages[1]["content"].startswith('<untrusted_tool_result source="web_extract">')
+    assert _unwrap_untrusted_tool_result(messages[1]["content"]) == "second result"
     assert not any(event.get("error_type") == "tool_timeout" for event in terminal_events)
+
+
+def test_invalid_arguments_result_stamps_effect_disposition_none(tmp_path):
+    agent = _make_agent(tmp_path)
+    bad_call = SimpleNamespace(
+        id="bad-args-1",
+        function=SimpleNamespace(name="terminal", arguments='["not", "an", "object"]'),
+    )
+    messages: list[dict] = []
+    with patch("tools.calls.handle_function_call") as handler:
+        execute_tool_calls_sequential(agent, SimpleNamespace(tool_calls=[bad_call]), messages, "task")
+    handler.assert_not_called()
+    assert len(messages) == 1
+    assert messages[0]["tool_call_id"] == "bad-args-1"
+    assert messages[0]["effect_disposition"] == "none"

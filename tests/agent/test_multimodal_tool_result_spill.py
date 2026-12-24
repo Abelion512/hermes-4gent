@@ -50,9 +50,15 @@ def test_oversized_multimodal_text_part_is_spilled_and_recoverable(tmp_path, mon
     assert agent._tool_guardrails._persisted_result_paths == {"call_browser": str(spilled)}
 
 
-def test_normal_multimodal_result_is_unchanged(tmp_path, monkeypatch):
+def test_small_multimodal_text_part_is_wrapped(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     small = "snapshot ok"
     (tool_msg,) = _run_sequential(_make_agent(), _envelope(small))
-    assert tool_msg["content"][0] == {"type": "text", "text": small + "\nscreenshot captured"}
+    text = small + "\nscreenshot captured"
+    part = tool_msg["content"][0]
+    assert part["type"] == "text"
+    # Short text parts are wrapped too (no char floor); the image part stays untouched.
+    assert part["text"].startswith('<untrusted_tool_result source="browser_exec">')
+    assert part["text"].endswith("</untrusted_tool_result>")
+    assert text in part["text"]
     assert not Path(tmp_path, "cache", "spillover").exists()

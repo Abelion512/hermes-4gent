@@ -30,12 +30,6 @@ on:
         description: Python changed. A frontend-only PR runs just the code-health ratchet (TS).
         type: boolean
         default: true
-      frontend:
-        description: >-
-          TypeScript/JavaScript changed. The code-health ratchet reads TS too, so a frontend-only
-          PR still needs this job. Defaults to true so a caller that says nothing fails open.
-        type: boolean
-        default: true
 
 permissions:
   contents: read
@@ -47,31 +41,18 @@ concurrency:
 jobs:
   lint:
     name: Python lints
-    # Lane-gated, not event-gated: this job is the required check
-    # "Python lints / Python lints", so it must REPORT on every PR, but it only has work
-    # when Python or TypeScript changed. A docs-only PR skips it, and a skipped job still
-    # satisfies the required check while spending no runner minutes.
-    if: inputs.python || inputs.frontend
+    # A frontend-only push has nothing to check here (the ratchet is PR-only).
+    if: inputs.python || inputs.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - name: Checkout code
-        if: ${{ !(github.event_name == 'pull_request' || github.event_name == 'push') }}
-        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+        uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ inputs.commit }}
           # useblacksmith/checkout mounts a local NVMe git mirror: fetch-depth: 0 copies refs
           # locally (~5s), whereas shallow or blob:none fetches disable alternate ref discovery
           # and force a ~79s server-side pack recomputation.
-          fetch-depth: 0
-
-      - name: Checkout code
-        if: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') }}
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ inputs.commit || github.sha }}
-          # Full history: the diff's merge base + base worktree, and the ratchet's HEAD^1 (the
-          # merge commit's first parent, the base branch tip).
           fetch-depth: 0
 
       - uses: ./.github/actions/setup-pm
@@ -86,10 +67,14 @@ jobs:
       # the runner's vCPUs with a shared file/AST index. A frontend-only PR (`inputs.python`
       # false) runs only desktop-design-tokens. Every selected guard runs to completion even
       # if another fails, emitting grouped output, exact rule IDs and GitHub annotations.
+      # A pull request judges what its diff against the base tip can affect (`--changed`: a
+      # guard whose own code or baseline changed still runs whole; rules in
+      # scripts/code_health/scope.py); a push runs every guard on the whole tree.
       - name: Run static guards
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: >-
-          just check --only ${{ inputs.python
+          just check ${{ inputs.event_name == 'pull_request' && '--changed --base HEAD^1' || '--full' }}
+          --only ${{ inputs.python
             && 'footguns,detached-spawns,install-root,backend-imports,config-writers,config-readers,dotenv-readers,profile-create-entry,tool-discovery,packaged-imports,os-marker-fakes,desktop-design-tokens,shims'
             || 'desktop-design-tokens' }}
 
@@ -126,10 +111,16 @@ jobs:
       # bare ``open()`` / ``read_text()`` / ``write_text()`` calls that default to the locale
       # encoding on Windows). No --exit-zero, no || true: the exit code fails the job, which
       # fails the required-check gate.
+      # A pull request checks its changed files (every file when a ruff config or the pin moved);
+      # the ruff + ty diff gate below still reports the whole tree.
       - name: ruff check --config ruff.toml .
         if: ${{ !cancelled() && steps.tools.outcome == 'success' && inputs.python }}
         run: |
-          ruff check --config ruff.toml .
+          if [ "${{ inputs.event_name }}" = pull_request ]; then
+            just check --only ruff --changed --base HEAD^1
+          else
+            ruff check --config ruff.toml .
+          fi
 
       # ── Blocking code-health ratchet (pull requests, Python and TypeScript) ───────────────
 

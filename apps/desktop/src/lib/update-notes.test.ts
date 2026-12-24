@@ -38,6 +38,24 @@ describe('update notes', () => {
     expect(extractReleaseHighlights(`## Highlights\n- **${'word '.repeat(60).trim()}**`)[0]).toHaveLength(299)
   })
 
+  it('links to the update source repository, falling back to the official one', () => {
+    expect(updateNotesUrl({ kind: 'prs' }, { repository: 'Abelion512/hermes-4gent' })).toBe(
+      'https://github.com/Abelion512/hermes-4gent/commits/main'
+    )
+    expect(
+      updateNotesUrl(
+        { kind: 'prs' },
+        { repository: 'Abelion512/hermes-4gent', currentSha: 'aaaaaaa1', targetSha: 'bbbbbbb1' }
+      )
+    ).toBe('https://github.com/Abelion512/hermes-4gent/compare/aaaaaaa1...bbbbbbb1')
+    // An unreadable origin leaves the backend without a repository: the official link stands.
+    expect(updateNotesUrl({ kind: 'prs' }, {})).toBe('https://github.com/NousResearch/hermes-agent/commits/main')
+    // Release notes and their page stay the official ones, whatever the install tracks.
+    expect(updateNotesUrl({ kind: 'release', tag: 'v0.22.0' }, { repository: 'Abelion512/hermes-4gent' })).toBe(
+      'https://github.com/NousResearch/hermes-agent/releases/tag/v0.22.0'
+    )
+  })
+
   it('lists the newest merged PRs, pinned to the update when its commit list is complete', () => {
     const pulls = [
       { title: 'closed unmerged', merged_at: null, merge_commit_sha: 'aaaaaaa1' },
@@ -61,121 +79,5 @@ describe('update notes', () => {
     expect(updateNotesSource({ branch: 'my-feature', channel: 'main' })).toBeNull()
     expect(updateNotesSource({ channel: 'main' })).toEqual({ kind: 'prs' })
     expect(updateNotesSource({ channel: 'stable', rollback: true, sourceVersion: '0.21.0' })).toBeNull()
-    // The fork's own repo: the popup's commit list comes from origin (fork),
-    // so its onward link and PR-title fetch must land on the fork too.
-    expect(updateNotesUrl({ kind: 'prs' }, {})).toBe('https://github.com/Abelion512/hermes-4gent/commits/main')
-    expect(updateNotesUrl({ kind: 'release', tag: 'v1.0.0' }, {})).toBe(
-      'https://github.com/Abelion512/hermes-4gent/releases/tag/v1.0.0'
-    )
-  })
-
-  it('never surfaces internal-only PR titles as user-facing update notes', () => {
-    // Exact titles a real update modal once showed a non-technical user.
-    const pulls = [
-      {
-        title: 'Align win32 azure/login pin and use CodeQL-recognized proxy path guard',
-        merged_at: '2026-10-14T04:00:00Z',
-        merge_commit_sha: 'eeeeeee1'
-      },
-      {
-        title: 'Stop raw proxy HTML from filling the update error box (#114)',
-        merged_at: '2026-10-14T03:00:00Z',
-        merge_commit_sha: 'ddddddd1'
-      },
-      {
-        title: 'Override css-what to 8.1.0 in sidecar',
-        merged_at: '2026-10-14T02:00:00Z',
-        merge_commit_sha: 'ccccccc1'
-      },
-      {
-        title: "Merge commit 'd265ad102ee47ef6e02771c79e9754fe8734e438' into HEAD",
-        merged_at: '2026-10-14T01:00:00Z',
-        merge_commit_sha: 'bbbbbbb1'
-      }
-    ]
-
-    const titles = latestMergedPrTitles(pulls, [], null)
-    expect(titles).toEqual(['Update error messages are clearer when something goes wrong'])
-    expect(titles.join(' ')).not.toMatch(/css-what|azure\/login|CodeQL|proxy HTML|Merge commit/)
-  })
-
-  it('dedupes PRs that rewrite to the same benefit sentence, before the cap', () => {
-    const benefit = 'Update error messages are clearer when something goes wrong'
-    const pulls = [
-      {
-        title: 'Stop raw proxy HTML from filling the update error box (#114)',
-        merged_at: '2026-10-14T03:00:00Z',
-        merge_commit_sha: 'ddddddd1'
-      },
-      {
-        title: 'Clear the error display when proxy HTML leaks',
-        merged_at: '2026-10-14T02:00:00Z',
-        merge_commit_sha: 'ccccccc1'
-      },
-      {
-        title: 'Add a settings page for notifications',
-        merged_at: '2026-10-14T01:00:00Z',
-        merge_commit_sha: 'bbbbbbb1'
-      }
-    ]
-
-    expect(latestMergedPrTitles(pulls, [], null)).toEqual([benefit, 'Add a settings page for notifications'])
-    // Cap of 2 still reaches the unique title: dedupe ran before slicing.
-    expect(latestMergedPrTitles(pulls, [], null, 2)).toEqual([benefit, 'Add a settings page for notifications'])
-  })
-
-  it('never surfaces internal-only PR titles as user-facing update notes', () => {
-    // Exact titles a real update modal once showed a non-technical user.
-    const pulls = [
-      {
-        title: 'Align win32 azure/login pin and use CodeQL-recognized proxy path guard',
-        merged_at: '2026-10-14T04:00:00Z',
-        merge_commit_sha: 'eeeeeee1'
-      },
-      {
-        title: 'Stop raw proxy HTML from filling the update error box (#114)',
-        merged_at: '2026-10-14T03:00:00Z',
-        merge_commit_sha: 'ddddddd1'
-      },
-      {
-        title: 'Override css-what to 8.1.0 in sidecar',
-        merged_at: '2026-10-14T02:00:00Z',
-        merge_commit_sha: 'ccccccc1'
-      },
-      {
-        title: "Merge commit 'd265ad102ee47ef6e02771c79e9754fe8734e438' into HEAD",
-        merged_at: '2026-10-14T01:00:00Z',
-        merge_commit_sha: 'bbbbbbb1'
-      }
-    ]
-
-    const titles = latestMergedPrTitles(pulls, [], null)
-    expect(titles).toEqual(['Update error messages are clearer when something goes wrong'])
-    expect(titles.join(' ')).not.toMatch(/css-what|azure\/login|CodeQL|proxy HTML|Merge commit/)
-  })
-
-  it('dedupes PRs that rewrite to the same benefit sentence, before the cap', () => {
-    const benefit = 'Update error messages are clearer when something goes wrong'
-    const pulls = [
-      {
-        title: 'Stop raw proxy HTML from filling the update error box (#114)',
-        merged_at: '2026-10-14T03:00:00Z',
-        merge_commit_sha: 'ddddddd1'
-      },
-      {
-        title: 'Clear the error display when proxy HTML leaks',
-        merged_at: '2026-10-14T02:00:00Z',
-        merge_commit_sha: 'ccccccc1'
-      },
-      {
-        title: 'Add a settings page for notifications',
-        merged_at: '2026-10-14T01:00:00Z',
-        merge_commit_sha: 'bbbbbbb1'
-      }
-    ]
-
-    expect(latestMergedPrTitles(pulls, [], null)).toEqual([benefit, 'Add a settings page for notifications'])
-    // Cap of 2 still reaches the unique title: dedupe ran before slicing.
-    expect(latestMergedPrTitles(pulls, [], null, 2)).toEqual([benefit, 'Add a settings page for notifications'])
   })
 })

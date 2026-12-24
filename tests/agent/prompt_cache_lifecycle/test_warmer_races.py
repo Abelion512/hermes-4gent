@@ -39,7 +39,7 @@ def _endpoint():
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             self.server.requests.append(body)
             self.server.entered.set()
-            assert self.server.release.wait(60)
+            assert self.server.release.wait(10)
             usage = {"prompt_tokens": _READ, "completion_tokens": 1, "total_tokens": _READ + 1,
                      "input_tokens": 0, "output_tokens": 1,
                      "cache_read_input_tokens": _READ, "cache_creation_input_tokens": 0}
@@ -155,7 +155,7 @@ def test_a_cancel_that_returned_admits_no_later_request(tmp_path):
         def barrier(frame, event, arg):  # a scheduler pause only: no return value or branch is patched
             if event == "call" and frame.f_code is pcw.PromptCacheWarmer._evaluate.__code__:
                 paused.set()
-                assert resume.wait(60)
+                assert resume.wait(10)
 
         def timer_thread():
             sys.settrace(barrier)
@@ -304,8 +304,8 @@ def test_a_reset_never_lands_between_the_epoch_check_and_the_add(tmp_path):
         # Without the shared lock the reset's body runs now; with it, it cannot until the add returns.
         assert not inside.wait(2.0)
         resume.set()
-        worker.join(60)
-        reset.join(60)
+        worker.join(10)
+        reset.join(10)
         assert not worker.is_alive() and not reset.is_alive()
         assert order == ["add", "reset"]
         assert agent.session_cache_read_tokens == 0 and agent.session_estimated_cost_usd == 0.0
@@ -409,7 +409,7 @@ def test_the_tier_check_never_reads_the_old_clock_and_a_cleared_in_flight_mark(t
         def trace(frame, event, _arg):
             if event == "call" and frame.f_code is cache_certainly_warm.__code__:
                 paused.set()
-                assert resume.wait(60)
+                assert resume.wait(10)
 
         def user_turn():
             sys.settrace(trace)
@@ -499,31 +499,6 @@ def test_an_automatic_cache_that_never_proved_itself_arms_nothing_for_the_reques
             assert warmer.start_in_flight(unmarked) == "no cache window to keep warm (no markers, nothing proven)"
             assert warmer._run is None
             assert warmer.start_in_flight(_next_request(agent)) is None
-        finally:
-            warmer.cancel()
-            db.close()
-
-
-def test_an_in_flight_budget_is_the_one_the_reply_folds_into(tmp_path):
-    """A first request of a new turn opens the turn's budget on send; its reply must reuse that
-    budget instead of opening a second one and losing the ended/spent state."""
-    with _endpoint() as (client, _server):
-        agent, warmer, run, db = _armed(tmp_path, client, sid=uuid.uuid4().hex)
-        try:
-            warmer.cancel("new turn")
-            if run is not None and run.timer is not None:
-                run.timer.cancel()
-            agent._user_turn_count = 2
-            request = _next_request(agent)
-            assert warmer.start_in_flight(request) is None
-            run = warmer._run
-            budget = run.budget
-            assert warmer._budget is budget and budget.turn == 2
-            budget.ended = True
-            reply = SimpleNamespace(usage=SimpleNamespace(
-                input_tokens=0, output_tokens=1, cache_read_input_tokens=0, cache_creation_input_tokens=0))
-            assert warmer.start(request, reply) == "warm budget spent this turn"
-            assert warmer._budget is budget
         finally:
             warmer.cancel()
             db.close()

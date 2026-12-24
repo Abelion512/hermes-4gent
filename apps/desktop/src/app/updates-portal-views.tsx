@@ -33,8 +33,6 @@ interface PortalUpdatePitchProps {
   body: string
   /** The commit changelog's lines, for when there are no release notes. */
   changelog: readonly string[]
-  /** Why the rows are empty (list unreadable, or nothing passed the filter). */
-  emptyNote?: null | string
   /** The fetched release notes (items undefined while loading) and where they live. */
   notes: { items?: readonly string[]; kind?: string; url: null | string }
   /** A stable release this checkout already contains: a move back, which brings no changes. */
@@ -67,7 +65,7 @@ function pitchItems({ changelog, notes, rollbackTag }: PortalUpdatePitchProps): 
  * notes link. The rows are the real notes (or changelog), never a fixed list.
  */
 export function PortalUpdatePitch(props: PortalUpdatePitchProps) {
-  const { body, emptyNote, installDisabled, installLabelOverride, notes, onInstall, onLater, preflight, readyToRestart, rollbackTag, title } = props
+  const { body, installDisabled, installLabelOverride, notes, onInstall, onLater, preflight, readyToRestart, rollbackTag, title } = props
   const { t } = useI18n()
   const items = pitchItems(props)
   const notesUrl = rollbackTag ? null : notes.url
@@ -105,9 +103,6 @@ export function PortalUpdatePitch(props: PortalUpdatePitchProps) {
         </ol>
       )}
       {more > 0 && <p className="discovery-welcome-footnote">{t.updates.moreChanges(more)}</p>}
-      {shown.length === 0 && !rollbackTag && emptyNote && (
-        <p className="discovery-welcome-footnote">{emptyNote}</p>
-      )}
       {preflight}
       <div className="discovery-welcome-actions">
         <Button className="discovery-welcome-action" onClick={onLater} variant="secondary">

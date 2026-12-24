@@ -1,12 +1,13 @@
 /**
  * The "finished" note a live voice gets once Hermes' task is over, so a later "how far along are
- * you?" is answered "that's done" instead of from the last progress note. Held until the voice has
- * finished saying the result: sent at the first quiet moment, or as soon as the user speaks (`send`:
- * a long result can run right up to their status question, and the voice answers it before the
- * floor is quiet again). Dropped when a new task starts or the call is replaced.
+ * you?" is answered "that's done" instead of from the last progress note. The caller words it
+ * (`voice-progress.ts`: finished, unfinished, or failed; a failed turn gets no finish claim at all).
+ * Held until the voice has finished saying the result: sent at the first quiet moment, or as soon as
+ * the user speaks (`send`: a long result can run right up to their status question, and the voice
+ * answers it before the floor is quiet again). Dropped when a new task starts or the call is
+ * replaced.
  */
 import type { VoiceLiveTransport } from '@/lib/voice-live'
-import { voiceFinishedNote } from '@/lib/voice-progress'
 
 // The note waits this long after the turn settles (the voice is about to say the result) and then
 // for a quiet moment, so it never lands over the result itself.
@@ -24,7 +25,7 @@ interface LiveFinishedNoteOptions {
 
 interface PendingNote {
   delegationId: string
-  result: null | string
+  note: string
   session: VoiceLiveTransport
 }
 
@@ -34,10 +35,11 @@ export class LiveFinishedNote {
 
   constructor(private readonly options: LiveFinishedNoteOptions) {}
 
-  /** Task `delegationId` on `session` settled with `result` (null: nothing to say). */
-  schedule(session: VoiceLiveTransport, delegationId: string, result: null | string): void {
+  /** Task `delegationId` on `session` settled: `note` is what the voice is given, worded by the
+   *  caller (`voice-progress.ts`) for the turn's outcome. */
+  schedule(session: VoiceLiveTransport, delegationId: string, note: string): void {
     this.cancel()
-    this.pending = { delegationId, result, session }
+    this.pending = { delegationId, note, session }
     const settledAt = Date.now()
 
     this.timer = window.setInterval(() => {
@@ -61,7 +63,7 @@ export class LiveFinishedNote {
     this.cancel()
 
     if (pending && this.options.session() === pending.session && !this.options.delegating()) {
-      pending.session.think(pending.delegationId, voiceFinishedNote(pending.result))
+      pending.session.think(pending.delegationId, pending.note)
     }
   }
 

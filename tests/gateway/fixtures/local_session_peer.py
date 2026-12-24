@@ -12,7 +12,6 @@ import traceback
 
 from authority_controls_peer import ModelPeer
 from tests.fixtures.storage_read import session_row
-from gated_mode import require_gated_mode
 
 
 async def probe(peer, target, kind):
@@ -21,6 +20,7 @@ async def probe(peer, target, kind):
     from gateway.session_authority import initialize_session_authority
     from gateway.session_contract import SessionRef
     from gateway.run_api import start_gateway_api, stop_gateway_api
+    from hermes_cli import web_server
     from run_agent import AIAgent
     from approval.gate import resolve_gateway_approval
 
@@ -28,7 +28,7 @@ async def probe(peer, target, kind):
     authority = await initialize_session_authority(runner, profile_id='fixture', instance_id='local')
     api = await start_gateway_api(runner)
     port = api.socket.getsockname()[1]
-    require_gated_mode(api)
+    web_server.app.state.auth_required = True
     from hermes_cli.dashboard_auth.ws_tickets import mint_ticket
     sid = None
     sockets = []

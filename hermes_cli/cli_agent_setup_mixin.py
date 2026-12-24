@@ -3,7 +3,7 @@ per-turn agent config, first-use build, resume preload + recap. ``cli.py`` helpe
 imported lazily inside each method (import cycle)."""
 
 from __future__ import annotations
-from typing import Any, Callable
+from typing import Any
 
 import sys
 
@@ -261,12 +261,6 @@ def _retire_agent(cli) -> None:
 class CLIAgentSetupMixin:
     """Agent construction + session-resume display methods for ``HermesCLI``."""
 
-    # ``_init_agent`` reads both of these: the flag is set by
-    # ``CLIInitMixin._init_display_options`` and the method comes from
-    # ``CLIStreamMixin``. Declared here so the type checker sees them on ``self``.
-    _interim_assistant_messages: bool
-    _interim_assistant_message: Callable[..., None]
-
     def _ensure_runtime_credentials(self, *, allow_fallback: bool = True) -> bool:
         """Re-resolve provider credentials before agent use so key rotation / token
         refresh are picked up without restarting the CLI. Explicit model switches disable fallback.
@@ -490,11 +484,12 @@ class CLIAgentSetupMixin:
         startup, TTY). Runs the same flow as ``hermes model`` so onboarding has a single
         source of truth. True when a provider was configured."""
         from cli import _cprint, logger
+        from hermes_cli.cli_typeahead import ask_startup_question
         _cprint("")
         _cprint(t("cli.startup.first_run_no_provider"))
         _cprint(f"  {t('cli.startup.first_run_pick_provider')}")
         try:
-            answer = input(f"  {t('cli.startup.first_run_prompt')} ").strip().lower()
+            answer = ask_startup_question(f"  {t('cli.startup.first_run_prompt')} ").strip().lower()
         except (KeyboardInterrupt, EOFError):
             print()
             answer = "n"
@@ -749,7 +744,6 @@ class CLIAgentSetupMixin:
                 tool_complete_callback=self._on_tool_complete if self._inline_diffs_enabled else None,
                 stream_delta_callback=self._stream_delta if self.streaming_enabled else None,
                 tool_gen_callback=self._on_tool_gen_start if self.streaming_enabled else None,
-                interim_assistant_callback=self._interim_assistant_message if self._interim_assistant_messages else None,
                 notice_callback=self._on_notice, notice_clear_callback=self._on_notice_clear,
                 reaction_callback=self._on_reaction)
             # Reference for atexit memory-provider shutdown: ``_run_cleanup`` in cli.py
@@ -764,6 +758,7 @@ class CLIAgentSetupMixin:
             self.agent.control_update_callback = self._mark_automation_stale
             from hermes_cli.gateway_tools_notify import paint_viewer_turn
             self.agent.viewer_turn_callback = lambda event: paint_viewer_turn(self, event)
+            self.agent.reply_before_card_callback = getattr(self, "_reply_before_card", None)
             # Direct, like the cache repaint timer: -q and partial hosts have no app to repaint.
             self.agent.usage_update_callback = lambda: (app := getattr(self, "_app", None)) and app.invalidate()
             # The suggestion lands while the prompt already shows: its placeholder repaints from the loop thread.

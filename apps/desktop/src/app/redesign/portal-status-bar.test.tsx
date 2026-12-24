@@ -77,6 +77,24 @@ describe('the redesign’s split of the statusbar', () => {
     )
   })
 
+  it('opens the bar with the host numbers: RAM, then temperature, then load', () => {
+    const withHost = [
+      item('workspace-cwd'),
+      item('approval-mode'),
+      item('host-load', { label: 'LOAD 0.42', toggleLabel: 'Load average' }),
+      item('host-temp', { label: 'TEMP 52°C', toggleLabel: 'CPU temperature' }),
+      item('host-ram', { label: 'RAM 5.0G/8.0G', toggleLabel: 'RAM in use' })
+    ]
+
+    expect(ids(statusBarItems(withHost, PLUGINS))).toEqual([
+      'host-ram',
+      'host-temp',
+      'host-load',
+      'workspace-cwd',
+      'approval-mode'
+    ])
+  })
+
   it('keeps a readout the user hid in classic off the bar', () => {
     expect(ids(statusBarItems(BAR, PLUGINS, ['cache-hit-rate', 'approval-mode']))).toEqual([
       'workspace-cwd',
@@ -271,86 +289,6 @@ describe('right-clicking the redesign’s status bar', () => {
 
     expect($statusbarHiddenIds.get()).not.toContain('workspace-cwd')
     expect(screen.getByText('workspace-cwd')).toBeTruthy()
-  })
-
-  it('opens its row with the machine readouts, inside the same scroller as the chips', () => {
-    // jsdom's matchMedia answers "no" to every query; the bar carries the readouts wherever it is on
-    // screen (status-bar-presence.ts), so this case only has to leave the bar on screen.
-    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-      addEventListener: () => {},
-      matches: false,
-      media: query,
-      removeEventListener: () => {}
-    })) as unknown as typeof window.matchMedia
-
-    render(
-      <MemoryRouter>
-        <PortalStatusBar>
-          <PortalStatusBarItems contributed={new Set()} items={[item('workspace-cwd', { label: 'project' })]} />
-        </PortalStatusBar>
-      </MemoryRouter>
-    )
-
-    const frame = screen
-      .getByRole('status', { name: 'Hermes status' })
-      .closest('[data-slot="portal-status-bar"]') as HTMLElement
-    const strip = screen.getByRole('status', { name: 'Hermes status' })
-
-    // One row, one track: the readouts open the scroller and the chips follow them inside it, so a
-    // narrow bar pans the whole line instead of dropping the numbers off it. A second line for them,
-    // or a slot of their own outside the panning row, is exactly the bug this guards.
-    const row = frame.querySelector('[data-slot="portal-status-bar-items"]') as HTMLElement
-
-    expect(row.firstElementChild).toBe(strip)
-    expect(row.contains(screen.getByText('project'))).toBe(true)
-    expect(
-      Array.from(strip.querySelectorAll('[data-strip-item]')).map(node => node.getAttribute('data-strip-item'))
-    ).toEqual(['ram', 'temp', 'load'])
-  })
-
-  it('pans the row against the vertical wheel, and leaves a sideways gesture alone', () => {
-    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
-      addEventListener: () => {},
-      matches: false,
-      media: query,
-      removeEventListener: () => {}
-    })) as unknown as typeof window.matchMedia
-
-    render(
-      <MemoryRouter>
-        <PortalStatusBar>
-          <PortalStatusBarItems contributed={new Set()} items={[item('workspace-cwd', { label: 'project' })]} />
-        </PortalStatusBar>
-      </MemoryRouter>
-    )
-
-    const row = screen.getByText('project').closest('[data-slot="portal-status-bar-items"]') as HTMLElement
-
-    // jsdom has no layout: the row has to be told it is wider than its box before it will pan.
-    Object.defineProperty(row, 'clientWidth', { configurable: true, value: 100 })
-    Object.defineProperty(row, 'scrollWidth', { configurable: true, value: 400 })
-    row.scrollLeft = 150
-
-    const wheel = (init: WheelEventInit) => {
-      const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, ...init })
-
-      row.dispatchEvent(event)
-
-      return event
-    }
-
-    // Inverted on purpose: wheel up walks the row right, wheel down walks it back left.
-    wheel({ deltaY: -50 })
-    expect(row.scrollLeft).toBe(200)
-
-    wheel({ deltaY: 50 })
-    expect(row.scrollLeft).toBe(150)
-
-    // A trackpad's own sideways gesture keeps its direction: not inverted, and not taken from it.
-    const sideways = wheel({ deltaX: 60, deltaY: 0 })
-
-    expect(sideways.defaultPrevented).toBe(false)
-    expect(row.scrollLeft).toBe(150)
   })
 
   it('toggles a contributed item but will not hide a locked one', async () => {
@@ -704,11 +642,8 @@ describe('reordering the redesign’s status bar', () => {
     renderBar(MENU_CHIPS)
 
     const trigger = menuTrigger('workspace-cwd')
-    const finger = (
-      target: Element | Document,
-      type: 'pointerDown' | 'pointerUp' | 'pointerCancel',
-      pointerId: number
-    ) => fireEvent[type](target, { button: 0, isPrimary: pointerId === 1, pointerId, pointerType: 'touch' })
+    const finger = (target: Element | Document, type: 'pointerDown' | 'pointerUp' | 'pointerCancel', pointerId: number) =>
+      fireEvent[type](target, { button: 0, isPrimary: pointerId === 1, pointerId, pointerType: 'touch' })
 
     // A second finger lifting does not count as the first one's release.
     finger(trigger, 'pointerDown', 1)

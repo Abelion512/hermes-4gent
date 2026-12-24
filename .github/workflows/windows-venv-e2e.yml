@@ -42,13 +42,14 @@ concurrency:
 jobs:
   venv-holder-e2e:
     name: venv-holder live E2E (windows-latest)
-    # Temporarily off on push (`wine2e/**` branches); callers and dispatch keep it.
-    if: github.event_name != 'push'
-    runs-on: windows-latest
+    # Parked for pull_request and push by the Linux-first decision (28 Nov 2026):
+    # the lane stays defined, it just does not start on those events.
+    if: ${{ github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && (github.event_name != 'push' || github.ref_type == 'tag') }}
+    runs-on: windows-2025
     timeout-minutes: 25
     steps:
       - name: Checkout code
-        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+        uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           # The stable caller dispatches on the candidate tag; github.sha is
           # the exact candidate commit there and the head SHA everywhere else.

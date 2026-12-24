@@ -12,14 +12,6 @@ on:
         description: Pre-push base SHA for diff-scoped lint checks on multi-commit pushes. Empty keeps HEAD^1.
         type: string
         default: ''
-      lane:
-        description: detect's lane flag for this workflow. False keeps the job (and its required
-          check names) reporting while every step is gated off.
-        type: boolean
-        default: true
-
-permissions:
-  contents: read
 
 jobs:
   check:
@@ -42,28 +34,15 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2]
-    # One larger runner installs one time. vitest, tsc and eslint each size
-    # their own worker pool from the core count.
     runs-on: ubuntu-24.04
-    # Standard 4-vCPU runner on PR/push gets a 60 min budget; dispatch/release keep 30.
-    timeout-minutes: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && 60 || 30 }}
-    # The lane gate sits on each step, not on the job. A job skipped by ``if:`` never expands its
-    # matrix, and a required check name carrying a raw ``${{ matrix.shard }}`` matches nothing in
-    # the ruleset, so the PR would wait on a check that never arrives. With the gate on the steps,
-    # an unselected lane still produces every required check name, green, having done no work.
+    timeout-minutes: 30
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
-        if: ${{ inputs.lane && !(github.event_name == 'pull_request' || github.event_name == 'push') }}
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ inputs.commit }}
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ inputs.lane && (github.event_name == 'pull_request' || github.event_name == 'push') }}
-        with:
-          ref: ${{ inputs.commit || github.sha }}
           # Parent commit (HEAD^1) lets diff-scoped oxlint warning checks compare PR/push diffs.
           fetch-depth: 2
       - name: Set up the locked JS build toolchain
-        if: ${{ inputs.lane }}
         id: node
         uses: ./.github/actions/setup-pm
         with:
@@ -75,7 +54,7 @@ jobs:
           test-environment: 'true'
 
       - name: Install zsh and a virtual display for Electron
-        if: ${{ inputs.lane && runner.os == 'Linux' }}
+        if: runner.os == 'Linux'
         # Refresh the package index first, like every other apt step here: a
         # runner image without a populated list can't resolve zsh/libnotify4.
         run: |
@@ -104,7 +83,6 @@ jobs:
       # PR reads it), and the saved tree is the install's, before any check
       # writes into it.
       - name: Restore node_modules
-        if: ${{ inputs.lane }}
         id: node-modules-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -115,11 +93,7 @@ jobs:
             ui-tui/packages/*/node_modules
             tests-js/node_modules
             web/node_modules
-          # The pin file, not the resolved interpreter: `node.outputs.node-version`
-          # is whatever the pin resolved to that day, so a node patch bump threw
-          # away a 312 MB tree and forced a cold install. `pm/lock.json` holds the
-          # pinned node/pnpm artifacts; native modules are ABI-stable inside a major.
-          key: node-modules-scripts-${{ runner.os }}-${{ runner.arch }}-pin${{ hashFiles('pm/lock.json') }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+          key: node-modules-scripts-${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-pnpm${{ steps.node.outputs.pnpm-version }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
 
       # Vitest records each file's duration and result under
       # node_modules/.vite/vitest and orders the next run from it, longest first.
@@ -128,13 +102,12 @@ jobs:
       # cold together and starve the rest past their 15s timeout. The save below
       # runs before the checks; this drops history from trees saved earlier.
       - name: Drop vitest run history from the restored tree
-        if: ${{ inputs.lane }}
         run: rm -rf node_modules/.vite/vitest apps/*/node_modules/.vite/vitest ui-tui/node_modules/.vite/vitest ui-tui/packages/*/node_modules/.vite/vitest tests-js/node_modules/.vite/vitest web/node_modules/.vite/vitest
 
       # No --trust-lockfile: this install is the gate that checks every locked
       # version against pnpm-workspace.yaml's release-age policy.
       - uses: ./.github/actions/retry
-        if: ${{ inputs.lane && steps.node-modules-cache.outputs.cache-hit != 'true' }}
+        if: steps.node-modules-cache.outputs.cache-hit != 'true'
         with:
           command: just js-install
 
@@ -143,26 +116,20 @@ jobs:
       # every package.json and passes the release-age policy, without
       # touching node_modules.
       - name: Check the lockfile against the manifests and policy
-        if: ${{ inputs.lane && steps.node-modules-cache.outputs.cache-hit == 'true' }}
+        if: steps.node-modules-cache.outputs.cache-hit == 'true'
         run: pnpm install --frozen-lockfile --lockfile-only
 
       # tests-js/pnpm-workspace-policy.test.mjs reads pnpm-workspace.yaml after the install above; an
       # install that rewrites it (an exclude prune, say) would hide what was committed, and the
       # clean-checkout step at the end only warns.
       - name: Check the install kept pnpm-workspace.yaml as committed
-        if: ${{ inputs.lane }}
         run: git diff --exit-code -- pnpm-workspace.yaml
 
       - name: Prepare locked Electron runtime before parallel checks
-        if: ${{ inputs.lane }}
         run: just electron-runtime
 
       - name: Save node_modules
-        # Main only: a tree saved on a feature branch or a PR ref is scoped to that
-        # ref, where nothing but that branch can read it. A pull request restores
-        # the default branch's entry (GitHub serves it to every PR), so gating the
-        # save here costs PRs nothing and stops the 1.5 GB of dead ref-scoped copies.
-        if: ${{ inputs.lane && github.ref == 'refs/heads/main' && steps.node-modules-cache.outputs.cache-hit != 'true' }}
+        if: github.event_name != 'pull_request' && steps.node-modules-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: *node-modules-trees
@@ -174,16 +141,15 @@ jobs:
       # --ignore-scripts because the tests need no native build. One shard
       # runs it: shard 2, which the cost balance leaves slightly lighter.
       - name: Install WhatsApp bridge dependencies
-        if: ${{ inputs.lane && matrix.shard == 2 }}
+        if: matrix.shard == 2
         uses: ./.github/actions/retry
         with:
           command: just js-install-whatsapp-bridge
       - name: Run WhatsApp bridge node tests
-        if: ${{ inputs.lane && matrix.shard == 2 }}
+        if: matrix.shard == 2
         run: just test-whatsapp-bridge
 
       - name: Fetch push base commit for diff-scoped lint checks
-        if: ${{ inputs.lane }}
         id: lint-base
         env:
           BASE_SHA: ${{ inputs.base_sha }}
@@ -198,6 +164,24 @@ jobs:
           else
             echo "base=" >> "$GITHUB_OUTPUT"
           fi
+
+      # Typechecks are incremental (scripts/build/run-tsrs.mjs `withIncremental`): the checker's
+      # build info for each project lives under node_modules/.cache/hermes-tsbuildinfo (web's
+      # `-b` build under web/node_modules/.tmp). Restoring the newest one main saved lets a run
+      # re-check only the files that differ from it; the checker hashes every input, so a stale
+      # file costs time, never a verdict. One key per shard: each shard typechecks its own set.
+      - name: Restore TypeScript build info
+        id: tsbuildinfo-cache
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &tsbuildinfo |
+            node_modules/.cache/hermes-tsbuildinfo
+            web/node_modules/.tmp
+          key: tsbuildinfo-${{ runner.os }}-${{ runner.arch }}-shard${{ matrix.shard }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: |
+            tsbuildinfo-${{ runner.os }}-${{ runner.arch }}-shard${{ matrix.shard }}-${{ hashFiles('pnpm-lock.yaml') }}-
 
       # Every check runs at the same time. The step fails only after all of
       # them finish. There are two reasons this is not ``pnpm -r run check``.
@@ -217,28 +201,20 @@ jobs:
       # shard. An empty list (or an empty shard) is an error and not an empty
       # run, because an empty run reports green after it checks nothing.
       - name: Run all workspace checks
-        if: ${{ inputs.lane }}
         env:
           OXLINT_WARN_BASE: ${{ steps.lint-base.outputs.base }}
         run: just check-js-ci --shard "${{ matrix.shard }}/${{ strategy.job-total }}"
-      # Saved after every check, like the post-step save it replaces, so the tree
-      # includes the prepared Electron runtime (the clean-worktree step stays last,
-      # tests/ci/test_clean_worktree_check.py). Never saved for workflow_dispatch, which can
-      # check out an arbitrary commit: untrusted code must not write this cache.
-      - name: Save node_modules
-        if: ${{ inputs.lane && success() && steps.node-modules-cache.outputs.cache-hit != 'true' && github.event_name != 'workflow_dispatch' }}
+
+      # Pull requests only read it: a PR's cache is visible to that PR alone.
+      - name: Save TypeScript build info
+        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+        continue-on-error: true
+        timeout-minutes: 2
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            node_modules
-            apps/*/node_modules
-            ui-tui/node_modules
-            ui-tui/packages/*/node_modules
-            tests-js/node_modules
-            web/node_modules
-          key: ${{ steps.node-modules-cache.outputs.cache-primary-key }}
+          path: *tsbuildinfo
+          key: ${{ steps.tsbuildinfo-cache.outputs.cache-primary-key }}
       - name: Check the checkout is clean
-        if: ${{ inputs.lane }}
         # Last step of every job (tests/ci/test_clean_worktree_check.py): a test or CI step that
         # leaves an untracked or modified file in the checkout is reported here. Runs only when
         # every earlier step passed: a step that failed midway can leave its own temp files

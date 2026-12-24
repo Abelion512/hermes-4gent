@@ -4,12 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { persistentAtom } from '../persisted'
 import { writeKey } from '../storage'
 
-import {
-  captureOwnPreferences,
-  startUiPreferencesSync,
-  type UiPreferencesBridge,
-  type UiPreferencesSnapshot
-} from './sync'
+import { startUiPreferencesSync, type UiPreferencesBridge, type UiPreferencesSnapshot } from './sync'
 
 // A bridge over an in-memory document with the store's semantics: per-key
 // merge, null deletes, `seed` only adds the keys the store lacks.
@@ -64,8 +59,6 @@ const DENSITY = 'hermes.desktop.sessionListDensity'
 const MODE = 'hermes-desktop-mode-v1'
 const DRAFT = 'hermes.desktop.composerQueue.v1'
 const EDGE_HOVER = 'hermes.desktop.edgeHoverReveal.v1'
-const PLUGIN_DECISIONS = 'hermes.desktop.pluginDecisions.v2'
-const BUNDLED_DECISIONS = 'hermes.desktop.bundledPluginDecisions.v1'
 const COMPOSER_AUTOPREDICT = 'hermes.desktop.composerAutopredict.v1'
 
 describe('machine UI preferences sync', () => {
@@ -148,25 +141,6 @@ describe('machine UI preferences sync', () => {
     await vi.runAllTimersAsync()
     expect($edgeHoverReveal.get()).toBe(true)
     expect(window.localStorage.getItem(EDGE_HOVER)).toBe('true')
-  })
-
-  it('imports a bundled switch adopted after boot had captured this origin’s keys', async () => {
-    // Upgrade: the pre-shared-map choice is local, and boot captured own keys before the app.
-    window.localStorage.setItem(PLUGIN_DECISIONS, JSON.stringify({ kanban: true }))
-    captureOwnPreferences()
-
-    const plugins = await import('@/contrib/plugins-store')
-
-    plugins.seedBundledDecisions(['kanban'])
-
-    const store = memoryStore(null)
-
-    stop = startUiPreferencesSync(store.bridge)
-    // main.tsx re-emits the map once the sync can record the write.
-    plugins.recordBundledDecisions()
-    await vi.runAllTimersAsync()
-
-    expect(store.snapshot().values[BUNDLED_DECISIONS]).toBe(JSON.stringify({ kanban: true }))
   })
 
   it('shares the composer autopredict switch with every open window', async () => {

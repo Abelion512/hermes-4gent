@@ -14,8 +14,6 @@ import re
 import urllib.parse
 from typing import Optional
 
-from gateway.session_contract import INTERNAL_CREDENTIAL_PROTOCOL_PREFIX
-
 # Accepted Host values for loopback binds. DNS rebinding TTL-flips an attacker
 # hostname to 127.0.0.1 so the browser treats it as same-origin; validating Host
 # at the app layer rejects it. See GHSA-ppp5-vxwm-4cf7.
@@ -171,7 +169,7 @@ def _is_accepted_host(
         return False
     # All-interfaces bind: no Host-layer defence is possible; rely on operator
     # network controls.
-    if host_only in (trusted_public_hosts or ()) or bound_host in {"0.0.0.0", "::"}:
+    if host_only in trusted_public_hosts or bound_host in {"0.0.0.0", "::"}:
         return True
     bound_lc = bound_host.lower()
     if bound_lc in _LOOPBACK_HOST_VALUES or (loopback_companion and host_only in _LOOPBACK_HOST_VALUES):
@@ -268,7 +266,6 @@ def listener_auth_required(host: str, trusted_public_hosts: frozenset[str]) -> b
 
 _GATEWAY_WS_PROTOCOL = "hermes-gateway-v1"
 _GATEWAY_WS_TICKET_PROTOCOL_PREFIX = "hermes-gateway-ticket."
-_GATEWAY_WS_INTERNAL_PROTOCOL_PREFIX = INTERNAL_CREDENTIAL_PROTOCOL_PREFIX
 _PLUGIN_WS_PROTOCOL = "hermes-plugin-v1"
 _PLUGIN_WS_TICKET_PROTOCOL_PREFIX = "hermes-plugin-ticket."
 
@@ -289,15 +286,6 @@ def _ws_subprotocol_ticket(ws, base_protocol: str, ticket_prefix: str) -> tuple[
 def _gateway_ws_ticket_from_subprotocol(ws) -> tuple[str, str]:
     """Return ``(ticket, reason)`` from an unambiguous gateway protocol set."""
     return _ws_subprotocol_ticket(ws, _GATEWAY_WS_PROTOCOL, _GATEWAY_WS_TICKET_PROTOCOL_PREFIX)
-
-
-def _gateway_ws_internal_from_subprotocol(ws) -> tuple[str, str]:
-    """Return ``(credential, reason)`` for the server-spawned child's process-lifetime credential,
-    offered as ``hermes-gateway-internal.<credential>`` beside ``hermes-gateway-v1``.
-
-    A subprotocol is a handshake header: the credential stays out of the URL the child was handed,
-    so it cannot leak through proxy logs, crash dumps or process listings."""
-    return _ws_subprotocol_ticket(ws, _GATEWAY_WS_PROTOCOL, _GATEWAY_WS_INTERNAL_PROTOCOL_PREFIX)
 
 
 def _plugin_ws_ticket_from_subprotocol(ws) -> tuple[str, str]:

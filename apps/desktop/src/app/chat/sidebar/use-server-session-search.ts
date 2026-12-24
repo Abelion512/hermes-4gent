@@ -5,20 +5,9 @@ import { ALL_PROFILES, normalizeProfileKey } from '@/store/profile'
 
 const SEARCH_DEBOUNCE_MS = 200
 
-/** A failed request is "could not search": "No sessions match" would claim the sessions do not exist. */
-export function searchEmptyLabel(
-  copy: { noMatch: (query: string) => string; searchFailed: string },
-  query: string,
-  failed: boolean
-): string {
-  return failed ? copy.searchFailed : copy.noMatch(query)
-}
-
 export interface ServerSessionSearch {
   serverMatches: SessionSearchResult[]
   searchPending: boolean
-  /** The request failed: an empty list here means "could not search", not "no matches". */
-  searchFailed: boolean
 }
 
 /**
@@ -30,14 +19,12 @@ export interface ServerSessionSearch {
 export function useServerSessionSearch(query: string, profileScope: string): ServerSessionSearch {
   const [serverMatches, setServerMatches] = useState<SessionSearchResult[]>([])
   const [searchPending, setSearchPending] = useState(false)
-  const [searchFailed, setSearchFailed] = useState(false)
   const profile = profileScope === ALL_PROFILES ? null : normalizeProfileKey(profileScope)
 
   useEffect(() => {
     if (!query) {
       setServerMatches([])
       setSearchPending(false)
-      setSearchFailed(false)
 
       return
     }
@@ -51,16 +38,9 @@ export function useServerSessionSearch(query: string, profileScope: string): Ser
         .then(res => {
           if (!cancelled) {
             setServerMatches(res.results)
-            setSearchFailed(false)
           }
         })
-        .catch(() => {
-          // Never keep the previous query's hits under this query's name.
-          if (!cancelled) {
-            setServerMatches([])
-            setSearchFailed(true)
-          }
-        })
+        .catch(() => undefined)
         .finally(() => {
           if (!cancelled) {
             setSearchPending(false)
@@ -74,5 +54,5 @@ export function useServerSessionSearch(query: string, profileScope: string): Ser
     }
   }, [query, profile])
 
-  return { searchFailed, searchPending, serverMatches }
+  return { searchPending, serverMatches }
 }

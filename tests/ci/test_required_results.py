@@ -3,11 +3,14 @@
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import urllib.parse
 from pathlib import Path
+
+import pytest
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "ci" / "required_results.py"
 
@@ -16,66 +19,174 @@ required_results = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(required_results)
 
 evaluate_gate = required_results.evaluate_gate
+LANE_JOBS = required_results.LANE_JOBS
+ALWAYS_JOBS = required_results.ALWAYS_JOBS
+ALL_JOBS = (*ALWAYS_JOBS, *LANE_JOBS)
 
 
-import pytest
+def green_needs(**overrides):
+    """A complete green run: every lane reported off, every job succeeded."""
+    needs = {"detect": {"result": "success",
+                        "outputs": {lane: "false" for lane in required_results.CONSUMED_LANES}}}
+    for job in ALL_JOBS:
+        if job != "detect":
+            needs[job] = {"result": "success"}
+    needs.update(overrides)
+    return needs
 
 
+def lanes(**on):
+    """detect outputs with every consumed lane off except the ones named."""
+    return {"result": "success",
+            "outputs": {lane: ("true" if lane in on else "false")
+                        for lane in required_results.CONSUMED_LANES}}
+
+
+def failed_jobs(output):
+    """The job names in the gate's ``::error::N job(s) failed: ...`` line."""
+    match = re.search(r"::error::\d+ job\(s\) failed: (.+)", output)
+    return match.group(1).split(", ") if match else []
+
+
+def test_a_green_run_passes():
+    verdict = evaluate_gate(green_needs())
+    assert verdict == {"ok": True, "failed": [], "allowed_skips": [], "lane_errors": []}
+
+
+@pytest.mark.parametrize("job", sorted(LANE_JOBS))
+@pytest.mark.parametrize("result", ["failure", "cancelled", "action_required", "unknown", None])
+def test_any_non_success_result_fails(job, result):
+    verdict = evaluate_gate(green_needs(**{job: {} if result is None else {"result": result}}))
+    assert verdict["ok"] is False
+    assert verdict["failed"] == [job]
+    assert verdict["lane_errors"] == []
+
+
+@pytest.mark.parametrize("job", sorted(LANE_JOBS))
 @pytest.mark.parametrize("release", [False, True])
-@pytest.mark.parametrize("job", ["tests", "osv-scanner", "repo-guards"])
-@pytest.mark.parametrize("result,ordinary", [
-    ("success", True), ("skipped", False), ("failure", False),
-    ("cancelled", False), ("with-status", False),
-    ("action_required", False), ("unknown", False), (None, False),
-])
-def test_status_policy(job, result, ordinary, release):
-    expected = ordinary
-    if result == "skipped" and not release:
-        expected = True
-    verdict = evaluate_gate({job: {} if result is None else {"result": result}}, release=release)
-    assert verdict == {"ok": expected, "failed": [] if expected else [job],
-                       "allowed_skips": [job] if expected and result == "skipped" else []}
-
-
-@pytest.mark.parametrize("lane,jobs", [
-    ("python", ("tests", "tests-os")),
-    ("e2e", ("tests", "tests-os")),
-    ("e2e_upgrade", ("tests", "tests-os")),
-    ("desktop_updater", ("tests-os",)),
-    ("windows_arm64", ("tests-os",)),
-    ("e2e_desktop_update", ("e2e-desktop-update",)),
-    ("remote_backends", ("remote-backends",)),
-    ("catalog", ("catalog-tests",)),
-])
-@pytest.mark.parametrize("result", ["skipped", "absent", "success"])
-def test_selected_update_consumers_must_succeed(lane, jobs, result):
-    needs = {"detect": {"result": "success", "outputs": {lane: "true"}}}
-    if result != "absent":
-        needs.update({job: {"result": result} for job in jobs})
-    verdict = evaluate_gate(needs)
-    assert verdict["ok"] is (result == "success")
-    assert verdict["failed"] == ([] if result == "success" else sorted(jobs))
+def test_a_selected_job_must_succeed(job, release):
+    """A lane the classifier turned on must produce a result: a skip is not a pass."""
+    lane = LANE_JOBS[job][0]
+    needs = green_needs(detect=lanes(**{lane: True}))
+    needs[job] = {"result": "skipped"}
+    verdict = evaluate_gate(needs, release=release)
+    assert verdict["ok"] is False
+    assert verdict["failed"] == [job]
     assert verdict["allowed_skips"] == []
-    # False string outputs must not arm a job merely because they are truthy.
-    needs["detect"]["outputs"][lane] = "false"
-    assert evaluate_gate(needs)["ok"]
 
 
+@pytest.mark.parametrize("job", sorted(LANE_JOBS))
 @pytest.mark.parametrize("release", [False, True])
-def test_os_lane_skip_allowed_only_when_event_gated(release):
-    # ci.yaml gates tests-os off on automatic pull_request/push runs only.
-    needs = {
-        "detect": {"result": "success", "outputs": {"python": "true"}},
-        "tests": {"result": "success"},
-        "tests-os": {"result": "skipped"},
-    }
-    # Dispatch and release keep the original strict requirement.
-    assert evaluate_gate(needs, release=release)["failed"] == ["tests-os"]
-    verdict = evaluate_gate(needs, release=release, skip_os_lane=True)
-    if release:
-        assert verdict["failed"] == ["tests-os"]  # strict mode ignores the event flag
-    else:
-        assert verdict == {"ok": True, "failed": [], "allowed_skips": ["tests-os"]}
+def test_a_selected_job_that_never_reported_fails(job, release):
+    lane = LANE_JOBS[job][0]
+    needs = green_needs(detect=lanes(**{lane: True}))
+    del needs[job]
+    verdict = evaluate_gate(needs, release=release)
+    assert verdict["ok"] is False
+    assert verdict["failed"] == [job]
+
+
+@pytest.mark.parametrize("job", sorted(LANE_JOBS))
+def test_an_unselected_skip_is_allowed(job):
+    verdict = evaluate_gate(green_needs(**{job: {"result": "skipped"}}))
+    assert verdict == {"ok": True, "failed": [], "allowed_skips": [job], "lane_errors": []}
+
+
+@pytest.mark.parametrize("job", sorted(LANE_JOBS))
+def test_an_unselected_skip_fails_in_release_mode(job):
+    verdict = evaluate_gate(green_needs(**{job: {"result": "skipped"}}), release=True)
+    assert verdict["ok"] is False
+    assert verdict["failed"] == [job]
+
+
+@pytest.mark.parametrize("job", ALWAYS_JOBS)
+@pytest.mark.parametrize("release", [False, True])
+def test_an_always_job_may_never_skip(job, release):
+    verdict = evaluate_gate(green_needs(**{job: {"result": "skipped"}}), release=release)
+    assert verdict["ok"] is False
+    assert verdict["failed"] == [job]
+
+
+@pytest.mark.parametrize("job", ALWAYS_JOBS)
+def test_an_always_job_that_never_reported_fails(job):
+    needs = green_needs()
+    del needs[job]
+    verdict = evaluate_gate(needs)
+    assert verdict["ok"] is False
+    assert verdict["failed"] == [job]
+
+
+@pytest.mark.parametrize("job", sorted(LANE_JOBS))
+def test_an_unselected_job_that_never_reported_is_allowed(job):
+    """The path filter never started it, so it can never report: the gate stays green."""
+    needs = green_needs()
+    del needs[job]
+    verdict = evaluate_gate(needs)
+    assert verdict == {"ok": True, "failed": [], "allowed_skips": [job], "lane_errors": []}
+
+
+@pytest.mark.parametrize("job", sorted(LANE_JOBS))
+def test_an_unselected_job_that_never_reported_fails_in_release_mode(job):
+    needs = green_needs()
+    del needs[job]
+    verdict = evaluate_gate(needs, release=True)
+    assert verdict["ok"] is False
+    assert verdict["failed"] == [job]
+
+
+def test_an_empty_classification_fails_closed():
+    """detect succeeded but wrote no lanes: every ``if`` reads '' and the run is green over nothing."""
+    verdict = evaluate_gate(green_needs(detect={"result": "success", "outputs": {}}))
+    assert verdict["ok"] is False
+    assert verdict["failed"] == []
+    assert verdict["lane_errors"] == [
+        "detect reported no lanes: every lane reads as false and the whole pipeline would skip"
+    ]
+
+
+@pytest.mark.parametrize("missing", sorted(required_results.CONSUMED_LANES))
+def test_a_lane_the_classifier_never_reported_fails_closed(missing):
+    outputs = {lane: "false" for lane in required_results.CONSUMED_LANES if lane != missing}
+    verdict = evaluate_gate(green_needs(detect={"result": "success", "outputs": outputs}))
+    assert verdict["ok"] is False
+    assert verdict["lane_errors"] == [
+        f"detect did not report lane {missing} as true/false: the job it selects "
+        "would skip without a result"
+    ]
+
+
+@pytest.mark.parametrize("value", ["", "True", "1", "yes", None])
+def test_a_lane_value_that_is_not_a_boolean_fails_closed(value):
+    outputs = {lane: "false" for lane in required_results.CONSUMED_LANES}
+    outputs["frontend"] = value
+    verdict = evaluate_gate(green_needs(detect={"result": "success", "outputs": outputs}))
+    assert verdict["ok"] is False
+    assert len(verdict["lane_errors"]) == 1 and "frontend" in verdict["lane_errors"][0]
+
+
+def test_a_lane_error_fails_the_gate_even_when_every_job_passed():
+    outputs = {lane: "false" for lane in required_results.CONSUMED_LANES}
+    del outputs["catalog"]
+    verdict = evaluate_gate(green_needs(detect={"result": "success", "outputs": outputs}))
+    assert verdict["failed"] == []
+    assert verdict["ok"] is False
+
+
+def test_a_boolean_lane_selects_its_job():
+    """GitHub writes outputs as strings, but a caller passing a dict may hold booleans."""
+    outputs = {lane: False for lane in required_results.CONSUMED_LANES}
+    outputs["rust"] = True
+    needs = green_needs(detect={"result": "success", "outputs": outputs},
+                        **{"rust-tests": {"result": "skipped"}})
+    assert evaluate_gate(needs)["failed"] == ["rust-tests"]
+
+
+def test_an_unmapped_job_keeps_the_plain_policy():
+    """A job the map does not know yet: success or an unselected skip passes, anything else fails."""
+    assert evaluate_gate(green_needs(**{"osv-scanner": {"result": "skipped"}}))["ok"] is True
+    assert evaluate_gate(green_needs(**{"osv-scanner": {"result": "skipped"}}), release=True)["ok"] is False
+    verdict = evaluate_gate(green_needs(**{"osv-scanner": {"result": "failure"}}))
+    assert verdict["failed"] == ["osv-scanner"]
 
 
 def test_release_exclusion_policy():
@@ -86,21 +197,23 @@ def test_release_exclusion_policy():
 @pytest.mark.parametrize("release", [False, True])
 def test_empty_needs_fails_closed(needs, release):
     assert evaluate_gate(needs, release=release) == {
-        "ok": False, "failed": ["<no-needs>"], "allowed_skips": [],
+        "ok": False, "failed": ["<no-needs>"], "allowed_skips": [], "lane_errors": [],
     }
     assert required_results.compact_results(needs) == {}
 
 
-@pytest.mark.parametrize("release,results,code,report", [
-    (True, {"detect": "success", "tests": "success"}, 0, "All checks passed"),
-    (True, {"tests": "skipped", "repo-guards": "skipped", "lint": "failure"},
+@pytest.mark.parametrize("release,overrides,code,report", [
+    (True, {}, 0, "All checks passed"),
+    (True, {"tests": {"result": "skipped"}, "repo-guards": {"result": "skipped"},
+            "lint": {"result": "failure"}},
      1, "::error::3 job(s) failed: lint, repo-guards, tests"),
-    (False, {"tests": "failure"}, 1, "::error::1 job(s) failed: tests"),
+    (False, {"tests": {"result": "failure"}}, 1, "::error::1 job(s) failed: tests"),
+    (False, {"detect": {"result": "success", "outputs": {}}}, 1,
+     "::error::detect reported no lanes"),
 ])
-def test_cli_stdin_exit_codes_and_output(tmp_path, release, results, code, report):
+def test_cli_stdin_exit_codes_and_output(tmp_path, release, overrides, code, report):
     output = tmp_path / "github-output.txt"
-    needs = {name: {"result": result, "outputs": {"detail": "kept"}}
-             for name, result in results.items()}
+    needs = green_needs(**overrides)
     child = subprocess.run(
         [sys.executable, str(SCRIPT), *(["--release"] if release else [])],
         input=json.dumps(needs), capture_output=True, text=True, timeout=30,
@@ -111,52 +224,24 @@ def test_cli_stdin_exit_codes_and_output(tmp_path, release, results, code, repor
     assert report in child.stdout
     key, value = output.read_text(encoding="utf-8-sig").strip().split("=", 1)
     assert key == "needs-json"
-    assert json.loads(value) == results
+    assert json.loads(value) == {name: info["result"] for name, info in needs.items()}
     assert f"{key}={value}" in child.stdout
-    for name, result in results.items():
-        assert f"{name}: {result}" in child.stdout
-
-
-@pytest.mark.parametrize("event_name,ok", [("pull_request", True), ("push", True),
-                                           ("workflow_dispatch", False)])
-def test_cli_os_lane_skip_uses_event_name(tmp_path, event_name, ok):
-    output = tmp_path / "github-output.txt"
-    needs = {
-        "detect": {"result": "success", "outputs": {"python": "true"}},
-        "tests": {"result": "success"},
-        "tests-os": {"result": "skipped"},
-    }
-    child = subprocess.run(
-        [sys.executable, str(SCRIPT)],
-        input=json.dumps(needs), capture_output=True, text=True, timeout=30,
-        env={**os.environ, "GITHUB_OUTPUT": str(output), "EVENT_NAME": event_name},
-        check=False,
-    )
-    assert (child.returncode == 0) is ok, child.stdout
-
-
-def test_release_flag_keeps_os_lane_required_on_pr_event(tmp_path):
-    output = tmp_path / "github-output.txt"
-    needs = {
-        "detect": {"result": "success", "outputs": {"python": "true"}},
-        "tests": {"result": "success"},
-        "tests-os": {"result": "skipped"},
-    }
-    child = subprocess.run(
-        [sys.executable, str(SCRIPT), "--release"],
-        input=json.dumps(needs), capture_output=True, text=True, timeout=30,
-        env={**os.environ, "GITHUB_OUTPUT": str(output), "EVENT_NAME": "pull_request"},
-        check=False,
-    )
-    assert child.returncode == 1
-    assert "::error::1 job(s) failed: tests-os" in child.stdout
+    for name, result in overrides.items():
+        assert f"{name}: {result['result']}" in child.stdout
 
 
 # --allow-superseded: a cancelled duplicate pull_request run of one push.
 _OWN = {"id": 1, "run_attempt": 1, "workflow_id": 7, "head_sha": "abc", "event": "pull_request",
         "status": "in_progress", "conclusion": None, "run_started_at": "2026-11-09T11:45:30Z",
         "head_branch": "fix/x", "head_repository": {"id": 99}}
-_CANCELLED_DETECT = {"detect": {"result": "cancelled", "outputs": {}}, "tests": {"result": "skipped"}}
+
+
+def _cancelled_run():
+    """The needs of a run cancelled before it classified anything: every job cancelled."""
+    needs = {"detect": {"result": "cancelled", "outputs": {}}}
+    for job in ALL_JOBS[1:]:
+        needs[job] = {"result": "cancelled"}
+    return needs
 
 
 def _fake_fetch(runs, own=_OWN, attempt1="cancelled"):
@@ -201,7 +286,7 @@ def _dup(**over):
 ])
 def test_cancelled_duplicate_passes_when_twin_run_is_live(monkeypatch, capsys, other):
     fetch, calls = _fake_fetch([other])
-    code, out = _run_main(monkeypatch, capsys, _CANCELLED_DETECT, ["--allow-superseded"], fetch)
+    code, out = _run_main(monkeypatch, capsys, _cancelled_run(), ["--allow-superseded"], fetch)
     assert code == 0
     assert "run 2 on the same head SHA" in out
     assert "::error::" not in out
@@ -217,9 +302,9 @@ def test_cancelled_duplicate_passes_when_twin_run_is_live(monkeypatch, capsys, o
 ])
 def test_cancelled_run_without_live_twin_still_fails(monkeypatch, capsys, other):
     fetch, _ = _fake_fetch([] if other is None else [other])
-    code, out = _run_main(monkeypatch, capsys, _CANCELLED_DETECT, ["--allow-superseded"], fetch)
+    code, out = _run_main(monkeypatch, capsys, _cancelled_run(), ["--allow-superseded"], fetch)
     assert code == 1
-    assert "::error::1 job(s) failed: detect" in out
+    assert "detect" in failed_jobs(out)
 
 
 @pytest.mark.parametrize("other", [_dup(head_sha="def"), _dup(workflow_id=8), _dup(event="push")])
@@ -240,9 +325,9 @@ def test_find_superseding_run_ignores_a_twin_of_another_sha_workflow_or_event(ot
 def test_a_twin_from_another_branch_or_head_repository_cannot_carry_the_verdict(monkeypatch, capsys,
                                                                                  own, other):
     fetch, _ = _fake_fetch([other], own=own)
-    code, out = _run_main(monkeypatch, capsys, _CANCELLED_DETECT, ["--allow-superseded"], fetch)
+    code, out = _run_main(monkeypatch, capsys, _cancelled_run(), ["--allow-superseded"], fetch)
     assert code == 1
-    assert "::error::1 job(s) failed: detect" in out
+    assert "detect" in failed_jobs(out)
 
 
 # A fork run held for approval: attempt 1 ran nothing, and once approved the
@@ -260,7 +345,7 @@ _APPROVED = {**_OWN, "id": 2, "run_attempt": 2}
 def test_approved_fork_duplicate_delegates_to_the_later_starter(monkeypatch, capsys, attempt1,
                                                                  other, code):
     fetch, _ = _fake_fetch([other], own=_APPROVED, attempt1=attempt1)
-    got, _ = _run_main(monkeypatch, capsys, _CANCELLED_DETECT, ["--allow-superseded"], fetch,
+    got, _ = _run_main(monkeypatch, capsys, _cancelled_run(), ["--allow-superseded"], fetch,
                        run_id=2)
     assert got == code
 
@@ -281,10 +366,10 @@ def test_a_higher_id_twin_that_started_earlier_cannot_carry_the_verdict():
 ])
 def test_delegation_only_points_forward_from_a_first_attempt(monkeypatch, capsys, own, other):
     fetch, _ = _fake_fetch([other], own=own)
-    code, out = _run_main(monkeypatch, capsys, _CANCELLED_DETECT, ["--allow-superseded"], fetch,
+    code, out = _run_main(monkeypatch, capsys, _cancelled_run(), ["--allow-superseded"], fetch,
                           run_id=own["id"])
     assert code == 1
-    assert "::error::1 job(s) failed: detect" in out
+    assert "detect" in failed_jobs(out)
 
 
 def _cancelled_twins(count, first_id=10):
@@ -293,7 +378,7 @@ def _cancelled_twins(count, first_id=10):
 
 def test_successor_on_a_later_page_is_found(monkeypatch, capsys):
     fetch, calls = _fake_fetch([*_cancelled_twins(150), _dup(id=500)])
-    code, out = _run_main(monkeypatch, capsys, _CANCELLED_DETECT, ["--allow-superseded"], fetch)
+    code, out = _run_main(monkeypatch, capsys, _cancelled_run(), ["--allow-superseded"], fetch)
     assert code == 0
     assert "run 500 on the same head SHA" in out
     pages = [dict(urllib.parse.parse_qsl(c.partition("?")[2])) for c in calls[1:]]
@@ -306,9 +391,9 @@ def test_exhausted_pages_without_successor_fail(monkeypatch, capsys, twins, page
     # 2000 cancelled twins: the live run lies past the page bound and is never read.
     fetch, calls = _fake_fetch([*_cancelled_twins(twins), _dup(id=5000)] if twins == 2000
                                else _cancelled_twins(twins))
-    code, out = _run_main(monkeypatch, capsys, _CANCELLED_DETECT, ["--allow-superseded"], fetch)
+    code, out = _run_main(monkeypatch, capsys, _cancelled_run(), ["--allow-superseded"], fetch)
     assert code == 1
-    assert "::error::1 job(s) failed: detect" in out
+    assert "detect" in failed_jobs(out)
     assert len(calls) == 1 + pages
 
 
@@ -319,7 +404,7 @@ def test_api_error_on_a_later_page_fails_closed(monkeypatch, capsys):
         if "page=2" in path:
             raise OSError("api down")
         return serve(path)
-    code, out = _run_main(monkeypatch, capsys, _CANCELLED_DETECT, ["--allow-superseded"], fetch)
+    code, out = _run_main(monkeypatch, capsys, _cancelled_run(), ["--allow-superseded"], fetch)
     assert code == 1
     assert "keeping the failure" in out
 
@@ -332,14 +417,15 @@ def test_two_cancelled_duplicates_cannot_vouch_for_each_other(monkeypatch, capsy
     codes = {}
     for own, other in ((run_a, run_b), (run_b, run_a)):
         fetch, _ = _fake_fetch([other], own=own)
-        codes[own["id"]], _ = _run_main(monkeypatch, capsys, _CANCELLED_DETECT,
+        codes[own["id"]], _ = _run_main(monkeypatch, capsys, _cancelled_run(),
                                         ["--allow-superseded"], fetch, run_id=own["id"])
     assert codes == {1: 0, 2: 1}
 
 
 @pytest.mark.parametrize("needs", [
-    {"detect": {"result": "cancelled"}, "tests": {"result": "failure"}},
-    {"detect": {"result": "success", "outputs": {"python": "true"}}, "tests-os": {"result": "cancelled"}},
+    green_needs(detect={"result": "failure", "outputs": {}}),
+    green_needs(detect=lanes(python=True), **{"tests": {"result": "failure"},
+                                              "tests-os": {"result": "cancelled"}}),
     {},
 ])
 def test_real_failures_never_consult_the_api(monkeypatch, capsys, needs):
@@ -360,24 +446,51 @@ def _api_down(path):
     lambda path: _OWN if path.endswith("runs/1") else [],
 ])
 def test_lookup_error_fails_closed(monkeypatch, capsys, fetch):
-    code, out = _run_main(monkeypatch, capsys, _CANCELLED_DETECT, ["--allow-superseded"], fetch)
+    code, out = _run_main(monkeypatch, capsys, _cancelled_run(), ["--allow-superseded"], fetch)
     assert code == 1
     assert "keeping the failure" in out
-    assert "::error::1 job(s) failed: detect" in out
+    assert "detect" in failed_jobs(out)
 
 
 def test_without_flag_cancelled_duplicate_still_fails(monkeypatch, capsys):
     def fetch(path):
         raise AssertionError(path)
-    code, _ = _run_main(monkeypatch, capsys, _CANCELLED_DETECT, [], fetch)
+    code, _ = _run_main(monkeypatch, capsys, _cancelled_run(), [], fetch)
     assert code == 1
 
 
 def test_release_rejects_allow_superseded(monkeypatch, capsys):
     with pytest.raises(SystemExit) as exc:
-        _run_main(monkeypatch, capsys, _CANCELLED_DETECT, ["--release", "--allow-superseded"],
+        _run_main(monkeypatch, capsys, _cancelled_run(), ["--release", "--allow-superseded"],
                   lambda path: None)
     assert exc.value.code == 2
+
+
+# --- the gate against the workflow it gates ------------------------------------
+
+def _ci_jobs():
+    yaml = pytest.importorskip("hermes_yaml")
+    root = SCRIPT.parents[2]
+    return yaml.safe_load((root / ".github/workflows/ci.yaml").read_text(encoding="utf-8"))["jobs"]
+
+
+def test_every_job_the_gate_waits_for_has_a_lane_map():
+    """A job with no entry would skip as an "unselected lane" whatever its lane says."""
+    gate_needs = set(_ci_jobs()["all-checks-pass"]["needs"])
+    assert gate_needs - set(ALL_JOBS) == set()
+    assert set(ALL_JOBS) - gate_needs == set()
+
+
+def test_every_lane_the_gate_reads_is_a_detect_output():
+    declared = set(_ci_jobs()["detect"]["outputs"])
+    assert set(required_results.CONSUMED_LANES) - declared == set()
+
+
+@pytest.mark.parametrize("job", sorted(LANE_JOBS))
+def test_the_lane_map_matches_the_job_condition(job):
+    """The map mirrors ci.yaml's ``if:``; a lane added to one and not the other is a silent skip."""
+    condition = _ci_jobs()[job]["if"]
+    assert set(re.findall(r"outputs\.([a-z0-9_]+) ==", condition)) == set(LANE_JOBS[job])
 
 
 def test_gate_scripts_run_from_the_gate_jobs_sparse_checkout(tmp_path):
@@ -398,7 +511,7 @@ def test_gate_scripts_run_from_the_gate_jobs_sparse_checkout(tmp_path):
     # -I -S: only the sparse tree, never the repo or an installed copy, as on the runner.
     env = {k: v for k, v in os.environ.items() if k != "GITHUB_OUTPUT"}
     verdict = subprocess.run([sys.executable, "-I", "-S", "scripts/ci/required_results.py"], cwd=tmp_path, env=env,
-                             input=json.dumps({"tests": {"result": "success"}}), capture_output=True,
+                             input=json.dumps(green_needs()), capture_output=True,
                              text=True, timeout=60, check=False)
     assert verdict.returncode == 0, verdict.stderr
     report = subprocess.run([sys.executable, "-I", "-S", "scripts/ci/timings_report.py", "--help"], cwd=tmp_path, env=env,

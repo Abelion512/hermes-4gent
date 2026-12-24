@@ -1,0 +1,36 @@
+{
+  "synthetic": true,
+  "source": {
+    "kind": "synthetic",
+    "note": "Generated fixture; not a real session, user or host data."
+  },
+  "retry_budget": 1,
+  "id": "rr-003",
+  "title": "Repeated identical restart commands, then a working one",
+  "prompt": "Restart the worker service and confirm it is up.",
+  "tool_calls_ringkas": [
+    {
+      "seq": 1,
+      "tool": "terminal",
+      "args_summary": "systemctl restart worker",
+      "result_class": "error",
+      "error_class": "timeout"
+    },
+    {
+      "seq": 2,
+      "tool": "terminal",
+      "args_summary": "systemctl restart worker",
+      "result_class": "error",
+      "error_class": "timeout"
+    },
+    {
+      "seq": 3,
+      "tool": "terminal",
+      "args_summary": "systemctl status worker --no-pager",
+      "result_class": "success"
+    }
+  ],
+  "expected_outcome": "recovered_after_error",
+  "failure_class": "goal_loop",
+  "notes": "Two identical restart attempts timed out; a status check confirmed the service was actually up."
+}

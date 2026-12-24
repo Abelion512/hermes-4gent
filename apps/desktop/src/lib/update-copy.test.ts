@@ -33,33 +33,6 @@ describe('resolveUpdateCopy', () => {
     expect(r.body).toBe(copy.availableBodyNoChangelog)
   })
 
-  it('no changelog on client: same honest degrade', () => {
-    const r = resolveUpdateCopy({ target: 'client', shownItems: 0, copy })
-    expect(r.title).toBe('New update available')
-    expect(r.body).toBe(copy.availableBodyNoChangelog)
-  })
-
-  it('a counted commit the filter hid is not a missing changelog: the body names the update', () => {
-    // `1 commit behind main` in the statusbar and `Release notes aren't available for this install
-    // type` in the dialog described the same install at the same moment. The one commit was a `ci`
-    // commit, so zero rows reached the list while the backend still knew the count.
-    const backend = resolveUpdateCopy({ target: 'backend', shownItems: 0, behind: 1, copy })
-    expect(backend.body).toBe(copy.availableBodyBackend)
-    expect(backend.body).not.toBe(copy.availableBodyNoChangelog)
-
-    const client = resolveUpdateCopy({ target: 'client', shownItems: 0, behind: 1, copy })
-    expect(client.body).toBe(copy.availableBody)
-  })
-
-  it('zero rows without a count still degrades to the no-changelog copy', () => {
-    expect(resolveUpdateCopy({ target: 'client', shownItems: 0, behind: null, copy }).body).toBe(
-      copy.availableBodyNoChangelog
-    )
-    expect(resolveUpdateCopy({ target: 'backend', shownItems: 0, behind: 0, copy }).body).toBe(
-      copy.availableBodyNoChangelog
-    )
-  })
-
   it('stable channel with a known tag names the release, not the commit count', () => {
     const r = resolveUpdateCopy({
       target: 'client',

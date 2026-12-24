@@ -65,7 +65,9 @@ def require_activation() -> None:
         "\n"
         f"    {activation_command()}\n"
         "\n"
-        "then re-run this script.",
+        "then re-run this script.\n"
+        "\n"
+        "(the same checks run in CI on pull requests; 'git push --no-verify' skips the pre-push checks)\n",
         file=sys.stderr,
     )
     raise SystemExit(1)

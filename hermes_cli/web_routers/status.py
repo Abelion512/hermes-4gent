@@ -8,7 +8,6 @@ Extracted from ``hermes_cli.web_server``; app state and helpers are late-bound t
 import concurrent.futures
 import importlib
 import logging
-import re
 import asyncio
 import os
 import sys
@@ -24,6 +23,11 @@ from gateway.status import (
     profile_platforms_from_multiplexer, resolve_gateway_liveness,
     retained_gateway_state,
     runtime_status_heartbeat_age_s, runtime_status_is_stale)
+from gateway.status_report.public import (
+    is_profile_platform_status_key as _is_profile_platform_status_key,
+    merge_profile_gateway_platforms as _merge_profile_gateway_platforms,
+    project_gateway_platforms as _project_gateway_platforms,
+)
 from gateway.status_served import local_liveness_pid
 from hermes_cli import __release_date__
 from hermes_cli.browser_connect import real_profile_blocker
@@ -229,72 +233,6 @@ async def post_health_retirement(request: Request):
     return getattr(retirement, action)(token)
 
 
-# Platform segment mirrors the Platform enum's normalized values: built-in members plus plugin
-# directory names (lowercased), which allow hyphens as well as underscores (``reviewer:foo-bar``).
-_STATUS_KEY_PLATFORM_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
-
-
-def _is_profile_platform_status_key(key: object) -> bool:
-    """Accept only the runner's public ``<profile>:<platform>`` key grammar."""
-    from hermes_constants import PROFILE_ID_RE
-
-    if not isinstance(key, str):
-        return False
-    profile, sep, platform = key.partition(":")
-    return bool(sep and PROFILE_ID_RE.fullmatch(profile) and _STATUS_KEY_PLATFORM_RE.fullmatch(platform))
-
-
-def _status_platform_key_allowed(key: object, configured: set[str] | None) -> bool:
-    """Whether a runtime-status platform key may appear publicly: namespaced
-    ``<profile>:<platform>`` keys are validated against the grammar *unconditionally* (a
-    failed config-set load must not fail open into projecting arbitrary keys from a
-    process-local JSON file); plain keys are checked against the configured set when it
-    loaded, passed through when it did not."""
-    if not isinstance(key, str):
-        return False
-    if ":" in key:
-        return _is_profile_platform_status_key(key)
-    return configured is None or key in configured
-
-
-# Per-entry writer-identity stamps (added by gateway.status.write_runtime_status for the
-# aggregation ownership check) are process recon — the same class of detail as the
-# auth-gated top-level ``gateway_pid`` — and must not project onto the public endpoint.
-_PRIVATE_PLATFORM_ENTRY_KEYS = frozenset({"writer_pid", "writer_start_time"})
-
-
-def _public_platform_entry(value: Any) -> Any:
-    """Strip writer-identity stamps from a platform entry before projection."""
-    if not isinstance(value, dict):
-        return value
-    return {k: v for k, v in value.items() if k not in _PRIVATE_PLATFORM_ENTRY_KEYS}
-
-
-def _merge_profile_gateway_platforms(gateway_platforms: dict, profile_platforms: dict) -> dict:
-    """Merge independent per-profile gateway platform states: hosts running separate gateway
-    services per profile (``gateway_mode == "multiple"``) persist each profile's platform
-    failures in its own ``gateway_state.json``, invisible to the machine-level probe NAS
-    reads unless folded in under the validated ``<profile>:<platform>`` grammar. The active
-    profile's own map is skipped (already present); existing keys are never overwritten."""
-    try:
-        from hermes_cli.profiles import get_active_profile_name
-        active = get_active_profile_name()
-    except Exception:
-        active = "default"
-    merged = dict(gateway_platforms)
-    for prof, plats in (profile_platforms or {}).items():
-        if prof == active or not isinstance(plats, dict):
-            continue
-        for key, value in plats.items():
-            if not isinstance(key, str) or ":" in key or not isinstance(value, dict):
-                continue
-            namespaced = f"{prof}:{key}"
-            if not _is_profile_platform_status_key(namespaced):
-                continue
-            merged.setdefault(namespaced, _public_platform_entry(value))
-    return merged
-
-
 # --- Gateway liveness detection --- Delegated to the single shared ladder in gateway.status so this
 # endpoint and /api/messaging/platforms can never disagree about whether the gateway is up (they used to:
 # sidebar "running" while the Channels page rendered "The gateway is not running"). When ?profile=<name> was
@@ -318,24 +256,6 @@ def _bounded_health_probe():
             return False, None
         except Exception:
             return False, None
-
-
-def _project_gateway_platforms(gateway_platforms: dict, configured: set[str] | None,
-                               gateway_running: bool, gateway_state) -> dict:
-    """Public projection of a runtime's platform map (see ``_status_platform_key_allowed``
-    for the key rules). A cleanly stopped gateway's platform states are stale noise and are
-    cleared so a dead process can't report "connected"; a startup_failed gateway's FATAL
-    entries are the diagnosis (credential collisions, auth failures) that the single
-    exit_reason string can't express, so they are kept — upstream writer-identity/freshness
-    filtering already dropped other processes' entries."""
-    platforms = {key: _public_platform_entry(value) for key, value in gateway_platforms.items()
-                 if _status_platform_key_allowed(key, configured)}
-    if gateway_running:
-        return platforms
-    if gateway_state == "startup_failed":
-        return {key: value for key, value in platforms.items()
-                if isinstance(value, dict) and value.get("state") == "fatal"}
-    return {}
 
 
 async def _resolve_gateway_status(profile_dir: Optional[Path], health_url) -> dict[str, Any]:
@@ -630,62 +550,14 @@ def _fts_rebuild_status() -> Optional[dict[str, Any]]:
 
 
 #: What the gateway's Webapp answers a caller who has not signed in: liveness, version and the
-#: sign-in shape (the native-app login probe and uptime checks read nothing else). Profile names,
+#: sign-in shape (the native-app login probe and uptime checks read nothing else), and whether it
+#: takes peer passes, which their issuer asks before it mints one. Profile names,
 #: the install id and host figures wait for sign-in, since a Webapp on a wildcard bind is reachable
 #: by everyone on the network. The standalone dashboard keeps its public body: Hermes Cloud reads
 #: the profile list there without a session (#60585).
 _WEBAPP_SIGNED_OUT_STATUS_KEYS = frozenset({
     "version", "release_date", "gateway_running", "gateway_state", "overall", "components",
-    "auth_required", "auth_providers", "auth_flows", "bound_host", "auth_provider_issuers"})
-
-
-#: Recon-grade fields stripped for an unauthenticated caller on ANY gated surface (the
-#: standalone dashboard included, which keeps its public body for the Hermes Cloud profile
-#: list — #60585). A per-platform ``listener_base``/``metrics`` block hands out an internal
-#: host:port (and therefore the next service to attack), ``install_id`` is a stable machine
-#: identity, ``nous_session_valid`` is account state and ``gateway_shared_with`` names the
-#: co-tenants of the multiplexer. None of it is liveness; all of it is deployment recon.
-#:
-#: ``gateway_heartbeat_stale_s`` deliberately stays: it is a bounded number/null, and it is the one
-#: signal that keeps a session-less dashboard honest — ``web/src/components/SidebarStatusStrip.tsx``
-#: renders a stale heartbeat as wedged instead of falling back to a ``gateway_state`` that still
-#: says "running" (#113372).
-_PUBLIC_STATUS_DROP_KEYS = frozenset({
-    "gateway_shared_with", "install_id", "nous_session_valid"})
-_PUBLIC_PLATFORM_DROP_KEYS = frozenset({"listener_base", "metrics"})
-
-
-def _redact_public_status(status: dict) -> dict:
-    """Remove deployment recon from a status body served to an unauthenticated caller."""
-    for key in _PUBLIC_STATUS_DROP_KEYS:
-        status.pop(key, None)
-    platforms = status.get("gateway_platforms")
-    if isinstance(platforms, dict):
-        for entry in platforms.values():
-            if isinstance(entry, dict):
-                for key in _PUBLIC_PLATFORM_DROP_KEYS:
-                    entry.pop(key, None)
-    return status
-
-
-async def _caller_signed_out(request: Request) -> bool:
-    """True when this bind requires sign-in and the request carries no accepted session.
-
-    Surface-agnostic counterpart of :func:`_webapp_caller_signed_out`: the standalone
-    dashboard is gated too, and ``/api/status`` is public on every surface, so the gate
-    never verified a session for it either.
-    """
-    if request is None or not getattr(request.app.state, "auth_required", False):
-        return False
-    if getattr(request.state, "session", None) is None:
-        from hermes_cli.dashboard_auth.middleware import peek_session
-        request.state.session = await run_in_threadpool(peek_session, request)
-    from hermes_cli.web_server import _require_token
-    try:
-        _require_token(request)
-    except HTTPException:
-        return True
-    return False
+    "auth_required", "auth_providers", "auth_flows", "peer_access", "bound_host", "auth_provider_issuers"})
 
 
 async def _status_caller_verified(request: Request) -> bool:
@@ -725,10 +597,9 @@ async def get_status(profile: Optional[str] = None,
     from hermes_cli.web_server import _GATEWAY_HEALTH_URL
     verified = await _status_caller_verified(request)
     signed_out = _webapp_caller_signed_out(request, verified)
-    caller_signed_out = signed_out or await _caller_signed_out(request)
     status_scope = None
     # A signed-out caller's ``?profile=`` is ignored: an unknown name's 404 would tell it which exist.
-    requested_profile = "" if caller_signed_out else (profile or "").strip()
+    requested_profile = "" if signed_out else (profile or "").strip()
     profile_dir: Optional[Path] = None
     if requested_profile and requested_profile.lower() != "current":
         profile_dir = _resolve_profile_dir(requested_profile)
@@ -736,23 +607,19 @@ async def get_status(profile: Optional[str] = None,
         status_scope.__enter__()
 
     try:
-        # These four reads are independent — none consumes another's result — and each is a disk,
-        # process or health probe. Awaited one after another they added up: on a slow host
-        # /api/status took 0.7-1.3s idle and 7.8s while another request held the disk. Issued
-        # together they cost the slowest one. Same payload, same merge below.
-        local, gateway, topology, active_sessions = await asyncio.gather(
-            run_in_threadpool(_status_local_reads),
-            _resolve_gateway_status(profile_dir, _GATEWAY_HEALTH_URL),
-            run_in_threadpool(_collect_profile_gateway_topology_cached),
-            _status_active_sessions(),
-        )
+        local = await run_in_threadpool(_status_local_reads)
+        gateway = await _resolve_gateway_status(profile_dir, _GATEWAY_HEALTH_URL)
         gateway_running, gateway_state = gateway["gateway_running"], gateway["gateway_state"]
 
-        # Topology (cached, TTL 10s) folds per-profile gateway failures into the machine-level view
-        # (see _merge_profile_gateway_platforms); a ``?profile=`` request is left unmerged.
+        # Topology (cached, TTL 10s) is fetched before the platform rollup so per-profile
+        # gateway failures fold into the machine-level view (see
+        # _merge_profile_gateway_platforms); a ``?profile=`` request is left unmerged.
+        topology = await run_in_threadpool(_collect_profile_gateway_topology_cached)
         if not requested_profile:
             gateway["gateway_platforms"] = _merge_profile_gateway_platforms(
                 gateway["gateway_platforms"], topology.get("profile_platforms") or {})
+
+        active_sessions = await _status_active_sessions()
 
         # Busy/drainable (NAS lifecycle-safety gate) derive from the persisted in-flight turn
         # count + liveness via gateway.status. Liveness keys off gateway_running, NEVER
@@ -884,10 +751,6 @@ async def get_status(profile: Optional[str] = None,
             redact_status_for_unverified(status)
         if signed_out:
             return {key: value for key, value in status.items() if key in _WEBAPP_SIGNED_OUT_STATUS_KEYS}
-        if auth["auth_required"] and caller_signed_out:
-            # Standalone dashboard on a gated bind: keep the public liveness/product surface,
-            # drop deployment recon (see _PUBLIC_STATUS_DROP_KEYS).
-            status = _redact_public_status(status)
         return status
     finally:
         if status_scope is not None:
@@ -907,7 +770,10 @@ def get_system_stats():  # sync: FastAPI runs it on a worker (psutil.cpu_percent
         "arch": _platform.machine(), "hostname": _platform.node(),
         "python_version": _platform.python_version(),
         "python_impl": _platform.python_implementation(),
-        "hermes_version": get_version_info().base_version, "cpu_count": os.cpu_count()}
+        "hermes_version": get_version_info().base_version, "cpu_count": os.cpu_count(),
+        # Filled below only when the host exposes a sensor; a machine without one
+        # reports None rather than a made-up number.
+        "cpu_temp_c": None}
 
     def _disk():
         du = psutil.disk_usage(str(get_hermes_home()))
@@ -918,6 +784,17 @@ def get_system_stats():  # sync: FastAPI runs it on a worker (psutil.cpu_percent
         la = getattr(psutil, "getloadavg", None)
         if la:
             info["load_avg"] = list(la())
+
+    def _cpu_temp():
+        read = getattr(psutil, "sensors_temperatures", None)
+        if read is None:  # Windows and macOS builds expose no thermal zones here
+            return
+        readings = read() or {}
+        # A virtual sensor can report 0: that is not a real temperature, so it counts as no reading.
+        hottest = [entry.current for entries in readings.values() for entry in entries
+                   if getattr(entry, "current", None) not in (None, 0)]
+        if hottest:
+            info["cpu_temp_c"] = round(max(hottest), 1)
 
     def _uptime():
         info["uptime_seconds"] = int(time.time() - psutil.boot_time())
@@ -934,7 +811,7 @@ def get_system_stats():  # sync: FastAPI runs it on a worker (psutil.cpu_percent
         vm = psutil.virtual_memory()
         info["memory"] = {"total": vm.total, "available": vm.available, "used": vm.used,
                           "percent": vm.percent}
-        for fill in (_disk, _cpu, _uptime, _process):
+        for fill in (_disk, _cpu, _cpu_temp, _uptime, _process):
             try:
                 fill()
             except Exception:

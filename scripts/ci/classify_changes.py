@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Classify a PR's changed files into CI work lanes.
 
-Reads changed paths on stdin, one file per line (a renamed file as
-``path<TAB>old path``), and writes ``key=value``
-booleans (one per lane) to ``$GITHUB_OUTPUT`` and stdout. The
+Reads changed paths on stdin, one file per line (``path``,
+``path<TAB>old path``, or ``path<TAB>old path<TAB>status``), and writes
+``key=value`` outputs to ``$GITHUB_OUTPUT`` and stdout. The
 ``detect-changes`` composite action consumes them so steps gate on
 ``if: steps.changes.outputs.<lane> == 'true'``.
 
@@ -12,12 +12,6 @@ Lanes:
 * ``python``      — pytest / ruff / ty / footguns.
 * ``python_prod`` — Python changes OUTSIDE tests/. A tests-only PR keeps
   ``python`` (pytest must run) while this stays off.
-* ``docs_content`` — the diff is docs prose only (``docs/``, ``apps/docs/content/``,
-  ``*.md``, ``*.mdx``, ``*.txt``). The six Python slices are the wrong lane for
-  prose: ``tests/docs_site/`` is the only Python surface that reads docs
-  content, and ci.yaml runs it as one small job instead. Any other path in the
-  diff (a skill page, a generator script, a workflow) turns this lane off and
-  leaves ``python`` on, exactly as before.
 * ``docker_meta`` — Dockerfiles etc.
 * ``docker``      — the image build: docker meta, the dependency manifests, PM,
   and the image's own tests.
@@ -28,9 +22,17 @@ Lanes:
   touches (``_E2E_LANES``, the ``run-e2e`` label), but ci.yaml's ``detect``
   gate forces these lanes off on pull requests and pushes to main: the E2E
   suites run only on a release run or a manual dispatch.
+* ``desktop_core_deflake``, ``desktop_core_deflake_specs`` — PR-only
+  shift-left stress gate for newly added or modified
+  ``apps/desktop/e2e/core/*.spec.ts`` files (policy and reporting live in
+  ``scripts/ci/desktop_core_deflake.py``). Runs ``--repeat-each=5 --retries=0``
+  on only the touched specs before merge; always off on ``push: main``, manual
+  dispatches, and release runs.
 * ``frontend``    — TS typecheck matrix + desktop build, and the WhatsApp
   bridge's ``node --test`` suites.
-* ``site``        — docs app (Next.js server build) + generated skill docs.
+* ``site``        — docs app (Next.js server build) + generated skill docs and the plugin SDK
+  reference, including the core files it renders (``_SDK_DOC_SOURCES``), and the published
+  revoked skills list.
 * ``scan``        — supply-chain scan (Python files, .pth, setup hooks).
 * ``deps``        — pyproject.toml dependency bounds check.
 * ``uv_lock``     — ``PM lock check``. Re-resolves the whole graph against
@@ -55,16 +57,6 @@ Lanes:
   set of tests reads, so a one-entry PR need not run 23k tests on three OSes.
   ``plugin-catalog/README.md`` is not entry data (a docs page mirrors it), and
   any other file in the diff brings the full Python suite back.
-* ``cpp``          — C and C++ sources (``.c``, ``.cc``, ``.cpp``, ``.h``, ``.hpp``, ...).
-  The CodeQL ``cpp`` configuration reads them; today they are the desktop's native
-  helpers under ``apps/desktop/electron/native/``.
-* ``csharp``       — C# sources (``.cs``), the same way.
-* ``javascript``   — TypeScript/JavaScript sources (``.ts``, ``.tsx``, ``.js``, ``.mjs``,
-  ``.cjs``, ``.jsx``): the CodeQL ``javascript-typescript`` configuration. Narrower than
-  ``frontend`` on purpose: ``frontend`` also covers the desktop build and matches
-  ``apps/``, so a Rust-only change would drag the JS scan in with it.
-* ``workflows``    — anything under ``.github/``: the CodeQL ``actions`` configuration
-  reads the workflows, and the CodeQL canary run is triggered by the same paths.
 * ``remote_backends`` — the SSH and Docker terminal backends against a real
   sshd container and the runner's Docker daemon (remote-backends.yml). Every
   other test of those backends is mocked, so a change to the backends, the
@@ -116,6 +108,13 @@ import sys
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 from hermes_agent.compat.paths import current_path, original_path
+from scripts.ci.desktop_core_deflake import (
+    COMPARE_FILE_CAP,
+    deflake_outputs,
+    parse_changed_files,
+    report_deflake_selection,
+    select_core_e2e_deflake_specs,
+)
 
 _FRONTEND = ("ui-tui/", "web/", "apps/")  # TS typecheck-matrix packages
 # The docs app lives under apps/ but is NOT a frontend-matrix package: it has
@@ -150,7 +149,61 @@ _DOCKER_META = ("docker/", ".hadolint.yaml", "Dockerfile", ".dockerignore") # do
 _DOCKER_LINT = "scripts/ci/lint_docker.sh"
 _NIX_PATHS = ("nix/",) # nix files
 _NIX_FILES = {"flake.nix", "flake.lock"} # base nix files
-_SITE = ("apps/docs/", "website/", "skills/", "optional-skills/")  # docs app + legacy JSON + skill pages
+# The revoked skills list is published as a docs feed: only the site lane runs the feed validation the deploy runs.
+_SITE = ("apps/docs/", "website/", "skills/", "optional-skills/", "hermes_sdk/", "hermes_cli/data/revoked-skills.json")
+# Sources outside hermes_sdk/ that apps/docs/scripts/generate-sdk-docs.py renders into the SDK
+# reference: the module list, and the files defining the classes and types the SDK re-exports.
+# The site lane is the only one that checks the generated pages for drift.
+_SDK_DOC_SOURCES = frozenset({
+    "agent/bounded_response.py",
+    "agent/browser_page_backend.py",
+    "agent/browser_provider.py",
+    "agent/context_engine/__init__.py",
+    "agent/context_engine/contract.py",
+    "agent/context_references.py",
+    "agent/credential_pool/logins.py",
+    "agent/delegation_provider.py",
+    "agent/fast_mode.py",
+    "agent/gemini_model_family.py",
+    "agent/gemini_urls.py",
+    "agent/image_gen_provider.py",
+    "agent/memory_provider.py",
+    "agent/output_budget_timeout.py",
+    "agent/prompt_cache_scope.py",
+    "agent/provider_base.py",
+    "agent/reasoning_effort.py",
+    "agent/retry_utils.py",
+    "agent/secret_scope.py",
+    "agent/secret_sources/base.py",
+    "agent/terminal_env_provider.py",
+    "agent/transcription_provider.py",
+    "agent/tts_provider.py",
+    "agent/usage_pricing.py",
+    "agent/video_gen_provider.py",
+    "agent/web_search_provider.py",
+    "cron/blueprint_catalog.py",
+    "cron/execution_identity.py",
+    "gateway/platform_adapter.py",
+    "gateway/platforms/base.py",
+    "gateway/platforms/plugin.py",
+    "gateway/platforms/session_model.py",
+    "hermes_cli/auth.py",
+    "hermes_cli/auth_constants.py",
+    "hermes_cli/auth_device_flow.py",
+    "hermes_cli/auth_oauth_pkce_plugin.py",
+    "hermes_cli/data/plugin_api.json",
+    "hermes_cli/plugin_events.py",
+    "hermes_cli/plugin_media.py",
+    "hermes_cli/plugins_idle_tasks.py",
+    "hermes_constants.py",
+    "hermes_dir_acl.py",
+    "providers/base.py",
+    "providers/model.py",
+    "tools/computer_use/backend.py",
+    "tools/environments/base.py",
+    "tools/environments/path_utils.py",
+    "tools/schema_sanitizer.py",
+})
 # CI configuration outside .github/: workflows run their commands as just recipes
 # through this wrapper, so a change here can break any lane, as a workflow edit can.
 _CI_CONFIG_FILES = {"justfile", "scripts/hermes-python"}
@@ -266,13 +319,6 @@ _FIXTURE_CONSUMER_LANES = ("python", "rust", "frontend", "desktop_updater")
 # and the crate's unit tests had never executed in CI at all.
 _RUST_PATHS = ("apps/bootstrap-installer/src-tauri/",)
 _RUST_FILENAMES = {"Cargo.toml", "Cargo.lock"}
-
-# C, C++ and C# sources. The only ones today are the desktop's native helpers under
-# apps/desktop/electron/native/, but the lanes match by extension so a new tree cannot
-# escape the CodeQL scan that reads it.
-_CPP_EXTS = (".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx")
-_CSHARP_EXTS = (".cs",)
-_JS_EXTS = (".ts", ".tsx", ".js", ".mjs", ".cjs", ".jsx")
 
 # The real SSH/Docker backend lane: the backends, the terminal tool that drives
 # them, the tests it runs, the sshd it starts, and the runner's env allowlist
@@ -391,6 +437,7 @@ _UPDATE_PIPELINE = (
     "gateway/code_skew.py",
     "gateway/host_rendezvous.py",
     "gateway/shutdown_forensics.py",
+    "gateway/shutdown_watchdog.py",  # Windows pause waits for gateway teardown after Force
     "gateway/restart.py",
     "gateway/host_topology.py",  # update --force: the served homes of a host multiplexer
     "gateway/systemd_scope.py",  # update --force: stops the scopes of a killed gateway's children
@@ -429,7 +476,6 @@ _DESKTOP_BUILD_ENTRY_POINTS = (
 # What the entry points import, outside the update_* family and the pipeline above.
 _UPDATE_DEPENDENCIES = (
     "hermes_cli/_subprocess_compat.py",  # update git env, process-tree kill, PM git exposure
-    "hermes_cli/config_backend_selection.py",  # venv_sync picks the backend before it syncs the venv
     "hermes_cli/local_runtime/processes.py",  # bounded probes' spawn_server/job custody
     "agent/deadline.py",  # bounded probes' process-tree timeout cleanup
     # migrate_all_homes' second-hop provider/profile decisions, run on every update. Its
@@ -463,6 +509,7 @@ _UPDATE_DEPENDENCIES = (
     "gateway/runtime_ownership.py",  # the guard holds the maintenance reservation across copy + restore
     original_path("sqlite_support.py"),  # the guard opens the restored state.db read-only to check its tables
     "hermes_cli/config_backend.py",  # update_channel writes the channel key through the seam
+    "hermes_cli/config_backend_selection.py",  # venv_sync's launch check names the config backend
     "hermes_cli/env_loader.py",  # update_proxy_env keeps proxy keys a .env load wrote
     "agent/proxy_bypass.py",  # update_proxy_env reads NO_PROXY entries with it
     "hermes_cli/relay_plugin_migrate.py",
@@ -563,8 +610,13 @@ _E2E_LANES: dict[str, tuple[str, ...]] = {
         "persistence/sqlite/_state/holders.py",
         "persistence/sqlite/admin/_maintenance.py",
         "persistence/sqlite/_schema_ddl.py",
+        # Saved-state compatibility preflight (hermes_cli/update_state_compat.py) shares D7b's rules
+        # and SQLite facts reader; _with_package_inits adds both packages' __init__.py automatically.
+        "persistence/sqlite/authority/state_compat.py",
+        "session_rules/state_compat.py",
         "hermes_cli/_old_updater",
         "hermes_cli/post_update",
+        "hermes_cli/plugin_deps_rebuild.py",  # post_update's Store plugin-package rebuild step
         "hermes_cli/config_migrations",
         "hermes_cli/subcommands/update",
         "hermes_cli/install_",
@@ -678,72 +730,10 @@ _NIX_LANE_PATHS = (*_NIX_PATHS, *_NIX_FILES, *_DEP_MANIFESTS, *_NPM_MANIFESTS)
 # A pull request with this label runs every slow lane, whatever it touches.
 RUN_E2E_LABEL = "run-e2e"
 
-#: Root prose that no Python test reads: a change here is a docs change even though
-#: the name carries no extension the docs test recognises.
-_ROOT_PROSE = (".mailmap", "CODEOWNERS")
-
-#: CI configuration: the workflows and the composite actions they run. A diff
-#: made only of these runs no product lane. The edited workflow still runs in
-#: the pull request that edits it, so a broken one shows up as its own failing
-#: (or missing) check, and the `ci_config` lane runs tests/ci — the suite that
-#: pins workflow shape and classifier behaviour — as the canary for a change to
-#: the shared action layer.
-def _is_ci_config(p: str) -> bool:
-    return p.startswith(".github/")
-
-
-#: The CI surface the workflows run: the workflows themselves, the scripts they
-#: call (``scripts/ci/``), and the suite that pins both (``tests/ci/``). A diff
-#: made only of these is a CI change and runs the ``ci_config`` lane. It is NOT
-#: the definition of "cannot touch Python": ``_is_ci_config`` keeps that job, so
-#: a ``scripts/ci`` or ``tests/ci`` edit keeps the Python lane on as well. The
-#: two lanes then cover the same diff from different sides, the focused suite in
-#: one job and the full shards beside it.
-_CI_SURFACE_PREFIXES = ("scripts/ci/", "tests/ci/")
-
-
-def _is_ci_surface(p: str) -> bool:
-    return _is_ci_config(p) or p.startswith(_CI_SURFACE_PREFIXES)
-
-
-#: Prose-only diffs. A diff made only of these runs ci.yaml's docs-content job
-#: (``tests/docs_site``) instead of the six Python slices: on a 4-vCPU runner a
-#: single docs page otherwise costs ~21 runner-minutes per slice, and the only
-#: Python surface that reads docs content is ``tests/docs_site/``.
-_DOCS_CONTENT_PREFIXES = ("apps/docs/content/", "docs/")
-_DOCS_CONTENT_EXTS = (".md", ".mdx", ".txt")
-#: Binary assets no Python test opens. A screenshot or a font in a PR is not a
-#: Python change; the lanes that do read them (frontend, site) keep their own
-#: path rules.
-_ASSET_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".avif", ".ico",
-               ".woff", ".woff2", ".ttf", ".otf", ".mp4", ".webm", ".pdf")
-
-
-def _is_docs_content(p: str) -> bool:
-    """Is ``p`` docs prose, and nothing that another Python test reads?
-
-    ``skills/`` and ``optional-skills/`` are excluded for the same reason
-    ``_is_docs`` excludes them: their SKILL.md files are read by the skill-doc
-    tests, so a doc-looking edit there is a Python change. The cross-language
-    contract files are excluded too: ``plugin-catalog/README.md`` and
-    ``plugins/AGENTS.md`` read like prose but a pytest pins them.
-    """
-    if p.startswith(("skills/", "optional-skills/")):
-        return False
-    if p in _PY_RELEVANT_CONTRACT_FILES:
-        return False
-    return p.startswith(_DOCS_CONTENT_PREFIXES) or p.endswith(_DOCS_CONTENT_EXTS)
-
-
 def _is_docs(p: str) -> bool:
     if p.startswith(("skills/", "optional-skills/")):
         return False
-    return (
-        p.endswith((".md", ".mdx"))
-        or p.startswith("docs/")
-        or p.startswith("LICENSE")
-        or p in _ROOT_PROSE
-    )
+    return p.endswith((".md", ".mdx")) or p.startswith("docs/") or p.startswith("LICENSE")
 
 
 def _is_nix(p: str) -> bool:
@@ -755,8 +745,6 @@ def _py_irrelevant(p: str) -> bool:
         return False
     return (
         _is_docs(p)
-        or p.endswith(_ASSET_EXTS)
-        or _is_ci_config(p)
         or p in _ROOT_NPM
         or p.startswith(_PY_SKIP)
         or p.startswith(_DOCKER_META)
@@ -823,18 +811,8 @@ def classify(files: list[str], run_e2e: bool = False) -> dict[str, bool]:
     files = [original_path(f.strip()) for f in files if f.strip()]
     catalog = any(_is_catalog_data(f) for f in files)
     code = [f for f in files if not _is_catalog_data(f)]
-    # Prose-only diffs take the docs-content job (tests/docs_site) instead of
-    # the six Python slices. Every other lane keeps its own rules.
-    docs_content = bool(files) and all(_is_docs_content(f) for f in files)
-    # A diff that changes CI configuration and nothing else (docs prose and
-    # assets beside it are fine: they cannot break a lane) runs tests/ci
-    # instead of every lane.
-    ci_config = bool(files) and any(_is_ci_surface(f) for f in files) and all(
-        _is_ci_surface(f) or _is_docs_content(f) or f.endswith(_ASSET_EXTS) for f in files
-    )
-    python = any(not _py_irrelevant(f) for f in code) and not docs_content
-    python_prod = (any(not _py_irrelevant(f) and not _py_test_only(f) for f in code)
-                   and not docs_content)
+    python = any(not _py_irrelevant(f) for f in code)
+    python_prod = any(not _py_irrelevant(f) and not _py_test_only(f) for f in code)
     frontend = any(
         (f.startswith(_FRONTEND) or f in _ROOT_NPM or f in _FRONTEND_FILES
          or f.startswith(("tests-js/",) + _WHATSAPP_BRIDGE)
@@ -850,11 +828,9 @@ def classify(files: list[str], run_e2e: bool = False) -> dict[str, bool]:
     ret = {
         "python": python,
         "python_prod": python_prod,
-        "docs_content": docs_content,
-        "ci_config": ci_config,
         "docker_meta": docker_meta,
         "frontend": frontend,
-        "site": any(f.startswith(_SITE) for f in files),
+        "site": any(f.startswith(_SITE) or f in _SDK_DOC_SOURCES for f in files),
         "scan": any(_is_scan(f) for f in files),
         "deps": deps,
         "uv_lock": any(f in ("pyproject.toml", "uv.lock") for f in files),
@@ -865,10 +841,6 @@ def classify(files: list[str], run_e2e: bool = False) -> dict[str, bool]:
         "desktop_updater": any(_is_desktop_updater(f) for f in files),
         "windows_arm64": any(f.startswith(_WINDOWS_ARM64_PATHS) for f in files),
         "rust": any(_is_rust(f) for f in files),
-        "cpp": any(f.endswith(_CPP_EXTS) for f in files),
-        "csharp": any(f.endswith(_CSHARP_EXTS) for f in files),
-        "javascript": any(f.endswith(_JS_EXTS) for f in files),
-        "workflows": any(f.startswith(".github/") for f in files),
         "remote_backends": any(f.startswith(_REMOTE_BACKEND_PATHS) for f in files),
         "catalog": catalog,
         **{lane: run_e2e or on for lane, on in _slow_lanes(files).items()},
@@ -878,18 +850,8 @@ def classify(files: list[str], run_e2e: bool = False) -> dict[str, bool]:
         inherited = classify(consumers)
         for lane in _FIXTURE_CONSUMER_LANES:
             ret[lane] = ret[lane] or inherited[lane]
-    # Fail open on an empty diff (a push or a dispatch computed no list) and on
-    # the command wrapper itself (justfile, scripts/hermes-python): every lane
-    # runs through those, so an edit there can break any of them. A workflow
-    # change no longer forces every lane: the edited workflow runs in its own
-    # pull request, and tests/ci (the ci_config lane) pins its shape.
-    if not files or any(f in _CI_CONFIG_FILES for f in files):
+    if not files or any(f.startswith(".github/") or f in _CI_CONFIG_FILES for f in files):
         ret["python"] = True
-        # Fail open: an empty diff (a push or a dispatch, where nothing computed a
-        # list) means "run everything", docs content included. A CI-config change
-        # runs the slices, which already cover tests/docs_site.
-        ret["docs_content"] = not files
-        ret["ci_config"] = False
         ret["python_prod"] = True
         ret["docker_meta"] = True
         ret["frontend"] = True
@@ -902,10 +864,6 @@ def classify(files: list[str], run_e2e: bool = False) -> dict[str, bool]:
         ret["desktop_updater"] = True
         ret["windows_arm64"] = True
         ret["rust"] = True
-        ret["cpp"] = True
-        ret["csharp"] = True
-        ret["javascript"] = True
-        ret["workflows"] = True
         ret["remote_backends"] = True
         ret["catalog"] = True
         ret.update(dict.fromkeys(_slow_lanes([]), True))
@@ -945,11 +903,12 @@ def _gh_lines(*args: str) -> list[str] | None:
         return None
     if completed.returncode != 0:
         return None
-    return [line.strip() for line in completed.stdout.splitlines() if line.strip()]
+    # TSV paths can contain spaces and Unicode line separators. Only LF ends a row.
+    return [line for line in completed.stdout.split("\n") if line.strip()]
 
 
-def pull_request_changed_files() -> list[str]:
-    """Recover the PR file list when the compare API returned nothing.
+def pull_request_changed_files() -> list[str] | None:
+    """Recover the PR file list, distinguishing a failed lookup (None) from an empty PR.
 
     ``detect-changes`` calls ``repos/.../compare/base...head`` with raw SHAs.
     A fork force-push can 404 for ~30s until GitHub attaches the new head SHA
@@ -965,9 +924,9 @@ def pull_request_changed_files() -> list[str]:
     repo = os.environ.get("REPO") or os.environ.get("GITHUB_REPOSITORY") or ""
     pr = _pull_request_number()
     if not repo or not pr:
-        return []
+        return None
     return _gh_lines("api", "--paginate", f"repos/{repo}/pulls/{pr}/files", "--jq",
-                     ".[] | [.filename, .previous_filename // empty] | @tsv") or []
+                     '.[] | [.filename, (.previous_filename // ""), (.status // "")] | @tsv')
 
 
 def pull_request_labels() -> list[str]:
@@ -984,32 +943,35 @@ def pull_request_labels() -> list[str]:
     if repo and pr:
         live = _gh_lines("api", f"repos/{repo}/pulls/{pr}", "--jq", ".labels[].name")
         if live is not None:
-            return live
+            return [label.strip() for label in live]
     labels = (_event_payload().get("pull_request") or {}).get("labels") or []
     return [label["name"] for label in labels if isinstance(label, dict) and label.get("name")]
 
 
-# The compare API lists at most this many files and drops the rest without saying so.
-COMPARE_FILE_CAP = 300
-
-
 def changed_paths(lines: list[str]) -> list[str]:
-    """Paths from lines of ``path`` or ``path<TAB>old path``; ``[]`` (every lane runs) at the cap.
+    """Paths from diff lines (see :class:`ChangedFile`); ``[]`` (every lane runs) at the cap.
 
     A rename counts under both names: a lane keyed on the old location still has to see a file move
     away from it."""
-    lines = [line for line in lines if line.strip()]
-    if len(lines) >= COMPARE_FILE_CAP:
-        print(f"{len(lines)} changed files reached the compare API's {COMPARE_FILE_CAP}-file cap; "
+    entries = parse_changed_files(lines)
+    if len(entries) >= COMPARE_FILE_CAP:
+        print(f"{len(entries)} changed files reached the compare API's {COMPARE_FILE_CAP}-file cap; "
               "the list may be cut short, so every lane runs", file=sys.stderr)
         return []
-    return [path for line in lines for path in line.split("\t") if path.strip()]
+    paths: list[str] = []
+    for entry in entries:
+        paths.append(entry.path)
+        if entry.previous_path:
+            paths.append(entry.previous_path)
+    return paths
 
 
 def main() -> int:
-    lines = sys.stdin.read().splitlines()
+    lines = sys.stdin.read().split("\n")
+    pr_files_unavailable = False
     if not any(f.strip() for f in lines):
         recovered = pull_request_changed_files()
+        pr_files_unavailable = recovered is None and os.environ.get("COMPARE_FAILED") == "true"
         if recovered:
             print(
                 f"compare API returned no files; recovered {len(recovered)} "
@@ -1017,18 +979,25 @@ def main() -> int:
                 file=sys.stderr,
             )
             lines = recovered
+    entries = parse_changed_files(lines)
     files = changed_paths(lines)
     lanes = classify(files, run_e2e=RUN_E2E_LABEL in pull_request_labels())
-    # Whether the changed-file list is complete. Empty means the compare API failed or the
-    # list reached its 300-file cap, and `classify` has already failed open; a consumer that
-    # gates work on one lane reads this so that "does not know" is never taken for "touches
-    # nothing".
-    lanes["changed_files_known"] = bool(files)
-    out = "\n".join(f"{key}={str(value).lower()}" for key, value in lanes.items())
+    deflake = select_core_e2e_deflake_specs(
+        entries,
+        event_name=os.environ.get("EVENT_NAME", ""),
+        release=os.environ.get("RELEASE", "").lower() == "true",
+    )
+    output_pairs: dict[str, str] = {
+        **{key: str(value).lower() for key, value in lanes.items()},
+        "pr_files_unavailable": str(pr_files_unavailable).lower(),
+        **deflake_outputs(deflake),
+    }
+    out = "\n".join(f"{key}={value}" for key, value in output_pairs.items())
     if dest := os.environ.get("GITHUB_OUTPUT"):
         with open(dest, "a", encoding="utf-8") as fh:
             fh.write(out + "\n")
     print(out)  # echo for local runs + CI step logs
+    report_deflake_selection(deflake)
     return 0
 
 

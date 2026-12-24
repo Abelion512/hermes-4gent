@@ -76,11 +76,6 @@ def _voice_live(base, monkeypatch):
     monkeypatch.setattr(voice_live, "_live_section", lambda voice=None: {})
     voice_live.create_webrtc_session("v=0")
 
-    from speech.voice import gemini_live
-    monkeypatch.setattr(gemini_live, "resolve_gemini_live_api_key", lambda section=None: ("gemini-secret", "test"))
-    monkeypatch.setattr(gemini_live, "TOKEN_URL", base)
-    gemini_live.create_gemini_session()
-
 
 def _nous_billing(base, monkeypatch):
     from hermes_cli import nous_billing
@@ -150,17 +145,13 @@ def test_redirect_carries_the_credential_only_within_its_origin(call, cross_orig
 
     # The configured server must get the credential: an opener that strips it everywhere
     # would otherwise pass the cross-origin rows while breaking every authenticated call.
-    # Callers carry it as Authorization or an API-key header (x-goog-api-key, Gemini Live).
-    def _credential(headers):
-        return headers.get("authorization") or headers.get("x-goog-api-key") or ""
-
     assert _Handler.sent, "the caller never reached the configured server"
-    bearers = {_credential(headers) for headers in _Handler.sent}
+    bearers = {headers.get("authorization", "") for headers in _Handler.sent}
     assert "" not in bearers
     assert _Handler.seen, "the redirect was never followed"
     for headers in _Handler.seen:
         if cross_origin:
-            assert "authorization" not in headers and "x-goog-api-key" not in headers
+            assert "authorization" not in headers
             assert not any("secret" in value or value in bearers for value in headers.values())
         else:
-            assert _credential(headers) in bearers
+            assert headers.get("authorization") in bearers

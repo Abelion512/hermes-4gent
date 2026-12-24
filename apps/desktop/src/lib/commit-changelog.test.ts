@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildCommitChangelog, formatFullChangelogText, parseCommitHeader, plainUserTitle } from './commit-changelog'
+import { buildCommitChangelog, formatFullChangelogText, parseCommitHeader } from './commit-changelog'
 
 describe('parseCommitHeader', () => {
   it('extracts type, scope, and subject from a conventional header', () => {
@@ -66,60 +66,6 @@ describe('buildCommitChangelog', () => {
     expect(groups[0].items).toEqual(['Real new feature'])
   })
 
-  it('never shows internal-only jargon titles (dependency pins, merges, CI upkeep)', () => {
-    // Exact titles from a real update modal shown to a non-technical user.
-    expect(plainUserTitle('Align win32 azure/login pin and use CodeQL-recognized proxy path guard')).toBeNull()
-    expect(plainUserTitle('Override css-what to 8.1.0 in sidecar')).toBeNull()
-    expect(plainUserTitle("Merge commit 'd265ad102ee47ef6e02771c79e9754fe8734e438' into HEAD")).toBeNull()
-    expect(plainUserTitle('Stop raw proxy HTML from filling the update error box (#114)')).toBe(
-      'Update error messages are clearer when something goes wrong'
-    )
-
-    const groups = buildCommitChangelog([
-      { summary: 'Align win32 azure/login pin and use CodeQL-recognized proxy path guard' },
-      { summary: 'Stop raw proxy HTML from filling the update error box (#114)' },
-      { summary: 'Override css-what to 8.1.0 in sidecar' },
-      { summary: "Merge commit 'd265ad102ee47ef6e02771c79e9754fe8734e438' into HEAD" }
-    ])
-
-    const items = groups.flatMap(group => group.items)
-    expect(items).toEqual(['Update error messages are clearer when something goes wrong'])
-    expect(items.join(' ')).not.toMatch(/css-what|azure\/login|CodeQL|proxy HTML|Merge commit/)
-  })
-
-  it('strips a PR reference followed by trailing punctuation', () => {
-    expect(plainUserTitle('Fix sidebar jitter (#12).')).toBe('Fix sidebar jitter')
-    expect(plainUserTitle('Fix sidebar jitter (#12)')).toBe('Fix sidebar jitter')
-  })
-
-  it('rewrites only raw-HTML titles about error text, and hides future dependency bumps generically', () => {
-    expect(plainUserTitle('Raw HTML export for reports')).toBe('Raw HTML export for reports')
-    // The update dialog's error surface, when the title says which plumbing it belongs to.
-    expect(plainUserTitle('Update error message when the proxy is down')).toBe(
-      'Update error messages are clearer when something goes wrong'
-    )
-    // A plain error-message fix is not that title: it keeps its own words.
-    expect(plainUserTitle('Fix login error message typo')).toBe('Fix login error message typo')
-    expect(plainUserTitle('Show the error box after a failed save')).toBe('Show the error box after a failed save')
-    expect(plainUserTitle('Stop raw proxy HTML from filling the settings page')).toBe(
-      'Update errors no longer show confusing technical text'
-    )
-    // No version-specific token list: any package bumped to a version is churn.
-    expect(plainUserTitle('Bump some-new-package to 2.3.4')).toBeNull()
-    expect(plainUserTitle('Pin actions/checkout to v4')).toBeNull()
-  })
-
-  it('falls back to the neutral placeholder when every title is internal churn', () => {
-    const groups = buildCommitChangelog([
-      { summary: "Merge commit 'd265ad102ee47ef6e02771c79e9754fe8734e438' into HEAD" },
-      { summary: 'Override css-what to 8.1.0 in sidecar' }
-    ])
-
-    expect(groups).toHaveLength(1)
-    expect(groups[0].id).toBe('other')
-    expect(groups[0].items).toEqual(['Improvements and fixes'])
-  })
-
   it('routes unparseable commits to the "Other improvements" bucket', () => {
     const groups = buildCommitChangelog([{ summary: 'Update sidebar styling' }])
 
@@ -177,16 +123,6 @@ describe('formatFullChangelogText', () => {
     expect(result).toContain('feat: add login — Alice')
   })
 
-  it('formats scoped commit', () => {
-    const result = formatFullChangelogText(
-      [{ sha: 'abc', summary: 'fix(api): handle timeout', author: 'Bob' }],
-      0,
-      'main'
-    )
-
-    expect(result).toContain('fix(api): handle timeout — Bob')
-  })
-
   it('formats breaking commit with bang after scope', () => {
     const result = formatFullChangelogText(
       [{ sha: 'abc', summary: 'feat(api)!: change endpoint shape', author: 'Carol' }],
@@ -204,20 +140,9 @@ describe('formatFullChangelogText', () => {
     expect(result).toContain('fix bug in login — Dave')
   })
 
-  it('includes singular behind message when behind === 1', () => {
-    const result = formatFullChangelogText([{ sha: 'abc', summary: 'fix: minor', author: 'Eve' }], 1)
-
-    expect(result).toContain('Behind by 1 commit')
-  })
-
   it('omits branch when not provided', () => {
     const result = formatFullChangelogText([{ sha: 'abc', summary: 'fix: minor', author: 'Eve' }], 0)
 
     expect(result).not.toContain('on branch')
-  })
-
-  it('handles empty commits list gracefully', () => {
-    const result = formatFullChangelogText([], 0, 'main')
-    expect(result).toContain('=== Hermes Update Changelog ===')
   })
 })

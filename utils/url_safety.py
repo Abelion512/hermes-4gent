@@ -529,9 +529,10 @@ def _resolved_ip_block_reason(ip: _IPAddress, allow_private: bool) -> Optional[s
 
 def is_safe_url(url: str) -> bool:
     """True if the URL target is not a private/internal address. Resolves the hostname and checks
-    every answer; fails closed on DNS errors, unexpected exceptions and URLs whose authority other
-    clients could parse differently (userinfo included). ``allow_private_urls`` skips private-IP
-    blocking, but cloud metadata endpoints remain blocked regardless."""
+    every answer; fails closed on DNS errors (unless a proxy is configured, which then resolves the
+    name), unexpected exceptions and URLs whose authority other clients could parse differently
+    (userinfo included). ``allow_private_urls`` skips private-IP blocking, but cloud metadata
+    endpoints remain blocked regardless."""
     try:
         scheme = (urlparse(url).scheme or "").strip().lower()
         if scheme not in _HTTP_SCHEMES:
@@ -582,7 +583,7 @@ def is_safe_url(url: str) -> bool:
         return True
     except Exception as exc:
         # Fail closed: parsing edge cases must not become SSRF bypass vectors.
-        logger.warning("Blocked request — URL safety check error (%s); URL not logged", type(exc).__name__)
+        logger.warning("Blocked request — URL safety check error for %s: %s", url, exc)
         return False
 
 

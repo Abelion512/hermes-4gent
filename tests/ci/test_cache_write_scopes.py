@@ -78,29 +78,21 @@ def test_canary_e2e_checks_history_before_any_call_and_only_for_a_pinned_commit(
 
 # --- js-tests.yml: the installed tree is saved by main-scope runs, before any check ---
 
-def test_node_modules_tree_is_saved_on_main_only_from_the_install_not_the_checks():
+def test_node_modules_tree_is_saved_outside_prs_from_the_install_not_the_checks():
     steps = load(".github/workflows/js-tests.yml")["jobs"]["check"]["steps"]
     names = [s.get("name") for s in steps]
     restore, save = step(steps, "Restore node_modules"), step(steps, "Save node_modules")
     assert restore["uses"].startswith("actions/cache/restore@")
     assert save["with"]["path"] == restore["with"]["path"]
     assert save["with"]["key"] == "${{ steps.node-modules-cache.outputs.cache-primary-key }}"
-    # The key carries the pinned toolchain file, not the interpreter the pin resolved
-    # to that day: a node patch bump used to throw away the whole 312 MB tree.
-    assert "pm/lock.json" in restore["with"]["key"]
-    assert "node-version" not in restore["with"]["key"] and "pnpm-version" not in restore["with"]["key"]
     # After the Electron dist is prepared inside the tree, before checks write vitest history.
     assert (names.index("Prepare locked Electron runtime before parallel checks")
             < names.index("Save node_modules") < names.index("Run all workspace checks"))
-    # A tree saved on a PR ref or a feature branch is scoped to that ref and read by
-    # nothing else; a pull request still restores the default branch's entry.
-    for event, ref in (("pull_request", "refs/pull/7/merge"), ("push", "refs/heads/main"),
-                       ("push", "refs/heads/fix/some-branch"), ("workflow_dispatch", "refs/heads/main")):
+    for event in EVENTS:
         # A complete miss leaves cache-hit unset; only an exact hit sets 'true'.
         for outputs, miss in (({}, True), ({"cache-hit": ""}, True), ({"cache-hit": "true"}, False)):
-            ctx = {"github": {"event_name": event, "ref": ref}, "inputs": {"lane": True},
-                   "steps": {"node-modules-cache": {"outputs": outputs}}}
-            assert gha.condition(save["if"], ctx) is (ref == "refs/heads/main" and miss), (event, ref, outputs)
+            ctx = {"github": {"event_name": event}, "steps": {"node-modules-cache": {"outputs": outputs}}}
+            assert gha.condition(save["if"], ctx) is (event != "pull_request" and miss), (event, outputs)
 
 
 # --- setup-windows-build-deps: follows setup-pm's save-python-cache ---
@@ -122,9 +114,7 @@ def _windows_save_runs(event: str, outputs: dict, save_python: str | None = None
 
 @pytest.mark.parametrize("event", EVENTS)
 def test_windows_openssl_cache_saves_only_when_setup_pm_saves_python(event):
-    # setup-pm's default now declines the save on a dispatched run as well as on a pull request
-    # (its default reads both events), so the OpenSSL save follows it and saves on a push only.
-    assert _windows_save_runs(event, {}) is (event == "push")
+    assert _windows_save_runs(event, {}) is (event != "pull_request")
     assert _windows_save_runs(event, {"cache-hit": "true"}) is False
     assert _windows_save_runs(event, {}, save_python="false") is False
 

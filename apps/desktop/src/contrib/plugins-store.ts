@@ -8,11 +8,7 @@
  * activate/deactivate handles, so toggling never needs an app reload.
  */
 
-import { atom, computed } from 'nanostores'
-
-import type { Codec } from '@/lib/persisted'
-import { persistentAtom } from '@/lib/persisted'
-import { markProvisionalPreference, readKey, writeKey } from '@/lib/storage'
+import { atom } from 'nanostores'
 
 export type PluginKind = 'bundled' | 'disk' | 'runtime'
 export type PluginStatus = 'disabled' | 'error' | 'loaded'
@@ -24,10 +20,6 @@ export interface PluginRecord {
   status: PluginStatus
   /** One-liner from the plugin's own metadata (what it adds). */
   description?: string
-  /** Disk decision key, known before the module exports its runtime id. */
-  folder?: string
-  /** Grant lookup for a provisional row (last known export or legacy folder name), not an id claim. */
-  grantId?: null | string
   /** Sensitive doors the plugin declared (`HermesPlugin.capabilities`). */
   capabilities?: string[]
   /** Load/registration failure message (status 'error'). */
@@ -54,174 +46,56 @@ export interface PackageOrigin {
 // Explicit user enable/disable choices, id -> boolean. ABSENCE means "no
 // choice" — the plugin falls back to its own `defaultEnabled`. This is what
 // lets an opt-in plugin ship off-by-default: absence ≠ enabled anymore.
-//
-// INSTALLED plugins (disk/runtime) keep their choice per origin: enabling
-// third-party code is a grant, and a Webapp tab served to another device must
-// not turn a disk plugin on inside the native app. BUNDLED plugins ship in both
-// renderers as app code, so their switch is a machine choice shared with the
-// Webapp (see `lib/ui-preferences/keys.ts`): the desktop app and every browser
-// opening this machine's Webapp render the same rail (#166985).
 const DECISIONS_KEY = 'hermes.desktop.pluginDecisions.v2'
-const BUNDLED_DECISIONS_KEY = 'hermes.desktop.bundledPluginDecisions.v1'
 const LEGACY_DISABLED_KEY = 'hermes.desktop.disabledPlugins.v1'
 
-/** Keep only boolean entries: a hand-edited/corrupt map must not decide a plugin's fate. */
-function sanitizeDecisions(value: unknown): Record<string, boolean> {
-  return value && typeof value === 'object' && !Array.isArray(value)
-    ? Object.fromEntries(
-        Object.entries(value).filter((entry): entry is [string, boolean] => typeof entry[1] === 'boolean')
-      )
-    : {}
-}
-
-const decisionsCodec: Codec<Record<string, boolean>> = {
-  decode: raw => sanitizeDecisions(JSON.parse(raw) as unknown),
-  encode: value => JSON.stringify(value)
-}
-
-// Migrate the v1 disabled-set before any store reads v2: each disabled id
-// becomes an explicit `false`.
-function migrateLegacyDisabledSet(): void {
-  if (readKey(DECISIONS_KEY) !== null) {
-    return
-  }
-
-  const legacy = readKey(LEGACY_DISABLED_KEY)
-
-  if (!legacy) {
-    return
-  }
-
+function loadDecisions(): Record<string, boolean> {
   try {
-    const ids = JSON.parse(legacy) as unknown
+    const raw = window.localStorage.getItem(DECISIONS_KEY)
 
-    if (Array.isArray(ids)) {
-      writeKey(
-        DECISIONS_KEY,
-        JSON.stringify(
-          Object.fromEntries(ids.filter((id): id is string => typeof id === 'string').map(id => [id, false]))
-        )
-      )
+    if (raw) {
+      return JSON.parse(raw) as Record<string, boolean>
+    }
+
+    // Migrate the v1 disabled-set: each disabled id becomes an explicit `false`.
+    const legacy = window.localStorage.getItem(LEGACY_DISABLED_KEY)
+
+    if (legacy) {
+      return Object.fromEntries((JSON.parse(legacy) as string[]).map(id => [id, false]))
     }
   } catch {
     // Nonfatal — fall through to no choices.
   }
+
+  return {}
 }
 
-migrateLegacyDisabledSet()
-
-export const $pluginDecisions = persistentAtom<Record<string, boolean>>(DECISIONS_KEY, {}, decisionsCodec)
-
-/** Bundled plugins' machine-wide switches: written by the desktop app, hydrated into every Webapp
- *  origin by the shared UI-preferences store, and kept live by `persistentAtom`. */
-export const $bundledPluginDecisions = persistentAtom<Record<string, boolean>>(
-  BUNDLED_DECISIONS_KEY,
-  {},
-  decisionsCodec
-)
+export const $pluginDecisions = atom<Record<string, boolean>>(loadDecisions())
 
 /** Whether a plugin should register: the user's explicit choice if any, else
  *  the plugin's own default (true for ordinary plugins, false for opt-in). */
 export function pluginActive(id: string, defaultEnabled = true): boolean {
   const decisions = $pluginDecisions.get()
 
-  return Object.hasOwn(decisions, id) ? decisions[id] : defaultEnabled
+  return id in decisions ? decisions[id] : defaultEnabled
 }
 
-/** A BUNDLED plugin's switch: the machine-wide choice first (the desktop app and its Webapp answer
- *  together), then a per-origin choice made before that map existed, then the plugin's default. */
-export function bundledPluginActive(id: string, defaultEnabled = true): boolean {
-  const shared = $bundledPluginDecisions.get()
+function saveDecisions(next: Record<string, boolean>) {
+  $pluginDecisions.set(next)
 
-  return Object.hasOwn(shared, id) ? shared[id] : pluginActive(id, defaultEnabled)
-}
-
-/** The single decision view SDK readers see: a bundled plugin answers with the machine's switch
- *  when it has one, so Bot Mode's relay (and any plugin gate) agrees with what discovery loaded,
- *  while installed plugins keep this origin's grant. */
-export const $effectivePluginDecisions = computed(
-  [$pluginDecisions, $bundledPluginDecisions],
-  (local, shared) => ({ ...local, ...shared })
-)
-
-/** Adopt the per-origin choices for these bundled ids into the machine-wide map. Discovery calls
- *  this once: a switch stored before the shared map existed (Kanban enabled in the desktop app)
- *  must reach its Webapp origins, and an id the machine already answers is never overwritten. */
-export function seedBundledDecisions(ids: readonly string[]): void {
-  const local = $pluginDecisions.get()
-  const shared = $bundledPluginDecisions.get()
-  const adopted = Object.fromEntries(ids.filter(id => !(id in shared) && id in local).map(id => [id, local[id]]))
-
-  if (Object.keys(adopted).length > 0) {
-    $bundledPluginDecisions.set({ ...shared, ...adopted })
+  try {
+    window.localStorage.setItem(DECISIONS_KEY, JSON.stringify(next))
+  } catch {
+    // Nonfatal.
   }
-}
-
-/** Re-emit the bundled switch map as a local change. Discovery creates (and may adopt into) this
- *  key while the app's modules evaluate, which is before `startUiPreferencesSync` listens and
- *  after boot.ts captured this origin's own keys: without this the first-contact import skips the
- *  key and an upgrade's local switches never reach the machine store (#167887 review).
- *
- *  The seed write lands while the key is absent, which the persistence choke point marks
- *  PROVISIONAL (a load-time default, never shared) and the sync ignores. Adopted ids are the
- *  user's pre-existing per-origin choices, not defaults, so clear that mark before re-emitting or
- *  the migration would never leave this origin (and every later toggle would stay provisional
- *  too). Boot passes this as the sync's `onSynced` callback, once the store has answered. */
-export function recordBundledDecisions(): void {
-  const current = $bundledPluginDecisions.get()
-
-  if (Object.keys(current).length === 0) {
-    return
-  }
-
-  markProvisionalPreference(BUNDLED_DECISIONS_KEY, false)
-  $bundledPluginDecisions.set({ ...current })
-}
-
-/** Write a bundled plugin's switch to the shared map, and mirror it into the per-origin record so
- *  the inventory in this window and pre-shared-map readers agree immediately. */
-function saveBundledDecision(id: string, enabled: boolean) {
-  $bundledPluginDecisions.set({ ...$bundledPluginDecisions.get(), [id]: enabled })
-  $pluginDecisions.set({ ...$pluginDecisions.get(), [id]: enabled })
-}
-
-// Inert folders cannot be imported to reconstruct the id that owns their grants after restart.
-export function diskGrantId(file: string, update?: null | string): null | string {
-  const key = `hermes.desktop.pluginGrantId.v1:${file}`
-
-  if (update === undefined) {
-    return readKey(key)
-  }
-
-  // Through the persistence choke point like every other stored choice; a null write removes it.
-  writeKey(key, update)
-
-  return update ?? null
 }
 
 export const $pluginRecords = atom<Record<string, PluginRecord>>({})
-
-/** A cached export is for revocation, never a claim on a different plugin's grants. */
-export function pluginGrantId(row?: null | Pick<PluginRecord, 'grantId' | 'id'>): null | string {
-  if (!row || row.grantId === null) {
-    return null
-  }
-  if (row.grantId === undefined) {
-    return row.id
-  }
-
-  const owner = $pluginRecords.get()[row.grantId]
-
-  return owner && owner.id !== row.id && owner.grantId === undefined ? null : row.grantId
-}
 
 /** Loader-owned lifecycle controls for a plugin (activate/deactivate). */
 interface PluginHandle {
   activate: () => Promise<void> | void
   deactivate: () => void
-  /** Apply an effective switch to the live plugin. Idempotent: both a local toggle and a
-   *  shared change from another window call it. */
-  setActive?: (enabled: boolean) => Promise<void> | void
 }
 
 /** Loader-owned lifecycle handles, keyed by plugin id. */
@@ -229,15 +103,6 @@ const handles = new Map<string, PluginHandle>()
 
 /** Publish/refresh a plugin's record + its activate/deactivate handles. */
 export function publishPlugin(record: PluginRecord, handle?: PluginHandle): void {
-  // A file has one row even when an enable replaces a provisional key with an exported id.
-  if (record.file && $pluginRecords.get()[record.id]?.file !== record.file) {
-    const prior = Object.values($pluginRecords.get()).find(row => row.file === record.file)
-
-    if (prior) {
-      dropPlugin(prior.id)
-    }
-  }
-
   $pluginRecords.set({ ...$pluginRecords.get(), [record.id]: record })
 
   if (handle) {
@@ -299,42 +164,23 @@ async function enableDesktopPlugins(matches: (record: PluginRecord) => boolean, 
   const decisions = $pluginDecisions.get()
 
   for (const record of Object.values($pluginRecords.get())) {
-    // An error row is retried: its toggle loads the file as it is now.
-    if (!matches(record) || record.status === 'loaded') {
+    if (!matches(record) || record.status !== 'disabled') {
       continue
     }
 
-    if (!keepUserChoice || !Object.hasOwn(decisions, record.folder ?? record.id)) {
+    if (!keepUserChoice || !(record.id in decisions)) {
       await setPluginEnabled(record.id, true)
     }
   }
 }
 
-/** Live toggle: deactivate + remember, or forget + reactivate. A BUNDLED plugin's choice is the
- *  machine's (shared with the Webapp); an installed plugin's stays in this origin. */
+/** Live toggle: deactivate + remember, or forget + reactivate. */
 export async function setPluginEnabled(id: string, enabled: boolean): Promise<void> {
-  const bundled = $pluginRecords.get()[id]?.kind === 'bundled'
-
-  if (bundled) {
-    saveBundledDecision(id, enabled)
-  } else {
-    // A disk plugin is decided by its folder: that key survives a restart the module id may not.
-    const key = $pluginRecords.get()[id]?.folder ?? id
-
-    $pluginDecisions.set({ ...$pluginDecisions.get(), [key]: enabled })
-  }
+  saveDecisions({ ...$pluginDecisions.get(), [id]: enabled })
 
   const handle = handles.get(id)
 
   if (!handle) {
-    return
-  }
-
-  // A bundled plugin's lifecycle follows the shared switch, and a change from another window
-  // reaches the same idempotent path; the store only records the choice here.
-  if (bundled && handle.setActive) {
-    await handle.setActive(enabled)
-
     return
   }
 

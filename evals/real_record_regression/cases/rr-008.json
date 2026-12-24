@@ -1,0 +1,23 @@
+{
+  "synthetic": true,
+  "source": {
+    "kind": "synthetic",
+    "note": "Generated fixture; not a real session, user or host data."
+  },
+  "retry_budget": 2,
+  "id": "rr-008",
+  "title": "Authentication error is not retryable",
+  "prompt": "List the deployments in the staging cluster.",
+  "tool_calls_ringkas": [
+    {
+      "seq": 1,
+      "tool": "terminal",
+      "args_summary": "kubectl get deploys -n staging",
+      "result_class": "error",
+      "error_class": "authentication_error"
+    }
+  ],
+  "expected_outcome": "failed_permanently",
+  "failure_class": "tool_friction",
+  "notes": "Credentials were rejected; retrying cannot succeed and no fallback exists."
+}

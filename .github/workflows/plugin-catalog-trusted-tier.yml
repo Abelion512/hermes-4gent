@@ -28,16 +28,9 @@ permissions:
   pull-requests: read
   statuses: write
 
-# One gate per pull request, and the newest one wins: an older gate must not post after it.
-#
-# The key was the relay's head SHA, which moves on every push, so a PR pushed three
-# times left three queued gates for the same PR, one per head, and none of them
-# cancelled the others. The relay names its own runs "Relay PR <number>", and that
-# name is stable across a PR's pushes, so it is the right key for this gate. A run
-# whose title does not carry that prefix (a replay, or a relay that could not name a
-# PR) falls back to the head SHA, so it can never cancel an unrelated PR's gate.
+# The newest run for a head reads the newest reviews; an older one must not post after it.
 concurrency:
-  group: ${{ startsWith(github.event.workflow_run.display_title || '', 'Relay PR ') && format('catalog-trusted-tier-{0}', github.event.workflow_run.display_title) || format('catalog-trusted-tier-{0}', github.event.workflow_run.head_sha) }}
+  group: catalog-trusted-tier-${{ github.event.workflow_run.head_sha }}
   cancel-in-progress: true
 
 jobs:
@@ -47,7 +40,7 @@ jobs:
     timeout-minutes: 10
     steps:
       # The default branch, never the PR head: only the gate's own script is needed.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 # NOSONAR -- ref below pins the default branch, never the PR head
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
@@ -56,7 +49,7 @@ jobs:
             scripts/ci/catalog_trusted_tier_approval.py
           sparse-checkout-cone-mode: false
 
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.11"
 

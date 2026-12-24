@@ -7,11 +7,6 @@ on:
         description: Commit to test and build. Empty keeps the triggering commit.
         type: string
         default: ''
-      lane:
-        description: detect's lane flag for this workflow. False keeps the job (and its required
-          check names) reporting while every step is gated off.
-        type: boolean
-        default: true
 
 permissions:
   contents: read
@@ -20,61 +15,46 @@ jobs:
   docs-site-checks:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    # The lane gate sits on each step, not on the job. A job skipped by ``if:`` never expands its
-    # matrix, and a required check name carrying a raw ``${{ matrix.shard }}`` matches nothing in
-    # the ruleset, so the PR would wait on a check that never arrives. With the gate on the steps,
-    # an unselected lane still produces every required check name, green, having done no work.
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
-        if: ${{ inputs.lane && !(github.event_name == 'pull_request' || github.event_name == 'push') }}
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ inputs.commit }}
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ inputs.lane && (github.event_name == 'pull_request' || github.event_name == 'push') }}
-
-        with:
-          ref: ${{ inputs.commit || github.sha }}
       - name: Set up the locked site toolchain
-        if: ${{ inputs.lane }}
         uses: ./.github/actions/setup-pm
         with:
           toolchain: all
           node-package-manager: npm
           node-cache-dependency-path: apps/docs/package-lock.json
 
+      - name: Check the Python plugin reference without importing plugins
+        run: python -m scripts.ci.python_packages griffelib==2.4.1 -- apps/docs/scripts/generate-sdk-docs.py --check
+
       - name: Install docs app dependencies
-        if: ${{ inputs.lane }}
         uses: ./.github/actions/retry
         with:
           command: just docs-install
 
       - name: Install ascii-guard
-        if: ${{ inputs.lane }}
         uses: ./.github/actions/retry
         with:
           command: python -m scripts.ci.python_packages ascii-guard==2.3.0 ruamel.yaml==0.18.17
 
       - name: Extract skill metadata and regenerate per-skill docs pages + catalogs
-        if: ${{ inputs.lane }}
         run: just docs-generate
 
       - name: Committed skill docs match the generator
-        if: ${{ inputs.lane }}
         # GitHub renders the committed copies, so a regeneration that changes anything
         # means the published catalogs/pages are stale. Fix: `just docs-generate` and commit.
         run: just docs-check-generated
 
       - name: Check cross-page links resolve on GitHub and on the site
-        if: ${{ inputs.lane }}
         run: just docs-check-links
 
       - name: Lint docs diagrams
-        if: ${{ inputs.lane }}
         run: just docs-lint-diagrams
 
       - name: Typecheck docs app TypeScript sources
-        if: ${{ inputs.lane }}
         run: |
           summary="$(just --summary)"
           if [[ " ${summary} " =~ [[:space:]]docs-typecheck[[:space:]] ]]; then
@@ -84,12 +64,10 @@ jobs:
           fi
 
       - name: Docs app tests
-        if: ${{ inputs.lane }}
         run: npm run test
         working-directory: apps/docs
 
       - name: Build the Next.js docs server
-        if: ${{ inputs.lane }}
         # The CI build never queries Algolia or deploys its client bundle.
         env:
           NEXT_PUBLIC_ALGOLIA_APP_ID: TESTAPP
@@ -97,12 +75,9 @@ jobs:
         run: just docs-build
 
       - name: Check that translated section links name real anchors
-        if: ${{ inputs.lane }}
         working-directory: apps/docs
         run: node --import tsx scripts/check-fragments.mjs
 
       - name: Check the bilingual search index without publishing
-        if: ${{ inputs.lane }}
         working-directory: apps/docs
         run: npm run search:sync -- --dry-run
-

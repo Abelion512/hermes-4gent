@@ -17,15 +17,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from hermes_constants import get_default_hermes_root, get_hermes_home
-
-# Raw-bytes INGEST budget: deliberately the 50MB download cap, NOT the 20MB provider
-# payload cap — that one is enforced post-resize at the call sites.
+# Raw-bytes INGEST budget for sandbox and data: sources (50 MiB). The sandbox exec-read returns
+# the file as base64 on stdout, so captured text + decoded bytes + copies peak near 4x the file
+# in this process; it stays at the 50MB download cap. HTTP downloads keep their own stream cap
+# (vision_tools._VISION_MAX_DOWNLOAD_BYTES).
 _MAX_INGEST_BYTES = 50 * 1024 * 1024
-# Host files are read under this cap DURING the read (images are downscaled later, so the budget is
-# larger than the 50 MiB video/container cap). Never pass cap+1 to read(): BufferedReader.read(n)
-# allocates n bytes up front.
+# Host-file reads (250 MiB): bounded during the read, big enough for full-res camera/scan
+# images, which call sites downscale before the 20MB provider payload cap.
 _MAX_HOST_READ_BYTES = 250 * 1024 * 1024
+# Chunk size for host reads whose st_size under-reports (see _read_host_bytes_bounded).
 _HOST_READ_CHUNK = 1024 * 1024
 
 
@@ -86,16 +86,12 @@ async def resolve_image_source(
     candidate = s[len("file://"):] if s.lower().startswith("file://") else s
     p = Path(os.path.expanduser(candidate))
     host_target = _permitted_host_read_target(p, ctx)
+    # Local backend only: under a sandbox a miss must still reach the in-container read, so the
+    # confinement boundary in this module's docstring holds.
     if host_target is not None and not host_target.is_file() and _is_local_terminal_backend():
         alt = _on_disk_spelling(p)
         if alt is not None:
             host_target = _permitted_host_read_target(alt, ctx)
-    if host_target is not None and not host_target.is_file():
-        cand_name = host_target.name
-        for alt in _cached_image_candidates(cand_name):
-            if alt.is_file():
-                host_target = alt
-                break
     if host_target is not None and host_target.is_file():
         _guard_credential_read(host_target, s)
         # Videos are never downscaled and video_analyze refuses over 50 MB of base64, so the
@@ -107,17 +103,6 @@ async def resolve_image_source(
         # Any path was host-readable, so a miss means the file doesn't exist.
         raise SourceNotFound(f"media file not found: '{p}'", src=s, origin="file")
     return await _resolve_container_fallback(p, ctx, s, permitted)
-
-
-def _cached_image_candidates(name: str) -> list[Path]:
-    """Where a bare generated-image name may live: this profile's cache, then the shared `friend`
-    profile's. Rooted at the active Hermes home (never the real ~/.hermes), so isolated homes stay isolated."""
-    bases = [get_hermes_home(), get_default_hermes_root() / "profiles" / "friend"]
-    out: list[Path] = []
-    for base in bases:
-        out.append(base / "cache" / "images" / "generated" / name)
-        out.append(base / "cache" / "images" / name)
-    return out
 
 
 def _read_host_bytes_bounded(path: Path, src: str, cap: int) -> bytes:

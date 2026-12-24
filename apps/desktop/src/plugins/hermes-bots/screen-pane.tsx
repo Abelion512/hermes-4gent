@@ -20,8 +20,7 @@ import {
   host,
   onBrowserZoomSettled,
   Tip,
-  useValue,
-  writeClipboardText
+  useValue
 } from '@hermes/plugin-sdk'
 import type { RpcEvent } from '@hermes/plugin-sdk'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -63,46 +62,7 @@ type RfbLike = {
   disconnect: () => void
   focus: () => void
   clipboardPasteFrom: (text: string) => void
-  sendKey: (keysym: number, code: string, down?: boolean) => void
 }
-
-const XK_V = 0x0076
-const XK_INSERT = 0xff63
-
-/** Same test noVNC uses (core/util/browser.js isMac): its Mac keyboard path maps Cmd to Alt. */
-const isMacClient = () => /mac/i.test(globalThis.navigator?.platform ?? '')
-
-/** The client's own paste shortcut. On macOS that is Cmd+V; elsewhere Ctrl+V, Ctrl+Shift+V or
- *  Shift+Insert. Returns the key to replay to the remote app after the clipboard is loaded, or
- *  `null` when nothing should be replayed (Cmd+V: the remote is X11, so its paste is Ctrl+V). */
-function pasteChord(event: KeyboardEvent): { match: false } | { match: true; replay: null | [number, string] } {
-  if (isMacClient()) {
-    return event.metaKey && !event.ctrlKey && !event.altKey && event.code === 'KeyV'
-      ? { match: true, replay: null }
-      : { match: false }
-  }
-
-  if (event.ctrlKey && !event.altKey && !event.metaKey && event.code === 'KeyV') {
-    return { match: true, replay: [XK_V, 'KeyV'] }
-  }
-
-  if (event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey && event.code === 'Insert') {
-    return { match: true, replay: [XK_INSERT, 'Insert'] }
-  }
-
-  return { match: false }
-}
-
-/** Cmd+C over the screen on macOS copies the screen's clipboard to this computer. Elsewhere Ctrl+C
- *  belongs to the remote app (that is how text gets INTO the screen's clipboard), so copy-out there
- *  is the toolbar button only. */
-const isCopyChord = (event: KeyboardEvent) =>
-  isMacClient() && event.metaKey && !event.ctrlKey && !event.altKey && event.code === 'KeyC'
-
-/** How long a clipboard notice stays up over the screen. */
-const NOTICE_MS = 4000
-
-type ClipboardReadResult = { text?: null | string; reason?: null | string }
 
 type ConnState = 'idle' | 'attaching' | 'live' | 'error'
 
@@ -146,81 +106,26 @@ function bindClientDomHooks(
   client: RfbLike,
   pasteTarget: HTMLElement,
   priorBodyChildren: ReadonlySet<Element> | null,
-  isCurrent: () => boolean,
-  clipboard: {
-    copyOut: () => void
-    pasteSent: string
-    pasteTooLarge: string
-    showNotice: (text: string) => void
-  }
+  isCurrent: () => boolean
 ): () => void {
   if (priorBodyChildren) {
     // noVNC appends its touch fallback cursor straight to document.body, outside [data-remote-screen].
     markFallbackCursorCanvas(priorBodyChildren)
   }
 
-  // noVNC's Keyboard calls preventDefault on every keydown it handles (core/input/keyboard.js
-  // stopEvent; on macOS the Cmd+<key> path too), which cancels the browser's own paste action, so
-  // a `paste` event never fires over the canvas. While this viewer holds control, a capture-phase
-  // listener on the host keeps the client's paste shortcut away from noVNC (stopPropagation only,
-  // no preventDefault) so the browser, or Electron's Edit > Paste role, runs its native paste.
-  // Ctrl+V / Shift+Insert also reach the remote app: noVNC already sent the held modifier, so the
-  // swallowed key is replayed after the clipboard, and Xvnc handles the two in order.
-  let replay: null | [number, string] = null
-
-  const handleKeyDown = (event: KeyboardEvent) => {
-    if (client.viewOnly) {
-      return
-    }
-
-    // A replay belongs to the chord keydown directly before its paste event. Any other keydown
-    // means that chord produced no paste, so a later menu/context-menu paste must not replay it.
-    replay = null
-
-    if (isCopyChord(event)) {
-      // noVNC would send it on as Alt+C; this is a copy to the Mac, not a key for the remote app.
-      event.stopPropagation()
-      event.preventDefault()
-      clipboard.copyOut()
-
-      return
-    }
-
-    const chord = pasteChord(event)
-
-    if (chord.match) {
-      event.stopPropagation()
-      replay = chord.replay
-    }
-  }
-
   const handlePaste = (event: ClipboardEvent) => {
-    const key = replay
-    replay = null
-
     if (client.viewOnly) {
       return
     }
 
     const text = event.clipboardData?.getData('text')
 
-    if (text && text.length > MAX_PASTE_CUT_TEXT) {
-      clipboard.showNotice(clipboard.pasteTooLarge)
-    } else if (text) {
+    if (text && text.length <= MAX_PASTE_CUT_TEXT) {
       event.preventDefault()
       client.clipboardPasteFrom(text)
-
-      // Only after a forwarded clipboard: replaying into a stale remote clipboard would paste
-      // something the user never copied. Without a replay (Cmd+V) the paste is two-step, so say so.
-      if (key) {
-        client.sendKey(key[0], key[1])
-      } else {
-        clipboard.showNotice(clipboard.pasteSent)
-      }
     }
   }
 
-  pasteTarget.addEventListener('keydown', handleKeyDown, true)
   pasteTarget.addEventListener('paste', handlePaste)
   const offZoom = priorBodyChildren
     ? onBrowserZoomSettled(() => {
@@ -231,7 +136,6 @@ function bindClientDomHooks(
     : null
 
   return () => {
-    pasteTarget.removeEventListener('keydown', handleKeyDown, true)
     pasteTarget.removeEventListener('paste', handlePaste)
     offZoom?.()
   }
@@ -277,124 +181,9 @@ function ScreenHolderBadge({
   )
 }
 
-/** The transient clipboard notice shown over the screen, cleared after NOTICE_MS. */
-function useScreenNotice(): [null | string, (text: string) => void] {
-  const [notice, setNotice] = useState<null | string>(null)
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  const showNotice = useCallback((text: string) => {
-    if (timer.current) {
-      clearTimeout(timer.current)
-    }
-
-    setNotice(text)
-    timer.current = setTimeout(() => setNotice(null), NOTICE_MS)
-  }, [])
-
-  useEffect(
-    () => () => {
-      if (timer.current) {
-        clearTimeout(timer.current)
-      }
-    },
-    []
-  )
-
-  return [notice, showNotice]
-}
-
-/** Read the screen's clipboard for this viewer and put it on this computer's clipboard.
- *  Returns the notice to show over the screen: the copy confirmation, or why there was nothing. */
-async function copyScreenClipboard(
-  bot: RosterRow,
-  viewerId: string,
-  copy: { copied: (length: number) => string; copyEmpty: string; copyTooLarge: string; copyUnavailable: string }
-): Promise<string> {
-  try {
-    const result = await displayRequest<ClipboardReadResult>(bot, 'display.clipboard.read', {
-      viewer_id: viewerId
-    })
-
-    if (result.text) {
-      await writeClipboardText(result.text)
-
-      return copy.copied(result.text.length)
-    }
-
-    if (result.reason === 'too_large') {
-      return copy.copyTooLarge
-    }
-
-    if (result.reason === 'unavailable') {
-      return copy.copyUnavailable
-    }
-
-    return copy.copyEmpty
-  } catch (err) {
-    return err instanceof Error ? err.message : String(err)
-  }
-}
-
-/** The banners that sit on the always-black remote screen, not on a themed surface, so they keep
- *  fixed dark tints rather than the light/dark ds- status roles. Each is shown only when its text
- *  is set, which keeps the stage's own JSX free of the conditions. */
-function ScreenBanners({
-  attaching,
-  controlTaken,
-  error,
-  notice
-}: {
-  attaching: null | string
-  controlTaken: null | string
-  error: null | string
-  notice: null | string
-}) {
-  return (
-    <>
-      {attaching ? (
-        <div
-          className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-white/70"
-          data-slot="bot-screen-attaching"
-        >
-          <GlyphSpinner /> {attaching}
-        </div>
-      ) : null}
-      {controlTaken ? (
-        <div
-          className="pointer-events-none absolute inset-x-0 top-0 bg-amber-950/80 px-3 py-1.5 text-center text-xs text-amber-100"
-          data-slot="bot-screen-banner"
-          data-tone="warn"
-        >
-          {controlTaken}
-        </div>
-      ) : null}
-      {error ? (
-        <div
-          className="absolute inset-x-0 bottom-0 bg-red-950/80 px-3 py-1.5 text-xs text-red-200"
-          data-slot="bot-screen-banner"
-          data-tone="error"
-        >
-          {error}
-        </div>
-      ) : null}
-      {notice ? (
-        <div
-          className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/80 px-3 py-1.5 text-center text-xs text-white"
-          role="status"
-        >
-          {notice}
-        </div>
-      ) : null}
-    </>
-  )
-}
-
 export function BotScreenPane({ bot }: { bot: RosterRow }) {
   const t = useBots()
   const screen = useValue($screenState)
-  // Clipboard feedback over the screen: both directions are otherwise invisible until the next paste.
-  const [notice, showNotice] = useScreenNotice()
-  const copy = t.screen
   const state = screenStateFor(screen, bot)
   const status = state?.status ?? null
   const lease = state?.lease ?? status?.lease ?? null
@@ -416,8 +205,6 @@ export function BotScreenPane({ bot }: { bot: RosterRow }) {
   const [busy, setBusy] = useState(false)
   // Caption after a 4000 eviction; cleared once the watch-mode re-attach paints live frames.
   const [evicted, setEvicted] = useState(false)
-  // The latest copy-out action, so the per-attach key listener never holds a stale lease or viewer.
-  const copyOut = useRef<() => void>(() => {})
   const attachGeneration = useRef(0)
   const dialedAt = useRef(0)
   const rapidEvictions = useRef(0)
@@ -612,19 +399,12 @@ export function BotScreenPane({ bot }: { bot: RosterRow }) {
           void refresh()
         })
         rfb.current = client
-        // Explicit user paste (forwarded as noVNC ClientCutText while holding) with the client's own
-        // copy/paste chords, fallback cursor tag, and zoom settle.
+        // Explicit user paste (forwarded as noVNC ClientCutText while holding), fallback cursor tag, and zoom settle.
         domCleanup.current = bindClientDomHooks(
           client,
           canvasHost.current,
           priorBodyChildren,
-          () => rfb.current === client,
-          {
-            copyOut: () => copyOut.current(),
-            pasteSent: t.screen.pasteSent,
-            pasteTooLarge: t.screen.pasteTooLarge,
-            showNotice
-          }
+          () => rfb.current === client
         )
       } catch (err) {
         if (generation === attachGeneration.current) {
@@ -633,7 +413,7 @@ export function BotScreenPane({ bot }: { bot: RosterRow }) {
         }
       }
     },
-    [bot, detach, refresh, showNotice, t.screen.controlTaken, t.screen.pasteSent, t.screen.pasteTooLarge, t.screen.streamLost]
+    [bot, detach, refresh, t.screen.controlTaken, t.screen.streamLost]
   )
 
   // Visibility is not lifecycle: the stream stays attached while the pane is
@@ -713,26 +493,6 @@ export function BotScreenPane({ bot }: { bot: RosterRow }) {
       setBusy(false)
     }
   }, [attach, bot, conn, viewer])
-
-  // Copy out: the gateway reads the screen's X CLIPBOARD for the lease holder only (Xvnc never sends
-  // its clipboard on the RFB stream, which watchers share), then it goes on this computer's clipboard.
-  const copyFromScreen = useCallback(async () => {
-    if (!viewer || !iHold || busy) {
-      return
-    }
-
-    setBusy(true)
-
-    try {
-      showNotice(await copyScreenClipboard(bot, viewer.id, t.screen))
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setBusy(false)
-    }
-  }, [bot, busy, iHold, setError, showNotice, t.screen, viewer])
-
-  copyOut.current = () => void copyFromScreen()
 
   // `force` is the escape hatch for a lease this window no longer owns (a reload
   // minted a fresh viewer id; the old one still holds): the server refuses a
@@ -864,16 +624,9 @@ export function BotScreenPane({ bot }: { bot: RosterRow }) {
         ) : null}
         <ScreenHolderBadge humanOther={humanOther} iHold={iHold} labels={t.screen} />
         {iHold ? (
-          <>
-            <Tip label={t.screen.copyFromScreenHint}>
-              <Button disabled={busy} onClick={() => void copyFromScreen()} size="sm" variant="ghost">
-                <Codicon name="copy" /> {t.screen.copyFromScreen}
-              </Button>
-            </Tip>
-            <Button disabled={busy} onClick={() => void handBack()} size="sm" variant="secondary">
-              <Codicon name="debug-continue" /> {t.screen.handBack}
-            </Button>
-          </>
+          <Button disabled={busy} onClick={() => void handBack()} size="sm" variant="secondary">
+            <Codicon name="debug-continue" /> {t.screen.handBack}
+          </Button>
         ) : (
           <>
             {humanOther ? (
@@ -917,12 +670,34 @@ export function BotScreenPane({ bot }: { bot: RosterRow }) {
             data-remote-screen: tells the ⌘W close-tab router this is NOT a local terminal tab —
             the chord belongs to the remote desktop, nothing local should close. */}
         <div className="absolute inset-0" data-remote-screen="" data-terminal="" ref={canvasHost} />
-        <ScreenBanners
-          attaching={conn === 'attaching' ? copy.attaching : null}
-          controlTaken={evicted ? copy.controlTaken : null}
-          error={conn === 'error' ? error : null}
-          notice={notice}
-        />
+        {conn === 'attaching' ? (
+          <div
+            className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-white/70"
+            data-slot="bot-screen-attaching"
+          >
+            <GlyphSpinner /> {t.screen.attaching}
+          </div>
+        ) : null}
+        {/* These banners sit on the always-black remote screen, not on a themed surface, so they keep
+            fixed dark tints rather than the light/dark ds- status roles. */}
+        {evicted ? (
+          <div
+            className="pointer-events-none absolute inset-x-0 top-0 bg-amber-950/80 px-3 py-1.5 text-center text-xs text-amber-100"
+            data-slot="bot-screen-banner"
+            data-tone="warn"
+          >
+            {t.screen.controlTaken}
+          </div>
+        ) : null}
+        {conn === 'error' && error ? (
+          <div
+            className="absolute inset-x-0 bottom-0 bg-red-950/80 px-3 py-1.5 text-xs text-red-200"
+            data-slot="bot-screen-banner"
+            data-tone="error"
+          >
+            {error}
+          </div>
+        ) : null}
         <ScreenNeedsHttps label={t.screen.needsHttps} />
       </div>
     </div>

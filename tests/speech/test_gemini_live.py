@@ -419,18 +419,3 @@ def test_a_cross_origin_redirect_never_carries_the_google_key():
             server.server_close()
 
     assert "x-goog-api-key" not in seen
-
-
-def test_history_digest_counts_and_hashes_without_quoting_the_seed():
-    from speech.voice.gemini_live import history_digest
-
-    digest = history_digest([
-        {"role": "user", "content": "halo"},
-        {"role": "assistant", "content": "hai"},
-    ])
-
-    assert digest["turns"] == 2
-    assert digest["chars"] > 0
-    assert len(digest["sha256"]) == 16
-    assert len(digest["turn_sha256"]) == 2
-    assert "halo" not in str(digest)

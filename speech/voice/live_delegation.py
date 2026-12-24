@@ -42,6 +42,10 @@ STATUS_NOTE_INTERVAL_S = 12.0
 SPOKEN_WORD_CAP = 90
 SPOKEN_KEEP_WORDS = 60
 FULL_ANSWER_POINTER = "The full answer is in the chat."
+# A failed turn has no result: an empty reply is never "That's done." (the user heard exactly that
+# for a task that never ran), and its status note never says the task is finished.
+FAILED_TASK_LINE = "That did not go through: the task stopped before it was done."
+FAILED_TASK_NOTE = "Status (do not read out): the task stopped before it was done and there is no result to say."
 _SENTENCE = re.compile(r"[^.!?\n]+(?:[.!?]+|\n+|$)")
 
 
@@ -259,10 +263,13 @@ class LiveDelegationController:
             task.started = True
             return True
 
-    def on_turn_complete(self, message: Any, response: str, *, interrupted: bool = False) -> bool:
+    def on_turn_complete(self, message: Any, response: str, *, interrupted: bool = False,
+                         failed: bool = False) -> bool:
         """A turn finished. True → it was the task's turn and is consumed (the surface must not
         speak or post it). An interrupted turn of a live task is the steer's predecessor: its
-        partial output is never the result, so the task stays tracked."""
+        partial output is never the result, so the task stays tracked. ``failed`` → the turn ended
+        in Hermes' failed-turn boundary: it produced no result, so an empty reply is never spoken as
+        "That's done." and the note never says the task is finished."""
         with self._lock:
             task = self._task
             if task is None or not self.owns_turn(message) or (interrupted and not task.cancelled):
@@ -272,12 +279,15 @@ class LiveDelegationController:
             return True
         if not self._session.alive:
             return False
-        spoken = spoken_reply(response) or "That's done."
+        spoken = spoken_reply(response) or (FAILED_TASK_LINE if failed else "That's done.")
         if not self._session.speak_verbatim(spoken):
             return False  # the session ended: the surface delivers the answer its own way
-        self._session.system_note(
-            "Status (do not read out): the task is finished and its result was just said to the user: "
-            f"{spoken[:600]}")
+        if failed:
+            self._session.system_note(f"{FAILED_TASK_NOTE} {spoken[:600]}")
+        else:
+            self._session.system_note(
+                "Status (do not read out): the task is finished and its result was just said to the user: "
+                f"{spoken[:600]}")
         return True
 
     def narrate_tool(self, function_name: str) -> None:

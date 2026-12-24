@@ -32,7 +32,7 @@ it with ``--print-baseline`` (``--strict-baseline`` turns those advisories into 
 
 Scope: every first-party ``.py .sh .ts .tsx .js .mjs .cjs .md .mdx .txt .yaml .yml .json .toml``
 file except tests (``tests/``, ``tests-js/``, ``__tests__/``, ``e2e/``, ``test_*.py``,
-``*.test.ts`` ...), ``evals/``, CI workflows (``.github/`` and ``.circleci/`` run on Linux runners), container
+``*.test.ts`` ...), ``evals/``, CI workflows (``.github/`` runs on Linux runners), container
 build files (``Dockerfile*``, ``docker/``), generated lockfiles and the translated docs mirror
 (``apps/docs/content/zh-Hans/``, regenerated from the English source).
 
@@ -69,7 +69,7 @@ SKIP_DIRS = {
     ".pytest_cache", ".ruff_cache", ".mypy_cache", "coverage", "target",
 }
 # Pruned only directly under the repo root.
-ROOT_SKIP_DIRS = {".github", ".circleci"}
+ROOT_SKIP_DIRS = {".github"}
 # Pruned as repo-relative paths. The zh-Hans content is regenerated from the
 # English source; the docs app's Next export/cache dirs only exist after a
 # local build ("build"/"dist" names are pruned above already).
@@ -175,7 +175,7 @@ def _skip_file(path: Path) -> bool:
 def _git_z_paths(root: Path, *args: str) -> list[str] | None:
     """Paths from a NUL-delimited git listing, or None when git fails. Read as bytes: text mode
     applies universal newlines even to ``-z`` output, rewriting a CR inside a filename."""
-    proc = subprocess.run(  # NOSONAR -- args are this module's own git flags plus the operator's --base rev; list-form argv, no shell
+    proc = subprocess.run(
         ["git", "-C", str(root), *args],
         capture_output=True, stdin=subprocess.DEVNULL, timeout=120, check=False,
     )
@@ -225,9 +225,11 @@ def _is_excluded_rel(rel: Path) -> bool:
     return False
 
 
-def _changed_files(root: Path, base: str) -> list[Path] | None:
-    """Added/modified/renamed/type-changed files relative to *base*, or None to fail open."""
-    rels = _git_z_paths(root, "diff", "--name-only", "--diff-filter=ACMRT", "-z", base, "HEAD")
+def _changed_files(root: Path, base: str, rels: list[str] | None = None) -> list[Path] | None:
+    """Added/modified/renamed/type-changed files relative to *base* (or the given *rels*, which
+    ``scripts/check`` computes for a working tree or a snapshot), or None to fail open."""
+    if rels is None:
+        rels = _git_z_paths(root, "diff", "--name-only", "--diff-filter=ACMRT", "-z", base, "HEAD")
     if rels is None:
         return None
     if "scripts/check_no_tmp_literals.py" in rels:
@@ -282,14 +284,17 @@ def _format_baseline(hits: dict[str, list]) -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     ap.add_argument("paths", nargs="*", help="files to check (default: whole repo)")
-    ap.add_argument("--base", help="only check files added/modified since this git revision (fails open on guard edits)")
+    ap.add_argument("--base", help="only check files added/modified since this git revision (fails open on guard edits);"
+                                   " with paths, those are the changed files and the baseline still applies")
     ap.add_argument("--all", action="store_true", help="ignore _BASELINE; report every hit")
     ap.add_argument("--print-baseline", action="store_true", help="print a _BASELINE for the current tree")
     ap.add_argument("--strict-baseline", action="store_true", help="also fail when _BASELINE overstates a file")
     args = ap.parse_args(argv)
 
     scoped_paths: list[Path] | None = None
-    if args.paths:
+    if args.paths and args.base:  # the changed paths of a tree that is not HEAD; baseline kept
+        scoped_paths = _changed_files(ROOT.resolve(), args.base, [p.replace("\\", "/") for p in args.paths])
+    elif args.paths:
         scoped_paths = [Path(p) for p in args.paths]
     elif args.base:
         scoped_paths = _changed_files(ROOT.resolve(), args.base)
@@ -299,7 +304,7 @@ def main(argv: list[str] | None = None) -> int:
         print(_format_baseline(hits))
         return 0
 
-    baseline = {} if (args.all or args.paths) else _BASELINE
+    baseline = {} if (args.all or (args.paths and not args.base)) else _BASELINE
     problems: list[str] = []
     advisories: list[str] = []
     total = 0

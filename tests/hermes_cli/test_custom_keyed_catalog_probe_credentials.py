@@ -25,11 +25,11 @@ OPENAI_KEY = "sk-proj-ambient-openai"
 
 @pytest.fixture
 def catalog_server():
-    seen: list[tuple[str, str | None]] = []
+    seen: list[str | None] = []
 
     class _Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
-            seen.append((self.path, self.headers.get("Authorization")))
+            seen.append(self.headers.get("Authorization"))
             body = json.dumps({"data": [{"id": "proxy-small-mini", "pricing": {
                 "prompt": "0.000001", "completion": "0.000002"}}]}).encode()
             self.send_response(200)
@@ -46,13 +46,6 @@ def catalog_server():
     yield f"http://127.0.0.1:{server.server_port}/v1", seen
     server.shutdown()
     server.server_close()
-
-
-def catalog_auths(seen: list[tuple[str, str | None]]) -> list[str | None]:
-    """Authorization headers of the catalog reads only. The gateway-identity probe (#236) asks the
-    same loopback origin for ``/manifest.webmanifest`` to label the provider, and that request is
-    not a catalog read, so it must not count as one here."""
-    return [auth for path, auth in seen if path.endswith("/v1/models")]
 
 
 @pytest.fixture
@@ -92,7 +85,7 @@ def test_titling_fast_model_reads_the_declared_entrys_catalog(issue_config):
     _provider, model, *_ = _main_route_target(runtime, "title_generation")
 
     assert model == "proxy-small-mini"
-    assert catalog_auths(seen) == [f"Bearer {ROUTE_KEY}"]
+    assert seen == [f"Bearer {ROUTE_KEY}"]
 
 
 @pytest.mark.parametrize(("name", "provider", "expected", "probes"), [
@@ -121,7 +114,7 @@ def test_titling_reads_the_owning_entry_by_its_own_name(
     _provider, model, *_ = _main_route_target(runtime, "title_generation")
 
     assert model == expected
-    assert catalog_auths(seen) == probes
+    assert seen == probes
 
 
 def test_titling_skips_the_named_entry_when_the_runtime_runs_on_another_url(issue_config):
@@ -137,7 +130,7 @@ def test_titling_skips_the_named_entry_when_the_runtime_runs_on_another_url(issu
     _provider, model, *_ = _main_route_target(runtime, "title_generation")
 
     assert model == "my-combo"
-    assert catalog_auths(seen) == []
+    assert seen == []
 
 
 def test_custom_catalog_probe_never_sends_the_ambient_openai_key(issue_config):
@@ -146,7 +139,7 @@ def test_custom_catalog_probe_never_sends_the_ambient_openai_key(issue_config):
     _url, seen = issue_config
 
     assert models_mod.provider_model_ids("custom", force_refresh=True) == ["proxy-small-mini"]
-    assert catalog_auths(seen) == [f"Bearer {ROUTE_KEY}"]
+    assert seen == [f"Bearer {ROUTE_KEY}"]
 
 
 def test_custom_catalog_probe_with_no_credential_is_keyless(issue_config, monkeypatch):
@@ -156,7 +149,7 @@ def test_custom_catalog_probe_with_no_credential_is_keyless(issue_config, monkey
 
     models_mod.provider_model_ids("custom", force_refresh=True)
 
-    assert OPENAI_KEY not in " ".join(h or "" for h in catalog_auths(seen))
+    assert OPENAI_KEY not in " ".join(h or "" for h in seen)
 
 
 def test_picker_bare_custom_row_probes_with_the_entrys_key(issue_config):
@@ -170,8 +163,7 @@ def test_picker_bare_custom_row_probes_with_the_entrys_key(issue_config):
             current_provider="custom", current_base_url=url, current_model="my-combo",
             user_providers={}, custom_providers=[], refresh=True, probe_current_custom_provider=True)
 
-    auths = catalog_auths(seen)
-    assert auths and set(auths) == {f"Bearer {ROUTE_KEY}"}
+    assert seen and set(seen) == {f"Bearer {ROUTE_KEY}"}
 
 
 @pytest.mark.parametrize(("base_url", "expected"), [
@@ -221,10 +213,10 @@ def test_picker_bare_row_runs_a_key_cmd_helper_only_when_it_probes(tmp_path, mon
 
     for _ in range(2):
         build(refresh=False, probe_current_custom_provider=False, non_blocking_catalogs=True)
-    assert not runs.exists() and catalog_auths(seen) == []
+    assert not runs.exists() and seen == []
     build(refresh=True, probe_current_custom_provider=True)
     assert runs.read_text() == "x"
-    assert catalog_auths(seen) == ["Bearer cmd-token"]
+    assert seen == ["Bearer cmd-token"]
 
 
 def test_custom_catalog_mints_a_key_cmd_entrys_token_before_probing(tmp_path, monkeypatch, catalog_server):
@@ -244,4 +236,4 @@ def test_custom_catalog_mints_a_key_cmd_entrys_token_before_probing(tmp_path, mo
     monkeypatch.setenv("HERMES_HOME", str(home))
 
     assert models_mod.provider_model_ids("custom", force_refresh=True) == ["proxy-small-mini"]
-    assert catalog_auths(seen) == ["Bearer cmd-token"]
+    assert seen == ["Bearer cmd-token"]

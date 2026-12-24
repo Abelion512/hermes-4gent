@@ -11,7 +11,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from agent.turn_iteration_prep import apply_retry_restarts, begin_iteration
+from agent.turn_iteration_prep import (
+    MAX_REBUILT_RESTARTS,
+    apply_retry_restarts,
+    begin_iteration,
+)
 from agent.turn_retry_state import TurnRetryState
 
 RESTART_FLAGS = ["restart_with_redirected_messages", "restart_with_rebuilt_messages"]
@@ -35,10 +39,8 @@ def _apply(agent, flag: str | None, restart_count: int, response=None):
 def _agent():
     budget = SimpleNamespace(refunds=0)
     budget.refund = lambda: setattr(budget, "refunds", budget.refunds + 1)
-    # A live agent always carries this: _reset_per_turn_agent_state sets it at turn start
-    # (agent/turn_context.py:701), before iteration prep runs.
-    agent = SimpleNamespace(iteration_budget=budget, steered=[], _auto_rotate_restart_exempt=False)
-    agent._drain_pending_redirect = lambda: "last correction"
+    agent = SimpleNamespace(iteration_budget=budget, steered=[])
+    agent._drain_pending_redirect = lambda *, unapplied: "last correction"
     agent.steer = agent.steered.append
     return agent
 
@@ -54,17 +56,22 @@ def test_single_restart_still_reissues_the_iteration(flag):
         assert verdict._preflight_compression_blocked is False  # still the single consumer
 
 
-@pytest.mark.parametrize("flag", RESTART_FLAGS)
-def test_back_to_back_restart_refunds_are_bounded(flag):
-    """Re-arming the flag every iteration breaks after ``max_retries`` refunds instead of
+@pytest.mark.parametrize("flag, bound", [
+    # The redirect cap is the retry budget; a rebuilt restart activates the next provider in
+    # the chain, so it has its own bound and must not fire while the chain is still walking.
+    ("restart_with_redirected_messages", MAX_RETRIES),
+    ("restart_with_rebuilt_messages", MAX_REBUILT_RESTARTS),
+])
+def test_back_to_back_restart_refunds_are_bounded(flag, bound):
+    """Re-arming the flag every iteration breaks after its own bound of refunds instead of
     refunding forever (the turn ends, so the session turn lease is released)."""
     agent = _agent()
     restart_count, verdicts = 0, []
-    while len(verdicts) < MAX_RETRIES + 5 and (not verdicts or verdicts[-1].action != "break"):
+    while len(verdicts) < bound + 5 and (not verdicts or verdicts[-1].action != "break"):
         verdicts.append(_apply(agent, flag, restart_count))
         restart_count = verdicts[-1].restart_count
-    assert [v.action for v in verdicts] == ["continue"] * MAX_RETRIES + ["break"]
-    assert agent.iteration_budget.refunds == MAX_RETRIES
+    assert [v.action for v in verdicts] == ["continue"] * bound + ["break"]
+    assert agent.iteration_budget.refunds == bound
     assert verdicts[-1]._turn_exit_reason.endswith("restart_limit_exceeded")
     # The correction that tripped the redirect cap is handed back as the next user turn.
     assert agent.steered == (["last correction"] if flag == "restart_with_redirected_messages" else [])

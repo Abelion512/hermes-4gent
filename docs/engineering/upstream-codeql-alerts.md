@@ -1,8 +1,9 @@
 # Static-analysis alerts inherited from upstream
 
-Every alert below is on code that came from `NousResearch/hermes-agent` main at
-`e74fcb0b` (merged here in `938038c0a`), not from a fork-side change. The merge
-resolved conflicts without editing any of these lines.
+Every alert below is on code that came from `NousResearch/hermes-agent` main - at one of the
+upstream commits recorded for it (for example `e74fcb0b`, merged here in `938038c0a`, or
+`fb241c64aa`, merged here in `2a71c9d89e`) - not from a fork-side change. The merge resolved
+conflicts without editing any of these lines.
 
 This file exists because GitHub Issues is disabled in this repository: the PR threads
 for each alert are answered with a pointer here and resolved, so the merge is not
@@ -144,12 +145,86 @@ Why it is not patched instead:
 | `ui-tui/src/lib/pendingInputs.ts` | `72a33d57fb fix(tui): keep the saved queue order when two /queue moves overlap` |
 
 
+## Reconcile 2026-12-23 (`fb241c64aa`, merged here in `2a71c9d89e`)
+
+The next upstream import brought sixteen CodeQL alerts on code this fork does not own. Every file
+below is byte-identical to upstream `fb241c64aa` (blob comparison, not a diff of a hunk), and the
+two dependency alerts sit on packages pinned to upstream's exact versions at the time of the
+alert (`pillow 13.0.0`; `pypdf 6.21.4`, later bumped to 7.4.2 by #555).
+
+Each row carries its owner and the reading of the flow, so a later reconcile can re-check it
+instead of re-deriving it. `REAL` means the flow is genuinely reachable; `TERBATAS` means the
+flow is reachable but a guard or a bound already narrows it; `FALSE POSITIVE` means the data is
+not what the rule says it is.
+
+| Alert | Where | Rule | Severity | Reading | Owner | Why |
+|---|---|---|---|---|---|---|
+| #4440 | `gateway/run_loop_acceptance.py:67` | `hermes/py/credential-in-output` | error | FALSE POSITIVE | upstream | Nilai yang dicetak adalah id klaim loop-tick (`loop_tick_id`, turn_id/admission identity), bukan kredensial; rule cocok karena namanya `token`. |
+| #4327 | `tools/builtin/files/native.py:71` | `hermes/py/overly-permissive-file` | warning | TERBATAS | upstream | 0o666 hanya saat target belum ada; umask tetap berlaku dan itu file temp acak `O_EXCL` yang langsung di-replace. Dipatch di fork; wait-list di bawah. |
+| #4441 | `agent/transports/video_read.py:79` | `hermes/py/weak-sensitive-data-hashing` | warning | FALSE POSITIVE | upstream | sha1 atas path berkas dengan `usedforsecurity=False` untuk membuat id pendek; tidak ada data sensitif yang di-hash. |
+| #4521 | `apps/desktop/electron/api-transport.ts:463` | `js/insufficient-password-hash` | warning | FALSE POSITIVE | upstream | sha256 atas bagian scope auth untuk kunci cache, supaya token mentah tidak masuk kunci; bukan hash password, bukan verifikasi. |
+| #4519 | `apps/desktop/public/notification-worker.js:287` | `js/missing-origin-check` | warning | TERBATAS | upstream | Pesan service worker hanya datang dari origin sendiri; handler menjawab id klien ke port pengirim. |
+| #3958 | `optional-skills/research/gitnexus-explorer/scripts/proxy.mjs:83` | `js/path-injection` | error | TERBATAS | upstream | Path di-resolve lalu diperiksa harus di dalam base (cek separator) sebelum dibaca. |
+| #3782 | `optional-skills/web-development/scrollcraft/scripts/serve.mjs:40` | `js/path-injection` | error | TERBATAS | upstream | Sama: penjaga di baris 37 sebelum `statSync`/`readFileSync`. |
+| #3783 | `optional-skills/web-development/scrollcraft/scripts/serve.mjs:40` | `js/path-injection` | error | TERBATAS | upstream | Instance kedua dari berkas dan penjaga yang sama. |
+| #3478 | `apps/desktop/src/store/session-gone-latch.ts:105` | `js/polynomial-redos` | warning | TERBATAS | upstream | Regex atas pesan galat gateway; panjangnya terbatas, worst case polinomial bukan eksponensial. |
+| #4326 | `apps/desktop/src/store/connection-sockets.ts:57` | `js/remote-property-injection` | warning | FALSE POSITIVE | upstream | Objeknya `Object.create(null)` (`socketRecord()`), jadi tidak ada prototype yang bisa diracuni. |
+| #4495 | `apps/desktop/src/store/session-dot-state.ts:131` | `js/remote-property-injection` | warning | FALSE POSITIVE | upstream | `next` dibuat dengan `Object.create(null)`, tidak ada prototype untuk diracuni. |
+| #4520 | `apps/desktop/src/store/session-dot-state.ts:148` | `js/remote-property-injection` | warning | FALSE POSITIVE | upstream | Sama: `next` adalah `Object.create(null)`. |
+| #4200 | `hermes_cli/cli_modern_layout.py:54` | `py/redos` | error | REAL | upstream | Eksponensial dan terukur: baris `>` + `\t>` 33 karakter 14,6 ms, 41 karakter 228 ms. Dampaknya CLI macet saat merender satu baris jawaban model. Dipatch di fork; wait-list di bawah. |
+| #4201 | `hermes_cli/cli_modern_layout.py:137` | `py/redos` | error | REAL | upstream | Regex penutup fenced block, pola `(?:\s*>\s?)*` yang sama: 41 karakter 133 ms. Dipatch di fork; wait-list di bawah. |
+| #4506 | `uv.lock:1` | `CVE-2026-137940` | warning | REAL | upstream | Pillow 13.0.0, advisory GHSA-rr9w-vmjp-9cg9: rentan `<= 13.0.0`, `first_patched_version` null. Tidak ada versi patch; pin sama dengan upstream. |
+| #4516 | `uv.lock:1` | `CVE-2026-150312` | warning | REAL | upstream | pypdf 6.21.4, GHSA-vxwm-8m4v-3m2w: rentan `< 7.2.0`, patched 7.2.0. Ditutup oleh #555 (6.21.4 -> 7.4.2), bukan carry. |
+
+Three rows are open decisions rather than closures:
+
+- **#4200 and #4201 (`py/redos`)** are real and measurable: the `(?:\s*>\s?)*` prefix in
+  `hermes_cli/cli_modern_layout.py` backtracks exponentially on a row of `>` and tab, 41
+  characters taking 228 ms and 133 ms. The damage is a stalled CLI while rendering one line of a
+  model's answer. Upstream is the owner and this fork does not send upstream pull requests, so the
+  owner chose a fork-side patch; it is carried in the wait-list below, which is what keeps it from
+  being re-resolved silently on the next reconcile.
+- **#4506 (`CVE-2026-137940`, Pillow)** has no patched release: the advisory lists `<= 13.0.0`
+  as vulnerable and names no fixed version. There is nothing to bump until upstream publishes one.
+
+**#4516 (`CVE-2026-150312`, pypdf)** is closed by #555 (6.21.4 -> 7.4.2), not carried here.
+
+The sixteen `hermes/py/path-injection` alerts from the same reconcile are tracked separately, with
+their own triage; they are deliberately absent from this table rather than left half-read.
+
+
+## Patched in the fork (wait-list, 2026-12-23)
+
+Three of the alerts above are real and reachable, and the owner chose a fork-side patch instead of
+waiting for upstream (this repository does not open pull requests against upstream). Each row is a
+waiting-list entry: **delete the row once upstream's own fix is inside the reconciled range**, and
+delete the fork's line with it, because at that point the line is upstream's again and re-applying
+the patch on top of a fixed upstream is the conflict this file exists to prevent.
+
+| Alert | Where | Rule | Fork fix | Delete this row when |
+|---|---|---|---|---|
+| #4200 | `hermes_cli/cli_modern_layout.py:54` | `py/redos` | `(?:\s*>\s?)*\s*` -> `(?:\s*+>\s?+)*+\s*+` (possessive quantifiers) | upstream's `_FENCE_ROW_RE` no longer backtracks on a row of `>` |
+| #4201 | `hermes_cli/cli_modern_layout.py:137` | `py/redos` | the same idiom in `_FENCE_CLOSE_RE` | upstream's `_FENCE_CLOSE_RE` is fixed |
+| #4327 | `tools/builtin/files/native.py:71` | `hermes/py/overly-permissive-file` | the temp file is always `0o600`; no `0o666` for a target that does not exist yet | upstream creates the temp at `0o600` (or uses `mkstemp`) |
+
+Two things a later reconcile needs to know about these three:
+
+- The possessive quantifiers change no match: 3,721 candidate rows (quote prefixes, list markers,
+  fence rows, plus 4,000 random strings over ` >`~-*\t1.)ax`) give identical matches, groups and
+  spans on both patterns, and the new one runs in 1-2 microseconds at 201 characters where the old
+  one took 12 ms at 33 characters and did not finish at 40. `requires-python` is `>=3.11`, so the
+  syntax is available.
+- The `native.py` patch is a deliberate behaviour change: a file the agent creates at a path that
+  does not exist yet now lands at `0o600` instead of `umask & 0o666`. That is the point of the
+  alert, and it is why the row is a patch and not a dismissal.
+
+
 ## Carried to the next reconcile
 
 This list is a waiting list, not a permanent exemption. Every reconcile with upstream
 starts by re-reading it:
 
-1. For each alert below, check whether upstream has closed it (the alert no longer
+1. For each alert above, check whether upstream has closed it (the alert no longer
    appears on the branch after the merge, or the upstream commit that fixes it is in
    the reconciled range).
 2. Strike the closed ones from the tables above and note the upstream commit that

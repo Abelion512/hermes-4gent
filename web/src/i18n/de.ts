@@ -811,13 +811,4 @@ export const de: Translations = {
     installed: (title: string) => `${title} installiert. Gib die Zugangsdaten ein, um es zu verbinden.`,
     installFailed: (title: string) => `${title} konnte nicht installiert werden`,
   },
-  statusBar: {
-    ariaLabel: "Hermes status",
-    ram: "RAM",
-    temp: "TEMP",
-    load: "LOAD",
-    model: "MODEL",
-    tokens: "TOKENS",
-    unavailable: "—",
-  },
 };

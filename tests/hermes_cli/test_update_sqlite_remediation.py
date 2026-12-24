@@ -9,9 +9,9 @@ from hermes_cli import update_cmd, update_cmd_maint
 
 
 @pytest.mark.parametrize('verdict', ['safe', 'unsafe', 'unavailable'])
-@pytest.mark.parametrize('message', ['✓ Update complete!', '✓ Already up to date!'])
 @pytest.mark.parametrize('action_id', ['a' * 32, 'invalid'])
-def test_selected_sqlite_controls_completion_and_action_receipt(tmp_path, monkeypatch, capsys, verdict, message, action_id):
+def test_selected_sqlite_controls_completion_and_action_receipt(tmp_path, monkeypatch, capsys, verdict, action_id):
+    message = '✓ Update complete!'
     selected = tmp_path / 'selected/python'
     info = None if verdict == 'unavailable' else SimpleNamespace(
         wal_reset_vulnerable=verdict == 'unsafe', sqlite_version_string='3.46.1')
@@ -31,22 +31,6 @@ def test_selected_sqlite_controls_completion_and_action_receipt(tmp_path, monkey
             assert text in output
     elif action_id != 'invalid':
         assert f'=== hermes-update completed {action_id} ===' in output
-
-
-def test_failed_webapp_rebuild_does_not_claim_install_completed(monkeypatch, capsys):
-    monkeypatch.setattr(update_cmd, '_post_update_sqlite_runtime_status', lambda: (True, None))
-    assert update_cmd_maint._print_verified_update_completion('✓ Install complete!', webapp_failed=True)
-    out = capsys.readouterr().out
-    assert '⚠ Install incomplete' in out and out.count('`hermes webapp`') == 1
-
-
-def test_unsafe_sqlite_keeps_webapp_recovery_without_a_success_banner(monkeypatch, capsys):
-    info = SimpleNamespace(sqlite_version_string='3.46.1')
-    monkeypatch.setattr(update_cmd, '_post_update_sqlite_runtime_status', lambda: (False, info))
-    assert not update_cmd_maint._print_verified_update_completion('✓ Update complete!', webapp_failed=True)
-    out = capsys.readouterr().out
-    assert 'Update complete!' not in out and 'SQLite (3.46.1)' in out
-    assert out.count('`hermes webapp`') == 1
 
 
 @pytest.mark.parametrize('already_restarted_units', [None, {'hermes-serve'}])

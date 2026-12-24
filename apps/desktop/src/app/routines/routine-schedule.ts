@@ -7,21 +7,9 @@ import type { RoutinesCopy } from './routines-copy'
 // the schedule strings the scheduler already accepts (cron/jobs.py parse_schedule): a 5-field cron
 // expression for the recurring presets, an ISO local time for Once, and the user's own words for Custom.
 
-export type Frequency = 'custom' | 'daily' | 'hourly' | 'monthly' | 'once' | 'return' | 'weekdays' | 'weekly'
+export type Frequency = 'custom' | 'daily' | 'hourly' | 'monthly' | 'once' | 'weekdays' | 'weekly'
 
-export const FREQUENCIES: readonly Frequency[] = [
-  'once',
-  'hourly',
-  'daily',
-  'weekdays',
-  'weekly',
-  'monthly',
-  'return',
-  'custom'
-]
-
-/** "When I come back": minutes away before a return counts (the scheduler's floor is 5). */
-export const AWAY_CHOICES: readonly number[] = [15, 30, 60, 120, 240, 480]
+export const FREQUENCIES: readonly Frequency[] = ['once', 'hourly', 'daily', 'weekdays', 'weekly', 'monthly', 'custom']
 
 export interface SchedulePick {
   frequency: Frequency
@@ -35,8 +23,6 @@ export interface SchedulePick {
   date: string
   /** Custom: plain words ("every 2 hours") or a cron expression. */
   custom: string
-  /** When I come back: minutes away, as digits. */
-  away: string
 }
 
 const INT = /^\d+$/
@@ -55,15 +41,7 @@ export function defaultPick(nowMs = Date.now()): SchedulePick {
   const tomorrow = new Date(nowMs)
   tomorrow.setDate(tomorrow.getDate() + 1)
 
-  return {
-    away: '30',
-    custom: '',
-    date: isoDate(tomorrow),
-    frequency: 'daily',
-    monthday: '1',
-    time: '09:00',
-    weekday: '1'
-  }
+  return { custom: '', date: isoDate(tomorrow), frequency: 'daily', monthday: '1', time: '09:00', weekday: '1' }
 }
 
 function splitTime(time: string): [number, number] {
@@ -78,7 +56,6 @@ const COMPOSE: Record<Frequency, (pick: SchedulePick) => string> = {
   hourly: () => '0 * * * *',
   monthly: pick => cron(pick, pick.monthday || '1', '*'),
   once: pick => (pick.date && CLOCK.test(pick.time) ? `${pick.date}T${pick.time}` : ''),
-  return: pick => (INT.test(pick.away) && Number(pick.away) >= 5 ? `on return after ${Number(pick.away)}m` : ''),
   weekdays: pick => cron(pick, '*', '1-5'),
   weekly: pick => cron(pick, '*', pick.weekday || '1')
 }
@@ -175,10 +152,6 @@ export function pickForSchedule(
     }
   }
 
-  if (schedule?.kind === 'return' && schedule.away_minutes) {
-    return { ...base, away: String(schedule.away_minutes), frequency: 'return' }
-  }
-
   const preset = schedule?.kind === 'cron' && schedule.expr ? presetForCron(schedule.expr) : null
 
   if (preset) {
@@ -245,7 +218,6 @@ const DESCRIBE: Record<Exclude<Frequency, 'custom'>, (pick: SchedulePick, words:
   hourly: (_pick, { copy }) => copy.schedule.hourly,
   monthly: (pick, { copy, locale }) => copy.schedule.monthly(pick.monthday, formatClock(pick.time, locale)),
   once: (pick, { copy, locale }) => copy.schedule.once(formatDay(pick.date, locale), formatClock(pick.time, locale)),
-  return: (pick, { copy }) => copy.schedule.onReturn(copy.awayFor(Number(pick.away))),
   weekdays: (pick, { copy, locale }) => copy.schedule.weekdays(formatClock(pick.time, locale)),
   weekly: (pick, { copy, dayName, locale }) =>
     copy.schedule.weekly(dayName(pick.weekday), formatClock(pick.time, locale))

@@ -142,6 +142,7 @@ async def rig(tmp_path, monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.timing
 async def test_a_running_profile_is_answered_while_a_frame_waits_for_another_profile_to_start(rig):
     """Head-of-line: the frame for the starting profile waits off the socket's serial lane, so the
     next frame, for a profile already running, is answered without waiting for that start."""

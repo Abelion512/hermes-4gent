@@ -1478,6 +1478,7 @@ def _restart_systemd_gateway_units(
             "together with: hermes gateway migrate"
         )
 
+    from hermes_cli import update_recovery_watchdog
     from hermes_cli.update_cmd_posix_pause import already_restarted
     for key in keys:
         scope, scope_cmd, svc_name = targets[key]
@@ -1502,6 +1503,10 @@ def _restart_systemd_gateway_units(
             _on_unit_timeout(svc_name, exc)
         finally:
             restarted_scoped_units.update(f"{scope}/{name}" for name in restarted_services[_scope_mark:])
+            # The unit is back: its watchdog has nothing left to do. A unit this phase could not
+            # restart keeps its timer, which is the whole point of arming it (#393).
+            if f"{scope}/{svc_name}" in restarted_scoped_units:
+                update_recovery_watchdog.disarm(update_recovery_watchdog.timer_name(svc_name))
 
 
 def _unit_main_pid(scope_cmd: list, svc_name: str) -> int:

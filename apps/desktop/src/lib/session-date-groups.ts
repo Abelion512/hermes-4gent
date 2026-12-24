@@ -1,13 +1,5 @@
 import { type SidebarSessionEntry } from '@/lib/session-branch-tree'
-import {
-  calendarBucket,
-  calendarBucketFor,
-  HOUR,
-  localeWeekStartDay,
-  MINUTE,
-  SECOND,
-  type SessionBucket
-} from '@/lib/time'
+import { calendarBucket, HOUR, localeWeekStartDay, MINUTE, SECOND, type SessionBucket } from '@/lib/time'
 
 // A flat list row is either a divider or a session entry. Interleaving these
 // lets the flat list (and the virtualizer) render separators inline without a
@@ -108,15 +100,9 @@ export function groupEntriesByRecency(
   weekStartsOn = localeWeekStartDay(),
   maxGroups = Number.POSITIVE_INFINITY
 ): SidebarListRow[] {
-  const cutoff = headRunCutoffMs(entries, nowMs, weekStartsOn)
-
-  if (cutoff === Number.NEGATIVE_INFINITY) {
-    return toSessionRows(entries)
-  }
-
   const rows: SidebarListRow[] = []
   const emitted = new Set<string>()
-  const bucketFor = calendarBucketFor(nowMs, weekStartsOn)
+  const cutoff = headRunCutoffMs(entries, nowMs, weekStartsOn)
   let lastKey: null | string = null
   let groups = 1
 
@@ -139,7 +125,7 @@ export function groupEntriesByRecency(
       continue
     }
 
-    const bucket = bucketFor(ms / SECOND)
+    const bucket = calendarBucket(ms / SECOND, nowMs, weekStartsOn)
 
     if (bucket.key !== lastKey) {
       lastKey = bucket.key
