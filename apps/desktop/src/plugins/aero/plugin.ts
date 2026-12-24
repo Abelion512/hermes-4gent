@@ -17,17 +17,9 @@ import {
 } from '@hermes/plugin-sdk'
 import { createElement, type ReactNode } from 'react'
 
-import {
-  type GalleryGroup,
-  IntelligentUiGallery,
-  intelligentUiLangForChoice,
-  IntelligentUiSurface
-} from '../../openui/intelligent-ui-surface'
 import { openUiProgramFor } from '../../openui/openui-chat'
 import { OpenUiChatSurface } from '../../openui/openui-chat-surface'
-import { type OpenUiChoice, openUiChoiceFromAttrs, openUiLangForChoice } from '../../openui/openui-lang'
-import { openuiEnabled, OpenUiGate, OpenUiSurface } from '../../openui/openui-surface'
-import { VisualModeSetting } from '../../openui/visual-mode-setting'
+import { OpenUiGate } from '../../openui/openui-surface'
 
 import aero from './aero-baseline.mjs'
 import { visualCardRenderer, visualCardsRenderer } from './visual-card.mjs'
@@ -68,82 +60,6 @@ const guardWizard = (render: (props: TranscriptDirectiveProps) => ReactNode) => 
 
     return wizardFallback(props)
   }
-}
-
-/**
- * A card the OpenUI path cannot draw still has words. Show them as prose: never
- * the directive syntax, never an empty card.
- */
-const openUiProse = (choice: OpenUiChoice): string =>
-  [choice.title, choice.options.join(' · ')].filter(Boolean).join(': ')
-
-/**
- * `::openui {title="..." options="Satu|Dua"}` — the same choice data the `ui`
- * card takes, drawn by OpenUI's own components. Off unless the flag is on: with
- * the flag off this directive is never registered, so the host folds it back
- * into the prose it came in as, and the packages are never fetched.
- */
-const openUiDirective = (props: TranscriptDirectiveProps): ReactNode => {
-  if (props.streaming) {
-    return null
-  }
-
-  // The switch is off: the directive is the text it was written as, exactly what
-  // an unregistered `::openui` would be.
-  const off = createElement('p', { 'data-aero-fallback': 'openui' }, props.source)
-  const choice = openUiChoiceFromAttrs(props.attrs)
-
-  if (!choice) {
-    const title = (props.attrs.title ?? '').trim()
-
-    return title ? createElement('p', { 'data-aero-fallback': 'openui' }, title) : off
-  }
-
-  return createElement(
-    OpenUiGate,
-    { off },
-    createElement(OpenUiSurface, { lang: openUiLangForChoice(choice), fallback: openUiProse(choice) })
-  )
-}
-
-/**
- * `::intelligentui {title="..." options="Satu|Dua"}` — the same choice data,
- * drawn by `@openuidev/intelligent-ui-library` with the library's own theme.
- * Registered under the one switch (`openuiEnabled`), like every other OpenUI
- * surface: turning OpenUI off turns all of them off.
- */
-const intelligentUiDirective = (props: TranscriptDirectiveProps): ReactNode => {
-  if (props.streaming) {
-    return null
-  }
-
-  // The switch is off: the directive's own words, the way an unregistered one reads.
-  const off = createElement('p', { 'data-aero-fallback': 'intelligent-ui' }, props.source)
-
-  // `::intelligentui{gallery="layout"}` draws the library's own gallery instead of a
-  // single card: the ported programs, unchanged, grouped the way the library groups them.
-  const group = (props.attrs.gallery ?? '').trim() as GalleryGroup
-
-  if (group) {
-    return createElement(OpenUiGate, { off }, createElement(IntelligentUiGallery, { group }))
-  }
-
-  const choice = openUiChoiceFromAttrs(props.attrs)
-
-  if (!choice) {
-    const title = (props.attrs.title ?? '').trim()
-
-    return title ? createElement('p', { 'data-aero-fallback': 'intelligent-ui' }, title) : off
-  }
-
-  return createElement(
-    OpenUiGate,
-    { off },
-    createElement(IntelligentUiSurface, {
-      lang: intelligentUiLangForChoice(choice),
-      fallback: openUiProse(choice)
-    })
-  )
 }
 
 /**
@@ -201,27 +117,9 @@ const plugin: HermesPlugin = {
   name: aero.name,
   register(ctx: PluginContext) {
     aero.register(withChatCard(ctx))
-    ctx.registerSettingsPage({
-      id: 'visual-mode',
-      title: 'Visual mode',
-      icon: 'symbol-color',
-      order: 10,
-      render: () => createElement(VisualModeSetting),
-    })
-    if (openuiEnabled()) {
-      ctx.register({
-        id: 'aero.openui',
-        area: TRANSCRIPT_DIRECTIVE_AREA,
-        data: { name: 'openui', render: openUiDirective },
-      })
-    }
-    if (openuiEnabled()) {
-      ctx.register({
-        id: 'aero.intelligent-ui',
-        area: TRANSCRIPT_DIRECTIVE_AREA,
-        data: { name: 'intelligentui', render: intelligentUiDirective },
-      })
-    }
+    // Aero is parked (see DISABLED_BUNDLED_PLUGINS): it keeps `::ui` and its
+    // visual cards for the day it comes back, and no longer claims `::openui`
+    // or `::intelligentui`, which are the core's own.
     ctx.register({
       id: 'aero.visual-card',
       area: TRANSCRIPT_DIRECTIVE_AREA,

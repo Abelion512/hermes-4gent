@@ -20,6 +20,16 @@ import { watchRuntimePlugins } from './runtime-loader'
 
 const modules = import.meta.glob<{ default: HermesPlugin }>('../plugins/*/plugin.{js,ts,tsx}', { eager: true })
 
+/**
+ * Bundled plugins that stay in the tree but never register.
+ *
+ * `aero` is parked: OpenUI draws the chat's cards from the core now, so the
+ * design plugin is not registered, not published in the plugin rail, and no
+ * core path reaches it. Its files and card renderers stay where they are — a
+ * later change decides whether they come back as a plugin or go away.
+ */
+const DISABLED_BUNDLED_PLUGINS = new Set(['aero'])
+
 // One-shot init guard. Contributions themselves register by id (re-registering
 // is idempotent), but the disk-door watcher setup below (watchRuntimePlugins)
 // must NOT run twice — so discovery is guarded to a single pass, not re-run on
@@ -35,6 +45,10 @@ export function discoverBundledPlugins(): void {
 
   for (const [path, mod] of Object.entries(modules)) {
     const plugin = mod.default
+
+    if (plugin?.id && DISABLED_BUNDLED_PLUGINS.has(plugin.id)) {
+      continue
+    }
 
     if (!plugin?.id || typeof plugin.register !== 'function') {
       console.warn(`[plugins] ${path} has no valid default HermesPlugin export — skipped`)
