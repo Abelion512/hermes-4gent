@@ -22,6 +22,17 @@ on:
     # Every 30 minutes. GitHub's scheduler can run late under load; the sweep is
     # idempotent, so a late run simply cancels whatever is still stale.
     - cron: '*/30 * * * *'
+  # The cron above cannot be relied on to fire every 30 minutes: on 2026-12-24 the
+  # scheduled fires landed at 15:08, 20:52 and 01:14 UTC (gaps of 5.7 h and 4.3 h),
+  # exactly in the busy hours this sweep exists for, so stale runs piled up between
+  # fires. A CI run finishing is also a moment the queue changed, and it is
+  # event-driven instead of best-effort. The sweep is idempotent and the concurrency
+  # group below serialises these fires with the scheduled ones, so this trigger only
+  # shortens how long a stale run keeps a slot.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
   workflow_dispatch:
 
 permissions:
