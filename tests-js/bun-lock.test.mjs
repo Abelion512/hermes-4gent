@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, globSync, readFileSync } from 'node:fs'
+import { lockWorkspaces, parseBunLock } from '../scripts/build/bun-lock.mjs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from 'vitest'
@@ -51,4 +52,16 @@ test('bun.lock parses as a single JSON document', () => {
   const parsed = JSON.parse(text)
   expect(parsed.lockfileVersion).toBeGreaterThanOrEqual(1)
   expect(Object.keys(parsed.packages ?? {}).length).toBeGreaterThan(100)
+})
+
+// node-deps.mjs reads the lock before any dependency exists, so the reader has to stand on
+// its own and refuse a lock it cannot parse instead of guessing.
+test('the standalone lock reader sees every workspace and refuses a broken lock', () => {
+  const text = read('bun.lock')
+  const dirs = lockWorkspaces(text)
+  expect(Object.keys(dirs)[0]).toBe('.')
+  for (const dir of ['web', 'tests-js', 'ui-tui']) expect(dirs[dir]).toBe(true)
+  expect(parseBunLock(text).lockfileVersion).toBeGreaterThanOrEqual(1)
+  expect(() => parseBunLock('{"lockfileVersion": 1,')).toThrow(/not a JSON document/)
+  expect(() => lockWorkspaces('{"lockfileVersion": 1}')).toThrow(/no workspaces/)
 })
