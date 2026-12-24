@@ -5,7 +5,7 @@
 // plain `check` gives that. This is the same selection rule the old CI matrix
 // used, so the set of commands is unchanged. Only the schedule is different.
 //
-// This is not `pnpm -r run check`, because that command stops
+// This is not `bun run --filter '*' check`, because that command stops
 // at the first workspace that fails. This runs every unit and fails at the
 // end with the full list.
 //
@@ -21,13 +21,13 @@
 // every shard and still report green.
 
 import { execFileSync, spawn } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, globSync, readFileSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import { join, relative } from 'node:path'
 import { parseArgs } from 'node:util'
 
 const IS_CI = Boolean(process.env.GITHUB_ACTIONS)
-const PNPM = 'pnpm'
+const BUN = process.env.BUN || 'bun'
 
 // What `--shard` balances: each unit's wall seconds on the 16-vCPU CI runner
 // (median of five main runs). The runner is CPU-bound for the whole step, so one
@@ -116,13 +116,17 @@ function shardUnits(units, { index, total }) {
 
 /** @returns {{pkg: string, script: string}[]} */
 function discoverUnits() {
-  const raw = execFileSync(PNPM, ['ls', '--recursive', '--depth', '-1', '--json'], {
-    encoding: 'utf-8',
-    shell: process.platform === 'win32',
-  })
-  /** @type {{path: string}[]} */
-  const projects = JSON.parse(raw)
+  // bun records the workspaces in package.json; glob them here instead of asking the
+  // package manager, which keeps this script runnable before any install.
   const root = process.cwd()
+  const { workspaces = [] } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf-8'))
+  const excluded = workspaces.filter(pattern => pattern.startsWith('!')).map(pattern => pattern.slice(1))
+  /** @type {{path: string}[]} */
+  const projects = workspaces.filter(pattern => !pattern.startsWith('!'))
+    .flatMap(pattern => globSync(pattern, { cwd: root, exclude: excluded }))
+    .map(dir => join(root, dir))
+    .filter(dir => existsSync(join(dir, 'package.json')))
+    .map(path => ({ path }))
 
   /** @type {{pkg: string, script: string}[]} */
   const units = []
@@ -146,7 +150,7 @@ function discoverUnits() {
 function runUnit(unit) {
   return new Promise((resolve) => {
     const started = Date.now()
-    const child = spawn(PNPM, ['--dir', unit.pkg, 'run', unit.script, ...unit.args], {
+    const child = spawn(BUN, ['--cwd', unit.pkg, 'run', unit.script, ...unit.args], {
       // Buffer, and do not inherit. Children that share one stdout
       // interleave their lines, and a failure is then hard to read.
       stdio: ['ignore', 'pipe', 'pipe'],

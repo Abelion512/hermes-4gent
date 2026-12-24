@@ -30,8 +30,7 @@ function workspace(name, scripts) {
     mkdirSync(dirname(join(root, path)), { recursive: true })
     writeFileSync(join(root, path), typeof data === 'string' ? data : JSON.stringify(data))
   }
-  write('pnpm-workspace.yaml', 'packages:\n  - apps/*\n  - extra/*\n')
-  write('package.json', { name: 'root', private: true })
+  write('package.json', { name: 'root', private: true, workspaces: ['apps/*', 'extra/*'] })
   write('print-args.mjs', "console.log(`ui args: ${process.argv.slice(2).join(' ')}`)\n")
   write('apps/desktop/package.json', { name: 'desktop', scripts: { 'check:test:ui': 'node ../../print-args.mjs' } })
   for (const [pkg, check] of Object.entries(scripts)) write(`extra/${pkg}/package.json`, { name: pkg, scripts: { check } })
@@ -66,8 +65,7 @@ test('a shard with no check to run fails instead of reporting green', () => {
   // Units without a measured cost are placed largest-first: two shards, one unit -> one empty shard.
   const root = join(scratch, 'single')
   mkdirSync(join(root, 'only'), { recursive: true })
-  writeFileSync(join(root, 'pnpm-workspace.yaml'), 'packages:\n  - only\n')
-  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'root', private: true }))
+  writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'root', private: true, workspaces: ['only'] }))
   writeFileSync(join(root, 'only/package.json'), JSON.stringify({ name: 'only', scripts: { check: 'node -e 0' } }))
   const shards = [1, 2].map(i => checks(root, '--shard', `${i}/2`))
   expect(shards.map(run => run.status).toSorted()).toEqual([0, 1])

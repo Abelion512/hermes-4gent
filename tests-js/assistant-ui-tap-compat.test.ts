@@ -39,7 +39,7 @@ import { load } from 'js-yaml'
 import { test } from 'vitest'
 
 const REPO_ROOT = path.resolve(__dirname, '..')
-const LOCK_PATH = path.join(REPO_ROOT, 'pnpm-lock.yaml')
+const LOCK_PATH = path.join(REPO_ROOT, 'bun.lock')
 const TAP = '@assistant-ui/tap'
 
 /**
@@ -96,15 +96,31 @@ function caretSatisfies(version: string, spec: string): boolean {
   return false
 }
 
+interface LockFields {
+  peerDependencies?: Record<string, string>
+  optionalPeers?: string[]
+}
+
 interface LockPackage {
   peerDependencies?: Record<string, string>
   peerDependenciesMeta?: Record<string, { optional?: boolean }>
 }
 
+/** bun.lock: ``name: [id, "", { peerDependencies, optionalPeers }, integrity]``. */
 function lockPackages(): Record<string, LockPackage> {
-  const lock = load(fs.readFileSync(LOCK_PATH, 'utf-8')) as { packages?: Record<string, LockPackage> }
+  const text = fs.readFileSync(LOCK_PATH, 'utf-8').replace(/,(?=\s*[}\]])/g, '')
+  const lock = JSON.parse(text) as { packages?: Record<string, [string, string, LockFields]> }
+  const packages: Record<string, LockPackage> = {}
 
-  return lock.packages ?? {}
+  for (const [name, entry] of Object.entries(lock.packages ?? {})) {
+    const fields = entry[2] ?? {}
+    packages[`${name}@${entry[0].slice(name.length + 1)}`] = {
+      peerDependencies: fields.peerDependencies,
+      peerDependenciesMeta: Object.fromEntries((fields.optionalPeers ?? []).map(peer => [peer, { optional: true }])),
+    }
+  }
+
+  return packages
 }
 
 /** ``name@version`` keys; a scoped name carries a leading @. */
@@ -124,7 +140,7 @@ function sharedTapVersion(packages: Record<string, LockPackage>): string {
     if (name === TAP) {versions.add(version)}
   }
 
-  assert.ok(versions.size > 0, 'pnpm-lock.yaml has no @assistant-ui/tap entry — the @assistant-ui cluster should resolve a single shared tap version.')
+  assert.ok(versions.size > 0, 'bun.lock has no @assistant-ui/tap entry — the @assistant-ui cluster should resolve a single shared tap version.')
   assert.ok(versions.size === 1, `@assistant-ui/tap resolves to multiple versions ${[...versions].sort()} — the cluster must share one tap line (see this test's docstring).`)
 
   return [...versions][0]!
@@ -154,14 +170,14 @@ test('every @assistant-ui/* package\'s tap requirement is satisfiable', () => {
     }
   }
 
-  assert.ok(checked > 0, `no @assistant-ui/* package in pnpm-lock.yaml declares a ${TAP} peer`)
+  assert.ok(checked > 0, `no @assistant-ui/* package in bun.lock declares a ${TAP} peer`)
   assert.deepEqual(
     offenders,
     [],
     `Locked ${TAP}@${tapVersion} does not satisfy: ` +
       offenders.join('; ') +
       '. The @assistant-ui cluster has split tap requirements — pin the ' +
-      'offending package (e.g. via pnpm-workspace.yaml `overrides`) so the ' +
+      'offending package (e.g. via `overrides` in package.json) so the ' +
       'whole cluster shares one tap line. See this test\'s module docstring.'
   )
 })
