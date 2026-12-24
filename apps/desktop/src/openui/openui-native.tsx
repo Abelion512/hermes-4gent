@@ -164,3 +164,19 @@ export const openUiNativeContributions: Contribution[] = [
     data: { name: 'ui', render: uiDirective } satisfies TranscriptDirectiveContribution
   }
 ]
+
+// TEMPORARY diagnostic (delete once the claim is fixed): print what the
+// transcript.directives area actually holds in the running app, and what the
+// hidden door says, once at boot. The E2E lane reads it from the page console.
+if (typeof window !== 'undefined') {
+  setTimeout(() => {
+    void import('@/contrib/registry').then(({ registry }) => {
+      const names = registry
+        .getArea(TRANSCRIPT_DIRECTIVE_AREA)
+        .map(c => (c.data as TranscriptDirectiveContribution | undefined)?.name)
+        .filter(Boolean)
+
+      console.info('[openui-claim]', JSON.stringify({ enabled: openuiEnabled(), names }))
+    })
+  }, 3000)
+}
