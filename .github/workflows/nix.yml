@@ -4,14 +4,45 @@ name: Nix flake check
 # checks under nix/checks.nix — module evaluation, option parity, .env
 # assembly, service argv, and the rest.
 #
-# This workflow owns its triggers and ci.yml does not call it, for the reason
+# This workflow owns its triggers and ci.yaml does not call it, for the reason
 # docker.yml gives: a reusable-workflow call holds the caller run in progress
 # for the full build, and GitHub refuses `gh run rerun` on a run that is still
 # in progress. One slow advisory job in the CI lane blocks every rerun of the
 # fast required jobs beside it. A separate run reruns and cancels on its own.
+#
+# Its own trigger is a `paths:` filter on pull requests (see `on:` below), not
+# a `Detect affected areas` job: the classifier's answer for this lane is a
+# fixed list of files, and the filter answers it without a runner.
 
 on:
+  # The `nix` lane's paths, mirroring _NIX_LANE_PATHS in
+  # scripts/ci/classify_changes.py: the flake files, the dependency manifests
+  # and the npm manifests the flake's devShell pins.
+  # tests/ci/test_nix_workflow_paths.py fails when this list and the
+  # classifier drift, so the filter cannot silently stop covering a path the
+  # lane would have selected.
+  #
+  # This filter replaces the workflow's own `Detect affected areas` job. That
+  # job ran the same classifier a second time per PR, in a second workflow, to
+  # answer a question ci.yaml had already answered. A paths filter asks it
+  # before a runner is even allocated.
+  #
+  # Two things follow from a filter: it cannot see the `run-e2e` label the old
+  # detect job read through the API, so a label no longer forces this workflow
+  # (`gh workflow run nix.yml --ref <branch>` does); and it applies only to
+  # `pull_request`, so the push and workflow_call triggers below still run
+  # whatever changed.
   pull_request:
+    paths:
+      - "nix/**"
+      - "flake.nix"
+      - "flake.lock"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "setup.py"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
   push:
     branches: [main]
   workflow_call:
@@ -48,36 +79,9 @@ env:
   CANDIDATE_COMMIT: ${{ inputs.commit || github.sha }}
 
 jobs:
-  # A `paths:` filter cannot gate this workflow: a push to main must run it
-  # whatever changed, because the flake packages the product and nine of the
-  # checks run the built binary. The `nix` lane is a slow lane
-  # (classify_changes.py): on a pull request it runs for the flake files and
-  # the dependency manifests, or the run-e2e label. On push the classifier
-  # fails open and every lane is true, so a product change that breaks the
-  # flake turns main red after the merge.
-  detect:
-    name: Detect affected areas
-    runs-on: blacksmith-4vcpu-ubuntu-2404
-    timeout-minutes: 10
-    outputs:
-      nix: ${{ steps.classify.outputs.nix }}
-    steps:
-      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
-        with:
-          # A stable run passes the claim commit. Every other event tests its own head SHA.
-          ref: ${{ inputs.commit || github.sha }}
-
-      - name: Detect affected areas
-        id: classify
-        uses: ./.github/actions/detect-changes
-        with:
-          github-token: ${{ github.token }}
-
   pnpm-deps-hash:
     name: pnpm deps hash
-    needs: [detect]
-    if: needs.detect.outputs.nix == 'true' || inputs.release == true
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
@@ -102,15 +106,11 @@ jobs:
 
   flake-check:
     name: nix flake check
-    needs: [detect]
-    # Release runs force the lane: a stable candidate must build the flake
-    # no matter what its diff touches.
-    if: needs.detect.outputs.nix == 'true' || inputs.release == true
     # The build compiles the package and its whole dependency closure, so this
     # takes minutes and not seconds when the cache misses. `nix flake check`
     # builds 21 checks, and --max-jobs defaults to the core count. It uses the
     # wider runner with no more configuration.
-    runs-on: blacksmith-32vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - name: Checkout code
