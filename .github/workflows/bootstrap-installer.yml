@@ -134,6 +134,8 @@ jobs:
         run: bash scripts/run_tests.sh tests/scripts/test_fresh_source_install.py -q -j 1
 
   windows:
+    # Windows-only: this fork has no Blacksmith Windows runner, so a pull request skips it.
+    if: ${{ github.event_name != 'pull_request' }}
     name: install.ps1 protocol surface
     runs-on: blacksmith-2vcpu-windows-2025
     timeout-minutes: 10

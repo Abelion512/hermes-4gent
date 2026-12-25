@@ -87,6 +87,8 @@ jobs:
         uses: ./.github/actions/check-clean-worktree
 
   install-update:
+    # Windows-only: this fork has no Blacksmith Windows runner, so a pull request skips it.
+    if: ${{ github.event_name != 'pull_request' }}
     name: Windows install.ps1 + hermes update E2E (${{ matrix.shard.name }})
     needs: plan
     # Measured over two dispatches each: the longest job (test_crash_cells.py) took 16.1-17.8 min

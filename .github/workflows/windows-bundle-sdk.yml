@@ -22,6 +22,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   windows-bundle-tools:
+    # Windows-only job: this fork has no Blacksmith Windows runner, so a pull request skips it.
+    if: ${{ github.event_name != 'pull_request' }}
     name: Cold Windows SDK (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
     # Cold ARM64 package extraction alone can exceed 15 minutes on the hosted runner.

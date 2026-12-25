@@ -83,6 +83,8 @@ concurrency:
 
 jobs:
   os-tests:
+    # macOS and Windows only: this fork has no Blacksmith macOS/Windows runner, so a pull request skips it.
+    if: ${{ github.event_name != 'pull_request' }}
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: ${{ matrix.timeout || 30 }}
@@ -363,7 +365,7 @@ jobs:
     # Separated from os-tests so pull requests outside ARM64 paths skip it while
     # push, dispatch, and release runs still execute it.
     name: Windows-only tests (arm64)
-    if: inputs.windows_arm64
+    if: inputs.windows_arm64 && github.event_name != 'pull_request'
     runs-on: windows-latest-16-core-arm
     timeout-minutes: 60
     steps:
@@ -450,7 +452,7 @@ jobs:
     # interpreter selection, non-ASCII profile paths and tool ACLs, partial-clone fetch and
     # venv holders. Its own workflow so wine2e-install/** pushes can run it alone.
     name: Windows install + update E2E
-    if: inputs.e2e_upgrade
+    if: inputs.e2e_upgrade && github.event_name != 'pull_request'
     uses: ./.github/workflows/windows-install-update-e2e.yml
     with:
       commit: ${{ inputs.commit }}
@@ -470,7 +472,7 @@ jobs:
     # Windows race that passes on retry is still a race. Tracked Windows bugs are strict
     # xfails (per-file KNOWN tables), so a fix turns this job red until the entry goes.
     name: Windows E2E (real processes)
-    if: inputs.e2e
+    if: inputs.e2e && github.event_name != 'pull_request'
     # Seven files, six at a time, each spawning process trees; on the 4-vCPU image the
     # suite step took 153-171 s (job 4.7-5.6 min), on 32 cores 124 s (job 3.1 min). 8 cores
     # measured as fast as 32 (job 3.4 vs 3.45 min).
