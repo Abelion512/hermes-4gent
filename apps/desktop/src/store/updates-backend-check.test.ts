@@ -2,11 +2,14 @@ import { describe, expect, it } from 'vitest'
 
 import { deriveUpdateStatus } from '@/components/update-status'
 import { en } from '@/i18n/en'
+import { updateNotesUrl } from '@/lib/update-notes'
 import type { BackendUpdateCheckResponse } from '@/types/hermes'
 
 import { mapBackendCheck } from './updates-backend-check'
 
-const response = (over: Partial<BackendUpdateCheckResponse> = {}): BackendUpdateCheckResponse => ({
+const response = (
+  over: Partial<BackendUpdateCheckResponse> & { repository?: null | string } = {}
+): BackendUpdateCheckResponse => ({
   install_method: 'git',
   current_version: '9.9.9',
   behind: 0,
@@ -159,5 +162,39 @@ describe('mapBackendCheck', () => {
     expect(status.supported).toBe(false)
     expect(status.error).toBeUndefined()
     expect(status.message).toBe('pip install -U hermes-agent')
+  })
+})
+
+describe('mapBackendCheck: the install\'s own repository', () => {
+  it('carries the checkout origin through, so notes and the "all changes" link name the fork', () => {
+    const status = mapBackendCheck(
+      response({ behind: 6, update_available: true, repository: 'Abelion512/hermes-4gent' })
+    )
+
+    expect(status.repository).toBe('Abelion512/hermes-4gent')
+    // The whole chain the dialog uses: a fork install's "See all changes" is the fork's own history,
+    // never the official repository it forked. (targetSha is the backend's marker, not a commit sha,
+    // so the link is the branch view rather than a compare view.)
+    expect(updateNotesUrl({ kind: 'prs' }, status)).toBe(
+      'https://github.com/Abelion512/hermes-4gent/commits/main'
+    )
+  })
+
+  it('leaves the field absent on an older backend that sends none, and the official link stands', () => {
+    const status = mapBackendCheck(response({ behind: 6, update_available: true }))
+
+    expect(status.repository).toBeUndefined()
+    expect(updateNotesUrl({ kind: 'prs' }, status)).toBe(
+      'https://github.com/NousResearch/hermes-agent/commits/main'
+    )
+  })
+
+  it('treats a blank origin as no repository instead of building an empty owner path', () => {
+    const status = mapBackendCheck(response({ behind: 6, update_available: true, repository: '  ' }))
+
+    expect(status.repository).toBeUndefined()
+    expect(updateNotesUrl({ kind: 'prs' }, status)).toBe(
+      'https://github.com/NousResearch/hermes-agent/commits/main'
+    )
   })
 })

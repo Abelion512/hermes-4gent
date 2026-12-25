@@ -38,8 +38,9 @@ interface BuildOptions {
   /** Per-group display labels (e.g. localized). A group without an entry
    *  keeps its English default. */
   labels?: Partial<Record<CommitGroupId, string>>
-  /** Label + item for the empty-state fallback group. */
-  fallback?: { label: string; item: string }
+  /** Label + item for the empty-state fallback group; `null` asks for no group at all, for a
+   *  caller that shows nothing rather than a placeholder claiming changes it cannot name. */
+  fallback?: { label: string; item: string } | null
 }
 
 const GROUP_META: Record<CommitGroupId, { label: string; order: number }> = {
@@ -122,8 +123,8 @@ function tidySubject(subject: string): string {
 
 /**
  * Build a small grouped changelog from a list of raw commits.
- * Always returns at least one group; falls back to a neutral placeholder
- * when every commit was filtered or unparseable.
+ * Falls back to a neutral placeholder when every commit was filtered or unparseable; a caller that
+ * passes `fallback: null` gets an empty list instead, to render nothing rather than a placeholder.
  */
 export function buildCommitChangelog(
   commits: readonly CommitChangelogInput[] | undefined,
@@ -178,6 +179,10 @@ export function buildCommitChangelog(
 
   if (result.length === 0) {
     const fallback = options.fallback
+
+    if (fallback === null) {
+      return []
+    }
 
     return [
       {

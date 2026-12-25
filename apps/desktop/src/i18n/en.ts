@@ -4144,7 +4144,7 @@ export const en: Translations = {
     availableBody: 'A new version of Hermes is ready to install.',
     availableTitleBackend: 'Backend update available',
     availableBodyBackend: 'A newer version of the connected Hermes backend is ready to install.',
-    availableBodyNoChangelog: 'A newer version is ready. Release notes aren’t available for this install type.',
+    availableBodyNoChangelog: 'A newer version is ready. There are no notes to show for this update.',
     availableBodyAppInstaller:
       'A new version of Hermes is ready. Hermes will close, Windows will finish the update, and Hermes will reopen on its own.',
     updateNow: 'Update now',

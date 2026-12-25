@@ -37,6 +37,10 @@ export function mapBackendCheck(res: BackendUpdateCheckResponse): DesktopUpdateS
     channel: res.channel?.trim() || undefined,
     channelSelectable: res.channel_selectable === true ? true : undefined,
     branch: res.branch?.trim() || undefined,
+    // The checkout's origin, so the notes and the "all changes" link name the repository this update
+    // actually comes from. An older backend (or one whose origin is not a GitHub URL) sends nothing,
+    // and update-notes falls back to the official repository as before. Newer backends send the field.
+    repository: (res as { repository?: null | string }).repository?.trim() || undefined,
     latestTag: res.update_available && res.source_version && !res.rollback_to ? `v${res.source_version}` : undefined,
     targetSha: res.update_available ? `backend:${res.current_version}` : undefined,
     commits: res.commits,

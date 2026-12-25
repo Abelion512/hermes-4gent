@@ -1167,6 +1167,9 @@ export interface DesktopUpdateStatus {
    *  session stores use), so it is held instead of offered. */
   held?: 'downgrade'
   targetSha?: string
+  /** The checkout's own GitHub repository (`owner/name`), when the update source names one: the
+   *  update notes and the "all changes" link follow it instead of the official repository. */
+  repository?: string
   commits?: DesktopUpdateCommit[]
   dirty?: boolean
   fetchedAt?: number

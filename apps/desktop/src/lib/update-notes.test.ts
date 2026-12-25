@@ -1,6 +1,12 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { extractReleaseHighlights, latestMergedPrTitles, updateNotesSource } from './update-notes'
+import {
+  extractReleaseHighlights,
+  fetchUpdateNoteItems,
+  latestMergedPrTitles,
+  updateNotesSource,
+  updateNotesUrl
+} from './update-notes'
 
 describe('update notes', () => {
   it('summarizes a release as its highlight headlines, and falls back to the first bullet list', () => {
@@ -38,6 +44,24 @@ describe('update notes', () => {
     expect(extractReleaseHighlights(`## Highlights\n- **${'word '.repeat(60).trim()}**`)[0]).toHaveLength(299)
   })
 
+  it('links to the update source repository, falling back to the official one', () => {
+    expect(updateNotesUrl({ kind: 'prs' }, { repository: 'Abelion512/hermes-4gent' })).toBe(
+      'https://github.com/Abelion512/hermes-4gent/commits/main'
+    )
+    expect(
+      updateNotesUrl(
+        { kind: 'prs' },
+        { repository: 'Abelion512/hermes-4gent', currentSha: 'aaaaaaa1', targetSha: 'bbbbbbb1' }
+      )
+    ).toBe('https://github.com/Abelion512/hermes-4gent/compare/aaaaaaa1...bbbbbbb1')
+    // An unreadable origin leaves the backend without a repository: the official link stands.
+    expect(updateNotesUrl({ kind: 'prs' }, {})).toBe('https://github.com/NousResearch/hermes-agent/commits/main')
+    // Release notes and their page stay the official ones, whatever the install tracks.
+    expect(updateNotesUrl({ kind: 'release', tag: 'v0.22.0' }, { repository: 'Abelion512/hermes-4gent' })).toBe(
+      'https://github.com/NousResearch/hermes-agent/releases/tag/v0.22.0'
+    )
+  })
+
   it('lists the newest merged PRs, pinned to the update when its commit list is complete', () => {
     const pulls = [
       { title: 'closed unmerged', merged_at: null, merge_commit_sha: 'aaaaaaa1' },
@@ -61,5 +85,44 @@ describe('update notes', () => {
     expect(updateNotesSource({ branch: 'my-feature', channel: 'main' })).toBeNull()
     expect(updateNotesSource({ channel: 'main' })).toEqual({ kind: 'prs' })
     expect(updateNotesSource({ channel: 'stable', rollback: true, sourceVersion: '0.21.0' })).toBeNull()
+  })
+})
+
+describe('fetchUpdateNoteItems', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it("reads merged PRs from the install's own repository, and the official one only when it names none", async () => {
+    const calls: string[] = []
+
+    vi.stubGlobal('fetch', async (url: string) => {
+      calls.push(String(url))
+
+      return {
+        json: async () => [
+          {
+            merge_commit_sha: '218c2b51',
+            merged_at: '2026-12-24T03:26:57Z',
+            title: 'Reconcile upstream main into the fork'
+          }
+        ],
+        ok: true
+      }
+    })
+
+    const fork = await fetchUpdateNoteItems(
+      { kind: 'prs' },
+      { behind: null, commits: [], repository: 'Abelion512/hermes-4gent' }
+    )
+
+    expect(calls[0]).toBe(
+      'https://api.github.com/repos/Abelion512/hermes-4gent/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100'
+    )
+    expect(fork).toEqual(['Reconcile upstream main into the fork'])
+
+    // No repository (an older backend, or an origin that is not a GitHub URL): official, as before.
+    await fetchUpdateNoteItems({ kind: 'prs' }, { behind: null, commits: [] })
+    expect(calls[1]).toContain('/repos/NousResearch/hermes-agent/pulls')
   })
 })

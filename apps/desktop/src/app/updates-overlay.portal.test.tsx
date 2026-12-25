@@ -1,5 +1,5 @@
 import { act, cleanup, render, screen, within } from '@testing-library/react'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import type { DesktopUpdateCommit } from '@/global'
 import { I18nProvider } from '@/i18n/context'
@@ -133,4 +133,45 @@ it('shows each updater stage the install has reached, the newest under way', asy
   ])
   expect(rows[1].hasAttribute('data-current')).toBe(true)
   expect(rows[0].hasAttribute('data-current')).toBe(false)
+})
+
+it('lists no change rows when every commit behind is internal, instead of a placeholder row', async () => {
+  // GitHub unreachable: the notes come back empty, so the commit changelog is the only source left.
+  vi.stubGlobal('fetch', async () => ({ json: async () => [], ok: false }))
+  // A fork install whose whole delta is ci/chore/test: nothing user-facing to name. The dialog used
+  // to render the changelog's placeholder as one numbered row ("Improvements and fixes 01").
+  $updateStatus.set({
+    behind: 6,
+    channel: 'main',
+    commits: [
+      { sha: 'a1', summary: 'ci(identity): deny the platform identity instead of aliasing it', author: 'a', at: 1 },
+      { sha: 'a2', summary: 'chore(reconcile): merge upstream main into the fork', author: 'a', at: 2 },
+      { sha: 'a3', summary: 'test(ci): classify a red run as inherited or fork-caused', author: 'a', at: 3 }
+    ],
+    mechanism: 'posix-handoff',
+    repository: 'Abelion512/hermes-4gent',
+    supported: true,
+    targetSha: 'backend:1.0.8',
+    updateAvailable: true
+  })
+  $updateOverlayTarget.set('client')
+  $updateOverlayOpen.set(true)
+  await act(async (): Promise<void> => {
+    render(
+      <I18nProvider configClient={null} initialLocale="en">
+        <UpdatesOverlay />
+      </I18nProvider>
+    )
+  })
+
+  // The pitch itself rendered (text queries, so a hidden tree cannot make the checks below vacuous).
+  expect(screen.getByText(en.updates.updateNow)).toBeTruthy()
+  expect(screen.getByText(en.updates.availableBodyNoChangelog)).toBeTruthy()
+  // No change row at all: not the placeholder, and none of the portal's numbered rows.
+  expect(screen.queryByText(en.updates.changeLogFallbackItem)).toBeNull()
+  expect(document.querySelectorAll('.updates-portal-row')).toHaveLength(0)
+  // The onward link names the install's own repository, not the official one it forked.
+  const link = screen.getByText(en.settings.about.channel.allChanges).closest('a')
+  expect(link?.getAttribute('href')).toBe('https://github.com/Abelion512/hermes-4gent/commits/main')
+  vi.unstubAllGlobals()
 })

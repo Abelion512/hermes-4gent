@@ -571,6 +571,11 @@ async def _build_update_check_payload(*, force: bool, profile: Optional[str]) ->
             branch=status.get("branch"),
             source_version=status.get("sourceVersion"),
             ahead_of_release=status.get("aheadOfRelease"),
+            # The checkout's own origin, so the Desktop reads this update's notes and its "all changes"
+            # link from the repository actually updating (a fork), not the official one it forked.
+            # source_check already answers it, falling back to the official repository when the
+            # origin is not a GitHub URL.
+            repository=status.get("repository"),
         )
         if behind == 0 and status.get("held"):
             payload.update(

@@ -73,6 +73,14 @@ describe('buildCommitChangelog', () => {
     expect(groups[0].items).toEqual(['Update sidebar styling'])
   })
 
+  it('returns no group at all when the caller asks for no placeholder (fallback: null)', () => {
+    const groups = buildCommitChangelog([{ summary: 'chore: bump' }, { summary: 'test(ci): shard' }], {
+      fallback: null
+    })
+
+    expect(groups).toEqual([])
+  })
+
   it('falls back to a neutral placeholder when every commit is filtered or empty', () => {
     const groups = buildCommitChangelog([{ summary: 'chore: bump' }, { summary: 'ci: stuff' }])
 
