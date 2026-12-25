@@ -180,7 +180,7 @@ jobs:
       needs.sign.outputs.changed == 'true' &&
       github.event_name != 'workflow_call' &&
       inputs.reusable != true
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     environment: trusted-automation
     timeout-minutes: 10
     permissions:
