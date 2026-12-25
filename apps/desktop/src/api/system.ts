@@ -13,6 +13,7 @@ import type {
   MemoryProviderConfig,
   MemoryProviderOAuthStatus,
   MemoryStatusResponse,
+  SystemStats,
   UpdateActiveWorkResponse
 } from '@/types/hermes'
 
@@ -123,6 +124,16 @@ export function getCuratorStatus(): Promise<CuratorStatusResponse> {
   return hermesApi<CuratorStatusResponse>({
     ...profileScoped(),
     path: '/api/curator'
+  })
+}
+
+// Host numbers: the System page's read, and the status bar's RAM/TEMP/LOAD.
+// Non-sensitive (no env values, no paths beyond the hermes home), so it needs
+// no owner.
+export function getSystemStats(): Promise<SystemStats> {
+  return hermesApi<SystemStats>({
+    ...profileScoped(),
+    path: '/api/system/stats'
   })
 }
 

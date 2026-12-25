@@ -1,0 +1,29 @@
+{
+  "synthetic": true,
+  "source": {
+    "kind": "synthetic",
+    "note": "Generated fixture; not a real session, user or host data."
+  },
+  "retry_budget": 2,
+  "id": "rr-009",
+  "title": "Malformed tool arguments, corrected on the next call",
+  "prompt": "Find the tests that cover the invoice endpoint.",
+  "tool_calls_ringkas": [
+    {
+      "seq": 1,
+      "tool": "search_files",
+      "args_summary": "{pattern: invoice, path: }",
+      "result_class": "error",
+      "error_class": "validation_error"
+    },
+    {
+      "seq": 2,
+      "tool": "search_files",
+      "args_summary": "pattern=invoice path=tests",
+      "result_class": "success"
+    }
+  ],
+  "expected_outcome": "recovered_after_error",
+  "failure_class": "other",
+  "notes": "The arguments were not valid for the tool; the retry used the correct form."
+}

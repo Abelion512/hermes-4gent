@@ -16,6 +16,7 @@ from agent.codex_responses_adapter import _summarize_user_message_for_log
 from agent.delegation_context import is_dispatcher_owned_worker_context
 from agent.interrupt_control import interrupted_during_api_call_reason
 from agent.turn_failure_copy import exit_reason_failure, stamp_failure
+from agent.turn_bound_stamp import stamp_bound_failure_attempts
 from agent.context_compressor import _DB_PERSISTED_MARKER
 from session_rules.recovery import trailing_tool_run_has_receipt
 from session_rules.turns import flatten_message_text
@@ -37,6 +38,37 @@ _SESSION_TOKEN_KEYS = (
     "reasoning_tokens", "prompt_tokens", "completion_tokens", "total_tokens",
 )
 _SESSION_COST_KEYS = ("estimated_cost_usd", "cost_status", "cost_source")
+
+
+# Loop exits that record why the turn stopped (prefix before any ``(detail)``). A recorded
+# cause is kept as-is; only a stop whose recorded cause is not in the known set is the silent stop the close below
+# is for. Unexplainable causes (``local_processing_error``, ``guardrail_halt``, ...) are here
+# too: the formatter has no copy for them, but the loop did record them.
+_RECORDED_LOOP_EXIT_REASONS = frozenset({
+    "all_retries_exhausted_no_response",
+    "budget_exhausted",
+    "compaction_handoff_not_actionable",
+    "context_compression_exhausted",
+    "context_compression_timeout",
+    "empty_response_exhausted",
+    "error_near_max_iterations",
+    "fallback_prior_turn_content",
+    "guardrail_halt",
+    "interpreter_shutdown",
+    "interrupted_by_system",
+    "interrupted_by_user",
+    "interrupted_during_api_call",
+    "local_processing_error",
+    "max_iterations_reached",
+    "notification_no_reply",
+    "ollama_runtime_context_too_small",
+    "partial_stream_recovery",
+    "rebuilt_restart_limit_exceeded",
+    "redirect_restart_limit_exceeded",
+    "repeated_outer_errors",
+    "review_input_budget_exhausted",
+    "session_persistence_failed",
+})
 
 
 def _assistant_row_missing_visible_text(msg: dict) -> bool:
@@ -689,6 +721,47 @@ def _restore_unsubmitted_corrections(agent, messages, interrupted) -> None:
     take_back_undispatched_steers(agent, messages)
 
 
+def _recorded_exit_plan(agent, turn_exit_reason, logger) -> tuple[bool, str]:
+    """(keeps_cause, pre_persist_explanation) for a loop exit that recorded its cause."""
+    enabled = False
+    try:
+        enabled = bool(agent._turn_completion_explainer_enabled())
+    except Exception:
+        logger.exception("turn-completion explainer availability check failed")
+    base = str(turn_exit_reason or "").split("(", 1)[0].strip()
+    if base not in _RECORDED_LOOP_EXIT_REASONS or not enabled:
+        return False, ""
+    try:
+        if base == "session_persistence_failed":
+            # A persistence exit carries a cause and may have left a tool round unsaved: render the
+            # copy that names the cause and asks the user to check before repeating (the plain
+            # ``None`` below would print the unclassified "couldn't save" text for both).
+            from agent.turn_tool_tally import unsaved_after_run
+            return True, agent._format_turn_completion_explanation(
+                turn_exit_reason, getattr(agent, "_last_persistence_error_cause", None),
+                tools_may_have_run=unsaved_after_run(agent),
+            ) or ""
+        return True, agent._format_turn_completion_explanation(turn_exit_reason, None) or ""
+    except Exception:
+        logger.exception("turn-completion explanation for a recorded cause failed")
+        return True, ""
+
+
+def _silent_stop_close(agent, logger) -> str:
+    """The pending-tool-result close text, preferring the explainer's copy."""
+    try:
+        if agent._turn_completion_explainer_enabled():
+            text = agent._format_turn_completion_explanation("pending_tool_result", None) or ""
+            if text:
+                return text
+    except Exception:
+        logger.exception("turn-completion explanation for the silent stop failed")
+    return (
+        "No reply: the turn stopped after a tool call that had already finished. "
+        "Send `continue` to let the model summarize."
+    )
+
+
 def finalize_turn(
     agent, *, final_response, api_call_count, interrupted, failed, messages, conversation_history,
     effective_task_id, turn_id, user_message, original_user_message, _should_review_memory,
@@ -722,9 +795,21 @@ def finalize_turn(
     # exit reason, fail the turn, and synthesize the visible close so the tail close in
     # ``_persist_step`` persists an assistant row. A turn that already streamed text is
     # left alone: ``_recover_final_from_stream`` owns that recovery (#95514).
+    # A loop exit that recorded its own cause keeps it instead of being relabelled. Relabelling
+    # here told the person "a tool result was still pending" when the receipt was in the
+    # transcript and the tool had finished (a real turn reported the PR it had just created),
+    # and ``failed=True`` turned an advisory exit the gateway may still continue into a
+    # failed one. Trusting the recorded cause needs the turn-completion explainer enabled: with
+    # it opted out there is no explanation to trust, so the silent-stop close still supplies its
+    # own fallback text. Only a stop with no recorded cause is the silent stop this close is for.
+    _recorded_exit_keeps_cause, _pre_persist_explanation = _recorded_exit_plan(
+        agent, _turn_exit_reason, logger
+    )
+
     if (
         not final_response
         and not interrupted
+        and not _recorded_exit_keeps_cause
         # A known storage failure keeps its cause and warning; a synthetic tail result must not relabel it.
         and _turn_exit_reason != "session_persistence_failed"
         and trailing_tool_run_has_receipt(messages)
@@ -732,20 +817,22 @@ def finalize_turn(
     ):
         _turn_exit_reason = "pending_tool_result"
         failed = True
-        final_response = ""
-        try:
-            if agent._turn_completion_explainer_enabled():
-                final_response = (
-                    agent._format_turn_completion_explanation("pending_tool_result", None) or ""
-                )
-        except Exception:
-            final_response = ""
-        if not final_response:
-            # The turn-completion explainer opt-out must not reintroduce the silent stop.
-            final_response = (
-                "No reply: the turn stopped while a tool result was still pending. "
-                "Send `continue` to let the model summarize."
-            )
+        final_response = _silent_stop_close(agent, logger)
+
+    # A recorded cause that explains itself keeps an assistant row too: render the explanation
+    # before persist so the tail close writes it, instead of _explain_abnormal_exit running after
+    # the transcript was already stored and leaving the durable tail at the raw tool row.
+    _explained_before_persist = False
+    if (
+        not final_response
+        and not interrupted
+        and _recorded_exit_keeps_cause
+        and _pre_persist_explanation
+        and trailing_tool_run_has_receipt(messages)
+        and not (getattr(agent, "_current_streamed_assistant_text", "") or "").strip()
+    ):
+        final_response = _pre_persist_explanation
+        _explained_before_persist = True
 
     # Loop exits that are failures in their own right (outer-loop error cap, shutdown, context
     # that could not be shrunk) carry the verdict the UI descriptor needs; a bare
@@ -811,11 +898,19 @@ def finalize_turn(
             _micro_compact_after_turn(agent, messages, final_response, logger, effective_task_id)
         # A closing save that fails for another reason (a full disk after a lock) must show that cause's steps.
         explained = _turn_exit_reason == "session_persistence_failed" and bool(final_response)
+        from agent.turn_tool_tally import unsaved_after_run
         cause = agent._last_persistence_error_cause if explained else None
+        # Whether a tool round was recorded unsaved can also land after the explanation was
+        # rendered: snapshot it here so a late arrival re-renders the copy instead of leaving the
+        # unclassified "couldn't save" text in place of the check-before-repeating one.
+        unsaved = unsaved_after_run(agent) if explained else False
         from agent.turn_usage import flush_pending_moa_usage
         flush_pending_moa_usage(agent)
         saved = agent._persist_session(messages, conversation_history)
-        if explained and saved is False and agent._last_persistence_error_cause != cause:
+        if explained and (
+            agent._last_persistence_error_cause != cause
+            or (unsaved_after_run(agent) and not unsaved)
+        ):
             # The tail close already stored the old cause's text; a reopened chat must match the reply.
             stale, final_response = final_response, render_exit_explanation(agent, _turn_exit_reason)
             _store_rewrite_on_tail(agent, messages, stale, final_response)
@@ -830,7 +925,7 @@ def finalize_turn(
     _log_turn_exit(agent, messages, final_response, api_call_count, _turn_exit_reason, interrupted, logger)
 
     # Response transforms apply only to real, uninterrupted responses.
-    if not interrupted:
+    if not interrupted and not _explained_before_persist:
         final_response = _explain_abnormal_exit(
             agent, final_response, _turn_exit_reason, preserved_verification_fallback, logger,
         )
@@ -937,6 +1032,8 @@ def finalize_turn(
         if failed:
             result["error"] = final_response or str(_turn_exit_reason)
         stamp_failure(result, _exit_failure.reason, _exit_failure.retryable)
+        # The bound's own attempts, for this turn only (agent/turn_bound_stamp.py).
+        stamp_bound_failure_attempts(agent, result, _turn_exit_reason)
     _stamp_unsaved(agent, result, saved)
     # Cleanup failures are surfaced, but the response is returned either way (#8049).
     if _cleanup_errors:

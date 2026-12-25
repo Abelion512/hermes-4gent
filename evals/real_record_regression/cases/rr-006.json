@@ -1,0 +1,34 @@
+{
+  "synthetic": true,
+  "source": {
+    "kind": "synthetic",
+    "note": "Generated fixture; not a real session, user or host data."
+  },
+  "retry_budget": 2,
+  "id": "rr-006",
+  "title": "Context compressed mid-task, remaining steps still completed",
+  "prompt": "Summarise the diff of the last three commits.",
+  "tool_calls_ringkas": [
+    {
+      "seq": 1,
+      "tool": "terminal",
+      "args_summary": "git log -3 --stat",
+      "result_class": "success"
+    },
+    {
+      "seq": 2,
+      "tool": "terminal",
+      "args_summary": "git diff --stat HEAD~3",
+      "result_class": "success"
+    },
+    {
+      "seq": 3,
+      "tool": "terminal",
+      "args_summary": "git diff HEAD~3 --stat",
+      "result_class": "success"
+    }
+  ],
+  "expected_outcome": "completed",
+  "failure_class": "compaction",
+  "notes": "Compaction happened between calls; every tool result survived and the answer was produced."
+}

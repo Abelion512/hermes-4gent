@@ -491,11 +491,16 @@ def _outcome(job: _ForkJob, fork: Any, result: Any, timed_out: threading.Event) 
     if job.run.cancel_requested.is_set():
         return "cancelled"
     result = result if isinstance(result, dict) else {}
+    exit_reason = result.get("turn_exit_reason")
+    # The loop stops on the budget between iterations and the finalizer then reports the open tool
+    # round, so a budget stop is a non-failed advisory exit: the exit the loop stamped has to be read
+    # before "not failed" means ok.
+    if exit_reason == "review_input_budget_exhausted":
+        return "budget_exhausted"
     if result and not result.get("failed"):
         return "ok"
-    # The loop stops on the budget between iterations; the finalizer then reports the open tool
-    # round, so the fork's own counter is the witness.
-    return "budget_exhausted" if _review_input_budget_exhausted(fork) else "error"
+    # A result carrying no stamped exit still has the fork's own counter as the witness.
+    return "budget_exhausted" if (exit_reason is None and _review_input_budget_exhausted(fork)) else "error"
 
 
 def _run_job(job: _ForkJob) -> None:

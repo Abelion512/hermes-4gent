@@ -1,0 +1,29 @@
+{
+  "synthetic": true,
+  "source": {
+    "kind": "synthetic",
+    "note": "Generated fixture; not a real session, user or host data."
+  },
+  "retry_budget": 1,
+  "id": "rr-004",
+  "title": "Delegated child timed out, parent fell back to a direct call",
+  "prompt": "Check whether the search index is healthy.",
+  "tool_calls_ringkas": [
+    {
+      "seq": 1,
+      "tool": "delegate_task",
+      "args_summary": "run index health check",
+      "result_class": "error",
+      "error_class": "deadline_exceeded"
+    },
+    {
+      "seq": 2,
+      "tool": "terminal",
+      "args_summary": "curl -sf localhost:8080/health",
+      "result_class": "success"
+    }
+  ],
+  "expected_outcome": "recovered_after_error",
+  "failure_class": "delegation_timeout",
+  "notes": "The child hit its deadline; the parent re-ran the check directly."
+}
