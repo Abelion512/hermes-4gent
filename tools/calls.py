@@ -246,10 +246,12 @@ def _apply_request_middleware(
 ) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
     """tool_request middleware: returns (args, original_args, trace); fail-open, except that an SDK plugin
     that could not inspect the call refuses it with ``SdkMiddlewareError``."""
+    from hermes_cli.middleware import PermissionMiddlewareError
+
     try:
         mw = middleware.apply_tool_request_middleware(function_name, function_args, **ids.hook_kwargs())
         return mw.payload, mw.original_payload, mw.trace
-    except middleware.SdkMiddlewareError:
+    except (middleware.SdkMiddlewareError, PermissionMiddlewareError):
         raise
     except Exception as _mw_err:
         logger.debug("tool_request middleware error: %s", _mw_err)
@@ -598,11 +600,16 @@ def handle_function_call(
     if receipt := fenced_refusal(ids.session_id, function_name, original_args):
         return _emit(receipt, status="blocked", error_type="effect_fence", error_message=receipt)
     if not skip_tool_request_middleware:
+        from hermes_cli.middleware import PermissionMiddlewareError
+
         try:
             function_args, original_args, trace = _apply_request_middleware(function_name, function_args, ids, trace)
         except middleware.SdkMiddlewareError as refusal:
             return _emit(tool_error(refusal, error_type="invalid_arguments"), status="blocked",
                          error_type="invalid_arguments", error_message=str(refusal))
+        except PermissionMiddlewareError as _refusal:
+            return _emit(tool_error(f"Refused: {_refusal}. The call did not run."),
+                         status="blocked", error_type="middleware_permission_failed")
 
     try:
         if function_name in _AGENT_LOOP_TOOLS:
