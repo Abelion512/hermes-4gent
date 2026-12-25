@@ -266,7 +266,7 @@ test('built web freshness follows shared sources and build inputs, not mtimes or
   expect(productCurrent({ source, product: 'web', out })).toBe(false)
   await buildWeb({ source, icons, out })
   expect(readFileSync(path.join(out, 'favicon.ico'), 'utf8')).toBe('changed prepared icon')
-  for (const input of ['apps/shared/src/client.ts', 'scripts/build/web.mjs', 'assets/icon.svg', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']) {
+  for (const input of ['apps/shared/src/client.ts', 'scripts/build/web.mjs', 'assets/icon.svg', 'bun.lock']) {
     put(source, input, 'changed input')
     expect(productCurrent({ source, product: 'web', out }), input).toBe(false)
     await buildWeb({ source, icons, out })
@@ -313,13 +313,13 @@ test('TUI freshness invalidates source, configuration and compiler inputs and da
   put(source, 'ui-tui/src/value.ts', 'export const value: string = "shared source";')
   put(source, 'apps/shared/src/value.ts', 'export { value } from "../../../ui-tui/src/value";')
   put(source, 'ui-tui/src/entry.tsx', 'import { value } from "../../apps/shared/src/value"; console.log(value);')
-  put(source, 'pnpm-lock.yaml', "lockfileVersion: '9.0'\n")
+  put(source, 'bun.lock', JSON.stringify({ lockfileVersion: 1, workspaces: { '': {} } }))
   const preservedTimes = new Date('2020-01-01T00:00:00Z')
   const sameLengthChanges = [
     ['ui-tui/src/value.ts', 'shared', 'edited'],
     ['apps/shared/src/value.ts', 'value', 'VALUE'],
     ['package.json', 'true', 'null'],
-    ['pnpm-lock.yaml', '9.0', '6.0'],
+    ['bun.lock', '"lockfileVersion":1', '"lockfileVersion":2'],
   ]
   for (const [name] of sameLengthChanges) utimesSync(path.join(source, name), preservedTimes, preservedTimes)
   await buildTui({ source, out })
@@ -342,7 +342,7 @@ test('TUI freshness invalidates source, configuration and compiler inputs and da
     'ui-tui/packages/hermes-ink/src/entry-exports.ts',
     'ui-tui/tsconfig.json', 'ui-tui/packages/hermes-ink/tsconfig.json', 'apps/shared/tsconfig.json',
     'ui-tui/package.json', 'ui-tui/packages/hermes-ink/package.json', 'apps/shared/package.json',
-    'tsconfig.json', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', '.npmrc', 'pm/lock.json',
+    'tsconfig.json', 'package.json', 'bun.lock', '.npmrc', 'pm/lock.json',
     'scripts/build/tui.mjs', 'scripts/build/frontend-common.mjs', 'scripts/build/freshness.mjs',
   ]) {
     const file = path.join(source, name)
@@ -377,10 +377,7 @@ test('a browser renderer publish never invalidates the native Desktop inputs', a
 
 function webappSource(source) {
   put(source, 'package.json', JSON.stringify({ private: true, type: 'module' }))
-  put(source, 'pnpm-workspace.yaml', "packages:\n  - apps/*\n  - web\nengineStrict: true\n")
-  put(source, 'pnpm-lock.yaml', ["lockfileVersion: '9.0'", '', 'importers:', '',
-    ...['.', 'apps/desktop', 'apps/shared', 'web'].flatMap(dir => [`  ${dir}: {}`, '']),
-  ].join('\n'))
+  put(source, 'bun.lock', JSON.stringify({ lockfileVersion: 1, workspaces: { '': {}, 'apps/desktop': {}, 'apps/shared': {}, web: {} } }))
   put(source, '.npmrc', 'registry=https://registry.invalid/\n')
   put(source, 'apps/desktop/package.json', '{"name":"desktop","type":"module"}')
   put(source, 'apps/desktop/index.html', '<html><body><script type="module" src="/src/main.ts"></script></body></html>')
@@ -419,8 +416,8 @@ test('the Webapp receipt certifies its checkout inputs, not the workspace it com
   for (const [input, content] of [
     ['apps/shared/src/value.ts', 'export const answer: string = "edited shared";'],
     ['apps/desktop/src/main.ts', 'document.body.textContent = "edited desktop";'],
-    ['pnpm-lock.yaml', `${readFileSync(path.join(source, 'pnpm-lock.yaml'), 'utf8')}\nsettings:\n  autoInstallPeers: true\n`],
-    ['pnpm-workspace.yaml', "packages:\n  - apps/*\n  - web\nengineStrict: false\n"],
+    ['bun.lock', `${readFileSync(path.join(source, 'bun.lock'), 'utf8')}\n`],
+    ['package.json', JSON.stringify({ private: true, type: 'module', workspaces: ['apps/*', 'web'] })],
     ['.npmrc', 'registry=https://mirror.invalid/\n'],
     ['pm/lock.json', '{}'],
     ['scripts/build/webapp.mjs', '// compiler changed'],
