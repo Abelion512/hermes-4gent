@@ -28,7 +28,7 @@ concurrency:
 jobs:
   catalog-tests:
     name: Catalog tests
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Checkout code
@@ -46,6 +46,11 @@ jobs:
 
       - name: Run the catalog tests
         env:
+          # The runner's flat 300 s per-file cap was sized for the 16 vCPU Blacksmith
+          # runner. tests/hermes_cli/test_plugin_identity_property.py spends longer than
+          # that collecting its property cases on the 4 vCPU hosted runner and was killed
+          # before it ran a single test. This is the runner's file cap, not a test budget.
+          HERMES_TEST_FILE_TIMEOUT: 900
           OPENROUTER_API_KEY: ""
           OPENAI_API_KEY: ""
           NOUS_API_KEY: ""

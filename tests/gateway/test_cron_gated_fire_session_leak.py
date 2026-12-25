@@ -254,6 +254,7 @@ def _ungated_submit(job, **kwargs):
     return scheduler_authority.run_canonical_job(job, **kwargs)
 
 
+@pytest.mark.timing
 def test_stalled_suppressed_end_releases_dispatch_guard(owner, monkeypatch):
     import threading
     import time

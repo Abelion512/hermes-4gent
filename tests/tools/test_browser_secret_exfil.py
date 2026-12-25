@@ -160,6 +160,7 @@ class TestKeyPrefixedUrlSlugs:
         assert url_carries_secret(url) is False
         assert time.perf_counter() - start < 2.0
 
+    @pytest.mark.timing
     def test_long_glued_strict_match_then_slugs_scan_in_linear_time(self):
         """One long glued strict match followed by many short ones and word slugs (~1 MB) must not
         compare every slug against every earlier strict match."""

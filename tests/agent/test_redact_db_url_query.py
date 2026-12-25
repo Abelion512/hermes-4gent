@@ -95,6 +95,7 @@ def test_template_value_does_not_hide_a_semicolon_sibling(scheme, query, expecte
         assert redact_sensitive_text(text) == text.replace(query, expected)
 
 
+@pytest.mark.timing
 def test_template_sibling_chain_scans_in_linear_time():
     import time
 

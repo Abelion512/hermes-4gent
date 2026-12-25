@@ -22,6 +22,7 @@ class _CompressingAgent(_CompressionThenFailureAgent):
 
 
 @pytest.mark.parametrize('rotate', [True, False], ids=['rotated', 'in_place'])
+@pytest.mark.timing
 def test_runner_compression_keeps_the_replacement_transcript_in_the_receipt(monkeypatch, rotate):
     from session_rules.results import compact_result
     monkeypatch.setattr(_CompressingAgent, 'rotate', rotate)
@@ -46,6 +47,7 @@ class _NudgedImageAgent(_CompressionThenFailureAgent):
                 'current_turn_user_idx': len(conversation_history or [])}
 
 
+@pytest.mark.timing
 def test_runner_passes_the_proven_turn_boundary_so_a_nudge_cannot_erase_tool_output(monkeypatch):
     from session_rules.results import compact_result
     _install_compression_failure_agent(monkeypatch, _NudgedImageAgent)

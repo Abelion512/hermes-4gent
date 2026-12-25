@@ -54,6 +54,7 @@ def test_429_reset_instant_agrees_across_chat_and_pool(field):
     {"reset_at": 1, "resets_in_seconds": 750}, {"resets_in_seconds": "-5", "retry_after": 750},
     {"reset_at": "inf", "retry_after": 750}, {"resets_at": 10**400, "retry_after": 750},
 ])
+@pytest.mark.timing
 def test_429_usable_duration_survives_missing_or_invalid_epoch(fields):
     from agent.error_classifier import classify_api_error
 
@@ -65,6 +66,7 @@ def test_429_usable_duration_survives_missing_or_invalid_epoch(fields):
 
 
 @pytest.mark.parametrize("invalid", [10**400, "inf", "NaN", 0, -1])
+@pytest.mark.timing
 def test_invalid_retry_after_does_not_mask_a_usable_outer_wait(invalid):
     from agent.error_classifier import classify_api_error
 
@@ -99,6 +101,7 @@ def test_invalid_reset_is_not_recovered_from_sdk_error_text(value):
 @pytest.mark.parametrize("header, expected", [(None, 19), ("3", 3), ("0", 19), ("-1", 19),
                                                ("Sun, 06 Nov 1994 08:49:37 GMT", 19)])
 @pytest.mark.parametrize("inner", [{"message": "rate limit exceeded"}, "rate limit exceeded"])
+@pytest.mark.timing
 def test_429_sdk_unwrap_keeps_sibling_wait_and_header_precedence(header, expected, inner):
     import httpx
     import openai
