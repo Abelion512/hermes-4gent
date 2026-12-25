@@ -11,16 +11,33 @@ name: Plugin Catalog CI
 #                            `hermes plugins validate`.
 
 on:
+  # No paths: filter: a workflow that does not trigger posts no check at all, which would
+  # leave this required check pending on every unrelated pull request. The `changes` job
+  # gates both lanes on the catalog instead, and they report as skipped.
   pull_request:
-    paths:
-      - "plugin-catalog/**"
 
 permissions:
   contents: read
 
+# One run per pull request: a newer commit cancels the run the previous commit started.
+concurrency:
+  group: plugin-catalog-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  changes:
+    name: Detect affected areas
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/detect-changes.yml
+    with:
+      commit: ${{ github.sha }}
+
   structural:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    needs: [changes]
+    if: ${{ needs.changes.outputs.catalog == 'true' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
@@ -44,7 +61,9 @@ jobs:
           python3 scripts/validate_plugin_catalog.py plugin-catalog/
 
   pinned-source-validate:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    needs: [changes]
+    if: ${{ needs.changes.outputs.catalog == 'true' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1

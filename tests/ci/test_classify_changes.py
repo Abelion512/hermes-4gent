@@ -28,6 +28,7 @@ if _spec is None or _spec.loader is None:
 _mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_mod)
 classify = _mod.classify
+workflow_gates = _mod.workflow_gates
 pull_request_changed_files = _mod.pull_request_changed_files
 pull_request_labels = _mod.pull_request_labels
 main = _mod.main
@@ -607,6 +608,53 @@ def test_every_lane_reaches_the_composite_action():
     lanes = set(classify(["run_agent.py"]))
     action_outputs = set(_yaml(".github/actions/detect-changes/action.yml")["outputs"])
     assert lanes - action_outputs == set(), "lane(s) missing from the composite action's outputs"
+
+
+GATE_CASES = {
+    "docs only -> nothing gated on": (["README.md", "docs/guide.md"], set()),
+    "markdown under pm/ -> nothing": (["pm/README.md"], set()),
+    "python source -> the python scan": (["gateway/run.py"], {"codeql_python"}),
+    "python tests -> nothing": (["tests/test_agent.py"], set()),
+    "typescript source -> the javascript scan": (["apps/desktop/src/app.tsx"], {"codeql_javascript"}),
+    "package manifest -> the javascript scan": (["pnpm-lock.yaml"], {"codeql_javascript"}),
+    "rust source -> the rust scan": (["apps/bootstrap-installer/src-tauri/src/main.rs"], {"codeql_rust"}),
+    "workflow file -> the actions scan": ([".github/workflows/ci.yaml"], {"codeql_actions"}),
+    "codeql setup -> every language": (
+        [".github/codeql/canaries/actions/a.yml"],
+        {"codeql_actions", "codeql_python", "codeql_javascript", "codeql_rust"},
+    ),
+    "pm payload -> bundle and termux": (["pm/win32-x64/pm.lock.json"], {"pm_bundle", "termux"}),
+    "sandbox image -> its build": (["docker/sandbox-desktop.Dockerfile"], {"sandbox_image"}),
+    "termux recipe -> its contracts": (["scripts/termux/build.sh"], {"termux"}),
+    "unrelated config -> nothing": (["justfile"], set()),
+}
+
+
+@pytest.mark.parametrize("case,paths,expected", [(k, *v) for k, v in GATE_CASES.items()])
+def test_workflow_gates_select_the_workflows_a_diff_can_break(case, paths, expected):
+    """Each workflow with its own pull_request trigger gates on one of these.
+
+    A gate that is off leaves its workflow's check reporting `skipped`; a gate that
+    should be on but is off would silently stop testing the area a diff touched.
+    """
+    assert {name for name, on in workflow_gates(paths).items() if on} == expected
+
+
+def test_workflow_gates_fail_open_on_an_empty_diff():
+    """A push, a dispatch, or a compare API that returned nothing runs everything."""
+    assert set(workflow_gates([])) == set(workflow_gates([""]))
+    assert all(workflow_gates([]).values())
+
+
+def test_every_gate_reaches_the_composite_action_and_the_shared_workflow():
+    """The gate surface is one action and one workflow; a gate missing from either is a
+    job that can never be selected."""
+    gates = set(workflow_gates(["run_agent.py"]))
+    action_outputs = set(_yaml(".github/actions/detect-changes/action.yml")["outputs"])
+    assert gates - action_outputs == set(), "gate(s) missing from the composite action's outputs"
+    shared = _yaml(".github/workflows/detect-changes.yml")
+    assert set(shared[True]["workflow_call"]["outputs"]) == gates | {"catalog"}
+    assert set(shared["jobs"]["detect"]["outputs"]) == gates | {"catalog"}
 
 
 def test_classifier_runs_in_the_detect_jobs_sparse_checkout(tmp_path):

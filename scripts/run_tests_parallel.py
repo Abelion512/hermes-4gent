@@ -528,6 +528,18 @@ def _kill_detached_leftovers(temproot: str) -> None:
             continue
 
 
+# Per-file floors for the per-file timeout. The flat cap (default 300 s) stays the rule for
+# every other file: a path earns an entry here only with a measured reason, and never by
+# raising a whole job's cap for the sake of one file.
+_FILE_TIMEOUT_FLOORS: dict[str, float] = {
+    # 120 randomized cases, each building plugin trees on disk (unreadable folders included):
+    # more than the 300 s cap on a 4-vCPU runner, killed mid-run while every test that did
+    # run passed (Catalog tests, runs 51799175645 and 51806967343). The cases are the
+    # coverage; the cap was the thing that was wrong.
+    "tests/hermes_cli/test_plugin_identity_property.py": 900.0,
+}
+
+
 def _effective_file_timeout(
     file: Path,
     repo_root: Path,
@@ -549,9 +561,12 @@ def _effective_file_timeout(
     bound — a genuinely hung file is still killed, just with headroom
     proportional to its known-good runtime.
     """
+    relative = _format_file(file, repo_root)
+    if floor := _FILE_TIMEOUT_FLOORS.get(relative):
+        file_timeout = max(file_timeout, floor)
     if not durations:
         return file_timeout
-    cached = durations.get(_format_file(file, repo_root))
+    cached = durations.get(relative)
     if not cached:
         return file_timeout
     return max(file_timeout, float(cached) * 3.0)

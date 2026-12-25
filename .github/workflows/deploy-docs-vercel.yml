@@ -22,6 +22,11 @@ env:
   VERCEL_PROJECT_ID: prj_HclNvWsogAW7k0OZ9gMMpFGyBnow  # hermes-docs
   VERCEL_CLI: vercel@69.1.0
 
+# One run per ref, but never cancel a deploy mid-flight: the newer run waits for the older one.
+concurrency:
+  group: deploy-docs-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   deploy:
     # The Vercel policy accepts only main's OIDC token. Gating here keeps a branch dispatch
@@ -31,7 +36,7 @@ jobs:
       group: docs-vercel-production
       # A pending run replaced by a newer one is fine: every run deploys the tip of main.
       cancel-in-progress: false
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
