@@ -137,7 +137,9 @@ def scope(documents: dict[str, object], texts: dict[str, str]) -> list[str]:
     return sorted(selected)
 
 
-def find_violations(documents: dict[str, object], names: list[str]) -> list[tuple[str, str, str]]:
+def find_violations(
+    documents: dict[str, object], names: list[str]
+) -> list[tuple[str, str, str]]:
     violations: list[tuple[str, str, str]] = []
     for name in names:
         for job, label in job_labels(documents[name]):
@@ -155,7 +157,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         documents, texts = collect_workflows(root)
-    except Exception as error:  # noqa: BLE001 - a broken workflow file is the finding
+    except Exception as error:  # a broken workflow file is the finding
         print(f"::error file={WORKFLOW_DIR}::could not parse the workflows: {error}")
         return 1
 
