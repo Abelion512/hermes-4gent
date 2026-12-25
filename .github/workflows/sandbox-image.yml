@@ -15,11 +15,9 @@ name: Sandbox desktop image
 # builds without layer cache and re-pulls the base.
 
 on:
+  # No paths: filter: a workflow that does not trigger posts no check at all. The
+  # `changes` job below gates the build on the same inputs instead.
   pull_request:
-    paths:
-      - docker/sandbox-desktop.Dockerfile
-      - docker/sandbox-desktop-smoke.sh
-      - .github/workflows/sandbox-image.yml
   # Not `release: published`: release automation creates releases with
   # GITHUB_TOKEN, which starts no workflows, so it has not fired since v0.21.7.
   workflow_run:
@@ -48,9 +46,18 @@ env:
   IMAGE_NAME: nousresearch/hermes-sandbox
 
 jobs:
+  changes:
+    name: Detect affected areas
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/detect-changes.yml
+
   # PR code: secret-free build + smoke per arch.
   build:
+    needs: [changes]
     if: >-
+      needs.changes.outputs.sandbox_image == 'true' &&
       github.repository == 'NousResearch/hermes-agent' &&
       (github.event_name != 'workflow_run' ||
        (github.event.workflow_run.conclusion == 'success' &&

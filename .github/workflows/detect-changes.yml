@@ -1,0 +1,79 @@
+name: Detect affected areas
+
+# One classifier for every workflow that gates on the pull request diff.
+#
+# ci.yaml calls .github/actions/detect-changes directly, because its `detect` job also
+# rewrites the lanes for release and dispatch runs. A workflow with its own
+# `pull_request` trigger calls this file instead: it runs the same action over the same
+# changed-file list, so the repository still has exactly one classifier and one set of
+# patterns (scripts/ci/classify_changes.py).
+#
+# A gated job must report `skipped`, never disappear. That is why the workflows below
+# use this gate and not a `paths:` filter: a workflow that does not trigger posts no
+# check at all, and a required check that never reports leaves the pull request blocked.
+#
+# The gates fail open. On a push, a dispatch or a compare API that returns nothing, every
+# output is "true" and the gated jobs run, exactly as an empty diff turns every lane on.
+
+on:
+  workflow_call:
+    outputs:
+      codeql_actions:
+        description: The CodeQL setup or the workflows changed; the Actions scan has work.
+        value: ${{ jobs.detect.outputs.codeql_actions }}
+      codeql_python:
+        description: Python code CodeQL analyses changed.
+        value: ${{ jobs.detect.outputs.codeql_python }}
+      codeql_javascript:
+        description: JavaScript or TypeScript code CodeQL analyses changed.
+        value: ${{ jobs.detect.outputs.codeql_javascript }}
+      codeql_rust:
+        description: Rust code CodeQL analyses changed.
+        value: ${{ jobs.detect.outputs.codeql_rust }}
+      pm_bundle:
+        description: A pm-bundle input changed.
+        value: ${{ jobs.detect.outputs.pm_bundle }}
+      sandbox_image:
+        description: A sandbox desktop image input changed.
+        value: ${{ jobs.detect.outputs.sandbox_image }}
+      termux:
+        description: A Termux packaging input changed.
+        value: ${{ jobs.detect.outputs.termux }}
+      catalog:
+        description: A plugin-catalog entry changed.
+        value: ${{ jobs.detect.outputs.catalog }}
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  detect:
+    name: Detect affected areas
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      codeql_actions: ${{ steps.classify.outputs.codeql_actions }}
+      codeql_python: ${{ steps.classify.outputs.codeql_python }}
+      codeql_javascript: ${{ steps.classify.outputs.codeql_javascript }}
+      codeql_rust: ${{ steps.classify.outputs.codeql_rust }}
+      pm_bundle: ${{ steps.classify.outputs.pm_bundle }}
+      sandbox_image: ${{ steps.classify.outputs.sandbox_image }}
+      termux: ${{ steps.classify.outputs.termux }}
+      catalog: ${{ steps.classify.outputs.catalog }}
+    steps:
+      # The classifier and the action are the only files it reads, so fetch only those.
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/detect-changes
+            scripts/ci/classify_changes.py
+            hermes_agent/__init__.py
+            hermes_agent/compat/
+          sparse-checkout-cone-mode: false
+      - name: Classify the changed files
+        id: classify
+        uses: ./.github/actions/detect-changes
+        with:
+          github-token: ${{ github.token }}

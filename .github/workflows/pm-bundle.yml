@@ -31,19 +31,10 @@ on:
         required: false
         type: string
         default: ''
+  # No paths: filter: a workflow that does not trigger posts no check at all. The
+  # `changes` job below gates the bundle on the same inputs instead, so a pull request
+  # that touches none of them shows this check as skipped.
   pull_request:
-    paths:
-      - 'pm/**'
-      - '!pm/**/*.md'
-      - 'scripts/bundles/**'
-      - 'scripts/ci/desktop_build_cache.py'
-      - '.github/actions/desktop-build-cache/**'
-      - 'scripts/windows-build-deps.ps1'
-      - 'scripts/build/windows-deps.ps1'
-      - '.github/actions/setup-windows-build-deps/**'
-      - 'uv.lock'
-      - 'pyproject.toml'
-      - '.github/workflows/pm-bundle.yml'
 
 permissions:
   contents: read
@@ -55,8 +46,19 @@ concurrency:
   cancel-in-progress: ${{ inputs.release != true }}
 
 jobs:
+  changes:
+    name: Detect affected areas
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/detect-changes.yml
+
   bundle:
     name: bundle ${{ matrix.target.label }}
+    needs: [changes]
+    # PM payloads only: workflow_gates() in scripts/ci/classify_changes.py lists this
+    # workflow's inputs.
+    if: ${{ needs.changes.outputs.pm_bundle == 'true' }}
     runs-on: ${{ matrix.target.runner }}
     # Leave time for setup, cache saves and smoke tests around the wheel build: the
     # slowest leg (win32-arm64) took 22 min cold and 14 warm, so a hang fails in an hour.

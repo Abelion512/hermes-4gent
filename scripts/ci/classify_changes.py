@@ -967,6 +967,102 @@ def changed_paths(lines: list[str]) -> list[str]:
     return paths
 
 
+# ---------------------------------------------------------------------------
+# Workflow relevance gates
+#
+# The lanes above answer "which CI job does this diff need?" for ci.yaml. A
+# workflow with its own ``pull_request`` trigger needs the same answer for its
+# own work, so it calls ``.github/workflows/detect-changes.yml`` and gates its
+# jobs on one of the gates below. They are computed here, from the same changed
+# file list the lanes use, so the repository still has exactly one classifier.
+#
+# Why not a ``paths:`` filter on the workflow: a workflow that does not trigger
+# posts no check at all, and a required check that never reports leaves the pull
+# request blocked forever. A gated job reports ``skipped`` instead.
+
+# Files that change how every CodeQL scan works. A diff touching one of them
+# scans every language, as the canaries workflow's own paths filter did.
+_CODEQL_SETUP = (
+    ".github/codeql/",
+    ".github/workflows/codeql.yml",
+    ".github/workflows/codeql-canaries.yml",
+    "scripts/ci/check_codeql_canaries.py",
+    "scripts/ci/codeql_alert_drift.py",
+)
+# CodeQL's own paths-ignore, from codeql.yml: these are never analysed, so a
+# diff inside them cannot change what a scan would find.
+_CODEQL_UNSCANNED = ("tests/", "tests-js/", "evals/", "contributors/")
+_CODEQL_JS_EXTS = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")
+_CODEQL_NPM_FILES = {"package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"}
+# pm-bundle.yml's own pull_request paths, minus the markdown it ignores.
+_PM_BUNDLE_PATHS = (
+    "scripts/bundles/",
+    "scripts/windows-build-deps.ps1",
+    "scripts/build/windows-deps.ps1",
+    ".github/actions/desktop-build-cache/",
+    ".github/actions/setup-windows-build-deps/",
+    ".github/workflows/pm-bundle.yml",
+)
+_PM_BUNDLE_FILES = {"scripts/ci/desktop_build_cache.py", "uv.lock", "pyproject.toml"}
+# sandbox-image.yml's own pull_request paths.
+_SANDBOX_IMAGE_FILES = {
+    "docker/sandbox-desktop.Dockerfile",
+    "docker/sandbox-desktop-smoke.sh",
+    ".github/workflows/sandbox-image.yml",
+}
+# termux-verify.yml's own pull_request paths, minus the markdown it ignores.
+_TERMUX_PATHS = (
+    "scripts/termux/",
+    "tests/scripts/test_termux",
+    ".github/workflows/termux-verify.yml",
+)
+
+
+def _is_pm(p: str) -> bool:
+    return p.startswith("pm/") and not p.endswith(".md")
+
+
+def _codeql_scanned(p: str) -> bool:
+    """Would CodeQL read this file? Mirrors the paths-ignore in codeql.yml."""
+    if p.startswith(_CODEQL_UNSCANNED):
+        return False
+    if "/__tests__/" in p:
+        return False
+    return not os.path.basename(p).endswith((".test.ts", ".test.tsx", ".test.mjs", ".spec.ts"))
+
+
+def workflow_gates(files: list[str]) -> dict[str, bool]:
+    """Per-workflow relevance gates; see the comment block above.
+
+    Fail open: an empty diff (push, dispatch, or a compare API that returned
+    nothing) runs every gated workflow, exactly as an empty diff turns every
+    lane on.
+    """
+    files = [original_path(f.strip()) for f in files if f.strip()]
+    setup = any(f.startswith(_CODEQL_SETUP[0]) or f in _CODEQL_SETUP[1:] for f in files)
+    scanned = [f for f in files if _codeql_scanned(f)]
+    gates = {
+        # CodeQL runs per language: only the language whose code changed is scanned.
+        "codeql_actions": setup
+        or any(f.startswith((".github/workflows/", ".github/actions/")) for f in files),
+        "codeql_python": setup or any(f.endswith(".py") for f in scanned),
+        "codeql_javascript": setup
+        or any(
+            f.endswith(_CODEQL_JS_EXTS) or os.path.basename(f) in _CODEQL_NPM_FILES
+            for f in scanned
+        ),
+        "codeql_rust": setup or any(_is_rust(f) for f in scanned),
+        "pm_bundle": any(
+            _is_pm(f) or f.startswith(_PM_BUNDLE_PATHS) or f in _PM_BUNDLE_FILES for f in files
+        ),
+        "sandbox_image": any(f in _SANDBOX_IMAGE_FILES for f in files),
+        "termux": any(f.startswith(_TERMUX_PATHS) or _is_pm(f) for f in files),
+    }
+    if not files:
+        return dict.fromkeys(gates, True)
+    return gates
+
+
 def main() -> int:
     lines = sys.stdin.read().split("\n")
     pr_files_unavailable = False
@@ -992,6 +1088,7 @@ def main() -> int:
         **{key: str(value).lower() for key, value in lanes.items()},
         "pr_files_unavailable": str(pr_files_unavailable).lower(),
         **deflake_outputs(deflake),
+        **{key: str(value).lower() for key, value in workflow_gates(files).items()},
     }
     out = "\n".join(f"{key}={value}" for key, value in output_pairs.items())
     if dest := os.environ.get("GITHUB_OUTPUT"):

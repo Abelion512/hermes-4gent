@@ -35,8 +35,57 @@ on:
 permissions: {}
 
 jobs:
+  # Relevance gate: a pull request scans only the languages whose code it changed.
+  changes:
+    name: Detect affected areas
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/detect-changes.yml
+
+  # Turns the changed languages into the matrix `analyze` runs. Every entry stays in
+  # .github/codeql/matrix.json, including the two Rust targets: CodeQL analyses one target
+  # per database and skips code gated to any other (#[cfg(windows)],
+  # #[cfg(target_os = "macos")]), so each shipped target gets its own scan.
+  plan:
+    name: Select the languages to scan
+    needs: [changes]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select the languages
+        id: select
+        env:
+          ACTIONS: ${{ needs.changes.outputs.codeql_actions }}
+          PYTHON: ${{ needs.changes.outputs.codeql_python }}
+          JAVASCRIPT: ${{ needs.changes.outputs.codeql_javascript }}
+          RUST: ${{ needs.changes.outputs.codeql_rust }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          entries = json.load(open(".github/codeql/matrix.json", encoding="utf-8"))["include"]
+          gate = {
+              "actions": os.environ["ACTIONS"],
+              "python": os.environ["PYTHON"],
+              "javascript-typescript": os.environ["JAVASCRIPT"],
+              "rust": os.environ["RUST"],
+          }
+          keep = [e for e in entries if gate.get(e["language"], "true") == "true"]
+          # An empty selection would scan nothing at all: never fail open to silence.
+          print("matrix=" + json.dumps({"include": keep or entries}, separators=(",", ":")))
+          PY
+
   analyze:
     name: Analyze (${{ matrix.language }}${{ matrix.category-suffix }})
+    needs: [plan]
     runs-on: ubuntu-24.04
     # The slowest leg (Python) takes ~13 min on this repo; a hung extractor would otherwise bill the 6 h default.
     timeout-minutes: 45
@@ -45,38 +94,14 @@ jobs:
       contents: read
       security-events: write
 
+    # Which languages this run scans comes from `plan`, which reads
+    # .github/codeql/matrix.json and drops every language the pull request did not touch.
+    # The entries live in that file because a job's matrix cannot be filtered inline: the
+    # list has to arrive as one expression. Scheduled, dispatched and release runs fail
+    # open, so they scan every language, as before.
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          # custom-queries is substituted into the config below at column 0, so it must be a
-          # whole top-level key.
-          - language: actions
-            custom-queries: |-
-              queries:
-                - uses: ./.github/codeql/suites/actions-extra.qls
-          - language: javascript-typescript
-            custom-queries: |-
-              queries:
-                - uses: ./.github/codeql/suites/javascript-extra.qls
-          # Rust is the bootstrap installer, which ships for two targets. CodeQL analyses
-          # one target per database and skips code gated to any other (#[cfg(windows)],
-          # #[cfg(target_os = "macos")]), so each shipped target gets its own scan. The
-          # runner's own Linux target would analyse neither.
-          - language: rust
-            rust-target: x86_64-pc-windows-msvc
-            category-suffix: '-windows'
-            custom-queries: ''
-          - language: rust
-            rust-target: aarch64-apple-darwin
-            category-suffix: '-macos'
-            custom-queries: ''
-          - language: python
-            custom-queries: |-
-              queries:
-                - uses: ./.github/codeql/suites/python-extra.qls
-                - uses: ./.github/codeql/queries/hermes-python
-
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

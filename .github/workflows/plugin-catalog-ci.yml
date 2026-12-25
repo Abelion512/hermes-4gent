@@ -11,9 +11,10 @@ name: Plugin Catalog CI
 #                            `hermes plugins validate`.
 
 on:
+  # No paths: filter: a workflow that does not trigger posts no check at all, which would
+  # leave this required check pending on every unrelated pull request. The `changes` job
+  # gates both lanes on the catalog instead, and they report as skipped.
   pull_request:
-    paths:
-      - "plugin-catalog/**"
 
 permissions:
   contents: read
@@ -24,7 +25,16 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: Detect affected areas
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/detect-changes.yml
+
   structural:
+    needs: [changes]
+    if: ${{ needs.changes.outputs.catalog == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -49,6 +59,8 @@ jobs:
           python3 scripts/validate_plugin_catalog.py plugin-catalog/
 
   pinned-source-validate:
+    needs: [changes]
+    if: ${{ needs.changes.outputs.catalog == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:

@@ -10,13 +10,10 @@ on:
   schedule:
     # Mondays, 09:45 UTC: after the weekly scan, so the count comparison has a fresh baseline.
     - cron: '45 9 * * 1'
+  # No paths: filter: a workflow that does not trigger posts no check at all. The `changes`
+  # job below keeps the same scope: a CodeQL setup change scans every language, and any
+  # other pull request scans only the languages whose code it touched.
   pull_request:
-    paths:
-      - '.github/codeql/**'
-      - '.github/workflows/codeql.yml'
-      - '.github/workflows/codeql-canaries.yml'
-      - 'scripts/ci/check_codeql_canaries.py'
-      - 'scripts/ci/codeql_alert_drift.py'
   workflow_dispatch:
     inputs:
       notify:
@@ -31,8 +28,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Detect affected areas
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/detect-changes.yml
+
   canaries:
     name: Canaries
+    needs: [changes]
+    # This run tests the CodeQL setup itself, not the scanned code, so it keeps the scope
+    # its paths: filter had: the CodeQL files, or a workflow/action change the Actions
+    # extractor has to see. codeql.yml then scans every language when the setup changed,
+    # and only the Actions language when nothing but the workflows changed.
+    if: ${{ needs.changes.outputs.codeql_actions == 'true' }}
     permissions:
       actions: read
       contents: read

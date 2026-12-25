@@ -250,6 +250,43 @@ Then a gate step in `ci.yaml` rewrites the result:
 A cross-language fixture (`_SHARED_FIXTURE_CONSUMERS`) also turns on the lanes
 of every suite that reads it.
 
+### Workflows with their own `pull_request` trigger
+
+The lanes above belong to `ci.yaml`. A workflow that GitHub starts by itself on a
+pull request (`pm-bundle.yml`, `codeql.yml`, and the rest) needs the same answer
+for its own work, so it calls `.github/workflows/detect-changes.yml` and gates
+its jobs on one of the gates below. That workflow runs the same
+`.github/actions/detect-changes` action over the same changed-file list, so there
+is still one classifier and one set of patterns: `workflow_gates()` in
+`scripts/ci/classify_changes.py`.
+
+**Never gate a workflow with a `paths:` filter.** A workflow that does not
+trigger posts no check at all, so a required check stays pending and the pull
+request never merges. A gated job reports `skipped` instead, which branch
+protection treats as satisfied.
+
+| Workflow | Gate | Selected when the diff touches |
+|---|---|---|
+| `codeql.yml` (and `codeql-canaries.yml`) | `codeql_actions` | `.github/workflows/`, `.github/actions/`, or the CodeQL setup |
+| | `codeql_python` | Python CodeQL analyses (not `tests/`, `evals/`, `contributors/`) |
+| | `codeql_javascript` | JS/TS CodeQL analyses, root `package.json` or `pnpm-lock.yaml` |
+| | `codeql_rust` | the bootstrap installer's Rust |
+| `pm-bundle.yml` | `pm_bundle` | `pm/`, the payload build scripts, `uv.lock`, `pyproject.toml` |
+| `sandbox-image.yml` | `sandbox_image` | `docker/sandbox-desktop.Dockerfile`, its smoke script, its workflow |
+| `termux-verify.yml` | `termux` | `scripts/termux/`, `pm/`, the Termux tests, its workflow |
+| `plugin-catalog-ci.yml` | `catalog` | `plugin-catalog/`, the contributor email map |
+
+CodeQL runs **per language**: `codeql.yml`'s `plan` job filters
+`.github/codeql/matrix.json` by the four `codeql_*` gates and hands the surviving
+entries to `analyze` as its matrix. A change to the CodeQL setup selects every
+language, so a setup change is still tested against all five scans. These gates
+fail open like the lanes: an empty diff, a push, a dispatch, or a compare API
+that returned nothing selects every language.
+
+Two workflows deliberately carry no gate. `plugin-catalog-review-relay.yml` is
+the `workflow_run` trigger for the trusted-tier status: skipping it would leave
+that status unposted. `label-rerun.yml` fires on a label, not on a diff.
+
 ### Jobs and when each runs
 
 | Job (check name) | Workflow | Runs when | Skipped when |
