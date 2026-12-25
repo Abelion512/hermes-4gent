@@ -146,12 +146,12 @@ jobs:
       - name: Build the Webapp renderer
         if: env.APP_RUN_ID == ''
         working-directory: apps/desktop
-        run: pnpm run build:webapp
+        run: bun run build:webapp
 
       - uses: ./.github/actions/retry
         with:
           working-directory: apps/desktop
-          command: pnpm exec playwright install --with-deps chromium
+          command: bun x playwright install --with-deps chromium
 
       # Package the Linux app the way users get it (electron-builder --dir; no
       # installer formats, no publish). The packaging preparer acquires its
@@ -160,7 +160,7 @@ jobs:
       - name: Package the desktop app (electron-builder --dir)
         if: env.APP_RUN_ID == ''
         working-directory: apps/desktop
-        run: pnpm run builder --dir --publish never --linux
+        run: bun run builder --dir --publish never --linux
 
       # Shard 1's build is kept a week so a failed or flaky spec can be re-run alone
       # against the exact app a release tested (workflow_dispatch app_run_id above).
@@ -205,7 +205,7 @@ jobs:
         run: |
           set -uo pipefail
           run() { xvfb-run -a --server-args="-screen 0 1280x1024x24" \
-            pnpm exec playwright test -c e2e/core/playwright.config.ts "$@"; }
+            bun x playwright test -c e2e/core/playwright.config.ts "$@"; }
           # shellcheck disable=SC2086  # the list is space-separated spec paths
           run $SPECS && exit 0
           failed=$(node -e 'try { console.log(require("./test-results/core/.last-run.json").failedTests.length) } catch { console.log(-1) }')
@@ -292,12 +292,12 @@ jobs:
       # Webapp renderer and a Chromium Playwright can launch.
       - name: Build the Webapp renderer
         working-directory: apps/desktop
-        run: pnpm run build:webapp
+        run: bun run build:webapp
 
       - uses: ./.github/actions/retry
         with:
           working-directory: apps/desktop
-          command: pnpm exec playwright install --with-deps chromium
+          command: bun x playwright install --with-deps chromium
 
       # Package the Linux app the way users get it (electron-builder --dir; no
       # installer formats, no publish). The packaging preparer acquires its
@@ -305,7 +305,7 @@ jobs:
       # on this output (#121097) and boots the packaged binary to a first chat.
       - name: Package the desktop app (electron-builder --dir)
         working-directory: apps/desktop
-        run: pnpm run builder --dir --publish never --linux
+        run: bun run builder --dir --publish never --linux
 
       - name: Stress-run touched core specs under xvfb (--repeat-each=5)
         working-directory: apps/desktop
@@ -359,7 +359,7 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
           xvfb-run -a --server-args="-screen 0 1280x1024x24" \
-            pnpm exec playwright test -c e2e/core/playwright.config.ts \
+            bun x playwright test -c e2e/core/playwright.config.ts \
               --repeat-each=5 --retries=0 "${filters[@]}"
         env:
           CI: 'true'

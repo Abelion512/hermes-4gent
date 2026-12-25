@@ -153,7 +153,7 @@ jobs:
           git worktree add --detach "$RUNNER_TEMP/base-wt" "$BASE_SHA"
           cd "$RUNNER_TEMP/base-wt"
           # The baseline's own lockfile and workspace links, from the warm store where it can.
-          pnpm install --frozen-lockfile --prefer-offline
+          bun install --frozen-lockfile --prefer-offline
           node scripts/build/electron-runtime.mjs --source .
 
       - name: Seed a minimal offline Hermes config (skips first-run onboarding)

@@ -23,7 +23,7 @@ on:
     paths:
       - 'uv.lock'
       - 'pyproject.toml'
-      - 'pnpm-lock.yaml'
+      - 'bun.lock'
       - 'pm/lock.json'
       - 'pm/uv.lock'
       - 'pm/pyproject.toml'

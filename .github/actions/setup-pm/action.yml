@@ -1,8 +1,8 @@
 name: Set up the locked PM toolchain
-description: Install Python/uv and Node/npm/pnpm from pm/lock.json; cache tools and dependency downloads.
+description: Install Python/uv and Node/npm/bun from pm/lock.json; cache tools and dependency downloads.
 inputs:
   toolchain:
-    description: python (Python and uv), node (Node, npm and pnpm), or all.
+    description: python (Python and uv), node (Node, npm and bun), or all.
     default: python
   packages:
     description: Comma-separated extra PM tools to install beyond the toolchain roots (e.g. ffmpeg). Rides the tools cache like npm/uv.
@@ -43,13 +43,13 @@ inputs:
       pyproject.toml
       uv.lock
   node-package-manager:
-    description: Whose downloads the node cache holds; pnpm (the workspace) or npm (apps/docs/ and the other standalone npm projects).
-    default: pnpm
+    description: Whose downloads the node cache holds; bun (the workspace) or npm (apps/docs/ and the other standalone npm projects).
+    default: bun
   node-cache-dependency-path:
     description: Files that invalidate the node download cache; supports multiline globs.
     default: |
-      pnpm-lock.yaml
-      pnpm-workspace.yaml
+      bun.lock
+      package.json
   prune-python-cache:
     description: Use uv cache prune --ci before automatic saves. Explicit bundle saves preserve downloaded wheels.
     default: 'false'
@@ -75,9 +75,9 @@ outputs:
   npm-version:
     description: Locked npm version.
     value: ${{ steps.prepare.outputs.npm-version }}
-  pnpm-version:
-    description: Locked pnpm version.
-    value: ${{ steps.prepare.outputs.pnpm-version }}
+  bun-version:
+    description: Locked bun version.
+    value: ${{ steps.prepare.outputs.bun-version }}
   just-version:
     description: Locked just version (empty when pm/lock.json pins no just).
     value: ${{ steps.prepare.outputs.just-version }}
@@ -215,14 +215,14 @@ runs:
         printf '%s\n' '::error::No lock matched node-cache-dependency-path.'
         exit 1
 
-    # pnpm's content-addressed store, or npm's download cache for the standalone
+    # bun's install cache, or npm's download cache for the standalone
     # npm projects.
     - name: Cache node dependency downloads
       id: node-cache
       if: inputs.toolchain != 'python' && inputs.cache-node == 'true' && inputs.save-node-cache == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ inputs.node-package-manager == 'npm' && steps.install.outputs.npm-cache-path || steps.install.outputs.pnpm-store-path }}
+        path: ${{ inputs.node-package-manager == 'npm' && steps.install.outputs.npm-cache-path || steps.install.outputs.bun-cache-path }}
         key: node-cache-${{ runner.os }}-${{ steps.prepare.outputs.arch }}-${{ inputs.node-package-manager }}-${{ hashFiles(inputs.node-cache-dependency-path) }}${{ inputs.cache-suffix != '' && format('-{0}', inputs.cache-suffix) || '' }}
         # A lockfile bump misses the exact key, but the previous download set
         # is still mostly valid — both verify every package they reinstall.
@@ -234,7 +234,7 @@ runs:
       if: inputs.toolchain != 'python' && inputs.cache-node == 'true' && inputs.save-node-cache == 'false'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ inputs.node-package-manager == 'npm' && steps.install.outputs.npm-cache-path || steps.install.outputs.pnpm-store-path }}
+        path: ${{ inputs.node-package-manager == 'npm' && steps.install.outputs.npm-cache-path || steps.install.outputs.bun-cache-path }}
         key: node-cache-${{ runner.os }}-${{ steps.prepare.outputs.arch }}-${{ inputs.node-package-manager }}-${{ hashFiles(inputs.node-cache-dependency-path) }}${{ inputs.cache-suffix != '' && format('-{0}', inputs.cache-suffix) || '' }}
         restore-keys: |
           node-cache-${{ runner.os }}-${{ steps.prepare.outputs.arch }}-${{ inputs.node-package-manager }}-

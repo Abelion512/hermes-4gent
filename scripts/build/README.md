@@ -272,9 +272,9 @@ Electron, or sign native files.
 Existing workspace scripts use these recipes:
 
 ```sh
-pnpm --dir ui-tui run build
-pnpm --dir web run build
-pnpm --dir apps/desktop run build
+bun --cwd ui-tui run build
+bun --cwd web run build
+bun --cwd apps/desktop run build
 ```
 
 | Command | Output | Preparation outside the product compiler |

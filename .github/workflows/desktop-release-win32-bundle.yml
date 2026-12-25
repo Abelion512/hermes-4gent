@@ -155,29 +155,29 @@ jobs:
           archive-inputs: true
           cache-python: false
           save-tools-cache: false
-          # pnpm's store comes from build-win32-x64 below; nothing ever saves
+          # bun's cache comes from build-win32-x64 below; nothing ever saves
           # setup-pm's per-job node key for this read-only job.
           cache-node: false
 
       - name: Restore the bundle-assembly caches
         # Exact key only (no prefix restore-keys): a stale or mismatched lockfile entry must
-        # never enter `pnpm install` before signing.
+        # never enter `bun install` before signing.
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ${{ github.workspace }}/.cache/desktop-inputs/packager/builder
-            ${{ github.workspace }}/.cache/desktop-inputs/pnpm/store
-          key: win32-assembly-v1-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+            ${{ github.workspace }}/.cache/desktop-inputs/bun/store
+          key: win32-assembly-v1-${{ runner.arch }}-${{ hashFiles('bun.lock', 'package.json') }}
 
       - name: Install the locked Windows bundle tooling
         uses: ./.github/actions/retry
         env:
           # The store restored above. A step env, because setup-pm's
           # GITHUB_ENV export would override a job-level one.
-          pnpm_config_store_dir: ${{ github.workspace }}/.cache/desktop-inputs/pnpm/store
+          BUN_INSTALL_CACHE_DIR: ${{ github.workspace }}/.cache/desktop-inputs/bun/store
         with:
           # No Electron/native postinstalls: only the builder's SDK downloader.
-          command: pnpm install --frozen-lockfile --filter "{./apps/desktop}..." --ignore-scripts
+          command: bun install --frozen-lockfile --filter "{./apps/desktop}..." --ignore-scripts
 
       # 1.1-2.5 min since the ranged parallel fetch (6ff9f2707a); a slow runner crawling through
       # the 8.9 GB used to hold the job to its 45-minute timeout before anyone could rerun it.

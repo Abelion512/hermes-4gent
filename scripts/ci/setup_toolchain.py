@@ -18,8 +18,8 @@ from pm.paths import lockfile_path
 from pm.registry import walk
 from pm.store import current_target
 
-# npm stays beside pnpm: apps/docs and the sidecars are standalone npm projects.
-_ROOTS = {"python": ["uv"], "node": ["npm", "pnpm"], "all": ["npm", "pnpm", "uv"]}
+# npm stays beside bun: apps/docs and the sidecars are standalone npm projects.
+_ROOTS = {"python": ["uv"], "node": ["npm", "bun"], "all": ["npm", "bun", "uv"]}
 
 
 def parse_package_list(value: str) -> list[str]:
@@ -234,14 +234,13 @@ def install(args) -> None:
             cwd=args.home.resolve(), env=environment, text=True, encoding="utf-8", timeout=60,
         ).strip()
         outputs["npm-cache-path"] = cache
-    if "pnpm" in names:
-        # pnpm hard-links from its store only within one drive and copies across
-        # drives; on Windows its default store is on the profile's drive, not the
-        # checkout's. The runner's temp dir, which holds this home, sits beside
-        # the workspace.
-        store = args.home.resolve() / "cache" / "pnpm" / "store"
-        exported["pnpm_config_store_dir"] = store
-        outputs["pnpm-store-path"] = str(store)
+    if "bun" in names:
+        # bun keeps its install cache and its global bin under BUN_INSTALL; pointing both
+        # at the runner's home keeps cached downloads beside the toolchain the job
+        # already restores, not on the profile's drive.
+        install = args.home.resolve() / "bun"
+        exported["BUN_INSTALL"] = install
+        outputs["bun-cache-path"] = str(install / "install" / "cache")
     file_commands("GITHUB_ENV", exported)
     file_commands("GITHUB_OUTPUT", outputs)
     add_path(path)

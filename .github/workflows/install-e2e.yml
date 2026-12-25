@@ -330,7 +330,7 @@ jobs:
 
   bundle-inputs:
     name: Validate pinned bundle transitions
-    # Runs setup-pm and pnpm from its checkout, so it waits for pick-releases' commit and
+    # Runs setup-pm and bun from its checkout, so it waits for pick-releases' commit and
     # overlay checks.
     needs: pick-releases
     # Only the bundled legs read this plan, so source-only runs skip it; an explicit
@@ -363,7 +363,7 @@ jobs:
           BUNDLE_MACOS_MANIFEST: ${{ inputs.macos-bundle-manifest }}
           BUNDLE_ROUTE: ${{ inputs.route }}
         run: |
-          pnpm install --frozen-lockfile --ignore-scripts
+          bun install --frozen-lockfile --ignore-scripts
           node tests/install/e2e-assets/bundle-plan.mjs
 
   windows-bundled:

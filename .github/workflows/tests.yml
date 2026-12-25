@@ -76,7 +76,6 @@ jobs:
         with:
           # Tests that drive the real scripts/build/node-deps.mjs need pnpm (and
           # with it PM's Node) on PATH.
-          packages: pnpm
           extras: '["all", "anthropic", "bedrock", "mistral", "fal", "modal", "daytona", "vercel", "parallel-web", "keychain"]'
           test-environment: 'true'
           prune-python-cache: true
@@ -259,7 +258,7 @@ jobs:
         # HERMES_E2E_REQUIRE_TUI=1 below turns a missing build into a failure.
         uses: ./.github/actions/retry
         with:
-          command: pnpm install --frozen-lockfile --filter "{./ui-tui}..." --ignore-scripts && pnpm --dir ui-tui run build
+          command: bun install --frozen-lockfile --filter "{./ui-tui}..." --ignore-scripts && bun --cwd ui-tui run build
 
       - name: Install ripgrep (prebuilt binary)
         run: |

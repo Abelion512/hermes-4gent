@@ -102,7 +102,7 @@ jobs:
               echo "::endgroup::"
             done ) &
           xvfb-run -a --server-args="-screen 0 1280x1024x24" \
-            pnpm exec playwright test -c e2e/update/playwright.config.ts ${{ matrix.specs }}
+            bun x playwright test -c e2e/update/playwright.config.ts ${{ matrix.specs }}
         env:
           CI: 'true'
           HERMES_E2E_PYTHON: ${{ steps.pm.outputs.python-path }}

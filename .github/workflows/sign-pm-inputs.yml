@@ -114,16 +114,16 @@ jobs:
         with:
           path: |
             ${{ github.workspace }}/.cache/desktop-inputs/packager/builder
-            ${{ github.workspace }}/.cache/desktop-inputs/pnpm/store
-          key: win32-assembly-v1-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+            ${{ github.workspace }}/.cache/desktop-inputs/bun/store
+          key: win32-assembly-v1-${{ runner.arch }}-${{ hashFiles('bun.lock', 'package.json') }}
 
       - name: Install the locked Windows bundle tooling
         if: steps.env-check.outputs.ready == 'true'
         uses: ./.github/actions/retry
         env:
-          pnpm_config_store_dir: ${{ github.workspace }}/.cache/desktop-inputs/pnpm/store
+          BUN_INSTALL_CACHE_DIR: ${{ github.workspace }}/.cache/desktop-inputs/bun/store
         with:
-          command: pnpm install --frozen-lockfile --filter "{./apps/desktop}..." --ignore-scripts
+          command: bun install --frozen-lockfile --filter "{./apps/desktop}..." --ignore-scripts
 
       - name: Azure login (OIDC)
         if: steps.env-check.outputs.ready == 'true'

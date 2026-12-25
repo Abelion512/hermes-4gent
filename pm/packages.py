@@ -1224,45 +1224,30 @@ class Npm(BinaryPackage):
 
 
 @register
-class Pnpm(BinaryPackage):
-    """pnpm installs the repo's JS workspaces. pnpm 12 is a native executable
-    (@pnpm/exe.<target>); the `pnpm` package of the same version is only the
-    launcher that downloads it, so pm pins both and keeps the launcher's dist/:
-    the bundled node-gyp the executable looks for beside itself to build
-    dependencies that ship a binding.gyp. Without it a host node-gyp on PATH
-    (or none) would build them."""
+class Bun(BinaryPackage):
+    """bun installs the repo's JS workspaces and runs its scripts. It ships as a zip
+    per platform on GitHub releases (oven-sh/bun), with the executable one directory
+    deep, so the pin records the archive and unpack stages the binary alone."""
 
-    name = "pnpm"
+    name = "bun"
     # Lifecycle scripts and node-gyp run on the node pm installs.
     deps = ("node",)
-    binary_rel = {"win32": "pnpm.exe", "posix": "pnpm"}
+    binary_rel = {"win32": "bun.exe", "posix": "bun"}
     flatten = False
-    # pnpm names its Termux build after the OS, not the libc: a bionic-linked executable.
-    exe_platforms = {"linux-arm64-bionic": "android-arm64"}
-    on_demand = {"linux-arm64-bionic": "the Termux .deb ships a prebuilt TUI; `hermes dashboard` fetches pnpm to build the web UI"}
     build_only = True  # only the image's frontend build stages run it; the runtime ships prebuilt UIs
-
-    def fetch_urls(self, version: str, target: str) -> list[str]:
-        exe = self.exe_platforms.get(target, target)
-        return [f"https://registry.npmjs.org/@pnpm/exe.{exe}/-/exe.{exe}-{version}.tgz",
-                f"https://registry.npmjs.org/pnpm/-/pnpm-{version}.tgz"]
 
     def unpack(self, archive: Path, staged: Path, target: str) -> None:
         from pm.store import extract
 
         extract(archive, staged)
-        package = staged / "package"
-        dist = package / "dist"
-        if dist.is_dir():
-            retry_held(lambda: dist.rename(staged / "dist"))
-        else:
-            for item in package.iterdir():
-                retry_held(lambda: item.rename(staged / item.name))
-        retry_held(lambda: remove_tree(package))
-
-    def latest_versions(self, target: str, locked=None) -> list[str]:
-        latest = npm_dist_tags("pnpm").get("latest")
-        return [latest] if latest else []
+        binary = next(staged.glob("bun-*/bun*"), None)
+        if binary is None:
+            raise RuntimeError(f"{archive.name}: no bun executable inside")
+        platform = "win32" if os.name == "nt" else "posix"
+        retry_held(lambda: binary.rename(staged / self.binary_rel[platform]))
+        for leftover in staged.glob("bun-*"):
+            if leftover.is_dir():
+                retry_held(lambda: remove_tree(leftover))
 
 
 # The pinned git artifact is a self-extracting 7z: only hosts where PE images

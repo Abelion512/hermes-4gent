@@ -63,11 +63,11 @@ jobs:
             libgtk-3-0 libnotify4 libnss3 libxss1 libxtst6 \
             xdg-utils libatspi2.0-0 libdrm2 libgbm1 libasound2t64
 
-      # setup-pm caches pnpm's store, not the installed workspace tree.
+      # setup-pm caches bun's cache, not the installed workspace tree.
       # The job then links the full workspace node_modules
       # again and runs the native postinstalls again. Electron's binary is
       # prepared explicitly below. This caches the installed tree itself, keyed on the
-      # lockfile, and skips ``pnpm install`` on an exact hit. There are no
+      # lockfile, and skips ``bun install`` on an exact hit. There are no
       # restore-keys: a partial hit leaves a stale tree, so anything other
       # than an exact lockfile match reinstalls from the start.
       #
@@ -75,7 +75,7 @@ jobs:
       # artifacts and the explicitly prepared Electron dist, both inside the cached tree.
       #
       # The ~/.cache/electron download cache stays out of the key on purpose.
-      # ``pnpm install`` is skipped on a hit, so nothing reads that cache. It only
+      # ``bun install`` is skipped on a hit, so nothing reads that cache. It only
       # makes the archive larger.
       #
       # Restore here, save right after the install below: a pull request only
@@ -93,7 +93,7 @@ jobs:
             ui-tui/packages/*/node_modules
             tests-js/node_modules
             web/node_modules
-          key: node-modules-scripts-${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-pnpm${{ steps.node.outputs.pnpm-version }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+          key: node-modules-scripts-${{ runner.os }}-${{ runner.arch }}-node${{ steps.node.outputs.node-version }}-bun${{ steps.node.outputs.bun-version }}-${{ hashFiles('bun.lock', 'package.json') }}
 
       # Vitest records each file's duration and result under
       # node_modules/.vite/vitest and orders the next run from it, longest first.
@@ -105,7 +105,7 @@ jobs:
         run: rm -rf node_modules/.vite/vitest apps/*/node_modules/.vite/vitest ui-tui/node_modules/.vite/vitest ui-tui/packages/*/node_modules/.vite/vitest tests-js/node_modules/.vite/vitest web/node_modules/.vite/vitest
 
       # No --trust-lockfile: this install is the gate that checks every locked
-      # version against pnpm-workspace.yaml's release-age policy.
+      # version against package.json's release-age policy.
       - uses: ./.github/actions/retry
         if: steps.node-modules-cache.outputs.cache-hit != 'true'
         with:
@@ -117,13 +117,13 @@ jobs:
       # touching node_modules.
       - name: Check the lockfile against the manifests and policy
         if: steps.node-modules-cache.outputs.cache-hit == 'true'
-        run: pnpm install --frozen-lockfile --lockfile-only
+        run: bun install --frozen-lockfile --lockfile-only
 
-      # tests-js/pnpm-workspace-policy.test.mjs reads pnpm-workspace.yaml after the install above; an
+      # tests-js/bun-workspace-policy.test.mjs reads package.json after the install above; an
       # install that rewrites it (an exclude prune, say) would hide what was committed, and the
       # clean-checkout step at the end only warns.
-      - name: Check the install kept pnpm-workspace.yaml as committed
-        run: git diff --exit-code -- pnpm-workspace.yaml
+      - name: Check the install kept package.json as committed
+        run: git diff --exit-code -- package.json
 
       - name: Prepare locked Electron runtime before parallel checks
         run: just electron-runtime
@@ -179,12 +179,12 @@ jobs:
           path: &tsbuildinfo |
             node_modules/.cache/hermes-tsbuildinfo
             web/node_modules/.tmp
-          key: tsbuildinfo-${{ runner.os }}-${{ runner.arch }}-shard${{ matrix.shard }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          key: tsbuildinfo-${{ runner.os }}-${{ runner.arch }}-shard${{ matrix.shard }}-${{ hashFiles('bun.lock') }}-${{ github.sha }}
           restore-keys: |
-            tsbuildinfo-${{ runner.os }}-${{ runner.arch }}-shard${{ matrix.shard }}-${{ hashFiles('pnpm-lock.yaml') }}-
+            tsbuildinfo-${{ runner.os }}-${{ runner.arch }}-shard${{ matrix.shard }}-${{ hashFiles('bun.lock') }}-
 
       # Every check runs at the same time. The step fails only after all of
-      # them finish. There are two reasons this is not ``pnpm -r run check``.
+      # them finish. There are two reasons this is not ``bun run --filter '*' check``.
       #
       #   * ``-r`` stops at the first workspace that fails. A
       #     run then reports one failure, where the matrix this replaced
