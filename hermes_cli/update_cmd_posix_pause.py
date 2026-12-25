@@ -412,6 +412,11 @@ def _stop_unit(unit: dict) -> None:
     cmd = _manage_cmd(unit["scope"])
     if cmd is None:
         raise PauseRefused(f"no privilege to stop system unit {unit['unit']}")
+    # Arm the recovery BEFORE the stop (#393): if this process dies between here and its restart
+    # phase, systemd starts the gateway again instead of leaving the host down. Best effort - a
+    # host without a user session keeps the old behaviour rather than failing the pause.
+    from hermes_cli import update_recovery_watchdog
+    update_recovery_watchdog.arm(unit)
     result = run_unit_job(cmd, _scope_cmd(unit), "stop", unit["unit"], timeout=_STOP_TIMEOUT_S)
     if result.returncode == UNIT_JOB_STILL_RUNNING and not _alive(unit["pid"], unit.get("ct")) \
             and _unit_main_pid(_scope_cmd(unit), unit["unit"]) <= 0:
