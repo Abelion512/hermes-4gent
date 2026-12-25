@@ -58,7 +58,7 @@ jobs:
     # (scripts/ci/windows_journeys.py). A new test_*.py or fixture gets its own job without
     # editing this file.
     name: Plan Windows install + update journeys
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
