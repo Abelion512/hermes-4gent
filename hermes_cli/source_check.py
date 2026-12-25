@@ -24,6 +24,10 @@ logger = logging.getLogger(__name__)
 UPDATE_AVAILABLE_NO_COUNT = -1
 _UPDATE_CHECK_CACHE_SECONDS = 24 * 3600
 _UPDATE_CHECK_FAILURE_CACHE_SECONDS = 3600
+# A cached branch answer is re-checked against the branch tip this often. The cache identity
+# holds only local facts (HEAD, origin, branch), so a merge on GitHub -- which moves main
+# without touching this checkout -- leaves a day-old answer looking fresh to the Desktop badge.
+_UPDATE_CHECK_REVALIDATE_SECONDS = 300
 _RUNTIME_LOOKUP_SECONDS = 8.0
 
 
@@ -324,11 +328,42 @@ def _cached_status(cache_file: Path, identity: dict, now: float) -> Optional[dic
     return status if isinstance(ts, (float, int)) and 0 <= now - ts < ttl else None
 
 
+def _revalidate_branch_cache(cache_file: Path, cached: dict, co: _Checkout, branch: Optional[str],
+                             now: float) -> Optional[dict]:
+    """*cached*, or None when the branch it was computed against has since moved.
+
+    The cached identity is local (HEAD, origin, branch), so merging a pull request on GitHub
+    changes nothing it can see: the badge kept reporting the previous count until the 24-hour
+    TTL ran out. Ask the branch tip again, at most once per revalidation window, and recompute
+    only when it differs from the tip the cached answer names. A tip that cannot be read keeps
+    the cache -- an unreachable GitHub is never a reason to lose a status the caller can show.
+    """
+    if not branch or cached.get("channel") or cached.get("error") or not _is_full_sha(cached.get("targetSha")):
+        return cached
+    wrapper = _read_json(cache_file)
+    if not isinstance(wrapper, dict):
+        return cached
+    stamp = wrapper.get("revalidatedAt")
+    if isinstance(stamp, (int, float)) and 0 <= now - stamp < _UPDATE_CHECK_REVALIDATE_SECONDS:
+        return cached
+    tip, _missing, _failure = _branch_tip(co.repository, branch, co.root, co.git, _branch_remote(co, branch))
+    _stamp_revalidated(cache_file, wrapper, now)
+    return cached if tip is None or tip == cached.get("targetSha") else None
+
+
+def _stamp_revalidated(cache_file: Path, wrapper: dict, now: float) -> None:
+    try:
+        from utils import atomic_json_write
+        atomic_json_write(cache_file, {**wrapper, "revalidatedAt": now})
+    except OSError as exc:
+        logger.debug("Could not stamp the source check cache: %s", exc)
+
+
 def _write_cache(cache_file: Path, identity: dict, now: float, result: dict) -> None:
     try:
         from utils import atomic_json_write
         cache_file.parent.mkdir(parents=True, exist_ok=True)
-        atomic_json_write(cache_file, {"identity": identity, "ts": now, "status": result})
+        atomic_json_write(cache_file, {"identity": identity, "ts": now, "revalidatedAt": now, "status": result})
     except OSError as exc:
         logger.debug("Could not cache source check: %s", exc)
 
@@ -678,6 +713,8 @@ def check_for_updates(*, install_root: Path | None = None, home: Path | None = N
     cache_file = Path(cache_path) if cache_path is not None else home / "source-checks" / f"{install_id(root)}.json"
     now = time.time()
     cached = None if force else _cached_status(cache_file, identity, now)
+    if cached is not None:
+        cached = _revalidate_branch_cache(cache_file, cached, co, selected_branch, now)
     if cached is not None:
         cached = {**cached, "dirty": co.dirty, "currentBranch": co.current_branch}
         if cached.get("channel"):
