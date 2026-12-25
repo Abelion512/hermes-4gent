@@ -784,51 +784,46 @@ def _refresh_uv_lock() -> int:
     return 0 if _sync_venv_step() else 1
 
 
-def _refresh_pnpm_lock() -> int:
-    from pm import pnpm_release_age
+def _refresh_bun_lock() -> int:
+    from pm import bun_release_age
     from pm.install import env_for, installed_package
-    from pm.packages import pnpm_env
 
-    pnpm = installed_package("pnpm")
-    if pnpm is None or pnpm.binary is None:
-        print("✗ pnpm: not installed; run `hermes pm install`")
+    bun = installed_package("bun")
+    if bun is None or bun.binary is None:
+        print("✗ bun: not installed; run `hermes pm install`")
         return 1
-    # Every workspace and the root, within the declared ranges: --no-save keeps the manifests'
-    # specifiers as written, and the release-age policy applies to every new pick.
-    command = [str(pnpm.binary), "update", "--recursive", "--lockfile-only", "--no-save"]
-    env = pnpm_env(env_for("pnpm"))
-    code, tail = _run_live(command, cwd=str(repo_root()), env=env)
-    if code != 0:
-        print(f"✗ pnpm update failed:\n{tail}")
-        # --no-save turns "only too-young versions match" into an error that names no package.
-        if pnpm_release_age.is_release_age_failure(tail):
-            picks = pnpm_release_age.immature_picks(str(pnpm.binary), repo_root(), env)
-            print(pnpm_release_age.exclude_hint(picks))
-        return 1
-    # pnpm's minimumReleaseAgeExcludePrune would fire on every install, user builds included, and
-    # rewrite the tracked pnpm-workspace.yaml there; the excludes the new lock no longer holds leave
-    # here instead, in the same commit as the lock change.
     root = repo_root()
-    dropped = pnpm_release_age.prune_excludes(root / "pnpm-workspace.yaml", root / "pnpm-lock.yaml")
-    if dropped:
-        print(f"  dropped from minimumReleaseAgeExclude (no longer locked): {', '.join(dropped)}")
-    print("✓ pnpm-lock.yaml refreshed")
+    lock = root / "bun.lock"
+    before = lock.read_text(encoding="utf-8")
+    # Within the manifests' declared ranges, every workspace at once. bun has no
+    # minimumReleaseAge, so the picks the refresh adds are checked here, and a too-young one
+    # leaves the previous lock in place instead of being written and reported after.
+    code, tail = _run_live([str(bun.binary), "update"], cwd=str(root), env=env_for("bun"))
+    if code != 0:
+        print(f"✗ bun update failed:\n{tail}")
+        return 1
+    young = bun_release_age.immature(bun_release_age.picks(before, lock.read_text(encoding="utf-8")))
+    if young:
+        lock.write_text(before, encoding="utf-8")
+        print(bun_release_age.exclude_hint(young))
+        return 1
+    print("✓ bun.lock refreshed")
     return 0
 
 
 def cmd_update(args) -> int:
-    """`hermes pm update [names...] [--check] [--target T] [--skip-target T] [--uv] [--pnpm] [--termux]`.
+    """`hermes pm update [names...] [--check] [--target T] [--skip-target T] [--uv] [--bun] [--termux]`.
 
     Resolve each package's latest via its own latest_versions() hook,
     intersect across targets, and (real mode) re-pin the lockfile + install
     the changed ones. --check is dry-run: hits upstream indexes, writes
-    nothing. --uv / --pnpm also refresh uv.lock (+sync venv) / pnpm-lock.yaml.
+    nothing. --uv / --bun also refresh uv.lock (+sync venv) / bun.lock.
     --termux is its own repair pass: it repins only the pool archives the
     rolling termux-main pool has retired under our pins.
     """
     if args.termux:
         ignored = [name for name, given in (("names", args.names), ("--target", args.target),
-                                            ("--uv", args.uv), ("--pnpm", args.pnpm)) if given]
+                                            ("--uv", args.uv), ("--bun", args.bun)) if given]
         if ignored:
             print(f"::warning::--termux repairs the termux pool pins only; ignoring {', '.join(ignored)}")
         return _termux_pass(check=args.check)
@@ -852,16 +847,16 @@ def cmd_update(args) -> int:
     if args.check:
         if args.uv:
             print("uv deps: would run `uv lock --upgrade` + venv sync")
-        if args.pnpm:
-            print("pnpm deps: would run `pnpm update --recursive --lockfile-only --no-save`")
+        if args.bun:
+            print("bun deps: would run `bun update` and hold back picks younger than 14 days")
         return 1 if changed else 0
 
     if _apply_pins(changed, lockfile):
         return 1
     if args.uv and _refresh_uv_lock():
         return 1
-    if args.pnpm:
-        return _refresh_pnpm_lock()
+    if args.bun:
+        return _refresh_bun_lock()
     return 0
 
 
@@ -1132,7 +1127,7 @@ def main(argv=None) -> int:
                    help="leave TARGET's pins as they are, e.g. linux-arm64-bionic while the termux "
                         "pool lags upstream (repeatable)")
     p.add_argument("--uv", action="store_true", help="also refresh uv.lock + venv (uv update + sync)")
-    p.add_argument("--pnpm", action="store_true", help="also refresh pnpm-lock.yaml (pnpm update)")
+    p.add_argument("--bun", action="store_true", help="also refresh bun.lock (bun update)")
     p.add_argument("--termux", action="store_true",
                    help="repin the termux pool archives the pool has retired (the runtime-lib "
                         "table + the bionic lock rows); --check reports without writing")

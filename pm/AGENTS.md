@@ -32,6 +32,7 @@ may move a transitive core package within core's declared ranges
 (`tests/pm/test_workspace_build_inputs.py::test_plugin_can_move_compatible_transitive_but_not_exact_requirement`).
 Plugin `python_dependencies` follow the plugin's own policy. Teknium's rulings: "plugins dont have to abide by our 14 day rule … Only hermes'
 dependencies themselves have to"; dates are checked by us, not users; pinned deps need >3 days.
-JS: `minimumReleaseAge` (14 days) in `pnpm-workspace.yaml`; an exemption is one exact
-`- name@1.2.3  # why` line in `minimumReleaseAgeExclude`, which `hermes pm update --pnpm` names
-and later drops (`apps/docs/content/en/reference/package-management.md` § Release age and package mirrors).
+JS: `pm/bun_release_age.py` (14 days), applied by `hermes pm update --bun` to every version the
+refresh adds or moves, restoring `bun.lock` when one is too young; an exemption is one exact
+`name@version` entry in that module's `EXCLUDE` with its reason
+(`apps/docs/content/en/reference/package-management.md` § Release age and package mirrors).

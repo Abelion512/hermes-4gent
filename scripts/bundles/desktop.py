@@ -60,9 +60,9 @@ def release_version(_repo: Path, tag: str) -> str:
     return version
 
 
-def pnpm_command(node: str) -> list[str]:
-    # Dependency preparation and packaging must resolve the same pnpm identity.
-    return [node, str(ROOT / "scripts/build/node-deps.mjs"), "--pnpm"]
+def bun_command(node: str) -> list[str]:
+    # Dependency preparation and packaging must resolve the same bun identity.
+    return [node, str(ROOT / "scripts/build/node-deps.mjs"), "--bun"]
 
 
 def build(repo: Path, tag: str | None, variant: str, builder_args: list[str],
