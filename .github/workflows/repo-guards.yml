@@ -397,6 +397,15 @@ jobs:
           cache-python: true
           prune-python-cache: true
 
+      # A job that keeps a Blacksmith Linux runner label never gets a runner on this fork, so it
+      # waits in `queued` and the check set never finishes — exactly what happened to the pull
+      # request checks before the runner-label migration. The script decides the scope (pull_request
+      # and push-to-main workflows plus everything they call) and exempts the Windows, macOS and
+      # -arm labels that are still Blacksmith on purpose.
+      - name: Reject Blacksmith Linux runners in pull_request and main workflows
+        if: ${{ !cancelled() && steps.setup-pm.outcome == 'success' }}
+        run: python3 scripts/ci/check_workflow_runners.py
+
       - name: Check public Python SDK imports and new bundled plugins
         if: ${{ !cancelled() && steps.setup-pm.outcome == 'success' && inputs.event_name == 'pull_request' && inputs.python }}
         run: python3 -m scripts.check_plugin_sdk_usage --base HEAD^1
