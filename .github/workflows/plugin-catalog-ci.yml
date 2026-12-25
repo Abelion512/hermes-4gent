@@ -18,6 +18,11 @@ on:
 permissions:
   contents: read
 
+# One run per pull request: a newer commit cancels the run the previous commit started.
+concurrency:
+  group: plugin-catalog-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   structural:
     runs-on: ubuntu-24.04

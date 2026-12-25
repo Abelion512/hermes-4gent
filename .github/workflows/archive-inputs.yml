@@ -20,6 +20,11 @@ on:
 permissions:
   contents: read
 
+# One run per ref: a newer push supersedes the archive job still waiting on the queue.
+concurrency:
+  group: archive-inputs-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   archive-inputs:
     name: Preserve every pinned HTTP input
