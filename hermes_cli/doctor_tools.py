@@ -1,4 +1,4 @@
-"""External-tool checks for hermes doctor: terminal backends, git/rg, Node + Chromium, pnpm/npm audit, tool availability.
+"""External-tool checks for hermes doctor: terminal backends, git/rg, Node + Chromium, bun/npm audit, tool availability.
 Split out of ``hermes_cli/doctor.py``, which re-exports every name so ``hermes_cli.doctor.<name>`` keeps resolving (and monkeypatching)."""
 
 from __future__ import annotations
@@ -411,34 +411,59 @@ def _plural(n: int) -> str:
     return "vulnerability" if n == 1 else "vulnerabilities"
 
 
-def _audit_one(tool: str, cwd, label: str, audit_extra: list[str], manual_issues: list[str]) -> None:
-    """Run one `pnpm audit --json` / `npm audit --json` and report; any failure is silently skipped.
+def _audit_counts(payload) -> dict[str, int]:
+    """Severity counts from either audit shape: npm/pnpm's ``metadata.vulnerabilities``, or
+    bun's package -> advisories map (each advisory carrying its own ``severity``)."""
+    if isinstance(payload, dict):
+        meta = payload.get("metadata")
+        if isinstance(meta, dict) and isinstance(meta.get("vulnerabilities"), dict):
+            return {name: int(count) for name, count in meta["vulnerabilities"].items()
+                    if isinstance(count, int)}
+    counts = {"critical": 0, "high": 0, "moderate": 0}
+
+    def walk(node) -> None:
+        if isinstance(node, dict):
+            severity = node.get("severity")
+            if isinstance(severity, str) and severity.lower() in counts:
+                counts[severity.lower()] += 1
+                return
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(payload)
+    return counts
+
+
+def _audit_one(tool: str, cwd, label: str, workspace_scoped: bool, manual_issues: list[str]) -> None:
+    """Run one `bun audit --json` / `npm audit --json` and report; any failure is silently skipped.
 
     Every row here audits a tree whose versions come from a COMMITTED lockfile
     (the frozen install every `hermes update` runs reifies exactly that state),
-    so a local `audit --fix` never persists — the next update's deterministic
+    so a local `audit fix` never persists — the next update's deterministic
     install restores the pinned (vulnerable) versions and the finding reappears.
     The durable remedy in every case is a lockfile bump on main (update
-    `pnpm-lock.yaml` / `package-lock.json` and ship it); the doctor therefore
-    never prescribes a local mutating fix command. See #116774.
+    `bun.lock` / `package-lock.json` and ship it); the doctor therefore never
+    prescribes a local mutating fix command. See #116774.
     """
     import json
     from hermes_constants import with_hermes_node_path
-    from pm.packages import pnpm_env
+    from pm.packages import bun_env
     env = with_hermes_node_path()
-    if audit_extra:  # pnpm rows: its state and metadata cache stay Hermes-owned, not in the user's XDG dirs
-        env = pnpm_env(env)
+    if workspace_scoped:  # bun rows: its install cache stays Hermes-owned, not in ~/.bun
+        env = bun_env(env)
     try:
         # Resolved absolute path so Windows can execute npm.cmd (CreateProcessW can't run bare .cmd names).
-        audit_result = subprocess.run([tool, "audit", "--json", *audit_extra], cwd=str(cwd),
+        audit_result = subprocess.run([tool, "audit", "--json"], cwd=str(cwd),
                                       capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30,
                                       env=env, check=False)
         # A failed audit (no lockfile, registry without the audit endpoint) prints its error to stderr
         # or as JSON without counts: never report that as "no known vulnerabilities".
-        counts = json.loads(audit_result.stdout)["metadata"]["vulnerabilities"]
+        counts = _audit_counts(json.loads(audit_result.stdout))
         critical, high, moderate = (counts.get(k, 0) for k in ("critical", "high", "moderate"))
         total = critical + high + moderate
-        workspace_scoped = bool(audit_extra) and audit_extra[-1] != "."
         if total == 0:
             check_ok(f"{label} deps", "(no known vulnerabilities)")
         elif critical > 0 or high > 0:
@@ -448,7 +473,7 @@ def _audit_one(tool: str, cwd, label: str, audit_extra: list[str], manual_issues
             if workspace_scoped:
                 check_info("  ^ workspace audit includes runtime and build dependencies")
             else:
-                lockfile = "pnpm-lock.yaml" if audit_extra else "package-lock.json"
+                lockfile = "bun.lock" if _is_bun_tree(cwd) else "package-lock.json"
                 check_info(f"  ^ runtime dependency tree; report/pin the fix in {lockfile} — see #116774")
             manual_issues.append(
                 f"{label} has {total} npm {_plural(total)}; wait for an upstream lockfile fix, then update "
@@ -460,36 +485,44 @@ def _audit_one(tool: str, cwd, label: str, audit_extra: list[str], manual_issues
         pass
 
 
+def _is_bun_tree(tree) -> bool:
+    """Whether that tree's committed lockfile is bun.lock (the repo) rather than npm's."""
+    from pathlib import Path
+
+    return (Path(tree) / "bun.lock").is_file()
+
+
 @doctor_check()
 def _check_npm_audit(should_fix: bool, f: Finding) -> None:
-    """pnpm audit per installed workspace (root, web, ui-tui); npm audit for the WhatsApp bridge.
+    """bun audit per installed workspace (root, web, ui-tui); npm audit for the WhatsApp bridge.
 
-    The workspaces are audited one --filter each, so the desktop app's tree (Electron, node-pty, ...) is
-    never part of a routine check (#38772). The WhatsApp bridge may live under a writable HERMES_HOME
-    mirror rather than the (possibly read-only) Docker install tree, hence the shared resolver.
+    Each workspace is audited from its own directory, so the desktop app's tree (Electron,
+    node-pty, ...) is never part of a routine check (#38772). The WhatsApp bridge may live under a
+    writable HERMES_HOME mirror rather than the (possibly read-only) Docker install tree, hence the
+    shared resolver.
     """
     from hermes_cli.doctor import PROJECT_ROOT
     staged = _pm_tool_path("npm")
     npm_bin = str(staged) if staged else (_safe_which("npm") if _is_termux() else None)
-    # Termux has no pnpm: nothing installs the JS workspaces on device.
-    pnpm_bin = _pm_tool_path("pnpm")
+    # Termux has no bun: nothing installs the JS workspaces on device.
+    bun_bin = _pm_tool_path("bun")
     try:
         # Read-only lookup: doctor must not write-probe a sealed bundle or mirror scripts into HERMES_HOME.
         from gateway.platforms.whatsapp_common import locate_whatsapp_bridge_dir
         whatsapp_bridge_dir = locate_whatsapp_bridge_dir(project_root=PROJECT_ROOT)
     except Exception:
         whatsapp_bridge_dir = PROJECT_ROOT / "scripts" / "whatsapp-bridge"
-    for tool, tree, label, audit_extra in (
+    for tool, tree, label, workspace_scoped in (
         # The root package.json itself (js-yaml, semver, eslint tooling). See #122223.
-        (pnpm_bin, PROJECT_ROOT, "Root npm package", ["--filter", "."]),
-        # `{./X}...`: the workspace and the sibling workspaces it depends on (apps/shared, hermes-ink).
-        (pnpm_bin, PROJECT_ROOT / "web", "web workspace", ["--filter", "{./web}..."]),
-        (pnpm_bin, PROJECT_ROOT / "ui-tui", "ui-tui workspace", ["--filter", "{./ui-tui}..."]),
-        (npm_bin, whatsapp_bridge_dir, "WhatsApp bridge", []),
+        (bun_bin, PROJECT_ROOT, "Root npm package", False),
+        # Each workspace audits its own installed tree; bun links them all from the one lock.
+        (bun_bin, PROJECT_ROOT / "web", "web workspace", True),
+        (bun_bin, PROJECT_ROOT / "ui-tui", "ui-tui workspace", True),
+        (npm_bin, whatsapp_bridge_dir, "WhatsApp bridge", False),
     ):
-        # Only installed trees: pnpm links each installed workspace's own node_modules.
+        # Only installed trees: bun links each installed workspace's own node_modules.
         if tool and (tree / "node_modules").exists():
-            _audit_one(str(tool), PROJECT_ROOT if audit_extra else tree, label, audit_extra, f.manual_issues)
+            _audit_one(str(tool), tree, label, workspace_scoped, f.manual_issues)
     if _is_termux():
         check_info("Termux compatibility fallbacks:")
         for note in _TERMUX_INSTALL_ALL_FALLBACK_NOTES:

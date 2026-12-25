@@ -40,7 +40,8 @@ export function prepareWebappWorkspace({
   mirrorWebappInputs(source, workspace)
   prepare({
     source: workspace, workspaces: ['apps/desktop'], reuse: true, install,
-    env: { ...process.env, pnpm_config_ignore_scripts: 'true' },
+    // The staged copy is installed, never run from: no lifecycle script of its own.
+    ignoreScripts: true,
     // The browser bundle never runs Electron, so its binary is not downloaded.
     electron: false,
   })

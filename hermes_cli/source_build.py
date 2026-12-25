@@ -30,7 +30,7 @@ def source_product_current(project_root: Path, product: str, out: Path) -> bool:
 def source_build_env(base_env: dict | None = None, *, explicit: bool = False, verify: bool = True) -> dict[str, str]:
     from pm import ensure
     from pm.environments import project_python, running_from_selected_environment
-    from pm.packages import pnpm_env
+    from pm.packages import bun_env
     from pm.index_config import hermes_npmrc, user_npmrc
     from pm.paths import repo_root
 
@@ -66,7 +66,7 @@ def source_build_env(base_env: dict | None = None, *, explicit: bool = False, ve
         name = f"npm_config_{key.replace('-', '_').lower()}"
         if name.upper() not in inherited:  # an explicit setting wins, in any case
             env[name] = value
-    return ensure("pnpm", base_env=pnpm_env(env), explicit=explicit, verify=verify).env
+    return ensure("bun", base_env=bun_env(env), explicit=explicit, verify=verify).env
 
 
 _NPMRC_SETTING = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
@@ -87,7 +87,7 @@ def _npmrc_script_settings(npmrc: Path, env: dict) -> list[tuple[str, str]]:
 
 
 def run_in_custody(project_root: Path, command: list, label: str, **kwargs):
-    """``pm.progress.run_contained`` for a build command that writes the checkout (node, pnpm):
+    """``pm.progress.run_contained`` for a build command that writes the checkout (node, bun):
     it and everything it starts stay in the update's custody (POSIX: the checkout lock fd, the
     caller's process group, and every descendant killed when it exits; Windows: the owner's
     kill-on-close job), so the checkout is never handed to a contender while one of them still
@@ -128,35 +128,10 @@ def prepare_launch_dependencies(project_root: Path, *, env: dict) -> None:
     desktop_dir = project_root / "apps/desktop"
     desktop = _desktop_dist_exists(desktop_dir) or _desktop_packaged_executable(desktop_dir) is not None
     workspaces = ("ui-tui", "web") + (("apps/desktop",) if desktop else ())
-    # Someone is waiting for this launch, which falls back to the previous build when it fails:
-    # offline, pnpm's default retries spend ~70 s before failing, one retry ~10 s.
-    if not _fetch_retries_configured(project_root, env):
-        env = {**env, "pnpm_config_fetch_retries": "1"}
+    # bun has no user-facing download retry count (`bun install --help` offers none, and it
+    # reads no pnpm_config_* or fetch-retries setting), so a launch cannot shorten its retries
+    # the way pnpm's could; the offline wait is bun's own default.
     prepare_source_dependencies(project_root, workspaces, env=env)
-
-
-def _fetch_retries_configured(project_root: Path, env: dict) -> bool:
-    """Whether the user chose a download retry count where pnpm 12 reads one:
-    ``pnpm_config_fetch_retries``, pnpm's global config.yaml or pnpm-workspace.yaml. pnpm 12 reads
-    no ``fetch-retries`` from an npmrc nor ``npm_config_fetch_retries``, so neither counts. A pnpm
-    that cannot answer counts as configured: the default stays."""
-    if any(key.lower() == "pnpm_config_fetch_retries" for key in env):
-        return True
-    from hermes_platform.resolver import LookupContext, locate_command
-
-    # The PATH of the env PM's ensure("pnpm") composed, never this process's.
-    found = locate_command("pnpm", LookupContext(path=env["PATH"])).command
-    if not found:
-        return True
-    pnpm = found[0]
-    try:
-        answer = subprocess.run(
-            [pnpm, "config", "get", "fetchRetries", "--json"], cwd=project_root, env=env,
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30, check=True,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return True
-    return answer.stdout.strip() != "null"
 
 
 def build_source_tui(project_root: Path, *, env: dict) -> None:
@@ -243,7 +218,7 @@ def build_update_products(project_root: Path, *, desktop: bool, after_dependenci
         publish_stage("Updating Node dependencies")
 
         def node_dependencies(selected: tuple[str, ...]) -> None:
-            # Acquiring pnpm is part of this step: its failure must be reported like the install's.
+            # Acquiring bun is part of this step: its failure must be reported like the install's.
             # A recorded install is trusted as at startup (re-hashing the toolchain costs seconds per
             # tail); a missing one is still installed explicitly.
             env.update(source_build_env(explicit=True, verify=False))
@@ -363,7 +338,7 @@ def _build_desktop_product(project_root: Path, env: dict, publish_stage) -> None
         try:
             build_prepared_desktop(
                 desktop_dir, source_mode=False,
-                pnpm=shutil.which("pnpm", path=env["PATH"]), env=env, icons=project_root,
+                bun=shutil.which("bun", path=env["PATH"]), env=env, icons=project_root,
             )
         finally:
             build_lock.release()

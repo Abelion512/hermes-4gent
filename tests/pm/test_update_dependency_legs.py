@@ -106,7 +106,7 @@ def test_uv_refresh_uses_real_installed_tool_and_only_the_owned_project(tmp_path
     syncs = []
     ensure = importlib.import_module('pm.install')
     monkeypatch.setattr(ensure, 'sync_venv', lambda **kw: syncs.append(kw))
-    args = Namespace(names=['manual-fixture'], target=None, skip_target=[], check=True, uv=True, pnpm=False, termux=False)
+    args = Namespace(names=['manual-fixture'], target=None, skip_target=[], check=True, uv=True, bun=False, termux=False)
     assert cli.cmd_update(args) == 0
     assert not (repo / 'uv.lock').exists()
     assert not syncs
@@ -193,7 +193,7 @@ def test_pnpm_refresh_uses_its_installed_entry_and_owned_project(monkeypatch, ca
         monkeypatch.setenv('pnpm_config_store_dir', str(root / 'ambient-store'))
         before = dict(os.environ)
         before_lock = lock.path.read_bytes()
-        args = Namespace(names=['manual-fixture'], target=None, skip_target=[], check=True, uv=False, pnpm=True, termux=False)
+        args = Namespace(names=['manual-fixture'], target=None, skip_target=[], check=True, uv=False, bun=True, termux=False)
         assert cli.cmd_update(args) == 0
         assert not (repo / 'pnpm-lock.yaml').exists()
         args.check = False
@@ -275,7 +275,7 @@ def test_pnpm_refresh_prunes_unlocked_excludes_and_names_too_young_picks(monkeyp
             'minimumReleaseAge: 20160\nminimumReleaseAgeExclude:\n'
             '  - gone-fixture@2.0.0  # reason for gone\n'
             '  - aging-fixture@1.0.0  # reason for aging\n', encoding='utf-8')
-        args = Namespace(names=['manual-fixture'], target=None, skip_target=[], check=False, uv=False, pnpm=True, termux=False)
+        args = Namespace(names=['manual-fixture'], target=None, skip_target=[], check=False, uv=False, bun=True, termux=False)
         assert cli.cmd_update(args) == 0, capsys.readouterr().out
         assert 'aging-fixture@1.0.0' in (repo / 'pnpm-lock.yaml').read_text(encoding='utf-8')
         # The unlocked entry leaves with its own reason; the locked one keeps its.

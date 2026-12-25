@@ -19,7 +19,7 @@ from hermes_cli.process_identity import is_desktop_owned_backend as _is_desktop_
 from hermes_cli._startup_fast import project_root_str
 from hermes_cli.web_server_boundary import DashboardAuthRefusal
 
-_PRE_BUILD_HINT = "  Pre-build first:  pnpm install --frozen-lockfile --filter web... && pnpm --dir web run build"
+_PRE_BUILD_HINT = "  Pre-build first:  bun install --frozen-lockfile && bun --cwd web run build"
 
 
 def _find_stale_dashboard_pids(*, exclude_pids: set[int] | None = None,

@@ -184,7 +184,7 @@ function moveTree(from, to) {
 
 // What this run installs and the key its receipt carries, read once the run holds the lock: an
 // update that changed them while this run waited is installed, not judged against older files.
-function dependencyInputs({ source, workspaces, env, nativeToolchain, electron }) {
+function dependencyInputs({ source, workspaces, env, nativeToolchain, electron, ignoreScripts }) {
   const lockText = readFileSync(join(source, 'bun.lock'), 'utf8')
   const projects = Object.keys(lockWorkspaces(lockText)).sort()
   const selected = [...new Set(workspaces.map(workspace => {
@@ -206,7 +206,10 @@ function dependencyInputs({ source, workspaces, env, nativeToolchain, electron }
   }
   // bun installs every workspace from one lock; the selection names the trees this run
   // must prove installed, not a subset to fetch.
-  const args = ['install', '--frozen-lockfile']
+  // --ignore-scripts for a prepared copy that is never run from: bun runs every installed
+  // workspace's lifecycle scripts, and a staged tree has neither the .git the root hook
+  // installer looks for nor a reason to build Electron.
+  const args = ignoreScripts ? ['install', '--frozen-lockfile', '--ignore-scripts'] : ['install', '--frozen-lockfile']
   const inputs = createHash('sha256').update(JSON.stringify({
     node: process.versions.node, bun: version, platform: process.platform, arch: process.arch, args,
     // bun installs the whole set for any selection, so the selection is part of what a
@@ -228,7 +231,7 @@ function dependencyInputs({ source, workspaces, env, nativeToolchain, electron }
 
 /** Install the full requested workspace union in one strict, locked operation.
  *  ``electron: false`` leaves Desktop's Electron binary unprepared, for builds that never run it. */
-export function prepareNodeDependencies({ source, workspaces, env = process.env, reuse = false, reinstall = false, install = true, nativeToolchain, electron = true }) {
+export function prepareNodeDependencies({ source, workspaces, env = process.env, reuse = false, reinstall = false, install = true, nativeToolchain, electron = true, ignoreScripts = false }) {
   source = resolve(source)
   if (!Array.isArray(workspaces) || workspaces.length === 0) {
     throw new Error('Select at least one workspace; implicit all-workspace installation is not allowed')
@@ -242,7 +245,7 @@ export function prepareNodeDependencies({ source, workspaces, env = process.env,
   const lock = lockCheckout(source)
   let selected
   try {
-    const inputs = dependencyInputs({ source, workspaces, env, nativeToolchain, electron })
+    const inputs = dependencyInputs({ source, workspaces, env, nativeToolchain, electron, ignoreScripts })
     const { lockText, projects, prepareElectron, bun, args, key, nativeKey } = inputs
     selected = inputs.selected
     const previous = previousTrees(source, lock.check)

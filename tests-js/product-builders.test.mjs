@@ -502,7 +502,7 @@ test('Webapp builds install privately and never disturb the native Desktop insta
   const prepare = options => {
     installs.push(options.install)
     expect(options.source).toBe(workspace)
-    expect(options.env.pnpm_config_ignore_scripts).toBe('true')
+    expect(options.ignoreScripts).toBe(true)
     // The browser bundle never runs Electron, so its binary is never downloaded.
     expect(options.electron).toBe(false)
     if (!existsSync(path.join(workspace, 'node_modules/vite'))) dependency(workspace, '', 'vite')

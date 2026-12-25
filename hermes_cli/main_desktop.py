@@ -1467,10 +1467,10 @@ def _diagnose_esbuild_ignore_scripts(output: Optional[str]) -> None:
     print("    root so the next build reinstalls every workspace.")
 
 
-def build_prepared_desktop(desktop_dir: Path, *, source_mode: bool, pnpm: str, env: dict,
+def build_prepared_desktop(desktop_dir: Path, *, source_mode: bool, bun: str, env: dict,
                            icons: Path | None = None) -> Optional[Path]:
     """Build prepared desktop sources, then publish the verified staged app."""
-    from hermes_cli.source_build import run_in_custody  # pnpm writes the checkout: update custody
+    from hermes_cli.source_build import run_in_custody  # bun writes the checkout: update custody
 
     if not source_mode and sys.platform == "win32" and (ancestor := _desktop_ancestor_in(desktop_dir)):
         # The Desktop running this build holds the exe lock the promotion rename needs,
@@ -1494,7 +1494,7 @@ def build_prepared_desktop(desktop_dir: Path, *, source_mode: bool, pnpm: str, e
         print("  → No Developer ID configured; ad-hoc signing this local rebuild "
               "(CSC_IDENTITY_AUTO_DISCOVERY=false)")
     build_args = ["--icons", str(icons)] if icons else []
-    build_cmd = [pnpm, "run", "build", *build_args]
+    build_cmd = [bun, "run", "build", *build_args]
     staging_dir = None if source_mode else _desktop_staging_dir(desktop_dir)
     if staging_dir is not None:
         # electron-builder packs in place; only the verified staging tree may
@@ -1509,7 +1509,7 @@ def build_prepared_desktop(desktop_dir: Path, *, source_mode: bool, pnpm: str, e
             from hermes_cli.update_stage import publish_stage
 
             publish_stage("Packaging the desktop app")
-            run_in_custody(desktop_dir.parents[1], [pnpm, "run", "builder", "--dir", "--publish", "never",
+            run_in_custody(desktop_dir.parents[1], [bun, "run", "builder", "--dir", "--publish", "never",
                            f"-c.directories.output={staging_dir}"], "Packaging the desktop app",
                            cwd=desktop_dir, env=build_env)
         packaged_executable = (
@@ -1605,12 +1605,12 @@ def _check_desktop_skip_build(
     if source_mode:
         if not _desktop_dist_exists(desktop_dir):
             print(f"✗ --skip-build --source was passed but no desktop dist found at: {desktop_dir / 'dist'}")
-            print("  Pre-build first:  cd apps/desktop && pnpm run build")
+            print("  Pre-build first:  cd apps/desktop && bun run build")
             print("  Or drop --skip-build to install dependencies and build automatically.")
             sys.exit(1)
         if not (_electron_dir(project_root) / "package.json").exists():
             print("✗ --skip-build --source requires existing desktop workspace dependencies.")
-            print(f"  Install first:  cd {project_root} && pnpm install --frozen-lockfile")
+            print(f"  Install first:  cd {project_root} && bun install --frozen-lockfile")
             print("  Or drop --skip-build to install dependencies and build automatically.")
             sys.exit(1)
         print(f"→ Skipping desktop source build (--skip-build --source); using dist at {desktop_dir / 'dist'}")
@@ -1755,7 +1755,7 @@ def cmd_gui(args: argparse.Namespace):
             acquired = build_lock.acquire()
         except OSError as exc:
             print(f"✗ Could not create the desktop build lock: {exc}")
-            print("  Refusing to run pnpm without serialization; check the checkout permissions and retry.")
+            print("  Refusing to run bun without serialization; check the checkout permissions and retry.")
             sys.exit(1)
         if not acquired:
             print("✗ A Hermes update or another desktop dependency install or build is already running.")
@@ -1765,11 +1765,11 @@ def cmd_gui(args: argparse.Namespace):
     needs_build = not skip_build and (
         force_build or _desktop_build_needed(desktop_dir, PROJECT_ROOT, source_mode=source_mode)
     )
-    pnpm = None
+    bun = None
     try:
         if needs_build:
             build_env = source_build_env(env, explicit=force_build or getattr(args, "build_only", False))
-            pnpm = shutil.which("pnpm", path=build_env["PATH"])
+            bun = shutil.which("bun", path=build_env["PATH"])
             env["PATH"] = build_env["PATH"]
         if skip_build:
             _check_desktop_skip_build(
@@ -1778,7 +1778,7 @@ def cmd_gui(args: argparse.Namespace):
         elif needs_build:
             prepare_source_dependencies(PROJECT_ROOT, ("ui-tui", "web", "apps/desktop"), env=build_env,
                                         explicit=force_build or getattr(args, "build_only", False), reinstall=force_build)
-            built = build_prepared_desktop(desktop_dir, source_mode=source_mode, pnpm=pnpm, env=build_env)
+            built = build_prepared_desktop(desktop_dir, source_mode=source_mode, bun=bun, env=build_env)
             if not source_mode:
                 # None only when the build was skipped under its own Desktop: reopen the app it kept.
                 packaged_executable = built or packaged_executable

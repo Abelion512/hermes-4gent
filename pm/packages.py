@@ -1108,20 +1108,19 @@ def npm_env(cache_dir: Path, base_env: Optional[dict] = None) -> dict[str, str]:
     return env
 
 
-def pnpm_env(base_env: Optional[dict] = None) -> dict[str, str]:
-    """pnpm's store, metadata cache and state default to the user's XDG dirs. Keep them
-    Hermes-owned beside the uv cache: shared by every profile, gone with the Hermes root."""
+def bun_env(base_env: Optional[dict] = None) -> dict[str, str]:
+    """bun's install cache defaults to the user's ~/.bun. Keep it Hermes-owned beside the uv
+    cache: shared by every profile, gone with the Hermes root. bun has no store or state
+    directory of its own, so the cache is the one path to move."""
     from hermes_constants import get_default_hermes_root
 
     env = dict(os.environ if base_env is None else base_env)
-    root = get_default_hermes_root() / "cache" / "pnpm"
-    for name in ("store", "cache", "state"):
-        key = f"pnpm_config_{name}_dir"
-        # Windows env names are case-insensitive and Python upper-cases inherited ones:
-        # a surviving PNPM_CONFIG_* twin would leave the child's pick between the two undefined.
-        for twin in [k for k in env if k.upper() == key.upper() and k != key]:
-            del env[twin]
-        env[key] = str(root / name)
+    key = "BUN_INSTALL_CACHE_DIR"
+    # Windows env names are case-insensitive and Python upper-cases inherited ones: a
+    # surviving mixed-case twin would leave the child's pick between the two undefined.
+    for twin in [k for k in env if k.upper() == key and k != key]:
+        del env[twin]
+    env[key] = str(get_default_hermes_root() / "cache" / "bun" / "cache")
     return env
 
 

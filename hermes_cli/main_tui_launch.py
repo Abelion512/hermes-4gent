@@ -205,7 +205,7 @@ def _make_tui_argv(tui_dir: Path, tui_dev: bool, notices: Optional[list] = None)
         notice = ("⚠ Could not prepare the TUI's Node dependencies, so the previous TUI build was started.\n"
                   "  It predates the current code and may not support all of it. Run `hermes update` again\n"
                   "  once the package registry is reachable, or use `hermes --cli`.")
-        # A failed command printed its own output; a refusal before it (PM acquiring pnpm) did not.
+        # A failed command printed its own output; a refusal before it (PM acquiring bun) did not.
         cause = "(The error is above.)" if isinstance(exc, subprocess.CalledProcessError) else f"({exc})"
         print(f"{notice}\n  {cause}", file=sys.stderr)
         logger.warning("TUI launch fell back to the previous build: its Node dependencies could not be prepared: %s", exc)
@@ -215,12 +215,12 @@ def _make_tui_argv(tui_dir: Path, tui_dev: bool, notices: Optional[list] = None)
     if tui_dev:
         # tsx imports @hermes/ink's built exports; the production bundle instead
         # compiles its source directly through scripts/build/tui.mjs.
-        pnpm = shutil.which("pnpm", path=env["PATH"])
-        if pnpm is None:
-            raise RuntimeError("pnpm not found on PATH")
-        subprocess.run([pnpm, "run", "build"], cwd=tui_dir / "packages/hermes-ink", env=env, check=True, timeout=600)
+        bun = shutil.which("bun", path=env["PATH"])
+        if bun is None:
+            raise RuntimeError("bun not found on PATH")
+        subprocess.run([bun, "run", "build"], cwd=tui_dir / "packages/hermes-ink", env=env, check=True, timeout=600)
         tsx = tui_dir / "node_modules/.bin/tsx"
-        return ([str(tsx), "src/entry.tsx"] if tsx.exists() else [pnpm, "start"]), tui_dir
+        return ([str(tsx), "src/entry.tsx"] if tsx.exists() else [bun, "run", "start"]), tui_dir
 
     build_source_tui(project_root, env=env)
     node = shutil.which("node", path=env["PATH"])
