@@ -11,6 +11,10 @@ Desktop E2E). The PR-only checks are steps of ``repo-guards``, a job that runs
 on every event, so none of them reaches the gate as a skip. The OSV scan is
 advisory in its findings only — its execution is required.
 
+``--os-lanes-off`` (pull_request runs with the ``NON_LINUX_OS_LANES`` switch off):
+``tests-os`` runs only Windows and macOS lanes, so with those lanes switched off the job is
+skipped by design and is not required even when a lane it would carry was selected.
+
 ``--allow-superseded`` (pull_request runs only, never release): GitHub can
 deliver the same ``pull_request`` event twice for one push (seen when the push
 also dismisses a stale review). Both runs share the per-PR concurrency group,
@@ -64,6 +68,7 @@ _UPDATE_CONSUMER_LANES = {
 def evaluate_gate(
     needs: dict[str, dict[str, Any]] | None,
     release: bool = False,
+    os_lanes_off: bool = False,
 ) -> dict[str, Any]:
     """Verdict for a ``needs`` context; see the module docstring.
 
@@ -76,6 +81,10 @@ def evaluate_gate(
     lanes = (entries.get("detect") or {}).get("outputs") or {}
     required = {job for job, keys in _UPDATE_CONSUMER_LANES.items()
                 if any(lanes.get(key) in ("true", True) for key in keys)}
+    if os_lanes_off:
+        # tests-os is the Windows/macOS lane carrier; with the switch off it has nothing to run,
+        # so a selected python/desktop lane does not make it required.
+        required.discard("tests-os")
     if not entries:
         failed.append("<no-needs>")
     failed.extend(required - entries.keys())
@@ -222,6 +231,11 @@ def main(argv: list[str] | None = None, fetch: Callable[[str], Any] = _github_ge
         help="Strict mode: a skipped excluded job is the only tolerated skip.",
     )
     parser.add_argument(
+        "--os-lanes-off",
+        action="store_true",
+        help="The NON_LINUX_OS_LANES switch is off: tests-os is skipped by design and not required.",
+    )
+    parser.add_argument(
         "--allow-superseded",
         action="store_true",
         help="Pass a gate failed only by cancelled jobs when a newer duplicate run of the same head SHA is live.",
@@ -231,7 +245,7 @@ def main(argv: list[str] | None = None, fetch: Callable[[str], Any] = _github_ge
         parser.error("--allow-superseded never applies to release runs")
 
     needs = json.load(sys.stdin)
-    verdict = evaluate_gate(needs, release=args.release)
+    verdict = evaluate_gate(needs, release=args.release, os_lanes_off=args.os_lanes_off)
     compact = compact_results(needs)
 
     output_file = os.environ.get("GITHUB_OUTPUT")

@@ -47,6 +47,11 @@ ISOLATED_FILES: frozenset[str] = frozenset({
 DEFAULT_BATCH_SIZE = 30
 DEFAULT_MAX_BATCH_SECONDS = 90.0
 DEFAULT_SOLO_THRESHOLD_SECONDS = 25.0
+#: Wall to assume for a file the duration cache has never seen. Every CI run starts with a cold
+#: cache, and the old 1 s default made a 29-file batch budget max(file_timeout, 267 s): the
+#: 600 s per-file cap became the whole batch's budget and a loaded 4-vCPU runner SIGKILLed the
+#: batch at 600.5 s with every test that had run passing.
+DEFAULT_UNKNOWN_FILE_WALL_S = 10.0
 
 
 @dataclass(frozen=True)
@@ -459,7 +464,8 @@ def execute_pooled_work(
 
     def _exec_batch(batch: list[Path]) -> list[FileOutcome]:
         try:
-            est_sum = sum(float(durations.get(_rel_posix(p, repo_root), 1.0)) for p in batch)
+            est_sum = sum(float(durations.get(_rel_posix(p, repo_root), DEFAULT_UNKNOWN_FILE_WALL_S))
+                          for p in batch)
             batch_timeout = max(float(args.file_timeout), est_sum * 3.0 + 180.0)
             _, rc, out, report, wall = _run_one_batch(
                 runner_mod, batch, pytest_passthrough, repo_root, batch_timeout, shuffle_seed,

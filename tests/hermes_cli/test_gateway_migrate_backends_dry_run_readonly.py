@@ -20,6 +20,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
@@ -50,6 +51,18 @@ _NOT_COMPARED = (
     Path("hermes-home", "source-checks"),
     Path("hermes-home", "shared-state.db-wal"),
     Path("hermes-home", "shared-state.db-shm"),
+    # The GitHub CLI's own state under the scratch account: a `gh` probe the backend runs writes
+    # its device id there the first time, after the snapshot was taken. It is the CLI's cache, not
+    # the home the dry run reports on, and nothing else under ``.local`` is skipped.
+    Path(".local", "state", "gh"),
+)
+
+
+#: Directories that exist only to hold an excluded path: the gh CLI creating ``.local/state/gh``
+#: also creates ``.local`` and ``.local/state``, and a bare directory entry is not a write the dry
+#: run made. A parent that holds anything else stays in the snapshot.
+_EXCLUDED_PARENTS = frozenset(
+    parent for skip in _NOT_COMPARED for parent in skip.parents if parent != Path(".")
 )
 
 
@@ -81,7 +94,36 @@ def _snapshot(root: Path) -> dict:
             content = os.readlink(path) if path.is_symlink() else hashlib.sha256(path.read_bytes()).hexdigest()
             extra = _sqlite_logical_snapshot(path) if rel == Path("hermes-home", "shared-state.db") else None
             seen[str(rel)] = (st.st_mode, st.st_size, st.st_mtime_ns, content, extra)
+    for parent in sorted(_EXCLUDED_PARENTS, key=lambda p: len(p.parts), reverse=True):
+        key = str(parent)
+        if key in seen and not any(child.startswith(key + "/") for child in seen):
+            del seen[key]
     return seen
+
+
+#: How long the account may still be moving after the backend answers, and how often to look.
+_SETTLE_TIMEOUT_S = 30.0
+_SETTLE_POLL_S = 0.25
+
+
+def _settled_snapshot(root: Path, *, timeout: float = _SETTLE_TIMEOUT_S) -> dict:
+    """The snapshot to compare against: the account read once nothing under it is still moving.
+
+    The old backend is a live process. It answers ``/api/health`` before its own startup bookkeeping
+    finishes, so a snapshot taken right then races those last writes (the ``gh`` device id it mints,
+    its serve lock) and the dry run gets blamed for them. Two identical readings in a row mean they
+    have stopped; the bound keeps a genuinely busy account from hanging the test, which then compares
+    the last reading exactly as before.
+    """
+    previous = _snapshot(root)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        time.sleep(_SETTLE_POLL_S)
+        current = _snapshot(root)
+        if current == previous:
+            return current
+        previous = current
+    return previous
 
 
 def _status(port: int) -> dict | None:
@@ -149,7 +191,7 @@ def test_the_dry_run_changes_no_file_unit_config_or_process(scratch):
     home = Path(env["HERMES_HOME"])
     # CLI startup can already have minted install_id. Preserve its observed state, not an assumed one.
     (home / "gateway.pid").write_text('{"pid":0}', encoding="utf-8")
-    before = _snapshot(user)
+    before = _settled_snapshot(user)
 
     text = _hermes(env, "--apply", "--dry-run")
     as_json = _hermes(env, "--apply", "--dry-run", "--json")
@@ -178,7 +220,7 @@ def test_status_and_restore_without_a_migration_change_nothing(scratch):
     here: on this machine it would install a gateway service; the engine's tests drive it on a fake host.)"""
     user, env, old, port, _with_unit = scratch
     assert _settled(env).returncode in (0, 3)
-    before = _snapshot(user)
+    before = _settled_snapshot(user)
 
     status = _hermes(env, "--status", "--json")
     restore = _hermes(env, "--restore", "--yes")

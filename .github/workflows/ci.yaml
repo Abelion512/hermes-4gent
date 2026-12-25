@@ -73,7 +73,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────
   detect:
     name: Detect affected areas
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 3
     outputs:
       python: ${{ steps.gate-lanes.outputs.python }}
@@ -417,7 +417,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
       needs-json: ${{ steps.evaluate.outputs.needs-json }}
@@ -447,11 +447,15 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           RELEASE: ${{ inputs.release }}
           EVENT_NAME: ${{ github.event_name }}
+          OS_LANES: ${{ vars.NON_LINUX_OS_LANES }}
           GH_TOKEN: ${{ github.token }}
         run: |
           args=()
           if [ "$RELEASE" = true ]; then args+=(--release);
           elif [ "$EVENT_NAME" = pull_request ]; then args+=(--allow-superseded); fi
+          # tests-os carries only the Windows and macOS lanes; with the switch off it is
+          # skipped by design and must not be required just because a python lane was selected.
+          if [ "$OS_LANES" != true ]; then args+=(--os-lanes-off); fi
           printf '%s' "$NEEDS" | python3 scripts/ci/required_results.py "${args[@]}"
 
       # ───────────────────────────────────────────────────────────────────

@@ -45,7 +45,8 @@ concurrency:
 jobs:
   warm:
     name: warm ${{ matrix.producer }} win32-arm64
-    if: github.repository == 'NousResearch/hermes-agent' && github.ref == 'refs/heads/main'
+    # Windows lane: off unless the repository variable NON_LINUX_OS_LANES is 'true'.
+    if: vars.NON_LINUX_OS_LANES == 'true' && github.repository == 'NousResearch/hermes-agent' && github.ref == 'refs/heads/main'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:

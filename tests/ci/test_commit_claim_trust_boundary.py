@@ -689,12 +689,14 @@ def test_commit_policy_runs_bundles_and_smoke_only_and_never_touches_release_or_
                      }}}
     assert not gate(pub_wf["jobs"]["reconcile"]["if"], {}, {}, github=commit_wf_run)
     sandbox_wf = _workflow("sandbox-image.yml")
-    assert not gate(sandbox_wf["jobs"]["build"]["if"], {}, {}, github=commit_wf_run)
+    # The build is also gated on the diff: on a release the gate job reports true.
+    sandbox_changes = {"changes": {"outputs": {"sandbox_image": "true"}, "result": "success"}}
+    assert not gate(sandbox_wf["jobs"]["build"]["if"], {}, sandbox_changes, github=commit_wf_run)
     # Stable release still passes sandbox-image.yml.
     stable_wf_run = {**commit_wf_run, "event": {"workflow_run": {
         **commit_wf_run["event"]["workflow_run"], "display_title": "Stable release rc.1-v0.33.0",
     }}}
-    assert gate(sandbox_wf["jobs"]["build"]["if"], {}, {}, github=stable_wf_run)
+    assert gate(sandbox_wf["jobs"]["build"]["if"], {}, sandbox_changes, github=stable_wf_run)
 
     # Desktop store submission never runs on commit claims, and post-build receipt tag step is retired.
     publish_jobs = _workflow("desktop-release-publish.yml")["jobs"]

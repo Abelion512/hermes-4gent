@@ -31,19 +31,10 @@ on:
         required: false
         type: string
         default: ''
+  # No paths: filter: a workflow that does not trigger posts no check at all. The
+  # `changes` job below gates the bundle on the same inputs instead, so a pull request
+  # that touches none of them shows this check as skipped.
   pull_request:
-    paths:
-      - 'pm/**'
-      - '!pm/**/*.md'
-      - 'scripts/bundles/**'
-      - 'scripts/ci/desktop_build_cache.py'
-      - '.github/actions/desktop-build-cache/**'
-      - 'scripts/windows-build-deps.ps1'
-      - 'scripts/build/windows-deps.ps1'
-      - '.github/actions/setup-windows-build-deps/**'
-      - 'uv.lock'
-      - 'pyproject.toml'
-      - '.github/workflows/pm-bundle.yml'
 
 permissions:
   contents: read
@@ -55,8 +46,21 @@ concurrency:
   cancel-in-progress: ${{ inputs.release != true }}
 
 jobs:
+  changes:
+    name: Detect affected areas
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/detect-changes.yml
+    with:
+      commit: ${{ inputs.ref || github.sha }}
+
   bundle:
     name: bundle ${{ matrix.target.label }}
+    needs: [changes]
+    # PM payloads only: workflow_gates() in scripts/ci/classify_changes.py lists this
+    # workflow's inputs.
+    if: ${{ needs.changes.outputs.pm_bundle == 'true' }}
     runs-on: ${{ matrix.target.runner }}
     # Leave time for setup, cache saves and smoke tests around the wheel build: the
     # slowest leg (win32-arm64) took 22 min cold and 14 warm, so a hang fails in an hour.
@@ -64,20 +68,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target:
-          - label: linux-x64
-            runner: blacksmith-8vcpu-ubuntu-2404
-          - label: linux-arm64
-            runner: blacksmith-8vcpu-ubuntu-2404-arm
-          - label: darwin-arm64
-            runner: blacksmith-12vcpu-macos-15
-          - label: win32-x64
-            runner: blacksmith-8vcpu-windows-2025
-          - label: win32-arm64
-            # 8 cores: the native dependency build is not core-bound. "Prepare native
-            # payload dependencies" took 980 s warm / 1235 s cold on 8 cores, 904 / 1085 s
-            # on 16 and 900-1001 s on 32 (benchmark runs 46730071083, 46771413306).
-            runner: windows-latest-8-core-arm
+        # Windows and macOS bundle targets need Blacksmith runners this fork does not have, so they
+        # sit behind the repository variable NON_LINUX_OS_LANES (off by default). Both Linux bundles,
+        # x64 and arm64, always build: arm64 is the Termux / hermes-mobile target, and it builds on
+        # GitHub's hosted arm64 runner (ubuntu-24.04-arm, free for public repositories) because this
+        # fork has no Blacksmith ARM runner and that label queued with no runner.
+        # win32-arm64 is 8 cores because the native dependency build is not core-bound: "Prepare native
+        # payload dependencies" took 980 s warm / 1235 s cold on 8 cores, 904 / 1085 s on 16 and
+        # 900-1001 s on 32 (benchmark runs 46730071083, 46771413306).
+        target: ${{ vars.NON_LINUX_OS_LANES == 'true' && fromJSON('[{"label":"linux-x64","runner":"ubuntu-24.04"},{"label":"linux-arm64","runner":"ubuntu-24.04-arm"},{"label":"darwin-arm64","runner":"blacksmith-12vcpu-macos-15"},{"label":"win32-x64","runner":"blacksmith-8vcpu-windows-2025"},{"label":"win32-arm64","runner":"windows-latest-8-core-arm"}]') || fromJSON('[{"label":"linux-x64","runner":"ubuntu-24.04"},{"label":"linux-arm64","runner":"ubuntu-24.04-arm"}]') }}
     steps:
       - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
