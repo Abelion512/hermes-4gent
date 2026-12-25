@@ -879,11 +879,19 @@ def _stamp_limit_reset(result: dict[str, Any], agent: Any, api_error: Exception,
     if classified.reason not in _LIMIT_REASONS:
         return
     resets_at = limit_reset_epoch(agent, api_error)
-    if resets_at is None:
+    from agent.model_limit_buckets import auto_rotate_bucket_lines
+
+    # An auto-rotate walk over more than one bucket also lists each walked bucket's reset; a single
+    # bucket keeps the legacy message unchanged.
+    bucket_lines = auto_rotate_bucket_lines(agent)
+    if resets_at is None and not bucket_lines:
         return
-    result["failure_resets_at"] = resets_at
-    if line := limit_reset_copy(resets_at):
-        result["final_response"] = f"{result['final_response']}\n\n{line}"
+    if resets_at is not None:
+        result["failure_resets_at"] = resets_at
+        if line := limit_reset_copy(resets_at):
+            result["final_response"] = f"{result['final_response']}\n\n{line}"
+    if bucket_lines:
+        result["final_response"] = f"{result['final_response']}\n\n" + "\n".join(bucket_lines)
 
 
 def _print_nonretryable_auth_guidance(
