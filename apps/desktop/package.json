@@ -101,6 +101,10 @@
     "@lezer/highlight": "1.2.5",
     "@nanostores/react": "1.1.0",
     "@novnc/novnc": "1.7.0",
+    "@openuidev/intelligent-ui-library": "0.0.6",
+    "@openuidev/react-components": "0.0.6",
+    "@openuidev/react-lang": "1.3.0",
+    "@openuidev/react-ui": "0.20.3",
     "@pierre/highlights": "0.2.0",
     "@simple-git/argv-parser": "2.0.1",
     "@streamdown/math": "1.0.4",
@@ -137,6 +141,7 @@
     "js-yaml": "4.3.2",
     "katex": "0.19.1",
     "lucide-react": "0.577.0",
+    "maplibre-gl": "6.22.0",
     "motion": "12.43.0",
     "nanostores": "1.4.2",
     "node-pty": "1.1.0",
@@ -165,7 +170,8 @@
     "use-stick-to-bottom": "1.1.6",
     "vfile": "6.0.3",
     "web-haptics": "0.0.6",
-    "yaml": "2.9.1"
+    "yaml": "2.9.1",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@babel/core": "8.1.5",
