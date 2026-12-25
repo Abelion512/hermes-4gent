@@ -170,6 +170,11 @@ jobs:
   pm-bundle:
     needs: admit
     if: fromJSON(needs.admit.outputs.jobs)['pm-bundle']
+    # pull-requests: read is for the `changes` gate inside pm-bundle.yml: a reusable
+    # workflow's jobs may only ask for what the calling job already holds.
+    permissions:
+      contents: read
+      pull-requests: read
     uses: ./.github/workflows/pm-bundle.yml
     with:
       release: true
@@ -181,6 +186,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     uses: ./.github/workflows/termux-verify.yml
     secrets: inherit
     with:

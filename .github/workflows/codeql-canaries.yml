@@ -43,10 +43,13 @@ jobs:
     # extractor has to see. codeql.yml then scans every language when the setup changed,
     # and only the Actions language when nothing but the workflows changed.
     if: ${{ needs.changes.outputs.codeql_actions == 'true' }}
+    # pull-requests: read is for the `changes` gate inside codeql.yml: a reusable
+    # workflow's jobs may only ask for what the calling job already holds.
     permissions:
       actions: read
       contents: read
       issues: write
+      pull-requests: read
       security-events: write
     uses: ./.github/workflows/codeql.yml
     with:

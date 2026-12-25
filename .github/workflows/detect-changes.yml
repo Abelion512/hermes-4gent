@@ -69,6 +69,7 @@ jobs:
           sparse-checkout: |
             .github/actions/detect-changes
             scripts/ci/classify_changes.py
+            scripts/ci/desktop_core_deflake.py
             hermes_agent/__init__.py
             hermes_agent/compat/
           sparse-checkout-cone-mode: false
