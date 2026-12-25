@@ -45,3 +45,47 @@ def test_a_workflow_without_a_push_trigger_never_reaches_main():
     assert fires_on_main_push({"on": {"pull_request": None}}) is False
     assert fires_on_main_push({"on": "workflow_dispatch"}) is False
     assert fires_on_main_push(None) is False
+
+
+# -- workflow_run: the trigger graph the first version of this guard missed.
+
+def _scope(tmp_path, workflows):
+    """Run the guard's scope() over a scratch workflow tree."""
+    directory = tmp_path / ".github" / "workflows"
+    directory.mkdir(parents=True)
+    for name, body in workflows.items():
+        (directory / name).write_text(body, encoding="utf-8")
+    documents, texts = guard.collect_workflows(tmp_path)
+    return guard.scope(documents, texts), documents
+
+
+def test_a_workflow_run_downstream_of_a_pull_request_workflow_is_in_scope(tmp_path):
+    scope, documents = _scope(tmp_path, {
+        "ci.yml": "name: CI\non:\n  pull_request:\njobs:\n  a:\n    runs-on: ubuntu-24.04\n",
+        "comment.yml": "name: CI review comment\non:\n  workflow_run:\n    workflows: [CI]\n    types: [in_progress]\njobs:\n  c:\n    runs-on: blacksmith-2vcpu-ubuntu-2404\n",
+    })
+    assert scope == ["ci.yml", "comment.yml"]
+    assert [job for name, job, _label, _kind in guard.find_violations(documents, scope)] == ["c"]
+
+
+def test_a_workflow_run_chain_is_followed(tmp_path):
+    scope, documents = _scope(tmp_path, {
+        "relay.yml": "name: Relay\non:\n  pull_request:\njobs:\n  r:\n    runs-on: ubuntu-24.04\n",
+        "tier.yml": "name: Trusted tier\non:\n  workflow_run:\n    workflows: [Relay]\n    types: [completed]\njobs:\n  t:\n    runs-on: blacksmith-2vcpu-ubuntu-2404\n",
+        "after.yml": "name: After tier\non:\n  workflow_run:\n    workflows: [Trusted tier]\n    types: [completed]\njobs:\n  x:\n    runs-on: blacksmith-2vcpu-ubuntu-2404\n",
+    })
+    assert scope == ["after.yml", "relay.yml", "tier.yml"]
+    assert len(guard.find_violations(documents, scope)) == 2
+
+
+def test_a_workflow_run_downstream_of_a_release_only_workflow_stays_out_of_scope(tmp_path):
+    scope, _documents = _scope(tmp_path, {
+        "release.yml": "name: Stable Release\non:\n  workflow_dispatch:\njobs:\n  p:\n    runs-on: blacksmith-4vcpu-ubuntu-2404\n",
+        "publish.yml": "name: Publish\non:\n  workflow_run:\n    workflows: [Stable Release]\n    types: [completed]\njobs:\n  q:\n    runs-on: blacksmith-4vcpu-ubuntu-2404\n",
+    })
+    assert scope == []
+
+
+def test_the_repository_tree_passes_its_own_guard():
+    """The three workflow_run workflows that queued forever after every CI run are covered."""
+    assert guard.main(["--root", str(SCRIPT.parents[2])]) == 0

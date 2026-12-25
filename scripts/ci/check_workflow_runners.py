@@ -12,7 +12,14 @@ Scope, deliberately:
 * workflows with their own ``pull_request`` trigger, or a ``push`` trigger that
   can fire on ``main``;
 * every workflow those call through ``uses: ./.github/workflows/<file>``, because
-  a called job queues on its own ``runs-on`` just the same.
+  a called job queues on its own ``runs-on`` just the same;
+* every workflow a ``workflow_run`` trigger starts after one of those, and after
+  another workflow already in scope. A ``workflow_run`` workflow runs in this
+  repository on its own ``runs-on`` exactly like the rest: three of them kept a
+  ``blacksmith-2vcpu`` label and queued forever after every CI run, which the
+  first version of this guard missed because it only read ``pull_request`` and
+  ``push``. Workflows reached only from a release or a dispatch stay out of
+  scope with the release lanes below.
 
 It also fails when a Windows or macOS runner label sits in one of those
 workflows without the repository switch ``NON_LINUX_OS_LANES``: those lanes are
@@ -161,6 +168,31 @@ def job_is_behind_switch(document: object, job_name: str) -> bool:
     return NON_LINUX_OS_SWITCH in condition or NON_LINUX_OS_SWITCH in strategy
 
 
+def workflow_run_watches(document: object) -> set[str]:
+    """The workflow display names this workflow starts after (``on.workflow_run.workflows``)."""
+    if not isinstance(document, dict):
+        return set()
+    on = document.get("on", document.get(True))
+    if not isinstance(on, dict) or "workflow_run" not in on:
+        return set()
+    run = on["workflow_run"]
+    if isinstance(run, list):
+        return {str(item) for item in run}
+    if not isinstance(run, dict):
+        return set()
+    watched = run.get("workflows", [])
+    if isinstance(watched, str):
+        watched = [watched]
+    return {str(name) for name in (watched or [])}
+
+
+def display_name(document: object) -> str | None:
+    """A workflow's ``name:``, which is what a ``workflow_run`` filter names."""
+    if isinstance(document, dict) and isinstance(document.get("name"), str):
+        return document["name"]
+    return None
+
+
 def collect_workflows(root: Path) -> tuple[dict[str, object], dict[str, str]]:
     """Parse every workflow; return (documents by file name, raw text by file name)."""
     directory = root / WORKFLOW_DIR
@@ -175,20 +207,36 @@ def collect_workflows(root: Path) -> tuple[dict[str, object], dict[str, str]]:
 
 
 def scope(documents: dict[str, object], texts: dict[str, str]) -> list[str]:
-    """Workflows that run on pull_request / push to main, plus everything they call."""
+    """Workflows reachable from the pull_request / push-to-main lanes, by call or by ``workflow_run``.
+
+    A called job and a ``workflow_run`` job both queue on their own ``runs-on`` in this
+    repository, so both are the guard's business. The walk repeats until it adds nothing, which
+    covers a ``workflow_run`` chain (CI starts the review comment, the review relay starts the
+    trusted-tier check) as well as a called workflow that itself starts another one.
+    """
     selected = {
         name
         for name, document in documents.items()
         if "pull_request" in triggers(document) or fires_on_main_push(document)
     }
-    pending = list(selected)
-    while pending:
-        name = pending.pop()
-        for callee in CALL_PATTERN.findall(texts.get(name, "")):
-            if callee in documents and callee not in selected:
-                selected.add(callee)
-                pending.append(callee)
-    return sorted(selected)
+    while True:
+        added = False
+        in_scope_names = {
+            display_name(documents[name]) for name in selected if display_name(documents[name])
+        }
+        for name, document in documents.items():
+            if name in selected:
+                continue
+            if workflow_run_watches(document) & in_scope_names:
+                selected.add(name)
+                added = True
+        for name in sorted(selected):
+            for callee in CALL_PATTERN.findall(texts.get(name, "")):
+                if callee in documents and callee not in selected:
+                    selected.add(callee)
+                    added = True
+        if not added:
+            return sorted(selected)
 
 
 def find_violations(
@@ -226,7 +274,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if not violations:
         print(
-            f"OK: {len(names)} workflow(s) run on pull_request or push to main "
+            f"OK: {len(names)} workflow(s) run on pull_request, push to main, or after one of those "
             f"(including workflow_call targets); none asks for a Blacksmith Linux runner, and "
             f"every Windows/macOS lane sits behind {NON_LINUX_OS_SWITCH}."
         )
@@ -254,12 +302,12 @@ def main(argv: list[str] | None = None) -> int:
     if linux:
         summary.append(
             f"{len(linux)} Blacksmith Linux label(s) in {len({v[0] for v in linux})} workflow(s) "
-            f"that run on pull_request or push to main. Those jobs will queue forever with no runner."
+            f"that run on pull_request, push to main, or after one of those. Those jobs will queue forever with no runner."
         )
     if os_lanes:
         summary.append(
             f"{len(os_lanes)} Windows/macOS label(s) in {len({v[0] for v in os_lanes})} workflow(s) "
-            f"that run on pull_request or push to main without {NON_LINUX_OS_SWITCH}. Those lanes "
+            f"that run on pull_request, push to main, or after one of those, without {NON_LINUX_OS_SWITCH}. Those lanes "
             f"must stay off by default."
         )
     print("\n" + "\n".join(summary))
