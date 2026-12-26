@@ -15,11 +15,24 @@ vi.mock('@openuidev/react-lang', async () => {
   const { createElement } = await import('react')
 
   return {
-    Renderer: (props: { response: string }) => createElement('div', { 'data-openui-stub': props.response })
+    Renderer: (props: { response: string }) => createElement('div', { 'data-openui-stub': props.response }),
+    // The Intelligent UI surface's extensions register through these; the stub
+    // surface only needs them to exist.
+    defineAction: () => ({}),
+    defineComponent: () => ({}),
+    tagSchemaId: () => ({}),
+    reactive: (value: unknown) => value
   }
 })
 
-vi.mock('@openuidev/react-ui/genui-lib', () => ({ openuiChatLibrary: { root: 'Card' } }))
+vi.mock('@openuidev/intelligent-ui-library', async () => {
+  const { createElement } = await import('react')
+
+  return {
+    ThemeProvider: (props: { children?: unknown }) => createElement('div', null, props.children as never),
+    library: { extend: () => ({}) }
+  }
+})
 
 const disposers: Array<() => void> = []
 
@@ -89,11 +102,23 @@ describe('OpenUI, opted in with ?openui=1', () => {
     expect(claims().filter(c => c.id.includes(':') || c.id.startsWith('aero'))).toEqual([])
   })
 
-  it('draws a ::openui card through the real transcript leaf', async () => {
+  it('draws ::openui and ::intelligentui on the same surface', async () => {
     mountCore()
 
-    const { container } = render(<TranscriptDirectiveLeaf text={'::openui{title="Pilih" options="Satu|Dua"}'} />)
+    const alias = render(<TranscriptDirectiveLeaf text={'::openui{title="Pilih" options="Satu|Dua"}'} />)
 
-    await waitFor(() => expect(container.querySelector('[data-openui-stub]')).not.toBeNull(), { timeout: 20000 })
+    await waitFor(() => expect(alias.container.querySelector('[data-openui-stub]')).not.toBeNull(), { timeout: 20000 })
+    expect(alias.container.querySelector('[data-intelligent-ui="surface"]')).not.toBeNull()
+
+    const canonical = render(<TranscriptDirectiveLeaf text={'::intelligentui{title="Pilih" options="Satu|Dua"}'} />)
+
+    await waitFor(() => expect(canonical.container.querySelector('[data-openui-stub]')).not.toBeNull(), {
+      timeout: 20000
+    })
+    expect(canonical.container.querySelector('[data-intelligent-ui="surface"]')).not.toBeNull()
+
+    // One product surface for both names: neither draws a second one.
+    expect(alias.container.querySelector('[data-openui="surface"]')).toBeNull()
+    expect(canonical.container.querySelector('[data-openui="surface"]')).toBeNull()
   })
 })

@@ -1,15 +1,18 @@
 /**
- * OpenUI is native: the core claims its transcript directives itself, so a
- * fresh install draws OpenUI cards on an explicitly opted-in page, without a plugin.
+ * Intelligent UI is native and opt-in: the core claims its transcript directives
+ * itself, so a page opened with `?openui=1` draws the library's cards with no
+ * plugin installed. There is one product surface here, Intelligent UI. OpenUI is
+ * the framework under it, and its directive name is kept as an alias.
  *
  * Precedence is the contribution `order` (ascending; the first claim on a name
  * wins — see `claimFor` in `transcript-directive.tsx`):
  *
- *  - `::openui` and `::intelligentui` are OpenUI-only, so the core claims them
- *    at `NATIVE_OPENUI_ORDER` (-1). Nothing, plugin or not, may take them over.
- *  - `::ui` is claimed LAST (`NATIVE_UI_ORDER`, 100). A plugin's `ui` card at
- *    the default order keeps its design layer; without one, this plain OpenUI
- *    card is what the reader gets. Exactly one renderer answers per name either way.
+ *  - `::intelligentui` and its alias `::openui` are the core's own, claimed at
+ *    `NATIVE_OPENUI_ORDER` (-1). Both draw the same Intelligent UI surface;
+ *    nothing, plugin or not, may take them over.
+ *  - `::ui` is the general card, so the core claims it LAST
+ *    (`NATIVE_UI_ORDER`, 100): a plugin that ships a card design of its own
+ *    takes it over, and this plain OpenUI card is the fallback.
  *
  * The hidden door (`?openui=1`, see `openui-surface.tsx`) opens all three claims:
  * without explicit opt-in the names are unregistered, so their text stays prose.
@@ -31,8 +34,8 @@ import {
 } from './intelligent-ui-surface'
 import { openUiProgramFor } from './openui-chat'
 import { OpenUiChatSurface } from './openui-chat-surface'
-import { type OpenUiChoice, openUiChoiceFromAttrs, openUiLangForChoice } from './openui-lang'
-import { openuiEnabled, OpenUiGate, OpenUiSurface } from './openui-surface'
+import { type OpenUiChoice, openUiChoiceFromAttrs } from './openui-lang'
+import { openuiEnabled, OpenUiGate } from './openui-surface'
 
 /** OpenUI-only names: claimed ahead of every plugin. */
 export const NATIVE_OPENUI_ORDER = -1
@@ -51,40 +54,16 @@ const sourceProse = (props: TranscriptDirectiveProps, kind: string): ReactNode =
   createElement('p', { 'data-openui-fallback': kind }, props.source)
 
 /**
- * `::openui {title="..." options="Satu|Dua"}` — the same choice data the `::ui`
- * card takes, drawn by OpenUI's own components.
+ * The surface both directive names draw: `@openuidev/intelligent-ui-library` with
+ * the library's own theme. `kind` only names the directive in the prose fallback,
+ * so a reader can tell which one the model wrote; the drawing is the same.
  */
-const openUiDirective = (props: TranscriptDirectiveProps): ReactNode => {
+const intelligentUiDirective = (props: TranscriptDirectiveProps, kind: string): ReactNode => {
   if (props.streaming) {
     return null
   }
 
-  const off = sourceProse(props, 'openui')
-  const choice = openUiChoiceFromAttrs(props.attrs)
-
-  if (!choice) {
-    const title = (props.attrs.title ?? '').trim()
-
-    return title ? createElement('p', { 'data-openui-fallback': 'openui' }, title) : off
-  }
-
-  return createElement(
-    OpenUiGate,
-    { off },
-    createElement(OpenUiSurface, { lang: openUiLangForChoice(choice), fallback: openUiProse(choice) })
-  )
-}
-
-/**
- * `::intelligentui {title="..." options="Satu|Dua"}` — the same choice data,
- * drawn by `@openuidev/intelligent-ui-library` with the library's own theme.
- */
-const intelligentUiDirective = (props: TranscriptDirectiveProps): ReactNode => {
-  if (props.streaming) {
-    return null
-  }
-
-  const off = sourceProse(props, 'intelligent-ui')
+  const off = sourceProse(props, kind)
 
   // `::intelligentui{gallery="layout"}` draws the library's own gallery instead of a
   // single card: the ported programs, unchanged, grouped the way the library groups them.
@@ -99,7 +78,7 @@ const intelligentUiDirective = (props: TranscriptDirectiveProps): ReactNode => {
   if (!choice) {
     const title = (props.attrs.title ?? '').trim()
 
-    return title ? createElement('p', { 'data-openui-fallback': 'intelligent-ui' }, title) : off
+    return title ? createElement('p', { 'data-openui-fallback': kind }, title) : off
   }
 
   return createElement(
@@ -144,7 +123,12 @@ export const openUiNativeContributions: Contribution[] = [
     order: NATIVE_OPENUI_ORDER,
     source: 'core',
     when: openuiEnabled,
-    data: { name: 'openui', render: openUiDirective } satisfies TranscriptDirectiveContribution
+    // `::openui` is an alias: the name is recognised, and it draws the same
+    // Intelligent UI surface `::intelligentui` draws.
+    data: {
+      name: 'openui',
+      render: (props: TranscriptDirectiveProps) => intelligentUiDirective(props, 'openui')
+    } satisfies TranscriptDirectiveContribution
   },
   {
     id: 'transcript.intelligent-ui',
@@ -152,7 +136,10 @@ export const openUiNativeContributions: Contribution[] = [
     order: NATIVE_OPENUI_ORDER,
     source: 'core',
     when: openuiEnabled,
-    data: { name: 'intelligentui', render: intelligentUiDirective } satisfies TranscriptDirectiveContribution
+    data: {
+      name: 'intelligentui',
+      render: (props: TranscriptDirectiveProps) => intelligentUiDirective(props, 'intelligentui')
+    } satisfies TranscriptDirectiveContribution
   },
   {
     id: 'transcript.ui',

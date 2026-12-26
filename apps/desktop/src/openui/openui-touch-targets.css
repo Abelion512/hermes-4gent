@@ -1,12 +1,10 @@
 /*
- * The 44px target, for the OpenUI surfaces.
+ * The 44px target, for the cards.
  *
- * Two libraries draw these cards and neither reaches the target on its own:
- * `@openuidev/react-ui` sizes a button from padding and its label line-height
- * (a "sm" button measures 32px), and `@openuidev/intelligent-ui-library` stops
- * at 36px, with 32 for "sm". The app holds itself to a 44px target, so the
- * height is set here, in one place, and every button keeps the size its program
- * asks for.
+ * `@openuidev/intelligent-ui-library` sizes a button from its own padding and
+ * label line-height and stops at 36px, with 32 for "sm". The app holds itself to
+ * a 44px target, so the height is set here, in one place, and every button keeps
+ * the size its program asks for.
  *
  * The chat cards keep an explicit shape: an action is words, with no radius,
  * and an icon control keeps its 4px box. The library draws both as pills, so
@@ -17,7 +15,6 @@
 
 /* `button.openui-button` rather than a bare `button`: the library's own rules are
    two classes deep (`&.openui-button`), and a losing selector would be silent. */
-.hermes-openui-surface button,
 .hermes-openui-chat button.openui-button,
 .hermes-openui-chat button[aria-label] {
   min-height: 44px;

@@ -1,12 +1,12 @@
 /**
- * The Intelligent UI surface: a transcript card drawn by
+ * The Intelligent UI surface: the one product surface, a transcript card drawn by
  * `@openuidev/intelligent-ui-library` (the package the thesysdev demo ships),
  * behind a flag that is off by default.
  *
- * The react-ui path (`openui-surface.tsx`) is untouched by this module: it has
- * its own flag, its own stylesheet and its own Lang library. This one renders
- * the library's own components with the library's own theme, as the demo does,
- * so the comparison is of the package as shipped and not of a repaint.
+ * Both directive names land here: `::intelligentui`, and `::openui` as its alias
+ * (`openui-native.tsx`). It renders the library's own components with the
+ * library's own theme, as the demo does, so what the reader sees is the package
+ * as shipped and not a repaint.
  *
  * Nothing here imports the package at module scope; `loadIntelligentUiSurface`
  * reaches it, so a flag-off app never downloads it.

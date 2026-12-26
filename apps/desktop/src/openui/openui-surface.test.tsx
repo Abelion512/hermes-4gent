@@ -16,21 +16,33 @@ import { OPENUI_DOOR_PARAM, openuiEnabled } from './openui-surface'
  * both. The OpenUI packages are stubbed here so these tests run without them
  * installed and can count whether anything reached for them.
  */
-const loaded = vi.hoisted(() => ({ renderer: 0, library: 0 }))
+const loaded = vi.hoisted(() => ({ renderer: 0 }))
 
 vi.mock('@openuidev/react-lang', async () => {
   loaded.renderer += 1
   const { createElement } = await import('react')
 
   return {
-    Renderer: (props: { response: string }) => createElement('div', { 'data-openui-stub': props.response })
+    Renderer: (props: { response: string }) => createElement('div', { 'data-openui-stub': props.response }),
+    // The Intelligent UI surface's extensions register through these; the stub
+    // surface only needs them to exist.
+    defineAction: () => ({}),
+    defineComponent: () => ({}),
+    tagSchemaId: () => ({}),
+    reactive: (value: unknown) => value
   }
 })
 
-vi.mock('@openuidev/react-ui/genui-lib', () => {
-  loaded.library += 1
+// The one product surface both directive names draw: the library, with its theme
+// wrapper. Stubbed for the same reason as the renderer above.
+vi.mock('@openuidev/intelligent-ui-library', async () => {
+  const { createElement } = await import('react')
 
-  return { openuiChatLibrary: { root: 'Card' } }
+  return {
+    ThemeProvider: (props: { children?: unknown }) =>
+      createElement('div', { 'data-theme': 'stub' }, props.children as never),
+    library: { extend: () => ({}) }
+  }
 })
 
 const disposers: Array<() => void> = []
@@ -100,7 +112,7 @@ describe('the openui directive', () => {
     expect(loaded.renderer).toBe(before)
   })
 
-  it('draws the card through OpenUI when opted in', async () => {
+  it('draws the card on the Intelligent UI surface when opted in', async () => {
     setDoor('1')
     mount()
 
@@ -121,10 +133,13 @@ describe('the openui directive', () => {
 
     await waitFor(() => expect(container.querySelector('[data-openui-stub]')).not.toBeNull())
 
+    // The library's own vocabulary, not OpenUI's card components.
     expect(container.querySelector('[data-openui-stub]')?.getAttribute('data-openui-stub')).toContain(
-      'o2 = OptionCard("Dua", "Dua")'
+      'o1 = Pressable([Text("Dua"'
     )
-    expect(container.querySelector('[data-openui="surface"]')).not.toBeNull()
+    // One surface marker, and it is the product's.
+    expect(container.querySelector('[data-intelligent-ui="surface"]')).not.toBeNull()
+    expect(container.querySelector('[data-openui="surface"]')).toBeNull()
   })
 
   it('shows the words as prose when the data is not a choice', () => {
@@ -171,33 +186,17 @@ describe('the switched-off path keeps OpenUI out of the module graph', () => {
     })
   }
 
-  it('reaches the renderer and both stylesheets through dynamic imports only', () => {
-    const source = sources[0].source
-
-    expect(source).toContain("import('@openuidev/react-lang')")
-    expect(source).toContain("import('@openuidev/react-ui/genui-lib')")
-    expect(source).toContain("import('@openuidev/react-ui/layered/styles/index.css')")
-    expect(source).toContain("import('./openui-monochrome.css')")
-  })
-
-  it('sets the 44px target on both surfaces, and only the target and the shape', () => {
-    const source = sources[0].source
+  it('sets the 44px target on the chat cards, and only the target and the shape', () => {
     const css = cssSource
+    const chatLoader = sources.find(entry => entry.path === './intelligent-ui-surface.tsx')!.source
 
-    // Unconditional: the target is an accessibility floor, not part of a look.
-    expect(source).toContain("import('./openui-touch-targets.css')")
-    expect(source).not.toContain("openuiStyle() === 'library' ? Promise.resolve({}) : import('./openui-touch-targets.css')")
+    // Unconditional: the target is an accessibility floor, not part of a look, and
+    // both gallery/chat entry points import it. Removing either one would take the
+    // chat cards back to 32px with no test failing.
+    expect(chatLoader.match(/import\('\.\/openui-touch-targets\.css'\)/g) ?? []).toHaveLength(2)
 
-    // Both wrappers: the directive surface and the chat cards.
-    expect(css).toContain('.hermes-openui-surface button')
     expect(css).toContain('.hermes-openui-chat button.openui-button')
     expect(css).toContain('min-height: 44px')
-
-    // And both loaders: the directive surface, and the two gallery/chat entry points
-    // that draw the chat cards. Removing either one would take the chat cards back to
-    // 32px with no test failing.
-    const chatLoader = sources.find(entry => entry.path === './intelligent-ui-surface.tsx')!.source
-    expect(chatLoader.match(/import\('\.\/openui-touch-targets\.css'\)/g) ?? []).toHaveLength(2)
 
     // The card shape is explicit: an action has no radius, an icon control 4px.
     expect(css).toContain('border-radius: 0;')
