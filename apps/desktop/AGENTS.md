@@ -177,3 +177,24 @@ If any answer is "not sure," that's the part to go verify.
 strip render the same `notice_pending` state, with no localStorage latch, and every entry point
 opens the one sign-in dialog. Branch on `free_tier_row` / `free_tier`, never on provider display
 names. Long form: `ENGINEERING.md`.
+
+## Intelligent UI is a published library, not our own component set
+
+Appearance -> Intelligent UI (`$uiMode`, `src/store/ui-mode.ts`) decides whether an answer is drawn
+as an interface. The rules that keep it honest:
+
+- **The library is `@openuidev/intelligent-ui-library`.** `src/openui/lang-library.tsx` starts from the
+  package's `library` and extends it the way the reference app does (`thesysdev/open-intelligent-ui`,
+  `src/lib/library.ts`). Primitives and `@functions` come from the package first.
+- **A hand-written component needs a written reason.** Add one only when the interface needs data or an
+  action the library cannot express (a photo search, a street map, the clipboard), and name that reason
+  here. "I had not read the library yet" is not a reason.
+- **The system prompt is generated.** `scripts/gen-openui-prompt.mjs` writes
+  `src/openui/lang-system-prompt.ts` from `library.prompt(promptOptions)`. Never hand-edit it, and never
+  describe components the library does not ship.
+- **Behaviour is read from the source, not from memory.** Contracts live in the package `dist` types and
+  in `thesysdev/open-intelligent-ui`. Docs and the demo are evidence of behaviour, not of the contract;
+  when the demo and the code disagree, the code wins and the difference is a finding.
+
+The answer is the interface: no wrapper card, panel or frame of ours around it, and the prose the model
+writes stays prose. Both modes read one transcript, and the composer is the same in both.
