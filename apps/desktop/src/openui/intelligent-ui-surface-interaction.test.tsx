@@ -4,8 +4,8 @@ import { Renderer } from '@openuidev/react-lang'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { openUiChoiceFromAttrs } from './openui-lang'
 import { intelligentUiLangForChoice } from './intelligent-ui-surface'
+import { openUiChoiceFromAttrs } from './openui-lang'
 
 async function mountChoice(multiple: string) {
   const choice = openUiChoiceFromAttrs({
@@ -17,7 +17,7 @@ async function mountChoice(multiple: string) {
   expect(choice).not.toBeNull()
   const { container } = render(
     <ThemeProvider mode="dark">
-      <Renderer response={intelligentUiLangForChoice(choice!)} library={library} />
+      <Renderer library={library} response={intelligentUiLangForChoice(choice!)} />
     </ThemeProvider>
   )
 
