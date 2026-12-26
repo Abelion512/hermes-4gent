@@ -1,0 +1,28 @@
+{
+  "include": [
+    {
+      "language": "actions",
+      "custom-queries": "queries:\n  - uses: ./.github/codeql/suites/actions-extra.qls"
+    },
+    {
+      "language": "javascript-typescript",
+      "custom-queries": "queries:\n  - uses: ./.github/codeql/suites/javascript-extra.qls"
+    },
+    {
+      "language": "rust",
+      "rust-target": "x86_64-pc-windows-msvc",
+      "category-suffix": "-windows",
+      "custom-queries": ""
+    },
+    {
+      "language": "rust",
+      "rust-target": "aarch64-apple-darwin",
+      "category-suffix": "-macos",
+      "custom-queries": ""
+    },
+    {
+      "language": "python",
+      "custom-queries": "queries:\n  - uses: ./.github/codeql/suites/python-extra.qls\n  - uses: ./.github/codeql/queries/hermes-python"
+    }
+  ]
+}

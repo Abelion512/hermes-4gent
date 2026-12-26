@@ -286,7 +286,10 @@ def test_a_canary_runs_every_stable_job_with_every_lane_and_differs_only_in_publ
     stable_all = lane_set.jobs_to_run(lane_set.NAMES, "stable")
     policy_diff = {job for job, policies in lane_set.POLICY_JOBS.items()
                    if ("canary" in policies) != ("stable" in policies)}
-    assert {job for job in canary if canary[job] != stable_all[job]} == policy_diff | upgrade | termux_jobs
+    # Hermes Light has only canary feeds, so stable refuses its lane.
+    assert {job for job in canary if canary[job] != stable_all[job]} == (
+        policy_diff | upgrade | termux_jobs | {"candidates-light"})
+    assert canary["candidates-light"]
     # Diagnostic Linux runs on canaries even though a default stable claim leaves it out, while
     # Termux remains opt-in via --with termux.
     assert {job for job, runs in canary.items() if not runs} == (
@@ -871,6 +874,8 @@ def test_sandbox_image_ignores_canary_completions_of_stable_release():
     """Canaries run Stable Release too; sandbox-image.yml must only rebuild on green stable runs,
     never on Canary release completions (whose merge step would reject the canary title anyway)."""
     build_if = workflow("sandbox-image.yml")["jobs"]["build"]["if"]
+    # The build is also gated on the diff; a release run reports the gate as true.
+    changes = {"changes": {"outputs": {"sandbox_image": "true"}, "result": "success"}}
     base = {
         "event_name": "workflow_run",
         "repository": "NousResearch/hermes-agent",
@@ -882,7 +887,7 @@ def test_sandbox_image_ignores_canary_completions_of_stable_release():
             }
         },
     }
-    assert gate(build_if, {}, {}, github=base)
+    assert gate(build_if, {}, changes, github=base)
     canary_run = {
         **base,
         "event": {
@@ -892,7 +897,7 @@ def test_sandbox_image_ignores_canary_completions_of_stable_release():
             }
         },
     }
-    assert not gate(build_if, {}, {}, github=canary_run)
+    assert not gate(build_if, {}, changes, github=canary_run)
 
 
 def test_only_test_jobs_that_nothing_but_the_gates_consumes_are_waivable():
@@ -927,7 +932,7 @@ def test_cdn_purge_follows_every_r2_writer_and_never_reddens_the_release():
     published, and cannot fail the run the sequencer reads the conclusion of."""
     jobs = workflow("stable-release.yml")["jobs"]
     purge = jobs["purge-cdn"]
-    assert {"publish-bundles", "publish-canary", "publish-linux-updater", "stage-linux-evidence",
+    assert {"publish-bundles", "publish-canary", "publish-linux-updater", "publish-light", "stage-linux-evidence",
             "publication", "complete"} <= set(direct_needs(jobs, "purge-cdn"))
     assert {"publish-docker", "candidate-manifest"} <= ancestors(jobs, "purge-cdn")
     assert str(purge.get("continue-on-error")).lower() == "true"
@@ -938,7 +943,7 @@ def test_cdn_purge_follows_every_r2_writer_and_never_reddens_the_release():
               publication="failure"):
         return {"admit": {"result": admit, "outputs": {"policy": policy}},
                 "publish-bundles": {"result": bundles}, "publish-canary": {"result": canary},
-                "publish-linux-updater": {"result": "skipped"},
+                "publish-linux-updater": {"result": "skipped"}, "publish-light": {"result": "skipped"},
                 "stage-linux-evidence": {"result": "skipped"}, "complete": {"result": complete},
                 "publication": {"result": publication}}
 

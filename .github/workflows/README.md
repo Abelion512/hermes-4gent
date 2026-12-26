@@ -250,6 +250,63 @@ Then a gate step in `ci.yaml` rewrites the result:
 A cross-language fixture (`_SHARED_FIXTURE_CONSUMERS`) also turns on the lanes
 of every suite that reads it.
 
+### Workflows with their own `pull_request` trigger
+
+The lanes above belong to `ci.yaml`. A workflow that GitHub starts by itself on a
+pull request (`pm-bundle.yml`, `codeql.yml`, and the rest) needs the same answer
+for its own work, so it calls `.github/workflows/detect-changes.yml` and gates
+its jobs on one of the gates below. That workflow runs the same
+`.github/actions/detect-changes` action over the same changed-file list, so there
+is still one classifier and one set of patterns: `workflow_gates()` in
+`scripts/ci/classify_changes.py`.
+
+**Never gate a workflow with a `paths:` filter.** A workflow that does not
+trigger posts no check at all, so a required check stays pending and the pull
+request never merges. A gated job reports `skipped` instead, which branch
+protection treats as satisfied.
+
+| Workflow | Gate | Selected when the diff touches |
+|---|---|---|
+| `codeql.yml` (and `codeql-canaries.yml`) | `codeql_actions` | `.github/workflows/`, `.github/actions/`, or the CodeQL setup |
+| | `codeql_python` | Python CodeQL analyses (not `tests/`, `evals/`, `contributors/`) |
+| | `codeql_javascript` | JS/TS CodeQL analyses, root `package.json` or `pnpm-lock.yaml` |
+| | `codeql_rust` | the bootstrap installer's Rust |
+| `pm-bundle.yml` | `pm_bundle` | `pm/`, the payload build scripts, `uv.lock`, `pyproject.toml` |
+| `sandbox-image.yml` | `sandbox_image` | `docker/sandbox-desktop.Dockerfile`, its smoke script, its workflow |
+| `termux-verify.yml` | `termux` | `scripts/termux/`, `pm/`, the Termux tests, its workflow |
+| `plugin-catalog-ci.yml` | `catalog` | `plugin-catalog/`, the contributor email map |
+
+CodeQL runs **per language**: `codeql.yml`'s `plan` job filters
+`.github/codeql/matrix.json` by the four `codeql_*` gates and hands the surviving
+entries to `analyze` as its matrix. A change to the CodeQL setup selects every
+language, so a setup change is still tested against all five scans. These gates
+fail open like the lanes: an empty diff, a push, a dispatch, or a compare API
+that returned nothing selects every language.
+
+Two workflows deliberately carry no gate. `plugin-catalog-review-relay.yml` is
+the `workflow_run` trigger for the trusted-tier status: skipping it would leave
+that status unposted. `label-rerun.yml` fires on a label, not on a diff.
+
+### Windows and macOS lanes: `NON_LINUX_OS_LANES`
+
+This fork has no Windows or macOS runner. Every job that asks for one reads the
+repository variable `NON_LINUX_OS_LANES` in its condition (or in its matrix, when
+the matrix mixes operating systems), so the lane is off unless someone sets the
+variable to `true`:
+
+```yaml
+if: ${{ vars.NON_LINUX_OS_LANES == 'true' }}
+```
+
+Linux `-arm` lanes are **not** behind the switch. `linux-arm64` is the Termux /
+hermes-mobile target and keeps running: `pm-bundle.yml` builds both Linux
+bundles on every run, and the `ubuntu-24.04-arm` and Docker `arm64` legs stay on.
+
+`scripts/ci/check_workflow_runners.py` fails when a Windows or macOS label sits in
+a job of a `pull_request` / `push: main` workflow that does not read the switch,
+and when a Blacksmith Linux label comes back. Release, manual and schedule
+workflows are out of scope: the labels are expected there.
+
 ### Jobs and when each runs
 
 | Job (check name) | Workflow | Runs when | Skipped when |
@@ -647,7 +704,7 @@ There are three release paths, and none of them starts from a tag push:
 |---|---|---|---|
 | Entry | `canary-release.yml` (daily cron or dispatch) → dispatches `stable-release.yml` | `python scripts/release.py release …` → dispatches `stable-release.yml` | `python scripts/release.py --build-commit REV [--channel NAME] --publish` → dispatches `desktop-bundled-release.yml` |
 | Identity | `canary.<UTC>-v<stable>` claim tag, separate `hermes-canary` app | `rc.<N>-vX.Y.Z` attempt ref, then a `vX.Y.Z` receipt at publish | commit: `hermes-<sha7>` app; channel: `Hermes NAME` or stable branding |
-| Tests | full Stable Release lanes except signed-package `upgrade` (plus diagnostic Linux); scheduled runs report red suites without blocking publication, tracked by `stable-release.yml` (`track-canary-red`) | full CI (strict) + Docker + Nix + PM bundle + install/update E2E + signed upgrade acceptance, per the claim's lanes | native smokes |
+| Tests | full Stable Release lanes except signed-package `upgrade` (plus diagnostic Linux and Hermes Light); scheduled runs report red suites without blocking publication, tracked by `stable-release.yml` (`track-canary-red`) | full CI (strict) + Docker + Nix + PM bundle + install/update E2E + signed upgrade acceptance, per the claim's lanes | native smokes |
 | Publishes | canary feeds, canary Docker aliases (`:canary`, `:canary-desktop`), canary GitHub prerelease | Docker versioned tag → `stable`/`latest`, R2 stable feeds, App Installer, Store, APT, GitHub release | commit/channel pages under R2; never a feed or Store |
 
 Long-form reference: `apps/docs/content/en/developer-guide/stable-releases.md`.
@@ -764,7 +821,9 @@ linux-x64/arm64 groups build AppImages on tag builds only, as **diagnostic**
 jobs: they stage to the tag archive and gate nothing
 (`scripts.releases.job_groups.DIAGNOSTIC_JOBS`). On canaries, `stable-release.yml`'s
 `publish-linux-updater` writes the Linux canary feeds only when both arches staged and passed
-the diagnostic smoke and `publish-canary` succeeded; its failure blocks nothing.
+the diagnostic smoke and `publish-canary` succeeded; its failure blocks nothing. `desktop-release-light.yml`
+builds and smokes Hermes Light (the remote-only Desktop) for macOS, Windows and Linux on canaries,
+signed as full Desktop is on each platform and equally non-gating; `publish-light` then moves each platform's Light feed on its own.
 
 | Mode | How it starts | Key inputs | Publishes |
 |---|---|---|---|

@@ -39,7 +39,9 @@ concurrency:
 jobs:
   sign:
     name: Sign on-demand Windows llama.cpp archives
+    # Windows lane: off unless the repository variable NON_LINUX_OS_LANES is 'true'.
     if: >-
+      vars.NON_LINUX_OS_LANES == 'true' &&
       github.repository == 'NousResearch/hermes-agent' &&
       github.event_name != 'pull_request' &&
       github.event_name != 'pull_request_target'
@@ -180,7 +182,7 @@ jobs:
       needs.sign.outputs.changed == 'true' &&
       github.event_name != 'workflow_call' &&
       inputs.reusable != true
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     environment: trusted-automation
     timeout-minutes: 10
     permissions:
