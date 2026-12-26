@@ -53,6 +53,11 @@ export const langLightTheme = createTheme({
   textAccentSecondary: withAlpha(n(25), 0.5),
   textAccentTertiary: withAlpha(n(25), 0.2),
   textBrand: n(1000),
+  // Surfaces: `sunk` is what a filled or selected block sits on, so it has to
+  // read against the page, not whisper at 2% of black.
+  sunkLight: withAlpha(n(1000), 0.03),
+  sunk: withAlpha(n(1000), 0.06),
+  sunkDeep: withAlpha(n(1000), 0.1),
   // Badges: same ramp, told apart by weight, not colour.
   alertBackground: n(50),
   borderAlert: n(200),
@@ -172,6 +177,9 @@ export const langDarkTheme = createTheme({
   textAccentSecondary: withAlpha(n(1000), 0.5),
   textAccentTertiary: withAlpha(n(1000), 0.2),
   textBrand: n(25),
+  sunkLight: withAlpha(n(25), 0.06),
+  sunk: withAlpha(n(25), 0.1),
+  sunkDeep: withAlpha(n(25), 0.16),
   alertBackground: withAlpha(n(25), 0.06),
   borderAlert: withAlpha(n(25), 0.12),
   borderAlertEmphasis: withAlpha(n(25), 0.2),
