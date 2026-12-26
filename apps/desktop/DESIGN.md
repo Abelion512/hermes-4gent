@@ -2357,3 +2357,26 @@ The detailed state contract lives in the scoped
 - [ ] A new file in `src/components/ui/`? It has an entry in the design system
       page's registry (`src/app/redesign/design-system/registry/`), or a line in
       its `NOT_SHOWN` table saying why not.
+
+## Intelligent UI
+
+An answer in Visual mode is drawn by the published Intelligent UI library, not by cards we design.
+The model composes the interface from primitives (`Col`, `Row`, `Card`, `Table`, `Slider`, `Chart`,
+`Markdown`, ...) and `@functions`; the app only supplies the library, the theme and the renderer.
+
+- **No frame of ours.** No wrapper card, panel, border or double container around an answer. The only
+  boxes on screen are the primitives the model chose. A prose-only answer renders exactly like any
+  other prose.
+- **Prose stays prose.** A model sentence is set in the chat's own typography; components appear between
+  the prose in the order the model wrote them.
+- **One part, inline.** Prose and interface arrive in the same message part and are drawn together;
+  never a card below the answer, never a side panel.
+- **The theme follows the app.** The renderer sits inside the package `ThemeProvider` with the app's
+  current light or dark mode, so an interface never looks pasted in.
+- **State belongs to the program.** A slider or a checkbox changes the program's own state with no model
+  call; state that must survive a reload travels with the message, not in a component's local state.
+- **Streaming is progressive.** Text and components appear as they arrive; a program that cannot be
+  drawn falls back to its source, so a reader never gets an empty card.
+
+Both modes read the same transcript, and the composer is identical in both. The Appearance choice
+(`Default` / `Visual`) persists across sessions.
