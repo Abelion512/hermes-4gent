@@ -15,15 +15,14 @@ import { type ComponentType, createElement, type ReactNode, useEffect, useState 
 /**
  * THE switch. Every OpenUI surface in the app reads it and nothing else: the
  * chat's `::ui` cards, the `::openui` choice, and the library's own gallery.
- * It is on — the product draws through OpenUI, not only a test.
  *
- * It is always on: no setting, no flag, no install step. The one door out is
- * hidden and read from the address bar — `?openui=0` (`false`/`off` too, in the
- * query or the hash) — so a bad release can be stopped without a patch. Every
- * surface reads it through `OpenUiGate`, and the core registers `::ui`,
- * `::openui` and `::intelligentui`, so an off page leaves their text as the
- * prose it is. There is deliberately no second flag and no build-time twin: one
- * door to find, one door to close.
+ * Hermes UI is the default chat, exactly as it was before OpenUI existed: with
+ * nothing in the address bar, no OpenUI directive is claimed and nothing is
+ * drawn, so an ordinary page behaves as it always did. OpenUI is opted into for
+ * one page with `?openui=1` (`true`/`on`/`yes` too, in the query or the hash).
+ * The old `?openui=0` still reads as off, so a link that carried it keeps
+ * working. There is deliberately no second flag and no build-time twin: one
+ * door, opened from the address bar.
  */
 
 /** Which look the selected marker takes; see `openuiStyle`. */
@@ -55,17 +54,19 @@ export function openuiEnabled(): boolean {
     const location = globalThis.location
 
     if (!location) {
-      return true
+      return false
     }
 
     const query = new URLSearchParams(location.search ?? '').get(OPENUI_DOOR_PARAM)
     const hash = new URLSearchParams((location.hash ?? '').replace(/^#/, '')).get(OPENUI_DOOR_PARAM)
     const door = (query ?? hash ?? '').trim().toLowerCase()
 
-    return !(door === '0' || door === 'false' || door === 'off' || door === 'no')
+    // Opt-in only. `?openui=0`, an empty value or no parameter at all all mean
+    // Hermes UI, which is what the chat has always been.
+    return door === '1' || door === 'true' || door === 'on' || door === 'yes'
   } catch {
-    // No address bar to read (a worker, a frame without one): nothing asked for off.
-    return true
+    // No address bar to read (a worker, a frame without one): the default, Hermes UI.
+    return false
   }
 }
 

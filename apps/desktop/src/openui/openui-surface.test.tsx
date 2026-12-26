@@ -11,10 +11,10 @@ import { openUiNativeContributions } from './openui-native'
 import { OPENUI_DOOR_PARAM, openuiEnabled } from './openui-surface'
 
 /**
- * The hidden door is the whole contract: open (the default) means the directive
- * is registered and OpenUI draws the card; `?openui=0` means neither. The
- * OpenUI packages are stubbed here so these tests run without them installed
- * and can count whether anything reached for them.
+ * The door is the whole contract: closed (the default, Hermes UI) means the
+ * directive is registered nowhere and OpenUI draws nothing; `?openui=1` means
+ * both. The OpenUI packages are stubbed here so these tests run without them
+ * installed and can count whether anything reached for them.
  */
 const loaded = vi.hoisted(() => ({ renderer: 0, library: 0 }))
 
@@ -65,8 +65,8 @@ const directives = (): TranscriptDirectiveContribution[] =>
 const directive = (name: string) => directives().find(candidate => candidate.name === name)
 
 describe('the openui door', () => {
-  it('is on by default, so the path renders in the product', () => {
-    expect(openuiEnabled()).toBe(true)
+  it('is off by default, so an ordinary page is Hermes UI', () => {
+    expect(openuiEnabled()).toBe(false)
   })
 
   it('reads the address bar, and an explicit off wins', () => {

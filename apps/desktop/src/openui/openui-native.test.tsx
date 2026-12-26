@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
 import { cleanup, render, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { TranscriptDirectiveLeaf } from '@/components/assistant-ui/transcript-directive'
 import { registry } from '@/contrib/registry'
 import { TRANSCRIPT_DIRECTIVE_AREA, type TranscriptDirectiveContribution } from '@/lib/transcript-directives'
 
 import { openUiNativeContributions } from './openui-native'
+import { openuiEnabled } from './openui-surface'
 
-/** OpenUI is native: no plugin installed, no flag, and the card still draws. */
+/** OpenUI is native but opt-in: `?openui=1` turns it on for the page, nothing else does. */
 vi.mock('@openuidev/react-lang', async () => {
   const { createElement } = await import('react')
 
@@ -27,22 +28,62 @@ const claims = (): Array<{ id: string; name: string }> =>
     name: (c.data as TranscriptDirectiveContribution).name
   }))
 
-/** The core's own registration, the way `app/contrib/controller.tsx` does it at boot. */
-const mountCore = () => disposers.push(registry.registerMany(openUiNativeContributions))
+/**
+ * The core's own registration, the way `app/contrib/controller.tsx` does it at
+ * boot: the OpenUI directives are claimed only on a page opened with `?openui=1`.
+ */
+const mountCore = () =>
+  disposers.push(registry.registerMany(openuiEnabled() ? openUiNativeContributions : []))
 
 afterEach(() => {
   disposers.splice(0).forEach(dispose => dispose())
   cleanup()
 })
 
-describe('OpenUI with no plugin installed', () => {
+describe('Hermes UI, the default', () => {
+  it('claims no OpenUI directive at all', () => {
+    mountCore()
+
+    expect(claims().map(c => c.name)).not.toContain('openui')
+    expect(claims().map(c => c.name)).not.toContain('intelligentui')
+    expect(claims().map(c => c.name)).not.toContain('ui')
+  })
+
+  it('leaves the directive as the prose it is', () => {
+    mountCore()
+
+    const { container } = render(<TranscriptDirectiveLeaf text={'::openui{title="Pilih" options="Satu|Dua"}'} />)
+
+    expect(container.querySelector('[data-openui-stub]')).toBeNull()
+    expect(container.textContent).toContain('::openui')
+  })
+
+  it('still reads the legacy ?openui=0 as off', () => {
+    window.history.replaceState({}, '', '/?openui=0')
+    mountCore()
+
+    expect(claims().map(c => c.name)).not.toContain('openui')
+
+    window.history.replaceState({}, '', '/')
+  })
+})
+
+describe('OpenUI, opted in with ?openui=1', () => {
+  beforeEach(() => {
+    window.history.replaceState({}, '', '/?openui=1')
+  })
+
+  afterEach(() => {
+    window.history.replaceState({}, '', '/')
+  })
+
   it('claims ::openui, ::intelligentui and ::ui from the core alone', () => {
     mountCore()
 
     expect(claims().map(c => c.name)).toEqual(expect.arrayContaining(['openui', 'intelligentui', 'ui']))
 
     // Nothing from a plugin is in the registry: this is the core drawing cards on
-    // a page where Aero was never installed, not the same core behind a flag.
+    // a page where no plugin was ever installed, not the same core behind a flag.
     expect(claims().filter(c => c.id.includes(':') || c.id.startsWith('aero'))).toEqual([])
   })
 
@@ -52,14 +93,5 @@ describe('OpenUI with no plugin installed', () => {
     const { container } = render(<TranscriptDirectiveLeaf text={'::openui{title="Pilih" options="Satu|Dua"}'} />)
 
     await waitFor(() => expect(container.querySelector('[data-openui-stub]')).not.toBeNull(), { timeout: 20000 })
-  })
-
-  it('leaves the directive as prose once the hidden door is closed', () => {
-    window.history.replaceState({}, '', '/?openui=0')
-    mountCore()
-
-    expect(claims().map(c => c.name)).not.toContain('openui')
-
-    window.history.replaceState({}, '', '/')
   })
 })
