@@ -107,8 +107,9 @@ const intelligentUiDirective = (props: TranscriptDirectiveProps): ReactNode => {
     OpenUiGate,
     { off },
     createElement(IntelligentUiSurface, {
+      fallback: openUiProse(choice),
       lang: intelligentUiLangForChoice(choice),
-      fallback: openUiProse(choice)
+      sessionId: props.sessionId
     })
   )
 }
