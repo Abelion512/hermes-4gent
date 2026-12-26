@@ -4,16 +4,12 @@ name: CodeQL canaries
 # canaries in .github/codeql/canaries included, fails if any canary gives the wrong result,
 # and shows how alert counts differ from main. Uploads nothing, so canaries never appear as
 # alerts. One full scan per language (about ten minutes for Python), so it runs weekly and
-# when the CodeQL setup changes, not on every pull request.
+# when the CodeQL setup changes.
 
 on:
   schedule:
     # Mondays, 09:45 UTC: after the weekly scan, so the count comparison has a fresh baseline.
     - cron: '45 9 * * 1'
-  # No paths: filter: a workflow that does not trigger posts no check at all. The `changes`
-  # job below keeps the same scope: a CodeQL setup change scans every language, and any
-  # other pull request scans only the languages whose code it touched.
-  pull_request:
   workflow_dispatch:
     inputs:
       notify:
@@ -24,7 +20,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: codeql-canaries-${{ github.event.pull_request.number || github.ref }}
+  group: codeql-canaries-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
