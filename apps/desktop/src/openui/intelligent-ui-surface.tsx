@@ -25,6 +25,9 @@ import { toolPrograms } from './intelligent-ui-gallery-programs'
 /** Which colour scheme the library's ThemeProvider is given. */
 export const INTELLIGENT_UI_MODE_KEY = 'hermes.openui.mode'
 
+/** The pre-rename key, kept as a read fallback so an existing light preference survives. */
+export const INTELLIGENT_UI_LEGACY_MODE_KEY = 'hermes.aero.openui.mode'
+
 /**
  * The mode the library is asked for. Default `dark`, because the app opens in a
  * dark skin; a picture of both is what the owner asked for, so the key exists
@@ -32,7 +35,11 @@ export const INTELLIGENT_UI_MODE_KEY = 'hermes.openui.mode'
  */
 export function intelligentUiMode(): 'light' | 'dark' {
   try {
-    if (globalThis.localStorage?.getItem(INTELLIGENT_UI_MODE_KEY) === 'light') {
+    const stored =
+      globalThis.localStorage?.getItem(INTELLIGENT_UI_MODE_KEY) ??
+      globalThis.localStorage?.getItem(INTELLIGENT_UI_LEGACY_MODE_KEY)
+
+    if (stored === 'light') {
       return 'light'
     }
   } catch {
@@ -97,22 +104,30 @@ export function loadIntelligentUiSurface(): Promise<IntelligentUiRenderer> {
 
 /**
  * A choice card in the library's own vocabulary: `Card` around a `Col` of
- * `Pressable` rows. Their gallery programs build selectable rows exactly this
- * way (`tool-programs.ts`, the shopping list and cooking plan examples), and
- * the library has no OptionCards component at all.
+ * `Pressable` rows. `$choice` is a string for one choice and an array for many.
+ * The actions reproduce OptionCards' semantics: single replaces the other row
+ * and can toggle itself off; multiple toggles every row independently.
  */
 export function intelligentUiLangForChoice(choice: {
   title: string
   options: readonly string[]
+  multiple?: boolean
 }): string {
   const lines: string[] = []
   const rows = choice.options.map((option, index) => `o${index}`)
 
   lines.push(`root = Card([head, opts], null, 3, 4)`)
+  lines.push(choice.multiple ? '$choice = []' : '$choice = ""')
   lines.push(`head = Col([Title(${JSON.stringify(choice.title)}, "md")], 1)`)
   lines.push(`opts = Col([${rows.join(', ')}], 2)`)
   choice.options.forEach((option, index) => {
-    lines.push(`o${index} = Pressable([Text(${JSON.stringify(option)}, "sm", null, "semibold")], null, false, 3)`)
+    const label = JSON.stringify(option)
+    const selected = choice.multiple ? `@Includes($choice, ${label})` : `$choice == ${label}`
+    const action = choice.multiple
+      ? `@Set($choice, @Toggle($choice, ${label}))`
+      : `@Set($choice, $choice == ${label} ? "" : ${label})`
+
+    lines.push(`o${index} = Pressable([Text(${label}, "sm", null, "semibold")], ${action}, ${selected}, 3)`)
   })
 
   return lines.join('\n')
@@ -214,17 +229,13 @@ export function IntelligentUiSurface({ lang, fallback }: IntelligentUiSurfacePro
   )
 }
 
-
 /**
  * One program's crash must not take the page with it: each example is drawn
  * inside this boundary, and a failure is recorded in the DOM as
  * `data-intelligent-ui-example-error` so the report can name it instead of
  * guessing from a blank picture.
  */
-class ExampleBoundary extends Component<
-  { children: ReactNode; name: string },
-  { message: string | null }
-> {
+class ExampleBoundary extends Component<{ children: ReactNode; name: string }, { message: string | null }> {
   state: { message: string | null } = { message: null }
 
   static getDerivedStateFromError(error: unknown): { message: string } {
@@ -264,8 +275,7 @@ export const GALLERY_GROUPS = {
 export type GalleryGroup = keyof typeof GALLERY_GROUPS | 'all'
 
 export function galleryPrograms(group: GalleryGroup): Array<{ example: string; code: string }> {
-  const wanted: readonly string[] =
-    group === 'all' ? Object.values(GALLERY_GROUPS).flat() : GALLERY_GROUPS[group]
+  const wanted: readonly string[] = group === 'all' ? Object.values(GALLERY_GROUPS).flat() : GALLERY_GROUPS[group]
 
   return toolPrograms
     .filter(program => wanted.includes(program.example))
@@ -310,19 +320,25 @@ function GalleryExample({ name, code }: { name: string; code: string }): ReactNo
     errors.length > 0
       ? createElement(
           'p',
-          { 'data-intelligent-ui-example-error': name, style: { color: 'crimson', font: '12px ui-monospace, monospace' } },
+          {
+            'data-intelligent-ui-example-error': name,
+            style: { color: 'crimson', font: '12px ui-monospace, monospace' }
+          },
           `${name}: ${errors.join(' | ')}`
         )
       : null,
     Renderer && library
       ? createElement(ExampleBoundary, {
           name,
-          children: createElement(Renderer as unknown as ComponentType<Record<string, unknown>>, {
-            response: code,
-            library,
-            onAction: onAction ?? (() => undefined),
-            onError
-          } as Record<string, unknown>)
+          children: createElement(
+            Renderer as unknown as ComponentType<Record<string, unknown>>,
+            {
+              response: code,
+              library,
+              onAction: onAction ?? (() => undefined),
+              onError
+            } as Record<string, unknown>
+          )
         })
       : createElement('p', { 'data-intelligent-ui-example-pending': name }, `${name}: memuat...`)
   )
@@ -375,8 +391,11 @@ export function IntelligentUiGallery({ group }: IntelligentUiGalleryProps): Reac
     { className: 'hermes-intelligent-ui-gallery', 'data-intelligent-ui': 'gallery', 'data-gallery-group': resolved },
     // The group as it arrived, on screen: a directive whose attributes were dropped
     // must say so instead of quietly drawing something else.
-    createElement('p', { 'data-intelligent-ui': 'debug', style: { font: '12px ui-monospace, monospace' } },
-      `grup=${String(group)} dipakai=${resolved}`),
+    createElement(
+      'p',
+      { 'data-intelligent-ui': 'debug', style: { font: '12px ui-monospace, monospace' } },
+      `grup=${String(group)} dipakai=${resolved}`
+    ),
     galleryPrograms(resolved).map(program =>
       createElement(GalleryExample, { key: program.example, name: program.example, code: program.code })
     )

@@ -6,6 +6,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
+  INTELLIGENT_UI_LEGACY_MODE_KEY,
   INTELLIGENT_UI_MODE_KEY,
   intelligentUiLangForChoice,
   intelligentUiMode
@@ -57,6 +58,21 @@ describe('intelligentUiLangForChoice', () => {
 describe('intelligentUiMode', () => {
   it('opens dark, because the app does', () => {
     store({})
+
+    expect(intelligentUiMode()).toBe('dark')
+  })
+
+  it('keeps a light preference written under the legacy key', () => {
+    store({ [INTELLIGENT_UI_LEGACY_MODE_KEY]: 'light' })
+
+    expect(intelligentUiMode()).toBe('light')
+  })
+
+  it('lets the current key take precedence over the legacy key', () => {
+    store({
+      [INTELLIGENT_UI_LEGACY_MODE_KEY]: 'light',
+      [INTELLIGENT_UI_MODE_KEY]: 'dark'
+    })
 
     expect(intelligentUiMode()).toBe('dark')
   })
