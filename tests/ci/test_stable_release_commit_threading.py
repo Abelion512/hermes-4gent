@@ -95,9 +95,10 @@ def test_every_call_forwards_the_commit():
             assert key in (job.get("with") or {}), f"{name}:{job_name} does not pass {key} to {called}"
             if name not in SKIP_COMMIT_THREADING:
                 # A nested call must pass its own commit down. An empty or hard-coded value
-                # would silently test the controller tip.
+                # would silently test the controller tip. The caller's own input name counts:
+                # pm-bundle.yml names its commit input `ref`.
                 value = job["with"][key]
-                assert "inputs.commit" in value, f"{name}:{job_name} passes {value!r} to {called}"
+                assert f"inputs.{commit_input(name)}" in value, f"{name}:{job_name} passes {value!r} to {called}"
 
 
 def test_every_checkout_follows_the_commit_input():

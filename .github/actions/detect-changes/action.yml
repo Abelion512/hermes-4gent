@@ -84,6 +84,27 @@ outputs:
   catalog:
     description: Run the plugin-catalog tests (catalog-only diffs run these instead of the Python suite).
     value: ${{ steps.classify.outputs.catalog }}
+  codeql_actions:
+    description: The CodeQL setup or the workflow files changed; the Actions scan has work.
+    value: ${{ steps.classify.outputs.codeql_actions }}
+  codeql_python:
+    description: Python code CodeQL analyses changed.
+    value: ${{ steps.classify.outputs.codeql_python }}
+  codeql_javascript:
+    description: JavaScript or TypeScript code CodeQL analyses changed.
+    value: ${{ steps.classify.outputs.codeql_javascript }}
+  codeql_rust:
+    description: Rust code CodeQL analyses changed.
+    value: ${{ steps.classify.outputs.codeql_rust }}
+  pm_bundle:
+    description: A pm-bundle input changed (pm/, its build scripts, uv.lock, pyproject.toml).
+    value: ${{ steps.classify.outputs.pm_bundle }}
+  sandbox_image:
+    description: A sandbox desktop image input changed (its Dockerfile, smoke script, workflow).
+    value: ${{ steps.classify.outputs.sandbox_image }}
+  termux:
+    description: A Termux packaging input changed (scripts/termux, pm/, its tests, its workflow).
+    value: ${{ steps.classify.outputs.termux }}
 
 runs:
   using: composite

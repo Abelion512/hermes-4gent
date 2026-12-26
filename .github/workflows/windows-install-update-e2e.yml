@@ -58,7 +58,7 @@ jobs:
     # (scripts/ci/windows_journeys.py). A new test_*.py or fixture gets its own job without
     # editing this file.
     name: Plan Windows install + update journeys
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
@@ -87,6 +87,9 @@ jobs:
         uses: ./.github/actions/check-clean-worktree
 
   install-update:
+    # Windows-only: this fork has no Blacksmith Windows runner, so a pull request skips it.
+    # Windows lane: off unless the repository variable NON_LINUX_OS_LANES is 'true'.
+    if: ${{ vars.NON_LINUX_OS_LANES == 'true' }}
     name: Windows install.ps1 + hermes update E2E (${{ matrix.shard.name }})
     needs: plan
     # Measured over two dispatches each: the longest job (test_crash_cells.py) took 16.1-17.8 min
