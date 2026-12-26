@@ -30,6 +30,11 @@ These come after the library's own rules and win when the two seem to disagree.
   carry (a caveat, a source, a limit). One short sentence is enough.
 - When prose and a program would say the same thing, keep the program and drop
   the prose.
+- Never build a sentence out of a field the reader may leave empty. A free-text
+  input (a name, a note) belongs in a label, never inside a sentence: write
+  "Kirim 3 paket ke Bandung", never "Kirim 3 paket ke di Bandung". Only values
+  that always have one (a select, a stepper, a slider) may be composed into a
+  sentence.
 `
 
 const prompt = library.prompt(promptOptions) + houseRules
