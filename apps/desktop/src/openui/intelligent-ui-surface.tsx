@@ -23,7 +23,7 @@ import { toolPrograms } from './intelligent-ui-gallery-programs'
  */
 
 /** Which colour scheme the library's ThemeProvider is given. */
-export const INTELLIGENT_UI_MODE_KEY = 'hermes.aero.openui.mode'
+export const INTELLIGENT_UI_MODE_KEY = 'hermes.openui.mode'
 
 /**
  * The mode the library is asked for. Default `dark`, because the app opens in a
@@ -201,7 +201,7 @@ export function IntelligentUiSurface({ lang, fallback }: IntelligentUiSurfacePro
   }, [])
 
   if (failed) {
-    return createElement('p', { 'data-aero-intelligent-ui': 'unavailable' }, fallback)
+    return createElement('p', { 'data-intelligent-ui': 'unavailable' }, fallback)
   }
   if (!Renderer) {
     return null
@@ -209,7 +209,7 @@ export function IntelligentUiSurface({ lang, fallback }: IntelligentUiSurfacePro
 
   return createElement(
     'div',
-    { className: 'hermes-intelligent-ui-surface', 'data-aero-intelligent-ui': 'surface' },
+    { className: 'hermes-intelligent-ui-surface', 'data-intelligent-ui': 'surface' },
     createElement(Renderer, { lang })
   )
 }
@@ -218,7 +218,7 @@ export function IntelligentUiSurface({ lang, fallback }: IntelligentUiSurfacePro
 /**
  * One program's crash must not take the page with it: each example is drawn
  * inside this boundary, and a failure is recorded in the DOM as
- * `data-aero-intelligent-ui-example-error` so the report can name it instead of
+ * `data-intelligent-ui-example-error` so the report can name it instead of
  * guessing from a blank picture.
  */
 class ExampleBoundary extends Component<
@@ -236,7 +236,7 @@ class ExampleBoundary extends Component<
       return createElement(
         'p',
         {
-          'data-aero-intelligent-ui-example-error': this.props.name,
+          'data-intelligent-ui-example-error': this.props.name,
           style: { color: 'crimson', font: '12px ui-monospace, monospace', margin: '4px 0' }
         },
         `${this.props.name}: ${this.state.message}`
@@ -250,7 +250,7 @@ class ExampleBoundary extends Component<
 /**
  * The library's own gallery, ported program for program, in the library's six
  * groups. `all` draws every program; a group name draws that group. Each program
- * sits in its own wrapper carrying `data-aero-intelligent-ui-example`, so a
+ * sits in its own wrapper carrying `data-intelligent-ui-example`, so a
  * picture can be taken of one example without cutting it out of a bigger frame.
  */
 export const GALLERY_GROUPS = {
@@ -306,11 +306,11 @@ function GalleryExample({ name, code }: { name: string; code: string }): ReactNo
 
   return createElement(
     'div',
-    { 'data-aero-intelligent-ui-example': name },
+    { 'data-intelligent-ui-example': name },
     errors.length > 0
       ? createElement(
           'p',
-          { 'data-aero-intelligent-ui-example-error': name, style: { color: 'crimson', font: '12px ui-monospace, monospace' } },
+          { 'data-intelligent-ui-example-error': name, style: { color: 'crimson', font: '12px ui-monospace, monospace' } },
           `${name}: ${errors.join(' | ')}`
         )
       : null,
@@ -324,7 +324,7 @@ function GalleryExample({ name, code }: { name: string; code: string }): ReactNo
             onError
           } as Record<string, unknown>)
         })
-      : createElement('p', { 'data-aero-intelligent-ui-example-pending': name }, `${name}: memuat...`)
+      : createElement('p', { 'data-intelligent-ui-example-pending': name }, `${name}: memuat...`)
   )
 }
 
@@ -362,20 +362,20 @@ export function IntelligentUiGallery({ group }: IntelligentUiGalleryProps): Reac
   }, [])
 
   if (failed) {
-    return createElement('p', { 'data-aero-intelligent-ui': 'unavailable' }, 'galeri gagal dimuat')
+    return createElement('p', { 'data-intelligent-ui': 'unavailable' }, 'galeri gagal dimuat')
   }
   if (!Renderer) {
     // Say so instead of drawing nothing: a blank area is indistinguishable from a
     // directive the host dropped, and the picture has to name what happened.
-    return createElement('p', { 'data-aero-intelligent-ui': 'loading' }, 'memuat renderer intelligent-ui...')
+    return createElement('p', { 'data-intelligent-ui': 'loading' }, 'memuat renderer intelligent-ui...')
   }
 
   return createElement(
     'div',
-    { className: 'hermes-intelligent-ui-gallery', 'data-aero-intelligent-ui': 'gallery', 'data-gallery-group': resolved },
+    { className: 'hermes-intelligent-ui-gallery', 'data-intelligent-ui': 'gallery', 'data-gallery-group': resolved },
     // The group as it arrived, on screen: a directive whose attributes were dropped
     // must say so instead of quietly drawing something else.
-    createElement('p', { 'data-aero-intelligent-ui': 'debug', style: { font: '12px ui-monospace, monospace' } },
+    createElement('p', { 'data-intelligent-ui': 'debug', style: { font: '12px ui-monospace, monospace' } },
       `grup=${String(group)} dipakai=${resolved}`),
     galleryPrograms(resolved).map(program =>
       createElement(GalleryExample, { key: program.example, name: program.example, code: program.code })

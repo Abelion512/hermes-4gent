@@ -17,6 +17,6 @@ describe('a renderer chunk that never arrives', () => {
     const { container } = render(<OpenUiSurface fallback="Pilih: Satu · Dua" lang={'root = Card([cards])'} />)
 
     await waitFor(() => expect(container.textContent).toBe('Pilih: Satu · Dua'))
-    expect(container.querySelector('[data-aero-openui="unavailable"]')).not.toBeNull()
+    expect(container.querySelector('[data-openui="unavailable"]')).not.toBeNull()
   })
 })

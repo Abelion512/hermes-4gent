@@ -25,10 +25,10 @@ import { type ComponentType, createElement, type ReactNode, useEffect, useState 
  */
 
 /** Which look the selected marker takes; see `openuiStyle`. */
-export const OPENUI_STYLE_KEY = 'hermes.aero.openui.style'
+export const OPENUI_STYLE_KEY = 'hermes.openui.style'
 
 /**
- * Which look the surface takes. `hermes.aero.openui.style = 'library'` keeps
+ * Which look the surface takes. `hermes.openui.style = 'library'` keeps
  * OpenUI's own selected style (its accent and border); anything else uses the
  * monochrome override. Read once per load, like the switch above.
  */
@@ -152,7 +152,7 @@ export function OpenUiSurface({ lang, fallback }: OpenUiSurfaceProps): ReactNode
   }, [])
 
   if (failed) {
-    return createElement('p', { 'data-aero-openui': 'unavailable' }, fallback)
+    return createElement('p', { 'data-openui': 'unavailable' }, fallback)
   }
   if (!Renderer) {
     return null
@@ -160,7 +160,7 @@ export function OpenUiSurface({ lang, fallback }: OpenUiSurfaceProps): ReactNode
 
   return createElement(
     'div',
-    { className: 'hermes-openui-surface', 'data-aero-openui': 'surface' },
+    { className: 'hermes-openui-surface', 'data-openui': 'surface' },
     createElement(Renderer, { lang })
   )
 }

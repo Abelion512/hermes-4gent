@@ -279,7 +279,7 @@ export const MapView = defineComponent({
 
     return (
       <div
-        data-aero-intelligent-ui="map"
+        data-intelligent-ui="map"
         data-map-attribution={BASEMAP.attribution}
         data-map-basemap={basemap}
         data-map-error={failure ?? undefined}
@@ -291,7 +291,7 @@ export const MapView = defineComponent({
         {route ? (
           <svg
             aria-hidden
-            data-aero-intelligent-ui="map-route"
+            data-intelligent-ui="map-route"
             style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }}
           >
             <polyline

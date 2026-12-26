@@ -124,7 +124,7 @@ describe('the openui directive', () => {
     expect(container.querySelector('[data-openui-stub]')?.getAttribute('data-openui-stub')).toContain(
       'o2 = OptionCard("Dua", "Dua")'
     )
-    expect(container.querySelector('[data-aero-openui="surface"]')).not.toBeNull()
+    expect(container.querySelector('[data-openui="surface"]')).not.toBeNull()
   })
 
   it('shows the words as prose when the data is not a choice', () => {

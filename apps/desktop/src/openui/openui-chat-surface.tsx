@@ -16,7 +16,7 @@
  *    `continue_conversation` action; it is submitted through the owning session's
  *    composer (the same fail-closed route the transcript uses), and a refusal
  *    is said on screen instead of swallowed.
- *  - The DOM says who drew the card (`data-aero-openui`), so a screenshot test can
+ *  - The DOM says who drew the card (`data-openui`), so a screenshot test can
  *    count OpenUI cards against baseline ones without guessing.
  */
 import { host } from '@hermes/plugin-sdk'
@@ -77,16 +77,16 @@ export function OpenUiChatSurface({ fallback, kind, lang, sessionId }: OpenUiCha
     return createElement(
       'div',
       {
-        'data-aero-openui': failed ? 'unavailable' : 'rejected',
-        'data-aero-kind': kind,
-        'data-aero-openui-error': errors.join(' | ')
+        'data-openui': failed ? 'unavailable' : 'rejected',
+        'data-openui-kind': kind,
+        'data-openui-error': errors.join(' | ')
       },
       fallback
     )
   }
 
   if (!parts) {
-    return createElement('div', { 'data-aero-openui': 'loading', 'data-aero-kind': kind })
+    return createElement('div', { 'data-openui': 'loading', 'data-openui-kind': kind })
   }
 
   // Everything that is not the assistant hand-off belongs to the library's own
@@ -111,7 +111,7 @@ export function OpenUiChatSurface({ fallback, kind, lang, sessionId }: OpenUiCha
 
   return createElement(
     'div',
-    { className: 'hermes-openui-chat', 'data-aero-openui': 'card', 'data-aero-kind': kind },
+    { className: 'hermes-openui-chat', 'data-openui': 'card', 'data-openui-kind': kind },
     // The theme wrapper is what keeps the library's own palette and the app's text
     // colour from mixing: without it the card is a white panel of pale grey words.
     createElement(
@@ -128,7 +128,7 @@ export function OpenUiChatSurface({ fallback, kind, lang, sessionId }: OpenUiCha
     refused
       ? createElement(
           'p',
-          { 'data-aero-openui': 'refused', style: { font: '12px ui-sans-serif, system-ui', margin: '4px 0 0' } },
+          { 'data-openui': 'refused', style: { font: '12px ui-sans-serif, system-ui', margin: '4px 0 0' } },
           'Jawaban tidak terkirim: chat pemilik kartu tidak tersedia.'
         )
       : null
