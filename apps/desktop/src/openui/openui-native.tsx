@@ -34,6 +34,7 @@ import {
 } from './intelligent-ui-surface'
 import { openUiProgramFor } from './openui-chat'
 import { OpenUiChatSurface } from './openui-chat-surface'
+import { openUiEmissionContribution } from './openui-emission'
 import { type OpenUiChoice, openUiChoiceFromAttrs } from './openui-lang'
 import { openuiEnabled, OpenUiGate } from './openui-surface'
 
@@ -115,7 +116,8 @@ const uiDirective = (props: TranscriptDirectiveProps): ReactNode => {
   )
 }
 
-/** The core's own transcript directives; registered once, at boot. */
+/** The core's own OpenUI contributions — the transcript directives, and the composer note that
+ *  tells the model the surface is there; registered once, at boot. */
 export const openUiNativeContributions: Contribution[] = [
   {
     id: 'transcript.openui',
@@ -141,6 +143,7 @@ export const openUiNativeContributions: Contribution[] = [
       render: (props: TranscriptDirectiveProps) => intelligentUiDirective(props, 'intelligentui')
     } satisfies TranscriptDirectiveContribution
   },
+  openUiEmissionContribution,
   {
     id: 'transcript.ui',
     area: TRANSCRIPT_DIRECTIVE_AREA,
