@@ -199,7 +199,7 @@ describe('the switched-off path keeps OpenUI out of the module graph', () => {
     const chatLoader = sources.find(entry => entry.path === './intelligent-ui-surface.tsx')!.source
     expect(chatLoader.match(/import\('\.\/openui-touch-targets\.css'\)/g) ?? []).toHaveLength(2)
 
-    // The shape the aero contract states: an action has no radius, an icon control 4px.
+    // The card shape is explicit: an action has no radius, an icon control 4px.
     expect(css).toContain('border-radius: 0;')
     expect(css).toContain('border-radius: 4px;')
 

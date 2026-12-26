@@ -7,13 +7,12 @@
  *
  *  - `::openui` and `::intelligentui` are OpenUI-only, so the core claims them
  *    at `NATIVE_OPENUI_ORDER` (-1). Nothing, plugin or not, may take them over.
- *  - `::ui` is the card Aero restyles, so the core claims it LAST
- *    (`NATIVE_UI_ORDER`, 100). With Aero installed the plugin's `ui` card wins
- *    and keeps the design layer; without it, this plain OpenUI card is what the
- *    reader gets. Exactly one renderer answers per name either way.
+ *  - `::ui` is claimed LAST (`NATIVE_UI_ORDER`, 100). A plugin's `ui` card at
+ *    the default order keeps its design layer; without one, this plain OpenUI
+ *    card is what the reader gets. Exactly one renderer answers per name either way.
  *
- * The hidden door (`?openui=0`, see `openui-surface.tsx`) takes all three away:
- * with it closed the names are unregistered, so their text stays prose.
+ * The hidden door (`?openui=1`, see `openui-surface.tsx`) opens all three claims:
+ * without explicit opt-in the names are unregistered, so their text stays prose.
  */
 import { createElement, type ReactNode } from 'react'
 
@@ -114,9 +113,9 @@ const intelligentUiDirective = (props: TranscriptDirectiveProps): ReactNode => {
 }
 
 /**
- * `::ui` drawn by OpenUI with nothing under it. A plugin that ships a card
- * design of its own (Aero) claims `::ui` at the default order and wins, so this
- * only draws on a page where no such plugin is installed.
+ * `::ui` drawn by OpenUI. A plugin that ships a card design of its own claims
+ * `::ui` at the default order and wins, so this only draws on a page where no
+ * such plugin is installed.
  */
 const uiDirective = (props: TranscriptDirectiveProps): ReactNode => {
   if (props.streaming) {
