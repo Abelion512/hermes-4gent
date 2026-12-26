@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { extractReleaseHighlights, latestMergedPrTitles, updateNotesSource } from './update-notes'
+import { extractReleaseHighlights, latestMergedPrTitles, updateNotesSource, updateNotesUrl } from './update-notes'
 
 describe('update notes', () => {
   it('summarizes a release as its highlight headlines, and falls back to the first bullet list', () => {
@@ -61,5 +61,31 @@ describe('update notes', () => {
     expect(updateNotesSource({ branch: 'my-feature', channel: 'main' })).toBeNull()
     expect(updateNotesSource({ channel: 'main' })).toEqual({ kind: 'prs' })
     expect(updateNotesSource({ channel: 'stable', rollback: true, sourceVersion: '0.21.0' })).toBeNull()
+  })
+})
+
+describe('the notes link', () => {
+  it('opens the fork the install tracks, not the upstream project', () => {
+    const status = { branch: 'main', channel: 'main', repository: 'Abelion512/hermes-4gent' }
+
+    expect(updateNotesUrl({ kind: 'prs' }, status)).toBe('https://github.com/Abelion512/hermes-4gent/commits/main')
+    expect(updateNotesUrl({ kind: 'release', tag: 'v1.2.3' }, status)).toBe(
+      'https://github.com/Abelion512/hermes-4gent/releases/tag/v1.2.3'
+    )
+  })
+
+  it('falls back to the official repository when the status names none', () => {
+    expect(updateNotesUrl({ kind: 'prs' }, { branch: 'main' })).toBe(
+      'https://github.com/NousResearch/hermes-agent/commits/main'
+    )
+  })
+
+  it('prefers the compare view of exactly this update when both ends are known', () => {
+    expect(
+      updateNotesUrl(
+        { kind: 'prs' },
+        { currentSha: 'a'.repeat(40), repository: 'o/r', targetSha: 'b'.repeat(40) }
+      )
+    ).toBe(`https://github.com/o/r/compare/${'a'.repeat(40)}...${'b'.repeat(40)}`)
   })
 })

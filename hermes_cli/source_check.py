@@ -668,6 +668,10 @@ def check_for_updates(*, install_root: Path | None = None, home: Path | None = N
     configured_branch = _configured_branch(desktop_config)
     selected_branch = branch or configured_branch or _checked_out_branch(co.current_branch, "main")
     result.update(supported=True, currentSha=co.head, currentBranch=co.current_branch, dirty=co.dirty)
+    # The repo this checkout tracks ("owner/name"), so callers can link to the fork's own
+    # commits instead of the upstream project's.
+    if co.repository:
+        result["repository"] = co.repository
     if channel != "main":
         result["channel"] = channel
     else:
