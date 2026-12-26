@@ -12,6 +12,7 @@ export interface AppearanceAdvancedCopy {
   toolCalls: Row
   hideCodeDiffs: Row
   linkPreviews: Row
+  uiMode: Row
   reactions: Row
   vibeHearts: Row
   bubble: Row
@@ -33,6 +34,7 @@ const COPY: Record<BundledLocale, AppearanceAdvancedCopy> = {
     hideCodeDiffs: ['Hide code diffs', 'Show file edits as a one-line summary of lines added and removed.'],
     linkPreviews: ['Link previews', 'Rich embeds from sites like YouTube and X.'],
     reactions: ['Message reactions', 'Emoji tapbacks on messages, both ways.'],
+    uiMode: ['Intelligent UI', 'Visual answers with sliders, tables and cards. Native keeps the transcript exactly as Hermes draws it today.'],
     vibeHearts: ['Vibe hearts', 'Floating hearts when you say thanks.'],
     bubble: ['Message bubble transparency', 'Solid at 0%; outline only at 100%.'],
     collapseThinking: ['Collapse thinking', 'Keep Hermes’s reasoning tucked away until you open it.'],
@@ -63,6 +65,7 @@ const COPY: Record<BundledLocale, AppearanceAdvancedCopy> = {
     ],
     linkPreviews: ['Aperçus de liens', 'Intégrations enrichies de sites comme YouTube et X.'],
     reactions: ['Réactions aux messages', 'Réactions emoji sur les messages, dans les deux sens.'],
+    uiMode: ['Interface intelligente', 'Le mode visuel repond avec curseurs, tableaux et cartes. Par defaut : texte seul.'],
     vibeHearts: ['Cœurs flottants', 'Des cœurs s’envolent quand vous dites merci.'],
     bubble: ['Transparence des bulles', 'Pleine à 0 % ; contour seul à 100 %.'],
     collapseThinking: ['Replier la réflexion', 'Garde le raisonnement de Hermes replié jusqu’à ce que vous l’ouvriez.'],
@@ -87,6 +90,7 @@ const COPY: Record<BundledLocale, AppearanceAdvancedCopy> = {
     ],
     linkPreviews: ['Linkvorschauen', 'Eingebettete Inhalte von Seiten wie YouTube und X.'],
     reactions: ['Nachrichtenreaktionen', 'Emoji-Reaktionen auf Nachrichten, in beide Richtungen.'],
+    uiMode: ['Intelligente Oberflaeche', 'Visuell antwortet mit Reglern, Tabellen und Karten. Standard: nur Text.'],
     vibeHearts: ['Vibe-Herzen', 'Schwebende Herzen, wenn du Danke sagst.'],
     bubble: ['Transparenz der Nachrichtenblasen', 'Deckend bei 0 %; nur Umriss bei 100 %.'],
     collapseThinking: ['Denken einklappen', 'Hält Hermes’ Überlegungen eingeklappt, bis du sie öffnest.'],
@@ -114,6 +118,7 @@ const COPY: Record<BundledLocale, AppearanceAdvancedCopy> = {
     ],
     linkPreviews: ['Vistas previas de enlaces', 'Contenido incrustado de sitios como YouTube y X.'],
     reactions: ['Reacciones a mensajes', 'Reacciones con emoji en los mensajes, en ambos sentidos.'],
+    uiMode: ['Interfaz inteligente', 'El modo visual responde con controles, tablas y tarjetas. Predeterminado: solo texto.'],
     vibeHearts: ['Corazones flotantes', 'Corazones que flotan cuando das las gracias.'],
     bubble: ['Transparencia de las burbujas', 'Opaca al 0 %; solo contorno al 100 %.'],
     collapseThinking: ['Contraer razonamiento', 'Mantiene el razonamiento de Hermes plegado hasta que lo abras.'],
@@ -132,6 +137,7 @@ const COPY: Record<BundledLocale, AppearanceAdvancedCopy> = {
     hideCodeDiffs: ['コードの差分を隠す', 'ファイル編集を追加・削除行数の1行の要約で表示します。'],
     linkPreviews: ['リンクのプレビュー', 'YouTube や X などのサイトの埋め込み表示です。'],
     reactions: ['メッセージのリアクション', 'メッセージへの絵文字リアクション（双方向）。'],
+    uiMode: ['インテリジェント UI', 'ビジュアルはスライダーや表、カードで回答します。デフォルトはテキストのみ。'],
     vibeHearts: ['ハートの演出', 'お礼を言うとハートが浮かびます。'],
     bubble: ['メッセージの吹き出しの透明度', '0% で不透明、100% で枠線のみ。'],
     collapseThinking: ['思考を折りたたむ', 'エージェントの思考を開くまで折りたたんでおきます。'],
@@ -150,6 +156,7 @@ const COPY: Record<BundledLocale, AppearanceAdvancedCopy> = {
     hideCodeDiffs: ['隐藏代码差异', '将文件编辑显示为新增和删除行数的一行摘要。'],
     linkPreviews: ['链接预览', '来自 YouTube、X 等网站的富媒体嵌入。'],
     reactions: ['消息回应', '双向的消息表情回应。'],
+    uiMode: ['智能界面', '视觉模式用滑块、表格和卡片作答。默认模式只用纯文本。'],
     vibeHearts: ['爱心特效', '道谢时飘出爱心。'],
     bubble: ['消息气泡透明度', '0% 为实心；100% 仅保留轮廓。'],
     collapseThinking: ['折叠思考过程', '在你展开之前，Hermes 的推理保持折叠。'],
@@ -168,6 +175,7 @@ const COPY: Record<BundledLocale, AppearanceAdvancedCopy> = {
     hideCodeDiffs: ['隱藏程式碼差異', '將檔案編輯顯示為新增與刪除行數的一行摘要。'],
     linkPreviews: ['連結預覽', '來自 YouTube、X 等網站的豐富內嵌內容。'],
     reactions: ['訊息回應', '雙向的訊息表情回應。'],
+    uiMode: ['智慧介面', '視覺模式以滑桿、表格和卡片作答。預設模式只用純文字。'],
     vibeHearts: ['愛心特效', '道謝時飄出愛心。'],
     bubble: ['訊息泡泡透明度', '0% 為實心；100% 只保留外框。'],
     collapseThinking: ['摺疊思考過程', '在你展開之前，Hermes 的推理保持摺疊。'],
@@ -186,6 +194,7 @@ const COPY: Record<BundledLocale, AppearanceAdvancedCopy> = {
     hideCodeDiffs: ['Скрывать диффы кода', 'Правки файлов — одной строкой с числом добавленных и удалённых строк.'],
     linkPreviews: ['Превью ссылок', 'Встраивания с сайтов вроде YouTube и X.'],
     reactions: ['Реакции на сообщения', 'Эмодзи-реакции на сообщения в обе стороны.'],
+    uiMode: ['Умный интерфейс', 'Визуальный режим отвечает ползунками, таблицами и карточками. Обычный — только текст.'],
     vibeHearts: ['Сердечки', 'Летящие сердечки, когда вы благодарите.'],
     bubble: ['Прозрачность пузырей сообщений', 'Сплошной при 0 %; только контур при 100 %.'],
     collapseThinking: ['Сворачивать размышления', 'Рассуждения Hermes свёрнуты, пока вы их не откроете.'],
@@ -204,6 +213,7 @@ const COPY: Record<BundledLocale, AppearanceAdvancedCopy> = {
     hideCodeDiffs: ['إخفاء فروق الشيفرة', 'يعرض تعديلات الملفات كملخص من سطر واحد للأسطر المضافة والمحذوفة.'],
     linkPreviews: ['معاينات الروابط', 'تضمينات غنية من مواقع مثل YouTube وX.'],
     reactions: ['تفاعلات الرسائل', 'تفاعلات بالرموز التعبيرية على الرسائل في الاتجاهين.'],
+    uiMode: ['واجهة ذكية', 'الوضع المرئي يجيب بمنزلقات وجداول وبطاقات. الافتراضي نص فقط.'],
     vibeHearts: ['قلوب عائمة', 'قلوب تطفو عندما تقول شكرًا.'],
     bubble: ['شفافية فقاعات الرسائل', 'مصمتة عند 0٪؛ إطار فقط عند 100٪.'],
     collapseThinking: ['طي التفكير', 'يبقي تفكير Hermes مطويًا حتى تفتحه.'],
