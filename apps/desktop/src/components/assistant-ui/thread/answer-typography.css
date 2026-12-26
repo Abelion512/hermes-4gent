@@ -1,0 +1,40 @@
+/*
+ * The assistant answer's type, set to the Intelligent UI demo's own numbers.
+ *
+ * openui.com/demo/intelligent-ui draws an answer at 400 16px/1.5 Inter with
+ * -0.01em tracking (the theme tokens in @openuidev/react-ui, which this app
+ * already ships: --openui-text-body-default and
+ * --openui-letter-spacing-normal). The transcript draws it at the shell's chat
+ * size instead - 13px on the default scale, line-height 1.6, in the app face -
+ * so an answer and the card under it came out at two different sizes.
+ *
+ * Scoped to the answer: the two variables are the ones the answer body already
+ * reads (assistant-message.tsx sets font-size from --conversation-text-font-size
+ * and leading from --dt-line-height), so nothing else in the transcript moves.
+ * Prompts, tool rows, notices and the composer keep the shell's scale.
+ *
+ * Inter is self-hosted by the OpenUI module (src/openui/intelligent-ui-font.css);
+ * the same file is declared here so an answer without a card still draws in it.
+ */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('../../../fonts/Inter-latin-wght-normal.woff2') format('woff2');
+}
+
+:root[data-shell='portal'] [data-slot='aui_assistant-message-content'] {
+  --conversation-text-font-size: 1rem;
+  --dt-line-height: 1.5;
+  font-family: 'Inter', system-ui, sans-serif;
+  letter-spacing: -0.01em;
+}
+
+/* A card in an answer is the answer: it takes the column's full width, edge to
+   edge, with no bubble or inset of its own. */
+:root[data-shell='portal'] [data-slot='aui_assistant-message-content'] [data-aero-intelligent-ui='surface'],
+:root[data-shell='portal'] [data-slot='aui_assistant-message-content'] [data-aero-openui] {
+  width: 100%;
+  max-width: 100%;
+}

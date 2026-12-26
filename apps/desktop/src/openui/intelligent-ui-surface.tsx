@@ -11,6 +11,7 @@
  * Nothing here imports the package at module scope; `loadIntelligentUiSurface`
  * reaches it, so a flag-off app never downloads it.
  */
+import { host } from '@hermes/plugin-sdk'
 import { Component, type ComponentType, createElement, type ReactNode, useEffect, useState } from 'react'
 
 import { toolPrograms } from './intelligent-ui-gallery-programs'
@@ -45,8 +46,13 @@ export function intelligentUiMode(): 'light' | 'dark' {
 /** The face the library's demo draws in, loaded by `intelligent-ui-font.css`. */
 export const INTELLIGENT_UI_FONT = "'Inter', system-ui, sans-serif"
 
-/** The renderer, once its chunk is here. `lang` is the program to draw. */
-type IntelligentUiRenderer = ComponentType<{ lang: string }>
+/** The renderer, once its chunk is here. `lang` is the program to draw; `sessionId`
+ *  names the chat an answer from the card belongs to. */
+type IntelligentUiRenderer = ComponentType<{
+  lang: string
+  onRefused?: () => void
+  sessionId?: null | string
+}>
 
 let loading: Promise<IntelligentUiRenderer> | null = null
 
@@ -80,19 +86,51 @@ export function loadIntelligentUiSurface(): Promise<IntelligentUiRenderer> {
     // radii and spacing stay the library's own.
     const theme = { intelligentFont: INTELLIGENT_UI_FONT }
 
-    return (props: { lang: string }) =>
+    return (props: { lang: string; onRefused?: () => void; sessionId?: null | string }) =>
       createElement(
         ThemeProvider,
         { mode, lightTheme: theme, darkTheme: theme },
         createElement(Renderer as unknown as ComponentType<Record<string, unknown>>, {
           response: props.lang,
           library: extended as never,
-          onAction: onAction as never
+          onAction: (event: LibraryEvent) => {
+            // `@ToAssistant` is the card's answer to the reader: it belongs in the chat
+            // that owns the card, not in the library's own action runner. The route is
+            // the same one the `::ui` card uses (openui-chat-surface.tsx), including the
+            // refusal the reader can see.
+            if (event?.type === CONTINUE_CONVERSATION) {
+              const text = messageOf(event)
+
+              if (text.trim() && !host.composer.submit(props.sessionId ?? null, text)) {
+                props.onRefused?.()
+              }
+
+              return
+            }
+
+            onAction(event as never)
+          }
         })
       )
   })()
 
   return loading
+}
+
+/** The action a `@ToAssistant` control raises, from `BuiltinActionType` in react-lang. */
+const CONTINUE_CONVERSATION = 'continue_conversation'
+
+type LibraryEvent = {
+  humanFriendlyMessage?: string
+  params?: { message?: unknown }
+  type?: string
+}
+
+/** The words an action carries back to the assistant. */
+function messageOf(event: LibraryEvent): string {
+  const message = event.params?.message
+
+  return typeof message === 'string' && message.trim() ? message : (event.humanFriendlyMessage ?? '')
 }
 
 /**
@@ -107,13 +145,31 @@ export function intelligentUiLangForChoice(choice: {
 }): string {
   const lines: string[] = []
   const rows = choice.options.map((option, index) => `o${index}`)
+  const heading = choice.title || 'Pilih'
 
-  lines.push(`root = Card([head, opts], null, 3, 4)`)
-  lines.push(`head = Col([Title(${JSON.stringify(choice.title)}, "md")], 1)`)
+  // A card that cannot answer is the bug the reader reported: every row sets the
+  // pick, and the button sends it. Same vocabulary as the library's own gallery
+  // programs (`Pressable` rows + a `Button`), so the card looks like theirs.
+  // `$sent` keeps the answered state in the card itself: after the answer leaves,
+  // the card stays whole, the picked row stays marked, and the send control turns
+  // into "Ubah pilihan" so the reader can take the answer back.
+  lines.push('$picked = ""')
+  lines.push('$sent = ""')
+  lines.push(`root = Card([head, opts, submit], null, 3, 4)`)
+  lines.push(
+    `head = Col([Title(${JSON.stringify(heading)}, "md"), Caption($sent != "" ? "Terkirim: " + $sent : $picked == "" ? "Pilih satu opsi" : "Terpilih: " + $picked)], 1)`
+  )
   lines.push(`opts = Col([${rows.join(', ')}], 2)`)
   choice.options.forEach((option, index) => {
-    lines.push(`o${index} = Pressable([Text(${JSON.stringify(option)}, "sm", null, "semibold")], null, false, 3)`)
+    const label = JSON.stringify(option)
+
+    lines.push(
+      `o${index} = Pressable([Row([Icon($picked == ${label} ? "check-circle" : "circle", "sm", $picked == ${label} ? "success" : "faint"), Text(${label}, "sm", null, "semibold")], 2)], @Set($picked, ${label}), $picked == ${label}, 2)`
+    )
   })
+  lines.push(
+    'submit = $sent != "" ? Button("Ubah pilihan", Action([@Set($sent, ""), @Set($picked, "")]), "outline", null, "sm", "rotate-ccw") : Button("Kirim pilihan", Action([@ToAssistant($picked), @Set($sent, $picked)]), "solid", null, "sm", null, $picked == "")'
+  )
 
   return lines.join('\n')
 }
@@ -173,11 +229,14 @@ export type IntelligentUiSurfaceProps = {
   lang: string
   /** The card's words, for a chunk that fails to arrive. */
   fallback: string
+  /** The chat that owns the card; its answers go there and nowhere else. */
+  sessionId?: null | string
 }
 
-export function IntelligentUiSurface({ lang, fallback }: IntelligentUiSurfaceProps): ReactNode {
+export function IntelligentUiSurface({ fallback, lang, sessionId }: IntelligentUiSurfaceProps): ReactNode {
   const [Renderer, setRenderer] = useState<IntelligentUiRenderer | null>(null)
   const [failed, setFailed] = useState(false)
+  const [refused, setRefused] = useState(false)
 
   useEffect(() => {
     let alive = true
@@ -210,7 +269,14 @@ export function IntelligentUiSurface({ lang, fallback }: IntelligentUiSurfacePro
   return createElement(
     'div',
     { className: 'hermes-intelligent-ui-surface', 'data-aero-intelligent-ui': 'surface' },
-    createElement(Renderer, { lang })
+    createElement(Renderer, { lang, onRefused: () => setRefused(true), sessionId: sessionId ?? null }),
+    refused
+      ? createElement(
+          'p',
+          { 'data-aero-intelligent-ui': 'refused', style: { font: '12px ui-sans-serif, system-ui', margin: '4px 0' } },
+          'Jawaban tidak terkirim: chat pemilik kartu tidak tersedia.'
+        )
+      : null
   )
 }
 

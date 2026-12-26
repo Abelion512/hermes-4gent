@@ -85,3 +85,31 @@
     animation: none;
   }
 }
+
+/*
+ * Row geometry, for the lists the library draws (the packing list, the day-by-day
+ * table): the checkbox and its label have to sit on one line.
+ *
+ * The library gives a Text and a Caption a 12px top margin inside a Col, and the
+ * same rule reaches them inside a Row. A Row is 34px tall and centres its children,
+ * so a 22px label box would sit at 6px - the 12px margin puts it at 12px, six pixels
+ * below the row's optical centre and six below the 14px icon, which is why the tick
+ * and its words look off by half a line. The margin is zeroed here and the row keeps
+ * centring, so the icon, the label and the trailing caption share one centre line,
+ * the gap between them stays the row's own 8px, and every row keeps its height.
+ */
+:is(.hermes-intelligent-ui-surface, .hermes-intelligent-ui-gallery) [class*='openui-intelligent-row'] > [class*='openui-intelligent-text'],
+:is(.hermes-intelligent-ui-surface, .hermes-intelligent-ui-gallery) [class*='openui-intelligent-row'] > [class*='openui-intelligent-caption'],
+:is(.hermes-intelligent-ui-surface, .hermes-intelligent-ui-gallery) [class*='openui-intelligent-row'] > [class*='openui-intelligent-icon'] {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+/* A label that wraps stays level with the icon's first line instead of dragging the
+   icon down the middle of a two-line block. */
+:is(.hermes-intelligent-ui-surface, .hermes-intelligent-ui-gallery) [class*='openui-intelligent-row'] {
+  align-items: center;
+  /* The 12px margin above made the row 34px tall by accident; the row keeps that height
+     on purpose, so the tap target does not shrink when the margin goes. */
+  min-height: 34px;
+}
