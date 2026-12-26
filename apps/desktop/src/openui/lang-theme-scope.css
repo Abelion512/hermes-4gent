@@ -1,0 +1,26 @@
+/*
+ * The one place the theme cannot reach.
+ *
+ * `@openuidev/intelligent-ui-library` wraps every program in its own colour
+ * layer (`[class*="openui-intelligent-theme"]`) that re-declares the whole
+ * default `--openui-*` palette, so tokens set by our `ThemeProvider` on the
+ * outer scope are shadowed for everything inside it. The provider's
+ * `cssSelector` is therefore pointed at that layer as well (lang-surface.tsx),
+ * which covers every token the package exposes as a theme token.
+ *
+ * Two are not theme tokens: the Intelligent UI badge's own
+ * `--openui-intelligent-info` (ink) and `--openui-intelligent-info-soft`
+ * (fill), whose fallbacks are hard-coded blue in the library's stylesheet.
+ * They are set here, scoped to our own subtree, so an info badge follows the
+ * same monochrome rule as every other badge.
+ */
+[data-openui-scope] [class*='openui-intelligent-theme'],
+[data-openui-scope] [class*='openui-theme-portal'] {
+  /* Badge ink and fill: not theme tokens, hard-coded blue fallbacks. */
+  --openui-intelligent-info: light-dark(oklch(0.269 0 0 / 1), oklch(0.985 0 89.876 / 1));
+  --openui-intelligent-info-soft: light-dark(oklch(0.97 0 89.876 / 1), oklch(1 0 89.876 / 0.08));
+  /* Card corners and the rhythm between a card's own children: the layer's own
+     knobs (14px and 12px by default), not `radius3xl`/`spaceM` from the theme. */
+  --openui-intelligent-radius-xl: 12px;
+  --openui-intelligent-space-group: 10px;
+}

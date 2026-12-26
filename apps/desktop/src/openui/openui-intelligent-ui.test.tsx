@@ -1,0 +1,215 @@
+// @vitest-environment jsdom
+/**
+ * Intelligent UI in the transcript, end to end inside the message renderer:
+ *
+ *  1. Visual mode draws a model program with the published Intelligent UI
+ *     library, in the same markdown part every assistant answer goes through;
+ *  2. Default mode is plain text and never loads the renderer;
+ *  3. the Appearance choice persists, and switching modes back and forth keeps
+ *     the transcript readable;
+ *  4. the library is the published one, not a hand-written set of components.
+ */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { cleanup, render, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { MarkdownTextContent } from '@/components/assistant-ui/markdown-text'
+import { openUiLangEmissionDraft } from '@/openui/lang-emission'
+import { $uiMode, setUiMode } from '@/store/ui-mode'
+
+const PROGRAM = `$cups = 2
+root = Col([title, note, picker])
+title = Title("Kopi susu atau americano?", "lg")
+note = Markdown("Buat kerja malam, gula aren bikin ngantuk lebih cepat.")
+picker = Slider($cups, 1, 4, 1, "Gelas")`
+
+const STORAGE_KEY = 'hermes.desktop.ui-mode.v1'
+
+beforeEach(() => {
+  window.localStorage.clear()
+  window.history.replaceState({}, '', '/')
+  $uiMode.set('default')
+})
+
+afterEach(() => {
+  cleanup()
+  vi.resetModules()
+})
+
+/** The store reads localStorage once, at import time: reload it like a fresh page. */
+async function reloadMode(value: 'default' | 'visual') {
+  window.localStorage.setItem(STORAGE_KEY, value)
+  vi.resetModules()
+  const mod = await import('@/store/ui-mode')
+
+  return mod
+}
+
+describe('Intelligent UI in the transcript', () => {
+  it('draws the program with the published library and keeps the prose readable', async () => {
+    setUiMode('visual')
+
+    const { container } = render(<MarkdownTextContent isRunning={false} text={PROGRAM} />)
+
+    await waitFor(() => expect(container.querySelector('[data-openui-lang="ready"]')).not.toBeNull(), { timeout: 8000 })
+
+    const text = container.textContent ?? ''
+
+    expect(text).toContain('Kopi susu atau americano?')
+    expect(text).toContain('gula aren bikin ngantuk lebih cepat')
+    // The source is not shown: the program became the interface.
+    expect(text).not.toContain('root = Col')
+  })
+
+  it('hides a program message in default mode and never loads the renderer', async () => {
+    setUiMode('default')
+
+    const { container } = render(<MarkdownTextContent isRunning={false} text={PROGRAM} />)
+
+    expect(container.querySelector('[data-openui-lang]')).toBeNull()
+    expect(container.textContent ?? '').not.toContain('root =')
+    expect(container.textContent ?? '').not.toContain('Col(')
+  })
+
+  it('keeps the prose and drops a fenced program in default mode', async () => {
+    setUiMode('default')
+
+    const fenced = `Kopi susu lebih aman buat kerja malam.\n\n\`\`\`openui\n${PROGRAM}\n\`\`\``
+    const { container } = render(<MarkdownTextContent isRunning={false} text={fenced} />)
+    const text = container.textContent ?? ''
+
+    expect(text).toContain('Kopi susu lebih aman buat kerja malam.')
+    expect(text).not.toContain('root =')
+    expect(text).not.toContain('Col(')
+    expect(container.querySelector('[data-openui-lang]')).toBeNull()
+  })
+
+  it('leaves a prose-only answer unchanged in both modes', async () => {
+    const prose = 'Ini jawaban biasa tanpa antarmuka.'
+    const first = render(<MarkdownTextContent isRunning={false} text={prose} />)
+
+    expect(first.container.textContent ?? '').toContain(prose)
+
+    setUiMode('visual')
+    first.rerender(<MarkdownTextContent isRunning={false} text={prose} />)
+
+    expect(first.container.textContent ?? '').toContain(prose)
+    expect(first.container.querySelector('[data-openui-lang]')).toBeNull()
+  })
+
+  it('keeps the Appearance choice after a reload', async () => {
+    const first = await reloadMode('default')
+
+    expect(first.$uiMode.get()).toBe('default')
+    first.setUiMode('visual')
+    expect(window.localStorage.getItem(STORAGE_KEY)).toBe('visual')
+
+    const second = await reloadMode('visual')
+
+    expect(second.$uiMode.get()).toBe('visual')
+  })
+
+  it('switches modes back and forth without losing the transcript', async () => {
+    setUiMode('default')
+    const { container, rerender } = render(<MarkdownTextContent isRunning={false} text={PROGRAM} />)
+
+    expect(container.textContent ?? '').not.toContain('root = Col')
+
+    setUiMode('visual')
+    rerender(<MarkdownTextContent isRunning={false} text={PROGRAM} />)
+    await waitFor(() => expect(container.querySelector('[data-openui-lang="ready"]')).not.toBeNull(), { timeout: 8000 })
+
+    setUiMode('default')
+    rerender(<MarkdownTextContent isRunning={false} text={PROGRAM} />)
+
+    // Back in Default the program is hidden, so a program-only message is empty.
+    expect(container.textContent ?? '').toBe('')
+  })
+
+  it('is the published library, not a hand-written component set', async () => {
+    const { langLibrary } = await import('@/openui/lang-library')
+    const names = Object.keys(langLibrary.components)
+
+    expect(names.length).toBeGreaterThanOrEqual(50)
+    expect(names).toEqual(expect.arrayContaining(['Col', 'Row', 'Card', 'Table', 'Slider', 'Chart', 'Markdown']))
+    // The slice-1 shapes are gone: the model composes from primitives instead.
+    expect(names).not.toEqual(expect.arrayContaining(['Stack', 'ChoiceCards', 'KpiTiles', 'DayTabs']))
+    expect(Object.keys(langLibrary.functions).length).toBeGreaterThanOrEqual(50)
+  })
+
+  it('tells the model to write a program only in visual mode', async () => {
+    const draft = { text: 'bandingin bun sama pnpm' }
+
+    setUiMode('default')
+    expect(openUiLangEmissionDraft(draft as never).text).toBe('bandingin bun sama pnpm')
+
+    setUiMode('visual')
+    const visual = openUiLangEmissionDraft(draft as never).text
+
+    expect(visual).toContain('openui-lang')
+    expect(visual).toContain('@Format')
+  })
+
+
+  it('draws a prose-only answer with no container of ours', async () => {
+    setUiMode('visual')
+
+    const { container } = render(
+      <MarkdownTextContent isRunning={false} text="Iya, kopi susu gula aren lebih aman buat kerja malam." />
+    )
+
+    expect(container.querySelector('[data-openui-lang]')).toBeNull()
+    expect(container.querySelector('[data-openui-scope]')).toBeNull()
+    expect(container.textContent ?? '').toContain('kopi susu gula aren')
+  })
+
+  it('keeps prose and components in one part, with no frame of ours', async () => {
+    setUiMode('visual')
+
+    const { container } = render(<MarkdownTextContent isRunning={false} text={PROGRAM} />)
+
+    await waitFor(() => expect(container.querySelector('[data-openui-lang="ready"]')).not.toBeNull(), { timeout: 8000 })
+
+    const ready = container.querySelector('[data-openui-lang="ready"]') as HTMLElement
+
+    // No card class of ours around the answer; the model's own primitives are the boxes.
+    expect(ready.className).not.toMatch(/border|card|panel|frame|shadow/i)
+    expect(ready.textContent ?? '').toContain('Kopi susu atau americano?')
+    expect(ready.querySelector('input[type="range"], [role="slider"]')).not.toBeNull()
+  })
+
+
+  it('renders native markdown and tables untouched in native mode', async () => {
+    setUiMode('default')
+
+    const markdown = [
+      'Ringkasan biaya:',
+      '',
+      '| Pos | Jumlah |',
+      '| --- | --- |',
+      '| Sewa | 2.500.000 |',
+      '| Makan | 1.200.000 |'
+    ].join('\n')
+    const { container } = render(<MarkdownTextContent isRunning={false} text={markdown} />)
+
+    await waitFor(() => expect(container.querySelector('table')).not.toBeNull(), { timeout: 4000 })
+
+    const text = container.textContent ?? ''
+
+    expect(text).toContain('Ringkasan biaya:')
+    expect(text).toContain('Sewa')
+    expect(text).toContain('1.200.000')
+    // No OpenUI wrapper, theme scope or program remnant on the native path.
+    expect(container.querySelector('[data-openui-lang]')).toBeNull()
+    expect(container.querySelector('[data-openui-scope]')).toBeNull()
+    expect(text).not.toContain('root =')
+  })
+
+  it('the library has no route to the composer', () => {
+    const source = readFileSync(join(process.cwd(), 'src/openui/lang-library.tsx'), 'utf8')
+
+    expect(source).not.toMatch(/composer|use-prompt-actions|session-store|submit/i)
+  })
+})
