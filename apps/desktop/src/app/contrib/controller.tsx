@@ -64,6 +64,8 @@ import {
 import { type KeybindContribution, KEYBINDS_AREA } from '@/lib/keybinds/actions'
 import { TRANSCRIPT_DIRECTIVE_AREA, type TranscriptDirectiveContribution } from '@/lib/transcript-directives'
 import { setYoloEnabled } from '@/lib/yolo-session'
+import { openUiNativeContributions } from '@/openui/openui-native'
+import { openuiEnabled } from '@/openui/openui-surface'
 import { $connectionsRegistry } from '@/store/connection-registry-state'
 import { watchDeadSessionPrune } from '@/store/dead-session-prune'
 import { watchInbox } from '@/store/inbox'
@@ -405,6 +407,11 @@ registry.registerMany([
       run: () => void discoverRuntimePlugins()
     } satisfies PaletteContribution
   },
+  // OpenUI is native but opt-in: the core claims `::ui`, `::openui` and
+  // `::intelligentui` only on a page opened with `?openui=1`. Without it the
+  // directives are not claimed at all, so Hermes UI behaves exactly as it did
+  // before OpenUI existed and their text stays the prose it is.
+  ...(openuiEnabled() ? openUiNativeContributions : []),
   // The core `::preview{file="…"}` transcript directive — the model (or a
   // skill) renders a workspace HTML file LIVE inside its own message
   // (sandboxed srcdoc iframe; falls back to the classic preview card for
