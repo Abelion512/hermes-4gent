@@ -1,5 +1,6 @@
 'use client'
 
+import { useStore } from '@nanostores/react'
 import { type TextMessagePartProps, TextMessagePartProvider, useMessagePartText } from '@assistant-ui/react'
 import {
   type StreamdownTextComponents,
@@ -60,10 +61,12 @@ import { TOOL_MEDIA_RENDERER_AREA } from '@/lib/tool-media-renderers'
 import { remarkTranscriptDirectives } from '@/lib/transcript-directives'
 import { cn } from '@/lib/utils'
 import { useForcedTextDirection } from '@/store/text-direction'
+import { $uiMode } from '@/store/ui-mode'
 
 import { ArtifactCard } from './artifact-card'
 import { SessionRefLink } from './directive-text'
 import { detectEmbed, extractAlert, MarkdownAlert, RichCodeBlock, UrlEmbed } from './embeds'
+import { looksLikeProgram, OpenUiLangSurface } from '@/openui/lang-surface'
 import { GithubPrLink } from './github-pr-link'
 import { LinearIssueLink } from './linear-issue-link'
 import { ResizableMarkdownTable, ResizableMarkdownTh } from './markdown-table'
@@ -666,6 +669,23 @@ interface MarkdownCodeBlockProps extends SyntaxHighlighterProps {
 // which stays plain while streaming and highlights once the stream ends.
 function MarkdownCodeBlock({ artifacts, previewOnly, ...props }: MarkdownCodeBlockProps) {
   const streaming = useContext(MarkdownStreamingContext)
+  const uiMode = useStore($uiMode)
+  // An ```openui fence is a program, not code: in Visual mode the chat draws it
+  // with the model's own library instead of showing its source. While the fence
+  // is still arriving it stays code, so a half-written program never flashes as
+  // a broken card.
+  const fence = (props.language ?? '').trim().toLowerCase()
+  const isProgramFence = fence === 'openui' || fence === 'openui-lang' || fence === 'oui'
+
+  // Default mode answers in plain text: a program block is not drawn, and its
+  // source is not shown either. The prose around it stays exactly as it is.
+  if (isProgramFence && uiMode !== 'visual') {
+    return null
+  }
+
+  if (!streaming && isProgramFence) {
+    return <OpenUiLangSurface fallback={<SyntaxHighlighter {...props} defer={streaming} />} lang={props.code} />
+  }
   const artifact = artifacts ? detectArtifact(props.language, props.code) : null
 
   if (artifact) {
@@ -713,6 +733,7 @@ function MarkdownTextSurface({
   )
 
   const isStreaming = status.type === 'running'
+  const uiMode = useStore($uiMode)
 
   const components = useMemo(
     () =>
@@ -817,6 +838,27 @@ function MarkdownTextSurface({
       }) as StreamdownTextComponents,
     [boxDir, decorateText, disableArtifacts, previewOnly, scratchpad]
   )
+
+  // Appearance -> Visual: the message itself is the program (see
+  // openui/lang-emission.ts). A message that is not a program stays prose, so
+  // old answers read the same in both modes.
+  if (looksLikeProgram(text) && uiMode !== 'visual') {
+    // A message that is only a program has no prose to keep in Default mode.
+    return null
+  }
+
+  if (uiMode === 'visual' && looksLikeProgram(text)) {
+    // No card, no panel, no frame of ours: the answer is the interface the
+    // model wrote, and the only boxes on screen are the primitives it chose.
+    return (
+      <OpenUiLangSurface
+        className={containerClassName}
+        fallback={<pre className="overflow-x-auto text-xs whitespace-pre-wrap">{text}</pre>}
+        lang={text}
+        streaming={isStreaming}
+      />
+    )
+  }
 
   if (text.length > MAX_MARKDOWN_CHARS) {
     return <HugeTextFallback containerClassName={containerClassName} text={text} />
