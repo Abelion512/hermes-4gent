@@ -1,6 +1,6 @@
 /**
  * OpenUI is native: the core claims its transcript directives itself, so a
- * fresh install draws OpenUI cards with no plugin installed and no flag to flip.
+ * fresh install draws OpenUI cards on an explicitly opted-in page, without a plugin.
  *
  * Precedence is the contribution `order` (ascending; the first claim on a name
  * wins — see `claimFor` in `transcript-directive.tsx`):
@@ -33,7 +33,7 @@ import {
 import { openUiProgramFor } from './openui-chat'
 import { OpenUiChatSurface } from './openui-chat-surface'
 import { type OpenUiChoice, openUiChoiceFromAttrs, openUiLangForChoice } from './openui-lang'
-import { OpenUiGate, OpenUiSurface, openuiEnabled } from './openui-surface'
+import { openuiEnabled, OpenUiGate, OpenUiSurface } from './openui-surface'
 
 /** OpenUI-only names: claimed ahead of every plugin. */
 export const NATIVE_OPENUI_ORDER = -1

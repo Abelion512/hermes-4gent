@@ -10,11 +10,11 @@
  * Three behaviours matter more than the drawing itself:
  *
  *  - A card is never lost. While the chunk loads the wrapper says `loading`; a
- *    chunk that fails, or a program the library rejects, draws the baseline card
- *    the caller passed in, so the reader still gets the answer they were sent.
+ *    chunk that fails, or a program the library rejects, draws the source prose
+ *    the caller preserved, so the reader still gets the answer they were sent.
  *  - An answer goes to the chat that owns the card. `@ToAssistant` arrives as a
  *    `continue_conversation` action; it is submitted through the owning session's
- *    composer (the same fail-closed route the baseline card uses), and a refusal
+ *    composer (the same fail-closed route the transcript uses), and a refusal
  *    is said on screen instead of swallowed.
  *  - The DOM says who drew the card (`data-aero-openui`), so a screenshot test can
  *    count OpenUI cards against baseline ones without guessing.
@@ -33,7 +33,7 @@ export type OpenUiChatSurfaceProps = {
   kind: string
   /** The chat that owns the card; a submit is addressed to it and to nothing else. */
   sessionId: null | string
-  /** The baseline card, drawn when the library cannot draw this one. */
+  /** The source prose, drawn when the library cannot draw this card. */
   fallback: ReactNode
 }
 
@@ -71,8 +71,8 @@ export function OpenUiChatSurface({ fallback, kind, lang, sessionId }: OpenUiCha
     }
   }, [])
 
-  // A program the library rejects is a finding, not a blank card: the baseline
-  // card is drawn and the DOM keeps the library's own words for the report.
+  // A program the library rejects is a finding, not a blank card: the source
+  // prose is drawn and the DOM keeps the library's own words for the report.
   if (failed || errors.length > 0) {
     return createElement(
       'div',

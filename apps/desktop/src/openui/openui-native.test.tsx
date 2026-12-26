@@ -2,6 +2,7 @@
 import { cleanup, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { MarkdownTextContent } from '@/components/assistant-ui/markdown-text'
 import { TranscriptDirectiveLeaf } from '@/components/assistant-ui/transcript-directive'
 import { registry } from '@/contrib/registry'
 import { TRANSCRIPT_DIRECTIVE_AREA, type TranscriptDirectiveContribution } from '@/lib/transcript-directives'
@@ -52,7 +53,9 @@ describe('Hermes UI, the default', () => {
   it('leaves the directive as the prose it is', () => {
     mountCore()
 
-    const { container } = render(<TranscriptDirectiveLeaf text={'::openui{title="Pilih" options="Satu|Dua"}'} />)
+    const { container } = render(
+      <MarkdownTextContent isRunning={false} text={'::openui{title="Pilih" options="Satu|Dua"}'} />
+    )
 
     expect(container.querySelector('[data-openui-stub]')).toBeNull()
     expect(container.textContent).toContain('::openui')
@@ -82,8 +85,7 @@ describe('OpenUI, opted in with ?openui=1', () => {
 
     expect(claims().map(c => c.name)).toEqual(expect.arrayContaining(['openui', 'intelligentui', 'ui']))
 
-    // Nothing from a plugin is in the registry: this is the core drawing cards on
-    // a page where no plugin was ever installed, not the same core behind a flag.
+    // The core stands on its own: no plugin registration intervenes.
     expect(claims().filter(c => c.id.includes(':') || c.id.startsWith('aero'))).toEqual([])
   })
 

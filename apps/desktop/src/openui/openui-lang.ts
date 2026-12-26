@@ -18,7 +18,7 @@
  * round trip instead of ending the statement.
  */
 
-/** A choice needs two options to be a choice; the Aero card draws at most six. */
+/** A choice needs two options to be a choice; the card draws at most six. */
 export const OPENUI_CHOICE_MIN = 2
 export const OPENUI_CHOICE_MAX = 6
 
@@ -36,8 +36,8 @@ export type OpenUiChoice = {
 /**
  * Read the `::openui` attributes into the choice the program is built from.
  * Null means "not a choice": fewer than two labels, more than six, or the same
- * label twice. The caller shows the words as prose instead of a card, the way
- * the Aero baseline refuses an incomplete `::ui choice`.
+ * label twice. The caller shows the words as prose instead of a card, preserving
+ * an incomplete `::openui` as readable text.
  */
 export function openUiChoiceFromAttrs(attrs: Readonly<Record<string, string>>): OpenUiChoice | null {
   if (typeof attrs.options !== 'string') {

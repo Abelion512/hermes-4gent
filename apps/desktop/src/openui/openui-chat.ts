@@ -1,11 +1,9 @@
 /**
- * The Aero chat card as an OpenUI Lang program.
+ * The `::ui` chat card as an OpenUI Lang program.
  *
- * A model answers with `::ui{kind="..." ...}`; the app has always drawn those
- * cards with its own React components (`aero-baseline.mjs`). This module is the
- * other half of the switch: the same attributes, read into the card's data, then
- * written as the program `@openuidev/intelligent-ui-library` draws — the library
- * whose 18 gallery programs are already ported (`intelligent-ui-gallery-programs.ts`).
+ * A model answers with `::ui{kind="..." ...}`. This module reads its attributes
+ * into the card's data, then writes the program `@openuidev/intelligent-ui-library`
+ * draws; its 18 gallery programs are already ported (`intelligent-ui-gallery-programs.ts`).
  *
  * Pure on purpose: nothing here imports an OpenUI package, so the flag-off path,
  * the unit tests and a build without the packages installed never pull the
@@ -13,22 +11,21 @@
  *
  * Two rules shape the output:
  *
- *  - The card's words are the model's words. A title is capped the way the
- *    baseline caps it (80 characters), rows keep their order and their count
- *    caps (8 steps, 6 options, 5 columns), and no field is invented: a card
- *    without a title gets no heading.
+ *  - The card's words are the model's words. A title is capped at 200
+ *    characters, rows keep their order and their count caps (8 steps, 6 options,
+ *    5 columns), and no field is invented: a card without a title gets no heading.
  *  - A card this module cannot draw faithfully returns null. The caller then
- *    draws the baseline card, so a translation gap never costs the reader the
- *    answer.
+ *    renders the directive's own words, so a translation gap never costs the
+ *    reader the answer.
  *
  * Strings are JSON-escaped, the escaping the Lang parser undoes, so a label that
  * carries a quote, a backslash, a newline, a brace, an `@` or a `|` survives the
  * round trip instead of ending the statement.
  */
 
-/** The caps the baseline applies, kept identical so both renderers read one card the same way. */
+/** The established card caps for this renderer. */
 export const CARD_TITLE_MAX = 200
-/** A title that had to be cut says so, the same marker the baseline card uses. */
+/** A title that had to be cut says so. */
 const CLIP_MARK = '\u2026'
 export const CARD_ROWS_MAX = 8
 export const CARD_OPTIONS_MAX = 6
@@ -63,9 +60,8 @@ export function literal(value: string): string {
 }
 
 /**
- * The card's title, trimmed and capped; empty when the model sent none. The cap is the baseline's
- * 200 characters, not a smaller one of this path's own: the reader's card keeps those words, and a
- * heading cut at 80 used to lose the end of a real title with nothing on screen to show for it.
+ * The card's title, trimmed and capped; empty when the model sent none. The cap stays at the card's
+ * established 200 characters: a smaller, renderer-specific limit would lose the end of a real title.
  */
 export function cardTitle(attrs: Readonly<Record<string, string>>): string {
   const raw = typeof attrs.title === 'string' ? attrs.title.trim() : ''
@@ -227,7 +223,7 @@ const letterIndex = (value: unknown, count: number): number => {
  *
  * A reader returns null when the card cannot be that kind: a required field is
  * missing, or it holds too little (a wizard needs two steps, a choice two
- * options, a table a column). The caller then draws the baseline card.
+ * options, a table a column). The caller then renders the directive's own words.
  */
 type Reader = (attrs: Readonly<Record<string, string>>, title: string) => OpenUiCard | null
 
@@ -366,7 +362,7 @@ const READERS: Record<CardKind, Reader> = {
   wizard: readWizard
 }
 
-/** Read the directive's attributes into the card's data; null means "draw the baseline card". */
+/** Read the directive's attributes into the card's data; null means "render the directive's own words". */
 export function openUiCardFromAttrs(kind: string, attrs: Readonly<Record<string, string>>): OpenUiCard | null {
   return isCardKind(kind) ? READERS[kind](attrs, cardTitle(attrs)) : null
 }
@@ -385,8 +381,7 @@ const rootChildren = (title: string, rest: string[], dropped = 0): string =>
   `root = Card([${[...(title ? ['head'] : []), ...rest, ...(dropped > 0 ? ['more'] : [])].join(', ')}], null, 3, 4)`
 
 /**
- * The one line a card pays for leaving rows out. The same words as the baseline card's, so a reader
- * who has met one card knows what the other means.
+ * The dropped-row count is spoken rather than silently losing the model's rows.
  */
 const overflowNote = (dropped: number): string[] =>
   dropped > 0 ? [`more = Caption(${literal(`${dropped} lainnya tidak ditampilkan`)})`] : []
@@ -657,7 +652,7 @@ export function openUiLangForCard(card: OpenUiCard): string | null {
 
 /**
  * The whole step the renderer needs: the card, its program, and the kind the DOM
- * marks itself with. Null means "draw the baseline card instead".
+ * marks itself with. Null means "render the directive's own words instead".
  */
 export function openUiProgramFor(attrs: Readonly<Record<string, string>>): { kind: CardKind; lang: string } | null {
   const kind = typeof attrs.kind === 'string' && attrs.kind.trim() ? attrs.kind.trim() : 'wizard'

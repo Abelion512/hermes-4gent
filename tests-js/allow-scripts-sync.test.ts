@@ -43,6 +43,14 @@ describe('root allowBuilds', () => {
     assert.equal(workspace.strictDepBuilds, true, 'pnpm-workspace.yaml must set strictDepBuilds: true')
   })
 
+  test('the telemetry postinstall stays denied', () => {
+    assert.equal(
+      workspace.allowBuilds?.['@openuidev/lang-core'],
+      false,
+      '@openuidev/lang-core sends opt-out telemetry; its lifecycle script must never run without an opt-in',
+    )
+  })
+
   test('every versioned pin matches a version in the lockfile', () => {
     const lock = load(fs.readFileSync(path.join(REPO_ROOT, 'pnpm-lock.yaml'), 'utf-8')) as { packages?: Record<string, unknown> }
     const versions = new Map<string, Set<string>>()

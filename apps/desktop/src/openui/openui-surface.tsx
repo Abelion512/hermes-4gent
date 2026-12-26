@@ -1,8 +1,7 @@
 /**
  * The OpenUI surface: a transcript card drawn by the real OpenUI library
  * (`@openuidev/react-lang` + `@openuidev/react-ui`). It is native to the app —
- * the core registers the directives that draw through it, so it needs no plugin
- * installed and no setting flipped.
+ * the core registers opt-in directives that draw through it, so it needs no plugin.
  *
  * Nothing in this module imports an OpenUI package at module scope. The
  * packages and their stylesheet are reached through `loadOpenUiSurface`, so a
@@ -48,7 +47,7 @@ export function openuiStyle(): 'library' | 'monochrome' {
 /** The hidden door's parameter, read from the query string or the hash. */
 export const OPENUI_DOOR_PARAM = 'openui'
 
-/** Off only when the address bar says so; everything else is on. */
+/** On only when the address bar explicitly opts into OpenUI. */
 export function openuiEnabled(): boolean {
   try {
     const location = globalThis.location
@@ -77,9 +76,8 @@ export function useOpenuiEnabled(): boolean {
 
 /**
  * The one door every OpenUI surface goes through. `off` is what the reader gets
- * when the switch is off, and it is a real alternative — the Aero card for
- * `::ui`, the directive's own words for the OpenUI-only ones — never an empty
- * slot.
+ * when the switch is off, and it is a real alternative — the directive's own
+ * words preserved as readable prose, never an empty slot.
  */
 export function OpenUiGate({ children, off }: { children?: ReactNode; off: ReactNode }): ReactNode {
   return useOpenuiEnabled() ? children : off

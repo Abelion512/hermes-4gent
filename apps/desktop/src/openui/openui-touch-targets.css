@@ -8,10 +8,9 @@
  * height is set here, in one place, and every button keeps the size its program
  * asks for.
  *
- * The chat cards also carry the shape the aero contract states
- * (`apps/desktop/src/plugins/aero/geometry.test.tsx`): an action is words, with
- * no radius, and an icon control keeps its 4px box. The library draws both as
- * pills, so the radius is restated here for that wrapper only.
+ * The chat cards keep an explicit shape: an action is words, with no radius,
+ * and an icon control keeps its 4px box. The library draws both as pills, so
+ * the radius is restated here for that wrapper only.
  *
  * Nothing else rides along: no colour, no type, no spacing.
  */

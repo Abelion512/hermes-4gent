@@ -100,7 +100,8 @@ describe('the openui directive', () => {
     expect(loaded.renderer).toBe(before)
   })
 
-  it('draws the card through OpenUI with nothing set', async () => {
+  it('draws the card through OpenUI when opted in', async () => {
+    setDoor('1')
     mount()
 
     const renderDirective = directive('openui')?.render
@@ -127,7 +128,7 @@ describe('the openui directive', () => {
   })
 
   it('shows the words as prose when the data is not a choice', () => {
-    setDoor(null)
+    setDoor('1')
     mount()
 
     const renderDirective = directive('openui')?.render
@@ -140,7 +141,7 @@ describe('the openui directive', () => {
   })
 
   it('draws nothing while the answer is still streaming', () => {
-    setDoor(null)
+    setDoor('1')
     mount()
 
     const renderDirective = directive('openui')?.render
