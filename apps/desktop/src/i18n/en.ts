@@ -4645,6 +4645,12 @@ export const en: Translations = {
         unifiedNote: 'Unified memory — the GPU and system share this pool.',
         toggle: 'System resources'
       },
+      systemVitals: {
+        title: 'System vitals',
+        ram: 'RAM',
+        temp: 'TEMP',
+        load: 'LOAD'
+      },
       contextUsagePanel: {
         allowance: {
           failed: when => `Usage could not be refreshed (next try ${when})`,

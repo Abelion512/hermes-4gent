@@ -78,9 +78,16 @@
   min-width: 0;
   height: 100%;
   align-items: center;
-  justify-content: flex-end;
+  /* The row starts at the bar's own start: a chip prepended to it is the first thing the bar
+     shows, and the overflow it causes is what the wheel and the drag reach. */
+  justify-content: flex-start;
   gap: var(--portal-status-bar-gap);
-  overflow-x: clip;
+  /* The bar turns as one row: the wheel, a pointer drag and a finger pan it, and no engine
+     draws a scrollbar over the artwork. */
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
 
 /* Every item sits in its own box on the bar (portal-status-bar.tsx): the box is what a drag moves
@@ -216,4 +223,10 @@
 :root[data-shell='portal'] [data-slot='portal-system-status'] [data-slot='sidebar-status'] :is(button, a):hover {
   background: var(--portal-raw-ink-4);
   color: var(--ui-text-primary);
+}
+
+:root[data-shell='portal'] [data-slot='portal-status-bar-items']::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
 }

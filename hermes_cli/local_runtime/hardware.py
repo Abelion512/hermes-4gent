@@ -598,3 +598,114 @@ def launch_budget(capacity: HardwareBudget, *, own_bytes: int = 0) -> HardwareBu
     others = max(0, total - free - max(0, own_bytes))
     usable = min(capacity.usable_vram_bytes, max(0, total - others - _LAUNCH_HEADROOM))
     return replace(capacity, usable_vram_bytes=usable)
+
+
+# ── host vitals: the statusbar block's temperature and load ──────────────────
+# Both are optional facts, never estimates: a container or a cloud VM exposes no
+# thermal sensor at all, and the caller renders that gap instead of a number.
+_THERMAL_MIN_C = 1.0
+_THERMAL_MAX_C = 125.0
+
+
+def _sensor_celsius(path: Path) -> float | None:
+    """One sysfs sensor in °C, or None when it is unreadable or implausible."""
+    try:
+        raw = float(path.read_text(encoding='utf-8').strip())
+    except (OSError, ValueError):
+        return None
+    # hwmon and thermal_zone both report millidegrees; a few drivers report degrees.
+    celsius = raw / 1000.0 if abs(raw) > 1000 else raw
+    return celsius if _THERMAL_MIN_C <= celsius <= _THERMAL_MAX_C else None
+
+
+def _hwmon_attr(path: Path, attr: str) -> str | None:
+    """One hwmon text attribute, stripped, or None when the chip does not publish it."""
+    try:
+        return (path / attr).read_text(encoding='utf-8').strip()
+    except OSError:
+        return None
+
+
+# Chips that publish a CPU package temperature, in the order worth trying. coretemp is Intel's
+# per-package sensor, k10temp AMD's; zenpower is the out-of-tree AMD driver, and cpu_thermal the
+# generic one some ARM and embedded kernels register.
+_CPU_HWMON_CHIPS = ('coretemp', 'k10temp', 'zenpower', 'cpu_thermal', 'soc_thermal')
+
+# The label each of those chips gives its package sensor rather than one core's.
+_PACKAGE_LABELS = ('package id 0', 'tctl', 'tdie', 'package')
+
+# Thermal zones the kernel registers for the CPU package, before any other zone.
+_CPU_THERMAL_ZONES = ('x86_pkg_temp', 'cpu-thermal', 'cpu_thermal', 'soc_thermal')
+
+
+def _hwmon_readings(hwmon: Path) -> list[tuple[str, float]]:
+    """Every plausible sensor on one hwmon chip, with the label the chip gives it."""
+    readings: list[tuple[str, float]] = []
+
+    for sensor in sorted(hwmon.glob('temp*_input')):
+        value = _sensor_celsius(sensor)
+
+        if value is None:
+            continue
+
+        label = _hwmon_attr(hwmon, sensor.name.replace('_input', '_label')) or ''
+
+        readings.append((label.lower(), value))
+
+    return readings
+
+
+def cpu_temperature_c(
+    hwmon_root: Path = Path("/sys/class/hwmon"),
+    thermal_root: Path = Path("/sys/class/thermal"),
+) -> float | None:
+    """The CPU package temperature in °C, or None when the host exposes no CPU sensor.
+
+    hwmon first, the way the kernel exposes a CPU's own sensor: the chip's package reading
+    ("Package id 0" on coretemp, "Tctl"/"Tdie" on k10temp) beats a single core's, and the
+    hottest reading on that chip is the fallback when the package label is missing. Only when
+    no CPU chip is present does an ACPI thermal zone answer, the CPU package zone first. A
+    host with neither — a cloud VM usually has none — returns None, which the bar shows as
+    "—" rather than inventing a number.
+    """
+    chips: list[tuple[str, list[tuple[str, float]]]] = []
+
+    for hwmon in sorted(hwmon_root.glob('hwmon*')):
+        readings = _hwmon_readings(hwmon)
+
+        if readings:
+            chips.append(((_hwmon_attr(hwmon, 'name') or '').lower(), readings))
+
+    for name, readings in chips:
+        if name not in _CPU_HWMON_CHIPS:
+            continue
+
+        for label, value in readings:
+            if any(marker in label for marker in _PACKAGE_LABELS):
+                return round(value, 1)
+
+        return round(max(value for _, value in readings), 1)
+
+    zones: list[tuple[str, float]] = []
+
+    for zone in sorted(thermal_root.glob('thermal_zone*')):
+        value = _sensor_celsius(zone / 'temp')
+
+        if value is not None:
+            zones.append(((_hwmon_attr(zone, 'type') or '').lower(), value))
+
+    for wanted in _CPU_THERMAL_ZONES:
+        for kind, value in zones:
+            if kind == wanted:
+                return round(value, 1)
+
+    return round(max(value for _, value in zones), 1) if zones else None
+
+
+def load_average() -> tuple[float, float, float] | None:
+    """The kernel's 1/5/15-minute load averages, or None on hosts without them (Windows)."""
+    try:
+        one, five, fifteen = os.getloadavg()
+    except (AttributeError, OSError):
+        return None
+    return (round(one, 2), round(five, 2), round(fifteen, 2))

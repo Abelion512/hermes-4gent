@@ -135,6 +135,8 @@ const emojibaseAssets = () => ({
   }
 })
 
+const devPublic = process.env.HERMES_DEV_PUBLIC === '1'
+
 export default defineConfig(({ command }) => ({
   base: './',
   plugins: [react(), cachedCompilerPass(command), tailwindcss(), emojibaseAssets()],
@@ -260,9 +262,22 @@ export default defineConfig(({ command }) => ({
     dedupe: ['react', 'react-dom', 'react-router', '@tanstack/react-query']
   },
   server: {
-    host: '127.0.0.1',
-    port: 5174,
+    // Dev-only public mode (HERMES_DEV_PUBLIC=1): the dev renderer answers on the port a tunnel
+    // publishes, the gateway keeps its API and auth routes on 9131 behind it, and the HMR socket
+    // rides the tunnel's own TLS entry (443/wss) instead of a port the tunnel does not publish.
+    host: devPublic ? '0.0.0.0' : '127.0.0.1',
+    port: devPublic ? 9130 : 5174,
     strictPort: true,
+    allowedHosts: devPublic ? true : undefined,
+    hmr: devPublic ? { protocol: 'wss', clientPort: 443 } : undefined,
+    proxy: devPublic
+      ? {
+          '/api': { target: 'http://127.0.0.1:9131', ws: true, changeOrigin: false },
+          '/login': { target: 'http://127.0.0.1:9131', changeOrigin: false },
+          '/logout': { target: 'http://127.0.0.1:9131', changeOrigin: false },
+          '/static': { target: 'http://127.0.0.1:9131', changeOrigin: false }
+        }
+      : undefined,
     fs: {
       allow: fsAllow
     }

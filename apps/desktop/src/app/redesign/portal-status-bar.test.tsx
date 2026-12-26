@@ -338,7 +338,11 @@ describe('reordering the redesign’s status bar', () => {
   const chip = (id: string) => root.querySelector<HTMLElement>(`[data-status-item="${id}"]`)!
 
   const chipOrder = () =>
-    [...root.querySelectorAll<HTMLElement>('[data-slot="portal-status-bar-chip"]')].map(chip => chip.dataset.statusItem)
+    // The host readouts (system-vitals-*) wear the bar's chip slot but are not reorderable items,
+    // so a test that lists the bar's order sees the movable chips only.
+    [...root.querySelectorAll<HTMLElement>('[data-slot="portal-status-bar-chip"]')]
+      .map(chip => chip.dataset.statusItem)
+      .filter(id => !id?.startsWith('system-vitals-'))
 
   /** jsdom lays nothing out: give each chip a 60px cell in DOM order so dnd-kit can measure the row. */
   const layOutChipsInARow = () => {

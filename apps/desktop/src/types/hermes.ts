@@ -1634,6 +1634,12 @@ export interface LocalHardware {
   gpu_name: string | null
   gpu_util_percent: number | null
   vram_used_bytes: number | null
+  /** Hottest readable CPU/package sensor in °C; null on a host that exposes none (a cloud VM). */
+  cpu_temp_c?: number | null
+  /** The kernel's 1/5/15-minute load averages; null where the host has none. */
+  load_1?: number | null
+  load_5?: number | null
+  load_15?: number | null
 }
 
 export interface LocalCatalogModel {

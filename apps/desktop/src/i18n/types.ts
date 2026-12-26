@@ -4078,6 +4078,12 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
         unifiedNote: string
         toggle: string
       }
+      systemVitals: {
+        title: string
+        ram: string
+        temp: string
+        load: string
+      }
       contextUsagePanel: {
         allowance: {
           failed: (when: string) => string

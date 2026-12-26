@@ -649,6 +649,15 @@ def local_models_hardware(profile: Optional[str] = None):
     # The CPU engine's budget is system RAM: the card's memory reading would be set against it.
     if not budget.cpu_engine:
         out.update(_quiet(_nvidia_smi_facts, {}))
+    # The statusbar's host block reads these beside RAM. Each is the machine's own source,
+    # and a host without one reports null rather than a made-up number.
+    load = hardware.load_average()
+    out.update({
+        "cpu_temp_c": hardware.cpu_temperature_c(),
+        "load_1": load[0] if load else None,
+        "load_5": load[1] if load else None,
+        "load_15": load[2] if load else None,
+    })
     return out
 
 
