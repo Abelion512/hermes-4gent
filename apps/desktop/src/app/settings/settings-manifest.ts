@@ -334,6 +334,15 @@ export const SETTINGS_MANIFEST = {
       'reactions',
       'reactions'
     ),
+    uiMode: {
+      subpage: 'chat-display',
+      keywords: ['intelligent ui', 'visual', 'openui', 'ui mode', 'cards', 'rich answers'],
+      copy: (_t, _portal, locale) => {
+        const [label, description] = appearanceAdvancedCopy(locale).uiMode
+
+        return { label, description }
+      }
+    },
     vibeHearts: {
       ...redesignedAppearanceSetting(
         'chat-display',

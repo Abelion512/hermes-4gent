@@ -71,6 +71,7 @@ import {
   TRANSLUCENCY_STEP,
   TRANSLUCENCY_SUPPORTED
 } from '@/store/translucency'
+import { $uiMode, setUiMode, type UiMode } from '@/store/ui-mode'
 import { $userBubbleTransparency, setUserBubbleTransparency } from '@/store/user-bubble-transparency'
 import { $vibeHeartsEnabled, setVibeHeartsEnabled } from '@/store/vibe-hearts-enabled'
 import { $zoomPercent, setZoomPercent } from '@/store/zoom'
@@ -87,6 +88,7 @@ import { AppearanceOverview } from './appearance-overview'
 import { appearanceOverviewCopy } from './appearance-overview-copy'
 import { appearanceSearchEntries } from './appearance-search'
 import { APPEARANCE_SUBPAGES, type AppearanceSubpageId } from './appearance-subpages'
+import { uiModeCopy } from './appearance-ui-mode-copy'
 import { ChatFontSetting } from './chat-font-setting'
 import { MODE_OPTIONS } from './constants'
 import { setNested } from './helpers'
@@ -1267,6 +1269,35 @@ function ReactionsRow({ copy }: RowProps) {
   )
 }
 
+/** Appearance -> UI mode. Visual draws answers with the Intelligent UI library;
+ *  default answers in plain text. Both read the same transcript. */
+function UiModeRow() {
+  const { locale } = useI18n()
+  const copy = uiModeCopy(locale)
+  const mode = useStore($uiMode)
+
+  return (
+    <ListRow
+      action={
+        <SegmentedControl
+          onChange={value => {
+            triggerHaptic('selection')
+            setUiMode(value as UiMode)
+          }}
+          options={[
+            { id: 'default', label: copy.plain },
+            { id: 'visual', label: copy.visual }
+          ]}
+          value={mode}
+        />
+      }
+      description={copy.description}
+      id={settingElementId(ids.uiMode)}
+      title={copy.title}
+    />
+  )
+}
+
 function TipsRow() {
   const { t } = useI18n()
   const a = t.settings.appearance
@@ -1389,6 +1420,7 @@ function AppearanceBehaviorSettings({ subpage }: AppearanceSettingsProps) {
       {show('window-layout') && <ComposerPopoutRow />}
       {show('general') && <ResumeLastSessionSetting />}
       {show('chat-display') && <ComposerAutopredictRow />}
+      {show('chat-display') && <UiModeRow />}
       {show('chat-display') && <ReactionsRow />}
       {show('general') && <TipsRow />}
       {show('general') && <ToursRow />}
@@ -1427,6 +1459,7 @@ export function AppearanceAdvancedSettings() {
           <HideCodeDiffsRow copy={copy.hideCodeDiffs} />
           <CollapseThinkingRow copy={copy.collapseThinking} />
           <LinkPreviewsRow copy={copy.linkPreviews} />
+          <UiModeRow />
           <ReactionsRow copy={copy.reactions} />
           {!portal && <VibeHeartsRow copy={copy.vibeHearts} />}
           <BubbleRow copy={copy.bubble} />
