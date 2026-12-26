@@ -291,6 +291,9 @@ describe('openui chat: a card says what it left out', () => {
 
       expect(lang, `${kind} still draws`).not.toBe('')
       expect(literals(lang)).toContain(`${dropped} lainnya tidak ditampilkan`)
+      // The caption is only worth writing if the card it belongs to points at it: a card whose root
+      // never lists ``more`` reads as the whole answer while the dropped rows are unreachable.
+      expect(statement(lang, 'root'), `${kind} puts the caption in its card`).toContain('more')
     })
   }
 

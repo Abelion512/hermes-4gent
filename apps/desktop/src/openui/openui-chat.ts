@@ -572,7 +572,7 @@ function interviewLang(card: InterviewCard, dropped = 0): string {
   const empty = names.map(name => `${name} == ""`).join(' || ')
 
   return program([
-    rootChildren(card.title, ['form']),
+    rootChildren(card.title, ['form'], dropped),
     ...names.map(name => `${name} = ""`),
     ...heading(card.title),
     `form = Col([${[...card.groups.map((_, index) => `g${index}`), 'submit'].join(', ')}], 3)`,
