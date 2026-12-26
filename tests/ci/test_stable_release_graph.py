@@ -871,6 +871,8 @@ def test_sandbox_image_ignores_canary_completions_of_stable_release():
     """Canaries run Stable Release too; sandbox-image.yml must only rebuild on green stable runs,
     never on Canary release completions (whose merge step would reject the canary title anyway)."""
     build_if = workflow("sandbox-image.yml")["jobs"]["build"]["if"]
+    # The build is also gated on the diff; a release run reports the gate as true.
+    changes = {"changes": {"outputs": {"sandbox_image": "true"}, "result": "success"}}
     base = {
         "event_name": "workflow_run",
         "repository": "NousResearch/hermes-agent",
@@ -882,7 +884,7 @@ def test_sandbox_image_ignores_canary_completions_of_stable_release():
             }
         },
     }
-    assert gate(build_if, {}, {}, github=base)
+    assert gate(build_if, {}, changes, github=base)
     canary_run = {
         **base,
         "event": {
@@ -892,7 +894,7 @@ def test_sandbox_image_ignores_canary_completions_of_stable_release():
             }
         },
     }
-    assert not gate(build_if, {}, {}, github=canary_run)
+    assert not gate(build_if, {}, changes, github=canary_run)
 
 
 def test_only_test_jobs_that_nothing_but_the_gates_consumes_are_waivable():

@@ -55,10 +55,14 @@ permissions:
 # rerun cannot kill this child mid-flight.
 # Release (workflow_call with inputs.release) never cancels and never gets
 # cancelled: its group is github.run_id. PRs collapse per-PR; pushes use the
-# ref as before.
+# ref as before, except main.
+# Main runs get the ``main-v2`` group instead of ``ci-refs/heads/main``. A run
+# parked in a group blocks every later run in that group, and a run waiting for
+# a runner label that no longer exists parks indefinitely; only a different
+# group name escapes it. Bump the suffix if main's group ever wedges again.
 concurrency:
-  group: ci-${{ inputs.release == true && github.run_id || (github.event_name == 'pull_request' && github.event.pull_request.number || github.ref) }}
-  cancel-in-progress: ${{ inputs.release != true && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main')) }}
+  group: ci-${{ inputs.release == true && github.run_id || (github.event_name == 'pull_request' && github.event.pull_request.number || (github.ref == 'refs/heads/main' && 'main-v2' || github.ref)) }}
+  cancel-in-progress: ${{ inputs.release != true && github.event_name != 'push' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main')) }}
 
 jobs:
   # ─────────────────────────────────────────────────────────────────────
@@ -73,7 +77,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────
   detect:
     name: Detect affected areas
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 3
     outputs:
       python: ${{ steps.gate-lanes.outputs.python }}
@@ -417,7 +421,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
       needs-json: ${{ steps.evaluate.outputs.needs-json }}
@@ -447,11 +451,15 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           RELEASE: ${{ inputs.release }}
           EVENT_NAME: ${{ github.event_name }}
+          OS_LANES: ${{ vars.NON_LINUX_OS_LANES }}
           GH_TOKEN: ${{ github.token }}
         run: |
           args=()
           if [ "$RELEASE" = true ]; then args+=(--release);
           elif [ "$EVENT_NAME" = pull_request ]; then args+=(--allow-superseded); fi
+          # tests-os carries only the Windows and macOS lanes; with the switch off it is
+          # skipped by design and must not be required just because a python lane was selected.
+          if [ "$OS_LANES" != true ]; then args+=(--os-lanes-off); fi
           printf '%s' "$NEEDS" | python3 scripts/ci/required_results.py "${args[@]}"
 
       # ───────────────────────────────────────────────────────────────────

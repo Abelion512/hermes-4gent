@@ -102,6 +102,31 @@ def test_cli_stdin_exit_codes_and_output(tmp_path, release, results, code, repor
         assert f"{name}: {result}" in child.stdout
 
 
+def test_a_skipped_os_lane_is_required_only_while_the_switch_is_on():
+    """tests-os runs the Windows and macOS lanes only. With NON_LINUX_OS_LANES off it is skipped
+    by design, so a selected python lane must not make the gate demand it."""
+    needs = {"detect": {"result": "success", "outputs": {"python": "true"}},
+             "tests": {"result": "success"}, "tests-os": {"result": "skipped"}}
+    assert evaluate_gate(needs)["failed"] == ["tests-os"]
+    verdict = evaluate_gate(needs, os_lanes_off=True)
+    assert verdict == {"ok": True, "failed": [], "allowed_skips": ["tests-os"]}
+    # A failed OS lane still fails with the switch off: the flag only excuses a skip.
+    assert evaluate_gate({**needs, "tests-os": {"result": "failure"}}, os_lanes_off=True)["failed"] == ["tests-os"]
+
+
+def test_cli_os_lanes_off_excuses_the_skipped_lane(tmp_path):
+    needs = {"detect": {"result": "success", "outputs": {"python": "true"}},
+             "tests": {"result": "success"}, "tests-os": {"result": "skipped"}}
+    for flag, code in (([], 1), (["--os-lanes-off"], 0)):
+        child = subprocess.run(
+            [sys.executable, str(SCRIPT), *flag],
+            input=json.dumps(needs), capture_output=True, text=True, timeout=30,
+            env={**os.environ, "GITHUB_OUTPUT": str(tmp_path / "out.txt")},
+            check=False,
+        )
+        assert child.returncode == code, child.stdout + child.stderr
+
+
 # --allow-superseded: a cancelled duplicate pull_request run of one push.
 _OWN = {"id": 1, "run_attempt": 1, "workflow_id": 7, "head_sha": "abc", "event": "pull_request",
         "status": "in_progress", "conclusion": None, "run_started_at": "2026-11-09T11:45:30Z",
