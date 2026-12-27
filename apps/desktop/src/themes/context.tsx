@@ -46,6 +46,7 @@ import { $chatFontFamily, chosenChatFontFamily, resolveChatFontFamily } from './
 import { harmonize, normalizeHex, readableInk } from './color'
 import {
   BUILTIN_THEME_LIST,
+  BUILTIN_THEMES,
   DEFAULT_TYPOGRAPHY,
   defaultSkinName,
   nousTheme,
@@ -394,10 +395,12 @@ function applyTheme(theme: DesktopTheme, mode: 'light' | 'dark', chatFontFamily 
   const skinName = theme.name.endsWith(`-${mode}`) ? theme.name.slice(0, -mode.length - 1) : theme.name
   // The Portal palette is the only skin that owns the redesign's Figma token layer. Every other skin
   // — a VS Code Marketplace theme, a local YAML skin, a plugin theme, another built-in — paints the
-  // shell out of its own seeds. The attribute is the CSS switch (tokens/color.css,
-  // portal-artwork.css) and is absent for the default Portal skin, so its dark and light modes stay
-  // exactly as drawn. An accent-retinted copy of Portal is still Portal (it only moves the accent).
+  // shell out of its own seeds. The attribute is the CSS switch (tokens/color.css), and is absent for
+  // the default Portal skin. Built-in themes separately opt into shipped artwork through
+  // [data-artwork-theme]. An accent-retinted copy of Portal is still Portal (it only moves the accent).
   const customSkin = (theme.accentOf ?? skinName) !== PORTAL_SKIN_NAME
+  const artworkThemeName = theme.accentOf ?? skinName
+  const hasBuiltinArtwork = Object.prototype.hasOwnProperty.call(BUILTIN_THEMES, artworkThemeName)
 
   holdTransitionsThroughSwitch(root, skinName, rendered)
   root.style.setProperty('color-scheme', rendered)
@@ -408,6 +411,14 @@ function applyTheme(theme: DesktopTheme, mode: 'light' | 'dark', chatFontFamily 
     root.dataset.customSkin = ''
   } else {
     delete root.dataset.customSkin
+  }
+
+  // Built-in themes can use the shipped artwork set. User-installed, backend, and contributed skins
+  // keep owning their canvas, even though they share the same custom-skin surface tokens.
+  if (hasBuiltinArtwork) {
+    root.dataset.artworkTheme = artworkThemeName
+  } else {
+    delete root.dataset.artworkTheme
   }
 
   root.classList.toggle('dark', isDark)

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { $shellChoice } from '@/store/shell-variant'
@@ -34,6 +35,8 @@ function launches(mode: ArtworkMode, count: number): Artwork[] {
 
   return seen
 }
+
+const artworkCss = readFileSync(new URL('./portal-artwork.css', import.meta.url), 'utf8')
 
 describe('the launch rotation', () => {
   it('walks every dark artwork in Figma order, then starts over', () => {
@@ -234,6 +237,33 @@ describe('installArtworkAttributes', () => {
     expect(root.dataset.artworkDark).toBe('none')
     disposeFresh()
     freshShell.set(null)
+  })
+})
+
+describe('artwork theme selectors', () => {
+  it('maps every shipped artwork through the built-in theme marker and leaves user skins outside it', () => {
+    const selectors = [...artworkCss.matchAll(/([^{}]+)\{/g)].map(match => match[1])
+
+    for (const artwork of ARTWORKS) {
+      expect(
+        selectors.some(
+          selector =>
+            selector.includes(`[data-artwork-dark='${artwork}']`) && selector.includes('[data-artwork-theme]')
+        )
+      ).toBe(true)
+    }
+
+    for (const artwork of artworksFor('light')) {
+      expect(
+        selectors.some(
+          selector =>
+            selector.includes(`[data-artwork-light='${artwork}']`) && selector.includes('[data-artwork-theme]')
+        )
+      ).toBe(true)
+    }
+
+    expect(artworkCss).toContain('[data-custom-skin]:not([data-artwork-theme])')
+    expect(artworkCss).not.toContain(':not([data-custom-skin])')
   })
 })
 

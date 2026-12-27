@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { $artworkChoice } from '@/app/redesign/artwork'
+import { $artworkChoice, artworksFor } from '@/app/redesign/artwork'
 import { appearanceOverviewCopy } from '@/app/settings/appearance-overview-copy'
 import { $activeGatewayProfile } from '@/store/profile'
 import { $connection } from '@/store/session'
@@ -9,6 +9,8 @@ import { $shellChoice } from '@/store/shell-variant'
 
 import { __resetBackendSkinSync, ingestBackendSkin } from './backend-sync'
 import { type ThemeContextValue, ThemeProvider, useTheme } from './context'
+import { BUILTIN_THEME_LIST, BUILTIN_THEMES } from './presets'
+import { installUserTheme, removeUserTheme } from './user-themes'
 
 let seen: ThemeContextValue | null = null
 
@@ -34,6 +36,8 @@ afterEach(() => {
   cleanup()
   $shellChoice.set(null)
   delete window.document.documentElement.dataset.customSkin
+  delete window.document.documentElement.dataset.artworkTheme
+  removeUserTheme('user-artwork-test')
   seen = null
 })
 
@@ -55,6 +59,31 @@ it('marks every non-Portal skin, both modes, and clears it when Portal returns',
 
   act(() => seen?.setTheme('portal'))
   expect(window.document.documentElement.hasAttribute('data-custom-skin')).toBe(false)
+})
+
+it('enables the shipped artwork map for every built-in theme, but not for user themes', () => {
+  $shellChoice.set(true)
+  mount()
+
+  for (const theme of BUILTIN_THEME_LIST) {
+    act(() => seen?.setTheme(theme.name))
+
+    expect(window.document.documentElement.dataset.artworkTheme).toBe(theme.name)
+    expect(artworksFor('dark')).not.toHaveLength(0)
+    expect(artworksFor('light')).not.toHaveLength(0)
+  }
+
+  const userTheme = {
+    ...BUILTIN_THEMES.portal,
+    name: 'user-artwork-test',
+    label: 'User artwork test'
+  }
+  installUserTheme(userTheme)
+  act(() => seen?.setTheme(userTheme.name))
+
+  expect(window.document.documentElement.hasAttribute('data-artwork-theme')).toBe(false)
+
+  removeUserTheme(userTheme.name)
 })
 
 it('follows a highlight preview and restores the committed skin on clear', () => {
