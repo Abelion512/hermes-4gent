@@ -381,6 +381,18 @@ function holdTransitionsThroughSwitch(root: HTMLElement, skin: string, mode: 'da
   })
 }
 
+// Built-in themes can use the shipped artwork set; user-installed, backend and contributed skins keep
+// owning their canvas, even though they share the same custom-skin surface tokens. Its own function so
+// the theme painter stays under the complexity cap.
+function markArtworkTheme(root: HTMLElement, theme: DesktopTheme, skinName: string) {
+  const artworkThemeName = theme.accentOf ?? skinName
+  if (Object.prototype.hasOwnProperty.call(BUILTIN_THEMES, artworkThemeName)) {
+    root.dataset.artworkTheme = artworkThemeName
+  } else {
+    delete root.dataset.artworkTheme
+  }
+}
+
 function applyTheme(theme: DesktopTheme, mode: 'light' | 'dark', chatFontFamily = $chatFontFamily.get()) {
   if (typeof document === 'undefined') {
     return
@@ -399,8 +411,6 @@ function applyTheme(theme: DesktopTheme, mode: 'light' | 'dark', chatFontFamily 
   // the default Portal skin. Built-in themes separately opt into shipped artwork through
   // [data-artwork-theme]. An accent-retinted copy of Portal is still Portal (it only moves the accent).
   const customSkin = (theme.accentOf ?? skinName) !== PORTAL_SKIN_NAME
-  const artworkThemeName = theme.accentOf ?? skinName
-  const hasBuiltinArtwork = Object.prototype.hasOwnProperty.call(BUILTIN_THEMES, artworkThemeName)
 
   holdTransitionsThroughSwitch(root, skinName, rendered)
   root.style.setProperty('color-scheme', rendered)
@@ -413,13 +423,7 @@ function applyTheme(theme: DesktopTheme, mode: 'light' | 'dark', chatFontFamily 
     delete root.dataset.customSkin
   }
 
-  // Built-in themes can use the shipped artwork set. User-installed, backend, and contributed skins
-  // keep owning their canvas, even though they share the same custom-skin surface tokens.
-  if (hasBuiltinArtwork) {
-    root.dataset.artworkTheme = artworkThemeName
-  } else {
-    delete root.dataset.artworkTheme
-  }
+  markArtworkTheme(root, theme, skinName)
 
   root.classList.toggle('dark', isDark)
 
