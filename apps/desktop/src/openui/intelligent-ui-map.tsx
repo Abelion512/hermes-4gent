@@ -159,7 +159,7 @@ export const MapView = defineComponent({
     // keeps the plain background and never pretends to be a street map.
     const [basemap, setBasemap] = useState<'background' | 'tiles'>('background')
     const [route, setRoute] = useState('')
-    const height = Math.min(720, Math.max(200, props.height ?? 400))
+    const height = Math.min(720, Math.max(200, props.height ?? 360))
     // The markers travel as JSON, so the effect keys on that string instead of on an array
     // the library may rebuild on every render.
     const signature = JSON.stringify(
