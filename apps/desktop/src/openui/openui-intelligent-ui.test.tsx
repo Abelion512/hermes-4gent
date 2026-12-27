@@ -136,7 +136,7 @@ describe('Intelligent UI in the transcript', () => {
     expect(names).toEqual(expect.arrayContaining(['Col', 'Row', 'Card', 'Table', 'Slider', 'Chart', 'Markdown']))
     // The slice-1 shapes are gone: the model composes from primitives instead.
     expect(names).not.toEqual(expect.arrayContaining(['Stack', 'ChoiceCards', 'KpiTiles', 'DayTabs']))
-    expect(Object.keys(langLibrary.functions).length).toBeGreaterThanOrEqual(50)
+    expect(Object.keys(langLibrary.functions ?? {}).length).toBeGreaterThanOrEqual(50)
   })
 
   it('tells the model to write a program only in visual mode', async () => {
