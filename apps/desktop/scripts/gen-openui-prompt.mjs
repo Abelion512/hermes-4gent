@@ -1,19 +1,15 @@
 /**
  * Writes `src/openui/lang-system-prompt.ts` from the library itself.
  *
- * The prompt is the official generator's output for the official library, with
- * two things on top, and both are kept honest by the same guard:
+ * The rules and examples are the reference app's, from
+ * thesysdev/open-intelligent-ui `src/lib/prompt-options.ts`, because this app
+ * extends the library the same way it does: SearchImage, Map/MapMarker and
+ * `@CopyToClipboard` all exist here (`src/openui/intelligent-ui-extensions.tsx`).
+ * So the rules that talk about photos and maps are copied, not paraphrased, and
+ * a library bump that rewords one fails here instead of dropping it silently.
  *
- *  - App rules. The library ships 25 rules; a few of them assume components we
- *    do not have. They are replaced by opening words, and a rule that cannot be
- *    found throws, so a library bump that rewords one fails here instead of
- *    dropping it silently. (Same shape as the reference app's
- *    `withAppRules` in open-intelligent-ui's `src/lib/prompt-options.ts`.)
- *  - Hermes house rules. They come last and win on tone, not on capability.
- *
- * Examples stay the library's own. The reference app's two examples are built on
- * its SearchImage and Map components, which this library does not ship; copying
- * them would teach the model to emit components that cannot render here.
+ * Hermes house rules come last: they are about our product's tone, not about what
+ * the library can draw.
  */
 import { writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -21,40 +17,56 @@ import { fileURLToPath } from 'node:url'
 
 import { additionalRules, examples, library, promptOptions } from '@openuidev/intelligent-ui-library'
 
+import { exampleShoppingList, exampleTrip } from './openui-reference-examples.mjs'
+
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 
-/** Rules we replace, keyed by the opening words the library uses. */
+/** The reference app's rule rewrites, keyed by the opening words the library uses. */
 const appRules = {
+  'Compose the answer like a page': [
+    'Compose the answer like a page, not a form letter: a Title, a short Text, then a mix of blocks that show the content. SearchImage for every place, dish, product or thing that has a look (the app finds the photo, so never say you cannot show photos); Row, Grid and Carousel to set things side by side; Badge rows for quick facts; Card only to group a block; Popover for an aside.'
+  ],
+  'Use Image only with a URL': [
+    'Use Image only with a URL the user or a tool gave in this conversation, and never write an image URL yourself. For any other photo use SearchImage, which finds one for its query.'
+  ],
   'A photo beside text is a media row': [
-    'A photo beside text is a media row: Row([Box([Image(url, 1.33)]), Col([Title(..., "md"), Row([Badge(...), Badge(...)], 1, null, null, true), Text(..., "sm")], 2)], 4, "start"). Facts are Badges, never Buttons or boxed pills.',
-    'This library has no photo search. Use Image only with a URL that already appeared in this conversation, and never write an image URL yourself: it will often be wrong. Without a URL, show the subject with an Icon, a Badge or an Svg drawing instead.'
+    'A photo beside text is a media row: Row([Box([SearchImage(query, 1.33)]), Col([Title(..., "md"), Row([Badge(...), Badge(...)], 1, null, null, true), Text(..., "sm")], 2)], 4, "start"). The app sizes the photo to a third of the row (at most 200px) and top-aligns the text. Facts are Badges, never Buttons or boxed pills.',
+    'Every SearchImage query names the exact subject the user will recognise ("flat-pack bookshelf assembly", "Sonoma Plaza"), never a generic scene. If no photo would show the subject, use no image.'
   ],
   'Pick the medium that shows the idea': [
-    'Pick the medium that shows the idea: Chart for numbers across time or categories; Svg drawings for shapes, parts and movement; Table for comparisons; Flashcard and Celebration for learning and games; HtmlView only for a game or animation that needs a loop. This library has no map component: describe a place in words, a Badge row or a Table, and never emit a Map or MapMarker.'
+    'Pick the medium that shows the idea: Chart for numbers across time or categories; Svg drawings for shapes, parts and movement; Map with MapMarker for places and routes; Table for comparisons; Flashcard and Celebration for learning and games; HtmlView only for a game or animation that needs a loop.'
+  ],
+  'Answer a plain knowledge or safety question': [
+    'Answer a plain knowledge or safety question with Markdown text, adding a SearchImage or a Quote only where it helps.'
   ]
 }
 
-/** The library's rules, with the app's replacements in place. */
-function withAppRules(rules) {
+function withAppRules(base) {
   const unused = new Set(Object.keys(appRules))
 
-  const replaced = rules.map(rule => {
-    for (const [opening, replacement] of Object.entries(appRules)) {
-      if (rule.startsWith(opening)) {
-        unused.delete(opening)
+  const rules = base.flatMap(rule => {
+    const opening = Object.keys(appRules).find(candidate => rule.startsWith(candidate))
 
-        return replacement.join(' ')
-      }
+    if (!opening) {
+      return [rule]
     }
 
-    return rule
+    unused.delete(opening)
+
+    return appRules[opening]
   })
 
   if (unused.size) {
     throw new Error(`Library rules not found: ${[...unused].join(', ')}`)
   }
 
-  return replaced
+  return rules
+}
+
+// The library's step-by-step example, required the way the reference app requires it.
+const stepsExample = examples.find(entry => entry.startsWith('Example 3: Step-by-step'))
+if (!stepsExample) {
+  throw new Error('Library example not found: Example 3: Step-by-step')
 }
 
 const houseRules = [
@@ -66,18 +78,15 @@ const houseRules = [
   'Never build a sentence out of a field the reader may leave empty. A free-text input (a name, a note) belongs in a label, never inside a sentence: write "Kirim 3 paket ke Bandung", never "Kirim 3 paket ke di Bandung". Only values that always have one (a select, a stepper, a slider) may be composed into a sentence.'
 ]
 
-// The library's step-by-step example must survive, exactly as the reference app
-// requires: if a library bump renames it, this fails instead of shipping a
-// prompt with no worked example.
-const stepsExample = examples.find(entry => entry.startsWith('Example 3: Step-by-step'))
-if (!stepsExample) {
-  throw new Error('Library example not found: Example 3: Step-by-step')
-}
-
 const prompt = library.prompt({
   ...promptOptions,
   bindings: true,
-  additionalRules: [...withAppRules(additionalRules), ...houseRules]
+  additionalRules: [...withAppRules(additionalRules), ...houseRules],
+  examples: [
+    `Example 1: A guest stepper that rescales a shopping list, with a checklist and a copy button:\n\n${exampleShoppingList}`,
+    `Example 2: A composed trip answer: photos, facts, day rows and a short form:\n\n${exampleTrip}`,
+    stepsExample
+  ]
 })
 
 const out = `/**
