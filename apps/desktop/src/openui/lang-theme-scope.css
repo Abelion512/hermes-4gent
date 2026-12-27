@@ -23,4 +23,14 @@
      knobs (14px and 12px by default), not `radius3xl`/`spaceM` from the theme. */
   --openui-intelligent-radius-xl: 14px;
   --openui-intelligent-space-group: 12px;
+
+  /* Card, measured against openui.com/demo/intelligent-ui: a 4% ink fill with a
+     transparent border, not a white panel inside a hairline. The package reads
+     these two custom properties before its own defaults, so this is the hook it
+     exposes rather than a rule aimed at its element. */
+  --_openui-intelligent-card-background: light-dark(
+    color-mix(in srgb, oklch(0.097 0 0) 4%, transparent),
+    color-mix(in srgb, oklch(0.985 0 0) 6%, transparent)
+  );
+  --_openui-intelligent-card-border: transparent;
 }
