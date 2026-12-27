@@ -143,11 +143,11 @@
   color: var(--portal-status-attention);
 }
 
-/* The workspace is the one chip that gives way when the window is narrow, wherever it was moved. */
+/* Nothing on the bar gives way any more: the row scrolls instead, so every chip keeps the width its
+   content needs, the workspace path included. */
 :root[data-shell='portal'] [data-slot='portal-status-bar-chip'][data-status-item='workspace-cwd'],
 :root[data-shell='portal'] [data-slot='portal-status-bar-chip'][data-status-item='workspace-cwd'] > * {
-  flex: 0 1 auto;
-  min-width: 0;
+  flex: none;
 }
 
 /* The toggle (Footer toggle / pixel 1265:8520): a 13px glyph at the open bar's end, on a chip like

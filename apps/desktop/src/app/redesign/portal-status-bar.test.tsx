@@ -673,3 +673,120 @@ describe('reordering the redesign’s status bar', () => {
     }
   })
 })
+
+describe('the bar turns sideways when its items do not fit', () => {
+  beforeAll(() => {
+    stubResizeObserver()
+    stubMenuDomApis()
+  })
+
+  beforeEach(() => {
+    $shellChoice.set(true)
+    setInterfaceMode('advanced')
+    setPortalStatusBarOpen(true)
+    $statusbarHiddenIds.set([])
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+  })
+
+  const renderBar = () => {
+    render(
+      <MemoryRouter>
+        <PortalStatusBar>
+          <PortalStatusBarItems
+            contributed={new Set()}
+            items={[item('workspace-cwd', { toggleLabel: 'Workspace' }), item('approval-mode', { toggleLabel: 'Approval mode' })]}
+          />
+        </PortalStatusBar>
+      </MemoryRouter>
+    )
+
+    const bar = document.body.querySelector('[data-slot="portal-status-bar-items"]')
+
+    if (!(bar instanceof HTMLElement)) {
+      throw new Error('the bar did not render')
+    }
+
+    return bar
+  }
+
+  /** jsdom computes no layout and pins scrollLeft at 0, so the row is given the box a browser would
+   *  give it: an overflowing row, and a scrollLeft that holds what the component writes. */
+  const layOut = (bar: HTMLElement, clientWidth: number, scrollWidth: number) => {
+    let scrollLeft = 0
+
+    Object.defineProperty(bar, 'clientWidth', { configurable: true, get: () => clientWidth })
+    Object.defineProperty(bar, 'scrollWidth', { configurable: true, get: () => scrollWidth })
+    Object.defineProperty(bar, 'scrollLeft', {
+      configurable: true,
+      get: () => scrollLeft,
+      set: (next: number) => {
+        scrollLeft = Math.max(0, Math.min(next, scrollWidth - clientWidth))
+      }
+    })
+  }
+
+  const wheel = (target: HTMLElement, deltaX: number, deltaY: number) => {
+    const event = new WheelEvent('wheel', { deltaX, deltaY, bubbles: true, cancelable: true })
+
+    target.dispatchEvent(event)
+
+    return event
+  }
+
+  it('turns the row with the wheel, and takes that wheel from the page', () => {
+    const bar = renderBar()
+    layOut(bar, 400, 900)
+
+    const event = wheel(bar, 0, 120)
+
+    expect(bar.scrollLeft).toBe(120)
+    expect(event.defaultPrevented).toBe(true)
+  })
+
+  it('honours a trackpad’s own horizontal delta, and stops at the row’s edge', () => {
+    const bar = renderBar()
+    layOut(bar, 400, 500)
+
+    wheel(bar, -90, 2)
+    expect(bar.scrollLeft).toBe(0)
+
+    wheel(bar, 90, 2)
+    expect(bar.scrollLeft).toBe(90)
+
+    wheel(bar, 90, 2)
+    expect(bar.scrollLeft).toBe(100)
+  })
+
+  it('leaves the wheel to the page while the row still fits', () => {
+    const bar = renderBar()
+    layOut(bar, 900, 900)
+
+    const event = wheel(bar, 0, 120)
+
+    expect(bar.scrollLeft).toBe(0)
+    expect(event.defaultPrevented).toBe(false)
+  })
+
+  it('does not touch a wheel aimed outside the bar', () => {
+    const bar = renderBar()
+    layOut(bar, 400, 900)
+
+    const event = wheel(document.body as HTMLElement, 0, 120)
+
+    expect(bar.scrollLeft).toBe(0)
+    expect(event.defaultPrevented).toBe(false)
+  })
+
+  it('keeps the row a scroller with no scrollbar drawn, and no chip that gives way', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/app/redesign/portal-status-bar.css'), 'utf8')
+
+    expect(css).toContain('overflow-x: auto')
+    expect(css).toContain('scrollbar-width: none')
+    expect(css).toContain("::-webkit-scrollbar")
+    expect(css).not.toMatch(/flex:\s*0 1 auto/)
+  })
+})
