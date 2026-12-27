@@ -1,6 +1,5 @@
 'use client'
 
-import { useStore } from '@nanostores/react'
 import { type TextMessagePartProps, TextMessagePartProvider, useMessagePartText } from '@assistant-ui/react'
 import {
   type StreamdownTextComponents,
@@ -8,6 +7,7 @@ import {
   type SyntaxHighlighterProps,
   tailBoundedRemend
 } from '@assistant-ui/react-streamdown'
+import { useStore } from '@nanostores/react'
 import {
   Children,
   type ComponentProps,
@@ -60,13 +60,13 @@ import { sessionRefFromMarkdownHref } from '@/lib/session-refs'
 import { TOOL_MEDIA_RENDERER_AREA } from '@/lib/tool-media-renderers'
 import { remarkTranscriptDirectives } from '@/lib/transcript-directives'
 import { cn } from '@/lib/utils'
+import { looksLikeProgram, OpenUiLangSurface } from '@/openui/lang-surface'
 import { useForcedTextDirection } from '@/store/text-direction'
 import { $uiMode } from '@/store/ui-mode'
 
 import { ArtifactCard } from './artifact-card'
 import { SessionRefLink } from './directive-text'
 import { detectEmbed, extractAlert, MarkdownAlert, RichCodeBlock, UrlEmbed } from './embeds'
-import { looksLikeProgram, OpenUiLangSurface } from '@/openui/lang-surface'
 import { GithubPrLink } from './github-pr-link'
 import { LinearIssueLink } from './linear-issue-link'
 import { ResizableMarkdownTable, ResizableMarkdownTh } from './markdown-table'

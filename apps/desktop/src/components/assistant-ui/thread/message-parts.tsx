@@ -7,7 +7,6 @@ import {
   useMessagePartText
 } from '@assistant-ui/react'
 import { useStore } from '@nanostores/react'
-import { $uiMode } from '@/store/ui-mode'
 import { type ComponentProps, type FC, type ReactNode, use, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useSessionView } from '@/app/chat/session-view'
@@ -15,8 +14,6 @@ import { CatalogInstallTool } from '@/components/assistant-ui/catalog-install-to
 import { ClarifyTool } from '@/components/assistant-ui/clarify'
 import { ConnectorExecution, ConnectorTool } from '@/components/assistant-ui/connector-tool'
 import { MarkdownText, MarkdownTextContent } from '@/components/assistant-ui/markdown-text'
-import { shouldDrawWithLibrary } from '@/components/assistant-ui/thread/visual-message-program'
-import { VisualMessage } from '@/components/assistant-ui/thread/visual-message'
 import { McpSetupTool } from '@/components/assistant-ui/mcp-setup-tool'
 import { SetupBeatTool } from '@/components/assistant-ui/setup-beat/setup-beat-tool'
 import { setThemeCall } from '@/components/assistant-ui/theme-picker/args'
@@ -26,6 +23,8 @@ import { rememberDisclosure, rememberedDisclosure } from '@/components/assistant
 import { TranscriptRowKeysContext } from '@/components/assistant-ui/thread/row-keys'
 import { TimelineTimestamp } from '@/components/assistant-ui/thread/timeline-timestamp'
 import { partFolded, TurnWorkFoldContext, workLineAt } from '@/components/assistant-ui/thread/turn-work-fold'
+import { VisualMessage } from '@/components/assistant-ui/thread/visual-message'
+import { shouldDrawWithLibrary } from '@/components/assistant-ui/thread/visual-message-program'
 import { DelegateTool } from '@/components/assistant-ui/tool/delegate'
 import { ToolFallback, ToolGroupSlot } from '@/components/assistant-ui/tool/fallback'
 import { parseMaybeObject, toolCallFailed } from '@/components/assistant-ui/tool/fallback-model'
@@ -46,6 +45,7 @@ import { $reasoningCollapsedByDefault, $showReasoning } from '@/store/reasoning-
 import { $setupGuideOnboarding } from '@/store/shell-policy'
 import { useForcedTextDirection } from '@/store/text-direction'
 import { $showToolActivity } from '@/store/tool-activity'
+import { $uiMode } from '@/store/ui-mode'
 
 type TimelineToolCallProps = ToolCallMessagePartProps & { completedAt?: number; timestamp?: number }
 
