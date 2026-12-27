@@ -60,7 +60,7 @@ import { sessionRefFromMarkdownHref } from '@/lib/session-refs'
 import { TOOL_MEDIA_RENDERER_AREA } from '@/lib/tool-media-renderers'
 import { remarkTranscriptDirectives } from '@/lib/transcript-directives'
 import { cn } from '@/lib/utils'
-import { looksLikeProgram, OpenUiLangSurface } from '@/openui/lang-surface'
+import { LangProgramNotice, looksLikeProgram, OpenUiLangSurface, programAttempt } from '@/openui/lang-surface'
 import { useForcedTextDirection } from '@/store/text-direction'
 import { $uiMode } from '@/store/ui-mode'
 
@@ -693,7 +693,7 @@ function MarkdownCodeBlock({ artifacts, previewOnly, ...props }: MarkdownCodeBlo
   }
 
   if (!streaming && isProgramFence) {
-    return <OpenUiLangSurface fallback={<SyntaxHighlighter {...props} defer={streaming} />} lang={props.code} />
+    return <OpenUiLangSurface fallback={<LangProgramNotice />} lang={props.code} />
   }
   // Scope the pulsing glow/mask to a fence that is still open at the stream tail
   // so closed fences drop their animated compositor layer while the rest of the
@@ -856,22 +856,31 @@ function MarkdownTextSurface({
   // Appearance -> Visual: the message itself is the program (see
   // openui/lang-emission.ts). A message that is not a program stays prose, so
   // old answers read the same in both modes.
-  if (looksLikeProgram(text) && uiMode !== 'visual') {
+  const program = looksLikeProgram(text)
+
+  if (program && uiMode !== 'visual') {
     // A message that is only a program has no prose to keep in Default mode.
     return null
   }
 
-  if (uiMode === 'visual' && looksLikeProgram(text)) {
+  if (uiMode === 'visual' && program) {
     // No card, no panel, no frame of ours: the answer is the interface the
     // model wrote, and the only boxes on screen are the primitives it chose.
     return (
       <OpenUiLangSurface
         className={containerClassName}
-        fallback={<pre className="overflow-x-auto text-xs whitespace-pre-wrap">{text}</pre>}
+        fallback={<LangProgramNotice className={containerClassName} />}
         lang={text}
         streaming={isStreaming}
       />
     )
+  }
+
+  // Visual mode, and the model answered with a program that cannot be drawn.
+  // Its source is not an answer: it reads as code the reader never asked for.
+  // Say the answer could not be drawn instead of showing the program.
+  if (uiMode === 'visual' && programAttempt(text)) {
+    return <LangProgramNotice className={containerClassName} />
   }
 
   if (text.length > MAX_MARKDOWN_CHARS) {
