@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { $shellChoice } from '@/store/shell-variant'
@@ -36,7 +39,9 @@ function launches(mode: ArtworkMode, count: number): Artwork[] {
   return seen
 }
 
-const artworkCss = readFileSync(new URL('./portal-artwork.css', import.meta.url), 'utf8')
+// `new URL(..., import.meta.url)` is not a file: URL under vitest's transform, so resolve the
+// stylesheet from this file's own directory instead.
+const artworkCss = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'portal-artwork.css'), 'utf8')
 
 describe('the launch rotation', () => {
   it('walks every dark artwork in Figma order, then starts over', () => {
