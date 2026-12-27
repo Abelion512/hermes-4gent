@@ -2,12 +2,12 @@ import {
   type ReasoningMessagePartComponent,
   type TextMessagePartProps,
   type ToolCallMessagePartProps,
-  useAui,
   useAuiState,
   useMessagePartReasoning,
   useMessagePartText
 } from '@assistant-ui/react'
 import { useStore } from '@nanostores/react'
+import { $uiMode } from '@/store/ui-mode'
 import { type ComponentProps, type FC, type ReactNode, use, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useSessionView } from '@/app/chat/session-view'
@@ -15,6 +15,8 @@ import { CatalogInstallTool } from '@/components/assistant-ui/catalog-install-to
 import { ClarifyTool } from '@/components/assistant-ui/clarify'
 import { ConnectorExecution, ConnectorTool } from '@/components/assistant-ui/connector-tool'
 import { MarkdownText, MarkdownTextContent } from '@/components/assistant-ui/markdown-text'
+import { isPlainProse } from '@/components/assistant-ui/thread/visual-message-program'
+import { VisualMessage } from '@/components/assistant-ui/thread/visual-message'
 import { McpSetupTool } from '@/components/assistant-ui/mcp-setup-tool'
 import { SetupBeatTool } from '@/components/assistant-ui/setup-beat/setup-beat-tool'
 import { setThemeCall } from '@/components/assistant-ui/theme-picker/args'
@@ -23,7 +25,7 @@ import { AgentDeliveryNotice, deliveryTargetFromCommand } from '@/components/ass
 import { rememberDisclosure, rememberedDisclosure } from '@/components/assistant-ui/thread/reasoning-disclosure-memory'
 import { TranscriptRowKeysContext } from '@/components/assistant-ui/thread/row-keys'
 import { TimelineTimestamp } from '@/components/assistant-ui/thread/timeline-timestamp'
-import { noteFolded, partFolded, TurnWorkFoldContext, workLineAt } from '@/components/assistant-ui/thread/turn-work-fold'
+import { partFolded, TurnWorkFoldContext, workLineAt } from '@/components/assistant-ui/thread/turn-work-fold'
 import { DelegateTool } from '@/components/assistant-ui/tool/delegate'
 import { ToolFallback, ToolGroupSlot } from '@/components/assistant-ui/tool/fallback'
 import { parseMaybeObject, toolCallFailed } from '@/components/assistant-ui/tool/fallback-model'
@@ -225,26 +227,34 @@ const REPLY_CONTENT_CONTAINER_PROPS = { 'data-reply-content': '' } as ComponentP
 
 const TimelineMarkdownText: FC<TimelineTextPartProps> = ({ completedAt, timestamp }) => {
   const { text } = useMessagePartText()
-  const { query } = useAui().part
-  const index = query && 'index' in query ? Number(query.index) : -1
-  const messageId = useAuiState(s => s.message.id)
-  const fold = use(TurnWorkFoldContext)
-  // A run of work that opens with this note draws its "Worked for" line here.
-  const line = workLineAt(fold, messageId, index, index)
+  // Visual draws plain prose with the Intelligent UI library. Anything the
+  // default renderer still owns (directives, images, code, inline HTML) stays
+  // on the default path until it is ported, so nothing is lost by the switch.
+  const uiMode = useStore($uiMode)
+  const visualSessionId = useStore(useSessionView().$runtimeId)
+  const drawWithLibrary = uiMode === 'visual' && isPlainProse(text)
 
   // assistant-ui adds an empty continuation after a tool starts. It is not
   // prose yet and must not create paragraph spacing above pending approvals.
-  // A note written between steps folds with them once the turn settles; the
-  // turn's final message never does (turn-work-fold.tsx).
-  if (!text.trim() || noteFolded(fold, messageId, index)) {
-    return line
+  // Prose never folds: what the agent wrote for the user stays where it was
+  // written, even when a later step closes the turn under "Worked for".
+  if (!text.trim()) {
+    return null
   }
 
   return (
     <>
-      {line}
       <TimelineTimestamp className="mb-0.5 block" completedAt={completedAt} timestamp={timestamp} />
-      <MarkdownText containerProps={REPLY_CONTENT_CONTAINER_PROPS} />
+      {drawWithLibrary ? (
+        <VisualMessage
+          fallback={<MarkdownText containerProps={REPLY_CONTENT_CONTAINER_PROPS} />}
+          role="assistant"
+          sessionId={visualSessionId}
+          text={text}
+        />
+      ) : (
+        <MarkdownText containerProps={REPLY_CONTENT_CONTAINER_PROPS} />
+      )}
     </>
   )
 }
