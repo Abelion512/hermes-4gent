@@ -11,8 +11,6 @@ import {
 } from '@assistant-ui/react'
 import { LOCAL_CONNECTION_ID } from '@hermes/shared'
 import { useStore } from '@nanostores/react'
-import { $uiMode } from '@/store/ui-mode'
-import { recordUiModeMessageOnce } from '@/store/ui-mode-usage'
 import { type FC, type ReactNode, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useInRouterContext, useNavigate } from 'react-router'
 
@@ -112,6 +110,8 @@ import { $connection, $currentModel, setModelPickerOpen } from '@/store/session'
 import { sessionTileDelegate } from '@/store/session-states'
 import { setSettingsScope } from '@/store/settings-scope'
 import { notifyThreadEditOpen } from '@/store/thread-scroll'
+import { $uiMode } from '@/store/ui-mode'
+import { recordUiModeMessageOnce } from '@/store/ui-mode-usage'
 import { $voicePlayback } from '@/store/voice-playback'
 import { isWatchWindow } from '@/store/windows'
 
