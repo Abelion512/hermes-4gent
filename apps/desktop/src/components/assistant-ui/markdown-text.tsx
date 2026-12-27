@@ -680,17 +680,17 @@ interface MarkdownCodeBlockProps extends SyntaxHighlighterProps {
 function MarkdownCodeBlock({ artifacts, previewOnly, ...props }: MarkdownCodeBlockProps) {
   const streaming = useContext(MarkdownStreamingContext)
   const uiMode = useStore($uiMode)
+  // Hooks run before any early return below: the same block renders as a program,
+  // as nothing, and as code depending on the mode and the stream, and a call that
+  // sat after those returns would change the hook order on the render that flips
+  // between them.
+  const fenceIncomplete = useIsCodeFenceIncomplete()
   // An ```openui fence is a program, not code: in Visual mode the chat draws it
   // with the model's own library instead of showing its source. While the fence
   // is still arriving it stays code, so a half-written program never flashes as
   // a broken card.
   const fence = (props.language ?? '').trim().toLowerCase()
   const isProgramFence = fence === 'openui' || fence === 'openui-lang' || fence === 'oui'
-  // Scope the pulsing glow/mask to a fence that is still open at the stream tail so closed fences
-  // drop their animated compositor layer while the rest of the reply streams; `defer` stays
-  // message-scoped so Shiki waits until settlement. Read before the early returns: a hook cannot
-  // sit below them.
-  const fenceIncomplete = useIsCodeFenceIncomplete()
   const fenceStreaming = streaming && fenceIncomplete
 
   // Default mode answers in plain text and has no surface for a program. Rather
