@@ -28,6 +28,20 @@ const HERMES_IMPORT = /from\s+['"]@\/(app|components|lib)\//
 /** Library elements: styling these from here bypasses the theme. */
 const LIBRARY_ELEMENT = /\.(openui-intelligent-[a-z-]+|iui-[a-z-]+)\b/
 
+/**
+ * The one exception, named.
+ *
+ * The Card paints itself from `--_openui-intelligent-card-background` and
+ * `--_openui-intelligent-card-border`, declared by the library's theme layer on the
+ * wrapper we already target. Its stylesheet loads after ours, so an equal-specificity
+ * declaration of those variables loses and the card keeps the package's canvas fill and
+ * 8% hairline, while the reference app draws a 4% ink fill with a transparent border.
+ * The narrow fix is one rule aimed at the card's own class; `tokens.canvas` and
+ * `tokens.border` are untouched for every other component. A second exception has to be
+ * added here by name, with its reason, rather than by loosening the check.
+ */
+const LIBRARY_ELEMENT_EXCEPTIONS = [/\[class\*='openui-intelligent-theme'\] \.openui-intelligent-card \{/]
+
 function read(name: string): string {
   return readFileSync(join(DIR, name), 'utf8')
 }
@@ -51,7 +65,9 @@ describe('Intelligent UI render path boundary', () => {
 
       lines.forEach((line, index) => {
         // A selector line only: declarations are fine, the selector is the coupling.
-        if (LIBRARY_ELEMENT.test(line) && line.includes('{')) {
+        const excepted = LIBRARY_ELEMENT_EXCEPTIONS.some(exception => exception.test(line))
+
+        if (LIBRARY_ELEMENT.test(line) && line.includes('{') && !excepted) {
           offenders.push(`${name}:${index + 1}: ${line.trim()}`)
         }
       })
