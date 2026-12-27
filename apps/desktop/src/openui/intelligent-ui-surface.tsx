@@ -70,7 +70,7 @@ export function loadIntelligentUiSurface(): Promise<IntelligentUiRenderer> {
       ])
     // The demo's app-level additions (photo search, copy action), registered the way
     // their `src/lib/library.ts` registers them.
-    const extended = extendIntelligentUiLibrary(library as unknown as { extend: (input: unknown) => unknown })
+    const extended = extendIntelligentUiLibrary(library)
     const onAction = (event: never) => {
       void runLibraryAction(event)
     }
@@ -151,7 +151,7 @@ export function loadGalleryParts() {
         import('./intelligent-ui-extensions.css'),
         import('./openui-touch-targets.css')
       ])
-    const extended = extendIntelligentUiLibrary(library as unknown as { extend: (input: unknown) => unknown })
+    const extended = extendIntelligentUiLibrary(library)
     const theme = { intelligentFont: INTELLIGENT_UI_FONT }
 
     return {
