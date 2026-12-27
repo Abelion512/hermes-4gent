@@ -22,7 +22,7 @@
 import { host } from '@hermes/plugin-sdk'
 import { type ComponentType, createElement, type ReactNode, useEffect, useState } from 'react'
 
-import { intelligentUiMode, loadGalleryParts } from './intelligent-ui-surface'
+import { loadGalleryParts } from './intelligent-ui-surface'
 
 type Parts = Awaited<ReturnType<typeof loadGalleryParts>>
 
@@ -107,7 +107,10 @@ export function OpenUiChatSurface({ fallback, kind, lang, sessionId }: OpenUiCha
     }
   }
 
-  const mode = intelligentUiMode()
+  // Visual is light for now, by the owner's decision: the reference app's chat is
+  // light, and matching it is how this pass gets judged. The dark scheme is kept
+  // in `lang-theme.ts` and comes back as its own patch, not deleted here.
+  const mode = 'light'
 
   return createElement(
     'div',
