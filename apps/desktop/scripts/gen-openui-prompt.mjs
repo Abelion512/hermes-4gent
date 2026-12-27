@@ -1,43 +1,85 @@
 /**
  * Writes `src/openui/lang-system-prompt.ts` from the library itself.
  *
- * The prompt is the official generator's output for the official library plus
- * the package's own prompt options (bindings on, its rules, its examples). It
- * is never edited by hand: run this script after a library bump.
+ * The prompt is the official generator's output for the official library, with
+ * two things on top, and both are kept honest by the same guard:
+ *
+ *  - App rules. The library ships 25 rules; a few of them assume components we
+ *    do not have. They are replaced by opening words, and a rule that cannot be
+ *    found throws, so a library bump that rewords one fails here instead of
+ *    dropping it silently. (Same shape as the reference app's
+ *    `withAppRules` in open-intelligent-ui's `src/lib/prompt-options.ts`.)
+ *  - Hermes house rules. They come last and win on tone, not on capability.
+ *
+ * Examples stay the library's own. The reference app's two examples are built on
+ * its SearchImage and Map components, which this library does not ship; copying
+ * them would teach the model to emit components that cannot render here.
  */
 import { writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { library, promptOptions } from '@openuidev/intelligent-ui-library'
+import { additionalRules, examples, library, promptOptions } from '@openuidev/intelligent-ui-library'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
-const houseRules = `
 
-## Hermes house rules
+/** Rules we replace, keyed by the opening words the library uses. */
+const appRules = {
+  'A photo beside text is a media row': [
+    'A photo beside text is a media row: Row([Box([Image(url, 1.33)]), Col([Title(..., "md"), Row([Badge(...), Badge(...)], 1, null, null, true), Text(..., "sm")], 2)], 4, "start"). Facts are Badges, never Buttons or boxed pills.',
+    'This library has no photo search. Use Image only with a URL that already appeared in this conversation, and never write an image URL yourself: it will often be wrong. Without a URL, show the subject with an Icon, a Badge or an Svg drawing instead.'
+  ],
+  'Pick the medium that shows the idea': [
+    'Pick the medium that shows the idea: Chart for numbers across time or categories; Svg drawings for shapes, parts and movement; Table for comparisons; Flashcard and Celebration for learning and games; HtmlView only for a game or animation that needs a loop. This library has no map component: describe a place in words, a Badge row or a Table, and never emit a Map or MapMarker.'
+  ]
+}
 
-These come after the library's own rules and win when the two seem to disagree.
+/** The library's rules, with the app's replacements in place. */
+function withAppRules(rules) {
+  const unused = new Set(Object.keys(appRules))
 
-- A program is the whole answer. When you answer with a program, write no
-  sentence before it and none after it: no greeting, no "here are three
-  options", no closing summary.
-- Never repeat in prose what the program already shows. Do not restate card
-  titles, prices, table rows or badge text.
-- Never explain the controls or tell the reader what to do with them ("geser
-  untuk lihat semua", "klik untuk balik", "pilih salah satu"). The interface
-  shows that by itself.
-- Write prose only when there is no program, or for a fact the program cannot
-  carry (a caveat, a source, a limit). One short sentence is enough.
-- When prose and a program would say the same thing, keep the program and drop
-  the prose.
-- Never build a sentence out of a field the reader may leave empty. A free-text
-  input (a name, a note) belongs in a label, never inside a sentence: write
-  "Kirim 3 paket ke Bandung", never "Kirim 3 paket ke di Bandung". Only values
-  that always have one (a select, a stepper, a slider) may be composed into a
-  sentence.
-`
+  const replaced = rules.map(rule => {
+    for (const [opening, replacement] of Object.entries(appRules)) {
+      if (rule.startsWith(opening)) {
+        unused.delete(opening)
 
-const prompt = library.prompt(promptOptions) + houseRules
+        return replacement.join(' ')
+      }
+    }
+
+    return rule
+  })
+
+  if (unused.size) {
+    throw new Error(`Library rules not found: ${[...unused].join(', ')}`)
+  }
+
+  return replaced
+}
+
+const houseRules = [
+  'A program is the whole answer. When you answer with a program, write no sentence before it and none after it: no greeting, no "here are three options", no closing summary.',
+  'Never repeat in prose what the program already shows. Do not restate card titles, prices, table rows or badge text.',
+  'Never explain the controls or tell the reader what to do with them ("geser untuk lihat semua", "klik untuk balik", "pilih salah satu"). The interface shows that by itself.',
+  'Write prose only when there is no program, or for a fact the program cannot carry (a caveat, a source, a limit). One short sentence is enough.',
+  'When prose and a program would say the same thing, keep the program and drop the prose.',
+  'Never build a sentence out of a field the reader may leave empty. A free-text input (a name, a note) belongs in a label, never inside a sentence: write "Kirim 3 paket ke Bandung", never "Kirim 3 paket ke di Bandung". Only values that always have one (a select, a stepper, a slider) may be composed into a sentence.'
+]
+
+// The library's step-by-step example must survive, exactly as the reference app
+// requires: if a library bump renames it, this fails instead of shipping a
+// prompt with no worked example.
+const stepsExample = examples.find(entry => entry.startsWith('Example 3: Step-by-step'))
+if (!stepsExample) {
+  throw new Error('Library example not found: Example 3: Step-by-step')
+}
+
+const prompt = library.prompt({
+  ...promptOptions,
+  bindings: true,
+  additionalRules: [...withAppRules(additionalRules), ...houseRules]
+})
+
 const out = `/**
  * GENERATED by scripts/gen-openui-prompt.mjs from @openuidev/intelligent-ui-library.
  * Do not edit: the generator owns this text.
