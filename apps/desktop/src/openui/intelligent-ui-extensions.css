@@ -85,3 +85,26 @@
     animation: none;
   }
 }
+/* A photo that could not be found or loaded keeps the space it would have taken and
+   says, in words, what it was going to show. */
+.iui-image-empty {
+  align-items: center;
+  color: var(--iui-photo-empty-icon, currentColor);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  inset: 0;
+  justify-content: center;
+  padding: 8px;
+  position: absolute;
+  text-align: center;
+}
+
+.iui-image-empty-label {
+  font-size: 11px;
+  line-height: 1.3;
+  max-width: 90%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
