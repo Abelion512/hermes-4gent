@@ -679,6 +679,10 @@ interface MarkdownCodeBlockProps extends SyntaxHighlighterProps {
 function MarkdownCodeBlock({ artifacts, previewOnly, ...props }: MarkdownCodeBlockProps) {
   const streaming = useContext(MarkdownStreamingContext)
   const uiMode = useStore($uiMode)
+  // Called before the program-fence branches below: a hook behind an early
+  // return changes the hook order between renders, which the lint gate rejects
+  // and React cannot recover from.
+  const fenceIncomplete = useIsCodeFenceIncomplete()
   // An ```openui fence is a program, not code: in Visual mode the chat draws it
   // with the model's own library instead of showing its source. While the fence
   // is still arriving it stays code, so a half-written program never flashes as
@@ -698,7 +702,6 @@ function MarkdownCodeBlock({ artifacts, previewOnly, ...props }: MarkdownCodeBlo
   // Scope the pulsing glow/mask to a fence that is still open at the stream tail
   // so closed fences drop their animated compositor layer while the rest of the
   // reply streams; `defer` stays message-scoped so Shiki waits until settlement.
-  const fenceIncomplete = useIsCodeFenceIncomplete()
   const fenceStreaming = streaming && fenceIncomplete
   const artifact = artifacts ? detectArtifact(props.language, props.code) : null
 

@@ -14,8 +14,9 @@ import type { SessionMessage } from '@/types/hermes'
 
 import { stubThreadEnvironment, ThreadRuntime } from '../test-utils'
 
-import { Thread } from '.'
 import { VISUAL_COPY_CLASS, VisualCopy } from './visual-copy'
+
+import { Thread } from '.'
 
 function stubClipboard() {
   const writeText = vi.fn().mockResolvedValue(undefined)
