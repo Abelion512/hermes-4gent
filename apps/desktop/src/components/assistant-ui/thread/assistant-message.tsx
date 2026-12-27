@@ -43,6 +43,7 @@ import { MessageTimelineTimestamp } from '@/components/assistant-ui/thread/timel
 import { FoldedMessageMark, noteFolded, TurnWorkFoldContext } from '@/components/assistant-ui/thread/turn-work-fold'
 import { useMessageReactions, useTapbackDoubleClick } from '@/components/assistant-ui/thread/use-message-reactions'
 import { AGENT_MESSAGE_RE } from '@/components/assistant-ui/thread/user-message'
+import { VisualCopy } from '@/components/assistant-ui/thread/visual-copy'
 import { startReplyToMessage } from '@/components/assistant-ui/thread/user-reply-header'
 import { isApprovalActivity, isCurrentTurnMessage } from '@/components/assistant-ui/tool/approval-activity'
 import { CronUndoOnReply } from '@/components/assistant-ui/tool/cron-undo'
@@ -1568,6 +1569,8 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
   const canRerun = useCanRerunTurn()
   const reloadDisabled = actionBarReloadDisabled || !canRerun || surface?.toolsMayHaveRun === true
   const touch = useStore($touchPointer)
+  const uiMode = useStore($uiMode)
+  const visual = uiMode === 'visual'
 
   const startReply = () => {
     startReplyToMessage({
@@ -1626,6 +1629,19 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
     />
   )
 
+  // Visual draws the answer's copy as a labelled control in the footer instead
+  // of a bare glyph in the hover row: the same words the library's own code
+  // block uses, "Copy" then "Copied", so the confirmation is readable rather
+  // than a tooltip the reader has to chase. One control per answer either way —
+  // the icon copy stands down in Visual so the reply never offers two copies.
+  const visualCopy = visual ? (
+    <VisualCopy
+      label={t.common.copy}
+      onCopied={() => recordAction(DESKTOP_BUTTON_ACTIONS.messageCopy, 'click')}
+      text={getMessageText}
+    />
+  ) : null
+
   return (
     <div className="relative flex w-full shrink-0 items-center justify-end gap-1.5">
       {durationS !== undefined && (
@@ -1637,6 +1653,7 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
           ⏱ {formatElapsed(durationS)}
         </span>
       )}
+      {visualCopy}
       <ActionBarPrimitive.Root
         className={
           // NOTE: intentionally NOT `hideWhenRunning`. That prop unmounts the
@@ -1663,7 +1680,7 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
               <GitForkIcon className="size-3.5" />
             </TooltipIconButton>
           )}
-          {copyButton}
+          {visual ? null : copyButton}
           {fullResponseAvailable && (
             <CopyButton appearance="icon" buttonSize="icon" label={copy.copyFullResponse} text={getFullResponseText} />
           )}
@@ -1676,7 +1693,7 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
             listener, and the CSS already hides this cluster everywhere else. */}
         {touch && (
           <div className="aui-message-actions-touch items-center justify-end gap-1">
-            {copyButton}
+            {visual ? null : copyButton}
             <ActionsMenu
               ariaLabel={copy.moreActions}
               items={kit => (

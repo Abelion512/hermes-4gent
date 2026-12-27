@@ -693,7 +693,7 @@ function MarkdownCodeBlock({ artifacts, previewOnly, ...props }: MarkdownCodeBlo
   }
 
   if (!streaming && isProgramFence) {
-    return <OpenUiLangSurface fallback={<SyntaxHighlighter {...props} defer={streaming} />} lang={props.code} />
+    return <OpenUiLangSurface fallback={<SyntaxHighlighter {...props} defer={streaming} visual={uiMode === 'visual'} />} lang={props.code} />
   }
   // Scope the pulsing glow/mask to a fence that is still open at the stream tail
   // so closed fences drop their animated compositor layer while the rest of the
@@ -708,13 +708,13 @@ function MarkdownCodeBlock({ artifacts, previewOnly, ...props }: MarkdownCodeBlo
 
   // Foreign text never draws: a ```svg or ```mermaid fence shows its source.
   if (previewOnly) {
-    return <SyntaxHighlighter {...props} defer={streaming} streaming={fenceStreaming} />
+    return <SyntaxHighlighter {...props} defer={streaming} streaming={fenceStreaming} visual={uiMode === 'visual'} />
   }
 
   return (
     <RichCodeBlock
       code={props.code}
-      fallback={<SyntaxHighlighter {...props} defer={streaming} streaming={fenceStreaming} />}
+      fallback={<SyntaxHighlighter {...props} defer={streaming} streaming={fenceStreaming} visual={uiMode === 'visual'} />}
       language={props.language}
       streaming={streaming}
     />

@@ -17,6 +17,7 @@ import { useSeenOnce } from '@/hooks/use-seen-once'
 import { useI18n } from '@/i18n'
 import { hostHas } from '@/lib/host-capabilities'
 import { isLikelyProseCodeBlock } from '@/lib/markdown-code'
+import { cn } from '@/lib/utils'
 
 import type { CachedShikiBlockProps } from './shiki-block'
 import { isChunkLoadError, ShikiChunkBoundary } from './shiki-chunk-boundary'
@@ -49,6 +50,9 @@ interface HermesSyntaxHighlighterProps extends SyntaxHighlighterProps {
    *  keep `defer` true for the whole reply while clearing `streaming` as soon
    *  as a code fence closes so settled blocks drop their animated glow layer. */
   streaming?: boolean
+  /** Appearance is Visual: the fence's copy is a labelled control, always shown,
+   *  the way the Intelligent UI library draws its own code block. */
+  visual?: boolean
 }
 
 const MAX_HIGHLIGHT_CHARS = 150_000
@@ -226,7 +230,8 @@ export const SyntaxHighlighter: FC<HermesSyntaxHighlighterProps> = ({
   language,
   code,
   defer = false,
-  streaming = defer
+  streaming = defer,
+  visual = false
 }) => {
   const { t } = useI18n()
   // Preserve the parser payload for both display and copy, including whitespace.
@@ -248,10 +253,19 @@ export const SyntaxHighlighter: FC<HermesSyntaxHighlighterProps> = ({
     <CodeCard data-streaming={streaming ? 'true' : undefined}>
       <CopyButton
         appearance="inline"
-        className="absolute right-4 top-1.5 z-10 h-5 gap-0 rounded-md px-1 opacity-0 transition-opacity group-hover/code:opacity-100 focus-visible:opacity-100"
+        className={cn(
+          'absolute right-4 top-1.5 z-10 h-5 gap-0 rounded-md px-1',
+          // Native reveals the copy on hover: the card is a slab of the reply and
+          // the control stays out of the reading line. Visual keeps it in view
+          // with its words, as the library's own code block does, so a fence
+          // reads as something the reader can take away.
+          visual
+            ? 'h-6 gap-1 px-2 text-xs text-muted-foreground opacity-100 hover:text-foreground'
+            : 'opacity-0 transition-opacity group-hover/code:opacity-100 focus-visible:opacity-100'
+        )}
         iconClassName="size-3"
         label={t.assistant.tool.copyCode}
-        showLabel={false}
+        showLabel={visual}
         text={() => copyableCodeText(content)}
       />
       <CodeCardBody className="[&_pre]:px-3 [&_pre]:py-2.5">
