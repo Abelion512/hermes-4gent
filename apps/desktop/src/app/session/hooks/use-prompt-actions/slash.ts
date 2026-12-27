@@ -1299,9 +1299,9 @@ export function useSlashCommand(deps: SlashCommandDeps) {
         // it locally; the session-create path applies it on the first message.
         yolo: async ({ sessionHint }) => {
           const sid = sessionHint || activeSessionIdRef.current
-          const next = !$yoloActive.get()
 
           if (!sid) {
+            const next = !$yoloActive.get()
             setYoloActive(next)
             notify({ kind: 'success', message: next ? copy.yoloArmed : copy.yoloOff })
 
@@ -1309,7 +1309,8 @@ export function useSlashCommand(deps: SlashCommandDeps) {
           }
 
           try {
-            const active = await setSessionYolo(requestGateway, sid, next)
+            // No target state: this chat may not be the one in front, so its gateway flips its own flag.
+            const active = await setSessionYolo(requestGateway, sid)
             appendSessionTextMessage(sid, 'system', copy.yoloSystem(active))
           } catch {
             notify({ kind: 'error', title: copy.yoloTitle, message: copy.yoloToggleFailed })
