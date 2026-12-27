@@ -108,3 +108,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* The reference app's caption tracking: the package sets the 12px size and the
+   muted colour, but leaves letter-spacing to the app. Measured against
+   openui.com/demo/intelligent-ui: -0.16px there, `normal` here before this. */
+.openui-intelligent-caption {
+  letter-spacing: -0.16px;
+}
