@@ -7,6 +7,10 @@ name: auto-fix lint issues & formatting
 # auto-corrected on merge so PRs aren't blocked by them. The PR-time oxlint
 # check in js-tests.yml fails only when un-fixable errors remain.
 #
+# Scope: only files changed by the push that triggered the run are fixed. `pnpm run fix`
+# formats every workspace, so the patch is filtered afterwards — a repo-wide format PR
+# (1,823 files, #37 on 2026-12-27) collides with every open PR.
+#
 # NOTE: App token pushes DO trigger further workflow runs (unlike
 # secrets.GITHUB_TOKEN). The concurrency group (ts-autofix-${{ github.ref }})
 # with cancel-in-progress: true prevents an infinite loop — a re-triggered
@@ -65,6 +69,28 @@ jobs:
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
 
+      - name: Collect the files this push changed
+        id: changed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/changed-files.txt"
+          # Only the files this push touched may be fixed. A repo-wide `pnpm run fix`
+          # produced 1,800-file PRs that collided with every open PR (#37, 2026-12-27).
+          if [ -z "${BEFORE:-}" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+            # Manual run (workflow_dispatch) has no push range: scope to HEAD's own commit.
+            git fetch --depth=2 origin "${GITHUB_REF_NAME:-main}" || true
+            git diff --name-only --diff-filter=ACMR "HEAD~1..HEAD" > "$OUT" || true
+          else
+            gh api --paginate "repos/${GITHUB_REPOSITORY}/compare/${BEFORE}...${AFTER}" \
+              --jq '.files[] | select(.status != "removed") | .filename' > "$OUT"
+          fi
+          sort -u -o "$OUT" "$OUT"
+          echo "Files changed by this push: $(wc -l < "$OUT")"
+
       - name: Set up locked Node and pnpm
         id: node
         uses: ./.github/actions/setup-pm
@@ -82,6 +108,22 @@ jobs:
         # typecheck.yml is what blocks un-fixable errors from landing.
         continue-on-error: true
         run: pnpm run fix
+
+      - name: Keep only fixes in the files this push changed
+        run: |
+          set -euo pipefail
+          # `pnpm run fix` formats every workspace. Restore every file it touched that this
+          # push did not change, so the bot PR stays scoped to the push that triggered it.
+          OUTSIDE="$RUNNER_TEMP/outside-files.txt"
+          git diff --name-only | sort -u > "$RUNNER_TEMP/touched-files.txt" || true
+          comm -23 "$RUNNER_TEMP/touched-files.txt" "$RUNNER_TEMP/changed-files.txt" > "$OUTSIDE" || true
+          if [ -s "$OUTSIDE" ]; then
+            echo "Discarding fixes in $(wc -l < "$OUTSIDE") file(s) this push did not change:"
+            head -20 "$OUTSIDE"
+            xargs -r -d '\n' git checkout -- < "$OUTSIDE"
+          else
+            echo "No fixes outside the files this push changed."
+          fi
 
       - name: Produce patch
         id: produce-patch
