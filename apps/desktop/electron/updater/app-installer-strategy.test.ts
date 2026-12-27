@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { AppInstallerStrategy, parseCheckOutput } from './app-installer'
+import { AppInstallerStrategy } from './app-installer'
 import type { AppInstallerStrategyDeps } from './app-installer'
 
 interface StrategyFixture {
@@ -16,7 +16,9 @@ function makeDeps(over: Partial<AppInstallerStrategyDeps> = {}): StrategyFixture
   const calls: string[] = []
 
   const deps: AppInstallerStrategyDeps = {
-    checkPackage: async () => ({ available: true }),
+    python: 'python.exe',
+    module: 'check.module',
+    run: async () => ({ code: 0, stdout: '{"available": true}' }),
     channel: 'stable',
     light: false,
     feedBaseUrl: 'https://updates.example/hermes-desktop',
@@ -76,7 +78,10 @@ describe('AppInstallerStrategy.apply', () => {
 
     const { deps, calls } = makeDeps({
       feedBaseUrl: '',
-      checkPackage: async () => ({ available: true, sourceUri: 'https://registered.example/channel.appinstaller' }),
+      run: async () => ({
+        code: 2,
+        stdout: JSON.stringify({ available: true, source_uri: 'https://registered.example/channel.appinstaller' })
+      }),
       installer: {
         prepare: async url => {
           prepared.push(url)
@@ -99,7 +104,7 @@ describe('AppInstallerStrategy.apply', () => {
   ])('rejects an unsafe registered source URI before staging: %s', async (sourceUri: string): Promise<void> => {
     const { deps, calls } = makeDeps({
       feedBaseUrl: '',
-      checkPackage: async () => ({ available: true, sourceUri })
+      run: async () => ({ code: 2, stdout: JSON.stringify({ available: true, source_uri: sourceUri }) })
     })
 
     await expect(new AppInstallerStrategy(deps).apply()).rejects.toThrow()
@@ -108,7 +113,7 @@ describe('AppInstallerStrategy.apply', () => {
 
   it('uses an exact descriptor without a Python check, and rejects unverified prepared packages before teardown', async (): Promise<void> => {
     const { deps, calls } = makeDeps({
-      checkPackage: async (): Promise<never> => {
+      run: async (): Promise<never> => {
         throw new Error('Dynamic channels do not query the registered moving feed')
       },
       feed: {
@@ -282,7 +287,11 @@ it.each([
   'checker %s %s → available=%s error=%s',
   async (code: number, stdout: string, available: boolean | undefined, error: string | undefined): Promise<void> => {
     const { deps }: ReturnType<typeof makeDeps> = makeDeps({
-      checkPackage: async () => parseCheckOutput(code, stdout)
+      run: async (python: string, module: string): Promise<{ code: number; stdout: string }> => {
+        expect([python, module]).toEqual(['python.exe', 'check.module'])
+
+        return { code, stdout }
+      }
     })
 
     expect(await new AppInstallerStrategy(deps).check()).toMatchObject({
@@ -372,7 +381,7 @@ it('pre-stages MSIX in the background while Hermes runs so apply skips staging a
 
   const { deps } = makeDeps({
     appVersion: '26.1130.23.2922',
-    checkPackage: async () => ({ available: true }),
+    run: async () => ({ code: 0, stdout: JSON.stringify({ available: true }) }),
     installer: {
       prepare: async (): Promise<string> => {
         events.push('prepare-descriptor')
@@ -435,7 +444,7 @@ it('invalidates a pre-staged MSIX and stages the newer release when the feed adv
 
   const { deps } = makeDeps({
     appVersion: '26.1130.23.2922',
-    checkPackage: async () => ({ available: true }),
+    run: async () => ({ code: 0, stdout: JSON.stringify({ available: true }) }),
     installer: {
       prepare: async () => `C:\\temp\\canary-${feedVersion}.appinstaller`,
       open: async () => ''
@@ -495,7 +504,7 @@ it('falls back to the already-staged MSIX when offline during apply and serializ
 
   const { deps } = makeDeps({
     appVersion: '26.1130.23.2922',
-    checkPackage: async () => ({ available: true }),
+    run: async () => ({ code: 0, stdout: JSON.stringify({ available: true }) }),
     installer: {
       prepare: async () => {
         if (offline) {

@@ -34,8 +34,7 @@ Windows desktop packaging uses MSIX, not NSIS or MSI.
 
 `bundled` carries the local runtime. `store` carries the same runtime under
 Partner Center's package identity. `light` is a remote-only client without
-Python or a local agent. Every canary builds and smoke-tests it for macOS,
-Windows and Linux (`desktop-release-light.yml`); stable releases do not build it yet.
+Python or a local agent. Light has build/feed support but no release matrix leg.
 
 ## Testing Hermes Light
 
@@ -398,11 +397,9 @@ The build stamp declares `updateMechanism`: `app-installer` for sideload bundles
 `microsoft-store` for Store builds, `electron-updater` for macOS packages, and
 `self` for source-built apps. Settings shows Microsoft Store for a Store build.
 The runtime does not infer Store ownership from Electron flags or carry a
-second Store boolean. A Light canary declares the same mechanism as full Desktop
-on each platform. Light has no Python, so on Windows it asks PowerShell for the
-registered source and reads that feed itself
-(`electron/updater/light-app-installer.ts`). Any other Light build
-declares `external`, because only canaries publish a Light feed to check.
+second Store boolean. Windows Light declares `external` because it has no
+bundled Python checker. Its OS-registered App Installer source still owns
+automatic updates.
 
 Store builds use `Windows.Services.Store.StoreContext` to check, download,
 and request installation inside Hermes. The native consent UI attaches to the

@@ -39,7 +39,6 @@ import { useAgentSettingsEditorCopy } from '../agent-settings/settings-copy'
 import { useAgentSettingsLayoutCopy } from '../agent-settings/settings-layout-copy'
 import { hermesConfigCacheWriter, hermesConfigKey, useHermesConfigRecord } from '../hooks/use-config-record'
 import { useOnProfileSwitch } from '../hooks/use-on-profile-switch'
-import { useSaveOnLeave } from '../hooks/use-save-on-leave'
 import { PanelEmpty } from '../overlays/panel'
 
 import { advancedSearchEntries as advancedSearchEntriesForPage } from './advanced-search'
@@ -626,88 +625,79 @@ function ConfigSettingsInner({
     // scopeProfile is constant per mount (the inner component is keyed on it).
   }, [requestScope])
 
-  /** Queue a save of the draft as it stands; nothing to do when every edit is already saved. */
-  const saveDraft = () => {
+  // eslint-disable-next-line hermes-desktop/no-atom-mirrored-ref -- autosave bookkeeping refs, not an atom mirror
+  useEffect(() => {
     const pending = draft.current
 
-    if (!pending || pending.version <= pending.savedVersion) {
+    if (!config || !pending || saveVersion === 0) {
       return
     }
 
-    const v = pending.version
-    const snapshot = pending.config
+    const v = saveVersion
+    const snapshot = config
 
-    // Chained onto the queue (not fired directly) so an older save that's
-    // still awaiting its response can't land after this one and undo its
-    // baseline advance — each save's diff is computed once its predecessor
-    // has fully resolved.
-    pending.queue = pending.queue.then(async () => {
-      // A queued save still runs after the page closes (Esc mid-save): only
-      // a newer save of the same draft supersedes it.
-      if (pending.savedVersion >= v) {
-        return
-      }
-
-      try {
-        const patch = await saveDraftSnapshot(pending, v, snapshot, c.autosaveFailed)
-
-        // A background GET that started before this PUT can resolve afterwards
-        // and paint the pre-save record over the draft (the resync effect
-        // adopts any clean loadedConfig). Drop it before caching our write.
-        await queryClient.cancelQueries({ queryKey: hermesConfigKey(pending.writeScope), exact: true })
-
-        // Mirror the saved record into the shared cache so MCP/model surfaces
-        // reflect the edit without their own refetch.
-        hermesConfigCacheWriter(pending.writeScope)(pending.baseline)
-        const savedScope = pending.writeScope
-
-        recordSettingsSaved(patch, schema ?? {}, typeof savedScope === 'string' ? savedScope : savedScope?.profile)
-
-        // The Memory summary's "active" provider is the saved one; reread it.
-        if ('memory' in patch) {
-          refreshMemoryStatus()
+    const t = window.setTimeout(() => {
+      // Chained onto the queue (not fired directly) so an older save that's
+      // still awaiting its response can't land after this one and undo its
+      // baseline advance — each save's diff is computed once its predecessor
+      // has fully resolved.
+      pending.queue = pending.queue.then(async () => {
+        // A queued save still runs after the page closes (Esc mid-save): only
+        // a newer save of the same draft supersedes it.
+        if (pending.savedVersion >= v) {
+          return
         }
 
-        afterPlainSave(patch)
+        try {
+          const patch = await saveDraftSnapshot(pending, v, snapshot, c.autosaveFailed)
 
-        if (pending.version === v) {
-          // The repo-discovery scan reads the ACTIVE agent's workspace
-          // policy; skip it when this page is editing another one.
-          if (editsActiveAgent) {
-            const discoverySignature = repoDiscoveryPolicySignature(repoDiscoveryPolicyFromConfig(snapshot))
+          // A background GET that started before this PUT can resolve afterwards
+          // and paint the pre-save record over the draft (the resync effect
+          // adopts any clean loadedConfig). Drop it before caching our write.
+          await queryClient.cancelQueries({ queryKey: hermesConfigKey(pending.writeScope), exact: true })
 
-            if (savedDiscoverySignatureRef.current !== discoverySignature) {
-              savedDiscoverySignatureRef.current = discoverySignature
-              await scanAndRecordRepos(true)
+          // Mirror the saved record into the shared cache so MCP/model surfaces
+          // reflect the edit without their own refetch.
+          hermesConfigCacheWriter(pending.writeScope)(pending.baseline)
+          const savedScope = pending.writeScope
+
+          recordSettingsSaved(patch, schema ?? {}, typeof savedScope === 'string' ? savedScope : savedScope?.profile)
+
+          // The Memory summary's "active" provider is the saved one; reread it.
+          if ('memory' in patch) {
+            refreshMemoryStatus()
+          }
+
+          afterPlainSave(patch)
+
+          if (pending.version === v) {
+            // The repo-discovery scan reads the ACTIVE agent's workspace
+            // policy; skip it when this page is editing another one.
+            if (editsActiveAgent) {
+              const discoverySignature = repoDiscoveryPolicySignature(repoDiscoveryPolicyFromConfig(snapshot))
+
+              if (savedDiscoverySignatureRef.current !== discoverySignature) {
+                savedDiscoverySignatureRef.current = discoverySignature
+                await scanAndRecordRepos(true)
+              }
+            }
+
+            // An agent page's callback belongs to that open page; the global page refreshes the
+            // live config and model stores even after it closed mid-save.
+            if (!owner || mounted.current) {
+              onConfigSaved?.()
             }
           }
-
-          // An agent page's callback belongs to that open page; the global page refreshes the
-          // live config and model stores even after it closed mid-save.
-          if (!owner || mounted.current) {
-            onConfigSaved?.()
+        } catch (err) {
+          if (pending.version === v) {
+            notifyError(err, c.autosaveFailed)
           }
         }
-      } catch (err) {
-        if (pending.version === v) {
-          notifyError(err, c.autosaveFailed)
-        }
-      }
-    })
-  }
-
-  // Leaving before the debounce below fires still saves the edit.
-  useSaveOnLeave(saveDraft)
-
-  useEffect(() => {
-    if (!config || saveVersion === 0) {
-      return
-    }
-
-    const t = window.setTimeout(saveDraft, 550)
+      })
+    }, 550)
 
     return () => window.clearTimeout(t)
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-arm per edit, not when copy or saveDraft's identity changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- copy is stable; avoid re-scheduling autosave on locale change
   }, [config, draft, editsActiveAgent, onConfigSaved, owner, queryClient, saveVersion])
 
   /** *removed*: entries the user deleted in this edit (saved as `unset`, see saveDraftSnapshot). */
@@ -738,11 +728,6 @@ function ConfigSettingsInner({
       void confirm({ destructive: true, title: c.toolsetsWipeConfirm }).then(ok => {
         if (ok) {
           applyConfig(next)
-
-          // Answered after the page closed: no autosave effect is left to pick this up.
-          if (!mounted.current) {
-            saveDraft()
-          }
         }
       })
 

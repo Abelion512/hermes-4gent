@@ -26,7 +26,9 @@ for (const failureAt of ['prepare', 'register', 'teardown', 'open', 'none']) {
     }
 
     const deps: AppInstallerStrategyDeps = {
-      checkPackage: async () => {
+      python: 'unused-checker',
+      module: 'unused.module',
+      run: async () => {
         throw new Error('configured feed does not need the checker')
       },
       channel: 'stable',
@@ -104,7 +106,9 @@ test('handoff errors retain cleanup failures while still restoring the backend',
   const order: string[] = []
 
   const deps: AppInstallerStrategyDeps = {
-    checkPackage: async () => ({ available: null }),
+    python: 'unused',
+    module: 'unused.module',
+    run: async () => ({ code: 0, stdout: '' }),
     channel: 'stable',
     light: false,
     appVersion: '1.0',

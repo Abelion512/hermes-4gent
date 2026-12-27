@@ -6,6 +6,7 @@ import {
   isPlainProse,
   langString,
   programForMessage,
+  shouldDrawWithLibrary,
   userProgram
 } from './visual-message-program'
 
@@ -42,5 +43,15 @@ describe('plain prose', () => {
     expect(isPlainProse('Lihat ![foto](a.png)')).toBe(false)
     expect(isPlainProse('```ts\ncode\n```')).toBe(false)
     expect(isPlainProse('pakai <b>tebal</b>')).toBe(false)
+  })
+})
+
+describe('streaming', () => {
+  it('lets the Hermes renderer draw a growing answer, and the library draw it once it settles', () => {
+    expect(shouldDrawWithLibrary({ mode: 'visual', running: true, text: 'Sudah' })).toBe(false)
+    expect(shouldDrawWithLibrary({ mode: 'visual', running: false, text: 'Sudah' })).toBe(true)
+    expect(shouldDrawWithLibrary({ mode: 'default', running: false, text: 'Sudah' })).toBe(false)
+    expect(shouldDrawWithLibrary({ mode: 'visual', running: false, text: '   ' })).toBe(false)
+    expect(shouldDrawWithLibrary({ mode: 'visual', running: false, text: '```ts\nx\n```' })).toBe(false)
   })
 })

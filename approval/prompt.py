@@ -21,7 +21,7 @@ def prompt_dangerous_approval(command: str, description: str, timeout_seconds: i
                               allow_permanent: bool = True, approval_callback=None,
                               *, allow_session: bool = True, smart_denied: bool = False,
                               title: str | None = None, why: str | None = None, kind: str = "command",
-                              jobs: list | None = None, pattern_key: str = "") -> str:
+                              jobs: list | None = None) -> str:
     """Prompt the user to approve a dangerous command (CLI only).
 
     allow_permanent=False hides [a]lways. allow_session=False hides
@@ -34,7 +34,6 @@ def prompt_dangerous_approval(command: str, description: str, timeout_seconds: i
     why: one line naming the policy that asked and what saved choices already cover
     (``approval.provenance.prompt_reason``); passed only to callbacks that accept it.
     kind: which card this is (``schedule`` = a new scheduled job); reaches callbacks that accept it.
-    pattern_key: with ``kind``, tells a job suggestion, which the person may dismiss by typing a message.
     jobs: a batched schedule card's ``{index, name, summary}`` rows; a callback that accepts them may
     return a choice carrying ``include`` (the 1-based jobs kept).
     approval_callback: CLI prompt_toolkit callback ``(command, description, *,
@@ -52,15 +51,13 @@ def prompt_dangerous_approval(command: str, description: str, timeout_seconds: i
     if timeout_seconds is None:
         timeout_seconds = _ctx._get_approval_timeout()
     from approval.human_input_hooks import human_input_request
-    from approval.schedule_card import is_optional_card  # health: allow PLC0415 -- it imports the gate, which imports this
     # Everything below is a human prompt (callback panel or input() fallback, both bounded by the approval deadline):
     # record it as human-wait time so the concurrent batch deadline excludes it.
     # See #79719.
     with human_input_request("approval", prompt=command) as human, human_wait_window():
         human.outcome = choice = _ask_human(command, description, timeout_seconds, allow_permanent,
                                             approval_callback, allow_session, smart_denied, title=title, why=why,
-                                            kind=kind, jobs=jobs,
-                                            optional=is_optional_card({"kind": kind, "pattern_key": pattern_key}))
+                                            kind=kind, jobs=jobs)
         return choice
 
 
@@ -122,8 +119,7 @@ def callback_accepts(callback, keyword: str) -> bool:
 
 def _ask_human(command: str, description: str, timeout_seconds: int, allow_permanent: bool,
                approval_callback, allow_session: bool, smart_denied: bool, title: str | None = None,
-               why: str | None = None, kind: str = "command", jobs: list | None = None,
-               optional: bool = False) -> str:
+               why: str | None = None, kind: str = "command", jobs: list | None = None) -> str:
     # Redact before any user-visible rendering; the original `command` still executes after approval. Same redactor as
     # memory/log sanitization so tokens mask consistently across surfaces.
     from agent.redact import redact_approval_display
@@ -143,9 +139,7 @@ def _ask_human(command: str, description: str, timeout_seconds: int, allow_perma
                                   if why and callback_accepts(approval_callback, "why") else {}),
                                **({"kind": kind} if kind != "command" and callback_accepts(approval_callback, "kind")
                                   else {}),
-                               **({"jobs": jobs} if jobs and callback_accepts(approval_callback, "jobs") else {}),
-                               **({"optional": True} if optional and callback_accepts(approval_callback, "optional")
-                                  else {})}
+                               **({"jobs": jobs} if jobs and callback_accepts(approval_callback, "jobs") else {})}
             return approval_callback(display_command, display_description, **callback_kwargs)
         except Exception as e:
             logger.error("Approval callback failed: %s", e, exc_info=True)

@@ -181,8 +181,6 @@ export interface ModelChoice {
   serviceTier?: string
   model: string
   provider: string
-  /** A fallback is answering in place of this choice, so picking it again is a real switch back. */
-  standIn?: boolean
 }
 
 /**
@@ -610,8 +608,7 @@ export function ModelCatalogMenu({
       return
     }
 
-    // Typed or arrowed to = a pick; Enter on a menu just opened only closes it.
-    if (!rowIsCurrent(row) || (current.standIn && overrideIndex >= 0)) {
+    if (!rowIsCurrent(row)) {
       void selectFamily(row.family, row.provider)
     }
 
@@ -1161,7 +1158,7 @@ function ModelFamilyRow({
   // that submenu — without it the row's effort badge reads as a fixed
   // model+effort combo rather than an editable setting (#86966).
   const activate = () => {
-    if (!isCurrent || current.standIn) {
+    if (!isCurrent) {
       void onSelect(family, provider)
     }
 

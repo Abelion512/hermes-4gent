@@ -454,7 +454,7 @@ export function createAppImageStrategy(
     (target, env, rollback) => relaunchUpdatedAppImage(target, env, undefined, rollback)
   )
 ): UpdaterStrategy {
-  const feed = feedContract.linuxFeed(deps.channel, arch, deps.light)
+  const feed = feedContract.linuxFeed(deps.channel, arch)
   const override: string | null = deps.feedBaseUrl ? `${channelPublicBase(deps.feedBaseUrl)}/${feed.directory}/` : null
   const baked: string | null = bakedFeedUrl(process.resourcesPath)
 
@@ -502,10 +502,7 @@ export function createAppImageStrategy(
       })
     })
 
-  // Light's image has no payload to unpack.
-  const unpackDownload =
-    deps.unpackDownload ??
-    (deps.light ? undefined : (file: string) => stageDownloadedPayload(file, { log: deps.log }))
+  const unpackDownload = deps.unpackDownload ?? ((file: string) => stageDownloadedPayload(file, { log: deps.log }))
 
   return new AppImageStrategy({
     ...deps,
