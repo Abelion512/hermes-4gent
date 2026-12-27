@@ -124,8 +124,16 @@ describe('OpenUiLangSurface failure', () => {
   it('offers a retry when the renderer itself cannot load', async () => {
     stub.failComponentsLoad = true
     vi.resetModules()
+    // The surface is imported statically above, so resetting the registry alone would
+    // keep the already-resolved theme wrapper. Re-mock the chunk to fail and import the
+    // surface again, so this case really exercises the load-failure path.
+    vi.doMock('@openuidev/react-components', () => {
+      throw new Error('Failed to fetch dynamically imported module')
+    })
 
-    draw()
+    const fresh = await import('./lang-surface')
+
+    render(<fresh.OpenUiLangSurface fallback={<p>kata asli</p>} lang={PROGRAM} />)
 
     const alert = await screen.findByRole('alert')
 
