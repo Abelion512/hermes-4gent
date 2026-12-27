@@ -61,6 +61,7 @@ import { holdSessionSwitching } from './session-switching'
 import { TranscriptOpening } from './transcript-opening'
 import { resolveShowEarlierAction, useTranscriptWindow } from './transcript-window'
 import { SettledTurnAuiGate } from './turn-aui-gate'
+import { useTranscriptSignatures } from './transcript-signatures'
 import { useMessagesBelow } from './use-messages-below'
 import { usePrependMeasurementKeys } from './use-prepend-measurement-keys'
 import { type ReaderHold, useReaderHold } from './use-reader-hold'
@@ -946,24 +947,7 @@ const ThreadMessageListInner: FC<ThreadMessageListProps> = ({
   sessionKey,
   sessionLoading = false
 }) => {
-  // TWO signatures, deliberately split. The STRUCTURAL one (ids/roles/count)
-  // changes only when messages are added/removed/swapped — it keys the error
-  // boundaries and the row identity. The WEIGHT one (parts + character cost)
-  // ticks while a streaming turn appends content — it feeds only the render
-  // budget. Folding weights into the structural key handed every boundary a
-  // new resetKey per appended part, which reconciled every turn's subtree on
-  // every tick (measured: 540 wasted Block renders per explain() sample with
-  // two threads streaming).
-  const structuralSignature = useAuiState(s =>
-    s.thread.messages.map((message, index) => `${index}:${message.id}:${responseMessageRole(message)}`).join('\n')
-  )
-
-  const weightSignature = useAuiState(s =>
-    s.thread.messages.map(message => messagePaintWeight(message.content)).join(',')
-  )
-  const heightSignature = useAuiState(s =>
-    s.thread.messages.map(message => messageHeightEntry(message.content)).join(',')
-  )
+  const { heightSignature, structuralSignature, weightSignature } = useTranscriptSignatures()
 
   const { t } = useI18n()
   // Row structure is memoized on the STRUCTURAL signature only, so streaming
