@@ -230,6 +230,47 @@ describe('Intelligent UI in the transcript', () => {
     expect(container.textContent ?? '').not.toContain('\\n')
   })
 
+  it('draws the reference timeline program with its connector and time markers', async () => {
+    setUiMode('visual')
+
+    // Copied verbatim from the reference app's gallery (thesysdev/open-intelligent-ui,
+    // src/app/gallery/programs.ts, the "lists" entry): the timeline surface is a List
+    // whose markers are joined by a line, each item marked with the time it happens.
+    const timeline = [
+      'root = Card([Title("Sunday cooking schedule", "lg"), Text("Assuming you serve at **2:00 PM**.", "sm", "muted"), schedule, Divider(), Grid([packing, steps], 2, 240, 6)])',
+      'schedule = List([a, b, c, d], "none", true)',
+      'a = ListItem("Prepare everything", "Season the lamb, peel the potatoes and trim the beans.", "10:45 AM")',
+      'b = ListItem("Start roasting", "The lamb goes into a 200\u00b0C oven until it reaches 60\u00b0C inside.", "11:15 AM")',
+      'c = ListItem("Potatoes in", "Parboil for 10 minutes, rough up the edges and roast in hot oil.", "12:00 PM")',
+      'd = ListItem("Rest and carve", "Rest the lamb for 20 minutes while the gravy simmers.", "1:30 PM")',
+      'packing = Col([Title("Packing", "sm"), List(["Light rain jacket", "Comfortable shoes", "A reusable bottle"])], 2)',
+      'steps = Col([Title("Steps", "sm"), List(["Choose a direction", "Explore the answer", "Keep the conversation going"], "number")], 2)'
+    ].join('\n')
+
+    const { container } = render(<MarkdownTextContent isRunning={false} text={timeline} />)
+
+    await waitFor(() => expect(container.querySelector('[data-openui-lang="ready"]')).not.toBeNull(), { timeout: 8000 })
+
+    const rail = container.querySelector('.openui-intelligent-list--timeline')
+
+    expect(rail).not.toBeNull()
+
+    // The four times are the items' own markers, in the order the program wrote them,
+    // and the List is the one the package draws (not a component of ours).
+    const markers = Array.from(rail!.querySelectorAll('.openui-intelligent-list-marker')).map(node =>
+      (node.textContent ?? '').trim()
+    )
+
+    expect(markers).toEqual(['10:45 AM', '11:15 AM', '12:00 PM', '1:30 PM'])
+    expect(rail!.querySelectorAll('.openui-intelligent-list-row').length).toBe(4)
+
+    // The numbered steps beside the schedule keep their own marker kind.
+    expect(container.querySelectorAll('.openui-intelligent-list--marker-number').length).toBe(1)
+
+    // The program is the answer: its source never shows.
+    expect(container.textContent ?? '').not.toContain('root =')
+  })
+
   it('the library has no route to the composer', () => {
     const source = readFileSync(join(process.cwd(), 'src/openui/lang-library.tsx'), 'utf8')
 
