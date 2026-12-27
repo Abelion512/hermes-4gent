@@ -63,7 +63,6 @@ export function PromptZone({
   cols,
   onApprovalChoice,
   onApprovalTell,
-  onApprovalType,
   onClarifyCancel,
   onClarifyQuestionAnswer,
   onSecretSubmit,
@@ -76,7 +75,6 @@ export function PromptZone({
   | 'cols'
   | 'onApprovalChoice'
   | 'onApprovalTell'
-  | 'onApprovalType'
   | 'onClarifyCancel'
   | 'onClarifyQuestionAnswer'
   | 'onSecretSubmit'
@@ -95,7 +93,6 @@ export function PromptZone({
           cols={cols}
           onChoice={onApprovalChoice}
           onTell={onApprovalTell}
-          onType={onApprovalType}
           req={overlay.approval}
           t={theme}
         />

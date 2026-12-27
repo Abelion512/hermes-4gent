@@ -15,7 +15,7 @@ import { CatalogInstallTool } from '@/components/assistant-ui/catalog-install-to
 import { ClarifyTool } from '@/components/assistant-ui/clarify'
 import { ConnectorExecution, ConnectorTool } from '@/components/assistant-ui/connector-tool'
 import { MarkdownText, MarkdownTextContent } from '@/components/assistant-ui/markdown-text'
-import { isPlainProse } from '@/components/assistant-ui/thread/visual-message-program'
+import { shouldDrawWithLibrary } from '@/components/assistant-ui/thread/visual-message-program'
 import { VisualMessage } from '@/components/assistant-ui/thread/visual-message'
 import { McpSetupTool } from '@/components/assistant-ui/mcp-setup-tool'
 import { SetupBeatTool } from '@/components/assistant-ui/setup-beat/setup-beat-tool'
@@ -232,7 +232,10 @@ const TimelineMarkdownText: FC<TimelineTextPartProps> = ({ completedAt, timestam
   // on the default path until it is ported, so nothing is lost by the switch.
   const uiMode = useStore($uiMode)
   const visualSessionId = useStore(useSessionView().$runtimeId)
-  const drawWithLibrary = uiMode === 'visual' && isPlainProse(text)
+  // A running turn keeps the Hermes renderer: the library would re-parse the
+  // whole program on every token. It draws the answer once the turn settles.
+  const turnRunning = useAuiState(s => s.message.status?.type === 'running')
+  const drawWithLibrary = shouldDrawWithLibrary({ mode: uiMode, running: turnRunning, text })
 
   // assistant-ui adds an empty continuation after a tool starts. It is not
   // prose yet and must not create paragraph spacing above pending approvals.

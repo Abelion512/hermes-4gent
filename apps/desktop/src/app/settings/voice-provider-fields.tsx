@@ -13,7 +13,6 @@ import { notifyError } from '@/store/notifications'
 import type { HermesConfigRecord } from '@/types/hermes'
 
 import { hermesConfigCacheWriter, useHermesConfigRecord } from '../hooks/use-config-record'
-import { useAutosaveTimer } from '../hooks/use-save-on-leave'
 
 import { ConfigField } from './config-field'
 import { SECTIONS } from './constants'
@@ -90,7 +89,6 @@ export function VoiceProviderFields({
   }, [loadedConfig])
 
   const saveVersionRef = useRef(0)
-  const armAutosave = useAutosaveTimer()
   const [saveVersion, setSaveVersion] = useState(0)
 
   useEffect(() => {
@@ -98,7 +96,7 @@ export function VoiceProviderFields({
       return
     }
 
-    return armAutosave(() => {
+    const timeout = window.setTimeout(() => {
       void saveHermesConfigRecord(diffConfig(baseline ?? {}, config), writeScope ?? profile)
         .then(() => {
           setBaseline(config)
@@ -106,6 +104,8 @@ export function VoiceProviderFields({
         })
         .catch(err => notifyError(err, t.settings.config.autosaveFailed))
     }, 550)
+
+    return () => window.clearTimeout(timeout)
     // eslint-disable-next-line react-hooks/exhaustive-deps -- copy is stable; `profile`/`baseline` are keyed by scopeKey; avoid re-scheduling autosave on locale change
   }, [config, scopeKey, saveVersion, writeConfigCache, writeScope])
 

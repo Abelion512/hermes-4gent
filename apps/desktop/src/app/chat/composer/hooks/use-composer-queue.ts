@@ -8,7 +8,6 @@ import { sanitizeComposerInput } from '@/lib/composer-input-sanitize'
 import { rejectsSlashAttachments } from '@/lib/desktop-slash-commands'
 import { triggerHaptic } from '@/lib/haptics'
 import { useSessionSlice } from '@/lib/use-session-slice'
-import type { BusyInputMode } from '@/store/busy-input-mode'
 import { type ComposerAttachment, freezeComposerTransportPayload, isFreshDraftScope } from '@/store/composer'
 import { resetBrowseState } from '@/store/composer-input-history'
 import {
@@ -43,7 +42,6 @@ import { cloneAttachments, type QueueEditState } from '../composer-utils'
 import { replaceQueuedPrompt } from '../discard-lost-prompt'
 import { composerPlainText } from '../rich-editor'
 import { useComposerScope } from '../scope'
-import { steerServerQueued } from '../steer-server-queued'
 import type { ChatBarProps } from '../types'
 
 import { returnSlashFiles } from './return-slash-files'
@@ -96,8 +94,6 @@ interface UseComposerQueueArgs {
   /** The profile's backend is starting, stopping or restarting (store/backend-transition.ts): the queue holds until it is done. */
   backendSwitching?: boolean
   busy: boolean
-  /** The backend's `display.busy_input_mode`; null while unread. */
-  busyInputMode?: BusyInputMode | null
   clearDraft: () => void
   composingRef?: RefObject<boolean>
   editorRevisionRef?: RefObject<number>
@@ -154,7 +150,6 @@ export function useComposerQueue({
   attachments,
   backendSwitching = false,
   busy,
-  busyInputMode = null,
   clearDraft,
   composingRef,
   editorRevisionRef,
@@ -791,9 +786,7 @@ export function useComposerQueue({
 
       triggerHaptic('submit')
 
-      // Only `interrupt` may cut the reply being written; under the other modes it joins the turn.
-      const mode = busyInputMode === 'steer' || busyInputMode === 'queue' ? 'steer' : 'interrupt'
-      const accepted = await Promise.resolve(onSteer(resolved.transportText, mode))
+      const accepted = await Promise.resolve(onSteer(resolved.transportText))
 
       // Rejected (turn already settling, gateway said no): leave the entry
       // queued exactly where it was — the settle drain picks it up, so the
@@ -810,7 +803,7 @@ export function useComposerQueue({
 
       return true
     },
-    [activeQueueSessionKey, backendSwitching, busy, busyInputMode, onSteer, queueEditRef, sessionLoading, t.composer]
+    [activeQueueSessionKey, backendSwitching, busy, onSteer, queueEditRef, sessionLoading, t.composer]
   )
 
   // A message held for a paused reply's continuation (store/paused-replies.ts) stays queued until that has
@@ -831,8 +824,7 @@ export function useComposerQueue({
   // first Enter's steer didn't land, so retry that: the words join the live
   // turn as a bubble, with no interrupt and no settle wait. A payload a steer
   // can't carry (attachments, hidden notes, expanded skills) or a refused
-  // steer falls back to send-now's interrupt. A row the gateway holds goes through
-  // the gateway's own steer, like its Steer button: refused, it stays queued.
+  // steer falls back to send-now's interrupt.
   const busyRef = useRef(busy)
   busyRef.current = busy
   const steeringIdsRef = useRef(new Set<string>())
@@ -843,30 +835,14 @@ export function useComposerQueue({
         return false
       }
 
+      const entry = activeQueueSessionKey ? getQueuedPrompts(activeQueueSessionKey).find(e => e.id === id) : undefined
+      if (!busy || !entry || entry.displayKind || entry.displayText || !isSteerableEntry(entry)) {
+        return sendQueuedUnlessPaused(id)
+      }
+
       // A repeat Enter mid-steer must not interrupt the turn about to take it.
       if (steeringIdsRef.current.has(id)) {
         return true
-      }
-
-      const entry = activeQueueSessionKey ? getQueuedPrompts(activeQueueSessionKey).find(e => e.id === id) : undefined
-
-      if (busy && activeQueueSessionKey && entry?.serverControls?.includes('steer')) {
-        const gateway = activeGateway()
-
-        if (!gateway || backendSwitching || id === queueEdit?.entryId || isReplyPaused(activeQueueSessionKey, sessionId)) {
-          return false
-        }
-
-        triggerHaptic('submit')
-        steeringIdsRef.current.add(id)
-
-        return steerServerQueued(sessionId, activeQueueSessionKey, id, gateway.request.bind(gateway), t).finally(() =>
-          steeringIdsRef.current.delete(id)
-        )
-      }
-
-      if (!busy || !entry || entry.displayKind || entry.displayText || !isSteerableEntry(entry)) {
-        return sendQueuedUnlessPaused(id)
       }
 
       steeringIdsRef.current.add(id)
@@ -880,7 +856,7 @@ export function useComposerQueue({
           sendQueuedUnlessPaused(id))
       )
     },
-    [activeQueueSessionKey, backendSwitching, busy, queueEdit, sendQueuedUnlessPaused, sessionId, sessionLoading, steerQueuedUnlessPaused, t]
+    [activeQueueSessionKey, busy, sendQueuedUnlessPaused, sessionLoading, steerQueuedUnlessPaused]
   )
 
   // Edge-independent auto-drain: send the head (and everything queued behind it,

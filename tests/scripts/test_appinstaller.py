@@ -58,8 +58,7 @@ def test_canary_publication_verifies_native_identity_and_uploads_bundle_before_p
     assert r2_server.store[pointer] == previous
 
 
-@pytest.mark.parametrize('variant,feed', [('bundled', 'releases/win32/canary'), ('light', 'releases/win32/light/canary')])
-def test_embedded_descriptor_is_the_canary_feed_publication_writes(tmp_path, r2_server, variant, feed):
+def test_embedded_descriptor_is_the_canary_feed_publication_writes(tmp_path, r2_server):
     """A sideload canary MSIX embeds (uap13:AutoUpdate) the descriptor its canary publication writes."""
     import zipfile
 
@@ -71,10 +70,10 @@ def test_embedded_descriptor_is_the_canary_feed_publication_writes(tmp_path, r2_
     with zipfile.ZipFile(bundle, 'w') as archive:
         archive.writestr('AppxMetadata/AppxBundleManifest.xml', ET.tostring(manifest))
     base = 'https://releases.example'
-    artifacts.main(['publish-appinstaller', '--root', str(tmp_path / 'publish'), '--tag', tag, '--variant', variant,
+    artifacts.main(['publish-appinstaller', '--root', str(tmp_path / 'publish'), '--tag', tag, '--variant', 'bundled',
                     '--bundle', str(bundle), '--identity', identity, '--publisher', publisher, '--version', version,
                     '--public-base', base])
     embedded = tmp_path / 'Update.appinstaller'
     artifacts.write_embedded_appinstaller(embedded, tag=tag, archive=tag, bundle=bundle.name, identity=identity,
-                                          publisher=publisher, version=version, public_base=base, light=variant == 'light')
-    assert embedded.read_bytes() == r2_server.store[f'{feed}/canary.appinstaller'][0]
+                                          publisher=publisher, version=version, public_base=base)
+    assert embedded.read_bytes() == r2_server.store['releases/win32/canary/canary.appinstaller'][0]

@@ -125,8 +125,7 @@ export function stageReleaseManifest(desktop, tag, env = process.env) {
       identity: identity.msixAppIdWithOrg,
       publisher: OUT_OF_STORE_PUBLISHER,
       version,
-      publicBase: feed.publicBase,
-      light: identity.light
+      publicBase: feed.publicBase
     }, env)
   } else {
     fs.rmSync(embeddedAi, { force: true })

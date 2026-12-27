@@ -3,7 +3,6 @@ import type * as React from 'react'
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { CodeEditor } from '@/components/chat/code-editor'
-import { DiskChangedNotice } from '@/components/chat/disk-changed-notice'
 import { PageLoader } from '@/components/page-loader'
 import { Button } from '@/components/ui/button'
 import { ProfileGlyph } from '@/components/ui/profile-glyph'
@@ -13,7 +12,6 @@ import { displayPath } from '@/lib/display-path'
 import { AlertTriangle, Save } from '@/lib/icons'
 import { lazyView } from '@/lib/lazy-view'
 import { resolveProfileColor } from '@/lib/profile-color'
-import { saveProfileSoul } from '@/lib/save-profile-soul'
 import { normalize } from '@/lib/text'
 import { notify, notifyError } from '@/store/notifications'
 import { $profileColors, profileLabel, refreshProfiles } from '@/store/profile'
@@ -302,8 +300,6 @@ function SoulEditor({ profileName }: { profileName: string }) {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<null | string>(null)
-  const [conflict, setConflict] = useState(false)
-  const [reload, setReload] = useState(0)
   const requestRef = useRef<string>(profileName)
 
   // eslint-disable-next-line hermes-desktop/no-atom-mirrored-ref -- legitimate non-atom ref write (see eslint rule comment)
@@ -314,7 +310,6 @@ function SoulEditor({ profileName }: { profileName: string }) {
     setContent('')
     setOriginal('')
     setMissing(false)
-    setConflict(false)
 
     void (async () => {
       try {
@@ -335,24 +330,16 @@ function SoulEditor({ profileName }: { profileName: string }) {
         }
       }
     })()
-  }, [p, profileName, reload])
+  }, [p, profileName])
 
   const dirty = content !== original
 
-  async function handleSave(overwrite = false) {
+  async function handleSave() {
     setSaving(true)
     setError(null)
-    setConflict(false)
 
     try {
-      if (overwrite) {
-        await updateProfileSoul(profileName, content)
-      } else if ((await saveProfileSoul(profileName, content, original)) === 'conflict') {
-        setConflict(true)
-
-        return
-      }
-
+      await updateProfileSoul(profileName, content)
       setOriginal(content)
       setMissing(false)
       notify({ kind: 'success', title: p.soulSaved, message: profileName })
@@ -372,14 +359,6 @@ function SoulEditor({ profileName }: { profileName: string }) {
         </div>
         {dirty && <span className="text-[0.65rem] text-muted-foreground">{p.unsavedChanges}</span>}
       </div>
-
-      {conflict && (
-        <DiskChangedNotice
-          className="rounded"
-          onDiscard={() => setReload(value => value + 1)}
-          onOverwrite={() => void handleSave(true)}
-        />
-      )}
 
       {loading ? (
         <PageLoader className="min-h-44" label={p.loadingSoul} />

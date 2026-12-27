@@ -18,12 +18,10 @@ function admitChannelRequest(request, commit, tag) {
     _HERMES_CHANNEL_REQUEST_JSON: JSON.stringify(request) })
 }
 
-export function bundleIdentity(commit, tag = '', channelRequest = null, variant = 'bundled') {
+export function bundleIdentity(commit, tag = '', channelRequest = null) {
   if (!/^[a-f0-9]{40}$/.test(commit)) throw new Error('Expected exact full lowercase commit SHA')
   if (tag && !releaseVersion(tag)) throw new Error('Invalid release tag')
-  if (!['bundled', 'light'].includes(variant)) throw new Error(`Unsupported desktop variant: ${variant}`)
   if (channelRequest !== null) {
-    if (variant !== 'bundled') throw new Error('Channel builds are full Desktop only')
     const request = admitChannelRequest(channelRequest, commit, tag)
     return { appId: request.identity.appId, msixIdentity: request.identity.msixAppIdWithOrg,
       applicationId: request.identity.appNamePascal, publisher: OUT_OF_STORE_PUBLISHER,
@@ -33,7 +31,7 @@ export function bundleIdentity(commit, tag = '', channelRequest = null, variant 
   // mutating the driver's environment or returning a cached variant identity.
   const identity = JSON.parse(execFileSync(process.execPath, ['-e',
     'console.log(JSON.stringify(require(process.argv[1])))', identityModule], {
-    encoding: 'utf8', env: { ...process.env, HERMES_DESKTOP_VARIANT: variant,
+    encoding: 'utf8', env: { ...process.env, HERMES_DESKTOP_VARIANT: 'bundled',
       HERMES_PAYLOAD_TAG: tag, HERMES_BUILD_COMMIT: !tag || COMMIT_TAG_RE.test(tag) ? commit : '', _HERMES_CHANNEL_REQUEST_JSON: '' },
   }))
   return { appId: identity.appId, msixIdentity: identity.msixAppIdWithOrg,
@@ -41,15 +39,15 @@ export function bundleIdentity(commit, tag = '', channelRequest = null, variant 
 }
 
 /** @param {object} stamp
- * @param {{commit: string, tag?: string, platform: string, variant?: string,
+ * @param {{commit: string, tag?: string, platform: string,
  * channelRequest?: import('../../../apps/desktop/electron/install-stamp.js').ChannelBuildRequest | null}} options */
-export function verifyBundleStamp(stamp, { commit, tag = '', platform, channelRequest = null, variant = 'bundled' }) {
+export function verifyBundleStamp(stamp, { commit, tag = '', platform, channelRequest = null }) {
   if (!['darwin', 'win32', 'linux'].includes(platform)) throw new Error('Unsupported native platform')
   if (tag && !releaseVersion(tag)) throw new Error('Invalid release tag')
   const request = channelRequest === null ? null : admitChannelRequest(channelRequest, commit, tag)
   if (request && platform === 'linux') throw new Error('Channel builds are not supported on Linux')
   const commitBuild = !request && (!tag || COMMIT_TAG_RE.test(tag))
-  const expected = { commit, tag: request?.receiverCandidate ? request.releaseTag : tag || null, payload: variant, distribution: 'desktop-app', dirty: false,
+  const expected = { commit, tag: request?.receiverCandidate ? request.releaseTag : tag || null, payload: 'bundled', distribution: 'desktop-app', dirty: false,
     updateMechanism: commitBuild ? 'external' : { darwin: 'electron-updater', win32: 'app-installer', linux: 'electron-updater' }[platform] }
   if (commitBuild) Object.assign(expected, { source: 'commit-build', branch: null })
   for (const [key, value] of Object.entries(expected)) {
@@ -76,17 +74,10 @@ function childPath(root, relative) {
   return full
 }
 
-/** Full Desktop runs the agent it carries; Light must carry none. */
-function payloadRoot(resources, variant) {
-  if (variant === 'bundled') return childPath(resources, 'agent-payload')
-  if (fs.existsSync(path.join(resources, 'agent-payload'))) throw new Error('Hermes Light must not carry an agent payload')
-  return null
-}
-
-export function verifyMacMetadata(plist, stamp, { commit, tag, channelRequest, variant }) {
-  const expected = bundleIdentity(commit, tag, channelRequest, variant)
+export function verifyMacMetadata(plist, stamp, { commit, tag, channelRequest }) {
+  const expected = bundleIdentity(commit, tag, channelRequest)
   if (plist.CFBundleIdentifier !== expected.appId) throw new Error('CFBundleIdentifier disagrees with product identity')
-  const version = verifyBundleStamp(stamp, { commit, tag, platform: 'darwin', channelRequest, variant })
+  const version = verifyBundleStamp(stamp, { commit, tag, platform: 'darwin', channelRequest })
   if (plist.CFBundleShortVersionString !== version) throw new Error('CFBundleShortVersionString disagrees with stamp/tag/request')
   if (channelRequest && plist.CFBundleVersion !== channelRequest.version) throw new Error('CFBundleVersion disagrees with channel request')
   if (!plist.CFBundleExecutable || /[/\\]/.test(plist.CFBundleExecutable)) throw new Error('Invalid CFBundleExecutable')
@@ -127,9 +118,9 @@ export function verifyMac(
   tag,
   arch,
   channelRequest,
-  { source = '', variant = 'bundled', exec = execFileSync, spawn = spawnSync } = {}
+  { source = '', exec = execFileSync, spawn = spawnSync } = {}
 ) {
-  const expected = bundleIdentity(commit, tag, channelRequest, variant)
+  const expected = bundleIdentity(commit, tag, channelRequest)
 
   exec('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--verbose=2', app], { stdio: 'inherit' })
   const display = spawn('/usr/bin/codesign', ['-dv', '--verbose=4', app], { encoding: 'utf8' })
@@ -142,7 +133,7 @@ export function verifyMac(
   const plist = JSON.parse(exec('/usr/bin/plutil', ['-convert', 'json', '-o', '-',
     path.join(app, 'Contents/Info.plist')], { encoding: 'utf8' }))
   const stamp = JSON.parse(fs.readFileSync(childPath(app, 'Contents/Resources/install-stamp.json'), 'utf8'))
-  const version = verifyMacMetadata(plist, stamp, { commit, tag, channelRequest, variant })
+  const version = verifyMacMetadata(plist, stamp, { commit, tag, channelRequest })
   const exe = childPath(app, `Contents/MacOS/${plist.CFBundleExecutable}`)
   fs.accessSync(exe, fs.constants.X_OK)
   const archs = exec('/usr/bin/lipo', ['-archs', exe], { encoding: 'utf8' }).trim().split(/\s+/)
@@ -152,7 +143,7 @@ export function verifyMac(
     exec('/usr/bin/xcrun', ['stapler', 'validate', app], { stdio: 'inherit' })
   }
   exec('/usr/sbin/spctl', ['-a', '-vv', '-t', 'exec', app], { stdio: 'inherit' })
-  const root = payloadRoot(path.join(app, 'Contents/Resources'), variant)
+  const root = childPath(app, 'Contents/Resources/agent-payload')
   return { app, exe, root, arch, version, bundleIdentifier: expected.appId, teamIdentifier: signedTeam, stamp }
 }
 
@@ -189,17 +180,13 @@ function parseDesktopEntry(text) {
   return entries
 }
 
-export function verifyLinuxMetadata(desktopText, stamp, { commit, tag = '', channelRequest = null, variant = 'bundled' }) {
-  const expected = bundleIdentity(commit, tag, channelRequest, variant)
-  const version = verifyBundleStamp(stamp, { commit, tag, platform: 'linux', channelRequest, variant })
+export function verifyLinuxMetadata(desktopText, stamp, { commit, tag = '', channelRequest = null }) {
+  const expected = bundleIdentity(commit, tag, channelRequest)
+  const version = verifyBundleStamp(stamp, { commit, tag, platform: 'linux', channelRequest })
   const entry = parseDesktopEntry(desktopText)
   if (entry.StartupWMClass !== expected.appId) throw new Error('Desktop StartupWMClass disagrees with product identity')
   if (entry['X-AppImage-Version'] !== version) throw new Error('X-AppImage-Version disagrees with stamp/tag')
   if (!/^AppRun(?:\s|$)/.test(entry.Exec || '')) throw new Error('Desktop Exec does not invoke AppRun')
-  if (variant === 'light') {
-    if (stamp.runtime) throw new Error('Hermes Light must not name a bundled runtime')
-    return { version, bundleIdentifier: expected.appId }
-  }
   const hermesCommand = stamp?.runtime?.commands?.hermes
   if (typeof hermesCommand !== 'string' || !hermesCommand || hermesCommand.startsWith('/')
       || hermesCommand.split('/').includes('..')) {
@@ -210,7 +197,7 @@ export function verifyLinuxMetadata(desktopText, stamp, { commit, tag = '', chan
   return { version, bundleIdentifier: expected.appId, cliName: path.posix.basename(hermesCommand), payloadKey }
 }
 
-function verifyLinux(appimage, commit, tag, arch, channelRequest, stampOut, variant) {
+function verifyLinux(appimage, commit, tag, arch, channelRequest, stampOut) {
   if (!appimage || !fs.existsSync(appimage)) throw new Error(`Expected an existing AppImage: ${appimage || '(none)'}`)
   const stat = fs.lstatSync(appimage)
   if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Installed AppImage must be a regular file, not a link')
@@ -233,7 +220,7 @@ function verifyLinux(appimage, commit, tag, arch, channelRequest, stampOut, vari
     const desktopText = fs.readFileSync(childPath(root, desktops[0]), 'utf8')
     const stampText = fs.readFileSync(childPath(root, 'resources/install-stamp.json'), 'utf8')
     const stamp = JSON.parse(stampText)
-    const verified = verifyLinuxMetadata(desktopText, stamp, { commit, tag, channelRequest, variant })
+    const verified = verifyLinuxMetadata(desktopText, stamp, { commit, tag, channelRequest })
     if (stampOut) fs.writeFileSync(stampOut, stampText)
     return { appimage, exe: appimage, arch, ...verified, stamp }
   } finally {
@@ -268,7 +255,7 @@ function prepareDirectories(work, out) {
 function main() {
   const [command, ...args] = process.argv.slice(2)
   const { values } = parseArgs({ args, options: Object.fromEntries(
-    ['commit', 'tag', 'platform', 'stamp', 'stamp-out', 'app', 'appimage', 'dmg', 'identity', 'arch', 'out', 'work', 'channel-request', 'source', 'variant'].map(key => [key, { type: 'string' }])) })
+    ['commit', 'tag', 'platform', 'stamp', 'stamp-out', 'app', 'appimage', 'dmg', 'identity', 'arch', 'out', 'work', 'channel-request', 'source'].map(key => [key, { type: 'string' }])) })
   if (values['channel-request'] !== undefined) {
     // Preserve the raw JSON for the protocol decoder's duplicate-key checks.
     const raw = fs.readFileSync(values['channel-request'], 'utf8')
@@ -277,11 +264,11 @@ function main() {
       HERMES_BUILD_COMMIT: '', HERMES_PAYLOAD_TAG: '', HERMES_PAYLOAD_VERSION: '', _HERMES_CHANNEL_REQUEST_JSON: raw })
   }
   const commands = {
-    identity: () => bundleIdentity(values.commit, values.tag, values.channelRequest, values.variant),
+    identity: () => bundleIdentity(values.commit, values.tag, values.channelRequest),
     stamp: () => verifyBundleStamp(JSON.parse(fs.readFileSync(values.stamp, 'utf8')), values),
-    'verify-mac': () => verifyMac(values.app, values.commit, values.tag, values.arch, values.channelRequest, { source: values.source || '', variant: values.variant }),
+    'verify-mac': () => verifyMac(values.app, values.commit, values.tag, values.arch, values.channelRequest, { source: values.source || '' }),
     'verify-mac-dmg': () => verifyMacDmg(values.dmg),
-    'verify-linux': () => verifyLinux(values.appimage, values.commit, values.tag, values.arch, values.channelRequest, values['stamp-out'], values.variant),
+    'verify-linux': () => verifyLinux(values.appimage, values.commit, values.tag, values.arch, values.channelRequest, values['stamp-out']),
     'should-verify-mac-dmg': () => {
       const installed = values.identity ? JSON.parse(fs.readFileSync(values.identity, 'utf8')) : null
       return { verifyMacDmg: shouldVerifyMacDmg({ tag: values.tag, channelRequest: values.channelRequest ?? null, stamp: installed?.stamp ?? null }) }

@@ -59,3 +59,15 @@ export function hasDrawableText(text: string): boolean {
 export function isPlainProse(text: string): boolean {
   return !/(::|!\[|```|<[a-zA-Z/])/.test(text)
 }
+
+/**
+ * Whether this text should be drawn by the library right now.
+ *
+ * A streaming answer is not drawn by the library: the program is rebuilt from
+ * the whole text on every token, and re-parsing half a markdown document on
+ * each chunk is how a transcript jitters and flashes. The Hermes renderer draws
+ * the growing text; the library draws it once the turn settles.
+ */
+export function shouldDrawWithLibrary(input: { mode: 'default' | 'visual'; running: boolean; text: string }): boolean {
+  return input.mode === 'visual' && !input.running && isPlainProse(input.text) && hasDrawableText(input.text)
+}

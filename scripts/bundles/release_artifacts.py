@@ -1323,10 +1323,6 @@ def write_appinstaller(out: Path, *, identity: str, publisher: str, version: str
     ET.ElementTree(descriptor).write(out, encoding="utf-8", xml_declaration=True)
 
 
-def _windows_feed_directory(channel: str, *, light: bool) -> str:
-    return f"releases/win32/{'light/' if light else ''}{channel}"
-
-
 def publish_canary_appinstaller(root: Path, *, tag: str, variant: str, bundle: Path,
                                identity: str, publisher: str, version: str, public_base: str) -> None:
     """Native SDK work is complete; verify its identity before writing a feed."""
@@ -1344,7 +1340,7 @@ def publish_canary_appinstaller(root: Path, *, tag: str, variant: str, bundle: P
     for attr, expected in (("Name", identity), ("Publisher", publisher), ("Version", version)):
         if native is None or native.get(attr) != expected:
             raise ValueError(f"Universal bundle {attr} does not match its expected identity")
-    directory = _windows_feed_directory("canary", light=variant == "light")
+    directory = f"releases/win32/{'light/' if variant == 'light' else ''}canary"
     base = public_base.rstrip("/")
     descriptor = root / "canary.appinstaller"
     write_appinstaller(descriptor, identity=identity, publisher=publisher, version=version,
@@ -1356,7 +1352,7 @@ def publish_canary_appinstaller(root: Path, *, tag: str, variant: str, bundle: P
 
 
 def write_embedded_appinstaller(out: Path, *, tag: str, archive: str, bundle: str, identity: str,
-                                publisher: str, version: str, public_base: str, light: bool = False) -> None:
+                                publisher: str, version: str, public_base: str) -> None:
     """The Update.appinstaller a sideload MSIX embeds for uap13:AutoUpdate: the descriptor this
     release's promotion publishes, so the installed package binds to the feed it will update from.
     Stable serves the receipt-bound archive copy of the bundle (promote); canary the copy
@@ -1365,7 +1361,7 @@ def write_embedded_appinstaller(out: Path, *, tag: str, archive: str, bundle: st
 
     channel = release_channel(tag)
     base = public_base.rstrip("/")
-    feed = _windows_feed_directory(channel, light=light)
+    feed = f"releases/win32/{channel}"
     artifact = staging_key_for(archive, bundle) if channel == "stable" else f"{feed}/{bundle}"
     write_appinstaller(out, identity=identity, publisher=publisher, version=version,
                        self_uri=f"{base}/{feed}/{channel}.appinstaller", artifact_uri=f"{base}/{artifact}")

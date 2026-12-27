@@ -76,7 +76,6 @@ import {
   setBusy,
   setMessages
 } from '@/store/session'
-import { $focusedStoredSessionId } from '@/store/session-focus'
 import { noteUserSessionOpen } from '@/store/session-open-intent'
 import { $sessionTiles, sessionOwnerOpenable } from '@/store/session-states'
 import { reportPendingUpdateRun } from '@/store/shared-metrics'
@@ -178,7 +177,6 @@ import { UpdatesOverlay } from '../updates-overlay'
 
 import { archiveSessionActions } from './archive-session-actions'
 import { ContribWiringContext } from './context'
-import { submitToFrontChat } from './front-chat'
 import {
   hydrateStoredSessionTranscript,
   profileScopeForTranscriptSession,
@@ -189,7 +187,6 @@ import {
 import { useDesktopIntegrations } from './hooks/use-desktop-integrations'
 import { useDesktopMetrics } from './hooks/use-desktop-metrics'
 import { useFirstRunOnboarding } from './hooks/use-first-run-onboarding'
-import { useFollowDesktopHalves } from './hooks/use-follow-desktop-halves'
 import { useNewProjectSessionRequest } from './hooks/use-new-project-session-request'
 import { usePetBridge } from './hooks/use-pet-bridge'
 import { PreviewSigninsBoot } from './hooks/use-preview-signins-boot'
@@ -792,7 +789,7 @@ export function ContribWiring({ children }: { children: ReactNode }) {
 
   useFirstRunOnboarding(requestGateway, adoptSessionRoute, gatewayState === 'open')
   useWakeWordAutoArm(gatewayState)
-  useFollowDesktopHalves()
+
   useNewProjectSessionRequest(openNewSessionTile)
 
   const composer = useComposerActions({ activeSessionId, currentCwd, requestGateway })
@@ -866,12 +863,12 @@ export function ContribWiring({ children }: { children: ReactNode }) {
   })
 
   // The popped-out pet overlay's bridge back into the app.
-  usePetBridge({ requestGateway, resumeSession, submitText: submitToFrontChat(submitText) })
+  usePetBridge({ requestGateway, resumeSession, submitText })
 
   // The Quick Entry window's captured text, and a message held until sign up (held-prompt-run.ts),
   // ride the SAME submit machinery the normal composer uses (current chat / picked session / new
   // session), hearing gateway truth from this window.
-  useQuickEntryBridge({ submitText: submitToFrontChat(submitText), submitTextToNewSession })
+  useQuickEntryBridge({ submitText, submitTextToNewSession })
   useHeldPromptRun(submitTextToNewSession)
 
   // Leaving HUD mode hands this window the session back (see hud/handoff).
@@ -1050,9 +1047,11 @@ export function ContribWiring({ children }: { children: ReactNode }) {
     sessions
   })
 
-  // Pin/unpin a session (keybind: the chat in front; chat header: main's own) —
-  // pinned on the durable lineage-root id so it survives auto-compression.
-  const togglePin = useCallback((sessionId: null | string) => {
+  // Pin/unpin the selected session (statusbar keybind + chat header) — pinned
+  // on the durable lineage-root id so it survives auto-compression.
+  const toggleSelectedPin = useCallback(() => {
+    const sessionId = $selectedStoredSessionId.get()
+
     if (!sessionId) {
       return
     }
@@ -1078,7 +1077,7 @@ export function ContribWiring({ children }: { children: ReactNode }) {
     requestGateway,
     startFreshSession: startFreshSessionDraft,
     toggleCommandCenter,
-    toggleSelectedPin: () => togglePin($focusedStoredSessionId.get())
+    toggleSelectedPin
   })
 
   // Register the tab-strip "+" action (the generic renderer stays
@@ -1186,7 +1185,7 @@ export function ContribWiring({ children }: { children: ReactNode }) {
     onSteerHidden: injectHiddenPrompt,
     onSubmit: submitText,
     onThreadMessagesChange: handleThreadMessagesChange,
-    onToggleSelectedPin: () => togglePin($selectedStoredSessionId.get()),
+    onToggleSelectedPin: toggleSelectedPin,
     onTranscribeAudio: transcribeVoiceAudio,
     onTriggerCronJob: jobId =>
       triggerAndRefreshCronJobs(jobId, profileScope === ALL_PROFILES ? 'all' : profileScope)

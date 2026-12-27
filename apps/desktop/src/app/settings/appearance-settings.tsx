@@ -1639,4 +1639,4 @@ function AppearanceSearchScope({
       )}
     </>
   )
-      }
+}

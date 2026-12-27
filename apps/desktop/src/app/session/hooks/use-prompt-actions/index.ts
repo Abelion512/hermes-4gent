@@ -79,7 +79,6 @@ import {
   planRestore,
   rebindSurvivorRowIds,
   retryKeepsDeepConfirm,
-  type RewindInterrupt,
   runRewindSubmit,
   sealAcceptedCorrection,
   type SurvivorUserRowIds
@@ -446,18 +445,12 @@ export function usePromptActions({
 
           return { ...state, messages: [...state.messages, message] }
         },
-        // The selected stored id names the MAIN pane's conversation. Only the
-        // main runtime may fall back to it: a notice for a tile runtime (a
-        // slash command typed in a split tile) carrying the main chat's id
-        // reads as a stored-id rotation and re-keys the tile onto the main
-        // chat — the tile's tab is retitled and the split layout rebuilt.
-        // `undefined` leaves the tile's own stored id untouched.
-        storedSessionId ?? (sessionId === activeSessionIdRef.current ? selectedStoredSessionIdRef.current : undefined)
+        storedSessionId ?? selectedStoredSessionIdRef.current
       )
 
       return messageId
     },
-    [activeSessionIdRef, selectedStoredSessionIdRef, updateSessionState]
+    [selectedStoredSessionIdRef, updateSessionState]
   )
 
   // In-flight drop-time eager uploads, keyed by attachment id. Submit joins
@@ -1196,7 +1189,7 @@ export function usePromptActions({
       text: string,
       truncateOrdinal: number | undefined,
       truncateMessageId: string | undefined,
-      interruptFirst: RewindInterrupt,
+      interruptFirst: boolean,
       truncateRowId?: number,
       sourceText?: string,
       rebindRowIds?: readonly number[],
@@ -1279,7 +1272,7 @@ export function usePromptActions({
           plan.text,
           plan.truncateOrdinal,
           plan.truncateMessageId,
-          'never',
+          false,
           plan.truncateRowId,
           plan.sourceText,
           durableRowIdsForRebind(messages),

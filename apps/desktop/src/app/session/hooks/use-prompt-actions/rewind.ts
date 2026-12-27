@@ -418,17 +418,11 @@ function rejectedPreAdmissionField(
   return null
 }
 
-/** `true`: stop the live turn first. `false`: only once the gateway answers "session busy". `never`: a
- *  regenerate, which is offered on an idle chat only. A busy answer then means this window missed a
- *  turn that is running, and nobody asked to stop that one (#176205). */
-export type RewindInterrupt = 'never' | boolean
-
 /**
  * Rewind a turn: `prompt.submit` with an optional `truncate_before_user_ordinal`
  * / `truncate_before_message_id` / `truncate_before_row_id` (drops that user turn + everything after).
  * Idle rewinds submit directly; live/stuck turns interrupt first, and a raced
- * "session busy" response interrupts + retries through the shared busy gate
- * (`never`: it only retries, see `RewindInterrupt`).
+ * "session busy" response interrupts + retries through the shared busy gate.
  *
  * Resolves with the gateway's post-rewrite survivor row ids (see
  * `SurvivorUserRowIds`) so the caller can rebind surviving bubbles, or
@@ -440,7 +434,7 @@ export async function runRewindSubmit(
   text: string,
   truncateOrdinal: number | undefined,
   truncateMessageId: string | undefined,
-  interruptFirst: RewindInterrupt,
+  interruptFirst: boolean,
   recovery?: { storedSessionId?: null | string; onSessionRecovered?: (sessionId: string) => void },
   truncateRowId?: number,
   sourceText?: string,
@@ -644,7 +638,7 @@ export async function runRewindSubmit(
     return survivorRowIdsFrom(result)
   }
 
-  if (interruptFirst === true) {
+  if (interruptFirst) {
     await interrupt()
   }
 
@@ -655,9 +649,7 @@ export async function runRewindSubmit(
       throw err
     }
 
-    if (interruptFirst !== 'never') {
-      await interrupt()
-    }
+    await interrupt()
 
     return await withSessionBusyRetry(submit)
   }

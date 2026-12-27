@@ -113,7 +113,6 @@ const advancedState: {
   dirtySoul: boolean
   dirtyToolsets: boolean
   loaded: boolean
-  loadedSoul: string
   mcp: CapabilityEntry[]
   model: string
   provider: string
@@ -127,7 +126,6 @@ const advancedState: {
   dirtySoul: false,
   dirtyToolsets: false,
   loaded: true,
-  loadedSoul: '',
   mcp: [{ enabled: false, name: 'remote-mcp' }],
   model: '',
   provider: '',

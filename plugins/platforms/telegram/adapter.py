@@ -318,7 +318,6 @@ from plugins.platforms.telegram.rich_parts import edit_rich_parts, resume_rich_p
 
 
 from plugins.platforms.telegram.telegram_chunking import (
-    CHUNK_END_ON_FENCE_RE as _CHUNK_END_ON_FENCE_RE,
     separate_chunk_indicator_from_fence as _separate_chunk_indicator_from_fence, split_formatted_mdv2, split_raw_carrying_emphasis)
 from plugins.platforms.telegram.telegram_split import _strip_mdv2, quotable_text
 
@@ -4498,7 +4497,7 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             flipped = False
             try:
                 from approval.clarify_gateway import mark_awaiting_text
-                flipped = mark_awaiting_text(clarify_id, literal=True)
+                flipped = mark_awaiting_text(clarify_id)
             except Exception as exc:
                 logger.warning("[%s] mark_awaiting_text failed: %s", self.name, exc)
             if not flipped:
@@ -5186,10 +5185,8 @@ class TelegramAdapter(TelegramContactMixin, TelegramHeldInboundMixin, TelegramRe
             return {"name": str(chat_id), "type": "dm", "error": str(e)}
 
     def format_message(self, content: str) -> str:
-        """Convert standard markdown to Telegram MarkdownV2 (``telegram_markdown.to_markdown_v2``).
-        A split's trailing ``(N/M)`` marker leaves the closing fence's line first: a fence sharing its
-        line does not close, and the whole code block would be escaped into literal backticks."""
-        return to_markdown_v2(_CHUNK_END_ON_FENCE_RE.sub("```\n", content))
+        """Convert standard markdown to Telegram MarkdownV2 (``telegram_markdown.to_markdown_v2``)."""
+        return to_markdown_v2(content)
 
 
     # ── Group mention gating ──────────────────────────────────────────────

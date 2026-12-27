@@ -49,11 +49,7 @@ describe('requestModelOptions', () => {
   })
 
   it('recovers an empty gateway catalog through profile-scoped REST without replacing the session selection', async () => {
-    const gatewayPayload = {
-      model: 'hermes-local',
-      provider: 'hermes-local',
-      serving_fallback: { model: 'backup', provider: 'other' }
-    }
+    const gatewayPayload = { model: 'hermes-local', provider: 'hermes-local' }
 
     const restPayload = {
       model: 'profile-default',
@@ -69,7 +65,8 @@ describe('requestModelOptions', () => {
 
     await expect(requestModelOptions({ gateway: gateway as never, sessionId: 'session-1' })).resolves.toEqual({
       ...restPayload,
-      ...gatewayPayload
+      model: 'hermes-local',
+      provider: 'hermes-local'
     })
 
     expect(getGlobalModelOptions).toHaveBeenCalledWith({ explicitOnly: true })
