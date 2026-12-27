@@ -1,0 +1,80 @@
+/**
+ * The boundary between the two modes.
+ *
+ * Default and Visual are peers: Visual has its own render path, and that path
+ * may not reach into the Hermes renderer. Three things count as reaching in,
+ * and each one fails this test by name so the list stays visible:
+ *
+ *  1. an import from the Hermes side (`@/app/...`, `@/components/...`);
+ *  2. a `className` that comes from a Hermes stylesheet rather than the
+ *     library's own `openui-intelligent-*` names;
+ *  3. CSS in this directory that styles a library element directly, instead of
+ *     going through the theme the library exposes.
+ *
+ * A red run is the work list, not a broken build: the four surfaces still being
+ * ported are expected to show up here until they are drawn by the library.
+ */
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+
+import { describe, expect, it } from 'vitest'
+
+const DIR = join(process.cwd(), 'src/openui')
+const SOURCES = readdirSync(DIR).filter(name => /\.(ts|tsx)$/.test(name) && !name.endsWith('.test.ts') && !name.endsWith('.test.tsx'))
+const CSS = readdirSync(DIR).filter(name => name.endsWith('.css'))
+
+/** The Hermes render path. The library's own names never start with these. */
+const HERMES_IMPORT = /from\s+['"]@\/(app|components|lib)\//
+/** Library elements: styling these from here bypasses the theme. */
+const LIBRARY_ELEMENT = /\.(openui-intelligent-[a-z-]+|iui-[a-z-]+)\b/
+
+function read(name: string): string {
+  return readFileSync(join(DIR, name), 'utf8')
+}
+
+describe('Intelligent UI render path boundary', () => {
+  it('imports nothing from the Hermes render path', () => {
+    const offenders = SOURCES.filter(name => HERMES_IMPORT.test(read(name))).map(name => {
+      const line = read(name).split('\n').find(text => HERMES_IMPORT.test(text)) ?? ''
+
+      return `${name}: ${line.trim()}`
+    })
+
+    expect(offenders).toEqual([])
+  })
+
+  it('styles no library element from this directory', () => {
+    const offenders: string[] = []
+
+    for (const name of CSS) {
+      const lines = read(name).split('\n')
+
+      lines.forEach((line, index) => {
+        // A selector line only: declarations are fine, the selector is the coupling.
+        if (LIBRARY_ELEMENT.test(line) && line.includes('{')) {
+          offenders.push(`${name}:${index + 1}: ${line.trim()}`)
+        }
+      })
+    }
+
+    expect(offenders).toEqual([])
+  })
+
+  it('carries no Hermes stylesheet class on a library element', () => {
+    const offenders: string[] = []
+
+    for (const name of SOURCES) {
+      const text = read(name)
+
+      for (const match of text.matchAll(/className=(?:"([^"]*)"|\{`([^`]*)`\})/g)) {
+        const value = match[1] ?? match[2] ?? ''
+
+        if (/hermes-|\bstyles\./.test(value)) {
+          offenders.push(`${name}: ${value.slice(0, 80)}`)
+        }
+      }
+    }
+
+    expect(offenders).toEqual([])
+  })
+})

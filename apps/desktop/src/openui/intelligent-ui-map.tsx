@@ -285,7 +285,15 @@ export const MapView = defineComponent({
         data-map-error={failure ?? undefined}
         data-map-ready={ready ? 'true' : 'false'}
         data-map-route={route ? `drawn:${route.split(' ').length}` : '?'}
-        style={{ position: 'relative', width: '100%', height: `${height}px`, borderRadius: '12px', overflow: 'hidden' }}
+        style={{
+          position: 'relative',
+          width: '100%',
+          height: `${height}px`,
+          // The reference app draws the map's corner from its radius token
+          // (`--iui-radius-2xl`, 20px in the demo), never from a fixed value.
+          borderRadius: 'var(--iui-radius-2xl, 20px)',
+          overflow: 'hidden'
+        }}
       >
         <div ref={container} style={{ position: 'absolute', inset: 0 }} />
         {route ? (
