@@ -15,7 +15,7 @@
  * run from the renderer against Wikipedia and Wikimedia directly, which allow
  * cross-origin reads. The cache is therefore per session instead of per server.
  */
-import { type ActionEvent, defineAction, defineComponent, tagSchemaId } from '@openuidev/react-lang'
+import { type ActionEvent, defineAction, defineComponent, type Library, tagSchemaId } from '@openuidev/react-lang'
 import { ImageIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { z } from 'zod/v4'
@@ -318,9 +318,10 @@ export function runLibraryAction(event: ActionEvent): Promise<boolean> | null {
 }
 
 /** The package's own library plus these two, the way the demo's `src/lib/library.ts` does it. */
-export function extendIntelligentUiLibrary<L extends { extend: (input: unknown) => unknown }>(library: L): L {
-  return library.extend({
+export function extendIntelligentUiLibrary(library: Library): Library {
+  // `extend` is optional on the package's `Library` type; the published library always has it.
+  return library.extend?.({
     components: { add: [SearchImage, MapView, MapMarker] },
     actions: { add: [CopyToClipboard] }
-  }) as L
+  }) ?? library
 }
