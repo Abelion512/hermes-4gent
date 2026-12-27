@@ -88,6 +88,8 @@ import { AppearanceOverview } from './appearance-overview'
 import { appearanceOverviewCopy } from './appearance-overview-copy'
 import { appearanceSearchEntries } from './appearance-search'
 import { APPEARANCE_SUBPAGES, type AppearanceSubpageId } from './appearance-subpages'
+import { $uiModeUsage, usageSummary } from '@/store/ui-mode-usage'
+
 import { uiModeCopy } from './appearance-ui-mode-copy'
 import { ChatFontSetting } from './chat-font-setting'
 import { MODE_OPTIONS } from './constants'
@@ -1275,6 +1277,9 @@ function UiModeRow() {
   const { locale } = useI18n()
   const copy = uiModeCopy(locale)
   const mode = useStore($uiMode)
+  const usage = useStore($uiModeUsage)
+  const counts = usageSummary(usage, new Date())
+  const usageLine = `${copy.lastSevenDays}: ${copy.plain} ${counts.window.default} · ${copy.visual} ${counts.window.visual} — ${copy.allTime}: ${copy.plain} ${counts.total.default} · ${copy.visual} ${counts.total.visual}`
 
   return (
     <ListRow
@@ -1291,7 +1296,7 @@ function UiModeRow() {
           value={mode}
         />
       }
-      description={copy.description}
+      description={`${copy.description} ${usageLine}`}
       id={settingElementId(ids.uiMode)}
       title={copy.title}
     />
@@ -1634,4 +1639,4 @@ function AppearanceSearchScope({
       )}
     </>
   )
-}
+      }
