@@ -37,11 +37,9 @@ function renderControls(overrides: Partial<React.ComponentProps<typeof ComposerC
         }}
         disabled={false}
         hasComposerPayload={true}
-        onDictate={vi.fn()}
         onQueue={vi.fn()}
         onToggleAutoSpeak={vi.fn()}
         state={state}
-        voiceStatus="idle"
         {...overrides}
       />
     </I18nProvider>
@@ -62,51 +60,29 @@ afterEach(() => {
   $hudMode.set(false)
 })
 
-// The HUD is a Spotlight bar a few hundred pixels wide: the voice controls
-// fold into one menu there, and the way out of HUD mode joins the row instead
-// of floating above the bar in a reserved strip. The docked composer keeps the
-// mic inline, with the other voice toggles fanned out of it on hover, and
-// shows no exit.
-describe('HUD mode', () => {
-  it('keeps the mic inline, fans the toggles on hover, and offers no exit in the docked composer', async () => {
+describe('voice controls', () => {
+  it('keeps voice settings available without exposing Dictate or adding another live-voice action', async () => {
     renderControls()
 
-    const mic = screen.getByLabelText('Voice dictation')
+    expect(screen.getByLabelText('Voice')).toBeTruthy()
+    expect(screen.queryByLabelText('Voice dictation')).toBeNull()
+    expect(screen.queryByLabelText('Dictate')).toBeNull()
 
-    expect(mic).toBeTruthy()
-    expect(screen.queryByLabelText('Read replies aloud')).toBeNull()
-
-    fireEvent.pointerEnter(mic.parentElement!)
-
-    expect(await screen.findByLabelText('Read replies aloud')).toBeTruthy()
-    expect(screen.getByLabelText('Wake word "hey hermes"')).toBeTruthy()
-    expect(screen.queryByLabelText('Exit HUD mode')).toBeNull()
-    expect(screen.queryByLabelText('Reset HUD size and position')).toBeNull()
-    // No folded menu trigger — the fan's group shares the "Voice" name.
-    expect(screen.queryByRole('button', { name: 'Voice' })).toBeNull()
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Voice' }), { button: 0, ctrlKey: false })
+    expect(await screen.findByRole('menuitemcheckbox', { name: 'Read replies aloud' })).toBeTruthy()
+    expect(screen.queryByRole('menuitem', { name: 'Start voice conversation' })).toBeNull()
+    expect(screen.queryByRole('menuitemcheckbox', { name: /dictation/i })).toBeNull()
   })
 
-  it('folds them into one menu and offers the way out in the HUD', () => {
+  it('keeps one Voice menu in HUD mode without a Dictate action', () => {
     $hudMode.set(true)
     renderControls()
 
     expect(screen.getByLabelText('Voice')).toBeTruthy()
+    expect(screen.queryByLabelText('Voice dictation')).toBeNull()
+    expect(screen.queryByLabelText('Stop dictation')).toBeNull()
     expect(screen.getByLabelText('Reset HUD size and position')).toBeTruthy()
     expect(screen.getByLabelText('Exit HUD mode')).toBeTruthy()
-
-    // Folded away, not duplicated — the whole point is the row's width back.
-    expect(screen.queryByLabelText('Voice dictation')).toBeNull()
-    expect(screen.queryByLabelText('Read replies aloud')).toBeNull()
-  })
-
-  // A collapsed menu that looked idle while the mic was open would be a worse
-  // trade than the space it saves, so the trigger reports the live state.
-  it('reports a live voice state on the collapsed trigger', () => {
-    $hudMode.set(true)
-    renderControls({ voiceStatus: 'recording' })
-
-    expect(screen.getByLabelText('Stop dictation')).toBeTruthy()
-    expect(screen.queryByLabelText('Voice')).toBeNull()
   })
 })
 
@@ -116,26 +92,24 @@ describe('HUD mode', () => {
 // folds into the same menu the HUD uses, then the model pill drops. Send is
 // the last thing standing.
 describe('narrow tiles', () => {
-  it('folds the voice controls into one menu without entering HUD mode', () => {
-    renderControls({ foldVoice: true })
+  it('keeps voice options in one menu without exposing Dictate', () => {
+    renderControls()
 
     expect(screen.getByLabelText('Voice')).toBeTruthy()
     expect(screen.queryByLabelText('Voice dictation')).toBeNull()
-    expect(screen.queryByLabelText('Read replies aloud')).toBeNull()
-
-    // Folding is a width decision, not the HUD: no exit affordance appears.
+    expect(screen.queryByLabelText('Dictate')).toBeNull()
     expect(screen.queryByLabelText('Exit HUD mode')).toBeNull()
   })
 
   it('keeps Send at the tightest width, with everything else dropped', () => {
-    renderControls({ foldVoice: true, minimal: true })
+    renderControls({ minimal: true })
 
     expect(screen.getByLabelText('Send')).toBeTruthy()
     expect(screen.queryByLabelText('Voice')).toBeNull()
   })
 
   it('keeps Stop reachable mid-turn at the tightest width', () => {
-    renderControls({ busy: true, busyAction: 'stop', foldVoice: true, hasComposerPayload: false, minimal: true })
+    renderControls({ busy: true, busyAction: 'stop', hasComposerPayload: false, minimal: true })
 
     expect(screen.getByLabelText('Stop')).toBeTruthy()
   })
@@ -241,18 +215,17 @@ describe('wake-word ear visibility', () => {
     resetWakeWordState()
   })
 
-  // The ear lives in the mic's fan now: hover the mic to reach it.
   const findEar = async () => {
-    fireEvent.pointerEnter(screen.getByLabelText('Voice dictation').parentElement!)
+    fireEvent.pointerDown(screen.getByRole('button', { name: /Voice|Wake word:/ }), { button: 0, ctrlKey: false })
 
-    return screen.findByLabelText('Wake word "hey hermes"')
+    return screen.findByRole('menuitemcheckbox', { name: /Wake word:/ })
   }
 
   it('stays reachable during a busy agent turn', async () => {
     applyWakeStatus({ available: true, enabled: true, listening: true, phrase: 'hey hermes' })
     renderControls({ busy: true, busyAction: 'stop' })
 
-    expect((await findEar()).getAttribute('aria-pressed')).toBe('true')
+    expect((await findEar()).getAttribute('aria-checked')).toBe('true')
   })
 
   it('stays reachable (enabled in config) even when a start was refused', async () => {
@@ -261,7 +234,7 @@ describe('wake-word ear visibility', () => {
     applyWakeStartResult({ hint: 'mic busy', reason: 'unavailable', started: false })
     renderControls()
 
-    expect((await findEar()).getAttribute('aria-pressed')).toBe('false')
+    expect((await findEar()).getAttribute('aria-checked')).toBe('false')
   })
 
   it('stays reachable (never hides) even when unavailable and not enabled', async () => {
@@ -271,7 +244,7 @@ describe('wake-word ear visibility', () => {
 
     // The ear ALWAYS shows so the user can click to enable; a refused start
     // never hides the control.
-    expect(((await findEar()) as HTMLButtonElement).disabled).toBe(false)
+    expect((await findEar()).getAttribute('aria-disabled')).not.toBe('true')
   })
 
   it('shows a disabled paused ear inside the voice-conversation pill', () => {

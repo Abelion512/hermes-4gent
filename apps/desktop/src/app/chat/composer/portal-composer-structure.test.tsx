@@ -132,13 +132,11 @@ describe('portal composer card structure (HADESK-378)', () => {
 function DictatingComposer({
   disabled = false,
   draft = '',
-  onDictate = vi.fn(),
   partial,
   status = 'recording'
 }: {
   disabled?: boolean
   draft?: string
-  onDictate?: () => void
   partial?: string
   status?: 'idle' | 'recording' | 'transcribing'
 }) {
@@ -176,7 +174,6 @@ function DictatingComposer({
               activity: { elapsedSeconds: 2, levelStore: atom(0.4), partial, status },
               cancel: vi.fn(),
               status,
-              stop: vi.fn(),
               stopAndSend: vi.fn()
             }}
             disabled={disabled}
@@ -188,7 +185,6 @@ function DictatingComposer({
               </div>
             }
             model={{ canSwitch: false, model: 'm', provider: 'p' }}
-            onDictate={onDictate}
             onInsertText={vi.fn()}
             onOpenUrlDialog={vi.fn()}
             onQueue={vi.fn()}
@@ -208,39 +204,26 @@ function DictatingComposer({
   )
 }
 
-describe('portal composer while dictating: one on/off switch', () => {
-  it('keeps every control; the mic reads on, with its waveform, and no record/stop strip', () => {
+describe('portal composer without chat dictation controls', () => {
+  it('keeps live voice available and hides the Dictate mic while recording', () => {
     const { container } = render(<DictatingComposer />)
     const body = container.querySelector<HTMLElement>("[data-slot='portal-composer-body']")
-    const mic = container.querySelector<HTMLElement>('.portal-composer-mic')
 
     expect(body?.hasAttribute('data-dictating')).toBe(true)
     expect(container.querySelector('.portal-composer-add')).toBeTruthy()
     expect(container.querySelector('.portal-composer-tools')).toBeTruthy()
     expect(container.querySelector("[aria-label='Talk to Hermes']")).toBeTruthy()
-    expect(container.querySelector("[data-slot='portal-dictation-strip']")).toBeNull()
-    expect(container.querySelector("[data-slot='portal-dictation-timer']")).toBeNull()
-    expect(mic?.getAttribute('aria-pressed')).toBe('true')
-    expect(mic?.getAttribute('aria-label')).toBe('Turn off dictation')
-    expect(mic?.querySelector("[data-slot='portal-mic-waveform']")).toBeTruthy()
+    expect(container.querySelector('.portal-composer-mic')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Dictate' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Turn off dictation' })).toBeNull()
   })
 
-  it('still turns recording off after the gateway disconnects', () => {
-    const onDictate = vi.fn()
-    const view = render(<DictatingComposer onDictate={onDictate} />)
-    view.rerender(<DictatingComposer disabled onDictate={onDictate} />)
-
-    fireEvent.click(screen.getByRole('button', { name: 'Turn off dictation' }))
-    expect(onDictate).toHaveBeenCalledTimes(1)
-  })
-
-  it('reads off (no waveform) while the last words land in the draft', () => {
+  it('does not expose a Dictate control while the final transcript is landing', () => {
     const { container } = render(<DictatingComposer partial="three" status="transcribing" />)
-    const mic = container.querySelector<HTMLElement>('.portal-composer-mic')
 
-    expect(mic?.getAttribute('aria-pressed')).toBe('false')
-    expect(mic?.getAttribute('aria-label')).toBe('Dictate')
-    expect(mic?.querySelector("[data-slot='portal-mic-waveform']")).toBeNull()
+    expect(container.querySelector('.portal-composer-mic')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Dictate' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Turn off dictation' })).toBeNull()
   })
 })
 
@@ -249,14 +232,14 @@ describe('portal composer live dictation transcript (HADESK-621)', () => {
     const view = render(<DictatingComposer />)
     const pending = () => view.container.querySelector<HTMLElement>("[data-slot='portal-dictation-pending']")
     expect(pending()?.textContent ?? '').toBe('')
-    expect(view.container.querySelector("[data-slot='portal-mic-waveform']")).toBeTruthy()
+    expect(view.container.querySelector('.portal-composer-mic')).toBeNull()
 
     view.rerender(<DictatingComposer status="transcribing" />)
     expect(pending()?.getAttribute('role')).toBe('status')
     expect(pending()?.textContent).toBe('Transcribing')
     expect(pending()?.querySelector('svg.animate-spin')).toBeTruthy()
-    expect(view.container.querySelector("[data-slot='portal-mic-waveform']")).toBeNull()
-    expect(screen.getByRole('button', { name: 'Dictate' }).hasAttribute('disabled')).toBe(true)
+    expect(view.container.querySelector('.portal-composer-mic')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Dictate' })).toBeNull()
 
     view.rerender(<DictatingComposer partial="three" status="transcribing" />)
     expect(screen.getByText('three')).toBeTruthy()
@@ -265,7 +248,7 @@ describe('portal composer live dictation transcript (HADESK-621)', () => {
     view.rerender(<DictatingComposer draft="three" status="idle" />)
     expect(pending()?.textContent ?? '').toBe('')
     expect(view.container.querySelector("[data-slot='portal-dictation-transcript']")).toBeNull()
-    expect(screen.getByRole('button', { name: 'Dictate' }).hasAttribute('disabled')).toBe(false)
+    expect(screen.queryByRole('button', { name: 'Dictate' })).toBeNull()
   })
 
   it('leaves the draft in the editor above the live words and the words alone in the pane', async () => {

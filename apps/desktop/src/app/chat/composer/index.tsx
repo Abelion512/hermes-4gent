@@ -1574,7 +1574,6 @@ export const ChatBar = memo(function ChatBar({
       hasComposerPayload={hasComposerPayload}
       hideModelPill={guidedChat}
       minimal={minimal || chatOnboardingSolo}
-      onDictate={dictate}
       onQueue={() => {
         // Queueing clears the draft too, so the list over it closes with it.
         closeTrigger()
@@ -1583,7 +1582,6 @@ export const ChatBar = memo(function ChatBar({
       onToggleAutoSpeak={handleToggleAutoSpeak}
       redesigned={redesigned}
       state={state}
-      voiceStatus={voiceStatus}
     />
   )
 
@@ -1881,7 +1879,6 @@ export const ChatBar = memo(function ChatBar({
                       composing={composing}
                       conversation={conversation}
                       conversationActive={voiceConversationActive}
-                      dictate={dictate}
                       disabled={composerControlsDisabled}
                       editorRef={editorRef}
                       guidedChat={guidedChat}

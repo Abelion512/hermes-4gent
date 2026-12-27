@@ -187,9 +187,6 @@ export const KEYBIND_ACTIONS: readonly KeybindActionMeta[] = [
   // sidebar chord. Ship ⌃⌥V there ("v" for voice) instead of stealing mod+b
   // or leaving the action unbound.
   { id: 'composer.voice', category: 'composer', defaults: isMacPlatform() ? ['ctrl+b'] : ['mod+alt+v'] },
-  // Dictation is one keystroke away (⌃⇧D / Ctrl+Shift+D): the mic's own shortcut, invoked from
-  // the composer where the user is already typing, so a modified chord may fire in the editor.
-  { id: 'composer.dictate', category: 'composer', defaults: ['ctrl+shift+d'], editableTargetPolicy: 'modified' },
   // Reasoning level up/down — one notch through off → minimal → … → xhigh,
   // clamped at the ends (#71627). Unbound: the chords a user
   // picks (Alt+., Ctrl+Alt+↑, Numpad +/- …) are too personal to claim by

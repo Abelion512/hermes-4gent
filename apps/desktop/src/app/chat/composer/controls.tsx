@@ -29,8 +29,7 @@ import { sendButtonDisabled } from './paused-reply'
 import { ReasoningPill } from './reasoning-pill'
 import { StartVoiceButton } from './start-voice-button'
 import { useTouchSendTap } from './touch-send-tap'
-import type { ChatBarState, VoiceStatus } from './types'
-import { VoiceFan } from './voice-fan'
+import type { ChatBarState } from './types'
 import { VoiceMenu } from './voice-menu'
 import { VoiceSpeechFailureNotice } from './voice-speech-failure-notice'
 import { ComposerWorkspaceControls } from './workspace-controls'
@@ -75,8 +74,6 @@ export function ComposerControls({
   redesigned = false,
   sendWhileDisabled,
   state,
-  voiceStatus,
-  onDictate,
   onQueue,
   onSteer,
   onToggleAutoSpeak
@@ -98,8 +95,6 @@ export function ComposerControls({
   /** Send stays usable while `disabled`: a send now is held in the queue (a reply paused for its continuation). */
   sendWhileDisabled?: boolean
   state: ChatBarState
-  voiceStatus: VoiceStatus
-  onDictate: () => void
   onQueue: () => void
   onSteer?: () => void
   onToggleAutoSpeak: () => void
@@ -114,34 +109,15 @@ export function ComposerControls({
 
   const showQueueButton = queueButtonVisible(busy, busyAction, hasComposerPayload, cardWaiting)
   const sendLabel = composerSendLabel(busy && !cardWaiting, busyAction, c)
-
-  // The HUD is a Spotlight bar a few hundred pixels wide, so the four separate
-  // voice toggles fold into one menu there and leave the row to the input. A
-  // narrow tile hits the same wall from the other direction and folds for the
-  // same reason — same controls, same state, different budget. Below that
-  // even the menu goes: at `minimal` the row is the send button and nothing
-  // else, which is the one thing that must survive every width.
   const foldedVoice = redesigned || hudMode || foldVoice
 
-  const voiceControls = foldedVoice ? (
+  const voiceControls = (
     <VoiceMenu
       autoSpeak={autoSpeak}
       disabled={disabled}
-      onDictate={onDictate}
       onStartConversation={conversation.onStart}
       onToggleAutoSpeak={onToggleAutoSpeak}
-      state={state}
-      voiceStatus={voiceStatus}
-    />
-  ) : (
-    // One mic in the row; hovering it fans the other voice toggles out of it.
-    <VoiceFan
-      autoSpeak={autoSpeak}
-      disabled={disabled}
-      onDictate={onDictate}
-      onToggleAutoSpeak={onToggleAutoSpeak}
-      state={state}
-      voiceStatus={voiceStatus}
+      showStartConversation={foldedVoice}
     />
   )
 

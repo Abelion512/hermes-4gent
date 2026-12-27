@@ -354,7 +354,6 @@ describe('PortalComposerHost', () => {
         composing={false}
         conversation={conversation}
         conversationActive={false}
-        dictate={vi.fn()}
         disabled={false}
         editorRef={{ current: null }}
         guidedChat={false}

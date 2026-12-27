@@ -123,7 +123,6 @@ import { openNewWindow } from '@/store/windows'
 import { useTheme } from '@/themes/context'
 
 import {
-  requestComposerDictation,
   requestComposerFocus,
   requestModelMenuToggle,
   requestVoiceToggle
@@ -414,7 +413,6 @@ export function useKeybinds(deps: KeybindRuntimeDeps): void {
       }
     },
     'composer.voice': requestVoiceToggle,
-    'composer.dictate': requestComposerDictation,
     'composer.reasoningUp': () => stepSessionReasoning(1),
     'composer.reasoningDown': () => stepSessionReasoning(-1),
 
