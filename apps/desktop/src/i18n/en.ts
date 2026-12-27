@@ -403,6 +403,14 @@ export const en: Translations = {
 
   boot: enBoot.boot,
 
+  backendDown: {
+    title: 'Hermes stopped',
+    body: "Hermes' background service stopped answering. Restart it to keep working; anything that was running stopped with it.",
+    autoFailed: 'Automatic restart did not bring it back.',
+    restarting: 'Restarting Hermes\u2026',
+    restart: 'Restart Hermes',
+    dismiss: 'Not now'
+  },
   notifications: {
     region: 'Notifications',
     hide: 'Hide',

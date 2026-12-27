@@ -447,6 +447,14 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
 
   boot: BootTranslations
 
+  backendDown: {
+    title: string
+    body: string
+    autoFailed: string
+    restarting: string
+    restart: string
+    dismiss: string
+  },
   notifications: {
     region: string
     hide: string

@@ -1,5 +1,6 @@
 import type { ComponentProps } from 'react'
 
+import { BackendDownPrompt } from '@/components/backend-down-prompt'
 import { DesktopInstallOverlay } from '@/components/desktop-install-overlay'
 import { FreeTierSignInDialog } from '@/components/free-tier/sign-in-dialog'
 import { DesktopOnboardingOverlay } from '@/components/onboarding'
@@ -28,6 +29,7 @@ export function MainWindowOverlays({
   return (
     <>
       <DesktopInstallOverlay />
+      <BackendDownPrompt />
       <DesktopOnboardingOverlay
         enabled={enabled}
         onCompleted={onCompleted}
