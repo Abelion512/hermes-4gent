@@ -18,7 +18,17 @@ import './lang-theme-scope.css'
 
 import { createElement, type ReactNode, useEffect, useState } from 'react'
 
-type Parts = { Renderer: any; ThemeProvider: any; darkTheme: any; library: any; lightTheme: any }
+import { unescapeLangStrings } from './lang-escapes'
+
+type Parts = {
+  Renderer: any
+  ThemeProvider: any
+  darkTheme: any
+  library: any
+  lightTheme: any
+  /** This app's own action runner; null when the event is the library's own step. */
+  runAction?: (event: unknown) => unknown
+}
 
 let parts: Promise<Parts> | null = null
 
@@ -34,7 +44,8 @@ export function loadLangParts(): Promise<Parts> {
     ThemeProvider: (components as any).ThemeProvider,
     darkTheme: (theme as any).langDarkTheme,
     library: (library as any).langLibrary,
-    lightTheme: (theme as any).langLightTheme
+    lightTheme: (theme as any).langLightTheme,
+    runAction: (library as any).runLibraryAction as Parts['runAction']
   }))
 
   return parts
@@ -168,10 +179,22 @@ export function OpenUiLangSurface({
     initialState,
     isStreaming: streaming,
     library: loaded.library,
-    onAction: (event: { type: string; params?: Record<string, unknown> }) => onStep?.({ type: event.type, params: event.params ?? {} }),
+    onAction: (event: { type: string; params?: Record<string, unknown> }) => {
+      // The app's own action (`CopyToClipboard`) runs here; everything else is one
+      // of the library's built-in steps, which the transcript routes.
+      if (loaded.runAction?.(event)) {
+        return
+      }
+
+      onStep?.({ type: event.type, params: event.params ?? {} })
+    },
     onError: (errors: { message: string }[]) => onErrors?.(errors),
     onStateUpdate,
-    response: programText(lang)
+    // A program's own string escapes are characters by the time the renderer reads
+    // them: the reference app writes `"one\ntwo"` and means a line break. Done here,
+    // after `looksLikeProgram` has seen the program as written, so an escaped
+    // newline inside a string never breaks a line of the program itself.
+    response: unescapeLangStrings(programText(lang))
   })
 
   // The answer itself is the interface: this div is layout only — no border, no

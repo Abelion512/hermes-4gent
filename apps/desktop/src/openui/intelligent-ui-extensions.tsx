@@ -247,7 +247,12 @@ function Photo(props: PhotoProps) {
           src={current}
         />
       ) : settled ? (
-        <ImageIcon aria-hidden className="iui-image-empty" strokeWidth={1.5} />
+        // A photo that never arrives is not an empty box: the reader sees what the
+        // picture was meant to show, in words, so the answer still reads.
+        <span className="iui-image-empty">
+          <ImageIcon aria-hidden strokeWidth={1.5} />
+          <span className="iui-image-empty-label">{alt || 'Photo'}</span>
+        </span>
       ) : null}
     </div>
   )

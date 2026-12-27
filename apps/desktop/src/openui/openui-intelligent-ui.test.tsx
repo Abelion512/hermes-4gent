@@ -207,6 +207,29 @@ describe('Intelligent UI in the transcript', () => {
     expect(text).not.toContain('root =')
   })
 
+  it('draws the reference photo and line-break programs as they are written', async () => {
+    setUiMode('visual')
+
+    const reference = [
+      'root = Col([title, photos, md])',
+      'title = Title("A slow Saturday in Lisbon", "lg")',
+      'photos = Grid([SearchImage("Belem Tower Lisbon"), SearchImage("Alfama Lisbon")], 3, 100, 2)',
+      'md = Markdown("- Trams 28 and 12 get crowded after 10 AM.\\n- Wear shoes with grip.")'
+    ].join('\n')
+    const { container } = render(<MarkdownTextContent isRunning={false} text={reference} />)
+
+    await waitFor(() => expect(container.querySelector('[data-openui-lang="ready"]')).not.toBeNull(), { timeout: 8000 })
+
+    // The app's own SearchImage has to be on the transcript path too: the renderer
+    // drops a component it does not know without reporting an error, which is an
+    // empty grid in the answer and nothing to read in the log.
+    await waitFor(() => expect(container.querySelectorAll('.iui-image').length).toBe(2), { timeout: 4000 })
+
+    // `\n` inside a program string is a line break, not two visible letters.
+    expect(container.querySelectorAll('li').length).toBe(2)
+    expect(container.textContent ?? '').not.toContain('\\n')
+  })
+
   it('the library has no route to the composer', () => {
     const source = readFileSync(join(process.cwd(), 'src/openui/lang-library.tsx'), 'utf8')
 

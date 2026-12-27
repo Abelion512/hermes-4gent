@@ -23,6 +23,7 @@ import { host } from '@hermes/plugin-sdk'
 import { type ComponentType, createElement, type ReactNode, useEffect, useState } from 'react'
 
 import { loadGalleryParts } from './intelligent-ui-surface'
+import { unescapeLangStrings } from './lang-escapes'
 
 type Parts = Awaited<ReturnType<typeof loadGalleryParts>>
 
@@ -125,7 +126,9 @@ export function OpenUiChatSurface({ fallback, kind, lang, sessionId }: OpenUiCha
         onAction,
         onError: (reported: Array<{ message?: string }>) =>
           setErrors(reported.map(entry => entry.message ?? String(entry))),
-        response: lang
+        // Escapes the program wrote inside its strings are characters by now, so a
+        // `\n` in a reference program is a line break instead of two visible letters.
+        response: unescapeLangStrings(lang)
       })
     ),
     refused
