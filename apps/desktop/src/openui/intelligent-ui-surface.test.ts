@@ -30,7 +30,7 @@ describe('intelligentUiLangForChoice', () => {
   it('writes the library vocabulary: a Card around a Col of Pressable rows', () => {
     const lang = intelligentUiLangForChoice(CHOICE)
 
-    expect(lang).toContain('root = Card([head, opts]')
+    expect(lang).toContain('root = Card([head, opts, submit]')
     expect(lang).toContain('opts = Col([o0, o1, o2]')
     expect(lang.match(/Pressable\(/g)).toHaveLength(3)
   })
