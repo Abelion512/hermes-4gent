@@ -1,5 +1,5 @@
-import { BackendDownDialog } from '@/components/backend-down-dialog'
 import { useBackendRestartWatch } from '@/app/gateway/hooks/use-backend-restart-watch'
+import { BackendDownDialog } from '@/components/backend-down-dialog'
 
 /** The popup with its watch attached, so the shell mounts one element and owns no logic. */
 export function BackendDownPrompt() {
@@ -8,10 +8,10 @@ export function BackendDownPrompt() {
   return (
     <BackendDownDialog
       attempts={watch.attempts}
-      open={watch.open}
-      restarting={watch.restarting}
       onDismiss={watch.dismiss}
       onRestart={watch.restart}
+      open={watch.open}
+      restarting={watch.restarting}
     />
   )
 }

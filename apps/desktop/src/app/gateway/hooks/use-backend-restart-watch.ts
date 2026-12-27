@@ -1,15 +1,10 @@
 import { useStore } from '@nanostores/react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect } from 'react'
 
-import {
-  dismissBackendRestartPrompt,
-  initialBackendRestartWatch,
-  stepBackendRestartWatch,
-  type BackendRestartWatchState
-} from '@/store/backend-restart-watch'
+import { $backendRestartWatch, dismissBackendRestartPrompt, stepBackendRestartWatch } from '@/store/backend-restart-watch'
 import { $activeGatewayRoute, gatewayRouteState } from '@/store/gateway'
-import { $workingSessionIds } from '@/store/session-states'
 import { $connection } from '@/store/session'
+import { $workingSessionIds } from '@/store/session-states'
 import { $gatewayRestarting, runGatewayRestart } from '@/store/system-actions'
 
 /** How often the watch re-reads the connection. Cheap: atom reads and one subtraction. */
@@ -35,25 +30,21 @@ export interface BackendRestartWatch {
  */
 export function useBackendRestartWatch(): BackendRestartWatch {
   const restarting = useStore($gatewayRestarting)
-  const [state, setState] = useState<BackendRestartWatchState>(initialBackendRestartWatch)
-  const stateRef = useRef(state)
-  stateRef.current = state
-  const restartingRef = useRef(restarting)
-  restartingRef.current = restarting
+  const state = useStore($backendRestartWatch)
 
   useEffect(() => {
     const step = () => {
       const connected = gatewayRouteState($connection.get()?.connectionId ?? null, $activeGatewayRoute.get()).open
-      const next = stepBackendRestartWatch(stateRef.current, {
+      const current = $backendRestartWatch.get()
+      const next = stepBackendRestartWatch(current, {
         connected,
         now: Date.now(),
-        restarting: restartingRef.current,
+        restarting: $gatewayRestarting.get(),
         turnRunning: $workingSessionIds.get().length > 0
       })
 
-      if (next.state !== stateRef.current) {
-        stateRef.current = next.state
-        setState(next.state)
+      if (next.state !== current) {
+        $backendRestartWatch.set(next.state)
       }
 
       if (next.action === 'restart') {
@@ -75,9 +66,7 @@ export function useBackendRestartWatch(): BackendRestartWatch {
       void runGatewayRestart().catch(() => undefined)
     },
     dismiss: () => {
-      const next = dismissBackendRestartPrompt(stateRef.current)
-      stateRef.current = next
-      setState(next)
+      $backendRestartWatch.set(dismissBackendRestartPrompt($backendRestartWatch.get()))
     }
   }
 }

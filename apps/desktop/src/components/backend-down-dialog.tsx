@@ -32,14 +32,14 @@ export function BackendDownDialog({ open, restarting, attempts, onRestart, onDis
 
   return (
     <Dialog
-      open={open}
       onOpenChange={next => {
         if (!next && !restarting) {
           onDismiss()
         }
       }}
+      open={open}
     >
-      <DialogContent data-slot="backend-down-dialog" className="max-w-md">
+      <DialogContent className="max-w-md" data-slot="backend-down-dialog">
         <DialogHeader>
           <DialogTitle>{copy.title}</DialogTitle>
           <DialogDescription>{copy.body}</DialogDescription>
@@ -52,7 +52,7 @@ export function BackendDownDialog({ open, restarting, attempts, onRestart, onDis
         ) : null}
 
         <DialogFooter>
-          <Button variant="ghost" disabled={restarting} onClick={onDismiss}>
+          <Button disabled={restarting} onClick={onDismiss} variant="ghost">
             {copy.dismiss}
           </Button>
           <Button disabled={restarting} onClick={onRestart}>

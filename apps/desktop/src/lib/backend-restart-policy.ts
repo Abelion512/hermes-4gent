@@ -62,6 +62,8 @@ export interface BackendRestartInput {
   restarting: boolean
   /** A turn is running on this gateway. */
   turnRunning: boolean
+  /** How many automatic restarts one outage may spend. Defaults to AUTO_RESTART_ATTEMPT_LIMIT. */
+  attemptLimit?: number
 }
 
 export function backendRestartAction(input: BackendRestartInput): BackendRestartAction {
@@ -77,7 +79,7 @@ export function backendRestartAction(input: BackendRestartInput): BackendRestart
     return 'ask'
   }
 
-  if (input.attempts >= AUTO_RESTART_ATTEMPT_LIMIT) {
+  if (input.attempts >= (input.attemptLimit ?? AUTO_RESTART_ATTEMPT_LIMIT)) {
     return 'ask'
   }
 

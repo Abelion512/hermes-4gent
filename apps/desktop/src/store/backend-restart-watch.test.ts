@@ -3,10 +3,10 @@ import { describe, expect, it } from 'vitest'
 import { BACKEND_DOWN_SETTLE_MS } from '@/lib/backend-restart-policy'
 
 import {
+  type BackendRestartWatchState,
   dismissBackendRestartPrompt,
   initialBackendRestartWatch,
-  stepBackendRestartWatch,
-  type BackendRestartWatchState
+  stepBackendRestartWatch
 } from './backend-restart-watch'
 
 const T0 = 1_000_000

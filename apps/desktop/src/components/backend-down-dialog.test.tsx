@@ -14,7 +14,7 @@ function renderDialog(props: Partial<Parameters<typeof BackendDownDialog>[0]> = 
 
   render(
     <I18nProvider configClient={null} initialLocale="en">
-      <BackendDownDialog open restarting={false} attempts={0} onRestart={onRestart} onDismiss={onDismiss} {...props} />
+      <BackendDownDialog attempts={0} onDismiss={onDismiss} onRestart={onRestart} open restarting={false} {...props} />
     </I18nProvider>
   )
 
