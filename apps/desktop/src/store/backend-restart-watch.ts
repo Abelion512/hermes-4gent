@@ -111,8 +111,4 @@ export function dismissBackendRestartPrompt(state: BackendRestartWatchState): Ba
 /** The whole watch state, so the hook reads it as an atom instead of mirroring it into a ref. */
 export const $backendRestartWatch = atom<BackendRestartWatchState>(initialBackendRestartWatch)
 
-export const $backendRestartPromptOpen = atom(false)
-/** Automatic attempts spent on the current outage, for the popup's own copy. */
-export const $backendRestartAttempts = atom(0)
-
 export { BACKEND_DOWN_SETTLE_MS }
