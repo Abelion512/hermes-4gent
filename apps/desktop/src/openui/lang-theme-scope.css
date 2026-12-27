@@ -14,8 +14,13 @@
  * They are set here, scoped to our own subtree, so an info badge follows the
  * same monochrome rule as every other badge.
  */
-[data-openui-scope] [class*='openui-intelligent-theme'],
-[data-openui-scope] [class*='openui-theme-portal'] {
+/* The library's theme wrapper is not a descendant of our `[data-openui-scope]`
+   div (it renders inside the Renderer, which sits beside it), so requiring that
+   ancestor left every declaration below unapplied: the badge kept the package's
+   blue and the card kept the canvas fill. The wrapper class itself is the one
+   reliable hook — it only exists where the library draws. */
+[class*='openui-intelligent-theme'],
+[class*='openui-theme-portal'] {
   /* Badge ink and fill: not theme tokens, hard-coded blue fallbacks. */
   --openui-intelligent-info: light-dark(oklch(0.269 0 0 / 1), oklch(0.985 0 89.876 / 1));
   --openui-intelligent-info-soft: light-dark(oklch(0.97 0 89.876 / 1), oklch(1 0 89.876 / 0.08));
