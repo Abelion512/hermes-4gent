@@ -1,0 +1,151 @@
+// @vitest-environment jsdom
+/**
+ * Failure is a state, not a blank card.
+ *
+ * These tests hold the three things the error surface promises: the notice says
+ * what failed in words a reader can use, the answer's own words stay on screen
+ * under it, and the retry button really tries again instead of re-drawing the
+ * same failure. The OpenUI packages are stubbed, so the tests run without them
+ * installed and can count how often the program was drawn.
+ */
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { failureDetail, OpenUiLangSurface, resetLangParts } from './lang-surface'
+
+const stub = vi.hoisted(() => ({
+  /** What the stubbed renderer reports through `onError`, or null to draw. */
+  error: null as null | string,
+  /** The chunk that will not load: the renderer's theme wrapper. */
+  failComponentsLoad: false,
+  /** How many times the renderer was asked to draw. */
+  renders: 0
+}))
+
+vi.mock('@openuidev/react-lang', async () => {
+  const React = await import('react')
+
+  return {
+    Renderer: (props: { onError?: (errors: { message: string }[]) => void; response: string }) => {
+      stub.renders += 1
+
+      React.useEffect(() => {
+        if (stub.error) {
+          props.onError?.([{ message: stub.error }])
+        }
+      }, [props])
+
+      return React.createElement('div', { 'data-stub': 'drawn' }, props.response)
+    }
+  }
+})
+
+vi.mock('@openuidev/react-components', async () => {
+  if (stub.failComponentsLoad) {
+    throw new Error('Failed to fetch dynamically imported module')
+  }
+
+  const React = await import('react')
+
+  return {
+    ThemeProvider: (props: { children?: unknown }) => React.createElement(React.Fragment, null, props.children as never)
+  }
+})
+
+vi.mock('./lang-library', () => ({ langLibrary: {}, runLibraryAction: () => false }))
+vi.mock('./lang-theme', () => ({ langDarkTheme: {}, langLightTheme: {} }))
+
+const PROGRAM = 'root = Card(title: "Halo")'
+
+function draw(props: { streaming?: boolean } = {}) {
+  return render(<OpenUiLangSurface fallback={<p>kata asli</p>} lang={PROGRAM} {...props} />)
+}
+
+beforeEach(() => {
+  resetLangParts()
+  stub.error = null
+  stub.failComponentsLoad = false
+  stub.renders = 0
+})
+
+afterEach(() => {
+  cleanup()
+})
+
+describe('OpenUiLangSurface failure', () => {
+  it('draws the program and says nothing when nothing failed', async () => {
+    draw()
+
+    expect(await screen.findByText(PROGRAM)).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(document.querySelector('[data-openui-lang="ready"]')).toBeTruthy()
+  })
+
+  it('says what the library rejected, keeps the source words, and offers one retry', async () => {
+    stub.error = 'Unknown component Chart'
+
+    draw()
+
+    const alert = await screen.findByRole('alert')
+
+    expect(alert.textContent).toContain('Tampilan ini gagal digambar.')
+    expect(alert.textContent).toContain('Unknown component Chart')
+    expect(alert.getAttribute('data-openui-lang-failure')).toBe('program')
+    expect(screen.getByText('kata asli')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Coba lagi' })).toBeTruthy()
+    expect(document.querySelector('[data-openui-lang="rejected"]')).toBeTruthy()
+  })
+
+  it('parses the program again when the reader retries, and clears the notice', async () => {
+    stub.error = 'Unknown component Chart'
+
+    draw()
+    await screen.findByRole('alert')
+
+    const drawnBefore = stub.renders
+
+    stub.error = null
+    fireEvent.click(screen.getByRole('button', { name: 'Coba lagi' }))
+
+    expect(await screen.findByText(PROGRAM)).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(stub.renders).toBeGreaterThan(drawnBefore)
+  })
+
+  it('never flashes the notice over a program that is still arriving', async () => {
+    stub.error = 'Incomplete program'
+
+    draw({ streaming: true })
+
+    expect(await screen.findByText(PROGRAM)).toBeTruthy()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('offers a retry when the renderer itself cannot load', async () => {
+    stub.failComponentsLoad = true
+    vi.resetModules()
+
+    draw()
+
+    const alert = await screen.findByRole('alert')
+
+    expect(alert.textContent).toContain('Tampilan ini tidak bisa dimuat.')
+    expect(alert.getAttribute('data-openui-lang-failure')).toBe('load')
+    expect(screen.getByText('kata asli')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Coba lagi' })).toBeTruthy()
+  })
+})
+
+describe('failureDetail', () => {
+  it('keeps one readable line and counts the rest', () => {
+    expect(failureDetail([{ message: ' a\n b ' }, { message: 'c' }])).toBe('a b (+1 lagi)')
+  })
+
+  it('clips a message that would not fit a transcript row', () => {
+    expect(failureDetail([{ message: 'x'.repeat(200) }])).toHaveLength(160)
+  })
+
+  it('says nothing when the library gave no words', () => {
+    expect(failureDetail([])).toBe('')
+  })
+})
