@@ -32,6 +32,7 @@ import { PreviewAttachment } from '@/components/chat/preview-attachment'
 import { chunkByLines, SyntaxHighlighter } from '@/components/chat/shiki-highlighter'
 import { ZoomableImage } from '@/components/chat/zoomable-image'
 import { ErrorBoundary } from '@/components/error-boundary'
+import { GlyphSpinner } from '@/components/ui/glyph-spinner'
 import { useContributions } from '@/contrib'
 import { useMediaImage } from '@/hooks/use-media-image'
 import { detectArtifact } from '@/lib/artifact-detect'
@@ -872,6 +873,22 @@ function MarkdownTextSurface({
   }
 
   if (uiMode === 'visual' && looksLikeProgram(text)) {
+    // A program still arriving is not drawn. It is rebuilt from the whole message
+    // on every token, so drawing it mid-stream parses half a program again and
+    // again and paints a card that grows statement by statement. Same rule as a
+    // fenced program inside a prose answer: the card appears once the turn
+    // settles.
+    if (isStreaming) {
+      // A quiet "still coming" mark, not the source: the program is unreadable
+      // as text and it changes on every token. The card replaces this the moment
+      // the turn settles.
+      return (
+        <div className="flex items-center py-1" data-openui-waiting="">
+          <GlyphSpinner className="text-[0.75rem] text-(--ui-text-quaternary)" />
+        </div>
+      )
+    }
+
     // No card, no panel, no frame of ours: the answer is the interface the
     // model wrote, and the only boxes on screen are the primitives it chose.
     return (
