@@ -21,6 +21,6 @@
   --openui-intelligent-info-soft: light-dark(oklch(0.97 0 89.876 / 1), oklch(1 0 89.876 / 0.08));
   /* Card corners and the rhythm between a card's own children: the layer's own
      knobs (14px and 12px by default), not `radius3xl`/`spaceM` from the theme. */
-  --openui-intelligent-radius-xl: 12px;
-  --openui-intelligent-space-group: 10px;
+  --openui-intelligent-radius-xl: 14px;
+  --openui-intelligent-space-group: 12px;
 }
