@@ -40,6 +40,10 @@ minimumReleaseAgeExclude:
   - cross-spawn@7.1.2  # GHSA-ghv9-86vm-4v8m (critical) + GHSA-m6qr-m48x-3xhh fixed in 7.1.0, GHSA-w3gc-668g-rf8f in 7.1.1; 7.1.2 fixes 7.1.0's Windows batch-file regression
   - tar@7.5.24  # GHSA-ph3c-p786-j4rp (high, non-finite PAX size); the other tar advisories need 8.x
   - '@nous-research/ui@0.19.2'  # 0.19.1 without the licensed font files (Collapse, Rules, Mondwest, Neuebit); same code
+  - '@openuidev/intelligent-ui-library@0.0.7'  # OpenUI renderer stack; published 2026-12-22, inside the 14-day window
+  - '@openuidev/lang-core@1.4.2'  # same OpenUI stack; published 2026-12-23, inside the 14-day window
+  - '@openuidev/react-components@0.0.9'  # same OpenUI stack; published 2026-12-22, inside the 14-day window
+  - '@openuidev/react-lang@1.4.2'  # same OpenUI stack; published 2026-12-23, inside the 14-day window
 
 overrides:
   '@electron/osx-sign>isbinaryfile': 5.0.7
