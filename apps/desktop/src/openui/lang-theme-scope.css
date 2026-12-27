@@ -39,3 +39,22 @@
   );
   --_openui-intelligent-card-border: transparent;
 }
+
+/*
+ * The Card is the one library element painted from a class of its own.
+ *
+ * The two variables above are declared by the library's theme layer on the same
+ * wrapper we target, and its stylesheet loads after ours, so an equal-specificity
+ * declaration loses and the card keeps the package's canvas fill and 8% hairline.
+ * The reference app draws a 4% ink fill with a transparent border, so one rule is
+ * aimed at the card's class — and at nothing else: `tokens.canvas` and
+ * `tokens.border` stay untouched for every other component.
+ * openui-card-scope.test.ts holds this to one named exception.
+ */
+[class*='openui-intelligent-theme'] .openui-intelligent-card {
+  background: light-dark(
+    color-mix(in srgb, oklch(0.097 0 0) 4%, transparent),
+    color-mix(in srgb, oklch(0.985 0 0) 6%, transparent)
+  );
+  border-color: transparent;
+}
