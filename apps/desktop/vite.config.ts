@@ -138,6 +138,22 @@ const emojibaseAssets = () => ({
   }
 })
 
+// MapLibre constructs this worker URL at runtime from its own import.meta.url. Since the
+// worker name is assembled dynamically, the bundler cannot discover it as a module dependency.
+// Keep the matching worker beside renderer chunks, where that relative URL resolves.
+const maplibreWorkerPath = requireFromApp.resolve('maplibre-gl/dist/maplibre-gl-worker.mjs')
+
+const maplibreWorkerAsset = () => ({
+  name: 'hermes:maplibre-worker-asset',
+  generateBundle(this: { emitFile: (asset: { type: 'asset'; fileName: string; source: Uint8Array }) => void }) {
+    this.emitFile({
+      type: 'asset',
+      fileName: 'assets/maplibre-gl-worker.mjs',
+      source: fs.readFileSync(maplibreWorkerPath)
+    })
+  }
+})
+
 export default defineConfig(({ command }) => ({
   base: './',
   // The moment this bundle was built, as a constant: the update check compares
@@ -150,6 +166,7 @@ export default defineConfig(({ command }) => ({
     cachedCompilerPass(command),
     tailwindcss(),
     emojibaseAssets(),
+    maplibreWorkerAsset(),
     rewriteNotProseSelector()
   ],
   css: {
