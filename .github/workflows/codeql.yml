@@ -1,10 +1,10 @@
 name: CodeQL
 
-# Weekly CodeQL scan of main (and on manual dispatch). Findings land in the
-# Security tab (Code scanning > CodeQL), one category per language.
+# CodeQL scan of main: every push to main and the weekly schedule, plus manual dispatch.
+# Findings land in the Security tab (Code scanning > CodeQL), one category per language.
 # Tests are excluded: everything under tests/ and tests-js/ (not shipped code).
 #
-# After a scheduled or dispatched scan, the `drift` job compares each category's alert
+# After a scheduled, dispatched or push scan, the `drift` job compares each category's alert
 # counts with the scan before it and flags large moves (scripts/ci/codeql_alert_drift.py).
 #
 # codeql-canaries.yml calls this file with `canaries: true`. That run also scans the
@@ -12,6 +12,8 @@ name: CodeQL
 # main, and uploads nothing. How the pieces fit: .github/codeql/README.md.
 
 on:
+  push:
+    branches: ["main"]
   schedule:
     # Mondays, 07:45 UTC.
     - cron: '45 7 * * 1'
@@ -35,7 +37,7 @@ on:
 permissions: {}
 
 jobs:
-  # Relevance gate: a pull request scans only the languages whose code it changed.
+  # Relevance gate: a scan reads only the languages whose diff touched them.
   changes:
     name: Detect affected areas
     permissions:
@@ -97,7 +99,7 @@ jobs:
       security-events: write
 
     # Which languages this run scans comes from `plan`, which reads
-    # .github/codeql/matrix.json and drops every language the pull request did not touch.
+    # .github/codeql/matrix.json and drops every language the diff did not touch.
     # The entries live in that file because a job's matrix cannot be filtered inline: the
     # list has to arrive as one expression. Scheduled, dispatched and release runs fail
     # open, so they scan every language, as before.
@@ -119,10 +121,10 @@ jobs:
           rustup target add "$RUST_TARGET"
           echo "CODEQL_EXTRACTOR_RUST_OPTION_CARGO_TARGET=$RUST_TARGET" >> "$GITHUB_ENV"
 
-      # On a pull request the action reports many queries only on changed lines
-      # (diff-informed analysis). The canaries are rarely among them, so a canary run
-      # needs the whole tree analysed.
-      - name: Analyse the whole tree, not only the pull request's changes
+      # With a diff (a push or a pull request) the action reports many queries only on
+      # changed lines (diff-informed analysis). The canaries are rarely among them, so a
+      # canary run needs the whole tree analysed.
+      - name: Analyse the whole tree, not only the diff's changes
         if: inputs.canaries
         run: echo "CODEQL_ACTION_DIFF_INFORMED_QUERIES=false" >> "$GITHUB_ENV"
 
@@ -224,8 +226,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/codeql_alert_drift.py --ref "$GITHUB_REF" --fail-on-drift
 
-  # A scheduled run has no pull request to turn red, so a failure opens an issue (or adds to
-  # one opened in the last day).
+  # A run that is not a pull request has nothing to turn red, so a failure opens an issue
+  # (or adds to one opened in the last day).
   # A manual run does the same when dispatched with `notify`, which is how to test this job.
   notify:
     name: Report a failed run
