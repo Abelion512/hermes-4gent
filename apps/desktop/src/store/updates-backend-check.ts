@@ -1,4 +1,5 @@
 import type { DesktopUpdateStatus } from '@/global'
+import { compareVersions, isReleaseNewer, parseVersion } from '@/lib/version-compare'
 import type { BackendUpdateCheckResponse } from '@/types/hermes'
 
 export function mapBackendCheck(res: BackendUpdateCheckResponse): DesktopUpdateStatus {
@@ -19,7 +20,25 @@ export function mapBackendCheck(res: BackendUpdateCheckResponse): DesktopUpdateS
   // that actually ran may claim there is nothing to update. Backends that
   // cannot self-update also answer `behind: null`, but `can_apply: false`
   // renders the unsupported copy first — those must not become failures.
-  const checkFailed = res.can_apply && res.behind === null
+  // A version the backend could not read ("unknown", or nothing at all) is no
+  // basis for "an update is available": there is nothing to compare it with.
+  // Claiming an update there is the mirror of the failure the earlier fix
+  // closed - an unreadable machine must never be called up to date, and it must
+  // never be called behind either. The check is reported as failed instead, so
+  // the overlay offers a retry rather than an install it cannot justify.
+  // Three branches decide whether an update may be claimed:
+  //  1. the version is readable - the backend's own comparison stands, but only
+  //     when it names a newer release (`update_available`);
+  //  2. the version is unreadable but the release date is strictly newer than
+  //     the build's own date - a real second signal, not a string compare;
+  //  3. neither can be compared - nothing is claimed, and the check is reported
+  //     as failed so the overlay offers a retry instead of an install.
+  const version = (res.current_version ?? '').trim()
+  const versionKnown = parseVersion(version).valid
+  const versionNewer = versionKnown && res.update_available && !res.rollback_to
+  const dateNewer = !versionKnown && isReleaseNewer(res.release_date, res.build_date)
+  const updateAvailable = Boolean(versionNewer || dateNewer)
+  const checkFailed = res.can_apply && (res.behind === null || (!versionKnown && !dateNewer))
 
   const sourceVersion = res.rollback_to || res.source_version || undefined
 
@@ -27,18 +46,19 @@ export function mapBackendCheck(res: BackendUpdateCheckResponse): DesktopUpdateS
     supported: res.can_apply,
     error: checkFailed ? 'check-failed' : undefined,
     message: res.message ?? undefined,
-    updateAvailable: res.update_available,
+    updateAvailable,
     rollback: Boolean(res.rollback_to),
     held: res.held ?? undefined,
     sourceVersion,
     aheadOfRelease: typeof res.ahead_of_release === 'boolean' ? res.ahead_of_release : undefined,
-    behind: behind === null || behind < 0 ? null : behind,
+    behind: !updateAvailable || behind === null || behind < 0 ? null : behind,
     currentVersion: res.current_version,
     channel: res.channel?.trim() || undefined,
     channelSelectable: res.channel_selectable === true ? true : undefined,
     branch: res.branch?.trim() || undefined,
-    latestTag: res.update_available && res.source_version && !res.rollback_to ? `v${res.source_version}` : undefined,
-    targetSha: res.update_available ? `backend:${res.current_version}` : undefined,
+    latestTag:
+      versionNewer && res.source_version ? `v${res.source_version}` : undefined,
+    targetSha: updateAvailable ? `backend:${version}` : undefined,
     commits: res.commits,
     fetchedAt: Date.now()
   }

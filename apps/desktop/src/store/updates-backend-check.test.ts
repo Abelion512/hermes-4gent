@@ -160,4 +160,115 @@ describe('mapBackendCheck', () => {
     expect(status.error).toBeUndefined()
     expect(status.message).toBe('pip install -U hermes-agent')
   })
+
+  it('never claims an update when the backend version is unreadable', () => {
+    // /api/status reports version "unknown" on a machine whose build carries no
+    // version tag. update_available can still come back true from a stale
+    // comparison; with nothing to compare against, that is not an update.
+    const status = mapBackendCheck(
+      response({ behind: 1, current_version: 'unknown', update_available: true })
+    )
+
+    expect(status.updateAvailable).toBe(false)
+    expect(status.behind).toBeNull()
+    expect(status.error).toBe('check-failed')
+    expect(status.targetSha).toBeUndefined()
+    expect(status.latestTag).toBeUndefined()
+  })
+
+  it('reports an update when a real version is behind a newer one', () => {
+    const status = mapBackendCheck(
+      response({ behind: 3, current_version: '1.0.2', source_version: '1.0.3', update_available: true })
+    )
+
+    expect(status.updateAvailable).toBe(true)
+    expect(status.behind).toBe(3)
+    expect(status.error).toBeUndefined()
+    expect(status.latestTag).toBe('v1.0.3')
+  })
+
+  it('reports no update when a real version matches the latest', () => {
+    const status = mapBackendCheck(
+      response({ behind: 0, current_version: '1.0.3', source_version: '1.0.3', update_available: false })
+    )
+
+    expect(status.updateAvailable).toBe(false)
+    expect(status.behind).toBe(0)
+    expect(status.error).toBeUndefined()
+  })
+
+  it('claims an update from the release date when the version cannot be read', () => {
+    const status = mapBackendCheck(
+      response({
+        behind: 1,
+        build_date: '2026-09-24',
+        current_version: 'unknown',
+        release_date: '2026-10-01',
+        update_available: false
+      })
+    )
+
+    expect(status.updateAvailable).toBe(true)
+    expect(status.error).toBeUndefined()
+  })
+
+  it('claims nothing when the release date is the build date', () => {
+    const status = mapBackendCheck(
+      response({
+        behind: 1,
+        build_date: '2026-09-24',
+        current_version: 'unknown',
+        release_date: '2026.9.24',
+        update_available: true
+      })
+    )
+
+    expect(status.updateAvailable).toBe(false)
+    expect(status.behind).toBeNull()
+    expect(status.error).toBe('check-failed')
+  })
+
+  it('claims nothing when neither a version nor a date can be compared', () => {
+    const status = mapBackendCheck(
+      response({ behind: 1, current_version: 'git.cb8693f.dirty', update_available: true })
+    )
+
+    expect(status.updateAvailable).toBe(false)
+    expect(status.error).toBe('check-failed')
+  })
+
+  it('never offers an update that would move the build back', () => {
+    const status = mapBackendCheck(
+      response({ behind: 1, current_version: '1.0.3', rollback_to: '1.0.1', source_version: '1.0.1', update_available: true })
+    )
+
+    expect(status.updateAvailable).toBe(false)
+    expect(status.rollback).toBe(true)
+  })
+
+  it('stays silent when the check itself failed', () => {
+    const status = mapBackendCheck(response({ behind: null, current_version: 'unknown', message: 'timeout' }))
+
+    expect(status.updateAvailable).toBe(false)
+    expect(status.error).toBe('check-failed')
+  })
+
+  it('compares the backend release date against the webapp build stamp', () => {
+    // The 9160 shape: the backend cannot name its version, but it does name the
+    // release it belongs to. The webapp knows when it was built.
+    const build = '2026-12-27T01:54:00.000Z'
+    const older = mapBackendCheck(
+      response({ build_date: build, current_version: 'unknown', release_date: '2026.9.24', update_available: false })
+    )
+    const newer = mapBackendCheck(
+      response({ build_date: build, current_version: 'unknown', release_date: '2027-01-05', update_available: false })
+    )
+    const same = mapBackendCheck(
+      response({ build_date: build, current_version: 'unknown', release_date: '2026-12-27', update_available: false })
+    )
+
+    expect(older.updateAvailable).toBe(false)
+    expect(newer.updateAvailable).toBe(true)
+    expect(same.updateAvailable).toBe(false)
+  })
 })
