@@ -1,45 +1,49 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 
-import { releaseDateWithin } from './status-release-date'
+import { cachedReleaseDate, forgetReleaseDate, rememberReleaseDate } from './status-release-date'
 
 /**
- * The update check must finish even when the status source never answers: a
- * hanging read becomes "unknown" at the deadline, never a stalled lane.
+ * Nothing waits for the status source: a read is started, and its answer is kept
+ * for the next check. A read that never settles must not stall anything either.
  */
 
-describe('releaseDateWithin', () => {
-  it('answers the release date when the read resolves', async () => {
-    await expect(releaseDateWithin(1500, () => Promise.resolve({ release_date: '2026.9.24' }))).resolves.toBe(
-      '2026.9.24'
-    )
+const flush = async () => {
+  await Promise.resolve()
+  await Promise.resolve()
+}
+
+describe('status release date', () => {
+  beforeEach(() => {
+    forgetReleaseDate()
   })
 
-  it('answers null when the read resolves without a date', async () => {
-    await expect(releaseDateWithin(1500, () => Promise.resolve(null))).resolves.toBeNull()
-    await expect(releaseDateWithin(1500, () => Promise.resolve({}))).resolves.toBeNull()
+  it('starts unknown', () => {
+    expect(cachedReleaseDate()).toBeNull()
   })
 
-  it('answers null when the read rejects', async () => {
-    await expect(releaseDateWithin(1500, () => Promise.reject(new Error('offline')))).resolves.toBeNull()
+  it('keeps the date a read delivers, for the next check', async () => {
+    rememberReleaseDate(() => Promise.resolve({ release_date: '2026.9.24' }))
+
+    await flush()
+
+    expect(cachedReleaseDate()).toBe('2026.9.24')
   })
 
-  it('gives up at the deadline when the read never settles', async () => {
-    vi.useFakeTimers()
+  it('keeps the last known date when a read fails', async () => {
+    rememberReleaseDate(() => Promise.resolve({ release_date: '2026.9.24' }))
+    await flush()
 
-    const pending = releaseDateWithin(1500, () => new Promise(() => undefined))
+    rememberReleaseDate(() => Promise.reject(new Error('offline')))
+    await flush()
 
-    await vi.advanceTimersByTimeAsync(1499)
-    let settled = false
-    void pending.then(() => {
-      settled = true
-    })
-    await Promise.resolve()
+    expect(cachedReleaseDate()).toBe('2026.9.24')
+  })
 
-    expect(settled).toBe(false)
+  it('returns at once when the read never settles', async () => {
+    rememberReleaseDate(() => new Promise(() => undefined))
 
-    await vi.advanceTimersByTimeAsync(1)
+    await flush()
 
-    await expect(pending).resolves.toBeNull()
-    vi.useRealTimers()
+    expect(cachedReleaseDate()).toBeNull()
   })
 })
