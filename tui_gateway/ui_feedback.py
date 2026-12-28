@@ -204,6 +204,8 @@ def ui_feedback_body(text: Any, sid: str, params: Any, session: Any, *,
             return {"action": action, "text": "state.db tidak tersedia"}
         try:
             if action in ("ok", "bad"):
+                if target is None:  # resolved above; narrowed here for the type checker
+                    return {"action": action, "text": NO_ANSWER_TEXT}
                 _record(holder, sid, target, action, tag, model)
                 body = {"action": action, "tag": tag, "text": _confirm(action, tag)}
             elif action == "undo":
