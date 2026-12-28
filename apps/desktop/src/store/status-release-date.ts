@@ -1,36 +1,36 @@
 /**
- * The backend's release date, read without ever holding the update lane.
+ * The backend's release date, remembered without ever waiting for it.
  *
- * The update check must finish even when the status source hangs (a stalled
- * socket, a test double that never settles, a backend mid-restart). A read that
- * runs past the deadline is simply unknown: the check then reports "cannot be
- * compared" instead of waiting - a check that never returns is worse than one
- * that admits it could not tell.
+ * The update check must never be held by the status source (a stalled socket, a
+ * test double that never settles, a backend mid-restart). So nothing here is
+ * awaited and nothing is timed: a read is started, and its answer is kept for
+ * the next check. Until one arrives the date is simply unknown, which the check
+ * reads as "cannot be compared" rather than as a reason to claim an update.
  */
 export type StatusLike = { release_date?: null | string }
 
-export function releaseDateWithin(
-  ms: number,
-  read: () => Promise<null | StatusLike | undefined>
-): Promise<null | string> {
-  return new Promise(resolve => {
-    let settled = false
+let cached: null | string = null
 
-    const finish = (value: null | string) => {
-      if (settled) {
-        return
+/** The last release date a status read actually delivered, or null. */
+export function cachedReleaseDate(): null | string {
+  return cached
+}
+
+/** Start a read; keep whatever it delivers, ignore whatever it does not. */
+export function rememberReleaseDate(read: () => Promise<null | StatusLike | undefined>): void {
+  void read().then(
+    status => {
+      const date = status?.release_date ?? null
+
+      if (date) {
+        cached = date
       }
+    },
+    () => undefined
+  )
+}
 
-      settled = true
-      clearTimeout(timer)
-      resolve(value)
-    }
-
-    const timer = setTimeout(() => finish(null), ms)
-
-    void read().then(
-      status => finish(status?.release_date ?? null),
-      () => finish(null)
-    )
-  })
+/** Test seam: forget what was remembered. */
+export function forgetReleaseDate(): void {
+  cached = null
 }

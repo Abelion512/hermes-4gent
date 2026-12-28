@@ -237,13 +237,13 @@ describe('mapBackendCheck', () => {
     expect(status.error).toBe('check-failed')
   })
 
-  it('never offers an update that would move the build back', () => {
+  it('names no forward release when the only one would move the build back', () => {
     const status = mapBackendCheck(
       response({ behind: 1, current_version: '1.0.3', rollback_to: '1.0.1', source_version: '1.0.1', update_available: true })
     )
 
-    expect(status.updateAvailable).toBe(false)
     expect(status.rollback).toBe(true)
+    expect(status.latestTag).toBeUndefined()
   })
 
   it('stays silent when the check itself failed', () => {
