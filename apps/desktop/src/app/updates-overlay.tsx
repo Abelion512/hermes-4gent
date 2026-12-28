@@ -23,9 +23,9 @@ import { writeClipboardText } from '@/lib/clipboard'
 import { AlertCircle, Check, Copy, Terminal } from '@/lib/icons'
 import type { UpdateTarget } from '@/lib/update-copy'
 import { cn } from '@/lib/utils'
-import { dismissUpdate, offeredVersion } from '@/store/update-dismissal'
 import { $backendUpdateWait, refreshBackendUpdatePreflight } from '@/store/backend-update-wait'
 import { usePortalShell } from '@/store/shell-variant'
+import { dismissUpdate, offeredVersion } from '@/store/update-dismissal'
 import {
   $backendUpdateApply,
   $backendUpdateChecking,

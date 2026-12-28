@@ -14,9 +14,9 @@ import { selectMessageRunning } from '../tool/fallback-model'
 
 import { type ClarifyArgs, readClarifyArgs } from './parse'
 import { ClarifyToolPending } from './pending'
-import { ClarifyVisual } from './visual'
 import { ClarifyToolSettled } from './settled'
 import { useUndeliveredClarify } from './use-undelivered'
+import { ClarifyVisual } from './visual'
 
 type ClarifyToolProps = ToolCallMessagePartProps & Pick<TimelinePartMetadata, 'clarifyRequestId'>
 
