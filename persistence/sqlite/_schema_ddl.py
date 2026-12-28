@@ -472,6 +472,38 @@ CREATE TABLE IF NOT EXISTS gateway_heartbeats (
     host TEXT NOT NULL DEFAULT ''
 );
 
+-- `/ui` feedback for the Intelligent UI transcript surface (ADR-0003). One row per
+-- judgement a reader sends with `/ui ok` / `/ui bad <tag>`; the command is consumed in
+-- prompt.submit and never becomes a message. `message_id` is the message the command
+-- replied to, NULL when it judged the session's last answer (then `answer_index` says which).
+CREATE TABLE IF NOT EXISTS ui_feedback (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    session_id TEXT NOT NULL,
+    message_id TEXT,
+    answer_index INTEGER,
+    verdict TEXT NOT NULL,
+    tag TEXT,
+    model TEXT,
+    note TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_ui_feedback_session_ts ON ui_feedback (session_id, ts DESC);
+
+-- Per-answer rendering metrics, written by the pipeline when an answer finishes (not by a
+-- command), one row per answer, upsert on (session_id, message_id).
+CREATE TABLE IF NOT EXISTS ui_answer_metrics (
+    session_id TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    model TEXT,
+    thinking_ms INTEGER,
+    first_card_ms INTEGER,
+    card_count INTEGER,
+    overflow_events INTEGER,
+    ts REAL NOT NULL,
+    PRIMARY KEY (session_id, message_id)
+);
+
 CREATE TABLE IF NOT EXISTS compression_locks (
     session_id TEXT PRIMARY KEY,
     holder TEXT NOT NULL,
