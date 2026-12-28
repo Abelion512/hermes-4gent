@@ -36,6 +36,12 @@ export type OpenUiChatSurfaceProps = {
   sessionId: null | string
   /** The source prose, drawn when the library cannot draw this card. */
   fallback: ReactNode
+  /**
+   * A host that wants the card's actions for itself. Returning true means the
+   * event is handled and the composer is left alone - the clarify card answers
+   * its tool call that way, instead of sending the answer as a new turn.
+   */
+  onAction?: (event: { humanFriendlyMessage?: string; params?: Record<string, unknown>; type: string }) => boolean
 }
 
 /** The words an action carries back to the assistant. */
@@ -45,7 +51,7 @@ function messageOf(event: { humanFriendlyMessage?: string; params?: Record<strin
   return typeof message === 'string' && message.trim() ? message : (event.humanFriendlyMessage ?? '')
 }
 
-export function OpenUiChatSurface({ fallback, kind, lang, sessionId }: OpenUiChatSurfaceProps): ReactNode {
+export function OpenUiChatSurface({ fallback, kind, lang, onAction, sessionId }: OpenUiChatSurfaceProps): ReactNode {
   const [parts, setParts] = useState<Parts | null>(null)
   const [failed, setFailed] = useState(false)
   const [errors, setErrors] = useState<string[]>([])
@@ -101,7 +107,11 @@ export function OpenUiChatSurface({ fallback, kind, lang, sessionId }: OpenUiCha
   // action runner (the copy action, and whatever the package ships next), which
   // `loadGalleryParts` already wraps: this module never imports the packages
   // itself, so a flag-off app never loads them.
-  const onAction = (event: { humanFriendlyMessage?: string; params?: Record<string, unknown>; type: string }) => {
+  const handleAction = (event: { humanFriendlyMessage?: string; params?: Record<string, unknown>; type: string }) => {
+    if (onAction?.(event)) {
+      return
+    }
+
     if (event.type !== 'continue_conversation') {
       parts.onAction(event as never)
 
@@ -131,7 +141,7 @@ export function OpenUiChatSurface({ fallback, kind, lang, sessionId }: OpenUiCha
       createElement(parts.Renderer as unknown as ComponentType<Record<string, unknown>>, {
         key: `${kind}:${dropped.length}`,
         library: parts.library,
-        onAction,
+        onAction: handleAction,
         onError: (reported: Array<{ message?: string }>) => {
           const messages = reported.map(entry => entry.message ?? String(entry))
 
