@@ -30,7 +30,9 @@ export function mapBackendCheck(res: BackendUpdateCheckResponse): DesktopUpdateS
   const versionKnown = parseVersion(version).valid
   const dateNewer = !versionKnown && isReleaseNewer(res.release_date, res.build_date)
   const noSignal = !versionKnown && !dateNewer
-  const checkFailed = noSignal
+  // A check that could not run (`behind: null` from a git backend) and a machine
+  // with nothing to compare are both failures to report, never "up to date".
+  const checkFailed = res.can_apply && (res.behind === null || noSignal)
 
   const sourceVersion = res.rollback_to || res.source_version || undefined
 
