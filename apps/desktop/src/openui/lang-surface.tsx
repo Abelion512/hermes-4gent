@@ -11,14 +11,19 @@
  * Interaction stays local: a slider or a checkbox changes the program's own
  * state, no model call. The three things that leave the program are the two
  * built-in steps (`@ToAssistant` starts a new turn, `@OpenUrl` opens a link)
- * and this app's `CopyToClipboard`. A program that cannot be drawn falls back
- * to its source, so the reader gets words rather than an empty card.
+ * and this app's `CopyToClipboard`. A program that cannot be drawn falls back to
+ * `LangProgramNotice`: the reader gets a sentence saying so, never the model's
+ * source. The source is OpenUI Lang, not an answer anyone can read.
  */
 import './lang-theme-scope.css'
 
 import { createElement, type ReactNode, useEffect, useState } from 'react'
 
-import { unescapeLangStrings } from './lang-escapes'
+import { looksLikeProgram, programAttempt, programText, renderableProgram } from './lang-program'
+
+// Read in `markdown-text.tsx` to decide how a message is drawn; re-exported here
+// so the transcript keeps importing them from the surface that draws them.
+export { looksLikeProgram, programAttempt, programText }
 
 type Parts = {
   Renderer: any
@@ -89,36 +94,27 @@ export type OpenUiLangSurfaceProps = {
   onErrors?: (errors: { message: string }[]) => void
 }
 
-/** Strip a fence the model wrapped the program in, if it wrapped one. */
-export function programText(text: string): string {
-  const fenced = /```(?:openui|openui-lang|oui)?\s*\n([\s\S]*?)```/i.exec(text)
-
-  return (fenced?.[1] ?? text).trim()
-}
-
-/** Whether a message is a program rather than prose.
+/**
+ * What the reader gets when a program cannot be drawn: one sentence, no source.
  *
- * A fenced program counts only when nothing but the fence is in the message.
- * An unfenced program counts when every line is an assignment (`root = ...`,
- * `$x = 1`, `title = Title(...)`), which is what the model writes.
+ * The model's OpenUI Lang is a program, not prose: shown as text it reads as
+ * noise. Saying plainly that the answer could not be drawn keeps the reader
+ * oriented and keeps the transcript clean, and the failure stays in the DOM
+ * (`data-openui-lang="notice"`) so it can be found and reported.
  */
-export function looksLikeProgram(text: string): boolean {
-  const body = programText(text)
-
-  if (!/^root\s*=/m.test(body)) {
-    return false
-  }
-
-  if (/```/.test(text)) {
-    return text.replace(/```[\s\S]*?```/g, '').trim().length === 0
-  }
-
-  const lines = body
-    .split('\n')
-    .map(line => line.trim())
-    .filter(Boolean)
-
-  return lines.length > 0 && lines.every(line => /^(\$?[A-Za-z_][\w$]*\s*=)|^\/\//.test(line))
+export function LangProgramNotice({ className }: { className?: string }): ReactNode {
+  return createElement(
+    'p',
+    {
+      className,
+      'data-openui-lang': 'notice',
+      // Quiet: a card the renderer could not draw is not an error the reader
+      // can act on, and shouting about it would draw more attention than the
+      // answer it replaced.
+      style: { color: 'var(--ui-text-tertiary, inherit)', fontSize: '0.8125rem', margin: 0 }
+    },
+    'Jawaban ini tidak bisa digambar sebagai UI.'
+  )
 }
 
 export function OpenUiLangSurface({
@@ -194,7 +190,7 @@ export function OpenUiLangSurface({
     // them: the reference app writes `"one\ntwo"` and means a line break. Done here,
     // after `looksLikeProgram` has seen the program as written, so an escaped
     // newline inside a string never breaks a line of the program itself.
-    response: unescapeLangStrings(programText(lang))
+    response: renderableProgram(lang)
   })
 
   // The answer itself is the interface: this div is layout only — no border, no

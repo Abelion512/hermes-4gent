@@ -1,79 +1,49 @@
 /**
- * `Map` and `MapMarker` for the gallery, ported from thesysdev/open-intelligent-ui
- * (MIT) `src/lib/components/map/`, narrowed to what the gallery's route example
- * asks for: a map fitted to its markers, a road path in marker order, and the
+ * `Map` and `MapMarker` for the transcript and the gallery, ported from
+ * thesysdev/open-intelligent-ui (MIT) `src/lib/components/map/`: a map fitted to
+ * its markers, numbered pins with their labels always on the map, the reference
+ * app's own controls (zoom, show every place, about this map, expand), and the
  * clicked marker's label in `selected`.
  *
- * Two deliberate differences, both reported:
+ * Three deliberate differences from the reference, all of them stated because
+ * they are not cosmetic:
  *
  *  - maplibre-gl is imported inside the component, so it lands in its own chunk and
  *    the chat surface's bundle does not carry it. Nothing else in the app pulls it.
  *  - the route is drawn from the markers themselves, not from a street-routing
  *    service: the demo calls its own `/api/street-route` server route, which this app
  *    does not have, and a test must not depend on an outside service.
- *
- * The basemap is a plain background rather than street tiles for the same reason:
- * tiles come from a provider, and a screenshot that waits on one is a screenshot
- * that fails when the provider is slow. The markers and the route are real geometry.
+ *  - the map keeps the app's own height (360px by default) instead of the demo's
+ *    400px, and takes its corner radius from the theme's 2xl token instead of a
+ *    hard-coded 12px, so a map matches every other card in the transcript.
  */
-import { defineComponent, reactive } from '@openuidev/react-lang'
-import type { Map as MapLibreMap } from 'maplibre-gl'
-import { useEffect, useRef, useState } from 'react'
+import './intelligent-ui-map.css'
+
+import { defineComponent, reactive, useIsStreaming, useStateField } from '@openuidev/react-lang'
+import type { Map as MapLibreMap, Marker } from 'maplibre-gl'
+import { useEffect, useId, useRef, useState } from 'react'
 import { z } from 'zod/v4'
+
+import {
+  boundsOf,
+  FRAME_PADDING,
+  type LatLng,
+  mapHeight,
+  type MapPlace,
+  pinName,
+  pinText,
+  placesOf,
+  STREAMING_ZOOM
+} from './intelligent-ui-map-helpers'
 
 /** One place, as the program writes it: the library's own MapMarker prop names it `label`. */
 const markerSchema = z.object({
   label: z.string(),
   lat: z.number(),
   lng: z.number(),
-  category: z.string().optional()
+  category: z.string().optional(),
+  icon: z.string().optional()
 })
-
-type Marker = z.infer<typeof markerSchema>
-
-/** A marker as it survives the trip through the program's own JSON: plain numbers and strings. */
-type Place = [label: string, lat: number, lng: number, category: string]
-
-/** The library hands a bound prop over as a state field, not a string: read its current value. */
-function selectedLabel(value: unknown): string | undefined {
-  if (typeof value === 'string') {
-    return value
-  }
-  const field = value as { value?: unknown } | null
-
-  return typeof field?.value === 'string' ? field.value : undefined
-}
-
-/**
- * The markers a parent receives are element descriptors (`{ type: 'element', props }`),
- * not the resolved values, so the coordinates live one level down. Reading them off the
- * item itself handed maplibre `(NaN, NaN)` and the map never drew.
- */
-function placesOf(markers: unknown): Marker[] {
-  const items = Array.isArray(markers) ? markers.flat() : []
-  const places: Marker[] = []
-  for (const item of items) {
-    const element = item as { type?: string; props?: Record<string, unknown> } | null
-    const props = element?.props
-    if (element?.type !== 'element' || !props) {
-      continue
-    }
-    const label = typeof props.label === 'string' ? props.label.trim() : ''
-    const lat = typeof props.lat === 'number' ? props.lat : Number(props.lat)
-    const lng = typeof props.lng === 'number' ? props.lng : Number(props.lng)
-    if (!label || !Number.isFinite(lat) || !Number.isFinite(lng)) {
-      continue
-    }
-    places.push({
-      label,
-      lat,
-      lng,
-      category: typeof props.category === 'string' ? props.category : undefined
-    })
-  }
-
-  return places
-}
 
 /**
  * THE BASEMAP. One constant, because swapping the provider has to be one line and
@@ -91,7 +61,11 @@ const BASEMAP = {
     version: 8,
     glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
     sources: {
-      tiles: { type: 'vector', url: 'https://tiles.openfreemap.org/planet', attribution: 'OpenFreeMap © OpenMapTiles · Data from OpenStreetMap' }
+      tiles: {
+        type: 'vector',
+        url: 'https://tiles.openfreemap.org/planet',
+        attribution: 'OpenFreeMap © OpenMapTiles · Data from OpenStreetMap'
+      }
     },
     layers: [
       { id: 'ground', type: 'background', paint: { 'background-color': '#1b2735' } },
@@ -102,7 +76,10 @@ const BASEMAP = {
         type: 'line',
         source: 'tiles',
         'source-layer': 'transportation',
-        paint: { 'line-color': '#3a4452', 'line-width': ['interpolate', ['linear'], ['zoom'], 8, 0.4, 14, 2, 17, 6] }
+        paint: {
+          'line-color': '#3a4452',
+          'line-width': ['interpolate', ['linear'], ['zoom'], 8, 0.4, 14, 2, 17, 6]
+        }
       },
       {
         id: 'labels',
@@ -110,32 +87,65 @@ const BASEMAP = {
         source: 'tiles',
         'source-layer': 'place',
         minzoom: 9,
-        layout: { 'text-field': ['coalesce', ['get', 'name_en'], ['get', 'name']], 'text-font': ['Noto Sans Regular'], 'text-size': 12 },
+        layout: {
+          'text-field': ['coalesce', ['get', 'name_en'], ['get', 'name']],
+          'text-font': ['Noto Sans Regular'],
+          'text-size': 12
+        },
         paint: { 'text-color': '#b9c2cc', 'text-halo-color': '#101820', 'text-halo-width': 1.2 }
       }
     ]
   }
 } as const
 
-/** How far the map zooms out for a set of points, without a projection library. */
-function fitView(markers: Marker[]): { center: [number, number]; zoom: number } {
-  if (markers.length === 0) {
-    return { center: [0, 20], zoom: 1 }
-  }
-  const lats = markers.map(marker => marker.lat)
-  const lngs = markers.map(marker => marker.lng)
-  const center: [number, number] = [(Math.min(...lngs) + Math.max(...lngs)) / 2, (Math.min(...lats) + Math.max(...lats)) / 2]
-  const span = Math.max(Math.max(...lats) - Math.min(...lats), Math.max(...lngs) - Math.min(...lngs), 0.02)
-  // 360° of longitude is zoom 0 at 512px tiles; one doubling halves the span.
-  const zoom = Math.max(1, Math.min(12, Math.log2(360 / span) - 1))
+/** A pin's DOM, kept so the same place updates in place instead of being re-created. */
+type Pin = { marker: Marker; element: HTMLDivElement; pin: HTMLSpanElement; label: HTMLSpanElement }
 
-  return { center, zoom }
+/**
+ * A focusable pin with its label underneath, as the reference app builds them: the
+ * number in the round pin, the place name always on the map below it. Enter and
+ * Space select a pin, the same as a click.
+ */
+function createPinElement(onSelect: () => void): Omit<Pin, 'marker'> {
+  const element = document.createElement('div')
+  element.className = 'iui-map-marker'
+  element.tabIndex = 0
+  element.setAttribute('role', 'button')
+  const content = document.createElement('div')
+  content.className = 'iui-map-marker-content'
+  const pin = document.createElement('span')
+  pin.className = 'iui-map-pin'
+  const label = document.createElement('span')
+  label.className = 'iui-map-label'
+  content.append(pin, label)
+  element.append(content)
+  element.addEventListener('click', onSelect)
+  element.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      onSelect()
+    }
+  })
+
+  return { element, pin, label }
+}
+
+/** The route overlay: the visible places projected through the map, in program order. */
+function projectRoute(map: MapLibreMap, places: MapPlace[]): string {
+  return places
+    .map(place => {
+      const point = map.project([place.lng, place.lat])
+
+      return `${Math.round(point.x)},${Math.round(point.y)}`
+    })
+    .join(' ')
 }
 
 export const MapMarker = defineComponent({
   name: 'MapMarker',
   props: markerSchema,
-  description: 'One place on a Map: its label, latitude, longitude and optional category.',
+  description:
+    'One place on a Map: its label, latitude, longitude, an optional category and an optional emoji icon. Without an icon the pin shows its number.',
   component: () => null
 })
 
@@ -148,134 +158,230 @@ export const MapView = defineComponent({
     height: z.number().optional()
   }),
   description:
-    "Street map fitted to its markers. route draws the road path in marker order; selected holds the clicked marker's label.",
-  component: function MapComponent({ props }) {
+    "Street map fitted to its markers, with numbered pins and their labels always shown. route draws the path in marker order; selected holds the clicked marker's label.",
+  component: function MapComponent({ props, statementId }) {
+    const streaming = useIsStreaming()
+    const fallbackId = useId()
+    const selection = useStateField(statementId ?? `map-${fallbackId}`, props.selected)
+    const selected = typeof selection.value === 'string' ? selection.value : null
     const container = useRef<HTMLDivElement>(null)
-    const [failed, setFailed] = useState(false)
-    const [failure, setFailure] = useState<string | null>(null)
+    const surface = useRef<HTMLDivElement>(null)
+    const instance = useRef<MapLibreMap | null>(null)
+    const pins = useRef(new Map<string, Pin>())
+    const visiblePlaces = useRef<MapPlace[]>([])
+    const redraw = useRef<(() => void) | null>(null)
+    const framedKey = useRef('')
+    const anchored = useRef(false)
+    const routeOn = useRef(false)
+    const [lib, setLib] = useState<typeof import('maplibre-gl') | null>(null)
     const [ready, setReady] = useState(false)
-    // Which basemap the reader is looking at, said in the DOM: 'background' until a
-    // tile has actually arrived, 'tiles' once one has. A map whose tiles never come
-    // keeps the plain background and never pretends to be a street map.
+    // The map's own box, so a map created before its card has a size still fits once it does.
+    const [sizeKey, setSizeKey] = useState('')
     const [basemap, setBasemap] = useState<'background' | 'tiles'>('background')
+    const [failure, setFailure] = useState<string | null>(null)
     const [route, setRoute] = useState('')
-    const height = Math.min(720, Math.max(200, props.height ?? 360))
-    // The markers travel as JSON, so the effect keys on that string instead of on an array
-    // the library may rebuild on every render.
+    const [expanded, setExpanded] = useState(false)
+    const [infoOpen, setInfoOpen] = useState(false)
+    const [group, setGroup] = useState('all')
+
+    const height = mapHeight(props.height)
+    const places = placesOf(props.markers, streaming)
+    const visible = places.filter(place => group === 'all' || place.category === group)
+    const categories = Array.from(new Set(places.map(place => place.category).filter((name): name is string => !!name)))
     const signature = JSON.stringify(
-      placesOf(props.markers).map(place => [place.label, place.lat, place.lng, place.category ?? ''])
+      places.map(place => [place.key, place.lat, place.lng, place.icon, place.category, place.order])
     )
-    const selected = selectedLabel(props.selected)
+    routeOn.current = Boolean(props.route) && visible.length > 1
+
+    // The renderer hands every prop over on each render; the effects below read the
+    // latest values through these refs instead of re-creating the map for them.
+    const latest = useRef({ markers: props.markers, streaming, group, route: Boolean(props.route) })
+    latest.current = { markers: props.markers, streaming, group, route: Boolean(props.route) }
 
     useEffect(() => {
       let alive = true
-      // The map lives in this closure, not in a ref: a ref that mirrors the props an effect
-      // reads is exactly the stale-read the lint rule warns about, and nothing outside the
-      // effect needs the instance.
-      let instance: MapLibreMap | null = null
-      const node = container.current
-      if (!node) {
-        return
-      }
-
-      void (async () => {
-        try {
-          const [{ Map: MapLibre, Marker, Popup }] = await Promise.all([
-            import('maplibre-gl'),
-            import('maplibre-gl/dist/maplibre-gl.css')
-          ])
-          if (!alive || !container.current) {
-            return
-          }
-
-          const places = (JSON.parse(signature) as Place[]).map(([label, lat, lng, category]) => ({
-            label,
-            lat,
-            lng,
-            category: category || undefined
-          }))
-          const view = fitView(places)
-          const created = new MapLibre({
-            container: node,
-            style: BASEMAP.style as never,
-            center: view.center,
-            zoom: view.zoom,
-            attributionControl: { compact: true },
-            dragRotate: false
-          })
-          instance = created
-
-          // The basemap is the only thing here that depends on an outside service, so
-          // it reports itself: `tiles` only after the source says it is loaded, and
-          // `background` (the ground layer, always drawn) if the provider fails.
-          let tilesSeen = false
-          const firstTile = () => {
-            if (!alive || tilesSeen) {
-              return
-            }
-
-            tilesSeen = true
-            setBasemap('tiles')
-          }
-
-          created.on('sourcedata', event => {
-            if (event.sourceId === 'tiles' && created.isSourceLoaded('tiles')) {
-              firstTile()
-            }
-          })
-          created.on('error', () => {
-            if (alive && !tilesSeen) {
-              setBasemap('background')
-            }
-          })
-
-          if (props.route && places.length > 1) {
-            // The route is drawn as an overlay from the map's own projection, not as a GeoJSON
-            // layer: in this renderer a source produces no features (the map never reaches idle
-            // and the layer paints nothing) while the background layer draws fine, so the line
-            // is projected here instead and re-projected whenever the map moves.
-            const draw = () => {
-              setRoute(
-                places
-                  .map(place => created.project([place.lng, place.lat]))
-                  .map(point => `${point.x},${point.y}`)
-                  .join(' ')
-              )
-            }
-            created.once('load', draw)
-            created.on('move', draw)
-            created.on('zoom', draw)
-          } else {
-            setRoute('')
-          }
-
-          for (const place of places) {
-            const pin = new Marker({ color: place.label === selected ? '#ffb454' : '#8ab4ff' })
-              .setLngLat([place.lng, place.lat])
-              .addTo(created)
-            pin.setPopup(new Popup({ closeButton: false }).setText(place.label))
-          }
-
-          created.on('idle', () => setReady(true))
-          setReady(true)
-        } catch (error) {
-          // The reason, not just the fact: a map that fails to draw says why in the DOM,
-          // so the screenshot and the gallery report carry the cause instead of a shrug.
+      void Promise.all([import('maplibre-gl'), import('maplibre-gl/dist/maplibre-gl.css')])
+        .then(([module]) => {
           if (alive) {
-            setFailed(true)
+            setLib(module)
+          }
+        })
+        .catch((error: unknown) => {
+          if (alive) {
             setFailure(error instanceof Error ? `${error.name}: ${error.message}` : String(error))
           }
-        }
-      })()
+        })
 
       return () => {
         alive = false
-        instance?.remove()
-        instance = null
       }
-      // Rebuilding on the marker signature keeps the map in step with the program
-      // without re-creating it on every render.
-    }, [signature, props.route, selected])
+    }, [])
+
+    useEffect(() => {
+      const node = surface.current
+      if (!lib || !node) {
+        return
+      }
+      let alive = true
+      const created = new lib.Map({
+        container: node,
+        style: BASEMAP.style as never,
+        center: [0, 20],
+        zoom: 1,
+        attributionControl: false,
+        dragRotate: false
+      })
+      created.addControl(new lib.AttributionControl({ compact: true }), 'bottom-left')
+      // Zoom in and zoom out, the reference app's own pair, bottom right.
+      created.addControl(new lib.NavigationControl({ showCompass: false }), 'bottom-right')
+      instance.current = created
+
+      const draw = () => {
+        if (!alive) {
+          return
+        }
+        const shown = visiblePlaces.current
+
+        return setRoute(routeOn.current && shown.length > 1 ? projectRoute(created, shown) : '')
+      }
+      redraw.current = draw
+      // `style.load` fires once the style is parsed, which does not need a rendered
+      // frame; `load` waits for the first one. A card that is still unmeasured when
+      // the map is created never renders a frame, so waiting only for `load` left the
+      // map dead: no pins, no camera, no tiles. Either event is enough to draw.
+      const markReady = () => {
+        if (alive) {
+          setReady(true)
+          draw()
+        }
+      }
+      created.on('style.load', markReady)
+      created.on('load', markReady)
+      // maplibre does not watch its container: the reference app re-measures on every
+      // size change, and a map built at zero size has to be told when it grows.
+      const observer = new ResizeObserver(entries => {
+        created.resize()
+        const box = entries[0]?.contentRect
+        const next = `${Math.round(box?.width ?? 0)}x${Math.round(box?.height ?? 0)}`
+        if (alive) {
+          setSizeKey(previous => (previous === next ? previous : next))
+        }
+      })
+      observer.observe(node)
+      created.on('move', draw)
+      created.on('zoom', draw)
+      created.on('sourcedata', event => {
+        if (alive && event.sourceId === 'tiles' && created.isSourceLoaded('tiles')) {
+          setBasemap('tiles')
+        }
+      })
+      created.on('error', () => {
+        if (alive) {
+          setBasemap('background')
+        }
+      })
+
+      const pinsNow = pins.current
+
+      return () => {
+        alive = false
+        observer.disconnect()
+        pinsNow.forEach(entry => entry.marker.remove())
+        pinsNow.clear()
+        created.remove()
+        instance.current = null
+        redraw.current = null
+        framedKey.current = ''
+        anchored.current = false
+        setReady(false)
+      }
+    }, [lib])
+
+    // Reconcile the pins with the visible places: a new place gets a pin, an existing
+    // one updates in place. Nothing here re-creates the map, so clicking a pin or a
+    // streaming token never throws the camera away.
+    useEffect(() => {
+      const map = instance.current
+      if (!lib || !map || !ready) {
+        return
+      }
+      const shown = placesOf(latest.current.markers, latest.current.streaming).filter(
+        place => latest.current.group === 'all' || place.category === latest.current.group
+      )
+      const keys = new Set(shown.map(place => place.key))
+      pins.current.forEach((entry, key) => {
+        if (!keys.has(key)) {
+          entry.marker.remove()
+          pins.current.delete(key)
+        }
+      })
+      for (const place of shown) {
+        let entry = pins.current.get(place.key)
+        if (!entry) {
+          const element = createPinElement(() => {
+            selection.setValue(place.label)
+            setExpanded(false)
+          })
+          const marker = new lib.Marker({ element: element.element, anchor: 'top', offset: [0, -17] })
+            .setLngLat([place.lng, place.lat])
+            .addTo(map)
+          entry = { marker, ...element }
+          pins.current.set(place.key, entry)
+        }
+        entry.pin.textContent = pinText(place)
+        entry.pin.classList.toggle('is-numbered', !place.icon)
+        entry.pin.classList.toggle('is-selected', selected === place.label)
+        entry.label.textContent = place.label
+        entry.element.title = place.label
+        entry.element.setAttribute('aria-label', pinName(place))
+        entry.element.setAttribute('aria-pressed', String(selected === place.label))
+      }
+      visiblePlaces.current = shown
+      redraw.current?.()
+    }, [lib, ready, signature, group, selected, selection, props.markers, streaming])
+
+    // The camera: hold a steady city view while the program streams, then frame every
+    // place with room for the controls on top and the labels beside each pin.
+    useEffect(() => {
+      const map = instance.current
+      if (!lib || !map || !ready) {
+        return
+      }
+      const shown = placesOf(props.markers, streaming).filter(place => group === 'all' || place.category === group)
+      const bounds = boundsOf(shown.map(place => [place.lat, place.lng] as LatLng))
+      if (!shown.length || !bounds) {
+        return
+      }
+      if (streaming) {
+        if (!anchored.current) {
+          anchored.current = true
+          map.jumpTo({ center: [shown[0].lng, shown[0].lat], zoom: STREAMING_ZOOM })
+        }
+
+        return
+      }
+      const next = `${signature}|${group}|${sizeKey}`
+      if (framedKey.current === next) {
+        return
+      }
+      framedKey.current = next
+      map.fitBounds(bounds, { padding: FRAME_PADDING, maxZoom: 13, animate: true })
+    }, [lib, ready, streaming, signature, group, sizeKey, props.markers])
+
+    // Expanding changes the box; the observer reports it and the camera reframes there.
+    useEffect(() => {
+      const map = instance.current
+      if (!map) {
+        return
+      }
+      const frame = requestAnimationFrame(() => map.resize())
+
+      return () => cancelAnimationFrame(frame)
+    }, [expanded])
+
+    const routeNote = routeOn.current
+      ? 'The line joins the places in marker order. It is an overview, not turn-by-turn directions.'
+      : ''
 
     return (
       <div
@@ -283,37 +389,97 @@ export const MapView = defineComponent({
         data-map-attribution={BASEMAP.attribution}
         data-map-basemap={basemap}
         data-map-error={failure ?? undefined}
+        data-map-pins={places.length}
         data-map-ready={ready ? 'true' : 'false'}
         data-map-route={route ? `drawn:${route.split(' ').length}` : '?'}
-        style={{ position: 'relative', width: '100%', height: `${height}px`, borderRadius: '12px', overflow: 'hidden' }}
+        className="iui-map-slot"
+        style={{ minHeight: `${height}px` }}
       >
-        <div ref={container} style={{ position: 'absolute', inset: 0 }} />
-        {route ? (
-          <svg
-            aria-hidden
-            data-intelligent-ui="map-route"
-            style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }}
+        <div
+          ref={container}
+          className={`iui-map${expanded ? ' is-expanded' : ''}`}
+          style={expanded ? undefined : { height: `${height}px` }}
+          role={expanded ? 'dialog' : 'region'}
+          aria-modal={expanded || undefined}
+          aria-label="Map"
+          tabIndex={expanded ? -1 : undefined}
+        >
+          <div className="iui-map-surface" ref={surface} />
+          {route ? (
+            <svg aria-hidden data-intelligent-ui="map-route" className="iui-map-route">
+              <polyline fill="none" points={route} strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} />
+            </svg>
+          ) : null}
+          <div className="iui-map-top-left">
+            {categories.length > 1 ? (
+              <label className="iui-map-pill iui-map-filter">
+                <select aria-label="Filter places" value={group} onChange={event => setGroup(event.target.value)}>
+                  <option value="all">All places</option>
+                  {categories.map(category => (
+                    <option key={category} value={category}>
+                      {category}
+                    </option>
+                  ))}
+                </select>
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                  <path d="m4 6 4 4 4-4" />
+                </svg>
+              </label>
+            ) : null}
+            <button
+              className="iui-map-pill iui-map-recenter"
+              type="button"
+              aria-label="Show every place"
+              onClick={() => {
+                const bounds = boundsOf(visiblePlaces.current.map(place => [place.lat, place.lng] as LatLng))
+                if (bounds) {
+                  instance.current?.fitBounds(bounds, { padding: FRAME_PADDING, maxZoom: 14 })
+                }
+              }}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                <path d="m4.5 4.5 15 5a1 1 0 0 1 0 1.9l-6.1 2-2 6.1a1 1 0 0 1-1.9 0l-5-15z" />
+              </svg>
+            </button>
+            <button
+              className="iui-map-info"
+              type="button"
+              aria-label="About this map"
+              aria-expanded={infoOpen}
+              onClick={() => setInfoOpen(open => !open)}
+            >
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                <circle cx="10" cy="10" r="7" />
+                <path d="M10 9v5" />
+                <circle cx="10" cy="6.3" r=".6" fill="currentColor" stroke="none" />
+              </svg>
+            </button>
+          </div>
+          <button
+            className="iui-map-pill iui-map-expand"
+            type="button"
+            aria-expanded={expanded}
+            onClick={() => setExpanded(open => !open)}
           >
-            <polyline
-              fill="none"
-              points={route}
-              stroke="#8ab4ff"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={3}
-            />
-          </svg>
-        ) : null}
-        {failed ? (
-          <p style={{ position: 'absolute', inset: 'auto 8px 8px', margin: 0, font: '12px ui-monospace, monospace', color: '#ff8a8a' }}>
-            {failure ? `map gagal dimuat: ${failure}` : 'map gagal dimuat'}
-          </p>
-        ) : null}
-        {!ready && !failed ? (
-          <p style={{ position: 'absolute', inset: '8px auto auto 8px', margin: 0, font: '12px ui-monospace, monospace' }}>
-            memuat peta...
-          </p>
-        ) : null}
+            {expanded ? 'Collapse' : 'Expand'}
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+              <path d="M12 4h4v4M8 16H4v-4M16 12v4h-4M4 8V4h4" />
+            </svg>
+          </button>
+          {infoOpen ? (
+            <div className="iui-map-note">
+              Drag to explore and use + and − to zoom. Select a place to highlight it. {routeNote}
+            </div>
+          ) : null}
+          <span className="iui-map-status" role="status">
+            {routeOn.current ? 'Route overview drawn.' : ''}
+          </span>
+          {failure ? (
+            <div className="iui-map-error" role="status">
+              {`map gagal dimuat: ${failure}`}
+            </div>
+          ) : null}
+        </div>
       </div>
     )
   }
