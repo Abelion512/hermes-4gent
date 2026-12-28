@@ -63,17 +63,39 @@ it('keeps background continuations in one response with one action bar and the o
     // response-copy-scope.test.tsx.
     fireEvent.click(within(actions).getAllByRole('button', { name: /^copy$/i })[0]!)
     await waitFor(() => expect(clipboard.writeText).toHaveBeenLastCalledWith('The deployment is verified.'))
-    // Copy full response and Branch sit behind the turn's one actions menu.
-    const openActions = () =>
-      fireEvent.pointerDown(within(actions).getByRole('button', { name: 'More actions' }), { button: 0 })
+    // Copy full response and Branch sit behind the turn's one actions menu. The trigger is found
+    // by attribute: the row is hover-only, so it is outside the accessibility tree jsdom builds.
+    const openActions = () => {
+      const trigger = actions.querySelector<HTMLElement>('button[aria-label="More actions"]')
+
+      if (!trigger) {
+        throw new Error('the turn has no actions menu trigger')
+      }
+
+      fireEvent.pointerDown(trigger, { button: 0 })
+    }
+
+    const menuItem = async (name: RegExp) => {
+      await waitFor(() => expect(document.body.querySelector('[role="menuitem"]')).toBeTruthy())
+
+      const item = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(candidate =>
+        name.test(candidate.textContent ?? '')
+      )
+
+      if (!item) {
+        throw new Error(`no menu item matching ${String(name)}`)
+      }
+
+      return item
+    }
 
     openActions()
-    fireEvent.click(await waitFor(() => within(document.body).getByRole('menuitem', { name: /copy full response/i })))
+    fireEvent.click(await menuItem(/copy full response/i))
     await waitFor(() =>
       expect(clipboard.writeText).toHaveBeenLastCalledWith('Checking the deployment.\n\nThe deployment is verified.')
     )
     openActions()
-    fireEvent.click(await waitFor(() => within(document.body).getByRole('menuitem', { name: /branch/i })))
+    fireEvent.click(await menuItem(/branch/i))
     expect(branch).toHaveBeenLastCalledWith(messages[3]!.id)
 
     const pending: ThreadMessage[] = [

@@ -55,8 +55,15 @@ describe('reply / quote-reply (HADESK-838)', () => {
   it('sets a per-chat pending reply from a user message action', async () => {
     render(<Harness messages={[userMessage('user-1', 'first question')]} />)
 
-    // Reply is one item of the turn's actions menu now.
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'More actions' }), { button: 0 })
+    // Reply is one item of the turn's actions menu now; the trigger is hover-only, so it is found by
+    // attribute rather than through the accessibility tree.
+    const trigger = document.body.querySelector<HTMLElement>('button[aria-label="More actions"]')
+
+    if (!trigger) {
+      throw new Error('the turn has no actions menu trigger')
+    }
+
+    fireEvent.pointerDown(trigger, { button: 0 })
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Reply' }))
 
     await waitFor(() =>
@@ -103,8 +110,15 @@ describe('reply / quote-reply (HADESK-838)', () => {
   it('offers Reply alongside the assistant actions', async () => {
     render(<Harness messages={[assistantMessage()]} />)
 
-    // Reply is one item of the turn's actions menu now.
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'More actions' }), { button: 0 })
+    // Reply is one item of the turn's actions menu now; the trigger is hover-only, so it is found by
+    // attribute rather than through the accessibility tree.
+    const trigger = document.body.querySelector<HTMLElement>('button[aria-label="More actions"]')
+
+    if (!trigger) {
+      throw new Error('the turn has no actions menu trigger')
+    }
+
+    fireEvent.pointerDown(trigger, { button: 0 })
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Reply' }))
 
     await waitFor(() => expect(replyTargetFor('chat-1')).toMatchObject({ author: 'assistant' }))
