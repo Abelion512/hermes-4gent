@@ -82,8 +82,9 @@
      shows, and the overflow it causes is what the wheel and the drag reach. */
   justify-content: flex-start;
   gap: var(--portal-status-bar-gap);
-  /* The bar is one row that fits its own width: nothing scrolls sideways, and no engine draws a
-     scrollbar over the artwork. A chip that does not fit is cut with an ellipsis instead. */
+  /* The bar is one row that fits its own width: nothing scrolls sideways, no engine draws a scrollbar
+     over the artwork, and the wheel belongs to the page again. A chip that does not fit is cut with an
+     ellipsis instead. */
   overflow-x: clip;
   overflow-y: hidden;
 }
