@@ -1,0 +1,61 @@
+# .github/workflows/webapp-artifact.yml
+#
+# Build the dashboard bundle and publish it as a downloadable artifact.
+#
+# This exists so the bundle can be inspected or deployed from a machine that
+# has no shell and no build toolchain: the runner does the install and the
+# build, and the result leaves the run as a zip. It touches no product code,
+# runs only when dispatched by hand, and uploads nothing anywhere but the run's
+# own artifacts.
+name: Webapp artifact
+
+on:
+  workflow_dispatch:
+    inputs:
+      out_dir:
+        description: 'Where the build writes, relative to the workspace root.'
+        required: false
+        default: 'webapp-dist'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build the webapp and upload it
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
+
+      - name: Set up the locked JS build toolchain
+        id: node
+        uses: ./.github/actions/setup-pm
+        with:
+          toolchain: all
+          extras: '[]'
+
+      - uses: ./.github/actions/retry
+        with:
+          command: just js-install
+
+      # scripts/build/web.mjs requires prepared icons: <icons>/web/public/favicon.ico.
+      - name: Generate the icons
+        run: node scripts/generate-icons.mjs
+
+      - name: Build the webapp
+        run: node scripts/build/web.mjs --icons . --out "$GITHUB_WORKSPACE/${{ inputs.out_dir }}"
+
+      - name: Report what was built
+        run: |
+          echo "out_dir: ${{ inputs.out_dir }}"
+          echo "files: $(find "${{ inputs.out_dir }}" -type f | wc -l)"
+          echo "bytes: $(du -sb "${{ inputs.out_dir }}" | cut -f1)"
+          du -sh "${{ inputs.out_dir }}"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: webapp-dist
+          path: ${{ inputs.out_dir }}
+          if-no-files-found: error
+          retention-days: 7
