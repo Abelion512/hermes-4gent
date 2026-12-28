@@ -11,6 +11,43 @@ A change to the stock system prompt or `tools[]` fails `tests/ci/test_prompt_sur
 `scripts/ci/prompt_surface.py render` is committed with it, and that snapshot
 (`tests/fixtures/prompt_surface/`) needs a hermes-agent-core approval to merge.
 
+## How this work is done
+
+1. **Read the decisions before the code.** A decision that is not written down gets re-invented, and two agents will invent it differently. The documents below are the record.
+2. **Check the claim against the branch.** A file name, an export, or a component that a document mentions may not exist on the branch you are on. Confirm it before you write it into a patch or a doc.
+3. **Prove it on a real build.** A component page is not proof; a plain prompt on the app is. State the lane, the model, and the commit.
+4. **Count CI yourself.** Never report green on a bot's word. A red that already existed on the base branch is named as inherited, with the run that shows it.
+5. **Write down what you cannot prove.** Mark it unconfirmed and say what to ask. Do not fill the gap with a guess.
+6. **One decision, one ADR.** A choice that outlives its ticket gets a file in `docs/adr/`, with the alternatives that were rejected.
+
+## Intelligent UI (OpenUI)
+
+Before you change anything under `apps/desktop/src/openui/`, the transcript renderer, the `::ui` / `::openui` / `::intelligentui` directives, or the "Chat mode" setting, read in this order:
+
+| Read | For |
+|---|---|
+| `docs/glossary.md` | The terms, including the retired product name that must not be used |
+| `docs/prd/intelligent-ui.md` | Why the feature exists, the two lanes, the non-goals |
+| `docs/sdd/intelligent-ui.md` | The renderer contract, the file map per surface, how to add a surface |
+| `docs/uiux/intelligent-ui.md` | The design language and the per-component rules |
+| `docs/adr/` | Every decision already taken, with what was rejected and why |
+| `docs/goal.md`, `docs/progress.md` | What done means, what is proven, what is held |
+| `docs/testing/intelligent-ui.md` | How to prove a change, the prompt corpus, the worst-case matrix |
+| `docs/runbook/9160.md` | Build, back up, swap, restart and roll back the 9160 machine |
+| `docs/backlog.md` | Where work items live (Notion, mirrored to Linear), and why not here |
+
+`/ui` is a designed but unimplemented feedback channel. Read `docs/adr/0003-ui-feedback-command.md` and `docs/sdd/intelligent-ui.md` §3 before writing any of it.
+
+## Lessons learned
+
+- **Decisions kept only in chat are lost.** This document set exists because an agent re-invented a command that had already been designed. If a choice matters, it goes in `docs/adr/`.
+- **A document is not evidence of code.** Confirm an export, a component, or a file exists on the branch before writing it into a patch, a PR body, or a doc.
+- **A branch-only workflow cannot be dispatched from the UI.** GitHub lists workflows from the default branch, so a workflow added on a feature branch never appears for a manual run. Do not add one as a workaround; keep the change in scope.
+- **The web upload page commits one directory per commit.** A change that spans directories becomes several commits, and the PR body should say so.
+- **Report the difference between an inherited red and a caused red.** Point at the run on the base branch, or the red will be read as your regression.
+- **An empty result from the source that owns the fact is an answer.** Stop searching once the owning source has answered.
+- **When the lane changes, ask what the reader sees in the other lane.** Every defect in this area has been a message that rendered as nothing in the lane it was not written for.
+
 ## Routing Table
 
 | Area | Read | Covers |
