@@ -21,18 +21,28 @@ import { langSystemPrompt } from './lang-system-prompt'
  *  program, with any prose written as `Markdown`/`Text` inside it. */
 export const OPENUI_LANG_EMISSION_NOTE = `\n\n${langSystemPrompt}`
 
+/** The mirror note a `default` send carries instead: that renderer draws plain
+ *  text and has no surface for a program, so the model is told plainly not to
+ *  write one. A send carries exactly one of the two notes. */
+export const OPENUI_LANG_SUPPRESSION_NOTE =
+  '\n\nAnswer in plain Markdown text. Do not answer with an openui-lang program: no `root =` line, no ' +
+  'openui-lang statements, and no ```openui fence. This conversation is in default mode, whose renderer ' +
+  'draws plain text only, so a program would arrive as an empty answer.'
+
 export function openUiLangEmissionDraft(draft: ComposerDraft): ComposerDraft {
-  if (!uiModeIsVisual() || !draft.text.trim() || draft.text.trimStart().startsWith('/')) {
+  if (!draft.text.trim() || draft.text.trimStart().startsWith('/')) {
     return draft
   }
 
-  return { ...draft, text: draft.text + OPENUI_LANG_EMISSION_NOTE, userText: draft.userText ?? draft.text }
+  const note = uiModeIsVisual() ? OPENUI_LANG_EMISSION_NOTE : OPENUI_LANG_SUPPRESSION_NOTE
+
+  return { ...draft, text: draft.text + note, userText: draft.userText ?? draft.text }
 }
 
 export const openUiLangEmissionContribution: Contribution = {
   id: 'composer.openui-lang-emission',
   area: COMPOSER_AREAS.middleware,
   source: 'core',
-  when: uiModeIsVisual,
+  when: () => true,
   data: { handler: openUiLangEmissionDraft } satisfies ComposerMiddleware
 }
