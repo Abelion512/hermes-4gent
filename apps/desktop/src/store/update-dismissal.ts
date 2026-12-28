@@ -44,7 +44,9 @@ function write(value: Dismissals): void {
 }
 
 /** The version a status offers, or null when it names none. */
-export function offeredVersion(status: { latestTag?: string; sourceVersion?: string; targetSha?: string } | null): null | string {
+export function offeredVersion(
+  status: { latestTag?: null | string; sourceVersion?: null | string; targetSha?: null | string } | null
+): null | string {
   if (!status) {
     return null
   }

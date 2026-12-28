@@ -18,16 +18,29 @@ export function cachedReleaseDate(): null | string {
 
 /** Start a read; keep whatever it delivers, ignore whatever it does not. */
 export function rememberReleaseDate(read: () => Promise<null | StatusLike | undefined>): void {
-  void read().then(
-    status => {
-      const date = status?.release_date ?? null
+  let pending: Promise<null | StatusLike | undefined>
 
-      if (date) {
-        cached = date
-      }
-    },
-    () => undefined
-  )
+  try {
+    pending = read()
+  } catch {
+    // A read that cannot even start (no bridge, no transport) is simply unknown.
+    // It must never throw into the update check, which would report the whole
+    // check as failed instead of "cannot be compared".
+    return
+  }
+
+  void Promise.resolve(pending)
+    .then(
+      status => {
+        const date = status?.release_date ?? null
+
+        if (date) {
+          cached = date
+        }
+      },
+      () => undefined
+    )
+    .catch(() => undefined)
 }
 
 /** Test seam: forget what was remembered. */
