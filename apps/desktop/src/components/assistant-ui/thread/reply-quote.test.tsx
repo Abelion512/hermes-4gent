@@ -102,16 +102,9 @@ describe('reply / quote-reply (HADESK-838)', () => {
   it('offers Reply alongside the assistant actions', async () => {
     render(<Harness messages={[assistantMessage()]} />)
 
-    // Reply is one item of the turn's actions menu now; the trigger is hover-only, so it is found by
-    // attribute rather than through the accessibility tree.
-    const trigger = document.body.querySelector<HTMLElement>('button[aria-label="More actions"]')
-
-    if (!trigger) {
-      throw new Error('the turn has no actions menu trigger')
-    }
-
-    trigger.focus()
-    fireEvent.keyDown(trigger, { key: 'Enter' })
+    // Reply is one item of the turn's actions menu now. The trigger is hover-only, so it is found by
+    // its label rather than through the accessibility tree.
+    fireEvent.keyDown(screen.getAllByLabelText('More actions')[0]!, { key: 'Enter' })
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Reply' }))
 
     await waitFor(() => expect(replyTargetFor('chat-1')).toMatchObject({ author: 'assistant' }))

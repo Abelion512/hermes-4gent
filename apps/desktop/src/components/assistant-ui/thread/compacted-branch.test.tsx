@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { toChatMessages, transcriptTipSession } from '@/lib/chat-messages'
@@ -46,9 +46,7 @@ it('offers no Branch on a reply made only of compaction-archived rows', async ()
       fireEvent.keyDown(trigger, { key: 'Enter' })
     }
 
-    const branch = [...document.body.querySelectorAll('[role="menuitem"]')].some(item =>
-      /branch in new chat/i.test(item.textContent ?? '')
-    )
+    const branch = screen.queryAllByRole('menuitem').some(item => /branch in new chat/i.test(item.textContent ?? ''))
 
     fireEvent.keyDown(document.body, { key: 'Escape' })
 
@@ -97,9 +95,7 @@ it('offers no Branch on a reply from an ancestor segment of a rotated chat', asy
       fireEvent.keyDown(trigger, { key: 'Enter' })
     }
 
-    const branch = [...document.body.querySelectorAll('[role="menuitem"]')].some(item =>
-      /branch in new chat/i.test(item.textContent ?? '')
-    )
+    const branch = screen.queryAllByRole('menuitem').some(item => /branch in new chat/i.test(item.textContent ?? ''))
 
     fireEvent.keyDown(document.body, { key: 'Escape' })
 
