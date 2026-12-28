@@ -65,18 +65,22 @@ it('keeps background continuations in one response with one action bar and the o
     await waitFor(() => expect(clipboard.writeText).toHaveBeenLastCalledWith('The deployment is verified.'))
     // Copy full response and Branch sit behind the turn's one actions menu. The trigger is found
     // by attribute: the row is hover-only, so it is outside the accessibility tree jsdom builds.
-    const openActions = () => {
-      const trigger = actions.querySelector<HTMLElement>('button[aria-label="More actions"]')
-
-      if (!trigger) {
-        throw new Error('the turn has no actions menu trigger')
-      }
-
-      fireEvent.pointerDown(trigger, { button: 0 })
-    }
-
+    // Copy full response and Branch sit behind the turn's one actions menu. The trigger is found by
+    // attribute (the row is hover-only, so it is outside the accessibility tree) and opened from the
+    // keyboard; the open is retried because a menu that is still closing ignores the first Enter.
     const menuItem = async (name: RegExp) => {
-      await waitFor(() => expect(document.body.querySelector('[role="menuitem"]')).toBeTruthy())
+      await waitFor(() => {
+        if (!document.body.querySelector('[role="menuitem"]')) {
+          const trigger = container.querySelector<HTMLElement>('button[aria-label="More actions"]')
+
+          if (trigger) {
+            trigger.focus()
+            fireEvent.keyDown(trigger, { key: 'Enter' })
+          }
+        }
+
+        expect(document.body.querySelector('[role="menuitem"]')).toBeTruthy()
+      })
 
       const item = [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(candidate =>
         name.test(candidate.textContent ?? '')
@@ -89,12 +93,10 @@ it('keeps background continuations in one response with one action bar and the o
       return item
     }
 
-    openActions()
     fireEvent.click(await menuItem(/copy full response/i))
     await waitFor(() =>
       expect(clipboard.writeText).toHaveBeenLastCalledWith('Checking the deployment.\n\nThe deployment is verified.')
     )
-    openActions()
     fireEvent.click(await menuItem(/branch/i))
     expect(branch).toHaveBeenLastCalledWith(messages[3]!.id)
 

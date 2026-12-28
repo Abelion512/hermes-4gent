@@ -42,7 +42,8 @@ it('offers no Branch on a reply made only of compaction-archived rows', async ()
     const trigger = reply.querySelector<HTMLElement>('button[aria-label="More actions"]')
 
     if (trigger) {
-      fireEvent.pointerDown(trigger, { button: 0 })
+      trigger.focus()
+      fireEvent.keyDown(trigger, { key: 'Enter' })
     }
 
     const branch = [...document.body.querySelectorAll('[role="menuitem"]')].some(item =>
@@ -92,7 +93,8 @@ it('offers no Branch on a reply from an ancestor segment of a rotated chat', asy
     const trigger = reply.querySelector<HTMLElement>('button[aria-label="More actions"]')
 
     if (trigger) {
-      fireEvent.pointerDown(trigger, { button: 0 })
+      trigger.focus()
+      fireEvent.keyDown(trigger, { key: 'Enter' })
     }
 
     const branch = [...document.body.querySelectorAll('[role="menuitem"]')].some(item =>
