@@ -95,7 +95,9 @@ describe('a card whose program the library refuses', () => {
   it('falls back to the prose only when nothing is left to draw', async () => {
     const { container } = draw('Broken(:::')
 
-    await waitFor(() => expect(container.querySelector('[data-openui="rejected"]')).not.toBeNull())
-    expect(container.textContent).toContain(PROSE)
+    // Nothing can be drawn, so the reader gets the answer in words. The card is
+    // gone: the fallback stands in, exactly as it did before this patch.
+    await waitFor(() => expect(container.textContent).toContain(PROSE))
+    expect(container.querySelector('[data-openui="card"]')).toBeNull()
   })
 })
