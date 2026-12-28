@@ -64,6 +64,7 @@ import {
 import { type KeybindContribution, KEYBINDS_AREA } from '@/lib/keybinds/actions'
 import { TRANSCRIPT_DIRECTIVE_AREA, type TranscriptDirectiveContribution } from '@/lib/transcript-directives'
 import { setYoloEnabled } from '@/lib/yolo-session'
+import { openUiLangEmissionContribution } from '@/openui/lang-emission'
 import { openUiNativeContributions } from '@/openui/openui-native'
 import { openuiEnabled } from '@/openui/openui-surface'
 import { $connectionsRegistry } from '@/store/connection-registry-state'
@@ -412,6 +413,13 @@ registry.registerMany([
   // directives are not claimed at all, so Hermes UI behaves exactly as it did
   // before OpenUI existed and their text stays the prose it is.
   ...(openuiEnabled() ? openUiNativeContributions : []),
+  // Except the Lang emission note: Appearance -> Visual needs it whether or
+  // not the page was opened with `?openui=1`, because that note is how the
+  // model learns to answer with a program at all. Its handler picks the note by
+  // mode (emission in Visual, suppression in Default) and its `when` is always
+  // true, so a default-mode page sends the suppression note and never asks for
+  // a program.
+  ...(openuiEnabled() ? [] : [openUiLangEmissionContribution]),
   // The core `::preview{file="…"}` transcript directive — the model (or a
   // skill) renders a workspace HTML file LIVE inside its own message
   // (sandboxed srcdoc iframe; falls back to the classic preview card for
