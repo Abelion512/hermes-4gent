@@ -121,13 +121,41 @@ ui_answer_metrics(
 - The last message in the session is from the user (model has not answered): same as above.
 - Feedback is never attached to an answer from another session.
 
-### 3.5 What the code still has to answer (unconfirmed)
+### 3.5 Where it plugs in (answered 2026-12-28 from the code)
 
-The 2026-12-27 design names the capture point but does not name the file: "di mana pipeline gateway memproses pesan masuk sebelum memanggil model ... Saya belum membaca file itu, jadi jangan anggap bagian ini sudah terverifikasi".
+Two entry paths exist, and only one of them captures a slash command before the model today.
 
-The 2026-12-28 amendment adds a second question: whether the send path carries the quoted message id all the way to that capture point, so feedback from a reply attaches to the replied message. Neither question is answered in this document. Do not implement `/ui` until both are.
+**Messaging gateway.** `MessageEvent` (`gateway/platforms/event.py`) exposes `is_command()` (line 435), `get_command()` (line 439) and `get_command_args()` (line 447); `_command_text()` (line 420) strips Desktop attachment refs first. Dispatch lives in the inbound mixin `gateway/run_inbound.py`: `_hm_resolve_command` (line 901) resolves the name against `COMMAND_REGISTRY`, `_hm_dispatch_canonical_command` (line 1082) runs the handler, `_hm_dispatch_idle_commands` (line 1245) covers the idle-only set. All of it runs before `gateway/run_turn_runner.py` builds the model input, so a command there never becomes a message.
 
-Registration, once the capture point is known: a `CommandDef` in `hermes_cli/commands.py` (`COMMAND_REGISTRY`) so the command appears in help and autocomplete, a handler in the gateway slash mixin, and, if the desktop should own any part of it, a row in `DESKTOP_COMMAND_SPECS` (`apps/desktop/src/lib/desktop-slash-commands.ts`).
+**Desktop and TUI.** `prompt.submit` (`tui_gateway/methods_prompt.py:881`) has no slash branch at all: the file contains no `startswith("/")` and no slash dispatch. The desktop decides client-side in `apps/desktop/src/app/session/hooks/use-prompt-actions/slash.ts` and calls `slash.exec` (`tui_gateway/methods_tools.py:1064`) or `command.dispatch` (`methods_tools.py:1011`). An unknown `/x` typed in the desktop composer therefore reaches `prompt.submit` as an ordinary message.
+
+**A command can answer without a transcript row at that point.** The precedent sits in the same handler: `_typed_stop_phrase_response(rid, text, sid)` (`tui_gateway/methods_prompt.py:274`) runs near the top of `prompt.submit`, before the session claim, returns `_ok(rid, {"voice_stopped": True})`, and writes no user row and no turn. `/ui` needs exactly that shape: consume the text, answer the RPC, touch only `state.db`.
+
+**Where `/ui` should be captured.** Two options; the choice is Abelion's:
+
+1. In `prompt.submit`, next to `_typed_stop_phrase_response`, before `_sess_nowait` and the busy claim. Covers every client that submits through the RPC, and keeps the logic server-side.
+2. In the desktop, as a row in `DESKTOP_COMMAND_SPECS` plus an `actionHandlers` entry in `slash.ts`, calling a new RPC. Keeps the desktop pattern, but every other client needs its own copy.
+
+The messaging path needs its own handler either way, if `/ui` is meant to work there.
+
+### 3.6 The quoted message id (answered 2026-12-28)
+
+The chain is intact today, and it is not a new wire field.
+
+1. Composer: `apps/desktop/src/app/session/hooks/use-prompt-actions/submit.ts:1465` adds `reply_to: replyToWire(options.replyTo)` to the `prompt.submit` params (line 960 for the queued path). `replyToWire` lives in `@/store/reply-target`.
+2. RPC: `tui_gateway/methods_prompt.py:889-896` runs `reply_to = normalize_reply_to(params.get("reply_to"))` and stores it as `display_metadata["reply_to"]`.
+3. Shape: `agent/reply_quote.py:normalize_reply_to` keeps `author`, `excerpt` (2000 chars), `message_id` (256 chars) and `row_id`. It returns `None` unless there is an excerpt and at least one of `message_id` or `row_id`.
+4. Model input: `tui_gateway/prompt_turn.py:835-836` applies `with_reply_context(run_message, display_metadata["reply_to"])`, which prepends the `[Reply context]` note to the model message only. `persist_run_message`, captured just before, is what is stored, so the row keeps the words the user typed.
+
+So a `/ui` captured inside `prompt.submit` can read `params["reply_to"]["message_id"]`, or `row_id` when the client sent only that. Three things to respect:
+
+- **Do not require the excerpt.** `normalize_reply_to` drops the whole object when `excerpt` is missing or empty, so a client that sends an id without an excerpt loses the target.
+- **Treat a missing `reply_to` as "the last answer", not as an error.** The desktop retries without the field when a backend refuses it (`utils.ts:998-1028`); both ends are the same build today, so it does not bite yet.
+- **The messaging side uses different names:** `MessageEvent.reply_to_message_id`, `reply_to_text`, `reply_to_author_id`, `reply_to_author_name`, `reply_to_is_own_message` (`gateway/platforms/event.py:136-140`, returned by `reply_context()` at line 346).
+
+### 3.7 Registration, once the capture point is chosen
+
+A `CommandDef` in `hermes_cli/commands.py` (`COMMAND_REGISTRY`) so the command appears in help and autocomplete, a handler in the gateway slash mixin (`gateway/slash_commands.py`) if it is to work from a messaging platform, and, if the desktop owns it, a row in `DESKTOP_COMMAND_SPECS` (`apps/desktop/src/lib/desktop-slash-commands.ts`) with an `actionHandlers` entry in `slash.ts`.
 
 ## 4. File map
 
