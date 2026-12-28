@@ -81,12 +81,10 @@ import { triggerHaptic } from '@/lib/haptics'
 import {
   AudioLines,
   CheckCircle2,
-  GitForkIcon,
   Loader2Icon,
   MoreHorizontal,
   RefreshCwIcon,
   SmilePlusIcon,
-  VolumeXIcon,
   XIcon
 } from '@/lib/icons'
 import { extractPreviewTargets } from '@/lib/preview-targets'
@@ -1626,6 +1624,48 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
     />
   )
 
+  // One menu, shared by the desktop hover row and the touch lane: reply, branch,
+  // copy-full, read aloud and refresh live behind it. The bar itself keeps only
+  // the reaction slot, copy and this trigger so an idle turn stays clean.
+  const moreMenu = (
+    <ActionsMenu
+      ariaLabel={copy.moreActions}
+      items={kit => (
+        <>
+          {canReply && renderActionItem(kit, { icon: 'reply', key: 'reply', label: copy.reply, onSelect: startReply })}
+          {branchInNewChat &&
+            renderActionItem(kit, {
+              icon: 'git-branch',
+              key: 'branch',
+              label: copy.branchNewChat,
+              onSelect: branchInNewChat
+            })}
+          {fullResponseAvailable && (
+            <CopyButton appearance={kit.copyAppearance} label={copy.copyFullResponse} text={getFullResponseText} />
+          )}
+          {renderActionItem(kit, {
+            iconNode: <AudioLines className="size-3.5" />,
+            key: 'read-aloud',
+            label: readAloud.menuLabel,
+            onSelect: () => readAloud.onActivate(),
+            disabled: readAloud.disabled
+          })}
+          {renderActionItem(kit, {
+            iconNode: <RefreshCwIcon className="size-3.5" />,
+            key: 'refresh',
+            label: copy.refresh,
+            disabled: reloadDisabled,
+            onSelect: reload
+          })}
+        </>
+      )}
+    >
+      <Button aria-label={copy.moreActions} size="icon" type="button" variant="ghost">
+        <MoreHorizontal className="size-3.5" />
+      </Button>
+    </ActionsMenu>
+  )
+
   return (
     <div className="relative flex w-full shrink-0 items-center justify-end gap-1.5">
       {durationS !== undefined && (
@@ -1652,74 +1692,14 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
         data-slot="aui_msg-actions"
       >
         <div className="aui-message-actions-desktop flex items-center justify-end gap-1.5">
-          {canReply && (
-            <TooltipIconButton onClick={startReply} tooltip={copy.reply}>
-              <Codicon name="reply" size="0.875rem" />
-            </TooltipIconButton>
-          )}
           <MessageHoverTime className="mr-1 px-0.5" />
-          {branchInNewChat && (
-            <TooltipIconButton onClick={branchInNewChat} tooltip={copy.branchNewChat}>
-              <GitForkIcon className="size-3.5" />
-            </TooltipIconButton>
-          )}
           {copyButton}
-          {fullResponseAvailable && (
-            <CopyButton appearance="icon" buttonSize="icon" label={copy.copyFullResponse} text={getFullResponseText} />
-          )}
-          <ReadAloudButton action={readAloud} />
-          <TooltipIconButton disabled={reloadDisabled} onClick={reload} tooltip={copy.refresh}>
-            <RefreshCwIcon className="size-3.5" />
-          </TooltipIconButton>
+          {moreMenu}
         </div>
-        {/* Mounted only on touch: each Radix menu root adds a document key
-            listener, and the CSS already hides this cluster everywhere else. */}
-        {touch && (
-          <div className="aui-message-actions-touch items-center justify-end gap-1">
-            {copyButton}
-            <ActionsMenu
-              ariaLabel={copy.moreActions}
-              items={kit => (
-                <>
-                  {canReply &&
-                    renderActionItem(kit, { icon: 'reply', key: 'reply', label: copy.reply, onSelect: startReply })}
-                  {branchInNewChat &&
-                    renderActionItem(kit, {
-                      icon: 'git-branch',
-                      key: 'branch',
-                      label: copy.branchNewChat,
-                      onSelect: branchInNewChat
-                    })}
-                  {fullResponseAvailable && (
-                    <CopyButton
-                      appearance={kit.copyAppearance}
-                      label={copy.copyFullResponse}
-                      text={getFullResponseText}
-                    />
-                  )}
-                  {renderActionItem(kit, {
-                    iconNode: <AudioLines className="size-3.5" />,
-                    key: 'read-aloud',
-                    label: readAloud.menuLabel,
-                    onSelect: () => readAloud.onActivate(),
-                    disabled: readAloud.disabled
-                  })}
-                  {renderActionItem(kit, {
-                    iconNode: <RefreshCwIcon className="size-3.5" />,
-                    key: 'refresh',
-                    label: copy.refresh,
-                    disabled: reloadDisabled,
-                    onSelect: reload
-                  })}
-                </>
-              )}
-            >
-              <Button aria-label={copy.moreActions} size="icon" type="button" variant="ghost">
-                <MoreHorizontal className="size-3.5" />
-              </Button>
-            </ActionsMenu>
-          </div>
-        )}
+        {/* Mounted only on touch: the ⋯ menu is the single entry point there.
+            Each Radix menu root adds a document key listener, and the CSS
+            already hides this cluster everywhere else. */}
+        {touch && <div className="aui-message-actions-touch items-center justify-end gap-1">{moreMenu}</div>}
       </ActionBarPrimitive.Root>
       {/* ONE slot, Slack-style: the picker trigger and the landed reaction are
           the same element, so reacting never shifts layout. Empty → ☺, hidden
@@ -1758,16 +1738,6 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
         </ReactionPicker>
       )}
     </div>
-  )
-}
-
-const ReadAloudButton: FC<{ action: ReadAloudActionState }> = ({ action }) => {
-  const Icon = action.isPreparing ? Loader2Icon : action.isSpeaking ? VolumeXIcon : AudioLines
-
-  return (
-    <TooltipIconButton disabled={action.disabled} onClick={action.onActivate} tooltip={action.tooltip}>
-      <Icon className={cn('size-3.5', action.isPreparing && 'animate-spin')} />
-    </TooltipIconButton>
   )
 }
 
