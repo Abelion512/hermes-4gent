@@ -85,7 +85,7 @@ describe('answersOf', () => {
   }
 
   it('maps each answered line back to its qid', () => {
-    const answers = answersOf(request, 'Kapan berangkat?: Minggu depan\nBerapa lama tinggal?: 5 hari\nKomentar: bawa payung')
+    const answers = answersOf(request, 'Kapan berangkat? : Minggu depan\nBerapa lama tinggal? : 5 hari\nKomentar: bawa payung')
 
     expect(answers).toEqual({ 'q-1': 'Minggu depan', 'q-2': '5 hari' })
   })
@@ -95,7 +95,7 @@ describe('answersOf', () => {
   })
 
   it('keeps an empty answer as null rather than a blank string', () => {
-    expect(answersOf(request, 'Berapa lama tinggal?: ')).toEqual({ 'q-2': null })
+    expect(answersOf(request, 'Berapa lama tinggal? : ')).toEqual({ 'q-2': null })
   })
 })
 

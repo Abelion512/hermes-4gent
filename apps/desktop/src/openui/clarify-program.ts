@@ -81,8 +81,8 @@ export function clarifyLang(questions: ClarifyProgramQuestion[]): string {
   const answers = asked
     .map((question, index) =>
       hasChoices(question)
-        ? `${literal(`${question.question}: `)} + @Join(${answerState(index)}, ", ")`
-        : `${literal(`${question.question}: `)} + ${answerState(index)}`
+        ? `${literal(`${question.question} : `)} + @Join(${answerState(index)}, ", ")`
+        : `${literal(`${question.question} : `)} + ${answerState(index)}`
     )
     .join(' + "\\n" + ')
 
@@ -109,10 +109,10 @@ export function answersOf(request: Pick<ClarifyRequest, 'questions'>, text: stri
   const answers: Record<string, null | string> = {}
 
   for (const line of text.split('\n')) {
-    const asked = request.questions.find(question => line.startsWith(`${question.question}: `))
+    const asked = request.questions.find(question => line.startsWith(`${question.question} : `))
 
     if (asked) {
-      answers[asked.qid] = line.slice(asked.question.length + 2).trim() || null
+      answers[asked.qid] = line.slice(asked.question.length + 3).trim() || null
     }
   }
 
