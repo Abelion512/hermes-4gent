@@ -879,6 +879,8 @@ from gateway.session_surface import SURFACES as _CLIENT_SURFACES
 
 
 @method("prompt.submit")
+# health: allow CC -- the /ui gate (ADR-0003) is one branch at the turn choke point; pulling the
+# handler's phases into a topic module is a refactor of its own, not part of this feature.
 def _(rid, params: dict) -> dict:
     from hermes_cli.input_sanitize import sanitize_user_prompt_text
     sid = params.get("session_id", "")
