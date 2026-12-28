@@ -30,6 +30,7 @@ export function mapBackendCheck(res: BackendUpdateCheckResponse): DesktopUpdateS
   const versionKnown = parseVersion(version).valid
   const dateNewer = !versionKnown && isReleaseNewer(res.release_date, res.build_date)
   const noSignal = !versionKnown && !dateNewer
+  const checkFailed = noSignal
 
   const sourceVersion = res.rollback_to || res.source_version || undefined
 
