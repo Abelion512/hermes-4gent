@@ -63,11 +63,17 @@ it('keeps background continuations in one response with one action bar and the o
     // response-copy-scope.test.tsx.
     fireEvent.click(within(actions).getAllByRole('button', { name: /^copy$/i })[0]!)
     await waitFor(() => expect(clipboard.writeText).toHaveBeenLastCalledWith('The deployment is verified.'))
-    fireEvent.click(within(actions).getByRole('button', { name: /copy full response/i }))
+    // Copy full response and Branch sit behind the turn's one actions menu.
+    const openActions = () =>
+      fireEvent.pointerDown(within(actions).getByRole('button', { name: 'More actions' }), { button: 0 })
+
+    openActions()
+    fireEvent.click(await waitFor(() => within(document.body).getByRole('menuitem', { name: /copy full response/i })))
     await waitFor(() =>
       expect(clipboard.writeText).toHaveBeenLastCalledWith('Checking the deployment.\n\nThe deployment is verified.')
     )
-    fireEvent.click(within(actions).getByRole('button', { name: /branch/i }))
+    openActions()
+    fireEvent.click(await waitFor(() => within(document.body).getByRole('menuitem', { name: /branch/i })))
     expect(branch).toHaveBeenLastCalledWith(messages[3]!.id)
 
     const pending: ThreadMessage[] = [

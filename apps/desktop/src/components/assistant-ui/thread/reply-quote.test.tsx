@@ -55,7 +55,9 @@ describe('reply / quote-reply (HADESK-838)', () => {
   it('sets a per-chat pending reply from a user message action', async () => {
     render(<Harness messages={[userMessage('user-1', 'first question')]} />)
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Reply' }))
+    // Reply is one item of the turn's actions menu now.
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'More actions' }), { button: 0 })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Reply' }))
 
     await waitFor(() =>
       expect(replyTargetFor('chat-1')).toMatchObject({ author: 'user', excerpt: 'first question', messageId: 'user-1' })
@@ -101,7 +103,9 @@ describe('reply / quote-reply (HADESK-838)', () => {
   it('offers Reply alongside the assistant actions', async () => {
     render(<Harness messages={[assistantMessage()]} />)
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Reply' }))
+    // Reply is one item of the turn's actions menu now.
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'More actions' }), { button: 0 })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Reply' }))
 
     await waitFor(() => expect(replyTargetFor('chat-1')).toMatchObject({ author: 'assistant' }))
   })
