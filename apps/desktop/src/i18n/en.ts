@@ -1676,6 +1676,9 @@ export const en: Translations = {
       authenticatedTitle: 'Authenticated',
       authenticatedMessage: (server, count) => `${server}: ${count} ${count === 1 ? 'tool' : 'tools'}`,
       authenticate: 'Authenticate',
+      signInKept: server => `Your previous sign-in to ${server} is still in use.`,
+      keepSignIn: 'Keep',
+      signedOut: server => `Signed out of ${server}.`,
       noOutput: 'No output yet.',
       deepLinkTitle: 'Add MCP server?',
       deepLinkDescription:
@@ -3608,6 +3611,7 @@ export const en: Translations = {
     switchProfileFailed: profile => `Couldn’t switch to ${profile}`,
     willSendTo: profile => `Will send to ${profile}`,
     placeholderStarting: 'Starting Hermes...',
+    placeholderPreparingPlugins: 'Preparing plugins after an update (a few minutes)…',
     placeholderReconnecting: 'Reconnecting to Hermes…',
     placeholderFollowUp: 'Send follow-up',
     useSuggestion: 'Use suggestion',

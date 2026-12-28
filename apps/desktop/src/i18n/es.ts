@@ -2109,6 +2109,9 @@ export const esOverrides = {
       authenticatedTitle: 'Autenticado',
       authenticatedMessage: (server, count) => `${server}: ${count} herramientas`,
       authenticate: 'Autenticar',
+      signInKept: server => `Tu sesión anterior en ${server} sigue en uso.`,
+      keepSignIn: 'Mantener',
+      signedOut: server => `Sesión cerrada en ${server}.`,
       noOutput: 'Aún no hay salida.',
       deepLinkTitle: '¿Añadir servidor MCP?',
       deepLinkDescription:
@@ -4143,6 +4146,7 @@ export const esOverrides = {
     switchProfileFailed: profile => `No se pudo cambiar a ${profile}`,
     willSendTo: profile => `Se enviará a ${profile}`,
     placeholderStarting: 'Iniciando Hermes...',
+    placeholderPreparingPlugins: 'Preparando plugins tras actualizar (unos minutos)…',
     placeholderReconnecting: 'Reconectando con Hermes…',
     placeholderFollowUp: 'Enviar seguimiento',
     useSuggestion: 'Usar sugerencia',

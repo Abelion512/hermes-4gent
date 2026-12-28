@@ -1801,6 +1801,9 @@ export const zhOverrides = {
       authenticatedTitle: '已认证',
       authenticatedMessage: (server, count) => `${server}：${count} 个工具`,
       authenticate: '认证',
+      signInKept: server => `仍在使用之前登录 ${server} 的账户。`,
+      keepSignIn: '保留',
+      signedOut: server => `已退出 ${server}。`,
       noOutput: '暂无输出。',
       deepLinkTitle: '添加 MCP 服务器？',
       deepLinkDescription:
@@ -3602,6 +3605,7 @@ export const zhOverrides = {
     switchProfileFailed: profile => `无法切换到 ${profile}`,
     willSendTo: profile => `将发送给 ${profile}`,
     placeholderStarting: '正在启动 Hermes…',
+    placeholderPreparingPlugins: '正在准备更新后的插件（需要几分钟）…',
     placeholderReconnecting: '正在重新连接 Hermes…',
     placeholderFollowUp: '发送后续消息',
     useSuggestion: '使用建议',
