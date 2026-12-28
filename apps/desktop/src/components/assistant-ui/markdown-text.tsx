@@ -685,6 +685,12 @@ function MarkdownCodeBlock({ artifacts, previewOnly, ...props }: MarkdownCodeBlo
   // a broken card.
   const fence = (props.language ?? '').trim().toLowerCase()
   const isProgramFence = fence === 'openui' || fence === 'openui-lang' || fence === 'oui'
+  // Scope the pulsing glow/mask to a fence that is still open at the stream tail so closed fences
+  // drop their animated compositor layer while the rest of the reply streams; `defer` stays
+  // message-scoped so Shiki waits until settlement. Read before the early returns: a hook cannot
+  // sit below them.
+  const fenceIncomplete = useIsCodeFenceIncomplete()
+  const fenceStreaming = streaming && fenceIncomplete
 
   // Default mode answers in plain text and has no surface for a program. Rather
   // than drop the block, its source is shown as plain text, so an answer written
@@ -698,11 +704,6 @@ function MarkdownCodeBlock({ artifacts, previewOnly, ...props }: MarkdownCodeBlo
   if (!streaming && isProgramFence) {
     return <OpenUiLangSurface fallback={<SyntaxHighlighter {...props} defer={streaming} />} lang={props.code} />
   }
-  // Scope the pulsing glow/mask to a fence that is still open at the stream tail
-  // so closed fences drop their animated compositor layer while the rest of the
-  // reply streams; `defer` stays message-scoped so Shiki waits until settlement.
-  const fenceIncomplete = useIsCodeFenceIncomplete()
-  const fenceStreaming = streaming && fenceIncomplete
   const artifact = artifacts ? detectArtifact(props.language, props.code) : null
 
   if (artifact) {
