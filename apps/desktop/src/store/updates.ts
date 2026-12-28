@@ -55,6 +55,7 @@ import { recordIaAction } from '@/store/ia-metrics'
 import { refreshMachineVersions, startMachineVersionWatch, stopMachineVersionWatch } from '@/store/machine-versions'
 import { $notifications, dismissNotification, notify } from '@/store/notifications'
 import { $connection } from '@/store/session'
+import { releaseDateWithin } from '@/store/status-release-date'
 import { isUpdateDismissed, offeredVersion } from '@/store/update-dismissal'
 import { createUpdateCheckLane, mapBackendCheck } from '@/store/updates-backend-check'
 import type { SourceUpdateChannel } from '@/store/updates-channel'
@@ -781,12 +782,14 @@ export function checkBackendUpdates({
       // The release the backend claims, and the moment this bundle was built.
       // Never `gateway_updated_at`: it moves on every restart and would hide a
       // real update each time the gateway came back.
-      const status = await getStatus().catch(() => null)
+      // Bounded: a status read that hangs (a stalled socket, a backend mid-restart)
+      // must never hold the update lane. Past the deadline it is simply unknown.
+      const releaseDate = await releaseDateWithin(1500, () => getStatus())
 
       return mapBackendCheck({
         ...check,
         build_date: check.build_date ?? webappBuildTime,
-        release_date: check.release_date ?? status?.release_date ?? null
+        release_date: check.release_date ?? releaseDate
       })
     },
     commit: status => {
