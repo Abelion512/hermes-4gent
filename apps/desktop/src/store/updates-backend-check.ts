@@ -1,5 +1,5 @@
 import type { DesktopUpdateStatus } from '@/global'
-import { compareVersions, isReleaseNewer, parseVersion } from '@/lib/version-compare'
+import { isReleaseNewer, parseVersion } from '@/lib/version-compare'
 import type { BackendUpdateCheckResponse } from '@/types/hermes'
 
 export function mapBackendCheck(res: BackendUpdateCheckResponse): DesktopUpdateStatus {
