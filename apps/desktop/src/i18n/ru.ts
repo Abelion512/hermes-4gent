@@ -3761,6 +3761,7 @@ export const ruOverrides = {
       unreadDescription: 'Этот агент сейчас не подключён, поэтому его режим подтверждения пока не прочитать.'
     },
     statusbar: {
+      systemVitals: { title: 'System vitals', ram: 'RAM', temp: 'TEMP', load: 'LOAD' },
       unknown: 'неизвестно',
       restart: 'перезапуск',
       update: 'обновление',

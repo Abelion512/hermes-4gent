@@ -421,6 +421,7 @@ export const zhHantChrome = {
       unreadDescription: '此代理目前未連線，暫時無法讀取其核准模式。'
     },
     statusbar: {
+      systemVitals: { title: 'System vitals', ram: 'RAM', temp: 'TEMP', load: 'LOAD' },
       unknown: '未知',
       moreProjects: '更多專案',
       restart: '重新啟動',

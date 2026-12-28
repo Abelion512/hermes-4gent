@@ -5094,6 +5094,7 @@ export const frOverrides = {
       unreadDescription: "Cet agent n'est pas connecté pour le moment : son mode d'approbation ne peut pas encore être lu."
     },
     statusbar: {
+      systemVitals: { title: 'System vitals', ram: 'RAM', temp: 'TEMP', load: 'LOAD' },
       unknown: 'inconnu',
       restart: 'redémarrage',
       update: 'mise à jour',
