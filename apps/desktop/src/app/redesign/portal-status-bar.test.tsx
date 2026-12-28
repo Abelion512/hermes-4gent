@@ -713,22 +713,6 @@ describe('the bar turns sideways when its items do not fit', () => {
     return bar
   }
 
-  /** jsdom computes no layout and pins scrollLeft at 0, so the row is given the box a browser would
-   *  give it: an overflowing row, and a scrollLeft that holds what the component writes. */
-  const layOut = (bar: HTMLElement, clientWidth: number, scrollWidth: number) => {
-    let scrollLeft = 0
-
-    Object.defineProperty(bar, 'clientWidth', { configurable: true, get: () => clientWidth })
-    Object.defineProperty(bar, 'scrollWidth', { configurable: true, get: () => scrollWidth })
-    Object.defineProperty(bar, 'scrollLeft', {
-      configurable: true,
-      get: () => scrollLeft,
-      set: (next: number) => {
-        scrollLeft = Math.max(0, Math.min(next, scrollWidth - clientWidth))
-      }
-    })
-  }
-
   const wheel = (target: HTMLElement, deltaX: number, deltaY: number) => {
     const event = new WheelEvent('wheel', { deltaX, deltaY, bubbles: true, cancelable: true })
 
@@ -737,33 +721,8 @@ describe('the bar turns sideways when its items do not fit', () => {
     return event
   }
 
-  it('turns the row with the wheel, and takes that wheel from the page', () => {
+  it('clips the row instead of scrolling it, and leaves the wheel to the page', () => {
     const bar = renderBar()
-    layOut(bar, 400, 900)
-
-    const event = wheel(bar, 0, 120)
-
-    expect(bar.scrollLeft).toBe(120)
-    expect(event.defaultPrevented).toBe(true)
-  })
-
-  it('honours a trackpad’s own horizontal delta, and stops at the row’s edge', () => {
-    const bar = renderBar()
-    layOut(bar, 400, 500)
-
-    wheel(bar, -90, 2)
-    expect(bar.scrollLeft).toBe(0)
-
-    wheel(bar, 90, 2)
-    expect(bar.scrollLeft).toBe(90)
-
-    wheel(bar, 90, 2)
-    expect(bar.scrollLeft).toBe(100)
-  })
-
-  it('leaves the wheel to the page while the row still fits', () => {
-    const bar = renderBar()
-    layOut(bar, 900, 900)
 
     const event = wheel(bar, 0, 120)
 
@@ -771,22 +730,23 @@ describe('the bar turns sideways when its items do not fit', () => {
     expect(event.defaultPrevented).toBe(false)
   })
 
-  it('does not touch a wheel aimed outside the bar', () => {
-    const bar = renderBar()
-    layOut(bar, 400, 900)
-
-    const event = wheel(document.body as HTMLElement, 0, 120)
-
-    expect(bar.scrollLeft).toBe(0)
-    expect(event.defaultPrevented).toBe(false)
-  })
-
-  it('keeps the row a scroller with no scrollbar drawn, and no chip that gives way', () => {
+  it('fits the row to its width: clip on x, no scrollbar drawn, and chips that give way', () => {
     const css = readFileSync(resolve(process.cwd(), 'src/app/redesign/portal-status-bar.css'), 'utf8')
 
-    expect(css).toContain('overflow-x: auto')
-    expect(css).toContain('scrollbar-width: none')
-    expect(css).toContain("::-webkit-scrollbar")
-    expect(css).not.toMatch(/flex:\s*0 1 auto/)
+    expect(css).toContain('overflow-x: clip')
+    expect(css).not.toContain('overflow-x: auto')
+    expect(css).not.toContain('scrollbar-width: none')
+    expect(css).toContain('text-overflow: ellipsis')
+    expect(css).toMatch(/flex:\s*0 1 auto/)
+  })
+
+  it('shortens the version pills first, and keeps the workspace path off zero', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/app/redesign/portal-status-bar.css'), 'utf8')
+    const version = css.slice(css.indexOf("[data-status-item='version-client']"))
+    const cwd = css.slice(css.indexOf("[data-status-item='workspace-cwd']"))
+
+    expect(version).toContain('flex-shrink: 4')
+    expect(cwd).toContain('flex-shrink: 1')
+    expect(cwd).toMatch(/min-width:\s*[1-9]/)
   })
 })
