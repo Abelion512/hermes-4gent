@@ -5,17 +5,11 @@
 # This exists so the bundle can be inspected or deployed from a machine that
 # has no shell and no build toolchain: the runner does the install and the
 # build, and the result leaves the run as a zip. It touches no product code,
-# runs only when dispatched by hand, and uploads nothing anywhere but the run's
-# own artifacts.
+# and uploads nothing anywhere but the run's own artifacts.
 name: Webapp artifact
 
 on:
   workflow_dispatch:
-    inputs:
-      out_dir:
-        description: 'Where the build writes, relative to the workspace root.'
-        required: false
-        default: 'webapp-dist'
   # A workflow that exists only on a feature branch cannot be dispatched: GitHub
   # lists and dispatches workflows from the default branch. This branch-scoped
   # push trigger, filtered to this file, gives the branch one run per edit of
@@ -27,6 +21,12 @@ on:
 
 permissions:
   contents: read
+
+env:
+  # Outside the source tree: scripts/build/frontend-common.mjs refuses an in-tree
+  # product that is not one of the supported generated destinations, and refuses
+  # a directory that already exists without a builder marker.
+  OUT_DIR: ${{ runner.temp }}/webapp-dist
 
 jobs:
   build:
@@ -51,23 +51,32 @@ jobs:
       - name: Generate the icons
         run: node scripts/generate-icons.mjs
 
-      # --source and --out are both required, and the output must live outside the
-      # source tree: scripts/build/frontend-common.mjs refuses an in-tree product
-      # that is not one of the supported generated destinations.
+      # --source and --out are both required; --out must not overlap the source.
       - name: Build the webapp
-        run: node scripts/build/web.mjs --source . --icons . --out "$RUNNER_TEMP/${{ inputs.out_dir }}"
+        run: node scripts/build/web.mjs --source . --icons . --out "$OUT_DIR"
 
       - name: Report what was built
         run: |
-          out="$RUNNER_TEMP/${{ inputs.out_dir }}"
-          echo "out_dir: $out"
-          echo "files: $(find "$out" -type f | wc -l)"
-          echo "bytes: $(du -sb "$out" | cut -f1)"
-          du -sh "$out"
+          echo "out_dir: $OUT_DIR"
+          echo "files: $(find "$OUT_DIR" -type f | wc -l)"
+          echo "bytes: $(du -sb "$OUT_DIR" | cut -f1)"
+          du -sh "$OUT_DIR"
+          echo "--- manifest (path, bytes, sha256) ---"
+          cd "$OUT_DIR"
+          find . -type f -printf '%s\t%P\n' | sort -k2 | while IFS="$(printf '\t')" read -r size path; do
+            printf '%s\t%s\t%s\n' "$(sha256sum "$path" | cut -d' ' -f1)" "$size" "$path"
+          done | tee "$RUNNER_TEMP/manifest.txt"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: webapp-dist
-          path: ${{ runner.temp }}/${{ inputs.out_dir }}
+          path: ${{ runner.temp }}/webapp-dist
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: webapp-dist-manifest
+          path: ${{ runner.temp }}/manifest.txt
           if-no-files-found: error
           retention-days: 7
