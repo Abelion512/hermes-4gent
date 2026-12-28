@@ -48,7 +48,7 @@ it('offers no Branch on a reply made only of compaction-archived rows', async ()
 
     const branch = screen.queryAllByRole('menuitem').some(item => /branch in new chat/i.test(item.textContent ?? ''))
 
-    fireEvent.keyDown(document.body, { key: 'Escape' })
+    fireEvent.keyDown(window.document.body, { key: 'Escape' })
 
     return {
       branch,
@@ -97,7 +97,7 @@ it('offers no Branch on a reply from an ancestor segment of a rotated chat', asy
 
     const branch = screen.queryAllByRole('menuitem').some(item => /branch in new chat/i.test(item.textContent ?? ''))
 
-    fireEvent.keyDown(document.body, { key: 'Escape' })
+    fireEvent.keyDown(window.document.body, { key: 'Escape' })
 
     return {
       branch,
