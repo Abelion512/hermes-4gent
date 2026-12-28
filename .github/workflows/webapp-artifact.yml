@@ -22,12 +22,6 @@ on:
 permissions:
   contents: read
 
-env:
-  # Outside the source tree: scripts/build/frontend-common.mjs refuses an in-tree
-  # product that is not one of the supported generated destinations, and refuses
-  # a directory that already exists without a builder marker.
-  OUT_DIR: ${{ runner.temp }}/webapp-dist
-
 jobs:
   build:
     name: Build the webapp and upload it
@@ -51,18 +45,20 @@ jobs:
       - name: Generate the icons
         run: node scripts/generate-icons.mjs
 
-      # --source and --out are both required; --out must not overlap the source.
+      # --source and --out are both required; --out must not overlap the source,
+      # and the runner's temp dir is outside it.
       - name: Build the webapp
-        run: node scripts/build/web.mjs --source . --icons . --out "$OUT_DIR"
+        run: node scripts/build/web.mjs --source . --icons . --out "$RUNNER_TEMP/webapp-dist"
 
       - name: Report what was built
         run: |
-          echo "out_dir: $OUT_DIR"
-          echo "files: $(find "$OUT_DIR" -type f | wc -l)"
-          echo "bytes: $(du -sb "$OUT_DIR" | cut -f1)"
-          du -sh "$OUT_DIR"
-          echo "--- manifest (path, bytes, sha256) ---"
-          cd "$OUT_DIR"
+          out="$RUNNER_TEMP/webapp-dist"
+          echo "out_dir: $out"
+          echo "files: $(find "$out" -type f | wc -l)"
+          echo "bytes: $(du -sb "$out" | cut -f1)"
+          du -sh "$out"
+          echo "--- manifest (sha256, bytes, path) ---"
+          cd "$out"
           find . -type f -printf '%s\t%P\n' | sort -k2 | while IFS="$(printf '\t')" read -r size path; do
             printf '%s\t%s\t%s\n' "$(sha256sum "$path" | cut -d' ' -f1)" "$size" "$path"
           done | tee "$RUNNER_TEMP/manifest.txt"
