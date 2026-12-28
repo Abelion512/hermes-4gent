@@ -904,6 +904,11 @@ def _(rid, params: dict) -> dict:
     session, err = _sess_nowait(params, rid)
     if err:
         return err
+    # `/ui` feedback (ADR-0003): consumed here, before the busy claim and before any turn, so the
+    # command never becomes a message. It answers over this same RPC and writes only state.db.
+    from tui_gateway.ui_feedback import ui_feedback_body
+    if (ui_body := ui_feedback_body(text, sid, params, session)) is not None:
+        return _ok(rid, {"ui_feedback": ui_body})
     from bots.relay import DeliveryAuthor
 
     # Only the relay handler can build a DeliveryAuthor. A dict here is a client claiming a sender.
