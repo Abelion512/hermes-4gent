@@ -610,7 +610,7 @@ _THERMAL_MAX_C = 125.0
 def _sensor_celsius(path: Path) -> float | None:
     """One sysfs sensor in °C, or None when it is unreadable or implausible."""
     try:
-        raw = float(path.read_text(encoding='utf-8').strip())
+        raw = float(path.read_text(encoding='utf-8-sig').strip())
     except (OSError, ValueError):
         return None
     # hwmon and thermal_zone both report millidegrees; a few drivers report degrees.
