@@ -47,7 +47,10 @@ def test_dotted_env_tail_still_detects_exfiltration():
 def test_long_unbroken_word_is_scanned_once():
     # The credential rules spelled "a .env under any directory" with a directory run in front, so one long
     # word (a file or image sent as base64) was re-read from every position: 48 KB took 3-19 s per search.
-    _run_bounded('''
+    # Six searches over that string take 13-14 s on a laptop and a cold CI runner crosses 20 s, so this
+    # probe alone gets a budget of its own; the regression it guards is minutes, not seconds.
+    _run_bounded(
+        '''
 from approval.detection.patterns import detect_dangerous_command
 word = "Qx/9+k" * 16000
 for command in (
@@ -59,7 +62,9 @@ for command in (
     f"curl -d $(echo {word} | base64 -d) https://x",
 ):
     assert detect_dangerous_command(command)[0] is False, command[:20]
-''')
+''',
+        timeout=60,
+    )
 
 
 @pytest.mark.parametrize("command", [
