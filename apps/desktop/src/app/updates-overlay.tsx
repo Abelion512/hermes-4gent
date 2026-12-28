@@ -23,6 +23,7 @@ import { writeClipboardText } from '@/lib/clipboard'
 import { AlertCircle, Check, Copy, Terminal } from '@/lib/icons'
 import type { UpdateTarget } from '@/lib/update-copy'
 import { cn } from '@/lib/utils'
+import { dismissUpdate, offeredVersion } from '@/store/update-dismissal'
 import { $backendUpdateWait, refreshBackendUpdatePreflight } from '@/store/backend-update-wait'
 import { usePortalShell } from '@/store/shell-variant'
 import {
@@ -252,6 +253,13 @@ export function UpdatesOverlay() {
   const handleClose = (next: boolean) => {
     if (phase === 'applying' && !canCloseApplying) {
       return
+    }
+
+    // Closing an offer is "maybe later", not "never": the version it named is
+    // remembered so a restart cannot bring the same dialog back, and a newer
+    // version still asks.
+    if (!next && updateAvailable) {
+      dismissUpdate(isBackend ? 'backend' : 'client', offeredVersion(status))
     }
 
     setUpdateOverlayOpen(next)
