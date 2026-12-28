@@ -8,11 +8,13 @@ import { useSessionView } from '@/app/chat/session-view'
 import { ToolFallback } from '@/components/assistant-ui/tool/fallback'
 import type { TimelinePartMetadata } from '@/lib/chat-messages'
 import { $settledClarifyResults, type ClarifyRequest, sessionClarifyRequest } from '@/store/clarify'
+import { uiModeIsVisual } from '@/store/ui-mode'
 
 import { selectMessageRunning } from '../tool/fallback-model'
 
 import { type ClarifyArgs, readClarifyArgs } from './parse'
 import { ClarifyToolPending } from './pending'
+import { ClarifyVisual } from './visual'
 import { ClarifyToolSettled } from './settled'
 import { useUndeliveredClarify } from './use-undelivered'
 
@@ -101,6 +103,13 @@ function ClarifyToolLive(props: ClarifyToolProps) {
   // card while a request is open or this instance already submitted.
   if (!messageRunning && !request && !answered) {
     return <ToolFallback {...props} />
+  }
+
+  // Visual mode draws the same request as an Intelligent UI card: the questions
+  // still come from the tool call, and the answer still locks through the
+  // store, so the tool call completes exactly as it does from the popup.
+  if (owner && request && uiModeIsVisual()) {
+    return <ClarifyVisual onAnswered={() => setAnswered(true)} request={request} />
   }
 
   // A row answered from its own card waits for `tool.complete` with its own
