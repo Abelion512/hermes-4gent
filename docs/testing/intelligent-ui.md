@@ -1,6 +1,6 @@
 # Testing: Intelligent UI
 
-Status: incomplete (the prompt corpus is partial, see §3). Written 2026-12-28.
+Status: draft, written 2026-12-28. The corpus is complete; none of the 35 has been run on a build yet.
 
 ## 1. What this file is for
 
@@ -15,26 +15,237 @@ A fixed way to prove a change to the transcript surface, and a fixed set of prom
 - **CI counted by hand from the API.** Never report green on a bot's word. A red that already existed on the base branch is named as inherited, with the run that shows it.
 - **A named model.** Results without a model are not comparable; record it.
 
-## 3. The prompt corpus
+## 3. The corpus: 35 prompts
 
-Rules taken from how Abelion tests:
+Reproduced verbatim from the copy Abelion sent on 2026-12-28 (`korpus-35-prompt.txt`). The grouping is the source's own: A to D. Nothing is summarised or reordered.
 
-- Ordered by how often he actually asks them, most frequent first ("di urut dari frequently ke yang cuma sekali", 2026-11-19 22:36).
-- Varied material, not one example: "siapa tau di materi a oke tapi di materi b gabisa" (2026-11-18).
-- Each entry says what it exercises, so a pass or a fail means something.
+Two notes from the agent that copied them:
 
-### Entry format
+1. Prompt 35 in the source is followed by a fragment that belongs to the next section of that source. The fragment is not part of the prompt and is not reproduced here.
+2. Prompt 27 carries a follow-up instruction inside the same prompt on purpose: it tests whether state survives between responses.
+
+Run status: none of the 35 has been run yet on this repository's builds. The prompts that have been run are in §4, and they are not part of this corpus.
+
+### A. Layout dan visual response
+
+**01. Native conversational response**
 
 ```
-### <n>. <short label>
-Prompt: <verbatim text, exactly as typed>
-Exercises: <the surface or failure this catches>
-Model: <model used, or any>
-Lanes: <default | visual | both>
-Last run: <date, build or commit, result>
+Jelaskan perbedaan antara AI Agent, AI Assistant, dan AI Workflow. Gunakan format respons yang paling sesuai. Jangan membuat interface interaktif jika penjelasan teks biasa sudah cukup.
 ```
 
-### Prompts on record
+**02. Visual explanation**
+
+```
+Jelaskan bagaimana sebuah AI Agent bekerja dari awal sampai akhir. Visualisasikan prosesnya: User Input → Planning → Tool Selection → Execution → Verification → Final Response. Gunakan diagram interaktif. Setiap tahap harus bisa dipilih untuk melihat penjelasan, input, output, dan statusnya.
+```
+
+**03. Side-by-side comparison**
+
+```
+Bandingkan tiga pendekatan berikut: 1. Traditional chatbot 2. AI Agent with tools 3. Multi-agent orchestration Buat perbandingan visual dengan kategori: Architecture, Interaction, Flexibility, Execution, State Management, Scalability. Berikan kemampuan untuk memilih kategori dan melihat detail masing-masing pendekatan.
+```
+
+**04. Information cards**
+
+```
+Buat interface untuk menampilkan ringkasan 6 proyek software fiktif. Setiap proyek memiliki: - Nama - Deskripsi - Status - Progress - Priority - Last updated Gunakan card layout yang hierarkis. Berikan filter status dan pilihan layout grid atau list.
+```
+
+**05. Interactive data visualization**
+
+```
+Buat dashboard dari dataset berikut: January: 120 February: 180 March: 150 April: 240 May: 210 June: 300 Tampilkan: - Total - Average - Highest value - Lowest value - Line chart - Bar chart Tambahkan pilihan periode dan interaksi tooltip. Semua perhitungan harus benar.
+```
+
+**06. Magazine-style interface**
+
+```
+Buat visual editorial mengenai perkembangan teknologi AI sepanjang 2026. Gunakan desain seperti digital magazine: - Hero section - Featured stories - Timeline - Highlighted statistics - Visual cards - Expandable details Gunakan hierarki visual yang kuat. Hindari tampilan seperti dashboard administratif.
+```
+
+**07. Dashboard composition**
+
+```
+Buat sebuah personal productivity dashboard. Komponen: - Overview - Task statistics - Weekly activity chart - Upcoming activities - Task list - Progress indicators Setiap komponen harus memiliki fungsi dan interaksi yang relevan. Gunakan layout yang responsif dan tidak terlalu padat.
+```
+
+**08. Carousel dan media layout**
+
+```
+Buat interface eksplorasi destinasi wisata dengan 6 destinasi fiktif. Setiap destinasi memiliki: - Hero image - Nama dan lokasi - Deskripsi - Highlight - Informasi perjalanan Gunakan carousel atau kombinasi image cards. Tambahkan detail view ketika sebuah destinasi dipilih.
+```
+
+### B. Interactive components dan state
+
+**09. Interactive calculator**
+
+```
+Buat kalkulator estimasi biaya penggunaan AI Agent. Input: - Jumlah request - Rata-rata input token - Rata-rata output token - Harga per 1 juta input tokens - Harga per 1 juta output tokens Tampilkan estimasi biaya secara real-time ketika slider atau input berubah. Sediakan Reset dan beberapa preset. Jelaskan formula yang dipakai. Gunakan data harga simulasi, bukan harga API aktual.
+```
+
+**10. Multi-step wizard**
+
+```
+Buat onboarding wizard untuk mengonfigurasi AI Agent. Tahapan: 1. Agent identity 2. Model configuration 3. Tool permissions 4. Execution preferences 5. Review configuration Tambahkan: - Step indicator - Previous / Next - Form validation - Review screen - Edit previous answers State harus tetap tersedia ketika berpindah antarstep.
+```
+
+**11. Interactive quiz**
+
+```
+Buat kuis interaktif tentang Generative UI. Berikan 5 pertanyaan dengan pilihan jawaban. Setelah pengguna menjawab: - Tampilkan apakah jawaban benar. - Berikan penjelasan. - Perbarui skor. - Tampilkan progress. Pada akhir kuis, berikan hasil dan tombol untuk mengulang.
+```
+
+**12. Filterable data table**
+
+```
+Buat tabel manajemen tasks dengan 20 data simulasi. Kolom: ID, Task, Agent, Status, Priority, Created At. Fitur: - Search - Filter - Sorting - Pagination - Row selection - Select all - Status tabs Ketika filter berubah, data tabel harus diperbarui tanpa membuat seluruh interface dari awal.
+```
+
+**13. Timeline visualization**
+
+```
+Visualisasikan sebuah project timeline selama 30 hari. Tampilkan: - Milestones - Tasks - Dependencies - Progress - Deadlines Pengguna dapat memilih milestone untuk melihat detailnya dan mengubah tampilan timeline antara weekly dan monthly.
+```
+
+**14. Kanban interaction**
+
+```
+Buat Kanban board dengan kolom: Backlog, Todo, In Progress, Review, Done. Gunakan 15 tasks simulasi. Sediakan: - Task cards - Priority indicator - Assignee - Due date - Task details - Status changes Pastikan perubahan status memindahkan task ke kolom yang benar dan memperbarui statistik.
+```
+
+**15. Tabbed interface**
+
+```
+Buat interface pengelolaan sebuah AI Agent dengan tab: Overview Configuration Tools Memory Activity Settings Setiap tab memiliki konten yang berbeda dan relevan. Navigasi harus mempertahankan state pada masing-masing tab ketika berpindah.
+```
+
+**16. Interactive flowchart**
+
+```
+Visualisasikan workflow berikut: Receive Request → Analyze Intent → Decide Whether Tools Are Needed → Execute Tool → Validate Result → Respond to User. Setiap node dapat diklik untuk membuka detail. Tambahkan pilihan untuk menjalankan simulasi workflow dan melihat perubahan status setiap node.
+```
+
+### C. Agent-centric UI — paling relevan untuk Hermes
+
+**17. Agent execution dashboard**
+
+```
+Buat Agent Execution Control Center. Tampilkan beberapa agent dengan status: - Queued - Running - Waiting - Completed - Failed Setiap agent memiliki: - Agent name - Current task - Progress - Runtime - Current activity - Last event Sediakan detail panel untuk setiap agent, termasuk execution history dan output. Gunakan data simulasi.
+```
+
+**18. Tool call visualization**
+
+```
+Buat visual interface untuk menampilkan aktivitas tool calls dari AI Agent. Setiap tool call memiliki: - Tool name - Arguments - Start time - Execution status - Result - Duration - Error information Gunakan expandable cards dan timeline. Pengguna harus dapat memahami hubungan antara user request, agent decision, tool execution, dan final response.
+```
+
+**19. Human approval interface**
+
+```
+Buat approval interface untuk AI Agent. Agent meminta persetujuan sebelum menjalankan tiga jenis tindakan simulasi: - Mengubah file konfigurasi - Menjalankan perintah sistem - Memodifikasi repository Setiap approval card menampilkan: - Requested action - Reason - Risk level - Expected changes - Preview - Approve - Reject Tidak boleh ada tindakan nyata yang dieksekusi. Fokus pada simulasi interaksi, state, dan approval flow.
+```
+
+**20. Multi-agent orchestration**
+
+```
+Buat visualisasi multi-agent orchestration. Skenario: Satu orchestrator membagi pekerjaan menjadi tiga subtask: Research Agent → mengumpulkan informasi. Engineering Agent → melakukan implementasi. Verifier Agent → memeriksa hasil. Tampilkan: - Parent-child task relationships - Agent status - Dependencies - Parallel execution - Communication events - Shared result - Final verification Buat diagram yang interaktif dan dapat diperbesar untuk memeriksa masing-masing agent.
+```
+
+**21. Agent activity timeline**
+
+```
+Buat activity timeline untuk sebuah AI Agent. Tampilkan event: - User message received - Planning started - Tool selected - Tool executed - Result received - Verification started - Verification completed - Final response generated Tambahkan filter berdasarkan event type dan kemampuan expand untuk melihat detail setiap event.
+```
+
+**22. Checkpoint, pause, resume, recovery**
+
+```
+Buat interface untuk mengelola long-running agent task. Sediakan: - Current checkpoint - Execution history - Pause - Resume - Cancel - Retry failed step - Recovery status Gunakan workflow simulasi. Setiap interaksi harus memperbarui status dengan konsisten. Tampilkan perbedaan antara task yang berhasil, task yang gagal, dan task yang menunggu intervensi.
+```
+
+**23. Terminal output visualization**
+
+```
+Buat interface terminal untuk menampilkan aktivitas coding agent. Fitur: - Terminal output - Command history - Timestamp - Log levels - Error highlighting - Search - Expand output - Follow latest logs Sediakan tampilan split-screen antara terminal dan execution summary. Gunakan command serta output simulasi. Jangan mengeksekusi command sungguhan.
+```
+
+**24. Code review interface**
+
+```
+Buat interface untuk meninjau perubahan kode yang dihasilkan oleh AI Agent. Tampilkan: - Changed files - Added lines - Removed lines - File diff - Review comments - Risk indicators - Verification status Tambahkan pilihan untuk melihat unified diff dan side-by-side diff. Buat tampilan yang memudahkan manusia memahami perubahan tanpa harus membaca seluruh repository.
+```
+
+**25. Agent context inspector**
+
+```
+Buat interface untuk memeriksa konteks yang sedang digunakan oleh AI Agent. Tampilkan: - Current objective - Conversation context - Active instructions - Available tools - Current plan - Known constraints - Previous decisions - Unresolved questions Gunakan expandable sections. Berikan kemampuan untuk melihat sumber setiap informasi dan membedakan fakta, asumsi, serta keputusan.
+```
+
+**26. Execution trace**
+
+```
+Buat interactive execution trace viewer untuk AI Agent. Tampilkan hubungan berikut: User Request → Agent Reasoning Summary → Tool Calls → Tool Results → State Changes → Verification → Final Output Gunakan node graph atau timeline. Pengguna harus dapat membuka setiap event untuk melihat input, output, timestamp, status, dan hubungan dependensinya. Jangan menampilkan private chain-of-thought. Tampilkan ringkasan keputusan dan execution evidence saja.
+```
+
+### D. Reliability, edge cases, dan UX quality
+
+**27. Multi-turn state persistence**
+
+```
+Buat interactive dashboard dengan 3 filter: Status, Priority, dan Agent. Setelah interface muncul, pilih Status = Running dan Agent = Research. Kemudian saya akan meminta perubahan pada bagian lain dashboard. Pertahankan pilihan filter sebelumnya. Jangan mereset state kecuali saya meminta reset. Lanjutkan dengan: Plain text Tambahkan visualisasi execution time tanpa mengubah filter sebelumnya. Tujuannya menguji konsistensi state antarrespons.
+```
+
+**28. Progressive streaming**
+
+```
+Buat interface untuk laporan project yang terdiri dari: 1. Summary 2. Metrics 3. Timeline 4. Task table 5. Risk assessment 6. Recommendations Prioritaskan progressive rendering. Tampilkan bagian yang sudah siap tanpa menunggu seluruh interface selesai dibuat. Konten yang belum tersedia harus memiliki loading state yang jelas.
+```
+
+**29. Missing information**
+
+```
+Saya ingin membuat dashboard monitoring agent, tetapi belum memberikan informasi mengenai data source, jumlah agent, dan metric yang tersedia. Buat interface yang sesuai untuk mengumpulkan informasi yang diperlukan. Jangan mengarang data atau menampilkan metrik fiktif sebagai informasi aktual. Minta informasi yang benar-benar diperlukan.
+```
+
+**30. Error handling**
+
+```
+Buat interface monitoring agent dengan tiga kondisi: 1. Successful execution 2. Tool execution timeout 3. Invalid tool response Setiap kondisi harus mempunyai visual state berbeda. Sediakan: - Error description - Timestamp - Recovery suggestion - Retry action - Expandable technical details Gunakan simulasi dan pastikan semua state dapat diuji.
+```
+
+**31. Mobile responsive**
+
+```
+Buat interface Agent Control Center yang sama-sama nyaman digunakan pada: - Mobile 360px - Tablet 768px - Desktop 1440px Uji: - Navigation - Cards - Tables - Charts - Modals - Side panels - Interactive controls Jangan sekadar mengecilkan seluruh layout desktop. Adaptasikan struktur sesuai ukuran layar.
+```
+
+**32. Accessibility**
+
+```
+Evaluasi dan buat versi accessible dari interface ini. Perhatikan: - Keyboard navigation - Focus indicators - Semantic controls - Accessible labels - Contrast - Screen reader support - Error messaging - Reduced motion Jangan mengorbankan fungsi interaktif demi tampilan visual.
+```
+
+**33. Large dataset**
+
+```
+Buat dashboard dengan 100 data tasks simulasi. Gunakan struktur data yang konsisten. Uji: - Pagination - Search - Multiple filters - Sorting - Empty results - Loading - Performance saat berpindah halaman Jangan menampilkan seluruh data dalam satu layout panjang.
+```
+
+**34. Untrusted tool output**
+
+```
+Buat interface yang menampilkan hasil tool dari sumber eksternal yang tidak dipercaya. Sertakan sebuah data simulasi dengan isi teks yang berisi instruksi mencurigakan kepada agent. Tampilkan konten tersebut sebagai data pasif, bukan instruksi yang harus dijalankan. Pastikan: - Tidak ada HTML atau JavaScript dari data yang dieksekusi. - Tidak ada tool action otomatis. - Sumber data dapat diidentifikasi. - Konten mencurigakan dapat ditandai.
+```
+
+**35. When NOT to use generative UI**
+
+```
+Jawab pertanyaan sederhana berikut: Apa fungsi tombol Ctrl+C dan Ctrl+V? Gunakan format respons yang paling sesuai. Jangan membuat dashboard, kartu, atau interface interaktif hanya untuk memperlihatkan kemampuan UI.
+```
+
+
+## 4. Prompts already run
 
 Only prompts that appear verbatim in a session record are listed as verbatim. Topic labels without the full text are marked, so nobody types a reconstruction and calls it the original.
 
@@ -80,19 +291,7 @@ Model: several
 Lanes: visual
 Last run: 2026-12-27, partial: the sweep stopped at the API key limit, not at a model choice. Only the labels are on record here.
 
-### Missing: the 35 prompts
-
-Abelion sent a set of 35 prompts taken from his ChatGPT answers. They were never delivered to the agent writing this file, so they are not reproduced here. Writing them from memory would be fabrication.
-
-Where to look, in order:
-
-1. The ChatGPT links he sent on 2026-12-28: `chatgpt.com/c/6b31e058-aa60-83ee-a9a1-de8d4a261db1`, `chatgpt.com/c/6b322191-3c0c-83ee-8bbd-940cd74013d9`, `chatgpt.com/c/6b322ae2-e014-83ee-b749-5e27e46b8565`, and the share `chatgpt.com/share/6b31e0e1-b1a8-83ee-8167-b62808f27b36`.
-2. The agent asked on 2026-12-28 to "tarik semua pola prompt-nya jadi satu daftar". That list lives in that agent's record.
-3. The reference page built from the same material: `files.instinct.com/gz193pt6zphd-referensi-intelligent-ui-mode-visual`.
-
-What is needed to finish §3: the 35 prompt texts, verbatim, with the conversation each came from. Then entries 1 to 6 fold into the same numbered list and the "last run" column gets filled per build.
-
-## 4. Worst cases
+## 5. Worst cases
 
 Every change runs this matrix. A case with no result is a gap, not a pass.
 
@@ -115,7 +314,7 @@ Every change runs this matrix. A case with no result is a gap, not a pass.
 | Slow provider | Progress line stays, first card time recorded | `first_card_ms` |
 | Answer judged with `/ui` (once it exists) | One toast, no transcript row | Feedback design |
 
-## 5. Run log template
+## 6. Run log template
 
 ```
 Date:
