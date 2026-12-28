@@ -24,3 +24,13 @@
   --openui-intelligent-radius-xl: 12px;
   --openui-intelligent-space-group: 10px;
 }
+/*
+ * A phone gets one full-width column. Three cards in a 360px column squeeze
+ * every line down to a word or two, so the set is unreadable; the layout above
+ * is for a viewport that can hold three cards side by side.
+ */
+@media (max-width: 640px) {
+  [class*='openui-intelligent-theme'] .openui-intelligent-grid:has(> :nth-child(3):last-child) {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+}
