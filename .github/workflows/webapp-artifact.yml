@@ -16,6 +16,14 @@ on:
         description: 'Where the build writes, relative to the workspace root.'
         required: false
         default: 'webapp-dist'
+  # A workflow that exists only on a feature branch cannot be dispatched: GitHub
+  # lists and dispatches workflows from the default branch. This branch-scoped
+  # push trigger, filtered to this file, gives the branch one run per edit of
+  # the workflow itself and nothing else. Remove it once the file is on main.
+  push:
+    branches: [fix/openui-renderer-tolerant]
+    paths:
+      - '.github/workflows/webapp-artifact.yml'
 
 permissions:
   contents: read
