@@ -20,6 +20,7 @@
 import './intelligent-ui-map.css'
 
 import { defineComponent, reactive, useIsStreaming, useStateField } from '@openuidev/react-lang'
+import type * as MapLibre from 'maplibre-gl'
 import type { Map as MapLibreMap, Marker } from 'maplibre-gl'
 import { useEffect, useId, useRef, useState } from 'react'
 import { z } from 'zod/v4'
@@ -173,7 +174,7 @@ export const MapView = defineComponent({
     const framedKey = useRef('')
     const anchored = useRef(false)
     const routeOn = useRef(false)
-    const [lib, setLib] = useState<typeof import('maplibre-gl') | null>(null)
+    const [lib, setLib] = useState<typeof MapLibre | null>(null)
     const [ready, setReady] = useState(false)
     // The map's own box, so a map created before its card has a size still fits once it does.
     const [sizeKey, setSizeKey] = useState('')
@@ -217,6 +218,7 @@ export const MapView = defineComponent({
       }
     }, [])
 
+    // oxlint-disable-next-line hermes-desktop/no-atom-mirrored-ref -- the MapLibre map is imperative: the effect reads atoms to create and drive it, and the refs carry only the created map and pin handles
     useEffect(() => {
       const node = surface.current
       if (!lib || !node) {
@@ -300,6 +302,7 @@ export const MapView = defineComponent({
     // Reconcile the pins with the visible places: a new place gets a pin, an existing
     // one updates in place. Nothing here re-creates the map, so clicking a pin or a
     // streaming token never throws the camera away.
+    // oxlint-disable-next-line hermes-desktop/no-atom-mirrored-ref -- the MapLibre map is imperative: the effect reads atoms to create and drive it, and the refs carry only the created map and pin handles
     useEffect(() => {
       const map = instance.current
       if (!lib || !map || !ready) {
@@ -342,6 +345,7 @@ export const MapView = defineComponent({
 
     // The camera: hold a steady city view while the program streams, then frame every
     // place with room for the controls on top and the labels beside each pin.
+    // oxlint-disable-next-line hermes-desktop/no-atom-mirrored-ref -- the MapLibre map is imperative: the effect reads atoms to create and drive it, and the refs carry only the created map and pin handles
     useEffect(() => {
       const map = instance.current
       if (!lib || !map || !ready) {
@@ -385,6 +389,7 @@ export const MapView = defineComponent({
 
     return (
       <div
+        className="iui-map-slot"
         data-intelligent-ui="map"
         data-map-attribution={BASEMAP.attribution}
         data-map-basemap={basemap}
@@ -392,28 +397,27 @@ export const MapView = defineComponent({
         data-map-pins={places.length}
         data-map-ready={ready ? 'true' : 'false'}
         data-map-route={route ? `drawn:${route.split(' ').length}` : '?'}
-        className="iui-map-slot"
         style={{ minHeight: `${height}px` }}
       >
         <div
-          ref={container}
-          className={`iui-map${expanded ? ' is-expanded' : ''}`}
-          style={expanded ? undefined : { height: `${height}px` }}
-          role={expanded ? 'dialog' : 'region'}
-          aria-modal={expanded || undefined}
           aria-label="Map"
+          aria-modal={expanded || undefined}
+          className={`iui-map${expanded ? ' is-expanded' : ''}`}
+          ref={container}
+          role={expanded ? 'dialog' : 'region'}
+          style={expanded ? undefined : { height: `${height}px` }}
           tabIndex={expanded ? -1 : undefined}
         >
           <div className="iui-map-surface" ref={surface} />
           {route ? (
-            <svg aria-hidden data-intelligent-ui="map-route" className="iui-map-route">
+            <svg aria-hidden className="iui-map-route" data-intelligent-ui="map-route">
               <polyline fill="none" points={route} strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} />
             </svg>
           ) : null}
           <div className="iui-map-top-left">
             {categories.length > 1 ? (
               <label className="iui-map-pill iui-map-filter">
-                <select aria-label="Filter places" value={group} onChange={event => setGroup(event.target.value)}>
+                <select aria-label="Filter places" onChange={event => setGroup(event.target.value)} value={group}>
                   <option value="all">All places</option>
                   {categories.map(category => (
                     <option key={category} value={category}>
@@ -421,48 +425,48 @@ export const MapView = defineComponent({
                     </option>
                   ))}
                 </select>
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+                <svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 16 16">
                   <path d="m4 6 4 4 4-4" />
                 </svg>
               </label>
             ) : null}
             <button
-              className="iui-map-pill iui-map-recenter"
-              type="button"
               aria-label="Show every place"
+              className="iui-map-pill iui-map-recenter"
               onClick={() => {
                 const bounds = boundsOf(visiblePlaces.current.map(place => [place.lat, place.lng] as LatLng))
                 if (bounds) {
                   instance.current?.fitBounds(bounds, { padding: FRAME_PADDING, maxZoom: 14 })
                 }
               }}
+              type="button"
             >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+              <svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24">
                 <path d="m4.5 4.5 15 5a1 1 0 0 1 0 1.9l-6.1 2-2 6.1a1 1 0 0 1-1.9 0l-5-15z" />
               </svg>
             </button>
             <button
-              className="iui-map-info"
-              type="button"
-              aria-label="About this map"
               aria-expanded={infoOpen}
+              aria-label="About this map"
+              className="iui-map-info"
               onClick={() => setInfoOpen(open => !open)}
+              type="button"
             >
-              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 20 20">
                 <circle cx="10" cy="10" r="7" />
                 <path d="M10 9v5" />
-                <circle cx="10" cy="6.3" r=".6" fill="currentColor" stroke="none" />
+                <circle cx="10" cy="6.3" fill="currentColor" r=".6" stroke="none" />
               </svg>
             </button>
           </div>
           <button
-            className="iui-map-pill iui-map-expand"
-            type="button"
             aria-expanded={expanded}
+            className="iui-map-pill iui-map-expand"
             onClick={() => setExpanded(open => !open)}
+            type="button"
           >
             {expanded ? 'Collapse' : 'Expand'}
-            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+            <svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 20 20">
               <path d="M12 4h4v4M8 16H4v-4M16 12v4h-4M4 8V4h4" />
             </svg>
           </button>
