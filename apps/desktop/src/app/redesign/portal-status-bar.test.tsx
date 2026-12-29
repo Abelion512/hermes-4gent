@@ -704,7 +704,7 @@ describe('the bar turns sideways when its items do not fit', () => {
       </MemoryRouter>
     )
 
-    const bar = document.body.querySelector('[data-slot="portal-status-bar-items"]')
+    const bar = window.document.body.querySelector('[data-slot="portal-status-bar-items"]')
 
     if (!(bar instanceof HTMLElement)) {
       throw new Error('the bar did not render')
