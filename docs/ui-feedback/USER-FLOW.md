@@ -8,7 +8,7 @@ The diagram is the source of truth for the steps, the branches and the handoffs.
 The interactive Archify page (`finalize ... user-flow.html`, 860 KiB) is not committed: `scripts/ci/check_blob_size.py` rejects any new blob over 500 KiB, and the allowlist route needs a core review. Generate it locally when the interactive view is wanted:
 
 ```
-node archify/bin/archify.mjs finalize workflow docs/ui-feedback/user-flow.workflow.json /tmp/user-flow.html --quality showcase
+node archify/bin/archify.mjs finalize workflow docs/ui-feedback/user-flow.workflow.json "$TMPDIR/user-flow.html" --quality showcase
 node archify/bin/archify.mjs export-svg workflow docs/ui-feedback/user-flow.workflow.json docs/ui-feedback/user-flow.svg --theme light
 ```
 
