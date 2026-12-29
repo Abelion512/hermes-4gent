@@ -1694,12 +1694,18 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
         <div className="aui-message-actions-desktop flex items-center justify-end gap-1.5">
           <MessageHoverTime className="mr-1 px-0.5" />
           {copyButton}
-          {moreMenu}
+          {/* One menu root at a time: the touch lane mounts its own below. */}
+          {!touch && moreMenu}
         </div>
-        {/* Mounted only on touch: the ⋯ menu is the single entry point there.
-            Each Radix menu root adds a document key listener, and the CSS
-            already hides this cluster everywhere else. */}
-        {touch && <div className="aui-message-actions-touch items-center justify-end gap-1">{moreMenu}</div>}
+        {/* Mounted only on touch: Copy stays one tap there, everything else is
+            behind the ⋯ menu. Each Radix menu root adds a document key
+            listener, and the CSS already hides this cluster everywhere else. */}
+        {touch && (
+          <div className="aui-message-actions-touch items-center justify-end gap-1">
+            {copyButton}
+            {moreMenu}
+          </div>
+        )}
       </ActionBarPrimitive.Root>
       {/* ONE slot, Slack-style: the picker trigger and the landed reaction are
           the same element, so reacting never shifts layout. Empty → ☺, hidden
