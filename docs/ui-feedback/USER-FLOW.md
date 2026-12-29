@@ -3,7 +3,14 @@
 Status: specification, written 2026-12-29.
 Companions: `PRD.md`, `SDD.md`, `UIUX.md`.
 
-The diagram is the source of truth for the steps, the branches and the handoffs. It is generated from [`user-flow.workflow.json`](user-flow.workflow.json) with **Archify 3.5.0** (workflow diagram, `quality_profile: showcase`); the generated artifact is [`user-flow.html`](user-flow.html), a standalone page that opens offline.
+The diagram is the source of truth for the steps, the branches and the handoffs. It is generated from [`user-flow.workflow.json`](user-flow.workflow.json) with **Archify 3.5.0** (workflow diagram, `quality_profile: showcase`); the committed image is [`user-flow.svg`](user-flow.svg), rendered from the same source.
+
+The interactive Archify page (`finalize ... user-flow.html`, 860 KiB) is not committed: `scripts/ci/check_blob_size.py` rejects any new blob over 500 KiB, and the allowlist route needs a core review. Generate it locally when the interactive view is wanted:
+
+```
+node archify/bin/archify.mjs finalize workflow docs/ui-feedback/user-flow.workflow.json /tmp/user-flow.html --quality showcase
+node archify/bin/archify.mjs export-svg workflow docs/ui-feedback/user-flow.workflow.json docs/ui-feedback/user-flow.svg --theme light
+```
 
 ## 1. Actors
 
