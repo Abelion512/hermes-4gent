@@ -63,17 +63,19 @@ describe('Intelligent UI in the transcript', () => {
     expect(text).not.toContain('root = Col')
   })
 
-  it('hides a program message in default mode and never loads the renderer', async () => {
+  it('shows a program message as text in default mode and never loads the renderer', async () => {
     setUiMode('default')
 
     const { container } = render(<MarkdownTextContent isRunning={false} text={PROGRAM} />)
 
+    // The renderer stays out of the graph, and the answer is still readable: default
+    // shows the program's own text instead of an empty message (PR #41).
     expect(container.querySelector('[data-openui-lang]')).toBeNull()
-    expect(container.textContent ?? '').not.toContain('root =')
-    expect(container.textContent ?? '').not.toContain('Col(')
+    expect(container.textContent ?? '').toContain('root =')
+    expect(container.textContent ?? '').toContain('Col(')
   })
 
-  it('keeps the prose and drops a fenced program in default mode', async () => {
+  it('keeps the prose and shows a fenced program as text in default mode', async () => {
     setUiMode('default')
 
     const fenced = `Kopi susu lebih aman buat kerja malam.\n\n\`\`\`openui\n${PROGRAM}\n\`\`\``
@@ -81,8 +83,10 @@ describe('Intelligent UI in the transcript', () => {
     const text = container.textContent ?? ''
 
     expect(text).toContain('Kopi susu lebih aman buat kerja malam.')
-    expect(text).not.toContain('root =')
-    expect(text).not.toContain('Col(')
+    // The fence is not drawn as an interface here, but its program is not thrown away
+    // either: the reader still sees the words (PR #41).
+    expect(text).toContain('root =')
+    expect(text).toContain('Col(')
     expect(container.querySelector('[data-openui-lang]')).toBeNull()
   })
 
@@ -115,7 +119,9 @@ describe('Intelligent UI in the transcript', () => {
     setUiMode('default')
     const { container, rerender } = render(<MarkdownTextContent isRunning={false} text={PROGRAM} />)
 
-    expect(container.textContent ?? '').not.toContain('root = Col')
+    // Default shows the program as text: a message never arrives empty in the lane it
+    // was not written for (PR #41).
+    expect(container.textContent ?? '').toContain('root = Col')
 
     setUiMode('visual')
     rerender(<MarkdownTextContent isRunning={false} text={PROGRAM} />)
@@ -124,8 +130,8 @@ describe('Intelligent UI in the transcript', () => {
     setUiMode('default')
     rerender(<MarkdownTextContent isRunning={false} text={PROGRAM} />)
 
-    // Back in Default the program is hidden, so a program-only message is empty.
-    expect(container.textContent ?? '').toBe('')
+    // Back in Default the program is shown as text again, not hidden.
+    expect(container.textContent ?? '').toContain('root = Col')
   })
 
   it('is the published library, not a hand-written component set', async () => {
@@ -136,14 +142,19 @@ describe('Intelligent UI in the transcript', () => {
     expect(names).toEqual(expect.arrayContaining(['Col', 'Row', 'Card', 'Table', 'Slider', 'Chart', 'Markdown']))
     // The slice-1 shapes are gone: the model composes from primitives instead.
     expect(names).not.toEqual(expect.arrayContaining(['Stack', 'ChoiceCards', 'KpiTiles', 'DayTabs']))
-    expect(Object.keys(langLibrary.functions).length).toBeGreaterThanOrEqual(50)
+    expect(Object.keys(langLibrary.functions ?? {}).length).toBeGreaterThanOrEqual(50)
   })
 
   it('tells the model to write a program only in visual mode', async () => {
     const draft = { text: 'bandingin bun sama pnpm' }
 
     setUiMode('default')
-    expect(openUiLangEmissionDraft(draft as never).text).toBe('bandingin bun sama pnpm')
+    const plain = openUiLangEmissionDraft(draft as never).text
+
+    // Default carries the suppression note instead of the program prompt (PR #41).
+    expect(plain.startsWith('bandingin bun sama pnpm')).toBe(true)
+    expect(plain).toContain('Do not answer with an openui-lang program')
+    expect(plain).not.toContain('@Format')
 
     setUiMode('visual')
     const visual = openUiLangEmissionDraft(draft as never).text

@@ -685,21 +685,25 @@ function MarkdownCodeBlock({ artifacts, previewOnly, ...props }: MarkdownCodeBlo
   // a broken card.
   const fence = (props.language ?? '').trim().toLowerCase()
   const isProgramFence = fence === 'openui' || fence === 'openui-lang' || fence === 'oui'
+  // Scope the pulsing glow/mask to a fence that is still open at the stream tail so closed fences
+  // drop their animated compositor layer while the rest of the reply streams; `defer` stays
+  // message-scoped so Shiki waits until settlement. Read before the early returns: a hook cannot
+  // sit below them.
+  const fenceIncomplete = useIsCodeFenceIncomplete()
+  const fenceStreaming = streaming && fenceIncomplete
 
-  // Default mode answers in plain text: a program block is not drawn, and its
-  // source is not shown either. The prose around it stays exactly as it is.
+  // Default mode answers in plain text and has no surface for a program. Rather
+  // than drop the block, its source is shown as plain text, so an answer written
+  // in Visual mode still reads here instead of arriving empty.
   if (isProgramFence && uiMode !== 'visual') {
-    return null
+    return (
+      <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 12 }}>{props.code}</pre>
+    )
   }
 
   if (!streaming && isProgramFence) {
     return <OpenUiLangSurface fallback={<SyntaxHighlighter {...props} defer={streaming} />} lang={props.code} />
   }
-  // Scope the pulsing glow/mask to a fence that is still open at the stream tail
-  // so closed fences drop their animated compositor layer while the rest of the
-  // reply streams; `defer` stays message-scoped so Shiki waits until settlement.
-  const fenceIncomplete = useIsCodeFenceIncomplete()
-  const fenceStreaming = streaming && fenceIncomplete
   const artifact = artifacts ? detectArtifact(props.language, props.code) : null
 
   if (artifact) {
@@ -857,8 +861,14 @@ function MarkdownTextSurface({
   // openui/lang-emission.ts). A message that is not a program stays prose, so
   // old answers read the same in both modes.
   if (looksLikeProgram(text) && uiMode !== 'visual') {
-    // A message that is only a program has no prose to keep in Default mode.
-    return null
+    // A message that is only a program has no prose to keep, but it still has to
+    // read in Default mode: the program follows as plain text instead of an
+    // empty answer.
+    return (
+      <pre className={containerClassName} style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 12 }}>
+        {text}
+      </pre>
+    )
   }
 
   if (uiMode === 'visual' && looksLikeProgram(text)) {

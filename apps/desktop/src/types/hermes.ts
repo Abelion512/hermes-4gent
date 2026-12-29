@@ -1807,6 +1807,12 @@ export interface BackendUpdateCheckResponse {
   channel_selectable?: boolean
   update_command: string | null
   message: string | null
+  /** The latest published release's date, when the backend knows it: the second
+   *  signal used when `current_version` cannot be read. */
+  release_date?: null | string
+  /** The running build's own date. Compared with `release_date`; when either is
+   *  missing the two dates cannot be compared and nothing is claimed. */
+  build_date?: null | string
   commits?: BackendUpdateCommit[]
 }
 
