@@ -122,5 +122,43 @@ export function looksLikeProgram(text: string): boolean {
 
 /** The program as the renderer reads it: its own string escapes resolved. */
 export function renderableProgram(text: string): string {
-  return unescapeLangStrings(programText(text))
+  return badgeRowAsTextLine(unescapeLangStrings(programText(text)))
+}
+/**
+ * A row of badges is one line of dim text, not a row of pills.
+ *
+ * The model likes to open an answer with `Row([Badge("1 komponen", null, "bot"),
+ * Badge("1 paradigma", "purple", "sparkles")])`. On a phone that is a wall of
+ * pills with icons, which reads as decoration and takes three lines. The labels
+ * are the only part that carries meaning, so they are drawn as one muted line
+ * separated by a middle dot, and no icon is asked for at all.
+ */
+const BADGE_ROW = /^(\s*\$?[A-Za-z_][\w$]*\s*=\s*)Row\(\s*\[([\s\S]*?)\]\s*(?:,[^)]*)?\)\s*$/
+
+export function badgeRowAsTextLine(program: string): string {
+  return program
+    .split('\n')
+    .map(line => {
+      const row = BADGE_ROW.exec(line)
+
+      if (!row) {
+        return line
+      }
+
+      const items = row[2]
+
+      // Every item has to be a badge: a mixed row is a layout, not a set of labels.
+      if (!/^(?:\s*Badge\([^)]*\)\s*,?\s*)+$/.test(items)) {
+        return line
+      }
+
+      const labels = [...items.matchAll(/Badge\(\s*"((?:[^"\\]|\\.)*)"/g)].map(match => match[1])
+
+      if (labels.length < 2) {
+        return line
+      }
+
+      return `${row[1]}Text("${labels.join(' \u00b7 ')}", "sm", "muted")`
+    })
+    .join('\n')
 }
