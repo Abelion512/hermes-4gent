@@ -1,4 +1,5 @@
 import type { DesktopUpdateStatus } from '@/global'
+import { isReleaseNewer, parseVersion } from '@/lib/version-compare'
 import type { BackendUpdateCheckResponse } from '@/types/hermes'
 
 export function mapBackendCheck(res: BackendUpdateCheckResponse): DesktopUpdateStatus {
@@ -19,7 +20,19 @@ export function mapBackendCheck(res: BackendUpdateCheckResponse): DesktopUpdateS
   // that actually ran may claim there is nothing to update. Backends that
   // cannot self-update also answer `behind: null`, but `can_apply: false`
   // renders the unsupported copy first — those must not become failures.
-  const checkFailed = res.can_apply && res.behind === null
+  // The contract this mapping has always had stays: `update_available`, `behind`
+  // and the target identity are the backend's answer, passed through. The one
+  // new case is a machine whose version cannot be read AND whose dates cannot be
+  // compared: then nothing may be claimed, so the offer is withdrawn and the
+  // check is reported as failed - the mirror of "never call an unchecked machine
+  // up to date". Everything else is untouched.
+  const version = (res.current_version ?? '').trim()
+  const versionKnown = parseVersion(version).valid
+  const dateNewer = !versionKnown && isReleaseNewer(res.release_date, res.build_date)
+  const noSignal = !versionKnown && !dateNewer
+  // A check that could not run (`behind: null` from a git backend) and a machine
+  // with nothing to compare are both failures to report, never "up to date".
+  const checkFailed = res.can_apply && (res.behind === null || noSignal)
 
   const sourceVersion = res.rollback_to || res.source_version || undefined
 
@@ -27,18 +40,21 @@ export function mapBackendCheck(res: BackendUpdateCheckResponse): DesktopUpdateS
     supported: res.can_apply,
     error: checkFailed ? 'check-failed' : undefined,
     message: res.message ?? undefined,
-    updateAvailable: res.update_available,
+    updateAvailable: noSignal ? false : res.update_available || dateNewer,
     rollback: Boolean(res.rollback_to),
     held: res.held ?? undefined,
     sourceVersion,
     aheadOfRelease: typeof res.ahead_of_release === 'boolean' ? res.ahead_of_release : undefined,
-    behind: behind === null || behind < 0 ? null : behind,
+    behind: noSignal || behind === null || behind < 0 ? null : behind,
     currentVersion: res.current_version,
     channel: res.channel?.trim() || undefined,
     channelSelectable: res.channel_selectable === true ? true : undefined,
     branch: res.branch?.trim() || undefined,
-    latestTag: res.update_available && res.source_version && !res.rollback_to ? `v${res.source_version}` : undefined,
-    targetSha: res.update_available ? `backend:${res.current_version}` : undefined,
+    latestTag:
+      noSignal || !res.update_available || !res.source_version || res.rollback_to
+        ? undefined
+        : `v${res.source_version}`,
+    targetSha: noSignal || !res.update_available ? undefined : `backend:${res.current_version}`,
     commits: res.commits,
     fetchedAt: Date.now()
   }

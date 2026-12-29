@@ -85,6 +85,6 @@ const COPY: Record<BundledLocale, UiModeCopy> = {
   }
 }
 
-export function uiModeCopy(locale: BundledLocale): UiModeCopy {
-  return COPY[locale] ?? COPY.en
+export function uiModeCopy(locale: string): UiModeCopy {
+  return COPY[locale as BundledLocale] ?? COPY.en
 }

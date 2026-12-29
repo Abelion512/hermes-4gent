@@ -14,8 +14,9 @@ import { createTheme, swatch, withAlpha } from '@openuidev/react-components'
 
 const FONT = '"Inter", sans-serif'
 
-/** One shade of the neutral ramp the library ships (25 = white, 1000 = near black). */
-const n = (shade: number): string => swatch('neutral', shade)
+/** One shade of the neutral ramp the library ships (25 = white, 1000 = near black). Its keys are the
+ *  library's own literals, so the parameter takes the type `swatch` itself declares. */
+const n = (shade: Parameters<typeof swatch>[1]): string => swatch('neutral', shade)
 
 /** A heading/body shorthand in the library's own `font:` format. */
 const text = (weight: number, size: number, lineHeight: number, family = FONT): string =>
