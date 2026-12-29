@@ -673,3 +673,80 @@ describe('reordering the redesign’s status bar', () => {
     }
   })
 })
+
+describe('the bar turns sideways when its items do not fit', () => {
+  beforeAll(() => {
+    stubResizeObserver()
+    stubMenuDomApis()
+  })
+
+  beforeEach(() => {
+    $shellChoice.set(true)
+    setInterfaceMode('advanced')
+    setPortalStatusBarOpen(true)
+    $statusbarHiddenIds.set([])
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+  })
+
+  const renderBar = () => {
+    render(
+      <MemoryRouter>
+        <PortalStatusBar>
+          <PortalStatusBarItems
+            contributed={new Set()}
+            items={[item('workspace-cwd', { toggleLabel: 'Workspace' }), item('approval-mode', { toggleLabel: 'Approval mode' })]}
+          />
+        </PortalStatusBar>
+      </MemoryRouter>
+    )
+
+    const bar = window.document.body.querySelector('[data-slot="portal-status-bar-items"]')
+
+    if (!(bar instanceof HTMLElement)) {
+      throw new Error('the bar did not render')
+    }
+
+    return bar
+  }
+
+  const wheel = (target: HTMLElement, deltaX: number, deltaY: number) => {
+    const event = new WheelEvent('wheel', { deltaX, deltaY, bubbles: true, cancelable: true })
+
+    target.dispatchEvent(event)
+
+    return event
+  }
+
+  it('clips the row instead of scrolling it, and leaves the wheel to the page', () => {
+    const bar = renderBar()
+
+    const event = wheel(bar, 0, 120)
+
+    expect(bar.scrollLeft).toBe(0)
+    expect(event.defaultPrevented).toBe(false)
+  })
+
+  it('fits the row to its width: clip on x, no scrollbar drawn, and chips that give way', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/app/redesign/portal-status-bar.css'), 'utf8')
+
+    expect(css).toContain('overflow-x: clip')
+    expect(css).not.toContain('overflow-x: auto')
+    expect(css).not.toContain('scrollbar-width: none')
+    expect(css).toContain('text-overflow: ellipsis')
+    expect(css).toMatch(/flex:\s*0 1 auto/)
+  })
+
+  it('shortens the version pills first, and keeps the workspace path off zero', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/app/redesign/portal-status-bar.css'), 'utf8')
+    const version = css.slice(css.indexOf("[data-status-item='version-client']"))
+    const cwd = css.slice(css.indexOf("[data-status-item='workspace-cwd']"))
+
+    expect(version).toContain('flex-shrink: 4')
+    expect(cwd).toContain('flex-shrink: 1')
+    expect(cwd).toMatch(/min-width:\s*[1-9]/)
+  })
+})

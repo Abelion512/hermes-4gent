@@ -30,7 +30,7 @@ import {
   StatusbarItemView,
   StatusbarVisibilityRows
 } from '@/app/shell/statusbar-controls'
-import { SystemVitalsChips, useBarDragScroll, useBarWheelScroll } from '@/app/shell/system-vitals-statusbar'
+import { SystemVitalsChips } from '@/app/shell/system-vitals-statusbar'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu'
 import { Tip, TipKeybindLabel } from '@/components/ui/tooltip'
 import { $browserShortViewport, $virtualKeyboardOpen } from '@/lib/browser-viewport'
@@ -353,12 +353,8 @@ export function PortalStatusBarItems(props: { contributed: ReadonlySet<string>; 
     }
   }
 
-  // The whole strip is one scroller: the wheel turns it and a mouse drag pans it
-  // (system-vitals-statusbar.tsx).
-  const bar = useRef<HTMLDivElement | null>(null)
-
-  useBarWheelScroll(bar)
-  useBarDragScroll(bar)
+  // The strip clips instead of scrolling (portal-status-bar.css): nothing pans it, the wheel keeps its
+  // own meaning for the page, and a chip that does not fit is cut with an ellipsis.
 
   const shown = statusBarItems(props.items, props.contributed, hiddenIds, order)
   const sortable = shown.filter(item => !isTrailing(item))
@@ -401,7 +397,7 @@ export function PortalStatusBarItems(props: { contributed: ReadonlySet<string>; 
   )
 
   const chips = (
-    <div data-slot="portal-status-bar-items" ref={bar}>
+    <div data-slot="portal-status-bar-items">
       <SystemVitalsChips />
       <DndContext
         accessibility={{ screenReaderInstructions: { draggable: copy.reorderInstructions } }}
