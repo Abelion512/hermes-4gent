@@ -621,7 +621,7 @@ def _sensor_celsius(path: Path) -> float | None:
 def _hwmon_attr(path: Path, attr: str) -> str | None:
     """One hwmon text attribute, stripped, or None when the chip does not publish it."""
     try:
-        return (path / attr).read_text(encoding='utf-8').strip()
+        return (path / attr).read_text(encoding='utf-8-sig').strip()
     except OSError:
         return None
 
