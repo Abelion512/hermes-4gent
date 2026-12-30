@@ -121,7 +121,7 @@
    The empty picture box this replaces read as a broken image, not as a source. */
 .iui-product {
   align-items: center;
-  background: var(--iui-photo-empty);
+  background: var(--iui-photo-empty, rgb(0 0 0 / 6%));
   display: flex;
   gap: 10px;
   min-width: 0;
@@ -144,6 +144,12 @@
   height: 18px;
   object-fit: contain;
   width: 18px;
+}
+
+.iui-product-mark-glyph {
+  height: 16px;
+  opacity: 0.6;
+  width: 16px;
 }
 
 .iui-product-mark-letter {

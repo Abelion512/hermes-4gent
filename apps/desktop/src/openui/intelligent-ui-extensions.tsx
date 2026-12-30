@@ -312,7 +312,11 @@ function ProductSource({ title, source, radius: radiusProp }: ProductSourceProps
             src={`https://${site}/favicon.ico`}
           />
         ) : (
-          <span className="iui-product-mark-letter">{site ? site.charAt(0).toUpperCase() : '?'}</span>
+          {site ? (
+            <span className="iui-product-mark-letter">{site.charAt(0).toUpperCase()}</span>
+          ) : (
+            <ImageIcon aria-hidden className="iui-product-mark-glyph" strokeWidth={1.5} />
+          )}
         )}
       </span>
       <span className="iui-product-text">
