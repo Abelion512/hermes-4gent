@@ -17,9 +17,10 @@
  */
 import './lang-theme-scope.css'
 
-import { createElement, type ReactNode, useEffect, useState } from 'react'
+import { createElement, type ReactNode, useEffect, useRef, useState } from 'react'
 
 import { looksLikeProgram, programAttempt, programText, renderableProgram } from './lang-program'
+import { CardRowRails } from './openui-card-rail'
 
 // Read in `markdown-text.tsx` to decide how a message is drawn; re-exported here
 // so the transcript keeps importing them from the surface that draws them.
@@ -163,6 +164,8 @@ export function OpenUiLangSurface({
     return () => observer.disconnect()
   }, [])
 
+  const rootRef = useRef<HTMLDivElement | null>(null)
+
   if (failed) {
     return createElement('div', { className, 'data-openui-lang': 'failed' }, fallback)
   }
@@ -198,7 +201,7 @@ export function OpenUiLangSurface({
   // box of its own, so a program's own primitives are the only boxes on screen.
   return createElement(
     'div',
-    { className, 'data-openui-lang': 'ready' },
+    { className, 'data-openui-lang': 'ready', ref: rootRef, style: { position: 'relative' } },
     createElement(
       loaded.ThemeProvider,
       {
@@ -212,6 +215,7 @@ export function OpenUiLangSurface({
         mode
       },
       createElement('div', { 'data-openui-scope': '', style: { display: 'contents' } }, renderer)
-    )
+    ),
+    createElement(CardRowRails, { containerRef: rootRef })
   )
 }

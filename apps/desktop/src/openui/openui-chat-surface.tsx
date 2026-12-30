@@ -20,9 +20,10 @@
  *    count OpenUI cards against baseline ones without guessing.
  */
 import { host } from '@hermes/plugin-sdk'
-import { type ComponentType, createElement, type ReactNode, useEffect, useState } from 'react'
+import { type ComponentType, createElement, type ReactNode, useEffect, useRef, useState } from 'react'
 
 import { loadGalleryParts } from './intelligent-ui-surface'
+import { CardRowRails } from './openui-card-rail'
 import { unescapeLangStrings } from './lang-escapes'
 
 type Parts = Awaited<ReturnType<typeof loadGalleryParts>>
@@ -57,6 +58,7 @@ export function OpenUiChatSurface({ fallback, kind, lang, onAction, sessionId }:
   const [errors, setErrors] = useState<string[]>([])
   const [dropped, setDropped] = useState<string[]>([])
   const [refused, setRefused] = useState(false)
+  const rootRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     let alive = true
@@ -132,7 +134,13 @@ export function OpenUiChatSurface({ fallback, kind, lang, onAction, sessionId }:
 
   return createElement(
     'div',
-    { className: 'hermes-openui-chat', 'data-openui': 'card', 'data-openui-kind': kind },
+    {
+      className: 'hermes-openui-chat',
+      'data-openui': 'card',
+      'data-openui-kind': kind,
+      ref: rootRef,
+      style: { position: 'relative' }
+    },
     // The theme wrapper is what keeps the library's own palette and the app's text
     // colour from mixing: without it the card is a white panel of pale grey words.
     createElement(
@@ -165,6 +173,7 @@ export function OpenUiChatSurface({ fallback, kind, lang, onAction, sessionId }:
           { 'data-openui': 'refused', style: { font: '12px ui-sans-serif, system-ui', margin: '4px 0 0' } },
           'Jawaban tidak terkirim: chat pemilik kartu tidak tersedia.'
         )
-      : null
+      : null,
+    createElement(CardRowRails, { containerRef: rootRef })
   )
 }
