@@ -710,7 +710,9 @@ describe('a plain wheel over the statusbar strip', () => {
   }
 
   const mountStrip = () => {
-    render(
+    // `baseElement`, not `container`: the bar renders into a portal outside the test's own
+    // container, so only the document body holds it.
+    const { baseElement } = render(
       <MemoryRouter>
         <PortalStatusBar>
           <PortalStatusBarItems contributed={new Set()} items={[item('workspace-cwd'), item('agents')]} />
@@ -718,7 +720,7 @@ describe('a plain wheel over the statusbar strip', () => {
       </MemoryRouter>
     )
 
-    const strip = document.querySelector('[data-slot="portal-status-bar-items"]') as HTMLElement
+    const strip = baseElement.querySelector('[data-slot="portal-status-bar-items"]') as HTMLElement
     const scroller = strip.closest('[data-slot="portal-status-bar"]') as HTMLElement
 
     return { scroller, strip }

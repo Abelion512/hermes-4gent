@@ -5097,6 +5097,11 @@ export const deOverrides = {
       unreadDescription: 'Dieser Agent ist gerade nicht verbunden, daher lässt sich sein Genehmigungsmodus noch nicht lesen.'
     },
     statusbar: {
+      systemVitals: {
+        ram: 'RAM',
+        temp: 'TEMP',
+        load: 'LOAD'
+      },
       unknown: 'unbekannt',
       restart: 'Neustart',
       update: 'Update',

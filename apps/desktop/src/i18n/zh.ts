@@ -4490,6 +4490,11 @@ export const zhOverrides = {
       unreadDescription: '此智能体当前未连接，暂时无法读取其审批模式。'
     },
     statusbar: {
+      systemVitals: {
+        ram: 'RAM',
+        temp: 'TEMP',
+        load: 'LOAD'
+      },
       unknown: '未知',
       restart: '重启',
       update: '更新',

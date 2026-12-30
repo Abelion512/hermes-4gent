@@ -3563,6 +3563,11 @@ export const jaOverrides = {
       unreadDescription: 'このエージェントは現在接続されていないため、承認モードをまだ読み取れません。'
     },
     statusbar: {
+      systemVitals: {
+        ram: 'RAM',
+        temp: 'TEMP',
+        load: 'LOAD'
+      },
       unknown: '不明',
       moreProjects: 'その他のプロジェクト',
       restart: '再起動',
