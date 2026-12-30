@@ -26,7 +26,7 @@ def _lazy_skill_files():
 
 
 def _download_of(files: dict[str, bytes]):
-    def download(dest: Path):
+    def download(dest: Path, max_bytes: int):
         with tarfile.open(dest, "w") as tar:
             for arcname, content in files.items():
                 info = tarfile.TarInfo(name=arcname)

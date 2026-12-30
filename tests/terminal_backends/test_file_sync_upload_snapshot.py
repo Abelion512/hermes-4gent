@@ -28,7 +28,7 @@ def test_host_save_during_upload_survives_unchanged_remote(
         remote.write_bytes(Path(source).read_bytes())
         host.write_bytes(b"new local version saved before upload acknowledgement")
 
-    def download(destination):
+    def download(destination, max_bytes):
         with tarfile.open(destination, "w") as archive:
             archive.add(remote, arcname=remote_path.lstrip("/"))
 

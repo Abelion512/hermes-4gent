@@ -18,7 +18,8 @@ from hermes_constants import socket_safe_tmpdir
 from terminal_backends.environment import BaseEnvironment, EnvironmentConnectionError
 from terminal_backends.environment_output import _popen_bash
 from terminal_backends.file_sync import (
-    FileSyncManager, iter_sync_files, quoted_mkdir_command, quoted_rm_command, unique_parent_dirs)
+    FileSyncManager, SyncBackLimitExceeded, iter_sync_files, quoted_mkdir_command, quoted_rm_command,
+    unique_parent_dirs)
 from terminal_backends.remote_common import (
     bash_argv, client_env_with, exec_group_kill_script, launch_remote_kill, load_hermes_env_vars, prepend_unset,
     record_exec_group, resolve_passthrough_env, run_capture, wait_remote_kills)
@@ -346,18 +347,21 @@ class SSHEnvironment(BaseEnvironment):
                                   f"File sync over SSH to {self.host}", what="the connection")
         logger.debug("SSH: bulk-uploaded %d file(s) via tar pipe", len(files))
 
-    def _ssh_bulk_download(self, dest: Path) -> None:
-        """Download remote .hermes/ as a tar archive."""
+    def _ssh_bulk_download(self, dest: Path, max_bytes: int) -> None:
+        """Download remote .hermes/ as a tar archive through a bounded stream."""
         # Tar from / with the full path so archive entries keep absolute paths
         # (home/user/.hermes/skills/f.py), matching _pushed_hashes keys.
         rel_base = f"{self._remote_home}/.hermes".lstrip("/")
         # Live sockets inside .hermes (gateway.sock and friends) cannot be archived: tar prints
         # "socket ignored" and some builds exit 2, which failed every sync-back and left a
         # multi-GB temp tar behind on each retry. Exclude them up front.
-        ssh_cmd = self._build_ssh_command() + [
-            f"tar cf - --exclude='*.sock' -C / {shlex.quote(rel_base)}"]
+        pipeline = (f"tar cf - --exclude='*.sock' -C / {shlex.quote(rel_base)} | "
+                    f"head -c {max_bytes + 1}")
+        ssh_cmd = self._build_ssh_command() + [f"bash -o pipefail -c {shlex.quote(pipeline)}"]
         with open(dest, "wb") as f:
             result = subprocess.run(ssh_cmd, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.PIPE, timeout=120, check=False)
+        if dest.stat().st_size > max_bytes:
+            raise SyncBackLimitExceeded(f"SSH bulk download exceeds the {max_bytes}-byte cap")
         if result.returncode != 0:
             stderr = result.stderr.decode(errors="replace").strip()
             # A socket not named *.sock is the only rc=2 we knowingly accept, and only when
