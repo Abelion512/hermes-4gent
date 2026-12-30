@@ -6,6 +6,7 @@ Docker uses bind mounts (live host FS view) and doesn't need this.
 """
 
 import hashlib
+import inspect
 import logging
 import os
 import posixpath
@@ -58,7 +59,7 @@ _RACY_SYNC_KEY = (-1, -1, -1, -1)
 # Transport callbacks provided by each backend
 UploadFn = Callable[[str, str], None]  # (host_path, remote_path) -> raises on failure
 BulkUploadFn = Callable[[list[tuple[str, str]]], None]  # [(host_path, remote_path), ...] -> raises on failure
-BulkDownloadFn = Callable[[Path, int], None]  # (dest_tar_path, max_bytes) -> writes tar archive, raises on failure
+BulkDownloadFn = Callable[..., None]  # (dest[, max_bytes]); legacy one-argument callbacks remain valid
 DeleteFn = Callable[[list[str]], None]  # (remote_paths) -> raises on failure
 
 
@@ -507,6 +508,18 @@ class FileSyncManager:
                 pass
             lock_fd.close()
 
+    @staticmethod
+    def _download_archive(download_fn: BulkDownloadFn, dest: Path, max_bytes: int) -> None:
+        """Give *max_bytes* to budget-aware callbacks without breaking older one-argument hooks."""
+        try:
+            # Binding alone does not invoke the transport, so a TypeError inside the callback
+            # is never mistaken for an unsupported legacy signature.
+            inspect.signature(download_fn).bind(dest, max_bytes=max_bytes)
+        except TypeError:
+            download_fn(dest)
+        else:
+            download_fn(dest, max_bytes=max_bytes)
+
     def _sync_back_impl(self) -> None:
         """Download, diff, and apply remote changes to host within fixed transfer/extraction budgets."""
         if self._bulk_download_fn is None:
@@ -532,7 +545,7 @@ class FileSyncManager:
         os.close(fd)
         try:
             try:
-                self._bulk_download_fn(Path(tar_path), max_bytes)
+                self._download_archive(self._bulk_download_fn, Path(tar_path), max_bytes)
 
                 # Transport caps are early; this also covers path-only SDK downloaders.
                 try:
