@@ -116,9 +116,9 @@
   letter-spacing: -0.16px;
 }
 
-/* A product with no photo we can vouch for is still a card: the site's icon, the
-   product name, one line that says the photo was not checked, and the way out.
-   The empty picture box this replaces read as a broken image, not as a source. */
+/* A product card: the picture the source page serves, the name, the site, and the way
+   out. The tile keeps its size whether or not a picture arrived, so a page with no
+   picture does not leave a hole where the photo would have been. */
 .iui-product {
   align-items: center;
   background: var(--iui-photo-empty, rgb(0 0 0 / 6%));
@@ -128,34 +128,28 @@
   padding: 10px 12px;
 }
 
-.iui-product-mark {
+.iui-product-shot {
   align-items: center;
-  background: color-mix(in srgb, currentColor 8%, transparent);
+  background: color-mix(in srgb, currentColor 6%, transparent);
   border-radius: 8px;
   display: inline-flex;
   flex: none;
-  height: 32px;
+  height: 56px;
   justify-content: center;
   overflow: hidden;
-  width: 32px;
+  width: 56px;
 }
 
-.iui-product-mark > img {
-  height: 18px;
+.iui-product-shot > img {
+  height: 100%;
   object-fit: contain;
-  width: 18px;
+  width: 100%;
 }
 
-.iui-product-mark-glyph {
-  height: 16px;
-  opacity: 0.6;
-  width: 16px;
-}
-
-.iui-product-mark-letter {
-  font-size: 14px;
-  font-weight: 600;
-  opacity: 0.75;
+.iui-product-shot-glyph {
+  height: 20px;
+  opacity: 0.55;
+  width: 20px;
 }
 
 .iui-product-text {

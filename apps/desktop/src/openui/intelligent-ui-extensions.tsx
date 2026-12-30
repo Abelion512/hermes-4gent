@@ -19,9 +19,11 @@
  * An encyclopedia has one article per product family: asked for `iPhone 16 Plus`
  * the Wikipedia REST API answers with the iPhone 16 article, and `iPhone 16 Pro Max`
  * with the iPhone 16 Pro one, so the photo cannot show which variant it belongs to
- * (checked 2026-12-30). A product therefore never searches: `kind: "product"` skips
- * the lookup, and the card shows a "no verified photo" placeholder with the source
- * link the model passed. A product photo only ever comes from a URL a tool returned.
+ * (checked 2026-12-30). A product therefore never searches. It shows the picture the
+ * source page itself served, which the model read in that turn and passed as `image`,
+ * next to the site, the name and a button to that page. With no picture from that page
+ * the card keeps a tile of the same size and says so. No encyclopedia photo, no
+ * remembered URL, no invented picture.
  */
 import { type ActionEvent, defineAction, defineComponent, type Library, tagSchemaId } from '@openuidev/react-lang'
 import { ImageIcon } from 'lucide-react'
@@ -280,48 +282,50 @@ function Photo(props: PhotoProps) {
 type ProductSourceProps = {
   title: string
   source: string | null
+  image: string | null
   radius?: unknown
 }
 
 /**
- * A product card with no photo we can vouch for.
+ * A product card: the picture the source page itself serves, the product name, the site
+ * it came from, and a button that opens that page.
  *
- * The card is still a card: the site's own icon, the product name, one line that says
- * the photo was not checked, and a button that opens the source. An empty picture box
- * is what this replaces: it read as a broken image rather than as a source. With no
- * source at all the same card says so and carries no button.
+ * The picture is the merchant's own, taken from the page the answer actually read, so it
+ * shows the variant that page sells. When that page served none, the card keeps a tile of
+ * the same size and says the photo is not available in one line. What it replaces is a
+ * dashed empty box, which reads as a broken image rather than as a source.
  *
- * The icon is the site's own `/favicon.ico`, asked for with no referrer, and it falls
- * back to the site's first letter when there is none. Nothing is fetched for a product
- * with no source.
+ * Nothing is guessed. An encyclopedia has one article per product family, so its photo
+ * cannot show which variant this is, and a remembered URL can point at a page that has
+ * since changed. No picture here means the page served none.
  */
-function ProductSource({ title, source, radius: radiusProp }: ProductSourceProps) {
+function ProductSource({ title, source, image, radius: radiusProp }: ProductSourceProps) {
   const name = title || 'Product'
   const site = source ? siteOf(source) : null
-  const [iconFailed, setIconFailed] = useState(false)
+  const [imageFailed, setImageFailed] = useState(false)
+  const picture = image && !imageFailed ? image : null
+  const note = source
+    ? `${site ? `From ${site}` : 'From the source'}${picture ? '' : ' · photo not available'}`
+    : 'No source yet'
 
   return (
     <div className="iui-product" style={{ borderRadius: radius(radiusProp) }}>
-      <span aria-hidden className="iui-product-mark">
-        {site && !iconFailed ? (
+      <span className="iui-product-shot">
+        {picture ? (
           <img
-            alt=""
+            alt={name}
             loading="lazy"
-            onError={() => setIconFailed(true)}
+            onError={() => setImageFailed(true)}
             referrerPolicy="no-referrer"
-            src={`https://${site}/favicon.ico`}
+            src={picture}
           />
-        ) : site ? (
-          <span className="iui-product-mark-letter">{site.charAt(0).toUpperCase()}</span>
         ) : (
-          <ImageIcon aria-hidden className="iui-product-mark-glyph" strokeWidth={1.5} />
+          <ImageIcon aria-hidden className="iui-product-shot-glyph" strokeWidth={1.5} />
         )}
       </span>
       <span className="iui-product-text">
         <span className="iui-product-title">{name}</span>
-        <span className="iui-product-note">
-          {source ? (site ? `Photo not checked · ${site}` : 'Photo not checked') : 'No source yet'}
-        </span>
+        <span className="iui-product-note">{note}</span>
       </span>
       {source ? (
         <a
@@ -347,14 +351,20 @@ export const SearchImage = defineComponent({
     aspectRatio: z.number().optional(),
     radius: radiusSchema.optional(),
     fit,
+    image: z.string().optional(),
     kind: z.enum(['photo', 'product']).optional(),
     source: z.string().optional()
   }),
   description:
-    'A real photo the app finds for query; it needs no URL and no tool. Name the exact thing in 2 to 4 words: "Belém Tower Lisbon", "pastel de nata", "Mount Rainier". Use one for every place, dish or thing with a look. Never for a product: pass kind: "product" with the source URL, and the app draws a source card instead (the site icon, the product name, and an "Open source" button) rather than a photo that may be another variant.',
+    'A real photo the app finds for query; it needs no URL and no tool. Name the exact thing in 2 to 4 words: "Belém Tower Lisbon", "pastel de nata", "Mount Rainier". Use one for every place, dish or thing with a look. Never for a product: pass kind: "product", source set to the page you read, and image set to the product picture that page itself served. Only use an image URL you actually read from that page in this turn. Never one from memory, a search result, or an encyclopedia: it may show a different variant. When the page served no picture, leave image out and the card keeps a neutral tile that says the photo is not available.',
   component: ({ props }) =>
     props.kind === 'product' ? (
-      <ProductSource radius={props.radius} source={webUrl(props.source)} title={props.query} />
+      <ProductSource
+        image={webUrl(props.image)}
+        radius={props.radius}
+        source={webUrl(props.source)}
+        title={props.query}
+      />
     ) : (
       <Photo {...props} />
     )

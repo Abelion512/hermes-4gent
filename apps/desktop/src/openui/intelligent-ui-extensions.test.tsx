@@ -48,58 +48,63 @@ afterEach(() => {
 })
 
 describe('SearchImage', () => {
-  it('draws a source card for a product: site icon, name, one line, and the way out', () => {
-    const source = 'https://shop.example/iphone-16-pro-max-256'
+  const IMAGE = 'https://p16-images-sign-sg.tokopedia-static.net/iphone-16-128.jpg'
+  const SOURCE = 'https://www.tokopedia.com/putra-group/iphone-16-128gb'
+
+  it('shows the picture the source page serves, with the site it came from', () => {
     const { container, getByText } = draw({
-      query: 'iPhone 16 Pro Max 256 GB natural titanium',
+      image: IMAGE,
       kind: 'product',
-      source
+      query: 'iPhone 16 128GB Black',
+      source: SOURCE
     })
 
     expect(fetch).not.toHaveBeenCalled()
-    // No picture box, and no encyclopedia photo: the card is the whole thing.
     expect(container.querySelector('.iui-image')).toBeNull()
 
-    expect(getByText('iPhone 16 Pro Max 256 GB natural titanium')).not.toBeNull()
-    expect(getByText('Photo not checked · shop.example')).not.toBeNull()
+    const shot = container.querySelector('.iui-product-shot img')
+    expect(shot?.getAttribute('src')).toBe(IMAGE)
+    expect(shot?.getAttribute('referrerpolicy')).toBe('no-referrer')
 
-    // The icon is the site's own, asked for with no referrer.
-    const icon = container.querySelector('.iui-product-mark img')
-    expect(icon?.getAttribute('src')).toBe('https://shop.example/favicon.ico')
-    expect(icon?.getAttribute('referrerpolicy')).toBe('no-referrer')
-
-    const button = getByText('Open source')
-    expect(button.tagName).toBe('A')
-    expect(button.getAttribute('href')).toBe(source)
-    expect(button.getAttribute('target')).toBe('_blank')
+    expect(getByText('iPhone 16 128GB Black')).not.toBeNull()
+    expect(getByText('From tokopedia.com')).not.toBeNull()
+    expect(getByText('Open source').getAttribute('href')).toBe(SOURCE)
   })
 
-  it('keeps the card and says there is no source yet when a product has none', () => {
-    const { container, getByText } = draw({ query: 'iPhone 16 Plus 128 GB', kind: 'product' })
-
-    expect(fetch).not.toHaveBeenCalled()
-    expect(getByText('iPhone 16 Plus 128 GB')).not.toBeNull()
-    expect(getByText('No source yet')).not.toBeNull()
-    expect(container.querySelector('.iui-product')).not.toBeNull()
-    expect(container.querySelector('a')).toBeNull()
-    expect(container.querySelector('img')).toBeNull()
-  })
-
-  it('falls back to the site letter when the site has no icon', () => {
+  it('keeps a tile of the same size and says so when the page served no picture', () => {
     const { container, getByText } = draw({
-      query: 'iPhone 16 128 GB',
       kind: 'product',
-      source: 'https://shop.example/iphone-16'
+      query: 'iPhone 16 Plus 128GB',
+      source: SOURCE
     })
 
-    const icon = container.querySelector('.iui-product-mark img')
-    expect(icon).not.toBeNull()
-    fireEvent.error(icon as Element)
-
-    expect(container.querySelector('.iui-product-mark img')).toBeNull()
-    expect(container.querySelector('.iui-product-mark-letter')?.textContent).toBe('S')
-    // The card itself is unchanged: only the icon degraded.
+    expect(fetch).not.toHaveBeenCalled()
+    expect(container.querySelector('.iui-product-shot img')).toBeNull()
+    expect(container.querySelector('.iui-product-shot-glyph')).not.toBeNull()
+    expect(getByText('From tokopedia.com · photo not available')).not.toBeNull()
     expect(getByText('Open source')).not.toBeNull()
+  })
+
+  it('says there is no source yet, and offers no button, when a product has neither', () => {
+    const { container, getByText } = draw({ kind: 'product', query: 'iPhone 16 Plus 128GB' })
+
+    expect(getByText('No source yet')).not.toBeNull()
+    expect(container.querySelector('.iui-product-shot-glyph')).not.toBeNull()
+    expect(container.querySelector('a')).toBeNull()
+  })
+
+  it('drops a picture that fails to load, back to the neutral tile', () => {
+    const { container, getByText } = draw({
+      image: IMAGE,
+      kind: 'product',
+      query: 'iPhone 16 128GB Black',
+      source: SOURCE
+    })
+
+    fireEvent.error(container.querySelector('.iui-product-shot img') as Element)
+
+    expect(container.querySelector('.iui-product-shot img')).toBeNull()
+    expect(getByText('From tokopedia.com · photo not available')).not.toBeNull()
   })
 
   it('still finds a photo for a place, from the encyclopedia it always used', async () => {
@@ -108,21 +113,23 @@ describe('SearchImage', () => {
     await waitFor(() => expect(container.querySelector('img')).not.toBeNull(), { timeout: 3000 })
 
     expect(container.querySelector('img')?.getAttribute('src')).toBe(PHOTO)
-    expect(queryByText('Photo not checked')).toBeNull()
+    expect(queryByText('From tokopedia.com')).toBeNull()
     expect(container.querySelector('.iui-product')).toBeNull()
     expect(String((fetch as unknown as ReturnType<typeof vi.fn>).mock.calls[0][0])).toContain(
       'en.wikipedia.org'
     )
   })
 
-  it('refuses a source that is not an absolute http(s) URL', () => {
+  it('refuses an image or source that is not an absolute http(s) URL', () => {
     const { container, getByText } = draw({
-      query: 'iPhone 16 128 GB',
+      image: 'javascript:alert(1)',
       kind: 'product',
+      query: 'iPhone 16 128GB',
       source: 'javascript:alert(1)'
     })
 
     expect(container.querySelector('a')).toBeNull()
+    expect(container.querySelector('.iui-product-shot img')).toBeNull()
     expect(getByText('No source yet')).not.toBeNull()
   })
 })
