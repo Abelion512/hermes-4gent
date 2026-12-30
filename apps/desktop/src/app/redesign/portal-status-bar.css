@@ -217,3 +217,7 @@
   background: var(--portal-raw-ink-4);
   color: var(--ui-text-primary);
 }
+
+:root[data-shell='portal'] [data-slot='portal-status-bar'] {
+  font-size: 12px;
+}

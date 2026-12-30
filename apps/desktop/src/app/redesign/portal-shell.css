@@ -2181,3 +2181,5 @@ html[data-hermes-desktop-host='browser'][data-shell='portal'][data-portal-safe-a
   line-height: 1.4;
   text-align: center;
 }
+
+:root[data-shell=portal] [data-slot=pane-tab] { flex: 0 0 auto !important; width: auto !important; min-width: max-content !important; max-width: 22rem !important; }

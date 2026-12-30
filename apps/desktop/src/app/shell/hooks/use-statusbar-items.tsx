@@ -132,7 +132,7 @@ function versionItem(
     hidden: status.unknown || hidden,
     icon: applying ? <Loader2 className="size-3 animate-spin" /> : <Hash className="size-3" />,
     id: `version-${target}`,
-    label: status.label,
+    label: status.label.replace('.dirty', ''),
     // Update state is not a preference: hiding it is how a user misses that
     // they are behind. Listed in the menu, but locked on.
     lockedVisible: true,
@@ -547,40 +547,6 @@ export function useStatusbarItems({
 
   const rollbackBody = t.settings.about.channel.rollbackBody
 
-  const clientVersionItem = useMemo<StatusbarItem>(() => {
-    const applying = updateApply.applying || updateApply.stage === 'restart'
-
-    const status = resolveVersionStatus({
-      applying,
-      applyMessage: updateApply.message,
-      behind: updateStatus?.behind ?? 0,
-      branch: updateStatus?.branch,
-      channel: updateStatus?.channel === 'stable' ? 'stable' : 'main',
-      copy,
-      latestTag: updateStatus?.latestTag,
-      remote: connection?.mode === 'remote',
-      restarting: updateApply.stage === 'restart',
-      rollback: rollbackSentence(updateStatus, rollbackBody),
-      sha: updateStatus?.currentSha?.slice(0, 7) ?? null,
-      target: 'client',
-      updateAvailable: updateStatus?.updateAvailable,
-      version: desktopVersion?.appVersion
-    })
-
-    // A Webapp served by Hermes Cloud: Cloud updates it, so there is no version/update pill to open.
-    return versionItem('client', status, applying, copy.toggleVersion, cloudOwnsUpdates.client)
-  }, [
-    cloudOwnsUpdates.client,
-    desktopVersion?.appVersion,
-    connection?.mode,
-    copy,
-    updateApply.applying,
-    updateApply.message,
-    updateApply.stage,
-    updateStatus,
-    rollbackBody
-  ])
-
   const backendVersionItem = useMemo<StatusbarItem | null>(
     () =>
       buildBackendVersionItem({
@@ -868,7 +834,6 @@ export function useStatusbarItems({
         toggleLabel: copy.toggleTerminal,
         variant: 'action'
       },
-      clientVersionItem,
       ...(backendVersionItem ? [backendVersionItem] : [])
     ],
     [
@@ -878,7 +843,6 @@ export function useStatusbarItems({
       cacheHit,
       cachedModelOptions,
       chatOpen,
-      clientVersionItem,
       compactConversation,
       contextBar,
       contextBreakdown,
