@@ -23,8 +23,8 @@ import { host } from '@hermes/plugin-sdk'
 import { type ComponentType, createElement, type ReactNode, useEffect, useRef, useState } from 'react'
 
 import { loadGalleryParts } from './intelligent-ui-surface'
-import { CardRowRails } from './openui-card-rail'
 import { unescapeLangStrings } from './lang-escapes'
+import { CardRowRails } from './openui-card-rail'
 
 type Parts = Awaited<ReturnType<typeof loadGalleryParts>>
 
