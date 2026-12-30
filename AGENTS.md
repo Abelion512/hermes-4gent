@@ -5,7 +5,7 @@ Read each area's auto-loaded `AGENTS.md` before editing. `scripts/check`: 12k ch
 
 **Never give up on the right solution.**
 
-How something is done lives in `docs/skills/` (list: `docs/skills/README.md`); every piece of work that succeeds and can be repeated adds one skill there.
+How something is done: `docs/skills/`.
 
 ## Design and review rules
 
