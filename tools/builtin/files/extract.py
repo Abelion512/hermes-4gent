@@ -37,10 +37,10 @@ _MAX_XLSX_COLS = 16_384  # Excel's own last column, XFD
 # workbook into gigabytes of tabs. A dense sheet cannot reach this many cells inside
 # MAX_DOCUMENT_BYTES; a sparse one over it keeps its first columns (at least 256) and says so.
 _MAX_XLSX_GRID_CELLS = 20_000_000
-# Only the XML parts consumed below count against these limits; this is not a general ZipFile policy.
-# Reuse the 50 MiB document allowance for both one expanded part and all selected parts together.
-_MAX_OOXML_PARTS = 4096
-_OOXML_READ_CHUNK_BYTES = 1024 * 1024
+# MAX_DOCUMENT_BYTES bounds the package on disk, not what its parts inflate to: repetitive XML packs
+# about 1000:1 and its parsed tree costs several times the inflated size again. A full 1,048,576-row
+# sheet of three short columns is about 145 MiB.
+MAX_PART_BYTES = 256 * 1024 * 1024
 
 _NS_W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _NS_S = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
@@ -314,7 +314,7 @@ def _pdf_coverage_note(path: str, display_path: Optional[str] = None) -> str:
         "everything. For the gaps that matter, render just that range with "
         f"`pdftoppm -jpeg -r 150 -f <first> -l <last> {shlex.quote(shown)} $TMPDIR/page` "
         "and inspect each image with the vision_analyze tool, or use the "
-        "ocr-and-documents skill (marker-pdf) for bulk OCR of large "
+        "pdf skill (marker-pdf) for bulk OCR of large "
         "ranges.]\n")
 
 
@@ -459,46 +459,24 @@ def _open_zip(path: str, kind: str) -> Generator[zipfile.ZipFile, None, None]:
         raise ExtractionError(f"Not a valid {kind}: {exc}" if bad_zip else str(exc)) from exc
 
 
-class _OOXMLReadBudget:
-    def __init__(self) -> None:
-        self.remaining_bytes = MAX_DOCUMENT_BYTES
-        self.remaining_members = _MAX_OOXML_PARTS
-
-
-def _read_zip_part(zf: zipfile.ZipFile, name: str, budget: _OOXMLReadBudget) -> bytes:
-    """Read one selected OOXML part without trusting its declared size or making an unbounded read.
-
-    The declared size can reject an obvious bomb before decompression. Independently, the streamed
-    bytes and selected-member count charge the workbook-wide budget, so many small declarations or a
-    dishonest one cannot expand without bound. Optional callers may ignore a rejected part; their
-    already-consumed allowance is not returned.
-    """
+def _read_part(zf: zipfile.ZipFile, name: str) -> bytes:
+    """One package part, refused past MAX_PART_BYTES; KeyError when the package has no such part."""
     info = zf.getinfo(name)
-    if budget.remaining_members <= 0:
-        raise ExtractionError(f"OOXML extraction budget exhausted after {_MAX_OOXML_PARTS:,} selected parts")
-    part_limit = min(MAX_DOCUMENT_BYTES, max(0, budget.remaining_bytes))
-    if info.file_size > part_limit:
-        raise ExtractionError(f"OOXML part {name!r} exceeds expanded document budget ({part_limit:,} bytes)")
-    budget.remaining_members -= 1
-    chunks: list[bytes] = []
-    part_size = 0
-    with zf.open(info) as stream:
-        while True:
-            chunk = stream.read(min(_OOXML_READ_CHUNK_BYTES, part_limit - part_size + 1))
-            if not chunk:
-                break
-            chunks.append(chunk)
-            part_size += len(chunk)
-            budget.remaining_bytes -= len(chunk)
-            if part_size > part_limit:
-                raise ExtractionError(
-                    f"OOXML part {name!r} exceeds expanded document budget ({part_limit:,} bytes)")
-    return b"".join(chunks)
+    # OOXML parts are stored or deflated; the other methods cannot all be inflated a bounded piece at a time.
+    if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+        raise ExtractionError(f"{name} is packed with a method other than stored or deflate")
+    if info.file_size > MAX_PART_BYTES:
+        raise ExtractionError(
+            f"{name} unpacks to {info.file_size:,} bytes (limit is {MAX_PART_BYTES:,} per part)")
+    with zf.open(name) as part:
+        # Sized read: ZipFile.read() inflates the whole stream before cutting it to the declared size, so
+        # an entry that understates its size would be inflated in full first. Never read(0): that returns
+        # without the checksum test, and a declared size of 0 over real data would pass as an empty part.
+        return part.read(max(info.file_size, 1))
 
 
-def _zip_xml(zf: zipfile.ZipFile, name: str, optional: bool = False,
-             budget: Optional[_OOXMLReadBudget] = None) -> Any:
-    """Parse a package part; ``optional`` parts yield an empty element when absent, malformed or over budget."""
+def _zip_xml(zf: zipfile.ZipFile, name: str, optional: bool = False) -> Any:
+    """Parse a package part; ``optional`` parts yield an empty element when absent or malformed."""
     # Call-time: read_file imports this module for every file, and a session left running across an update
     # keeps an environment that may predate the dependency; only the OOXML paths may need it.
     # health: allow PLC0415 -- call-time so an env predating defusedxml loses only OOXML parsing, not read_file
@@ -507,12 +485,10 @@ def _zip_xml(zf: zipfile.ZipFile, name: str, optional: bool = False,
     from defusedxml.common import DefusedXmlException
 
     try:
-        return SafeET.fromstring(_read_zip_part(zf, name, budget or _OOXMLReadBudget()))
-    except (KeyError, ET.ParseError, DefusedXmlException, ExtractionError) as exc:
+        return SafeET.fromstring(_read_part(zf, name))
+    except (KeyError, ET.ParseError, DefusedXmlException) as exc:
         if optional:
             return ET.Element("missing")
-        if isinstance(exc, ExtractionError):
-            raise
         if isinstance(exc, KeyError):
             raise ExtractionError(f"Missing {name}") from exc
         kind = "Refused XML (entity declarations)" if isinstance(exc, DefusedXmlException) else "Malformed XML"
@@ -547,22 +523,21 @@ def _extract_xlsx(path: str) -> str:
     from defusedxml.common import DefusedXmlException
 
     s, r, pr = f"{{{_NS_S}}}", f"{{{_NS_REL}}}", f"{{{_NS_PKG_REL}}}"
-    budget = _OOXMLReadBudget()
     with _open_zip(path, "XLSX") as zf:
         names = set(zf.namelist())
-        sst = _zip_xml(zf, "xl/sharedStrings.xml", optional=True, budget=budget)
+        sst = _zip_xml(zf, "xl/sharedStrings.xml", optional=True)
         shared = [_xlsx_string_text(item, s) for item in sst.iter(f"{s}si")]
-        rels_root = _zip_xml(zf, "xl/_rels/workbook.xml.rels", optional=True, budget=budget)
+        rels_root = _zip_xml(zf, "xl/_rels/workbook.xml.rels", optional=True)
         rels = {rel.get("Id", ""): rel.get("Target", "")
                 for rel in rels_root.iter(f"{pr}Relationship") if rel.get("Id")}
         out: list[str] = []
-        for sheet in _zip_xml(zf, "xl/workbook.xml", budget=budget).iter(f"{s}sheet"):
+        for sheet in _zip_xml(zf, "xl/workbook.xml").iter(f"{s}sheet"):
             target = rels.get(sheet.get(f"{r}id", ""), "").lstrip("/")
             part = posixpath.normpath(target if target.startswith("xl/") else f"xl/{target}")
             if sheet.get("state", "visible") in {"hidden", "veryHidden"} or part not in names:
                 continue
             with contextlib.suppress(ET.ParseError, DefusedXmlException):
-                lines = _sheet_lines(_read_zip_part(zf, part, budget), shared)
+                lines = _sheet_lines(_read_part(zf, part), shared)
                 out += [f"# ── Sheet: {sheet.get('name', 'Sheet')} ──", *(lines or ["(empty)"]), ""]
     return _joined(out, "XLSX has no visible sheets with content")
 
