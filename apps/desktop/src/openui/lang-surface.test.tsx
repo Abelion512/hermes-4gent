@@ -74,17 +74,17 @@ afterEach(() => {
 
 describe('OpenUiLangSurface failure', () => {
   it('draws the program and says nothing when nothing failed', async () => {
-    draw()
+    const { baseElement } = draw()
 
     expect(await screen.findByText(PROGRAM)).toBeTruthy()
     expect(screen.queryByRole('alert')).toBeNull()
-    expect(document.querySelector('[data-openui-lang="ready"]')).toBeTruthy()
+    expect(baseElement.querySelector('[data-openui-lang="ready"]')).toBeTruthy()
   })
 
   it('says what the library rejected, keeps the source words, and offers one retry', async () => {
     stub.error = 'Unknown component Chart'
 
-    draw()
+    const { baseElement } = draw()
 
     const alert = await screen.findByRole('alert')
 
@@ -93,7 +93,7 @@ describe('OpenUiLangSurface failure', () => {
     expect(alert.getAttribute('data-openui-lang-failure')).toBe('program')
     expect(screen.getByText('kata asli')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Coba lagi' })).toBeTruthy()
-    expect(document.querySelector('[data-openui-lang="rejected"]')).toBeTruthy()
+    expect(baseElement.querySelector('[data-openui-lang="rejected"]')).toBeTruthy()
   })
 
   it('parses the program again when the reader retries, and clears the notice', async () => {
