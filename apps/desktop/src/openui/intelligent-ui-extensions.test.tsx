@@ -1,17 +1,21 @@
 // @vitest-environment jsdom
 /**
- * A product never gets a searched photo.
+ * A product never gets a searched photo, and never gets an empty picture box either.
  *
  * The encyclopedia has one article per product family: asked for "iPhone 16 Plus"
  * the Wikipedia REST API answers with the iPhone 16 article, and "iPhone 16 Pro Max"
  * with the iPhone 16 Pro one, so a searched photo cannot show which variant it
- * belongs to. `kind: "product"` therefore skips the lookup entirely: the card says
- * what the photo would have shown and links the source the answer cites.
+ * belongs to. `kind: "product"` therefore skips the lookup entirely.
  *
- * A place keeps its photo, which is what this file also checks, so the product rule
- * is a narrow exception and not a quiet removal of every photo.
+ * What it draws instead is a source card: the site's own icon, the product name, one
+ * line that says the photo was not checked, and a button that opens the source. With
+ * no source at all the same card says "No source yet" and carries no button. The empty
+ * box it replaced read as a broken image rather than as a source.
+ *
+ * A place keeps its photo, which this file also checks, so the product rule is a
+ * narrow exception and not a quiet removal of every photo.
  */
-import { cleanup, render, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { SearchImage } from './intelligent-ui-extensions'
@@ -44,7 +48,7 @@ afterEach(() => {
 })
 
 describe('SearchImage', () => {
-  it('never searches an encyclopedia for a product, and links its source instead', async () => {
+  it('draws a source card for a product: site icon, name, one line, and the way out', () => {
     const source = 'https://shop.example/iphone-16-pro-max-256'
     const { container, getByText } = draw({
       query: 'iPhone 16 Pro Max 256 GB natural titanium',
@@ -53,20 +57,49 @@ describe('SearchImage', () => {
     })
 
     expect(fetch).not.toHaveBeenCalled()
-    expect(getByText('No verified photo')).not.toBeNull()
-    expect(container.querySelector('img')).toBeNull()
+    // No picture box, and no encyclopedia photo: the card is the whole thing.
+    expect(container.querySelector('.iui-image')).toBeNull()
 
-    const link = container.querySelector('a')
-    expect(link?.getAttribute('href')).toBe(source)
-    expect(link?.textContent).toBe('Source')
+    expect(getByText('iPhone 16 Pro Max 256 GB natural titanium')).not.toBeNull()
+    expect(getByText('Photo not checked · shop.example')).not.toBeNull()
+
+    // The icon is the site's own, asked for with no referrer.
+    const icon = container.querySelector('.iui-product-mark img')
+    expect(icon?.getAttribute('src')).toBe('https://shop.example/favicon.ico')
+    expect(icon?.getAttribute('referrerpolicy')).toBe('no-referrer')
+
+    const button = getByText('Open source')
+    expect(button.tagName).toBe('A')
+    expect(button.getAttribute('href')).toBe(source)
+    expect(button.getAttribute('target')).toBe('_blank')
   })
 
-  it('shows the placeholder without a link when a product has no source', () => {
+  it('keeps the card and says there is no source yet when a product has none', () => {
     const { container, getByText } = draw({ query: 'iPhone 16 Plus 128 GB', kind: 'product' })
 
     expect(fetch).not.toHaveBeenCalled()
-    expect(getByText('No verified photo')).not.toBeNull()
+    expect(getByText('iPhone 16 Plus 128 GB')).not.toBeNull()
+    expect(getByText('No source yet')).not.toBeNull()
+    expect(container.querySelector('.iui-product')).not.toBeNull()
     expect(container.querySelector('a')).toBeNull()
+    expect(container.querySelector('img')).toBeNull()
+  })
+
+  it('falls back to the site letter when the site has no icon', () => {
+    const { container, getByText } = draw({
+      query: 'iPhone 16 128 GB',
+      kind: 'product',
+      source: 'https://shop.example/iphone-16'
+    })
+
+    const icon = container.querySelector('.iui-product-mark img')
+    expect(icon).not.toBeNull()
+    fireEvent.error(icon as Element)
+
+    expect(container.querySelector('.iui-product-mark img')).toBeNull()
+    expect(container.querySelector('.iui-product-mark-letter')?.textContent).toBe('S')
+    // The card itself is unchanged: only the icon degraded.
+    expect(getByText('Open source')).not.toBeNull()
   })
 
   it('still finds a photo for a place, from the encyclopedia it always used', async () => {
@@ -75,19 +108,21 @@ describe('SearchImage', () => {
     await waitFor(() => expect(container.querySelector('img')).not.toBeNull(), { timeout: 3000 })
 
     expect(container.querySelector('img')?.getAttribute('src')).toBe(PHOTO)
-    expect(queryByText('No verified photo')).toBeNull()
+    expect(queryByText('Photo not checked')).toBeNull()
+    expect(container.querySelector('.iui-product')).toBeNull()
     expect(String((fetch as unknown as ReturnType<typeof vi.fn>).mock.calls[0][0])).toContain(
       'en.wikipedia.org'
     )
   })
 
   it('refuses a source that is not an absolute http(s) URL', () => {
-    const { container } = draw({
+    const { container, getByText } = draw({
       query: 'iPhone 16 128 GB',
       kind: 'product',
       source: 'javascript:alert(1)'
     })
 
     expect(container.querySelector('a')).toBeNull()
+    expect(getByText('No source yet')).not.toBeNull()
   })
 })

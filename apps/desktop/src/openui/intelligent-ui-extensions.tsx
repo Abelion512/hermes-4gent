@@ -217,21 +217,23 @@ type PhotoProps = {
   aspectRatio?: number | null
   radius?: unknown
   fit?: string | null
-  kind?: string | null
-  source?: string | null
+}
+
+/** The site a link points at, without the leading www, or null. */
+function siteOf(value: string): string | null {
+  try {
+    return new URL(value).host.replace(/^www\./, '') || null
+  } catch {
+    return null
+  }
 }
 
 /** The best search result for query, moving on to the next when one fails to load. */
 function Photo(props: PhotoProps) {
   const alt = typeof props.query === 'string' ? props.query.trim() : ''
-  const product = props.kind === 'product'
-  const source = webUrl(props.source)
   const [failed, setFailed] = useState<string[]>([])
   const [loaded, setLoaded] = useState<string | null>(null)
-  // A product never searches: the encyclopedia answers with the family's article,
-  // so the photo it returns may be another variant. The card says what the photo
-  // would have shown and links the source instead of showing a guess.
-  const needSearch = !product && alt.length > 2
+  const needSearch = alt.length > 2
   const found = useImageSearch(needSearch ? alt : null)
   const current = found?.find(url => !failed.includes(url))
   const settled = !current && (!needSearch || found !== undefined)
@@ -269,19 +271,66 @@ function Photo(props: PhotoProps) {
         <span className="iui-image-empty">
           <ImageIcon aria-hidden strokeWidth={1.5} />
           <span className="iui-image-empty-label">{alt || 'Photo'}</span>
-          {product ? <span className="iui-image-empty-note">No verified photo</span> : null}
-          {source ? (
-            <a
-              className="iui-image-empty-source"
-              href={source}
-              onClick={event => handleExternalAnchorClick(event, source)}
-              rel="noreferrer"
-              target="_blank"
-            >
-              Source
-            </a>
-          ) : null}
         </span>
+      ) : null}
+    </div>
+  )
+}
+
+type ProductSourceProps = {
+  title: string
+  source: string | null
+  radius?: unknown
+}
+
+/**
+ * A product card with no photo we can vouch for.
+ *
+ * The card is still a card: the site's own icon, the product name, one line that says
+ * the photo was not checked, and a button that opens the source. An empty picture box
+ * is what this replaces: it read as a broken image rather than as a source. With no
+ * source at all the same card says so and carries no button.
+ *
+ * The icon is the site's own `/favicon.ico`, asked for with no referrer, and it falls
+ * back to the site's first letter when there is none. Nothing is fetched for a product
+ * with no source.
+ */
+function ProductSource({ title, source, radius: radiusProp }: ProductSourceProps) {
+  const name = title || 'Product'
+  const site = source ? siteOf(source) : null
+  const [iconFailed, setIconFailed] = useState(false)
+
+  return (
+    <div className="iui-product" style={{ borderRadius: radius(radiusProp) }}>
+      <span aria-hidden className="iui-product-mark">
+        {site && !iconFailed ? (
+          <img
+            alt=""
+            loading="lazy"
+            onError={() => setIconFailed(true)}
+            referrerPolicy="no-referrer"
+            src={`https://${site}/favicon.ico`}
+          />
+        ) : (
+          <span className="iui-product-mark-letter">{site ? site.charAt(0).toUpperCase() : '?'}</span>
+        )}
+      </span>
+      <span className="iui-product-text">
+        <span className="iui-product-title">{name}</span>
+        <span className="iui-product-note">
+          {source ? (site ? `Photo not checked · ${site}` : 'Photo not checked') : 'No source yet'}
+        </span>
+      </span>
+      {source ? (
+        <a
+          className="iui-product-open"
+          href={source}
+          onClick={event => handleExternalAnchorClick(event, source)}
+          rel="noreferrer"
+          target="_blank"
+        >
+          Open source
+        </a>
       ) : null}
     </div>
   )
@@ -300,8 +349,13 @@ export const SearchImage = defineComponent({
     source: z.string().optional()
   }),
   description:
-    'A real photo the app finds for query; it needs no URL and no tool. Name the exact thing in 2 to 4 words: "Belém Tower Lisbon", "pastel de nata", "Mount Rainier". Use one for every place, dish or thing with a look. Never for a product: pass kind: "product" with the source URL, and the app draws a "no verified photo" placeholder with that link instead of a photo that may be another variant.',
-  component: ({ props }) => <Photo {...props} />
+    'A real photo the app finds for query; it needs no URL and no tool. Name the exact thing in 2 to 4 words: "Belém Tower Lisbon", "pastel de nata", "Mount Rainier". Use one for every place, dish or thing with a look. Never for a product: pass kind: "product" with the source URL, and the app draws a source card instead (the site icon, the product name, and an "Open source" button) rather than a photo that may be another variant.',
+  component: ({ props }) =>
+    props.kind === 'product' ? (
+      <ProductSource radius={props.radius} source={webUrl(props.source)} title={props.query} />
+    ) : (
+      <Photo {...props} />
+    )
 })
 
 /* ── the copy action, from src/lib/actions.ts ──────────────────────────────── */
