@@ -50,3 +50,15 @@ Both of these happened on 30 Dec 2026, twice in one day, and both came from buil
 - **A build from another copy lost the offsets and the gap.** The symptom is not subtle: the bar sits flush in the window's corner with 0 px from the edge instead of 6 px, the chips touch each other instead of sitting 9 px apart, and on a narrow window the last chips disappear under the window edge. The bar is also the wrong height, so it rides over the composer instead of above it.
 
 When the bar looks wrong, compare these five numbers against the table above before changing any of them: height, bottom inset, right inset, gap, and the chips' radius.
+
+## How the numbers above were taken
+
+So anyone can repeat them: open `https://9160-agrcauo3qnfyr6zgapv7t3hw2i.instabox.tech/webapp/?v=49#/` in the browser at 1600×813, then again at 720×900, and run this in the page console:
+
+```js
+const bar = document.querySelector('[data-slot=portal-status-bar]')
+const r = bar.getBoundingClientRect(), c = getComputedStyle(bar)
+console.log(r.width, r.height, innerWidth - r.right, innerHeight - r.bottom, c.gap)
+```
+
+The four numbers it prints are the bar's width, its height, its distance from the right edge, and its distance from the bottom, plus the gap between chips. The chips' own boxes come from `[data-slot=portal-status-bar-chip]` the same way. Measured 30 Dec 2026 19:56 WIB on build `v=49`; a different build may answer differently, which is the point of writing the numbers down.
