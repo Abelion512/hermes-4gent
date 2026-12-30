@@ -1,0 +1,144 @@
+
+/**
+ * The chevrons on a card row that does not fit.
+ *
+ * A card row is the library's `Grid` (`@openuidev/intelligent-ui-library`): it
+ * draws equal columns and owns no control of its own, so a set wider than the
+ * transcript column had nothing to reach the cards past its edge.
+ * `lang-theme-scope.css` gives a three-card set a readable floor and lets it
+ * scroll; this draws the two buttons over it, in the glyph button the chat's own
+ * tab strip uses (`components/ui/pane-tab.tsx`), and only while the row can
+ * still move.
+ */
+import { Fragment, type RefObject, useCallback, useEffect, useRef, useState } from 'react'
+
+import { Codicon } from '@/components/ui/codicon'
+
+const ROW = '.openui-intelligent-grid'
+const EDGE = 1
+const BUTTON =
+  'absolute z-10 grid size-6 -translate-y-1/2 place-items-center rounded-md text-(--ui-text-secondary) hover:bg-(--ui-control-hover-background) hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--ui-accent)'
+
+type Rail = { el: HTMLElement; left: boolean; right: boolean; top: number }
+
+/** The rows inside `container` that can still scroll, and the edge each one can reach. */
+function readRails(container: HTMLElement): Rail[] {
+  const base = container.getBoundingClientRect()
+  const rails: Rail[] = []
+
+  for (const el of container.querySelectorAll<HTMLElement>(ROW)) {
+    const left = el.scrollLeft > EDGE
+    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - EDGE
+
+    if (left || right) {
+      const rect = el.getBoundingClientRect()
+
+      rails.push({ el, left, right, top: rect.top - base.top + rect.height / 2 })
+    }
+  }
+
+  return rails
+}
+
+export function CardRowRails({ containerRef }: { containerRef: RefObject<HTMLDivElement | null> }) {
+  const [rails, setRails] = useState<Rail[]>([])
+  const frame = useRef(0)
+
+  const measure = useCallback(() => {
+    const container = containerRef.current
+
+    setRails(container ? readRails(container) : [])
+  }, [containerRef])
+
+  const schedule = useCallback(() => {
+    if (frame.current !== 0) {
+      return
+    }
+
+    frame.current = requestAnimationFrame(() => {
+      frame.current = 0
+      measure()
+    })
+  }, [measure])
+
+  useEffect(() => {
+    const container = containerRef.current
+
+    if (!container) {
+      return
+    }
+
+    measure()
+
+    const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null
+    resize?.observe(container)
+
+    const mutation = typeof MutationObserver === 'function' ? new MutationObserver(schedule) : null
+    mutation?.observe(container, { childList: true, subtree: true })
+
+    return () => {
+      if (frame.current !== 0) {
+        cancelAnimationFrame(frame.current)
+        frame.current = 0
+      }
+
+      resize?.disconnect()
+      mutation?.disconnect()
+    }
+  }, [containerRef, measure, schedule])
+
+  useEffect(() => {
+    const off = rails.map(rail => {
+      rail.el.addEventListener('scroll', schedule, { passive: true })
+
+      return () => rail.el.removeEventListener('scroll', schedule)
+    })
+
+    return () => off.forEach(stop => stop())
+  }, [rails, schedule])
+
+  const scroll = (el: HTMLElement, direction: -1 | 1) => {
+    const step = Math.max(120, Math.round(el.clientWidth * 0.65)) * direction
+
+    if (typeof el.scrollBy === 'function') {
+      el.scrollBy({ behavior: 'smooth', left: step })
+    } else {
+      el.scrollLeft += step
+    }
+
+    schedule()
+  }
+
+  return (
+    <>
+      {rails.map((rail, index) => (
+        <Fragment key={index}>
+          {rail.left ? (
+            <button
+              aria-label="Scroll cards left"
+              className={`${BUTTON} left-0`}
+              data-slot="openui-card-rail-left"
+              onClick={() => scroll(rail.el, -1)}
+              style={{ top: rail.top }}
+              type="button"
+            >
+              <Codicon aria-hidden name="chevron-left" size="0.75rem" />
+            </button>
+          ) : null}
+          {rail.right ? (
+            <button
+              aria-label="Scroll cards right"
+              className={`${BUTTON} right-0`}
+              data-slot="openui-card-rail-right"
+              onClick={() => scroll(rail.el, 1)}
+              style={{ top: rail.top }}
+              type="button"
+            >
+              <Codicon aria-hidden name="chevron-right" size="0.75rem" />
+            </button>
+          ) : null}
+        </Fragment>
+      ))}
+    </>
+  )
+}
