@@ -4009,6 +4009,11 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     }
     statusbar: {
       unknown: string
+      systemVitals: {
+        ram: string
+        temp: string
+        load: string
+      }
       restart: string
       update: string
       updateInProgress: string

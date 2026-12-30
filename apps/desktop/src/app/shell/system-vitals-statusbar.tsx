@@ -150,9 +150,8 @@ export function useSystemVitals(): LocalHardware | null {
           setHardware(next)
         }
       } catch {
-        if (!cancelled) {
-          setHardware(null)
-        }
+        // One failed poll is not a host without facts: keep the numbers already on the bar
+        // rather than blanking readouts the reader was just looking at.
       }
 
       if (!cancelled) {
