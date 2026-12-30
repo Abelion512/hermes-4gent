@@ -333,8 +333,8 @@ function ProductSource({ title, source, image, radius: radiusProp }: ProductSour
         <a
           className="iui-product-open"
           href={source}
-          onClick={event => handleExternalAnchorClick(event, source)}
           onAuxClick={event => handleExternalAnchorAuxClick(event, source)}
+          onClick={event => handleExternalAnchorClick(event, source)}
           rel="noreferrer"
           target="_blank"
         >
