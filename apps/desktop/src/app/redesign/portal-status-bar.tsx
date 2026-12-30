@@ -392,8 +392,45 @@ export function PortalStatusBarItems(props: { contributed: ReadonlySet<string>; 
     </ContextMenuContent>
   )
 
+  // A wheel over the strip scrolls it sideways: the bar's items can outgrow a narrow window, and a
+  // plain wheel is the only horizontal gesture a mouse has there. Registered non-passively, so a
+  // wheel that actually moves the strip cannot also scroll the page behind it.
+  const stripRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    const strip = stripRef.current
+
+    if (!strip) {
+      return
+    }
+
+    const onWheel = (event: WheelEvent) => {
+      if (strip.scrollWidth <= strip.clientWidth) {
+        return
+      }
+
+      const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY
+
+      if (!delta) {
+        return
+      }
+
+      const before = strip.scrollLeft
+
+      strip.scrollLeft = before + delta
+
+      if (strip.scrollLeft !== before) {
+        event.preventDefault()
+      }
+    }
+
+    strip.addEventListener('wheel', onWheel, { passive: false })
+
+    return () => strip.removeEventListener('wheel', onWheel)
+  }, [])
+
   const chips = (
-    <div data-slot="portal-status-bar-items">
+    <div data-slot="portal-status-bar-items" ref={stripRef}>
       <DndContext
         accessibility={{ screenReaderInstructions: { draggable: copy.reorderInstructions } }}
         collisionDetection={closestCenter}
