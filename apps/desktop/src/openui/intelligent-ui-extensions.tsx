@@ -311,12 +311,10 @@ function ProductSource({ title, source, radius: radiusProp }: ProductSourceProps
             referrerPolicy="no-referrer"
             src={`https://${site}/favicon.ico`}
           />
+        ) : site ? (
+          <span className="iui-product-mark-letter">{site.charAt(0).toUpperCase()}</span>
         ) : (
-          {site ? (
-            <span className="iui-product-mark-letter">{site.charAt(0).toUpperCase()}</span>
-          ) : (
-            <ImageIcon aria-hidden className="iui-product-mark-glyph" strokeWidth={1.5} />
-          )}
+          <ImageIcon aria-hidden className="iui-product-mark-glyph" strokeWidth={1.5} />
         )}
       </span>
       <span className="iui-product-text">
