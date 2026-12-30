@@ -17,7 +17,11 @@ import { Codicon } from '@/components/ui/codicon'
 const ROW = '.openui-intelligent-grid'
 const EDGE = 1
 const BUTTON =
-  'absolute z-10 grid size-6 -translate-y-1/2 place-items-center rounded-md text-(--ui-text-secondary) hover:bg-(--ui-control-hover-background) hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--ui-accent)'
+  'absolute z-10 grid size-9 -translate-y-1/2 place-items-center rounded-full border border-(--ui-surface-background)/15 bg-(--ui-surface-background) text-foreground shadow-lg ring-1 ring-black/10 transition-colors hover:bg-(--ui-control-hover-background) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--ui-accent)'
+// A soft edge that says the row continues past the visible cards, so the reader
+// sees there is more before hunting for the button.
+const FADE =
+  'pointer-events-none absolute z-10 w-10 bg-gradient-to-l from-(--ui-chat-surface-background) to-transparent'
 // The thread's timeline is a 3rem strip pinned over the transcript's right edge, in
 // its own layer above the transcript. A forward chevron drawn at the row's edge lands
 // inside that strip, so the strip takes the click and the chevron never fires. The
@@ -25,7 +29,7 @@ const BUTTON =
 // by its width so the reader's click reaches the button.
 const TIMELINE_GUTTER = 'right-12'
 
-type Rail = { el: HTMLElement; left: boolean; right: boolean; top: number }
+type Rail = { el: HTMLElement; height: number; left: boolean; right: boolean; top: number }
 
 /** The rows inside `container` that can still scroll, and the edge each one can reach. */
 function readRails(container: HTMLElement): Rail[] {
@@ -39,7 +43,7 @@ function readRails(container: HTMLElement): Rail[] {
     if (left || right) {
       const rect = el.getBoundingClientRect()
 
-      rails.push({ el, left, right, top: rect.top - base.top + rect.height / 2 })
+      rails.push({ el, height: rect.height, left, right, top: rect.top - base.top + rect.height / 2 })
     }
   }
 
@@ -140,6 +144,14 @@ export function CardRowRails({ containerRef }: { containerRef: RefObject<HTMLDiv
             >
               <Codicon aria-hidden name="chevron-left" size="0.75rem" />
             </button>
+          ) : null}
+          {rail.right ? (
+            <span
+              aria-hidden
+              className={FADE}
+              data-slot="openui-card-rail-fade"
+              style={{ height: rail.height, top: rail.top - rail.height / 2 }}
+            />
           ) : null}
           {rail.right ? (
             <button
