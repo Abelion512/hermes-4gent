@@ -31,7 +31,9 @@ fork's last upstream sync. Alert numbers are this fork's.
 - **#181** `_media_proxy_get` fetches a CDN URL for `/api/media/proxy` and re-checks every
   redirect hop against `_MEDIA_PROXY_ALLOWED_HOSTS` before following it. The initial URL is
   allowlist-checked in `proxy_remote_media` before the call. CodeQL does not model the
-  allowlist, so it reports the request as fully user controlled.
+  allowlist, so it reports the request as fully user controlled. Not dismissed: the allowlist
+  covers the initial URL and each redirect hop, but that has not been verified against every
+  hop CodeQL traces, so the alert stays open until upstream fixes it.
 - **#180** `_probe_openai_compatible_models` GETs `{base}/models` on a user-entered endpoint.
   Upstream fixed this class on 2026-12-29 in `9f80710a` ("fix(dashboard): never send an
   endpoint test to a cloud metadata service"): a request hook refuses cloud metadata hosts
