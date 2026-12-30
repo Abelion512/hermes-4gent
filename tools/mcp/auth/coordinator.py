@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, Optional
 from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlsplit, urlunsplit
 
 import anyio
+import httpx
 
 from agent.redaction.cut import hidden_head
 from hermes_cli.version_info import hermes_user_agent
@@ -30,6 +31,7 @@ from tools.mcp.auth import storage as _auth_storage
 from tools.mcp.auth.flows import OAuthNonInteractiveError, _is_interactive, force_interactive_oauth
 from tools.mcp.auth.storage import HermesTokenStorage, _get_token_dir, _model_json, _safe_filename, _write_json, remove_oauth_tokens
 from tools.mcp.models import _sanitize_error
+from utils import url_safety
 
 logger = logging.getLogger(__name__)
 
@@ -1208,8 +1210,8 @@ class HermesMCPOAuthProvider(_SDKOAuthClientProvider):
 
     async def _prefetch_oauth_metadata(self) -> None:
         from tools.mcp.connection import sdk_httpx  # health: allow PLC0415 -- avoid coordinator<->client cycle
-        httpx = sdk_httpx()
-        if httpx is None:
+        sdk_http = sdk_httpx()
+        if sdk_http is None:
             return
         from mcp.client.auth.utils import (  # health: allow PLC0415 -- keep mcp SDK lazy on startup
             build_oauth_authorization_server_metadata_discovery_urls,
@@ -1220,15 +1222,28 @@ class HermesMCPOAuthProvider(_SDKOAuthClientProvider):
         )
         server_url = self.context.server_url
 
-        async def _send(client, url: str, label: str):
+        async def _send(client, url: str, label: str, *, check_url_safety: bool = False):
+            request = stamp_default_user_agent(create_oauth_metadata_request(url))
             try:
-                return await client.send(stamp_default_user_agent(create_oauth_metadata_request(url)))
-            except httpx.HTTPError as exc:
+                if check_url_safety:
+                    if not await url_safety.async_is_safe_url(url):
+                        logger.warning("MCP OAuth '%s': refusing %s discovery to unsafe PRM-selected URL %s",
+                                       self._hermes_server_name, label, url)
+                        return None
+                    # The resource's operator chose only its own origin, not a destination named by its
+                    # metadata. Rebuild the GET on a guarded client so connect-time DNS cannot rebind the
+                    # preflight result. No auth/cookies/redirects are carried over from the resource.
+                    async with url_safety.create_ssrf_safe_async_client(
+                        timeout=10.0, follow_redirects=False
+                    ) as safe_client:
+                        return await safe_client.get(url, headers=request.headers)
+                return await client.send(request)
+            except (sdk_http.HTTPError, httpx.HTTPError, url_safety.SSRFConnectionBlocked) as exc:
                 logger.debug("MCP OAuth '%s': %s discovery to %s failed: %s", self._hermes_server_name, label, url, exc)
                 return None
 
-        async def _first_valid(urls: list[str], label: str, parse_fn):
-            tasks = [asyncio.create_task(_send(client, url, label)) for url in urls]
+        async def _first_valid(urls: list[str], label: str, parse_fn, *, check_url_safety: bool = False):
+            tasks = [asyncio.create_task(_send(client, url, label, check_url_safety=check_url_safety)) for url in urls]
             try:
                 for idx, task in enumerate(tasks):
                     resp = await task
@@ -1260,7 +1275,7 @@ class HermesMCPOAuthProvider(_SDKOAuthClientProvider):
                 return True, None
             return (True, asm) if asm else (False, None)
 
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with sdk_http.AsyncClient(timeout=10.0) as client:
             prm_urls = build_protected_resource_metadata_discovery_urls(None, server_url)
             prm = await _first_valid(prm_urls, "PRM", _parse_prm)
             if prm:
@@ -1270,7 +1285,18 @@ class HermesMCPOAuthProvider(_SDKOAuthClientProvider):
             asm_urls = build_oauth_authorization_server_metadata_discovery_urls(
                 self.context.auth_server_url, server_url
             )
-            asm = await _first_valid(asm_urls, "ASM", _parse_asm)
+            untrusted_asm = False
+            if prm and prm.authorization_servers:
+                configured, selected = urlsplit(str(server_url)), urlsplit(str(self.context.auth_server_url))
+                defaults = {"http": 80, "https": 443}
+                selected_origin = (selected.scheme.lower(), selected.hostname,
+                                   selected.port or defaults.get(selected.scheme.lower()))
+                configured_origin = (configured.scheme.lower(), configured.hostname,
+                                     configured.port or defaults.get(configured.scheme.lower()))
+                untrusted_asm = bool(
+                    selected.username is not None or selected.password is not None or selected_origin != configured_origin
+                )
+            asm = await _first_valid(asm_urls, "ASM", _parse_asm, check_url_safety=untrusted_asm)
             if asm:
                 self.context.oauth_metadata = asm
                 known, server = self._hermes_metadata_label()

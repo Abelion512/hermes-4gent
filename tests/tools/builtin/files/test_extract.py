@@ -29,6 +29,92 @@ _RELS_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
 _R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 
 
+class _FakeZipStream:
+    """Small chunks forever: a lying ZipInfo must not turn into an unbounded allocation."""
+
+    def __init__(self) -> None:
+        self.read_sizes: list[int] = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args) -> None:
+        return None
+
+    def read(self, size: int = -1) -> bytes:
+        self.read_sizes.append(size)
+        assert size >= 0, "the extractor issued an unbounded stream read"
+        return b"x" * min(size, 32)
+
+
+class _FakeZipFile:
+    def __init__(self, declared_size: int) -> None:
+        self.declared_size = declared_size
+        self.stream = _FakeZipStream()
+        self.unbounded_reads = 0
+
+    def getinfo(self, name: str):
+        return SimpleNamespace(filename=name, file_size=self.declared_size)
+
+    def open(self, info):
+        return self.stream
+
+    def read(self, name: str) -> bytes:
+        self.unbounded_reads += 1
+        return b"<x/>"
+
+
+def test_ooxml_parts_enforce_declared_and_streamed_expanded_size_limits(monkeypatch):
+    """A compressed bomb must be refused without a whole-member read or a large test allocation."""
+    pytest.importorskip("defusedxml")
+    monkeypatch.setattr(read_extract, "MAX_DOCUMENT_BYTES", 64)
+    for declared_size in (65, 1):  # oversized declaration, then a declaration that lies about the stream
+        archive = _FakeZipFile(declared_size)
+        with pytest.raises(ExtractionError, match="expanded|budget|too large"):
+            read_extract._zip_xml(archive, "word/document.xml")
+        assert archive.unbounded_reads == 0
+        assert all(0 <= size <= 65 for size in archive.stream.read_sizes)
+
+    optional_archive = _FakeZipFile(65)
+    optional = read_extract._zip_xml(optional_archive, "xl/sharedStrings.xml", optional=True)
+    assert optional.tag == "missing"  # optional-part failures keep their established fallback
+    assert optional_archive.unbounded_reads == 0
+
+
+@pytest.mark.parametrize("budget_kind", ["expanded_bytes", "member_count"])
+def test_xlsx_expanded_budget_is_cumulative_across_selected_parts(tmp_path, monkeypatch, budget_kind):
+    """Small individual worksheets cannot avoid the workbook-wide decompression allowance."""
+    pytest.importorskip("defusedxml")
+    workbook = (
+        f'<workbook xmlns="{_NS_S}" xmlns:r="{_R_NS}"><sheets>'
+        '<sheet name="One" r:id="rId1"/><sheet name="Two" r:id="rId2"/>'
+        "</sheets></workbook>"
+    )
+    rels = (
+        f'<Relationships xmlns="{_RELS_NS}">'
+        '<Relationship Id="rId1" Target="worksheets/sheet1.xml"/>'
+        '<Relationship Id="rId2" Target="worksheets/sheet2.xml"/>'
+        "</Relationships>"
+    )
+    sheets = {
+        f"xl/worksheets/sheet{number}.xml": (
+            f'<worksheet xmlns="{_NS_S}"><sheetData><row><c><v>{number}</v></c></row></sheetData></worksheet>'
+        )
+        for number in (1, 2)
+    }
+    path = tmp_path / "aggregate.xlsx"
+    _write_xlsx(path, workbook, rels, sheets)  # no sharedStrings: optional absence keeps its old meaning
+    encoded_sizes = [len(value.encode()) for value in (workbook, rels, *sheets.values())]
+    if budget_kind == "expanded_bytes":
+        monkeypatch.setattr(read_extract, "MAX_DOCUMENT_BYTES", sum(encoded_sizes) - 1)
+        assert max(encoded_sizes) < sum(encoded_sizes) - 1
+    else:
+        # sharedStrings is absent and does not consume a read; rels + workbook + two sheets do.
+        monkeypatch.setattr(read_extract, "_MAX_OOXML_PARTS", 3, raising=False)
+    with pytest.raises(ExtractionError, match="expanded|budget|too many|too large"):
+        extract_document_text(str(path))
+
+
 def _write_docx(path: Path, xml: str) -> None:
     with zipfile.ZipFile(path, "w") as z:
         z.writestr("word/document.xml", xml)
