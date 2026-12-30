@@ -5,6 +5,8 @@ Read each area's auto-loaded `AGENTS.md` before editing. `scripts/check`: 12k ch
 
 **Never give up on the right solution.**
 
+Every piece of work that succeeds and can be repeated leaves one file in `docs/skills/`, and that folder is where to look for how something is done.
+
 ## Design and review rules
 
 One core serves CLI, TUI, Desktop, the Webapp (Desktop in a browser), ACP and messaging. One
