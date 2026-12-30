@@ -83,7 +83,10 @@ export function PortalComposerHost(props: PortalComposerHostProps) {
         onStart: props.onStartConversation,
         onStopTurn: props.conversation.stopTurn,
         onToggleMute: props.conversation.toggleMute,
-        status: props.voiceStatus,
+        // The dictation status drives this block: a recorder that is running is
+        // the same state the spoken conversation calls `listening`, and the two
+        // other values (`idle`, `transcribing`) are shared names.
+        status: props.voiceStatus === 'recording' ? 'listening' : props.voiceStatus,
         wordsStore: props.conversation.wordsStore
       }}
       dictation={{
