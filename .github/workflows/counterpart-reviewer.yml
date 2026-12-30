@@ -51,6 +51,6 @@ jobs:
             echo "$REVIEWER is already a requested reviewer."
             exit 0
           fi
-          gh api --method POST "repos/$REPO/pulls/$PR/requested_reviewers" \
+          gh api --silent --method POST "repos/$REPO/pulls/$PR/requested_reviewers" \
             -f "reviewers[]=$REVIEWER"
           echo "Requested a review from $REVIEWER."
