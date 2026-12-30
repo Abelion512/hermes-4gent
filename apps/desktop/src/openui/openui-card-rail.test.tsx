@@ -71,7 +71,7 @@ function Harness() {
 }
 
 function railButtons(): HTMLElement[] {
-  return [...document.querySelectorAll<HTMLElement>('[data-slot^="openui-card-rail"]')]
+  return screen.queryAllByLabelText(/^Scroll cards/)
 }
 
 describe('CardRowRails', () => {
