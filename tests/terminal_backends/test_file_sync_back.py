@@ -48,7 +48,7 @@ def _make_tar(files: dict[str, bytes], dest: Path):
 
 def _make_download_fn(files: dict[str, bytes]):
     """Return a bulk_download_fn that writes a tar of the given files."""
-    def download(dest: Path, max_bytes: int):
+    def download(dest: Path, max_bytes: int | None = None):
         _make_tar(files, dest)
     return download
 
@@ -99,6 +99,7 @@ def _make_manager(
     tmp_path: Path,
     file_mapping: list[SyncEntry] | None = None,
     bulk_download_fn=None,
+    budget_download_fn=None,
     seed_pushed_state: bool = True,
 ) -> FileSyncManager:
     """Create a FileSyncManager wired for testing.
@@ -115,6 +116,7 @@ def _make_manager(
         upload_fn=MagicMock(),
         delete_fn=MagicMock(),
         bulk_download_fn=bulk_download_fn,
+        budget_download_fn=budget_download_fn,
     )
     if seed_pushed_state:
         # Seed _pushed_hashes so sync_back's "nothing previously pushed"
@@ -166,7 +168,7 @@ class TestStaleSyncBackTempCleanup:
 
         seen = {}
 
-        def download(dest: Path, max_bytes: int):
+        def download(dest: Path, max_bytes: int | None = None):
             seen["tar"] = dest
             _make_tar({"root/.hermes/x.txt": b"hi"}, dest)
 
@@ -414,7 +416,7 @@ class TestSyncBackNewRemoteFile:
         assert SyncEntry(note, "/root/.hermes/external_skills/0/Node_Modules/note.txt", "Node_Modules/note.txt") in mapping
         files = {"root/.hermes/external_skills/0/Node_Modules/note.txt": b"remote"}
 
-        def download(dest: Path, max_bytes: int):
+        def download(dest: Path, max_bytes: int | None = None):
             configure(second, first)
             _make_tar(files, dest)
 
@@ -505,7 +507,7 @@ class TestSyncBackRetries:
             # Third attempt succeeds -- write a valid (empty) tar
             _make_tar({}, dest)
 
-        mgr = _make_manager(tmp_path, bulk_download_fn=flaky_download)
+        mgr = _make_manager(tmp_path, budget_download_fn=flaky_download)
         mgr.sync_back(hermes_home=tmp_path / ".hermes")
 
         assert call_count == 3
@@ -588,6 +590,18 @@ class TestSyncBackSIGINT:
 class TestSyncBackSizeCap:
     """Transfer and declared-content caps run before allocation or extraction."""
 
+    def test_legacy_callback_keeps_one_argument_contract(self, tmp_path):
+        calls = []
+
+        def download(dest):
+            calls.append(dest)
+            _make_tar({}, dest)
+
+        mgr = _make_manager(tmp_path, bulk_download_fn=download)
+        mgr.sync_back(hermes_home=tmp_path / ".hermes")
+
+        assert len(calls) == 1
+
     def test_bulk_downloader_receives_cap_and_over_cap_is_not_retried(self, tmp_path, monkeypatch):
         calls = []
 
@@ -597,7 +611,14 @@ class TestSyncBackSizeCap:
 
         monkeypatch.setattr("hermes_cli.config.load_config", lambda: {"terminal": {"sync_back_max_bytes": 4}})
         monkeypatch.setattr("terminal_backends.file_sync._sleep", lambda _s: None)
-        mgr = _make_manager(tmp_path, bulk_download_fn=download)
+        def legacy_download(_dest):
+            raise AssertionError("the budget-aware path must not call the legacy transport")
+
+        mgr = _make_manager(
+            tmp_path,
+            bulk_download_fn=legacy_download,
+            budget_download_fn=download,
+        )
 
         mgr.sync_back(hermes_home=tmp_path / ".hermes")
 
@@ -621,7 +642,7 @@ class TestSyncBackSizeCap:
         mgr = _make_manager(
             tmp_path,
             file_mapping=[SyncEntry(host, "/root/.hermes/skill.md")],
-            bulk_download_fn=lambda dest, max_bytes: dest.write_bytes(b""),
+            bulk_download_fn=lambda dest, max_bytes=None: dest.write_bytes(b""),
         )
 
         mgr.sync_back(hermes_home=tmp_path / ".hermes")
@@ -633,7 +654,7 @@ class TestSyncBackSizeCap:
         monkeypatch.setattr("terminal_backends.file_sync.tarfile.open", lambda *_a, **_k: tar)
         monkeypatch.setattr("terminal_backends.file_sync._SYNC_BACK_MAX_MEMBERS", 2, raising=False)
         monkeypatch.setattr("terminal_backends.file_sync._sleep", lambda _s: None)
-        mgr = _make_manager(tmp_path, bulk_download_fn=lambda dest, max_bytes: dest.write_bytes(b""))
+        mgr = _make_manager(tmp_path, bulk_download_fn=lambda dest, max_bytes=None: dest.write_bytes(b""))
 
         mgr.sync_back(hermes_home=tmp_path / ".hermes")
 
@@ -672,7 +693,7 @@ class TestSyncBackWindowsHost:
         """Contract on every host: the download callback receives a path nothing else holds open."""
         seen = {}
 
-        def download(dest: Path, max_bytes: int) -> None:
+        def download(dest: Path, max_bytes: int | None = None) -> None:
             buf = io.BytesIO()
             with tarfile.open(fileobj=buf, mode="w") as tar:
                 info = tarfile.TarInfo(name="root/.hermes/skill.py")
@@ -725,7 +746,7 @@ class TestSyncBackLinkMembers:
 
     @staticmethod
     def _link_tar(kind: bytes, linkname: str):
-        def download(dest: Path, max_bytes: int):
+        def download(dest: Path, max_bytes: int | None = None):
             with tarfile.open(dest, "w") as tar:
                 link = tarfile.TarInfo("root/.hermes/skills/a.md")
                 link.type, link.linkname = kind, linkname
@@ -782,7 +803,7 @@ class TestSyncBackLinkMembers:
     @staticmethod
     def _tar_of(*members: tuple[str, bytes, bytes | str]):
         """GNU-format tar of (name, type, content-or-linkname) members, in order."""
-        def download(dest: Path, max_bytes: int):
+        def download(dest: Path, max_bytes: int | None = None):
             with tarfile.open(dest, "w", format=tarfile.GNU_FORMAT) as tar:
                 for name, kind, value in members:
                     info = tarfile.TarInfo(name)

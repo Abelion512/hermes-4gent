@@ -57,7 +57,7 @@ def _write_empty_tar(dest) -> None:
 def test_collecting_an_ssh_env_on_the_event_loop_does_not_run_its_sync_back_there(make_ssh_env):
     release, finished, ran_on = threading.Event(), threading.Event(), []
 
-    def slow_download(dest, max_bytes):  # the SSH tar download of the remote .hermes
+    def slow_download(dest):  # the SSH tar download of the remote .hermes
         ran_on.append(threading.current_thread())
         release.wait(5)
         _write_empty_tar(dest)
@@ -82,11 +82,11 @@ def test_collecting_an_ssh_env_on_the_event_loop_does_not_run_its_sync_back_ther
 def test_gc_inside_a_sync_back_does_not_deadlock_on_the_profile_sync_lock(make_ssh_env):
     collected_synced = threading.Event()
 
-    def collected_download(dest, max_bytes):
+    def collected_download(dest):
         _write_empty_tar(dest)
         collected_synced.set()
 
-    def reaper_download(dest, max_bytes):  # runs under the .sync.lock flock
+    def reaper_download(dest):  # runs under the .sync.lock flock
         other = make_ssh_env(collected_download)
         del other
         gc.collect()  # tarfile/copy allocations inside sync-back trigger this pass
@@ -153,7 +153,7 @@ def test_collecting_an_env_while_the_profile_env_cache_is_locked_does_not_deadlo
 
     synced = threading.Event()
 
-    def download(dest, max_bytes):
+    def download(dest):
         _write_empty_tar(dest)
         synced.set()
 

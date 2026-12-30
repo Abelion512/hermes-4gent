@@ -759,7 +759,7 @@ class TestSkillDeclaredAgentState:
         def upload(host, dest):
             sandbox[dest] = Path(host).read_bytes()
 
-        def download(dest, max_bytes):
+        def download(dest):
             with tarfile.open(dest, "w") as tar:
                 for path, data in sandbox.items():
                     info = tarfile.TarInfo(path.lstrip("/"))

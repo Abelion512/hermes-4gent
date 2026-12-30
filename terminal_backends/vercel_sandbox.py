@@ -314,7 +314,8 @@ class VercelSandboxEnvironment(BaseEnvironment):
             get_files_fn=lambda: iter_sync_files(container_base),
             upload_fn=lambda host_path, remote_path: self._vercel_bulk_upload([(host_path, remote_path)]),
             delete_fn=self._vercel_delete,
-            bulk_upload_fn=self._vercel_bulk_upload, bulk_download_fn=self._vercel_bulk_download)
+            bulk_upload_fn=self._vercel_bulk_upload,
+            bulk_download_fn=self._vercel_bulk_download, budget_download_fn=self._vercel_bulk_download)
         self.cwd = {"~": self._remote_home, "": self._workspace_root,
                     DEFAULT_VERCEL_CWD: self._workspace_root}.get(requested_cwd, requested_cwd)
 

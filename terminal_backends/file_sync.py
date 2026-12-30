@@ -6,7 +6,6 @@ Docker uses bind mounts (live host FS view) and doesn't need this.
 """
 
 import hashlib
-import inspect
 import logging
 import os
 import posixpath
@@ -59,7 +58,8 @@ _RACY_SYNC_KEY = (-1, -1, -1, -1)
 # Transport callbacks provided by each backend
 UploadFn = Callable[[str, str], None]  # (host_path, remote_path) -> raises on failure
 BulkUploadFn = Callable[[list[tuple[str, str]]], None]  # [(host_path, remote_path), ...] -> raises on failure
-BulkDownloadFn = Callable[..., None]  # (dest[, max_bytes]); legacy one-argument callbacks remain valid
+BulkDownloadFn = Callable[..., None]  # legacy (dest) callback; never probed for another signature
+BudgetDownloadFn = Callable[[Path, int], None]  # explicitly budget-aware (dest, max_bytes)
 DeleteFn = Callable[[list[str]], None]  # (remote_paths) -> raises on failure
 
 
@@ -289,11 +289,15 @@ class FileSyncManager:
         delete_fn: DeleteFn,
         sync_interval: float = _SYNC_INTERVAL_SECONDS,
         bulk_upload_fn: BulkUploadFn | None = None,
-        bulk_download_fn: BulkDownloadFn | None = None):
+        bulk_download_fn: BulkDownloadFn | None = None,
+        budget_download_fn: BudgetDownloadFn | None = None):
         self._get_files_fn = get_files_fn
         self._upload_fn = upload_fn
         self._bulk_upload_fn = bulk_upload_fn
         self._bulk_download_fn = bulk_download_fn
+        # Separate capability rather than guessing a callable's signature or retrying a
+        # callable after an internal TypeError. The original bulk_download_fn path stays (dest).
+        self._budget_download_fn = budget_download_fn
         self._delete_fn = delete_fn
         # The owning profile's home, recorded now because sync_back usually runs from the
         # inactive-env reaper thread, which has no profile scope: unbound, get_hermes_home()
@@ -438,7 +442,7 @@ class FileSyncManager:
 
     def _sync_back_transaction(self, hermes_home: Path | None = None) -> None:
         """Execute sync-back (with retries) against a stable snapshot of manager state."""
-        if self._bulk_download_fn is None:
+        if self._bulk_download_fn is None and self._budget_download_fn is None:
             return
 
         # Nothing was ever committed (initial push failed or never ran): skip
@@ -508,22 +512,10 @@ class FileSyncManager:
                 pass
             lock_fd.close()
 
-    @staticmethod
-    def _download_archive(download_fn: BulkDownloadFn, dest: Path, max_bytes: int) -> None:
-        """Give *max_bytes* to budget-aware callbacks without breaking older one-argument hooks."""
-        try:
-            # Binding alone does not invoke the transport, so a TypeError inside the callback
-            # is never mistaken for an unsupported legacy signature.
-            inspect.signature(download_fn).bind(dest, max_bytes=max_bytes)
-        except TypeError:
-            download_fn(dest)
-        else:
-            download_fn(dest, max_bytes=max_bytes)
-
     def _sync_back_impl(self) -> None:
         """Download, diff, and apply remote changes to host within fixed transfer/extraction budgets."""
-        if self._bulk_download_fn is None:
-            raise RuntimeError("_sync_back_impl called without bulk_download_fn")
+        if self._bulk_download_fn is None and self._budget_download_fn is None:
+            raise RuntimeError("_sync_back_impl called without a download function")
 
         max_bytes = _sync_back_max_bytes()
         # Cache file mapping once to avoid O(n*m) from repeated iteration
@@ -545,7 +537,15 @@ class FileSyncManager:
         os.close(fd)
         try:
             try:
-                self._download_archive(self._bulk_download_fn, Path(tar_path), max_bytes)
+                if self._budget_download_fn is not None:
+                    self._budget_download_fn(Path(tar_path), max_bytes)
+                else:
+                    # The pre-existing callback contract is one argument; it is never
+                    # invoked with a cap it did not declare through budget_download_fn.
+                    legacy_download = self._bulk_download_fn
+                    if legacy_download is None:
+                        raise RuntimeError("_sync_back_impl has no legacy download function")
+                    legacy_download(Path(tar_path))
 
                 # Transport caps are early; this also covers path-only SDK downloaders.
                 try:
