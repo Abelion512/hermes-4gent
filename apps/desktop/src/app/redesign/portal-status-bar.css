@@ -218,6 +218,7 @@
   color: var(--ui-text-primary);
 }
 
+/* The bar's own type size: the meta token is 0.75rem, the 12px the reference build shows. */
 :root[data-shell='portal'] [data-slot='portal-status-bar'] {
-  font-size: 12px;
+  font-size: var(--portal-type-meta-size);
 }
