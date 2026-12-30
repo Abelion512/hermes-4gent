@@ -1,0 +1,56 @@
+name: Counterpart reviewer
+
+# The two owner accounts review each other's pull requests. When one of them
+# opens a pull request or takes it out of draft, this asks the other for a
+# review, so the request never waits on someone remembering it. Any other
+# author is left alone: bots, dependabot and contributors are not the pair this
+# covers.
+#
+# Forks are skipped. A pull_request run from a fork gets a read-only token, and
+# its head is code this repository does not control.
+#
+# A counterpart who is already a requested reviewer is not asked twice, so the
+# ready_for_review event after a review was already requested changes nothing.
+
+on:
+  pull_request:
+    types: [opened, ready_for_review]
+
+permissions:
+  pull-requests: write
+
+concurrency:
+  group: counterpart-reviewer-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  request:
+    name: Request a review from the counterpart owner
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event.pull_request.user.login == 'Abelion512' ||
+       github.event.pull_request.user.login == 'belbelion')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Request the counterpart as reviewer
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          set -uo pipefail
+          case "$AUTHOR" in
+            Abelion512) REVIEWER=belbelion ;;
+            belbelion) REVIEWER=Abelion512 ;;
+            *) echo "Author $AUTHOR is neither owner account; nothing to request."; exit 0 ;;
+          esac
+          if gh api "repos/$REPO/pulls/$PR/requested_reviewers" --jq '.users[].login' |
+            grep -qx "$REVIEWER"; then
+            echo "$REVIEWER is already a requested reviewer."
+            exit 0
+          fi
+          gh api --method POST "repos/$REPO/pulls/$PR/requested_reviewers" \
+            -f "reviewers[]=$REVIEWER"
+          echo "Requested a review from $REVIEWER."
