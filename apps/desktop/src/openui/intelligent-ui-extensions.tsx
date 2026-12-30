@@ -30,7 +30,7 @@ import { ImageIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { z } from 'zod/v4'
 
-import { handleExternalAnchorClick } from '@/lib/external-open'
+import { handleExternalAnchorAuxClick, handleExternalAnchorClick } from '@/lib/external-open'
 
 import { MapMarker, MapView } from './intelligent-ui-map'
 
@@ -302,8 +302,10 @@ type ProductSourceProps = {
 function ProductSource({ title, source, image, radius: radiusProp }: ProductSourceProps) {
   const name = title || 'Product'
   const site = source ? siteOf(source) : null
-  const [imageFailed, setImageFailed] = useState(false)
-  const picture = image && !imageFailed ? image : null
+  const [failedImage, setFailedImage] = useState<string | null>(null)
+  // A failed load sticks to the URL that failed, not to the card: when a later turn hands the
+  // same card a new picture, that picture gets its own chance to load.
+  const picture = image && failedImage !== image ? image : null
   const note = source
     ? `${site ? `From ${site}` : 'From the source'}${picture ? '' : ' · photo not available'}`
     : 'No source yet'
@@ -315,7 +317,7 @@ function ProductSource({ title, source, image, radius: radiusProp }: ProductSour
           <img
             alt={name}
             loading="lazy"
-            onError={() => setImageFailed(true)}
+            onError={() => setFailedImage(picture)}
             referrerPolicy="no-referrer"
             src={picture}
           />
@@ -332,6 +334,7 @@ function ProductSource({ title, source, image, radius: radiusProp }: ProductSour
           className="iui-product-open"
           href={source}
           onClick={event => handleExternalAnchorClick(event, source)}
+          onAuxClick={event => handleExternalAnchorAuxClick(event, source)}
           rel="noreferrer"
           target="_blank"
         >

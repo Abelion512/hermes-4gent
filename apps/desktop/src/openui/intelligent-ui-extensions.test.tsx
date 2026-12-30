@@ -18,7 +18,14 @@
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { handleExternalAnchorAuxClick, handleExternalAnchorClick } from '@/lib/external-open'
+
 import { SearchImage } from './intelligent-ui-extensions'
+
+vi.mock('@/lib/external-open', () => ({
+  handleExternalAnchorAuxClick: vi.fn(),
+  handleExternalAnchorClick: vi.fn()
+}))
 
 const Photo = SearchImage.component
 
@@ -105,6 +112,37 @@ describe('SearchImage', () => {
 
     expect(container.querySelector('.iui-product-shot img')).toBeNull()
     expect(getByText('From tokopedia.com · photo not available')).not.toBeNull()
+  })
+
+
+  it('sends a middle-click through the external opener too', () => {
+    const { getByText } = draw({
+      image: IMAGE,
+      kind: 'product',
+      query: 'iPhone 16 128GB Black',
+      source: SOURCE
+    })
+
+    fireEvent(getByText('Open source'), new MouseEvent('auxclick', { bubbles: true, button: 1 }))
+
+    expect(handleExternalAnchorAuxClick).toHaveBeenCalledTimes(1)
+    expect((handleExternalAnchorAuxClick as unknown as ReturnType<typeof vi.fn>).mock.calls[0][1]).toBe(SOURCE)
+
+    fireEvent.click(getByText('Open source'))
+    expect(handleExternalAnchorClick).toHaveBeenCalledTimes(1)
+  })
+
+  it('gives a new picture its own chance after the first one failed', () => {
+    const NEXT = 'https://cdn.example/iphone-16-black.jpg'
+    const props = { image: IMAGE, kind: 'product', query: 'iPhone 16 128GB Black', source: SOURCE }
+    const { container, rerender } = draw(props)
+
+    fireEvent.error(container.querySelector('.iui-product-shot img') as Element)
+    expect(container.querySelector('.iui-product-shot img')).toBeNull()
+
+    rerender(<Photo props={{ ...props, image: NEXT } as never} renderNode={() => null} />)
+
+    expect(container.querySelector('.iui-product-shot img')?.getAttribute('src')).toBe(NEXT)
   })
 
   it('still finds a photo for a place, from the encyclopedia it always used', async () => {
