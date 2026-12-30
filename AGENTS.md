@@ -5,7 +5,7 @@ Read each area's auto-loaded `AGENTS.md` before editing. `scripts/check`: 12k ch
 
 **Never give up on the right solution.**
 
-Every piece of work that succeeds and can be repeated leaves one file in `docs/skills/`, and that folder is where to look for how something is done.
+How something is done lives in `docs/skills/` (list: `docs/skills/README.md`); every piece of work that succeeds and can be repeated adds one skill there.
 
 ## Design and review rules
 
@@ -68,12 +68,6 @@ hardening is ordinary public work. Name the §2 boundary crossed, with a repro o
 skill → service-gated tool (`check_fn` answers reachability/opt-in, never per-session surface) →
 plugin (it can bundle an MCP server) → new core tool (fundamental, broadly useful, unreachable
 otherwise).
-
-## Changing anything that shows on screen
-
-Before any change to what a person sees, follow `docs/skills/ui-change/SKILL.md`.
-
-Where the status bar sits and how its chips line up: `docs/skills/statusbar/centering/SKILL.md`.
 
 ## Development Environment
 
