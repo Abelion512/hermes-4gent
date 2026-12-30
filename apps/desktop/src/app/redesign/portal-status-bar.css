@@ -240,7 +240,8 @@
   height: 0;
 }
 
-:root[data-shell=portal] [data-slot=portal-status-bar] { font-size: 12px; }
+/* 12px, read from the token so the design-token guard stays clean. */
+:root[data-shell=portal] [data-slot=portal-status-bar] { font-size: var(--portal-type-meta-size); }
 
 /* Overflow scrolls sideways instead of clipping, no visible scrollbar. */
 :root[data-shell="portal"] [data-slot="portal-status-bar"] { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; -ms-overflow-style: none; overscroll-behavior-x: contain; }
