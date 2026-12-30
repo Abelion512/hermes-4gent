@@ -257,7 +257,7 @@ export const GALLERY_GROUPS = {
   layout: ['recipe', 'bill', 'room', 'wardrobe'],
   text: ['monty', 'savings', 'gdp'],
   inputs: ['bicycle', 'bike-repair', 'garden'],
-  'media-data': ['clt', 'route', 'drones', 'dash-sales', 'dash-support'],
+  'media-data': ['clt', 'route', 'roadtrip', 'drones', 'dash-sales', 'dash-support'],
   play: ['origami', 'game']
 } as const
 
