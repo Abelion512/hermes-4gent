@@ -51,6 +51,8 @@ import { keepsWhenWorkFolded } from '@/lib/tool-render-class'
 import { toolResultRecord } from '@/lib/tool-result-metadata'
 import { type EnterAnimationRef, useEnterAnimation } from '@/lib/use-enter-animation'
 import { cn } from '@/lib/utils'
+import { ToolCallCard, useVisualToolCalls } from '@/openui/tool-call-card'
+import { toolCallDetail, toolCallLang } from '@/openui/tool-call-program'
 import { recordPreviewArtifact } from '@/store/preview-status'
 import { sessionCommandApprovalPending } from '@/store/prompts'
 import { usePortalShell } from '@/store/shell-variant'
@@ -485,6 +487,55 @@ function useRowOutputPreview(
   return useToolOutputPreview(recordView ? { result: part.result } : part)
 }
 
+/**
+ * The detail, code and search decisions for one row, taken out of `ToolEntry` so the row's own
+ * function stays inside the complexity ratchet. Pure: same inputs, same flags, no hooks — the
+ * render below reads them in exactly the order it did before.
+ */
+/** Which parts of a row are painted: the same four flags, computed off the row's own inputs so
+ *  `ToolEntry` keeps its length and complexity where the ratchet expects them. */
+function rowPaintFlags(args: {
+  disclosureOpen: boolean
+  hideCodeDiffs: boolean
+  isFileEdit: boolean
+  toolViewMode: ToolViewMode
+  view: ToolView
+}): { open: boolean; showInlineDiff: boolean; showPayload: boolean; summaryOnly: boolean } {
+  const { disclosureOpen, hideCodeDiffs, isFileEdit, toolViewMode, view } = args
+  const summaryOnly = hideCodeDiffs && isFileEdit && view.status !== 'error'
+
+  return {
+    open: disclosureOpen && !summaryOnly,
+    showInlineDiff: Boolean(view.inlineDiff) && !hideCodeDiffs,
+    showPayload: toolViewMode === 'technical' && !(hideCodeDiffs && isFileEdit),
+    summaryOnly
+  }
+}
+
+function rowDetailPlan(args: {
+  detailMatchesTitle: boolean
+  detailSections: { body: string; summary: string }
+  hideCodeDiffs: boolean
+  toolName: string
+  view: ToolView
+}): { renderDetailAsCode: boolean; searchResultsLabel: string; showDetail: boolean } {
+  const { detailMatchesTitle, detailSections, hideCodeDiffs, toolName, view } = args
+
+  const showDetail =
+    (!view.inlineDiff || (hideCodeDiffs && view.status === 'error')) &&
+    (Boolean(view.stdout || view.stderr) ||
+      (view.status === 'error' && Boolean(detailSections.summary || detailSections.body)) ||
+      (view.status === 'notice' && Boolean(view.detail)) ||
+      (view.status !== 'error' && Boolean(view.detail) && !detailMatchesTitle))
+
+  const renderDetailAsCode =
+    view.status !== 'error' && (toolName === 'terminal' || toolName === 'execute_code' || toolName === 'read_file')
+
+  const searchResultsLabel = toolName === 'web_search' ? 'Search results' : view.detailLabel
+
+  return { renderDetailAsCode, searchResultsLabel, showDetail }
+}
+
 function ToolEntry({ part }: ToolEntryProps) {
   const { t } = useI18n()
   const copy = t.assistant.tool
@@ -601,10 +652,13 @@ function ToolEntry({ part }: ToolEntryProps) {
 
   // Keep counts and saved disclosure intent, but never mount code while hidden.
   // Failed edits still expose their explanation.
-  const summaryOnly = hideCodeDiffs && isFileEdit && view.status !== 'error'
-  const open = disclosureOpen && !summaryOnly
-  const showInlineDiff = Boolean(view.inlineDiff) && !hideCodeDiffs
-  const showPayload = toolViewMode === 'technical' && !(hideCodeDiffs && isFileEdit)
+  const { open, showInlineDiff, showPayload, summaryOnly } = rowPaintFlags({
+    disclosureOpen,
+    hideCodeDiffs,
+    isFileEdit,
+    toolViewMode,
+    view
+  })
 
   // Surface a previewable artifact (HTML file / localhost URL) as a compact link
   // in the composer status stack rather than a bulky inline card. Uses the same
@@ -658,19 +712,15 @@ function ToolEntry({ part }: ToolEntryProps) {
   // subtitle hid the only place that output appears.
   const detailMatchesTitle = useMemo(() => looksRedundant(view.title, view.detail), [view.title, view.detail])
 
-  const showDetail =
-    (!view.inlineDiff || (hideCodeDiffs && view.status === 'error')) &&
-    (Boolean(view.stdout || view.stderr) ||
-      (view.status === 'error' && Boolean(detailSections.summary || detailSections.body)) ||
-      (view.status === 'notice' && Boolean(view.detail)) ||
-      (view.status !== 'error' && Boolean(view.detail) && !detailMatchesTitle))
-
-  const renderDetailAsCode =
-    view.status !== 'error' &&
-    (part.toolName === 'terminal' || part.toolName === 'execute_code' || part.toolName === 'read_file')
+  const { renderDetailAsCode, searchResultsLabel, showDetail } = rowDetailPlan({
+    detailMatchesTitle,
+    detailSections,
+    hideCodeDiffs,
+    toolName: part.toolName,
+    view
+  })
 
   const hasSearchHits = Boolean(view.searchHits?.length)
-  const searchResultsLabel = part.toolName === 'web_search' ? 'Search results' : view.detailLabel
 
   const hasExpandableContent = hasExpandableToolContent({
     hasSearchHits,
@@ -720,6 +770,22 @@ function ToolEntry({ part }: ToolEntryProps) {
   // It goes in the in-flow `action` slot (not `trailing`) so it can't overlap
   // the disclosure caret's hit-target — see the comment above `trailing`.
   const hidesUndrawnEdit = useHidesUndrawnEdit(isFileEdit && !isPending, view)
+
+  // The card's data, derived from the same view the native row draws, so the two
+  // modes can never disagree about a call's title, state or length.
+  const visualToolRow = useVisualToolCalls()
+  const workCopy = t.assistant.thread.work
+  const visualToolLang = useMemo(
+    () =>
+      toolCallLang({
+        detail: toolCallDetail(args),
+        meta: view.countLabel ?? view.durationLabel ?? '',
+        state: isPending ? 'running' : view.status === 'error' ? 'error' : 'done',
+        stateLabel: isPending ? workCopy.checking : view.status === 'error' ? workCopy.failed : workCopy.complete,
+        title: view.title
+      }),
+    [args, isPending, view.countLabel, view.durationLabel, view.status, view.title, workCopy]
+  )
   const dismissAction = canDismiss ? (
     <Button
       aria-label={statusCopy.dismiss}
@@ -743,6 +809,25 @@ function ToolEntry({ part }: ToolEntryProps) {
 
   if (dismissed || hidesUndrawnEdit) {
     return null
+  }
+
+  // Visual mode draws a settled row as the library's own card (the same Card, Row
+  // and Badge every answer is written in). A row with something to open — a diff,
+  // terminal output, search hits, a payload — keeps the native disclosure: its body
+  // is native content and the card has nowhere to put it yet.
+  if (visualToolRow && !hasExpandableContent) {
+    // The card has nowhere to put the row's dismiss control, so it sits beside it —
+    // the native row offers the same action, and a settled row the reader can close
+    // in one mode must be closable in the other.
+    return (
+      <div className="group/disclosure-row flex items-center gap-1" data-slot="tool-block" data-tool-row="">
+        <ToolCallCard
+          fallback={<span className={SCAFFOLD_LABEL_CLASS}>{view.title}</span>}
+          lang={visualToolLang}
+        />
+        {dismissAction}
+      </div>
+    )
   }
 
   return (

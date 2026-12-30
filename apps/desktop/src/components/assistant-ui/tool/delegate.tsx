@@ -8,6 +8,8 @@ import { SCAFFOLD_META_CLASS } from '@/components/chat/scaffold-row'
 import { useI18n } from '@/i18n'
 import { useStoresSelector } from '@/lib/use-session-slice'
 import { cn } from '@/lib/utils'
+import { ToolCallCard, useVisualToolCalls } from '@/openui/tool-call-card'
+import { delegateLang, type ToolCallState } from '@/openui/tool-call-program'
 import { $delegationOutcomesBySession, $settledSubagentsBySession, $subagentsBySession } from '@/store/subagents'
 
 import {
@@ -139,9 +141,55 @@ export const DelegateTool: FC<Pick<ToolPart, 'args' | 'result' | 'toolCallId'>> 
 }) {
   const rows = useDelegateRows(args, result, toolCallId)
   const tasks = useMemo(() => rows.map(taskOf), [rows])
+  const visual = useVisualToolCalls()
+  const { t } = useI18n()
+  const work = t.assistant.thread.work
+  const copy = t.assistant.tool
+
+  // Visual mode draws the fan-out as one library card: a row per child, its goal
+  // in the user's own words and its state as a badge. Native keeps the task list.
+  const lang = useMemo(() => {
+    const progress = delegateProgress(rows)
+    const stateOf = (status: WorkTaskRowModel['status']): ToolCallState =>
+      status === 'complete' ? 'done' : status === 'failed' ? 'error' : 'running'
+    const labelOf = (status: WorkTaskRowModel['status']): string =>
+      status === 'complete'
+        ? work.complete
+        : status === 'failed'
+          ? work.failed
+          : status === 'dispatched' || status === 'queued'
+            ? work.dispatched
+            : work.checking
+
+    // The card's one progress line says the same things the native line says:
+    // how many children still wait and how many were cancelled are part of the
+    // answer, and dropping them made a stalled or cancelled fan-out read as work
+    // in flight.
+    const progressLine = [
+      progress.running > 0 ? copy.delegateRunning(progress.running) : '',
+      progress.waiting > 0 ? copy.delegateWaiting(progress.waiting) : '',
+      progress.cancelled > 0 ? copy.delegateCancelled(progress.cancelled) : ''
+    ]
+      .filter(Boolean)
+      .join(' · ')
+
+    return delegateLang({
+      progress: progressLine,
+      rows: tasks.map(task => ({ goal: task.goal, state: stateOf(task.status), stateLabel: labelOf(task.status) })),
+      title: copy.delegateDone(progress.done, progress.total)
+    })
+  }, [copy, rows, tasks, work])
 
   if (tasks.length === 0) {
     return null
+  }
+
+  if (visual) {
+    return (
+      <div data-delegate-card="" data-slot="tool-block">
+        <ToolCallCard fallback={null} lang={lang} />
+      </div>
+    )
   }
 
   return (
