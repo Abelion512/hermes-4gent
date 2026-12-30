@@ -265,6 +265,28 @@ Generates ShareGPT-format trajectories from agent sessions for training data gen
 
 → [Trajectories & Training Format](./trajectory-format.md)
 
+### Desktop app
+
+Desktop is its own native chat surface. It is not the browser dashboard and it
+does not embed the TUI. The Webapp is this same renderer in a browser tab: there
+`src/lib/browser-desktop-bridge.ts` supplies `window.hermesDesktop`. A new native
+capability therefore needs a browser version or a `hostHas(...)` gate
+(`src/lib/host-capabilities.ts`). The redesigned (portal) shell is the default, so
+new UI must render there (`usePortalShell()`), not only in the classic shell.
+
+Three parties, each authoritative for one thing:
+
+- **Electron** owns the machine: process lifecycle, native filesystem/git/
+  windows, install/update, and a narrow, typed capability bridge.
+- **The renderer** owns the experience: navigation, presentation, and ephemeral
+  interaction state.
+- **The agent backend** owns the work: sessions, tools, model calls, streaming.
+
+Keep the seams clean. The renderer never reaches for Node or Electron directly;
+native power arrives through a deliberate capability, not a general escape hatch.
+Agent behavior lives behind the gateway, never reimplemented in React. When a
+change blurs a seam, that is the smell — fix the seam, don't widen it.
+
 ## Design Principles
 
 | Principle | What it means in practice |
