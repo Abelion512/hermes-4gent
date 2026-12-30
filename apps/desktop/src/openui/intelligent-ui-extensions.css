@@ -109,6 +109,21 @@
   white-space: nowrap;
 }
 
+/* A product card never guesses a photo: the placeholder says so, and links the
+   source the answer cites instead of drawing another variant's picture. */
+.iui-image-empty-note {
+  font-size: 10px;
+  line-height: 1.2;
+  opacity: 0.72;
+}
+
+.iui-image-empty-source {
+  color: inherit;
+  font-size: 11px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 /* The reference app's caption tracking: the package sets the 12px size and the
    muted colour, but leaves letter-spacing to the app. Measured against
    openui.com/demo/intelligent-ui: -0.16px there, `normal` here before this. */

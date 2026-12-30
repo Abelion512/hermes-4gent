@@ -14,6 +14,14 @@
  * (`/api/wiki`, `/api/image-search`). This app has no server, so the same lookups
  * run from the renderer against Wikipedia and Wikimedia directly, which allow
  * cross-origin reads. The cache is therefore per session instead of per server.
+ *
+ * Products are the exception, and the reason is measured rather than stylistic.
+ * An encyclopedia has one article per product family: asked for `iPhone 16 Plus`
+ * the Wikipedia REST API answers with the iPhone 16 article, and `iPhone 16 Pro Max`
+ * with the iPhone 16 Pro one, so the photo cannot show which variant it belongs to
+ * (checked 2026-12-30). A product therefore never searches: `kind: "product"` skips
+ * the lookup, and the card shows a "no verified photo" placeholder with the source
+ * link the model passed. A product photo only ever comes from a URL a tool returned.
  */
 import { type ActionEvent, defineAction, defineComponent, type Library, tagSchemaId } from '@openuidev/react-lang'
 import { ImageIcon } from 'lucide-react'
@@ -207,14 +215,21 @@ type PhotoProps = {
   aspectRatio?: number | null
   radius?: unknown
   fit?: string | null
+  kind?: string | null
+  source?: string | null
 }
 
 /** The best search result for query, moving on to the next when one fails to load. */
 function Photo(props: PhotoProps) {
   const alt = typeof props.query === 'string' ? props.query.trim() : ''
+  const product = props.kind === 'product'
+  const source = webUrl(props.source)
   const [failed, setFailed] = useState<string[]>([])
   const [loaded, setLoaded] = useState<string | null>(null)
-  const needSearch = alt.length > 2
+  // A product never searches: the encyclopedia answers with the family's article,
+  // so the photo it returns may be another variant. The card says what the photo
+  // would have shown and links the source instead of showing a guess.
+  const needSearch = !product && alt.length > 2
   const found = useImageSearch(needSearch ? alt : null)
   const current = found?.find(url => !failed.includes(url))
   const settled = !current && (!needSearch || found !== undefined)
@@ -252,6 +267,12 @@ function Photo(props: PhotoProps) {
         <span className="iui-image-empty">
           <ImageIcon aria-hidden strokeWidth={1.5} />
           <span className="iui-image-empty-label">{alt || 'Photo'}</span>
+          {product ? <span className="iui-image-empty-note">No verified photo</span> : null}
+          {source ? (
+            <a className="iui-image-empty-source" href={source} rel="noreferrer" target="_blank">
+              Source
+            </a>
+          ) : null}
         </span>
       ) : null}
     </div>
@@ -266,10 +287,12 @@ export const SearchImage = defineComponent({
     query: z.string(),
     aspectRatio: z.number().optional(),
     radius: radiusSchema.optional(),
-    fit
+    fit,
+    kind: z.enum(['photo', 'product']).optional(),
+    source: z.string().optional()
   }),
   description:
-    'A real photo the app finds for query; it needs no URL and no tool. Name the exact thing in 2 to 4 words: "Belém Tower Lisbon", "iPhone 17", "pastel de nata". Use one for every place, dish, product or thing with a look.',
+    'A real photo the app finds for query; it needs no URL and no tool. Name the exact thing in 2 to 4 words: "Belém Tower Lisbon", "pastel de nata", "Mount Rainier". Use one for every place, dish or thing with a look. Never for a product: pass kind: "product" with the source URL, and the app draws a "no verified photo" placeholder with that link instead of a photo that may be another variant.',
   component: ({ props }) => <Photo {...props} />
 })
 
