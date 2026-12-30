@@ -67,6 +67,14 @@ describe('the redesign’s settings in search', () => {
     }
   })
 
+  it('finds where links open by the words people search for', () => {
+    vi.stubGlobal('hermesDesktop', {})
+
+    for (const query of ['browser', 'links', 'external', 'default browser']) {
+      expect(matchedIds(query), query).toContain(SETTING_IDS.advanced.alwaysExternalLinks)
+    }
+  })
+
   it('uses the redesign words from the same copy modules the pages read', () => {
     const advanced = appearanceAdvancedCopy('en')
     const overview = appearanceOverviewCopy('en')

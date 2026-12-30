@@ -3679,6 +3679,7 @@ export const frOverrides = {
     importProfile: 'Importer un profil…',
     exportProfile: 'Exporter le profil…',
     imported: 'Profil importé',
+    importLeftOut: 'Non copié depuis le config.yaml partagé (à définir vous-même si besoin)',
     exported: 'Profil exporté',
     failedImport: "Échec de l'importation du profil",
     failedExport: "Échec de l'exportation du profil",
@@ -6094,6 +6095,7 @@ export const frOverrides = {
         },
         image_generate: {
           done: 'Image générée',
+          failed: "Impossible de générer l'image",
           pending: "Génération de l'image en cours",
           pendingAction: 'Génération en cours'
         },
