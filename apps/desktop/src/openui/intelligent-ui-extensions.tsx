@@ -28,6 +28,8 @@ import { ImageIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { z } from 'zod/v4'
 
+import { handleExternalAnchorClick } from '@/lib/external-open'
+
 import { MapMarker, MapView } from './intelligent-ui-map'
 
 /* ── style helpers, from src/lib/components/style.ts ───────────────────────── */
@@ -269,7 +271,13 @@ function Photo(props: PhotoProps) {
           <span className="iui-image-empty-label">{alt || 'Photo'}</span>
           {product ? <span className="iui-image-empty-note">No verified photo</span> : null}
           {source ? (
-            <a className="iui-image-empty-source" href={source} rel="noreferrer" target="_blank">
+            <a
+              className="iui-image-empty-source"
+              href={source}
+              onClick={event => handleExternalAnchorClick(event, source)}
+              rel="noreferrer"
+              target="_blank"
+            >
               Source
             </a>
           ) : null}
