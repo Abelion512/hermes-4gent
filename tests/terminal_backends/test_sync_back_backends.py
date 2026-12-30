@@ -1,6 +1,7 @@
 """Tests for backend-specific bulk download implementations and cleanup() wiring."""
 
 import asyncio
+import io
 import shlex
 import subprocess
 from pathlib import Path
@@ -126,38 +127,68 @@ def _make_mock_daytona_env():
 # SSH bulk download
 # =====================================================================
 
+_CAP = 1 << 20  # a cap the fixtures never reach
+
+
+def _fake_ssh_popen(remote_stdout: bytes = b"", returncode: int = 0, stderr: bytes = b""):
+    """``subprocess.Popen`` stand-in for the bulk-download ssh: *remote_stdout* is what the remote
+    side wrote (login-shell output first, then the begin line, then the archive)."""
+    calls = []
+
+    def popen(cmd, **kwargs):
+        calls.append(cmd)
+        kwargs["stderr"].write(stderr)
+        return SimpleNamespace(stdout=io.BytesIO(remote_stdout), wait=lambda timeout=None: returncode,
+                               kill=lambda: None)
+
+    return popen, calls
+
+
 class TestSSHBulkDownload:
     """Unit tests for _ssh_bulk_download."""
 
     def test_ssh_bulk_download_runs_tar_over_ssh(self, ssh_mock_env, tmp_path):
-        """subprocess.run command should include tar cf - over SSH."""
+        """The archive is tar cf - over SSH, and only what follows the begin line reaches the file:
+        a login shell that prints while starting (config.fish, .tcshrc) must not corrupt it."""
+        from terminal_backends.remote_common import EXEC_OUT_BEGIN
         dest = tmp_path / "backup.tar"
+        archive = b"\x00tar-bytes\nwith " + EXEC_OUT_BEGIN.encode() + b" inside\n\xff"
+        popen, calls = _fake_ssh_popen(b"fish says hi\n" + EXEC_OUT_BEGIN.encode() + b"\n" + archive)
 
-        with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as mock_run:
-            # open() will be called to write stdout; mock it to avoid actual file I/O
-            ssh_mock_env._ssh_bulk_download(dest, max_bytes=64)
+        with patch.object(subprocess, "Popen", popen):
+            ssh_mock_env._ssh_bulk_download(dest, _CAP)
 
-        mock_run.assert_called_once()
-        cmd = mock_run.call_args[0][0]
-        cmd_str = " ".join(cmd)
+        assert dest.read_bytes() == archive
+        assert len(calls) == 1
+        cmd_str = " ".join(calls[0])
         assert "tar cf -" in cmd_str
         assert "-C /" in cmd_str
         assert "home/testuser/.hermes" in cmd_str
         assert "ssh" in cmd_str
         assert "testuser@example.com" in cmd_str
 
+    def test_ssh_bulk_download_refuses_a_tree_over_the_cap(self, ssh_mock_env, tmp_path):
+        """The stream stops at the budget, and a tree that fills it raises instead of landing whole."""
+        from terminal_backends.file_sync import SyncBackLimitExceeded
+        dest = tmp_path / "backup.tar"
+        popen, calls = _fake_ssh_popen(b"x" * 4096)
+
+        with patch.object(subprocess, "Popen", popen):
+            with pytest.raises(SyncBackLimitExceeded):
+                ssh_mock_env._ssh_bulk_download(dest, 1024)
+
+        assert "head -c 1025" in " ".join(calls[0])
+
     def test_ssh_bulk_download_tolerates_only_socket_ignored_exit_2(self, ssh_mock_env, tmp_path):
         """Live sockets are excluded up front, and an rc=2 whose stderr is solely
         'socket ignored' lines (a socket not named *.sock) does not fail the transfer."""
         dest = tmp_path / "backup.tar"
-        stderr = b"tar: home/testuser/.hermes/gateway.sock: socket ignored\n"
-        completed = subprocess.CompletedProcess([], 2, stderr=stderr)
+        popen, calls = _fake_ssh_popen(returncode=2, stderr=b"tar: home/testuser/.hermes/gateway.sock: socket ignored\n")
 
-        with patch.object(subprocess, "run", return_value=completed) as mock_run:
-            ssh_mock_env._ssh_bulk_download(dest, max_bytes=64)  # must not raise
+        with patch.object(subprocess, "Popen", popen):
+            ssh_mock_env._ssh_bulk_download(dest, _CAP)  # must not raise
 
-        cmd_string = " ".join(mock_run.call_args[0][0])
-        assert "--exclude=" in cmd_string and "*.sock" in cmd_string
+        assert "--exclude=" in " ".join(calls[0]) and "*.sock" in " ".join(calls[0])  # quoted for the login shell
 
     def test_ssh_bulk_download_still_fails_on_every_other_status(self, ssh_mock_env, tmp_path):
         """rc=1; rc=2 with a real error beside the socket line, with no diagnostic at all, or
@@ -165,16 +196,17 @@ class TestSSHBulkDownload:
         from terminal_backends.environment import EnvironmentConnectionError
         dest = tmp_path / "backup.tar"
         failures = (
-            subprocess.CompletedProcess([], 1, stderr=b"tar: home/testuser/.hermes/state.db: file changed as we read it"),
-            subprocess.CompletedProcess([], 2, stderr=(b"tar: home/testuser/.hermes/gateway.sock: socket ignored\n"
-                                                      b"tar: home/testuser/.hermes/state.db: Cannot open: Permission denied\n")),
-            subprocess.CompletedProcess([], 2, stderr=b"\n"),
-            subprocess.CompletedProcess([], 2, stderr=b"tar: socket ignored dir/state.db: Cannot open: Permission denied\n"),
+            (1, b"tar: home/testuser/.hermes/state.db: file changed as we read it"),
+            (2, (b"tar: home/testuser/.hermes/gateway.sock: socket ignored\n"
+                 b"tar: home/testuser/.hermes/state.db: Cannot open: Permission denied\n")),
+            (2, b"\n"),
+            (2, b"tar: socket ignored dir/state.db: Cannot open: Permission denied\n"),
         )
-        for completed in failures:
-            with patch.object(subprocess, "run", return_value=completed):
+        for returncode, stderr in failures:
+            popen, _ = _fake_ssh_popen(returncode=returncode, stderr=stderr)
+            with patch.object(subprocess, "Popen", popen):
                 with pytest.raises(EnvironmentConnectionError):
-                    ssh_mock_env._ssh_bulk_download(dest, max_bytes=64)
+                    ssh_mock_env._ssh_bulk_download(dest, _CAP)
 
 class TestSSHCleanup:
     """Verify SSH cleanup() calls sync_back() before closing ControlMaster."""
