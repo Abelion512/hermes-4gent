@@ -5,7 +5,7 @@ Read each area's auto-loaded `AGENTS.md` before editing. `scripts/check`: 12k ch
 
 **Never give up on the right solution.**
 
-How something is done: `docs/skills/`.
+How it's done: `docs/skills/`. Fork sync: `docs/skills/fork-sync/`.
 
 ## Design and review rules
 
