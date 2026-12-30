@@ -29,7 +29,7 @@ const FADE =
 // by its width so the reader's click reaches the button.
 const TIMELINE_GUTTER = 'right-12'
 
-type Rail = { el: HTMLElement; height: number; left: boolean; right: boolean; top: number }
+type Rail = { buttonTop: number; el: HTMLElement; height: number; left: boolean; right: boolean; top: number }
 
 /** The rows inside `container` that can still scroll, and the edge each one can reach. */
 function readRails(container: HTMLElement): Rail[] {
@@ -43,7 +43,11 @@ function readRails(container: HTMLElement): Rail[] {
     if (left || right) {
       const rect = el.getBoundingClientRect()
 
-      rails.push({ el, height: rect.height, left, right, top: rect.top - base.top + rect.height / 2 })
+      const top = rect.top - base.top
+
+      // The button sits a third of the way down, over the card's picture rather than
+      // over its words: centred, it covered a badge on the card beside it.
+      rails.push({ buttonTop: top + Math.round(rect.height * 0.3), el, height: rect.height, left, right, top: top + rect.height / 2 })
     }
   }
 
@@ -139,7 +143,7 @@ export function CardRowRails({ containerRef }: { containerRef: RefObject<HTMLDiv
               className={`${BUTTON} left-0`}
               data-slot="openui-card-rail-left"
               onClick={() => scroll(rail.el, -1)}
-              style={{ top: rail.top }}
+              style={{ top: rail.buttonTop }}
               type="button"
             >
               <Codicon aria-hidden name="chevron-left" size="0.75rem" />
@@ -159,7 +163,7 @@ export function CardRowRails({ containerRef }: { containerRef: RefObject<HTMLDiv
               className={`${BUTTON} ${gutter ? TIMELINE_GUTTER : 'right-0'}`}
               data-slot="openui-card-rail-right"
               onClick={() => scroll(rail.el, 1)}
-              style={{ top: rail.top }}
+              style={{ top: rail.buttonTop }}
               type="button"
             >
               <Codicon aria-hidden name="chevron-right" size="0.75rem" />
