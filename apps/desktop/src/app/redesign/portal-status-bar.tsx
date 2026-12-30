@@ -403,17 +403,18 @@ export function PortalStatusBarItems(props: { contributed: ReadonlySet<string>; 
   // A wheel over the strip scrolls it sideways: the bar's items can outgrow a narrow window, and a
   // plain wheel is the only horizontal gesture a mouse has there. Registered non-passively, so a
   // wheel that actually moves the strip cannot also scroll the page behind it.
-  const stripRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
-    const strip = stripRef.current
+    const strip = bar.current
 
     if (!strip) {
       return
     }
 
     const onWheel = (event: WheelEvent) => {
-      if (strip.scrollWidth <= strip.clientWidth) {
+      const scroller = strip.closest('[data-slot=portal-status-bar]') ?? strip
+
+      if (scroller.scrollWidth <= scroller.clientWidth) {
         return
       }
 
@@ -423,11 +424,11 @@ export function PortalStatusBarItems(props: { contributed: ReadonlySet<string>; 
         return
       }
 
-      const before = strip.scrollLeft
+      const before = scroller.scrollLeft
 
-      strip.scrollLeft = before + delta
+      scroller.scrollLeft = before + delta
 
-      if (strip.scrollLeft !== before) {
+      if (scroller.scrollLeft !== before) {
         event.preventDefault()
       }
     }
