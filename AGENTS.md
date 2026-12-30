@@ -20,6 +20,28 @@ A change to the stock system prompt or `tools[]` fails `tests/ci/test_prompt_sur
 5. **Write down what you cannot prove.** Mark it unconfirmed and say what to ask. Do not fill the gap with a guess.
 6. **One decision, one ADR.** A choice that outlives its ticket gets a file in `docs/adr/`, with the alternatives that were rejected.
 
+## Feature phases: documents before code
+
+A feature moves through these phases in this order:
+
+1. **idea/grill**
+2. **research** (read-only, no code)
+3. **spec**
+4. **build**
+5. **TDD**
+6. **e2e live** (optional, state why when skipped)
+7. **evaluator** (a different agent than the builder)
+8. **iterate**
+9. **commit-pr**
+
+No phase may be skipped. Every PR states which phase it is in and what evidence accompanies it, and a PR that arrives without its documents goes back rather than in.
+
+Two session rules hold for every phase: each session ends in a clean state that can be merged, and it leaves a progress file saying what is done, what is in flight and what is not started.
+
+- Explore, plan, code, commit: <https://www.anthropic.com/research/claude-code-best-practices>
+- A clean state and a progress file per session: <https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents>
+- Generator and evaluator kept separate: <https://www.anthropic.com/engineering/harness-design-long-running-apps>
+
 ## Intelligent UI (OpenUI)
 
 Before you change anything under `apps/desktop/src/openui/`, the transcript renderer, the `::ui` / `::openui` / `::intelligentui` directives, or the "Chat mode" setting, read in this order:
