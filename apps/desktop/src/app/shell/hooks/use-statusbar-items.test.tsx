@@ -166,7 +166,11 @@ afterEach(() => {
 })
 
 describe('statusbar update channel vocabulary', () => {
-  it('names a stable release update without presenting its commit distance', () => {
+  // The client version chip was removed on 30 Dec 2026: the bar carries the backend
+  // version only, matching the build the person using the app approved. These tests
+  // used to read that chip's label and title; they now hold the removal in place, so a
+  // chip does not creep back in without someone deciding it should.
+  it('no longer puts a client version chip on the bar', () => {
     act(() => {
       $desktopVersion.set({
         appVersion: '0.21.6',
@@ -184,35 +188,30 @@ describe('statusbar update channel vocabulary', () => {
       })
     })
 
-    const version = renderStatusbarItems().statusbarItems.find(item => item.id === 'version-client')
+    const items = renderStatusbarItems().statusbarItems
 
-    expect(version?.label).toBe('v0.21.6 (update)')
-    expect(version?.title).toContain('v0.21.7 is available')
+    expect(items.find(item => item.id === 'version-client')).toBeUndefined()
   })
 
-  it('names a stable release older than the checkout as a rollback', () => {
+  it('keeps a .dirty suffix off the backend version label', () => {
     act(() => {
+      $connection.set({ mode: 'remote' } as never)
       $desktopVersion.set({
         appVersion: '0.21.7',
+        backendVersion: 'git.abc1234.dirty',
         electronVersion: '37',
         hermesRoot: '/h',
         nodeVersion: '22',
         platform: 'linux'
       })
-      $updateStatus.set({
-        behind: -1,
-        channel: 'stable',
-        rollback: true,
-        sourceVersion: '0.21.7',
-        supported: true,
-        updateAvailable: true
-      })
     })
 
-    const version = renderStatusbarItems().statusbarItems.find(item => item.id === 'version-client')
+    const backend = renderStatusbarItems().statusbarItems.find(
+      item => item.id === 'version-backend'
+    )
 
-    expect(version?.title).toContain(en.settings.about.channel.rollbackBody('v0.21.7'))
-    expect(version?.title).not.toContain(en.shell.statusbar.update)
+    // The item exists and carries the version; only the suffix is gone.
+    expect(backend?.label).toBe('backend vgit.abc1234')
   })
 })
 
