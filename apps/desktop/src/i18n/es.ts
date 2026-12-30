@@ -5107,6 +5107,11 @@ export const esOverrides = {
       unreadDescription: 'Este agente no está conectado ahora, así que aún no se puede leer su modo de aprobación.'
     },
     statusbar: {
+      systemVitals: {
+        ram: 'RAM',
+        temp: 'TEMP',
+        load: 'LOAD'
+      },
       unknown: 'desconocido',
       restart: 'reiniciar',
       update: 'actualizar',

@@ -4600,6 +4600,11 @@ export const en: Translations = {
     },
     statusbar: {
       unknown: 'unknown',
+      systemVitals: {
+        ram: 'RAM',
+        temp: 'TEMP',
+        load: 'LOAD'
+      },
       restart: 'restart',
       update: 'update',
       updateInProgress: 'Update in progress',

@@ -527,6 +527,11 @@ export const arChrome = {
       unreadDescription: 'هذا الوكيل غير متصل الآن، لذا لا يمكن قراءة وضع الموافقة الخاص به بعد.'
     },
     statusbar: {
+      systemVitals: {
+        ram: 'RAM',
+        temp: 'TEMP',
+        load: 'LOAD'
+      },
       unknown: 'غير معروف',
       moreProjects: 'مشاريع أخرى',
       restart: 'إعادة تشغيل',
