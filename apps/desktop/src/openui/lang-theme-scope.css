@@ -40,3 +40,19 @@
   .openui-intelligent-grid:has(> :nth-child(3):last-child)::-webkit-scrollbar {
   display: none;
 }
+
+/*
+ * The card is a surface, not a box.
+ *
+ * The library sets `--_openui-intelligent-card-background` on the card element
+ * itself (its own generated class), to a 4% tint of the surface colour. On the
+ * app's dark background that tint reads as a raised panel around every card, and
+ * the reference app draws none. The property has to be cleared on the element that
+ * declares it — clearing it on the theme wrapper above changes nothing, because the
+ * card's own class wins. Measured on the running app: the card goes from
+ * color(srgb 0.98 0.98 0.98 / 0.04) to rgba(0, 0, 0, 0), and its 14px corners stay.
+ */
+[class*='openui-intelligent-theme'] .openui-intelligent-card {
+  --_openui-intelligent-card-background: transparent;
+  --_openui-intelligent-card-border: transparent;
+}
