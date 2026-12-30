@@ -21,7 +21,9 @@ pytest.importorskip("mcp.client.auth.oauth2")
 
 
 @pytest.fixture(autouse=True)
-def _clean_mcp():
+def _clean_mcp(public_dns):
+    # Metadata URL-safety checks get deterministic public answers for fake hostnames; IP literals
+    # (including an attacker's loopback target) keep their real classification.
     with reset_mcp_state():
         yield
 
@@ -49,12 +51,19 @@ class _MovingAuthServer:
         self.discovery_down = False  # every well-known fetch fails at the network
         self.configured_client = True  # False: no oauth.client_id, the client registers dynamically
         self.discovery_fetches = 0  # well-known fetches attempted, failed ones included
+        self.discovery_requests: list[tuple[str, str | None, str | None]] = []
         self.token_posts: list[tuple[str, str, bool]] = []
         self.grants: list[str] = []  # grant_type of each /token POST, in order
         mock = SimpleNamespace(AsyncClient=lambda **kw: httpx2.AsyncClient(transport=self._transport(), **kw),
                                HTTPError=httpx2.HTTPError, Request=httpx2.Request,
                                TimeoutException=httpx2.TimeoutException)
         monkeypatch.setattr("tools.mcp.connection.sdk_httpx", lambda: mock)
+        # The cross-origin branch uses the canonical SSRF-safe factory. Replace only its network
+        # transport here; URL resolution itself stays real (the autouse public_dns fixture).
+        monkeypatch.setattr(
+            "utils.url_safety.create_ssrf_safe_async_client",
+            lambda **kw: httpx2.AsyncClient(transport=self._transport(), **kw),
+        )
 
     def _transport(self):
         return self.httpx2.MockTransport(self._handle)
@@ -62,7 +71,13 @@ class _MovingAuthServer:
     def _handle(self, request):
         response, url = self.httpx2.Response, urlsplit(str(request.url))
         origin = f"{url.scheme}://{url.netloc}"
-        if origin == "https://mcp.example.com" and url.path.startswith("/.well-known/oauth-protected-resource"):
+        if url.path.startswith("/.well-known/"):
+            self.discovery_requests.append((
+                str(request.url), request.headers.get("authorization"), request.headers.get("cookie")
+            ))
+        resource = urlsplit(self.MCP_URL)
+        resource_origin = f"{resource.scheme}://{resource.netloc}"
+        if origin == resource_origin and url.path.startswith("/.well-known/oauth-protected-resource"):
             if self.current is None:
                 return response(404)
             return response(200, json={"resource": self.MCP_URL, "authorization_servers": [self.current]})
@@ -193,6 +208,34 @@ class _FlakyDiscoveryServer(_MovingAuthServer):
         if url.path.startswith("/.well-known/") and f"{url.scheme}://{url.netloc}{tail}" in self.metadata_5xx:
             return self.httpx2.Response(503)
         return super()._handle(request)
+
+
+def test_prefetch_refuses_a_prm_selected_loopback_origin_before_sending(hermes_home, monkeypatch) -> None:
+    """A public resource's metadata cannot authorize a NEW loopback destination for this client."""
+    srv = _MovingAuthServer(hermes_home, monkeypatch)
+    srv.current = "http://127.0.0.1:8765"
+    provider = srv.provider()
+
+    asyncio.run(provider._prefetch_oauth_metadata())
+
+    assert srv.discovery_requests  # the operator-selected public resource's own PRM was consulted
+    assert not [url for url, _, _ in srv.discovery_requests if urlsplit(url).hostname == "127.0.0.1"]
+    assert provider.context.oauth_metadata is None
+    assert all(auth is None and cookie is None for _, auth, cookie in srv.discovery_requests)
+
+
+def test_prefetch_keeps_the_explicitly_configured_loopback_origin(hermes_home, monkeypatch) -> None:
+    """Opting into a local MCP resource still includes its same-origin PRM and authorization server."""
+    srv = _MovingAuthServer(hermes_home, monkeypatch)
+    srv.MCP_URL = "http://127.0.0.1:8765/mcp"
+    srv.current = "http://127.0.0.1:8765"
+    provider = srv.provider()
+
+    asyncio.run(provider._prefetch_oauth_metadata())
+
+    assert any(urlsplit(url).hostname == "127.0.0.1" for url, _, _ in srv.discovery_requests)
+    assert provider.context.oauth_metadata is not None
+    assert all(auth is None and cookie is None for _, auth, cookie in srv.discovery_requests)
 
 
 def test_configured_client_secret_is_never_sent_to_another_authorization_server(hermes_home, monkeypatch) -> None:

@@ -11,7 +11,11 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Any
 
-from agent.agent_runtime_helpers import strip_think_blocks
+from agent.agent_runtime_helpers import (
+    _ORPHAN_REASONING_TAG_PATTERN,
+    _REASONING_BLOCK_PATTERNS,
+    _UNTERMINATED_REASONING_BLOCK_PATTERN,
+)
 from agent.compaction._scaffolding import _message_text, is_user_role_scaffolding
 from session_rules import turns as _turns
 
@@ -33,11 +37,17 @@ class RowKind(StrEnum):
 
 _THINKING_PART_TYPES = frozenset({"thinking", "reasoning", "redacted_thinking"})
 
+# Reuse the streaming parser's reasoning patterns, not its tool-markup patterns: this helper
+# classifies content, not what should be hidden from a streamed response.
+_REASONING_STRIP_PATTERNS = (
+    *_REASONING_BLOCK_PATTERNS, _UNTERMINATED_REASONING_BLOCK_PATTERN, _ORPHAN_REASONING_TAG_PATTERN,
+)
+
 
 def _has_visible_text(content: Any) -> bool:
-    """Delegate visible-text extraction to ``session_rules.turns.flatten_message_text`` +
-    ``strip_think_blocks`` so string lists (``["hello"]``) count as visible while ``thinking`` /
-    ``reasoning`` parts and ``<think>...</think>``-only text do not."""
+    """Delegate visible-text extraction to ``session_rules.turns.flatten_message_text``, then
+    discard only reasoning markup. Tool-call markup remains content for classification instead
+    of being confused with the streaming filter's invisible tool text."""
     if not content:
         return False
     if isinstance(content, list):
@@ -50,7 +60,9 @@ def _has_visible_text(content: Any) -> bool:
     text = _turns.flatten_message_text(content)
     if not text or not text.strip():
         return False
-    return bool(strip_think_blocks(None, text).strip())
+    for pattern in _REASONING_STRIP_PATTERNS if "<" in text else ():
+        text = pattern.sub("", text)
+    return bool(text.strip())
 
 
 def is_real_user_message(message: Any) -> bool:
