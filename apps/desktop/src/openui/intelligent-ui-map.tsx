@@ -223,14 +223,24 @@ export const MapView = defineComponent({
         return
       }
       let alive = true
-      const created = new lib.Map({
-        container: node,
-        style: BASEMAP.style as never,
-        center: [0, 20],
-        zoom: 1,
-        attributionControl: false,
-        dragRotate: false
-      })
+      let created: InstanceType<typeof lib.Map>
+
+      try {
+        created = new lib.Map({
+          container: node,
+          style: BASEMAP.style as never,
+          center: [0, 20],
+          zoom: 1,
+          attributionControl: false,
+          dragRotate: false
+        })
+      } catch (error) {
+        // A constructor that throws leaves no map to draw on: say so on the card
+        // instead of rendering an empty box the reader cannot explain.
+        setFailure(error instanceof Error ? `${error.name}: ${error.message}` : String(error))
+
+        return
+      }
       created.addControl(new lib.AttributionControl({ compact: true }), 'bottom-left')
       // Zoom in and zoom out, the reference app's own pair, bottom right.
       created.addControl(new lib.NavigationControl({ showCompass: false }), 'bottom-right')
@@ -322,12 +332,13 @@ export const MapView = defineComponent({
             selection.setValue(place.label)
             setExpanded(false)
           })
-          const marker = new lib.Marker({ element: element.element, anchor: 'top', offset: [0, -17] })
-            .setLngLat([place.lng, place.lat])
-            .addTo(map)
+          const marker = new lib.Marker({ element: element.element, anchor: 'top', offset: [0, -17] }).addTo(map)
           entry = { marker, ...element }
           pins.current.set(place.key, entry)
         }
+        // Reused or new, the marker follows the place: a place whose coordinates
+        // change keeps its key, and before this the pin stayed where it first landed.
+        entry.marker.setLngLat([place.lng, place.lat])
         entry.pin.textContent = pinText(place)
         entry.pin.classList.toggle('is-numbered', !place.icon)
         entry.pin.classList.toggle('is-selected', selected === place.label)
