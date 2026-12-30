@@ -16,8 +16,11 @@ import { Codicon } from '@/components/ui/codicon'
 
 const ROW = '.openui-intelligent-grid'
 const EDGE = 1
+// The thread's timeline is a 3rem strip pinned over the transcript's right edge at
+// z-40, so a chevron drawn at the row's edge would paint underneath it and take no
+// click. The chevron is the more specific control at that spot, so it sits above.
 const BUTTON =
-  'absolute z-10 grid size-6 -translate-y-1/2 place-items-center rounded-md text-(--ui-text-secondary) hover:bg-(--ui-control-hover-background) hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--ui-accent)'
+  'absolute z-50 grid size-6 -translate-y-1/2 place-items-center rounded-md text-(--ui-text-secondary) hover:bg-(--ui-control-hover-background) hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--ui-accent)'
 
 type Rail = { el: HTMLElement; left: boolean; right: boolean; top: number }
 
