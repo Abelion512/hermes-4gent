@@ -818,10 +818,7 @@ export function useKeybinds(deps: KeybindRuntimeDeps): void {
       // Actions bound to the chord, in registration order. The first runs; a
       // `passthrough` action that declines hands the chord to the next.
       for (const actionId of actionIds) {
-        if (
-          isEditableTarget(event.target) &&
-          !actionAllowedInInput(actionId, combo, isMessageBoxInput(event.target))
-        ) {
+        if (isEditableTarget(event.target) && !actionAllowedInInput(actionId, combo, isMessageBoxInput(event.target))) {
           return
         }
 
