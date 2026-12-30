@@ -72,6 +72,7 @@ import {
   TRANSLUCENCY_SUPPORTED
 } from '@/store/translucency'
 import { $uiMode, setUiMode, type UiMode } from '@/store/ui-mode'
+import { $uiModeUsage, usageSummary } from '@/store/ui-mode-usage'
 import { $userBubbleTransparency, setUserBubbleTransparency } from '@/store/user-bubble-transparency'
 import { $vibeHeartsEnabled, setVibeHeartsEnabled } from '@/store/vibe-hearts-enabled'
 import { $zoomPercent, setZoomPercent } from '@/store/zoom'
@@ -88,8 +89,6 @@ import { AppearanceOverview } from './appearance-overview'
 import { appearanceOverviewCopy } from './appearance-overview-copy'
 import { appearanceSearchEntries } from './appearance-search'
 import { APPEARANCE_SUBPAGES, type AppearanceSubpageId } from './appearance-subpages'
-import { $uiModeUsage, usageSummary } from '@/store/ui-mode-usage'
-
 import { uiModeCopy } from './appearance-ui-mode-copy'
 import { ChatFontSetting } from './chat-font-setting'
 import { MODE_OPTIONS } from './constants'
