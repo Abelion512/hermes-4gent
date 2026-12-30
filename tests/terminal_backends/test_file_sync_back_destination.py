@@ -17,7 +17,7 @@ REMOTE_SKILLS = "/root/.hermes/skills"
 
 
 def _download_fn(files: dict[str, bytes]):
-    def download(dest: Path, max_bytes: int):
+    def download(dest: Path):
         with tarfile.open(dest, "w") as tar:
             for name, content in files.items():
                 info = tarfile.TarInfo(name=name)
