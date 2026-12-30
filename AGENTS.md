@@ -73,6 +73,8 @@ otherwise).
 
 Before any change to what a person sees, follow `docs/skills/ui-change.md`.
 
+Where the status bar sits and how its chips line up: `docs/skills/statusbar/centering.md`.
+
 ## Development Environment
 
 `source ./activate` (`activate.fish`, `activate.ps1`) provisions and activates the PM environment;
