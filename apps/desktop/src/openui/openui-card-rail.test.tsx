@@ -74,6 +74,21 @@ function railButtons(): HTMLElement[] {
   return screen.queryAllByLabelText(/^Scroll cards/)
 }
 
+/** The transcript the rail lives in, with or without the timeline strip on its right edge. */
+function ThreadHarness({ timeline }: { timeline: boolean }) {
+  const container = createRef<HTMLDivElement>()
+
+  return (
+    <div data-slot="thread">
+      {timeline ? <div data-slot="thread-timeline" /> : null}
+      <div ref={container}>
+        <div className="openui-intelligent-grid" data-testid="row" />
+        <CardRowRails containerRef={container} />
+      </div>
+    </div>
+  )
+}
+
 describe('CardRowRails', () => {
   it('offers only a forward chevron on a row that overflows at its start', () => {
     render(<Harness />)
@@ -116,6 +131,18 @@ describe('CardRowRails', () => {
     await waitFor(() => {
       expect(screen.getByLabelText('Scroll cards left')).toBeTruthy()
     })
+  })
+
+  it('moves the forward chevron in by the timeline strip so the click can reach it', () => {
+    render(<ThreadHarness timeline />)
+
+    expect(screen.getByLabelText('Scroll cards right').className).toContain('right-12')
+  })
+
+  it('keeps the forward chevron at the row edge when there is no timeline', () => {
+    render(<ThreadHarness timeline={false} />)
+
+    expect(screen.getByLabelText('Scroll cards right').className).toContain('right-0')
   })
 
   it('scrolls back by the same step when the backward chevron is clicked', async () => {

@@ -16,11 +16,14 @@ import { Codicon } from '@/components/ui/codicon'
 
 const ROW = '.openui-intelligent-grid'
 const EDGE = 1
-// The thread's timeline is a 3rem strip pinned over the transcript's right edge at
-// z-40, so a chevron drawn at the row's edge would paint underneath it and take no
-// click. The chevron is the more specific control at that spot, so it sits above.
 const BUTTON =
-  'absolute z-50 grid size-6 -translate-y-1/2 place-items-center rounded-md text-(--ui-text-secondary) hover:bg-(--ui-control-hover-background) hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--ui-accent)'
+  'absolute z-10 grid size-6 -translate-y-1/2 place-items-center rounded-md text-(--ui-text-secondary) hover:bg-(--ui-control-hover-background) hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--ui-accent)'
+// The thread's timeline is a 3rem strip pinned over the transcript's right edge, in
+// its own layer above the transcript. A forward chevron drawn at the row's edge lands
+// inside that strip, so the strip takes the click and the chevron never fires. The
+// strip is only there while the timeline is shown; when it is, the chevron moves in
+// by its width so the reader's click reaches the button.
+const TIMELINE_GUTTER = 'right-12'
 
 type Rail = { el: HTMLElement; left: boolean; right: boolean; top: number }
 
@@ -47,10 +50,13 @@ export function CardRowRails({ containerRef }: { containerRef: RefObject<HTMLDiv
   const [rails, setRails] = useState<Rail[]>([])
   const frame = useRef(0)
 
+  const [gutter, setGutter] = useState(false)
+
   const measure = useCallback(() => {
     const container = containerRef.current
 
     setRails(container ? readRails(container) : [])
+    setGutter(Boolean(container?.closest('[data-slot="thread"]')?.querySelector('[data-slot="thread-timeline"]')))
   }, [containerRef])
 
   const schedule = useCallback(() => {
@@ -138,7 +144,7 @@ export function CardRowRails({ containerRef }: { containerRef: RefObject<HTMLDiv
           {rail.right ? (
             <button
               aria-label="Scroll cards right"
-              className={`${BUTTON} right-0`}
+              className={`${BUTTON} ${gutter ? TIMELINE_GUTTER : 'right-0'}`}
               data-slot="openui-card-rail-right"
               onClick={() => scroll(rail.el, 1)}
               style={{ top: rail.top }}
