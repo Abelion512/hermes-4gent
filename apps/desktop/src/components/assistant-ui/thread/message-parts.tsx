@@ -317,7 +317,11 @@ const ThinkingDisclosure: FC<{
 
   // The collapsed-by-default preference outranks the latch: it opts out of
   // live previews entirely, so there is nothing to hold open.
-  const showPreview = !reasoningCollapsedByDefault && (pending || sawLivePreview)
+  // Visual mode keeps this row to one calm line: the reasoning itself never trails
+  // the label, and a live block does not open on its own. The reader's own click
+  // still opens it.
+  const quietRow = useStore($uiMode) === 'visual'
+  const showPreview = !quietRow && !reasoningCollapsedByDefault && (pending || sawLivePreview)
   const open = userOpen ?? showPreview
   const isPreview = userOpen === null && showPreview
 
@@ -409,7 +413,7 @@ const ThinkingDisclosure: FC<{
         }
       >
         <span className={cn(SCAFFOLD_LABEL_CLASS, 'shrink-0', pending && 'shimmer')}>{thoughtLabel}</span>
-        {snippet && !open && <ThinkingSnippet live={pending} snippet={snippet} />}
+        {snippet && !open && !quietRow && <ThinkingSnippet live={pending} snippet={snippet} />}
       </ScaffoldRow>
       {open && (
         <div
