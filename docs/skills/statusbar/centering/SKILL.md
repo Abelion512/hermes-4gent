@@ -1,5 +1,7 @@
 # Where the status bar sits, and how its chips line up
 
+Read this before you change the status bar, its chips, or anything that moves them: a build that loses these numbers is how the bar ends up in the window corner with its chips touching.
+
 Everything here was read from the code on this branch and measured on the running page, not from memory.
 
 ## 1. What places the bar

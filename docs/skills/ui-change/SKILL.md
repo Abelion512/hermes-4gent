@@ -1,5 +1,7 @@
 # Changing anything that shows on screen
 
+Read this before you touch anything a person looks at: layout, spacing, colour, a card, a bar, a tab, a panel. Not after the change is built.
+
 Follow this every time a change touches what a person sees. Skipping a step is how a change gets built, reviewed, and still misses.
 
 1. **Find the reference first.** If there is a page the person using it already treats as right (for example `hermes.abelion.my.id`), that page is the reference. Do not infer the look from another build or from memory.

@@ -71,9 +71,9 @@ otherwise).
 
 ## Changing anything that shows on screen
 
-Before any change to what a person sees, follow `docs/skills/ui-change.md`.
+Before any change to what a person sees, follow `docs/skills/ui-change/SKILL.md`.
 
-Where the status bar sits and how its chips line up: `docs/skills/statusbar/centering.md`.
+Where the status bar sits and how its chips line up: `docs/skills/statusbar/centering/SKILL.md`.
 
 ## Development Environment
 
