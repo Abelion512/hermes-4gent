@@ -82,6 +82,12 @@ function everyLineIsAStatement(body: string): boolean {
         }
         continue
       }
+      if (char === '/' && rawLine[index + 1] === '/') {
+        // A comment runs to the end of its line, so a bracket inside it is prose.
+        // Counting it left the scanner inside a statement it never entered, and the
+        // prose lines after the comment then read as that statement's continuation.
+        break
+      }
       if (char === '"' || char === "'") {
         quote = char
         continue

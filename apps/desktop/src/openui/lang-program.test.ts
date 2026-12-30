@@ -84,6 +84,13 @@ grid = Grid(@Each(places, "p", Card([Title(p.name, "md"), Badge(p.area, "info")]
     expect(programAttempt('Penjelasan:\n```openui\nroot = Col([Title("a")])\n```')).toBe(false)
   })
 
+  it('does not read a bracket inside a comment as the start of a statement', () => {
+    // A comment line carrying a bracket used to leave the scanner inside a statement
+    // it never entered, so the prose after the comment counted as that statement's
+    // continuation and the whole message read as a program.
+    expect(looksLikeProgram('root = Col([Title("a", "md")])\n// [\nSemoga membantu!')).toBe(false)
+  })
+
   it('keeps prose as prose', () => {
     expect(looksLikeProgram('Berikut rekomendasinya: kopi di Braga, lalu Dago.')).toBe(false)
     expect(looksLikeProgram('Cara memulai: root = Col([...]) adalah awal program.')).toBe(false)
