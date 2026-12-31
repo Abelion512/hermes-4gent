@@ -25,6 +25,24 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+// The turn's actions menu: the trigger is hover-only (outside the accessibility tree), so it is found
+// by its label, and the menu renders in a portal, so its rows are found through `screen`. The
+// previous menu has to be gone before the next press, and one Enter has to be enough: a press that
+// needs a retry is the regression this asserts against, not something to paper over.
+const openTurnMenu = async (name: RegExp) => {
+  await waitFor(() => expect(screen.queryAllByRole('menuitem')).toHaveLength(0))
+  fireEvent.keyDown(screen.getAllByLabelText('More actions')[0]!, { key: 'Enter' })
+
+  const item = await waitFor(() => {
+    const found = screen.queryAllByRole('menuitem').find(candidate => name.test(candidate.textContent ?? ''))
+    expect(found).toBeDefined()
+
+    return found!
+  })
+
+  return item
+}
+
 it('keeps background continuations in one response with one action bar and the original message identities', async () => {
   const content = '[IMPORTANT: Background process proc_example completed normally (exit code 0).\nOutput:\nVerified.]'
   const clipboard = { writeText: vi.fn().mockResolvedValue(undefined) }
@@ -72,27 +90,8 @@ it('keeps background continuations in one response with one action bar and the o
     // response-copy-scope.test.tsx.
     fireEvent.click(within(actions).getAllByRole('button', { name: /^copy$/i })[0]!)
     await waitFor(() => expect(clipboard.writeText).toHaveBeenLastCalledWith('The deployment is verified.'))
-    // Copy full response and Branch sit behind the turn's one actions menu. The trigger is hover-only
-    // (outside the accessibility tree), so it is found by its label; the menu renders in a portal, so
-    // its items are found through `screen`. The open is retried because a menu that is still closing
-    // ignores the first Enter.
-    const menuItem = async (name: RegExp) => {
-      await waitFor(() => {
-        if (screen.queryAllByRole('menuitem').length === 0) {
-          fireEvent.keyDown(screen.getAllByLabelText('More actions')[0]!, { key: 'Enter' })
-        }
-
-        expect(screen.queryAllByRole('menuitem').length).toBeGreaterThan(0)
-      })
-
-      const item = screen.queryAllByRole('menuitem').find(candidate => name.test(candidate.textContent ?? ''))
-
-      if (!item) {
-        throw new Error(`no menu item matching ${String(name)}`)
-      }
-
-      return item
-    }
+    // Copy full response and Branch sit behind the turn's one actions menu.
+    const menuItem = (name: RegExp) => openTurnMenu(name)
 
     fireEvent.click(await menuItem(/copy full response/i))
     await waitFor(() =>
@@ -211,23 +210,7 @@ it('reads the whole response only when Shift chose the read-aloud row', async ()
 
   // Radix dispatches its own select event, so the row has to read the shift from the key that
   // chose it. Without that, Shift+Enter on the row reads the tail reply instead of the response.
-  const openReadAloud = async () => {
-    await waitFor(() => {
-      if (screen.queryAllByRole('menuitem').length === 0) {
-        fireEvent.keyDown(screen.getAllByLabelText('More actions')[0]!, { key: 'Enter' })
-      }
-
-      expect(screen.queryAllByRole('menuitem').length).toBeGreaterThan(0)
-    })
-
-    const item = screen.queryAllByRole('menuitem').find(candidate => /read aloud/i.test(candidate.textContent ?? ''))
-
-    if (!item) {
-      throw new Error('no read-aloud row')
-    }
-
-    return item
-  }
+  const openReadAloud = () => openTurnMenu(/read aloud/i)
 
   fireEvent.keyDown(await openReadAloud(), { key: 'Enter' })
   await waitFor(() => expect(speech).toHaveBeenLastCalledWith('The deployment is verified.', expect.anything()))
@@ -262,23 +245,7 @@ it('forgets a Shift press that never chose the read-aloud row', async () => {
     </ThreadRuntime>
   )
 
-  const openReadAloud = async () => {
-    await waitFor(() => {
-      if (screen.queryAllByRole('menuitem').length === 0) {
-        fireEvent.keyDown(screen.getAllByLabelText('More actions')[0]!, { key: 'Enter' })
-      }
-
-      expect(screen.queryAllByRole('menuitem').length).toBeGreaterThan(0)
-    })
-
-    const item = screen.queryAllByRole('menuitem').find(candidate => /read aloud/i.test(candidate.textContent ?? ''))
-
-    if (!item) {
-      throw new Error('no read-aloud row')
-    }
-
-    return item
-  }
+  const openReadAloud = () => openTurnMenu(/read aloud/i)
 
   // Shift down on the row, then the pointer leaves it: nothing is selected, so the flag must
   // not survive the press. The next plain Enter reads the tail reply, not the whole group.
