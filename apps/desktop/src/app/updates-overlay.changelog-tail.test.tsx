@@ -3,9 +3,15 @@ import { act, cleanup, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import type { DesktopUpdateStatus } from '@/global'
-import { en } from '@/i18n/en'
 import { I18nProvider } from '@/i18n/context'
-import { $desktopVersion, $updateOverlayOpen, $updateOverlayTarget, $updateStatus } from '@/store/updates'
+import { en } from '@/i18n/en'
+import { $shellChoice } from '@/store/shell-variant'
+import {
+  $desktopVersion,
+  $updateOverlayOpen,
+  $updateOverlayTarget,
+  $updateStatus
+} from '@/store/updates'
 
 import { UpdatesOverlay } from './updates-overlay'
 
@@ -18,6 +24,7 @@ vi.mock('@/lib/update-notes', () => ({
 
 afterEach((): void => {
   cleanup()
+  $shellChoice.set(false)
   $updateOverlayOpen.set(false)
   $updateStatus.set(null)
   $updateOverlayTarget.set('client')
@@ -34,6 +41,8 @@ async function openWith(status: Partial<DesktopUpdateStatus>): Promise<HTMLEleme
   })
   $updateStatus.set({ behind: 0, commits: [], mechanism: 'posix-handoff', ...status, supported: true })
   $updateOverlayTarget.set('client')
+  // The count tail lives in the classic card; the portal pitch counts its own.
+  $shellChoice.set(false)
   $updateOverlayOpen.set(true)
   await act(async (): Promise<void> => {
     render(
