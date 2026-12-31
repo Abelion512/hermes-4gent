@@ -125,7 +125,7 @@ def _inputs_for(called: str, given: dict[str, Any]) -> dict[str, Any]:
 
 
 def _run_workflow(rel: str, *, inputs: dict[str, Any], detect: dict[str, Any] | None = None,
-                  event_name: str = "pull_request") -> dict:
+                  event_name: str = "pull_request", vars: dict[str, Any] | None = None) -> dict:
     """Which jobs of ``rel`` run on ``event_name``, recursing into called workflows.
 
     Returns ``{job: {"inputs": ..., "jobs": <child result>}}`` for every job that runs.
@@ -154,6 +154,11 @@ def _run_workflow(rel: str, *, inputs: dict[str, Any], detect: dict[str, Any] | 
             ctx = {
                 "inputs": inputs,
                 "github": {"event_name": event_name, "ref_type": "branch"},
+                # The Windows and macOS lanes sit behind the repository variable
+                # NON_LINUX_OS_LANES. The replay models a repository where it is on, so the
+                # routing of those lanes is still asserted; the default-off behaviour is
+                # asserted by test_windows_lanes_are_off_without_the_switch.
+                "vars": {"NON_LINUX_OS_LANES": "true"} if vars is None else vars,
                 "needs": {n: {"outputs": (ran.get(n) or {}).get("outputs", {}),
                               "result": "success" if n in ran else "skipped"} for n in needs},
                 "__status__": {"always": True, "success": all_ran, "failure": False, "cancelled": False},
@@ -241,6 +246,16 @@ _CONSUMERS: dict[str, tuple[tuple[str, ...], ...]] = {
     "e2e": (("tests", "e2e"), ("tests-os", "e2e-windows")),
     "e2e_desktop_update": (("e2e-desktop-update", "update"),),
 }
+
+
+def test_windows_lanes_are_off_without_the_switch():
+    """The repository variable is the only control: unset means the Windows and macOS jobs
+    skip, whatever the diff says."""
+    off = _run_workflow(".github/workflows/tests-os.yml", inputs={}, event_name="workflow_dispatch",
+                        vars={})
+    assert "os-tests" not in off, "os-tests runs without NON_LINUX_OS_LANES"
+    on = _run_workflow(".github/workflows/tests-os.yml", inputs={}, event_name="workflow_dispatch")
+    assert "os-tests" in on, "os-tests stays off with NON_LINUX_OS_LANES on"
 
 
 def _consumers_reached(run: dict, lane: str) -> dict[str, bool]:
@@ -875,6 +890,29 @@ def test_windows_arm64_is_path_gated_on_prs_and_fails_open_on_push_and_release()
         event_name="workflow_dispatch",
     )
     assert _reached(release_run, "tests-os", "os-tests-win-arm64") is not None
+
+
+_ENTRY = "plugin-catalog/foo.yaml"
+
+
+@pytest.mark.parametrize("event_name,files,inputs,jobs", [
+    ("pull_request", [_ENTRY], {}, {"structural", "pinned-source-validate"}),
+    ("pull_request", ["plugin-catalog/README.md", "agent/x.py"], {}, {"structural", "pinned-source-validate"}),
+    ("pull_request", ["agent/x.py", "contributors/emails/a@example.com"], {}, None),
+    # No pull request merge commit to diff: only the whole-directory check can run.
+    ("push", [], {}, {"structural"}),
+    ("workflow_dispatch", [], {}, {"structural"}),
+    ("workflow_dispatch", [], {"release": True, "commit": "0" * 40}, {"structural"}),
+], ids=["pr-entry", "pr-readme-and-code", "pr-no-catalog-file", "push", "dispatch", "release"])
+def test_catalog_admission_checks_run_in_ci_for_each_event(event_name, files, inputs, jobs):
+    run = _run_workflow(".github/workflows/ci.yaml", inputs=inputs,
+                        detect=_detect_outputs(cc.classify(files), event_name, inputs), event_name=event_name)
+    node = _reached(run, "plugin-catalog-ci")
+    assert (set(node["jobs"]) if node else None) == jobs
+    if node:
+        assert (node["inputs"]["commit"] or "") == inputs.get("commit", "")
+    # ci.yaml is the only thing that starts them, so a pull request never runs them twice.
+    assert set(_on(_yaml(".github/workflows/plugin-catalog-ci.yml"))) == {"workflow_call"}
 
 
 @pytest.mark.platforms("linux")

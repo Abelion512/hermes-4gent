@@ -62,7 +62,10 @@ _PROBE = textwrap.dedent("""
             out["rebind"] = int((await asyncio.wait_for(reader.readline(), 10)).split()[1])
             writer.close()
             out["before_http"] = "hermes_cli.web_server" in sys.modules
-            async with httpx.AsyncClient(base_url=handle.api_origin, trust_env=False) as client:
+            # The first request mounts the dashboard app (about 690 routes), so give it room:
+            # httpx's 5 s default is what a loaded 4-vCPU runner turns into a ReadTimeout.
+            async with httpx.AsyncClient(base_url=handle.api_origin, trust_env=False,
+                                         timeout=httpx.Timeout(60.0)) as client:
                 out["status"] = (await client.get("/api/status")).status_code
                 out["rebind_http"] = (await client.get("/api/status", headers={"Host": "attacker.invalid"})).status_code
             out["after_http"] = "hermes_cli.web_server" in sys.modules

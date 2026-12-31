@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { $notifications, clearNotifications } from '@/store/notifications'
+
 import {
   $quickEntry,
   canUseQuickEntry,
@@ -60,7 +62,9 @@ describe('quickComposerReducer', () => {
     ])
 
     expect(sent).toEqual([{ target: QUICK_TARGET_CURRENT, text: 'total?', windowAttachment: 'cap-1' }])
-    expect(run([connect, { type: 'window', window: capture }, { type: 'window', window: null }]).state.window).toBeNull()
+    expect(
+      run([connect, { type: 'window', window: capture }, { type: 'window', window: null }]).state.window
+    ).toBeNull()
 
     const expired = quickComposerReducer(state, quickEntryResultEvent({ code: 'window-expired', ok: false }, 1))
     expect(expired.state.window).toBeNull()
@@ -71,7 +75,12 @@ describe('quickComposerReducer', () => {
 
   it('never shows a capture main already used up: a failed send asks to attach the window again', () => {
     const capture = { id: 'cap-1', label: 'Mail \u2014 Invoice 2041.pdf', preview: 'data:image/png;base64,AA==' }
-    const sending = run([connect, { type: 'window', window: capture }, { draft: 'total?', type: 'edit' }, { submitId: 1, type: 'submit' }])
+    const sending = run([
+      connect,
+      { type: 'window', window: capture },
+      { draft: 'total?', type: 'edit' },
+      { submitId: 1, type: 'submit' }
+    ])
 
     for (const result of [
       { code: 'not-connected', message: 'Hermes is not connected.', ok: false },
@@ -86,7 +95,10 @@ describe('quickComposerReducer', () => {
 
     // A retry carries only text, never the spent handle, and a fresh pick clears the notice.
     const failed = quickComposerReducer(sending.state, quickEntryResultEvent({ code: 'busy', ok: false }, 1)).state
-    expect(quickComposerReducer(failed, { type: 'submit', submitId: 2 }).send).toEqual({ target: QUICK_TARGET_CURRENT, text: 'total?' })
+    expect(quickComposerReducer(failed, { type: 'submit', submitId: 2 }).send).toEqual({
+      target: QUICK_TARGET_CURRENT,
+      text: 'total?'
+    })
     expect(quickComposerReducer(failed, { type: 'window', window: capture }).state.windowSpent).toBe(false)
   })
 
@@ -519,7 +531,7 @@ describe('Quick Entry settings bridge', () => {
     $quickEntry.set(initialState)
   })
 
-  it('reads and writes through the bridge, adopting its reply and rolling back a failed write', async () => {
+  it('reads and writes through the bridge, adopting its reply and rolling back a failed write out loud', async () => {
     const getSettings = vi.fn().mockResolvedValue(status('Alt+Space'))
 
     const setSettings = vi
@@ -538,6 +550,8 @@ describe('Quick Entry settings bridge', () => {
     const adopted = $quickEntry.get()
     await saveQuickEntrySettings({ enabled: false })
     expect($quickEntry.get()).toBe(adopted)
+    expect($notifications.get()).toMatchObject([{ kind: 'error', message: 'ipc closed' }])
+    clearNotifications()
   })
 
   it('changes nothing where the shell has no Quick Entry bridge', async () => {

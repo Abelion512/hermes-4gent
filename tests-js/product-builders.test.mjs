@@ -275,7 +275,9 @@ test('built web freshness follows shared sources and build inputs, not mtimes or
   expect(productCurrent({ source, product: 'desktop', out })).toBe(false)
   rmSync(path.join(out, 'favicon.ico'))
   expect(productCurrent({ source, product: 'web', out })).toBe(false)
-}, 30_000)
+  // Six web builds and a desktop check in one test: 30 s is a fast box's number, and a loaded
+  // 4-vCPU runner times out mid-loop. The heavier tests in this file already allow 60-120 s.
+}, 120_000)
 
 test('built TUI stays current after documentation, test and unrelated recipe changes', async () => {
   const { productCurrent } = await import('../scripts/build/freshness.mjs')

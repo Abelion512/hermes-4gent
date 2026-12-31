@@ -30,7 +30,7 @@ import {
   StatusbarItemView,
   StatusbarVisibilityRows
 } from '@/app/shell/statusbar-controls'
-import { SystemVitalsChips } from '@/app/shell/system-vitals-statusbar'
+import { SystemVitalsChips, useBarDragScroll, useBarWheelScroll } from '@/app/shell/system-vitals-statusbar'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu'
 import { Tip, TipKeybindLabel } from '@/components/ui/tooltip'
 import { $browserShortViewport, $virtualKeyboardOpen } from '@/lib/browser-viewport'
@@ -205,7 +205,7 @@ export function PortalStatusBar({ children }: { children?: ReactNode }) {
     return null
   }
   const frame = (
-    <div data-open={open || undefined} data-slot="portal-status-bar">
+    <div data-modal-inert="" data-open={open || undefined} data-slot="portal-status-bar">
       <PortalStatusBarMenuContext.Provider value={open}>{children}</PortalStatusBarMenuContext.Provider>
       <Tip label={<TipKeybindLabel actionId="view.toggleStatusbar" text={label} />}>
         <button
@@ -353,8 +353,12 @@ export function PortalStatusBarItems(props: { contributed: ReadonlySet<string>; 
     }
   }
 
-  // The strip clips instead of scrolling (portal-status-bar.css): nothing pans it, the wheel keeps its
-  // own meaning for the page, and a chip that does not fit is cut with an ellipsis.
+  // The whole strip is one scroller: the wheel turns it and a mouse drag pans it
+  // (system-vitals-statusbar.tsx).
+  const bar = useRef<HTMLDivElement | null>(null)
+
+  useBarWheelScroll(bar)
+  useBarDragScroll(bar)
 
   const shown = statusBarItems(props.items, props.contributed, hiddenIds, order)
   const sortable = shown.filter(item => !isTrailing(item))
@@ -396,8 +400,46 @@ export function PortalStatusBarItems(props: { contributed: ReadonlySet<string>; 
     </ContextMenuContent>
   )
 
+  // A wheel over the strip scrolls it sideways: the bar's items can outgrow a narrow window, and a
+  // plain wheel is the only horizontal gesture a mouse has there. Registered non-passively, so a
+  // wheel that actually moves the strip cannot also scroll the page behind it.
+
+  useEffect(() => {
+    const strip = bar.current
+
+    if (!strip) {
+      return
+    }
+
+    const onWheel = (event: WheelEvent) => {
+      const scroller = strip.closest('[data-slot=portal-status-bar]') ?? strip
+
+      if (scroller.scrollWidth <= scroller.clientWidth) {
+        return
+      }
+
+      const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY
+
+      if (!delta) {
+        return
+      }
+
+      const before = scroller.scrollLeft
+
+      scroller.scrollLeft = before + delta
+
+      if (scroller.scrollLeft !== before) {
+        event.preventDefault()
+      }
+    }
+
+    strip.addEventListener('wheel', onWheel, { passive: false })
+
+    return () => strip.removeEventListener('wheel', onWheel)
+  }, [])
+
   const chips = (
-    <div data-slot="portal-status-bar-items">
+    <div data-slot="portal-status-bar-items" ref={bar}>
       <SystemVitalsChips />
       <DndContext
         accessibility={{ screenReaderInstructions: { draggable: copy.reorderInstructions } }}

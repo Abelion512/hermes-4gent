@@ -2,6 +2,8 @@ import babel from '@rolldown/plugin-babel'
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
+import { rewriteNotProseSelector } from './scripts/rewrite-not-prose'
+
 /** React Compiler preset scoped to modules that can actually contain
  *  components/hooks (JSX syntax or a react-ish import). The preset's default
  *  code filter matches any PascalCase/use* declaration — effectively every TS
@@ -36,6 +38,7 @@ import { fileURLToPath } from 'url'
 
 import tailwindcss from '@tailwindcss/vite'
 
+import { assistantUiPatches } from './scripts/assistant-ui-patches.mjs'
 import { withCompilerCache } from './scripts/compiler-cache.mjs'
 
 // The runner loads this as ESM without the default bundler's CJS globals.
@@ -135,11 +138,16 @@ const emojibaseAssets = () => ({
   }
 })
 
-const devPublic = process.env.HERMES_DEV_PUBLIC === '1'
-
 export default defineConfig(({ command }) => ({
   base: './',
-  plugins: [react(), cachedCompilerPass(command), tailwindcss(), emojibaseAssets()],
+  plugins: [
+    assistantUiPatches(),
+    react(),
+    cachedCompilerPass(command),
+    tailwindcss(),
+    emojibaseAssets(),
+    rewriteNotProseSelector()
+  ],
   css: {
     // Pin an explicit (empty) PostCSS config. Tailwind is handled entirely by
     // `@tailwindcss/vite`, so the renderer needs no PostCSS plugins — and
@@ -225,6 +233,8 @@ export default defineConfig(({ command }) => ({
   // session. It's pure ESM with no CJS deps, so serving it unoptimized is
   // free. Query and bare forms all listed — exclusion matches exact ids.
   optimizeDeps: {
+    // The dev server pre-bundles dependencies outside the plugin pipeline above.
+    rolldownOptions: { plugins: [assistantUiPatches()] },
     exclude: [
       'driver.js',
       'driver.js/dist/driver.js.iife.js',
@@ -235,6 +245,10 @@ export default defineConfig(({ command }) => ({
   resolve: {
     alias: {
       '@/debug/dev-only': debugEntry(command, process.env as Record<string, string>),
+      // Keep Radix focus guards permanently mounted (toggling tabIndex instead of
+      // inserting/removing before #root on every open/close, which restyles the
+      // entire document subtree).
+      '@radix-ui/react-focus-guards': path.resolve(__dirname, './src/lib/radix-focus-guards.tsx'),
       '@': path.resolve(__dirname, './src'),
       '@hermes/plugin-sdk': path.resolve(__dirname, './src/sdk/index.ts'),
       '@hermes/shared/billing': path.resolve(__dirname, '../shared/src/billing-types.ts'),
@@ -262,22 +276,18 @@ export default defineConfig(({ command }) => ({
     dedupe: ['react', 'react-dom', 'react-router', '@tanstack/react-query']
   },
   server: {
-    // Dev-only public mode (HERMES_DEV_PUBLIC=1): the dev renderer answers on the port a tunnel
-    // publishes, the gateway keeps its API and auth routes on 9131 behind it, and the HMR socket
-    // rides the tunnel's own TLS entry (443/wss) instead of a port the tunnel does not publish.
-    host: devPublic ? '0.0.0.0' : '127.0.0.1',
-    port: devPublic ? 9130 : 5174,
+    host: '127.0.0.1',
+    port: 5174,
     strictPort: true,
-    allowedHosts: devPublic ? true : undefined,
-    hmr: devPublic ? { protocol: 'wss', clientPort: 443 } : undefined,
-    proxy: devPublic
-      ? {
-          '/api': { target: 'http://127.0.0.1:9131', ws: true, changeOrigin: false },
-          '/login': { target: 'http://127.0.0.1:9131', changeOrigin: false },
-          '/logout': { target: 'http://127.0.0.1:9131', changeOrigin: false },
-          '/static': { target: 'http://127.0.0.1:9131', changeOrigin: false }
-        }
-      : undefined,
+    // File watches come out of one per-user budget (Linux: `fs.inotify.max_user_watches`,
+    // often 65,536), and Vite takes one per file under this directory. The running app
+    // never loads these, and they are nearly half of the tree. Vitest reads this config
+    // too, and its watch mode reruns a test when the test file changes.
+    watch: {
+      ignored: process.env.VITEST
+        ? []
+        : ['**/*.test.*', ...['docs', 'e2e', 'pr-assets', 'release'].map(dir => path.join(__dirname, dir, '**'))]
+    },
     fs: {
       allow: fsAllow
     }

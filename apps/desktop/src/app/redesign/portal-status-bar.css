@@ -82,31 +82,34 @@
      shows, and the overflow it causes is what the wheel and the drag reach. */
   justify-content: flex-start;
   gap: var(--portal-status-bar-gap);
-  /* The bar is one row that fits its own width: nothing scrolls sideways, no engine draws a scrollbar
-     over the artwork, and the wheel belongs to the page again. A chip that does not fit is cut with an
-     ellipsis instead. */
-  overflow-x: clip;
+  /* The bar turns as one row: the wheel, a pointer drag and a finger pan it, and no engine
+     draws a scrollbar over the artwork. */
+  overflow-x: auto;
   overflow-y: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
 
 /* Every item sits in its own box on the bar (portal-status-bar.tsx): the box is what a drag moves
    and the keyboard stop for moving it; the element the classic bar gave the item stays inside. */
 :root[data-shell='portal'] [data-slot='portal-status-bar-chip'] {
   display: flex;
-  /* A chip may give way when the window is narrow; the row never scrolls, so the width it gives up
-     is what keeps the rest of the bar on screen. */
-  flex: 0 1 auto;
-  min-width: 0;
+  flex: none;
   height: 100%;
   border-radius: var(--portal-radius-surface);
-  /* The row never scrolls: a chip cut short clips its own content rather than spilling over its
-     neighbour. */
-  overflow: hidden;
   /* A finger dragging a chip sideways is a move, not a pan the browser cancels the press for. */
   touch-action: none;
 }
 
-/* Inset: the strip clips on x (`overflow-x: clip` above), so an outset ring would lose its sides. */
+/* On touch the strip pans instead: a finger dragging the bar sideways scrolls it, with the browser's
+   own momentum (the overflow above). A mouse or a pen keeps the chip drag — dnd-kit's reorder. */
+@media (hover: none), (pointer: coarse) {
+  :root[data-shell='portal'] [data-slot='portal-status-bar-chip'] {
+    touch-action: pan-x;
+  }
+}
+
+/* Inset: the strip is a scroll container and clips on x, so an outset ring would lose its sides. */
 :root[data-shell='portal'] [data-slot='portal-status-bar-chip']:focus-visible {
   outline: var(--portal-focus-ring-width) solid var(--portal-focus-ring-color);
   outline-offset: var(--portal-focus-ring-inset);
@@ -126,12 +129,7 @@
 :root[data-shell='portal'] [data-slot='portal-status-bar-chip'] > * {
   flex: none;
   height: 100%;
-  min-width: 0;
-  max-width: 100%;
   padding: 0 0.375rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   border-radius: var(--portal-radius-surface);
   background: var(--portal-status-chip-fill);
   color: var(--portal-text-primary);
@@ -153,22 +151,12 @@
   color: var(--portal-status-attention);
 }
 
-/* Chips give way in order, never the row: the version pills shorten first because their text repeats
-   the most, and the workspace path shortens after them but keeps a floor, so a narrow window never
-   leaves the cwd at 0px. The pills are the bar's trailing `version-client` and `version-backend`
-   items (portal-status-bar.tsx, TRAILING_STATUS_IDS). */
-:root[data-shell='portal'] [data-slot='portal-status-bar-chip'][data-status-item='version-client'],
-:root[data-shell='portal'] [data-slot='portal-status-bar-chip'][data-status-item='version-client'] > *,
-:root[data-shell='portal'] [data-slot='portal-status-bar-chip'][data-status-item='version-backend'],
-:root[data-shell='portal'] [data-slot='portal-status-bar-chip'][data-status-item='version-backend'] > * {
-  flex-shrink: 4;
-  min-width: 0;
-}
-
+/* The workspace chip keeps its width like every other chip: the strip scrolls to it now, so nothing
+   has to give way — a chip squeezed to nothing is a chip you cannot scroll to. */
 :root[data-shell='portal'] [data-slot='portal-status-bar-chip'][data-status-item='workspace-cwd'],
 :root[data-shell='portal'] [data-slot='portal-status-bar-chip'][data-status-item='workspace-cwd'] > * {
-  flex-shrink: 1;
-  min-width: 3.5rem;
+  flex: none;
+  min-width: 0;
 }
 
 /* The toggle (Footer toggle / pixel 1265:8520): a 13px glyph at the open bar's end, on a chip like
@@ -251,3 +239,11 @@
   width: 0;
   height: 0;
 }
+
+/* 12px, read from the token so the design-token guard stays clean. */
+:root[data-shell=portal] [data-slot=portal-status-bar] { font-size: var(--portal-type-meta-size); }
+
+/* Overflow scrolls sideways instead of clipping, no visible scrollbar. */
+:root[data-shell="portal"] [data-slot="portal-status-bar"] { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; -ms-overflow-style: none; overscroll-behavior-x: contain; }
+:root[data-shell="portal"] [data-slot="portal-status-bar"]::-webkit-scrollbar { display: none; }
+:root[data-shell="portal"] [data-slot="portal-status-bar"] > * { flex: 0 0 auto; }

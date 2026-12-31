@@ -4,7 +4,7 @@ import { getLocalHardware } from '@/hermes'
 import { useI18n } from '@/i18n'
 import type { LocalHardware } from '@/types/hermes'
 
-// The status bar's host readouts: RAM, CPU temperature and load average, prepended to the
+// The status bar's host readouts: RAM, CPU temperature and the 1-minute load average, prepended to the
 // bar. They read the same /api/local-models/hardware facts the GPU chip polls, so every
 // number is the machine's own — a host with no thermal sensor (a cloud VM has none) says so
 // instead of guessing one. The chips wear the bar's own chip slot, so they look like the
@@ -150,9 +150,8 @@ export function useSystemVitals(): LocalHardware | null {
           setHardware(next)
         }
       } catch {
-        if (!cancelled) {
-          setHardware(null)
-        }
+        // One failed poll is not a host without facts: keep the numbers already on the bar
+        // rather than blanking readouts the reader was just looking at.
       }
 
       if (!cancelled) {
@@ -197,26 +196,44 @@ export function SystemVitalsChips() {
   const copy = t.shell.statusbar.systemVitals
   const hardware = useSystemVitals()
   const ramUsed = hardware ? hardware.ram_total_bytes - hardware.ram_available_bytes : null
+  const tempC = hardware?.cpu_temp_c
+  const load1 = hardware?.load_1
+  // A readout the host cannot answer is not a chip: no dash, no empty box, no width spent on
+  // saying nothing. A machine with no thermal zone has no temperature; one with no GPU has no VRAM.
+  const hasRam = ramUsed != null && (hardware?.ram_total_bytes ?? 0) > 0
+  const hasTemp = typeof tempC === 'number' && Number.isFinite(tempC)
+  const hasLoad = typeof load1 === 'number' && Number.isFinite(load1)
+
+  if (!hasRam && !hasTemp && !hasLoad) {
+    return null
+  }
 
   return (
     <>
-      <div data-slot="portal-status-bar-chip" data-status-item="system-vitals-ram">
-        <span className="flex h-full items-center whitespace-nowrap tabular-nums">
-          {copy.ram} {gb(ramUsed)}/{gb(hardware?.ram_total_bytes)}
-        </span>
-      </div>
+      {hasRam ? (
+        <div data-slot="portal-status-bar-chip" data-status-item="system-vitals-ram">
+          <span className="flex h-full items-center whitespace-nowrap tabular-nums">
+            {copy.ram} {gb(ramUsed)}/{gb(hardware?.ram_total_bytes)}
+          </span>
+        </div>
+      ) : null}
 
-      <div data-slot="portal-status-bar-chip" data-status-item="system-vitals-temp">
-        <span className="flex h-full items-center whitespace-nowrap tabular-nums">
-          {copy.temp} {formatCelsius(hardware?.cpu_temp_c)}
-        </span>
-      </div>
+      {hasTemp ? (
+        <div data-slot="portal-status-bar-chip" data-status-item="system-vitals-temp">
+          <span className="flex h-full items-center whitespace-nowrap tabular-nums">
+            {copy.temp} {formatCelsius(tempC)}
+          </span>
+        </div>
+      ) : null}
 
-      <div data-slot="portal-status-bar-chip" data-status-item="system-vitals-load">
-        <span className="flex h-full items-center whitespace-nowrap tabular-nums">
-          {copy.load} {formatLoad(hardware?.load_1)} {formatLoad(hardware?.load_5)} {formatLoad(hardware?.load_15)}
-        </span>
-      </div>
+      {hasLoad ? (
+        <div data-slot="portal-status-bar-chip" data-status-item="system-vitals-load">
+          <span className="flex h-full items-center whitespace-nowrap tabular-nums">
+            {/* One number only: the 1-minute average, the load the machine is under right now. */}
+            {copy.load} {formatLoad(load1)}
+          </span>
+        </div>
+      ) : null}
     </>
   )
 }

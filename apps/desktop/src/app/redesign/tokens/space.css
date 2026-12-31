@@ -104,7 +104,7 @@
   --portal-status-bar-floor: 0.75rem;
   /* The floor gap the frame leaves the open bar: the bar's own height plus the floor it
      stands on, so a page's last row is never under the chips. */
-  --portal-status-bar-open-inset: calc(var(--portal-status-bar-height) + var(--portal-status-bar-floor));
+  --portal-status-bar-open-inset: calc(var(--portal-status-bar-height) + var(--portal-status-bar-floor) + 0.5rem);
   --portal-status-bar-corner: 0.4375rem;
   --portal-status-bar-glyph: 0.8125rem;
   /* The first-time splash's glyph (Onboarding 18695:17165): 16 on a place's row. */
@@ -277,6 +277,15 @@
 @media (min-width: 640px) {
   :root[data-shell='portal'][data-developer-rail] [data-band-end='window'] {
     --portal-band-trail-inset: 0rem;
+  }
+
+  /* Companion to portal-controls.css: when a desktop overlay page scroller starts below the 48px
+     self-drawn window controls, collapse its internal page top padding so titles stay at the same y. */
+  :root[data-shell='portal'][data-window-controls-end]
+    [data-overlay-surface][data-page-surface]:not([data-in-tile])
+    :is(.agent-page-scroll, .agent-directory-scroll, .page-stage[data-scrolls], .page-scroll) {
+    --portal-page-top: 0px;
+    --portal-page-top-breadcrumb: 0px;
   }
 }
 

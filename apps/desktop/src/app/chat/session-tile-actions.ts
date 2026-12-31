@@ -21,7 +21,7 @@ import { rejectsSlashAttachments } from '@/lib/desktop-slash-commands'
 import { triggerHaptic } from '@/lib/haptics'
 import { isGatewayStagedKind } from '@/lib/media-attachments'
 import type { VoiceAside } from '@/lib/voice-aside'
-import type { ComposerAttachment } from '@/store/composer'
+import type { ComposerAttachment, ComposerAttachmentPatch } from '@/store/composer'
 import { resetSessionBackground } from '@/store/composer-status'
 import { confirm } from '@/store/confirm'
 import { notify, notifyError } from '@/store/notifications'
@@ -47,7 +47,7 @@ import { clearSessionTodos } from '@/store/todos'
 import type { SessionInfo } from '@/types/hermes'
 
 import type { GatewayRequester } from '../contrib/types'
-import { uploadComposerAttachment } from '../session/hooks/use-prompt-actions'
+import { needsStaging, uploadComposerAttachment } from '../session/hooks/use-prompt-actions'
 import { isStaleTargetError } from '../session/hooks/use-prompt-actions'
 import {
   applyBranchVisibility,
@@ -60,6 +60,7 @@ import {
   planRestore,
   rebindSurvivorRowIds,
   revalidateEditPlan,
+  type RewindInterrupt,
   runRewindSubmit,
   sealAcceptedCorrection,
   type SurvivorUserRowIds
@@ -237,7 +238,7 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
   }, [])
 
   // Tile-side attachment staging: same upload rules as the primary submit
-  // (skip synced/pathless, byte-upload files+images), against the tile scope.
+  // (`needsStaging`, byte-upload files+images), against the tile scope.
   const syncAttachmentsForSubmit = useCallback(
     async (
       sessionId: string,
@@ -256,7 +257,7 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
       }
 
       for (const attachment of attachments) {
-        if (!attachment.path || attachment.attachedSessionId === liveSessionId) {
+        if (!needsStaging(attachment, liveSessionId)) {
           synced.push(attachment)
 
           continue
@@ -306,35 +307,48 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
 
   // The REAL submit pipeline with tile seams: session always exists, and the
   // scope's writers replace the global view/attachment writes.
+  // One set of seams per bound session: the pipeline's callback is keyed on every one of them, so
+  // inline ones made a new `submitText` on each render and redrew a hidden tab's whole chat.
+  const seams = useMemo(
+    () => ({
+      createBackendSessionForSend: async () => runtimeIdRef.current,
+      getRoutedStoredSessionId: () => storedIdRef.current,
+      getRuntimeIdForStoredSession: (storedId: string) =>
+        storedId === storedIdRef.current ? runtimeIdRef.current : null,
+      // A tile IS its session — no route to abandon, so the create-abort guard's
+      // token is a stable constant (the guard never trips for a tile).
+      getRouteToken: () => runtimeId,
+      // Tile ids are always bound before this hook mounts, so routed recovery is
+      // unreachable here; keep the shared submit contract explicit.
+      resumeStoredSession: () => undefined,
+      updateSessionState: (sessionId: string, updater: (state: ClientSessionState) => ClientSessionState) =>
+        sessionTileDelegate()!.updateSession(sessionId, updater),
+      scope: {
+        removeAttachments: (attachments: readonly ComposerAttachment[]) =>
+          scope.attachments.removeOccurrences(attachments),
+        patchAttachment: (expected: ComposerAttachment, patch: ComposerAttachmentPatch) =>
+          void scope.attachments.updateIfCurrent(expected, patch),
+        readAttachments: () => scope.attachments.$attachments.get(),
+        // Busy/messages flow through updateSession -> the tile's state slice;
+        // the primary view atoms must never see a tile turn.
+        setAwaitingResponse: () => undefined,
+        setBusy: () => undefined,
+        setMessages: () => undefined
+      }
+    }),
+    [runtimeId, scope.attachments]
+  )
+
   const submitPromptText = useSubmitPrompt({
+    ...seams,
     activeSessionIdRef: runtimeIdRef,
     busyRef,
     copy,
-    createBackendSessionForSend: async () => runtimeIdRef.current,
-    getRoutedStoredSessionId: () => storedIdRef.current,
-    getRuntimeIdForStoredSession: storedId => (storedId === storedIdRef.current ? runtimeIdRef.current : null),
-    // A tile IS its session — no route to abandon, so the create-abort guard's
-    // token is a stable constant (the guard never trips for a tile).
-    getRouteToken: () => runtimeId,
     onRuntimeRecovered: bindRecoveredRuntime,
     requestGateway: requestSessionGateway,
     runtimeIdByStoredSessionIdRef,
-    // Tile ids are always bound before this hook mounts, so routed recovery is
-    // unreachable here; keep the shared submit contract explicit.
-    resumeStoredSession: () => undefined,
     selectedStoredSessionIdRef: storedIdRef,
-    syncAttachmentsForSubmit,
-    updateSessionState: (sessionId, updater) => sessionTileDelegate()!.updateSession(sessionId, updater),
-    scope: {
-      removeAttachments: attachments => scope.attachments.removeOccurrences(attachments),
-      patchAttachment: (expected, patch) => void scope.attachments.updateIfCurrent(expected, patch),
-      readAttachments: () => scope.attachments.$attachments.get(),
-      // Busy/messages flow through updateSession -> the tile's state slice;
-      // the primary view atoms must never see a tile turn.
-      setAwaitingResponse: () => undefined,
-      setBusy: () => undefined,
-      setMessages: () => undefined
-    }
+    syncAttachmentsForSubmit
   })
 
   const submitText = useCallback(
@@ -378,61 +392,75 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
     [copy, listTileSession, scope.attachments.$attachments, submitPromptText, syncAttachmentsForSubmit]
   )
 
-  const cancelRun = useCallback(async (intent?: 'advance') => {
-    const sessionId = runtimeIdRef.current
+  const cancelRun = useCallback(
+    async (intent?: 'advance') => {
+      const sessionId = runtimeIdRef.current
 
-    // Frontend busy clears immediately; gateway wind-down can lag (#83855).
-    markSessionRecentlyInterrupted(sessionId)
-    flushStreamDeltas(sessionId)
+      // Frontend busy clears immediately; gateway wind-down can lag (#83855).
+      markSessionRecentlyInterrupted(sessionId)
+      flushStreamDeltas(sessionId)
 
-    // The main chat's Stop, exactly (stop-turn.ts): the turn ends, its background processes and
-    // subagents do not.
-    const attempt = beginStop(sessionId, update)
-    const storedSessionId = storedIdRef.current
+      // The main chat's Stop, exactly (stop-turn.ts): the turn ends, its background processes and
+      // subagents do not.
+      const attempt = beginStop(sessionId, update)
+      const storedSessionId = storedIdRef.current
 
-    try {
-      const { result: reply } = await withSessionNotFoundResume(
-        sessionId,
-        storedSessionId,
-        liveId =>
-          requestSessionGateway('session.interrupt', stopInterruptParams(liveId, [storedSessionId, sessionId], intent)),
-        {
-          requestGateway: requestSessionGateway,
-          onRecovered: bindRecoveredRuntime
+      try {
+        const { result: reply } = await withSessionNotFoundResume(
+          sessionId,
+          storedSessionId,
+          liveId =>
+            requestSessionGateway(
+              'session.interrupt',
+              stopInterruptParams(liveId, [storedSessionId, sessionId], intent)
+            ),
+          {
+            requestGateway: requestSessionGateway,
+            onRecovered: bindRecoveredRuntime
+          }
+        )
+
+        if (stopHoldNotStored(reply)) {
+          notify({ kind: 'warning', message: copy.stopHoldNotStored })
         }
-      )
 
-      if (stopHoldNotStored(reply)) {
-        notify({ kind: 'warning', message: copy.stopHoldNotStored })
-      }
-
-      // A new send while the Stop was pending owns the tile now: leave its panels.
-      if (finishStop(attempt, readState())) {
-        clearStoppedTurnPanels(sessionId)
-      }
-    } catch (err) {
-      const { before, stopped } = attempt
-      let retry = false
-
-      // The agent is still working: the tile reads running again, with a Retry for that same turn
-      // only. Not when the turn settled (or another Stop began) meanwhile: that state is newer.
-      if (finishStop(attempt, readState()) && before && stopped) {
-        const reverted = update(current => revertStoppedTurn(current, before, stopped))
-        retry = offerStopRetry(attempt, reverted)
-      }
-
-      const onRetry = () => {
-        // A tile rebound to another runtime since the refusal shows another chat's turn.
-        const current = runtimeIdRef.current === sessionId ? update(state => state) : undefined
-
-        if (claimStopRetry(attempt, current)) {
-          void cancelRunRef.current(intent)
+        // A new send while the Stop was pending owns the tile now: leave its panels.
+        if (finishStop(attempt, readState())) {
+          clearStoppedTurnPanels(sessionId)
         }
-      }
+      } catch (err) {
+        const { before, stopped } = attempt
+        let retry = false
 
-      notifyError(err, copy.stopFailed, retry ? { action: { label: copy.stopRetry, onClick: onRetry } } : {})
-    }
-  }, [bindRecoveredRuntime, copy.stopFailed, copy.stopHoldNotStored, copy.stopRetry, readState, requestSessionGateway, update])
+        // The agent is still working: the tile reads running again, with a Retry for that same turn
+        // only. Not when the turn settled (or another Stop began) meanwhile: that state is newer.
+        if (finishStop(attempt, readState()) && before && stopped) {
+          const reverted = update(current => revertStoppedTurn(current, before, stopped))
+          retry = offerStopRetry(attempt, reverted)
+        }
+
+        const onRetry = () => {
+          // A tile rebound to another runtime since the refusal shows another chat's turn.
+          const current = runtimeIdRef.current === sessionId ? update(state => state) : undefined
+
+          if (claimStopRetry(attempt, current)) {
+            void cancelRunRef.current(intent)
+          }
+        }
+
+        notifyError(err, copy.stopFailed, retry ? { action: { label: copy.stopRetry, onClick: onRetry } } : {})
+      }
+    },
+    [
+      bindRecoveredRuntime,
+      copy.stopFailed,
+      copy.stopHoldNotStored,
+      copy.stopRetry,
+      readState,
+      requestSessionGateway,
+      update
+    ]
+  )
 
   const cancelRunRef = useRef(cancelRun)
   cancelRunRef.current = cancelRun
@@ -585,7 +613,7 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
     (
       text: string,
       truncateOrdinal: number | undefined,
-      interruptFirst: boolean,
+      interruptFirst: RewindInterrupt,
       truncateMessageId?: string,
       truncateRowId?: number,
       sourceText?: string,
@@ -666,7 +694,7 @@ export function useSessionTileActions({ requestGateway, runtimeId, scope, stored
           await submitRewind(
             plan.text,
             plan.truncateOrdinal,
-            false,
+            'never',
             plan.truncateMessageId,
             plan.truncateRowId,
             plan.sourceText,

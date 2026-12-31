@@ -57,6 +57,9 @@ Lanes:
   set of tests reads, so a one-entry PR need not run 23k tests on three OSes.
   ``plugin-catalog/README.md`` is not entry data (a docs page mirrors it), and
   any other file in the diff brings the full Python suite back.
+* ``plugin_catalog`` — the admission checks for catalog entries
+  (plugin-catalog-ci.yml). Any file under ``plugin-catalog/`` starts them; an
+  email map alone does not.
 * ``remote_backends`` — the SSH and Docker terminal backends against a real
   sshd container and the runner's Docker daemon (remote-backends.yml). Every
   other test of those backends is mocked, so a change to the backends, the
@@ -247,9 +250,10 @@ _PY_RELEVANT_CONTRACT_FILES = {
     "plugins/AGENTS.md",
 }
 
+_PLUGIN_CATALOG = "plugin-catalog/"
 # Catalog entry data: read by the catalog tests and the Plugin Catalog CI
 # admission gate, executed by nothing. Same set that gate allows in an entry PR.
-_CATALOG_DATA = ("plugin-catalog/", "contributors/emails/")
+_CATALOG_DATA = (_PLUGIN_CATALOG, "contributors/emails/")
 
 # Supply-chain scan: files that can execute code at install/import time.
 _SCAN_EXTS = (".py", ".pth")
@@ -418,6 +422,7 @@ _UPDATE_PIPELINE = (
     "hermes_cli/_scan_venv_blockers.py",
     "hermes_cli/dashboard_procs.py",
     "hermes_cli/desktop_update",  # desktop_update_verify
+    "hermes_cli/desktop_parked_update.py",  # a rebuilt app that waits for the running one to quit
     "hermes_cli/gateway.py",  # fleet restart / verify
     "hermes_cli/gateway_systemd_unit_text.py",  # the unit text gateway.py generates
     "hermes_cli/gateway_windows",  # Windows pause / resume
@@ -493,6 +498,7 @@ _UPDATE_DEPENDENCIES = (
     "hermes_cli/memory_provider_migration.py",
     "hermes_cli/left_core_migration/",  # source_build migrates plugins that left core
     "hermes_cli/default_plugins.py",  # the update tail and boot bootstrap install catalog defaults
+    "hermes_cli/config_backups.py",  # post_update secures and restores its migration backups through it
     "hermes_cli/config_version_stamp.py",  # post_update converts legacy AGENT_BROWSER_* before stamping
     "hermes_cli/web_build_limits.py",  # source_build caps the dashboard Node build
     "hermes_cli/desktop_console.py",
@@ -506,6 +512,7 @@ _UPDATE_DEPENDENCIES = (
     "hermes_cli/backup_cron_prompts.py",  # restore_cron_prompt_fields_if_degraded (update_cmd_config)
     "hermes_cli/backup_restore.py",
     "hermes_cli/backup_atomic.py",  # the post-update guard fsyncs the copy of the state.db it replaces
+    "hermes_cli/backup_staging.py",  # the full backup's progress lines read its staged sizes
     "gateway/runtime_ownership.py",  # the guard holds the maintenance reservation across copy + restore
     original_path("sqlite_support.py"),  # the guard opens the restored state.db read-only to check its tables
     "hermes_cli/config_backend.py",  # update_channel writes the channel key through the seam
@@ -534,6 +541,7 @@ _UPDATE_DEPENDENCIES = (
     "hermes_platform/resolver/__init__.py",  # update_cmd_commit's interpreter lookup
     "hermes_platform/resolver/base.py",
     "hermes_platform/resolver/core.py",
+    "hermes_platform/resolver/windows_system.py",  # the Windows pause's taskkill and sc
     "hermes_platform/resolver/git.py",  # macOS CLT git guard used by _subprocess_compat and source_check
     "agent/curator.py",
     "plugins/memory/__init__.py",
@@ -684,6 +692,7 @@ _E2E_LANES: dict[str, tuple[str, ...]] = {
         "scripts/install.sh",
         "hermes_cli/update_",
         "hermes_cli/main_desktop",  # the entry point and the main_desktop_* siblings it imports
+        "hermes_cli/desktop_parked_update.py",
         *_DESKTOP_BUILD_ENTRY_POINTS,
         *_UPDATE_DEPENDENCIES,
         # Pipeline modules the Desktop build entry points import directly.
@@ -844,6 +853,7 @@ def classify(files: list[str], run_e2e: bool = False) -> dict[str, bool]:
         "rust": any(_is_rust(f) for f in files),
         "remote_backends": any(f.startswith(_REMOTE_BACKEND_PATHS) for f in files),
         "catalog": catalog,
+        "plugin_catalog": any(f.startswith(_PLUGIN_CATALOG) for f in files),
         **{lane: run_e2e or on for lane, on in _slow_lanes(files).items()},
     }
     consumers = [c for f in files for c in _SHARED_FIXTURE_CONSUMERS.get(f, ())]
@@ -867,6 +877,7 @@ def classify(files: list[str], run_e2e: bool = False) -> dict[str, bool]:
         ret["rust"] = True
         ret["remote_backends"] = True
         ret["catalog"] = True
+        ret["plugin_catalog"] = True
         ret.update(dict.fromkeys(_slow_lanes([]), True))
     return ret
 
@@ -967,6 +978,102 @@ def changed_paths(lines: list[str]) -> list[str]:
     return paths
 
 
+# ---------------------------------------------------------------------------
+# Workflow relevance gates
+#
+# The lanes above answer "which CI job does this diff need?" for ci.yaml. A
+# workflow with its own ``pull_request`` trigger needs the same answer for its
+# own work, so it calls ``.github/workflows/detect-changes.yml`` and gates its
+# jobs on one of the gates below. They are computed here, from the same changed
+# file list the lanes use, so the repository still has exactly one classifier.
+#
+# Why not a ``paths:`` filter on the workflow: a workflow that does not trigger
+# posts no check at all, and a required check that never reports leaves the pull
+# request blocked forever. A gated job reports ``skipped`` instead.
+
+# Files that change how every CodeQL scan works. A diff touching one of them
+# scans every language, as the canaries workflow's own paths filter did.
+_CODEQL_SETUP = (
+    ".github/codeql/",
+    ".github/workflows/codeql.yml",
+    ".github/workflows/codeql-canaries.yml",
+    "scripts/ci/check_codeql_canaries.py",
+    "scripts/ci/codeql_alert_drift.py",
+)
+# CodeQL's own paths-ignore, from codeql.yml: these are never analysed, so a
+# diff inside them cannot change what a scan would find.
+_CODEQL_UNSCANNED = ("tests/", "tests-js/", "evals/", "contributors/")
+_CODEQL_JS_EXTS = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")
+_CODEQL_NPM_FILES = {"package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"}
+# pm-bundle.yml's own pull_request paths, minus the markdown it ignores.
+_PM_BUNDLE_PATHS = (
+    "scripts/bundles/",
+    "scripts/windows-build-deps.ps1",
+    "scripts/build/windows-deps.ps1",
+    ".github/actions/desktop-build-cache/",
+    ".github/actions/setup-windows-build-deps/",
+    ".github/workflows/pm-bundle.yml",
+)
+_PM_BUNDLE_FILES = {"scripts/ci/desktop_build_cache.py", "uv.lock", "pyproject.toml"}
+# sandbox-image.yml's own pull_request paths.
+_SANDBOX_IMAGE_FILES = {
+    "docker/sandbox-desktop.Dockerfile",
+    "docker/sandbox-desktop-smoke.sh",
+    ".github/workflows/sandbox-image.yml",
+}
+# termux-verify.yml's own pull_request paths, minus the markdown it ignores.
+_TERMUX_PATHS = (
+    "scripts/termux/",
+    "tests/scripts/test_termux",
+    ".github/workflows/termux-verify.yml",
+)
+
+
+def _is_pm(p: str) -> bool:
+    return p.startswith("pm/") and not p.endswith(".md")
+
+
+def _codeql_scanned(p: str) -> bool:
+    """Would CodeQL read this file? Mirrors the paths-ignore in codeql.yml."""
+    if p.startswith(_CODEQL_UNSCANNED):
+        return False
+    if "/__tests__/" in p:
+        return False
+    return not os.path.basename(p).endswith((".test.ts", ".test.tsx", ".test.mjs", ".spec.ts"))
+
+
+def workflow_gates(files: list[str]) -> dict[str, bool]:
+    """Per-workflow relevance gates; see the comment block above.
+
+    Fail open: an empty diff (push, dispatch, or a compare API that returned
+    nothing) runs every gated workflow, exactly as an empty diff turns every
+    lane on.
+    """
+    files = [original_path(f.strip()) for f in files if f.strip()]
+    setup = any(f.startswith(_CODEQL_SETUP[0]) or f in _CODEQL_SETUP[1:] for f in files)
+    scanned = [f for f in files if _codeql_scanned(f)]
+    gates = {
+        # CodeQL runs per language: only the language whose code changed is scanned.
+        "codeql_actions": setup
+        or any(f.startswith((".github/workflows/", ".github/actions/")) for f in files),
+        "codeql_python": setup or any(f.endswith(".py") for f in scanned),
+        "codeql_javascript": setup
+        or any(
+            f.endswith(_CODEQL_JS_EXTS) or os.path.basename(f) in _CODEQL_NPM_FILES
+            for f in scanned
+        ),
+        "codeql_rust": setup or any(_is_rust(f) for f in scanned),
+        "pm_bundle": any(
+            _is_pm(f) or f.startswith(_PM_BUNDLE_PATHS) or f in _PM_BUNDLE_FILES for f in files
+        ),
+        "sandbox_image": any(f in _SANDBOX_IMAGE_FILES for f in files),
+        "termux": any(f.startswith(_TERMUX_PATHS) or _is_pm(f) for f in files),
+    }
+    if not files:
+        return dict.fromkeys(gates, True)
+    return gates
+
+
 def main() -> int:
     lines = sys.stdin.read().split("\n")
     pr_files_unavailable = False
@@ -992,6 +1099,7 @@ def main() -> int:
         **{key: str(value).lower() for key, value in lanes.items()},
         "pr_files_unavailable": str(pr_files_unavailable).lower(),
         **deflake_outputs(deflake),
+        **{key: str(value).lower() for key, value in workflow_gates(files).items()},
     }
     out = "\n".join(f"{key}={value}" for key, value in output_pairs.items())
     if dest := os.environ.get("GITHUB_OUTPUT"):
