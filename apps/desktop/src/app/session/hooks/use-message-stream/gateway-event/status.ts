@@ -39,7 +39,9 @@ import type { GatewayEventContext, GatewayEventDeps } from './types'
 /** The session a notice frame names (never the routed/focused one), scoped by its (connection, profile) backend. */
 function noticeOwner({ event, explicitSid }: GatewayEventContext): NoticeOwner {
   return {
-    ...(event.connectionId && event.profile ? { agent: { connectionId: event.connectionId, profile: event.profile } } : {}),
+    ...(event.connectionId && event.profile
+      ? { agent: { connectionId: event.connectionId, profile: event.profile } }
+      : {}),
     backend: registryBackendScopeKey(event.connectionId ?? null, event.profile ?? null),
     sessionId: explicitSid || null
   }
@@ -74,7 +76,8 @@ function toastGatewayError(
   surface: ErrorSurface | null,
   toastMessage: string,
   onScreen: boolean,
-  diskFullToastId: string
+  diskFullToastId: string,
+  owner: NoticeOwner['agent']
 ): void {
   if (onScreen && surface) {
     return
@@ -87,10 +90,13 @@ function toastGatewayError(
   }
 
   notify({
+    // A new chat runs into the same provider, sign-in, credit or connection problem.
+    askHermes: surface && surface.layer !== 'runtime' ? false : undefined,
     detail: surface ? errorMessage : undefined,
     id: `gateway-error:${errorMessage}`,
     kind: 'error',
     message: toastMessage,
+    owner,
     title: translateNow('assistant.thread.errorToastTitle')
   })
 }
@@ -491,7 +497,7 @@ export function handleStatusEvent(ctx: GatewayEventContext): boolean {
     if (looksLikeProviderSetup) {
       requestDesktopOnboarding(errorMessage)
     } else {
-      toastGatewayError(errorMessage, surface, toastMessage, isActiveEvent, toastId)
+      toastGatewayError(errorMessage, surface, toastMessage, isActiveEvent, toastId, noticeOwner(ctx).agent)
     }
 
     if (sessionId) {
