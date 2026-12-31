@@ -36,6 +36,14 @@ describe('a row of badges draws as one line of dim text', () => {
     expect(badgeRowAsTextLine(concat)).toBe(concat)
   })
 
+  it('folds a label that contains a comma', () => {
+    // The argument scan used to stop at the first comma, so `"a, b"` read as `"a` and the row
+    // stayed unfolded — a regression for every label with a comma in it.
+    const program = 'badges = Row([Badge("a, b", null, "bot"), Badge("c", "info")])'
+
+    expect(badgeRowAsTextLine(program)).toBe('badges = Text("a, b \u00b7 c", "sm", "muted")')
+  })
+
   it('keeps an escaped quote in the program the renderer hands the library', () => {
     // The pipeline unescaped `\\"` into a bare quote, so the library read `"say "` as the label
     // and everything after the quote was lost.
