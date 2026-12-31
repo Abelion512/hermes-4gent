@@ -1827,8 +1827,8 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
           <TouchActionCluster
             branchInNewChat={branchInNewChat}
             canReply={canReply}
-            copyButton={copyButton}
             copy={copy}
+            copyButton={copyButton}
             fullResponseAvailable={fullResponseAvailable}
             getFullResponseText={getFullResponseText}
             onReply={startReply}
