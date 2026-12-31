@@ -240,3 +240,51 @@ it('reads the whole response only when Shift chose the read-aloud row', async ()
     )
   )
 })
+
+it('forgets a Shift press that never chose the read-aloud row', async () => {
+  const speech = vi.mocked(playSpeechText)
+  const stored = [
+    { role: 'user', content: 'Verify it.', timestamp: 1 },
+    { role: 'assistant', content: 'Checking the deployment.', timestamp: 2 },
+    {
+      role: 'user',
+      content: '[IMPORTANT: Background process proc_example completed normally (exit code 0).\nOutput:\nVerified.]',
+      timestamp: 3,
+      display_kind: 'process_complete',
+      display_metadata: { display_text: 'Background Process Finished: verify' }
+    },
+    { role: 'assistant', content: 'The deployment is verified.', timestamp: 4 }
+  ] as SessionMessage[]
+
+  render(
+    <ThreadRuntime messages={toChatMessages(stored).map(toRuntimeMessage)}>
+      <Thread />
+    </ThreadRuntime>
+  )
+
+  const openReadAloud = async () => {
+    await waitFor(() => {
+      if (screen.queryAllByRole('menuitem').length === 0) {
+        fireEvent.keyDown(screen.getAllByLabelText('More actions')[0]!, { key: 'Enter' })
+      }
+
+      expect(screen.queryAllByRole('menuitem').length).toBeGreaterThan(0)
+    })
+
+    const item = screen.queryAllByRole('menuitem').find(candidate => /read aloud/i.test(candidate.textContent ?? ''))
+
+    if (!item) {
+      throw new Error('no read-aloud row')
+    }
+
+    return item
+  }
+
+  // Shift down on the row, then the pointer leaves it: nothing is selected, so the flag must
+  // not survive the press. The next plain Enter reads the tail reply, not the whole group.
+  const item = await openReadAloud()
+  fireEvent.keyDown(item, { key: 'Shift', shiftKey: true })
+  fireEvent.pointerLeave(item)
+  fireEvent.keyDown(item, { key: 'Enter' })
+  await waitFor(() => expect(speech).toHaveBeenLastCalledWith('The deployment is verified.', expect.anything()))
+})

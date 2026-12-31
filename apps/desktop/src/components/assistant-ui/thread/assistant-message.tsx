@@ -1634,6 +1634,12 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
   const captureReadAloudShift = (event: { shiftKey?: boolean }) => {
     readAloudShift.current = Boolean(event.shiftKey)
   }
+  // A Shift press that ends anywhere but this row selects nothing, so the flag has to die with
+  // the press. Otherwise the next activation that never touches this row — typeahead on "r", a
+  // bare Enter — reads the whole response group instead of the tail reply.
+  const forgetReadAloudShift = () => {
+    readAloudShift.current = false
+  }
 
   const moreMenu = (
     <ActionsMenu
@@ -1656,7 +1662,9 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
             key: 'read-aloud',
             label: readAloud.menuLabel,
             onKeyDown: captureReadAloudShift,
+            onPointerCancel: forgetReadAloudShift,
             onPointerDown: captureReadAloudShift,
+            onPointerLeave: forgetReadAloudShift,
             onSelect: () => {
               const shiftKey = readAloudShift.current
 
