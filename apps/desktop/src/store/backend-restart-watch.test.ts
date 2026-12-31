@@ -13,6 +13,7 @@ const T0 = 1_000_000
 const base = { connected: false, turnRunning: false, restarting: false }
 
 const down = (overrides: Partial<BackendRestartWatchState> = {}): BackendRestartWatchState => ({
+  owner: null,
   downSince: T0,
   attempts: 0,
   promptOpen: false,
@@ -94,5 +95,27 @@ describe('backend restart watch', () => {
 
     expect(step.action).toBe('none')
     expect(step.state).toEqual(initialBackendRestartWatch)
+  })
+})
+
+describe('an outage belongs to one connection', () => {
+  it('does not spend the last backend\'s attempts on the one the user switched to', () => {
+    const a = { ...down({ attempts: 1 }), owner: 'conn-a' }
+
+    // The user switches to a backend that has never connected; it is down too, from now.
+    const switched = stepBackendRestartWatch(a, { ...base, now: T0 + 60_000, owner: 'conn-b' })
+
+    expect(switched.action).toBe('none')
+    expect(switched.state.owner).toBe('conn-b')
+    expect(switched.state.attempts).toBe(0)
+    expect(switched.state.downSince).toBe(T0 + 60_000)
+  })
+
+  it('clears the outage of the connection the user left', () => {
+    const a = { ...down({ dismissed: true }), owner: 'conn-a' }
+
+    const switched = stepBackendRestartWatch(a, { connected: true, turnRunning: false, restarting: false, now: T0 + 1_000, owner: 'conn-b' })
+
+    expect(switched.state).toEqual({ ...initialBackendRestartWatch, owner: 'conn-b' })
   })
 })

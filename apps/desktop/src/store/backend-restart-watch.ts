@@ -24,6 +24,12 @@ import {
  */
 
 export interface BackendRestartWatchState {
+  /**
+   * The connection this outage belongs to, or null before one was named. An outage is a fact
+   * about one backend: carrying its timer and its spent attempts onto another connection would
+   * restart a backend that never went down.
+   */
+  owner: string | null
   /** When this outage began, or null while the backend is answering. */
   downSince: number | null
   /** Automatic restarts already spent on this outage. */
@@ -35,6 +41,7 @@ export interface BackendRestartWatchState {
 }
 
 export const initialBackendRestartWatch: BackendRestartWatchState = {
+  owner: null,
   downSince: null,
   attempts: 0,
   promptOpen: false,
@@ -42,6 +49,8 @@ export const initialBackendRestartWatch: BackendRestartWatchState = {
 }
 
 export interface BackendRestartWatchInput {
+  /** The connection this tick is about. Omitted means "the same one as before". */
+  owner?: string | null
   connected: boolean
   now: number
   turnRunning: boolean
@@ -61,6 +70,18 @@ export function stepBackendRestartWatch(
   state: BackendRestartWatchState,
   input: BackendRestartWatchInput
 ): BackendRestartWatchStep {
+  // A different connection is a different backend: its outage has not happened yet, and the
+  // attempts spent on the last one are not its budget.
+  if (input.owner !== undefined && input.owner !== state.owner) {
+    const switched = { ...initialBackendRestartWatch, owner: input.owner }
+
+    if (input.connected) {
+      return { state: switched, action: 'none' }
+    }
+
+    state = switched
+  }
+
   if (input.connected) {
     const atRest =
       state.downSince === null && state.attempts === 0 && !state.promptOpen && !state.dismissed

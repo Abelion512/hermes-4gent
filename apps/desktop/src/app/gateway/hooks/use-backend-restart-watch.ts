@@ -35,9 +35,11 @@ export function useBackendRestartWatch(): BackendRestartWatch {
   useEffect(() => {
     const step = () => {
       const connected = gatewayRouteState($connection.get()?.connectionId ?? null, $activeGatewayRoute.get()).open
+      const owner = $connection.get()?.connectionId ?? null
       const current = $backendRestartWatch.get()
       const next = stepBackendRestartWatch(current, {
         connected,
+        owner,
         now: Date.now(),
         restarting: $gatewayRestarting.get(),
         turnRunning: $workingSessionIds.get().length > 0
