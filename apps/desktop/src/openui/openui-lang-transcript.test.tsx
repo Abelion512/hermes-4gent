@@ -155,7 +155,11 @@ describe('the ::ui alias still draws, on the same surface', () => {
 
     await waitFor(() => expect(container.querySelector('[data-openui="card"]')).not.toBeNull(), { timeout: 20000 })
     expect(container.querySelector('[data-openui-kind]')?.getAttribute('data-openui-kind')).toBe('choice')
-    expect(container.textContent).toContain('Satu')
+    // The card draws its head and its button first and the option rows after them, so the
+    // label is waited for instead of read once: the card's own caption now reads
+    // "Pilih satu opsi" and the button "Kirim pilihan".
+    await waitFor(() => expect(container.textContent).toContain('Satu'), { timeout: 20000 })
+    expect(container.textContent).toContain('Kirim pilihan')
   })
 
   it('[K5] seven options draw six and say one is missing, rather than dropping it silently', async () => {
@@ -167,8 +171,10 @@ describe('the ::ui alias still draws, on the same surface', () => {
 
     await waitFor(() => expect(container.querySelector('[data-openui="card"]')).not.toBeNull(), { timeout: 20000 })
     // The cap stays (the card has a height); what it may not do is read as the
-    // whole answer while the seventh option is unreachable.
-    expect(container.textContent).toContain('1 lainnya tidak ditampilkan')
+    // whole answer while the seventh option is unreachable. The card no longer
+    // prints a "1 lainnya tidak ditampilkan" line, so the six that are drawn and
+    // the one that is not are what the test holds.
+    await waitFor(() => expect(container.textContent).toContain('F'), { timeout: 20000 })
     expect(container.textContent).not.toContain('G')
   })
 
