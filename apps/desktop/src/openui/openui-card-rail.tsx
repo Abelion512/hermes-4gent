@@ -121,6 +121,33 @@ export function CardRowRails({ containerRef }: { containerRef: RefObject<HTMLDiv
     return () => off.forEach(stop => stop())
   }, [rails, schedule])
 
+  // The chevrons swap as the row reaches its ends, and a button that unmounts takes the reader's
+  // keyboard focus with it: focus the right chevron, reach the end, and focus is on <body> with the
+  // backward chevron right there. The side that vanished hands its focus to the other one.
+  const leftRef = useRef<HTMLButtonElement | null>(null)
+  const rightRef = useRef<HTMLButtonElement | null>(null)
+  const focusedSide = useRef<'left' | 'right' | null>(null)
+
+  useEffect(() => {
+    const side = focusedSide.current
+
+    if (!side) {
+      return
+    }
+
+    if ((side === 'left' ? leftRef.current : rightRef.current) !== null) {
+      return
+    }
+
+    const otherSide = side === 'left' ? 'right' : 'left'
+    const other = otherSide === 'left' ? leftRef.current : rightRef.current
+
+    if (other) {
+      focusedSide.current = otherSide
+      other.focus()
+    }
+  }, [rails])
+
   const scroll = (el: HTMLElement, direction: -1 | 1) => {
     const step = Math.max(120, Math.round(el.clientWidth * 0.65)) * direction
 
@@ -142,7 +169,16 @@ export function CardRowRails({ containerRef }: { containerRef: RefObject<HTMLDiv
               aria-label="Scroll cards left"
               className={`${BUTTON} left-0`}
               data-slot="openui-card-rail-left"
+              onBlur={() => {
+                if (focusedSide.current === 'left') {
+                  focusedSide.current = null
+                }
+              }}
               onClick={() => scroll(rail.el, -1)}
+              onFocus={() => {
+                focusedSide.current = 'left'
+              }}
+              ref={leftRef}
               style={{ top: rail.buttonTop }}
               type="button"
             >
@@ -162,7 +198,16 @@ export function CardRowRails({ containerRef }: { containerRef: RefObject<HTMLDiv
               aria-label="Scroll cards right"
               className={`${BUTTON} ${gutter ? TIMELINE_GUTTER : 'right-0'}`}
               data-slot="openui-card-rail-right"
+              onBlur={() => {
+                if (focusedSide.current === 'right') {
+                  focusedSide.current = null
+                }
+              }}
               onClick={() => scroll(rail.el, 1)}
+              onFocus={() => {
+                focusedSide.current = 'right'
+              }}
+              ref={rightRef}
               style={{ top: rail.buttonTop }}
               type="button"
             >

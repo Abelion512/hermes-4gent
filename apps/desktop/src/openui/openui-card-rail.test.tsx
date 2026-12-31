@@ -117,6 +117,21 @@ describe('CardRowRails', () => {
     })
   })
 
+  it('hands keyboard focus to the other chevron when the active one unmounts', async () => {
+    render(<Harness />)
+
+    const forward = screen.getByLabelText('Scroll cards right')
+    forward.focus()
+    expect(document.activeElement).toBe(forward)
+
+    // Reach the end: the forward chevron unmounts and the backward one appears.
+    row.scrollLeft = 252
+    screen.getByTestId('row').dispatchEvent(new Event('scroll'))
+
+    await waitFor(() => expect(screen.getByLabelText('Scroll cards left')).toBeTruthy())
+    expect(document.activeElement).toBe(screen.getByLabelText('Scroll cards left'))
+  })
+
   it('scrolls the row by most of its width when the forward chevron is clicked', async () => {
     render(<Harness />)
 
