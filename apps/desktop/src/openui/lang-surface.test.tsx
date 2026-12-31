@@ -8,7 +8,7 @@
  * same failure. The OpenUI packages are stubbed, so the tests run without them
  * installed and can count how often the program was drawn.
  */
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { failureDetail, OpenUiLangSurface, resetLangParts } from './lang-surface'
@@ -167,7 +167,7 @@ describe('OpenUiLangSurface hand-off', () => {
 
     fireEvent.click(await screen.findByText('handoff'))
 
-    expect(composer.submit).toHaveBeenCalledWith('sess-7', 'Bantu saya')
+    await waitFor(() => expect(composer.submit).toHaveBeenCalledWith('sess-7', 'Bantu saya'))
     expect(screen.queryByText(/Jawaban tidak terkirim/)).toBeNull()
   })
 

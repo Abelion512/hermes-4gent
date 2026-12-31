@@ -18,14 +18,13 @@
  */
 import './lang-theme-scope.css'
 
-import { host } from '@hermes/plugin-sdk'
 import { createElement, type ReactNode, useEffect, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { ErrorIcon } from '@/components/ui/error-state'
 
 import { looksLikeProgram, programAttempt, programInTranscript, programText, renderableProgram } from './lang-program'
-import { messageOf } from './openui-chat-surface'
+import { messageOf } from './message-of'
 
 // Read in `markdown-text.tsx` to decide how a message is drawn; re-exported here
 // so the transcript keeps importing them from the surface that draws them.
@@ -289,8 +288,13 @@ export function OpenUiLangSurface({
       if (event.type === 'continue_conversation') {
         const text = messageOf(event)
 
+        // The host is read when a hand-off actually happens, not when this module
+        // loads: the SDK is large, and every importer of the transcript would
+        // otherwise pay for it, tests included.
         if (text.trim()) {
-          setRefused(!host.composer.submit(sessionId, text))
+          void import('@hermes/plugin-sdk').then(({ host }) => {
+            setRefused(!host.composer.submit(sessionId, text))
+          })
         }
       }
 

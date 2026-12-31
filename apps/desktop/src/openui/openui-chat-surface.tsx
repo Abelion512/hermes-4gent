@@ -23,6 +23,7 @@ import { host } from '@hermes/plugin-sdk'
 import { type ComponentType, createElement, type ReactNode, useEffect, useState } from 'react'
 
 import { loadGalleryParts } from './intelligent-ui-surface'
+import { messageOf } from './message-of'
 import { unescapeLangStrings } from './lang-escapes'
 
 type Parts = Awaited<ReturnType<typeof loadGalleryParts>>
@@ -42,13 +43,6 @@ export type OpenUiChatSurfaceProps = {
    * its tool call that way, instead of sending the answer as a new turn.
    */
   onAction?: (event: { humanFriendlyMessage?: string; params?: Record<string, unknown>; type: string }) => boolean
-}
-
-/** The words a program's hand-off carries: its own parameter, else the library's summary. */
-export function messageOf(event: { humanFriendlyMessage?: string; params?: Record<string, unknown> }): string {
-  const message = event.params?.message
-
-  return typeof message === 'string' && message.trim() ? message : (event.humanFriendlyMessage ?? '')
 }
 
 export function OpenUiChatSurface({ fallback, kind, lang, onAction, sessionId }: OpenUiChatSurfaceProps): ReactNode {
