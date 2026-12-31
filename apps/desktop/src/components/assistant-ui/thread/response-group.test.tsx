@@ -26,26 +26,37 @@ afterEach(() => {
 })
 
 // The turn's actions menu: the trigger is hover-only (outside the accessibility tree), so it is found
-// by its label, and the menu renders in a portal, so its rows are found through `screen`. A pick does
-// not unmount the menu here, so the trigger is pressed at most once, and only when the menu is shut:
-// one Enter opens it, and a press that opens nothing is a regression this asserts against rather than
-// retries away.
+// by its label, and the menu renders in a portal, so its rows are found through `screen`. It is always
+// opened by one Enter, and every pick has to leave the menu closed: reading a row out of a menu that is
+// still open would stop testing that one Enter opens one.
 const openTurnMenu = async (name: RegExp) => {
-  const findRow = () =>
-    screen.queryAllByRole('menuitem').find(candidate => name.test(candidate.textContent ?? ''))
-
-  if (screen.queryAllByRole('menuitem').length === 0) {
-    fireEvent.keyDown(screen.getAllByLabelText('More actions')[0]!, { key: 'Enter' })
-  }
+  fireEvent.keyDown(screen.getAllByLabelText('More actions')[0]!, { key: 'Enter' })
 
   const item = await waitFor(() => {
-    const found = findRow()
+    const found = screen.queryAllByRole('menuitem').find(candidate => name.test(candidate.textContent ?? ''))
     expect(found).toBeDefined()
 
     return found!
   })
 
   return item
+}
+
+const menuIsClosed = () =>
+  waitFor(() => expect(screen.queryAllByRole('menuitem')).toHaveLength(0))
+
+// A Radix item selects on Enter and closes the menu itself.
+const pickItem = async (name: RegExp) => {
+  fireEvent.keyDown(await openTurnMenu(name), { key: 'Enter' })
+  await menuIsClosed()
+}
+
+// Copy full response is a plain button inside the menu, not a Radix item, so nothing tells the menu to
+// close when it is pressed. Escape closes it, and the closed state is asserted like every other pick.
+const pickCopyFull = async (name: RegExp) => {
+  fireEvent.click(await openTurnMenu(name))
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+  await menuIsClosed()
 }
 
 it('keeps background continuations in one response with one action bar and the original message identities', async () => {
@@ -96,13 +107,11 @@ it('keeps background continuations in one response with one action bar and the o
     fireEvent.click(within(actions).getAllByRole('button', { name: /^copy$/i })[0]!)
     await waitFor(() => expect(clipboard.writeText).toHaveBeenLastCalledWith('The deployment is verified.'))
     // Copy full response and Branch sit behind the turn's one actions menu.
-    const menuItem = (name: RegExp) => openTurnMenu(name)
-
-    fireEvent.click(await menuItem(/copy full response/i))
+    await pickCopyFull(/copy full response/i)
     await waitFor(() =>
       expect(clipboard.writeText).toHaveBeenLastCalledWith('Checking the deployment.\n\nThe deployment is verified.')
     )
-    fireEvent.click(await menuItem(/branch/i))
+    await pickItem(/branch/i)
     expect(branch).toHaveBeenLastCalledWith(messages[3]!.id)
 
     const pending: ThreadMessage[] = [
@@ -219,6 +228,7 @@ it('reads the whole response only when Shift chose the read-aloud row', async ()
 
   fireEvent.keyDown(await openReadAloud(), { key: 'Enter' })
   await waitFor(() => expect(speech).toHaveBeenLastCalledWith('The deployment is verified.', expect.anything()))
+  await menuIsClosed()
 
   fireEvent.keyDown(await openReadAloud(), { key: 'Enter', shiftKey: true })
   await waitFor(() =>
@@ -227,6 +237,7 @@ it('reads the whole response only when Shift chose the read-aloud row', async ()
       expect.anything()
     )
   )
+  await menuIsClosed()
 })
 
 it('forgets a Shift press that never chose the read-aloud row', async () => {
@@ -259,4 +270,5 @@ it('forgets a Shift press that never chose the read-aloud row', async () => {
   fireEvent.pointerLeave(item)
   fireEvent.keyDown(item, { key: 'Enter' })
   await waitFor(() => expect(speech).toHaveBeenLastCalledWith('The deployment is verified.', expect.anything()))
+  await menuIsClosed()
 })
