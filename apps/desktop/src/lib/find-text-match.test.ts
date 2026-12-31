@@ -40,6 +40,11 @@ describe('block boundaries', () => {
 // A long colored code block is ONE text block of many token segments. Walking
 // every segment per match is matches × segments; these sizes make that cost
 // seconds while the forward-only cursor stays far below the budget.
+// The ratio ceiling below is measured, not guessed: 12,000 matches cost 2.1x the same tree with
+// 12 matches, while rescanning per match would cost ~1000x. Anything under this ceiling is a
+// forward-only walk on any machine.
+const PERF_RATIO_CEILING = 25
+
 describe('matching cost on long colored blocks', () => {
   it('hasUnmarkedMatch walks a fully wrapped block once', () => {
     const tokens = 40_000
@@ -56,15 +61,35 @@ describe('matching cost on long colored blocks', () => {
   it('highlightMatches does not rescan earlier segments for each match', () => {
     const filler = 100_000
     const hits = 12_000
-    const root = plant(`<code>${'<span>x</span>'.repeat(filler)}${'<span>a</span>'.repeat(hits)}</code>`)
+    // A fixed wall-clock budget cannot hold on a shared runner: this case measured 778 ms here
+    // and 2966 ms on CI's 4-vCPU runner. What the test is for is the shape of the cost, so the
+    // same tree with 12 hits instead of 12,000 is timed in the same run: a forward-only walk
+    // costs about the same either way (2.1x measured here), while rescanning earlier segments
+    // per match costs ~1000x. The runner cancels out; only the match count differs.
+    const measure = (hitCount: number): { elapsed: number; groups: ReturnType<typeof highlightMatches> } => {
+      const html = `<code>${'<span>x</span>'.repeat(filler)}${'<span>a</span>'.repeat(hitCount)}${'<span>x</span>'.repeat(hits - hitCount)}</code>`
+      let elapsed = Number.POSITIVE_INFINITY
+      let groups: ReturnType<typeof highlightMatches> = []
 
-    const started = performance.now()
-    const groups = highlightMatches(root, 'a')
-    const elapsed = performance.now() - started
+      for (let run = 0; run < 3; run += 1) {
+        const root = plant(html)
+        const started = performance.now()
 
-    expect(groups).toHaveLength(hits)
-    expect(groups.every(group => group.marks.length === 1 && group.marks[0]!.textContent === 'a')).toBe(true)
-    expect(elapsed).toBeLessThan(2500)
+        groups = highlightMatches(root, 'a')
+        elapsed = Math.min(elapsed, performance.now() - started)
+        root.remove()
+      }
+
+      return { elapsed, groups }
+    }
+
+    const heavy = measure(hits)
+    const light = measure(12)
+
+    expect(heavy.groups).toHaveLength(hits)
+    expect(heavy.groups.every(group => group.marks.length === 1 && group.marks[0]!.textContent === 'a')).toBe(true)
+    expect(light.groups).toHaveLength(12)
+    expect(heavy.elapsed / Math.max(light.elapsed, 1)).toBeLessThan(PERF_RATIO_CEILING)
   })
 
   it('wraps a match spanning several segments as one hit of ordered pieces', () => {
