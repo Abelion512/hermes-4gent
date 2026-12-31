@@ -228,7 +228,7 @@ def attempts_used(repo: str, pr_number: int, token: str) -> int:
             continue
         stamp = str((inner.get("committer") or {}).get("date") or "")
         try:
-            when = datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+            when = datetime.datetime.fromisoformat(stamp).timestamp()
         except ValueError:
             used += 1
             continue
