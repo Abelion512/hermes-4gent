@@ -131,8 +131,9 @@ const $mountedTranscriptPanes = atom(0)
 // Never offer "Show earlier" over fewer turns than this, however heavy they
 // are. A weight-only cut on a session of enormous turns put the button two
 // turns from the bottom, where it reads as broken rather than as paging — the
-// user has not been given enough transcript to have gone looking for more.
-// The store window caps what the DOM can reach at all, so a floor here stays bounded.
+// user has not been given enough transcript to have gone looking for more. The
+// store window caps what the DOM can reach at all, so a floor here stays
+// bounded.
 const MIN_VISIBLE_GROUPS = 8
 // Synchronous remount commit. A parked tab mounts this many paint-units before
 // the first frame; applyTarget then forces layout of exactly those rows, and
@@ -216,8 +217,9 @@ export function hasTranscriptTextSelection(scrollElement?: Element | null): bool
 
   const selection = document.getSelection()
 
-  // Check DOM range collapse before `selection.isCollapsed`: in Blink it forces a synchronous
-  // style/layout update on a dirty transcript even with the caret collapsed in the composer.
+  // Check DOM range collapse before `selection.isCollapsed`: in Blink,
+  // `DOMSelection.isCollapsed` triggers a synchronous style/layout update on a
+  // dirty transcript even when the caret is collapsed in the composer.
   if (
     !selection ||
     selection.rangeCount === 0 ||
@@ -256,8 +258,9 @@ export function shouldSnapOnRunStart(remainingPx: number, thresholdPx = RUN_STAR
   return remainingPx < thresholdPx
 }
 
-// True when the pin-to-bottom settle should re-arm: a same-session refresh (emptied and
-// repopulated under the same key) keeps the reader's position, only a switch or cold load re-pins.
+// True when the pin-to-bottom settle should re-arm. A same-session refresh
+// (transcript briefly emptied and repopulated under the same key) must keep
+// the reader's position; only a session switch or a cold-load arrival re-pins.
 export function shouldRePinOnTranscriptReload(opts: { sessionSwitched: boolean; settledNonEmpty: boolean }): boolean {
   return opts.sessionSwitched || !opts.settledNonEmpty
 }
@@ -2027,7 +2030,9 @@ const ThreadMessageListInner: FC<ThreadMessageListProps> = ({
             </div>
           ) : (
             <VisualTranscriptGate>
-              <TranscriptRows ledger={rowKeyLedger} onFoldToggle={onFoldToggle}>{rows}</TranscriptRows>
+              <TranscriptRows ledger={rowKeyLedger} onFoldToggle={onFoldToggle}>
+                {rows}
+              </TranscriptRows>
             </VisualTranscriptGate>
           )}
           <TranscriptEdgeButton
