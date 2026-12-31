@@ -55,7 +55,15 @@ const pickItem = async (name: RegExp) => {
 // close when it is pressed. Escape closes it, and the closed state is asserted like every other pick.
 const pickCopyFull = async (name: RegExp) => {
   fireEvent.click(await openTurnMenu(name))
-  fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+
+  // Escape goes to a row that is still in the menu: the menu listens on its own content, and the row
+  // is inside it.
+  const row = screen.queryAllByRole('menuitem')[0]
+
+  if (row) {
+    fireEvent.keyDown(row, { key: 'Escape' })
+  }
+
   await menuIsClosed()
 }
 
