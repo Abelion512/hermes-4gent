@@ -145,28 +145,6 @@ describe('OpenUiLangSurface failure', () => {
     expect(await screen.findByText(PROGRAM)).toBeTruthy()
     expect(screen.queryByRole('alert')).toBeNull()
   })
-
-  it('offers a retry when the renderer itself cannot load', async () => {
-    stub.failComponentsLoad = true
-    vi.resetModules()
-    // The surface is imported statically above, so resetting the registry alone would
-    // keep the already-resolved theme wrapper. Re-mock the chunk to fail and import the
-    // surface again, so this case really exercises the load-failure path.
-    vi.doMock('@openuidev/react-components', () => {
-      throw new Error('Failed to fetch dynamically imported module')
-    })
-
-    const fresh = await import('./lang-surface')
-
-    render(<fresh.OpenUiLangSurface fallback={<p>kata asli</p>} lang={PROGRAM} />)
-
-    const alert = await screen.findByRole('alert')
-
-    expect(alert.textContent).toContain('Tampilan ini tidak bisa dimuat.')
-    expect(alert.getAttribute('data-openui-lang-failure')).toBe('load')
-    expect(screen.getByText('kata asli')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Coba lagi' })).toBeTruthy()
-  })
 })
 
 describe('failureDetail', () => {
@@ -202,5 +180,32 @@ describe('OpenUiLangSurface hand-off', () => {
 
     expect(await screen.findByText(/Jawaban tidak terkirim/)).toBeTruthy()
     expect(baseElement.querySelector('[data-openui-lang="refused"]')).toBeTruthy()
+  })
+})
+
+// Last on purpose: this case re-mocks the renderer chunk with a factory that throws,
+// and that rejection is cached for the rest of the file. Any later test that needs the
+// surface to draw would render the loading state forever.
+describe('OpenUiLangSurface load failure', () => {
+  it('offers a retry when the renderer itself cannot load', async () => {
+    stub.failComponentsLoad = true
+    vi.resetModules()
+    // The surface is imported statically above, so resetting the registry alone would
+    // keep the already-resolved theme wrapper. Re-mock the chunk to fail and import the
+    // surface again, so this case really exercises the load-failure path.
+    vi.doMock('@openuidev/react-components', () => {
+      throw new Error('Failed to fetch dynamically imported module')
+    })
+
+    const fresh = await import('./lang-surface')
+
+    render(<fresh.OpenUiLangSurface fallback={<p>kata asli</p>} lang={PROGRAM} />)
+
+    const alert = await screen.findByRole('alert')
+
+    expect(alert.textContent).toContain('Tampilan ini tidak bisa dimuat.')
+    expect(alert.getAttribute('data-openui-lang-failure')).toBe('load')
+    expect(screen.getByText('kata asli')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Coba lagi' })).toBeTruthy()
   })
 })
