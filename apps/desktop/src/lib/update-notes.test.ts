@@ -523,7 +523,7 @@ describe('the notes follow the repository the running install updates from', () 
   })
 
   it('reads a fork install\'s merged PRs from the fork, never from upstream', async () => {
-    const fetchMock = vi.fn(async () =>
+    const fetchMock = vi.fn(async (_url: string) =>
       jsonResponse([
         { merged_at: '2026-12-18T02:00:00Z', merge_commit_sha: 'aaaaaaa1', title: 'fix: fork change' }
       ])
@@ -540,7 +540,7 @@ describe('the notes follow the repository the running install updates from', () 
   })
 
   it('reads a fork install\'s release notes from the fork', async () => {
-    const fetchMock = vi.fn(async () =>
+    const fetchMock = vi.fn(async (_url: string) =>
       jsonResponse({ body: '## Highlights\n- **Fork release notes** — Only in the fork.' })
     )
     vi.stubGlobal('fetch', fetchMock)
