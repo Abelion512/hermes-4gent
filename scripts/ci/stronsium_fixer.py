@@ -305,7 +305,10 @@ def resolve_from_run(run: dict, token: str) -> Finding:
     if used >= MAX_ATTEMPTS_PER_PR:
         raise Refusal(f"already {used} automatic fixes on #{pr_number} in the last {ATTEMPT_WINDOW_SECONDS // 3600}h")
     body = failing_checks(repo, head_sha, token)
-    return Finding(repo, pr_number, "workflow_run", "", body, "", 0, head_ref, str(base.get("ref", "")))
+    target = pick_target(repo, pr_number, body, token)
+    if not target:
+        body = f"{body}\n\nChanged source files, as patches:\n{changed_context(repo, pr_number, token)}"
+    return Finding(repo, pr_number, "workflow_run", "", body, target, 0, head_ref, str(base.get("ref", "")))
 
 
 def allowed_path(path: str, target: str) -> bool:
@@ -328,6 +331,43 @@ def extract_diff(text: str) -> str:
     if start < 0:
         raise Refusal("the model answered without a unified diff")
     return diff[start:].rstrip() + "\n"
+
+
+def is_source(path: str) -> bool:
+    """A file the fixer is allowed to change, by the same rules the patch is checked against."""
+    return allowed_path(path, "") and not path.startswith(DENIED_PREFIXES) and not path.endswith(DENIED_SUFFIXES)
+
+
+def pick_target(repo: str, pr_number: int, body: str, token: str) -> str:
+    """The file a red check is about: the one its text names, or the pull request's only source file.
+
+    Without a target the prompt carries no file content, the model answers from a check summary
+    alone, and the patch has nothing to apply against.
+    """
+    files = api(f"/repos/{repo}/pulls/{pr_number}/files?per_page=100", token)
+    paths = [str(entry.get("filename") or "") for entry in files if isinstance(entry, dict)]
+    named = [path for path in paths if path and path in body]
+    if len(named) == 1:
+        return named[0]
+    sources = [path for path in paths if path and is_source(path)]
+    return sources[0] if len(sources) == 1 else ""
+
+
+def changed_context(repo: str, pr_number: int, token: str) -> str:
+    """The patches of the source files this pull request changes, for a red with no single file."""
+    files = api(f"/repos/{repo}/pulls/{pr_number}/files?per_page=100", token)
+    blocks = []
+    for entry in files[:MAX_FILES * 2]:
+        if not isinstance(entry, dict):
+            continue
+        path = str(entry.get("filename") or "")
+        patch = str(entry.get("patch") or "")
+        if not path or not patch or not is_source(path):
+            continue
+        blocks.append(f"--- {path} ---\n{patch[:4000]}")
+        if len(blocks) >= MAX_FILES:
+            break
+    return "\n\n".join(blocks)
 
 
 def guard(diff: str, target: str) -> None:
