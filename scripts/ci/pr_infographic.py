@@ -157,9 +157,7 @@ def check_facts(facts: dict) -> dict:
     verdict = facts.get("verdict")
     if not isinstance(verdict, str) or not verdict.strip():
         raise SystemExit("pr_infographic: 'verdict' is required: MERGE, JANGAN MERGE, BUTUH ...")
-    verdict = " ".join(verdict.split()).upper()
-    if not verdict.startswith(VERDICT_PREFIXES):
-        raise SystemExit(f"pr_infographic: 'verdict' must start with one of {VERDICT_PREFIXES}")
+    verdict = _verdict(verdict)
     risk = str(facts.get("risk", "")).strip().lower()
     if risk not in RISK_LEVELS:
         raise SystemExit(f"pr_infographic: 'risk' must be one of {RISK_LEVELS}")
@@ -182,6 +180,20 @@ def check_facts(facts: dict) -> dict:
         "unproven": _label(facts, "unproven", required=False),
         "commit": str(facts.get("commit", "")).strip(),
     }
+
+
+def _verdict(value: str) -> str:
+    """One whole value, never two glued together: MERGE, JANGAN MERGE, or BUTUH <one thing>."""
+    verdict = " ".join(value.split()).upper()
+    if verdict in ("MERGE", "JANGAN MERGE"):
+        return verdict
+    words = verdict.split()
+    if len(words) == 2 and words[0] == "BUTUH":
+        return verdict
+    raise SystemExit(
+        "pr_infographic: 'verdict' is one value: MERGE, JANGAN MERGE, or BUTUH <one thing>; "
+        f"got {verdict!r}"
+    )
 
 
 def _fit_verdict(verdict: str) -> ImageFont.FreeTypeFont:
@@ -318,7 +330,13 @@ def render(facts: dict) -> Image.Image:
                 image.paste(_panel_image(source, width - 8, panel_height - 8), (x + 4, y + 4))
             else:
                 draw.rectangle([x + 4, y + 4, x + width - 4, y + panel_height - 4], fill=PANEL)
-                _marker(draw, x + width // 2 - 34, y + panel_height // 2 - 34, 68, "cross")
+                _marker(draw, x + width // 2 - 34, y + panel_height // 2 - 44, 68, "cross")
+                # No real crop exists for this side, so the panel says so: a drawing must never pass
+                # for a screenshot of the app.
+                note = _font(18)
+                caption = "digambar, bukan tangkapan layar"
+                draw.text((x + (width - note.getlength(caption)) / 2, y + panel_height - 34), caption,
+                          font=note, fill=MUTED)
         elif kind == "cell":
             x, y, width, height, level, active = op[1], op[2], op[3], op[4], op[5], op[6]
             if active:

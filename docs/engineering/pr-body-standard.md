@@ -22,9 +22,15 @@ python scripts/ci/pr_infographic.py --facts pr-25.json --out pr-25.png
 ```
 
 Every string in the fact file is a LABEL, never a sentence: six words at most, four for one item of
-evidence. The generator refuses a sentence where a label belongs, a missing verdict, a verdict
-outside `MERGE` / `JANGAN MERGE` / `BUTUH ...`, a risk outside rendah / sedang / tinggi, and a panel
-image that is not there. A fact that cannot become a short label stays out of the image and lives in
+evidence. The generator refuses a sentence where a label belongs, a missing verdict, a verdict that glues two
+values together (`BUTUH SIAP REVIEW`), a risk outside rendah / sedang / tinggi, and a panel image
+that is not there.
+
+The verdict is one value: `MERGE`, `JANGAN MERGE`, or `BUTUH <one thing>` (`BUTUH REVIEW`,
+`BUTUH REBASE`, `BUTUH CI`).
+
+A panel with no real crop is drawn as an empty frame and says so inside it (`digambar, bukan
+tangkapan layar`): a drawing must never pass for a screenshot of the app. A fact that cannot become a short label stays out of the image and lives in
 the PR body.
 
 Rules for what the image says and how it looks:

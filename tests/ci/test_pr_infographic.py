@@ -39,6 +39,15 @@ def test_a_verdict_outside_the_three_shapes_is_refused() -> None:
         render(facts(verdict="MUNGKIN"))
 
 
+def test_two_verdicts_glued_together_are_refused() -> None:
+    with pytest.raises(SystemExit):
+        render(facts(verdict="BUTUH SIAP REVIEW"))
+
+
+def test_butuh_with_one_thing_is_accepted() -> None:
+    assert render(facts(verdict="BUTUH REVIEW")).width == 1200
+
+
 def test_a_sentence_where_a_label_belongs_is_refused() -> None:
     sentence = "worker peta kini ikut ter-emit di output build jadi peta tidak lagi kosong"
     with pytest.raises(SystemExit):
