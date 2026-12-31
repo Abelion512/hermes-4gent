@@ -48,9 +48,32 @@ def _make_tar(files: dict[str, bytes], dest: Path):
 
 def _make_download_fn(files: dict[str, bytes]):
     """Return a bulk_download_fn that writes a tar of the given files."""
-    def download(dest: Path):
+    def download(dest: Path, max_bytes: int | None = None):
         _make_tar(files, dest)
     return download
+
+
+class _MetadataTar:
+    """A tar with declared member sizes but no payload allocation."""
+
+    def __init__(self, members: list[tarfile.TarInfo]):
+        self.members = members
+        self.extract_calls: list[list[str]] = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_args):
+        return None
+
+    def __iter__(self):
+        return iter(self.members)
+
+    def getmembers(self):
+        return self.members
+
+    def extractall(self, _path, members, **_kwargs):
+        self.extract_calls.append([member.name for member in members])
 
 
 def _sha256_bytes(data: bytes) -> str:
@@ -76,6 +99,7 @@ def _make_manager(
     tmp_path: Path,
     file_mapping: list[SyncEntry] | None = None,
     bulk_download_fn=None,
+    budget_download_fn=None,
     seed_pushed_state: bool = True,
 ) -> FileSyncManager:
     """Create a FileSyncManager wired for testing.
@@ -92,6 +116,7 @@ def _make_manager(
         upload_fn=MagicMock(),
         delete_fn=MagicMock(),
         bulk_download_fn=bulk_download_fn,
+        budget_download_fn=budget_download_fn,
     )
     if seed_pushed_state:
         # Seed _pushed_hashes so sync_back's "nothing previously pushed"
@@ -143,7 +168,7 @@ class TestStaleSyncBackTempCleanup:
 
         seen = {}
 
-        def download(dest: Path):
+        def download(dest: Path, max_bytes: int | None = None):
             seen["tar"] = dest
             _make_tar({"root/.hermes/x.txt": b"hi"}, dest)
 
@@ -206,6 +231,32 @@ class TestSyncBackNewRemoteFile:
         expected_host_path = tmp_path / "host" / "skills" / "new_skill.py"
         assert expected_host_path.exists()
         assert expected_host_path.read_bytes() == new_remote_content
+
+    def test_unmapped_members_are_filtered_before_extraction(self, tmp_path, monkeypatch):
+        existing_host = _write_file(tmp_path / "host" / "skills" / "existing.py", b"existing")
+        mapping = [SyncEntry(existing_host, "/root/.hermes/skills/existing.py")]
+        download_fn = _make_download_fn({
+            "root/.hermes/skills/existing.py": b"existing",
+            "root/.hermes/skills/new_skill.py": b"new",
+            "root/.hermes/unmapped/ignored.py": b"ignored",
+        })
+        extracted = []
+        extractall = tarfile.TarFile.extractall
+
+        def recording_extractall(tar, *args, **kwargs):
+            extracted.extend(member.name for member in kwargs["members"])
+            return extractall(tar, *args, **kwargs)
+
+        monkeypatch.setattr(tarfile.TarFile, "extractall", recording_extractall)
+        mgr = _make_manager(tmp_path, file_mapping=mapping, bulk_download_fn=download_fn)
+        mgr.sync_back(hermes_home=tmp_path / ".hermes")
+
+        assert extracted == [
+            "root/.hermes/skills/existing.py",
+            "root/.hermes/skills/new_skill.py",
+        ]
+        assert (tmp_path / "host" / "skills" / "new_skill.py").read_bytes() == b"new"
+        assert not (tmp_path / "host" / "unmapped").exists()
 
     def test_sync_back_skips_trees_the_upload_never_sends(self, tmp_path, monkeypatch):
         """The push prunes EXCLUDED_SKILL_DIRS, so remote copies of them never reach the host;
@@ -365,7 +416,7 @@ class TestSyncBackNewRemoteFile:
         assert SyncEntry(note, "/root/.hermes/external_skills/0/Node_Modules/note.txt", "Node_Modules/note.txt") in mapping
         files = {"root/.hermes/external_skills/0/Node_Modules/note.txt": b"remote"}
 
-        def download(dest: Path):
+        def download(dest: Path, max_bytes: int | None = None):
             configure(second, first)
             _make_tar(files, dest)
 
@@ -448,7 +499,7 @@ class TestSyncBackRetries:
     def test_sync_back_retries_on_failure(self, mock_sleep, tmp_path):
         call_count = 0
 
-        def flaky_download(dest: Path):
+        def flaky_download(dest: Path, max_bytes: int):
             nonlocal call_count
             call_count += 1
             if call_count < 3:
@@ -456,7 +507,7 @@ class TestSyncBackRetries:
             # Third attempt succeeds -- write a valid (empty) tar
             _make_tar({}, dest)
 
-        mgr = _make_manager(tmp_path, bulk_download_fn=flaky_download)
+        mgr = _make_manager(tmp_path, budget_download_fn=flaky_download)
         mgr.sync_back(hermes_home=tmp_path / ".hermes")
 
         assert call_count == 3
@@ -537,8 +588,77 @@ class TestSyncBackSIGINT:
 
 
 class TestSyncBackSizeCap:
-    """The size cap refuses to extract tars above the configured limit."""
+    """Transfer and declared-content caps run before allocation or extraction."""
 
+    def test_legacy_callback_keeps_one_argument_contract(self, tmp_path):
+        calls = []
+
+        def download(dest):
+            calls.append(dest)
+            _make_tar({}, dest)
+
+        mgr = _make_manager(tmp_path, bulk_download_fn=download)
+        mgr.sync_back(hermes_home=tmp_path / ".hermes")
+
+        assert len(calls) == 1
+
+    def test_bulk_downloader_receives_cap_and_over_cap_is_not_retried(self, tmp_path, monkeypatch):
+        calls = []
+
+        def download(dest: Path, max_bytes: int):
+            calls.append(max_bytes)
+            dest.write_bytes(b"12345")
+
+        monkeypatch.setattr("hermes_cli.config.load_config", lambda: {"terminal": {"sync_back_max_bytes": 4}})
+        monkeypatch.setattr("terminal_backends.file_sync._sleep", lambda _s: None)
+        def legacy_download(_dest):
+            raise AssertionError("the budget-aware path must not call the legacy transport")
+
+        mgr = _make_manager(
+            tmp_path,
+            bulk_download_fn=legacy_download,
+            budget_download_fn=download,
+        )
+
+        mgr.sync_back(hermes_home=tmp_path / ".hermes")
+
+        assert calls == [4]
+
+    def test_declared_member_bytes_cap_precedes_extraction(self, tmp_path, monkeypatch):
+        host = _write_file(tmp_path / "host" / "skill.md", b"host")
+        members = []
+        for name, size in (
+            ("root/.hermes/skill.md", 3),
+            ("root/.hermes/new.md", 2),
+            ("unmapped/huge.md", 1024),
+        ):
+            member = tarfile.TarInfo(name)
+            member.size = size
+            members.append(member)
+        tar = _MetadataTar(members)
+        monkeypatch.setattr("terminal_backends.file_sync.tarfile.open", lambda *_a, **_k: tar)
+        monkeypatch.setattr("hermes_cli.config.load_config", lambda: {"terminal": {"sync_back_max_bytes": 4}})
+        monkeypatch.setattr("terminal_backends.file_sync._sleep", lambda _s: None)
+        mgr = _make_manager(
+            tmp_path,
+            file_mapping=[SyncEntry(host, "/root/.hermes/skill.md")],
+            bulk_download_fn=lambda dest, max_bytes=None: dest.write_bytes(b""),
+        )
+
+        mgr.sync_back(hermes_home=tmp_path / ".hermes")
+
+        assert tar.extract_calls == []
+
+    def test_member_count_cap_precedes_extraction(self, tmp_path, monkeypatch):
+        tar = _MetadataTar([tarfile.TarInfo(f"root/.hermes/{index}") for index in range(3)])
+        monkeypatch.setattr("terminal_backends.file_sync.tarfile.open", lambda *_a, **_k: tar)
+        monkeypatch.setattr("terminal_backends.file_sync._SYNC_BACK_MAX_MEMBERS", 2, raising=False)
+        monkeypatch.setattr("terminal_backends.file_sync._sleep", lambda _s: None)
+        mgr = _make_manager(tmp_path, bulk_download_fn=lambda dest, max_bytes=None: dest.write_bytes(b""))
+
+        mgr.sync_back(hermes_home=tmp_path / ".hermes")
+
+        assert tar.extract_calls == []
 
     def test_cap_override_config_key_raises_the_cap(self, tmp_path, monkeypatch, caplog):
         """config.yaml ``terminal.sync_back_max_bytes`` overrides the 2 GiB default; a
@@ -573,7 +693,7 @@ class TestSyncBackWindowsHost:
         """Contract on every host: the download callback receives a path nothing else holds open."""
         seen = {}
 
-        def download(dest: Path) -> None:
+        def download(dest: Path, max_bytes: int | None = None) -> None:
             buf = io.BytesIO()
             with tarfile.open(fileobj=buf, mode="w") as tar:
                 info = tarfile.TarInfo(name="root/.hermes/skill.py")
@@ -626,7 +746,7 @@ class TestSyncBackLinkMembers:
 
     @staticmethod
     def _link_tar(kind: bytes, linkname: str):
-        def download(dest: Path):
+        def download(dest: Path, max_bytes: int | None = None):
             with tarfile.open(dest, "w") as tar:
                 link = tarfile.TarInfo("root/.hermes/skills/a.md")
                 link.type, link.linkname = kind, linkname
@@ -683,7 +803,7 @@ class TestSyncBackLinkMembers:
     @staticmethod
     def _tar_of(*members: tuple[str, bytes, bytes | str]):
         """GNU-format tar of (name, type, content-or-linkname) members, in order."""
-        def download(dest: Path):
+        def download(dest: Path, max_bytes: int | None = None):
             with tarfile.open(dest, "w", format=tarfile.GNU_FORMAT) as tar:
                 for name, kind, value in members:
                     info = tarfile.TarInfo(name)
@@ -705,6 +825,20 @@ class TestSyncBackLinkMembers:
         mgr.sync_back(hermes_home=tmp_path / ".hermes")
         assert a.read_bytes() == b.read_bytes() == b"shared-v2"
         assert not a.is_symlink() and os.stat(a).st_ino != os.stat(b).st_ino
+        assert marker.read_bytes() == self._MARKER
+
+    def test_mapped_hardlink_keeps_an_unmapped_regular_source(self, setup):
+        """Filtering the source's own destination must not change the linked file's bytes."""
+        tmp_path, marker, a, b, mapping = setup
+        mgr = _make_manager(tmp_path, mapping, bulk_download_fn=self._tar_of(
+            ("root/.hermes/unmapped/source", tarfile.REGTYPE, b"shared-v2"),
+            ("root/.hermes/skills/a.md", tarfile.LNKTYPE, "root/.hermes/unmapped/source")))
+
+        mgr.sync_back(hermes_home=tmp_path / ".hermes")
+
+        assert a.read_bytes() == b"shared-v2"
+        assert b.read_bytes() == b"b-v1"
+        assert not (tmp_path / "host" / "unmapped").exists()
         assert marker.read_bytes() == self._MARKER
 
     @pytest.mark.parametrize("members", [

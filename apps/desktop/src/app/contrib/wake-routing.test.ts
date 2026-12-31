@@ -68,6 +68,8 @@ describe('routeWakeDetection', () => {
     routeWakeDetection({ profile: 'work' })
     await flush()
 
+    // Spoken, not clicked: it asks for no keyboard.
+    expect(newSessionInProfile).toHaveBeenCalledWith('work', { byHand: false })
     expect($voiceConversationStartRequest.get()).toBe(before)
 
     markFreshSessionServed($freshSessionRequest.get())
@@ -88,7 +90,7 @@ describe('routeWakeDetection', () => {
     expect($voiceConversationStartRequest.get()).toBe(before + 1)
   })
 
-  it("opens the agent on the backend whose listener fired, not a same-named one on screen", async () => {
+  it('opens the agent on the backend whose listener fired, not a same-named one on screen', async () => {
     // A second connection is on screen and also has a "default". The listener that heard
     // "hey hermes" belongs to the first backend: its Hermes opens, not the on-screen one.
     route.connectionId = 'conn-b'
@@ -97,7 +99,7 @@ describe('routeWakeDetection', () => {
     routeWakeDetection({ profile: 'default' }, 'local')
     await flush()
 
-    expect(newSessionInAgent).toHaveBeenCalledWith({ connectionId: 'local', profile: 'default' })
+    expect(newSessionInAgent).toHaveBeenCalledWith({ connectionId: 'local', profile: 'default' }, { byHand: false })
     expect(newSessionInProfile).not.toHaveBeenCalled()
     expect($voiceConversationStartRequest.get()).toBe(before)
 

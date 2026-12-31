@@ -23,6 +23,7 @@ import { notifyError } from '@/store/notifications'
 import { ClarifyConfirmBar } from './core/confirm-bar'
 import { type ClarifyStage, emptyStage, QuestionBlock } from './core/question-block'
 import { CLARIFY_ICON_CLASS, ClarifyShell } from './core/shell'
+import { useClarifyActivity } from './core/use-clarify-activity'
 import { useClarifyKeys } from './core/use-clarify-keys'
 import type { ClarifyArgs } from './parse'
 import { handleClarifySubmitShortcut } from './submit-shortcut'
@@ -224,34 +225,51 @@ export function ClarifyToolPending({
     }
   }, [copy, gateway, onAnswered, questions, request, stagedAnswer])
 
-  const toggleChoice = useCallback((question: ClarifyQuestion, choice: string) => {
-    setStaged(current => {
-      const stage = current[question.qid] ?? emptyStage
+  const touched = useClarifyActivity(gateway, request)
 
-      const next = question.multiSelect
-        ? stage.choices.includes(choice)
-          ? stage.choices.filter(value => value !== choice)
-          : [...stage.choices, choice]
-        : [choice]
+  // Every edit a person makes to the card goes through here (a reconnect's replayed answers do not).
+  const editStage = useCallback(
+    (edit: (current: Stage) => Stage) => {
+      touched()
+      setStaged(edit)
+    },
+    [touched]
+  )
 
-      // Multi-select keeps the typed text alongside the toggled choices; a
-      // single-select pick replaces Other as the answer but keeps its text.
-      return { ...current, [question.qid]: { ...stage, choices: next, other: Boolean(question.multiSelect) } }
-    })
-  }, [])
+  const toggleChoice = useCallback(
+    (question: ClarifyQuestion, choice: string) => {
+      editStage(current => {
+        const stage = current[question.qid] ?? emptyStage
 
-  const draftFor = useCallback((question: ClarifyQuestion, value: string) => {
-    setStaged(current => {
-      const stage = current[question.qid] ?? emptyStage
+        const next = question.multiSelect
+          ? stage.choices.includes(choice)
+            ? stage.choices.filter(value => value !== choice)
+            : [...stage.choices, choice]
+          : [choice]
 
-      // Multi-select keeps the staged choices while the free-text field is
-      // edited; single-select stays mutually exclusive.
-      return {
-        ...current,
-        [question.qid]: { choices: question.multiSelect ? stage.choices : [], draft: value, other: true }
-      }
-    })
-  }, [])
+        // Multi-select keeps the typed text alongside the toggled choices; a
+        // single-select pick replaces Other as the answer but keeps its text.
+        return { ...current, [question.qid]: { ...stage, choices: next, other: Boolean(question.multiSelect) } }
+      })
+    },
+    [editStage]
+  )
+
+  const draftFor = useCallback(
+    (question: ClarifyQuestion, value: string) => {
+      editStage(current => {
+        const stage = current[question.qid] ?? emptyStage
+
+        // Multi-select keeps the staged choices while the free-text field is
+        // edited; single-select stays mutually exclusive.
+        return {
+          ...current,
+          [question.qid]: { choices: question.multiSelect ? stage.choices : [], draft: value, other: true }
+        }
+      })
+    },
+    [editStage]
+  )
 
   const cancelAll = useCallback(async () => {
     if (!request) {
@@ -275,25 +293,31 @@ export function ClarifyToolPending({
   )
 
   // Moving the cursor un-picks a single-select; the typed Other text is kept, never wiped.
-  const clearStage = useCallback((question: ClarifyQuestion) => {
-    setStaged(current => ({
-      ...current,
-      [question.qid]: { ...(current[question.qid] ?? emptyStage), choices: [], other: false }
-    }))
-  }, [])
+  const clearStage = useCallback(
+    (question: ClarifyQuestion) => {
+      editStage(current => ({
+        ...current,
+        [question.qid]: { ...(current[question.qid] ?? emptyStage), choices: [], other: false }
+      }))
+    },
+    [editStage]
+  )
 
   // Choosing a single-select's Other field (focus, its letter, Enter on its row) makes the
   // typed text the answer again and drops the earlier pick, as on a choice row.
-  const chooseOther = useCallback((question: ClarifyQuestion) => {
-    if (question.multiSelect) {
-      return
-    }
+  const chooseOther = useCallback(
+    (question: ClarifyQuestion) => {
+      if (question.multiSelect) {
+        return
+      }
 
-    setStaged(current => ({
-      ...current,
-      [question.qid]: { ...(current[question.qid] ?? emptyStage), choices: [], other: true }
-    }))
-  }, [])
+      editStage(current => ({
+        ...current,
+        [question.qid]: { ...(current[question.qid] ?? emptyStage), choices: [], other: true }
+      }))
+    },
+    [editStage]
+  )
 
   const isStaged = useCallback((question: ClarifyQuestion) => stagedAnswer(question) !== null, [stagedAnswer])
 
