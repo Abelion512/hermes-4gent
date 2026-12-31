@@ -1,0 +1,364 @@
+"""Apply one review finding to one pull request's own branch.
+
+Invoked by ``.github/workflows/stronsium-fixer.yml`` when Stronsium (a GitHub App) hands over a
+finding as a ``repository_dispatch``. Three locks hold it in place:
+
+1. the payload carries an HMAC over ``repo\\npr\\nevent\\ncomment_id\\nts`` and a timestamp; a
+   mismatch, or a payload older than ``TTL_SECONDS``, stops the run before anything is read;
+2. the pull request is re-read from the API, never taken from the payload: a fork, a closed pull
+   request, or a head branch that is the default branch is refused;
+3. the patch may only touch source files, may not delete a file, and may not touch tests, workflows
+   or configuration, so no test can be removed and no threshold can be raised.
+
+It never merges and never force-pushes: the push names the head branch it resolved from the API,
+with an explicit refspec and no ``--force``.
+
+Two subcommands, so the workflow can verify before it checks anything out:
+``verify``  check the signature, resolve the pull request, write the head branch for the checkout;
+``fix``     ask the model for a patch, guard it, apply it, commit it, push it.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+
+TTL_SECONDS = 600  # the Worker signs a 10-minute window; an older payload is a replay
+MAX_FILES = 3
+MAX_CHANGED_LINES = 300
+MAX_OUTPUT_TOKENS = 1500
+
+# The fixer edits source. A test, a workflow and a configuration file are all things a "fix" could
+# use to pass by removing the evidence instead of the bug, so none of them is ever in the patch.
+DENIED_PREFIXES = ("tests/", "test/", ".github/", ".git/", "scripts/ci/", "scripts/code_health/")
+DENIED_SUFFIXES = (".toml", ".cfg", ".ini", ".yaml", ".yml", ".json", ".lock")
+
+API = "https://api.github.com"
+
+
+class Refusal(Exception):
+    """A reason to stop, written for a person reading the pull request."""
+
+
+@dataclass(frozen=True)
+class Finding:
+    """What the dispatch said, and what the pull request itself says about where a fix may go."""
+
+    repo: str
+    pr: int
+    event: str
+    comment_id: str
+    body: str
+    path: str
+    line: int
+    head_ref: str
+    base_ref: str
+
+
+def env(name: str) -> str:
+    value = os.environ.get(name, "").strip()
+    if not value:
+        raise Refusal(f"`{name}` is not set")
+    return value
+
+
+def payload() -> dict:
+    """The dispatch payload, as the workflow passed it through ``toJSON``."""
+    raw = os.environ.get("PAYLOAD", "").strip()
+    if not raw:
+        raise Refusal("PAYLOAD is empty: the workflow did not pass the dispatch payload")
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise Refusal(f"PAYLOAD is not JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise Refusal("PAYLOAD is not an object")
+    return data
+
+
+def canonical(data: dict) -> str:
+    """The bytes both sides sign: the same order the Worker builds them in."""
+    return "\n".join(
+        [
+            str(data.get("repo", "")),
+            str(data.get("pr", "")),
+            str(data.get("event", "")),
+            str(data.get("comment_id") or ""),
+            str(data.get("ts", "")),
+        ]
+    )
+
+
+def verify_signature(data: dict) -> None:
+    """Refuse a payload that is not the one the Worker signed, or one that is too old to replay."""
+    secret = env("STRONSIUM_DISPATCH_SECRET")
+    signature = str(data.get("sig", ""))
+    expected = hmac.new(secret.encode(), canonical(data).encode(), hashlib.sha256).hexdigest()
+    if not signature or not hmac.compare_digest(signature, expected):
+        raise Refusal("the dispatch signature does not match this payload")
+    try:
+        sent = int(data.get("ts", 0))
+    except (TypeError, ValueError) as exc:
+        raise Refusal("the dispatch timestamp is not a number") from exc
+    age = int(time.time()) - sent
+    if age > TTL_SECONDS or age < -60:
+        raise Refusal(f"the dispatch is {age}s old, outside the {TTL_SECONDS}s window")
+
+
+def api(path: str, token: str, method: str = "GET", body: dict | None = None) -> dict:
+    """One REST call. A failure is a refusal with the status, never a silent empty answer."""
+    request = urllib.request.Request(
+        API + path,
+        method=method,
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "stronsium-fixer",
+            "Content-Type": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            raw = response.read()
+    except urllib.error.HTTPError as exc:
+        detail = exc.read()[:200].decode("utf-8", "replace")
+        raise Refusal(f"{method} {path} answered {exc.code}: {detail}") from exc
+    except urllib.error.URLError as exc:
+        raise Refusal(f"{method} {path} could not be reached: {exc.reason}") from exc
+    if not raw:
+        return {}
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise Refusal(f"{method} {path} answered something that is not JSON") from exc
+
+
+def resolve(data: dict, token: str) -> Finding:
+    """Re-read the pull request from the API. The payload is only allowed to name it."""
+    repo = str(data.get("repo", ""))
+    if repo != os.environ.get("GITHUB_REPOSITORY", ""):
+        raise Refusal(f"the payload names {repo!r}, this run is {os.environ.get('GITHUB_REPOSITORY')!r}")
+    try:
+        pr_number = int(data.get("pr", 0))
+    except (TypeError, ValueError) as exc:
+        raise Refusal("the payload names no pull request") from exc
+    pull = api(f"/repos/{repo}/pulls/{pr_number}", token)
+    if pull.get("state") != "open":
+        raise Refusal(f"#{pr_number} is {pull.get('state')}, not open")
+    if pull.get("draft"):
+        raise Refusal(f"#{pr_number} is a draft")
+    head = pull.get("head") or {}
+    base = pull.get("base") or {}
+    head_repo = str((head.get("repo") or {}).get("full_name", ""))
+    if head_repo.lower() != repo.lower():
+        raise Refusal(f"#{pr_number} comes from a fork ({head_repo or 'unknown'}), so its branch is not ours to push")
+    head_ref = str(head.get("ref", ""))
+    default = str((api(f"/repos/{repo}", token)).get("default_branch", ""))
+    if not head_ref or head_ref in {default, "main", "master"}:
+        raise Refusal(f"#{pr_number} is based on {head_ref!r}, which is never a branch a fixer may push")
+    body, path, line = finding_text(repo, pr_number, str(data.get("event", "")), str(data.get("comment_id") or ""), token)
+    return Finding(repo, pr_number, str(data.get("event", "")), str(data.get("comment_id") or ""), body, path, line, head_ref, str(base.get("ref", "")))
+
+
+def finding_text(repo: str, pr_number: int, event: str, comment_id: str, token: str) -> tuple[str, str, int]:
+    """The comment the dispatch was about: its text, and the file it was attached to when it had one."""
+    if not comment_id:
+        raise Refusal("the payload names no comment")
+    if event == "pull_request_review":
+        review = api(f"/repos/{repo}/pulls/{pr_number}/reviews/{comment_id}", token)
+        return str(review.get("body") or ""), "", 0
+    if event == "pull_request_review_comment":
+        comment = api(f"/repos/{repo}/pulls/comments/{comment_id}", token)
+        return str(comment.get("body") or ""), str(comment.get("path") or ""), int(comment.get("line") or comment.get("original_line") or 0)
+    if event == "issue_comment":
+        comment = api(f"/repos/{repo}/issues/comments/{comment_id}", token)
+        return str(comment.get("body") or ""), "", 0
+    raise Refusal(f"event {event!r} is not a finding")
+
+
+def allowed_path(path: str, target: str) -> bool:
+    """A path the fixer may write: source only, and only the file the comment was about."""
+    clean = path.strip()
+    if not clean or clean.startswith("/") or ".." in clean.split("/"):
+        return False
+    if target and clean != target:
+        return False
+    if clean.startswith(DENIED_PREFIXES) or clean.lower().endswith(DENIED_SUFFIXES):
+        return False
+    return True
+
+
+def extract_diff(text: str) -> str:
+    """The unified diff in the model's answer, with any fence and any prose around it removed."""
+    fenced = re.search(r"```(?:diff|patch)?\s*\n(.*?)```", text, re.DOTALL)
+    diff = fenced.group(1) if fenced else text
+    start = diff.find("diff --git ")
+    if start < 0:
+        raise Refusal("the model answered without a unified diff")
+    return diff[start:].rstrip() + "\n"
+
+
+def guard(diff: str, target: str) -> None:
+    """Refuse a patch that reaches outside the one file, deletes something, or touches a lock."""
+    files = re.findall(r"^diff --git a/(.+?) b/(.+)$", diff, re.MULTILINE)
+    if not files:
+        raise Refusal("the patch names no file")
+    paths = {b for _a, b in files}
+    if len(paths) > MAX_FILES:
+        raise Refusal(f"the patch touches {len(paths)} files, more than the {MAX_FILES} allowed")
+    for path in paths:
+        if not allowed_path(path, target):
+            raise Refusal(f"the patch touches `{path}`, which a fix may not change")
+    if re.search(r"^(deleted file mode|old mode|new mode)", diff, re.MULTILINE):
+        raise Refusal("the patch deletes a file or changes a mode")
+    if re.search(r"^--- /dev/null$", diff, re.MULTILINE):
+        raise Refusal("the patch creates a new file")
+    removed = sum(1 for line in diff.splitlines() if line.startswith("-") and not line.startswith("---"))
+    added = sum(1 for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++"))
+    if removed + added > MAX_CHANGED_LINES:
+        raise Refusal(f"the patch changes {removed + added} lines, more than the {MAX_CHANGED_LINES} allowed")
+
+
+def prompt_for(finding: Finding) -> str:
+    """One finding, the file it points at, and the rules the answer has to respect."""
+    file_text = ""
+    if finding.path:
+        try:
+            file_text = open(finding.path, encoding="utf-8", errors="replace").read()[:60000]
+        except OSError as exc:
+            raise Refusal(f"cannot read `{finding.path}`: {exc}") from exc
+    where = f"{finding.path}:{finding.line}" if finding.path else "(the pull request as a whole)"
+    return "\n".join(
+        [
+            "You are fixing one code review finding in a pull request.",
+            f"Finding ({where}):",
+            finding.body.strip()[:4000],
+            "",
+            "Rules: return ONLY a unified diff (git diff format) against the current file content below.",
+            "Change the smallest thing that answers the finding. Do not delete or weaken tests.",
+            "Do not touch workflows, configuration, lockfiles or thresholds. Do not add files.",
+            "If the finding is a question or needs a human decision, return no diff at all.",
+            "",
+            f"Current content of {finding.path or '(no single file)'}:",
+            "```",
+            file_text,
+            "```",
+        ]
+    )
+
+
+def ask_model(prompt: str) -> str:
+    """One chat completion against an OpenAI-compatible endpoint. The key is the only secret."""
+    key = env("FIXER_API_KEY")
+    base = os.environ.get("FIXER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
+    model = env("FIXER_MODEL")
+    request = urllib.request.Request(
+        base + "/chat/completions",
+        method="POST",
+        data=json.dumps(
+            {
+                "model": model,
+                "temperature": 0,
+                "max_tokens": MAX_OUTPUT_TOKENS,
+                "messages": [
+                    {"role": "system", "content": "You are a precise, conservative code fixer. You answer with a unified diff or with nothing."},
+                    {"role": "user", "content": prompt},
+                ],
+            }
+        ).encode(),
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json", "User-Agent": "stronsium-fixer"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+            data = json.loads(response.read())
+    except urllib.error.HTTPError as exc:
+        raise Refusal(f"the model endpoint answered {exc.code}: {exc.read()[:200].decode('utf-8', 'replace')}") from exc
+    except urllib.error.URLError as exc:
+        raise Refusal(f"the model endpoint could not be reached: {exc.reason}") from exc
+    except json.JSONDecodeError as exc:
+        raise Refusal("the model endpoint answered something that is not JSON") from exc
+    try:
+        return str(data["choices"][0]["message"]["content"] or "")
+    except (KeyError, IndexError, TypeError) as exc:
+        raise Refusal("the model endpoint answered without a message") from exc
+
+
+def git(*args: str) -> str:
+    """Run git in the pull request checkout. A failure is a refusal carrying git's own words."""
+    result = subprocess.run(["git", *args], capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        raise Refusal(f"git {args[0]} failed: {(result.stderr or result.stdout).strip()[:300]}")
+    return result.stdout
+
+
+def apply_and_push(finding: Finding, diff: str) -> str:
+    """Check the patch against the tree, apply it, commit it, and push that one branch."""
+    probe = subprocess.run(["git", "apply", "--check", "-"], input=diff, text=True, capture_output=True, check=False)
+    if probe.returncode != 0:
+        raise Refusal(f"the patch does not apply: {probe.stderr.strip()[:300]}")
+    applied = subprocess.run(["git", "apply", "-"], input=diff, text=True, capture_output=True, check=False)
+    if applied.returncode != 0:
+        raise Refusal(f"the patch was refused by git: {applied.stderr.strip()[:300]}")
+    changed = git("diff", "--name-only").split()
+    guard(diff, finding.path)  # the same rules again, against what git actually staged
+    git("add", "--", *changed)
+    git("-c", "user.name=stronsium[bot]", "-c", "user.email=stronsium@users.noreply.github.com", "commit", "-m", f"fix: address review finding in #{finding.pr}\n\nStronsium fixer: {finding.body.splitlines()[0][:200] if finding.body else '(no text)'}")
+    head = git("rev-parse", "HEAD").strip()
+    git("push", "origin", f"HEAD:refs/heads/{finding.head_ref}")
+    return head
+
+
+def comment(finding: Finding, body: str, token: str) -> None:
+    """Say what happened on the pull request, so a refusal is visible without opening Actions.
+
+    A comment that cannot be posted never hides the reason: the refusal is already on stderr, and
+    this run's job log is the record that outlives it.
+    """
+    try:
+        api(f"/repos/{finding.repo}/issues/{finding.pr}/comments", token, "POST", {"body": body})
+    except Refusal as exc:
+        print(f"::warning::could not comment on #{finding.pr}: {exc}")
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) < 2 or argv[1] not in {"verify", "fix"}:
+        print("usage: stronsium_fixer.py verify|fix", file=sys.stderr)
+        return 2
+    token = env("GITHUB_TOKEN")
+    data = payload()
+    verify_signature(data)
+    finding = resolve(data, token)
+    if argv[1] == "verify":
+        print(f"verified #{finding.pr} head={finding.head_ref} from {finding.event}")
+        with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a", encoding="utf-8") as out:
+            out.write(f"head_ref={finding.head_ref}\n")
+        return 0
+    try:
+        diff = extract_diff(ask_model(prompt_for(finding)))
+        guard(diff, finding.path)
+        head = apply_and_push(finding, diff)
+    except Refusal as exc:
+        comment(finding, f"Stronsium fixer: stopped. {exc}", token)
+        print(f"::error::stronsium fixer refused: {exc}")
+        return 1
+    print(f"pushed {head} to {finding.head_ref}")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main(sys.argv))
+    except Refusal as exc:
+        print(f"::error::stronsium fixer: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc
