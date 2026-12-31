@@ -51,7 +51,7 @@ The image lives in the PR body, uploaded there (GitHub's own attachment URL). It
 `scripts/ci/check_infographic_images.py` fails the build on a tracked infographic image.
 
 ## Screenshot` | a PR that changes something a person can see | a full-page shot of the running app with this PR's change open |
-| `## Evidence` | every PR | every test and check that ran on this PR's head commit, with its result |
+| `## Bukti` | every PR | every test and check that ran on this PR's head commit, with its result |
 
 ## Infografis
 
@@ -79,7 +79,7 @@ Rules for what the image says and how it looks:
 The image lives in the PR body, uploaded there (GitHub's own attachment URL). It is never committed:
 `scripts/ci/check_infographic_images.py` fails the build on a tracked infographic image.
 
-## Screenshot
+## Tangkapan layar
 
 Required only when the PR changes a surface a person can see: a full-page shot of the application
 really running, with this PR's change open, not a mock and not a component page.
@@ -88,7 +88,7 @@ A PR with no visible surface (script, CI, data, configuration) replaces the scre
 or the test output that shows the change working, plus one line saying why there is no screenshot.
 Never force a screenshot onto a PR that has no screen.
 
-## Evidence
+## Bukti
 
 Every test and check that ran, on the head commit of this PR: its name and whether it passed. A
 failure is written as a failure, with the log excerpt that shows it. Leaving a failure out of the

@@ -1,31 +1,29 @@
-<!-- Every PR body carries three sections, in the body and never in a comment: the reader merges on
-     the picture, not on the prose. Rules and the generator: docs/engineering/pr-body-standard.md -->
+<!-- Setiap body PR memuat tiga bagian, di body dan bukan di komentar: pembaca memutuskan dari
+     gambar, bukan dari prosa. Aturan dan generatornya: docs/engineering/pr-body-standard.md -->
 
 ## Infografis
 
-<!-- Required in every PR, in the body and never in a comment: verdict badge with its 0-5 score,
-     impact line, findings with a P1/P2/P3 chip when there are any, three summary points, and the
-     diagram that fits the change (before/after panels for a screen, a flow for a logic change,
-     "diagram": "none" for a trivial one).
+<!-- Wajib di setiap PR. Hasil generator: badge verdict dengan skor 0-5, baris dampak, temuan berchip
+     P1/P2/P3 kalau ada, tiga poin ringkas, dan diagram yang cocok dengan perubahannya (panel
+     sebelum/sesudah untuk yang punya layar, alur untuk perubahan logika, "diagram": "none" untuk
+     perubahan sepele).
 
-     python scripts/ci/pr_infographic.py --schema > facts.json     # the fact file's shape
+     python scripts/ci/pr_infographic.py --schema > facts.json
      python scripts/ci/pr_infographic.py --facts facts.json --out pr-<number>.png
 
-     Take `flow` from the flow this PR really changes; when the diff does not show it, the top node
-     says so instead of inventing a pipeline. Upload the PNG into this section. The image's own text
-     is Bahasa Indonesia, like the rest of the body. -->
+     Isi `flow` dari alur yang benar-benar berubah di PR ini; kalau diff tidak menunjukkan alurnya,
+     node teratas ditulis apa adanya, jangan dikarang. Unggah PNG-nya ke bagian ini. -->
 
-## Screenshot
+## Tangkapan layar
 
-<!-- Only for a PR that changes something a person can see: a full-page shot of the app really running
-     with this change open. A PR without a visible surface (script, CI, data, config) replaces it with
-     the test log and one line saying why there is no screenshot. Never force a screenshot onto a PR
-     that has no screen. -->
+<!-- Hanya untuk PR yang mengubah sesuatu yang bisa dilihat: tangkapan layar penuh aplikasi yang
+     benar-benar jalan dengan perubahan PR ini terbuka. PR tanpa permukaan (skrip, CI, data,
+     konfigurasi) menggantinya dengan log tes dan satu baris alasan kenapa tidak ada tangkapan layar. -->
 
-## Evidence
+## Bukti
 
-<!-- Required in every PR. Every test and check that ran on this PR's head commit: its name, and pass
-     or fail. A failure is written as a failure, with the log excerpt that shows it. -->
+<!-- Wajib di setiap PR. Setiap tes dan check yang jalan di head commit PR ini: namanya, lulus atau
+     gagal. Yang gagal ditulis gagal, dengan potongan log yang menunjukkan. -->
 
 ## What does this PR do?
 
