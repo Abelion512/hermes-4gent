@@ -51,19 +51,12 @@ const pickItem = async (name: RegExp) => {
   await menuIsClosed()
 }
 
-// Copy full response is a plain button inside the menu, not a Radix item, so nothing tells the menu to
-// close when it is pressed. Escape closes it, and the closed state is asserted like every other pick.
+// Copy full response is a Radix item that keeps the menu open on purpose, so its row can show
+// "Copied": its onSelect calls preventDefault, and Radix cancels the close. Escape closes the menu from
+// that row, and the closed state is asserted like every other pick.
 const pickCopyFull = async (name: RegExp) => {
   fireEvent.click(await openTurnMenu(name))
-
-  // Escape goes to a row that is still in the menu: the menu listens on its own content, and the row
-  // is inside it.
-  const row = screen.queryAllByRole('menuitem')[0]
-
-  if (row) {
-    fireEvent.keyDown(row, { key: 'Escape' })
-  }
-
+  fireEvent.keyDown(screen.getByRole('menuitem', { name }), { key: 'Escape' })
   await menuIsClosed()
 }
 
