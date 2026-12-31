@@ -122,7 +122,7 @@ export function looksLikeProgram(text: string): boolean {
 
 /** The program as the renderer reads it: its own string escapes resolved. */
 export function renderableProgram(text: string): string {
-  return badgeRowAsTextLine(unescapeLangStrings(programText(text)))
+  return badgeRowAsTextLine(unescapeLangStrings(programText(text), { keepQuoteEscapes: true }))
 }
 /**
  * A row of badges is one line of dim text, not a row of pills.
@@ -132,6 +132,9 @@ export function renderableProgram(text: string): string {
  * pills with icons, which reads as decoration and takes three lines. The labels
  * are the only part that carries meaning, so they are drawn as one muted line
  * separated by a middle dot, and no icon is asked for at all.
+ *
+ * One row per line: a `Row([...])` written across several lines is left as the library draws it.
+ * A label that is not a string literal leaves the whole row alone, so no label is ever dropped.
  */
 const BADGE_ROW = /^(\s*\$?[A-Za-z_][\w$]*\s*=\s*)Row\(\s*\[([\s\S]*?)\]\s*(?:,[^)]*)?\)\s*$/
 

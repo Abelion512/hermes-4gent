@@ -19,7 +19,7 @@ const ESCAPES: Record<string, string> = {
   t: '\t'
 }
 
-export function unescapeLangStrings(program: string): string {
+export function unescapeLangStrings(program: string, options: { keepQuoteEscapes?: boolean } = {}): string {
   let out = ''
   let inString = false
 
@@ -37,6 +37,16 @@ export function unescapeLangStrings(program: string): string {
 
     if (char === '\\') {
       const next = program[index + 1]
+
+      // A quote escape has to survive when the text is going back to the parser: unescaping it
+      // here handed the renderer `Badge("say "hi"")`, an invalid string whose content after the
+      // quote was lost. Callers that only display the text keep the old behaviour.
+      if (next === '"' && options.keepQuoteEscapes) {
+        out += char + next
+        index += 1
+        continue
+      }
+
       const replacement = next === undefined ? undefined : ESCAPES[next]
 
       if (replacement !== undefined) {

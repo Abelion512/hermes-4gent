@@ -57,7 +57,7 @@ export function loadLangParts(): Promise<Parts> {
 }
 
 /** Light or dark, as the app itself is drawn right now. */
-function readThemeMode(): 'light' | 'dark' {
+export function readThemeMode(): 'light' | 'dark' {
   if (typeof document === 'undefined') {
     return 'light'
   }

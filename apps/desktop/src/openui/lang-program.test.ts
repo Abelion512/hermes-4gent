@@ -36,6 +36,15 @@ describe('a row of badges draws as one line of dim text', () => {
     expect(badgeRowAsTextLine(concat)).toBe(concat)
   })
 
+  it('keeps an escaped quote in the program the renderer hands the library', () => {
+    // The pipeline unescaped `\\"` into a bare quote, so the library read `"say "` as the label
+    // and everything after the quote was lost.
+    const program = 'badges = Row([Badge("say \\"hi\\"", null, "bot"), Badge("ok", "info")])'
+
+    // Folded, but the escape survives: the library still reads one label, `say "hi" · ok`.
+    expect(renderableProgram(program)).toBe('badges = Text("say \\"hi\\" \u00b7 ok", "sm", "muted")')
+  })
+
   it('is what the renderer hands the library', () => {
     const program = 'root = Col([badges])\nbadges = Row([Badge("a", null, "bot"), Badge("b", null, "sparkles")])'
 
