@@ -1,11 +1,17 @@
 <!-- Setiap body PR memuat tiga bagian, di body dan bukan di komentar: pembaca memutuskan dari
      gambar, bukan dari prosa. Aturan dan generatornya: docs/engineering/pr-body-standard.md -->
 
-## Apa yang PR ini lakukan?
+## Ringkasan
 
-<!-- Jelaskan perubahannya dengan jelas. Masalah apa yang diselesaikan, dan kenapa pendekatan ini yang benar. -->
+<!-- Masalah apa yang diselesaikan, dan kenapa pendekatan ini yang benar. Satu-dua baris. -->
 
 
+
+## Apa yang berubah
+
+<!-- Daftar perubahannya, termasuk path berkas yang kena. Ini bagian yang dibaca bersama infografis. -->
+
+- 
 
 ## Infografis
 
