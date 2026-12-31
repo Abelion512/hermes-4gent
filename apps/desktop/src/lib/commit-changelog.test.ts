@@ -73,12 +73,18 @@ describe('buildCommitChangelog', () => {
     expect(groups[0].items).toEqual(['Update sidebar styling'])
   })
 
-  it('falls back to a neutral placeholder when every commit is filtered or empty', () => {
-    const groups = buildCommitChangelog([{ summary: 'chore: bump' }, { summary: 'ci: stuff' }])
+  it('builds no rows when nothing survives the filter (#1188 placeholder row)', () => {
+    // An empty changelog is honest. The dialog used to render a manufactured
+    // "Improvements and fixes" row (numbered 01 by the ordinal in the pitch
+    // list) for each of these, and counted it as one of the shown changes.
+    expect(buildCommitChangelog([])).toEqual([])
+    expect(buildCommitChangelog(undefined)).toEqual([])
+    expect(buildCommitChangelog([{ summary: 'chore: bump' }, { summary: 'ci: stuff' }])).toEqual([])
+  })
 
-    expect(groups).toHaveLength(1)
-    expect(groups[0].id).toBe('other')
-    expect(groups[0].items).toHaveLength(1)
+  it('builds no rows for commits whose subject is empty', () => {
+    expect(buildCommitChangelog([{ summary: '' }])).toEqual([])
+    expect(buildCommitChangelog([{ summary: '   ' }])).toEqual([])
   })
 
   it('dedupes identical subjects and caps the items per group', () => {

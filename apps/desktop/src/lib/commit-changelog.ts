@@ -38,8 +38,6 @@ interface BuildOptions {
   /** Per-group display labels (e.g. localized). A group without an entry
    *  keeps its English default. */
   labels?: Partial<Record<CommitGroupId, string>>
-  /** Label + item for the empty-state fallback group. */
-  fallback?: { label: string; item: string }
 }
 
 const GROUP_META: Record<CommitGroupId, { label: string; order: number }> = {
@@ -81,8 +79,6 @@ const HIDDEN_TYPES = new Set([
   'wip'
 ])
 
-const FALLBACK_GROUP: CommitGroup = { id: 'other', items: ['Improvements and fixes'], label: 'In this update' }
-
 const CONVENTIONAL_HEADER = /^(?<type>[a-zA-Z][a-zA-Z0-9_-]*)(?:\((?<scope>[^)]+)\))?(?<bang>!)?:\s+(?<subject>.+)$/
 
 /** Parse a single commit header line per Conventional Commits 1.0. */
@@ -122,8 +118,9 @@ function tidySubject(subject: string): string {
 
 /**
  * Build a small grouped changelog from a list of raw commits.
- * Always returns at least one group; falls back to a neutral placeholder
- * when every commit was filtered or unparseable.
+ * Returns no groups when every commit was filtered or unparseable: an empty
+ * changelog is the honest answer, and the surfaces that draw it already hide
+ * the list (a placeholder row would invent a change nobody made).
  */
 export function buildCommitChangelog(
   commits: readonly CommitChangelogInput[] | undefined,
@@ -175,18 +172,6 @@ export function buildCommitChangelog(
     .sort((a, b) => a.order - b.order)
     .slice(0, maxGroups)
     .map(({ id, items, label }): CommitGroup => ({ id, items, label: options.labels?.[id] ?? label }))
-
-  if (result.length === 0) {
-    const fallback = options.fallback
-
-    return [
-      {
-        ...FALLBACK_GROUP,
-        label: fallback?.label ?? FALLBACK_GROUP.label,
-        items: [fallback?.item ?? FALLBACK_GROUP.items[0]]
-      }
-    ]
-  }
 
   return result
 }

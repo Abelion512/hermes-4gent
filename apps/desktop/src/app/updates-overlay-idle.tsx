@@ -87,7 +87,7 @@ function UpdateChangeList({
 }) {
   const { t } = useI18n()
   const u = t.updates
-  // A rollback brings no new changes; the "improvements" fallback would claim some.
+  // A rollback brings no new changes, and the changelog can only speak for new ones.
   const notes = rollback ? null : fetched
   const pending = Boolean(notes?.url) && notes?.items === undefined
 
@@ -481,8 +481,7 @@ export function UpdatesOverlayIdleView({
       faster: u.changeLogFaster,
       improved: u.changeLogImproved,
       other: u.changeLogOther
-    },
-    fallback: { label: u.changeLogFallbackLabel, item: u.changeLogFallbackItem }
+    }
   })
 
   // Notes are their own summary and link onward, so the commit count tail would mismatch them.
