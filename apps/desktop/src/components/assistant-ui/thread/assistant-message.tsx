@@ -1627,6 +1627,14 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
   // One menu, shared by the desktop hover row and the touch lane: reply, branch,
   // copy-full, read aloud and refresh live behind it. The bar itself keeps only
   // the reaction slot, copy and this trigger so an idle turn stays clean.
+  // The read-aloud row lives in the menu now, and Radix dispatches its own select event, so the
+  // shift that chose the row has to be read from the key or pointer that got there. Default reads
+  // the current reply; Shift reads the whole response group.
+  const readAloudShift = useRef(false)
+  const captureReadAloudShift = (event: { shiftKey?: boolean }) => {
+    readAloudShift.current = Boolean(event.shiftKey)
+  }
+
   const moreMenu = (
     <ActionsMenu
       ariaLabel={copy.moreActions}
@@ -1647,7 +1655,14 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
             iconNode: <AudioLines className="size-3.5" />,
             key: 'read-aloud',
             label: readAloud.menuLabel,
-            onSelect: () => readAloud.onActivate(),
+            onKeyDown: captureReadAloudShift,
+            onPointerDown: captureReadAloudShift,
+            onSelect: () => {
+              const shiftKey = readAloudShift.current
+
+              readAloudShift.current = false
+              readAloud.onActivate({ shiftKey })
+            },
             disabled: readAloud.disabled
           })}
           {renderActionItem(kit, {

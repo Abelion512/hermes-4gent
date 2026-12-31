@@ -79,6 +79,10 @@ export interface ActionItemSpec {
   /** Stable key; defaults to `label` when it's a string. */
   key?: string
   label: React.ReactNode
+  /** The interaction that chose the row, for a caller that needs its modifiers: Radix dispatches
+   *  the select event itself, so `onSelect` never sees the key or pointer that caused it. */
+  onKeyDown?: React.KeyboardEventHandler
+  onPointerDown?: React.PointerEventHandler
   onSelect: (event: Event) => void
   variant?: 'default' | 'destructive'
 }
@@ -86,7 +90,20 @@ export interface ActionItemSpec {
 /** Render one `ActionItemSpec` with the given kit's Item component. */
 export function renderActionItem(
   kit: MenuKit,
-  { ariaLabel, className, disabled, hint, icon, iconNode, key, label, onSelect, variant }: ActionItemSpec
+  {
+    ariaLabel,
+    className,
+    disabled,
+    hint,
+    icon,
+    iconNode,
+    key,
+    label,
+    onKeyDown,
+    onPointerDown,
+    onSelect,
+    variant
+  }: ActionItemSpec
 ) {
   return (
     <kit.Item
@@ -94,6 +111,8 @@ export function renderActionItem(
       className={className}
       disabled={disabled}
       key={key ?? (typeof label === 'string' ? label : undefined)}
+      onKeyDown={onKeyDown}
+      onPointerDown={onPointerDown}
       onSelect={onSelect}
       variant={variant}
     >

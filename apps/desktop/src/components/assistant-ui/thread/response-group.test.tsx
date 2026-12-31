@@ -4,11 +4,20 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { toChatMessages } from '@/lib/chat-messages'
 import { toRuntimeMessage } from '@/lib/chat-runtime'
+import { playSpeechText } from '@/lib/voice-playback'
 import type { SessionMessage } from '@/types/hermes'
 
 import { stubThreadEnvironment, ThreadRuntime } from '../test-utils'
 
 import { Thread } from '.'
+
+// The read-aloud row ends in a speech call; the row's own choice of text is what these tests
+// assert, so the playback itself is replaced.
+vi.mock('@/lib/voice-playback', async importOriginal => {
+  const actual = await importOriginal<Record<string, unknown>>()
+
+  return { ...actual, playSpeechText: vi.fn(async () => {}) }
+})
 
 beforeEach(stubThreadEnvironment)
 afterEach(() => {
@@ -177,4 +186,57 @@ it('reuses cached group signatures for settled turns while a later reply streams
   } finally {
     stringifySpy.mockRestore()
   }
+})
+
+it('reads the whole response only when Shift chose the read-aloud row', async () => {
+  const speech = vi.mocked(playSpeechText)
+  const stored = [
+    { role: 'user', content: 'Verify it.', timestamp: 1 },
+    { role: 'assistant', content: 'Checking the deployment.', timestamp: 2 },
+    {
+      role: 'user',
+      content: '[IMPORTANT: Background process proc_example completed normally (exit code 0).\nOutput:\nVerified.]',
+      timestamp: 3,
+      display_kind: 'process_complete',
+      display_metadata: { display_text: 'Background Process Finished: verify' }
+    },
+    { role: 'assistant', content: 'The deployment is verified.', timestamp: 4 }
+  ] as SessionMessage[]
+
+  render(
+    <ThreadRuntime messages={toChatMessages(stored).map(toRuntimeMessage)}>
+      <Thread />
+    </ThreadRuntime>
+  )
+
+  // Radix dispatches its own select event, so the row has to read the shift from the key that
+  // chose it. Without that, Shift+Enter on the row reads the tail reply instead of the response.
+  const openReadAloud = async () => {
+    await waitFor(() => {
+      if (screen.queryAllByRole('menuitem').length === 0) {
+        fireEvent.keyDown(screen.getAllByLabelText('More actions')[0]!, { key: 'Enter' })
+      }
+
+      expect(screen.queryAllByRole('menuitem').length).toBeGreaterThan(0)
+    })
+
+    const item = screen.queryAllByRole('menuitem').find(candidate => /read aloud/i.test(candidate.textContent ?? ''))
+
+    if (!item) {
+      throw new Error('no read-aloud row')
+    }
+
+    return item
+  }
+
+  fireEvent.keyDown(await openReadAloud(), { key: 'Enter' })
+  await waitFor(() => expect(speech).toHaveBeenLastCalledWith('The deployment is verified.', expect.anything()))
+
+  fireEvent.keyDown(await openReadAloud(), { key: 'Enter', shiftKey: true })
+  await waitFor(() =>
+    expect(speech).toHaveBeenLastCalledWith(
+      'Checking the deployment.\n\nThe deployment is verified.',
+      expect.anything()
+    )
+  )
 })
