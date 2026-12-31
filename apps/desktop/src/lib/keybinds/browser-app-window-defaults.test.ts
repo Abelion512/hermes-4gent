@@ -18,7 +18,8 @@ const shortcuts = [
 
 const setPlatform = (value: string) => Object.defineProperty(navigator, 'platform', { configurable: true, value })
 
-const CHROME_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36'
+const CHROME_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36'
 const FIREFOX_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:144.0) Gecko/20100101 Firefox/144.0'
 
 const setUserAgent = (value: string) => Object.defineProperty(navigator, 'userAgent', { configurable: true, value })
@@ -112,7 +113,7 @@ it('follows a live display-mode change and leaves a user rebind alone', async ()
   expect($bindings.get()['view.closeTab']).toEqual(['mod+shift+q'])
 })
 
-it('keeps a rebind that equals the other window kind\'s default across flips and a reload', async () => {
+it("keeps a rebind that equals the other window kind's default across flips and a reload", async () => {
   setPlatform('Win32')
   const moveTo = stubDisplayMode('standalone')
   const { bindingsFor, setBinding } = await import('@/store/keybinds')
@@ -137,8 +138,9 @@ it('skips a default move onto a chord the user gave another action', async () =>
   setBinding('session.focusSearch', ['alt+n'])
   moveTo('browser')
 
-  // agents.new layers over it (a passthrough that answers only on the Agents page); new chat moves off.
-  expect($comboIndex.get().get('alt+n')).toEqual(['agents.new', 'session.focusSearch'])
+  // New agent and new chat share a chord, and both stay where they are.
+  expect($comboIndex.get().get('alt+n')).toEqual(['session.focusSearch'])
+  expect($comboIndex.get().get('mod+n')).toEqual(['agents.new', 'session.new'])
   expect(bindingsFor('session.new')).toEqual(['mod+n'])
   expect(conflictsFor('session.focusSearch', 'alt+n')).toEqual([])
   expect(bindingsFor('session.next')).toEqual(['alt+]'])
@@ -146,7 +148,25 @@ it('skips a default move onto a chord the user gave another action', async () =>
   vi.resetModules()
   const reloaded = await import('@/store/keybinds')
 
-  expect(reloaded.$comboIndex.get().get('alt+n')).toEqual(['agents.new', 'session.focusSearch'])
+  expect(reloaded.$comboIndex.get().get('alt+n')).toEqual(['session.focusSearch'])
+})
+
+it('a default kept by a window change does not run before the action the user put there', async () => {
+  setPlatform('Win32')
+  const moveTo = stubDisplayMode('browser')
+  const { $comboIndex, setBinding } = await import('@/store/keybinds')
+
+  setBinding('session.focusSearch', ['alt+n'])
+  setBinding('keybinds.openPanel', ['mod+n'])
+  moveTo('standalone')
+
+  expect($comboIndex.get().get('alt+n')?.[0]).toBe('session.focusSearch')
+
+  // The kept defaults are saved like the user's own bindings.
+  vi.resetModules()
+  const reloaded = await import('@/store/keybinds')
+
+  expect(reloaded.$comboIndex.get().get('alt+n')?.[0]).toBe('session.focusSearch')
 })
 
 it('a non-Chromium web-app window keeps the browser-tab defaults', async () => {
@@ -196,19 +216,22 @@ it('factory defaults spelled ctrl and mod do not warn against each other', async
 it.each([
   ['MacIntel', 'mod+[', 'mod+]'],
   ['Win32', 'alt+left', 'alt+right']
-])('an app window (no browser toolbar) binds Back/Forward on %s; a tab leaves them to the browser', async (platform, back, forward) => {
-  setPlatform(platform)
-  const moveTo = stubDisplayMode('standalone')
-  const { bindingsFor } = await import('@/store/keybinds')
+])(
+  'an app window (no browser toolbar) binds Back/Forward on %s; a tab leaves them to the browser',
+  async (platform, back, forward) => {
+    setPlatform(platform)
+    const moveTo = stubDisplayMode('standalone')
+    const { bindingsFor } = await import('@/store/keybinds')
 
-  expect(bindingsFor('nav.back')).toEqual([back])
-  expect(bindingsFor('nav.forward')).toEqual([forward])
+    expect(bindingsFor('nav.back')).toEqual([back])
+    expect(bindingsFor('nav.forward')).toEqual([forward])
 
-  moveTo('browser')
+    moveTo('browser')
 
-  expect(bindingsFor('nav.back')).toEqual([])
-  expect(bindingsFor('nav.forward')).toEqual([])
-})
+    expect(bindingsFor('nav.back')).toEqual([])
+    expect(bindingsFor('nav.forward')).toEqual([])
+  }
+)
 
 it.each(['MacIntel', 'Win32'])(
   'an app window binds numbered slot shortcuts on %s; moving to a browser tab clears browser-owned slots and moving back restores them',

@@ -1,6 +1,6 @@
 import { useStore } from '@nanostores/react'
 import { useQuery } from '@tanstack/react-query'
-import { type ReactNode, useContext, useEffect, useMemo, useState } from 'react'
+import { type ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useDebounced } from '@/app/hooks/use-debounced'
 import { LanguageSwitcher } from '@/components/language-switcher'
@@ -72,6 +72,7 @@ import {
   TRANSLUCENCY_SUPPORTED
 } from '@/store/translucency'
 import { $uiMode, setUiMode, type UiMode } from '@/store/ui-mode'
+import { $uiModeUsage, usageSummary } from '@/store/ui-mode-usage'
 import { $userBubbleTransparency, setUserBubbleTransparency } from '@/store/user-bubble-transparency'
 import { $vibeHeartsEnabled, setVibeHeartsEnabled } from '@/store/vibe-hearts-enabled'
 import { $zoomPercent, setZoomPercent } from '@/store/zoom'
@@ -88,8 +89,6 @@ import { AppearanceOverview } from './appearance-overview'
 import { appearanceOverviewCopy } from './appearance-overview-copy'
 import { appearanceSearchEntries } from './appearance-search'
 import { APPEARANCE_SUBPAGES, type AppearanceSubpageId } from './appearance-subpages'
-import { $uiModeUsage, usageSummary } from '@/store/ui-mode-usage'
-
 import { uiModeCopy } from './appearance-ui-mode-copy'
 import { ChatFontSetting } from './chat-font-setting'
 import { MODE_OPTIONS } from './constants'
@@ -384,16 +383,33 @@ interface TranslucencySliderProps {
  * Peek while the hand is on it — the overlay (scrim + near-opaque card) ghosts
  * so the window behind IS the live preview. The pointer pair covers
  * mouse/touch drags; the keyboard path pulses per step instead, and blur ends
- * any residual hold.
+ * any residual hold. Each slider ends only its own hold: pressing one blurs the
+ * slider used before it, which must not end the preview of the new drag.
  */
 function TranslucencySlider({ label, onChange, value }: TranslucencySliderProps) {
+  const holding = useRef(false)
+
+  const hold = () => {
+    if (!holding.current) {
+      holding.current = true
+      beginTranslucencyPeek()
+    }
+  }
+
+  const release = () => {
+    if (holding.current) {
+      holding.current = false
+      endTranslucencyPeek()
+    }
+  }
+
   return (
     <>
       <Slider
         aria-label={label}
         max={TRANSLUCENCY_MAX}
         min={TRANSLUCENCY_MIN}
-        onBlur={endTranslucencyPeek}
+        onBlur={release}
         onChange={event => {
           triggerHaptic('selection')
           onChange(Number(event.target.value))
@@ -403,9 +419,9 @@ function TranslucencySlider({ label, onChange, value }: TranslucencySliderProps)
             pulseTranslucencyPeek()
           }
         }}
-        onLostPointerCapture={endTranslucencyPeek}
-        onPointerDown={beginTranslucencyPeek}
-        onPointerUp={endTranslucencyPeek}
+        onLostPointerCapture={release}
+        onPointerDown={hold}
+        onPointerUp={release}
         step={TRANSLUCENCY_STEP}
         value={value}
       />
