@@ -8,7 +8,14 @@ import { PageLoader } from '@/components/page-loader'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle
+} from '@/components/ui/dialog'
 import { EmptyState } from '@/components/ui/empty-state'
 import { ErrorBanner } from '@/components/ui/error-state'
 import { RowButton } from '@/components/ui/row-button'
@@ -17,6 +24,7 @@ import { useI18n } from '@/i18n'
 import type { Translations } from '@/i18n/types'
 import { gatewayRefusalDetail, isMissingRpcMethod, isOutOfSyncRpcParams } from '@/lib/gateway-rpc'
 import { shikiLanguageForFilename } from '@/lib/markdown-code'
+import { canSaveVersion, saveVersionCopy, versionCopyName } from '@/lib/save-file-version'
 import { formatDateTime, relativeTime } from '@/lib/time'
 import { cn } from '@/lib/utils'
 import {
@@ -45,7 +53,7 @@ type View = 'diff' | 'rendered' | 'source'
 type Load = { kind: 'error'; message: string } | { kind: 'loading' } | { kind: 'ready' } | { kind: Blocked }
 
 interface Notice {
-  kind: 'conflict' | 'failed' | 'restored'
+  kind: 'conflict' | 'failed' | 'restored' | 'saved'
   text: string
 }
 
@@ -59,7 +67,8 @@ interface Compared {
 const RASTER_DATA_URL = /^data:image\/(?:avif|bmp|gif|jpeg|png|webp|x-icon|vnd\.microsoft\.icon)[;,]/i
 
 /** A refusal's message is only a code; its detail is the sentence. */
-const errorText = (error: unknown) => gatewayRefusalDetail(error) || (error instanceof Error ? error.message : String(error))
+const errorText = (error: unknown) =>
+  gatewayRefusalDetail(error) || (error instanceof Error ? error.message : String(error))
 
 function loadFailure(error: unknown): Load {
   if (isMissingRpcMethod(error) || isOutOfSyncRpcParams(errorText(error))) {
@@ -190,7 +199,12 @@ function useFileHistory(target: FileHistoryTarget) {
   return { compared, history, load, previewError, reload, select, selected }
 }
 
-function VersionRow({ current, onSelect, selected, version }: {
+function VersionRow({
+  current,
+  onSelect,
+  selected,
+  version
+}: {
   current: boolean
   onSelect: () => void
   selected: boolean
@@ -214,7 +228,9 @@ function VersionRow({ current, onSelect, selected, version }: {
       onClick={onSelect}
     >
       <span className="flex items-center gap-2">
-        <span className="min-w-0 flex-1 truncate font-medium text-foreground">{formatDateTime(new Date(at), locale)}</span>
+        <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+          {formatDateTime(new Date(at), locale)}
+        </span>
         {current && <Badge>{copy.current}</Badge>}
       </span>
       <span className="truncate text-xs text-muted-foreground" dir="auto">
@@ -265,7 +281,15 @@ function VersionPreview({ path, preview }: { path: string; preview: FileVersionP
       </div>
     )
   } else if (view === 'diff') {
-    body = <FileDiffPanel className="mx-0 mb-0 h-full max-h-none" diff={diff ?? ''} fullText={text} path={path} showLineNumbers />
+    body = (
+      <FileDiffPanel
+        className="mx-0 mb-0 h-full max-h-none"
+        diff={diff ?? ''}
+        fullText={text}
+        path={path}
+        showLineNumbers
+      />
+    )
   } else if (view === 'rendered') {
     body = <MarkdownPreview text={text ?? ''} />
   } else if (view === 'source') {
@@ -295,7 +319,9 @@ function VersionPreview({ path, preview }: { path: string; preview: FileVersionP
           </span>
         </div>
       )}
-      <div className="min-h-0 flex-1 overflow-auto">{body}</div>
+      <div className="min-h-0 flex-1 overflow-auto" data-seen-root="">
+        {body}
+      </div>
     </div>
   )
 }
@@ -331,6 +357,63 @@ function BlockedState({ kind, target }: { kind: Blocked; target: FileHistoryTarg
       description={description}
       title={title}
     />
+  )
+}
+
+function NoticeLine({ notice }: { notice: Notice }) {
+  const done = notice.kind === 'restored' || notice.kind === 'saved'
+
+  return (
+    <p
+      className={cn(
+        'text-xs',
+        done ? 'text-foreground' : notice.kind === 'conflict' ? 'text-ds-warning' : 'text-destructive'
+      )}
+      data-kind={notice.kind}
+      data-testid="file-history-notice"
+      role={done ? 'status' : 'alert'}
+    >
+      {notice.text}
+    </p>
+  )
+}
+
+/** Saves the compared version as a file of its own. A version without a whole preview has no bytes here to save. */
+function SaveCopyButton({
+  compared,
+  history,
+  name,
+  onNotice
+}: {
+  compared: Compared
+  history: FileHistory | null
+  name: string
+  onNotice: (notice: Notice | null) => void
+}) {
+  const { locale, t } = useI18n()
+  const copy = t.preview.versionHistory
+  const at = history?.versions.find(version => version.hash === compared.hash)?.timestamp
+
+  if (at === undefined || !canSaveVersion(compared.preview)) {
+    return null
+  }
+
+  const save = async () => {
+    onNotice(null)
+
+    try {
+      if (await saveVersionCopy(versionCopyName(name, at), compared.preview)) {
+        onNotice({ kind: 'saved', text: copy.copySaved(formatDateTime(new Date(at * 1000), locale)) })
+      }
+    } catch (error) {
+      onNotice({ kind: 'failed', text: copy.copyFailed(errorText(error)) })
+    }
+  }
+
+  return (
+    <Button data-testid="file-history-save-copy" onClick={() => void save()} type="button" variant="secondary">
+      {copy.saveCopy}
+    </Button>
   )
 }
 
@@ -426,7 +509,12 @@ function FileHistoryBody({ target }: { target: FileHistoryTarget }) {
               {previewError ? (
                 <div className="grid gap-3 p-3">
                   <ErrorBanner>{copy.loadFailed(previewError)}</ErrorBanner>
-                  <Button className="justify-self-start" onClick={() => void reload()} type="button" variant="secondary">
+                  <Button
+                    className="justify-self-start"
+                    onClick={() => void reload()}
+                    type="button"
+                    variant="secondary"
+                  >
                     {copy.retry}
                   </Button>
                 </div>
@@ -445,27 +533,21 @@ function FileHistoryBody({ target }: { target: FileHistoryTarget }) {
             {copy.unsaved}
           </p>
         )}
-        {notice && (
-          <p
-            className={cn(
-              'text-xs',
-              notice.kind === 'restored' ? 'text-foreground' : notice.kind === 'conflict' ? 'text-ds-warning' : 'text-destructive'
-            )}
-            data-kind={notice.kind}
-            data-testid="file-history-notice"
-            role={notice.kind === 'restored' ? 'status' : 'alert'}
-          >
-            {notice.text}
-          </p>
-        )}
+        {notice && <NoticeLine notice={notice} />}
       </div>
 
       <DialogFooter>
         <Button onClick={closeFileHistory} type="button" variant="secondary">
           {t.common.close}
         </Button>
+        {compared && <SaveCopyButton compared={compared} history={history} name={target.name} onNotice={setNotice} />}
         {ready && (
-          <Button data-testid="file-history-restore" disabled={!canRestore} onClick={() => setAsked(compared)} type="button">
+          <Button
+            data-testid="file-history-restore"
+            disabled={!canRestore}
+            onClick={() => setAsked(compared)}
+            type="button"
+          >
             {restoring ? copy.restoring : copy.restore}
           </Button>
         )}

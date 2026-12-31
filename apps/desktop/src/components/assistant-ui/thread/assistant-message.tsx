@@ -11,7 +11,18 @@ import {
 } from '@assistant-ui/react'
 import { LOCAL_CONNECTION_ID } from '@hermes/shared'
 import { useStore } from '@nanostores/react'
-import { type FC, type ReactNode, use, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
+import {
+  type FC,
+  type ReactNode,
+  use,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState
+} from 'react'
 import { useInRouterContext, useNavigate } from 'react-router'
 
 import {
@@ -101,7 +112,7 @@ import { $connectionsRegistry, registryConnectionKind } from '@/store/connection
 import { DESKTOP_BUTTON_ACTIONS, recordAction } from '@/store/desktop-metrics'
 import { openFreeTierSignIn } from '@/store/free-tier-sign-in'
 import { notifyError } from '@/store/notifications'
-import { startManualProviderOAuth } from '@/store/onboarding'
+import { startManualOnboarding, startManualProviderOAuth } from '@/store/onboarding'
 import { useReplyAwaitingContinuation } from '@/store/paused-replies'
 import { $activeGatewayProfile, normalizeProfileKey, requestFreshSession } from '@/store/profile'
 import { sessionCommandApprovalPending } from '@/store/prompts'
@@ -310,7 +321,9 @@ const AssistantMessageBody: FC<AssistantMessageProps & { collapsedNotice?: null 
   // a message is not a reply target and offers no Reply action.
   const readOnly = isWatchWindow()
   const canReply =
-    !readOnly && Boolean(scope.sessionKey) && Boolean(replyExcerpt(messageContentText(messageRuntime.getState().content)))
+    !readOnly &&
+    Boolean(scope.sessionKey) &&
+    Boolean(replyExcerpt(messageContentText(messageRuntime.getState().content)))
 
   const getFullResponseText = useCallback(
     () =>
@@ -516,11 +529,7 @@ const AssistantStatusSlot: FC = () => {
     return null
   }
 
-  return slot === 'placeholder' ? (
-    <PendingReplyIndicator />
-  ) : (
-    <TurnActivityIndicator thinking={slot === 'thinking'} />
-  )
+  return slot === 'placeholder' ? <PendingReplyIndicator /> : <TurnActivityIndicator thinking={slot === 'thinking'} />
 }
 
 /**
@@ -874,7 +883,7 @@ const SwitchToModelAction: FC<{ className: string; suggestion: UsageLimitSuggest
     setBusy(true)
 
     try {
-      if (await switchSessionModel(sessionId, suggestion.model, suggestion.provider) && !suppressReload) {
+      if ((await switchSessionModel(sessionId, suggestion.model, suggestion.provider)) && !suppressReload) {
         aui.message().reload()
       }
     } catch (error) {
@@ -1138,13 +1147,22 @@ const TurnErrorCard: FC<{ onDismiss?: () => void; surface?: ErrorSurface }> = ({
   const detailsId = useId()
   const { body, title } = errorCardText(copy, effectiveSurface)
   const severity = errorCardSeverity(effectiveSurface)
-  // A plan limit is not a fault: no diagnostics to bury the actions that fix it.
+  const deferred = effectiveSurface?.code === 'compression_deferred'
   const diagnostics = errorCardShowsDiagnostics(effectiveSurface)
 
   return (
-    <ErrorPrimitive.Root className="aui-error-card" data-severity={severity} data-slot="aui_error-card" role="alert">
+    <ErrorPrimitive.Root
+      className="aui-error-card"
+      data-severity={severity}
+      data-slot="aui_error-card"
+      role={deferred ? 'status' : 'alert'}
+    >
       <div className="aui-error-card-head">
-        <SquareAlertIcon className="aui-error-card-icon" />
+        {deferred ? (
+          <Codicon aria-hidden className="aui-error-card-icon" name="info" />
+        ) : (
+          <SquareAlertIcon className="aui-error-card-icon" />
+        )}
         <div className="aui-error-card-text">
           <div className="aui-error-card-title">{title}</div>
           <div className="aui-error-card-body">{body}</div>
@@ -1270,6 +1288,8 @@ interface ErrorActionContext {
   link: boolean
   ownerConnectionId?: null | string
   ownerProfile: string | null | undefined
+  /** The agent the chat itself names; empty when `ownerProfile` is only the window's current one. */
+  namedProfile?: null | string
   /** The chat's gateway is another machine: no local folder actions. */
   remote: boolean
   surface?: ErrorSurface
@@ -1322,6 +1342,23 @@ const OpenBillingAction: FC<{ className: string; label: string; surface?: ErrorS
   return textButton(className, () => (block ? runBillingRecovery(block) : requestBillingSettings()), label)
 }
 
+/** The agent and machine a chat belongs to, as provider setup takes them. */
+function chatOwnerScope({
+  namedProfile,
+  ownerConnectionId: connectionId,
+  ownerProfile
+}: Pick<ErrorActionContext, 'namedProfile' | 'ownerConnectionId' | 'ownerProfile'>) {
+  const key = normalizeProfileKey(ownerProfile)
+  const profile = key === 'default' ? undefined : key
+
+  if (connectionId !== undefined) {
+    return { connectionId, profile: profile ?? null }
+  }
+
+  // With no machine known, `undefined` means "the agent this window is on", which may not be the default one.
+  return profile ?? (namedProfile ? key : undefined)
+}
+
 // One renderer per action (Error System Overhaul action table → the app's existing handlers).
 const ERROR_ACTION_RENDERERS: Record<ErrorActionId, (ctx: ErrorActionContext) => ReactNode> = {
   switch_to_model: ({ className, surface }) => {
@@ -1367,22 +1404,16 @@ const ERROR_ACTION_RENDERERS: Record<ErrorActionId, (ctx: ErrorActionContext) =>
         to={updateApiKeyRoute(surface)}
       />
     ) : null,
-  sign_in_again: ({ className, copy, ownerConnectionId, ownerProfile, surface }) => {
-    if (!isOAuthReauthSurface(surface)) {
-      return null
-    }
-
-    const key = normalizeProfileKey(ownerProfile)
-    const profile = key === 'default' ? undefined : key
-    const scope =
-      ownerConnectionId !== undefined ? { connectionId: ownerConnectionId, profile: profile ?? null } : profile
-
-    return textButton(
-      className,
-      () => startManualProviderOAuth(surface.provider, scope),
-      copy.errorSignInAgain(surface.providerLabel || surface.provider)
-    )
-  },
+  set_up_provider: ({ className, copy, ...owner }) =>
+    textButton(className, () => startManualOnboarding(null, chatOwnerScope(owner)), copy.errorProviderMissing.action),
+  sign_in_again: ({ className, copy, surface, ...owner }) =>
+    isOAuthReauthSurface(surface)
+      ? textButton(
+          className,
+          () => startManualProviderOAuth(surface.provider, chatOwnerScope(owner)),
+          copy.errorSignInAgain(surface.providerLabel || surface.provider)
+        )
+      : null,
   sign_in_free_tier: ({ className, copy }) => textButton(className, openFreeTierSignIn, copy.errorSignInFreeTier),
   connect_provider: ({ className, copy, inRouter, ownerProfile }) =>
     inRouter ? (
@@ -1454,7 +1485,7 @@ const ErrorActionControl: FC<{
   variant: 'link' | 'primary'
 }> = ({ action, inRouter, surface, variant }) => {
   const { t } = useI18n()
-  const { connectionId: ownerConnectionId, target } = useComposerScope()
+  const { connectionId: ownerConnectionId, profile: namedProfile, target } = useComposerScope()
   const ownerProfile = useOwnerProfile()
   const remote = useOwnerRemote()
   const link = variant === 'link'
@@ -1468,6 +1499,7 @@ const ErrorActionControl: FC<{
     link,
     ownerConnectionId,
     ownerProfile,
+    namedProfile,
     remote,
     surface,
     target
@@ -1509,8 +1541,8 @@ function useReadAloudAction({
   const isSpeaking = readAloudStatus === 'speaking'
   const anyPlaybackActive = voicePlayback.status !== 'idle'
 
-  // Default reads the current reply only; Shift-click reads the whole response
-  // group — the read-aloud mirror of the two copy scopes (#118864).
+  // Default reads the current reply's answer only; Shift-click reads the whole response
+  // group, notes included (#118864, #178467).
   const read = useCallback(
     async (full: boolean) => {
       const text = full ? getFullText() : getText()
@@ -1590,10 +1622,22 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
   const [pickerOpen, setPickerOpen] = useState(false)
   const { enabled: reactionsEnabled, react, reactions: shownReactions } = useMessageReactions(messageId, 'assistant')
 
+  // Read aloud says the answer: the notes a "Worked for" line holds are left to Shift-click, whether
+  // or not the reader opened that line. A reply that is nothing but notes is read as it is.
+  const messageRuntime = useMessageRuntime()
+  const notes = use(TurnWorkFoldContext)?.notes?.[messageId]
+
+  const getSpokenText = useCallback(
+    () =>
+      messageContentText(messageRuntime.getState().content.filter((_, index) => !notes?.includes(index))) ||
+      getMessageText(),
+    [getMessageText, messageRuntime, notes]
+  )
+
   const readAloud = useReadAloudAction({
-    fullResponseAvailable,
+    fullResponseAvailable: fullResponseAvailable || Boolean(notes?.length),
     getFullText: getFullResponseText,
-    getText: getMessageText,
+    getText: getSpokenText,
     messageId
   })
 

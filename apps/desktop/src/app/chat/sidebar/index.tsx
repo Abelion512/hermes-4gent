@@ -73,8 +73,7 @@ import {
   setSidebarWorkspaceOrderIds,
   setSidebarWorkspaceParentOrderIds,
   SIDEBAR_SESSIONS_PAGE_SIZE,
-  toggleSidebarMessagingOpen,
-  unpinSession
+  toggleSidebarMessagingOpen
 } from '@/store/layout'
 import { notifyError } from '@/store/notifications'
 import {
@@ -131,7 +130,7 @@ import {
 import { $sessionDotStateById, sessionStatusBucket } from '@/store/session-dot-state'
 import { $focusedSessionIsTile, $focusedStoredSessionId } from '@/store/session-focus'
 import { distinctChatCount } from '@/store/session-messaging-pages'
-import { $unconfirmedPinWrites } from '@/store/session-pin-sync'
+import { $unconfirmedPinWrites, unpinSessionDurable } from '@/store/session-pin-sync'
 import { $removedSessionIds } from '@/store/session-removal'
 import { $workingSessionIds } from '@/store/session-states'
 import { ackAllSessionsRead } from '@/store/session-unread'
@@ -139,6 +138,7 @@ import { markSessionUnread } from '@/store/session-unread-remote'
 import { $archivedSessions, loadArchivedSessions } from '@/store/sidebar-archive'
 import { SIDEBAR_NAV_PREFS_AREA } from '@/store/sidebar-nav'
 import { $sidebarSessionRankIds } from '@/store/sidebar-sort'
+import { trackGlassRail } from '@/store/translucency'
 
 import { type AppView, SIDEBAR_NAV_AREA, type SidebarNavContribution } from '../../routes'
 import type { SidebarNavItem } from '../../types'
@@ -161,7 +161,6 @@ import {
   orderProjectsByIds,
   overlayLiveLanes,
   overlayLivePreviews,
-  PROJECT_PREVIEW_COUNT,
   ProjectBackRow,
   ProjectMenu,
   projectTreeCwd,
@@ -522,7 +521,10 @@ export function ChatSidebar({
   // Archived rows are excluded from the sessions query, so Archived is a view of
   // its own set rather than a filter over this one — a flat list of archived
   // rows, no project tree, no date or status dividers.
-  const { filterRows, hideMessaging, isHiddenRow, visibleMessagingSessions } = useClassicMessagingFilter(messagingSessions, displayScope)
+  const { filterRows, hideMessaging, isHiddenRow, visibleMessagingSessions } = useClassicMessagingFilter(
+    messagingSessions,
+    displayScope
+  )
 
   const scopedSessions = useMemo(() => {
     const pool = showArchived ? archivedSessions : sessions
@@ -601,7 +603,12 @@ export function ChatSidebar({
   // Index sessions by every id a pin might be stored under — recents, cron,
   // messaging, AND project shelf rows (so pinned chats beyond page 1 resolve).
   const sessionByAnyId = useMemo(
-    () => buildSessionByAnyId(mergeWithProjectShelf(visibleSessions, projectTree, hideMessaging), visibleCronSessions, visibleMessagingSessions),
+    () =>
+      buildSessionByAnyId(
+        mergeWithProjectShelf(visibleSessions, projectTree, hideMessaging),
+        visibleCronSessions,
+        visibleMessagingSessions
+      ),
     [visibleSessions, projectTree, hideMessaging, visibleCronSessions, visibleMessagingSessions]
   )
 
@@ -614,10 +621,23 @@ export function ChatSidebar({
       resolvePinnedSessions(
         pinnedSessionIds,
         sessionByAnyId,
-        [...mergeWithProjectShelf(visibleSessions, projectTree, hideMessaging), ...cronSessions, ...visibleMessagingSessions],
+        [
+          ...mergeWithProjectShelf(visibleSessions, projectTree, hideMessaging),
+          ...cronSessions,
+          ...visibleMessagingSessions
+        ],
         unconfirmedPinWrites
       ),
-    [pinnedSessionIds, sessionByAnyId, visibleSessions, projectTree, hideMessaging, cronSessions, visibleMessagingSessions, unconfirmedPinWrites]
+    [
+      pinnedSessionIds,
+      sessionByAnyId,
+      visibleSessions,
+      projectTree,
+      hideMessaging,
+      cronSessions,
+      visibleMessagingSessions,
+      unconfirmedPinWrites
+    ]
   )
 
   // Every id a pin is reachable under: the raw stored ids, plus BOTH identities
@@ -655,7 +675,8 @@ export function ChatSidebar({
   // anything the active filters exclude, so filtering works the same whether
   // you're looking at the flat list or the lanes.
   const isHiddenFromProjects = useCallback(
-    (session: SessionInfo) => isHiddenRow(session) || isPinnedSession(session) || (filtersNarrow && !sessionMatchesFilters(session)),
+    (session: SessionInfo) =>
+      isHiddenRow(session) || isPinnedSession(session) || (filtersNarrow && !sessionMatchesFilters(session)),
     [isHiddenRow, isPinnedSession, filtersNarrow, sessionMatchesFilters]
   )
 
@@ -972,8 +993,18 @@ export function ChatSidebar({
 
   // Entering a project lazily hydrates its full lanes (repo -> lane -> sessions)
   // from the backend — same grouping/ids as the overview, just with rows.
-  const entered = useEnteredProjectSessions(enteredProjectId, gatewayReady, projectTree, `${activeConnectionId}:${profileScope}`)
-  const { project: enteredProjectTree, failed: projectLoadFailed, loading: projectLoading, retry: retryProject } = entered
+  const entered = useEnteredProjectSessions(
+    enteredProjectId,
+    gatewayReady,
+    projectTree,
+    `${activeConnectionId}:${profileScope}`
+  )
+  const {
+    project: enteredProjectTree,
+    failed: projectLoadFailed,
+    loading: projectLoading,
+    retry: retryProject
+  } = entered
 
   // Prefer the hydrated tree; fall back to the overview node (empty lanes) while
   // the drill-in fetch is in flight, so the header/structure render immediately.
@@ -1114,23 +1145,17 @@ export function ChatSidebar({
   // Preview rows come from the backend tree (each project carries its
   // most-recent sessions), overlaid with live $sessions so a just-created
   // session shows under its project instantly (and with its working arc),
-  // matching the flat Recents list. Keyed by project id for the rows.
+  // matching the flat Recents list. Untrimmed: each row applies its own cap.
   const overviewPreviews = useMemo<Record<string, SessionInfo[]>>(
     () =>
-      overlayLivePreviews(
-        projectOverview ?? [],
-        agentSessions,
-        projects,
-        showAllSessions ? Infinity : PROJECT_PREVIEW_COUNT,
-        {
-          ownerKey,
-          removed: removedSessionIds,
-          // Rank before the trim, so "3 priciest in this project" isn't "3 most
-          // recent, priciest first".
-          rankIds: sortOrderIds
-        }
-      ),
-    [projectOverview, agentSessions, projects, removedSessionIds, sortOrderIds, showAllSessions, ownerKey]
+      overlayLivePreviews(projectOverview ?? [], agentSessions, projects, Infinity, {
+        ownerKey,
+        removed: removedSessionIds,
+        // Rank before the trim, so "3 priciest in this project" isn't "3 most
+        // recent, priciest first".
+        rankIds: sortOrderIds
+      }),
+    [projectOverview, agentSessions, projects, removedSessionIds, sortOrderIds, ownerKey]
   )
 
   // A row's "Show all" hydrates raw backend lanes, which — like the drill-in —
@@ -1151,8 +1176,8 @@ export function ChatSidebar({
       }
     }
 
-    return { isHidden, counts }
-  }, [sessions, projects, projectOwners, isHiddenFromProjects, removedSessionIds])
+    return { isHidden, counts, ownerKey }
+  }, [sessions, projects, projectOwners, isHiddenFromProjects, removedSessionIds, ownerKey])
 
   const onEnterProject = useCallback(
     (id: string) => {
@@ -1264,7 +1289,8 @@ export function ChatSidebar({
       .map(([sourceId, list]) => {
         const ordered = [...list].sort((a, b) => sessionTime(b) - sessionTime(a))
         const known = messagingPlatformTotals[messagingTotalsKey(messagingProfile, sourceId)]
-        const unpinnedKnown = known == null ? null : Math.max(0, known - distinctChatCount(pinnedBySource.get(sourceId) ?? []))
+        const unpinnedKnown =
+          known == null ? null : Math.max(0, known - distinctChatCount(pinnedBySource.get(sourceId) ?? []))
         const total = Math.max(ordered.length, unpinnedKnown ?? 0)
 
         return {
@@ -1358,11 +1384,11 @@ export function ChatSidebar({
     }
   }, [showArchived])
 
-  // Ranking by size is a question about the whole list ("what did I burn money
-  // on"), so it drops the calendar dividers and ranks globally — "Today" above
-  // the priciest session you have ever had would be a lie. Time- and
+  // Ranking by size is a question about the whole list ("which chats
+  // are the biggest"), so it drops the calendar dividers and ranks globally —
+  // "Today" above the biggest session you have ever had would be a lie. Time- and
   // state-based keys stay bucketed, where they read correctly per day.
-  const rankedGlobally = ordering === 'cost' || ordering === 'tokens'
+  const rankedGlobally = ordering === 'tokens'
 
   const displayAgentGroups = profileGroups
 
@@ -1471,9 +1497,8 @@ export function ChatSidebar({
   return (
     <Sidebar
       className={cn(
-        // Visibility is the layout tree's job (a hidden zone is display:none;
-        // the narrow overlay renders the live instance) — the sidebar always
-        // paints itself fully.
+        // Visibility is the layout tree's job (a hidden zone is display:none; the narrow overlay
+        // renders the live instance) — the sidebar always paints itself fully.
         'relative h-full min-w-0 overflow-hidden border-t-0 border-b-0 text-foreground transition-none',
         panesFlipped ? 'border-l border-r-0' : 'border-r border-l-0',
         'border-(--sidebar-edge-border) bg-(--ui-sidebar-surface-background) opacity-100'
@@ -1481,6 +1506,7 @@ export function ChatSidebar({
       collapsible="none"
       data-tip-region=""
       data-tour="sessions-sidebar"
+      ref={trackGlassRail}
     >
       <SidebarContent className="gap-0 overflow-hidden bg-transparent px-2.5">
         <SidebarGroup className="shrink-0 p-0 pb-2 pt-[calc(var(--titlebar-height)+0.375rem)]">
@@ -1649,7 +1675,7 @@ export function ChatSidebar({
                 onDeleteSession={onDeleteSession}
                 onResumeSession={onResumeSession}
                 onToggle={() => undefined}
-                onTogglePin={pinSession}
+                onTogglePin={sessionId => pinSession(sessionId)}
                 onToggleUnread={toggleUnread}
                 open
                 pinned={false}
@@ -1677,7 +1703,7 @@ export function ChatSidebar({
                 onReorderSessions={reorderPinned}
                 onResumeSession={onResumeSession}
                 onToggle={() => setSidebarPinsOpen(!pinsOpen)}
-                onTogglePin={unpinSession}
+                onTogglePin={(id, session) => (session ? unpinSessionDurable(id, session) : unpinSessionDurable(id))}
                 onToggleUnread={toggleUnread}
                 open={pinsOpen}
                 pinned
@@ -1863,7 +1889,7 @@ export function ChatSidebar({
                 onReorderSessions={showAllProfiles ? undefined : reorderSessions}
                 onResumeSession={onResumeSession}
                 onToggle={() => setSidebarRecentsOpen(!agentsOpen)}
-                onTogglePin={pinSession}
+                onTogglePin={sessionId => pinSession(sessionId)}
                 onToggleUnread={toggleUnread}
                 open={agentsOpen}
                 pinned={false}
@@ -1934,7 +1960,7 @@ export function ChatSidebar({
                     onDeleteSession={onDeleteSession}
                     onResumeSession={onResumeSession}
                     onToggle={() => toggleSidebarMessagingOpen(group.sourceId)}
-                    onTogglePin={pinSession}
+                    onTogglePin={sessionId => pinSession(sessionId)}
                     onToggleUnread={toggleUnread}
                     open={messagingOpenIds.includes(group.sourceId)}
                     pinned={false}

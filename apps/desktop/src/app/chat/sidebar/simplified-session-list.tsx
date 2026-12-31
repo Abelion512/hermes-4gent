@@ -46,9 +46,17 @@ import { useStoreSelector, useStoresSelector } from '@/lib/use-session-slice'
 import { recordIaAction } from '@/store/ia-metrics'
 import { $interfaceMode, type InterfaceMode } from '@/store/interface-mode'
 import { $newChatShown } from '@/store/launch-restore'
+import { useListedChats } from '@/store/mark-all-read'
 import { $activeGatewayProfile, defaultAgentDisplayName } from '@/store/profile'
 import { $projectOwnerBySessionId, $projects } from '@/store/projects'
-import { $activeSessionId, $messages, knownSessionOwner, ownerLookupSessionRows, sessionMatchesStoredId, sessionPinId } from '@/store/session'
+import {
+  $activeSessionId,
+  $messages,
+  knownSessionOwner,
+  ownerLookupSessionRows,
+  sessionMatchesStoredId,
+  sessionPinId
+} from '@/store/session'
 import { $sessionColorById, $sessionColorOverrides, sessionColorFor } from '@/store/session-color'
 import { $sessionDotStateById, hasLiveTurn, type SessionDotState } from '@/store/session-dot-state'
 import { $focusedSessionIsTile, $focusedTreePaneId } from '@/store/session-focus'
@@ -262,6 +270,8 @@ interface SimplifiedSessionListProps {
   markArchived?: boolean
   /** Full non-archived session list used to recover parent context when only a branch matches search. */
   contextSessions?: readonly SessionInfo[]
+  /** Keep each parent at its own position instead of raising it to its most recent branch. */
+  preserveRootOrder?: boolean
   showAgent?: boolean
   /** With `showAgent`: a row's profile label with its machine, when the agents span several. */
   agentLabel?: (row: SessionInfo) => null | string
@@ -368,7 +378,7 @@ function beginRowGesture(input: {
   onSessionDrag: () => void
   reorderHandle?: HTMLAttributes<HTMLElement>
 }): void {
-  if (input.event.button !== 0 || !shellOwnsPress(input.event) || input.event.pointerType === 'touch') {
+  if (input.event.button !== 0 || !shellOwnsPress(input.event)) {
     return
   }
 
@@ -469,8 +479,18 @@ function BranchArrow({ branchParent }: { branchParent?: SessionInfo | null }) {
   )
 }
 
-function formatRowAge(row: SessionInfo, now: number, t: Translations): { absolute: string; age: string; iso: string } {
+/** A chat with no date (an older gateway's) has no age to show, and `toISOString` throws on it. */
+function formatRowAge(
+  row: SessionInfo,
+  now: number,
+  t: Translations
+): { absolute?: string; age: string; iso?: string } {
   const timestamp = new Date((row.last_active || row.started_at) * 1000)
+
+  if (Number.isNaN(timestamp.getTime())) {
+    return { age: '' }
+  }
+
   const { unit, value } = coarseElapsed(now - timestamp.getTime())
   const units = { day: t.sidebar.row.ageDay, hour: t.sidebar.row.ageHour, minute: t.sidebar.row.ageMin }
   const age = unit === 'second' ? t.sidebar.row.ageNow : `${value}${units[unit]}`
@@ -566,7 +586,7 @@ function SessionRowTrailingMeta({
       {live ? (
         label
       ) : (
-        <time aria-label={`${age}, ${absolute}`} dateTime={iso} title={absolute}>
+        <time aria-label={absolute && `${age}, ${absolute}`} dateTime={iso} title={absolute}>
           {label}
         </time>
       )}
@@ -772,10 +792,7 @@ function SessionRowMenuWrapper({
   }
 
   return (
-    <ActionsContextMenu
-      ariaLabel={t.sidebar.row.sessionActions}
-      items={unpinOnlyItems(t.sidebar.row, actions.onPin)}
-    >
+    <ActionsContextMenu ariaLabel={t.sidebar.row.sessionActions} items={unpinOnlyItems(t.sidebar.row, actions.onPin)}>
       {children}
     </ActionsContextMenu>
   )
@@ -1034,13 +1051,7 @@ function StoredSessionRow({
       style={sortable?.style}
     >
       {button}
-      <SessionRowActionsButton
-        actions={actions}
-        ambiguous={ambiguous}
-        menu={menu}
-        pinned={pinned}
-        title={title}
-      />
+      <SessionRowActionsButton actions={actions} ambiguous={ambiguous} menu={menu} pinned={pinned} title={title} />
     </div>
   )
 
@@ -1249,9 +1260,7 @@ export function SimplifiedSessionList({
   const mainDraftSelected = useStoresSelector([$newChatShown, $focusedTreePaneId], () => {
     const focusedPaneId = $focusedTreePaneId.get()
 
-    return (
-      $newChatShown.get() && activeSessionId === null && (focusedPaneId === 'workspace' || focusedPaneId == null)
-    )
+    return $newChatShown.get() && activeSessionId === null && (focusedPaneId === 'workspace' || focusedPaneId == null)
   })
   const isRowSelected = (row: SessionInfo) => {
     if (!row.provisional) {
@@ -1285,7 +1294,7 @@ export function SimplifiedSessionList({
 
   const allClusters = groupPortalBranches(sessions, {
     contextSessions,
-    preserveOrder: Boolean(props.showAgent || props.searching),
+    preserveOrder: props.preserveRootOrder ?? Boolean(props.searching),
     searching: Boolean(props.searching)
   })
 
@@ -1296,10 +1305,7 @@ export function SimplifiedSessionList({
   const partitionClusters = (clusters: PortalBranchCluster[]) =>
     props.showAgent
       ? [clusters]
-      : [
-          clusters.filter(cluster => isPinned(cluster.parent)),
-          clusters.filter(cluster => !isPinned(cluster.parent))
-        ]
+      : [clusters.filter(cluster => isPinned(cluster.parent)), clusters.filter(cluster => !isPinned(cluster.parent))]
 
   const orderedClusters = partitionClusters(allClusters).flat()
 
@@ -1341,6 +1347,14 @@ export function SimplifiedSessionList({
     now
   )
   const { shown } = fold
+  const branchesOf = (cluster: PortalBranchCluster) =>
+    visibleBranchesForCluster(
+      cluster.branches,
+      Boolean(props.searching || expandedBranchParents[sessionRowKey(cluster.parent)]),
+      isSelected,
+      cluster.nesting
+    )
+  useListedChats(shown.flatMap(cluster => [cluster.parent, ...branchesOf(cluster).visible]))
   const reorder = props.searching ? undefined : onReorder
 
   // Rows past the cap and in the other partition keep their places: only the moved ones trade slots.
@@ -1453,13 +1467,7 @@ export function SimplifiedSessionList({
         return parentRow
       }
 
-      const branchesExpanded = Boolean(props.searching || expandedBranchParents[parentKey])
-      const { hiddenCount, visible } = visibleBranchesForCluster(
-        cluster.branches,
-        branchesExpanded,
-        isSelected,
-        cluster.nesting
-      )
+      const { hiddenCount, visible } = branchesOf(cluster)
 
       return (
         <div className="portal-session-cluster" data-slot="portal-session-cluster" key={parentKey}>

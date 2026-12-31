@@ -51,7 +51,7 @@ import { $connection } from '@/store/session'
 import { runtimeSessionOwner } from '@/store/session-states'
 import { broadcastSessionsChanged } from '@/store/session-sync'
 import { registerStreamDeltaFlush } from '@/store/stream-delta-flush'
-import { upsertSubagent } from '@/store/subagents'
+import { pruneDelegateFallbackSubagents, upsertSubagent } from '@/store/subagents'
 import { $todosBySession, setSessionTodos } from '@/store/todos'
 import { broadcastTranscriptChanged } from '@/store/transcript-sync'
 import { $voicePlayback } from '@/store/voice-playback'
@@ -74,6 +74,7 @@ import { handleServerRequest as dispatchServerRequest } from './gateway-event/se
 import { bindReceiptUserRows, hasMissingReceiptUserRow } from './receipt-user-rows'
 import { currentResponseParts, mergeCurrentResponseText } from './response-parts'
 import { admitSegmentDelta, admitSegmentSeal, type SegmentCursor, type SegmentStamp } from './segment-identity'
+import { measuredTurnSeconds } from './turn-length'
 import { completionErrorText, delegateTaskPayloads, isContentPolicyRefusal, streamFlushFloor } from './utils'
 
 function shouldHydrateCompletedTurn({
@@ -151,13 +152,17 @@ let streamMessageSeq = 0
 
 function continuesInterim(finalText: string, existingText: string) {
   return Boolean(
-    finalText && existingText &&
-    (finalText.startsWith(existingText) || existingText.startsWith(finalText) || hasHighTextOverlap(finalText, existingText))
+    finalText &&
+    existingText &&
+    (finalText.startsWith(existingText) ||
+      existingText.startsWith(finalText) ||
+      hasHighTextOverlap(finalText, existingText))
   )
 }
 
 function lastTurnPrompt(state: ClientSessionState, sessionId: string) {
-  const responding = state.streamId || state.heartbeatSettledStreamId || state.sawAssistantPayload || state.interimBoundaryPending
+  const responding =
+    state.streamId || state.heartbeatSettledStreamId || state.sawAssistantPayload || state.interimBoundaryPending
   return state.messages.findLastIndex(
     message => isTurnPrompt(message) && !(responding && message.id === `user-queued-${sessionId}`)
   )
@@ -812,7 +817,11 @@ export function useMessageStream({
       }
 
       if (!nativeSubagentSessionsRef.current.has(sessionId)) {
-        for (const subagentPayload of delegateTaskPayloads(payload, phase, sourceEventType)) {
+        const updates = delegateTaskPayloads(payload, phase, sourceEventType, toolId =>
+          pruneDelegateFallbackSubagents(sessionId, toolId)
+        )
+
+        for (const subagentPayload of updates) {
           upsertSubagent(
             sessionId,
             subagentPayload,
@@ -1028,7 +1037,7 @@ export function useMessageStream({
         // Structured failure from the terminal frame wins over the legacy text
         // heuristic ("Error: <provider detail>" texts don't match the regexes).
         const completionError = failure?.error ?? completionErrorText(finalText, status)
-        const streamId = completionError ? failureTarget(state) : state.streamId ?? state.heartbeatSettledStreamId
+        const streamId = completionError ? failureTarget(state) : (state.streamId ?? state.heartbeatSettledStreamId)
         // A partial failure's `text` is streamed output the user should keep,
         // not the error string — settle it like a normal reply AND mark the
         // bubble failed, instead of stripping the text.
@@ -1039,9 +1048,7 @@ export function useMessageStream({
 
         // Wall-clock seconds this turn actually ran (message.start stamped
         // turnStartedAt). Read BEFORE the state return below nulls it.
-        const durationS = state.turnStartedAt
-          ? Math.max(1, Math.round((Date.now() - state.turnStartedAt) / 1000))
-          : undefined
+        const durationS = measuredTurnSeconds(state)
 
         const replaceTextPart = (shown: ChatMessagePart[], interim: boolean) => {
           const parts = withStringText(shown)
@@ -1144,7 +1151,10 @@ export function useMessageStream({
         // sealing it, so a still-pending stream row above the last user message
         // is this completion's own reply, not a stale earlier occurrence.
         const streamIndex = streamId
-          ? prev.findIndex((message, index) => message.id === streamId && (completionError || index > lastUserIndex || message.pending))
+          ? prev.findIndex(
+              (message, index) =>
+                message.id === streamId && (completionError || index > lastUserIndex || message.pending)
+            )
           : -1
 
         const settleAt = (index: number) =>
@@ -1293,9 +1303,7 @@ export function useMessageStream({
         // tool-call parts that never saw their completion event.
         // A bubble a steer sealed while its tool ran stays pending for that tool's
         // result; the turn is over now, so a lost tool.complete must not keep it spinning.
-        nextMessages = nextMessages.map(message =>
-          message.pending ? { ...message, pending: false } : message
-        )
+        nextMessages = nextMessages.map(message => (message.pending ? { ...message, pending: false } : message))
         nextMessages = bindReceiptUserRows(sealOpenToolParts(nextMessages), persistedTurn)
 
         const hasInlineError = nextMessages.some(
@@ -1400,9 +1408,7 @@ export function useMessageStream({
         // its buttons like a classified turn.
         const errorSurface = surface ? { errorSurface: surface } : {}
 
-        const durationS = state.turnStartedAt
-          ? Math.max(1, Math.round((Date.now() - state.turnStartedAt) / 1000))
-          : undefined
+        const durationS = measuredTurnSeconds(state)
 
         // compute_host_bridge also reports a failed manual compression through
         // the generic error channel. It isn't a turn and owns no turn slot.

@@ -5,6 +5,8 @@ Read each area's auto-loaded `AGENTS.md` before editing. `scripts/check`: 12k ch
 
 **Never give up on the right solution.**
 
+How it's done: `docs/skills/`. Fork sync: `docs/skills/fork-sync/`.
+
 ## Design and review rules
 
 One core serves CLI, TUI, Desktop, the Webapp (Desktop in a browser), ACP and messaging. One

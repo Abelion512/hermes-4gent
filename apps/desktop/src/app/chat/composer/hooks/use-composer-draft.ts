@@ -248,8 +248,7 @@ export function useComposerDraft({
         // (~50–80 ms on a dirty switch tree). focusEditorWithCaret places the
         // caret whenever the editor actually receives focus.
         const hasOnlyEmptySentinel =
-          editor.childNodes.length === 0 ||
-          (editor.childNodes.length === 1 && editor.firstChild?.nodeName === 'BR')
+          editor.childNodes.length === 0 || (editor.childNodes.length === 1 && editor.firstChild?.nodeName === 'BR')
         const alreadyEmpty = preserveFocusedCaret && next === '' && hasOnlyEmptySentinel && 'empty' in editor.dataset
 
         if (!alreadyEmpty) {
@@ -420,8 +419,7 @@ export function useComposerDraft({
     }
   }, [appendExternalText, focusInput, inputDisabled, paintDraft, target])
 
-  const sameDraftScope = (a: string | null | undefined, b: string | null | undefined) =>
-    draftKey(a) === draftKey(b)
+  const sameDraftScope = (a: string | null | undefined, b: string | null | undefined) => draftKey(a) === draftKey(b)
 
   const stashAt = (scope: string | null, text = draftRef.current, attachments = attachmentScope.$attachments.get()) => {
     if (sameDraftScope(scope, draftScopeRef.current)) {
@@ -968,12 +966,21 @@ export function useComposerDraft({
 
   useEffect(
     () =>
-      onComposerDraftSyncRequest(({ mode, target: requested }) => {
-        if (requested === target) {
-          syncDraftRef.current(mode)
+      onComposerDraftSyncRequest(({ mode, scope, target: requested }) => {
+        if (requested !== target || (scope !== undefined && draftKey(scope) !== draftKey(draftScopeRef.current))) {
+          return true
         }
+
+        // The visible text belongs to a queue row, not the preserved draft Library would replace.
+        if (scope !== undefined && queueEditRef.current) {
+          return false
+        }
+
+        syncDraftRef.current(mode)
+
+        return true
       }),
-    [target]
+    [queueEditRef, target]
   )
 
   // pagehide is load-bearing: React skips effect cleanups on reload, so Cmd+R

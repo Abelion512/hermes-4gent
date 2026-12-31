@@ -53,7 +53,7 @@ from persistence.sqlite.conversation._store.rules import (
     CANONICAL_ROW, DATA_USE, DB_ROW_SNAPSHOT, TOOL_CALL_UID,
     _sanitize_surrogates, coerce_epoch, lift_data_use,
 )
-from persistence.sqlite.conversation._store.tool_preview import build_tool_preview_select
+from persistence.sqlite.conversation._store.tool_preview import NOT_PLAIN_TOOL_OUTPUT_SQL, build_tool_preview_select
 
 
 def _bump_conversation_generation(holder: StoreHolder, conn, session_id: str, end_reason: str) -> None:
@@ -1072,7 +1072,12 @@ def _display_dedupe_key(holder: StoreHolder, row) -> tuple[Any, ...]:
 
 def _is_model_only_row(holder: StoreHolder, row) -> bool:
     """Python twin of :data:`DISPLAY_VISIBLE_SQL`."""
-    return bool((_decode_display_metadata(row["display_metadata"]) or {}).get(MODEL_ONLY_DISPLAY_METADATA_KEY))
+    meta = row["display_metadata"]
+    if not meta:
+        return False
+    if isinstance(meta, str) and MODEL_ONLY_DISPLAY_METADATA_KEY not in meta:
+        return False
+    return bool((_decode_display_metadata(meta) or {}).get(MODEL_ONLY_DISPLAY_METADATA_KEY))
 
 
 _HASH_STEP = 2047
@@ -1133,7 +1138,7 @@ def _fold_summary_carrier(row, key: Any, first_by_uid: dict) -> Any:
     return key
 
 
-def _dedupe_display_generations(holder: StoreHolder, rows, *, drop_removed: bool = False,
+def _dedupe_display_generations(holder: StoreHolder, rows, *, drop_removed: bool = False, drop_model_only: bool = True,
                                 first_ids: Optional[dict] = None, sort_positions: Optional[dict] = None,
                                 members: Optional[dict] = None):
     """Collapse compaction generations so each logical message appears once (the protected tail is copied
@@ -1181,12 +1186,16 @@ def _dedupe_display_generations(holder: StoreHolder, rows, *, drop_removed: bool
                 for copy in (*copies, hashed):
                     removed_first.setdefault(copy, row["id"])
                 continue
-        if _is_model_only_row(holder, row) or row["id"] in later_copies:
+        if (drop_model_only and _is_model_only_row(holder, row)) or row["id"] in later_copies:
             continue
         slot = uid_groups.slot(row, members)
         if slot is None:
             continue
-        if uid_groups.lineage and slot and slot[0] == "uid" and uid_groups.groups[uid_groups.key(row)].count == 1:
+        # Every display key (including ``_stable_tool_key``) carries ``row["timestamp"]``, so a
+        # unique-uid row can hand off across segments only when another segment shares its timestamp.
+        if (uid_groups.lineage and slot and slot[0] == "uid"
+                and row["timestamp"] in uid_groups.shared_timestamps
+                and uid_groups.groups[(slot[1], slot[2])].count == 1):
             slot = uid_groups.handoff(row, slot, key or _display_dedupe_key(holder, row))
         key = slot or key or _display_dedupe_key(holder, row)
         # The summary carrier and a re-stated request fold onto their uid's first slot.
@@ -1270,7 +1279,8 @@ def _row_to_message_dict(holder: StoreHolder, row, *, warn_context: str, summary
 def _display_rows_from_conn(conn, session_id: str, *, limit: Optional[int] = None,
                             offset: int = 0, latest: bool = False, after: Optional[int] = None,
                             tool_preview_chars: Optional[int] = None,
-                            extra_whole_tool_names: frozenset[str] = frozenset()):
+                            extra_whole_tool_names: frozenset[str] = frozenset(),
+                            omit_tool_outputs: bool = False):
     """One display-history projection for normal reads and transactional verification. *after*: keyset
     paging past that ``display_order`` (before it when *latest*)."""
     direction = "DESC" if latest else "ASC"
@@ -1283,6 +1293,8 @@ def _display_rows_from_conn(conn, session_id: str, *, limit: Optional[int] = Non
     else:
         select_cols, preview_params = "chosen.*", []
     filters = f"{DISPLAY_VISIBLE_SQL}{not_a_later_copy_sql('messages')}{uid_admit_sql(conn, 'messages')}{keyset} AND {slot} = id"
+    if omit_tool_outputs:
+        filters += NOT_PLAIN_TOOL_OUTPUT_SQL
     source = "SELECT display_order, id AS position FROM messages INDEXED BY {} WHERE session_id = ?1 AND (active = 1 OR compacted = 1)"
     candidates = source.format("idx_messages_session_id") + filters
     if after is not None and latest:
@@ -1512,17 +1524,20 @@ def get_messages_as_conversation(holder: StoreHolder, session_id: str, include_a
         include_summary_markers=repair_alternation)
 
 
-def conversation_revision(holder: StoreHolder, session_id: str, include_ancestors: bool = False) -> tuple:
-    """A cheap fingerprint of what ``get_messages_as_conversation`` (live rows) would load: the
-    lineage ids, the active rows' count and highest id, and the sessions' write-side
-    ``transcript_revision`` (bumped by a trigger on every in-place row rewrite). Any append,
-    rewind, undo, compaction or rewrite moves it, so a payload derived from the transcript can be
-    reused while it holds."""
-    ids = _resume_lineage_ids(holder, session_id) if include_ancestors else [session_id]
+def conversation_revision(holder: StoreHolder, session_id: str, include_ancestors: bool = False, *,
+                          display: bool = False) -> tuple:
+    """A cheap fingerprint of what ``get_messages_as_conversation`` would load: the lineage ids, the
+    counted rows' count and highest id, and the sessions' write-side ``transcript_revision`` (bumped
+    by a trigger on every in-place row rewrite). Any append, rewind, undo, compaction or rewrite moves
+    it, so a payload derived from the transcript can be reused while it holds. *display*: the rows a
+    DISPLAY page reads (live and compaction-archived rows, over a lineage that also crosses an
+    overflow reset), which is what the Desktop Library extracts its items from."""
+    ids = _resume_lineage_ids(holder, session_id, display=display) if include_ancestors else [session_id]
     marks = _placeholders(ids)
+    shown = "(active = 1 OR compacted = 1)" if display else "active = 1"
     row = holder._read_one(
         f"SELECT COUNT(*), COALESCE(MAX(id), 0), (SELECT COALESCE(SUM(transcript_revision), 0) FROM sessions"
-        f" WHERE id IN ({marks})) FROM messages WHERE session_id IN ({marks}) AND active = 1", (*ids, *ids))
+        f" WHERE id IN ({marks})) FROM messages WHERE session_id IN ({marks}) AND {shown}", (*ids, *ids))
     if row is None:
         return (tuple(ids), 0, 0, 0)
     return (tuple(ids), int(row[0]), int(row[1]), int(row[2]))
