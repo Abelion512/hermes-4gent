@@ -36,6 +36,9 @@ TTL_SECONDS = 600  # the Worker signs a 10-minute window; an older payload is a 
 MAX_FILES = 3
 MAX_CHANGED_LINES = 300
 MAX_OUTPUT_TOKENS = 1500
+# A git call that never answers would hold the runner until the job timeout. The push is the slowest
+# one and the checkout is already on disk, so this is generous, not tight.
+GIT_TIMEOUT_SECONDS = 120
 
 # The fixer edits source. A test, a workflow and a configuration file are all things a "fix" could
 # use to pass by removing the evidence instead of the bug, so none of them is ever in the patch.
@@ -294,9 +297,26 @@ def ask_model(prompt: str) -> str:
         raise Refusal("the model endpoint answered without a message") from exc
 
 
+def run_git(args: list[str], stdin: str | None = None) -> subprocess.CompletedProcess:
+    """One git command, with a timeout: a git that never answers must not hold the runner."""
+    try:
+        return subprocess.run(
+            ["git", *args],
+            input=stdin,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=GIT_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise Refusal(f"git {args[0]} did not finish within {GIT_TIMEOUT_SECONDS}s") from exc
+
+
 def git(*args: str) -> str:
     """Run git in the pull request checkout. A failure is a refusal carrying git's own words."""
-    result = subprocess.run(["git", *args], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+    result = run_git(list(args))
     if result.returncode != 0:
         raise Refusal(f"git {args[0]} failed: {(result.stderr or result.stdout).strip()[:300]}")
     return result.stdout
@@ -304,10 +324,10 @@ def git(*args: str) -> str:
 
 def apply_and_push(finding: Finding, diff: str) -> str:
     """Check the patch against the tree, apply it, commit it, and push that one branch."""
-    probe = subprocess.run(["git", "apply", "--check", "-"], input=diff, text=True, encoding="utf-8", errors="replace", capture_output=True, check=False)
+    probe = run_git(["apply", "--check", "-"], stdin=diff)
     if probe.returncode != 0:
         raise Refusal(f"the patch does not apply: {probe.stderr.strip()[:300]}")
-    applied = subprocess.run(["git", "apply", "-"], input=diff, text=True, encoding="utf-8", errors="replace", capture_output=True, check=False)
+    applied = run_git(["apply", "-"], stdin=diff)
     if applied.returncode != 0:
         raise Refusal(f"the patch was refused by git: {applied.stderr.strip()[:300]}")
     changed = git("diff", "--name-only").split()
