@@ -70,6 +70,12 @@ function Preview({ hidden = false, path }: { hidden?: boolean; path: string }) {
 }
 
 const editorIn = (path: string) => screen.getByTestId(path).querySelector('.cm-editor')
+const previewBody = (path: string) => {
+  const body = screen.getByTestId(path).querySelector<HTMLElement>('[data-preview-body]')
+  expect(body).not.toBeNull()
+
+  return body!
+}
 const press = (init: KeyboardEventInit) =>
   fireEvent.keyDown(window.document.activeElement ?? window.document.body, init)
 const CTRL_E = { code: 'KeyE', ctrlKey: true, key: 'e' }
@@ -89,11 +95,13 @@ it('Ctrl+E edits the preview on screen, and only when no text field has focus', 
   press(CTRL_E)
   expect(editorIn('/w/front.py')).toBeNull()
 
-  screen.getByTestId('/w/front.py').querySelector<HTMLElement>('[data-preview-body]')!.focus()
+  previewBody('/w/front.py').focus()
   press({ code: 'KeyE', key: 'e' })
   expect(typed).toEqual(['e'])
   expect(editorIn('/w/front.py')).toBeNull()
 
+  // The shortcut edits the preview that has focus: a re-render can move focus away, so claim it here.
+  previewBody('/w/front.py').focus()
   press(CTRL_E)
   expect(editorIn('/w/front.py')).not.toBeNull()
   expect(editorIn('/w/background.py')).toBeNull()
