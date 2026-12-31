@@ -1,10 +1,10 @@
 name: CodeQL
 
-# Weekly CodeQL scan of main (and on manual dispatch). Findings land in the
-# Security tab (Code scanning > CodeQL), one category per language.
+# CodeQL scan of main: every push to main and the weekly schedule, plus manual dispatch.
+# Findings land in the Security tab (Code scanning > CodeQL), one category per language.
 # Tests are excluded: everything under tests/ and tests-js/ (not shipped code).
 #
-# After a scheduled or dispatched scan, the `drift` job compares each category's alert
+# After a scheduled, dispatched or push scan, the `drift` job compares each category's alert
 # counts with the scan before it and flags large moves (scripts/ci/codeql_alert_drift.py).
 #
 # codeql-canaries.yml calls this file with `canaries: true`. That run also scans the
@@ -12,6 +12,8 @@ name: CodeQL
 # main, and uploads nothing. How the pieces fit: .github/codeql/README.md.
 
 on:
+  push:
+    branches: ["main"]
   schedule:
     # Mondays, 07:45 UTC.
     - cron: '45 7 * * 1'
@@ -35,9 +37,60 @@ on:
 permissions: {}
 
 jobs:
+  # Relevance gate: a scan reads only the languages whose diff touched them.
+  changes:
+    name: Detect affected areas
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/detect-changes.yml
+    with:
+      commit: ${{ github.sha }}
+
+  # Turns the changed languages into the matrix `analyze` runs. Every entry stays in
+  # .github/codeql/matrix.json, including the two Rust targets: CodeQL analyses one target
+  # per database and skips code gated to any other (#[cfg(windows)],
+  # #[cfg(target_os = "macos")]), so each shipped target gets its own scan.
+  plan:
+    name: Select the languages to scan
+    needs: [changes]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select the languages
+        id: select
+        env:
+          ACTIONS: ${{ needs.changes.outputs.codeql_actions }}
+          PYTHON: ${{ needs.changes.outputs.codeql_python }}
+          JAVASCRIPT: ${{ needs.changes.outputs.codeql_javascript }}
+          RUST: ${{ needs.changes.outputs.codeql_rust }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          entries = json.load(open(".github/codeql/matrix.json", encoding="utf-8"))["include"]
+          gate = {
+              "actions": os.environ["ACTIONS"],
+              "python": os.environ["PYTHON"],
+              "javascript-typescript": os.environ["JAVASCRIPT"],
+              "rust": os.environ["RUST"],
+          }
+          keep = [e for e in entries if gate.get(e["language"], "true") == "true"]
+          # An empty selection would scan nothing at all: never fail open to silence.
+          print("matrix=" + json.dumps({"include": keep or entries}, separators=(",", ":")))
+          PY
+
   analyze:
     name: Analyze (${{ matrix.language }}${{ matrix.category-suffix }})
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    needs: [plan]
+    runs-on: ubuntu-24.04
     # The slowest leg (Python) takes ~13 min on this repo; a hung extractor would otherwise bill the 6 h default.
     timeout-minutes: 45
     permissions:
@@ -45,38 +98,14 @@ jobs:
       contents: read
       security-events: write
 
+    # Which languages this run scans comes from `plan`, which reads
+    # .github/codeql/matrix.json and drops every language the diff did not touch.
+    # The entries live in that file because a job's matrix cannot be filtered inline: the
+    # list has to arrive as one expression. Scheduled, dispatched and release runs fail
+    # open, so they scan every language, as before.
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          # custom-queries is substituted into the config below at column 0, so it must be a
-          # whole top-level key.
-          - language: actions
-            custom-queries: |-
-              queries:
-                - uses: ./.github/codeql/suites/actions-extra.qls
-          - language: javascript-typescript
-            custom-queries: |-
-              queries:
-                - uses: ./.github/codeql/suites/javascript-extra.qls
-          # Rust is the bootstrap installer, which ships for two targets. CodeQL analyses
-          # one target per database and skips code gated to any other (#[cfg(windows)],
-          # #[cfg(target_os = "macos")]), so each shipped target gets its own scan. The
-          # runner's own Linux target would analyse neither.
-          - language: rust
-            rust-target: x86_64-pc-windows-msvc
-            category-suffix: '-windows'
-            custom-queries: ''
-          - language: rust
-            rust-target: aarch64-apple-darwin
-            category-suffix: '-macos'
-            custom-queries: ''
-          - language: python
-            custom-queries: |-
-              queries:
-                - uses: ./.github/codeql/suites/python-extra.qls
-                - uses: ./.github/codeql/queries/hermes-python
-
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -92,10 +121,10 @@ jobs:
           rustup target add "$RUST_TARGET"
           echo "CODEQL_EXTRACTOR_RUST_OPTION_CARGO_TARGET=$RUST_TARGET" >> "$GITHUB_ENV"
 
-      # On a pull request the action reports many queries only on changed lines
-      # (diff-informed analysis). The canaries are rarely among them, so a canary run
-      # needs the whole tree analysed.
-      - name: Analyse the whole tree, not only the pull request's changes
+      # With a diff (a push or a pull request) the action reports many queries only on
+      # changed lines (diff-informed analysis). The canaries are rarely among them, so a
+      # canary run needs the whole tree analysed.
+      - name: Analyse the whole tree, not only the diff's changes
         if: inputs.canaries
         run: echo "CODEQL_ACTION_DIFF_INFORMED_QUERIES=false" >> "$GITHUB_ENV"
 
@@ -105,7 +134,7 @@ jobs:
         run: cp .github/codeql/canaries/actions/*.yml .github/workflows/
 
       - name: Init CodeQL
-        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.language }}
           build-mode: none
@@ -144,7 +173,7 @@ jobs:
                     - py/weak-sensitive-data-hashing
 
       - name: CodeQL Analysis
-        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: '/language:${{ matrix.language }}${{ matrix.category-suffix }}'
           # A canary run reports canaries as alerts by design, so it must never upload.
@@ -181,7 +210,7 @@ jobs:
     name: Alert-count drift
     needs: analyze
     if: ${{ !cancelled() && !inputs.canaries }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -197,14 +226,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci/codeql_alert_drift.py --ref "$GITHUB_REF" --fail-on-drift
 
-  # A scheduled run has no pull request to turn red, so a failure opens an issue (or adds to
-  # one opened in the last day).
+  # A run that is not a pull request has nothing to turn red, so a failure opens an issue
+  # (or adds to one opened in the last day).
   # A manual run does the same when dispatched with `notify`, which is how to test this job.
   notify:
     name: Report a failed run
     needs: [analyze, drift]
     if: ${{ failure() && (github.event_name == 'schedule' || inputs.notify) }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read

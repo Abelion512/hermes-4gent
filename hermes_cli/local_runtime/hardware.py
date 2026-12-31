@@ -664,9 +664,10 @@ def cpu_temperature_c(
     hwmon first, the way the kernel exposes a CPU's own sensor: the chip's package reading
     ("Package id 0" on coretemp, "Tctl"/"Tdie" on k10temp) beats a single core's, and the
     hottest reading on that chip is the fallback when the package label is missing. Only when
-    no CPU chip is present does an ACPI thermal zone answer, the CPU package zone first. A
-    host with neither — a cloud VM usually has none — returns None, which the bar shows as
-    "—" rather than inventing a number.
+    no CPU chip is present does a thermal zone answer, and only one the kernel names after the
+    CPU (`x86_pkg_temp`, `cpu-thermal`, `cpu_thermal`, `soc_thermal`); any other zone — `acpitz`,
+    `nvme` — measures something else. A host with neither — a cloud VM usually has none —
+    returns None, which the bar shows as "—" rather than inventing a number.
     """
     chips: list[tuple[str, list[tuple[str, float]]]] = []
 
@@ -699,7 +700,11 @@ def cpu_temperature_c(
             if kind == wanted:
                 return round(value, 1)
 
-    return round(max(value for _, value in zones), 1) if zones else None
+    # A zone the kernel does not name after the CPU is not the CPU: `acpitz` sits near the
+    # board and `nvme` is the drive, so reading either as a package temperature puts a
+    # number on screen that answers a different question. None is the honest answer, and
+    # the bar already draws that as "—".
+    return None
 
 
 def load_average() -> tuple[float, float, float] | None:

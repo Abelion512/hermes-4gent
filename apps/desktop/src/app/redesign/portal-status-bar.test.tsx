@@ -674,79 +674,92 @@ describe('reordering the redesign’s status bar', () => {
   })
 })
 
-describe('the bar turns sideways when its items do not fit', () => {
-  beforeAll(() => {
+describe('a plain wheel over the statusbar strip', () => {
+  beforeEach(() => {
     stubResizeObserver()
     stubMenuDomApis()
-  })
-
-  beforeEach(() => {
     $shellChoice.set(true)
     setInterfaceMode('advanced')
     setPortalStatusBarOpen(true)
     $statusbarHiddenIds.set([])
+    $statusbarOrder.set([])
   })
 
   afterEach(() => {
     cleanup()
     vi.unstubAllGlobals()
+    setInterfaceMode('simple')
+    setPortalStatusBarOpen(true)
+    $shellChoice.set(null)
   })
 
-  const renderBar = () => {
-    render(
+  // jsdom has no layout, so the scroller gets the numbers the browser would report and clamps
+  // scrollLeft the way a real one does.
+  const stubLayout = (scroller: HTMLElement, width: number, viewport: number) => {
+    let left = 0
+
+    Object.defineProperty(scroller, 'scrollWidth', { configurable: true, get: () => width })
+    Object.defineProperty(scroller, 'clientWidth', { configurable: true, get: () => viewport })
+    Object.defineProperty(scroller, 'scrollLeft', {
+      configurable: true,
+      get: () => left,
+      set: (next: number) => {
+        left = Math.max(0, Math.min(next, width - viewport))
+      }
+    })
+  }
+
+  const mountStrip = () => {
+    // `baseElement`, not `container`: the bar renders into a portal outside the test's own
+    // container, so only the document body holds it.
+    const { baseElement } = render(
       <MemoryRouter>
         <PortalStatusBar>
-          <PortalStatusBarItems
-            contributed={new Set()}
-            items={[item('workspace-cwd', { toggleLabel: 'Workspace' }), item('approval-mode', { toggleLabel: 'Approval mode' })]}
-          />
+          <PortalStatusBarItems contributed={new Set()} items={[item('workspace-cwd'), item('agents')]} />
         </PortalStatusBar>
       </MemoryRouter>
     )
 
-    const bar = window.document.body.querySelector('[data-slot="portal-status-bar-items"]')
+    const strip = baseElement.querySelector('[data-slot="portal-status-bar-items"]') as HTMLElement
+    const scroller = strip.closest('[data-slot="portal-status-bar"]') as HTMLElement
 
-    if (!(bar instanceof HTMLElement)) {
-      throw new Error('the bar did not render')
-    }
-
-    return bar
+    return { scroller, strip }
   }
 
-  const wheel = (target: HTMLElement, deltaX: number, deltaY: number) => {
-    const event = new WheelEvent('wheel', { deltaX, deltaY, bubbles: true, cancelable: true })
-
+  const wheel = (target: HTMLElement, deltaY: number) => {
+    const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY })
     target.dispatchEvent(event)
 
     return event
   }
 
-  it('clips the row instead of scrolling it, and leaves the wheel to the page', () => {
-    const bar = renderBar()
+  it('turns the strip sideways on a plain vertical wheel, and keeps the page still while it moves', () => {
+    const { scroller, strip } = mountStrip()
+    stubLayout(scroller, 600, 300)
 
-    const event = wheel(bar, 0, 120)
+    const event = wheel(strip, 120)
 
-    expect(bar.scrollLeft).toBe(0)
+    expect(scroller.scrollLeft).toBe(120)
+    expect(event.defaultPrevented).toBe(true)
+  })
+
+  it('leaves the page its wheel once the strip is at its end', () => {
+    const { scroller, strip } = mountStrip()
+    stubLayout(scroller, 600, 300)
+    scroller.scrollLeft = 300
+
+    const event = wheel(strip, 120)
+
+    expect(scroller.scrollLeft).toBe(300)
     expect(event.defaultPrevented).toBe(false)
   })
 
-  it('fits the row to its width: clip on x, no scrollbar drawn, and chips that give way', () => {
-    const css = readFileSync(resolve(process.cwd(), 'src/app/redesign/portal-status-bar.css'), 'utf8')
+  it('leaves the page its wheel when every chip already fits', () => {
+    const { scroller, strip } = mountStrip()
+    stubLayout(scroller, 300, 300)
 
-    expect(css).toContain('overflow-x: clip')
-    expect(css).not.toContain('overflow-x: auto')
-    expect(css).not.toContain('scrollbar-width: none')
-    expect(css).toContain('text-overflow: ellipsis')
-    expect(css).toMatch(/flex:\s*0 1 auto/)
-  })
+    const event = wheel(strip, 120)
 
-  it('shortens the version pills first, and keeps the workspace path off zero', () => {
-    const css = readFileSync(resolve(process.cwd(), 'src/app/redesign/portal-status-bar.css'), 'utf8')
-    const version = css.slice(css.indexOf("[data-status-item='version-client']"))
-    const cwd = css.slice(css.indexOf("[data-status-item='workspace-cwd']"))
-
-    expect(version).toContain('flex-shrink: 4')
-    expect(cwd).toContain('flex-shrink: 1')
-    expect(cwd).toMatch(/min-width:\s*[1-9]/)
+    expect(event.defaultPrevented).toBe(false)
   })
 })

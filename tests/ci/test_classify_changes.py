@@ -28,6 +28,7 @@ if _spec is None or _spec.loader is None:
 _mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_mod)
 classify = _mod.classify
+workflow_gates = _mod.workflow_gates
 pull_request_changed_files = _mod.pull_request_changed_files
 pull_request_labels = _mod.pull_request_labels
 main = _mod.main
@@ -54,12 +55,13 @@ DEFAULT = {
     "rust": True,
     "remote_backends": True,
     "catalog": True,
+    "plugin_catalog": True,
 }
 
 SLOW_LANES = {"docker", "nix", "e2e", "e2e_upgrade", "e2e_desktop_core", "e2e_desktop_update"}
 
 
-def _lanes(python=False, frontend=False, site=False, scan=False, deps=False, uv_lock=False, npm_lock=False, bootstrap=False, desktop_updater=False, windows_arm64=False, rust=False, docker_meta=False, python_prod=None, nix=False, docker=None, e2e=False, e2e_upgrade=False, e2e_desktop_core=False, e2e_desktop_update=False, remote_backends=False, catalog=False) -> dict[str, bool]:
+def _lanes(python=False, frontend=False, site=False, scan=False, deps=False, uv_lock=False, npm_lock=False, bootstrap=False, desktop_updater=False, windows_arm64=False, rust=False, docker_meta=False, python_prod=None, nix=False, docker=None, e2e=False, e2e_upgrade=False, e2e_desktop_core=False, e2e_desktop_update=False, remote_backends=False, catalog=False, plugin_catalog=False) -> dict[str, bool]:
     # python_prod tracks python except for tests-only diffs; default it to
     # python so the majority of cases don't need to spell it out.
     #
@@ -90,6 +92,7 @@ def _lanes(python=False, frontend=False, site=False, scan=False, deps=False, uv_
         "rust": rust,
         "remote_backends": remote_backends,
         "catalog": catalog,
+        "plugin_catalog": plugin_catalog,
     }
 
 
@@ -462,20 +465,23 @@ CASES = {
         ["tests/docker/test_image_smoke.py"],
         _lanes(python=True, python_prod=False, scan=True, docker=True),
     ),
-    # Catalog entry data runs the catalog tests INSTEAD of the Python suite.
-    "catalog entry → catalog only": (["plugin-catalog/foo.yaml"], _lanes(catalog=True)),
+    # Catalog entry data runs the catalog tests and the admission checks INSTEAD of the Python suite.
+    "catalog entry → catalog only": (["plugin-catalog/foo.yaml"], _lanes(catalog=True, plugin_catalog=True)),
     "catalog entry + email map → catalog only": (
         ["plugin-catalog/foo.yaml", "contributors/emails/a@example.com"],
-        _lanes(catalog=True),
+        _lanes(catalog=True, plugin_catalog=True),
     ),
+    # An email map is not a catalog file: its tests run, the admission checks do not.
+    "email map alone → catalog tests, no admission checks": (
+        ["contributors/emails/a@example.com"], _lanes(catalog=True)),
     # The rules README is mirrored by a docs-page test, so it keeps the suite.
-    "catalog README → python": (["plugin-catalog/README.md"], _lanes(python=True)),
+    "catalog README → python": (["plugin-catalog/README.md"], _lanes(python=True, plugin_catalog=True)),
     # Its code examples are held to the plugin API by a Python test.
     "plugins AGENTS.md → python": (["plugins/AGENTS.md"], _lanes(python=True)),
     # Any code next to the entry brings the full suite back.
     "catalog entry + code → python and catalog": (
         ["plugin-catalog/foo.yaml", "agent/display.py"],
-        _lanes(python=True, scan=True, catalog=True),
+        _lanes(python=True, scan=True, catalog=True, plugin_catalog=True),
     ),
     # Fail open: CI-config / empty / blank diffs run everything.
     ".github change → all": ([".github/workflows/tests.yml"], DEFAULT),
@@ -609,6 +615,53 @@ def test_every_lane_reaches_the_composite_action():
     assert lanes - action_outputs == set(), "lane(s) missing from the composite action's outputs"
 
 
+GATE_CASES = {
+    "docs only -> nothing gated on": (["README.md", "docs/guide.md"], set()),
+    "markdown under pm/ -> nothing": (["pm/README.md"], set()),
+    "python source -> the python scan": (["gateway/run.py"], {"codeql_python"}),
+    "python tests -> nothing": (["tests/test_agent.py"], set()),
+    "typescript source -> the javascript scan": (["apps/desktop/src/app.tsx"], {"codeql_javascript"}),
+    "package manifest -> the javascript scan": (["pnpm-lock.yaml"], {"codeql_javascript"}),
+    "rust source -> the rust scan": (["apps/bootstrap-installer/src-tauri/src/main.rs"], {"codeql_rust"}),
+    "workflow file -> the actions scan": ([".github/workflows/ci.yaml"], {"codeql_actions"}),
+    "codeql setup -> every language": (
+        [".github/codeql/canaries/actions/a.yml"],
+        {"codeql_actions", "codeql_python", "codeql_javascript", "codeql_rust"},
+    ),
+    "pm payload -> bundle and termux": (["pm/win32-x64/pm.lock.json"], {"pm_bundle", "termux"}),
+    "sandbox image -> its build": (["docker/sandbox-desktop.Dockerfile"], {"sandbox_image"}),
+    "termux recipe -> its contracts": (["scripts/termux/build.sh"], {"termux"}),
+    "unrelated config -> nothing": (["justfile"], set()),
+}
+
+
+@pytest.mark.parametrize("case,paths,expected", [(k, *v) for k, v in GATE_CASES.items()])
+def test_workflow_gates_select_the_workflows_a_diff_can_break(case, paths, expected):
+    """Each workflow with its own pull_request trigger gates on one of these.
+
+    A gate that is off leaves its workflow's check reporting `skipped`; a gate that
+    should be on but is off would silently stop testing the area a diff touched.
+    """
+    assert {name for name, on in workflow_gates(paths).items() if on} == expected
+
+
+def test_workflow_gates_fail_open_on_an_empty_diff():
+    """A push, a dispatch, or a compare API that returned nothing runs everything."""
+    assert set(workflow_gates([])) == set(workflow_gates([""]))
+    assert all(workflow_gates([]).values())
+
+
+def test_every_gate_reaches_the_composite_action_and_the_shared_workflow():
+    """The gate surface is one action and one workflow; a gate missing from either is a
+    job that can never be selected."""
+    gates = set(workflow_gates(["run_agent.py"]))
+    action_outputs = set(_yaml(".github/actions/detect-changes/action.yml")["outputs"])
+    assert gates - action_outputs == set(), "gate(s) missing from the composite action's outputs"
+    shared = _yaml(".github/workflows/detect-changes.yml")
+    assert set(shared[True]["workflow_call"]["outputs"]) == gates | {"catalog"}
+    assert set(shared["jobs"]["detect"]["outputs"]) == gates | {"catalog"}
+
+
 def test_classifier_runs_in_the_detect_jobs_sparse_checkout(tmp_path):
     """The detect job checks out only its sparse list; an import outside it fails CI on every PR."""
     steps = _yaml(".github/workflows/ci.yaml")["jobs"]["detect"]["steps"]
@@ -693,6 +746,8 @@ _REAL_UPDATE_LANES = (
     ("ci.yaml", "remote-backends", "remote-backends.yml", "remote_backends"),
     # Catalog-only PRs skip the suite, so their catalog tests must gate the merge.
     ("ci.yaml", "catalog-tests", "catalog-tests.yml", "catalog"),
+    # The admission checks for catalog entries: schema and pinned source.
+    ("ci.yaml", "plugin-catalog-ci", "plugin-catalog-ci.yml", "plugin_catalog"),
 )
 
 

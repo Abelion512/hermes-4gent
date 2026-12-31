@@ -181,6 +181,8 @@ export interface ModelChoice {
   serviceTier?: string
   model: string
   provider: string
+  /** A fallback is answering in place of this choice, so picking it again is a real switch back. */
+  standIn?: boolean
 }
 
 /**
@@ -204,12 +206,16 @@ export interface ModelMenuController {
   applyPreset: (
     preset: { effort?: string; fast?: boolean; serviceTier?: string },
     row: { model: string; provider: string },
-    pickToken?: number
+    pickToken?: number,
+    /** The effort or speed is a default, not one remembered for this model. */
+    options?: { inheritEffort: boolean; inheritSpeed: boolean }
   ) => void
   /** Allocate an ownership token for a model pick so its trailing applyPreset
    *  can verify no newer pick started on the same surface while it was in flight. */
   beginSelect?: () => number
   current: ModelChoice
+  /** Offers nothing another chat reads: no options on another model's row, no profile-wide switch. */
+  chatOnly?: boolean
   presetFor: (provider: string, model: string) => { effort?: string; fast?: boolean; serviceTier?: string }
   /** Commit a model row. Return false to abort (a failed session switch). */
   select: (model: string, provider: string, pickToken?: number) => Promise<boolean | void> | void
@@ -414,11 +420,18 @@ export function ModelCatalogMenu({
 
   const error = queryErrorMessage(modelOptions.error)
 
-  const providers = usePickerUsage(modelOptions.data?.providers, { gateway, ownerConnectionId, profile, request, sessionId })
+  const providers = usePickerUsage(modelOptions.data?.providers, {
+    gateway,
+    ownerConnectionId,
+    profile,
+    request,
+    sessionId
+  })
 
   // MoA presets arrive as the virtual `moa` provider row and list like any other provider.
   const pickerProviders = usePickerProviders({ customModels, includeMoa, localModelsShown, providers })
-  const { changeFilterState, filterState, pickerCopy, pickerOpenId, searchRef, trackSelection } = useModelPickerFilterState(portal, search, pickerProviders.length, Boolean(providers))
+  const { changeFilterState, filterState, pickerCopy, pickerOpenId, searchRef, trackSelection } =
+    useModelPickerFilterState(portal, search, pickerProviders.length, Boolean(providers))
 
   const current = controller.current
 
@@ -428,9 +441,12 @@ export function ModelCatalogMenu({
   // exists, else as their own trailing 'Local' group (first download —
   // nothing staged yet, so the catalog has no local provider row).
   const localProviderVisible = filterState.providerId === null || filterState.providerId === LOCAL_PROVIDER_SLUG
-  const shownDownloads = localProviderVisible ? (q ? downloads.filter(job => foldIncludes(job.target || '', q)) : downloads) : []
-  const hasLocalGroup =
-    localProviderVisible && pickerProviders.some(provider => provider.slug === LOCAL_PROVIDER_SLUG)
+  const shownDownloads = localProviderVisible
+    ? q
+      ? downloads.filter(job => foldIncludes(job.target || '', q))
+      : downloads
+    : []
+  const hasLocalGroup = localProviderVisible && pickerProviders.some(provider => provider.slug === LOCAL_PROVIDER_SLUG)
 
   // Resolve visibility HERE, against the catalog we actually fetched: an empty
   // provider list would otherwise resolve to an empty key set that reads as
@@ -454,14 +470,26 @@ export function ModelCatalogMenu({
   const favoriteKeys = useFavoriteKeys(pickerProviders)
 
   // Portal only. Classic renders the full catalog exactly as before.
-  const filteredProviders = useFilteredPickerProviders({ favoriteKeys, portal, providers: pickerProviders, state: filterState })
+  const filteredProviders = useFilteredPickerProviders({
+    favoriteKeys,
+    portal,
+    providers: pickerProviders,
+    state: filterState
+  })
   const { available: displayedProviders, expired } = useMemo(
     () => splitExpiredProviders(filteredProviders, q),
     [filteredProviders, q]
   )
 
   const favoriteRows = useMemo(
-    () => (q ? [] : resolveFavoriteRows(displayedProviders, favoriteKeys, portal && (filterState.favoritesOnly || filterState.sort !== 'alphabetical'))),
+    () =>
+      q
+        ? []
+        : resolveFavoriteRows(
+            displayedProviders,
+            favoriteKeys,
+            portal && (filterState.favoritesOnly || filterState.sort !== 'alphabetical')
+          ),
     [displayedProviders, favoriteKeys, q, portal, filterState.favoritesOnly, filterState.sort]
   )
 
@@ -501,10 +529,13 @@ export function ModelCatalogMenu({
   // catalog lacks is one Enter away, then remember it as a normal row. While
   // the query still matches catalog rows the section stays out of the way
   // unless the user asked for it via "Add custom model…".
-  const customSlug =
-    slugEntry || !hasList ? customModelCandidate(search, pickerProviders) : null
+  const customSlug = slugEntry || !hasList ? customModelCandidate(search, pickerProviders) : null
 
-  const customProviders = useCustomSlugProviders({ currentProvider: current.provider, customSlug, providers: displayedProviders })
+  const customProviders = useCustomSlugProviders({
+    currentProvider: current.provider,
+    customSlug,
+    providers: displayedProviders
+  })
 
   const selectFamily = useSelectModelFamily({ controller, defaultEffort, recordRecent: portal, trackSelection })
 
@@ -608,7 +639,8 @@ export function ModelCatalogMenu({
       return
     }
 
-    if (!rowIsCurrent(row)) {
+    // Typed or arrowed to = a pick; Enter on a menu just opened only closes it.
+    if (!rowIsCurrent(row) || (current.standIn && overrideIndex >= 0)) {
       void selectFamily(row.family, row.provider)
     }
 
@@ -826,7 +858,9 @@ export function ModelCatalogMenu({
               where every match is listed in its provider's place instead. */}
           {favoriteRows.length > 0 ? (
             <DropdownMenuGroup className="py-0.5">
-              <DropdownMenuLabel className={catalogGroupLabel} data-model-picker-heading="true">{copy.favorites}</DropdownMenuLabel>
+              <DropdownMenuLabel className={catalogGroupLabel} data-model-picker-heading="true">
+                {copy.favorites}
+              </DropdownMenuLabel>
               {favoriteRows.map(({ family, provider }, index) => (
                 <Fragment key={`${provider.slug}:${family.id}`}>
                   {favoritesSpanProviders && favoriteRows[index - 1]?.provider.slug !== provider.slug ? (
@@ -875,7 +909,10 @@ export function ModelCatalogMenu({
                   group.families.map((family, familyIdx) => (
                     <Fragment key={`${group.provider.slug}:${family.id}`}>
                       {!search && sectionTitle(group, familyIdx, copyPicker) ? (
-                        <DropdownMenuLabel className="px-2 pb-0.5 pt-1.5 text-[0.6rem] font-medium uppercase tracking-wide text-(--ui-text-tertiary)" data-model-picker-heading="true">
+                        <DropdownMenuLabel
+                          className="px-2 pb-0.5 pt-1.5 text-[0.6rem] font-medium uppercase tracking-wide text-(--ui-text-tertiary)"
+                          data-model-picker-heading="true"
+                        >
                           {sectionTitle(group, familyIdx, copyPicker)}
                         </DropdownMenuLabel>
                       ) : null}
@@ -904,7 +941,9 @@ export function ModelCatalogMenu({
           })}
           {!hasLocalGroup && shownDownloads.length > 0 && (
             <DropdownMenuGroup className="py-0.5" key="local-downloads">
-              <DropdownMenuLabel className={catalogGroupLabel} data-model-picker-heading="true">{copyPicker.localDownloadsHeading}</DropdownMenuLabel>
+              <DropdownMenuLabel className={catalogGroupLabel} data-model-picker-heading="true">
+                {copyPicker.localDownloadsHeading}
+              </DropdownMenuLabel>
               {shownDownloads.map(job => (
                 <DownloadingModelRow jobId={job.jobId} key={job.jobId} owner={owner} target={job.target} />
               ))}
@@ -916,7 +955,9 @@ export function ModelCatalogMenu({
       {customSlug && customProviders.length > 0 ? (
         <div>
           {hasList ? <DropdownMenuSeparator className="mx-0" /> : null}
-          <DropdownMenuLabel className={dropdownMenuSectionLabel} data-model-picker-heading="true">{copyPicker.customModel}</DropdownMenuLabel>
+          <DropdownMenuLabel className={dropdownMenuSectionLabel} data-model-picker-heading="true">
+            {copyPicker.customModel}
+          </DropdownMenuLabel>
           {customProviders.map(provider => (
             <DropdownMenuItem
               key={`custom:${provider.slug}`}
@@ -1082,7 +1123,7 @@ function ModelFamilyRow({
       : null
 
   const isCurrent = activeId !== null
-  const { name, tag } = modelDisplayParts(family.id)
+  const { name, tag } = modelDisplayParts(family.id, provider.models)
   const decoration = useModelMenuRowDecoration({ label: name, model: family.id, provider: provider.slug })
   const caps = provider.capabilities?.[family.id]
   const limit = familyLimit(provider, family, isCurrent)
@@ -1114,7 +1155,7 @@ function ModelFamilyRow({
       ? { kind: 'none' }
       : resolveFastControl(activeId ?? family.id, provider.models ?? [], caps?.fast ?? false, effFast)
 
-  const daybreak = caps?.daybreak ? controller.daybreak : undefined
+  const daybreak = caps?.daybreak && !controller.chatOnly ? controller.daybreak : undefined
   const contextControl = resolveContextControl(family, activeId, provider.capabilities)
 
   // Identity on the left, settings on the right. The name and its variant tag
@@ -1158,7 +1199,7 @@ function ModelFamilyRow({
   // that submenu — without it the row's effort badge reads as a fixed
   // model+effort combo rather than an editable setting (#86966).
   const activate = () => {
-    if (!isCurrent) {
+    if (!isCurrent || current.standIn) {
       void onSelect(family, provider)
     }
 
@@ -1171,10 +1212,12 @@ function ModelFamilyRow({
   }
 
   const favoriteLabel = favorite ? copy.removeFavorite : copy.addFavorite
+  const editable = isCurrent || !controller.chatOnly
+  const RowItem = editable ? DropdownMenuSubTrigger : DropdownMenuItem
 
   return (
     <DropdownMenuSub onOpenChange={open => onSubOpenChange?.(open, rowKey)}>
-      <DropdownMenuSubTrigger
+      <RowItem
         onClick={event => {
           // Shift-click stars, the same gesture that pins a chat row in the
           // sidebar. Nothing is picked and the menu stays open, so a second
@@ -1189,7 +1232,8 @@ function ModelFamilyRow({
           activate()
         }}
         onKeyDown={event => {
-          if (event.key === 'Enter' || event.key === ' ') {
+          // A plain item turns these keys into the click above by itself.
+          if (editable && (event.key === 'Enter' || event.key === ' ')) {
             activate()
           }
         }}
@@ -1258,7 +1302,7 @@ function ModelFamilyRow({
             ) : null}
             {priceShown && pricing ? <ModelPrice pricing={pricing} /> : null}
             {windowPlan ? <UsageMultiplierChip basis={providerUsageBasis(provider)} chip={chip} /> : null}
-            {settings.map((setting) => (
+            {settings.map(setting => (
               <ModelChip key={setting} setting>
                 {setting}
               </ModelChip>
@@ -1266,28 +1310,30 @@ function ModelFamilyRow({
           </span>
         ) : null}
         {isCurrent ? <Codicon className="text-foreground" name="check" size="0.75rem" /> : null}
-      </DropdownMenuSubTrigger>
-      <ModelEditSubmenu
-        canDisableReasoning={caps?.can_disable_reasoning ?? undefined}
-        contextControl={contextControl}
-        daybreak={daybreak}
-        defaultEffort={defaultEffort}
-        effort={effEffort}
-        effortLevels={((activeId && provider.capabilities?.[activeId]) || caps)?.reasoning_efforts}
-        effortWire={isCurrent ? current.effortWire : undefined}
-        fastControl={fastControl}
-        isActive={isCurrent}
-        model={family.id}
-        onSelectModel={nextModel => controller.select(nextModel, provider.slug)}
-        onSetOptions={patch =>
-          controller.setOptions(patch, { isActive: isCurrent, model: family.id, provider: provider.slug })
-        }
-        persistentSupported={persistentReasoningOffered(provider.capabilities, activeId || family.id)}
-        provider={provider.slug}
-        reasoning={caps?.reasoning ?? true}
-        serviceTier={effTier}
-        ultrafastSupported={controller.allowSpeed !== false && (caps?.ultrafast ?? false)}
-      />
+      </RowItem>
+      {editable ? (
+        <ModelEditSubmenu
+          canDisableReasoning={caps?.can_disable_reasoning ?? undefined}
+          contextControl={contextControl}
+          daybreak={daybreak}
+          defaultEffort={defaultEffort}
+          effort={effEffort}
+          effortLevels={((activeId && provider.capabilities?.[activeId]) || caps)?.reasoning_efforts}
+          effortWire={isCurrent ? current.effortWire : undefined}
+          fastControl={fastControl}
+          isActive={isCurrent}
+          model={family.id}
+          onSelectModel={nextModel => controller.select(nextModel, provider.slug)}
+          onSetOptions={patch =>
+            controller.setOptions(patch, { isActive: isCurrent, model: family.id, provider: provider.slug })
+          }
+          persistentSupported={persistentReasoningOffered(provider.capabilities, activeId || family.id)}
+          provider={provider.slug}
+          reasoning={caps?.reasoning ?? true}
+          serviceTier={effTier}
+          ultrafastSupported={controller.allowSpeed !== false && (caps?.ultrafast ?? false)}
+        />
+      ) : null}
     </DropdownMenuSub>
   )
 }
@@ -1457,7 +1503,7 @@ function groupModels(
 
     const matches = (family: ModelFamily) =>
       foldIncludes(
-        `${familyModelIds(family).join(' ')} ${provider.name} ${provider.slug} ${displayModelName(family.id)}`,
+        `${familyModelIds(family).join(' ')} ${provider.name} ${provider.slug} ${displayModelName(family.id, provider.models)}`,
         q
       )
 
@@ -1544,7 +1590,10 @@ function recommendedFirst(provider: ModelOptionProvider, families: ModelFamily[]
 
 // Window plans: the `1× = <base model> price` line when any family in the group shows a multiplier.
 function GroupUsageBasis({ group }: { group: ProviderGroup }): ReactElement | null {
-  const basis = usageBasis(group.provider, group.families.map(family => family.id))
+  const basis = usageBasis(
+    group.provider,
+    group.families.map(family => family.id)
+  )
 
   return basis ? <UsageBasisLine basis={basis} className="px-2 pb-0.5" /> : null
 }
