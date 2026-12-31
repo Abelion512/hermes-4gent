@@ -1,15 +1,11 @@
 import { useStore } from '@nanostores/react'
+import { useQuery } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 
 import { Button } from '@/components/ui/button'
 import { Codicon } from '@/components/ui/codicon'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger
-} from '@/components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { SearchField } from '@/components/ui/search-field'
 import { Sheet, SheetCloseButton, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
@@ -31,7 +27,7 @@ import {
   toggleAgentPlugin
 } from '@/store/agent-plugins'
 import { notify } from '@/store/notifications'
-import { defaultAgentDisplayName } from '@/store/profile'
+import { profileLabel } from '@/store/profile'
 import type { SkillInfo, ToolsetInfo } from '@/types/hermes'
 
 import { DesktopHalfMismatchNotice } from '../capabilities/plugins/desktop-half-mismatch'
@@ -52,10 +48,12 @@ import { PageCard, PageSection } from '../redesign/page-section'
 import { BrowserRealProfilePanel } from '../settings/browser-real-profile-panel'
 import { ConfigSettings } from '../settings/config-settings'
 import { toolsetDisplayLabel } from '../settings/helpers'
+import { RareFieldsNotePage } from '../settings/rare-fields-note'
 import { SettingsCard, SettingsDisclosure } from '../settings/settings-card'
 import { useSettingsGatewayRequest } from '../settings/settings-owner-request'
 import { VaultSettings } from '../settings/vault-settings'
 
+import { agentProfilesQuery } from './agent-dialogs'
 import type { AgentCollection } from './agent-page-route'
 import { agentPluginSettingsHref } from './agent-page-route'
 import type { AgentRouteOwner } from './data'
@@ -523,9 +521,13 @@ export function ActionsCollection({ owner }: { owner: AgentRouteOwner }) {
   const tools = useToolsetsQuery(owner)
   const key = toolsetsQueryKey(owner)
   const importInputRef = useRef<HTMLInputElement | null>(null)
-  const [setup, setSetup] = useState<ToolsetInfo | null>(null)
+  // Hold the open action's name, not its snapshot: saving or clearing a key
+  // refetches the list, and the sheet must read the fresh row so its header
+  // ("Needs a key" / "Needs keys") updates without closing and reopening.
+  const [setupName, setSetupName] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  useRootAttribute('data-agent-sheet', setup !== null)
+  const setup = setupName ? (tools.data?.find(row => row.name === setupName) ?? null) : null
+  useRootAttribute('data-agent-sheet', setupName !== null)
 
   async function setMany(targets: ToolsetInfo[], enabled: boolean) {
     const names = new Set(targets.map(toolset => toolset.name))
@@ -539,11 +541,7 @@ export function ActionsCollection({ owner }: { owner: AgentRouteOwner }) {
         succeeded = index + 1
       }
     } catch (error) {
-      setEnabledInCache<ToolsetInfo>(
-        key,
-        new Set(targets.slice(succeeded).map(toolset => toolset.name)),
-        !enabled
-      )
+      setEnabledInCache<ToolsetInfo>(key, new Set(targets.slice(succeeded).map(toolset => toolset.name)), !enabled)
       throw error
     } finally {
       invalidateSlashCompletions()
@@ -567,9 +565,9 @@ export function ActionsCollection({ owner }: { owner: AgentRouteOwner }) {
         findMore={() => navigate(agentCapabilityHref('toolsets', owner))}
         items={items}
         loading={tools.isPending}
-        onConfigure={item => setSetup(tools.data?.find(row => row.name === item.id) ?? null)}
+        onConfigure={item => setSetupName(item.id)}
         onRetry={() => void tools.refetch()}
-        onSetup={item => setSetup(tools.data?.find(row => row.name === item.id) ?? null)}
+        onSetup={item => setSetupName(item.id)}
         onToggle={async (item, enabled) => {
           const toolset = tools.data?.find(row => row.name === item.id)
 
@@ -582,9 +580,7 @@ export function ActionsCollection({ owner }: { owner: AgentRouteOwner }) {
             return
           }
 
-          const changed = (tools.data ?? []).filter(
-            toolset => toolset.configured && toolset.enabled !== enabled
-          )
+          const changed = (tools.data ?? []).filter(toolset => toolset.configured && toolset.enabled !== enabled)
 
           if (!changed.length) {
             return
@@ -615,21 +611,32 @@ export function ActionsCollection({ owner }: { owner: AgentRouteOwner }) {
         searchPlaceholder={copy.searchPlaceholder(items.length, copy.actions.toLocaleLowerCase())}
       />
       {/* The context engine is a choice, not an action switch: point to where it is picked. */}
-      <button className="agent-sheet-more" onClick={() => navigate(agentSettingsFullHref(owner, 'memory'))} type="button">
+      <button
+        className="agent-sheet-more"
+        onClick={() => navigate(agentSettingsFullHref(owner, 'memory'))}
+        type="button"
+      >
         {copy.contextEngineLink}
         <Codicon aria-hidden name="chevron-right" />
       </button>
       <div className="agent-collection agent-collection-config">
         <AgentToolKeys owner={owner} />
-        <SettingsDisclosure description={layout.summaries.tools} title={t.settings.sections.advanced}>
-          <ConfigSettings activeSectionId="advanced" importInputRef={importInputRef} subpage="tools" />
-        </SettingsDisclosure>
+        <RareFieldsNotePage>
+          <SettingsDisclosure description={layout.summaries.tools} title={t.settings.sections.advanced}>
+            <ConfigSettings activeSectionId="advanced" importInputRef={importInputRef} subpage="tools" />
+          </SettingsDisclosure>
+        </RareFieldsNotePage>
       </div>
       {setup && (
-        <Sheet onOpenChange={open => !open && setSetup(null)} open>
+        <Sheet onOpenChange={open => !open && setSetupName(null)} open>
           <SheetContent className="agent-sheet" data-page-surface="" showCloseButton={false}>
             <div className="agent-sheet-toprow">
-              <SheetCloseButton aria-label={t.common.close} asDialogClose className="agent-sheet-close" srLabel={t.common.close} />
+              <SheetCloseButton
+                aria-label={t.common.close}
+                asDialogClose
+                className="agent-sheet-close"
+                srLabel={t.common.close}
+              />
             </div>
             <header className="agent-sheet-header">
               <SheetTitle className="agent-sheet-title">{toolsetDisplayLabel(setup)}</SheetTitle>
@@ -664,6 +671,8 @@ export function PluginsCollection({ owner }: { owner: AgentRouteOwner }) {
   const owned = status === 'ready' && ownerKey === request.ownerKey && loadedProfile === owner.profile
   const [busy, setBusy] = useState(false)
   const p = t.skills.plugins
+  const profiles = useQuery(agentProfilesQuery(owner), sharedQueryClient).data?.profiles
+  const agentLabel = profileLabel(profiles?.find(row => row.name === owner.profile) ?? { name: owner.profile })
 
   useEffect(() => {
     if (!owned) {
@@ -683,7 +692,7 @@ export function PluginsCollection({ owner }: { owner: AgentRouteOwner }) {
     notice: (
       <DesktopHalfMismatchNotice
         agent={row}
-        agentLabel={defaultAgentDisplayName(owner.profile)}
+        agentLabel={agentLabel}
         desktop={desktopHalfOf(row)}
         profile={owner.profile}
       />
@@ -755,13 +764,7 @@ export function PluginsCollection({ owner }: { owner: AgentRouteOwner }) {
     // A unified package's desktop half goes with its agent half; its folder grants follow.
     const desktop = desktopHalfOf(row)
 
-    return runAgentPluginUninstall(
-      request,
-      row,
-      desktop,
-      { owner, scope: owner.profile, scopeLabel: defaultAgentDisplayName(owner.profile) },
-      p
-    )
+    return runAgentPluginUninstall(request, row, desktop, { owner, scope: owner.profile, scopeLabel: agentLabel }, p)
   }
 
   function removeDesktop(item: CollectionItem) {
@@ -806,7 +809,11 @@ export function PluginsCollection({ owner }: { owner: AgentRouteOwner }) {
           notify({
             action: {
               label: copy.undo,
-              onClick: () => void setMany(changed.filter(item => items.some(row => row.id === item.id)), !enabled)
+              onClick: () =>
+                void setMany(
+                  changed.filter(item => items.some(row => row.id === item.id)),
+                  !enabled
+                )
             },
             kind: 'success',
             message: copy.bulkDone(changed.length, enabled),
@@ -888,7 +895,11 @@ export function MemoryCollection({ owner }: { owner: AgentRouteOwner }) {
           ))}
         </PageCard>
       </PageSection>
-      <button className="agent-sheet-more" onClick={() => navigate(agentSettingsFullHref(owner, 'memory'))} type="button">
+      <button
+        className="agent-sheet-more"
+        onClick={() => navigate(agentSettingsFullHref(owner, 'memory'))}
+        type="button"
+      >
         {copy.moreSettings}
         <Codicon aria-hidden name="chevron-right" />
       </button>
