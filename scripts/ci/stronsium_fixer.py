@@ -36,6 +36,7 @@ TTL_SECONDS = 600  # the Worker signs a 10-minute window; an older payload is a 
 MAX_FILES = 3
 MAX_CHANGED_LINES = 300
 MAX_OUTPUT_TOKENS = 1500
+DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 # A git call that never answers would hold the runner until the job timeout. The push is the slowest
 # one and the checkout is already on disk, so this is generous, not tight.
 GIT_TIMEOUT_SECONDS = 120
@@ -264,7 +265,15 @@ def prompt_for(finding: Finding) -> str:
 def ask_model(prompt: str) -> str:
     """One chat completion against an OpenAI-compatible endpoint. The key is the only secret."""
     key = env("FIXER_API_KEY")
-    base = os.environ.get("FIXER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
+    # A repo variable that does not exist renders as an empty string, not as absent: reading it with
+    # a default is not enough, because the default only applies when the name is missing. An empty
+    # value took the base URL to "" and the request to "/chat/completions" (ValueError: unknown url
+    # type), which is how the first run after the key was installed died.
+    # A repo variable can carry the whitespace an editor left behind, so strip before the scheme
+    # check: a correct URL with a trailing newline is not a wrong address.
+    base = (os.environ.get("FIXER_BASE_URL", "").strip() or DEFAULT_BASE_URL).rstrip("/")
+    if not base.startswith("https://"):
+        raise Refusal("the model endpoint address is not a valid https URL")
     model = env("FIXER_MODEL")
     request = urllib.request.Request(
         base + "/chat/completions",
@@ -339,6 +348,47 @@ def apply_and_push(finding: Finding, diff: str) -> str:
     return head
 
 
+# What the pull request is told when the fixer stops. The owner reads his PRs in business Indonesian
+# and does not want raw variable names there, so the technical cause stays in the job log and the
+# comment carries one verdict line plus who has to act. Rules he gave for PR comments: verdict first,
+# no jargon, no vague sign-off, name the actor.
+PLAIN_REASONS = (
+    ("FIXER_API_KEY", "kunci model belum ada di repo", "pemilik repo memasang kunci model di Settings, Secrets and variables, Actions"),
+    ("FIXER_MODEL", "nama model belum diatur di repo", "pemilik repo mengisi nama model di Settings, Secrets and variables, Actions"),
+    ("not a valid https url", "alamat penyedia model salah", "pemilik repo membetulkan alamat penyedia model di variabel repo"),
+    ("model endpoint answered 40", "kunci model ditolak penyedia model", "pemilik repo memeriksa kunci model di penyedia model"),
+    ("model endpoint answered 5", "penyedia model sedang bermasalah", "tidak ada yang perlu dilakukan, jalankan lagi nanti"),
+    ("model endpoint could not be reached", "penyedia model tidak bisa dihubungi", "tidak ada yang perlu dilakukan, jalankan lagi nanti"),
+    ("signature", "permintaan ini tidak sah", "tidak ada yang perlu dilakukan"),
+    ("closed", "pull request ini sudah ditutup", "tidak ada yang perlu dilakukan"),
+    ("draft", "pull request ini masih draf", "penulis PR menandainya siap direview"),
+    ("fork", "pull request ini datang dari fork", "tidak ada yang perlu dilakukan"),
+    ("does not apply", "usulan perbaikan tidak cocok dengan kode saat ini", "penulis PR membetulkannya sendiri"),
+    ("refused by git", "usulan perbaikan tidak cocok dengan kode saat ini", "penulis PR membetulkannya sendiri"),
+    ("push failed", "perbaikan sudah dibuat tapi gagal dikirim ke GitHub", "pemilik repo memeriksa izin tulis workflow"),
+    ("unified diff", "model tidak memberi perbaikan yang bisa dipakai", "penulis PR mencoba lagi dengan catatan review yang lebih spesifik"),
+    ("names no file", "model tidak menyebut berkas mana yang harus diubah", "penulis PR membetulkannya sendiri"),
+    ("creates a new file", "perbaikannya membuat berkas baru", "penulis PR membetulkannya sendiri"),
+    ("may not change", "perbaikannya menyentuh berkas yang tidak boleh diubah", "penulis PR membetulkannya sendiri"),
+    ("more than the", "perbaikannya terlalu besar untuk diperbaiki otomatis", "penulis PR membetulkannya sendiri"),
+)
+
+
+def plain_reason(reason: str) -> tuple[str, str]:
+    """(what happened, who does what next) for one refusal, without a raw variable name."""
+    for needle, what, who in PLAIN_REASONS:
+        if needle.lower() in reason.lower():
+            return what, who
+    return "perbaikan otomatis berhenti", "lihat log pekerjaan untuk sebabnya"
+
+
+def refusal_body(reason: str) -> str:
+    """One verdict line, then the named actor: the shape he asked for on his pull requests."""
+    what, who = plain_reason(reason)
+    verdict = f"Fixer berhenti: {what}. Tidak ada yang diubah."
+    return verdict if who == "tidak ada yang perlu dilakukan" else f"{verdict}\n\nYang perlu: {who}."
+
+
 def comment(finding: Finding, body: str, token: str) -> None:
     """Say what happened on the pull request, so a refusal is visible without opening Actions.
 
@@ -374,7 +424,7 @@ def main(argv: list[str]) -> int:
         guard(diff, finding.path)
         head = apply_and_push(finding, diff)
     except Refusal as exc:
-        comment(finding, f"Stronsium fixer: stopped. {exc}", token)
+        comment(finding, refusal_body(str(exc)), token)
         print(f"::error::stronsium fixer refused: {exc}")
         return 1
     print(f"pushed {head} to {finding.head_ref}")
