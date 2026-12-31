@@ -81,8 +81,8 @@ SCHEMA = {
     "changed": "worker peta ikut ter-emit",
     "risk": "rendah",
     "evidence": "7 tes lulus · 0 gagal · head 8811c2d",
-    "before": {"label": "peta kosong", "image": "docs/engineering/assets/contoh-sebelum.png"},
-    "after": {"label": "peta tergambar", "image": "docs/engineering/assets/contoh-sesudah.png"},
+    "before": {"label": "peta kosong", "image": "docs/engineering/assets/pr-infographic-example.png"},
+    "after": {"label": "peta tergambar", "image": "docs/engineering/assets/pr-infographic-example.png"},
     "commit": "8811c2d",
 }
 
