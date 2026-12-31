@@ -401,9 +401,9 @@ export const MapView = defineComponent({
           position: 'relative',
           width: '100%',
           minHeight: `${height}px`,
-          // The reference app draws the map's corner from its radius token
-          // (`--iui-radius-2xl`, 20px in the demo), never from a fixed value.
-          borderRadius: 'var(--iui-radius-2xl, 20px)',
+          // The map's corner comes from the radius token the app already declares
+          // for this layer (`lang-theme-scope.css`), never from a fixed value.
+          borderRadius: 'var(--openui-intelligent-radius-xl, 12px)',
           overflow: 'hidden'
         }}
       >
