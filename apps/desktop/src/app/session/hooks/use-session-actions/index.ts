@@ -1032,7 +1032,12 @@ export function useSessionActions({
             : requestGateway('session.close', { session_id: created.session_id })
 
           await closeCreated.catch(() => undefined)
-          return void notify({ askHermes: false, kind: 'error', title: copy.sessionUnavailable, message: copy.createSessionFailed })
+          return void notify({
+            askHermes: false,
+            kind: 'error',
+            title: copy.sessionUnavailable,
+            message: copy.createSessionFailed
+          })
         }
 
         markSessionCreatedThisRun(stored)
