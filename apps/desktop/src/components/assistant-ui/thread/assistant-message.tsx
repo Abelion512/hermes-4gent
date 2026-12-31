@@ -1768,7 +1768,7 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
         </span>
       )}
       <ActionBarPrimitive.Root
-        className={
+        className={cn(
           // NOTE: intentionally NOT `hideWhenRunning`. That prop unmounts the
           // bar while the thread streams, which collapses every completed
           // assistant message's footer by this bar's height and shifts the
@@ -1781,7 +1781,7 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
           // The progress line is drawn on this root, so while read aloud runs it has to span
           // the message width instead of shrinking to the button cluster.
           readAloudBusy && 'w-full'
-        }
+        )}
         data-read-aloud={readAloudBusy ? 'active' : undefined}
         data-slot="aui_msg-actions"
         style={readAloudBusy ? { opacity: 1, pointerEvents: 'auto' } : undefined}
