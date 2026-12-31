@@ -246,6 +246,63 @@ def _value(draw: ImageDraw.ImageDraw, x: int, top: int, width: int, height: int,
         draw.text((x + (width - font.getlength(line)) / 2, start + index * line_height), line, font=font, fill=INK)
 
 
+def _draw_text(draw: ImageDraw.ImageDraw, image: Image.Image, op: tuple) -> None:
+    draw.text((op[1], op[2]), op[3], font=op[4], fill=op[5])
+
+
+def _draw_rule(draw: ImageDraw.ImageDraw, image: Image.Image, op: tuple) -> None:
+    draw.line([(MARGIN, op[1]), (WIDTH - MARGIN, op[1])], fill=RULE, width=1)
+
+
+def _draw_badge(draw: ImageDraw.ImageDraw, image: Image.Image, op: tuple) -> None:
+    _, x, top, text, width, height_px, font = op
+    draw.rounded_rectangle([x, top, x + width, top + height_px], radius=9, fill=ACCENT)
+    draw.text((x + 26, top + (height_px - font.size) / 2 - 4), text, font=font, fill=PAPER)
+
+
+def _draw_meter(draw: ImageDraw.ImageDraw, image: Image.Image, op: tuple) -> None:
+    _, x, top, width, height_px, level, active = op
+    font = _font(METER_SIZE, bold=True)
+    if active:
+        draw.rounded_rectangle([x, top, x + width, top + height_px], radius=8, fill=ACCENT)
+        fill = PAPER
+    else:
+        draw.rounded_rectangle([x, top, x + width, top + height_px], radius=8, outline=RULE, width=2)
+        fill = MUTED
+    draw.text((x + (width - font.getlength(level)) / 2, top + (height_px - font.size) / 2 - 4),
+              level, font=font, fill=fill)
+
+
+def _draw_mark(draw: ImageDraw.ImageDraw, image: Image.Image, op: tuple) -> None:
+    _mark(draw, op[1], op[2], op[3], op[4])
+
+
+def _draw_panel(draw: ImageDraw.ImageDraw, image: Image.Image, op: tuple) -> None:
+    _, x, top, width, height_px, panel = op
+    draw.rectangle([x, top, x + width - 1, top + height_px - 1], fill=PAPER, outline=INK, width=2)
+    if panel["image"]:
+        image.paste(_crop(panel["image"], width - 8, height_px - 8, panel["crop"]), (x + 4, top + 4))
+    else:
+        _value(draw, x, top, width, height_px, panel["value"])
+
+
+def _draw_arrow(draw: ImageDraw.ImageDraw, image: Image.Image, op: tuple) -> None:
+    _, x1, mid_y, x2, _ = op
+    draw.line([(x1, mid_y), (x2 - 12, mid_y)], fill=INK, width=3)
+    draw.polygon([(x2, mid_y), (x2 - 16, mid_y - 8), (x2 - 16, mid_y + 8)], fill=INK)
+
+
+_OP_DRAWERS = {
+    "text": _draw_text,
+    "rule": _draw_rule,
+    "badge": _draw_badge,
+    "meter": _draw_meter,
+    "mark": _draw_mark,
+    "panel": _draw_panel,
+    "arrow": _draw_arrow,
+}
+
+
 def render(facts: dict) -> Image.Image:
     checked = check_facts(facts)
 
@@ -307,39 +364,7 @@ def render(facts: dict) -> Image.Image:
     draw = ImageDraw.Draw(image)
 
     for op in ops:
-        kind = op[0]
-        if kind == "text":
-            draw.text((op[1], op[2]), op[3], font=op[4], fill=op[5])
-        elif kind == "rule":
-            draw.line([(MARGIN, op[1]), (WIDTH - MARGIN, op[1])], fill=RULE, width=1)
-        elif kind == "badge":
-            _, x, top, text, width, height_px, font = op
-            draw.rounded_rectangle([x, top, x + width, top + height_px], radius=9, fill=ACCENT)
-            draw.text((x + 26, top + (height_px - font.size) / 2 - 4), text, font=font, fill=PAPER)
-        elif kind == "meter":
-            _, x, top, width, height_px, level, active = op
-            font = _font(METER_SIZE, bold=True)
-            if active:
-                draw.rounded_rectangle([x, top, x + width, top + height_px], radius=8, fill=ACCENT)
-                fill = PAPER
-            else:
-                draw.rounded_rectangle([x, top, x + width, top + height_px], radius=8, outline=RULE, width=2)
-                fill = MUTED
-            draw.text((x + (width - font.getlength(level)) / 2, top + (height_px - font.size) / 2 - 4),
-                      level, font=font, fill=fill)
-        elif kind == "mark":
-            _mark(draw, op[1], op[2], op[3], op[4])
-        elif kind == "panel":
-            _, x, top, width, height_px, panel = op
-            draw.rectangle([x, top, x + width - 1, top + height_px - 1], fill=PAPER, outline=INK, width=2)
-            if panel["image"]:
-                image.paste(_crop(panel["image"], width - 8, height_px - 8, panel["crop"]), (x + 4, top + 4))
-            else:
-                _value(draw, x, top, width, height_px, panel["value"])
-        elif kind == "arrow":
-            _, x1, mid_y, x2, _ = op
-            draw.line([(x1, mid_y), (x2 - 12, mid_y)], fill=INK, width=3)
-            draw.polygon([(x2, mid_y), (x2 - 16, mid_y - 8), (x2 - 16, mid_y + 8)], fill=INK)
+        _OP_DRAWERS[op[0]](draw, image, op)
     return image
 
 
