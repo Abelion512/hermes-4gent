@@ -82,7 +82,9 @@ export interface ActionItemSpec {
   /** The interaction that chose the row, for a caller that needs its modifiers: Radix dispatches
    *  the select event itself, so `onSelect` never sees the key or pointer that caused it. */
   onKeyDown?: React.KeyboardEventHandler
+  onPointerCancel?: React.PointerEventHandler
   onPointerDown?: React.PointerEventHandler
+  onPointerLeave?: React.PointerEventHandler
   onSelect: (event: Event) => void
   variant?: 'default' | 'destructive'
 }
@@ -100,7 +102,9 @@ export function renderActionItem(
     key,
     label,
     onKeyDown,
+    onPointerCancel,
     onPointerDown,
+    onPointerLeave,
     onSelect,
     variant
   }: ActionItemSpec
@@ -112,7 +116,9 @@ export function renderActionItem(
       disabled={disabled}
       key={key ?? (typeof label === 'string' ? label : undefined)}
       onKeyDown={onKeyDown}
+      onPointerCancel={onPointerCancel}
       onPointerDown={onPointerDown}
+      onPointerLeave={onPointerLeave}
       onSelect={onSelect}
       variant={variant}
     >
