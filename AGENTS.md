@@ -71,13 +71,12 @@ otherwise).
 
 ## Development Environment
 
-`source ./activate` (`activate.fish`, `activate.ps1`) provisions and activates the PM environment;
+`source ./activate` (`activate.fish`, `activate.ps1`) provisions the PM environment;
 pick an isolated `HERMES_HOME`/`HERMES_RUNTIME_DIR` first
 (`apps/docs/content/en/reference/package-management.md#developer-workflow`). Tests need the separate
 test environment in `CONTRIBUTING.md`. **`python scripts/check`** (`just check`) runs every blocking
-lint check CI runs; `--install-hook pre-push` runs it on every push. `just` lists every developer
-command; a new one is a `scripts/` file plus a recipe. The `HX0xx`/`PS-P0x` rules and their fixes
-are in `scripts/code_health/config.py`; `# noqa` does not waive a finding,
+lint check CI runs; `--install-hook pre-push` runs it on every push. The `HX0xx`/`PS-P0x` rules and their fixes are in
+`scripts/code_health/config.py`; `# noqa` does not waive a finding,
 `# health: allow <RULE> -- <why>` does.
 
 ## Project Structure
@@ -142,7 +141,8 @@ per variant and a name → variant table (`terminal_backends/`, its table still 
 - **A new config key or slash command ships with its docs** (`tests/ci/test_docs_drift.py`).
 - **Commits and PRs:** search open and merged PRs first; rebase onto `main` before merging (a stale
   squash reverts newer fixes); per fix, extend a covering test, else add 1–2 invariant
-  tests, red on the base.
+  tests, red on the base; every PR body fills Infografis, Screenshot (a visible surface only) and
+  Evidence from the head commit (`docs/engineering/pr-body-standard.md`).
 - **Tests:** always `scripts/run_tests.sh`, never bare `pytest`; behaviour contracts, never
   change-detectors or source-reading tests; OS-specific code runs on that OS via
   `@pytest.mark.platforms(...)`, never by faking `sys.platform`; never write to `~/.hermes/`.
@@ -170,4 +170,4 @@ per variant and a name → variant table (`terminal_backends/`, its table still 
 | `acp_adapter/` | `apps/docs/content/en/developer-guide/acp-internals.md` | ACP server for editors |
 | `providers/` | `providers/README.md` | `ProviderProfile` registry and ABC |
 
-PR workflow: `CONTRIBUTING.md` (maintainers: the `hermes-agent-dev` skill, not shipped here).
+PR workflow: `CONTRIBUTING.md`; maintainers use the `hermes-agent-dev` skill.
