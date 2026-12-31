@@ -138,6 +138,9 @@ export function OpenUiChatSurface({ fallback, kind, lang, onAction, sessionId }:
       className: 'hermes-openui-chat',
       'data-openui': 'card',
       'data-openui-kind': kind,
+      // Paired with `CardRowRails` at the end of this subtree; the CSS that gives
+      // a three-card row its floor and hides its scrollbar only applies here.
+      'data-openui-rail-host': '',
       ref: rootRef,
       style: { position: 'relative' }
     },

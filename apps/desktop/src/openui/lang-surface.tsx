@@ -201,7 +201,15 @@ export function OpenUiLangSurface({
   // box of its own, so a program's own primitives are the only boxes on screen.
   return createElement(
     'div',
-    { className, 'data-openui-lang': 'ready', ref: rootRef, style: { position: 'relative' } },
+    {
+      className,
+      'data-openui-lang': 'ready',
+      // The rails below are what makes a three-card row scrollable by pointer;
+      // `lang-theme-scope.css` only gives such a row its 220px floor here.
+      'data-openui-rail-host': '',
+      ref: rootRef,
+      style: { position: 'relative' }
+    },
     createElement(
       loaded.ThemeProvider,
       {
