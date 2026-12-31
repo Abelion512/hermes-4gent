@@ -40,6 +40,20 @@ function totalItems(groups: readonly CommitGroup[]) {
   return groups.reduce((sum, g) => sum + g.items.length, 0)
 }
 
+/**
+ * How many changes the card still hides, or 0 when there is nothing to count from: a tail needs
+ * rows above it, and release notes are their own summary.
+ */
+function hiddenChangeCount(groups: readonly CommitGroup[], notes: UpdateNotes, behind: number): number {
+  const shown = totalItems(groups)
+
+  if (shown === 0 || notes.items?.length) {
+    return 0
+  }
+
+  return Math.max(0, behind - shown)
+}
+
 /** Release notes, or merged PRs where those describe the update; items are undefined while loading. */
 function useUpdateNotes(status: DesktopUpdateStatus | null, updateAvailable: boolean) {
   const enabled = Boolean(status?.supported && !status.error && updateAvailable)
@@ -486,10 +500,9 @@ export function UpdatesOverlayIdleView({
 
   // Notes are their own summary and link onward, so the commit count tail would mismatch them.
   const shownItems = totalItems(groups)
-  // A count of hidden changes needs rows above it: when nothing is shown (every commit filtered
-  // out, or a backend that yields no commits) the body already says the card is empty, and a
-  // "+ N more changes" line under an empty list would count changes the reader cannot see.
-  const remaining = shownItems > 0 && !notes.items?.length ? Math.max(0, behind - shownItems) : 0
+  // The count of hidden changes lives in its own unit: this view is already at its complexity cap,
+  // and a tail that needs rows above it would add a branch to it.
+  const remaining = hiddenChangeCount(groups, notes, behind)
 
   // Name what's being updated. In remote mode the overlay acts on the connected
   // backend, not the local client — say so. When there are no commit rows to
