@@ -125,6 +125,20 @@ def _label(source: dict, key: str, *, most: int = MAX_LABEL_WORDS, required: boo
     return label
 
 
+def _score(findings: list[dict]) -> int:
+    """0-5, the same meaning the reference reviewer uses: derived from the findings, never invented."""
+    levels = [finding["level"] for finding in findings]
+    if not levels:
+        return 5
+    if levels.count("P1") > 1:
+        return 1
+    if "P1" in levels:
+        return 2
+    if "P2" in levels:
+        return 3
+    return 4
+
+
 def _panel(facts: dict, key: str) -> dict | None:
     panel = facts.get(key)
     if panel is None:
@@ -157,14 +171,17 @@ def check_facts(facts: dict) -> dict:
     panels = {key: _panel(facts, key) for key in ("before", "after")}
     has_panels = bool(panels["before"] and panels["after"])
     flow = facts.get("flow")
-    if not has_panels and not isinstance(flow, dict):
+    deliberate_none = str(facts.get("diagram", "")).strip().lower() == "none"
+    if not has_panels and not isinstance(flow, dict) and not deliberate_none:
         raise SystemExit("pr_infographic: give 'before' and 'after' panels when the change has a screen, "
-                         "or a 'flow' when it has none")
+                         "a 'flow' when it is a logic change, or \"diagram\": \"none\" for a trivial one")
     if not isinstance(flow, dict):
         flow = {"nodes": [], "edges": []}
     nodes = flow.get("nodes")
-    if has_panels:
-        # A change with a screen is shown with its screen: the flowchart is for PRs that have none.
+    if has_panels or deliberate_none:
+        # A change with a screen is shown with its screen; a trivial one carries no diagram at all.
+        nodes = []
+    elif deliberate_none:
         nodes = []
     elif not isinstance(nodes, list) or not nodes:
         raise SystemExit("pr_infographic: 'flow.nodes' needs at least one node")
@@ -208,6 +225,7 @@ def check_facts(facts: dict) -> dict:
         "edges": cleaned_edges,
         "before": panels["before"],
         "after": panels["after"],
+        "score": _score(cleaned_findings),
         "commit": str(facts.get("commit", "")).strip(),
     }
 
@@ -233,8 +251,9 @@ def _build(facts: dict) -> tuple[list[tuple], int]:
     y = MARGIN
 
     badge_font = _font(BADGE_SIZE, bold=True)
-    badge_w = badge_font.getlength(checked["verdict"]) + 52
-    ops.append(("badge", MARGIN, y, checked["verdict"], badge_w, 40, badge_font))
+    badge_text = f"{checked['verdict']}  {checked['score']}/5"
+    badge_w = badge_font.getlength(badge_text) + 52
+    ops.append(("badge", MARGIN, y, badge_text, badge_w, 40, badge_font))
     meta = " · ".join(part for part in (f"PR #{checked['number']}" if checked["number"] else "", checked["repo"]) if part)
     if meta:
         ops.append(("text", MARGIN + badge_w + 16, y + 9, meta, _font(META_SIZE), MUTED))

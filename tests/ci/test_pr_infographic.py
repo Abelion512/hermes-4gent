@@ -56,9 +56,13 @@ def test_a_sentence_where_a_label_belongs_is_refused() -> None:
         render(facts(impact={"level": "sedang", "line": sentence}))
 
 
-def test_a_change_without_panels_or_flow_is_refused() -> None:
+def test_a_change_without_panels_flow_or_an_explicit_none_is_refused() -> None:
     with pytest.raises(SystemExit):
         render(facts(flow=None))
+
+
+def test_a_trivial_change_may_say_there_is_no_diagram() -> None:
+    assert render(facts(flow=None, diagram="none")).width == 1200
 
 
 def test_a_flow_edge_to_an_unknown_node_is_refused() -> None:

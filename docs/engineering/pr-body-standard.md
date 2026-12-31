@@ -13,15 +13,20 @@ Every PR body carries the generator's output: the summary the owner reads instea
 order is fixed — verdict badge, one bold impact line, one line saying what has to happen before
 merge, three short summary points, then the visual, then the commit reviewed.
 
-The visual depends on the PR:
+The badge carries a confidence score, derived from the findings and never invented: 5 with no
+findings, 4 with only P3s, 3 with a P2, 2 with one P1, 1 with more than one P1.
+
+The diagram depends on the change:
 
 - **A change with a screen** (map, dialog, theme, panel, animation) gets large SEBELUM / SESUDAH
   panels holding real crops of the app. This is the main content, not a supplement. A before panel
   with no real crop says inside it that it is drawn, and never passes for a screenshot.
-- **A change with no screen** (script, CI, data, docs, configuration) gets a FLOWCHART instead:
-  boxes and arrows, top to bottom, from the flow this PR actually changes. When the diff does not
-  show the flow, the top node says so ("alur tidak terbaca dari diff"): a made-up pipeline is worse
-  than an honest gap.
+- **A logic change with no screen** (script, CI, data, docs, configuration) gets a FLOWCHART
+  instead: boxes and arrows, top to bottom, from the flow this PR actually changes. When the diff
+  does not show the flow, the top node says so ("alur tidak terbaca dari diff"): a made-up pipeline
+  is worse than an honest gap.
+- **A trivial change** (typo, one-line config) carries no diagram at all and says so explicitly
+  (`"diagram": "none"`); the badge, the impact line and the summary are the whole image.
 
 ```
 python scripts/ci/pr_infographic.py --schema > fakta.json
