@@ -946,6 +946,21 @@ def _claim_submit_turn(
 from gateway.session_surface import SURFACES as _CLIENT_SURFACES
 
 
+def _display_metadata_for(params: dict) -> dict | None:
+    """The title preview and reply quote the client asked to carry, or None for neither."""
+    from agent.reply_quote import REPLY_METADATA_KEY, normalize_reply_to
+
+    title_preview = params.get("title_preview")
+    reply_to = normalize_reply_to(params.get("reply_to"))
+    metadata = {
+        **({"title_preview": title_preview[:1000]}
+           if isinstance(title_preview, str) and title_preview.strip() else {}),
+        **({REPLY_METADATA_KEY: reply_to} if reply_to else {}),
+    }
+
+    return metadata or None
+
+
 @method("prompt.submit")
 # health: allow CC -- the /ui gate (ADR-0003) is one branch at the turn choke point; pulling the
 # handler's phases into a topic module is a refactor of its own, not part of this feature.
@@ -957,14 +972,7 @@ def _(rid, params: dict) -> dict:
     # Off-screen sends (widget intents) type the row so no client renders a bubble;
     # whitelisted to "hidden" — this RPC must not mint kinds.
     display_kind = "hidden" if params.get("display_kind") == "hidden" else None
-    title_preview = params.get("title_preview")
-    from agent.reply_quote import REPLY_METADATA_KEY, normalize_reply_to
-    reply_to = normalize_reply_to(params.get("reply_to"))
-    display_metadata = {
-        **({"title_preview": title_preview[:1000]}
-           if isinstance(title_preview, str) and title_preview.strip() else {}),
-        **({REPLY_METADATA_KEY: reply_to} if reply_to else {}),
-    } or None
+    display_metadata = _display_metadata_for(params)
     if (stopped := _typed_stop_phrase_response(rid, text, sid)) is not None:
         return stopped
     if params.get("interrupted"):
