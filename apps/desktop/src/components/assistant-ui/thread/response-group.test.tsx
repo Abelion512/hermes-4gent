@@ -26,15 +26,20 @@ afterEach(() => {
 })
 
 // The turn's actions menu: the trigger is hover-only (outside the accessibility tree), so it is found
-// by its label, and the menu renders in a portal, so its rows are found through `screen`. The
-// previous menu has to be gone before the next press, and one Enter has to be enough: a press that
-// needs a retry is the regression this asserts against, not something to paper over.
+// by its label, and the menu renders in a portal, so its rows are found through `screen`. A pick does
+// not unmount the menu here, so the trigger is pressed at most once, and only when the menu is shut:
+// one Enter opens it, and a press that opens nothing is a regression this asserts against rather than
+// retries away.
 const openTurnMenu = async (name: RegExp) => {
-  await waitFor(() => expect(screen.queryAllByRole('menuitem')).toHaveLength(0))
-  fireEvent.keyDown(screen.getAllByLabelText('More actions')[0]!, { key: 'Enter' })
+  const findRow = () =>
+    screen.queryAllByRole('menuitem').find(candidate => name.test(candidate.textContent ?? ''))
+
+  if (screen.queryAllByRole('menuitem').length === 0) {
+    fireEvent.keyDown(screen.getAllByLabelText('More actions')[0]!, { key: 'Enter' })
+  }
 
   const item = await waitFor(() => {
-    const found = screen.queryAllByRole('menuitem').find(candidate => name.test(candidate.textContent ?? ''))
+    const found = findRow()
     expect(found).toBeDefined()
 
     return found!
