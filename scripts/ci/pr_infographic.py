@@ -22,7 +22,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
+import random
 import sys
 from pathlib import Path
 
@@ -53,20 +55,7 @@ LABEL_SIZE = 20
 NODE_SIZE = 22
 FOOTER_SIZE = 19
 
-FONT_FILES = {
-    True: ("DejaVuSans-Bold.ttf", "LiberationSans-Bold.ttf", "Arial Bold.ttf", "arialbd.ttf",
-           "Helvetica-Bold.ttc"),
-    False: ("DejaVuSans.ttf", "LiberationSans-Regular.ttf", "Arial.ttf", "arial.ttf", "Helvetica.ttc"),
-}
-FONT_DIRS = (
-    "/usr/share/fonts/truetype/dejavu",
-    "/usr/share/fonts/dejavu",
-    "/usr/share/fonts/truetype/liberation",
-    "/usr/share/fonts",
-    "/System/Library/Fonts/Supplemental",
-    "/System/Library/Fonts",
-    "C:/Windows/Fonts",
-)
+VIRGIL = Path(__file__).with_name("assets") / "Virgil.ttf"
 
 SCHEMA = {
     "repo": "Abelion512/hermes-4gent",
@@ -90,21 +79,17 @@ _fonts: dict[tuple[int, bool], ImageFont.FreeTypeFont] = {}
 
 
 def _font(size: int, *, bold: bool = False) -> ImageFont.FreeTypeFont:
+    """Virgil, the Excalidraw handwriting face, shipped with the script: one face, sizes for hierarchy.
+
+    Not a system font: a machine without DejaVu or Arial would otherwise render a different image than
+    the one the reader approved.
+    """
     key = (size, bold)
     if key not in _fonts:
-        _fonts[key] = _load_font(size, bold)
+        if not VIRGIL.is_file():
+            raise SystemExit(f"pr_infographic: the bundled font is missing: {VIRGIL}")
+        _fonts[key] = ImageFont.truetype(str(VIRGIL), size)
     return _fonts[key]
-
-
-def _load_font(size: int, bold: bool) -> ImageFont.FreeTypeFont:
-    override = os.environ.get("PR_INFOGRAPHIC_FONT_DIR")
-    dirs = (override, *FONT_DIRS) if override else FONT_DIRS
-    for directory in dirs:
-        for name in FONT_FILES[bold]:
-            path = Path(directory) / name
-            if path.is_file():
-                return ImageFont.truetype(str(path), size)
-    return ImageFont.load_default(size=size)
 
 
 def _wrap(text: str, font: ImageFont.FreeTypeFont, width: int) -> list[str]:
@@ -220,7 +205,7 @@ def _build(facts: dict) -> tuple[list[tuple], int]:
     y = MARGIN
 
     badge_font = _font(BADGE_SIZE, bold=True)
-    badge_w = badge_font.getlength(checked["verdict"]) + 32
+    badge_w = badge_font.getlength(checked["verdict"]) + 52
     ops.append(("badge", MARGIN, y, checked["verdict"], badge_w, 40, badge_font))
     meta = " · ".join(part for part in (f"PR #{checked['number']}" if checked["number"] else "", checked["repo"]) if part)
     if meta:
@@ -299,6 +284,57 @@ def _build(facts: dict) -> tuple[list[tuple], int]:
     return ops, y + MARGIN // 2
 
 
+def _loop(box: tuple[int, int, int, int], radius: int, rng: random.Random) -> list[tuple[float, float]]:
+    """A closed, slightly wobbly loop around the box: the hand-drawn rectangle Excalidraw draws."""
+    x0, y0, x1, y1 = box
+    pts: list[tuple[float, float]] = []
+
+    def side(ax: float, ay: float, bx: float, by: float, steps: int = 7) -> None:
+        for step in range(steps):
+            t = step / steps
+            pts.append((ax + (bx - ax) * t + rng.uniform(-1.3, 1.3), ay + (by - ay) * t + rng.uniform(-1.3, 1.3)))
+
+    side(x0 + radius, y0, x1 - radius, y0)
+    side(x1 - radius, y0, x1, y0 + radius)
+    side(x1, y0 + radius, x1, y1 - radius)
+    side(x1, y1 - radius, x1 - radius, y1)
+    side(x1 - radius, y1, x0 + radius, y1)
+    side(x0 + radius, y1, x0, y1 - radius)
+    side(x0, y1 - radius, x0, y0 + radius)
+    side(x0, y0 + radius, x0 + radius, y0)
+    return pts
+
+
+def _sketch_box(draw: ImageDraw.ImageDraw, box: tuple[int, int, int, int], seed: str,
+                fill: str | None = None, width: int = 3, radius: int = 10) -> None:
+    rng = random.Random(seed)
+    pts = _loop(box, radius, rng)
+    if fill:
+        draw.polygon(pts, fill=fill)
+    draw.line(pts + [pts[0]], fill=INK, width=width, joint="curve")
+
+
+def _sketch_arrow(draw: ImageDraw.ImageDraw, start: tuple[int, int], end: tuple[int, int], seed: str) -> None:
+    """A bowed line with a drawn head: no filled triangle, no ruler-straight rule."""
+    rng = random.Random(seed)
+    x1, y1 = start
+    x2, y2 = end
+    length = max(math.hypot(x2 - x1, y2 - y1), 1)
+    px, py = -(y2 - y1) / length, (x2 - x1) / length
+    control = ((x1 + x2) / 2 + px * 4, (y1 + y2) / 2 + py * 4)
+    points = []
+    for step in range(13):
+        t = step / 12
+        bx = (1 - t) ** 2 * x1 + 2 * (1 - t) * t * control[0] + t * t * x2
+        by = (1 - t) ** 2 * y1 + 2 * (1 - t) * t * control[1] + t * t * y2
+        points.append((bx + rng.uniform(-0.9, 0.9), by + rng.uniform(-0.9, 0.9)))
+    draw.line(points, fill=INK, width=3, joint="curve")
+    angle = math.atan2(y2 - points[-2][1], x2 - points[-2][0])
+    for offset in (math.radians(24), math.radians(-24)):
+        draw.line([(x2, y2), (x2 - 17 * math.cos(angle - offset), y2 - 17 * math.sin(angle - offset))],
+                  fill=INK, width=3)
+
+
 def render(facts: dict) -> Image.Image:
     ops, height = _build(facts)
     image = Image.new("RGB", (WIDTH, height), PAPER)
@@ -308,27 +344,28 @@ def render(facts: dict) -> Image.Image:
         if kind == "text":
             draw.text((op[1], op[2]), op[3], font=op[4], fill=op[5])
         elif kind == "rule":
-            draw.line([(op[1], op[2]), (WIDTH - MARGIN, op[2])], fill=RULE, width=1)
+            rng = random.Random(f"rule{op[2]}")
+            draw.line([(op[1], op[2] + rng.uniform(-0.7, 0.7)), (WIDTH - MARGIN, op[2] + rng.uniform(-0.7, 0.7))],
+                      fill=RULE, width=2)
         elif kind == "badge":
             _, x, y, text, width, height_px, font = op
-            draw.rounded_rectangle([x, y, x + width, y + height_px], radius=8, fill=ACCENT)
-            draw.text((x + 16, y + (height_px - font.size) / 2 - 2), text, font=font, fill=PAPER)
+            _sketch_box(draw, (x, y, x + width, y + height_px), f"badge{text}{x}", fill=ACCENT, width=3, radius=9)
+            draw.text((x + 26, y + (height_px - font.size) / 2 - 4), text, font=font, fill=PAPER)
         elif kind == "chip":
             _, x, y, text = op
             font = _font(18, bold=True)
-            width = font.getlength(text) + 20
-            draw.rounded_rectangle([x, y, x + width, y + 30], radius=6, outline=INK, width=2)
-            draw.text((x + 10, y + 5), text, font=font, fill=INK)
+            width = font.getlength(text) + 22
+            _sketch_box(draw, (x, y, x + width, y + 30), f"chip{text}{x}", width=2, radius=7)
+            draw.text((x + 11, y + 4), text, font=font, fill=INK)
         elif kind == "node":
             _, x, y, width, height_px, label = op
-            draw.rounded_rectangle([x, y, x + width, y + height_px], radius=10, outline=INK, width=2)
+            _sketch_box(draw, (x, y, x + width, y + height_px), f"node{label}{x}", width=3, radius=12)
             font = _font(NODE_SIZE)
-            draw.text((x + (width - font.getlength(label)) / 2, y + (height_px - font.size) / 2 - 2),
+            draw.text((x + (width - font.getlength(label)) / 2, y + (height_px - font.size) / 2 - 4),
                       label, font=font, fill=INK)
         elif kind == "arrow":
             _, x1, y1, x2, y2 = op
-            draw.line([(x1, y1 + 4), (x2, y2 - 12)], fill=INK, width=3)
-            draw.polygon([(x2, y2 - 2), (x2 - 9, y2 - 16), (x2 + 9, y2 - 16)], fill=INK)
+            _sketch_arrow(draw, (x1, y1 + 6), (x2, y2 - 4), f"arrow{x1}{y1}{x2}{y2}")
     return image
 
 
