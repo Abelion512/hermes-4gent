@@ -1,3 +1,26 @@
+<!-- Every PR body carries three sections, in the body and never in a comment: the reader merges on
+     the picture, not on the prose. Rules and the generator: docs/engineering/pr-body-standard.md -->
+
+## Infografis
+
+<!-- Required in every PR. One image from
+     `python scripts/ci/pr_infographic.py --facts <facts>.json --out pr-<number>.png`: what changed,
+     who or what it reaches, the risk, and the verdict (MERGE / JANGAN MERGE / BUTUH ...). Bahasa
+     Indonesia in business words, black and white with the one accent colour on the verdict. Not a
+     screenshot of the app, and not a hand-drawn image. -->
+
+## Screenshot
+
+<!-- Only for a PR that changes something a person can see: a full-page shot of the app really running
+     with this change open. A PR without a visible surface (script, CI, data, config) replaces it with
+     the test log and one line saying why there is no screenshot. Never force a screenshot onto a PR
+     that has no screen. -->
+
+## Evidence
+
+<!-- Required in every PR. Every test and check that ran on this PR's head commit: its name, and pass
+     or fail. A failure is written as a failure, with the log excerpt that shows it. -->
+
 ## What does this PR do?
 
 <!-- Describe the change clearly. What problem does it solve? Why is this approach the right one? -->
