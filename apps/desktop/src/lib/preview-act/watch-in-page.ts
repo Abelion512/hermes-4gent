@@ -57,6 +57,10 @@ export interface WatchHolder {
   field?: Element[]
   /** The addressable subset, in document order. */
   nodes?: Element[]
+  /** Is this element still on the page, and every frame around it? */
+  live?: (el: Element) => boolean
+  /** An element's box in this document's viewport, wherever its frame sits. */
+  place?: (el: Element) => WatchSpot
 }
 
 /**
@@ -71,7 +75,17 @@ export interface WatchHolder {
  * - `hold` — promote the whole field to pins, so the scan stops decaying.
  */
 export type WatchStage =
-  'aim' | 'clear' | 'hold' | 'pin' | 'read' | 'rest' | 'strike' | 'strobe' | 'sweep' | 'think' | 'unpin'
+  | 'aim'
+  | 'clear'
+  | 'hold'
+  | 'pin'
+  | 'read'
+  | 'rest'
+  | 'strike'
+  | 'strobe'
+  | 'sweep'
+  | 'think'
+  | 'unpin'
 
 /** What a mark means. Everything else about it is shared. */
 type WatchKind = 'candidate' | 'flash' | 'held' | 'hit' | 'lock'
@@ -284,7 +298,7 @@ export function watchInPage(doc: Document, holder: WatchHolder, stage: WatchStag
   // ── GEOMETRY ──────────────────────────────────────────────────────────────
 
   const spot = (el: Element): WatchSpot => {
-    const box = el.getBoundingClientRect()
+    const box = holder.place ? holder.place(el) : el.getBoundingClientRect()
 
     return { height: box.height, left: box.left, top: box.top, width: box.width }
   }
@@ -627,7 +641,7 @@ export function watchInPage(doc: Document, holder: WatchHolder, stage: WatchStag
 
       // A navigation or a re-render takes the element with it. The mark goes too
       // rather than hanging over whatever replaced it.
-      if (!doc.contains(mark.spec.a)) {
+      if (!(holder.live ? holder.live(mark.spec.a) : mark.spec.a.isConnected)) {
         if (mark.cell) {
           mark.cell.remove()
         }
@@ -931,7 +945,7 @@ export function watchInPage(doc: Document, holder: WatchHolder, stage: WatchStag
 
   // Nothing to draw on. Bail before building, so a stage with an empty set
   // never gets an overlay host grafted onto a page for nothing.
-  if (stage === 'read' ? !text.length : wide ? !field.length : !target || !doc.contains(target)) {
+  if (stage === 'read' ? !text.length : wide ? !field.length : !target || !target.isConnected) {
     return
   }
 

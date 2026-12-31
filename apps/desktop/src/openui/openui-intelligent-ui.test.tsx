@@ -63,17 +63,19 @@ describe('Intelligent UI in the transcript', () => {
     expect(text).not.toContain('root = Col')
   })
 
-  it('hides a program message in default mode and never loads the renderer', async () => {
+  it('shows a program message as text in default mode and never loads the renderer', async () => {
     setUiMode('default')
 
     const { container } = render(<MarkdownTextContent isRunning={false} text={PROGRAM} />)
 
+    // The renderer stays out of the graph, and the answer is still readable: default
+    // shows the program's own text instead of an empty message (PR #41).
     expect(container.querySelector('[data-openui-lang]')).toBeNull()
-    expect(container.textContent ?? '').not.toContain('root =')
-    expect(container.textContent ?? '').not.toContain('Col(')
+    expect(container.textContent ?? '').toContain('root =')
+    expect(container.textContent ?? '').toContain('Col(')
   })
 
-  it('keeps the prose and drops a fenced program in default mode', async () => {
+  it('keeps the prose and shows a fenced program as text in default mode', async () => {
     setUiMode('default')
 
     const fenced = `Kopi susu lebih aman buat kerja malam.\n\n\`\`\`openui\n${PROGRAM}\n\`\`\``
@@ -81,8 +83,10 @@ describe('Intelligent UI in the transcript', () => {
     const text = container.textContent ?? ''
 
     expect(text).toContain('Kopi susu lebih aman buat kerja malam.')
-    expect(text).not.toContain('root =')
-    expect(text).not.toContain('Col(')
+    // The fence is not drawn as an interface here, but its program is not thrown away
+    // either: the reader still sees the words (PR #41).
+    expect(text).toContain('root =')
+    expect(text).toContain('Col(')
     expect(container.querySelector('[data-openui-lang]')).toBeNull()
   })
 
@@ -115,7 +119,9 @@ describe('Intelligent UI in the transcript', () => {
     setUiMode('default')
     const { container, rerender } = render(<MarkdownTextContent isRunning={false} text={PROGRAM} />)
 
-    expect(container.textContent ?? '').not.toContain('root = Col')
+    // Default shows the program as text: a message never arrives empty in the lane it
+    // was not written for (PR #41).
+    expect(container.textContent ?? '').toContain('root = Col')
 
     setUiMode('visual')
     rerender(<MarkdownTextContent isRunning={false} text={PROGRAM} />)
@@ -124,8 +130,8 @@ describe('Intelligent UI in the transcript', () => {
     setUiMode('default')
     rerender(<MarkdownTextContent isRunning={false} text={PROGRAM} />)
 
-    // Back in Default the program is hidden, so a program-only message is empty.
-    expect(container.textContent ?? '').toBe('')
+    // Back in Default the program is shown as text again, not hidden.
+    expect(container.textContent ?? '').toContain('root = Col')
   })
 
   it('is the published library, not a hand-written component set', async () => {
@@ -136,14 +142,19 @@ describe('Intelligent UI in the transcript', () => {
     expect(names).toEqual(expect.arrayContaining(['Col', 'Row', 'Card', 'Table', 'Slider', 'Chart', 'Markdown']))
     // The slice-1 shapes are gone: the model composes from primitives instead.
     expect(names).not.toEqual(expect.arrayContaining(['Stack', 'ChoiceCards', 'KpiTiles', 'DayTabs']))
-    expect(Object.keys(langLibrary.functions).length).toBeGreaterThanOrEqual(50)
+    expect(Object.keys(langLibrary.functions ?? {}).length).toBeGreaterThanOrEqual(50)
   })
 
   it('tells the model to write a program only in visual mode', async () => {
     const draft = { text: 'bandingin bun sama pnpm' }
 
     setUiMode('default')
-    expect(openUiLangEmissionDraft(draft as never).text).toBe('bandingin bun sama pnpm')
+    const plain = openUiLangEmissionDraft(draft as never).text
+
+    // Default carries the suppression note instead of the program prompt (PR #41).
+    expect(plain.startsWith('bandingin bun sama pnpm')).toBe(true)
+    expect(plain).toContain('Do not answer with an openui-lang program')
+    expect(plain).not.toContain('@Format')
 
     setUiMode('visual')
     const visual = openUiLangEmissionDraft(draft as never).text
@@ -228,6 +239,47 @@ describe('Intelligent UI in the transcript', () => {
     // `\n` inside a program string is a line break, not two visible letters.
     expect(container.querySelectorAll('li').length).toBe(2)
     expect(container.textContent ?? '').not.toContain('\\n')
+  })
+
+  it('draws the reference timeline program with its connector and time markers', async () => {
+    setUiMode('visual')
+
+    // Copied verbatim from the reference app's gallery (thesysdev/open-intelligent-ui,
+    // src/app/gallery/programs.ts, the "lists" entry): the timeline surface is a List
+    // whose markers are joined by a line, each item marked with the time it happens.
+    const timeline = [
+      'root = Card([Title("Sunday cooking schedule", "lg"), Text("Assuming you serve at **2:00 PM**.", "sm", "muted"), schedule, Divider(), Grid([packing, steps], 2, 240, 6)])',
+      'schedule = List([a, b, c, d], "none", true)',
+      'a = ListItem("Prepare everything", "Season the lamb, peel the potatoes and trim the beans.", "10:45 AM")',
+      'b = ListItem("Start roasting", "The lamb goes into a 200\u00b0C oven until it reaches 60\u00b0C inside.", "11:15 AM")',
+      'c = ListItem("Potatoes in", "Parboil for 10 minutes, rough up the edges and roast in hot oil.", "12:00 PM")',
+      'd = ListItem("Rest and carve", "Rest the lamb for 20 minutes while the gravy simmers.", "1:30 PM")',
+      'packing = Col([Title("Packing", "sm"), List(["Light rain jacket", "Comfortable shoes", "A reusable bottle"])], 2)',
+      'steps = Col([Title("Steps", "sm"), List(["Choose a direction", "Explore the answer", "Keep the conversation going"], "number")], 2)'
+    ].join('\n')
+
+    const { container } = render(<MarkdownTextContent isRunning={false} text={timeline} />)
+
+    await waitFor(() => expect(container.querySelector('[data-openui-lang="ready"]')).not.toBeNull(), { timeout: 8000 })
+
+    const rail = container.querySelector('.openui-intelligent-list--timeline')
+
+    expect(rail).not.toBeNull()
+
+    // The four times are the items' own markers, in the order the program wrote them,
+    // and the List is the one the package draws (not a component of ours).
+    const markers = Array.from(rail!.querySelectorAll('.openui-intelligent-list-marker')).map(node =>
+      (node.textContent ?? '').trim()
+    )
+
+    expect(markers).toEqual(['10:45 AM', '11:15 AM', '12:00 PM', '1:30 PM'])
+    expect(rail!.querySelectorAll('.openui-intelligent-list-row').length).toBe(4)
+
+    // The numbered steps beside the schedule keep their own marker kind.
+    expect(container.querySelectorAll('.openui-intelligent-list--marker-number').length).toBe(1)
+
+    // The program is the answer: its source never shows.
+    expect(container.textContent ?? '').not.toContain('root =')
   })
 
   it('the library has no route to the composer', () => {

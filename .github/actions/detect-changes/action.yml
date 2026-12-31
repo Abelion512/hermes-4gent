@@ -105,6 +105,9 @@ outputs:
   termux:
     description: A Termux packaging input changed (scripts/termux, pm/, its tests, its workflow).
     value: ${{ steps.classify.outputs.termux }}
+  plugin_catalog:
+    description: Run the admission checks for plugin-catalog entries (schema and pinned source).
+    value: ${{ steps.classify.outputs.plugin_catalog }}
 
 runs:
   using: composite

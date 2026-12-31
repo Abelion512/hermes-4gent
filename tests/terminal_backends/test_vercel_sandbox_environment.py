@@ -99,6 +99,8 @@ class _FakeSandbox:
         script = args[1] if len(args) > 1 else ""
         if 'printf %s "$HOME"' in script:
             return _FakeRunResult(self.home)
+        if script.startswith("tar cf ") and " && stat -c %s " in script:
+            return _FakeRunResult(str(len(self.download_file_content)))
         return _FakeRunResult("")
 
     def write_files(self, files: list[dict[str, object]]) -> None:

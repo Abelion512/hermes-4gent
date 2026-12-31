@@ -61,7 +61,8 @@ export const arChrome = {
       profiles: 'الملفات الشخصية',
       session: 'الجلسة',
       navigation: 'التنقل',
-      view: 'العرض'
+      view: 'العرض',
+      editor: 'محرر الملفات (مفاتيح ثابتة)'
     },
     actions: {
       'keybinds.openPanel': 'فتح اختصارات لوحة المفاتيح',
@@ -111,6 +112,7 @@ export const arChrome = {
       'view.closeTab': 'إغلاق علامة التبويب',
       'view.reopenTab': 'إعادة فتح علامة التبويب المغلقة',
       'view.selectionToComposer': 'إرسال التحديد إلى المحرّر',
+      'view.editPreview': 'تحرير الملف في المعاينة',
       'view.terminalCopy': 'نسخ تحديد الطرفية',
       'view.terminalPaste': 'لصق في الطرفية',
       'view.flipPanes': 'تبديل جانبي الشريط الجانبي',
@@ -147,7 +149,16 @@ export const arChrome = {
       'composer.slash': 'لوحة الأوامر المائلة',
       'composer.help': 'مساعدة سريعة',
       'composer.history': 'التنقل في النافذة المنبثقة / السجل',
-      'composer.cancel': 'إغلاق النافذة المنبثقة · إلغاء التشغيل'
+      'composer.cancel': 'إغلاق النافذة المنبثقة · إلغاء التشغيل',
+      'editor.save': 'حفظ الملف',
+      'editor.comment': 'تعليق الأسطر أو إلغاء تعليقها',
+      'editor.indent': 'زيادة المسافة البادئة',
+      'editor.outdent': 'تقليل المسافة البادئة',
+      'editor.moveLine': 'نقل السطر لأعلى / لأسفل',
+      'editor.deleteLine': 'حذف السطر',
+      'editor.undo': 'تراجع',
+      'editor.redo': 'إعادة',
+      'editor.cancel': 'إلغاء التحرير'
     }
   },
   sidebar: {
@@ -173,7 +184,6 @@ export const arChrome = {
       updated: 'محدّث',
       created: 'أُنشئ',
       tokens: 'الرموز',
-      cost: 'التكلفة',
       manual: 'يدوي',
       preview: 'معاينة',
       pr: 'PR',
@@ -268,8 +278,7 @@ export const arChrome = {
       reveal: 'إظهار في المجلد',
       copyPath: 'نسخ المسار',
       removeFromSidebar: 'إخفاء من الشريط الجانبي',
-      createdInPreviousContext:
-        'أُنشئ المشروع على الاتصال أو الملف الشخصي السابق. عُد إليه؛ لم يُكتب ملف IDEA.md.',
+      createdInPreviousContext: 'أُنشئ المشروع على الاتصال أو الملف الشخصي السابق. عُد إليه؛ لم يُكتب ملف IDEA.md.',
       hiddenFromSidebar: 'أُخفي من الشريط الجانبي',
       undoHide: 'تراجع',
       createFailed: 'تعذّر إنشاء المشروع',
@@ -279,8 +288,7 @@ export const arChrome = {
       newWorktreeDesc: 'سمِّ الفرع لشجرة العمل هذه.',
       branchPlaceholder: 'مثال: my-feature',
       startWorkFailed: 'تعذّر إنشاء شجرة العمل',
-      worktreeStaleBackend:
-        'حدِّث خادم Hermes لإنشاء أشجار العمل عبر هذا الاتصال البعيد — فهو أقدم من واجهة git worktree.',
+      worktreeStaleBackend: 'حدِّث خادم Hermes لإنشاء أشجار العمل عبر هذا الاتصال البعيد — فهو أقدم من واجهة git worktree.',
       lowDiskTitle: 'لا توجد مساحة كافية على القرص لشجرة عمل جديدة',
       lowDiskBody: (free, need) =>
         `تحتاج شجرة العمل الجديدة إلى ${need} من المساحة الحرة على هذا القرص، والمتبقي ${free} فقط. حرّر مساحة بالأمر \`hermes worktree prune --emergency\`، أو اضبط \`worktree_min_free_gb: 0\` في config.yaml لإيقاف هذا الفحص.`,
@@ -321,8 +329,7 @@ export const arChrome = {
       shareAgentsSave: 'حفظ',
       sharedWith: agents => `مشترك مع ${agents}`,
       deleteSharedTitle: name => `حذف «${name}»؟`,
-      deleteSharedBody:
-        'هذا المشروع مشترك مع أكثر من وكيل. أزله من هذا الوكيل فقط، أو احذفه من كل الوكلاء.',
+      deleteSharedBody: 'هذا المشروع مشترك مع أكثر من وكيل. أزله من هذا الوكيل فقط، أو احذفه من كل الوكلاء.',
       removeFromAgent: agent => `إزالة من ${agent}`,
       deleteForAllAgents: 'حذف من كل الوكلاء',
       createShareAgents: 'المشاركة مع الوكلاء',
@@ -338,6 +345,8 @@ export const arChrome = {
     row: {
       pin: 'تثبيت',
       unpin: 'إلغاء التثبيت',
+      pinFailed: 'تعذر تثبيت الجلسة',
+      unpinFailed: 'تعذر إلغاء تثبيت الجلسة',
       markUnread: 'وضع علامة كغير مقروء',
       markRead: 'وضع علامة كمقروء',
       unreadFailed: 'تعذر تحديث حالة القراءة',
@@ -364,13 +373,15 @@ export const arChrome = {
       statusDelegatingSimple: count => `${count} قيد التشغيل`,
       statusDelegatingAdvanced: count => `${count} ${count === 1 ? 'وكيل فرعي' : 'وكلاء فرعيين'}`,
       popoverWorkingSimple: count => `جارٍ كتابة الرد · ${count} ${count === 1 ? 'مهمة' : 'مهام'} قيد التشغيل`,
-      popoverWorkingAdvanced: count => `جارٍ كتابة الرد · ${count} ${count === 1 ? 'وكيل فرعي' : 'وكلاء فرعيين'} قيد التشغيل`,
+      popoverWorkingAdvanced: count =>
+        `جارٍ كتابة الرد · ${count} ${count === 1 ? 'وكيل فرعي' : 'وكلاء فرعيين'} قيد التشغيل`,
       popoverDelegatingSimple: count => `قيد الإنهاء · متبقي ${count}`,
       popoverDelegatingAdvanced: count => `${count} ${count === 1 ? 'وكيل فرعي' : 'وكلاء فرعيين'} قيد التشغيل`,
       taskStatusRunning: 'قيد التشغيل',
       taskStatusDone: 'تم',
       srDelegatingSimple: count => `الرد جاهز، ولا تزال ${count} ${count === 1 ? 'مهمة' : 'مهام'} قيد التشغيل`,
-      srDelegatingAdvanced: count => `الرد جاهز، ولا يزال ${count} ${count === 1 ? 'وكيل فرعي' : 'وكلاء فرعيين'} قيد التشغيل`,
+      srDelegatingAdvanced: count =>
+        `الرد جاهز، ولا يزال ${count} ${count === 1 ? 'وكيل فرعي' : 'وكلاء فرعيين'} قيد التشغيل`,
       srAllTasksDoneSimple: 'اكتملت جميع المهام',
       srAllTasksDoneAdvanced: 'اكتمل جميع الوكلاء الفرعيين',
       rollupNeedsYou: count => `${count} بانتظارك`,
@@ -446,7 +457,8 @@ export const arChrome = {
       poolUnknown: 'بيانات الاستخدام غير متاحة',
       sessionExpired: 'انتهت صلاحية الجلسة',
       sessionExpiredDetail: 'انتهت صلاحية جلستك. أعِد الاتصال للمتابعة.',
-      signInExpired: (provider: string) => (provider ? `انتهت صلاحية تسجيل الدخول إلى ${provider}` : 'انتهت صلاحية تسجيل الدخول'),
+      signInExpired: (provider: string) =>
+        provider ? `انتهت صلاحية تسجيل الدخول إلى ${provider}` : 'انتهت صلاحية تسجيل الدخول',
       poolUnavailable: 'سجّل الدخول مجددًا',
       usageTip: (provider: string) => `${provider} يقترب من حد الاستخدام.`,
       usageWindow: (label: string, percent: number, time: null | string) =>
@@ -515,6 +527,11 @@ export const arChrome = {
       unreadDescription: 'هذا الوكيل غير متصل الآن، لذا لا يمكن قراءة وضع الموافقة الخاص به بعد.'
     },
     statusbar: {
+      systemVitals: {
+        ram: 'RAM',
+        temp: 'TEMP',
+        load: 'LOAD'
+      },
       unknown: 'غير معروف',
       moreProjects: 'مشاريع أخرى',
       restart: 'إعادة تشغيل',
@@ -638,8 +655,10 @@ export const arChrome = {
       'حُذفت البوابة التي كانت تعمل عليها هذه الطرفية، لذا لا يمكن إعادة فتحها. أغلق علامة التبويب هذه.',
     terminalGatewayNoShellBody:
       'لا توفر هذه البوابة وصولاً إلى الصدفة، لذا لا يمكن إعادة فتح هذه الطرفية. أغلق علامة التبويب هذه.',
-    terminalGatewayTooOldBody: 'إصدار Hermes على هذه البوابة قديم جدًا ولا يدعم الطرفيات البعيدة. حدّث Hermes هناك، ثم افتح طرفية جديدة.',
-    terminalGatewayUnresolvedBody: 'تعذّر على Desktop تحميل البوابات المحفوظة، لذا لا يمكن فتح هذه الطرفية بعد. ستُفتح بمجرد تحميلها.',
+    terminalGatewayTooOldBody:
+      'إصدار Hermes على هذه البوابة قديم جدًا ولا يدعم الطرفيات البعيدة. حدّث Hermes هناك، ثم افتح طرفية جديدة.',
+    terminalGatewayUnresolvedBody:
+      'تعذّر على Desktop تحميل البوابات المحفوظة، لذا لا يمكن فتح هذه الطرفية بعد. ستُفتح بمجرد تحميلها.',
     terminalDisconnectedBody: 'انقطع اتصال الطرفية. اضغط Enter لبدء صدفة جديدة؛ يُحفظ سجل التمرير.',
     addToChat: 'إضافة للمحادثة'
   },
