@@ -32,7 +32,7 @@ A client may say who it is with an optional `client` object on `session.create`,
 `"client": {"name": "my-client", "version": "1.2.0", "kind": "desktop"}`. `name` is 1-64 characters
 of `a-z`, `0-9`, `.`, `_` and `-`, starting with a letter or digit; `version` is optional, 1-64
 printable ASCII characters without spaces; `kind` is optional, a string of 1-32 characters. The
-known kinds are `desktop`, `webapp`, `tui` and `mobile`; an unknown kind is not an error, the label
+known kinds are `desktop`, `webapp`, `tui`, `cli` and `mobile`; an unknown kind is not an error, the label
 is kept and read without it. Anything else is refused with `invalid_params` (field `client`). Send
 `name` and `version` only to an owner whose `runtime.describe` lists `client` in
 `session_create.parameters` (capability `session-client-v1`); an older owner refuses the unknown key.
@@ -54,7 +54,8 @@ every reconnect, and ignores an error reply (an older owner refuses the unknown 
 call only). An owner listing `client-identity-v1` in `runtime.describe` capabilities keeps it for
 the connection's life; a malformed label leaves the earlier one in place and answers `4001` (an
 unknown key in it `4000`, like any unknown param). The Desktop app sends `hermes-desktop` /
-`desktop` and the Webapp `hermes-webapp` / `webapp`.
+`desktop`, the Webapp `hermes-webapp` / `webapp`, the TUI `hermes-tui` / `tui` and the interactive
+classic CLI `hermes-cli` / `cli` (one-shot `hermes chat -q` and `-z` runs send none).
 
 An owner listing `client-activity-v1` answers `client.capabilities` with `client_activity: true`
 on a connection that keeps presence (a WebSocket; stdio answers `false`), and only then does a
@@ -84,7 +85,11 @@ never a `prompt.submit` field; a retry from another or no label is the same requ
 the turn's label with `hermes_cli.plugin_session.turn_client()`, the Hermes producer of a turn no
 connection submitted (a process notification or a delegation result) with `turn_origin()`, the
 attached connections for the calling session with `session_viewers()`, and all live client
-connections across the gateway with `active_clients()`.
+connections across the gateway with `active_clients()`. A client that also sends prompts nobody
+typed (the classic CLI runs `/goal` and `/loop` itself) adds `automatic: true` to those
+`prompt.submit` calls where `gateway.ready` advertises `automatic_turns: true`: the turn is not
+stamped and does not count as the user's input. An older gateway refuses the field, so the CLI
+neither sends it nor names itself there.
 
 Reply formatting is separate from attribution. When `gateway.ready` advertises `reply_surface: true`,
 an interactive client can send `surface: desktop` (Desktop or Webapp), `tui` or `cli` on
@@ -209,6 +214,9 @@ listener keeps working.
   CLI/TUI/GUI history. This read-only feed uses the native legacy-resume ownership checks,
   excludes hidden/archived/internal and foreign-owned rows, and never adopts a session merely
   by listing it. Explicit resume performs adoption; the default live feed is unchanged.
+  It also offers the reader's canonical local sessions that are not live: those their last viewer
+  closed, and those this gateway retired from memory with their row still open (a background result
+  ran as a turn after the viewer vanished).
   Both scopes take `workspace`: only conversations whose first row is in that folder, by
   `hermes -c`'s rule (`persistence.conversation.sessions.workspace_key`): the row's git repo root equals it, or
   (no root recorded) its cwd is the folder or under it. Pass the caller's repo root (else its cwd).
@@ -380,3 +388,34 @@ peer verifies recovered cwd in the actual prompt and frozen model/toolsets; this
 not execute a post-restart cwd tool effect, generate a compression summary, or exercise a
 native launcher. It proves the production publication/recovery boundary, not those separate
 surfaces.
+
+## Desktop
+
+Electron + React + nanostores (`@assistant-ui/react`) talks JSON-RPC over the existing
+`@hermes/shared` client. Normal local primary and pooled launches invoke
+`hermes gateway ensure --json`, consume its credential-free endpoint, and authenticate
+WebSockets with fresh private control tickets. A primary launch first asks the control socket
+(`electron/local-gateway-attach.ts`) and spawns nothing when this Hermes's gateway already runs;
+any other answer is `ensure`'s to act on. The app never acquires the gateway PID as
+an owned child. Closing, switching or evicting a Desktop connection disconnects the viewer;
+only explicit gateway lifecycle commands stop the owner.
+
+Native tickets cross the private preload IPC transiently, are removed from the URL before
+WebSocket construction, and are offered as subprotocols. Electron removes Origin only for
+an unexpired one-use dial bound to the requesting window. No public dashboard token is
+scraped or added to the public connection descriptor. SSH attaches to the remote host's own gateway;
+only a remote Hermes without `gateway tickets` gets a private `serve --isolated`
+(`electron/ssh-gateway-attach.ts`). A remote failure must never start a local owner.
+
+The gateway `gateway ensure` attaches to is **one multiplexing owner per home**: `HERMES_DESKTOP=1`
+is not how the app finds it, and no per-profile `hermes serve --port 0` child is spawned. One
+gateway process serves sessions from several homes (`tui_gateway/AGENTS.md` § Profile scope); a
+served secondary answers through the multiplexer's control socket (`GatewayEndpoint.control_home`).
+Remote connections (SSH, URL+token, Cloud) likewise reach a backend that may serve several profiles
+from one process. Every lifecycle/status/settings REST call carries `?profile=` (or the `profile`
+param) and every new-session tile records an owner route; a backend-side scope fix is probed twice —
+with the profile as the gateway's own launch home and as a secondary served by one process.
+
+Do not work around a missing runtime capability by relabeling GUI sessions as CLI, dropping launch
+options, or starting an independent local `serve`. `src/api/canonical-protocol.ts` rewrites title,
+archive, branch, rewind, compress and model calls to `session.mutate`: a new option on one must be carried there.
