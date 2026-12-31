@@ -121,15 +121,19 @@ describe('CardRowRails', () => {
     render(<Harness />)
 
     const forward = screen.getByLabelText('Scroll cards right')
+    const doc = forward.ownerDocument
+
     forward.focus()
-    expect(document.activeElement).toBe(forward)
+    expect(doc.activeElement).toBe(forward)
 
     // Reach the end: the forward chevron unmounts and the backward one appears.
     row.scrollLeft = 252
     screen.getByTestId('row').dispatchEvent(new Event('scroll'))
 
     await waitFor(() => expect(screen.getByLabelText('Scroll cards left')).toBeTruthy())
-    expect(document.activeElement).toBe(screen.getByLabelText('Scroll cards left'))
+    // The handoff lands on the frame after the chevrons swap, when the new button exists.
+    await new Promise(resolve => requestAnimationFrame(() => resolve(null)))
+    expect(doc.activeElement).toBe(screen.getByLabelText('Scroll cards left'))
   })
 
   it('scrolls the row by most of its width when the forward chevron is clicked', async () => {

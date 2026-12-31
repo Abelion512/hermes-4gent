@@ -62,8 +62,27 @@ export function CardRowRails({ containerRef }: { containerRef: RefObject<HTMLDiv
 
   const measure = useCallback(() => {
     const container = containerRef.current
+    const next = container ? readRails(container) : []
+    const side = focusedSide.current
 
-    setRails(container ? readRails(container) : [])
+    // The side that vanished hands its focus to the other one. Done here, in the measure that
+    // decides which chevrons exist, so it runs in the same commit that unmounts the button.
+    if (side && (next.some(rail => (side === 'left' ? rail.left : rail.right)) === false)) {
+      const otherSide = side === 'left' ? 'right' : 'left'
+
+      if (next.some(rail => (otherSide === 'left' ? rail.left : rail.right))) {
+        focusedSide.current = otherSide
+        // The button that takes focus does not exist until React has committed the new set, so
+        // the focus lands on the next frame rather than inside this callback.
+        requestAnimationFrame(() => {
+          const el = otherSide === 'left' ? leftRef.current : rightRef.current
+
+          el?.focus()
+        })
+      }
+    }
+
+    setRails(next)
     setGutter(Boolean(container?.closest('[data-slot="thread"]')?.querySelector('[data-slot="thread-timeline"]')))
   }, [containerRef])
 
@@ -127,26 +146,6 @@ export function CardRowRails({ containerRef }: { containerRef: RefObject<HTMLDiv
   const leftRef = useRef<HTMLButtonElement | null>(null)
   const rightRef = useRef<HTMLButtonElement | null>(null)
   const focusedSide = useRef<'left' | 'right' | null>(null)
-
-  useEffect(() => {
-    const side = focusedSide.current
-
-    if (!side) {
-      return
-    }
-
-    if ((side === 'left' ? leftRef.current : rightRef.current) !== null) {
-      return
-    }
-
-    const otherSide = side === 'left' ? 'right' : 'left'
-    const other = otherSide === 'left' ? leftRef.current : rightRef.current
-
-    if (other) {
-      focusedSide.current = otherSide
-      other.focus()
-    }
-  }, [rails])
 
   const scroll = (el: HTMLElement, direction: -1 | 1) => {
     const step = Math.max(120, Math.round(el.clientWidth * 0.65)) * direction
