@@ -235,7 +235,7 @@ def prompt_for(finding: Finding) -> str:
     file_text = ""
     if finding.path:
         try:
-            file_text = open(finding.path, encoding="utf-8", errors="replace").read()[:60000]
+            file_text = open(finding.path, encoding="utf-8-sig", errors="replace").read()[:60000]
         except OSError as exc:
             raise Refusal(f"cannot read `{finding.path}`: {exc}") from exc
     where = f"{finding.path}:{finding.line}" if finding.path else "(the pull request as a whole)"
@@ -296,7 +296,7 @@ def ask_model(prompt: str) -> str:
 
 def git(*args: str) -> str:
     """Run git in the pull request checkout. A failure is a refusal carrying git's own words."""
-    result = subprocess.run(["git", *args], capture_output=True, text=True, check=False)
+    result = subprocess.run(["git", *args], capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
     if result.returncode != 0:
         raise Refusal(f"git {args[0]} failed: {(result.stderr or result.stdout).strip()[:300]}")
     return result.stdout
@@ -304,10 +304,10 @@ def git(*args: str) -> str:
 
 def apply_and_push(finding: Finding, diff: str) -> str:
     """Check the patch against the tree, apply it, commit it, and push that one branch."""
-    probe = subprocess.run(["git", "apply", "--check", "-"], input=diff, text=True, capture_output=True, check=False)
+    probe = subprocess.run(["git", "apply", "--check", "-"], input=diff, text=True, encoding="utf-8", errors="replace", capture_output=True, check=False)
     if probe.returncode != 0:
         raise Refusal(f"the patch does not apply: {probe.stderr.strip()[:300]}")
-    applied = subprocess.run(["git", "apply", "-"], input=diff, text=True, capture_output=True, check=False)
+    applied = subprocess.run(["git", "apply", "-"], input=diff, text=True, encoding="utf-8", errors="replace", capture_output=True, check=False)
     if applied.returncode != 0:
         raise Refusal(f"the patch was refused by git: {applied.stderr.strip()[:300]}")
     changed = git("diff", "--name-only").split()
@@ -341,8 +341,13 @@ def main(argv: list[str]) -> int:
     finding = resolve(data, token)
     if argv[1] == "verify":
         print(f"verified #{finding.pr} head={finding.head_ref} from {finding.event}")
-        with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a", encoding="utf-8") as out:
-            out.write(f"head_ref={finding.head_ref}\n")
+        # GITHUB_OUTPUT is a file the runner reads: append one line, encoded explicitly, so the
+        # bytes do not depend on the runner's locale (and no BOM is written into the output file).
+        fd = os.open(os.environ.get("GITHUB_OUTPUT", os.devnull), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        try:
+            os.write(fd, f"head_ref={finding.head_ref}\n".encode())
+        finally:
+            os.close(fd)
         return 0
     try:
         diff = extract_diff(ask_model(prompt_for(finding)))
