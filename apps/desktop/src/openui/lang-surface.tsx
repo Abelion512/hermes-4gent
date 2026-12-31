@@ -11,14 +11,23 @@
  * Interaction stays local: a slider or a checkbox changes the program's own
  * state, no model call. The three things that leave the program are the two
  * built-in steps (`@ToAssistant` starts a new turn, `@OpenUrl` opens a link)
- * and this app's `CopyToClipboard`. A program that cannot be drawn falls back
- * to its source, so the reader gets words rather than an empty card.
+ * and this app's `CopyToClipboard`. A program that cannot be drawn says so in
+ * words rather than as an empty card: a chunk that will not load and a program
+ * the library rejects both name what failed, keep the program's own words under
+ * the notice, and offer one retry that really tries again.
  */
 import './lang-theme-scope.css'
 
 import { createElement, type ReactNode, useEffect, useState } from 'react'
 
-import { unescapeLangStrings } from './lang-escapes'
+import { Button } from '@/components/ui/button'
+import { ErrorIcon } from '@/components/ui/error-state'
+
+import { looksLikeProgram, programAttempt, programInTranscript, programText, renderableProgram } from './lang-program'
+
+// Read in `markdown-text.tsx` to decide how a message is drawn; re-exported here
+// so the transcript keeps importing them from the surface that draws them.
+export { looksLikeProgram, programAttempt, programInTranscript, programText }
 
 type Parts = {
   Renderer: any
@@ -49,6 +58,72 @@ export function loadLangParts(): Promise<Parts> {
   }))
 
   return parts
+}
+
+/** Forget the loaded chunks so the next `loadLangParts` fetches them again.
+ *  A failed import is cached as a rejected promise, so retrying without this
+ *  would hand back the same failure forever. */
+export function resetLangParts(): void {
+  parts = null
+}
+
+type LangError = { message: string }
+
+const MAX_DETAIL_CHARS = 160
+
+/** The library's own words, on one line, short enough to read in a transcript
+ *  row: the first message, clipped, plus how many more there were. */
+export function failureDetail(errors: LangError[]): string {
+  const first = (errors[0]?.message ?? '').replace(/\s+/g, ' ').trim()
+
+  if (!first) {
+    return ''
+  }
+
+  const clipped = first.length > MAX_DETAIL_CHARS ? `${first.slice(0, MAX_DETAIL_CHARS - 1)}…` : first
+  const rest = errors.length - 1
+
+  return rest > 0 ? `${clipped} (+${rest} lagi)` : clipped
+}
+
+/** The notice a failed program draws: what failed, why, and one retry. */
+function LangFailure({
+  detail,
+  kind,
+  onRetry,
+  retrying
+}: {
+  detail: string
+  kind: 'load' | 'program'
+  onRetry: () => void
+  retrying: boolean
+}): ReactNode {
+  return createElement(
+    'div',
+    {
+      'aria-live': 'assertive',
+      className:
+        'flex flex-wrap items-center gap-x-2 gap-y-1 rounded-[6px] px-3 py-2 text-xs leading-5 text-(--ui-text-secondary) shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--ui-stroke-secondary)_45%,transparent)]',
+      'data-openui-lang-failure': kind,
+      role: 'alert'
+    },
+    createElement(ErrorIcon, { size: '0.875rem' }),
+    createElement(
+      'span',
+      { className: 'min-w-0 flex-1' },
+      createElement(
+        'span',
+        { className: 'font-medium text-(--ui-text-primary)' },
+        kind === 'load' ? 'Tampilan ini tidak bisa dimuat.' : 'Tampilan ini gagal digambar.'
+      ),
+      detail ? createElement('span', { className: 'ml-1 break-words' }, detail) : null
+    ),
+    createElement(
+      Button,
+      { disabled: retrying, onClick: onRetry, size: 'xs', type: 'button', variant: 'outline' },
+      retrying ? 'Mencoba…' : 'Coba lagi'
+    )
+  )
 }
 
 /** Light or dark, as the app itself is drawn right now. */
@@ -89,38 +164,6 @@ export type OpenUiLangSurfaceProps = {
   onErrors?: (errors: { message: string }[]) => void
 }
 
-/** Strip a fence the model wrapped the program in, if it wrapped one. */
-export function programText(text: string): string {
-  const fenced = /```(?:openui|openui-lang|oui)?\s*\n([\s\S]*?)```/i.exec(text)
-
-  return (fenced?.[1] ?? text).trim()
-}
-
-/** Whether a message is a program rather than prose.
- *
- * A fenced program counts only when nothing but the fence is in the message.
- * An unfenced program counts when every line is an assignment (`root = ...`,
- * `$x = 1`, `title = Title(...)`), which is what the model writes.
- */
-export function looksLikeProgram(text: string): boolean {
-  const body = programText(text)
-
-  if (!/^root\s*=/m.test(body)) {
-    return false
-  }
-
-  if (/```/.test(text)) {
-    return text.replace(/```[\s\S]*?```/g, '').trim().length === 0
-  }
-
-  const lines = body
-    .split('\n')
-    .map(line => line.trim())
-    .filter(Boolean)
-
-  return lines.length > 0 && lines.every(line => /^(\$?[A-Za-z_][\w$]*\s*=)|^\/\//.test(line))
-}
-
 export function OpenUiLangSurface({
   className,
   fallback,
@@ -133,6 +176,9 @@ export function OpenUiLangSurface({
 }: OpenUiLangSurfaceProps): ReactNode {
   const [loaded, setLoaded] = useState<Parts | null>(null)
   const [failed, setFailed] = useState(false)
+  const [errors, setErrors] = useState<LangError[]>([])
+  const [retrying, setRetrying] = useState(false)
+  const [attempt, setAttempt] = useState(0)
   const [mode, setMode] = useState<'light' | 'dark'>(readThemeMode)
 
   useEffect(() => {
@@ -142,11 +188,13 @@ export function OpenUiLangSurface({
       next => {
         if (alive) {
           setLoaded(next)
+          setRetrying(false)
         }
       },
       () => {
         if (alive) {
           setFailed(true)
+          setRetrying(false)
         }
       }
     )
@@ -154,7 +202,24 @@ export function OpenUiLangSurface({
     return () => {
       alive = false
     }
-  }, [])
+  }, [attempt])
+
+  // One retry for both failures: a rejected chunk is forgotten so it is fetched
+  // again, a rejected program is drawn once more from the same words. The
+  // attempt is also the renderer's key, so a retried program is a fresh parse
+  // rather than the same broken state handed back.
+  const retry = () => {
+    setRetrying(true)
+    setErrors([])
+
+    if (failed) {
+      resetLangParts()
+      setFailed(false)
+      setLoaded(null)
+    }
+
+    setAttempt(current => current + 1)
+  }
 
   useEffect(() => {
     if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') {
@@ -167,17 +232,42 @@ export function OpenUiLangSurface({
     return () => observer.disconnect()
   }, [])
 
+  const detail = failureDetail(errors)
+  // A program still arriving is allowed to be incomplete; only a settled answer
+  // is judged, so a stream never flashes an error row over words that are
+  // still being written.
+  const rejected = !streaming && errors.length > 0
+
   if (failed) {
-    return createElement('div', { className, 'data-openui-lang': 'failed' }, fallback)
+    return createElement(
+      'div',
+      { className, 'data-openui-lang': 'failed' },
+      createElement(LangFailure, { detail, kind: 'load', onRetry: retry, retrying }),
+      fallback
+    )
   }
 
   if (!loaded) {
     return createElement('div', { className, 'data-openui-lang': 'loading' })
   }
 
+  if (rejected) {
+    return createElement(
+      'div',
+      {
+        className,
+        'data-openui-error': errors.map(entry => entry.message).join(' | '),
+        'data-openui-lang': 'rejected'
+      },
+      createElement(LangFailure, { detail, kind: 'program', onRetry: retry, retrying }),
+      fallback
+    )
+  }
+
   const renderer = createElement(loaded.Renderer, {
     initialState,
     isStreaming: streaming,
+    key: attempt,
     library: loaded.library,
     onAction: (event: { type: string; params?: Record<string, unknown> }) => {
       // The app's own action (`CopyToClipboard`) runs here; everything else is one
@@ -188,13 +278,16 @@ export function OpenUiLangSurface({
 
       onStep?.({ type: event.type, params: event.params ?? {} })
     },
-    onError: (errors: { message: string }[]) => onErrors?.(errors),
+    onError: (reported: LangError[]) => {
+      setErrors(reported)
+      onErrors?.(reported)
+    },
     onStateUpdate,
     // A program's own string escapes are characters by the time the renderer reads
     // them: the reference app writes `"one\ntwo"` and means a line break. Done here,
     // after `looksLikeProgram` has seen the program as written, so an escaped
     // newline inside a string never breaks a line of the program itself.
-    response: unescapeLangStrings(programText(lang))
+    response: renderableProgram(lang)
   })
 
   // The answer itself is the interface: this div is layout only — no border, no

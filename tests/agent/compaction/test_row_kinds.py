@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from agent.compaction.row_kinds import RowKind, classify_row, is_real_user_message
-from agent.conversation_compression import _is_real_user_message
+from agent.compaction.conversation_compression import _is_real_user_message
 from session_rules.turns import COMPRESSED_SUMMARY_METADATA_KEY
 
 _NON_BLANK_TEXT = st.text(min_size=1, max_size=40).filter(lambda s: bool(s.strip()) and "<think" not in s.lower())
@@ -88,6 +89,11 @@ def test_thinking_only_assistant_rows_never_classify_as_visible(thought: str, ha
 @given(parts=st.lists(_NON_BLANK_TEXT, min_size=1, max_size=3))
 def test_assistant_string_list_content_is_visible(parts: list[str]):
     assert classify_row({"role": "assistant", "content": parts}) is RowKind.ASSISTANT_VISIBLE
+
+
+@pytest.mark.parametrize("content", ["<TOOLCALL>", ["<TOOLCALL>"]])
+def test_assistant_tool_call_markup_is_visible(content: Any):
+    assert classify_row({"role": "assistant", "content": content}) is RowKind.ASSISTANT_VISIBLE
 
 
 @given(quote=_NON_BLANK_TEXT)

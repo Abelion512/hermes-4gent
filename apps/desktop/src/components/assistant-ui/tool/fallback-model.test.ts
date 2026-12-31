@@ -53,16 +53,20 @@ describe('buildToolView image handling', () => {
 
   it('refuses UNC and remote-host file:// image paths in tool results', () => {
     expect(
-      buildToolView(part({ result: { screenshot_path: '\\\\attacker.example\\share\\shot.png' }, toolName: 'browser_exec' }), '')
-        .imageUrl
+      buildToolView(
+        part({ result: { screenshot_path: '\\\\attacker.example\\share\\shot.png' }, toolName: 'browser_exec' }),
+        ''
+      ).imageUrl
     ).toBe('')
     expect(
-      buildToolView(part({ result: { screenshot_path: 'file://attacker.example/share/shot.png' }, toolName: 'browser_exec' }), '')
-        .imageUrl
+      buildToolView(
+        part({ result: { screenshot_path: 'file://attacker.example/share/shot.png' }, toolName: 'browser_exec' }),
+        ''
+      ).imageUrl
     ).toBe('')
-    expect(
-      buildToolView(part({ result: { image_path: '/\\attacker.example\\share\\shot.png' } }), '').imageUrl
-    ).toBe('')
+    expect(buildToolView(part({ result: { image_path: '/\\attacker.example\\share\\shot.png' } }), '').imageUrl).toBe(
+      ''
+    )
   })
 })
 
@@ -129,7 +133,10 @@ describe('buildToolView error confidence', () => {
         },
         'notice'
       ],
-      [{ toolName: 'skill_manage', result: { success: false, error: "batch aborted, ROLLBACK FAILED for 'demo'" } }, 'error'],
+      [
+        { toolName: 'skill_manage', result: { success: false, error: "batch aborted, ROLLBACK FAILED for 'demo'" } },
+        'error'
+      ],
       [{ result: { success: false, result: { output: { error: { message: 'Connection refused' } } } } }, 'error']
     ]
 
@@ -565,6 +572,46 @@ describe('countDiffLineStats', () => {
   it('counts added and removed lines', () => {
     expect(countDiffLineStats(`--- a/x\n+++ b/x\n@@\n-old\n+new\n context\n+another`)).toEqual({ added: 2, removed: 1 })
   })
+
+  it('counts a changed `-- comment` line, which reads like a file header', () => {
+    const diff = `--- a/q.sql\n+++ b/q.sql\n@@ -1,2 +1,2 @@\n--- old note\n+-- new note\n SELECT 1;`
+
+    expect(countDiffLineStats(diff)).toEqual({ added: 1, removed: 1 })
+  })
+})
+
+describe('buildToolView result count badges', () => {
+  it('leaves execute_code output sizes out of the count badge', () => {
+    const view = buildToolView(
+      part({
+        args: { code: "print('a')\nprint('b')" },
+        result: {
+          stdout: 'a\nb\n',
+          stdout_bytes_captured: 4,
+          stdout_bytes_omitted: 0,
+          stdout_bytes_total: 4,
+          stdout_truncated: false
+        },
+        toolName: 'execute_code'
+      }),
+      ''
+    )
+
+    expect(view.countLabel).toBeUndefined()
+  })
+
+  it('keeps a real result count badge', () => {
+    const view = buildToolView(
+      part({
+        args: { query: 'hermes' },
+        result: { web: [{ title: 'Hermes docs', url: 'https://example.com/docs' }] },
+        toolName: 'web_search'
+      }),
+      ''
+    )
+
+    expect(view.countLabel).toBe('1 result')
+  })
 })
 
 describe('buildToolView memory status', () => {
@@ -597,6 +644,42 @@ describe('buildToolView memory status', () => {
 
     expect(view.status).toBe('warning')
     expect(view.subtitle).toContain('Memory is full')
+  })
+})
+
+// The image card owns every successful generation; a refused or malformed
+// result lands on the generic row, whose title must not claim a picture was
+// made (#175987).
+describe('buildToolView image_generate title', () => {
+  const image = (overrides: Partial<Parameters<typeof part>[0]> = {}) =>
+    buildToolView(part({ toolName: 'image_generate', ...overrides }), '')
+
+  it('reads a refused generation as failed, never as done', () => {
+    const failures = [
+      { result: { error: 'OpenAI image generation failed: Error code: 401 - Incorrect API key provided' } },
+      {
+        result: JSON.stringify({
+          error: 'OpenAI image generation failed: Error code: 401 - Incorrect API key provided'
+        })
+      },
+      { isError: true, result: 'OpenAI image generation failed' }
+    ]
+
+    for (const failure of failures) {
+      expect(image(failure)).toMatchObject({ status: 'error', title: 'Failed to generate image' })
+      expect(image(failure).title).not.toBe('Generated image')
+    }
+  })
+
+  it('keeps "Generated image" for a landed result', () => {
+    expect(image({ result: { image_path: '/tmp/cat.png' } })).toMatchObject({
+      status: 'success',
+      title: 'Generated image'
+    })
+  })
+
+  it('reads "Generating image" while the call is still out', () => {
+    expect(image({ result: undefined })).toMatchObject({ status: 'running', title: 'Generating image' })
   })
 })
 

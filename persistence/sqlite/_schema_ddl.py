@@ -1,5 +1,6 @@
 """The state.db DDL text, the SQL fragments it is built from, and the FTS layout checks that compare a database's stored tables with it."""
 
+import functools
 import logging
 import re
 import sqlite3
@@ -127,10 +128,11 @@ def _first_segments_not_marked_with_their_parent(cursor: sqlite3.Cursor) -> list
 # v35: data-only — re-bind a continued subagent's ``_delegate_from`` to the row's own parent (same place).
 SCHEMA_VERSION = 35
 
-# Nullable columns a read-only open may find missing (a store its gateway, still on the previous release, has
-# not reconciled). They only say when a running turn started, so a reader answers NULL instead of failing.
+# Columns a read-only open may find missing (a store its gateway, still on the previous release, has not
+# reconciled). ``turn_started_at`` only says when a running turn started, so a reader answers NULL instead of
+# failing; ``compression_count`` (#146153) is a counter every reader coerces from NULL to 0.
 READER_OPTIONAL_COLUMNS = {
-    "sessions": frozenset({"turn_started_at"}),
+    "sessions": frozenset({"turn_started_at", "compression_count"}),
     "session_admissions": frozenset({"started_at"}),
 }
 
@@ -255,6 +257,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     compression_ineffective_count INTEGER NOT NULL DEFAULT 0,
     compression_recovery_deadline REAL,
     compression_overload_streak INTEGER NOT NULL DEFAULT 0,
+    -- Committed compactions of this session (#146153): the compressor restores it on bind.
+    compression_count INTEGER NOT NULL DEFAULT 0,
     profile_name TEXT,
     transport_profile TEXT,
     rewind_count INTEGER NOT NULL DEFAULT 0,
@@ -472,6 +476,38 @@ CREATE TABLE IF NOT EXISTS gateway_heartbeats (
     host TEXT NOT NULL DEFAULT ''
 );
 
+-- `/ui` feedback for the Intelligent UI transcript surface (ADR-0003). One row per
+-- judgement a reader sends with `/ui ok` / `/ui bad <tag>`; the command is consumed in
+-- prompt.submit and never becomes a message. `message_id` is the message the command
+-- replied to, NULL when it judged the session's last answer (then `answer_index` says which).
+CREATE TABLE IF NOT EXISTS ui_feedback (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts REAL NOT NULL,
+    session_id TEXT NOT NULL,
+    message_id TEXT,
+    answer_index INTEGER,
+    verdict TEXT NOT NULL,
+    tag TEXT,
+    model TEXT,
+    note TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_ui_feedback_session_ts ON ui_feedback (session_id, ts DESC);
+
+-- Per-answer rendering metrics, written by the pipeline when an answer finishes (not by a
+-- command), one row per answer, upsert on (session_id, message_id).
+CREATE TABLE IF NOT EXISTS ui_answer_metrics (
+    session_id TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    model TEXT,
+    thinking_ms INTEGER,
+    first_card_ms INTEGER,
+    card_count INTEGER,
+    overflow_events INTEGER,
+    ts REAL NOT NULL,
+    PRIMARY KEY (session_id, message_id)
+);
+
 CREATE TABLE IF NOT EXISTS compression_locks (
     session_id TEXT PRIMARY KEY,
     holder TEXT NOT NULL,
@@ -591,8 +627,10 @@ def create_state_meta_value_indexes(cursor: sqlite3.Cursor) -> None:
     # Existing history is indexed on the post-readiness housekeeping tick, never at launch.
     from persistence.sqlite.conversation._store.uid_projection import create_uid_index_if_empty
     from persistence.sqlite.conversation._store.rare_rows import create_rare_rows
+    from persistence.sqlite.conversation._store.reply_hold_rows import create_reply_holds
     if create_uid_index_if_empty(cursor):
         create_rare_rows(cursor)
+        create_reply_holds(cursor)
 
 _LIST_REVISION_NOW = f"(SELECT CAST(value AS INTEGER) FROM state_meta WHERE key = '{SESSIONS_LIST_REVISION_KEY}')"
 
@@ -1245,3 +1283,35 @@ def _drop_orphan_fts_shadow_tables(cursor: sqlite3.Cursor, families: Sequence[st
         )
         repaired.append(family)
     return repaired
+
+
+def execute_schema_columns(schema_sql: str) -> dict[str, dict[str, str]]:
+    """Execute the DDL in an in-memory database and read PRAGMA table_info (no regex)."""
+    ref = sqlite3.connect(":memory:")
+    try:
+        ref.executescript(schema_sql)
+        table_columns: dict[str, dict[str, str]] = {}
+        for (tbl,) in ref.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+        ).fetchall():
+            cols: dict[str, str] = {}
+            info = ref.execute(f'PRAGMA table_info("{tbl}")').fetchall()
+            for _cid, col_name, col_type, notnull, default, pk in info:
+                # Reconstruct the type expression for ALTER TABLE ADD COLUMN
+                parts = [col_type] if col_type else []
+                if notnull and not pk:
+                    parts.append("NOT NULL")
+                if default is not None:
+                    parts.append(f"DEFAULT {default}")
+                cols[col_name] = " ".join(parts)
+            table_columns[tbl] = cols
+    finally:
+        ref.close()
+    return table_columns
+
+
+@functools.cache
+def declared_columns() -> dict[str, tuple[str, ...]]:
+    """SCHEMA_SQL's column names per table, one answer for every store this process opens. Never read from a
+    profile's ``schema_columns.json``: one wrong file would then judge every other profile's store."""
+    return {table: tuple(cols) for table, cols in execute_schema_columns(SCHEMA_SQL).items()}

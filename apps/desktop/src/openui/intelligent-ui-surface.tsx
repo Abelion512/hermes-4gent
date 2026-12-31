@@ -70,7 +70,7 @@ export function loadIntelligentUiSurface(): Promise<IntelligentUiRenderer> {
       ])
     // The demo's app-level additions (photo search, copy action), registered the way
     // their `src/lib/library.ts` registers them.
-    const extended = extendIntelligentUiLibrary(library as unknown as { extend: (input: unknown) => unknown })
+    const extended = extendIntelligentUiLibrary(library as unknown as Parameters<typeof extendIntelligentUiLibrary>[0])
     const onAction = (event: never) => {
       void runLibraryAction(event)
     }
@@ -151,7 +151,7 @@ export function loadGalleryParts() {
         import('./intelligent-ui-extensions.css'),
         import('./openui-touch-targets.css')
       ])
-    const extended = extendIntelligentUiLibrary(library as unknown as { extend: (input: unknown) => unknown })
+    const extended = extendIntelligentUiLibrary(library as unknown as Parameters<typeof extendIntelligentUiLibrary>[0])
     const theme = { intelligentFont: INTELLIGENT_UI_FONT }
 
     return {
@@ -257,7 +257,7 @@ export const GALLERY_GROUPS = {
   layout: ['recipe', 'bill', 'room', 'wardrobe'],
   text: ['monty', 'savings', 'gdp'],
   inputs: ['bicycle', 'bike-repair', 'garden'],
-  'media-data': ['clt', 'route', 'drones', 'dash-sales', 'dash-support'],
+  'media-data': ['clt', 'route', 'roadtrip', 'drones', 'dash-sales', 'dash-support'],
   play: ['origami', 'game']
 } as const
 

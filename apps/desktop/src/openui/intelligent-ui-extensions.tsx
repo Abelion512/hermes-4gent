@@ -14,11 +14,23 @@
  * (`/api/wiki`, `/api/image-search`). This app has no server, so the same lookups
  * run from the renderer against Wikipedia and Wikimedia directly, which allow
  * cross-origin reads. The cache is therefore per session instead of per server.
+ *
+ * Products are the exception, and the reason is measured rather than stylistic.
+ * An encyclopedia has one article per product family: asked for `iPhone 16 Plus`
+ * the Wikipedia REST API answers with the iPhone 16 article, and `iPhone 16 Pro Max`
+ * with the iPhone 16 Pro one, so the photo cannot show which variant it belongs to
+ * (checked 2026-12-30). A product therefore never searches. It shows the picture the
+ * source page itself served, which the model read in that turn and passed as `image`,
+ * next to the site, the name and a button to that page. With no picture from that page
+ * the card keeps a tile of the same size and says so. No encyclopedia photo, no
+ * remembered URL, no invented picture.
  */
-import { type ActionEvent, defineAction, defineComponent, tagSchemaId } from '@openuidev/react-lang'
+import { type ActionEvent, defineAction, defineComponent, type Library, tagSchemaId } from '@openuidev/react-lang'
 import { ImageIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { z } from 'zod/v4'
+
+import { handleExternalAnchorAuxClick, handleExternalAnchorClick } from '@/lib/external-open'
 
 import { MapMarker, MapView } from './intelligent-ui-map'
 
@@ -209,6 +221,15 @@ type PhotoProps = {
   fit?: string | null
 }
 
+/** The site a link points at, without the leading www, or null. */
+function siteOf(value: string): string | null {
+  try {
+    return new URL(value).host.replace(/^www\./, '') || null
+  } catch {
+    return null
+  }
+}
+
 /** The best search result for query, moving on to the next when one fails to load. */
 function Photo(props: PhotoProps) {
   const alt = typeof props.query === 'string' ? props.query.trim() : ''
@@ -258,6 +279,72 @@ function Photo(props: PhotoProps) {
   )
 }
 
+type ProductSourceProps = {
+  title: string
+  source: string | null
+  image: string | null
+  radius?: unknown
+}
+
+/**
+ * A product card: the picture the source page itself serves, the product name, the site
+ * it came from, and a button that opens that page.
+ *
+ * The picture is the merchant's own, taken from the page the answer actually read, so it
+ * shows the variant that page sells. When that page served none, the card keeps a tile of
+ * the same size and says the photo is not available in one line. What it replaces is a
+ * dashed empty box, which reads as a broken image rather than as a source.
+ *
+ * Nothing is guessed. An encyclopedia has one article per product family, so its photo
+ * cannot show which variant this is, and a remembered URL can point at a page that has
+ * since changed. No picture here means the page served none.
+ */
+function ProductSource({ title, source, image, radius: radiusProp }: ProductSourceProps) {
+  const name = title || 'Product'
+  const site = source ? siteOf(source) : null
+  const [failedImage, setFailedImage] = useState<string | null>(null)
+  // A failed load sticks to the URL that failed, not to the card: when a later turn hands the
+  // same card a new picture, that picture gets its own chance to load.
+  const picture = image && failedImage !== image ? image : null
+  const note = source
+    ? `${site ? `From ${site}` : 'From the source'}${picture ? '' : ' · photo not available'}`
+    : 'No source yet'
+
+  return (
+    <div className="iui-product" style={{ borderRadius: radius(radiusProp) }}>
+      <span className="iui-product-shot">
+        {picture ? (
+          <img
+            alt={name}
+            loading="lazy"
+            onError={() => setFailedImage(picture)}
+            referrerPolicy="no-referrer"
+            src={picture}
+          />
+        ) : (
+          <ImageIcon aria-hidden className="iui-product-shot-glyph" strokeWidth={1.5} />
+        )}
+      </span>
+      <span className="iui-product-text">
+        <span className="iui-product-title">{name}</span>
+        <span className="iui-product-note">{note}</span>
+      </span>
+      {source ? (
+        <a
+          className="iui-product-open"
+          href={source}
+          onAuxClick={event => handleExternalAnchorAuxClick(event, source)}
+          onClick={event => handleExternalAnchorClick(event, source)}
+          rel="noreferrer"
+          target="_blank"
+        >
+          Open source
+        </a>
+      ) : null}
+    </div>
+  )
+}
+
 const fit = z.enum(['cover', 'contain']).optional()
 
 export const SearchImage = defineComponent({
@@ -266,11 +353,24 @@ export const SearchImage = defineComponent({
     query: z.string(),
     aspectRatio: z.number().optional(),
     radius: radiusSchema.optional(),
-    fit
+    fit,
+    image: z.string().optional(),
+    kind: z.enum(['photo', 'product']).optional(),
+    source: z.string().optional()
   }),
   description:
-    'A real photo the app finds for query; it needs no URL and no tool. Name the exact thing in 2 to 4 words: "Belém Tower Lisbon", "iPhone 17", "pastel de nata". Use one for every place, dish, product or thing with a look.',
-  component: ({ props }) => <Photo {...props} />
+    'A real photo the app finds for query; it needs no URL and no tool. Name the exact thing in 2 to 4 words: "Belém Tower Lisbon", "pastel de nata", "Mount Rainier". Use one for every place, dish or thing with a look. Never for a product: pass kind: "product", source set to the page you read, and image set to the product picture that page itself served. Only use an image URL you actually read from that page in this turn. Never one from memory, a search result, or an encyclopedia: it may show a different variant. When the page served no picture, leave image out and the card keeps a neutral tile that says the photo is not available.',
+  component: ({ props }) =>
+    props.kind === 'product' ? (
+      <ProductSource
+        image={webUrl(props.image)}
+        radius={props.radius}
+        source={webUrl(props.source)}
+        title={props.query}
+      />
+    ) : (
+      <Photo {...props} />
+    )
 })
 
 /* ── the copy action, from src/lib/actions.ts ──────────────────────────────── */
@@ -318,9 +418,10 @@ export function runLibraryAction(event: ActionEvent): Promise<boolean> | null {
 }
 
 /** The package's own library plus these two, the way the demo's `src/lib/library.ts` does it. */
-export function extendIntelligentUiLibrary<L extends { extend: (input: unknown) => unknown }>(library: L): L {
-  return library.extend({
+export function extendIntelligentUiLibrary(library: Library): Library {
+  // `extend` is optional on the package's `Library` type; the published library always has it.
+  return library.extend?.({
     components: { add: [SearchImage, MapView, MapMarker] },
     actions: { add: [CopyToClipboard] }
-  }) as L
+  }) ?? library
 }
