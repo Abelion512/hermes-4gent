@@ -23,8 +23,8 @@ import { host } from '@hermes/plugin-sdk'
 import { type ComponentType, createElement, type ReactNode, useEffect, useState } from 'react'
 
 import { loadGalleryParts } from './intelligent-ui-surface'
-import { messageOf } from './message-of'
 import { unescapeLangStrings } from './lang-escapes'
+import { messageOf } from './message-of'
 
 type Parts = Awaited<ReturnType<typeof loadGalleryParts>>
 
