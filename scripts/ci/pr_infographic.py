@@ -240,7 +240,7 @@ def main(argv: list[str]) -> int:
         return 0
     if not args.facts or not args.out:
         parser.error("--facts and --out are both required (or use --schema)")
-    facts = json.loads(args.facts.read_text(encoding="utf-8"))
+    facts = json.loads(args.facts.read_text(encoding="utf-8-sig"))
     image = render(facts)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     image.save(args.out, format="PNG")
