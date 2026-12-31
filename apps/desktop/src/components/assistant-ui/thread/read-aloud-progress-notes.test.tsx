@@ -98,6 +98,19 @@ function renderChat(messages: ChatMessage[]) {
 
   const button = async (name: RegExp) => within(await actionsBar()).getByRole('button', { name })
 
+  const readAloudRow = async () => {
+    fireEvent.keyDown(within(await actionsBar()).getByLabelText(/more actions/i), { key: 'Enter' })
+
+    return await waitFor(() => {
+      const item = screen
+        .queryAllByRole('menuitem')
+        .find(candidate => /read aloud/i.test(candidate.textContent ?? ''))
+      expect(item).toBeDefined()
+
+      return item!
+    })
+  }
+
   return {
     copy: async () => {
       fireEvent.click(await button(/^copy$/i))
@@ -107,20 +120,11 @@ function renderChat(messages: ChatMessage[]) {
     },
     line: () => view.container.querySelector<HTMLElement>('[data-slot="aui_turn-work-summary"] button[aria-expanded]'),
     show: (next: ChatMessage[], running: boolean) => view.rerender(<Chat messages={draw(next)} running={running} />),
+    row: readAloudRow,
     speak: async (shiftKey = false) => {
       vi.mocked(playSpeechText).mockClear()
-      // Read aloud is a row in the turn's actions menu now, and the row reads the shift from the
-      // key that chose it (Radix dispatches its own select event), so the press is a key on the row.
-      fireEvent.keyDown(within(await actionsBar()).getByLabelText(/more actions/i), { key: 'Enter' })
-      const row = await waitFor(() => {
-        const item = screen
-          .queryAllByRole('menuitem')
-          .find(candidate => /read aloud/i.test(candidate.textContent ?? ''))
-        expect(item).toBeDefined()
-
-        return item!
-      })
-      fireEvent.keyDown(row, { key: 'Enter', shiftKey })
+      // The row reads the shift from the key that chose it: Radix dispatches its own select event.
+      fireEvent.keyDown(await readAloudRow(), { key: 'Enter', shiftKey })
       await waitFor(() => expect(playSpeechText).toHaveBeenCalledOnce())
 
       return bare(vi.mocked(playSpeechText).mock.calls[0]![0])
@@ -188,4 +192,16 @@ it('a follow-up turn that comes and goes leaves the answer the only thing read',
   await waitFor(() => expect(chat.line()).not.toBeNull())
 
   expect(await chat.speak()).toBe(bare(ANSWER))
+})
+
+it('takes the Shift from the pointer that chose the read-aloud row', async () => {
+  // The desktop path is Shift+click, not Shift+Enter: the row records the shift on pointerdown and
+  // Radix selects it on click. Both halves have to agree, or the click reads the wrong scope.
+  const chat = renderChat(stored())
+  const row = await chat.row()
+  fireEvent.pointerDown(row, { shiftKey: true })
+  fireEvent.click(row)
+
+  await waitFor(() => expect(vi.mocked(playSpeechText)).toHaveBeenCalledOnce())
+  expect(bare(vi.mocked(playSpeechText).mock.calls[0]![0])).toBe(bare(NOTE, ANSWER))
 })
