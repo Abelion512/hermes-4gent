@@ -152,13 +152,19 @@ export function badgeRowAsTextLine(program: string): string {
         return line
       }
 
-      const labels = [...items.matchAll(/Badge\(\s*"((?:[^"\\]|\\.)*)"/g)].map(match => match[1])
+      // Every label has to be a literal. A dynamic one (`Badge(@Count($n) + " komponen")`) cannot be
+      // folded into a text line without evaluating it, and dropping just that badge would delete a
+      // label the model asked for: the row stays as it is and the library draws it.
+      const labels = [...items.matchAll(/Badge\(\s*([^,)]*)/g)].map(match =>
+        /^"((?:[^"\\]|\\.)*)"$/.exec(match[1].trim())
+      )
+      const literals = labels.flatMap(label => (label ? [label[1]] : []))
 
-      if (labels.length < 2) {
+      if (labels.length < 2 || literals.length !== labels.length) {
         return line
       }
 
-      return `${row[1]}Text("${labels.join(' \u00b7 ')}", "sm", "muted")`
+      return `${row[1]}Text("${literals.join(' \u00b7 ')}", "sm", "muted")`
     })
     .join('\n')
 }

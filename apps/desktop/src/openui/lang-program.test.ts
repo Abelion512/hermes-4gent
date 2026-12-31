@@ -24,6 +24,18 @@ describe('a row of badges draws as one line of dim text', () => {
     expect(badgeRowAsTextLine(program)).toBe(program)
   })
 
+  it('leaves a row with a dynamic label alone instead of dropping that label', () => {
+    // A literal-only regex used to collect just the quoted labels and rewrite the row, which
+    // silently deleted the badge the model asked for. The row now stays as it is.
+    const state =
+      'badges = Row([Badge("1 komponen", null, "bot"), Badge("1 paradigma", "purple"), Badge($label, "info", "users")])'
+    const concat =
+      'badges = Row([Badge("1 komponen", null, "bot"), Badge("1 paradigma", "purple"), Badge($n + " agen", "info", "users")])'
+
+    expect(badgeRowAsTextLine(state)).toBe(state)
+    expect(badgeRowAsTextLine(concat)).toBe(concat)
+  })
+
   it('is what the renderer hands the library', () => {
     const program = 'root = Col([badges])\nbadges = Row([Badge("a", null, "bot"), Badge("b", null, "sparkles")])'
 
