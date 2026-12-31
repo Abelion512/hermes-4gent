@@ -21,7 +21,6 @@ import argparse
 import json
 import os
 import sys
-import textwrap
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -109,18 +108,40 @@ def _load_font(size: int, bold: bool) -> ImageFont.FreeTypeFont:
 
 
 def _text_lines(text: str, font: ImageFont.FreeTypeFont) -> list[str]:
-    return textwrap.wrap(" ".join(text.split()), width=WRAP, break_long_words=False) or [""]
+    return _wrap_pixels(" ".join(text.split()), font, COLUMN) or [""]
+
+
+def _wrap_pixels(text: str, font: ImageFont.FreeTypeFont, width: int) -> list[str]:
+    """Wrap on words while the measured line still fits; a word wider than the column is refused.
+
+    Counting characters is not enough: 38 characters of capitals are wider than 38 of lowercase, and
+    a line that fits by count can still run off the right edge (caught in review on #80).
+    """
+    lines: list[str] = []
+    line = ""
+    for word in text.split():
+        if font.getlength(word) > width:
+            raise SystemExit(f"pr_infographic: a word is wider than the image: {word!r}")
+        candidate = f"{line} {word}".strip()
+        if font.getlength(candidate) <= width:
+            line = candidate
+            continue
+        lines.append(line)
+        line = word
+    if line:
+        lines.append(line)
+    return lines
 
 
 def _fit_verdict(verdict: str) -> ImageFont.FreeTypeFont:
-    """The largest size at which the verdict stays on one line."""
+    """The largest size at which the verdict fits on one line, or a refusal when none does."""
     size = VERDICT_SIZE
-    while size > 60:
+    while size >= 44:
         font = _font(size, bold=True)
         if font.getlength(verdict) <= COLUMN:
             return font
         size -= 4
-    return _font(size, bold=True)
+    raise SystemExit("pr_infographic: 'verdict' is too wide to stay on one line; shorten it")
 
 
 def _require_list(facts: dict, key: str, fewest: int, most: int, label: str) -> list[str]:
