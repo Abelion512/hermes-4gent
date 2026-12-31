@@ -1,95 +1,99 @@
-# The three sections every PR body carries
+# Standar body PR
 
-The owner reads a pull request as a picture, not as prose. A body that only holds sentences is a
-pull request he cannot review, so every body carries three sections, in this order, all of them in
-the body and never in a comment. The PR template (`.github/PULL_REQUEST_TEMPLATE.md`) repeats the
-short form of this page where the author actually works.
+Body PR di repo ini adalah salinan struktur body PR rujukan: `NousResearch/hermes-agent#180716`
+(tknium1). Bukan tafsiran, bukan versi yang lebih rapi. Urutan bagian, panjang tiap bagian, dan
+tempat gambarnya sama; yang berbeda hanya bahasanya (Indonesia) dan isi faktanya (PR kita).
 
-| Section | When it is required | What it holds |
-|---|---|---|
-| `## Infografis
+Ringkasan aturannya untuk agent ada di `.github/AGENTS.md`. Angka gambar ada di
+`pr-infographic-reference.md`.
 
-Every PR body carries the generator's output: the summary the owner reads instead of the diff. The
-order is fixed — verdict badge, one bold impact line, one line saying what has to happen before
-merge, three short summary points, then the visual, then the commit reviewed.
+## Urutan bagian
 
-The badge carries a confidence score, derived from the findings and never invented: 5 with no
-findings, 4 with only P3s, 3 with a P2, 2 with one P1, 1 with more than one P1.
+| # | Bagian | Isi | Panjang di rujukan |
+|---|---|---|---|
+| 1 | `**Singkatnya:**` | satu paragraf bahasa biasa: apa yang berubah bagi orang yang memakainya | 3-5 baris |
+| 2 | `## Yang berubah` | daftar kalimat penuh, path berkas disebut di dalam kalimat | 3-6 poin, tiap poin 2-4 baris |
+| 3 | `## Sebelum dan sesudah` | tabel keadaan sebelum/sesudah, lalu satu paragraf cara memverifikasinya | tabel 5-15 baris + 1 paragraf |
+| 4 | `## Kredit dan kerja terkait` | penulis bagian sebelumnya, PR bertumpuk, PR yang harus mendarat lebih dulu | 1-2 paragraf |
+| 5 | `## Yang tidak tercakup` | batas jujur: yang tidak ditangani, yang belum diuji, yang sengaja ditinggal | 5-10 poin |
+| 6 | `## Tes` | perintah, jumlah lulus/gagal, head commit, nama check CI | 1-3 baris |
+| 7 | `## Infografis` | gambar hasil generator, satu baris gambar | 1 gambar |
 
-The diagram depends on the change:
+Tidak ada bagian `Files`, tidak ada `How to Test`, tidak ada `Checklist`. Di rujukan, path berkas
+menyatu di bagian **Yang berubah** dan langkah pengujian menyatu di bagian **Tes**.
 
-- **A change with a screen** (map, dialog, theme, panel, animation) gets large SEBELUM / SESUDAH
-  panels holding real crops of the app. This is the main content, not a supplement. A before panel
-  with no real crop says inside it that it is drawn, and never passes for a screenshot.
-- **A logic change with no screen** (script, CI, data, docs, configuration) gets a FLOWCHART
-  instead: boxes and arrows, top to bottom, from the flow this PR actually changes. When the diff
-  does not show the flow, the top node says so ("alur tidak terbaca dari diff"): a made-up pipeline
-  is worse than an honest gap.
-- **A trivial change** (typo, one-line config) carries no diagram at all and says so explicitly
-  (`"diagram": "none"`); the badge, the impact line and the summary are the whole image.
+## Cara menulis tiap bagian
+
+**Singkatnya.** Satu paragraf, dimulai dari yang dialami orang, bukan dari nama berkas. Kalimat
+pertama menyebut keadaan lama dan keadaan baru dalam satu tarikan. Istilah teknis boleh, tapi bukan
+kalimat pertama.
+
+**Yang berubah.** Kalimat penuh, bukan potongan kata. Satu poin untuk satu perubahan, bukan satu poin
+untuk satu berkas: satu perubahan yang menyentuh tiga berkas tetap satu poin, dan ketiga path-nya
+disebut di dalam kalimat itu.
+
+**Sebelum dan sesudah.** Tabel dengan tiga kolom: hal yang dibandingkan, keadaan di `main`, keadaan di
+PR ini. Isinya keadaan, bukan ringkasan. Di bawah tabel, satu paragraf yang menyebut bagaimana tabel
+itu dihasilkan (perintah apa, di lingkungan apa, siapa yang menjawab prompt). Untuk PR yang punya
+permukaan, tabel potongan layar nyata menyusul sesudah paragraf itu: kolom kiri `main`, kolom kanan
+PR ini, potongan asli tanpa digambar ulang.
+
+**Kredit dan kerja terkait.** Kalau ada bagian yang ditulis orang lain lebih dulu, sebut namanya dan
+PR asalnya. Kalau PR ini bertumpuk di atas PR lain, atau akan bentrok dengan PR lain, sebut nomornya
+dan apa yang harus terjadi lebih dulu. Kalau tidak ada, tulis "tidak ada".
+
+**Yang tidak tercakup.** Daftar batas. Yang paling berguna justru yang membuat pembaca berhenti
+menebak: kasus yang sengaja tidak ditangani, jalur yang belum diuji, hal yang harus dikerjakan PR
+lain. Jangan diisi pujian atau rencana.
+
+**Tes.** Perintah yang benar-benar dijalankan, jumlah lulus dan gagal, dan head commit-nya. Check CI
+disebut namanya. Yang tidak dijalankan ditulis sebagai tidak dijalankan, bukan dihilangkan.
+
+**Infografis.** Satu gambar, hasil `scripts/ci/pr_infographic.py`, diunggah ke body sebagai lampiran
+GitHub. Bentuknya di `pr-infographic-reference.md`.
+
+## Aturan gambar
+
+Gambar memuat lima hal, tidak lebih: baris repo dan nomor PR, badge verdict dengan skor 0-5, satu
+baris apa yang berubah, panel sebelum/sesudah dari potongan nyata (kalau ada potongan), satu baris
+dampak, satu baris bukti, dan kaki commit.
+
+Yang tidak boleh ada di gambar:
+
+- judul raksasa di atas segalanya;
+- label bagian huruf besar semua (`APA YANG BERUBAH`, `KENA KE SIAPA`, `RISIKO`, `BUKTI`);
+- meter risiko tiga kotak;
+- daftar poin kalimat. Poin penjelasan adalah isi body bagian **Yang berubah**;
+- diagram alur kerja generik (`PR dibuka -> fakta ditulis -> PNG dibuat`). Itu bukan isi PR.
+
+Verdict hanya `MERGE` atau `JANGAN MERGE`, plus skor 0-5. `BUTUH`, `BUTUH SIAP REVIEW`, dan nilai
+ketiga lainnya ditolak generator.
 
 ```
-python scripts/ci/pr_infographic.py --schema > fakta.json
-python scripts/ci/pr_infographic.py --facts fakta.json --out pr-<number>.png
+python scripts/ci/pr_infographic.py --schema                      # bentuk berkas fakta
+python scripts/ci/pr_infographic.py --facts pr-84.json --out pr-84.png
 ```
 
-The verdict is `MERGE` or `JANGAN MERGE`, nothing else: what is still missing is the `before_merge`
-line, not a longer verdict. Every string is a short label — six words for a label, four for a flow
-node — and the generator refuses a sentence, a PR with neither panels nor a flow, a flow edge that
-joins an unknown node, a finding chip outside P1/P2/P3, and more than three summary points.
+Skor mengikuti arti yang sama dengan rujukan: 5 untuk siap merge dengan check hijau dan tanpa temuan,
+4 untuk temuan kecil yang tidak menghalangi, 3 untuk masalah implementasi, 2 untuk bug berarti, 0-1
+untuk masalah kritis. Skor adalah fakta yang ditulis di berkas fakta, bukan angka yang dihitung
+gambar.
 
-Rules for how it looks:
+Panel sebelum/sesudah berisi keadaan nyata, dan bentuknya tergantung PR-nya:
 
-- Excalidraw hand: the bundled Virgil face (`scripts/ci/assets/`, SIL OFL) and sketch-drawn frames
-  and arrows. Never a system font, so every machine renders the same image.
-- Black and white. One accent colour, spent on the verdict badge.
-- No gradients, shadows, stacked borders, decorative icons or emoji.
-- Bahasa Indonesia in business words: say what a person sees, not the name of the variable.
-- Short lines that read on a phone screen; numbers only from the PR itself.
+- **PR yang punya permukaan** memakai tangkapan layar aplikasi yang benar-benar berjalan, atau
+  potongan body PR sebelum dan sesudah.
+- **PR yang tidak punya layar** (skrip, CI, data, dokumen) memakai nilai yang benar-benar berubah,
+  ditulis besar di dalam panel: `NousResearch/hermes-agent` di kiri, `origin checkout` di kanan.
+  Ini keputusan pemilik: gambar tanpa panel jatuh kembali jadi teks, dan teks itulah yang gambar ini
+  gantikan.
+- **Tidak pernah** gambar ulang, mock, kotak kosong bertanda silang, atau tangkapan layar yang
+  direkayasa.
 
-The image lives in the PR body, uploaded there (GitHub's own attachment URL). It is never committed:
-`scripts/ci/check_infographic_images.py` fails the build on a tracked infographic image.
+Satu panel membawa satu isi: `image` untuk potongan, `value` untuk nilai, tidak keduanya. Dua panel
+dalam satu gambar harus sejenis. Nilai dibatasi lima kata dan 64 karakter untuk kedua panel, supaya
+masih terbaca sekali lihat.
 
-## Screenshot` | a PR that changes something a person can see | a full-page shot of the running app with this PR's change open |
-| `## Bukti` | every PR | every test and check that ran on this PR's head commit, with its result |
-
-## Infografis
-
-One image, not a screenshot of the app and not a hand-drawn picture. It has to answer, without any
-other text beside it: what changed, who or what it reaches, what the risk is, and the verdict.
-
-```
-python scripts/ci/pr_infographic.py --schema                      # the fact file's shape
-python scripts/ci/pr_infographic.py --facts pr-79.json --out pr-79.png
-```
-
-The fact file carries the PR's own facts: `verdict` (`MERGE`, `JANGAN MERGE` or `BUTUH ...`),
-`changed`, `affects`, `risk`, `evidence`, plus the PR number and head commit. The generator refuses
-a missing verdict, a verdict outside those three shapes, a missing section, and a line too long to
-read on a phone, because an image built from those is plausible and wrong.
-
-Rules for what the image says and how it looks:
-
-- Black and white. One accent colour, spent on the verdict alone.
-- Verdict first, one line, the largest type in the image.
-- No gradients, shadows, stacked borders, decorative icons or emoji.
-- Bahasa Indonesia in business words: say what a person sees, not the name of the variable.
-- Short lines that read on a phone screen; numbers only from the PR itself.
-
-The image lives in the PR body, uploaded there (GitHub's own attachment URL). It is never committed:
-`scripts/ci/check_infographic_images.py` fails the build on a tracked infographic image.
-
-## Tangkapan layar
-
-Required only when the PR changes a surface a person can see: a full-page shot of the application
-really running, with this PR's change open, not a mock and not a component page.
-
-A PR with no visible surface (script, CI, data, configuration) replaces the screenshot with the log
-or the test output that shows the change working, plus one line saying why there is no screenshot.
-Never force a screenshot onto a PR that has no screen.
-
-## Bukti
-
-Every test and check that ran, on the head commit of this PR: its name and whether it passed. A
-failure is written as a failure, with the log excerpt that shows it. Leaving a failure out of the
-body is the one thing that makes the other two sections worthless.
+Gambar tidak pernah di-commit: `scripts/ci/check_infographic_images.py` menggagalkan build kalau ada
+gambar infografis yang terlacak git. Satu-satunya gambar di repo adalah gambar rujukan di
+`docs/engineering/assets/`, yang bukan keluaran PR mana pun.

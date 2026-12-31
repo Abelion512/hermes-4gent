@@ -1,86 +1,52 @@
-<!-- Setiap body PR memuat tiga bagian, di body dan bukan di komentar: pembaca memutuskan dari
-     gambar, bukan dari prosa. Aturan dan generatornya: docs/engineering/pr-body-standard.md -->
+<!-- Urutan bagian di bawah ini disalin dari body PR rujukan (teknium1, NousResearch/hermes-agent
+     #180716): Singkatnya, Yang berubah, Sebelum dan sesudah, Kredit dan kerja terkait, Yang tidak
+     tercakup, Tes, Infografis. Jangan menambah, membuang, atau menukar urutannya.
+     Aturan panjangnya: docs/engineering/pr-body-standard.md
+     Bentuk gambarnya: docs/engineering/pr-infographic-reference.md -->
 
-## Ringkasan
-
-<!-- Masalah apa yang diselesaikan, dan kenapa pendekatan ini yang benar. Satu-dua baris. -->
-
+**Singkatnya:** <!-- Satu paragraf, bahasa biasa: apa yang berubah bagi orang yang memakai ini,
+sebelum dan sesudahnya. Sebut istilah teknisnya kalau memang perlu, tapi jangan mulai dari situ. -->
 
 
-## Apa yang berubah
 
-<!-- Daftar perubahannya, termasuk path berkas yang kena. Ini bagian yang dibaca bersama infografis. -->
+## Yang berubah
 
-- 
+<!-- Kalimat penuh, bukan potongan. Sebut path berkasnya di dalam kalimat itu. Satu poin untuk satu
+     perubahan, bukan satu poin untuk satu berkas. -->
+
+-
+
+## Sebelum dan sesudah
+
+<!-- Tabel keadaan, bukan ringkasan: satu baris untuk satu hal yang berubah. Untuk PR yang punya
+     permukaan, tambahkan tabel potongan layar nyata sesudah tabel ini.
+     PR tanpa permukaan: tulis apa yang dibandingkan dan dengan cara apa. -->
+
+| Hal | Sebelum | Sesudah |
+|---|---|---|
+|  |  |  |
+
+## Kredit dan kerja terkait
+
+<!-- Siapa yang menulis bagian ini lebih dulu, PR lain yang bertumpuk, PR yang harus mendarat lebih
+     dulu atau belakangan. Tulis "tidak ada" kalau memang tidak ada. -->
+
+## Yang tidak tercakup
+
+<!-- Batas jujur: apa yang tidak ditangani PR ini, apa yang belum diuji, apa yang sengaja
+     ditinggal. Daftar ini yang membuat pembaca tidak perlu menebak. -->
+
+-
+
+## Tes
+
+<!-- Perintah yang benar-benar dijalankan, jumlah lulus/gagal, dan head commit-nya. Check CI yang
+     berjalan di commit ini disebut namanya. Yang tidak dijalankan ditulis sebagai tidak dijalankan. -->
 
 ## Infografis
 
-<!-- Wajib di setiap PR. Hasil generator: badge verdict dengan skor 0-5, baris dampak, temuan berchip
-     P1/P2/P3 kalau ada, tiga poin ringkas, dan diagram yang cocok dengan perubahannya (panel
-     sebelum/sesudah untuk yang punya layar, alur untuk perubahan logika, "diagram": "none" untuk
-     perubahan sepele).
+<!-- Hasil generator, diunggah ke body (URL lampiran GitHub), tidak pernah di-commit.
+     python scripts/ci/pr_infographic.py --schema
+     python scripts/ci/pr_infographic.py --facts fakta.json --out pr-<nomor>.png -->
 
-     python scripts/ci/pr_infographic.py --schema > facts.json
-     python scripts/ci/pr_infographic.py --facts facts.json --out pr-<number>.png
-
-     Isi `flow` dari alur yang benar-benar berubah di PR ini; kalau diff tidak menunjukkan alurnya,
-     node teratas ditulis apa adanya, jangan dikarang. Unggah PNG-nya ke bagian ini. -->
-
-## Tangkapan layar
-
-<!-- Hanya untuk PR yang mengubah sesuatu yang bisa dilihat: tangkapan layar penuh aplikasi yang
-     benar-benar jalan dengan perubahan PR ini terbuka. PR tanpa permukaan (skrip, CI, data,
-     konfigurasi) menggantinya dengan log tes dan satu baris alasan kenapa tidak ada tangkapan layar. -->
-
-## Bukti
-
-<!-- Wajib di setiap PR. Setiap tes dan check yang jalan di head commit PR ini: namanya, lulus atau
-     gagal. Yang gagal ditulis gagal, dengan potongan log yang menunjukkan. -->
-
-## Alasan merge
-
-<!-- Kenapa PR ini harus di-merge, dalam satu-dua baris konkret. Bukan ringkasan perubahan: akibatnya
-     kalau tidak di-merge, atau apa yang jadi lebih baik sesudahnya. -->
-
-## Cara menguji
-
-<!-- Langkah untuk memastikan perubahan ini bekerja. Untuk bug: langkah reproduksi + bukti perbaikannya. -->
-
-1. 
-2. 
-3. 
-
-## Daftar periksa
-
-<!-- Lengkapi sebelum meminta review. -->
-
-### Kode
-
-- [ ] Saya sudah membaca [Panduan Kontribusi](https://github.com/NousResearch/hermes-agent/blob/main/CONTRIBUTING.md)
-- [ ] Pesan commit saya mengikuti [Conventional Commits](https://www.conventionalcommits.org/) (`fix(scope):`, `feat(scope):`, dan seterusnya)
-- [ ] Saya mencari [PR yang sudah ada](https://github.com/NousResearch/hermes-agent/pulls) untuk memastikan ini bukan duplikat
-- [ ] PR ini **hanya** memuat perubahan untuk perbaikan/fitur ini (tanpa commit yang tidak terkait)
-- [ ] Saya menjalankan `just test` pada tes untuk kode yang saya ubah, dan lulus
-- [ ] `just check` lulus (lint dan pemeriksaan kode yang memblokir di CI)
-- [ ] Saya menambahkan tes untuk perubahan saya (wajib untuk perbaikan bug, sangat dianjurkan untuk fitur)
-- [ ] Saya menguji di platform saya: <!-- misalnya Ubuntu 24.04, macOS 15.2, Windows 11 -->
-
-### Dokumentasi dan kerapian
-
-<!-- Centang yang berlaku. Boleh centang "N/A" kalau kategorinya tidak berlaku. -->
-
-- [ ] Saya memperbarui dokumentasi terkait (README, `docs/`, docstring) — atau N/A
-- [ ] Saya memperbarui `cli-config.yaml.example` kalau saya menambah atau mengubah kunci konfigurasi — atau N/A
-- [ ] Saya memperbarui `CONTRIBUTING.md` atau `AGENTS.md` kalau saya mengubah arsitektur atau alur kerja — atau N/A
-- [ ] Saya mempertimbangkan dampak lintas platform (Windows, macOS) sesuai [panduan kompatibilitas](https://github.com/NousResearch/hermes-agent/blob/main/CONTRIBUTING.md#cross-platform-compatibility) — atau N/A
-- [ ] Saya memperbarui deskripsi atau skema tool kalau saya mengubah perilaku tool — atau N/A
-
-## Untuk Skill baru
-
-<!-- Isi hanya kalau kamu menambah skill. Hapus bagian ini kalau tidak. -->
-
-- [ ] Skill ini **berguna secara luas** untuk sebagian besar pengguna (kalau dibundel) — lihat [Panduan Kontribusi](https://github.com/NousResearch/hermes-agent/blob/main/CONTRIBUTING.md#should-the-skill-be-bundled)
-- [ ] `SKILL.md` mengikuti [format standar](https://github.com/NousResearch/hermes-agent/blob/main/CONTRIBUTING.md#skillmd-format) (frontmatter, kondisi pemicu, langkah, jebakan)
-- [ ] Tidak ada dependensi eksternal yang belum tersedia (utamakan stdlib, curl, tool Hermes yang sudah ada)
-- [ ] Saya menguji skill ini end-to-end: `hermes --toolsets skills -q "Use the X skill to do Y"`
-
+![Infografis PR #<nomor>](<url-lampiran-github>)

@@ -1,11 +1,12 @@
 # Hermes Agent - Development Guide
 
-Read each area's auto-loaded `AGENTS.md` before editing. `scripts/check`: 12k chars here,
+Read each area's `AGENTS.md` before editing. `scripts/check`: 12k here,
 30k per chain. Long form: `apps/docs/content/en/developer-guide/`.
 
 **Never give up on the right solution.**
 
 How it's done: `docs/skills/`. Fork sync: `docs/skills/fork-sync/`.
+Body PR: `.github/AGENTS.md`.
 
 ## Design and review rules
 
@@ -157,7 +158,7 @@ per variant and a name → variant table (`terminal_backends/`, its table still 
 | `plugins/platforms/` new adapter | `gateway/platforms/ADDING_A_PLATFORM.md` | step-by-step guide |
 | `tools/`, `agent/subagents/`, `browser/`, `speech/`, `terminal_backends/` | `tools/AGENTS.md` | tools, toolsets, backends, delegation |
 | `plugins/`, `hermes_cli/plugins*.py` | `plugins/AGENTS.md` | plugin kinds, compat contract, in-tree policy |
-| `plugin-catalog/` | `plugin-catalog/README.md` | admission rules (mirrored in the developer guide; keep identical) |
+| `plugin-catalog/` | `plugin-catalog/README.md` | admission rules (keep identical to the developer guide) |
 | `tui_gateway/`, `ui-tui/` | `tui_gateway/AGENTS.md` | process model, JSON-RPC, slash flow |
 | `web/`, `hermes_cli/web_routers/` | `web/AGENTS.md` | deprecated dashboard; routers Desktop still uses |
 | `apps/desktop/` | `apps/desktop/AGENTS.md`, `apps/desktop/src/AGENTS.md` | state authority, backend contract, Bot Mode |
