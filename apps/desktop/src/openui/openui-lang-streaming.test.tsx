@@ -23,6 +23,13 @@ const PROGRAM = [
 
 const FENCED = ['```openui', PROGRAM, '```'].join('\n')
 
+// The same program as the model actually streams it: the state it reads comes
+// first, so the message opens with a statement that is not the entry point.
+const PREFIX = '$cups = 2'
+const COMMENT = '// the picker below reads this'
+const PREFIXED = [PREFIX, PROGRAM].join('\n')
+const PREFIXED_TO_ROOT = [COMMENT, PREFIX, 'root = Col([title, pick])'].join('\n')
+
 beforeEach(() => {
   setUiMode('visual')
 })
@@ -66,5 +73,53 @@ describe('Visual mode / a fenced program inside a prose answer', () => {
     const { container } = render(<MarkdownTextContent isRunning={false} text={mixed} />)
 
     await waitFor(() => expect(container.querySelector('[data-openui-lang="ready"]')).not.toBeNull(), { timeout: 20000 })
+  })
+})
+
+// `looksLikeProgram` needs the entry point, so everything the model writes
+// before `root = Col(` is not a program yet. Shown as markdown, that prefix is
+// the model's source on screen for as long as it lasts, and it turns into a card
+// a token later: the flash this branch exists to remove, one statement earlier.
+describe('Visual mode / a program that opens with statements before `root`', () => {
+  it('waits behind the mark on a statement that comes before the entry point', () => {
+    const { container } = render(<MarkdownTextContent isRunning text={PREFIX} />)
+
+    expect(container.querySelector('[data-openui-waiting]')).not.toBeNull()
+    expect(container.querySelector('[data-openui-lang]')).toBeNull()
+    expect(container.textContent).not.toContain('$cups')
+  })
+
+  it('keeps waiting at every chunk boundary before `root` arrives, never showing the source', () => {
+    const { container, rerender } = render(<MarkdownTextContent isRunning text={PREFIX} />)
+    expect(container.querySelector('[data-openui-waiting]')).not.toBeNull()
+
+    rerender(<MarkdownTextContent isRunning text={`${PREFIX}\n`} />)
+    expect(container.querySelector('[data-openui-waiting]')).not.toBeNull()
+    expect(container.textContent).not.toContain('$cups')
+
+    rerender(<MarkdownTextContent isRunning text={`${COMMENT}\n${PREFIX}`} />)
+    expect(container.querySelector('[data-openui-waiting]')).not.toBeNull()
+    expect(container.textContent).not.toContain('the picker below reads this')
+
+    rerender(<MarkdownTextContent isRunning text={PREFIXED_TO_ROOT} />)
+    expect(container.querySelector('[data-openui-waiting]')).not.toBeNull()
+    expect(container.querySelector('[data-openui-lang]')).toBeNull()
+  })
+
+  it('draws the card only once the whole program has settled', async () => {
+    const { container, rerender } = render(<MarkdownTextContent isRunning text={PREFIXED_TO_ROOT} />)
+    expect(container.querySelector('[data-openui-waiting]')).not.toBeNull()
+
+    rerender(<MarkdownTextContent isRunning={false} text={PREFIXED} />)
+
+    await waitFor(() => expect(container.querySelector('[data-openui-lang="ready"]')).not.toBeNull(), { timeout: 20000 })
+  })
+
+  it('leaves an answer that starts with an ordinary word as prose', () => {
+    const prose = 'Kopi susu lebih aman buat kerja malam.'
+    const { container } = render(<MarkdownTextContent isRunning text={prose} />)
+
+    expect(container.querySelector('[data-openui-waiting]')).toBeNull()
+    expect(container.textContent).toContain('Kopi susu')
   })
 })
