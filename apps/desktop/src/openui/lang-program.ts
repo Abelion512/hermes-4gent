@@ -160,7 +160,7 @@ export function badgeRowAsTextLine(program: string): string {
       // label the model asked for: the row stays as it is and the library draws it.
       // The first argument is read as a whole string literal when it is one, so a label that
       // contains a comma (`Badge("a, b", …)`) is not cut in half by the argument separator.
-      const labels = [...items.matchAll(/Badge\(\s*("(?:[^"\\]|\\.)*"|[^,)]*)/g)].map(match =>
+      const labels = [...items.matchAll(/Badge\(\s*("(?:[^"\\]|\\.)*"(?=\s*[,)])|[^,)]*)/g)].map(match =>
         /^"((?:[^"\\]|\\.)*)"$/.exec(match[1].trim())
       )
       const literals = labels.flatMap(label => (label ? [label[1]] : []))

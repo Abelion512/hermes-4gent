@@ -36,6 +36,15 @@ describe('a row of badges draws as one line of dim text', () => {
     expect(badgeRowAsTextLine(concat)).toBe(concat)
   })
 
+  it('leaves a row alone when a label starts with a literal and goes on', () => {
+    // The scan used to stop right after a complete string literal, so `"Sep " + $n` read as the
+    // whole label: the row folded and the `$n` half of it was silently dropped. A literal only
+    // counts when the argument really ends after it.
+    const program = 'badges = Row([Badge("Sep " + $n, null, "bot"), Badge("ok", null, "sparkles")])'
+
+    expect(badgeRowAsTextLine(program)).toBe(program)
+  })
+
   it('folds a label that contains a comma', () => {
     // The argument scan used to stop at the first comma, so `"a, b"` read as `"a` and the row
     // stayed unfolded — a regression for every label with a comma in it.
