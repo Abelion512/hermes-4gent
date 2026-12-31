@@ -5,6 +5,7 @@ The earlier build committed a delivery's admission under its id header (``X-GitH
 what its signature covers. Each test seeds the first admission the earlier build's way through the
 real handler and authority (``earlier_webhook_build``), then sends the retry through the current code.
 """
+import base64
 import hashlib
 import hmac
 import json
@@ -35,6 +36,8 @@ def _headers(family, body, delivery):
         if family == 'svix-override':
             signed = {name.replace('webhook-', 'svix-'): value for name, value in signed.items()}
         return {**signed, 'X-GitHub-Delivery': delivery}
+    if family == 'linear':
+        return {'Linear-Signature': hmac.new(b'owned-secret', body, hashlib.sha256).hexdigest()}
     return {'X-GitHub-Delivery': delivery, 'X-Hub-Signature-256':
             'sha256=' + hmac.new(b'owned-secret', body, hashlib.sha256).hexdigest()}
 
@@ -56,7 +59,7 @@ async def _run(steps, route=None):
                 step(runner)
                 continue
             family, fields, delivery, earlier = step
-            body = json.dumps(fields).encode()
+            body = fields if isinstance(fields, bytes) else json.dumps(fields).encode()
             with earlier_webhook_build() if earlier else nullcontext():
                 response = await client.post('/webhooks/fixture', data=body, headers=_headers(family, body, delivery))
             answers.append((response.status, (await response.json()).get('status')))
@@ -137,3 +140,42 @@ async def test_a_signed_message_id_is_not_looked_up_under_an_overriding_header(f
                                 (family, text, 'd-old', False)])
     assert answers == [(202, 'accepted'), (202, 'accepted'), (200, 'duplicate')]
     assert rows == ['d-old', 'msg_1']
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('direction', ['standard-to-linear', 'linear-to-standard'])
+async def test_cross_family_relabel_matches_the_durable_receipt(direction):
+    """The exact Standard signed bytes and a Linear body carrying those bytes have one receipt."""
+    timestamp = str(int(time.time()))
+    body = json.dumps({'text': 'ordinary text'}).encode()
+    signed = b'msg_1.' + timestamp.encode() + b'.' + body
+    digest = hmac.new(b'owned-secret', signed, hashlib.sha256).digest()
+    standard = {'svix-id': 'msg_1', 'svix-timestamp': timestamp,
+                'svix-signature': 'v1,' + base64.b64encode(digest).decode()}
+    linear = {'Linear-Signature': digest.hex()}
+    if direction == 'standard-to-linear':
+        requests = [(body, standard), (signed, linear)]
+        first_id = 'msg_1'
+    else:
+        requests = [(signed, linear), (body, standard)]
+        first_id = 'sha256:' + hashlib.sha256(signed).hexdigest()
+
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+    from gateway.config import PlatformConfig
+    adapter = WebhookAdapter(PlatformConfig(enabled=True, extra={
+        'secret': 'owned-secret', 'routes': {'fixture': {'prompt': '{text}'}}}))
+    app = web.Application()
+    mount_authority(app, adapter)
+    app.router.add_post('/webhooks/{route_name}', adapter._handle_webhook)
+    answers = []
+    async with TestClient(TestServer(app)) as client:
+        for request_body, headers in requests:
+            response = await client.post('/webhooks/fixture', data=request_body, headers=headers)
+            answers.append((response.status, (await response.json()).get('status')))
+        runner = adapter._message_handler.__self__
+        rows = raw_holder(runner.session_authority.persistence)._read_all(
+            'SELECT request_id FROM session_admissions ORDER BY seq')
+
+    assert answers == [(202, 'accepted'), (503, None)]
+    assert [row['request_id'] for row in rows] == [first_id]

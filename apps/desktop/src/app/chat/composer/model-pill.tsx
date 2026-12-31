@@ -19,6 +19,7 @@ import { formatModelPillLabel, providerDisplayName } from '@/lib/model-status-la
 import { cn } from '@/lib/utils'
 import { $currentModelSource, setModelPickerOpen } from '@/store/session'
 import { usePortalShell } from '@/store/shell-variant'
+import { $unansweredChanges, unansweredKey } from '@/store/unanswered-changes'
 
 import { useComposerModelPillLabel } from './contrib'
 import { onComposerModelMenuRequest } from './focus'
@@ -73,7 +74,8 @@ export function ModelPill({
   const reasoningEffort = useStore(view.$reasoningEffort)
   const modelSource = useStore($currentModelSource)
   const runtimeId = useStore(view.$runtimeId)
-  const menu = usePaneGatedMenu()
+  const waiting = useStore($unansweredChanges).includes(unansweredKey('reply', runtimeId))
+  const menu = usePaneGatedMenu({ keepsKeyboard: true, shut: waiting })
   const { paneVisible, setOpen } = menu
 
   useEffect(() => {
@@ -186,7 +188,12 @@ export function ModelPill({
 
   if (!model.modelMenuContent) {
     return (
-      <Tip delayDuration={HOVERABLE_TIP_DELAY_MS} hoverable label={pinnedOverride ? `${copy.openModelPicker} — ${copy.modelPinned}` : copy.openModelPicker} side="top">
+      <Tip
+        delayDuration={HOVERABLE_TIP_DELAY_MS}
+        hoverable
+        label={pinnedOverride ? `${copy.openModelPicker} — ${copy.modelPinned}` : copy.openModelPicker}
+        side="top"
+      >
         <Button
           aria-label={copy.openModelPicker}
           className={pillClass}
@@ -306,6 +313,7 @@ function ModelPillLabel({
           {pillLabel ??
             formatModelPillLabel(shownModel, {
               fastMode,
+              listed: model.listedModels,
               requireCapabilities: !runtimeId,
               serviceTier,
               supportsFast: model.supportsFast,
