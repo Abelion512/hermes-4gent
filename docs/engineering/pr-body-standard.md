@@ -9,37 +9,36 @@ short form of this page where the author actually works.
 |---|---|---|
 | `## Infografis
 
-One image, not a screenshot of the app and not a hand-drawn picture. The shape is fixed: verdict
-first and largest, then APA YANG BERUBAH, KENA KE SIAPA, RISIKO as a three-level meter, and BUKTI as
-a strip of numbers. A change that has a shape of its own (a map, a dialog, a panel) also gets
-SEBELUM / SESUDAH panels holding real crops of the app, with one arrow between them: for those the
-picture shows the change instead of describing it. A PR with no shape (script, CI, docs, data) skips
-the panels and keeps the labels and the numbers.
+Every PR body carries the generator's output. It is the summary the owner reads instead of the diff,
+so it has a fixed shape: a verdict badge, one bold impact line, one line saying what has to happen
+before merge, numbered findings with a P1/P2/P3 chip (only when there are findings), three short
+summary points, a FLOWCHART of how the change makes something flow afterwards, and the last commit
+reviewed.
 
 ```
-python scripts/ci/pr_infographic.py --schema                      # the fact file's shape
-python scripts/ci/pr_infographic.py --facts pr-25.json --out pr-25.png
+python scripts/ci/pr_infographic.py --schema > fakta.json
+python scripts/ci/pr_infographic.py --facts fakta.json --out pr-<number>.png
 ```
 
-Every string in the fact file is a LABEL, never a sentence: six words at most, four for one item of
-evidence. The generator refuses a sentence where a label belongs, a missing verdict, a verdict that glues two
-values together (`BUTUH SIAP REVIEW`), a risk outside rendah / sedang / tinggi, and a panel image
-that is not there.
+The verdict is `MERGE` or `JANGAN MERGE`, nothing else: what is still missing is the `before_merge`
+line, not a longer verdict. Every string is a short label — six words for a label, four for a flow
+node — and the generator refuses a sentence, a flow edge that joins an unknown node, a finding chip
+outside P1/P2/P3, and more than three summary points.
 
-The verdict is one value: `MERGE`, `JANGAN MERGE`, or `BUTUH <one thing>` (`BUTUH REVIEW`,
-`BUTUH REBASE`, `BUTUH CI`).
+The flow comes from the change this PR actually makes, node by node, edge by edge. When the diff
+does not show the flow, the top node says so ("alur tidak terbaca dari diff"): a made-up pipeline is
+worse than an honest gap.
 
-A panel with no real crop is drawn as an empty frame and says so inside it (`digambar, bukan
-tangkapan layar`): a drawing must never pass for a screenshot of the app. A fact that cannot become a short label stays out of the image and lives in
-the PR body.
+Rules for how it looks:
 
-Rules for what the image says and how it looks:
-
-- Black and white. One accent colour, spent on the verdict and on the risk level that applies.
-- Verdict first, one line, the largest type in the image.
+- Black and white. One accent colour, spent on the verdict badge.
 - No gradients, shadows, stacked borders, decorative icons or emoji.
 - Bahasa Indonesia in business words: say what a person sees, not the name of the variable.
 - Short lines that read on a phone screen; numbers only from the PR itself.
+
+A change that has a shape of its own (a map, a dialog, a theme) may also carry SEBELUM / SESUDAH
+panels holding real crops of the app; a panel without a real crop says inside it that it is drawn,
+never passing for a screenshot.
 
 The image lives in the PR body, uploaded there (GitHub's own attachment URL). It is never committed:
 `scripts/ci/check_infographic_images.py` fails the build on a tracked infographic image.

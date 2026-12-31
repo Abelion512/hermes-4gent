@@ -1,15 +1,14 @@
 #!/usr/bin/env python3
 """Render the one image every PR body carries: the PR as a picture, not as prose.
 
-A pull request is read as a picture here (``docs/engineering/pr-body-standard.md``), and prose inside
-the picture is the same wall of text the picture exists to replace. So every string in this schema is
-a LABEL, never a sentence: six words at most, numbers where a number will do, and a fact that cannot
-become a short label stays out of the image and lives in the PR body instead.
+The shape follows the summary the owner points at as the good one: a verdict badge, one bold impact
+line, one line saying what has to happen before merge, numbered findings with a level chip, three
+short summary points, and — the part he reads first — a FLOWCHART of how the change makes something
+flow afterwards. Prose inside the image is the wall of text the image exists to replace, so every
+string is a short label.
 
-The shape is fixed: verdict first and largest, then APA YANG BERUBAH, KENA KE SIAPA, RISIKO as a
-three-level meter, and BUKTI as a strip of numbers. A change that has a shape (a map, a dialog, a
-panel) also gets SEBELUM / SESUDAH panels holding real crops of the app, because for those the
-picture has to show the change, not describe it.
+The flow is only as honest as its input: nodes and edges come from the flow this PR actually changes,
+and when the diff does not show it, the top node says so instead of inventing a pipeline.
 
     python scripts/ci/pr_infographic.py --schema
     python scripts/ci/pr_infographic.py --facts pr-25.json --out pr-25.png
@@ -36,22 +35,23 @@ PAPER = "#FFFFFF"
 INK = "#111111"
 MUTED = "#6B6B6B"
 RULE = "#D9D9D9"
-PANEL = "#F1F1F1"
 ACCENT = os.environ.get("PR_INFOGRAPHIC_ACCENT", "#0B57D0")
 
-VERDICT_PREFIXES = ("MERGE", "JANGAN MERGE", "BUTUH")
-RISK_LEVELS = ("rendah", "sedang", "tinggi")
+VERDICTS = ("MERGE", "JANGAN MERGE")
+IMPACT_LEVELS = ("rendah", "sedang", "tinggi")
+FINDING_LEVELS = ("P1", "P2", "P3")
 MAX_LABEL_WORDS = 6
-MAX_STRIP_WORDS = 4
+MAX_NODE_WORDS = 4
+NODE_HEIGHT = 66
+LEVEL_GAP = 54
 
 META_SIZE = 20
+BADGE_SIZE = 22
+IMPACT_SIZE = 34
+LINE_SIZE = 26
 LABEL_SIZE = 20
-VERDICT_SIZE = 104
-CHANGE_SIZE = 42
-LINE_SIZE = 32
-STRIP_SIZE = 30
-PANEL_HEIGHT = 240
-PANEL_GAP = 120
+NODE_SIZE = 22
+FOOTER_SIZE = 19
 
 FONT_FILES = {
     True: ("DejaVuSans-Bold.ttf", "LiberationSans-Bold.ttf", "Arial Bold.ttf", "arialbd.ttf",
@@ -72,11 +72,18 @@ SCHEMA = {
     "repo": "Abelion512/hermes-4gent",
     "number": 25,
     "verdict": "MERGE",
-    "changed": "worker peta ikut ter-emit",
-    "affects": "pengguna Desktop yang buka peta",
-    "risk": "rendah",
-    "evidence": ["7 tes lulus", "0 gagal", "head 8811c2d"],
-    "unproven": "",
+    "impact": {"level": "sedang", "line": "peta tidak lagi kosong"},
+    "before_merge": "jalankan pnpm build di apps/desktop",
+    "findings": [],
+    "summary": ["worker kini ikut ter-emit", "build gagal kalau worker hilang", "7 tes menutup jalur gagal"],
+    "flow": {
+        "nodes": [{"id": "build", "label": "build desktop"},
+                  {"id": "emit", "label": "plugin emit worker"},
+                  {"id": "dist", "label": "worker ada di dist"},
+                  {"id": "map", "label": "peta memuat style"}],
+        "edges": [["build", "emit"], ["emit", "dist"], ["dist", "map"]],
+    },
+    "commit": "8811c2d",
 }
 
 _fonts: dict[tuple[int, bool], ImageFont.FreeTypeFont] = {}
@@ -101,7 +108,6 @@ def _load_font(size: int, bold: bool) -> ImageFont.FreeTypeFont:
 
 
 def _wrap(text: str, font: ImageFont.FreeTypeFont, width: int) -> list[str]:
-    """Wrap on words while the measured line still fits; a word wider than the column is refused."""
     lines: list[str] = []
     line = ""
     for word in text.split():
@@ -118,9 +124,8 @@ def _wrap(text: str, font: ImageFont.FreeTypeFont, width: int) -> list[str]:
     return lines
 
 
-def _label(facts: dict, key: str, *, most: int = MAX_LABEL_WORDS, required: bool = True) -> str:
-    """A label from the facts: short, one line, never a sentence."""
-    value = facts.get(key)
+def _label(source: dict, key: str, *, most: int = MAX_LABEL_WORDS, required: bool = True) -> str:
+    value = source.get(key)
     if value is None or (isinstance(value, str) and not value.strip()):
         if required:
             raise SystemExit(f"pr_infographic: '{key}' is required")
@@ -128,179 +133,169 @@ def _label(facts: dict, key: str, *, most: int = MAX_LABEL_WORDS, required: bool
     if not isinstance(value, str):
         raise SystemExit(f"pr_infographic: '{key}' must be one short label")
     label = " ".join(value.split())
-    words = len(label.split())
-    if words > most:
-        raise SystemExit(f"pr_infographic: '{key}' takes at most {most} words, got {words}: {label!r}")
+    if len(label.split()) > most:
+        raise SystemExit(f"pr_infographic: '{key}' takes at most {most} words: {label!r}")
     return label
-
-
-def _panel(facts: dict, key: str) -> dict | None:
-    """A SEBELUM / SESUDAH panel: one label, and a real crop of the app when there is one."""
-    panel = facts.get(key)
-    if panel is None:
-        return None
-    if not isinstance(panel, dict):
-        raise SystemExit(f"pr_infographic: '{key}' must be an object with a label")
-    label = _label(panel, "label")
-    image = panel.get("image") or ""
-    if image:
-        path = Path(image)
-        if not path.is_file():
-            raise SystemExit(f"pr_infographic: '{key}.image' not found: {image}")
-        return {"label": label, "image": path}
-    return {"label": label, "image": None}
 
 
 def check_facts(facts: dict) -> dict:
     if not isinstance(facts, dict):
         raise SystemExit("pr_infographic: the facts file must hold one JSON object")
-    verdict = facts.get("verdict")
-    if not isinstance(verdict, str) or not verdict.strip():
-        raise SystemExit("pr_infographic: 'verdict' is required: MERGE, JANGAN MERGE, BUTUH ...")
-    verdict = _verdict(verdict)
-    risk = str(facts.get("risk", "")).strip().lower()
-    if risk not in RISK_LEVELS:
-        raise SystemExit(f"pr_infographic: 'risk' must be one of {RISK_LEVELS}")
-    evidence = facts.get("evidence")
-    if not isinstance(evidence, list) or not evidence:
-        raise SystemExit("pr_infographic: 'evidence' needs 1-4 short numbers")
-    if len(evidence) > 4:
-        raise SystemExit("pr_infographic: 'evidence' takes at most 4 items")
-    strip = [_label({"item": item}, "item", most=MAX_STRIP_WORDS) for item in evidence]
+    verdict = " ".join(str(facts.get("verdict", "")).split()).upper()
+    if verdict not in VERDICTS:
+        raise SystemExit(f"pr_infographic: 'verdict' is one of {VERDICTS}; what is still missing goes "
+                         "in 'before_merge', not in the verdict")
+    impact = facts.get("impact")
+    if not isinstance(impact, dict):
+        raise SystemExit("pr_infographic: 'impact' needs a level and one line")
+    level = " ".join(str(impact.get("level", "")).split()).lower()
+    if level not in IMPACT_LEVELS:
+        raise SystemExit(f"pr_infographic: 'impact.level' is one of {IMPACT_LEVELS}")
+    flow = facts.get("flow")
+    if not isinstance(flow, dict):
+        raise SystemExit("pr_infographic: 'flow' needs nodes and edges")
+    nodes = flow.get("nodes")
+    if not isinstance(nodes, list) or not nodes:
+        raise SystemExit("pr_infographic: 'flow.nodes' needs at least one node")
+    cleaned_nodes = []
+    for node in nodes:
+        if not isinstance(node, dict) or "id" not in node:
+            raise SystemExit("pr_infographic: every flow node needs an id and a label")
+        cleaned_nodes.append({"id": str(node["id"]), "label": _label(node, "label", most=MAX_NODE_WORDS)})
+    ids = {node["id"] for node in cleaned_nodes}
+    edges = flow.get("edges") or []
+    cleaned_edges = []
+    for edge in edges:
+        if not isinstance(edge, list) or len(edge) != 2 or edge[0] not in ids or edge[1] not in ids:
+            raise SystemExit(f"pr_infographic: flow edge must join two known nodes: {edge!r}")
+        cleaned_edges.append((str(edge[0]), str(edge[1])))
+    findings = facts.get("findings") or []
+    cleaned_findings = []
+    for finding in findings:
+        if not isinstance(finding, dict):
+            raise SystemExit("pr_infographic: every finding is an object with level, title and where")
+        chip = " ".join(str(finding.get("level", "")).split()).upper()
+        if chip not in FINDING_LEVELS:
+            raise SystemExit(f"pr_infographic: a finding's level is one of {FINDING_LEVELS}")
+        cleaned_findings.append({"level": chip, "title": _label(finding, "title"),
+                                 "where": str(finding.get("where", "")).strip()})
+    summary = facts.get("summary")
+    if not isinstance(summary, list) or not summary:
+        raise SystemExit("pr_infographic: 'summary' needs 1-3 short points")
+    if len(summary) > 3:
+        raise SystemExit("pr_infographic: 'summary' takes at most 3 points")
     return {
         "repo": str(facts.get("repo", "")).strip(),
         "number": str(facts.get("number", "")).strip(),
         "verdict": verdict,
-        "changed": _label(facts, "changed"),
-        "affects": _label(facts, "affects"),
-        "risk": risk,
-        "evidence": strip,
-        "before": _panel(facts, "before"),
-        "after": _panel(facts, "after"),
-        "unproven": _label(facts, "unproven", required=False),
+        "impact_level": level,
+        "impact_line": _label(impact, "line"),
+        "before_merge": _label(facts, "before_merge", required=False),
+        "findings": cleaned_findings,
+        "summary": [_label({"point": point}, "point") for point in summary],
+        "nodes": cleaned_nodes,
+        "edges": cleaned_edges,
         "commit": str(facts.get("commit", "")).strip(),
     }
 
 
-def _verdict(value: str) -> str:
-    """One whole value, never two glued together: MERGE, JANGAN MERGE, or BUTUH <one thing>."""
-    verdict = " ".join(value.split()).upper()
-    if verdict in ("MERGE", "JANGAN MERGE"):
-        return verdict
-    words = verdict.split()
-    if len(words) == 2 and words[0] == "BUTUH":
-        return verdict
-    raise SystemExit(
-        "pr_infographic: 'verdict' is one value: MERGE, JANGAN MERGE, or BUTUH <one thing>; "
-        f"got {verdict!r}"
-    )
-
-
-def _fit_verdict(verdict: str) -> ImageFont.FreeTypeFont:
-    size = VERDICT_SIZE
-    while size >= 44:
-        font = _font(size, bold=True)
-        if font.getlength(verdict) <= COLUMN:
-            return font
-        size -= 4
-    raise SystemExit("pr_infographic: 'verdict' is too wide to stay on one line; shorten it")
-
-
-def _marker(draw: ImageDraw.ImageDraw, x: int, y: int, size: int, kind: str) -> None:
-    """A drawn cross (before) or check (after): the only shapes in the image."""
-    if kind == "cross":
-        draw.line([(x, y), (x + size, y + size)], fill=MUTED, width=4)
-        draw.line([(x + size, y), (x, y + size)], fill=MUTED, width=4)
-        return
-    draw.line([(x, y + size * 0.6), (x + size * 0.38, y + size)], fill=INK, width=5)
-    draw.line([(x + size * 0.38, y + size), (x + size, y)], fill=INK, width=5)
-
-
-def _person(draw: ImageDraw.ImageDraw, x: int, y: int) -> None:
-    draw.ellipse([x, y, x + 16, y + 16], outline=INK, width=3)
-    draw.arc([x - 6, y + 18, x + 22, y + 46], start=200, end=340, fill=INK, width=3)
-
-
-def _panel_image(source: Path, width: int, height: int) -> Image.Image:
-    """The crop, centre-fitted to the panel: the app itself, never a drawing of it."""
-    picture = Image.open(source).convert("RGB")
-    scale = max(width / picture.width, height / picture.height)
-    fitted = picture.resize((max(width, int(picture.width * scale)), max(height, int(picture.height * scale))),
-                            Image.LANCZOS)
-    left = (fitted.width - width) // 2
-    top = (fitted.height - height) // 2
-    return fitted.crop((left, top, left + width, top + height))
+def _levels(nodes: list[dict], edges: list[tuple[str, str]]) -> list[list[str]]:
+    """Nodes grouped by distance from a root: the flow reads top to bottom, level by level."""
+    incoming = {node["id"]: 0 for node in nodes}
+    for _, target in edges:
+        incoming[target] += 1
+    depth = {node["id"]: 0 for node in nodes}
+    for _ in range(len(nodes)):
+        for source, target in edges:
+            depth[target] = max(depth[target], depth[source] + 1)
+    rows: list[list[str]] = [[] for _ in range(max(depth.values()) + 1 if depth else 1)]
+    for node in nodes:
+        rows[depth[node["id"]]].append(node["id"])
+    return [row for row in rows if row]
 
 
 def _build(facts: dict) -> tuple[list[tuple], int]:
-    """Every mark, in drawing order, with the height the image needs."""
     checked = check_facts(facts)
     ops: list[tuple] = []
     y = MARGIN
-    meta = " · ".join(part for part in (checked["repo"], f"PR #{checked['number']}" if checked["number"] else "") if part)
+
+    badge_font = _font(BADGE_SIZE, bold=True)
+    badge_w = badge_font.getlength(checked["verdict"]) + 32
+    ops.append(("badge", MARGIN, y, checked["verdict"], badge_w, 40, badge_font))
+    meta = " · ".join(part for part in (f"PR #{checked['number']}" if checked["number"] else "", checked["repo"]) if part)
     if meta:
-        ops.append(("text", MARGIN, y, meta, _font(META_SIZE), MUTED))
-        y += META_SIZE + 12
-    if checked["unproven"]:
-        ops.append(("text_right", WIDTH - MARGIN, y, checked["unproven"], _font(META_SIZE), MUTED))
-    verdict_font = _fit_verdict(checked["verdict"])
-    ops.append(("text", MARGIN, y, checked["verdict"], verdict_font, ACCENT))
-    y += verdict_font.size + 26
+        ops.append(("text", MARGIN + badge_w + 16, y + 9, meta, _font(META_SIZE), MUTED))
+    y += 40 + 26
+
+    impact = f"Dampak {checked['impact_level']} — {checked['impact_line']}"
+    for line in _wrap(impact, _font(IMPACT_SIZE, bold=True), COLUMN):
+        ops.append(("text", MARGIN, y, line, _font(IMPACT_SIZE, bold=True), INK))
+        y += IMPACT_SIZE + 8
+    y += 10
+
+    if checked["before_merge"]:
+        ops.append(("text", MARGIN, y, "Sebelum merge", _font(LINE_SIZE, bold=True), MUTED))
+        y += LINE_SIZE + 4
+        for line in _wrap(checked["before_merge"], _font(LINE_SIZE), COLUMN):
+            ops.append(("text", MARGIN, y, line, _font(LINE_SIZE), INK))
+            y += LINE_SIZE + 6
+        y += 14
+
+    if checked["findings"]:
+        ops.append(("rule", MARGIN, y))
+        y += 18
+        for index, finding in enumerate(checked["findings"], start=1):
+            ops.append(("chip", MARGIN, y, finding["level"]))
+            ops.append(("text", MARGIN + 54, y - 2, f"{index}. {finding['title']}",
+                        _font(LINE_SIZE, bold=True), INK))
+            y += LINE_SIZE + 6
+            if finding["where"]:
+                for line in _wrap(finding["where"], _font(META_SIZE), COLUMN - 54):
+                    ops.append(("text", MARGIN + 54, y, line, _font(META_SIZE), MUTED))
+                    y += META_SIZE + 4
+            y += 10
+        y += 8
 
     ops.append(("rule", MARGIN, y))
-    y += 20
-    ops.append(("text", MARGIN, y, "APA YANG BERUBAH", _font(LABEL_SIZE, bold=True), MUTED))
-    y += LABEL_SIZE + 10
-    for line in _wrap(checked["changed"], _font(CHANGE_SIZE, bold=True), COLUMN):
-        ops.append(("text", MARGIN, y, line, _font(CHANGE_SIZE, bold=True), INK))
-        y += CHANGE_SIZE + 8
     y += 18
-
-    panels = [checked["before"], checked["after"]]
-    if checked["before"] and checked["after"]:
-        width = (COLUMN - PANEL_GAP) // 2
-        top = y + LABEL_SIZE + 14
-        for index, (panel, kind, x) in enumerate(zip(panels, ("cross", "check"), (MARGIN, MARGIN + width + PANEL_GAP))):
-            ops.append(("marker", x, y, 18, kind))
-            ops.append(("text", x + 26, y - 2, panel["label"], _font(LABEL_SIZE, bold=True), INK))
-            ops.append(("panel", x, top, width, PANEL_HEIGHT, panel["image"]))
-            if index == 0:
-                arrow_y = top + PANEL_HEIGHT // 2
-                ops.append(("arrow", x + width + 18, arrow_y, x + width + PANEL_GAP - 18, arrow_y))
-        y = top + PANEL_HEIGHT + 30
+    for point in checked["summary"]:
+        for index, line in enumerate(_wrap(point, _font(LINE_SIZE), COLUMN - 24)):
+            prefix = "·  " if index == 0 else "   "
+            ops.append(("text", MARGIN, y, prefix + line, _font(LINE_SIZE), INK))
+            y += LINE_SIZE + 6
+    y += 16
 
     ops.append(("rule", MARGIN, y))
-    y += 20
-    ops.append(("text", MARGIN, y, "KENA KE SIAPA", _font(LABEL_SIZE, bold=True), MUTED))
-    y += LABEL_SIZE + 10
-    ops.append(("person", MARGIN, y + 2))
-    for line in _wrap(checked["affects"], _font(LINE_SIZE), COLUMN - 34):
-        ops.append(("text", MARGIN + 34, y, line, _font(LINE_SIZE), INK))
-        y += LINE_SIZE + 8
-    y += 22
+    y += 18
+    ops.append(("text", MARGIN, y, "ALUR SESUDAH PR", _font(LABEL_SIZE, bold=True), MUTED))
+    y += LABEL_SIZE + 16
+    labels = {node["id"]: node["label"] for node in checked["nodes"]}
+    rows = _levels(checked["nodes"], checked["edges"])
+    positions: dict[str, tuple[int, int, int]] = {}
+    for row in rows:
+        widths = [max(_font(NODE_SIZE).getlength(label) + 52, 320) for label in (labels[i] for i in row)]
+        total = sum(widths) + 28 * (len(row) - 1)
+        x = MARGIN + max((COLUMN - total) // 2, 0)
+        for node_id, width in zip(row, widths):
+            positions[node_id] = (x, y, width)
+            x += width + 28
+        y += NODE_HEIGHT + LEVEL_GAP
+    y -= LEVEL_GAP
+    for node_id, (x, top, width) in positions.items():
+        ops.append(("node", x, top, width, NODE_HEIGHT, labels[node_id]))
+    for source, target in checked["edges"]:
+        sx, sy, sw = positions[source]
+        tx, ty, tw = positions[target]
+        start = (sx + sw // 2, sy + NODE_HEIGHT)
+        end = (tx + tw // 2, ty)
+        ops.append(("arrow", start[0], start[1], end[0], end[1]))
+    y += 30
 
-    ops.append(("rule", MARGIN, y))
-    y += 20
-    ops.append(("text", MARGIN, y, "RISIKO", _font(LABEL_SIZE, bold=True), MUTED))
-    y += LABEL_SIZE + 12
-    cell = (COLUMN - 24) // 3
-    for index, level in enumerate(RISK_LEVELS):
-        x = MARGIN + index * (cell + 12)
-        active = level == checked["risk"]
-        ops.append(("cell", x, y, cell, 54, level, active))
-    y += 54 + 24
-
-    ops.append(("rule", MARGIN, y))
-    y += 20
-    ops.append(("text", MARGIN, y, "BUKTI", _font(LABEL_SIZE, bold=True), MUTED))
-    y += LABEL_SIZE + 12
-    ops.append(("text", MARGIN, y, " · ".join(checked["evidence"]), _font(STRIP_SIZE), INK))
-    y += STRIP_SIZE + 26
-
-    footer = " · ".join(part for part in (checked["repo"], f"commit {checked['commit']}" if checked["commit"] else "") if part)
+    footer = " · ".join(part for part in ("commit " + checked["commit"] if checked["commit"] else "",
+                                          checked["repo"]) if part)
     if footer:
-        ops.append(("text", MARGIN, y, footer, _font(META_SIZE), MUTED))
-        y += META_SIZE
+        ops.append(("text", MARGIN, y, footer, _font(FOOTER_SIZE), MUTED))
+        y += FOOTER_SIZE
     return ops, y + MARGIN // 2
 
 
@@ -312,41 +307,28 @@ def render(facts: dict) -> Image.Image:
         kind = op[0]
         if kind == "text":
             draw.text((op[1], op[2]), op[3], font=op[4], fill=op[5])
-        elif kind == "text_right":
-            draw.text((op[1] - _font(META_SIZE).getlength(op[3]), op[2]), op[3], font=op[4], fill=op[5])
         elif kind == "rule":
             draw.line([(op[1], op[2]), (WIDTH - MARGIN, op[2])], fill=RULE, width=1)
-        elif kind == "marker":
-            _marker(draw, op[1], op[2], op[3], op[4])
-        elif kind == "person":
-            _person(draw, op[1], op[2])
+        elif kind == "badge":
+            _, x, y, text, width, height_px, font = op
+            draw.rounded_rectangle([x, y, x + width, y + height_px], radius=8, fill=ACCENT)
+            draw.text((x + 16, y + (height_px - font.size) / 2 - 2), text, font=font, fill=PAPER)
+        elif kind == "chip":
+            _, x, y, text = op
+            font = _font(18, bold=True)
+            width = font.getlength(text) + 20
+            draw.rounded_rectangle([x, y, x + width, y + 30], radius=6, outline=INK, width=2)
+            draw.text((x + 10, y + 5), text, font=font, fill=INK)
+        elif kind == "node":
+            _, x, y, width, height_px, label = op
+            draw.rounded_rectangle([x, y, x + width, y + height_px], radius=10, outline=INK, width=2)
+            font = _font(NODE_SIZE)
+            draw.text((x + (width - font.getlength(label)) / 2, y + (height_px - font.size) / 2 - 2),
+                      label, font=font, fill=INK)
         elif kind == "arrow":
-            draw.line([(op[1], op[2]), (op[3] - 12, op[4])], fill=INK, width=3)
-            draw.polygon([(op[3], op[4]), (op[3] - 14, op[4] - 9), (op[3] - 14, op[4] + 9)], fill=INK)
-        elif kind == "panel":
-            x, y, width, panel_height, source = op[1], op[2], op[3], op[4], op[5]
-            draw.rectangle([x, y, x + width, y + panel_height], outline=INK, width=2)
-            if source:
-                image.paste(_panel_image(source, width - 8, panel_height - 8), (x + 4, y + 4))
-            else:
-                draw.rectangle([x + 4, y + 4, x + width - 4, y + panel_height - 4], fill=PANEL)
-                _marker(draw, x + width // 2 - 34, y + panel_height // 2 - 44, 68, "cross")
-                # No real crop exists for this side, so the panel says so: a drawing must never pass
-                # for a screenshot of the app.
-                note = _font(18)
-                caption = "digambar, bukan tangkapan layar"
-                draw.text((x + (width - note.getlength(caption)) / 2, y + panel_height - 34), caption,
-                          font=note, fill=MUTED)
-        elif kind == "cell":
-            x, y, width, height, level, active = op[1], op[2], op[3], op[4], op[5], op[6]
-            if active:
-                draw.rectangle([x, y, x + width, y + height], fill=ACCENT)
-                fill = PAPER
-            else:
-                draw.rectangle([x, y, x + width, y + height], outline=RULE, width=2)
-                fill = MUTED
-            font = _font(26, bold=active)
-            draw.text((x + (width - font.getlength(level)) / 2, y + (height - 30) / 2), level, font=font, fill=fill)
+            _, x1, y1, x2, y2 = op
+            draw.line([(x1, y1 + 4), (x2, y2 - 12)], fill=INK, width=3)
+            draw.polygon([(x2, y2 - 2), (x2 - 9, y2 - 16), (x2 + 9, y2 - 16)], fill=INK)
     return image
 
 

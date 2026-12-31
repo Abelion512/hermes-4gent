@@ -3,11 +3,14 @@
 
 ## Infografis
 
-<!-- Required in every PR. One image from
-     `python scripts/ci/pr_infographic.py --facts <facts>.json --out pr-<number>.png`: what changed,
-     who or what it reaches, the risk, and the verdict (MERGE / JANGAN MERGE / BUTUH ...). Bahasa
-     Indonesia in business words, black and white with the one accent colour on the verdict. Not a
-     screenshot of the app, and not a hand-drawn image. -->
+<!-- Wajib di setiap PR, tanpa kecuali, di body dan bukan di komentar: verdict (MERGE / JANGAN MERGE),
+     dampak, temuan berchip P1/P2/P3 kalau ada, ringkasan tiga poin, dan diagram alur sesudah PR.
+
+     python scripts/ci/pr_infographic.py --schema > fakta.json     # bentuk faktanya
+     python scripts/ci/pr_infographic.py --facts fakta.json --out pr-<nomor>.png
+
+     Isi `flow` dari alur yang benar-benar berubah di PR ini. Kalau alurnya tidak terbaca dari diff,
+     node teratas ditulis apa adanya, jangan dikarang. Unggah PNG-nya ke bagian ini. -->
 
 ## Screenshot
 

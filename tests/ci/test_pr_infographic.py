@@ -1,9 +1,8 @@
 """The PR-body infographic: the fact files it refuses, and the picture it draws.
 
-``scripts/ci/pr_infographic.py`` renders the one image every PR body carries
-(``docs/engineering/pr-body-standard.md``). The image exists because prose is what the reader skips,
-so these tests pin the two ways it could turn back into prose or into a plausible lie: a sentence
-where a label belongs, and a claim the facts do not support.
+``scripts/ci/pr_infographic.py`` renders the summary every PR body carries
+(``docs/engineering/pr-body-standard.md``). It is read instead of the diff, so these tests pin the
+two ways it could mislead: prose where a label belongs, and a flow the facts do not support.
 """
 
 from __future__ import annotations
@@ -34,54 +33,44 @@ def test_a_missing_verdict_is_refused() -> None:
         render({key: value for key, value in facts().items() if key != "verdict"})
 
 
-def test_a_verdict_outside_the_three_shapes_is_refused() -> None:
-    with pytest.raises(SystemExit):
-        render(facts(verdict="MUNGKIN"))
-
-
-def test_two_verdicts_glued_together_are_refused() -> None:
-    with pytest.raises(SystemExit):
-        render(facts(verdict="BUTUH SIAP REVIEW"))
-
-
-def test_butuh_with_one_thing_is_accepted() -> None:
-    assert render(facts(verdict="BUTUH REVIEW")).width == 1200
+def test_the_verdict_is_only_merge_or_do_not_merge() -> None:
+    for verdict in ("BUTUH REVIEW", "MUNGKIN", "MERGE DAN BUTUH"):
+        with pytest.raises(SystemExit):
+            render(facts(verdict=verdict))
 
 
 def test_a_sentence_where_a_label_belongs_is_refused() -> None:
     sentence = "worker peta kini ikut ter-emit di output build jadi peta tidak lagi kosong"
     with pytest.raises(SystemExit):
-        render(facts(changed=sentence))
+        render(facts(impact={"level": "sedang", "line": sentence}))
 
 
-def test_a_risk_outside_the_three_levels_is_refused() -> None:
+def test_a_flow_edge_to_an_unknown_node_is_refused() -> None:
     with pytest.raises(SystemExit):
-        render(facts(risk="mungkin"))
+        render(facts(flow={"nodes": [{"id": "a", "label": "build"}], "edges": [["a", "b"]]}))
 
 
-def test_a_panel_image_that_is_not_there_is_refused(tmp_path) -> None:
+def test_a_flow_without_nodes_is_refused() -> None:
     with pytest.raises(SystemExit):
-        render(facts(after={"label": "peta tergambar", "image": str(tmp_path / "missing.png")}))
+        render(facts(flow={"nodes": [], "edges": []}))
 
 
-def test_a_panel_with_a_real_crop_renders_taller(tmp_path) -> None:
-    from PIL import Image
-
-    source = tmp_path / "crop.png"
-    Image.new("RGB", (400, 200), "#888888").save(source)
-    plain = render(facts(before={"label": "peta kosong", "image": ""},
-                         after={"label": "peta tergambar", "image": ""}))
-    with_crop = render(facts(before={"label": "peta kosong", "image": str(source)},
-                             after={"label": "peta tergambar", "image": str(source)}))
-
-    assert with_crop.height >= plain.height
+def test_a_finding_chip_outside_p1_p2_p3_is_refused() -> None:
+    with pytest.raises(SystemExit):
+        render(facts(findings=[{"level": "P9", "title": "worker bisa hilang", "where": "vite.config.ts"}]))
 
 
-def test_the_evidence_stays_one_strip_line() -> None:
-    one = render(facts(evidence=["7 tes lulus"]))
-    three = render(facts(evidence=["7 tes lulus", "0 gagal", "head 8811c2d"]))
+def test_more_than_three_summary_points_are_refused() -> None:
+    with pytest.raises(SystemExit):
+        render(facts(summary=["satu", "dua", "tiga", "empat"]))
 
-    assert three.height == one.height  # one strip line either way; longer numbers, same height
+
+def test_findings_make_the_image_taller() -> None:
+    plain = render(facts())
+    with_findings = render(facts(findings=[{"level": "P1", "title": "worker bisa hilang lagi",
+                                            "where": "apps/desktop/vite.config.ts"}]))
+
+    assert with_findings.height > plain.height
 
 
 def test_the_command_writes_a_png(tmp_path) -> None:
