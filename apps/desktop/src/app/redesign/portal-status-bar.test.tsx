@@ -338,7 +338,11 @@ describe('reordering the redesign’s status bar', () => {
   const chip = (id: string) => root.querySelector<HTMLElement>(`[data-status-item="${id}"]`)!
 
   const chipOrder = () =>
-    [...root.querySelectorAll<HTMLElement>('[data-slot="portal-status-bar-chip"]')].map(chip => chip.dataset.statusItem)
+    // The host readouts (system-vitals-*) wear the bar's chip slot but are not reorderable items,
+    // so a test that lists the bar's order sees the movable chips only.
+    [...root.querySelectorAll<HTMLElement>('[data-slot="portal-status-bar-chip"]')]
+      .map(chip => chip.dataset.statusItem)
+      .filter(id => !id?.startsWith('system-vitals-'))
 
   /** jsdom lays nothing out: give each chip a 60px cell in DOM order so dnd-kit can measure the row. */
   const layOutChipsInARow = () => {
@@ -667,5 +671,95 @@ describe('reordering the redesign’s status bar', () => {
     } finally {
       window.removeEventListener('keydown', onOverlayEscape)
     }
+  })
+})
+
+describe('a plain wheel over the statusbar strip', () => {
+  beforeEach(() => {
+    stubResizeObserver()
+    stubMenuDomApis()
+    $shellChoice.set(true)
+    setInterfaceMode('advanced')
+    setPortalStatusBarOpen(true)
+    $statusbarHiddenIds.set([])
+    $statusbarOrder.set([])
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+    setInterfaceMode('simple')
+    setPortalStatusBarOpen(true)
+    $shellChoice.set(null)
+  })
+
+  // jsdom has no layout, so the scroller gets the numbers the browser would report and clamps
+  // scrollLeft the way a real one does.
+  const stubLayout = (scroller: HTMLElement, width: number, viewport: number) => {
+    let left = 0
+
+    Object.defineProperty(scroller, 'scrollWidth', { configurable: true, get: () => width })
+    Object.defineProperty(scroller, 'clientWidth', { configurable: true, get: () => viewport })
+    Object.defineProperty(scroller, 'scrollLeft', {
+      configurable: true,
+      get: () => left,
+      set: (next: number) => {
+        left = Math.max(0, Math.min(next, width - viewport))
+      }
+    })
+  }
+
+  const mountStrip = () => {
+    // `baseElement`, not `container`: the bar renders into a portal outside the test's own
+    // container, so only the document body holds it.
+    const { baseElement } = render(
+      <MemoryRouter>
+        <PortalStatusBar>
+          <PortalStatusBarItems contributed={new Set()} items={[item('workspace-cwd'), item('agents')]} />
+        </PortalStatusBar>
+      </MemoryRouter>
+    )
+
+    const strip = baseElement.querySelector('[data-slot="portal-status-bar-items"]') as HTMLElement
+    const scroller = strip.closest('[data-slot="portal-status-bar"]') as HTMLElement
+
+    return { scroller, strip }
+  }
+
+  const wheel = (target: HTMLElement, deltaY: number) => {
+    const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY })
+    target.dispatchEvent(event)
+
+    return event
+  }
+
+  it('turns the strip sideways on a plain vertical wheel, and keeps the page still while it moves', () => {
+    const { scroller, strip } = mountStrip()
+    stubLayout(scroller, 600, 300)
+
+    const event = wheel(strip, 120)
+
+    expect(scroller.scrollLeft).toBe(120)
+    expect(event.defaultPrevented).toBe(true)
+  })
+
+  it('leaves the page its wheel once the strip is at its end', () => {
+    const { scroller, strip } = mountStrip()
+    stubLayout(scroller, 600, 300)
+    scroller.scrollLeft = 300
+
+    const event = wheel(strip, 120)
+
+    expect(scroller.scrollLeft).toBe(300)
+    expect(event.defaultPrevented).toBe(false)
+  })
+
+  it('leaves the page its wheel when every chip already fits', () => {
+    const { scroller, strip } = mountStrip()
+    stubLayout(scroller, 300, 300)
+
+    const event = wheel(strip, 120)
+
+    expect(event.defaultPrevented).toBe(false)
   })
 })
