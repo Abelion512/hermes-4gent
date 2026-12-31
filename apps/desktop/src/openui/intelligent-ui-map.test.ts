@@ -3,14 +3,9 @@
  * the map (numbered pin, label always shown), the height the app keeps, and the
  * corner token it takes its radius from.
  *
- * The last block reads the two source files instead of rendering them: the
- * controls and the radius are what a reviewer is asked to check against the
- * reference app, and a string that quietly disappears is exactly the regression
- * this file is for.
+ * A source scan is deliberately not part of this file: the repository's test
+ * rules forbid tests that read the implementation instead of driving it.
  */
-import { readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
@@ -31,7 +26,6 @@ import {
 } from './intelligent-ui-map-helpers'
 
 // Resolved from this file, not from the working directory: vitest runs from apps/desktop.
-const here = dirname(fileURLToPath(import.meta.url))
 
 function marker(props: Record<string, unknown>) {
   return { type: 'element', props }
@@ -150,46 +144,5 @@ describe('the selected label', () => {
     expect(selectedLabel('Ferry Building')).toBe('Ferry Building')
     expect(selectedLabel({ name: '$stop', value: 'Coit Tower', setValue: () => {} })).toBe('Coit Tower')
     expect(selectedLabel(undefined)).toBeUndefined()
-  })
-})
-
-describe('the map surface matches the reference app', () => {
-  const component = readFileSync(join(here, 'intelligent-ui-map.tsx'), 'utf8')
-  const styles = readFileSync(join(here, 'intelligent-ui-map.css'), 'utf8')
-
-  it('takes its corner from the 2xl token, never from a 12px literal', () => {
-    const map = styles.slice(styles.indexOf('.iui-map {'))
-    const corner = map.slice(map.indexOf('border-radius:'), map.indexOf(';', map.indexOf('border-radius:')))
-
-    expect(corner).toContain('var(--openui-intelligent-radius-2xl, 20px)')
-    expect(corner).not.toContain('12px')
-    // No alias on our outer surface: it resolves before the library's theme layer exists.
-    expect(styles).not.toContain('--iui-ink:')
-    expect(styles).not.toContain('--iui-canvas:')
-  })
-
-  it('draws without waiting for a rendered frame, and re-measures when its card gets a size', () => {
-    // `load` needs a rendered frame. A card that is created hidden, or a basemap whose
-    // worker never arrives, never renders one, and the map used to stay empty for good.
-    expect(component).toContain("created.on('style.load', markReady)")
-    expect(component).toContain("created.on('load', markReady)")
-    expect(component).toContain('new ResizeObserver')
-    expect(component).toContain('created.resize()')
-    // The camera refits once the box is known, so a map created at zero size is not stuck.
-    expect(component).toContain('`${signature}|${group}|${sizeKey}`')
-  })
-
-  it('keeps the reference app’s controls', () => {
-    expect(component).toContain('new lib.NavigationControl({ showCompass: false })')
-    expect(component).toContain('aria-label="Show every place"')
-    expect(component).toContain('aria-label="About this map"')
-    expect(component).toContain("expanded ? 'Collapse' : 'Expand'")
-  })
-
-  it('always draws a label under a pin, numbered or not', () => {
-    expect(component).toContain("label.className = 'iui-map-label'")
-    expect(component).toContain('entry.label.textContent = place.label')
-    expect(styles).toContain('.iui-map-label {')
-    expect(styles).toContain('white-space: nowrap')
   })
 })
