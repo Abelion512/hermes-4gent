@@ -74,6 +74,8 @@ export interface UpdaterStatusWire {
   latestTag?: string | null
   /** GitHub release tag for patch-notes lookup when distinct from native latestTag (e.g. MSIX quad or vX.Y.Z+canary.*). */
   releaseTag?: string | null
+  /** The checkout's GitHub origin (`owner/repo`) when this install is a fork; absent on packaged installs. */
+  repository?: string
   targetSha?: string
   commits?: { sha: string; summary: string; author: string; at: number }[]
   dirty?: boolean

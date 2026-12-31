@@ -1234,6 +1234,8 @@ export interface DesktopUpdateStatus {
   latestTag?: string | null
   /** GitHub release tag for patch-notes lookup when distinct from native latestTag (e.g. MSIX quad or vX.Y.Z+canary.*). */
   releaseTag?: string | null
+  /** The checkout's GitHub origin (`owner/repo`) when this install runs a fork; absent on packaged installs. */
+  repository?: string
   /** Source stable: the release version the channel resolves to, e.g. `0.21.6`. */
   sourceVersion?: string
   /** Source stable: true when forward-only and proven newer than the release; null when forward-only

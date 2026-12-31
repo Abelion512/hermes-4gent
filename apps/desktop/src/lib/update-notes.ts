@@ -8,9 +8,24 @@
  * the caller keeps the commit changelog when nothing comes back.
  */
 
-const REPOSITORY = 'NousResearch/hermes-agent'
-const API = `https://api.github.com/repos/${REPOSITORY}`
-const SITE = `https://github.com/${REPOSITORY}`
+/**
+ * Where the notes come from: the running checkout's own origin when that
+ * install is a fork, upstream otherwise. Main resolves it
+ * (electron/updater/repository-remote.ts) and reports it on the status; a
+ * packaged build carries no checkout, so it reports none and stays upstream.
+ */
+const DEFAULT_REPOSITORY = 'NousResearch/hermes-agent'
+const REPOSITORY_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9._-]+$/
+
+/** The repository this install's notes come from; upstream when it names none or names it badly. */
+export function updateRepository(repository?: null | string): string {
+  const value = repository?.trim()
+
+  return value && REPOSITORY_RE.test(value) ? value : DEFAULT_REPOSITORY
+}
+
+const apiBase = (repository: string): string => `https://api.github.com/repos/${repository}`
+const siteBase = (repository: string): string => `https://github.com/${repository}`
 const MAX_ITEMS = 5
 // Recent merges and release pointers move over time; re-read them, but not on every dialog open.
 const PULLS_TTL_MS = 10 * 60_000
@@ -28,6 +43,7 @@ interface NotesStatus {
   currentSha?: string
   latestTag?: null | string
   releaseTag?: null | string
+  repository?: string
   rollback?: boolean
   sourceVersion?: string
   targetSha?: string
@@ -82,13 +98,15 @@ const isSha = (value?: string): value is string => Boolean(value && /^[0-9a-f]{7
 
 /** Where "more info" lives: the release page, or the compare view of exactly this update. */
 export function updateNotesUrl(source: UpdateNotesSource, status: NotesStatus): string {
+  const site = siteBase(updateRepository(status.repository))
+
   if (source.kind === 'release') {
-    return source.tag ? `${SITE}/releases/tag/${encodeURIComponent(source.tag)}` : `${SITE}/releases/latest`
+    return source.tag ? `${site}/releases/tag/${encodeURIComponent(source.tag)}` : `${site}/releases/latest`
   }
 
   return isSha(status.currentSha) && isSha(status.targetSha)
-    ? `${SITE}/compare/${status.currentSha}...${status.targetSha}`
-    : `${SITE}/commits/main`
+    ? `${site}/compare/${status.currentSha}...${status.targetSha}`
+    : `${site}/commits/main`
 }
 
 // Full text: the dialog clamps the display and keeps the whole item for hover.
@@ -366,28 +384,39 @@ async function getJson(url: string): Promise<unknown> {
 }
 
 const releases = new Map<string, { at: number; items: Promise<null | string[]> }>()
-let pulls: null | { at: number; rows: Promise<readonly PullRow[]> } = null
+const pulls = new Map<string, { at: number; rows: Promise<readonly PullRow[]> }>()
 
-function recentPulls(): Promise<readonly PullRow[]> {
-  if (!pulls || Date.now() - pulls.at > PULLS_TTL_MS) {
-    // Recently updated closed PRs hold the newest merges; one request, no auth.
-    const rows = getJson(`${API}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100`).then(
-      (json): readonly PullRow[] => (Array.isArray(json) ? json : [])
-    )
+function recentPulls(repository: string): Promise<readonly PullRow[]> {
+  const cached = pulls.get(repository)
 
-    pulls = { at: Date.now(), rows }
-    rows.catch(() => {
-      pulls = null
-    })
+  if (cached && Date.now() - cached.at <= PULLS_TTL_MS) {
+    return cached.rows
   }
 
-  return pulls.rows
+  // Recently updated closed PRs hold the newest merges; one request, no auth.
+  const rows = getJson(`${apiBase(repository)}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100`).then(
+    (json): readonly PullRow[] => (Array.isArray(json) ? json : [])
+  )
+  const entry = { at: Date.now(), rows }
+
+  pulls.set(repository, entry)
+  rows.catch(() => {
+    if (pulls.get(repository) === entry) {
+      pulls.delete(repository)
+    }
+  })
+
+  return rows
 }
 
 /** A release's headlines; null when GitHub confirms the tag has no release. */
-async function readRelease(tag: null | string): Promise<null | string[]> {
+async function readRelease(repository: string, tag: null | string): Promise<null | string[]> {
   try {
-    const release = await getJson(tag ? `${API}/releases/tags/${encodeURIComponent(tag)}` : `${API}/releases/latest`)
+    const release = await getJson(
+      tag
+        ? `${apiBase(repository)}/releases/tags/${encodeURIComponent(tag)}`
+        : `${apiBase(repository)}/releases/latest`
+    )
 
     return extractReleaseHighlights(String((release as { body?: unknown })?.body ?? ''))
   } catch (error) {
@@ -399,8 +428,8 @@ async function readRelease(tag: null | string): Promise<null | string[]> {
   }
 }
 
-function releaseHighlights(tag: null | string): Promise<null | string[]> {
-  const key = tag ?? 'latest'
+function releaseHighlights(repository: string, tag: null | string): Promise<null | string[]> {
+  const key = `${repository}|${tag ?? 'latest'}`
   const cached = releases.get(key)
   const now = Date.now()
 
@@ -408,7 +437,7 @@ function releaseHighlights(tag: null | string): Promise<null | string[]> {
     return cached.items
   }
 
-  const items = readRelease(tag)
+  const items = readRelease(repository, tag)
   const entry = { at: now, items }
   releases.set(key, entry)
   items.catch(() => {
@@ -426,7 +455,7 @@ function fetchPrItems(status: NotesStatus): Promise<string[]> {
     return Promise.resolve([])
   }
 
-  return recentPulls()
+  return recentPulls(updateRepository(status.repository))
     .then(rows => latestMergedPrTitles(rows, status.commits ?? [], status.behind))
     .catch(() => [])
 }
@@ -447,7 +476,7 @@ export async function fetchUpdateNotes(source: UpdateNotesSource, status: NotesS
   let items: null | string[]
 
   try {
-    items = await releaseHighlights(source.tag)
+    items = await releaseHighlights(updateRepository(status.repository), source.tag)
   } catch {
     return { items: [], missing: false }
   }
