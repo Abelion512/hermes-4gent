@@ -68,7 +68,7 @@ import { sessionRefFromMarkdownHref } from '@/lib/session-refs'
 import { TOOL_MEDIA_RENDERER_AREA } from '@/lib/tool-media-renderers'
 import { remarkTranscriptDirectives } from '@/lib/transcript-directives'
 import { cn } from '@/lib/utils'
-import { programCandidate, programInTranscript, OpenUiLangSurface } from '@/openui/lang-surface'
+import { OpenUiLangSurface, programCandidate, programInTranscript } from '@/openui/lang-surface'
 import { useForcedTextDirection } from '@/store/text-direction'
 import { $uiMode } from '@/store/ui-mode'
 
