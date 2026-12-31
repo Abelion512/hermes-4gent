@@ -47,7 +47,9 @@ describe('createSlashHandler', () => {
     patchUiState({ sid: 'owner' })
     const ctx = buildCtx()
     let reject!: (error: unknown) => void
-    const slashExec = new Promise((_, fail) => { reject = fail })
+    const slashExec = new Promise((_, fail) => {
+      reject = fail
+    })
     ctx.gateway.gw.request.mockImplementation((method: string) =>
       method === 'slash.exec' ? slashExec : Promise.resolve({})
     )
@@ -78,7 +80,10 @@ describe('createSlashHandler', () => {
     ctx.local.getHistoryItems.mockReturnValue(rows)
     ctx.local.getLastUserMsg.mockReturnValue(prompt.text)
     ctx.transcript.trimLastExchange.mockImplementation((items: Msg[]) =>
-      items.slice(0, items.findLastIndex(row => row.role === 'user'))
+      items.slice(
+        0,
+        items.findLastIndex(row => row.role === 'user')
+      )
     )
     ctx.gateway.rpc.mockResolvedValue({ removed: 2 })
 
@@ -92,34 +97,37 @@ describe('createSlashHandler', () => {
     expect(kept.at(-1)).toBe(next)
   })
 
-  it.each(['/undo', '/retry'])('%s removes clarification answers with the prompt but keeps shell output', async command => {
-    patchUiState({ sid: 'owner' })
-    const ctx = buildCtx()
-    const content = JSON.stringify({
-      outcome: 'submitted',
-      responses: [{ question: 'Where?', status: 'answered', user_response: 'here' }]
-    })
-    const rows = toTranscriptMessages([
-      { role: 'user', text: 'earlier' },
-      { role: 'assistant', text: 'kept' },
-      { role: 'user', text: '!pwd' }, // Literal prompt, not the shell echo below.
-      { content, name: 'clarify', role: 'tool' },
-      { role: 'assistant', text: 'done' }
-    ])
-    const shell: Msg = { role: 'user', text: '!pwd', userSource: 'shell' }
-    const output: Msg = { role: 'system', text: '/work' }
-    const kept = [...rows.slice(0, 2), shell, output]
-    rows.push(shell, output)
-    ctx.local.getHistoryItems.mockReturnValue(rows)
-    ctx.local.getLastUserMsg.mockReturnValue('!pwd')
-    ctx.gateway.rpc.mockResolvedValue({ removed: 4 })
+  it.each(['/undo', '/retry'])(
+    '%s removes clarification answers with the prompt but keeps shell output',
+    async command => {
+      patchUiState({ sid: 'owner' })
+      const ctx = buildCtx()
+      const content = JSON.stringify({
+        outcome: 'submitted',
+        responses: [{ question: 'Where?', status: 'answered', user_response: 'here' }]
+      })
+      const rows = toTranscriptMessages([
+        { role: 'user', text: 'earlier' },
+        { role: 'assistant', text: 'kept' },
+        { role: 'user', text: '!pwd' }, // Literal prompt, not the shell echo below.
+        { content, name: 'clarify', role: 'tool' },
+        { role: 'assistant', text: 'done' }
+      ])
+      const shell: Msg = { role: 'user', text: '!pwd', userSource: 'shell' }
+      const output: Msg = { role: 'system', text: '/work' }
+      const kept = [...rows.slice(0, 2), shell, output]
+      rows.push(shell, output)
+      ctx.local.getHistoryItems.mockReturnValue(rows)
+      ctx.local.getLastUserMsg.mockReturnValue('!pwd')
+      ctx.gateway.rpc.mockResolvedValue({ removed: 4 })
 
-    createSlashHandler(ctx)(command)
-    await new Promise(resolve => setImmediate(resolve))
+      createSlashHandler(ctx)(command)
+      await new Promise(resolve => setImmediate(resolve))
 
-    const [update] = ctx.transcript.setHistoryItems.mock.calls[0]!
-    expect(update(rows)).toEqual(kept)
-  })
+      const [update] = ctx.transcript.setHistoryItems.mock.calls[0]!
+      expect(update(rows)).toEqual(kept)
+    }
+  )
 
   it('opens the unified sessions overlay for /resume', () => {
     const ctx = buildCtx()
@@ -146,13 +154,13 @@ describe('createSlashHandler', () => {
     expect(gatewayWork(ctx)).toEqual([])
   })
 
-  it('blocks immediate resume-by-id while a turn is busy', () => {
+  it('resumes by id while the current session is busy', () => {
     patchUiState({ busy: true, sid: 'sid-abc' })
-    const ctx = buildCtx({ session: { ...buildSession(), guardBusySessionSwitch: vi.fn(() => true) } })
+    const ctx = buildCtx()
 
     expect(createSlashHandler(ctx)('/resume sid-old')).toBe(true)
-    expect(ctx.session.guardBusySessionSwitch).toHaveBeenCalled()
-    expect(ctx.session.resumeById).not.toHaveBeenCalled()
+    expect(ctx.session.guardBusySessionSwitch).not.toHaveBeenCalled()
+    expect(ctx.session.resumeById).toHaveBeenCalledWith('sid-old')
   })
 
   it('opens the grid-test overlay locally', () => {
@@ -343,6 +351,27 @@ describe('createSlashHandler', () => {
     expect(writeClipboardText).not.toHaveBeenCalled()
   })
 
+  it('bare /copy skips interrupt markers and failure cards for the last real answer', async () => {
+    const writeClipboardText = vi.spyOn(ClipboardModule, 'writeClipboardText').mockResolvedValue(true)
+    vi.spyOn(TerminalSetupModule, 'isRemoteShellSession').mockReturnValue(false)
+
+    const ctx = buildCtx({
+      local: {
+        ...buildLocal(),
+        getHistoryItems: vi.fn(() => [
+          { role: 'assistant', text: 'the real answer' },
+          { noAnswer: true, role: 'assistant', text: '*[interrupted]*' },
+          { noAnswer: true, role: 'assistant', text: 'Provider error: 503' }
+        ])
+      }
+    })
+
+    expect(createSlashHandler(ctx)('/copy')).toBe(true)
+    await vi.waitFor(() => {
+      expect(writeClipboardText).toHaveBeenCalledWith('the real answer')
+    })
+  })
+
   it('keeps native-first copy in local tmux sessions', async () => {
     const tmuxBackup = process.env.TMUX
     process.env.TMUX = '/tmp/tmux-123/default,1,0'
@@ -477,6 +506,17 @@ describe('createSlashHandler', () => {
     })
   })
 
+  it('shows what /skills install installed: the scan report the gateway returned', async () => {
+    const log = 'Fetching: owner/repo/foo\nScan: foo (owner/repo/community)  Verdict: SAFE'
+    const rpc = vi.fn(() => Promise.resolve({ installed: true, log, name: 'foo' }))
+    const ctx = buildCtx({ gateway: { ...buildGateway(), rpc } })
+
+    expect(createSlashHandler(ctx)('/skills install foo')).toBe(true)
+    await vi.waitFor(() =>
+      expect(ctx.transcript.panel).toHaveBeenCalledWith(t('slashCmd.ops.skills.installed', 'foo'), [{ text: log }])
+    )
+  })
+
   it('opens the pet picker for /pet list only', () => {
     const ctx = buildCtx()
 
@@ -580,8 +620,14 @@ describe('createSlashHandler', () => {
 
   it('only applies compression snapshots while execution authority is fresh', async () => {
     const source = {
-      model: 'test', tools: {}, skills: {}, execution_epoch: 'owner', execution_generation: 2,
-      execution_state: 'idle', running: false, stored_session_id: 'stored-source'
+      model: 'test',
+      tools: {},
+      skills: {},
+      execution_epoch: 'owner',
+      execution_generation: 2,
+      execution_state: 'idle',
+      running: false,
+      stored_session_id: 'stored-source'
     }
 
     const flush = () => new Promise(resolve => setImmediate(resolve))
@@ -594,7 +640,12 @@ describe('createSlashHandler', () => {
     ]) {
       patchUiState({ sid: 'source', info: source, busy: false })
       let resolve!: (value: any) => void
-      const rpc = vi.fn(() => new Promise<any>(done => { resolve = done }))
+      const rpc = vi.fn(
+        () =>
+          new Promise<any>(done => {
+            resolve = done
+          })
+      )
       const ctx = buildCtx({ gateway: { ...buildGateway(), rpc } })
       createSlashHandler(ctx)('/compress')
       const current = { ...source, ...change }
@@ -619,15 +670,28 @@ describe('createSlashHandler', () => {
     // Ordinary metadata refresh is not a new execution; fresh partial info merges.
     patchUiState({ sid: 'source', info: source, busy: false })
     let resolve!: (value: any) => void
-    const ctx = buildCtx({ gateway: { ...buildGateway(), rpc: vi.fn(() => new Promise<any>(done => { resolve = done })) } })
+    const ctx = buildCtx({
+      gateway: {
+        ...buildGateway(),
+        rpc: vi.fn(
+          () =>
+            new Promise<any>(done => {
+              resolve = done
+            })
+        )
+      }
+    })
     createSlashHandler(ctx)('/compress')
     patchUiState({ info: { ...source, model: 'refreshed' } })
-    resolve({ info: { execution_epoch: 'owner', execution_generation: 2 }, messages: [{ role: 'assistant', text: 'fresh summary' }] })
+    resolve({
+      info: { execution_epoch: 'owner', execution_generation: 2 },
+      messages: [{ role: 'assistant', text: 'fresh summary' }]
+    })
     await flush()
     expect(getUiState().info).toMatchObject({ ...source, model: 'refreshed' })
-    expect(ctx.transcript.setHistoryItems).toHaveBeenCalledWith(expect.arrayContaining([
-      expect.objectContaining({ role: 'assistant', text: 'fresh summary' })
-    ]))
+    expect(ctx.transcript.setHistoryItems).toHaveBeenCalledWith(
+      expect.arrayContaining([expect.objectContaining({ role: 'assistant', text: 'fresh summary' })])
+    )
   })
 
   it('reloads skills in the live gateway and refreshes the catalog', async () => {
@@ -943,7 +1007,12 @@ describe('createSlashHandler', () => {
       gateway: { ...buildGateway(), rpc },
       local: {
         catalog: {
-          canon: { '/backup': '/backup', '/platforms': '/platforms', '/sethome': '/sethome', '/snapshot-x': '/snapshot-x' },
+          canon: {
+            '/backup': '/backup',
+            '/platforms': '/platforms',
+            '/sethome': '/sethome',
+            '/snapshot-x': '/snapshot-x'
+          },
           retired: {
             '/platform': '`/platform` is now `/platforms`.',
             '/set-home': '`/set-home` is now `/sethome`.',
@@ -955,7 +1024,9 @@ describe('createSlashHandler', () => {
 
     expect(createSlashHandler(ctx)(`${command} arg`)).toBe(true)
     expect(ctx.transcript.sys).toHaveBeenCalledTimes(1)
-    expect(ctx.transcript.sys).toHaveBeenCalledWith(expect.stringMatching(/is now `\/(platforms|backup snapshot|sethome)`/))
+    expect(ctx.transcript.sys).toHaveBeenCalledWith(
+      expect.stringMatching(/is now `\/(platforms|backup snapshot|sethome)`/)
+    )
     expect(gatewayWork(ctx)).toEqual([])
     expect(rpc).not.toHaveBeenCalled()
   })
@@ -1048,7 +1119,9 @@ describe('createSlashHandler', () => {
   })
 
   it('runs a case-different spelling as the quick command it folds to exactly, not its separator sibling', async () => {
-    const ctx = buildCtx({ local: { catalog: { canon: { '/report-now': '/report-now', '/report_now': '/report_now' } } } })
+    const ctx = buildCtx({
+      local: { catalog: { canon: { '/report-now': '/report-now', '/report_now': '/report_now' } } }
+    })
 
     expect(createSlashHandler(ctx)('/Report_Now x')).toBe(true)
     await vi.waitFor(() => {
@@ -1167,20 +1240,22 @@ describe('createSlashHandler', () => {
     await vi.waitFor(() => expect(ctx.gateway.gw.request).toHaveBeenCalledWith('command.dispatch', expect.anything()))
   })
 
-  it('pages a long owner read from slash.exec like main\'s sidecar output', async () => {
+  it("pages a long owner read from slash.exec like main's sidecar output", async () => {
     // The shared owner answers a read as `{type: 'exec', output}` (gateway/session_commands.py);
     // main's sidecar sent bare `{output}`, paged when long. /context and /cron must still open
     // the pager, not collapse to a one-line system row.
     patchUiState({ sid: 'sid-abc' })
-    const output = ['Conversation: 4 messages', '  user: 2, assistant: 2, tool: 0, system: 0', 'Model: fake-model'].join('\n')
+    const output = [
+      'Conversation: 4 messages',
+      '  user: 2, assistant: 2, tool: 0, system: 0',
+      'Model: fake-model'
+    ].join('\n')
 
     const ctx = buildCtx({
       gateway: {
         gw: {
           getLogTail: vi.fn(() => ''),
-          request: vi.fn((method: string) =>
-            Promise.resolve(method === 'slash.exec' ? { output, type: 'exec' } : {})
-          )
+          request: vi.fn((method: string) => Promise.resolve(method === 'slash.exec' ? { output, type: 'exec' } : {}))
         },
         rpc: vi.fn(() => Promise.resolve({}))
       }
@@ -1491,8 +1566,9 @@ describe('createSlashHandler', () => {
       const forwarded = gatewayWork(ctx).some(
         ([method, params]) =>
           (method === 'slash.exec' || method === 'command.dispatch') &&
-          `/${String((params as { command?: string; name?: string }).command ?? (params as { name?: string }).name ?? '')}`
-            .split(/\s+/)[0] === command
+          `/${String((params as { command?: string; name?: string }).command ?? (params as { name?: string }).name ?? '')}`.split(
+            /\s+/
+          )[0] === command
       )
 
       if (forwarded) {
@@ -1676,7 +1752,9 @@ const buildGateway = () => ({
     kill: ReturnType<typeof vi.fn>
     request: ReturnType<typeof vi.fn<(method: string, params?: Record<string, unknown>) => Promise<unknown>>>
   },
-  rpc: vi.fn(async (_method: string, _params?: Record<string, unknown>): Promise<null | Record<string, unknown>> => ({})) as unknown as SlashHandlerContext['gateway']['rpc'] & ReturnType<typeof vi.fn>
+  rpc: vi.fn(
+    async (_method: string, _params?: Record<string, unknown>): Promise<null | Record<string, unknown>> => ({})
+  ) as unknown as SlashHandlerContext['gateway']['rpc'] & ReturnType<typeof vi.fn>
 })
 
 const buildLocal = () => ({

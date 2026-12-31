@@ -36,6 +36,12 @@ export type OpenUiChatSurfaceProps = {
   sessionId: null | string
   /** The source prose, drawn when the library cannot draw this card. */
   fallback: ReactNode
+  /**
+   * A host that wants the card's actions for itself. Returning true means the
+   * event is handled and the composer is left alone - the clarify card answers
+   * its tool call that way, instead of sending the answer as a new turn.
+   */
+  onAction?: (event: { humanFriendlyMessage?: string; params?: Record<string, unknown>; type: string }) => boolean
 }
 
 /** The words an action carries back to the assistant. */
@@ -45,10 +51,11 @@ function messageOf(event: { humanFriendlyMessage?: string; params?: Record<strin
   return typeof message === 'string' && message.trim() ? message : (event.humanFriendlyMessage ?? '')
 }
 
-export function OpenUiChatSurface({ fallback, kind, lang, sessionId }: OpenUiChatSurfaceProps): ReactNode {
+export function OpenUiChatSurface({ fallback, kind, lang, onAction, sessionId }: OpenUiChatSurfaceProps): ReactNode {
   const [parts, setParts] = useState<Parts | null>(null)
   const [failed, setFailed] = useState(false)
   const [errors, setErrors] = useState<string[]>([])
+  const [dropped, setDropped] = useState<string[]>([])
   const [refused, setRefused] = useState(false)
 
   useEffect(() => {
@@ -72,9 +79,15 @@ export function OpenUiChatSurface({ fallback, kind, lang, sessionId }: OpenUiCha
     }
   }, [])
 
-  // A program the library rejects is a finding, not a blank card: the source
-  // prose is drawn and the DOM keeps the library's own words for the report.
-  if (failed || errors.length > 0) {
+  // A refused statement costs its own line, not the card: what is left is drawn
+  // again. Only when nothing is left (or the chunk never arrived) does the
+  // source prose stand in, with the library's own words kept in the DOM.
+  const kept = lang
+    .split('\n')
+    .filter(line => line.trim() !== '')
+    .filter(line => !dropped.includes(line))
+
+  if (failed || kept.length === 0) {
     return createElement(
       'div',
       {
@@ -94,7 +107,11 @@ export function OpenUiChatSurface({ fallback, kind, lang, sessionId }: OpenUiCha
   // action runner (the copy action, and whatever the package ships next), which
   // `loadGalleryParts` already wraps: this module never imports the packages
   // itself, so a flag-off app never loads them.
-  const onAction = (event: { humanFriendlyMessage?: string; params?: Record<string, unknown>; type: string }) => {
+  const handleAction = (event: { humanFriendlyMessage?: string; params?: Record<string, unknown>; type: string }) => {
+    if (onAction?.(event)) {
+      return
+    }
+
     if (event.type !== 'continue_conversation') {
       parts.onAction(event as never)
 
@@ -122,13 +139,24 @@ export function OpenUiChatSurface({ fallback, kind, lang, sessionId }: OpenUiCha
       parts.ThemeProvider,
       { darkTheme: parts.theme, lightTheme: parts.theme, mode },
       createElement(parts.Renderer as unknown as ComponentType<Record<string, unknown>>, {
+        key: `${kind}:${dropped.length}`,
         library: parts.library,
-        onAction,
-        onError: (reported: Array<{ message?: string }>) =>
-          setErrors(reported.map(entry => entry.message ?? String(entry))),
+        onAction: handleAction,
+        onError: (reported: Array<{ message?: string }>) => {
+          const messages = reported.map(entry => entry.message ?? String(entry))
+
+          setErrors(messages)
+          // One statement per round, from the end: a component the library refuses
+          // costs its own line and the rest of the card still draws.
+          setDropped(current => (current.length + 1 < kept.length ? [...current, kept[kept.length - 1 - current.length]] : current))
+
+          if (kept.length <= 1) {
+            setFailed(true)
+          }
+        },
         // Escapes the program wrote inside its strings are characters by now, so a
         // `\n` in a reference program is a line break instead of two visible letters.
-        response: unescapeLangStrings(lang)
+        response: unescapeLangStrings(kept.join('\n'))
       })
     ),
     refused
