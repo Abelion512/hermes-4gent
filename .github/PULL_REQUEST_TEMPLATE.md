@@ -25,79 +25,81 @@
 <!-- Wajib di setiap PR. Setiap tes dan check yang jalan di head commit PR ini: namanya, lulus atau
      gagal. Yang gagal ditulis gagal, dengan potongan log yang menunjukkan. -->
 
-## What does this PR do?
+## Apa yang PR ini lakukan?
 
-<!-- Describe the change clearly. What problem does it solve? Why is this approach the right one? -->
+<!-- Jelaskan perubahannya dengan jelas. Masalah apa yang diselesaikan, dan kenapa pendekatan ini yang benar. -->
 
 
 
-## Related Issue
+## Issue terkait
 
-<!-- Link the issue this PR addresses. If no issue exists, consider creating one first. -->
+<!-- Tautkan issue yang ditangani PR ini. Kalau belum ada, pertimbangkan membuatnya lebih dulu. -->
 
 Fixes #
 
-## Type of Change
+## Jenis perubahan
 
-<!-- Check the one that applies. -->
+<!-- Centang satu yang berlaku. -->
 
-- [ ] 🐛 Bug fix (non-breaking change that fixes an issue)
-- [ ] ✨ New feature (non-breaking change that adds functionality)
-- [ ] 🔒 Security fix (undisclosed vulnerabilities in [SECURITY.md](https://github.com/NousResearch/hermes-agent/blob/main/SECURITY.md) §3.1 scope go to [Security Advisories](https://github.com/NousResearch/hermes-agent/security/advisories/new) first, not a public PR)
-- [ ] 📝 Documentation update
-- [ ] ✅ Tests (adding or improving test coverage)
-- [ ] ♻️ Refactor (no behavior change)
-- [ ] 🎯 New skill (bundled or hub)
+- [ ] 🐛 Perbaikan bug (perubahan yang memperbaiki masalah tanpa memutus perilaku)
+- [ ] ✨ Fitur baru (perubahan yang menambah kemampuan)
+- [ ] 🔒 Perbaikan keamanan (kerentanan dalam lingkup [SECURITY.md](https://github.com/NousResearch/hermes-agent/blob/main/SECURITY.md) §3.1 masuk ke [Security Advisories](https://github.com/NousResearch/hermes-agent/security/advisories/new) lebih dulu, bukan PR publik)
+- [ ] 📝 Perubahan dokumentasi
+- [ ] ✅ Tes (menambah atau memperbaiki cakupan tes)
+- [ ] ♻️ Refactor (tanpa perubahan perilaku)
+- [ ] 🎯 Skill baru (bawaan atau hub)
 
-## Changes Made
+## Perubahan yang dibuat
 
-<!-- List the specific changes. Include file paths for code changes. -->
+<!-- Daftar perubahan spesifiknya. Sertakan path berkas untuk perubahan kode. -->
 
 - 
 
-## How to Test
+## Cara menguji
 
-<!-- Steps to verify this change works. For bugs: reproduction steps + proof that the fix works. -->
+<!-- Langkah untuk memastikan perubahan ini bekerja. Untuk bug: langkah reproduksi + bukti perbaikannya. -->
 
 1. 
 2. 
 3. 
 
-## Checklist
+## Daftar periksa
 
-<!-- Complete these before requesting review. -->
+<!-- Lengkapi sebelum meminta review. -->
 
-### Code
+### Kode
 
-- [ ] I've read the [Contributing Guide](https://github.com/NousResearch/hermes-agent/blob/main/CONTRIBUTING.md)
-- [ ] My commit messages follow [Conventional Commits](https://www.conventionalcommits.org/) (`fix(scope):`, `feat(scope):`, etc.)
-- [ ] I searched for [existing PRs](https://github.com/NousResearch/hermes-agent/pulls) to make sure this isn't a duplicate
-- [ ] My PR contains **only** changes related to this fix/feature (no unrelated commits)
-- [ ] I've run `just test` on the tests for the code I changed, and they pass
-- [ ] `just check` passes (the blocking lint and code-health checks CI runs)
-- [ ] I've added tests for my changes (required for bug fixes, strongly encouraged for features)
-- [ ] I've tested on my platform: <!-- e.g. Ubuntu 24.04, macOS 15.2, Windows 11 -->
+- [ ] Saya sudah membaca [Panduan Kontribusi](https://github.com/NousResearch/hermes-agent/blob/main/CONTRIBUTING.md)
+- [ ] Pesan commit saya mengikuti [Conventional Commits](https://www.conventionalcommits.org/) (`fix(scope):`, `feat(scope):`, dan seterusnya)
+- [ ] Saya mencari [PR yang sudah ada](https://github.com/NousResearch/hermes-agent/pulls) untuk memastikan ini bukan duplikat
+- [ ] PR ini **hanya** memuat perubahan untuk perbaikan/fitur ini (tanpa commit yang tidak terkait)
+- [ ] Saya menjalankan `just test` pada tes untuk kode yang saya ubah, dan lulus
+- [ ] `just check` lulus (lint dan pemeriksaan kode yang memblokir di CI)
+- [ ] Saya menambahkan tes untuk perubahan saya (wajib untuk perbaikan bug, sangat dianjurkan untuk fitur)
+- [ ] Saya menguji di platform saya: <!-- misalnya Ubuntu 24.04, macOS 15.2, Windows 11 -->
 
-### Documentation & Housekeeping
+### Dokumentasi dan kerapian
 
-<!-- Check all that apply. It's OK to check "N/A" if a category doesn't apply to your change. -->
+<!-- Centang yang berlaku. Boleh centang "N/A" kalau kategorinya tidak berlaku. -->
 
-- [ ] I've updated relevant documentation (README, `docs/`, docstrings) — or N/A
-- [ ] I've updated `cli-config.yaml.example` if I added/changed config keys — or N/A
-- [ ] I've updated `CONTRIBUTING.md` or `AGENTS.md` if I changed architecture or workflows — or N/A
-- [ ] I've considered cross-platform impact (Windows, macOS) per the [compatibility guide](https://github.com/NousResearch/hermes-agent/blob/main/CONTRIBUTING.md#cross-platform-compatibility) — or N/A
-- [ ] I've updated tool descriptions/schemas if I changed tool behavior — or N/A
+- [ ] Saya memperbarui dokumentasi terkait (README, `docs/`, docstring) — atau N/A
+- [ ] Saya memperbarui `cli-config.yaml.example` kalau saya menambah atau mengubah kunci konfigurasi — atau N/A
+- [ ] Saya memperbarui `CONTRIBUTING.md` atau `AGENTS.md` kalau saya mengubah arsitektur atau alur kerja — atau N/A
+- [ ] Saya mempertimbangkan dampak lintas platform (Windows, macOS) sesuai [panduan kompatibilitas](https://github.com/NousResearch/hermes-agent/blob/main/CONTRIBUTING.md#cross-platform-compatibility) — atau N/A
+- [ ] Saya memperbarui deskripsi atau skema tool kalau saya mengubah perilaku tool — atau N/A
 
-## For New Skills
+## Untuk Skill baru
 
-<!-- Only fill this out if you're adding a skill. Delete this section otherwise. -->
+<!-- Isi hanya kalau kamu menambah skill. Hapus bagian ini kalau tidak. -->
 
-- [ ] This skill is **broadly useful** to most users (if bundled) — see [Contributing Guide](https://github.com/NousResearch/hermes-agent/blob/main/CONTRIBUTING.md#should-the-skill-be-bundled)
-- [ ] SKILL.md follows the [standard format](https://github.com/NousResearch/hermes-agent/blob/main/CONTRIBUTING.md#skillmd-format) (frontmatter, trigger conditions, steps, pitfalls)
-- [ ] No external dependencies that aren't already available (prefer stdlib, curl, existing Hermes tools)
-- [ ] I've tested the skill end-to-end: `hermes --toolsets skills -q "Use the X skill to do Y"`
+- [ ] Skill ini **berguna secara luas** untuk sebagian besar pengguna (kalau dibundel) — lihat [Panduan Kontribusi](https://github.com/NousResearch/hermes-agent/blob/main/CONTRIBUTING.md#should-the-skill-be-bundled)
+- [ ] `SKILL.md` mengikuti [format standar](https://github.com/NousResearch/hermes-agent/blob/main/CONTRIBUTING.md#skillmd-format) (frontmatter, kondisi pemicu, langkah, jebakan)
+- [ ] Tidak ada dependensi eksternal yang belum tersedia (utamakan stdlib, curl, tool Hermes yang sudah ada)
+- [ ] Saya menguji skill ini end-to-end: `hermes --toolsets skills -q "Use the X skill to do Y"`
 
-## Screenshots / Logs
+## Tangkapan layar atau log
 
-<!-- If applicable, add screenshots or log output showing the fix/feature in action. -->
+<!-- Kalau relevan, tambahkan tangkapan layar atau keluaran log yang menunjukkan perbaikan/fitur ini bekerja. -->
+
+
 
