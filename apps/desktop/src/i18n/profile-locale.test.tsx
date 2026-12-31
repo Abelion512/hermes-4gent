@@ -8,7 +8,7 @@ import { $gateway } from '@/store/gateway'
 import { $activeGatewayProfile } from '@/store/profile'
 import { $connection, $gatewayState } from '@/store/session'
 
-import { TRANSLATIONS } from './catalog'
+import { TEST_CATALOGS } from './catalogs.test-util'
 import { useI18n } from './context'
 import { ProfileI18nProvider as I18nProvider } from './profile-provider'
 import { resetAppLocaleRegistry } from './registry'
@@ -267,7 +267,9 @@ it('re-renders nothing on a profile switch that keeps the language and packs', a
   const koPack = koPackRequest()
 
   const request = vi.fn(async (method: string, params: { lang?: string }) =>
-    method === 'i18n.catalog' && params.lang !== 'ko' ? { lang: params.lang, surface: 'desktop', messages: {} } : koPack(method)
+    method === 'i18n.catalog' && params.lang !== 'ko'
+      ? { lang: params.lang, surface: 'desktop', messages: {} }
+      : koPack(method)
   )
 
   let renders = 0
@@ -296,11 +298,13 @@ it('re-renders nothing on a profile switch that keeps the language and packs', a
 
   act(() => route('coder'))
   await waitFor(() => expect(request.mock.calls.length).toBeGreaterThan(syncs))
-  await waitFor(() => expect(window.hermesDesktop.api).toHaveBeenCalledWith(expect.objectContaining({ profile: 'coder' })))
+  await waitFor(() =>
+    expect(window.hermesDesktop.api).toHaveBeenCalledWith(expect.objectContaining({ profile: 'coder' }))
+  )
   await act(async () => undefined)
   expect(renders).toBe(settled)
   expect(screen.getByTestId('save').textContent).toBe('저장')
 
   act(() => route('writer'))
-  await waitFor(() => expect(screen.getByTestId('save').textContent).toBe(TRANSLATIONS.zh.common.save))
+  await waitFor(() => expect(screen.getByTestId('save').textContent).toBe(TEST_CATALOGS.zh.common.save))
 })

@@ -2,14 +2,21 @@ import { useCallback } from 'react'
 
 import { requestComposerFocus, requestComposerInsert, requestComposerInsertRefs } from '@/app/chat/composer/focus'
 import { droppedFileInlineRef } from '@/app/chat/composer/inline-refs'
-import { LARGE_PASTE_TITLE_PREVIEW_CHARS, oversizedPasteBytes, pasteSizeLabel } from '@/app/chat/composer/large-paste'
+import { oversizedPasteBytes, pasteSizeLabel, pasteTitlePreview } from '@/app/chat/composer/large-paste'
+import type { LibraryPick } from '@/app/library/library-attach'
 import { formatRefValue } from '@/components/assistant-ui/directive-text'
 import { useI18n } from '@/i18n'
 import { attachmentPathNeedsUpload } from '@/lib/attachment-upload-policy'
 import { attachmentId, contextPath, pathLabel } from '@/lib/chat-runtime'
 import { readDesktopFileDataUrlLocalFirst, selectDesktopPaths } from '@/lib/desktop-fs'
 import { downscaleDataUrlForPreview } from '@/lib/image-resize'
-import { bufferedClip, droppedMediaKind, isGatewayStagedKind, type MediaAttachmentKind, mediaAttachmentKind } from '@/lib/media-attachments'
+import {
+  bufferedClip,
+  droppedMediaKind,
+  isGatewayStagedKind,
+  type MediaAttachmentKind,
+  mediaAttachmentKind
+} from '@/lib/media-attachments'
 import { isMessagingSource } from '@/lib/session-source'
 import { normalize } from '@/lib/text'
 import {
@@ -124,6 +131,8 @@ export interface DroppedFile {
   line?: number
   /** Last line number for line-range drags (`line..lineEnd` inclusive). */
   lineEnd?: number
+  /** Items dragged from the Library, checked against this composer's owner before they attach. */
+  library?: readonly LibraryPick[]
   /** A link dragged out of a browser (`text/uri-list`). Path-less; becomes an `@url:` chip. */
   url?: string
 }
@@ -152,7 +161,10 @@ export async function stageDroppedFilePath(candidate: DroppedFile): Promise<stri
 
 /** Stage a drop for the main composer's chips. A rejected stage keeps its
  * reason in the failure the drop warning shows, not a bare "Could not attach". */
-async function stageDropForChip(candidate: DroppedFile & { file: File }, clip: MediaAttachmentKind | null): Promise<{
+async function stageDropForChip(
+  candidate: DroppedFile & { file: File },
+  clip: MediaAttachmentKind | null
+): Promise<{
   failure: DropFailure
   label?: string
   path: string
@@ -356,7 +368,9 @@ function appendNativeFiles(transfer: DataTransfer, result: DroppedFile[], seenPa
  * Null leaves text and image-only pastes to the screenshot/caption path. An empty list
  * means the clipboard advertised a file but didn't give us anything we could attach. */
 export function clipboardFileDrops(clipboard: DataTransfer): DroppedFile[] | null {
-  const advertised = clipboard.files?.length || clipboard.types?.some(type => type === 'Files' || /^(audio|video)\//i.test(type)) ||
+  const advertised =
+    clipboard.files?.length ||
+    clipboard.types?.some(type => type === 'Files' || /^(audio|video)\//i.test(type)) ||
     Array.from(clipboard.items ?? []).some(item => item.kind === 'file')
 
   if (!advertised) {
@@ -529,9 +543,7 @@ export function useComposerActions({
           : undefined
 
       const displayName =
-        isGatewayStagedKind(attachment.kind) &&
-        attachment.path &&
-        attachment.label === pathLabel(attachment.path)
+        isGatewayStagedKind(attachment.kind) && attachment.path && attachment.label === pathLabel(attachment.path)
           ? window.hermesDesktop?.getStagedFileDisplayName?.(attachment.path)
           : undefined
 
@@ -859,7 +871,7 @@ export function useComposerActions({
           detail: contextPath(savedPath, currentCwd),
           refText: `@file:${formatRefValue(savedPath, 'file')}`,
           path: savedPath,
-          titlePreview: text.slice(0, LARGE_PASTE_TITLE_PREVIEW_CHARS)
+          titlePreview: pasteTitlePreview(text)
         })
 
         return true
@@ -992,7 +1004,8 @@ export function useComposerActions({
         // non-blocking object-URL chip preview (#63682); the native path stays
         // the fallback for shells that cannot save the buffer.
         const saved =
-          (await attachImageBlob(file, isCurrent)) || (filePath && isCurrent() && (await attachImagePath(filePath, file)))
+          (await attachImageBlob(file, isCurrent)) ||
+          (filePath && isCurrent() && (await attachImagePath(filePath, file)))
 
         return saved ? null : { name: file.name || 'image' }
       }

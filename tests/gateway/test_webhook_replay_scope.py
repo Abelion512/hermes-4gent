@@ -1,14 +1,18 @@
 """Webhook replay/credential invariants that the durable ledger does not cover (PR #106742 security lane)."""
+import asyncio
 import base64
 import hashlib
 import hmac
+import json
 import time
+from unittest.mock import MagicMock
 
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 from gateway.config import PlatformConfig
+from gateway.platforms.base import SendResult
 from gateway.platforms.webhook import WebhookAdapter
 
 
@@ -104,3 +108,122 @@ async def test_v2_identity_is_the_signed_timestamp_and_body():
     fired = await _cron_runs("v2", [(body, {**first, "X-Request-ID": "A"}), (body, {**later, "X-Request-ID": "A"}),
                                     (body, {**first, "X-Request-ID": "A"})])
     assert len(fired) == 2, fired
+
+
+def _cross_family_requests(direction):
+    """One captured HMAC, presented under Standard/Svix and Linear spellings in both directions."""
+    timestamp = str(int(time.time()))
+    body = b'{"text":"same signed event"}'
+    signed = b"msg_1." + timestamp.encode() + b"." + body
+    digest = hmac.new(b"s", signed, hashlib.sha256).digest()
+    standard = {"svix-id": "msg_1", "svix-timestamp": timestamp,
+                "svix-signature": "v1," + base64.b64encode(digest).decode()}
+    linear = {"linear-signature": digest.hex()}
+    if direction == "standard-to-linear":
+        return [(body, standard), (signed, linear)]
+    return [(signed, linear), (body, standard)]
+
+
+async def _cross_family_effects(mode, requests, *, overlap=False, restart=False):
+    route = {"secret": "s", "prompt": "{text}"}
+    effects = []
+    if mode == "cron":
+        route["cron_job"] = "routine"
+    elif mode == "deliver":
+        route.update(deliver_only=True, deliver="log")
+    else:
+        route["coalesce"] = {"key": "text", "window_seconds": 60}
+
+    def make_adapter():
+        adapter = _adapter({"r": route})
+        if mode == "cron":
+            def trigger(*args):
+                effects.append(args[4])
+                return web.json_response({"status": "accepted"}, status=202)
+            adapter._handle_cron_trigger = trigger
+        elif mode == "deliver":
+            async def deliver(_prompt, _delivery):
+                effects.append("delivered")
+                return SendResult(success=True)
+            adapter._direct_deliver = deliver
+        else:
+            def enqueue(**event):
+                effects.append(event["delivery_id"])
+                return True
+            adapter._coalescer.enqueue = enqueue
+        return adapter
+
+    def request(body, headers):
+        req = MagicMock()
+        req.headers = headers
+        req.content_length = len(body)
+        req.match_info = {"route_name": "r"}
+        req.method = "POST"
+
+        async def read():
+            return body
+        req.read = read
+        return req
+
+    adapter = make_adapter()
+    if restart:
+        first = await adapter._handle_webhook(request(*requests[0]))
+        adapter = make_adapter()  # the second request must match the persistent alias, not memory
+        second = await adapter._handle_webhook(request(*requests[1]))
+        responses = [first, second]
+    else:
+        calls = [adapter._handle_webhook(request(body, headers)) for body, headers in requests]
+        responses = await asyncio.gather(*calls) if overlap else [await call for call in calls]
+    return effects, responses
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("direction", ["standard-to-linear", "linear-to-standard"])
+@pytest.mark.parametrize("mode", ["deliver", "cron", "coalesce"])
+async def test_cross_family_relabel_cannot_repeat_a_non_durable_effect(direction, mode):
+    """Two header spellings for the same authenticated bytes claim one replay identity and aliases."""
+    effects, responses = await _cross_family_effects(mode, _cross_family_requests(direction))
+
+    assert responses[0].status in (200, 202)
+    assert responses[1].status == 200
+    assert json.loads(responses[1].body)["status"] == "duplicate"
+    assert len(effects) == 1
+
+
+@pytest.mark.asyncio
+async def test_overlapping_cross_family_relabels_claim_the_effect_once():
+    """Alias lookup and its receipt claim are atomic with the direct effect's admission."""
+    effects, responses = await _cross_family_effects(
+        "deliver", _cross_family_requests("standard-to-linear"), overlap=True)
+
+    assert sorted(response.status for response in responses) == [200, 200]
+    assert sum(json.loads(response.body)["status"] == "duplicate" for response in responses) == 1
+    assert len(effects) == 1
+
+
+@pytest.mark.asyncio
+async def test_cross_family_alias_survives_an_adapter_restart():
+    effects, responses = await _cross_family_effects(
+        "deliver", _cross_family_requests("standard-to-linear"), restart=True)
+
+    assert responses[0].status == 200
+    assert json.loads(responses[1].body)["status"] == "duplicate"
+    assert len(effects) == 1
+
+
+@pytest.mark.asyncio
+async def test_standard_deliveries_with_one_body_but_distinct_signed_ids_both_run():
+    """The signed-content alias never degrades into body-only Standard deduplication."""
+    timestamp = str(int(time.time()))
+    body = b'{"text":"a repeated provider payload"}'
+    requests = []
+    for msg_id in ("msg_1", "msg_2"):
+        signed = msg_id.encode() + b"." + timestamp.encode() + b"." + body
+        signature = base64.b64encode(hmac.new(b"s", signed, hashlib.sha256).digest()).decode()
+        requests.append((body, {"svix-id": msg_id, "svix-timestamp": timestamp,
+                                "svix-signature": "v1," + signature}))
+
+    effects, responses = await _cross_family_effects("deliver", requests)
+
+    assert [response.status for response in responses] == [200, 200]
+    assert len(effects) == 2

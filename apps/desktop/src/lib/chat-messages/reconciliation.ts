@@ -314,11 +314,19 @@ const partTimingCanImprove = (
     const start = stored.timestamp
     const end = stored.completedAt
 
-    if (start === undefined ? minLocalStart !== undefined : !validTimelineBoundary(start) || (minLocalStart !== undefined && minLocalStart < start)) {
+    if (
+      start === undefined
+        ? minLocalStart !== undefined
+        : !validTimelineBoundary(start) || (minLocalStart !== undefined && minLocalStart < start)
+    ) {
       return true
     }
 
-    if (end === undefined ? maxLocalEnd !== undefined : !validTimelineBoundary(end) || (maxLocalEnd !== undefined && maxLocalEnd > end)) {
+    if (
+      end === undefined
+        ? maxLocalEnd !== undefined
+        : !validTimelineBoundary(end) || (maxLocalEnd !== undefined && maxLocalEnd > end)
+    ) {
       return true
     }
   }
@@ -515,6 +523,48 @@ export function reconcileLocalAssistantTimeline(
 
     return result
   })
+}
+
+/**
+ * Stored rows carry no measured turn length, and the merge above can leave one reply holding times from this
+ * computer's clock and from the gateway's. Subtracting those reads "Worked for 5m 6s" for a 6 second turn when the
+ * clocks differ, so a length this window measured follows its turn onto the stored rows that replace it.
+ */
+function keepMeasuredTurnLengths(nextMessages: ChatMessage[], currentMessages: ChatMessage[]): ChatMessage[] {
+  const measured = new Map<number, ChatMessage>()
+
+  for (const message of currentMessages) {
+    if (message.role === 'assistant' && message.durationS !== undefined) {
+      for (const id of [message.rowId, ...(message.persistedTurn?.row_ids ?? [])]) {
+        if (id !== undefined) {
+          measured.set(id, message)
+        }
+      }
+    }
+  }
+
+  if (!measured.size) {
+    return nextMessages
+  }
+
+  // A turn a correction split has several stored replies; its length belongs to the last, as it does live.
+  const placed = new Set<ChatMessage>()
+
+  return nextMessages
+    .toReversed()
+    .map(message => {
+      const source =
+        message.role === 'assistant' && message.rowId !== undefined ? measured.get(message.rowId) : undefined
+
+      if (!source || placed.has(source)) {
+        return message
+      }
+
+      placed.add(source)
+
+      return message.durationS === undefined ? { ...message, durationS: source.durationS } : message
+    })
+    .toReversed()
 }
 
 interface PreservedRun {
@@ -867,7 +917,11 @@ export function preserveLocalAssistantErrors(
   nextMessages: ChatMessage[],
   currentMessages: ChatMessage[]
 ): ChatMessage[] {
-  const reconciled: ChatMessage[] = reconcileLocalAssistantTimeline(nextMessages, currentMessages)
+  const reconciled: ChatMessage[] = keepMeasuredTurnLengths(
+    reconcileLocalAssistantTimeline(nextMessages, currentMessages),
+    currentMessages
+  )
+
   const merged: ChatMessage[] = mergeStoredAssistantErrors(reconciled, currentMessages)
   const preserveIds: Set<string> = localAssistantErrorIdsToPreserve(merged, currentMessages)
 
