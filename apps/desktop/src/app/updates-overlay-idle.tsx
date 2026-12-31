@@ -44,7 +44,7 @@ function totalItems(groups: readonly CommitGroup[]) {
  * How many changes the card still hides, or 0 when there is nothing to count from: a tail needs
  * rows above it, and release notes are their own summary.
  */
-function hiddenChangeCount(groups: readonly CommitGroup[], notes: UpdateNotes, behind: number): number {
+function hiddenChangeCount(groups: readonly CommitGroup[], notes: { items?: string[] }, behind: number): number {
   const shown = totalItems(groups)
 
   if (shown === 0 || notes.items?.length) {
