@@ -1,0 +1,87 @@
+name: Stronsium fixer
+
+# Stronsium (the GitHub App on Abelion512's account) hands a review finding here as a
+# ``repository_dispatch``, so a comment starts a run in seconds instead of waiting for a poll.
+#
+# ``repository_dispatch`` and never ``pull_request_target``: the workflow runs from the default
+# branch with the permissions named below, and nothing in a pull request can change what it runs.
+# The one thing that comes from a comment is a patch, and it is applied as data.
+#
+# Three locks, in order:
+#   1. the payload is HMAC-signed by the App; a bad signature, or a payload older than ten minutes,
+#      stops the run before anything is read;
+#   2. the pull request is re-read from the API, never taken from the payload: a fork, a draft, a
+#      closed pull request, or a head branch that is the default branch is refused;
+#   3. the patch may touch source files only, may not delete a file, and may not touch tests,
+#      workflows or configuration, so no test can be dropped and no threshold can be raised.
+#
+# No step runs the pull request's code: the fixer is executed from the trusted checkout, the patch
+# goes on with ``git apply``, and the push names the head branch it resolved from the API. There is
+# no build, no test and no install step here.
+
+on:
+  repository_dispatch:
+    types: [stronsium-finding]
+
+run-name: "Stronsium fix PR #${{ github.event.client_payload.pr }}"
+
+# No workflow-level permissions: the job asks for what it uses.
+permissions: {}
+
+# One fixer per pull request. GitHub keeps one running run and one pending run per group, so a burst
+# of comments replaces the pending run instead of queueing ten. ``cancel-in-progress: false`` because
+# cancelling a run that already applied a patch leaves a half-fixed tree behind.
+concurrency:
+  group: stronsium-fixer-${{ github.event.client_payload.pr }}
+  cancel-in-progress: false
+
+jobs:
+  fix:
+    name: Fix finding
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write      # push the pull request's own head branch, and read the patch's file
+      pull-requests: write # the one comment that says why it stopped
+    steps:
+      - name: Check out the trusted fixer
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: .stronsium/trusted
+          persist-credentials: false
+          fetch-depth: 1
+
+      # Before anything is checked out from the pull request: is this the App's own dispatch, and
+      # is the pull request one we may push to at all?
+      - name: Verify the dispatch and resolve the pull request
+        id: verify
+        env:
+          PAYLOAD: ${{ toJSON(github.event.client_payload) }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          STRONSIUM_DISPATCH_SECRET: ${{ secrets.STRONSIUM_DISPATCH_SECRET }}
+        run: python3 .stronsium/trusted/scripts/ci/stronsium_fixer.py verify
+
+      - name: Check out the pull request head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.verify.outputs.head_ref }}
+          path: work
+          fetch-depth: 1
+          # The credential stays in this checkout's git config and is used by one command: the push.
+          # The fixer is run from the trusted checkout, so no file from this tree is executed.
+          persist-credentials: true
+
+      - name: Fix, commit and push
+        working-directory: work
+        env:
+          PAYLOAD: ${{ toJSON(github.event.client_payload) }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          STRONSIUM_DISPATCH_SECRET: ${{ secrets.STRONSIUM_DISPATCH_SECRET }}
+          # Inert until the key exists: without it the fixer stops with a readable reason and posts
+          # nothing. FIXER_MODEL and FIXER_BASE_URL are repository variables, so the provider can be
+          # changed without a code change; the base URL defaults to OpenRouter.
+          FIXER_API_KEY: ${{ secrets.FIXER_API_KEY }}
+          FIXER_MODEL: ${{ vars.FIXER_MODEL }}
+          FIXER_BASE_URL: ${{ vars.FIXER_BASE_URL }}
+        run: python3 ../.stronsium/trusted/scripts/ci/stronsium_fixer.py fix

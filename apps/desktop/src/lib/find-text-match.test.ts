@@ -38,33 +38,67 @@ describe('block boundaries', () => {
 })
 
 // A long colored code block is ONE text block of many token segments. Walking
-// every segment per match is matches × segments; these sizes make that cost
-// seconds while the forward-only cursor stays far below the budget.
+// every segment per match is matches x segments; these sizes make that cost
+// measurable. The budgets here are RELATIVE: each shape is timed at two sizes and
+// compared as a ratio, so a slow runner moves both numbers together and the
+// guard never measures the machine. Doubling both dimensions doubles the work
+// for a forward-only cursor and quadruples it for a per-match rescan.
+const NOISE_FLOOR_MS = 5
+const DOUBLING_SLACK = 3
+
+/** The faster of two samples: the first pass pays JIT and DOM-shape costs that
+ *  are not what these tests measure, and a single sample can catch a GC pause.
+ *  Building and clearing the fixture stays outside the clock. */
+function fastest(timeOnce: () => number): number {
+  return Math.min(timeOnce(), timeOnce())
+}
+
 describe('matching cost on long colored blocks', () => {
   it('hasUnmarkedMatch walks a fully wrapped block once', () => {
-    const tokens = 40_000
-    const root = plant(`<code>${'<mark class="find-hit">a</mark>'.repeat(tokens)}</code>`)
+    const elapsed = (tokens: number): number =>
+      fastest(() => {
+        const root = plant(`<code>${'<mark class="find-hit">a</mark>'.repeat(tokens)}</code>`)
 
-    const started = performance.now()
-    const unmarked = hasUnmarkedMatch(root, 'a')
-    const elapsed = performance.now() - started
+        const started = performance.now()
+        const unmarked = hasUnmarkedMatch(root, 'a')
+        const ms = performance.now() - started
 
-    expect(unmarked).toBe(false)
-    expect(elapsed).toBeLessThan(1500)
+        document.body.innerHTML = ''
+        expect(unmarked).toBe(false)
+
+        return ms
+      })
+
+    const small = elapsed(10_000)
+    const large = elapsed(20_000)
+
+    expect(large).toBeLessThan(Math.max(small, NOISE_FLOOR_MS) * DOUBLING_SLACK)
   })
 
   it('highlightMatches does not rescan earlier segments for each match', () => {
-    const filler = 100_000
-    const hits = 12_000
-    const root = plant(`<code>${'<span>x</span>'.repeat(filler)}${'<span>a</span>'.repeat(hits)}</code>`)
+    const elapsed = (filler: number, hits: number): number =>
+      fastest(() => {
+        const root = plant(`<code>${'<span>x</span>'.repeat(filler)}${'<span>a</span>'.repeat(hits)}</code>`)
 
-    const started = performance.now()
+        const started = performance.now()
+        highlightMatches(root, 'a')
+        const ms = performance.now() - started
+
+        document.body.innerHTML = ''
+
+        return ms
+      })
+
+    const small = elapsed(25_000, 3_000)
+    const large = elapsed(50_000, 6_000)
+
+    expect(large).toBeLessThan(Math.max(small, NOISE_FLOOR_MS) * DOUBLING_SLACK)
+
+    const root = plant(`<code>${'<span>x</span>'.repeat(25_000)}${'<span>a</span>'.repeat(3_000)}</code>`)
     const groups = highlightMatches(root, 'a')
-    const elapsed = performance.now() - started
 
-    expect(groups).toHaveLength(hits)
+    expect(groups).toHaveLength(3_000)
     expect(groups.every(group => group.marks.length === 1 && group.marks[0]!.textContent === 'a')).toBe(true)
-    expect(elapsed).toBeLessThan(2500)
   })
 
   it('wraps a match spanning several segments as one hit of ordered pieces', () => {
