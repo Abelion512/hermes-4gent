@@ -4868,8 +4868,6 @@ export const frOverrides = {
     changeLogFaster: 'Plus rapide',
     changeLogImproved: 'Amélioré',
     changeLogOther: 'Autres améliorations',
-    changeLogFallbackLabel: 'Dans cette mise à jour',
-    changeLogFallbackItem: 'Améliorations et corrections',
     wait: frUpdateWait,
     applyStatus: {
       preparing: 'Mise à jour du backend…',
