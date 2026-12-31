@@ -120,6 +120,20 @@ export function looksLikeProgram(text: string): boolean {
   return everyLineIsAStatement(body)
 }
 
+/** Whether the transcript must treat this message as a program rather than prose.
+ *
+ * Both a program the library can draw and an attempt at one (it opens with the
+ * entry point but does not pass the strict check) are the model's source, not
+ * an answer: drawn as prose, the reader gets `root = Col([...])` and the rest of
+ * the program's lines as markdown paragraphs. So the transcript asks this, not
+ * `looksLikeProgram`, when it decides between the surface and the markdown
+ * renderer. Prose that merely quotes a program further down still reads as
+ * prose, because it does not open with the entry point.
+ */
+export function programInTranscript(text: string): boolean {
+  return looksLikeProgram(text) || programAttempt(text)
+}
+
 /** The program as the renderer reads it: its own string escapes resolved. */
 export function renderableProgram(text: string): string {
   return unescapeLangStrings(programText(text))

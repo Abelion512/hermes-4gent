@@ -23,11 +23,11 @@ import { createElement, type ReactNode, useEffect, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { ErrorIcon } from '@/components/ui/error-state'
 
-import { looksLikeProgram, programAttempt, programText, renderableProgram } from './lang-program'
+import { looksLikeProgram, programAttempt, programInTranscript, programText, renderableProgram } from './lang-program'
 
 // Read in `markdown-text.tsx` to decide how a message is drawn; re-exported here
 // so the transcript keeps importing them from the surface that draws them.
-export { looksLikeProgram, programAttempt, programText }
+export { looksLikeProgram, programAttempt, programInTranscript, programText }
 
 type Parts = {
   Renderer: any

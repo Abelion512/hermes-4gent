@@ -60,7 +60,7 @@ import { sessionRefFromMarkdownHref } from '@/lib/session-refs'
 import { TOOL_MEDIA_RENDERER_AREA } from '@/lib/tool-media-renderers'
 import { remarkTranscriptDirectives } from '@/lib/transcript-directives'
 import { cn } from '@/lib/utils'
-import { looksLikeProgram, OpenUiLangSurface } from '@/openui/lang-surface'
+import { programInTranscript, OpenUiLangSurface } from '@/openui/lang-surface'
 import { useForcedTextDirection } from '@/store/text-direction'
 import { $uiMode } from '@/store/ui-mode'
 
@@ -860,7 +860,7 @@ function MarkdownTextSurface({
   // Appearance -> Visual: the message itself is the program (see
   // openui/lang-emission.ts). A message that is not a program stays prose, so
   // old answers read the same in both modes.
-  if (looksLikeProgram(text) && uiMode !== 'visual') {
+  if (programInTranscript(text) && uiMode !== 'visual') {
     // A message that is only a program has no prose to keep, but it still has to
     // read in Default mode: the program follows as plain text instead of an
     // empty answer.
@@ -871,7 +871,7 @@ function MarkdownTextSurface({
     )
   }
 
-  if (uiMode === 'visual' && looksLikeProgram(text)) {
+  if (uiMode === 'visual' && programInTranscript(text)) {
     // No card, no panel, no frame of ours: the answer is the interface the
     // model wrote, and the only boxes on screen are the primitives it chose.
     return (
