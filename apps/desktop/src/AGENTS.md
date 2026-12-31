@@ -5,34 +5,7 @@ Root TypeScript style rules apply.
 
 ## Desktop local execution belongs to the canonical gateway
 
-Electron + React + nanostores (`@assistant-ui/react`) talks JSON-RPC over the existing
-`@hermes/shared` client. Normal local primary and pooled launches invoke
-`hermes gateway ensure --json`, consume its credential-free endpoint, and authenticate
-WebSockets with fresh private control tickets. A primary launch first asks the control socket
-(`electron/local-gateway-attach.ts`) and spawns nothing when this Hermes's gateway already runs;
-any other answer is `ensure`'s to act on. The app never acquires the gateway PID as
-an owned child. Closing, switching or evicting a Desktop connection disconnects the viewer;
-only explicit gateway lifecycle commands stop the owner.
-
-Native tickets cross the private preload IPC transiently, are removed from the URL before
-WebSocket construction, and are offered as subprotocols. Electron removes Origin only for
-an unexpired one-use dial bound to the requesting window. No public dashboard token is
-scraped or added to the public connection descriptor. SSH attaches to the remote host's own gateway;
-only a remote Hermes without `gateway tickets` gets a private `serve --isolated`
-(`electron/ssh-gateway-attach.ts`). A remote failure must never start a local owner.
-
-The gateway `gateway ensure` attaches to is **one multiplexing owner per home**: `HERMES_DESKTOP=1`
-is not how the app finds it, and no per-profile `hermes serve --port 0` child is spawned. One
-gateway process serves sessions from several homes (`tui_gateway/AGENTS.md` § Profile scope); a
-served secondary answers through the multiplexer's control socket (`GatewayEndpoint.control_home`).
-Remote connections (SSH, URL+token, Cloud) likewise reach a backend that may serve several profiles
-from one process. Every lifecycle/status/settings REST call carries `?profile=` (or the `profile`
-param) and every new-session tile records an owner route; a backend-side scope fix is probed twice —
-with the profile as the gateway's own launch home and as a secondary served by one process.
-
-Do not work around a missing runtime capability by relabeling GUI sessions as CLI, dropping launch
-options, or starting an independent local `serve`. `src/api/canonical-protocol.ts` rewrites title,
-archive, branch, rewind, compress and model calls to `session.mutate`: a new option on one must be carried there.
+A local Desktop session runs on the canonical gateway, never a second one it starts itself. Details: `apps/docs/content/en/developer-guide/gateway-local-sessions.md` § Desktop.
 
 ## Slash commands: curated client-side, dispatched to the backend
 
@@ -101,12 +74,6 @@ Follow [the group contract](../docs/canonical-groups.md): offer a control only w
 its method, send only what the generated contract declares, never fall back to classic execution,
 and give a Send's words back only on the gateway's `admitted: false` proof.
 
-## Free tier surfaces (`src/store/free-tier*.ts`, Billing, statusbar chip, onboarding ready screen)
+## Free tier surfaces
 
-`$freeTierStatus` mirrors `free_tier.status` (pull; refreshed with the status snapshot and after a
-sign-in). `deriveBillingView` branches on `billing.free_tier_account` BEFORE `logged_in` (status
-`free_tier`: notice + one Sign in, Plan/Model/Connectors summary, no payment or usage rows); the
-`logged_out` notice's Sign in opens the same dialog, never a portal link (a link writes no
-credential). The sign-in dialog is a single claimed owner (first mount wins, like the
-real-profile consent prompt); its states map 1:1 to the poll route's `status` + `reason`. Copy is the ruled free-tier copy: never
-"guest", "anonymous" or "claim" in user-facing text.
+`$freeTierStatus` mirrors `free_tier.status`, and the billing view branches on it before `logged_in`. Rules and copy: `apps/docs/content/en/developer-guide/billing-lifecycle.md` § Desktop free tier.

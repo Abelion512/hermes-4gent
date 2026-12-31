@@ -78,11 +78,12 @@
   min-width: 0;
   height: 100%;
   align-items: center;
+  /* The row starts at the bar's own start: a chip prepended to it is the first thing the bar
+     shows, and the overflow it causes is what the wheel and the drag reach. */
   justify-content: flex-start;
   gap: var(--portal-status-bar-gap);
-  /* The items outgrow a narrow window — a phone-width split, a small multi-window pane — so the strip
-     scrolls instead of clipping them: a wheel, a trackpad, and a finger all move it. Its scrollbar
-     would lie on the window's floor over the artwork, so it is hidden; the chips are the affordance. */
+  /* The bar turns as one row: the wheel, a pointer drag and a finger pan it, and no engine
+     draws a scrollbar over the artwork. */
   overflow-x: auto;
   overflow-y: hidden;
   overscroll-behavior-x: contain;
@@ -94,15 +95,6 @@
   display: none;
   width: 0;
   height: 0;
-}
-
-/* Right-aligned while the chips fit (the bar ends at the frame's end) and flush left once they
-   overflow: an auto margin resolves to 0 in an overflowing row, which is what keeps the first chip
-   inside the scroll range at scrollLeft 0 instead of clipped out of it. */
-:root[data-shell='portal']
-  [data-slot='portal-status-bar-items']
-  > [data-slot='portal-status-bar-chip']:first-child {
-  margin-inline-start: auto;
 }
 
 /* Every item sits in its own box on the bar (portal-status-bar.tsx): the box is what a drag moves
@@ -248,3 +240,17 @@
   background: var(--portal-raw-ink-4);
   color: var(--ui-text-primary);
 }
+
+:root[data-shell='portal'] [data-slot='portal-status-bar-items']::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* 12px, read from the token so the design-token guard stays clean. */
+:root[data-shell=portal] [data-slot=portal-status-bar] { font-size: var(--portal-type-meta-size); }
+
+/* Overflow scrolls sideways instead of clipping, no visible scrollbar. */
+:root[data-shell="portal"] [data-slot="portal-status-bar"] { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; -ms-overflow-style: none; overscroll-behavior-x: contain; }
+:root[data-shell="portal"] [data-slot="portal-status-bar"]::-webkit-scrollbar { display: none; }
+:root[data-shell="portal"] [data-slot="portal-status-bar"] > * { flex: 0 0 auto; }

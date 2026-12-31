@@ -14,6 +14,7 @@ import {
   dismissRestoredDraftNotice,
   mainComposerScope,
   NEW_SESSION_DRAFT_KEY,
+  requestComposerDraftSync,
   rotateFreshDraftKey,
   stashSessionDraft,
   takeSessionDraft
@@ -87,6 +88,31 @@ describe('useComposerDraft — attachment scope stays coherent with the committe
     delete (window as unknown as { hermesDesktop?: unknown }).hermesDesktop
     vi.unstubAllGlobals()
     $connection.set(null)
+  })
+
+  it('declines a Library draft flush while the composer holds a queue edit, without disturbing another draft', () => {
+    const queueEditRef: { current: QueueEditState | null } = { current: null }
+
+    function EditingComposer() {
+      useComposerDraft({
+        activeQueueSessionKey: 'session-A',
+        focusKey: null,
+        inputDisabled: false,
+        queueEditRef,
+        sessionId: 'session-A'
+      })
+
+      return null
+    }
+
+    stashSessionDraft('session-A', 'normal draft', [])
+    render(<EditingComposer />)
+    queueEditRef.current = { attachments: [], draft: 'normal draft', entryId: 'queued', sessionKey: 'session-A' }
+    expect(requestComposerDraftSync('flush', 'main', 'session-A')).toBe(false)
+    expect(requestComposerDraftSync('flush', 'main', 'session-B')).toBe(true)
+    expect(takeSessionDraft('session-A').text).toBe('normal draft')
+    queueEditRef.current = null
+    expect(requestComposerDraftSync('flush', 'main', 'session-A')).toBe(true)
   })
 
   it('clears the outgoing session attachments by the layout phase right after switching sessions', () => {
@@ -732,36 +758,48 @@ describe('useComposerDraft — a hidden keep-alive tab never auto-focuses its co
     expect(getActiveComposer('focus')).toBe('tile:fg')
   })
 
-  it.each(['tab', 'button', 'textbox'] as const)('preserves %s focus through mount and activation while allowing an explicit composer focus request', role => {
-    let focusInput!: () => void
+  it.each(['tab', 'button', 'textbox'] as const)(
+    'preserves %s focus through mount and activation while allowing an explicit composer focus request',
+    role => {
+      let focusInput!: () => void
 
-    function Draft({ focusKey }: { focusKey: string }) {
-      const draft = useComposerDraft({
-        activeQueueSessionKey: 'keyboard-focus',
-        focusKey,
-        inputDisabled: false,
-        queueEditRef: { current: null },
-        sessionId: 'keyboard-focus'
-      })
+      function Draft({ focusKey }: { focusKey: string }) {
+        const draft = useComposerDraft({
+          activeQueueSessionKey: 'keyboard-focus',
+          focusKey,
+          inputDisabled: false,
+          queueEditRef: { current: null },
+          sessionId: 'keyboard-focus'
+        })
 
-      focusInput = draft.focusInput
+        focusInput = draft.focusInput
 
-      return (
-        <>
-          <div aria-label="Other control" ref={element => element?.focus()} role={role} tabIndex={0}>Other control</div>
-          <div aria-label="Composer" contentEditable data-slot="composer-rich-input" ref={draft.editorRef} role="textbox" tabIndex={0} />
-        </>
-      )
+        return (
+          <>
+            <div aria-label="Other control" ref={element => element?.focus()} role={role} tabIndex={0}>
+              Other control
+            </div>
+            <div
+              aria-label="Composer"
+              contentEditable
+              data-slot="composer-rich-input"
+              ref={draft.editorRef}
+              role="textbox"
+              tabIndex={0}
+            />
+          </>
+        )
+      }
+
+      const { getByRole, rerender } = render(<Draft focusKey="first" />)
+      const tab = getByRole(role, { name: 'Other control' })
+      expect(globalThis.document.activeElement).toBe(tab)
+      rerender(<Draft focusKey="second" />)
+      expect(globalThis.document.activeElement).toBe(tab)
+      act(() => focusInput())
+      expect(globalThis.document.activeElement).toBe(getByRole('textbox', { name: 'Composer' }))
     }
-
-    const { getByRole, rerender } = render(<Draft focusKey="first" />)
-    const tab = getByRole(role, { name: 'Other control' })
-    expect(globalThis.document.activeElement).toBe(tab)
-    rerender(<Draft focusKey="second" />)
-    expect(globalThis.document.activeElement).toBe(tab)
-    act(() => focusInput())
-    expect(globalThis.document.activeElement).toBe(getByRole('textbox', { name: 'Composer' }))
-  })
+  )
 
   // Main (classic) keeps only a focused tab header: revealing a session from a sidebar button
   // moves the caret into the composer.
@@ -782,8 +820,17 @@ describe('useComposerDraft — a hidden keep-alive tab never auto-focuses its co
 
       return (
         <>
-          <div aria-label="Other control" ref={element => element?.focus()} role={role} tabIndex={0}>Other control</div>
-          <div aria-label="Composer" contentEditable data-slot="composer-rich-input" ref={draft.editorRef} role="textbox" tabIndex={0} />
+          <div aria-label="Other control" ref={element => element?.focus()} role={role} tabIndex={0}>
+            Other control
+          </div>
+          <div
+            aria-label="Composer"
+            contentEditable
+            data-slot="composer-rich-input"
+            ref={draft.editorRef}
+            role="textbox"
+            tabIndex={0}
+          />
         </>
       )
     }
