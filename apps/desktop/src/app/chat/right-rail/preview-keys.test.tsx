@@ -94,6 +94,8 @@ it('Ctrl+E edits the preview on screen, and only when no text field has focus', 
   expect(typed).toEqual(['e'])
   expect(editorIn('/w/front.py')).toBeNull()
 
+  // The shortcut edits the preview that has focus: a re-render can move focus away, so claim it here.
+  screen.getByTestId('/w/front.py').querySelector<HTMLElement>('[data-preview-body]')!.focus()
   press(CTRL_E)
   expect(editorIn('/w/front.py')).not.toBeNull()
   expect(editorIn('/w/background.py')).toBeNull()
