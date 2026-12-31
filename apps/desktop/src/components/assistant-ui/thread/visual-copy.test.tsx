@@ -90,6 +90,21 @@ describe('VisualCopy', () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('kedua'))
   })
 
+  // The footer's contract: what is copied is the message's own text, so a
+  // program the transcript draws as a card still copies as the source the model
+  // wrote. The payload is read at click time, which is also why a filled-in form
+  // field cannot leak into it: a fill is view state, not message text.
+  it('copies a drawn program as its source, not the card the reader sees', async () => {
+    const { writeText } = stubClipboard()
+    const program = 'root = Col([Title("Kopi Braga", "md"), TextField("nama", { label: "Nama" })])'
+
+    render(<VisualCopy text={() => program} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(program))
+  })
+
   it('does not claim a copy when the clipboard refused one', async () => {
     const writeText = vi.fn().mockRejectedValue(new Error('denied'))
 

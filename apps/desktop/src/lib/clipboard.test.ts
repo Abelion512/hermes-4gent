@@ -17,6 +17,7 @@ function installClipboard(writeText: (text: string) => Promise<void>) {
 afterEach(() => {
   Reflect.deleteProperty(desktopWindow, 'hermesDesktop')
   Reflect.deleteProperty(navigator, 'clipboard')
+  Reflect.deleteProperty(document, 'execCommand')
   vi.restoreAllMocks()
   delete document.documentElement.dataset.hermesDesktopHost
 })
@@ -105,6 +106,18 @@ describe('writeClipboardText', () => {
     desktopWindow.hermesDesktop = { writeClipboard: bridgeWrite } as unknown as Window['hermesDesktop']
 
     await expect(writeClipboardText('payload')).rejects.toThrow('Clipboard write is unavailable')
+  })
+
+  // The last rung: no Electron IPC and no Clipboard API, and the legacy copy
+  // command refuses too. The reader must hear a failure rather than a silent
+  // success, and the primitive must not retry the paths that already failed.
+  it('reports the failed selection copy when an insecure origin has no clipboard path left', async () => {
+    document.documentElement.dataset.hermesDesktopHost = 'browser'
+    const execCommand = vi.fn(() => false)
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: execCommand })
+
+    await expect(writeClipboardText('payload')).rejects.toThrow('Clipboard API is unavailable')
+    expect(execCommand).toHaveBeenCalledWith('copy')
   })
 
   // Safari does not focus a clicked button, so the dialog itself can hold focus when its Copy is clicked.

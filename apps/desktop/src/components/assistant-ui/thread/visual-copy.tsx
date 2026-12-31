@@ -12,6 +12,16 @@
  * path (Electron IPC → Clipboard API → selection copy), its failure state and
  * its reset timer; a second writer is how two copy controls start disagreeing
  * about what is on the clipboard.
+ *
+ * ## What Copy copies
+ *
+ * The message's own text — `messageContentText` of the live content — read when
+ * the reader clicks, not when the footer rendered. An answer the transcript
+ * draws as an OpenUI Lang program therefore copies as the program's source, the
+ * way the model wrote it, not as the labels the card happens to show: the source
+ * is what a reader can paste somewhere else, and the card's values are only what
+ * that source already says. A form field the reader filled in never changes it,
+ * because the fill is view state and not message text.
  */
 import { CopyButton } from '@/components/ui/copy-button'
 import { useI18n } from '@/i18n'
