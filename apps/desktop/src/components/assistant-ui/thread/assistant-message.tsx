@@ -96,7 +96,6 @@ import {
   Loader2Icon,
   MoreHorizontal,
   RefreshCwIcon,
-  Square,
   SmilePlusIcon,
   XIcon
 } from '@/lib/icons'
@@ -1751,38 +1750,11 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
     </ActionsMenu>
   )
 
-  // Read aloud owns the trigger while it runs. Preparing shows a spinner; speaking
-  // shows ONE stop control. The wave in the bar is a state marker, not a second
-  // button, and everything returns to the normal bar the moment playback ends.
+  // Read aloud shows up in this bar as STATE only: the composer's playback strip owns the
+  // one stop control, and duplicating it here would give the screen two ways to stop. So the
+  // bar keeps its normal ⋯ menu and adds two markers while playback runs — a wave that is
+  // aria-hidden and not clickable, and a thin progress line across the message.
   const readAloudBusy = readAloud.isPreparing || readAloud.isSpeaking
-  const triggerSlot = readAloud.isSpeaking ? (
-    <Button
-      aria-label={copy.stopReading}
-      data-slot="aui_read-aloud-stop"
-      onClick={() => {
-        triggerHaptic('selection')
-        stopVoicePlayback()
-      }}
-      size="icon"
-      type="button"
-      variant="ghost"
-    >
-      <Square className="size-3.5" fill="currentColor" strokeWidth={0} />
-    </Button>
-  ) : readAloud.isPreparing ? (
-    <Button
-      aria-label={copy.preparingAudio}
-      data-slot="aui_read-aloud-preparing"
-      disabled
-      size="icon"
-      type="button"
-      variant="ghost"
-    >
-      <Loader2Icon className="size-3.5 animate-spin" />
-    </Button>
-  ) : (
-    moreMenu
-  )
 
   return (
     <div className="relative flex w-full shrink-0 items-center justify-end gap-1.5">
@@ -1805,7 +1777,10 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
           // hover), so keeping it mounted reserves stable layout height with
           // no visual change during streaming. The footer carries the hover
           // state (response-hover.ts), not a `group` on the whole turn.
-          'relative flex flex-row items-center justify-end gap-1.5 py-1.5 opacity-0 pointer-events-none in-data-response-hover:pointer-events-auto in-data-response-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100'
+          'relative flex flex-row items-center justify-end gap-1.5 py-1.5 opacity-0 pointer-events-none in-data-response-hover:pointer-events-auto in-data-response-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100',
+          // The progress line is drawn on this root, so while read aloud runs it has to span
+          // the message width instead of shrinking to the button cluster.
+          readAloudBusy && 'w-full'
         }
         data-read-aloud={readAloudBusy ? 'active' : undefined}
         data-slot="aui_msg-actions"
@@ -1830,7 +1805,7 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
           <MessageHoverTime className="mr-1 px-0.5" />
           {copyButton}
           {/* One menu root at a time: the touch lane mounts its own below. */}
-          {!touch && triggerSlot}
+          {!touch && moreMenu}
         </div>
         {/* Mounted only on touch: Copy stays one tap there, everything else is
             behind the ⋯ menu. Each Radix menu root adds a document key
@@ -1838,7 +1813,7 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
         {touch && (
           <div className="aui-message-actions-touch items-center justify-end gap-1">
             {copyButton}
-            {triggerSlot}
+            {moreMenu}
           </div>
         )}
       </ActionBarPrimitive.Root>
