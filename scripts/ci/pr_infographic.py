@@ -186,7 +186,8 @@ def check_facts(facts: dict) -> dict:
         raise SystemExit("pr_infographic: 'before' and 'after' come together, or not at all")
     if before and after and bool(before["image"]) != bool(after["image"]):
         raise SystemExit("pr_infographic: both panels are crops, or both are values")
-    if before and not before["image"] and (len(before["value"]) + len(after["value"])) > MAX_VALUE_TOTAL_CHARS:
+    if (before and after and not before["image"]
+            and len(before["value"] or "") + len(after["value"] or "") > MAX_VALUE_TOTAL_CHARS):
         raise SystemExit(f"pr_infographic: the two panel values together take at most {MAX_VALUE_TOTAL_CHARS} "
                          "characters, so each one still reads at a glance")
 
