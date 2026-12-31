@@ -22,8 +22,15 @@ name: Stronsium fixer
 on:
   repository_dispatch:
     types: [stronsium-finding]
+  # A red check on a pull request starts the same fixer, so a broken pull request does not wait for a
+  # person to comment. Only ``CI`` is watched: it is the workflow that carries the required checks, so
+  # a failure there means the pull request is really broken. ``workflow_run`` always runs this file
+  # from the default branch, so the trigger only takes effect once it is on ``main``.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
 
-run-name: "Stronsium fix PR #${{ github.event.client_payload.pr }}"
+run-name: "Stronsium fix ${{ github.event_name == 'workflow_run' && format('check {0}', github.event.workflow_run.head_branch) || format('PR #{0}', github.event.client_payload.pr) }}"
 
 # No workflow-level permissions: the job asks for what it uses.
 permissions: {}
@@ -32,7 +39,7 @@ permissions: {}
 # of comments replaces the pending run instead of queueing ten. ``cancel-in-progress: false`` because
 # cancelling a run that already applied a patch leaves a half-fixed tree behind.
 concurrency:
-  group: stronsium-fixer-${{ github.event.client_payload.pr }}
+  group: stronsium-fixer-${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_branch || github.event.client_payload.pr }}
   cancel-in-progress: false
 
 jobs:
@@ -58,6 +65,8 @@ jobs:
         id: verify
         env:
           PAYLOAD: ${{ toJSON(github.event.client_payload) }}
+          RUN_JSON: ${{ toJSON(github.event.workflow_run) }}
+          EVENT_NAME: ${{ github.event_name }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           STRONSIUM_DISPATCH_SECRET: ${{ secrets.STRONSIUM_DISPATCH_SECRET }}
         run: python3 .stronsium/trusted/scripts/ci/stronsium_fixer.py verify
@@ -76,6 +85,8 @@ jobs:
         working-directory: work
         env:
           PAYLOAD: ${{ toJSON(github.event.client_payload) }}
+          RUN_JSON: ${{ toJSON(github.event.workflow_run) }}
+          EVENT_NAME: ${{ github.event_name }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           STRONSIUM_DISPATCH_SECRET: ${{ secrets.STRONSIUM_DISPATCH_SECRET }}
           # Inert until the key exists: without it the fixer stops with a readable reason and posts

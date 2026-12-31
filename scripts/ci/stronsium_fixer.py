@@ -20,6 +20,7 @@ Two subcommands, so the workflow can verify before it checks anything out:
 
 from __future__ import annotations
 
+import datetime
 import hashlib
 import hmac
 import json
@@ -29,6 +30,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 
@@ -47,6 +49,14 @@ DENIED_PREFIXES = ("tests/", "test/", ".github/", ".git/", "scripts/ci/", "scrip
 DENIED_SUFFIXES = (".toml", ".cfg", ".ini", ".yaml", ".yml", ".json", ".lock")
 
 API = "https://api.github.com"
+
+# A red check wakes the same fixer, so the fixer needs a brake: the count is per pull request and per
+# window, never per commit. A fix pushes a new commit, which gets a new head and its own red, so a
+# per-commit cap would let the loop spin forever.
+WORKFLOW_NAME = "Stronsium fixer"
+ATTEMPT_TRAILER = "Stronsium-Fixer-Attempt:"
+MAX_ATTEMPTS_PER_PR = 2
+ATTEMPT_WINDOW_SECONDS = 6 * 3600
 
 
 class Refusal(Exception):
@@ -189,6 +199,113 @@ def finding_text(repo: str, pr_number: int, event: str, comment_id: str, token: 
         comment = api(f"/repos/{repo}/issues/comments/{comment_id}", token)
         return str(comment.get("body") or ""), "", 0
     raise Refusal(f"event {event!r} is not a finding")
+
+
+def run_payload() -> dict:
+    """The ``workflow_run`` that woke this job, as the workflow passed it through ``toJSON``."""
+    raw = os.environ.get("RUN_JSON", "").strip()
+    if not raw:
+        raise Refusal("RUN_JSON is empty: the workflow did not pass the run that failed")
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise Refusal(f"RUN_JSON is not JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise Refusal("RUN_JSON is not an object")
+    return data
+
+
+def attempts_used(repo: str, pr_number: int, token: str) -> int:
+    """How many times the fixer has already pushed to this pull request, inside the window."""
+    commits = api(f"/repos/{repo}/pulls/{pr_number}/commits?per_page=100", token)
+    if not isinstance(commits, list):
+        return 0
+    cutoff = time.time() - ATTEMPT_WINDOW_SECONDS
+    used = 0
+    for commit in commits:
+        inner = commit.get("commit") or {}
+        if ATTEMPT_TRAILER not in str(inner.get("message") or ""):
+            continue
+        stamp = str((inner.get("committer") or {}).get("date") or "")
+        try:
+            when = datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            used += 1
+            continue
+        if when >= cutoff:
+            used += 1
+    return used
+
+
+def failing_checks(repo: str, head_sha: str, token: str) -> str:
+    """The red checks on this commit, written as the finding the model gets."""
+    answer = api(f"/repos/{repo}/commits/{head_sha}/check-runs?per_page=100", token)
+    lines: list[str] = []
+    for run in answer.get("check_runs") or []:
+        if str(run.get("conclusion") or "") != "failure":
+            continue
+        output = run.get("output") or {}
+        title = str(output.get("title") or "").strip()
+        summary = str(output.get("summary") or "").strip()[:600]
+        lines.append(f"Check merah: {run.get('name')}" + (f" ({title})" if title else ""))
+        if summary:
+            lines.append(summary)
+    if not lines:
+        raise Refusal("no failing check on this commit any more, so there is nothing to fix")
+    return "\n".join(lines)
+
+
+def resolve_from_run(run: dict, token: str) -> Finding:
+    """A red check instead of a comment: the same pull request re-read, the same branch rules."""
+    if str(run.get("conclusion") or "") != "failure":
+        raise Refusal(f"the run concluded {run.get('conclusion')!r}, not a failure")
+    if str(run.get("event") or "") != "pull_request":
+        raise Refusal(f"the run was a {run.get('event')!r} run, not a pull request")
+    if str(run.get("name") or "") == WORKFLOW_NAME:
+        raise Refusal("this run is the fixer itself, so fixing it here would be a loop")
+    repo = str((run.get("repository") or {}).get("full_name", ""))
+    if repo != os.environ.get("GITHUB_REPOSITORY", ""):
+        raise Refusal(f"the run names {repo!r}, this run is {os.environ.get('GITHUB_REPOSITORY')!r}")
+    # ``pull_requests`` is empty on some same-repository runs, so the branch is the fallback rather
+    # than the exception: without it a red check on an ordinary pull request would never be picked up.
+    pr_number = 0
+    for entry in run.get("pull_requests") or []:
+        try:
+            pr_number = int(entry.get("number") or 0)
+        except (TypeError, ValueError, AttributeError):
+            pr_number = 0
+        if pr_number:
+            break
+    if not pr_number:
+        branch = urllib.parse.quote(str(run.get("head_branch") or ""), safe="")
+        owner = repo.split("/")[0]
+        found = api(f"/repos/{repo}/pulls?state=open&head={owner}:{branch}", token)
+        if isinstance(found, list) and found:
+            pr_number = int(found[0].get("number") or 0)
+    if not pr_number:
+        raise Refusal("the run names no pull request")
+    pull = api(f"/repos/{repo}/pulls/{pr_number}", token)
+    if pull.get("state") != "open":
+        raise Refusal(f"#{pr_number} is {pull.get('state')}, not open")
+    if pull.get("draft"):
+        raise Refusal(f"#{pr_number} is a draft")
+    head = pull.get("head") or {}
+    base = pull.get("base") or {}
+    head_repo = str((head.get("repo") or {}).get("full_name", ""))
+    if head_repo.lower() != repo.lower():
+        raise Refusal(f"#{pr_number} comes from a fork ({head_repo or 'unknown'}), so its branch is not ours to push")
+    head_ref = str(head.get("ref", ""))
+    default = str((api(f"/repos/{repo}", token)).get("default_branch", ""))
+    if not head_ref or head_ref in {default, "main", "master"}:
+        raise Refusal(f"#{pr_number} is based on {head_ref!r}, which is never a branch a fixer may push")
+    head_sha = str(run.get("head_sha") or "")
+    if head_sha and str(head.get("sha") or "") != head_sha:
+        raise Refusal("the run is not about the current head, so that red may already be gone")
+    used = attempts_used(repo, pr_number, token)
+    if used >= MAX_ATTEMPTS_PER_PR:
+        raise Refusal(f"already {used} automatic fixes on #{pr_number} in the last {ATTEMPT_WINDOW_SECONDS // 3600}h")
+    body = failing_checks(repo, head_sha, token)
+    return Finding(repo, pr_number, "workflow_run", "", body, "", 0, head_ref, str(base.get("ref", "")))
 
 
 def allowed_path(path: str, target: str) -> bool:
@@ -342,7 +459,7 @@ def apply_and_push(finding: Finding, diff: str) -> str:
     changed = git("diff", "--name-only").split()
     guard(diff, finding.path)  # the same rules again, against what git actually staged
     git("add", "--", *changed)
-    git("-c", "user.name=stronsium[bot]", "-c", "user.email=stronsium@users.noreply.github.com", "commit", "-m", f"fix: address review finding in #{finding.pr}\n\nStronsium fixer: {finding.body.splitlines()[0][:200] if finding.body else '(no text)'}")
+    git("-c", "user.name=stronsium[bot]", "-c", "user.email=stronsium@users.noreply.github.com", "commit", "-m", f"fix: address the finding in #{finding.pr}\n\nStronsium fixer: {finding.body.splitlines()[0][:200] if finding.body else '(no text)'}\n\n{ATTEMPT_TRAILER} {finding.pr}")
     head = git("rev-parse", "HEAD").strip()
     git("push", "origin", f"HEAD:refs/heads/{finding.head_ref}")
     return head
@@ -371,6 +488,8 @@ PLAIN_REASONS = (
     ("creates a new file", "perbaikannya membuat berkas baru", "penulis PR membetulkannya sendiri"),
     ("may not change", "perbaikannya menyentuh berkas yang tidak boleh diubah", "penulis PR membetulkannya sendiri"),
     ("more than the", "perbaikannya terlalu besar untuk diperbaiki otomatis", "penulis PR membetulkannya sendiri"),
+    ("automatic fixes on", "perbaikan otomatis sudah dua kali mencoba di pull request ini", "penulis PR melanjutkan sendiri"),
+    ("no failing check", "check yang memicunya sudah tidak merah", "tidak ada yang perlu dilakukan"),
 )
 
 
@@ -406,9 +525,12 @@ def main(argv: list[str]) -> int:
         print("usage: stronsium_fixer.py verify|fix", file=sys.stderr)
         return 2
     token = env("GITHUB_TOKEN")
-    data = payload()
-    verify_signature(data)
-    finding = resolve(data, token)
+    if os.environ.get("EVENT_NAME", "").strip() == "workflow_run":
+        finding = resolve_from_run(run_payload(), token)
+    else:
+        data = payload()
+        verify_signature(data)
+        finding = resolve(data, token)
     if argv[1] == "verify":
         print(f"verified #{finding.pr} head={finding.head_ref} from {finding.event}")
         # GITHUB_OUTPUT is a file the runner reads: append one line, encoded explicitly, so the
@@ -424,6 +546,9 @@ def main(argv: list[str]) -> int:
         guard(diff, finding.path)
         head = apply_and_push(finding, diff)
     except Refusal as exc:
+        if "no failing check" in str(exc):
+            print(f"nothing to fix: {exc}")
+            return 0
         comment(finding, refusal_body(str(exc)), token)
         print(f"::error::stronsium fixer refused: {exc}")
         return 1
