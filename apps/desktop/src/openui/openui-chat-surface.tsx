@@ -44,8 +44,8 @@ export type OpenUiChatSurfaceProps = {
   onAction?: (event: { humanFriendlyMessage?: string; params?: Record<string, unknown>; type: string }) => boolean
 }
 
-/** The words an action carries back to the assistant. */
-function messageOf(event: { humanFriendlyMessage?: string; params?: Record<string, unknown> }): string {
+/** The words a program's hand-off carries: its own parameter, else the library's summary. */
+export function messageOf(event: { humanFriendlyMessage?: string; params?: Record<string, unknown> }): string {
   const message = event.params?.message
 
   return typeof message === 'string' && message.trim() ? message : (event.humanFriendlyMessage ?? '')

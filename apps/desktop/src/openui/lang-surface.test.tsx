@@ -22,11 +22,19 @@ const stub = vi.hoisted(() => ({
   renders: 0
 }))
 
+const composer = vi.hoisted(() => ({ submit: vi.fn((_sessionId: null | string, _text: string) => true) }))
+
+vi.mock('@hermes/plugin-sdk', () => ({ host: { composer } }))
+
 vi.mock('@openuidev/react-lang', async () => {
   const React = await import('react')
 
   return {
-    Renderer: (props: { onError?: (errors: { message: string }[]) => void; response: string }) => {
+    Renderer: (props: {
+      onAction?: (event: { params?: Record<string, unknown>; type: string }) => void
+      onError?: (errors: { message: string }[]) => void
+      response: string
+    }) => {
       stub.renders += 1
 
       React.useEffect(() => {
@@ -35,7 +43,22 @@ vi.mock('@openuidev/react-lang', async () => {
         }
       }, [props])
 
-      return React.createElement('div', { 'data-stub': 'drawn' }, props.response)
+      // The library's own hand-off, as the real renderer reports it when a program's
+      // button carries `@ToAssistant`.
+      return React.createElement(
+        'div',
+        { 'data-stub': 'drawn' },
+        props.response,
+        React.createElement(
+          'button',
+          {
+            'data-stub-handoff': '',
+            onClick: () => props.onAction?.({ params: { message: 'Bantu saya' }, type: 'continue_conversation' }),
+            type: 'button'
+          },
+          'handoff'
+        )
+      )
     }
   }
 })
@@ -57,11 +80,13 @@ vi.mock('./lang-theme', () => ({ langDarkTheme: {}, langLightTheme: {} }))
 
 const PROGRAM = 'root = Card(title: "Halo")'
 
-function draw(props: { streaming?: boolean } = {}) {
+function draw(props: { sessionId?: null | string; streaming?: boolean } = {}) {
   return render(<OpenUiLangSurface fallback={<p>kata asli</p>} lang={PROGRAM} {...props} />)
 }
 
 beforeEach(() => {
+  composer.submit.mockClear()
+  composer.submit.mockReturnValue(true)
   resetLangParts()
   stub.error = null
   stub.failComponentsLoad = false
@@ -155,5 +180,27 @@ describe('failureDetail', () => {
 
   it('says nothing when the library gave no words', () => {
     expect(failureDetail([])).toBe('')
+  })
+})
+
+describe('OpenUiLangSurface hand-off', () => {
+  it("submits a program's hand-off to the chat that owns the card", async () => {
+    draw({ sessionId: 'sess-7' })
+
+    fireEvent.click(await screen.findByText('handoff'))
+
+    expect(composer.submit).toHaveBeenCalledWith('sess-7', 'Bantu saya')
+    expect(screen.queryByText(/Jawaban tidak terkirim/)).toBeNull()
+  })
+
+  it('says on screen when the composer refuses the hand-off', async () => {
+    composer.submit.mockReturnValue(false)
+
+    const { baseElement } = draw({ sessionId: 'sess-7' })
+
+    fireEvent.click(await screen.findByText('handoff'))
+
+    expect(await screen.findByText(/Jawaban tidak terkirim/)).toBeTruthy()
+    expect(baseElement.querySelector('[data-openui-lang="refused"]')).toBeTruthy()
   })
 })

@@ -21,6 +21,7 @@ import {
 } from 'react'
 import { defaultRemarkPlugins, useIsCodeFenceIncomplete } from 'streamdown'
 
+import { useSessionView } from '@/app/chat/session-view'
 import { ExpandableBlock } from '@/components/chat/expandable-block'
 import {
   MediaPlaybackAttachment,
@@ -778,6 +779,8 @@ interface MarkdownCodeBlockProps extends SyntaxHighlighterProps {
 function MarkdownCodeBlock({ artifacts, previewOnly, ...props }: MarkdownCodeBlockProps) {
   const streaming = useContext(MarkdownStreamingContext)
   const uiMode = useStore($uiMode)
+  // A program in this message hands its answer to the chat that owns it.
+  const sessionId = useStore(useSessionView().$runtimeId)
   // An ```openui fence is a program, not code: in Visual mode the chat draws it
   // with the model's own library instead of showing its source. While the fence
   // is still arriving it stays code, so a half-written program never flashes as
@@ -801,7 +804,13 @@ function MarkdownCodeBlock({ artifacts, previewOnly, ...props }: MarkdownCodeBlo
   }
 
   if (!streaming && isProgramFence) {
-    return <OpenUiLangSurface fallback={<SyntaxHighlighter {...props} defer={streaming} />} lang={props.code} />
+    return (
+      <OpenUiLangSurface
+        fallback={<SyntaxHighlighter {...props} defer={streaming} />}
+        lang={props.code}
+        sessionId={sessionId}
+      />
+    )
   }
   const artifact = artifacts ? detectArtifact(props.language, props.code) : null
 
@@ -861,6 +870,8 @@ function MarkdownTextSurface({
 
   const isStreaming = status.type === 'running'
   const uiMode = useStore($uiMode)
+  // A program in this message hands its answer to the chat that owns it.
+  const sessionId = useStore(useSessionView().$runtimeId)
 
   const components = useMemo(
     () =>
@@ -1065,6 +1076,7 @@ function MarkdownTextSurface({
         className={containerClassName}
         fallback={<pre className="overflow-x-auto text-xs whitespace-pre-wrap">{text}</pre>}
         lang={text}
+        sessionId={sessionId}
         streaming={isStreaming}
       />
     )
