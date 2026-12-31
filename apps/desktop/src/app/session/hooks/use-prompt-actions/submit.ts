@@ -1530,7 +1530,7 @@ export function useSubmitPrompt(deps: SubmitPromptDeps) {
           releaseBusy()
 
           if (targetIsCurrentView()) {
-            notifyError(err, copy.sessionUnavailable)
+            notifyError(err, copy.sessionUnavailable, { askHermes: false })
           }
 
           return false
@@ -1553,6 +1553,7 @@ export function useSubmitPrompt(deps: SubmitPromptDeps) {
 
           if (targetIsCurrentView()) {
             notify({
+              askHermes: false,
               kind: 'error',
               title: copy.sessionUnavailable,
               message: copy.createSessionFailed,
