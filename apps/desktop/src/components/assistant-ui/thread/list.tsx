@@ -2027,9 +2027,7 @@ const ThreadMessageListInner: FC<ThreadMessageListProps> = ({
             </div>
           ) : (
             <VisualTranscriptGate>
-              <TranscriptRows ledger={rowKeyLedger} onFoldToggle={onFoldToggle}>
-                {rows}
-              </TranscriptRows>
+              <TranscriptRows ledger={rowKeyLedger} onFoldToggle={onFoldToggle}>{rows}</TranscriptRows>
             </VisualTranscriptGate>
           )}
           <TranscriptEdgeButton
