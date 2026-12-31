@@ -109,6 +109,22 @@ function gitDir(root: string): string | null {
 }
 
 /**
+ * The git directory that keeps `config`. A worktree's own git directory holds
+ * only `HEAD`, `index`, `commondir` and `logs`; the config lives in the common
+ * directory that `commondir` names, so reading it beside the pointer finds
+ * nothing and the install would keep pointing at upstream.
+ */
+function configDir(dir: string): string {
+  try {
+    const pointer = readFileSync(path.join(dir, 'commondir'), 'utf8').trim()
+
+    return pointer ? path.resolve(dir, pointer) : dir
+  } catch {
+    return dir
+  }
+}
+
+/**
  * The repository this checkout's update notes belong to. Null for a packaged
  * install (no checkout), a non-GitHub origin, or an unreadable config — every
  * one of which keeps the notes on upstream.
@@ -121,7 +137,7 @@ export function resolveCheckoutRepository(root: string): string | null {
   }
 
   try {
-    return repositoryFromRemoteUrl(originUrlFromConfig(readFileSync(path.join(dir, 'config'), 'utf8')))
+    return repositoryFromRemoteUrl(originUrlFromConfig(readFileSync(path.join(configDir(dir), 'config'), 'utf8')))
   } catch {
     return null
   }

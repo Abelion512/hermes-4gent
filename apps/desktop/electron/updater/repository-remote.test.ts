@@ -20,6 +20,22 @@ const CONFIG = [
 
 const roots: string[] = []
 
+/** A worktree as git writes one: a pointer, a worktree git dir, and a shared config. */
+function worktree(config: string): string {
+  const root = mkdtempSync(path.join(tmpdir(), 'hermes-wt-'))
+  const git = path.join(root, 'common-git')
+  const own = path.join(git, 'worktrees', 'wt')
+
+  roots.push(root)
+  mkdirSync(own, { recursive: true })
+  writeFileSync(path.join(git, 'config'), config)
+  writeFileSync(path.join(own, 'commondir'), '../..\n')
+  writeFileSync(path.join(own, 'HEAD'), 'ref: refs/heads/main\n')
+  writeFileSync(path.join(root, '.git'), `gitdir: ${own}\n`)
+
+  return root
+}
+
 function checkout(gitDirContents: string, pointer?: string): string {
   const root = mkdtempSync(path.join(tmpdir(), 'hermes-repo-'))
 
@@ -87,8 +103,12 @@ describe('update repository from the checkout remote', () => {
     expect(resolveCheckoutRepository(checkout(CONFIG))).toBe('Abelion512/hermes-4gent')
   })
 
-  it('resolves a worktree, whose .git is a pointer to the real git directory', () => {
+  it('resolves a submodule, whose git directory keeps its own config', () => {
     expect(resolveCheckoutRepository(checkout(CONFIG, 'gitdir: $DIR\n'))).toBe('Abelion512/hermes-4gent')
+  })
+
+  it('resolves a worktree, whose config lives in the common directory', () => {
+    expect(resolveCheckoutRepository(worktree(CONFIG))).toBe('Abelion512/hermes-4gent')
   })
 
   it('reports nothing for a packaged install, a missing config, or a non-GitHub origin', () => {
