@@ -55,8 +55,12 @@ const pickItem = async (name: RegExp) => {
 // "Copied": its onSelect calls preventDefault, and Radix cancels the close. Escape closes the menu from
 // that row, and the closed state is asserted like every other pick.
 const pickCopyFull = async (name: RegExp) => {
-  fireEvent.click(await openTurnMenu(name))
-  fireEvent.keyDown(screen.getByRole('menuitem', { name }), { key: 'Escape' })
+  // The row is taken before the press: the pick renames it to "Copied", so looking it up afterwards
+  // would race the clipboard promise.
+  const row = await openTurnMenu(name)
+
+  fireEvent.click(row)
+  fireEvent.keyDown(row, { key: 'Escape' })
   await menuIsClosed()
 }
 
