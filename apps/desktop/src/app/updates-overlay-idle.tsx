@@ -486,7 +486,10 @@ export function UpdatesOverlayIdleView({
 
   // Notes are their own summary and link onward, so the commit count tail would mismatch them.
   const shownItems = totalItems(groups)
-  const remaining = notes.items?.length ? 0 : Math.max(0, behind - shownItems)
+  // A count of hidden changes needs rows above it: when nothing is shown (every commit filtered
+  // out, or a backend that yields no commits) the body already says the card is empty, and a
+  // "+ N more changes" line under an empty list would count changes the reader cannot see.
+  const remaining = shownItems > 0 && !notes.items?.length ? Math.max(0, behind - shownItems) : 0
 
   // Name what's being updated. In remote mode the overlay acts on the connected
   // backend, not the local client — say so. When there are no commit rows to
