@@ -105,7 +105,11 @@ it.each(['z', 'zep', 'zebra', 'zebra t'])('typing "%s" marks the top row, and En
     await settle()
   }
 
-  expect(rows()[0]?.textContent?.toLowerCase()).toContain(query)
+  // `settle()` is a fixed 30 ms. On a loaded machine the render that follows the last input
+  // event can land after it, and the assertion then reads the list from before the typing: the
+  // first case of this file failed that way in CI while the other three passed in the same run.
+  // Wait for the row the query names instead, so the test reads the list a user would see.
+  await vi.waitFor(() => expect(rows()[0]?.textContent?.toLowerCase()).toContain(query))
   expect(marked()).toBe(rows()[0])
 
   press('Enter')
