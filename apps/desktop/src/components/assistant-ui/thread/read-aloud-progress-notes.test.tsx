@@ -2,7 +2,7 @@
 // Read aloud still took every text part of the bubble, so it read the notes out before the answer.
 // A plain click reads the answer whether or not the line is open; Shift-click reads everything.
 import { AssistantRuntimeProvider, type ThreadMessage, useExternalStoreRuntime } from '@assistant-ui/react'
-import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { type GatewayFrame, playFrames } from '@/app/session/hooks/use-message-stream/test-harness'
@@ -85,16 +85,18 @@ function renderChat(messages: ChatMessage[]) {
   const draw = (next: ChatMessage[]) => coalesceToolOnlyAssistants(next, cache).map(toRuntimeMessage)
   const view = render(<Chat messages={draw(messages)} running={false} />)
 
-  const button = async (name: RegExp) => {
-    const bar = await waitFor(() => {
-      const last = [...view.container.querySelectorAll<HTMLElement>('[data-slot="aui_msg-actions"]')].at(-1)
-      expect(last).toBeDefined()
+  const actionsBar = async () => {
+    const last = await waitFor(() => {
+      const bar = [...view.container.querySelectorAll<HTMLElement>('[data-slot="aui_msg-actions"]')].at(-1)
+      expect(bar).toBeDefined()
 
-      return last!
+      return bar!
     })
 
-    return within(bar).getByRole('button', { name })
+    return last
   }
+
+  const button = async (name: RegExp) => within(await actionsBar()).getByRole('button', { name })
 
   return {
     copy: async () => {
@@ -107,7 +109,18 @@ function renderChat(messages: ChatMessage[]) {
     show: (next: ChatMessage[], running: boolean) => view.rerender(<Chat messages={draw(next)} running={running} />),
     speak: async (shiftKey = false) => {
       vi.mocked(playSpeechText).mockClear()
-      fireEvent.click(await button(/^read aloud/i), { shiftKey })
+      // Read aloud is a row in the turn's actions menu now, and the row reads the shift from the
+      // key that chose it (Radix dispatches its own select event), so the press is a key on the row.
+      fireEvent.keyDown(within(await actionsBar()).getByLabelText(/more actions/i), { key: 'Enter' })
+      const row = await waitFor(() => {
+        const item = screen
+          .queryAllByRole('menuitem')
+          .find(candidate => /read aloud/i.test(candidate.textContent ?? ''))
+        expect(item).toBeDefined()
+
+        return item!
+      })
+      fireEvent.keyDown(row, { key: 'Enter', shiftKey })
       await waitFor(() => expect(playSpeechText).toHaveBeenCalledOnce())
 
       return bare(vi.mocked(playSpeechText).mock.calls[0]![0])
