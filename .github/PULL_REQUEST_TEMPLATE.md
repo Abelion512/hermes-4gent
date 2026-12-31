@@ -1,6 +1,12 @@
 <!-- Setiap body PR memuat tiga bagian, di body dan bukan di komentar: pembaca memutuskan dari
      gambar, bukan dari prosa. Aturan dan generatornya: docs/engineering/pr-body-standard.md -->
 
+## Apa yang PR ini lakukan?
+
+<!-- Jelaskan perubahannya dengan jelas. Masalah apa yang diselesaikan, dan kenapa pendekatan ini yang benar. -->
+
+
+
 ## Infografis
 
 <!-- Wajib di setiap PR. Hasil generator: badge verdict dengan skor 0-5, baris dampak, temuan berchip
@@ -25,35 +31,10 @@
 <!-- Wajib di setiap PR. Setiap tes dan check yang jalan di head commit PR ini: namanya, lulus atau
      gagal. Yang gagal ditulis gagal, dengan potongan log yang menunjukkan. -->
 
-## Apa yang PR ini lakukan?
+## Alasan merge
 
-<!-- Jelaskan perubahannya dengan jelas. Masalah apa yang diselesaikan, dan kenapa pendekatan ini yang benar. -->
-
-
-
-## Issue terkait
-
-<!-- Tautkan issue yang ditangani PR ini. Kalau belum ada, pertimbangkan membuatnya lebih dulu. -->
-
-Fixes #
-
-## Jenis perubahan
-
-<!-- Centang satu yang berlaku. -->
-
-- [ ] 🐛 Perbaikan bug (perubahan yang memperbaiki masalah tanpa memutus perilaku)
-- [ ] ✨ Fitur baru (perubahan yang menambah kemampuan)
-- [ ] 🔒 Perbaikan keamanan (kerentanan dalam lingkup [SECURITY.md](https://github.com/NousResearch/hermes-agent/blob/main/SECURITY.md) §3.1 masuk ke [Security Advisories](https://github.com/NousResearch/hermes-agent/security/advisories/new) lebih dulu, bukan PR publik)
-- [ ] 📝 Perubahan dokumentasi
-- [ ] ✅ Tes (menambah atau memperbaiki cakupan tes)
-- [ ] ♻️ Refactor (tanpa perubahan perilaku)
-- [ ] 🎯 Skill baru (bawaan atau hub)
-
-## Perubahan yang dibuat
-
-<!-- Daftar perubahan spesifiknya. Sertakan path berkas untuk perubahan kode. -->
-
-- 
+<!-- Kenapa PR ini harus di-merge, dalam satu-dua baris konkret. Bukan ringkasan perubahan: akibatnya
+     kalau tidak di-merge, atau apa yang jadi lebih baik sesudahnya. -->
 
 ## Cara menguji
 
@@ -96,10 +77,4 @@ Fixes #
 - [ ] `SKILL.md` mengikuti [format standar](https://github.com/NousResearch/hermes-agent/blob/main/CONTRIBUTING.md#skillmd-format) (frontmatter, kondisi pemicu, langkah, jebakan)
 - [ ] Tidak ada dependensi eksternal yang belum tersedia (utamakan stdlib, curl, tool Hermes yang sudah ada)
 - [ ] Saya menguji skill ini end-to-end: `hermes --toolsets skills -q "Use the X skill to do Y"`
-
-## Tangkapan layar atau log
-
-<!-- Kalau relevan, tambahkan tangkapan layar atau keluaran log yang menunjukkan perbaikan/fitur ini bekerja. -->
-
-
 
