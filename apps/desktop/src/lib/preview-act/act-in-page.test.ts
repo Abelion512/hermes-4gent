@@ -119,7 +119,9 @@ describe('secret-shaped fields', () => {
   })
 
   it('takes the guest preload at its word that a plain text field was a password box', () => {
-    page('<label for="p" id="echo">Made-Up-Secret-9</label><input id="p" /><input id="q" aria-label="Help on password" />')
+    page(
+      '<label for="p" id="echo">Made-Up-Secret-9</label><input id="p" /><input id="q" aria-label="Help on password" />'
+    )
     const [box, search] = ['p', 'q'].map(id => document.getElementById(id) as HTMLInputElement)
     box.value = 'Made-Up-Secret-9'
     search.value = 'reset it'
