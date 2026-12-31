@@ -7,8 +7,38 @@ short form of this page where the author actually works.
 
 | Section | When it is required | What it holds |
 |---|---|---|
-| `## Infografis` | every PR | one image, made by the generator, that answers the whole PR |
-| `## Screenshot` | a PR that changes something a person can see | a full-page shot of the running app with this PR's change open |
+| `## Infografis
+
+One image, not a screenshot of the app and not a hand-drawn picture. The shape is fixed: verdict
+first and largest, then APA YANG BERUBAH, KENA KE SIAPA, RISIKO as a three-level meter, and BUKTI as
+a strip of numbers. A change that has a shape of its own (a map, a dialog, a panel) also gets
+SEBELUM / SESUDAH panels holding real crops of the app, with one arrow between them: for those the
+picture shows the change instead of describing it. A PR with no shape (script, CI, docs, data) skips
+the panels and keeps the labels and the numbers.
+
+```
+python scripts/ci/pr_infographic.py --schema                      # the fact file's shape
+python scripts/ci/pr_infographic.py --facts pr-25.json --out pr-25.png
+```
+
+Every string in the fact file is a LABEL, never a sentence: six words at most, four for one item of
+evidence. The generator refuses a sentence where a label belongs, a missing verdict, a verdict
+outside `MERGE` / `JANGAN MERGE` / `BUTUH ...`, a risk outside rendah / sedang / tinggi, and a panel
+image that is not there. A fact that cannot become a short label stays out of the image and lives in
+the PR body.
+
+Rules for what the image says and how it looks:
+
+- Black and white. One accent colour, spent on the verdict and on the risk level that applies.
+- Verdict first, one line, the largest type in the image.
+- No gradients, shadows, stacked borders, decorative icons or emoji.
+- Bahasa Indonesia in business words: say what a person sees, not the name of the variable.
+- Short lines that read on a phone screen; numbers only from the PR itself.
+
+The image lives in the PR body, uploaded there (GitHub's own attachment URL). It is never committed:
+`scripts/ci/check_infographic_images.py` fails the build on a tracked infographic image.
+
+## Screenshot` | a PR that changes something a person can see | a full-page shot of the running app with this PR's change open |
 | `## Evidence` | every PR | every test and check that ran on this PR's head commit, with its result |
 
 ## Infografis
