@@ -1597,6 +1597,77 @@ function useReadAloudAction({
   }
 }
 
+type AssistantThreadCopy = ReturnType<typeof useI18n>['t']['assistant']['thread']
+
+/** The touch menu: one ⋯ row instead of a button per action. Split out of the bar
+ *  so the bar itself keeps one branch per control it shows. */
+const TouchActionCluster: FC<{
+  branchInNewChat?: () => void
+  canReply: boolean
+  copy: AssistantThreadCopy
+  copyButton: ReactNode
+  fullResponseAvailable: boolean
+  getFullResponseText: () => string
+  onReply: () => void
+  readAloud: ReturnType<typeof useReadAloudAction>
+  reload: () => void
+  reloadDisabled: boolean
+  showIconCopy: boolean
+}> = ({
+  branchInNewChat,
+  canReply,
+  copy,
+  copyButton,
+  fullResponseAvailable,
+  getFullResponseText,
+  onReply,
+  readAloud,
+  reload,
+  reloadDisabled,
+  showIconCopy
+}) => (
+  <div className="aui-message-actions-touch items-center justify-end gap-1">
+    {showIconCopy ? copyButton : null}
+    <ActionsMenu
+      ariaLabel={copy.moreActions}
+      items={kit => (
+        <>
+          {canReply &&
+            renderActionItem(kit, { icon: 'reply', key: 'reply', label: copy.reply, onSelect: onReply })}
+          {branchInNewChat &&
+            renderActionItem(kit, {
+              icon: 'git-branch',
+              key: 'branch',
+              label: copy.branchNewChat,
+              onSelect: branchInNewChat
+            })}
+          {fullResponseAvailable && (
+            <CopyButton appearance={kit.copyAppearance} label={copy.copyFullResponse} text={getFullResponseText} />
+          )}
+          {renderActionItem(kit, {
+            iconNode: <AudioLines className="size-3.5" />,
+            key: 'read-aloud',
+            label: readAloud.menuLabel,
+            onSelect: () => readAloud.onActivate(),
+            disabled: readAloud.disabled
+          })}
+          {renderActionItem(kit, {
+            iconNode: <RefreshCwIcon className="size-3.5" />,
+            key: 'refresh',
+            label: copy.refresh,
+            disabled: reloadDisabled,
+            onSelect: reload
+          })}
+        </>
+      )}
+    >
+      <Button aria-label={copy.moreActions} size="icon" type="button" variant="ghost">
+        <MoreHorizontal className="size-3.5" />
+      </Button>
+    </ActionsMenu>
+  </div>
+)
+
 const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
   durationS,
   fullResponseAvailable,
@@ -1753,50 +1824,19 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
         {/* Mounted only on touch: each Radix menu root adds a document key
             listener, and the CSS already hides this cluster everywhere else. */}
         {touch && (
-          <div className="aui-message-actions-touch items-center justify-end gap-1">
-            {visual ? null : copyButton}
-            <ActionsMenu
-              ariaLabel={copy.moreActions}
-              items={kit => (
-                <>
-                  {canReply &&
-                    renderActionItem(kit, { icon: 'reply', key: 'reply', label: copy.reply, onSelect: startReply })}
-                  {branchInNewChat &&
-                    renderActionItem(kit, {
-                      icon: 'git-branch',
-                      key: 'branch',
-                      label: copy.branchNewChat,
-                      onSelect: branchInNewChat
-                    })}
-                  {fullResponseAvailable && (
-                    <CopyButton
-                      appearance={kit.copyAppearance}
-                      label={copy.copyFullResponse}
-                      text={getFullResponseText}
-                    />
-                  )}
-                  {renderActionItem(kit, {
-                    iconNode: <AudioLines className="size-3.5" />,
-                    key: 'read-aloud',
-                    label: readAloud.menuLabel,
-                    onSelect: () => readAloud.onActivate(),
-                    disabled: readAloud.disabled
-                  })}
-                  {renderActionItem(kit, {
-                    iconNode: <RefreshCwIcon className="size-3.5" />,
-                    key: 'refresh',
-                    label: copy.refresh,
-                    disabled: reloadDisabled,
-                    onSelect: reload
-                  })}
-                </>
-              )}
-            >
-              <Button aria-label={copy.moreActions} size="icon" type="button" variant="ghost">
-                <MoreHorizontal className="size-3.5" />
-              </Button>
-            </ActionsMenu>
-          </div>
+          <TouchActionCluster
+            branchInNewChat={branchInNewChat}
+            canReply={canReply}
+            copyButton={copyButton}
+            copy={copy}
+            fullResponseAvailable={fullResponseAvailable}
+            getFullResponseText={getFullResponseText}
+            onReply={startReply}
+            readAloud={readAloud}
+            reload={reload}
+            reloadDisabled={reloadDisabled}
+            showIconCopy={!visual}
+          />
         )}
       </ActionBarPrimitive.Root>
       {/* ONE slot, Slack-style: the picker trigger and the landed reaction are
