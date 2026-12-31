@@ -16,7 +16,8 @@ from pathlib import Path, PurePosixPath
 from terminal_backends.environment import BaseEnvironment
 from terminal_backends.environment_output import _ThreadedProcessHandle
 from terminal_backends.file_sync import (
-    FileSyncManager, iter_sync_files, quoted_mkdir_command, quoted_rm_command, unique_parent_dirs)
+    FileSyncManager, SyncBackLimitExceeded, iter_sync_files, quoted_mkdir_command, quoted_rm_command,
+    unique_parent_dirs)
 from terminal_backends.remote_common import ensure_lazy_dep
 
 logger = logging.getLogger(__name__)
@@ -97,7 +98,8 @@ class DaytonaEnvironment(BaseEnvironment):
         self._sync_manager = FileSyncManager(
             get_files_fn=lambda: iter_sync_files(f"{self._remote_home}/.hermes"),
             upload_fn=self._daytona_upload, delete_fn=self._daytona_delete,
-            bulk_upload_fn=self._daytona_bulk_upload, bulk_download_fn=self._daytona_bulk_download)
+            bulk_upload_fn=self._daytona_bulk_upload,
+            bulk_download_fn=self._daytona_bulk_download, budget_download_fn=self._daytona_bulk_download)
         self._sync_manager.sync(force=True)
         self.init_session()
 
@@ -121,17 +123,38 @@ class DaytonaEnvironment(BaseEnvironment):
         self._sandbox.fs.upload_files(
             [FileUpload(source=host_path, destination=remote_path) for host_path, remote_path in files])
 
-    def _daytona_bulk_download(self, dest: Path) -> None:
-        """Download remote .hermes/ as a tar archive."""
+    def _daytona_bulk_download(self, dest: Path, max_bytes: int) -> None:
+        """Download remote .hermes/ as a tar archive after its pre-receipt size check."""
         rel_base = f"{self._remote_home}/.hermes".lstrip("/")
         # PID-suffixed remote temp path avoids collisions if sync_back runs concurrently.
         remote_tar = f"/tmp/.hermes_sync.{os.getpid()}.tar"  # no-tmp: ok — remote sandbox path
-        # --exclude: live sockets cannot be archived ("socket ignored") and must not fail the download.
-        self._sandbox.process.exec(
-            f"tar cf {shlex.quote(remote_tar)} --exclude='*.sock' -C / {shlex.quote(rel_base)}")
-        self._sandbox.fs.download_file(remote_tar, str(dest))
-        with contextlib.suppress(Exception):  # best-effort cleanup
-            self._sandbox.process.exec(f"rm -f {shlex.quote(remote_tar)}")
+        try:
+            # --exclude: live sockets cannot be archived ("socket ignored") and must not fail the download.
+            # The old SDK path tolerated a nonzero tar status when a usable archive was still
+            # produced (e.g. a file changed while being read), so do not gate stat/DOWNLOAD on tar's status.
+            created = self._sandbox.process.exec(
+                f"tar cf {shlex.quote(remote_tar)} --exclude='*.sock' -C / {shlex.quote(rel_base)} "
+                f"; stat -c %s {shlex.quote(remote_tar)}")
+            archive_bytes = int(created.result.strip())
+            if archive_bytes > max_bytes:
+                raise SyncBackLimitExceeded(f"Daytona bulk download is {archive_bytes} bytes (cap {max_bytes})")
+            # Stat is an early size hint: the public stream still enforces the received-byte
+            # limit if its source changes before or during transfer.
+            cancel_event = threading.Event()
+            chunks = self._sandbox.fs.download_file_stream(remote_tar, cancel_event=cancel_event)
+            received = 0
+            with contextlib.closing(chunks):
+                with dest.open("wb") as output:
+                    for chunk in chunks:
+                        if received + len(chunk) > max_bytes:
+                            cancel_event.set()
+                            raise SyncBackLimitExceeded(
+                                f"Daytona bulk download exceeds the {max_bytes}-byte cap")
+                        output.write(chunk)
+                        received += len(chunk)
+        finally:
+            with contextlib.suppress(Exception):  # best-effort cleanup
+                self._sandbox.process.exec(f"rm -f {shlex.quote(remote_tar)}")
 
     def _daytona_delete(self, remote_paths: list[str]) -> None:
         self._sandbox.process.exec(quoted_rm_command(remote_paths))

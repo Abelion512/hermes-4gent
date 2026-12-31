@@ -45,6 +45,7 @@ import {
   $sessionStates,
   $sessionTiles,
   closeSessionTile,
+  closeTileInOtherWindows,
   dropSessionState,
   runtimeSessionOwner
 } from '@/store/session-states'
@@ -469,7 +470,10 @@ function ownerScopedDeletion(
       Boolean(id && ownsRuntime(id, storedSessionId) && canClearId(id))
     )
 
-    untombstoneSessions(mutationIds.filter(id => id && !canClearId(id)), owner)
+    untombstoneSessions(
+      mutationIds.filter(id => id && !canClearId(id)),
+      owner
+    )
 
     if (cleanupIds.length !== removedIds.filter(Boolean).length) {
       // A global tombstone would hide the surviving twin. Refresh the tree
@@ -506,6 +510,8 @@ function ownerScopedDeletion(
       closeSessionTile(storedSessionId)
     }
 
+    closeTileInOtherWindows(storedSessionId, ownerRoute(owner) ?? owner)
+
     if (tiledRuntimeId && runtimeByStoredId.get(storedSessionId) === tiledRuntimeId) {
       runtimeByStoredId.delete(storedSessionId)
       statesByRuntimeId.delete(tiledRuntimeId)
@@ -532,6 +538,7 @@ function idScopedDeletion(profile: string | undefined, listed: ListedSession): S
   let pinEdits: CapturedPinSync | undefined
   // Every id a compressed chat has had: a send is journaled under the tip of its time.
   let lineageIds: readonly string[] = []
+  let owner: SessionOwnerScope = profile
 
   const removeRows = (storedSessionId: string, removed: SessionInfo | undefined): SessionRemoval => {
     const previousPinned = $pinnedSessionIds.get()
@@ -542,7 +549,8 @@ function idScopedDeletion(profile: string | undefined, listed: ListedSession): S
       ...removed,
       id: removed?.id ?? storedSessionId,
       profile:
-        removed?.profile?.trim() || (removed?.connection_id ? 'default' : profile?.trim() || getApiRequestProfile() || undefined)
+        removed?.profile?.trim() ||
+        (removed?.connection_id ? 'default' : profile?.trim() || getApiRequestProfile() || undefined)
     } as SessionInfo)
     // Pins are keyed on the durable lineage-root id; the stored id may be the
     // live tip after compression. Drop both so the pin can't linger.
@@ -550,6 +558,7 @@ function idScopedDeletion(profile: string | undefined, listed: ListedSession): S
     const removedIds = [storedSessionId, removed?.id, removed?._lineage_root_id]
     // Only the row's own: the listed row may be another profile's chat with this id.
     lineageIds = removed?._lineage_ids ?? []
+    owner = sessionOwnerRouteFromRow(removed) ?? profile
 
     dropListedSession(storedSessionId)
     $archivedSessions.set(previousArchived.filter(session => !sessionMatchesStoredId(session, storedSessionId)))
@@ -623,6 +632,7 @@ function idScopedDeletion(profile: string | undefined, listed: ListedSession): S
     // a deleted session.
     const tiledRuntimeId = runtimeByStoredId.get(storedSessionId)
     closeSessionTile(storedSessionId)
+    closeTileInOtherWindows(storedSessionId, owner)
 
     if (tiledRuntimeId) {
       runtimeByStoredId.delete(storedSessionId)

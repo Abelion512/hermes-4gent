@@ -23,6 +23,7 @@ import {
 } from '@/store/layout'
 import { $activeGatewayProfile, $profiles, setShowAllProfiles } from '@/store/profile'
 import { $projectScope, ALL_PROJECTS } from '@/store/project-scope'
+import * as projectsStore from '@/store/projects'
 import { $projectTree } from '@/store/projects'
 import {
   $currentCwd,
@@ -335,6 +336,43 @@ describe('ChatSidebar project entry', () => {
     expect($workspaceCwdOwner.get()).toBe('tile-one')
   })
 
+  it('keeps a new session visible after it falls out of an expanded project preview', async () => {
+    const row = (id: string, time: number) =>
+      makeSessionInfo({ cwd: project.path, id, last_active: time, profile: 'default', title: id })
+    const initial = [row('Old one', 5), row('Old two', 4), row('Old three', 3), row('Old four', 2)]
+    const overview = { ...project, previewSessions: initial.slice(0, 3), sessionCount: initial.length }
+    const profile = vi.spyOn(projectsStore, 'projectProfile').mockReturnValue('default')
+    const fetch = vi.spyOn(projectsStore, 'fetchProjectSessions').mockResolvedValue({
+      ...overview,
+      repos: [
+        {
+          id: 'repo',
+          label: project.label,
+          path: project.path,
+          sessionCount: 4,
+          groups: [{ id: 'lane', label: 'lane', path: project.path, sessions: initial }]
+        }
+      ]
+    })
+
+    try {
+      $projectTree.set([overview])
+      $sessions.set(initial)
+      renderSidebar('/', 'chat')
+      fireEvent.click(screen.getByRole('button', { name: 'Show all 4 sessions' }))
+      expect(await screen.findByText('Old four')).toBeTruthy()
+
+      const created = [row('New four', 9), row('New three', 8), row('New two', 7), row('New one', 6)]
+      act(() => $sessions.set([...created, ...initial]))
+
+      expect(screen.getByText('New one')).toBeTruthy()
+      expect(fetch).toHaveBeenCalledTimes(1)
+    } finally {
+      fetch.mockRestore()
+      profile.mockRestore()
+    }
+  })
+
   it('re-homes a fresh draft into the entered project', () => {
     $projectScope.set(project.id)
 
@@ -605,16 +643,56 @@ describe('ChatSidebar Hide messaging chats across pinned, archived, messaging se
     $sidebarMessagingOpenIds.set(['telegram'])
     $pinnedSessionIds.set(['tg-pinned', 'local-pinned'])
     $sessions.set([
-      makeSessionInfo({ id: 'local-pinned', last_active: 10, pinned: true, profile: 'default', source: 'desktop', title: 'Local pinned chat' }),
-      makeSessionInfo({ id: 'local-recent', last_active: 9, profile: 'default', source: 'cli', title: 'Local recent chat' })
+      makeSessionInfo({
+        id: 'local-pinned',
+        last_active: 10,
+        pinned: true,
+        profile: 'default',
+        source: 'desktop',
+        title: 'Local pinned chat'
+      }),
+      makeSessionInfo({
+        id: 'local-recent',
+        last_active: 9,
+        profile: 'default',
+        source: 'cli',
+        title: 'Local recent chat'
+      })
     ])
     $messagingSessions.set([
-      makeSessionInfo({ id: 'tg-pinned', last_active: 11, pinned: true, profile: 'default', source: 'telegram', title: 'Telegram pinned chat' }),
-      makeSessionInfo({ id: 'tg-unpinned', last_active: 8, profile: 'default', source: 'telegram', title: 'Telegram regular chat' })
+      makeSessionInfo({
+        id: 'tg-pinned',
+        last_active: 11,
+        pinned: true,
+        profile: 'default',
+        source: 'telegram',
+        title: 'Telegram pinned chat'
+      }),
+      makeSessionInfo({
+        id: 'tg-unpinned',
+        last_active: 8,
+        profile: 'default',
+        source: 'telegram',
+        title: 'Telegram regular chat'
+      })
     ])
     $archivedSessions.set([
-      makeSessionInfo({ archived: true, id: 'tg-arch', last_active: 5, profile: 'default', source: 'telegram', title: 'Archived Telegram chat' }),
-      makeSessionInfo({ archived: true, id: 'local-arch', last_active: 4, profile: 'default', source: 'desktop', title: 'Archived local chat' })
+      makeSessionInfo({
+        archived: true,
+        id: 'tg-arch',
+        last_active: 5,
+        profile: 'default',
+        source: 'telegram',
+        title: 'Archived Telegram chat'
+      }),
+      makeSessionInfo({
+        archived: true,
+        id: 'local-arch',
+        last_active: 4,
+        profile: 'default',
+        source: 'desktop',
+        title: 'Archived local chat'
+      })
     ])
   })
 

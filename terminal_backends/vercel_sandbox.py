@@ -29,7 +29,7 @@ from hermes_cli.env_loader import hydrate_profile_secret_sources
 from hermes_constants import get_default_hermes_root, get_hermes_home, hermes_home_key
 from terminal_backends.environment import BaseEnvironment, _update_json_store
 from terminal_backends.environment_output import _ThreadedProcessHandle
-from terminal_backends.file_sync import FileSyncManager, iter_sync_files, quoted_rm_command
+from terminal_backends.file_sync import FileSyncManager, SyncBackLimitExceeded, iter_sync_files, quoted_rm_command
 from tui_gateway.launch_profile_policy import launch_secret_scope
 from utils import read_json_or_empty
 
@@ -314,7 +314,8 @@ class VercelSandboxEnvironment(BaseEnvironment):
             get_files_fn=lambda: iter_sync_files(container_base),
             upload_fn=lambda host_path, remote_path: self._vercel_bulk_upload([(host_path, remote_path)]),
             delete_fn=self._vercel_delete,
-            bulk_upload_fn=self._vercel_bulk_upload, bulk_download_fn=self._vercel_bulk_download)
+            bulk_upload_fn=self._vercel_bulk_upload,
+            bulk_download_fn=self._vercel_bulk_download, budget_download_fn=self._vercel_bulk_download)
         self.cwd = {"~": self._remote_home, "": self._workspace_root,
                     DEFAULT_VERCEL_CWD: self._workspace_root}.get(requested_cwd, requested_cwd)
 
@@ -396,11 +397,12 @@ class VercelSandboxEnvironment(BaseEnvironment):
             self._mark_recreated()
         self._attach_fresh_sandbox(requested_cwd)
 
-    def _run_checked(self, script: str, label: str) -> None:
+    def _run_checked(self, script: str, label: str) -> str:
         output, returncode = _result_parts(
             self._require_sandbox().run_command("bash", ["-lc", script], cwd=self._workspace_root))
         if returncode != 0:
             raise RuntimeError(f"Vercel {label} failed: {output.strip()}")
+        return output
 
     def _vercel_bulk_upload(self, files: list[tuple[str, str]]) -> None:
         if not files:
@@ -414,14 +416,18 @@ class VercelSandboxEnvironment(BaseEnvironment):
         if remote_paths:
             self._run_checked(quoted_rm_command(remote_paths), "delete")
 
-    def _vercel_bulk_download(self, dest_tar_path: Path) -> None:
+    def _vercel_bulk_download(self, dest_tar_path: Path, max_bytes: int) -> None:
         archive_member = self._remote_hermes_dir().lstrip("/")
         remote_tar = f"/tmp/.hermes_sync.{os.getpid()}.tar"  # no-tmp: ok — remote sandbox path
         sandbox = self._require_sandbox()
         try:
             # --exclude: live sockets cannot be archived ("socket ignored") and must not fail the download.
-            self._run_checked(f"tar cf {shlex.quote(remote_tar)} --exclude='*.sock' -C / {shlex.quote(archive_member)}",
-                              "bulk download")
+            size_output = self._run_checked(
+                f"tar cf {shlex.quote(remote_tar)} --exclude='*.sock' -C / {shlex.quote(archive_member)} "
+                f"&& stat -c %s {shlex.quote(remote_tar)}", "bulk download")
+            archive_bytes = int(size_output.strip())
+            if archive_bytes > max_bytes:
+                raise SyncBackLimitExceeded(f"Vercel bulk download is {archive_bytes} bytes (cap {max_bytes})")
             sandbox.download_file(remote_tar, dest_tar_path)
         finally:
             with contextlib.suppress(Exception):

@@ -163,11 +163,17 @@ async def admit_producer(adapter, event):
         # Offer live work the current event only after the replay lookup and pre-dispatch hook.
         from gateway.session_authority import native_write_started
         payload, principal = await _prepared(authority, event)
+        lock_principal, lock_request_id = principal, event.message_id
+        canonical_lock = getattr(event, '_webhook_replay_lock', None)
+        if canonical_lock is not None:
+            identity = json.loads(principal.removeprefix('messaging:'))
+            identity[2], lock_request_id = canonical_lock
+            lock_principal = 'messaging:' + json.dumps(identity, separators=(',', ':'))
         writing = native_write_started.set(False)
         try:
-            # An identical delivery (provider retry, relay re-send) overlapping this one waits here, then
-            # rechecks the ledger: the retry check, the hooks and the commit run once per delivery.
-            async with _delivery_turn((authority.profile_id, principal, event.message_id)):
+            # Identical or authenticated-alias deliveries overlapping here wait on one canonical lock,
+            # then recheck the ledger: retry checks, hooks and the commit run once for the signed bytes.
+            async with _delivery_turn((authority.profile_id, lock_principal, lock_request_id)):
                 committed = payload, _committed(authority, principal, event.message_id), principal
                 return await _admit_once(authority, event, webhook, hooks, committed)
         except (Exception, asyncio.CancelledError) as exc:
@@ -344,27 +350,41 @@ def _duplicate(authority, event, row):
 _IDENTITY_MARK = 'webhook_identity'
 
 
+def _retry_lookup_keys(event):
+    # Keep the earlier-build key distinct from signed aliases: legacy rows look only for unmarked
+    # history; signed aliases may match marked rows written by this build as well.
+    legacy = event._webhook_pre_upgrade_key
+    keys = () if legacy is None else (legacy,)
+    return keys + (getattr(event, '_webhook_alias_keys', None) or ())
+
+
 def _pre_upgrade_retry(authority, event, payload, principal):
-    """The receipt of a delivery an earlier build keyed by its unsigned id header, when this request is
-    that delivery retried unchanged; else None (admitted as new). ``event._webhook_pre_upgrade_key`` is
-    that build's ``(chat id, request id)`` on this route; *principal* is this delivery's. Only a row an
-    earlier build wrote is a candidate: every row this build writes carries ``_IDENTITY_MARK``, so none
-    is ever read through a header. The row answers only when it equals *payload* in everything but its
-    key, as a same-key retry is compared. Nothing is written for the match: every later retry checks
-    the row again until it is pruned."""
-    if event._webhook_pre_upgrade_key is None:
-        return None
-    chat_id, request_id = event._webhook_pre_upgrade_key
-    identity = json.loads(principal.removeprefix('messaging:'))
-    identity[2] = chat_id
-    rows = authority_store(authority).admissions.match(
-        principal_id='messaging:' + json.dumps(identity, separators=(',', ':')), request_id=request_id)
-    if len(rows) != 1 or _IDENTITY_MARK in rows[0].payload['native_text_v1']:
-        return None
-    row = asdict(rows[0])
-    if not _same_delivery(row, _keyed_as(authority, payload, row), event):
-        return None
-    return _duplicate(authority, event, row)
+    """Resolve legacy or authenticated-alias receipts without admitting a second representation.
+
+    Legacy two-item keys retain their original semantics: only an unmarked pre-upgrade row qualifies,
+    and different content is a new delivery. Signed-content aliases may match marked current rows;
+    if their prepared representation differs, the alias proof is a conflict rather than permission to
+    run again. The caller's canonical agency lock makes each lookup atomic with the eventual commit."""
+    for key in _retry_lookup_keys(event):
+        chat_id, request_id, *kind = key
+        signed_alias = kind == ['signed_content']
+        identity = json.loads(principal.removeprefix('messaging:'))
+        identity[2] = chat_id
+        rows = authority_store(authority).admissions.match(
+            principal_id='messaging:' + json.dumps(identity, separators=(',', ':')), request_id=request_id)
+        if len(rows) != 1:
+            if signed_alias and rows:
+                raise AuthorityRefusal('admission_conflict')
+            continue
+        if _IDENTITY_MARK in rows[0].payload['native_text_v1'] and not signed_alias:
+            continue
+        row = asdict(rows[0])
+        if not _same_delivery(row, _keyed_as(authority, payload, row), event):
+            if signed_alias:
+                raise AuthorityRefusal('admission_conflict')
+            continue
+        return _duplicate(authority, event, row)
+    return None
 
 
 def _keyed_as(authority, payload, row):
