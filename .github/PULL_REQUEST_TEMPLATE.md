@@ -3,14 +3,17 @@
 
 ## Infografis
 
-<!-- Wajib di setiap PR, tanpa kecuali, di body dan bukan di komentar: verdict (MERGE / JANGAN MERGE),
-     dampak, temuan berchip P1/P2/P3 kalau ada, ringkasan tiga poin, dan diagram alur sesudah PR.
+<!-- Required in every PR, in the body and never in a comment: verdict badge with its 0-5 score,
+     impact line, findings with a P1/P2/P3 chip when there are any, three summary points, and the
+     diagram that fits the change (before/after panels for a screen, a flow for a logic change,
+     "diagram": "none" for a trivial one).
 
-     python scripts/ci/pr_infographic.py --schema > fakta.json     # bentuk faktanya
-     python scripts/ci/pr_infographic.py --facts fakta.json --out pr-<nomor>.png
+     python scripts/ci/pr_infographic.py --schema > facts.json     # the fact file's shape
+     python scripts/ci/pr_infographic.py --facts facts.json --out pr-<number>.png
 
-     Isi `flow` dari alur yang benar-benar berubah di PR ini. Kalau alurnya tidak terbaca dari diff,
-     node teratas ditulis apa adanya, jangan dikarang. Unggah PNG-nya ke bagian ini. -->
+     Take `flow` from the flow this PR really changes; when the diff does not show it, the top node
+     says so instead of inventing a pipeline. Upload the PNG into this section. The image's own text
+     is Bahasa Indonesia, like the rest of the body. -->
 
 ## Screenshot
 
