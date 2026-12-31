@@ -81,8 +81,7 @@ it('opens the canonical chat on its owner, lists no chats, and drops the page wh
       sourceScoped: true
     })
   )
-  // The page gives way once the chat is up, not on the click.
-  expect(onClose).not.toHaveBeenCalled()
+  expect(onClose).toHaveBeenCalledOnce()
   // The agent's settings open on its settings: its chats live in the sidebar, not here.
   expect(screen.queryByRole('button', { name: 'Bot Chat' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Research notes' })).toBeNull()

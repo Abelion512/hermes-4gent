@@ -51,15 +51,13 @@ requires the external `himalaya` CLI.
 ### Installation
 
 ```bash
-# Pre-built binary into ~/.local/bin (Linux/macOS — recommended).
-# Download the installer to a file, then run it; don't pipe remote content into a shell.
-curl -fsSL --create-dirs -o ~/.local/share/himalaya/install.sh https://raw.githubusercontent.com/pimalaya/himalaya/master/install.sh &&
-PREFIX=~/.local sh ~/.local/share/himalaya/install.sh
+# Pre-built binary (Linux/macOS — recommended)
+curl -sSL https://raw.githubusercontent.com/pimalaya/himalaya/master/install.sh | PREFIX=~/.local sh
 
 # macOS via Homebrew
 brew install himalaya
 
-# Any platform with Rust (compiles from source, takes minutes)
+# Or via cargo (any platform with Rust)
 cargo install himalaya --locked
 ```
 

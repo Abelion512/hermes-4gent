@@ -362,13 +362,9 @@ def _xai_oauth_discovery(timeout_seconds: float = 15.0) -> dict[str, str]:
     try:
         response = httpx.get(XAI_OAUTH_DISCOVERY_URL, headers={"Accept": "application/json"}, timeout=timeout_seconds)
     except Exception as exc:
-        error = _xai_err(f"xAI OIDC discovery failed: {exc}", "xai_discovery_failed")
-        error.retryable = isinstance(exc, httpx.TransportError)  # no answer at all: nothing was said about the grant
-        raise error from exc
+        raise _xai_err(f"xAI OIDC discovery failed: {exc}", "xai_discovery_failed") from exc
     if response.status_code != 200:
-        error = _xai_err(f"xAI OIDC discovery returned status {response.status_code}.", "xai_discovery_failed")
-        error.retryable = response.status_code >= 500
-        raise error
+        raise _xai_err(f"xAI OIDC discovery returned status {response.status_code}.", "xai_discovery_failed")
     try:
         payload = response.json()
     except Exception as exc:
@@ -458,11 +454,9 @@ def refresh_xai_oauth_pure(
                   " upgrade your subscription at https://x.ai/grok.",
                 "xai_oauth_tier_denied", relogin=False,
             )
-        error = _xai_err(
+        raise _xai_err(
             "xAI token refresh failed." + suffix, "xai_refresh_failed", relogin=response.status_code in {400, 401},
         )
-        error.retryable = response.status_code >= 500  # the endpoint failed, not the grant
-        raise error
     payload, refreshed_access = _refresh_payload_access_token(
         response, provider="xai-oauth",
         invalid_json=("xAI token refresh returned invalid JSON: {exc}", "xai_refresh_invalid_json"),

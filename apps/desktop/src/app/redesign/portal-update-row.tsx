@@ -26,7 +26,7 @@ export function openMachinesSettings(): void {
 }
 
 /** Name the one machine an update waits on; count several. */
-export function machinesLabel(machines: readonly MachineBehind[], copy: MachineVersionCopy): string {
+function machinesLabel(machines: readonly MachineBehind[], copy: MachineVersionCopy): string {
   return machines.length === 1 ? copy.machineAvailable(machines[0].label) : copy.machinesAvailable(machines.length)
 }
 
@@ -50,16 +50,15 @@ export function PortalUpdateRow() {
     return null
   }
 
-  const machines = signal.target === 'machines' ? signal.machines : null
-  const available = machines ? machineCopy.machineUpdates : copy.updateItem.title
   const label =
     signal.phase === 'installing'
       ? t.updates.stages[signal.stage]
       : signal.phase === 'ready'
         ? t.updates.restartToUpdate
-        : available
+        : copy.updateItem.title
 
   // The rail is too narrow to name a machine in the row, so its tip names it on every width.
+  const machines = signal.phase === 'available' && signal.target === 'machines' ? signal.machines : null
   const tip = machines ? machinesLabel(machines, machineCopy) : label
 
   return (

@@ -406,11 +406,8 @@ class TestDualProtocolPersistentMode:
         assert override_codex["reasoning"] == {"effort": "disabled", "summary": "auto"}
         assert "tools" not in override_codex
 
-    def test_codex_app_server_preserves_persistent_for_astra63_and_clamps_others(self, monkeypatch):
-        from hermes_cli import config
+    def test_codex_app_server_preserves_persistent_for_astra63_and_clamps_others(self):
         from agent.codex_runtime import _codex_turn_effort
-
-        monkeypatch.setattr(config, "load_config_readonly", lambda: {"agent": {"reasoning_effort": "high"}})
 
         for model in ASTRA63_VARIANTS:
             agent = SimpleNamespace(
@@ -429,8 +426,7 @@ class TestDualProtocolPersistentMode:
             provider="openai-codex", base_url=CODEX_URL,
             reasoning_config={"enabled": True, "effort": "persistent"},
         )
-        # A model without Persistent is sent the chat's ordinary effort, not its strongest level.
-        assert _codex_turn_effort(older, "gpt-6.2-astra") == "high"
+        assert _codex_turn_effort(older, "gpt-6.2-astra") == "max"
 
     def test_authority_mutations_and_chat_completions_clamp_for_persistent(self):
         from agent.reasoning_effort import clamp_chat_reasoning
@@ -455,15 +451,13 @@ class TestDualProtocolPersistentMode:
             assert codex_model_requires_account_discovery(model) is True
         assert codex_model_requires_account_discovery("openai/gpt-6.3-astra") is True
 
-    def test_non_persistent_models_and_routes_clamp_persistent_safely(self, monkeypatch):
-        from hermes_cli import config
+    def test_non_persistent_models_and_routes_clamp_persistent_safely(self):
         from agent.anthropic_adapter import ADAPTIVE_EFFORT_MAP
         from agent.gemini_model_family import build_gemini_thinking_config
         from agent.lmstudio_reasoning import resolve_lmstudio_effort
         from agent.reasoning_effort import session_effort_wire
         from agent.transports.codex import ResponsesApiTransport
 
-        monkeypatch.setattr(config, "load_config_readonly", lambda: {"agent": {"reasoning_effort": "high"}})
         transport = ResponsesApiTransport()
         # Older Astra / GPT-6.2 / GPT-5.6 / legacy models clamp persistent -> max or xhigh, never disabled/clock.
         for model, expected in (
@@ -480,12 +474,10 @@ class TestDualProtocolPersistentMode:
             assert kw["reasoning"]["effort"] == expected
             assert "experimental" not in kw["reasoning"]
             assert "tools" not in kw
-            # The session states the chat's ordinary effort: that is what the agent sends this route.
-            assert session_effort_wire("persistent", "openai-codex", model, "codex_responses", CODEX_URL) == "high"
+            assert session_effort_wire("persistent", "openai-codex", model, "codex_responses", CODEX_URL) == expected
 
-        # OpenRouter / non-OpenAI routes: the agent sends the chat's ordinary effort there, and the session says
-        # so. The transport's own clamp of a bare ``persistent`` is max; it never emits experimental.persistent or clock.
-        assert session_effort_wire("persistent", "openrouter", "openai/gpt-6.3-astra") == "high"
+        # OpenRouter / non-OpenAI routes clamp persistent -> max, never emit experimental.persistent or clock.
+        assert session_effort_wire("persistent", "openrouter", "openai/gpt-6.3-astra") == "max"
         or_kw = transport.build_kwargs(
             "openai/gpt-6.3-astra", [{"role": "user", "content": "Hi"}],
             provider="openrouter", base_url="https://openrouter.ai/api/v1", is_codex_backend=False,

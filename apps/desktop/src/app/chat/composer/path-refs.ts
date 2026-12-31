@@ -12,8 +12,8 @@
 import type { KeyboardEvent } from 'react'
 
 import { quoteRefValue, REF_RE, refChipElement, replaceBeforeCaret } from './rich-editor'
-import { textBeforeCaret, textBeforeSelection } from './text-utils'
-import { ascendingContains, codeRangesAfter, linkifyUrls, markdownCodeRanges } from './url-refs'
+import { textBeforeCaret } from './text-utils'
+import { ascendingContains } from './url-refs'
 
 // A `/` is required, exactly like URL_RE requires an explicit scheme: `@teknium1`
 // and `@diff` are a handle and a simple ref, not paths, and guessing wrong turns
@@ -31,46 +31,23 @@ export function barePathRef(path: string) {
   return trimmed ? `@${path.endsWith('/') ? 'folder' : 'file'}:${quoteRefValue(trimmed)}` : null
 }
 
-/** Code in a message about to be sent. A directive fences its value in backticks
- *  (`@file:` + a quoted path); blanked first, so they cannot pair with a lone
- *  backtick in the prose and swallow a path between them. */
-function sentCodeRanges(text: string, directives: readonly { end: number; start: number }[]) {
-  let prose = ''
-  let cursor = 0
-
-  for (const { end, start } of directives) {
-    const slice = text.slice(start, end)
-    const closedBacktick = /^@\w+:`[^`\n]+`$/.test(slice) && text[end] !== '`'
-    const closedQuote = /^@\w+:(?:"[^"\n]+"|'[^'\n]+')$/.test(slice)
-
-    if (closedBacktick || closedQuote) {
-      prose += text.slice(cursor, start) + ' '.repeat(end - start)
-      cursor = end
-    }
-  }
-
-  return markdownCodeRanges(prose + text.slice(cursor), { unfinished: false })
-}
-
 /** Rewrite bare `@path` tokens as typed `@file:`/`@folder:` directives, leaving
- *  anything already inside a directive or a Markdown code span/block alone.
- *  Returns `text` unchanged when there are none. `before` is the draft a paste
- *  lands behind; without it `text` is the whole message, as sent. */
-export function pathifyRefs(text: string, before?: string) {
+ *  anything already inside a directive alone. Returns `text` unchanged when
+ *  there are none. */
+export function pathifyRefs(text: string) {
   if (!text.includes('@')) {
     return text
   }
 
   REF_RE.lastIndex = 0
 
-  const directives = Array.from(text.matchAll(REF_RE)).map(match => {
-    const start = match.index ?? 0
+  const inDirective = ascendingContains(
+    Array.from(text.matchAll(REF_RE)).map(match => {
+      const start = match.index ?? 0
 
-    return { end: start + match[0].length, start }
-  })
-
-  const code = before === undefined ? sentCodeRanges(text, directives) : codeRangesAfter(before, text)
-  const inProtected = ascendingContains([...directives, ...code])
+      return { end: start + match[0].length, start }
+    })
+  )
 
   let out = ''
   let cursor = 0
@@ -79,7 +56,7 @@ export function pathifyRefs(text: string, before?: string) {
     const start = match.index ?? 0
     const ref = barePathRef(match[1] || '')
 
-    if (!ref || inProtected(start)) {
+    if (!ref || inDirective(start)) {
       continue
     }
 
@@ -88,14 +65,6 @@ export function pathifyRefs(text: string, before?: string) {
   }
 
   return out + text.slice(cursor)
-}
-
-/** Pasted text with its links and bare paths as references, except inside code:
- *  its own, or code the draft in front of the selection has already opened. */
-export function chipPastedRefs(text: string, editor?: HTMLDivElement) {
-  const before = (editor && textBeforeSelection(editor)) ?? ''
-
-  return pathifyRefs(linkifyUrls(text, before), before)
 }
 
 /** A plain space finishing a typed `@path` commits it as a chip, so a hand-typed
@@ -120,12 +89,7 @@ export function chipTypedPathOnSpace(event: KeyboardEvent<HTMLDivElement>, befor
   const token = match?.[0]
   const ref = match?.[1] ? barePathRef(match[1]) : null
 
-  if (!before || !token || !ref) {
-    return false
-  }
-
-  // A path typed inside a code block or span is verbatim payload, not prose.
-  if (ascendingContains(markdownCodeRanges(before))(before.length - token.length)) {
+  if (!token || !ref) {
     return false
   }
 

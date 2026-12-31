@@ -2,10 +2,8 @@ import { useStore } from '@nanostores/react'
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 
 import { toggleTerminalPane } from '@/app/right-sidebar/terminal/reveal-focus'
-import { useSidebarEdges } from '@/app/shell/titlebar-controls'
 import { toggleLayoutEditMode } from '@/components/pane-shell/edit-mode'
-import { showTreePane } from '@/components/pane-shell/tree/show-pane'
-import { $paneVisible, activateTreePane, closeTabPane, isNarrowViewport } from '@/components/pane-shell/tree/store'
+import { $paneVisible, activateTreePane, closeTabPane, revealTreePane } from '@/components/pane-shell/tree/store'
 import { ActionsContextMenu, ActionsMenu, type MenuKit, renderActionItem } from '@/components/ui/actions-menu'
 import { Button } from '@/components/ui/button'
 import { Codicon } from '@/components/ui/codicon'
@@ -27,8 +25,11 @@ import { PREVIEW_TILE_PREFIX } from '@/store/preview-explicit'
 import { focusedReviewOrigin, openReview } from '@/store/review'
 
 import { $widthClass } from './breakpoints'
-import { dockMissingTool, prepareDeveloperToolPanel } from './developer-tool-panel'
-
+import {
+  $developerToolShown,
+  prepareDeveloperToolPanel,
+  toggleDeveloperToolPanel
+} from './developer-tool-panel'
 export interface OverflowTabEntry {
   active: boolean
   closeable: boolean
@@ -214,7 +215,7 @@ function showBrowserInPanel(fresh: boolean) {
   if (latest) {
     const paneId = `${PREVIEW_TILE_PREFIX}:${latest.id}`
     prepareDeveloperToolPanel(paneId)
-    showTreePane(paneId)
+    revealTreePane(paneId)
   }
 }
 
@@ -281,18 +282,12 @@ export function PortalPanelAddToolMenu({ groupId, shownPanes }: { groupId: strin
     if (alreadyOpen) {
       activateTreePane(groupId, paneId)
 
-      // Open in the layout, but in a narrow window only the sheet shows it.
-      if (isNarrowViewport()) {
-        showTreePane(paneId)
-      }
-
       return
     }
 
-    dockMissingTool(paneId)
     openFn()
     prepareDeveloperToolPanel(paneId)
-    showTreePane(paneId)
+    revealTreePane(paneId)
   }
 
   const tools = [
@@ -373,8 +368,7 @@ export function PortalPanelAddToolMenu({ groupId, shownPanes }: { groupId: strin
 export function usePortalPanelMoreItems(shownPanes: readonly string[]): (kit: MenuKit) => ReactNode {
   const { t } = useI18n()
   const compact = useStore($widthClass) === 'compact'
-  // The chat bar's own button: below wide it shows and hides the sheet.
-  const { right } = useSidebarEdges()
+  const panelShown = useStore($developerToolShown)
   const closeable = shownPanes.filter(id => id !== OVERVIEW_PANE_ID)
   const hideHint = useKeybindHint('view.toggleRightSidebar')
   const editHint = useKeybindHint('layout.editMode')
@@ -383,9 +377,9 @@ export function usePortalPanelMoreItems(shownPanes: readonly string[]): (kit: Me
     <>
       {renderActionItem(kit, {
         hint: hideHint ?? undefined,
-        icon: right.open ? 'layout-sidebar-right-off' : 'layout-sidebar-right',
-        label: right.open ? t.titlebar.hideRightSidebar : t.titlebar.showRightSidebar,
-        onSelect: () => right.toggle()
+        icon: panelShown ? 'layout-sidebar-right-off' : 'layout-sidebar-right',
+        label: panelShown ? t.titlebar.hideRightSidebar : t.titlebar.showRightSidebar,
+        onSelect: () => toggleDeveloperToolPanel()
       })}
       {closeable.length > 0 &&
         renderActionItem(kit, {

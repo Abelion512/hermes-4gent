@@ -1,14 +1,12 @@
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { beginSashDrag, endSashDrag } from '@/components/pane-shell/geometry'
-import { $layoutTree } from '@/components/pane-shell/tree/store'
 import { $promptPinned } from '@/store/prompt-pin'
 import { $shellChoice } from '@/store/shell-variant'
 
 import { useStickyPromptClip } from './use-sticky-prompt-clip'
 
-const rect = (top: number, height: number, left = 0) => ({ bottom: top + height, height, left, top }) as DOMRect
+const rect = (top: number, height: number) => ({ top, bottom: top + height, height }) as DOMRect
 
 afterEach(() => {
   cleanup()
@@ -20,7 +18,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('clips the visible covered siblings, follows resize, and releases styles and observers on hide', () => {
+it('clips only visible covered siblings, follows resize, and releases styles and observers on hide', () => {
   const viewport = window.document.createElement('div')
   const content = window.document.createElement('div')
   viewport.append(content)
@@ -153,96 +151,6 @@ it('clips the visible covered siblings, follows resize, and releases styles and 
   rerender({ ...options, paneVisible: false })
   expect(visible.reply.style.getPropertyValue('--sticky-prompt-clip')).toBe('')
   expect(disconnect).toHaveBeenCalledTimes(2)
-})
-
-it('clips the prompt\'s own turn even when the intersection set never named it', () => {
-  const viewport = window.document.createElement('div')
-  const content = window.document.createElement('div')
-  viewport.append(content)
-  vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(rect(0, 500))
-
-  // One turn whose prompt is pinned over its own reply, with a card at the top of that reply —
-  // the shape a transparent prompt shows through when the clip goes missing.
-  const group = window.document.createElement('div')
-  group.dataset.slot = 'aui_message-group'
-  const prompt = window.document.createElement('div')
-  prompt.dataset.slot = 'aui_user-message-root'
-  prompt.style.top = '5px'
-  const reply = window.document.createElement('div')
-  reply.dataset.slot = 'aui_assistant-message-root'
-  const card = window.document.createElement('div')
-  reply.append(card)
-  group.append(prompt, reply)
-  content.append(group)
-
-  vi.spyOn(group, 'getBoundingClientRect').mockReturnValue(rect(0, 900))
-  const promptRect = vi.spyOn(prompt, 'getBoundingClientRect').mockReturnValue(rect(5, 60))
-  vi.spyOn(reply, 'getBoundingClientRect').mockReturnValue(rect(-10, 900))
-
-  let resize: ResizeObserverCallback
-  let frame: FrameRequestCallback | undefined
-  vi.stubGlobal(
-    'IntersectionObserver',
-    class {
-      observe() {}
-      disconnect() {}
-      unobserve() {}
-      constructor(_callback: IntersectionObserverCallback) {}
-    }
-  )
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      constructor(callback: ResizeObserverCallback) {
-        resize = callback
-      }
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    }
-  )
-  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
-    frame = callback
-
-    return 1
-  })
-  vi.stubGlobal('cancelAnimationFrame', () => {
-    frame = undefined
-  })
-
-  const flush = () =>
-    act(() => {
-      const run = frame
-      frame = undefined
-      run?.(0)
-    })
-
-  renderHook(() =>
-    useStickyPromptClip({
-      contentRef: { current: content },
-      paneVisible: true,
-      rows: 'initial',
-      scrollRef: { current: viewport }
-    })
-  )
-
-  // NO intersection entry is ever delivered for this group: the set stays empty, exactly as it
-  // does when an entry arrives late or never. The prompt is still stuck over its own reply, so
-  // the clip has to be written anyway — otherwise writeClipPlan removes every clip and the card
-  // below shows through the transparent bubble.
-  act(() => resize([], {} as ResizeObserver))
-  flush()
-  expect(promptRect).toHaveBeenCalled()
-  expect(reply.style.getPropertyValue('--sticky-prompt-clip')).toBe('75')
-  expect(reply.hasAttribute('data-sticky-prompt-clip')).toBe(true)
-  expect(prompt.hasAttribute('data-sticky-prompt-clip')).toBe(false)
-  expect(reply.contains(card)).toBe(true)
-
-  // The prompt scrolls away: the clip is released again, with the set still empty.
-  promptRect.mockReturnValue(rect(400, 60))
-  void act(() => viewport.dispatchEvent(new Event('scroll')))
-  flush()
-  expect(reply.hasAttribute('data-sticky-prompt-clip')).toBe(false)
 })
 
 it('publishes the edge of a prompt at rest, and withdraws it while the prompt is pushed out', () => {
@@ -427,8 +335,7 @@ it('writes unitless CSS-px numbers under browser UI scale and re-measures when U
   const promptRect = vi.spyOn(prompt, 'getBoundingClientRect').mockReturnValue(rect(15, 90))
   const replyRect = vi.spyOn(reply, 'getBoundingClientRect').mockReturnValue(rect(-1395, 3000))
 
-  const frames = new Map<number, FrameRequestCallback>()
-  let nextFrameId = 1
+  let frame: FrameRequestCallback | undefined
 
   const Observer = class {
     observe() {}
@@ -439,13 +346,12 @@ it('writes unitless CSS-px numbers under browser UI scale and re-measures when U
   vi.stubGlobal('IntersectionObserver', Observer)
   vi.stubGlobal('ResizeObserver', Observer)
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
-    const id = nextFrameId++
-    frames.set(id, callback)
+    frame = callback
 
-    return id
+    return 1
   })
-  vi.stubGlobal('cancelAnimationFrame', (id: number) => {
-    frames.delete(id)
+  vi.stubGlobal('cancelAnimationFrame', () => {
+    frame = undefined
   })
 
   const { unmount } = renderHook(() =>
@@ -466,12 +372,11 @@ it('writes unitless CSS-px numbers under browser UI scale and re-measures when U
   replyRect.mockReturnValue(rect(-430, 2000))
   act(() => {
     onZoomChanged?.()
-    for (let i = 0; i < 4 && frames.size > 0; i += 1) {
-      const batch = Array.from(frames.values())
-      frames.clear()
-      batch.forEach(fn => fn(0))
-    }
+    const run = frame
+    frame = undefined
+    run?.(0)
   })
+
   expect(reply.style.getPropertyValue('--sticky-prompt-clip')).toBe('500')
   expect(edge.style.getPropertyValue('--sticky-prompt-edge')).toBe('70')
 
@@ -663,205 +568,5 @@ it('suppresses the edge fade when the unobscured transcript space above the dock
     expect(edge.hasAttribute('data-sticky-prompt-edge')).toBe(false)
   } finally {
     surface.remove()
-  }
-})
-
-it('tracks inset shell origins, position-only pane moves, and Glass sash-drag freezes on the edge', async () => {
-  const shell = window.document.createElement('div')
-  shell.dataset.contribShell = ''
-  const viewport = window.document.createElement('div')
-  const content = window.document.createElement('div')
-  const edge = window.document.createElement('div')
-  shell.append(viewport, edge)
-  viewport.append(content)
-  window.document.body.append(shell)
-
-  const group = window.document.createElement('div')
-  group.dataset.slot = 'aui_message-group'
-  const prompt = window.document.createElement('div')
-  prompt.dataset.slot = 'aui_user-message-root'
-  prompt.style.top = '0px'
-  const reply = window.document.createElement('div')
-  group.append(prompt, reply)
-  content.append(group)
-
-  const shellRect = vi.spyOn(shell, 'getBoundingClientRect').mockReturnValue(rect(20, 760, 12))
-  const viewportRect = vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(rect(75, 500, 252))
-  vi.spyOn(group, 'getBoundingClientRect').mockReturnValue(rect(75, 900, 252))
-  vi.spyOn(prompt, 'getBoundingClientRect').mockReturnValue(rect(75, 60, 252))
-  vi.spyOn(reply, 'getBoundingClientRect').mockReturnValue(rect(100, 700, 252))
-
-  const frames = new Map<number, FrameRequestCallback>()
-  let nextFrameId = 1
-  const resizeCallbacks: ResizeObserverCallback[] = []
-  const IntersectionStub = class {
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  }
-  const ResizeStub = class {
-    constructor(callback: ResizeObserverCallback) {
-      resizeCallbacks.push(callback)
-    }
-    observe() {}
-    unobserve() {}
-    disconnect() {}
-  }
-  vi.stubGlobal('IntersectionObserver', IntersectionStub)
-  vi.stubGlobal('ResizeObserver', ResizeStub)
-  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
-    const id = nextFrameId++
-    frames.set(id, callback)
-
-    return id
-  })
-  vi.stubGlobal('cancelAnimationFrame', (id: number) => {
-    frames.delete(id)
-  })
-
-  const flushFrames = () =>
-    act(() => {
-      for (let i = 0; i < 4 && frames.size > 0; i += 1) {
-        const batch = Array.from(frames.values())
-        frames.clear()
-        batch.forEach(fn => fn(0))
-      }
-    })
-
-  try {
-    renderHook(() =>
-      useStickyPromptClip({
-        contentRef: { current: content },
-        edgeRef: { current: edge },
-        paneVisible: true,
-        rows: 'rows',
-        scrollRef: { current: viewport }
-      })
-    )
-
-    // Inset shell (left=12, top=20) subtracted from viewport (left=252, top=75, edgeTop=60).
-    expect(edge.style.getPropertyValue('--artwork-origin-x')).toBe('240px')
-    expect(edge.style.getPropertyValue('--artwork-origin-y')).toBe('115px')
-    expect(shellRect).toHaveBeenCalledTimes(1)
-
-    // Steady-state scroll reuses the cached shell origin without re-measuring [data-contrib-shell].
-    void act(() => viewport.dispatchEvent(new Event('scroll')))
-    flushFrames()
-    expect(shellRect).toHaveBeenCalledTimes(1)
-
-    // Position-only pane move (e.g. horizontal flip) refreshes artwork origin via pane layout frame.
-    viewportRect.mockReturnValue(rect(75, 500, 52))
-    void act(() => $layoutTree.notify())
-    flushFrames()
-    expect(edge.style.getPropertyValue('--artwork-origin-x')).toBe('40px')
-
-    // Sidebar-scope Glass uses window coordinates and freezes artwork origin while dragging a sash.
-    window.document.documentElement.setAttribute('data-hermes-glass', '')
-    window.document.documentElement.setAttribute('data-hermes-glass-scope', 'sidebar')
-    void act(() => window.dispatchEvent(new Event('resize')))
-    flushFrames()
-    expect(edge.style.getPropertyValue('--artwork-origin-x')).toBe('52px')
-
-    beginSashDrag()
-    viewportRect.mockReturnValue(rect(75, 500, 180))
-    // Multiline prompt rewraps taller during the drag: X stays frozen on the Glass panel while
-    // Y advances with the prompt's new local edge offset.
-    vi.spyOn(prompt, 'getBoundingClientRect').mockReturnValue(rect(75, 90, 180))
-    void act(() => viewport.dispatchEvent(new Event('scroll')))
-    flushFrames()
-    expect(edge.style.getPropertyValue('--artwork-origin-x')).toBe('52px')
-    expect(edge.style.getPropertyValue('--artwork-origin-y')).toBe('165px')
-    expect(edge.style.getPropertyValue('--artwork-stage-offset-y')).toBe('90px')
-
-    // Release republishes the new window-relative origin.
-    endSashDrag()
-    flushFrames()
-    expect(edge.style.getPropertyValue('--artwork-origin-x')).toBe('180px')
-    // Also exercise the real [data-tree-group] published-origin path used by geometry.ts:
-    // moving both the group and viewport together during a sash drag keeps stageOffsetX invariant
-    // so the edge stays locked to the frozen panel origin while still tracking prompt height.
-    const treeGroup = window.document.createElement('div')
-    treeGroup.dataset.treeGroup = 'workspace'
-    treeGroup.style.setProperty('--artwork-origin-x', '252px')
-    treeGroup.style.setProperty('--artwork-origin-y', '55px')
-    const glassViewport = window.document.createElement('div')
-    const glassContent = window.document.createElement('div')
-    const glassEdge = window.document.createElement('div')
-    treeGroup.append(glassViewport, glassEdge)
-    glassViewport.append(glassContent)
-    shell.append(treeGroup)
-
-    const glassGroup = window.document.createElement('div')
-    glassGroup.dataset.slot = 'aui_message-group'
-    const glassPrompt = window.document.createElement('div')
-    glassPrompt.dataset.slot = 'aui_user-message-root'
-    glassPrompt.style.top = '0px'
-    const glassReply = window.document.createElement('div')
-    glassGroup.append(glassPrompt, glassReply)
-    glassContent.append(glassGroup)
-
-    const treeGroupRect = vi.spyOn(treeGroup, 'getBoundingClientRect').mockReturnValue(rect(55, 600, 252))
-    const glassViewportRect = vi.spyOn(glassViewport, 'getBoundingClientRect').mockReturnValue(rect(75, 500, 252))
-    vi.spyOn(glassGroup, 'getBoundingClientRect').mockReturnValue(rect(75, 900, 252))
-    const glassPromptRect = vi.spyOn(glassPrompt, 'getBoundingClientRect').mockReturnValue(rect(75, 60, 252))
-    vi.spyOn(glassReply, 'getBoundingClientRect').mockReturnValue(rect(100, 700, 252))
-
-    renderHook(() =>
-      useStickyPromptClip({
-        contentRef: { current: glassContent },
-        edgeRef: { current: glassEdge },
-        paneVisible: true,
-        rows: 'rows',
-        scrollRef: { current: glassViewport }
-      })
-    )
-
-    expect(glassEdge.style.getPropertyValue('--artwork-origin-x')).toBe('252px')
-    expect(glassEdge.style.getPropertyValue('--artwork-origin-y')).toBe('135px')
-
-    beginSashDrag()
-    // Dragging the sidebar sash shifts both the group and viewport together while the panel's
-    // published --artwork-origin-x stays frozen and the prompt rewraps 30px taller.
-    treeGroupRect.mockReturnValue(rect(55, 600, 340))
-    glassViewportRect.mockReturnValue(rect(75, 500, 340))
-    glassPromptRect.mockReturnValue(rect(75, 90, 340))
-    void act(() => glassViewport.dispatchEvent(new Event('scroll')))
-    flushFrames()
-    expect(glassEdge.style.getPropertyValue('--artwork-origin-x')).toBe('252px')
-    expect(glassEdge.style.getPropertyValue('--artwork-origin-y')).toBe('165px')
-    expect(glassEdge.style.getPropertyValue('--artwork-stage-offset-x')).toBe('0px')
-    expect(glassEdge.style.getPropertyValue('--artwork-stage-offset-y')).toBe('110px')
-
-    // Release: geometry.ts republishes the group's new --artwork-origin-x and the edge follows.
-    treeGroup.style.setProperty('--artwork-origin-x', '340px')
-    endSashDrag()
-    flushFrames()
-    expect(glassEdge.style.getPropertyValue('--artwork-origin-x')).toBe('340px')
-
-    // Global navigation rail resize moves group + viewport together via ResizeObserver alone:
-    // stageOffsetX must stay 0px (no stale groupLeft drift) and the edge tracks the new origin.
-    treeGroup.style.setProperty('--artwork-origin-x', '320px')
-    treeGroupRect.mockReturnValue(rect(55, 600, 320))
-    glassViewportRect.mockReturnValue(rect(75, 500, 320))
-    glassPromptRect.mockReturnValue(rect(75, 90, 320))
-    void act(() => {
-      resizeCallbacks.forEach(cb => cb([{ target: glassViewport } as unknown as ResizeObserverEntry], {} as ResizeObserver))
-    })
-    flushFrames()
-    expect(glassEdge.style.getPropertyValue('--artwork-stage-offset-x')).toBe('0px')
-    expect(glassEdge.style.getPropertyValue('--artwork-origin-x')).toBe('320px')
-
-    // Switching Glass off switches immediately from window coords to inset-shell coords (320 - 12 = 308px).
-    window.document.documentElement.removeAttribute('data-hermes-glass')
-    window.document.documentElement.removeAttribute('data-hermes-glass-scope')
-    await act(async () => {
-      await Promise.resolve()
-    })
-    flushFrames()
-    expect(glassEdge.style.getPropertyValue('--artwork-origin-x')).toBe('308px')
-  } finally {
-    window.document.documentElement.removeAttribute('data-hermes-glass')
-    window.document.documentElement.removeAttribute('data-hermes-glass-scope')
-    shell.remove()
   }
 })

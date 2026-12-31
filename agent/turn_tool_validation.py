@@ -27,9 +27,7 @@ from agent.message_sanitization import (
 from tools.results import tool_may_have_side_effect
 from session_rules.turns import coalesce_tool_call_id
 from agent.turn_failure_copy import site_copy, stamp_failure
-from agent.turn_surface_tools import request_tool_names
 from hermes_constants import FINISH_REASON_LENGTH
-from session_rules.tool_call_entries import is_no_arguments
 
 logger = logging.getLogger("agent.conversation_loop")
 
@@ -82,10 +80,10 @@ def _route_deferred_call(agent, tc) -> bool:
     name = _canonical_tool_name(tc.function.name)
     if TOOL_CALL_NAME not in agent.valid_tool_names or name not in _tool_search_scoped_names(agent):
         return False
-    args = "{}" if is_no_arguments(tc.function.arguments) else tc.function.arguments
+    args = tc.function.arguments or "{}"
     if isinstance(args, str):
         try:
-            args = json.loads(args)
+            args = json.loads(args.strip() or "{}")
         except json.JSONDecodeError:
             return False
     if not isinstance(args, dict):
@@ -121,22 +119,13 @@ def _partial_exit(agent, messages, conversation_history, api_call_count, final_r
 
 
 def _normalize_tool_args(raw_args: Any) -> str:
-    """Normalize tool-call arguments to a non-empty JSON string; blank, None and JSON null become ``"{}"``."""
+    """Normalize tool-call arguments to a non-empty JSON string; blank/None becomes ``"{}"``."""
     if isinstance(raw_args, (dict, list)):
         return json.dumps(raw_args)
-    if is_no_arguments(raw_args):
+    if raw_args is None:
         return "{}"
-    return raw_args if isinstance(raw_args, str) else str(raw_args)
-
-
-def fallback_call_id(tool_call: Any, index: int) -> str:
-    """The single owner of the deterministic id for an id-less call: every no-argument
-    spelling (``None``, ``""``, ``"null"``, ``"{}"``) hashes as ``"{}"`` so staging,
-    results, persistence and prompt-cache replay all agree on one id."""
-    fn = _tc_field(tool_call, "function")
-    name = _tc_field(fn, "name") if fn is not None else ""
-    arguments = _tc_field(fn, "arguments") if fn is not None else None
-    return deterministic_call_id(name or "", _normalize_tool_args(arguments), index)
+    text = raw_args if isinstance(raw_args, str) else str(raw_args)
+    return text if text.strip() else "{}"
 
 
 def _fill_missing_call_ids(tool_calls: Any) -> None:
@@ -144,7 +133,7 @@ def _fill_missing_call_ids(tool_calls: Any) -> None:
     uniquification, validation error results, staging, or dispatch."""
     for index, tc in enumerate(tool_calls):
         if not coalesce_tool_call_id(tc):
-            tc.id = fallback_call_id(tc, index)
+            tc.id = deterministic_call_id(tc.function.name, _normalize_tool_args(tc.function.arguments), index)
 
 
 def _nonce_delegate_ids(tool_calls: Any) -> None:
@@ -253,13 +242,14 @@ def _recover_invalid_json_args(
     # them: dispatch the batch as emitted, so the reads run once and the executor answers
     # each broken call in place, by its own id, without running it. Any sibling that may
     # have a side effect keeps the whole-answer retry, so nothing runs from that answer.
-    from agent.inline_tool_executors import PROVIDER_ROUTES, tool_route
+    from agent.inline_tool_executors import is_context_engine_tool, is_memory_provider_tool
     runnable = [tc for tc in tool_calls
                 if coalesce_tool_call_id(tc) not in invalid_json_args and tc.function.name in valid_names]
     if (finish_reason != FINISH_REASON_LENGTH and runnable
             and not any(
                 tool_may_have_side_effect(tc.function.name)
-                or tool_route(agent, tc.function.name) in PROVIDER_ROUTES
+                or is_context_engine_tool(agent, tc.function.name)
+                or is_memory_provider_tool(agent, tc.function.name)
                 for tc in runnable
             )):
         agent._invalid_json_retries = 0
@@ -336,7 +326,7 @@ def validate_tool_calls(
     turn_retry_receipt.resolve(agent, "provider_delay", turn_retry_receipt.REPAIRED)
     # The reserved client video_read tool is never offered as a function; only its Responses items produce it.
     from agent.transports.video_read import VIDEO_READ_TOOL
-    valid_names = {*request_tool_names(agent, agent.valid_tool_names), VIDEO_READ_TOOL}
+    valid_names = {*agent.valid_tool_names, VIDEO_READ_TOOL}
 
     def _verdict(action: str, result: Optional[dict[str, Any]] = None) -> ToolValidationVerdict:
         return ToolValidationVerdict(action=action, result=result, mixed_invalid_batch=_mixed_invalid_batch)

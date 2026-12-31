@@ -9,12 +9,11 @@ import {
   type ThreadScrollRestoreResizeMetrics,
   type ThreadScrollState,
   threadScrollStateFromMetrics,
-  threadScrollTargetTop,
-  threadScrollTranscriptHeight
+  threadScrollTargetTop
 } from '@/store/thread-scroll'
 
 import { captureReadingAnchor, readingAnchorTop } from './reading-anchor'
-import { foldHoldIsOver, type ReaderHold } from './use-reader-hold'
+import type { ReaderHold } from './use-reader-hold'
 
 /** The timeline rail: pressing a tick, or Enter/Space on one, jumps the transcript. */
 const TIMELINE_RAIL = '[data-slot="thread-timeline-ticks"], [data-timeline-index]'
@@ -48,31 +47,6 @@ export function markReaderInput(scroller: Element | null | undefined, direction:
   if (scroller) {
     readerInput.set(scroller, { at: performance.now(), direction })
   }
-}
-
-/** The scroller `useThreadResizePin` keeps at the end of the transcript. */
-const TRANSCRIPT_VIEWPORT = '[data-slot="aui_thread-viewport"]'
-
-/**
- * Run *scroll*, which brings *target* into view on the reader's behalf (Find in page, a reply-quote
- * click), and record the way it moved the transcript. Without that the pin reads the move as layout and
- * snaps back to the end. The browser sends the scroll event later, so recording afterwards is in time.
- * *unmoved* is what no movement yet means: `up` for a jump that needs no scroll, which must not arm a
- * release for a later downward move, and `any` for a smooth one, which has yet to start.
- */
-export function scrollForReader(
-  target: Element,
-  scroll: (inTranscript: boolean) => void,
-  unmoved: ReaderDirection = 'up'
-): void {
-  const viewport = target.closest(TRANSCRIPT_VIEWPORT)
-  const top = viewport?.scrollTop ?? 0
-
-  scroll(viewport !== null)
-
-  const moved = viewport ? viewport.scrollTop - top : 0
-
-  markReaderInput(viewport, moved > 0 ? 'down' : moved < 0 ? 'up' : unmoved)
 }
 
 /** Whether fresh reader input for *scroller* explains a move *toward* (`up`/`down`). */
@@ -653,25 +627,16 @@ export function useThreadResizePin({
 
     let lastTop = el.scrollTop
 
-    const moved = (way: 'down' | 'up') => activePress || isTimelineJumping(el) || readerMoved(el, way)
-
     // A settled live scroll event: reader input moving the view up from the end
     // holds it; reader input reaching the end again lets go. Any other movement
-    // is layout and only schedules the re-pin. During an inline edit the hold stays as it
-    // is, but a reader who moved no longer comes back when a "Worked for" line closes.
+    // is layout and only schedules the re-pin.
     const trackReader = (next: ThreadScrollRestoreResizeMetrics, top: number): void => {
-      if (isEditing(el)) {
-        if (top !== lastTop && moved(top < lastTop ? 'up' : 'down')) {
-          hold.fold = undefined
-        }
-
-        return
-      }
-
       const atEnd = next.scrollHeight - next.clientHeight - top <= threadScrollEndTolerance()
 
-      const up = top < lastTop && moved('up')
-      const down = hold.active && top > lastTop && moved('down')
+      const navigating = activePress || isTimelineJumping(el)
+
+      const up = top < lastTop && (navigating || readerMoved(el, 'up'))
+      const down = hold.active && top > lastTop && (navigating || readerMoved(el, 'down'))
 
       if (!atEnd && (up || down)) {
         const direct = (!hold.active || hold.readerScroll) && !isTimelineJumping(el) && !isSelecting(el)
@@ -713,7 +678,7 @@ export function useThreadResizePin({
         return
       }
       consumedInput = readerInput.get(el)
-      if (loadSettledRef.current && !isHistorical) {
+      if (loadSettledRef.current && !isHistorical && !isEditing(el)) {
         trackReader(nextResizeMetrics, top)
       }
 
@@ -779,25 +744,12 @@ export function useThreadResizePin({
         settledLive
       })
 
-    const foldHoldLetsGo = (metrics: ThreadScrollRestoreResizeMetrics) =>
-      !activePress &&
-      foldHoldIsOver(hold, el, threadScrollTranscriptHeight(metrics)) &&
-      !isEditing(el) &&
-      !isSelecting(el)
-
     const onResize = () => {
       const width = el.clientWidth
       const reflowed = previousWidth !== width
       previousWidth = width
       const nextResizeMetrics = resizeMetrics()
       const settledLive = loadSettledRef.current && !isHistorical
-
-      // Closed rows can take several frames to give their height back.
-      if (settledLive && foldHoldLetsGo(nextResizeMetrics)) {
-        hold.set(false)
-        void scrollToBottom('instant')
-      }
-
       // The one read of the frame, taken before any write below. Every comparison and the final
       // live-state record reuse it instead of forcing a fresh layout after the pin.
       const top = el.scrollTop

@@ -8,12 +8,11 @@ import { describe, expect, it, vi } from 'vitest'
 
 import {
   APPIMAGE_ROLLBACK_BACKUP_ENV,
+  cleanupPendingAppImageRollback,
   markPendingAppImageRollbackRequested,
   mountFreeEnv,
   ownAppImage,
   pausePendingAppImageRollbackTimeout,
-  releasePendingAppImageRollback,
-  retireAppImageBackup,
   spawnRelaunch
 } from './relaunch-target'
 
@@ -370,9 +369,9 @@ describe('spawnRelaunch', () => {
   })
 })
 
-describe('releasePendingAppImageRollback', () => {
+describe('cleanupPendingAppImageRollback', () => {
   it.skipIf(process.platform === 'win32')(
-    'hands on only a sibling regular rollback file for ownAppImage and always clears the env var',
+    'unlinks only a sibling regular rollback file for ownAppImage and always clears the env var',
     () => {
       const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hermes-rb-cleanup-'))
       const apps = path.join(root, 'apps')
@@ -386,15 +385,6 @@ describe('releasePendingAppImageRollback', () => {
       const outside = path.join(root, validName)
       const victim = path.join(root, 'victim')
       const regular = path.join(apps, validName)
-      const previous = path.join(apps, 'Hermes-previous.AppImage')
-      const kept: Array<string | null> = []
-
-      const release = (env: NodeJS.ProcessEnv) => {
-        kept.length = 0
-        releasePendingAppImageRollback(backup => kept.push(retireAppImageBackup(backup, true)), exe, env)
-
-        return kept
-      }
 
       try {
         fs.mkdirSync(apps, { recursive: true })
@@ -407,7 +397,7 @@ describe('releasePendingAppImageRollback', () => {
 
         for (const bad of [`../${validName}`, 'Hermes.AppImage', symlinkName, dirName, `sub/${validName}`]) {
           const env: NodeJS.ProcessEnv = { APPDIR: mount, APPIMAGE: image, [APPIMAGE_ROLLBACK_BACKUP_ENV]: bad }
-          expect(release(env)).toEqual([])
+          expect(cleanupPendingAppImageRollback(exe, env)).toBe(false)
           expect(env).not.toHaveProperty(APPIMAGE_ROLLBACK_BACKUP_ENV)
         }
 
@@ -417,14 +407,14 @@ describe('releasePendingAppImageRollback', () => {
           APPIMAGE: image,
           [APPIMAGE_ROLLBACK_BACKUP_ENV]: validName
         }
-        expect(release(foreignEnv)).toEqual([])
+        expect(cleanupPendingAppImageRollback(exe, foreignEnv)).toBe(false)
         expect(fs.existsSync(regular)).toBe(true)
 
-        // Matching sibling regular file gets its visible name and a regular refusal marker goes.
+        // Matching sibling regular file is removed along with a regular refusal marker.
         const marker = `${regular}.rollback-requested`
         fs.writeFileSync(marker, '')
         const okEnv: NodeJS.ProcessEnv = { APPDIR: mount, APPIMAGE: image, [APPIMAGE_ROLLBACK_BACKUP_ENV]: validName }
-        expect(release(okEnv)).toEqual([previous])
+        expect(cleanupPendingAppImageRollback(exe, okEnv)).toBe(true)
         expect(okEnv).not.toHaveProperty(APPIMAGE_ROLLBACK_BACKUP_ENV)
         expect(fs.existsSync(regular)).toBe(false)
         expect(fs.existsSync(marker)).toBe(false)
@@ -432,8 +422,7 @@ describe('releasePendingAppImageRollback', () => {
         expect(fs.existsSync(victim)).toBe(true)
         expect(fs.existsSync(image)).toBe(true)
 
-        // Regular backup is handed on while a symlink refusal marker (and its target) stay untouched.
-        fs.rmSync(previous)
+        // Regular backup is removed while a symlink refusal marker (and its target) stay untouched.
         fs.writeFileSync(regular, 'backup')
         fs.symlinkSync(victim, marker)
         const symlinkMarkerEnv: NodeJS.ProcessEnv = {
@@ -441,7 +430,7 @@ describe('releasePendingAppImageRollback', () => {
           APPIMAGE: image,
           [APPIMAGE_ROLLBACK_BACKUP_ENV]: validName
         }
-        expect(release(symlinkMarkerEnv)).toEqual([previous])
+        expect(cleanupPendingAppImageRollback(exe, symlinkMarkerEnv)).toBe(true)
         expect(fs.existsSync(regular)).toBe(false)
         expect(fs.lstatSync(marker).isSymbolicLink()).toBe(true)
         expect(fs.readFileSync(victim, 'utf8')).toBe('victim')
@@ -454,7 +443,7 @@ describe('releasePendingAppImageRollback', () => {
           APPIMAGE: image,
           [APPIMAGE_ROLLBACK_BACKUP_ENV]: validName
         }
-        expect(release(staleEnv)).toEqual([])
+        expect(cleanupPendingAppImageRollback(exe, staleEnv)).toBe(false)
         expect(fs.existsSync(marker)).toBe(false)
 
         const symlinkBackupMarker = path.join(apps, `${symlinkName}.rollback-requested`)
@@ -464,7 +453,7 @@ describe('releasePendingAppImageRollback', () => {
           APPIMAGE: image,
           [APPIMAGE_ROLLBACK_BACKUP_ENV]: symlinkName
         }
-        expect(release(symlinkBackupEnv)).toEqual([])
+        expect(cleanupPendingAppImageRollback(exe, symlinkBackupEnv)).toBe(false)
         expect(fs.existsSync(symlinkBackupMarker)).toBe(true)
       } finally {
         fs.rmSync(root, { recursive: true, force: true })
@@ -679,9 +668,7 @@ describe('mountFreeEnv', () => {
   const env = {
     APPIMAGE: '/home/x/Hermes.AppImage',
     APPDIR: '/tmp/.mount_HermesAb12',
-    ARGV0: './Hermes.AppImage',
     LD_LIBRARY_PATH: '/tmp/.mount_HermesAb12/usr/lib',
-    OWD: '/home/x',
     PATH: '/tmp/.mount_HermesAb12:/usr/bin'
   }
 
@@ -709,7 +696,6 @@ describe('mountFreeEnv', () => {
     const terminal = {
       APPIMAGE: '/home/x/Term.AppImage',
       APPDIR: '/tmp/.mount_TermCd34',
-      ARGV0: './Term.AppImage',
       PATH: '/tmp/.mount_TermCd34/usr/bin:/usr/bin',
       EDITOR: '/tmp/.mount_TermCd34/usr/bin/nvim'
     }

@@ -801,14 +801,12 @@ export function nativeTreeComplete(out, platform, arch) {
   return required.every(relative => existsSync(join(out, relative))) && nodePtyComplete(join(out, 'node-pty'), platform)
 }
 
-// node-pty loads its binding (conpty.node on Windows, pty.node elsewhere) from the first of these
-// that has one (lib/utils.js loadNativeModule), and on macOS spawns through the spawn-helper beside
-// it (lib/unixTerminal.js): a layout with the binding but not the helper loads fine and fails on the
-// first terminal.
+// node-pty loads pty.node from the first of these that has one (lib/utils.js loadNativeModule), and
+// on macOS spawns through the spawn-helper beside it (lib/unixTerminal.js): a layout with the
+// binding but not the helper loads fine and fails on the first terminal.
 function nodePtyComplete(pty, platform) {
-  const binding = platform === 'win32' ? 'conpty.node' : 'pty.node'
   const layout = ['build/Release', 'build/Debug', ...readdirSafe(join(pty, 'prebuilds')).map(name => `prebuilds/${name}`)]
-    .find(dir => existsSync(join(pty, dir, binding)))
+    .find(dir => existsSync(join(pty, dir, 'pty.node')))
   return !!layout && (platform !== 'darwin' || existsSync(join(pty, layout, 'spawn-helper')))
 }
 

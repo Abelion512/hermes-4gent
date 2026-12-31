@@ -3,7 +3,6 @@ export interface ClarifyCopy {
   notReady: string
   gatewayDisconnected: string
   sendFailed: string
-  alreadyClosed: string
   loadingQuestion: string
   other: string
   placeholder: string

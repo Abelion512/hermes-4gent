@@ -207,9 +207,8 @@ interface SettingsDisclosureProps {
   title: ReactNode
   description?: ReactNode
   /** Badge beside the caret. Omitted, it counts the settings rendered inside; pass it when the
-   *  body lists items rather than settings (archived chats, the full shortcut list), or to say how
-   *  things stand instead ("Set up"). */
-  count?: ReactNode
+   *  body lists items rather than settings (archived chats, the full shortcut list). */
+  count?: number
   /** What classic renders above the children instead of a summary row. */
   classicHeading?: ReactNode
   className?: string

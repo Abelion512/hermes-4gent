@@ -21,7 +21,6 @@ export {
   reconcileEnteredProjectSessions,
   sessionBucketId,
   sessionMatchesProjectFilter,
-  type SessionOwnerKey,
   sessionRecency,
   type SidebarProjectTree,
   type SidebarSessionGroup,

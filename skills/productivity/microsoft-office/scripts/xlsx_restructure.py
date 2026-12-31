@@ -237,7 +237,7 @@ def _rewrite_formulas(wb, rewriter, report):
     for sheet in wb.worksheets:
         for row in sheet.iter_rows():
             for cell in row:
-                if cell.data_type == "f" and isinstance(cell.value, str):
+                if isinstance(cell.value, str) and cell.value.startswith("="):
                     new = rewriter.rewrite(cell.value, sheet.title)
                     if new != cell.value:
                         report["formulas"].append(

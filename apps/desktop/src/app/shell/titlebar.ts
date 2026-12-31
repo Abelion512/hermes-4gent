@@ -186,14 +186,9 @@ export const titlebarHeaderTitleClass = 'min-w-0 flex-1 overflow-hidden'
 export const titlebarHeaderShadowClass =
   "after:pointer-events-none after:absolute after:left-0 after:right-0 after:top-full after:h-4 after:bg-linear-to-b after:from-(--ui-chat-surface-background) after:to-transparent after:content-['']"
 
-/** Where Classic's left tool cluster starts. `nativeChrome.start` is main's zoom-corrected
- *  reservation for the macOS lights: at 100% zoom it is 78 CSS px (the fixed 12 + 74 offset wins),
- *  but a zoomed-out window reports a larger CSS-px reservation (104 at 75%) that the offset alone
- *  no longer covers, so the cluster clamps to whichever is further right. */
 export function titlebarControlsPosition(
   windowButtonPosition: HermesConnection['windowButtonPosition'] | undefined,
-  isFullscreen = false,
-  nativeChromeStart?: number
+  isFullscreen = false
 ) {
   const top = Math.max(0, TITLEBAR_CONTROLS_TOP)
 
@@ -208,10 +203,10 @@ export function titlebarControlsPosition(
   const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform)
   const fallbackX = isMac ? TITLEBAR_FALLBACK_WINDOW_BUTTON_X : TITLEBAR_NON_MAC_FALLBACK_WINDOW_BUTTON_X
 
-  const baseLeft = (windowButtonPosition?.x ?? fallbackX) + TITLEBAR_CONTROL_OFFSET_X
-  const safeStart = typeof nativeChromeStart === 'number' && Number.isFinite(nativeChromeStart) ? nativeChromeStart : 0
-
-  return { left: Math.max(baseLeft, safeStart), top }
+  return {
+    left: (windowButtonPosition?.x ?? fallbackX) + TITLEBAR_CONTROL_OFFSET_X,
+    top
+  }
 }
 
 /** Rebind panel measurements after titlebar nodes or their positions change. */

@@ -243,11 +243,7 @@ export function useSelectModelFamily({
           ...(controller.allowSpeed !== false ? { serviceTier: tier, fast: tier !== 'normal' } : {})
         },
         { model: family.id, provider: provider.slug },
-        pickToken,
-        {
-          inheritEffort: preset.effort === undefined,
-          inheritSpeed: (preset.serviceTier ?? preset.fast) === undefined
-        }
+        pickToken
       )
 
       if (recordRecent) {

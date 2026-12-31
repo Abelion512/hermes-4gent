@@ -31,7 +31,6 @@ from persistence.conversation.messages import (
     TranscriptCursor,
     TranscriptPage,
     TranscriptRead,
-    WHOLE_CARD_TOOL_NAMES,
     TranscriptRow,
     TranscriptView,
     Watermark,
@@ -59,11 +58,6 @@ _IN_VIEW = {
     TranscriptView.DISPLAY: lambda row: row.visibility is not RowVisibility.REWOUND,
     TranscriptView.ALL: lambda row: True,
 }
-
-
-def _wanted(request: TranscriptRead, row: _StoredRow) -> bool:
-    """``omit_tool_outputs``: every tool row but a card result (or one with no tool name) is left out."""
-    return not (request.omit_tool_outputs and row.role == "tool" and (row.tool_name or "") not in {"", *WHOLE_CARD_TOOL_NAMES})
 
 
 def _page(items: list[Any], *, limit: Optional[int], offset: int, latest: bool) -> list[Any]:
@@ -126,7 +120,6 @@ class MessageReadsMixin(MessageBase):
                 pairs if display else [p for p in pairs if keep(p[1])],
                 drop_removed=display, first_ids=first_ids, sort_positions=sort_positions,
             )
-            chosen = [pair for pair in chosen if _wanted(request, pair[1])]
             if cursor is not None:
                 durable_target = int(cursor.durable_id)
                 exact = next((i for i, (_s, r) in enumerate(chosen) if first_ids.get(r.id, r.id) == durable_target), None)
@@ -146,7 +139,7 @@ class MessageReadsMixin(MessageBase):
                     lineage_root=lineage_root,
                 )
         elif request.view is TranscriptView.DISPLAY:
-            slots = [item for item in display_slots(pairs) if _wanted(request, item[1][1])]
+            slots = display_slots(pairs)
             chosen = [pair for _slot, pair in slots]
             if cursor is not None:
                 found = self._cursor_slot(pairs, int(cursor.durable_id))  # type: ignore[attr-defined]
@@ -169,7 +162,7 @@ class MessageReadsMixin(MessageBase):
         else:
             chosen = [
                 p for p in pairs
-                if keep(p[1]) and _wanted(request, p[1])
+                if keep(p[1])
                 and (request.after_id is None or p[1].id > int(request.after_id))
                 and (cursor is None or p[1].id < int(cursor.durable_id))
             ]
@@ -214,15 +207,14 @@ class MessageReadsMixin(MessageBase):
         scope = self._backend.scope
         return len(display_slots(self._pairs(scope, [str(session_id)])))
 
-    def conversation_revision(self, session_id: SessionId, *, include_lineage: bool = False,
-                              view: TranscriptView = TranscriptView.ACTIVE) -> ConversationRevision:
+    def conversation_revision(self, session_id: SessionId, *, include_lineage: bool = False) -> ConversationRevision:
         scope = self._backend.scope
         ids = self._ids(scope, session_id, include_lineage)
-        shown = [row.id for _sid, row in self._pairs(scope, ids) if _IN_VIEW[view](row)]
+        active = [row.id for _sid, row in self._pairs(scope, ids) if row.visibility is RowVisibility.ACTIVE]
         sessions = self._sessions(scope)
         revision = sum(int(sessions[sid].get("transcript_revision", 0)) for sid in dict.fromkeys(ids) if sid in sessions)
-        return ConversationRevision(lineage_ids=tuple(SessionId(sid) for sid in ids), active_count=len(shown),
-                                    max_active_id=max(shown, default=0), transcript_revision=revision)
+        return ConversationRevision(lineage_ids=tuple(SessionId(sid) for sid in ids), active_count=len(active),
+                                    max_active_id=max(active, default=0), transcript_revision=revision)
 
     def _conversation_rows(self, scope: ProfileScope, session_id: SessionId, view: TranscriptView, include_lineage: bool) -> list[_StoredRow]:
         pairs = self._pairs(scope, self._ids(scope, session_id, include_lineage))
@@ -342,7 +334,7 @@ class MessageReadsMixin(MessageBase):
         for slot, (_sid, row) in display_slots(self._pairs(scope, [str(session_id)])):
             if row.message.role != "user":
                 continue
-            preview = policy.prompt_preview(row.message.content, row.message.display_kind, row.message.compressed_summary, row.message.display_metadata)
+            preview = policy.prompt_preview(row.message.content, row.message.display_kind, row.message.compressed_summary)
             if preview:
                 out.append((slot, row, preview))
         return out
@@ -388,7 +380,7 @@ class MessageReadsMixin(MessageBase):
         anchor = self._row_in_session(scope, session_id, row_id)
         if anchor is None or anchor.message.role != "user" or anchor.visibility is RowVisibility.REWOUND:
             return None
-        if not policy.prompt_preview(anchor.message.content, anchor.message.display_kind, anchor.message.compressed_summary, anchor.message.display_metadata):
+        if not policy.prompt_preview(anchor.message.content, anchor.message.display_kind, anchor.message.compressed_summary):
             return None
         slots = display_slots(self._pairs(scope, [str(session_id)]))
         start = next((slot for slot, (_sid, row) in slots if row.id == int(row_id)), None)

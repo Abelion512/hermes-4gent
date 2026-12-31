@@ -58,9 +58,6 @@ it('canonical model, branch and compression use generation-fenced owner mutation
 
   for (const [command, operation, payload] of [
     ['/model picked --provider custom --tui-session', 'model', { model: 'picked', provider: 'custom' }],
-    ['/model kimi-k3/Trae CN --provider custom', 'model', { model: 'kimi-k3/Trae CN', provider: 'custom' }],
-    ['/model kimi-k3 —provider other', 'model', { model: 'kimi-k3', provider: 'other' }],
-    ['/model Lab —x Model --provider custom --tui-session', 'model', { model: 'Lab —x Model', provider: 'custom' }],
     ['/branch Child name', 'branch', { title: 'Child name' }],
     ['/compress keep context', 'compress', { focus: 'keep context' }]
   ] as const) {
@@ -105,12 +102,8 @@ it('ambiguous mutations retry the frozen identity while unsupported model scopes
   const calls = request.mock.calls.filter(([method]) => method === 'session.mutate')
   expect(calls).toHaveLength(2)
   expect(calls[0]![1]).toEqual(calls[1]![1])
-
-  for (const arg of ['picked --global', 'picked -p lab', 'picked —x', '—provider lab']) {
-    slash(`/model ${arg}`)
-    await flush()
-  }
-
+  slash('/model picked --global')
+  await flush()
   expect(request.mock.calls.filter(([method]) => method === 'session.mutate')).toHaveLength(2)
 })
 
@@ -385,9 +378,7 @@ it('a guarded switch re-asks with the effort riding the confirmed re-send', asyn
   getOverlayState().confirm!.onConfirm()
   await flush()
   await flush()
-  const sends = request.mock.calls
-    .filter(([method]) => method === 'session.mutate')
-    .map(([, params]) => params?.payload)
+  const sends = request.mock.calls.filter(([method]) => method === 'session.mutate').map(([, params]) => params?.payload)
   expect(sends).toEqual([
     { model: 'pricey', reasoning: 'max' },
     { model: 'pricey', reasoning: 'max', confirm: 'tok-1' }

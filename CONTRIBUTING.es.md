@@ -315,7 +315,7 @@ skills/
 │       └── scripts/              # Opcional: scripts auxiliares
 │           └── search_arxiv.py
 ├── productivity/
-│   └── pdf/
+│   └── ocr-and-documents/
 │       ├── SKILL.md
 │       ├── scripts/
 │       └── references/

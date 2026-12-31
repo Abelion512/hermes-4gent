@@ -68,8 +68,7 @@ function requireRoute(route: CanonicalGroupRoute): void {
 export async function canonicalGroupRequest<T>(
   route: CanonicalGroupRoute,
   method: string,
-  params: Record<string, unknown> = {},
-  timeoutMs?: number
+  params: Record<string, unknown> = {}
 ): Promise<T> {
   requireRoute(route)
 
@@ -78,10 +77,7 @@ export async function canonicalGroupRequest<T>(
   }
 
   // The descriptor overload never falls back to the foreground gateway.
-  const target = canonicalGroupProfileRoute(route)
-  const sent = { ...params, profile: route.profile }
-
-  return timeoutMs === undefined ? host.requestProfile<T>(target, method, sent) : host.requestProfile<T>(target, method, sent, timeoutMs)
+  return host.requestProfile<T>(canonicalGroupProfileRoute(route), method, { ...params, profile: route.profile })
 }
 
 /** The SDK route a room's authority is reached on (its own profile, served by its connection). */

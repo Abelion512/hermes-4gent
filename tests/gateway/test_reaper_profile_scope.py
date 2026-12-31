@@ -46,7 +46,7 @@ def test_interrupt_reaper_keeps_served_profile_home(tmp_path, monkeypatch):
     seen_homes = []
     reaped = threading.Event()
 
-    def _record_reap(_task_id, _baseline, *, source, home):
+    def _record_reap(_task_id, _baseline, *, source):
         assert source == "gateway_turn_interrupt"
         seen_homes.append(get_hermes_home())
         reaped.set()

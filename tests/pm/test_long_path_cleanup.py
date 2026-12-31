@@ -11,7 +11,6 @@ import json
 import os
 from pathlib import Path
 import shutil
-import threading
 import time
 
 import pytest
@@ -36,7 +35,7 @@ def _track_long_root(monkeypatch, module, real_shutil_fn, attr_name: str):
     exact Path instance returned by ``long_root`` reaches shutil."""
     returned: list[Path] = []
     seen_args: list[tuple] = []
-    nested = threading.local()  # directories are copied in several threads at once
+    depth = 0
     real_long_root = filesystem.long_root
 
     def record_long_root(path):
@@ -45,14 +44,14 @@ def _track_long_root(monkeypatch, module, real_shutil_fn, attr_name: str):
         return rooted
 
     def observe_shutil(*args, **kwargs):
-        depth = getattr(nested, "depth", 0)
+        nonlocal depth
         if depth == 0:
             seen_args.append(args)
-        nested.depth = depth + 1
+        depth += 1
         try:
             return real_shutil_fn(*args, **kwargs)
         finally:
-            nested.depth = depth
+            depth -= 1
 
     monkeypatch.setattr(module, "long_root", record_long_root, raising=False)
     monkeypatch.setattr(module.shutil, attr_name, observe_shutil)

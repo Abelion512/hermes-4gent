@@ -91,9 +91,6 @@ declare module '@hermes/ink' {
     readonly getViewportHeight: () => number
     readonly getViewportTop: () => number
     readonly getLastManualScrollAt: () => number
-    readonly getScrollIntent: () => number
-    readonly getViewportWidth: () => number
-    readonly restoreScrollTop: (y: number) => void
     readonly isSticky: () => boolean
     readonly subscribe: (listener: () => void) => () => void
     readonly setClampBounds: (min: number | undefined, max: number | undefined) => void
@@ -116,7 +113,6 @@ declare module '@hermes/ink' {
   export const stringWidth: (s: string) => number
   export function isXtermJs(): boolean
   export function onTerminalBackground(listener: (hex: string) => void): void
-  export function onTerminalBackgroundChange(listener: (hex: string) => void): void
   export function terminalBackgroundHex(): string | undefined
   export function onTerminalForeground(listener: (hex: string) => void): void
   export function terminalForegroundHex(): string | undefined

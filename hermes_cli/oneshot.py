@@ -12,8 +12,6 @@ import logging
 from pathlib import Path
 from typing import Optional
 
-from agent.turn_failure_copy import classify_turn_outcome
-
 # Not used here: re-exported only so ``hermes_cli.oneshot.get_fallback_chain`` stays importable and
 # patchable as on main (external operator scripts set it). The ``-z`` run reads the fallback chain
 # through the gateway from ``hermes_cli.fallback_config``, so patching this name does not change it.
@@ -103,10 +101,9 @@ def _oneshot_exit_code(response: Optional[str], result: dict) -> int:
     failed turn usually leaves an explanation on stdout, and exiting 0 for it made scripts treat
     a half-done job (or a provider error summary) as success (#111770).
     """
-    outcome = classify_turn_outcome(result)
-    if outcome == "interrupted":
+    if result.get("interrupted"):
         return _INTERRUPTED_EXIT_CODE
-    if outcome != "complete":
+    if result.get("failed") or result.get("partial") or result.get("completed") is False:
         return 2
     if not (response or "").strip():
         return 1

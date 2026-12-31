@@ -7,7 +7,6 @@ import os
 import time
 
 from plugins.platforms.signal import signal_rate_limit as rl
-from plugins.platforms.signal.rpc import post_rpc
 from plugins.platforms.signal.signal_format import markdown_to_signal
 from gateway.platforms.base import describe_proxy_error, env_proxy_for_redaction  # httpx reads HTTPS_PROXY itself
 from gateway.outbound.senders import _error, _success
@@ -83,11 +82,13 @@ async def _send_signal(extra, chat_id, message, media_files=None):
             payload = {"jsonrpc": "2.0", "method": "send", "params": params,
                        "id": f"{id_prefix}_{int(time.time() * 1000)}"}
             async with httpx.AsyncClient(timeout=timeout) as client:
-                return await post_rpc(client, http_url, payload, timeout)
+                return await client.post(f"{http_url}/api/v1/rpc", json=payload)
 
         async def _post(batch_attachments, batch_message):
-            return await _rpc_send(batch_message, id_prefix="send", attachments=batch_attachments, styled=True,
+            resp = await _rpc_send(batch_message, id_prefix="send", attachments=batch_attachments, styled=True,
                                    timeout=rl._signal_send_timeout(len(batch_attachments)))
+            resp.raise_for_status()
+            return resp.json()
         scheduler = rl.get_scheduler()
         logger.info("send_message Signal: scheduler state=%s, %d attachment(s) in %d batch(es)",
                     scheduler.state(), len(attachment_paths), n_batches)

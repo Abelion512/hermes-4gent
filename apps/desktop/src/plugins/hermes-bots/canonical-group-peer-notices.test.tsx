@@ -7,7 +7,6 @@ vi.mock('@hermes/plugin-sdk', async () => {
   const { relativeTime } = await import('@/lib/time')
 
   return { ...await (await import('./group-test-utils')).pluginSdkMock({}), relativeTime, en,
-    useI18n: () => ({ t: en }),
     Button: (props: ComponentProps<'button'>) => <button {...props} />,
     Codicon: () => <span />, Tip: ({ children }: { children: ReactNode }) => <>{children}</> }
 })

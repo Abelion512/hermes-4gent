@@ -10,7 +10,6 @@ import os
 import shutil
 import subprocess
 import time
-import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from itertools import chain
 from typing import Any, Dict, Optional, Tuple
@@ -199,10 +198,10 @@ def _dir_completions(
         entries = os.listdir(search_dir)
     except OSError:
         return
-    prefix_lower = _name_key(prefix)
+    prefix_lower = prefix.lower()
     count = 0
     for entry in sorted(entries):
-        if not _name_key(entry).startswith(prefix_lower):
+        if not entry.lower().startswith(prefix_lower):
             continue
         full_path = os.path.join(search_dir, entry)
         is_dir = os.path.isdir(full_path)
@@ -235,19 +234,14 @@ _STATIC_CONTEXT_REFS = (
     ("@url:", "Fetch web content"))
 
 
-def _name_key(text: str) -> str:
-    """NFC + lowercase: macOS stores many names decomposed (NFD) while keyboards type them composed."""
-    return unicodedata.normalize("NFC", text).lower()
-
-
 def _score_path(filepath: str, query: str) -> int:
     """Score a file path against a fuzzy query. Higher = better; 0 = no match; 1 = empty query."""
     if not query:
         return 1
-    lower_file = _name_key(os.path.basename(filepath))
-    lower_q = _name_key(query)
+    lower_file = os.path.basename(filepath).lower()
+    lower_q = query.lower()
     for score, hit in ((100, lower_file == lower_q), (80, lower_file.startswith(lower_q)),
-                       (60, lower_q in lower_file), (40, lower_q in _name_key(filepath))):
+                       (60, lower_q in lower_file), (40, lower_q in filepath.lower())):
         if hit:
             return score
     # Abbreviation: query chars in order in the filename ("fo" ~ "file_operations"); bonus when
@@ -383,8 +377,8 @@ class SlashCommandCompleter(Completer):
             return self._file_cache
         files: list[str] = []
         for cmd in (
-            ["rg", "--files", "--color=never", "--sortr=modified", cwd],
-            ["rg", "--files", "--color=never", cwd],
+            ["rg", "--files", "--sortr=modified", cwd],
+            ["rg", "--files", cwd],
             ["fd", "--type", "f", "--base-directory", cwd]):
             if not shutil.which(cmd[0]):
                 continue

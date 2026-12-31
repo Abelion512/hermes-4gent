@@ -217,6 +217,7 @@ export const tr: Translations = {
 
   models: {
     modelsUsed: "Kullanılan Modeller",
+    estimatedCost: "Tahmini Maliyet",
     tokens: "token",
     sessions: "oturum",
     avgPerSession: "ort/oturum",
@@ -797,12 +798,6 @@ export const tr: Translations = {
       "workspace yolu (isteğe bağlı, boşsa atanan kişiden türetilir)",
     logTruncated: "(son 100 KB gösteriliyor — tam günlük şurada: ",
     logAt: ")",
-  },
-  mcpSignIn: {
-    kept: (name: string) => `${name} için önceki oturumunuz hâlâ kullanılıyor.`,
-    keep: "Koru",
-    signOut: "Oturumu kapat",
-    signedOut: (name: string) => `${name} oturumu kapatıldı.`,
   },
   channelsCatalog: {
     title: "Kurulabilir",

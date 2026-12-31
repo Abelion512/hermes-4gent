@@ -53,9 +53,7 @@ export interface VirtualSessionListProps {
   onBranchSession?: (sessionId: string, profile?: string, session?: SessionInfo) => void
   onDeleteSession: (sessionId: string, session?: SessionInfo) => void
   onResumeSession: (sessionId: string, session?: SessionInfo) => void
-  /** `session` is the clicked row: its (connection, profile) decides which same-id copy the
-   *  pin write targets. */
-  onTogglePin: (sessionId: string, session?: SessionInfo) => void
+  onTogglePin: (sessionId: string) => void
   onToggleUnread: (sessionId: string) => void
   pinned: boolean
   showProfileTags?: boolean
@@ -171,7 +169,7 @@ export const VirtualSessionList: FC<VirtualSessionListProps> = ({
       onArchive: () => onArchiveSession(session.id, session),
       onBranch: onBranchSession ? () => onBranchSession(session.id, session.profile, session) : undefined,
       onDelete: () => onDeleteSession(session.id, session),
-      onPin: () => onTogglePin(sessionPinId(session), session),
+      onPin: () => onTogglePin(sessionPinId(session)),
       onToggleUnread: () => onToggleUnread(session.id),
       onResume: () => onResumeSession(session.id, session),
       reorderable,

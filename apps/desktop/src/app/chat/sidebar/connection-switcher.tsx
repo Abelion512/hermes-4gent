@@ -1,4 +1,3 @@
-import { isAgentToolsOnlyConnection } from '@hermes/shared'
 import { useStore } from '@nanostores/react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
@@ -44,10 +43,7 @@ export function ConnectionSwitcher({ compact = false, onConnect }: { compact?: b
   const searchInputRef = useRef<HTMLInputElement>(null)
   const { request: requestLocalDevice } = useLocalDeviceSwitch()
 
-  const connections = useMemo(
-    () => sortConnectionsForDisplay(registry?.connections ?? []).filter(connection => !isAgentToolsOnlyConnection(connection)),
-    [registry?.connections]
-  )
+  const connections = useMemo(() => sortConnectionsForDisplay(registry?.connections ?? []), [registry?.connections])
 
   const activeConnection = connections.find(connection => connection.id === activeConnectionId)
   const searchable = connections.length >= CONNECTION_SEARCH_THRESHOLD

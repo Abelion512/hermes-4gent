@@ -1,4 +1,3 @@
-import { appWideRouteOwner } from './connection-route-identity'
 import { resolveDesktopRemoteRoute } from './desktop-remote-route'
 import { remoteLaunchIdentityFingerprint, type RemoteLaunchTarget } from './feature-flags'
 import type { NativeTokenSet } from './native-oauth'
@@ -11,7 +10,6 @@ export interface RemoteLaunchTargetDeps {
   normalizeBaseUrl: (url: string) => string
   loadNativeTokens: (baseUrl: string) => NativeTokenSet | null | undefined
   decryptSecret: (value: unknown) => string | null | undefined
-  decryptHeaders?: (headers: unknown) => Record<string, unknown>
 }
 
 const isCloudEntry = (registry: RemoteLaunchTargetDeps['registry'], id: string | null): boolean =>
@@ -79,10 +77,7 @@ export function resolveRemoteLaunchTarget(deps: RemoteLaunchTargetDeps): RemoteL
     })
     if (!route) { return null }
     const profileKey = String(deps.profile || '').trim() || 'default'
-    if (route.kind === 'ssh') { return buildSshTarget(route, profileKey) }
-    // The live connection carries this id too (`withRouteOwner`); a target without it would never match it.
-    const connectionId = route.connectionId || appWideRouteOwner(deps.registry as Parameters<typeof appWideRouteOwner>[0], route, { headers: deps.decryptHeaders ?? (() => ({})), token: deps.decryptSecret })
-    return buildHttpTarget({ ...route, connectionId }, profileKey, deps)
+    return route.kind === 'ssh' ? buildSshTarget(route, profileKey) : buildHttpTarget(route, profileKey, deps)
   } catch { return null }
 }
 

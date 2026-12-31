@@ -145,7 +145,6 @@ interface TrackedListener {
 }
 
 interface WorkerBaselineState {
-  broadcastChannels: BroadcastChannel[]
   captured: boolean
   cryptoDescriptors: Map<string, SavedDescriptor>
   documentDescriptors: Map<string, SavedDescriptor>
@@ -168,7 +167,6 @@ function getWorkerBaseline(): WorkerBaselineState {
 
   if (!state) {
     state = {
-      broadcastChannels: [],
       captured: false,
       cryptoDescriptors: new Map(),
       documentDescriptors: new Map(),
@@ -220,13 +218,16 @@ function installListenerTracking(state: WorkerBaselineState, target: EventTarget
 
   Object.defineProperty(target, 'removeEventListener', {
     configurable: true,
-    value(type: string, listener: EventListenerOrEventListenerObject | null, options?: EventListenerOptions | boolean) {
+    value(
+      type: string,
+      listener: EventListenerOrEventListenerObject | null,
+      options?: EventListenerOptions | boolean
+    ) {
       if (listener) {
         const capture = extractCapture(options)
 
         const idx = state.trackedListeners.findIndex(
-          entry =>
-            entry.target === target && entry.type === type && entry.listener === listener && entry.capture === capture
+          entry => entry.target === target && entry.type === type && entry.listener === listener && entry.capture === capture
         )
 
         if (idx >= 0) {
@@ -250,18 +251,6 @@ function removeTrackedFileListeners(state: WorkerBaselineState): void {
   }
 }
 
-/** A finished file's copy of the app must not answer the next file's messages to other windows. */
-function trackBroadcastChannels(state: WorkerBaselineState): void {
-  const Native = globalThis.BroadcastChannel
-
-  globalThis.BroadcastChannel = class extends Native {
-    constructor(name: string) {
-      super(name)
-      state.broadcastChannels.push(this)
-    }
-  }
-}
-
 export function hasCapturedBaselineDomState(): boolean {
   return getWorkerBaseline().captured
 }
@@ -276,7 +265,6 @@ export function captureBaselineDomState(): void {
   if (!baseline.listenerTrackingInstalled) {
     installListenerTracking(baseline, window)
     installListenerTracking(baseline, document)
-    trackBroadcastChannels(baseline)
 
     // Prevent pop-out close tests from calling jsdom's native window.close(), which permanently
     // tears down the shared jsdom window's event loop, and replace jsdom's closure-guarded
@@ -498,7 +486,6 @@ export function resetDesktopSharedGlobals(): void {
   vi.unstubAllEnvs()
   restoreWindowRef(baseline)
   removeTrackedFileListeners(baseline)
-  baseline.broadcastChannels.splice(0).forEach(channel => channel.close())
 
   if (baseline.captured) {
     restoreDescriptors(baseline.windowRef, baseline.windowDescriptors)

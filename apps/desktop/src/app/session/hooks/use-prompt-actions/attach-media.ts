@@ -96,7 +96,7 @@ export async function uploadComposerMedia(
 
   if (serverOwnsComposerQueue(opts.storedSessionId ?? sessionId)) {
     // A server-owned queue admits clips as immutable prompt `attachments`, like images.
-    return await uploadServerOwnedImage(attachment, opts.destination, path, label, sessionId, true, sessionId)
+    return await uploadServerOwnedImage(attachment, opts.destination, path, label, sessionId, true)
   }
 
   const bytes = opts.uploadBytes ? await readMediaBytes(path, label) : null

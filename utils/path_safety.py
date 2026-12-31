@@ -9,7 +9,7 @@ def validate_within_dir(path: Path, root: Path) -> Optional[str]:
     """Error message if *path* does not resolve inside *root* (symlinks and ``..`` followed)."""
     try:
         path.resolve().relative_to(root.resolve())
-    except (ValueError, OSError, RuntimeError) as exc:  # RuntimeError: a link loop before Python 3.13
+    except (ValueError, OSError) as exc:
         return f"Path escapes allowed directory: {exc}"
     return None
 

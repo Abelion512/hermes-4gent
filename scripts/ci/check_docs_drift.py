@@ -23,8 +23,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "apps" / "docs" / "content" / "en"
-# Lists every key by construction: counting it would call every new key documented.
-GENERATED_PAGE = DOCS / "reference" / "settings.md"
 SLASH_PAGE = DOCS / "reference" / "slash-commands.md"
 BASELINE = Path(__file__).with_name("docs_drift_baseline.json")
 _FENCE = re.compile(r"```ya?ml[^\n]*\n(.*?)```", re.DOTALL)
@@ -35,8 +33,7 @@ _CODE_SPAN = re.compile(r"`([^`\n]+)`")
 
 
 def _docs_text() -> str:
-    return "\n".join(p.read_text(encoding="utf-8-sig") for p in sorted(DOCS.rglob("*.md*"))
-                     if p != GENERATED_PAGE)
+    return "\n".join(p.read_text(encoding="utf-8-sig") for p in sorted(DOCS.rglob("*.md*")))
 
 
 def config_leaves() -> list[str]:

@@ -46,9 +46,7 @@ def _iter_provider_dirs() -> list[tuple[str, Path]]:
 
 def discover_computer_use_providers() -> list[tuple[str, str]]:
     """``[(name, description), ...]`` from plugin.yaml only: listing never imports a provider."""
-    choice = _loader.read_plugin_choice()
-    return [(name, _loader.read_plugin_description(child)) for name, child in _iter_provider_dirs()
-            if child.parent == _CU_PLUGINS_DIR or not choice.is_disabled(child, name)]
+    return [(name, _loader.read_plugin_description(child)) for name, child in _iter_provider_dirs()]
 
 
 def find_provider_dir(name: str) -> Optional[Path]:
@@ -60,9 +58,6 @@ def load_computer_use_provider(name: str) -> Optional[ComputerUseProvider]:
     """Import the named provider and return its ComputerUseProvider; None if not found or it fails to load."""
     provider_dir = find_provider_dir(name)
     if provider_dir is None:
-        return None
-    if _loader.refused_as_disabled(name, provider_dir, bundled=provider_dir.parent == _CU_PLUGINS_DIR,
-                                   kind="Computer-use provider", logger=logger):
         return None
     return _loader.load_named(name, provider_dir, _load_provider_from_dir, kind="Computer-use provider",
                               noun="provider", logger=logger)

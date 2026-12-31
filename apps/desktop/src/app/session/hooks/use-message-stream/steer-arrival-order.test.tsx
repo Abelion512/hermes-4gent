@@ -88,7 +88,6 @@ function Harness({ tile = false }: { tile?: boolean }) {
     getRouteToken: () => 'token',
     handleSkinCommand: () => '',
     openMemoryGraph: () => undefined,
-    openPickedSession: () => undefined,
     refreshSessions: async () => undefined,
     requestGateway,
     resumeStoredSession: () => undefined,

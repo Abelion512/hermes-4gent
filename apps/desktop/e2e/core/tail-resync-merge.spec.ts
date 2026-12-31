@@ -112,11 +112,6 @@ async function withApp(
  * only meaningful while the view sits at the newest turn: nothing here scrolls,
  * and a view that stopped following is the symptom itself (a settled turn's
  * row-height jump read as a scroll-up), reported as such.
- *
- * Opening a "Worked for" line at the end of a chat holds the view on purpose, so
- * the distance is taken before any line is opened, and every line is closed again
- * after the read: that lets the view follow, and the next sample sees what a
- * reader who touched nothing would.
  */
 async function turnShape(
   page: Page,
@@ -137,31 +132,25 @@ async function turnShape(
         node => node.getClientRects().length > 0
       )
 
-    const toggleAll = async (from: 'closed' | 'open') => {
-      const pending = () => [
-        ...(view()?.querySelectorAll<HTMLElement>(
-          `[data-slot="aui_turn-work-summary"] [aria-expanded="${from === 'open'}"]`
-        ) ?? [])
-      ]
+    const closed = () => [
+      ...(view()?.querySelectorAll<HTMLElement>('[data-slot="aui_turn-work-summary"] [aria-expanded="false"]') ?? [])
+    ]
 
-      for (let pass = 0; pass < 10 && pending().length; pass += 1) {
-        for (const toggle of pending()) {
-          toggle.click()
-        }
-
-        // Let the toggled rows commit before checking again.
-        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    for (let pass = 0; pass < 10 && closed().length; pass += 1) {
+      for (const toggle of closed()) {
+        toggle.click()
       }
+
+      // Let the opened rows commit before checking again.
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
     }
 
     const el = view()
-    const offBottom = el ? Math.round(el.scrollHeight - el.clientHeight - el.scrollTop) : -1
 
-    await toggleAll('closed')
-    const text = view()?.innerText.replace(/\s+/g, ' ') ?? ''
-    await toggleAll('open')
-
-    return { offBottom, text }
+    return {
+      offBottom: el ? Math.round(el.scrollHeight - el.clientHeight - el.scrollTop) : -1,
+      text: el ? el.innerText.replace(/\s+/g, ' ') : ''
+    }
   })
 
   const counts = markers.map(marker => text.split(marker).length - 1)

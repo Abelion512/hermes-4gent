@@ -20,7 +20,6 @@ vi.mock('@/store/gateway', () => ({
   activeGatewayProfileKey: () => ensureGatewayForProfile.mock.lastCall?.[0] ?? 'default',
   ensureGatewayForAgent: vi.fn(),
   ensureGatewayForProfile,
-  isActivePrimary: () => true,
   openGatewayForProfile: vi.fn()
 }))
 vi.mock('@/hermes', () => ({

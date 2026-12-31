@@ -1,7 +1,6 @@
 import { stripAnsi } from '@hermes/shared/ansi'
 import { compactNumber } from '@hermes/shared/format'
 import type { ToolLabel } from '@hermes/shared/gateway-events'
-import { clipUnits } from '@hermes/shared/text-clip'
 
 import {
   LIVE_RENDER_MAX_CHARS,
@@ -48,7 +47,7 @@ const renderEstimateLine = (line: string) => {
 export const compactPreview = (s: string, max: number) => {
   const one = s.replace(WS_RE, ' ').trim()
 
-  return !one ? '' : one.length > max ? clipUnits(one, max - 1) + '…' : one
+  return !one ? '' : one.length > max ? one.slice(0, max - 1) + '…' : one
 }
 
 export const estimateTokensRough = (text: string) => (!text ? 0 : (text.length + 3) >> 2)
@@ -64,8 +63,7 @@ export const edgePreview = (s: string, head = 16, tail = 28) => {
 }
 
 export const pasteTokenLabel = (text: string, lineCount: number) => {
-  // The composer runs `{!…}` found in its visible text, and this label is part of that text.
-  const preview = edgePreview(text).replaceAll('{!', '{ !')
+  const preview = edgePreview(text)
 
   const chip = t('libText.text.pasteLinesChip', compactNumber(lineCount))
 
@@ -307,7 +305,7 @@ export const estimateRows = (text: string, w: number, compact = false) => {
 
   for (const raw of text.split('\n')) {
     const line = stripAnsi(raw)
-    const maybeFence = line.match(/^\s*(`{3,}(?![^`]*`)|~{3,})(.*)$/)
+    const maybeFence = line.match(/^\s*(`{3,}|~{3,})(.*)$/)
 
     if (maybeFence) {
       const marker = maybeFence[1]!

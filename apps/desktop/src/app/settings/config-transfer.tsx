@@ -10,8 +10,6 @@ import { notifyError } from '@/store/notifications'
 import { $settingsRequestProfile } from '@/store/settings-scope'
 import { usePortalShell } from '@/store/shell-variant'
 
-import { invalidateHermesConfig } from '../hooks/use-config-record'
-
 import { ListRow } from './primitives'
 import { useScopeConfirmDetails, useSettingsRequestScope } from './profile-scope'
 import { SettingsCard, SettingsGroup } from './settings-card'
@@ -63,8 +61,6 @@ export function useConfigTransfer(importInputRef: RefObject<HTMLInputElement | n
     try {
       await saveHermesConfig(await getHermesConfigDefaults(scope), scope)
       triggerHaptic('success')
-      // The open page saves its edits, and an import, as the difference to the record it holds.
-      await invalidateHermesConfig(scope)
       onConfigSaved?.()
     } catch (err) {
       notifyError(err, t.settings.resetFailed)

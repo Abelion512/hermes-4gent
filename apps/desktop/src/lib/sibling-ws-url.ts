@@ -11,12 +11,7 @@
  * way chat does.
  */
 
-import {
-  errorMessageOf,
-  GatewayReauthRequiredError,
-  isGatewayReauthRequired,
-  resolveGatewayWsUrl
-} from '@hermes/shared'
+import { resolveGatewayWsUrl } from '@hermes/shared'
 
 const RESOLVE_TIMEOUT_MS = 15_000
 
@@ -30,13 +25,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
       },
       error => {
         window.clearTimeout(timer)
-        reject(
-          error instanceof Error
-            ? error
-            : isGatewayReauthRequired(error)
-              ? new GatewayReauthRequiredError(errorMessageOf(error))
-              : new Error(errorMessageOf(error))
-        )
+        reject(error instanceof Error ? error : new Error(String(error)))
       }
     )
   })

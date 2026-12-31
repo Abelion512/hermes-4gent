@@ -65,8 +65,7 @@ export function statusOf(server: McpServerEntry, probe: Probe | undefined): Serv
     return 'ok'
   }
 
-  // Below that line is what the server printed, not why the test failed.
-  const error = (probe.error ?? '').split('\nThe server wrote:\n', 1)[0]
+  const error = probe.error ?? ''
 
   return !CONNECT_TIMEOUT_RE.test(error) && NEEDS_AUTH_RE.test(error) ? 'needs-auth' : 'error'
 }

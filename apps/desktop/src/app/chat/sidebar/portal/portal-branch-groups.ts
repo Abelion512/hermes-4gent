@@ -183,12 +183,12 @@ export function groupPortalBranches(
     options.searching && options.contextSessions?.length ? indexSessionsByOwnerId(options.contextSessions) : undefined
 
   const clustersByParentId = new Map<string, { cluster: PortalBranchCluster; orderIndex: number }>()
-  const nestedKeys = new Set<string>()
+  const nestedIds = new Set<string>()
   const directParentByKey = new Map<string, SessionInfo>()
-  const positionByKey = new Map<string, number>()
+  const positionById = new Map<string, number>()
 
   sessions.forEach((session, index) => {
-    positionByKey.set(rowKeyOf(session), index)
+    positionById.set(session.id, index)
   })
 
   // First pass: attach every branch whose parent exists (or is recovered via search context).
@@ -200,10 +200,9 @@ export function groupPortalBranches(
       continue
     }
 
-    const sessionKey = rowKeyOf(session)
-    nestedKeys.add(sessionKey)
-    directParentByKey.set(sessionKey, found.direct)
-    const parentKey = rowKeyOf(found.parent)
+    nestedIds.add(session.id)
+    directParentByKey.set(rowKeyOf(session), found.direct)
+    const parentKey = `${ownerBucketOf(found.parent)}::${found.parent.id}`
     const existing = clustersByParentId.get(parentKey)
 
     if (existing) {
@@ -213,7 +212,7 @@ export function groupPortalBranches(
         existing.orderIndex = Math.min(existing.orderIndex, index)
       }
     } else {
-      const parentPos = positionByKey.get(parentKey)
+      const parentPos = positionById.get(found.parent.id)
       const orderIndex =
         parentPos !== undefined
           ? options.preserveOrder
@@ -236,11 +235,12 @@ export function groupPortalBranches(
   // Second pass: add standalone top-level chats that have no branches in this list.
   for (let index = 0; index < sessions.length; index += 1) {
     const session = sessions[index]
-    const parentKey = rowKeyOf(session)
 
-    if (nestedKeys.has(parentKey)) {
+    if (nestedIds.has(session.id)) {
       continue
     }
+
+    const parentKey = `${ownerBucketOf(session)}::${session.id}`
 
     if (!clustersByParentId.has(parentKey)) {
       clustersByParentId.set(parentKey, {

@@ -70,7 +70,7 @@ hermes-agent/
 │   ├── anthropic_adapter.py  # Anthropic Messages API format conversion
 │   ├── display.py            # KawaiiSpinner, tool preview formatting
 │   ├── skill_commands.py     # Skill slash commands
-│   ├── memory_manager/      # Memory manager orchestration (manager, prefetch)
+│   ├── memory_manager.py    # Memory manager orchestration
 │   ├── memory_provider.py   # Memory provider ABC
 │   └── trajectory.py         # Trajectory saving helpers
 │
@@ -126,14 +126,14 @@ hermes-agent/
 │                             #   msgraph_webhook
 │
 ├── plugins/platforms/        # Bundled platform plugins: telegram, discord, slack,
-│                             #   whatsapp, matrix, mattermost, email,
+│                             #   whatsapp, matrix, mattermost, email, sms,
 │                             #   irc, line, teams, google_chat, a2a,
-│                             #   buzz, ntfy, photon, whatsapp_cloud,
+│                             #   buzz, ntfy, photon, raft, simplex, whatsapp_cloud,
 │                             #   signal, bluebubbles
 │                             #   (Catalog plugins, installed separately:
 │                             #    official: feishu, weixin, homeassistant, and
 │                             #    qqbot (installed by default);
-│                             #    Hermes Labs: sms, simplex, yuanbao, dingtalk, wecom, raft)
+│                             #    Hermes Labs: yuanbao, dingtalk, wecom)
 │
 ├── acp_adapter/              # ACP server (VS Code / Zed / JetBrains)
 ├── cron/                     # Scheduler (jobs.py, scheduler.py)
@@ -243,9 +243,9 @@ Long-running process with 25+ platform adapters (built-in + bundled plugins), un
 
 ### Plugin System
 
-Three discovery sources: `~/.hermes/plugins/` (user), `.hermes/plugins/` (project), and pip entry points. Plugins register tools, hooks, and CLI commands through the Python SDK (`hermes_sdk`). Two specialized plugin types exist: memory providers (`plugins/memory/`) and context engines (`plugins/context_engine/`). Both are single-select — only one of each can be active at a time, configured via `hermes plugins` or `config.yaml`.
+Three discovery sources: `~/.hermes/plugins/` (user), `.hermes/plugins/` (project), and pip entry points. Plugins register tools, hooks, and CLI commands through a context API. Two specialized plugin types exist: memory providers (`plugins/memory/`) and context engines (`plugins/context_engine/`). Both are single-select — only one of each can be active at a time, configured via `hermes plugins` or `config.yaml`.
 
-→ [Python SDK guide](./plugins/sdk-guide.md), [Memory Provider Plugin](./memory-provider-plugin.md)
+→ [Plugin Guide](./plugins/index.md), [Memory Provider Plugin](./memory-provider-plugin.md)
 
 ### Cron
 
@@ -264,28 +264,6 @@ Exposes Hermes as an editor-native agent over stdio/JSON-RPC for VS Code, Zed, a
 Generates ShareGPT-format trajectories from agent sessions for training data generation.
 
 → [Trajectories & Training Format](./trajectory-format.md)
-
-### Desktop app
-
-Desktop is its own native chat surface. It is not the browser dashboard and it
-does not embed the TUI. The Webapp is this same renderer in a browser tab: there
-`src/lib/browser-desktop-bridge.ts` supplies `window.hermesDesktop`. A new native
-capability therefore needs a browser version or a `hostHas(...)` gate
-(`src/lib/host-capabilities.ts`). The redesigned (portal) shell is the default, so
-new UI must render there (`usePortalShell()`), not only in the classic shell.
-
-Three parties, each authoritative for one thing:
-
-- **Electron** owns the machine: process lifecycle, native filesystem/git/
-  windows, install/update, and a narrow, typed capability bridge.
-- **The renderer** owns the experience: navigation, presentation, and ephemeral
-  interaction state.
-- **The agent backend** owns the work: sessions, tools, model calls, streaming.
-
-Keep the seams clean. The renderer never reaches for Node or Electron directly;
-native power arrives through a deliberate capability, not a general escape hatch.
-Agent behavior lives behind the gateway, never reimplemented in React. When a
-change blurs a seam, that is the smell — fix the seam, don't widen it.
 
 ## Design Principles
 

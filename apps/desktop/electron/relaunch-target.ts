@@ -2,8 +2,6 @@ import { type ChildProcess, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { setAsideAppImage } from './previous-appimage'
-
 // AppImage is Linux-only; POSIX semantics keep the answer identical on every test host.
 const posix = path.posix
 
@@ -230,11 +228,6 @@ function unlinkRegularFile(filePath: string): boolean {
   }
 }
 
-/** The path a backup's file had; the backup's name holds it. */
-function originalAppImage(backup: string): string {
-  return posix.join(posix.dirname(backup), posix.basename(backup).replace(ROLLBACK_BACKUP_RE, '$1'))
-}
-
 function resolvePendingAppImageRollback(
   execPath: string,
   env: NodeJS.ProcessEnv,
@@ -261,7 +254,7 @@ function resolvePendingAppImageRollback(
 /**
  * The rollback an update still owes while its new image restarts itself before the launch guards
  * finish (--no-sandbox, the GPU ladders). The first supervisor sees that restart as a clean exit and
- * stops watching, so the restarted process needs its own.
+ * stops watching, so the restarted process needs its own. The backup's name holds the original file's.
  */
 export function pendingAppImageRollback(
   execPath: string = process.execPath,
@@ -274,7 +267,8 @@ export function pendingAppImageRollback(
     return undefined
   }
 
-  const current = originalAppImage(backup)
+  const original = posix.basename(backup).replace(ROLLBACK_BACKUP_RE, '$1')
+  const current = posix.join(posix.dirname(backup), original)
 
   return posix.resolve(running) === current ? { backup, current } : { backup, current, removeOnRestore: running }
 }
@@ -460,16 +454,14 @@ export function pausePendingAppImageRollbackTimeout(
 }
 
 /**
- * The start-up checks passed, so the launch supervisor stands down: it stops once the backup named by
- * `APPIMAGE_ROLLBACK_BACKUP_ENV` is gone. `retire` takes that backup away; it is not called when no
- * update is pending. Validates the basename and rejects symlinks/directories so untrusted env values
- * cannot touch unrelated files.
+ * Remove the rollback backup named by `APPIMAGE_ROLLBACK_BACKUP_ENV` (and any regular sibling
+ * `.rollback-requested` marker) next to this running AppImage and clear the env var. Validates the
+ * basename and rejects symlinks/directories so untrusted env values cannot unlink unrelated files.
  */
-export function releasePendingAppImageRollback(
-  retire: (backup: string) => void,
+export function cleanupPendingAppImageRollback(
   execPath: string = process.execPath,
   env: NodeJS.ProcessEnv = process.env
-): void {
+): boolean {
   const name = env[APPIMAGE_ROLLBACK_BACKUP_ENV]
 
   if (APPIMAGE_ROLLBACK_BACKUP_ENV in env) {
@@ -479,36 +471,19 @@ export function releasePendingAppImageRollback(
   const candidate = resolvePendingAppImageRollback(execPath, env, name)
 
   if (!candidate) {
-    return
+    return false
   }
 
   const backupStat = lstatOrUndefined(candidate)
 
   if (backupStat && !backupStat.isFile()) {
-    return
+    return false
   }
 
-  if (backupStat) {
-    retire(candidate)
-  }
-
+  const removed = backupStat ? unlinkRegularFile(candidate) : false
   unlinkRegularFile(rollbackRequestedMarkerPath(candidate))
-}
 
-/** Give the updater's hidden backup its visible name, or remove it. */
-export function retireAppImageBackup(backup: string, keep: boolean): string | null {
-  if (!keep) {
-    unlinkRegularFile(backup)
-
-    return null
-  }
-
-  try {
-    return setAsideAppImage(backup, { original: originalAppImage(backup) })
-  } catch {
-    // Still a way back under its hidden name; the supervisor stands down when its time is up.
-    return backup
-  }
+  return removed
 }
 
 /**
@@ -566,8 +541,6 @@ function withoutMountEntries(env: NodeJS.ProcessEnv, execPath: string): NodeJS.P
 /**
  * A child run from outside this app's AppImage mount (the payload copy) outlives it, so it must not
  * load from it. A mount inherited from a terminal or IDE AppImage is that app's (see ownAppImage).
- * The runtime's ARGV0 and OWD go too: zsh runs every command under an exported ARGV0 as its argv[0],
- * which breaks multi-call binaries and version-manager shims.
  */
 export function mountFreeEnv(
   env: NodeJS.ProcessEnv,
@@ -581,9 +554,7 @@ export function mountFreeEnv(
     return env
   }
 
-  const { ARGV0: _argv0, OWD: _owd, ...cleaned } = withoutMountEntries(env, execPath)
-
-  return cleaned
+  return withoutMountEntries(env, execPath)
 }
 
 /**

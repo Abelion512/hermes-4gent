@@ -196,11 +196,6 @@ export function AdvancedGlobalLinks() {
     <SettingsGroup description="Additional workspace-wide tools and plugin configuration." title="More settings">
       <SettingsCard data-slot="advanced-global-links">
         <SettingsLinkRow
-          description={t.pageDescriptions.behavior}
-          onClick={() => void navigate(`${SETTINGS_ROUTE}?tab=config:chat`)}
-          title={t.settings.sections.chat}
-        />
-        <SettingsLinkRow
           description="Back up or transfer your Hermes setup and agents"
           onClick={() => void navigate(`${SETTINGS_ROUTE}?tab=backup`)}
           title={t.settings.nav.backup}
@@ -408,7 +403,10 @@ export function MainModelSection(props: MainModelSectionProps) {
           <Select onValueChange={onSwitchProvider} value={selectedProviderRow?.slug ?? selectedProvider}>
             <SelectTrigger
               aria-label={m.provider}
-              className={cn('w-full min-w-0 max-w-full @2xl:w-72 [&_[data-slot=select-value]]:truncate', CONTROL_TEXT)}
+              className={cn(
+                'w-full min-w-0 max-w-full @2xl:w-72 [&_[data-slot=select-value]]:truncate',
+                CONTROL_TEXT
+              )}
             >
               <SelectValue placeholder={m.provider} />
             </SelectTrigger>

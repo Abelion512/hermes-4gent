@@ -34,7 +34,6 @@ const ensureGatewayAgent = vi.fn(
   }
 )
 
-const requestFreshSession = vi.fn()
 const openGatewayAgent = vi.fn(async (_connectionId: string, _profile: string): Promise<void> => undefined)
 
 vi.mock('@/store/session', async importOriginal => ({
@@ -66,13 +65,12 @@ vi.mock('@/store/profile', async importOriginal => {
     openGatewayAgent,
     pinLegacyNewChatProfile: vi.fn(),
     refreshActiveProfile: vi.fn(async () => undefined),
-    requestFreshSession
+    requestFreshSession: vi.fn()
   }
 })
 
 // The mocked modules close over initialized atoms above; static imports run before those exist.
 const { _resetConnectionsForTests, initializeConnectionsRegistry } = await import('./connections')
-const { clearSessionDraft, stashSessionDraft } = await import('./composer')
 const { _resetFleetRosterForTests } = await import('./fleet-roster')
 const { _resetUserSessionOpenForTests, noteUserSessionOpen } = await import('./session-open-intent')
 
@@ -109,7 +107,6 @@ beforeEach(() => {
   $selectedStoredSessionId.set(null)
   ensureGatewayAgent.mockClear()
   openGatewayAgent.mockReset()
-  requestFreshSession.mockClear()
   setLastUsed.mockClear()
   vi.stubGlobal('window', {
     hermesDesktop: {
@@ -122,15 +119,7 @@ beforeEach(() => {
   })
 })
 
-afterEach(() => {
-  clearSessionDraft(null)
-  vi.unstubAllGlobals()
-})
-
-function leftUnsentNewChat(owner: null | { connectionId: null | string; profile: string }): void {
-  localStorage.setItem('hermes.desktop.leftOnNewChat', JSON.stringify({ owner, shown: true }))
-  stashSessionDraft(null, 'not sent yet', [])
-}
+afterEach(() => vi.unstubAllGlobals())
 
 async function bootWhile(select: () => void): Promise<void> {
   const dial = deferred<void>()
@@ -196,33 +185,4 @@ describe('launch restore onto the last-used gateway', () => {
     expect(openGatewayAgent).not.toHaveBeenCalled()
     expect(setLastUsed).not.toHaveBeenCalled()
   })
-
-  it.each([
-    { connectionId: 'local', profile: 'work' },
-    { connectionId: null, profile: 'work' }
-  ])('steps aside for an unsent new chat that names its agent: $connectionId', async owner => {
-    leftUnsentNewChat(owner)
-    await initializeConnectionsRegistry()
-
-    expect(requestFreshSession).not.toHaveBeenCalled()
-    expect($connection.get()?.connectionId).toBe('local')
-  })
-
-  it('steps aside for a message typed while it dialed', async () => {
-    await bootWhile(() => leftUnsentNewChat({ connectionId: 'local', profile: 'default' }))
-
-    expect(requestFreshSession).not.toHaveBeenCalled()
-    expect($connection.get()?.connectionId).toBe('local')
-  })
-
-  it.each([null, { connectionId: 'removed-since', profile: 'work' }])(
-    'takes along an unsent new chat no saved agent claims: %o',
-    async owner => {
-      leftUnsentNewChat(owner)
-      await initializeConnectionsRegistry()
-
-      expect($connection.get()?.connectionId).toBe('box')
-      expect(requestFreshSession.mock.calls).toEqual([[{ preserveRoute: false, rotateFreshDraftKey: false }]])
-    }
-  )
 })

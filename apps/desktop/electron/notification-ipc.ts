@@ -2,7 +2,6 @@ import { BrowserWindow, ipcMain, Notification } from 'electron'
 
 import { createEventDeduper } from './event-dedupe'
 import { resolveNotificationAction } from './notification-actions'
-import { createNotificationLaunches } from './notification-launch'
 import type { createLinuxNotifications } from './notification-linux'
 import { createNotificationRegistry } from './notification-registry'
 import type { HermesNotification } from './notification-types'
@@ -11,14 +10,6 @@ interface NotificationHost {
   getMainWindow: () => BrowserWindow | null
   focusWindow: (window: BrowserWindow) => void
   platform?: NodeJS.Platform
-  windowsStore?: boolean
-  execPath?: string
-}
-
-interface NativeNotifications {
-  dispose: () => void
-  /** Answers a toast click that came back as a link (null), or returns the link to route as usual. */
-  followLaunchLink: (url: string) => string | null
 }
 
 const flashingWindows = new WeakSet<BrowserWindow>()
@@ -42,15 +33,12 @@ export function requestAttention(window: BrowserWindow | null | undefined): void
 export function registerNativeNotifications({
   getMainWindow,
   focusWindow,
-  platform = process.platform,
-  windowsStore = Boolean(process.windowsStore),
-  execPath = process.execPath
-}: NotificationHost): NativeNotifications {
+  platform = process.platform
+}: NotificationHost): { dispose: () => void } {
   const dedupeIntervalMs = 1000
   const isDuplicateNotification = createEventDeduper(dedupeIntervalMs)
   const deliveries = new Map<string, Promise<boolean>>()
   const isLinux = platform === 'linux'
-  const isMsix = platform === 'win32' && windowsStore
   let linuxController: ReturnType<typeof createLinuxNotifications> | undefined
   let linuxControllerPromise: Promise<ReturnType<typeof createLinuxNotifications>> | undefined
   let disposed = false
@@ -79,7 +67,6 @@ export function registerNativeNotifications({
   }
 
   const notifications = createNotificationRegistry({ releaseOnClose: isLinux })
-  const launches = createNotificationLaunches(execPath)
   const supported = () => isLinux || Notification.isSupported()
 
   ipcMain.handle('hermes:notify', async (event, payload: HermesNotification) => {
@@ -117,11 +104,7 @@ export function registerNativeNotifications({
     // Register the shared delivery promise synchronously before any async import so
     // concurrent peer renderers on the first Linux toast await the same outcome.
     const delivery = (async () => {
-      const launch = isMsix ? launches.describe(options, payload?.focusSessionId) : undefined
-
-      const notification = isLinux
-        ? (await getLinuxNotifications()).create(options)
-        : new Notification(launch ? { ...options, toastXml: launch.toastXml } : options)
+      const notification = isLinux ? (await getLinuxNotifications()).create(options) : new Notification(options)
 
       notification.on('click', () => {
         const window = targetWindow()
@@ -180,14 +163,6 @@ export function registerNativeNotifications({
       })
       notifications.retain(notification)
 
-      if (launch) {
-        launches.prune(notifications.has)
-        launches.track(launch.ticket, {
-          notification,
-          reachable: () => targetWindow()?.isDestroyed() === false
-        })
-      }
-
       // The toast is transient; flash the taskbar/dock entry until the window is focused.
       requestAttention(targetWindow())
 
@@ -211,7 +186,6 @@ export function registerNativeNotifications({
   ipcMain.handle('hermes:notify:supported', () => (isLinux ? getLinuxNotifications().then(linux => linux.available()) : supported()))
 
   return {
-    followLaunchLink: launches.follow,
     dispose: () => {
       disposed = true
       linuxController?.dispose()

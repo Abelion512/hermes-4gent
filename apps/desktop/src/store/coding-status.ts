@@ -1,11 +1,8 @@
 import { atom, computed, onStop, type ReadableAtom } from 'nanostores'
 
-import { getApiRequestConnection } from '@/api/client'
 import type { HermesGitWorktree, HermesRepoStatus } from '@/global'
-import { desktopGit, desktopGitFor, type GitOwnerRoute } from '@/lib/desktop-git'
-import { cleanPath, comparisonPath, isWindowsAbsolutePath } from '@/lib/path-compare'
+import { desktopGit } from '@/lib/desktop-git'
 
-import { resolveNewChatOwnerRoute } from './profile'
 import { $projectScope, ALL_PROJECTS } from './project-scope'
 import {
   $projectTree,
@@ -21,9 +18,7 @@ import {
   $workspaceCwdOwner,
   workspaceCwdBelongsToSelectedSession
 } from './session'
-import { $focusedStoredSessionId } from './session-focus'
-import { $focusedRuntimeId, $focusedWorkspaceCwd, $sessionStates, storedSessionCwd } from './session-states'
-import { sessionGitOwner } from './session-worktrees'
+import { $focusedRuntimeId, $sessionStates } from './session-states'
 import { $workspaceChangeTick } from './workspace-events'
 
 // Live working-tree status for every git surface on screen — the data backbone
@@ -39,13 +34,6 @@ import { $workspaceChangeTick } from './workspace-events'
 const REPO_STATUS_REFRESH_DEBOUNCE_MS = 100
 
 const normalizeCwd = (cwd?: null | string): null | string => cwd?.trim() || null
-
-// Keys are for comparison only: send the original path (including a drive
-// root's slash) to Git. POSIX paths keep their spelling and case.
-const gitPathKey = (path: string): string =>
-  isWindowsAbsolutePath(path) || path.startsWith('//') ? comparisonPath(cleanPath(path)) : path
-
-const repoStatusKey = (cwd?: null | string): string => gitPathKey(normalizeCwd(cwd) ?? '')
 
 const EMPTY_WORKTREES: HermesGitWorktree[] = []
 
@@ -64,7 +52,7 @@ export const $repoWorktreesByCwd = atom<Record<string, HermesGitWorktree[]>>({})
 // owns that worktree (#71254).
 export const $repoStatus: ReadableAtom<HermesRepoStatus | null> = computed(
   [$repoStatusByCwd, $currentCwd, $selectedStoredSessionId, $workspaceCwdOwner],
-  (byCwd, cwd) => (workspaceCwdBelongsToSelectedSession() ? (byCwd[repoStatusKey(cwd)] ?? null) : null)
+  (byCwd, cwd) => (workspaceCwdBelongsToSelectedSession() ? (byCwd[normalizeCwd(cwd) ?? ''] ?? null) : null)
 )
 
 export const $repoStatusLoading = atom(false)
@@ -74,7 +62,7 @@ export const $repoStatusLoading = atom(false)
 export const $repoWorktrees: ReadableAtom<HermesGitWorktree[]> = computed(
   [$repoWorktreesByCwd, $currentCwd, $selectedStoredSessionId, $workspaceCwdOwner],
   (byCwd, cwd) =>
-    workspaceCwdBelongsToSelectedSession() ? (byCwd[repoStatusKey(cwd)] ?? EMPTY_WORKTREES) : EMPTY_WORKTREES
+    workspaceCwdBelongsToSelectedSession() ? (byCwd[normalizeCwd(cwd) ?? ''] ?? EMPTY_WORKTREES) : EMPTY_WORKTREES
 )
 
 // Reference-stable per-cwd slices, so any number of rails can each subscribe
@@ -104,7 +92,7 @@ function cwdSlice<T>(cache: Map<string, ReadableAtom<T>>, key: string, make: () 
 
 /** Reactive status for one repo cwd (a tile's worktree). Stable per cwd. */
 export function repoStatusForCwd(cwd?: null | string): ReadableAtom<HermesRepoStatus | null> {
-  const key = repoStatusKey(cwd)
+  const key = normalizeCwd(cwd)
 
   if (!key) {
     return $noRepoStatus
@@ -121,20 +109,11 @@ export function repoStatusForCwd(cwd?: null | string): ReadableAtom<HermesRepoSt
  * backend-routed (`desktopGit()` returns the REST mirror), so a VPS path is
  * judged by the VPS's git — not by this machine's filesystem (#81724).
  */
-export async function isGitRepoPath(cwd: string, owner?: GitOwnerRoute): Promise<boolean> {
-  const key = repoStatusKey(cwd)
+export async function isGitRepoPath(cwd: string): Promise<boolean> {
+  const key = normalizeCwd(cwd)
 
   if (!key) {
     return false
-  }
-
-  // Foreign gateways don't share the window's path-only cache.
-  if (owner) {
-    return Boolean(
-      await desktopGitFor(owner)
-        ?.repoStatus(cwd)
-        .catch(() => null)
-    )
   }
 
   if (key in $repoStatusByCwd.get()) {
@@ -145,14 +124,14 @@ export async function isGitRepoPath(cwd: string, owner?: GitOwnerRoute): Promise
     return false
   }
 
-  await refreshRepoStatus(cwd)
+  await refreshRepoStatus(key)
 
   return ($repoStatusByCwd.get()[key] ?? null) !== null
 }
 
 /** Reactive worktree list for one repo cwd. Stable per cwd. */
 export function repoWorktreesForCwd(cwd?: null | string): ReadableAtom<HermesGitWorktree[]> {
-  const key = repoStatusKey(cwd)
+  const key = normalizeCwd(cwd)
 
   if (!key) {
     return $noWorktrees
@@ -180,7 +159,7 @@ export const $repoChangeByPath = computed([$repoStatusByCwd], byCwd => {
     for (const file of status.files) {
       const cleanPath = (file.path || '').replace(/^[/\\]+/, '')
       const kind: RepoChangeKind = file.conflicted ? 'conflicted' : file.untracked ? 'added' : 'modified'
-      map.set(gitPathKey(`${root}/${cleanPath}`), kind)
+      map.set(`${root}/${cleanPath}`, kind)
     }
   }
 
@@ -194,15 +173,14 @@ export const $repoChangeByPath = computed([$repoStatusByCwd], byCwd => {
  */
 export function repoChangeKindForPath(path: string): ReadableAtom<RepoChangeKind | undefined> {
   return computed($repoChangeByPath, changes => {
-    const key = gitPathKey(path)
-    const direct = changes.get(key)
+    const direct = changes.get(path)
 
     if (direct) {
       return direct
     }
 
     // Check if an ancestor directory is marked 'added' (untracked directory).
-    let parent = key.replace(/[/\\]+$/, '')
+    let parent = path.replace(/[/\\]+$/, '')
 
     while (true) {
       const lastSlash = Math.max(parent.lastIndexOf('/'), parent.lastIndexOf('\\'))
@@ -282,7 +260,6 @@ function setRepoWorktreesEntry(target: string, worktrees: HermesGitWorktree[]): 
 }
 
 interface RepoStatusRefreshRequest {
-  path: string
   probe: (cwd: string) => Promise<HermesRepoStatus | null>
   seq: number
   target: string
@@ -306,7 +283,7 @@ let scheduledAllTargets = false
 // it is on a stale branch.
 const isCurrentSeq = (target: string, seq: number): boolean => seqByCwd.get(target) === seq
 
-async function loadWorktrees(target: string, path: string, seq: number): Promise<void> {
+async function loadWorktrees(target: string, seq: number): Promise<void> {
   const list = desktopGit()?.worktreeList
 
   if (!list) {
@@ -316,7 +293,7 @@ async function loadWorktrees(target: string, path: string, seq: number): Promise
   }
 
   try {
-    const worktrees = await list(path)
+    const worktrees = await list(target)
 
     if (isCurrentSeq(target, seq)) {
       setRepoWorktreesEntry(target, worktrees)
@@ -333,9 +310,9 @@ async function loadWorktrees(target: string, path: string, seq: number): Promise
  * backend, or a missing probe clears that cwd's entry so its rail hides
  * rather than showing stale data.
  */
-async function runRepoStatusRefresh({ path, probe, seq, target }: RepoStatusRefreshRequest): Promise<void> {
+async function runRepoStatusRefresh({ probe, seq, target }: RepoStatusRefreshRequest): Promise<void> {
   try {
-    const status = await probe(path)
+    const status = await probe(target)
 
     // Drop the result if a newer refresh for this cwd started while we were
     // probing — the newer probe owns the entry.
@@ -347,7 +324,7 @@ async function runRepoStatusRefresh({ path, probe, seq, target }: RepoStatusRefr
 
     // Worktrees only matter inside a repo; clear them otherwise.
     if (status) {
-      void loadWorktrees(target, path, seq)
+      void loadWorktrees(target, seq)
     } else {
       setRepoWorktreesEntry(target, EMPTY_WORKTREES)
     }
@@ -375,7 +352,7 @@ async function drainRepoStatusRefreshes(): Promise<void> {
 }
 
 export function refreshRepoStatus(cwd?: null | string): Promise<void> {
-  const path = normalizeCwd(cwd ?? $currentCwd.get())
+  const target = normalizeCwd(cwd ?? $currentCwd.get())
   const probe = desktopGit()?.repoStatus
 
   if (!probe) {
@@ -391,17 +368,16 @@ export function refreshRepoStatus(cwd?: null | string): Promise<void> {
     return repoStatusRefreshInFlight || Promise.resolve()
   }
 
-  if (!path) {
+  if (!target) {
     // No cwd (a detached fresh chat). The primary computed already reads null
     // for a blank cwd, and other worktrees' entries stay valid.
     return repoStatusRefreshInFlight || Promise.resolve()
   }
 
-  const target = repoStatusKey(path)
   const seq = (seqByCwd.get(target) ?? 0) + 1
 
   seqByCwd.set(target, seq)
-  pendingByCwd.set(target, { path, probe, seq, target })
+  pendingByCwd.set(target, { probe, seq, target })
   $repoStatusLoading.set(true)
 
   if (!repoStatusRefreshInFlight) {
@@ -545,48 +521,30 @@ export function _resetCodingStatusForTests(): void {
 // both the project state and the git truth, and coding-status already depends
 // on projects. A dependency in the other direction is a cycle.
 
-function focusedWorktreeGitOwner(): GitOwnerRoute | undefined {
-  const sessionId = $focusedRuntimeId.get() ?? $focusedStoredSessionId.get()
-  if (sessionId) {
-    return sessionGitOwner(sessionId)
-  }
-
-  const route = resolveNewChatOwnerRoute()
-  return route?.connectionId && route.connectionId !== (getApiRequestConnection() ?? 'local')
-    ? { connectionId: route.connectionId, profile: route.targetProfile ?? route.profile }
-    : undefined
-}
-
-// The focused chat's live cwd, then its chosen workspace, then the root of the
-// project the user entered. All are things the user points at: never some other
-// project's repo. Each candidate is validated, because a folder is not proof of
-// a repo. '' means that no repo is in reach, which is a no-op and not an error.
-async function resolveWorktreeRepoPath(owner?: GitOwnerRoute): Promise<string> {
+// The repo that a new worktree is cut from: the cwd of the focused surface, or
+// the root of the project the user entered. Both are things the user points at.
+// There is no "use some other project's repo" step, because that branches
+// somewhere the user never selected.
+//
+// A project root is not always a repo, so existence alone is not proof. Each
+// candidate is validated against the probe cache. This function is the only
+// authority on the target, so the hotkey no longer tests `$repoStatus` first,
+// and ⌘⇧B now works from a detached session inside a project. '' means that no
+// repo is in reach. That is a no-op and not an error, because a worktree only
+// exists inside a repo.
+export async function resolveWorktreeRepoPath(): Promise<string> {
   const runtimeId = $focusedRuntimeId.get()
-  const storedId = $focusedStoredSessionId.get()
-  const workspace = $focusedWorkspaceCwd.get()
-  // The entered project is the window's: never a path on another gateway.
-  const scope = owner ? ALL_PROJECTS : $projectScope.get()
+  const scope = $projectScope.get()
 
   const candidates = [
     runtimeId ? ($sessionStates.get()[runtimeId]?.cwd ?? '') : '',
-    workspace,
-    // A tile has no primary workspace atom of its own. Its stored row can still
-    // name the workspace when the tile's runtime cwd failed the Git probe.
-    !owner && storedId && storedId !== $selectedStoredSessionId.get() ? storedSessionCwd(storedId, undefined) : '',
     scope === ALL_PROJECTS ? '' : projectRootCwd($projectTree.get().find(node => node.id === scope))
   ]
 
-  const seen = new Set<string>()
   for (const candidate of candidates) {
     const path = candidate.trim()
-    const key = repoStatusKey(path)
-    if ((!path.startsWith('/') && !isWindowsAbsolutePath(path)) || seen.has(key)) {
-      continue
-    }
-    seen.add(key)
 
-    if (await isGitRepoPath(path, owner)) {
+    if (path && (await isGitRepoPath(path))) {
       return path
     }
   }
@@ -594,12 +552,12 @@ async function resolveWorktreeRepoPath(owner?: GitOwnerRoute): Promise<string> {
   return ''
 }
 
-export async function openWorktreeDialog(options?: Partial<WorktreeDialogState>): Promise<void> {
-  const explicitPath = options?.repoPath?.trim()
-  const owner = explicitPath ? options?.owner : focusedWorktreeGitOwner()
-  const repoPath = explicitPath || (await resolveWorktreeRepoPath(owner))
+export async function openWorktreeDialog(
+  options?: Pick<WorktreeDialogState, 'base' | 'owner'> & { repoPath?: string }
+): Promise<void> {
+  const repoPath = options?.repoPath?.trim() || (await resolveWorktreeRepoPath())
 
   if (repoPath) {
-    $worktreeDialog.set({ base: options?.base, owner, repoPath, sessionOwner: options?.sessionOwner })
+    $worktreeDialog.set({ base: options?.base, owner: options?.owner, repoPath })
   }
 }

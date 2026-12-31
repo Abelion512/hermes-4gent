@@ -23,15 +23,6 @@ export interface PlannedSwitch {
 }
 
 /**
- * V8 flags every window gets unless the user sets the same flag. Left alone, V8 lets the
- * window's heap grow to several times what is in use before a full collection, and the
- * window keeps that memory afterwards. 50 starts one at about 1.5x what the last one kept.
- * It costs extra collection work while a reply streams. `--heap-growing-percent=0` in
- * `desktop.electron_flags` is V8's own behaviour.
- */
-const DEFAULT_JS_FLAGS: readonly string[] = ['--heap-growing-percent=50']
-
-/**
  * Read the two launch keys out of `config.yaml` text without a YAML parser
  * (the main bundle ships none). Deliberately narrow: a top-level `desktop:`
  * mapping with two-space-indented `electron_flags` (flow list, block list with
@@ -53,62 +44,27 @@ export function readDesktopLaunchConfig(yamlText: string): DesktopLaunchConfig {
 
   const unquote = (raw: string) => raw.trim().replace(/^(['"])(.*)\1$/, '$2')
 
-  // YAML comments run from a `#` at the start or after whitespace, outside quotes,
-  // to the end of the line. The comment Hermes' own writer keeps beside the
-  // documented opt-out must not make the reader drop it. Only a quote that
-  // starts the value or a flow-list element opens a quoted scalar, so the
-  // apostrophe in `C:\Users\O'Brien` is literal; inside one, `\"` (double)
-  // and `''` (single) are escapes, not the closing quote.
-  const stripComment = (raw: string) => {
-    const flow = raw.trimStart().startsWith('[')
-    const opensQuote = (before: string) => (flow ? /^\s*\[(.*,)?\s*$/.test(before) : !before.trim())
-    let quote = ''
-
-    for (let k = 0; k < raw.length; k += 1) {
-      const ch = raw[k]
-
-      if (quote) {
-        const escaped = quote === '"' ? ch === '\\' : ch === "'" && raw[k + 1] === "'"
-
-        if (escaped) {
-          k += 1
-        } else if (ch === quote) {
-          quote = ''
-        }
-      } else if ((ch === '"' || ch === "'") && opensQuote(raw.slice(0, k))) {
-        quote = ch
-      } else if (ch === '#' && (k === 0 || /\s/.test(raw[k - 1]))) {
-        return raw.slice(0, k).trimEnd()
-      }
-    }
-
-    return raw
-  }
-
-  const takeWhile = (items: string[], keep: (item: string) => boolean) => {
-    const end = items.findIndex(item => !keep(item))
-
-    return end < 0 ? items : items.slice(0, end)
-  }
+  const blockLines: string[] = []
 
   const splitFlow = (raw: string) => raw.slice(1, -1).split(',').map(unquote).filter(Boolean)
 
-  // The block's lines up to the next top-level key, without the blank and
-  // comment-only lines YAML ignores wherever they sit.
-  const blockLines = takeWhile(
-    lines.slice(start + 1).filter(line => !/^\s*(#.*)?$/.test(line)),
-    line => !/^\S/.test(line)
-  )
+  for (let i = start + 1; i < lines.length; i += 1) {
+    const line = lines[i]
 
-  for (let i = 0; i < blockLines.length; i += 1) {
-    const keyed = /^ {2}([a-z_]+):\s*(.*?)\s*$/.exec(blockLines[i])
+    if (/^\S/.test(line)) {
+      break // next top-level key
+    }
+
+    blockLines.push(line)
+
+    const keyed = /^ {2}([a-z_]+):\s*(.*?)\s*$/.exec(line)
 
     if (!keyed) {
       continue
     }
 
     const [, key, rawValue] = keyed
-    const value = stripComment(rawValue)
+    const value = rawValue.replace(/\s+#.*$/, '')
 
     if (key === 'ssh_path') {
       // YAML double quotes escape backslashes ("C:\\Git\\usr\\bin\\ssh.exe");
@@ -136,9 +92,19 @@ export function readDesktopLaunchConfig(yamlText: string): DesktopLaunchConfig {
       } else if (value) {
         out.electronFlags = unquote(value).split(/\s+/).filter(Boolean)
       } else {
-        out.electronFlags = takeWhile(blockLines.slice(i + 1), line => /^ {4}- /.test(line))
-          .map(line => unquote(stripComment(line.slice('    - '.length))))
-          .filter(Boolean)
+        const items: string[] = []
+
+        for (let j = i + 1; j < lines.length; j += 1) {
+          const item = /^ {4}- (.*)$/.exec(lines[j])
+
+          if (!item) {
+            break
+          }
+
+          items.push(unquote(item[1]))
+        }
+
+        out.electronFlags = items.filter(Boolean)
       }
     }
   }
@@ -155,7 +121,7 @@ export function readDesktopLaunchConfig(yamlText: string): DesktopLaunchConfig {
       console.warn(
         '[hermes] config.yaml: desktop.electron_flags / desktop.renderer_max_old_space_mb were ignored — ' +
           'the launch reader supports only two-space-indented keys under a top-level `desktop:` with ' +
-          'four-space `- ` list items (see the Desktop docs). Launching without them.'
+          'four-space `- ` list items (see the Desktop docs). Launching with Chromium defaults.'
       )
     }
   }
@@ -171,14 +137,9 @@ export function readDesktopLaunchConfig(yamlText: string): DesktopLaunchConfig {
  * single `js-flags` switch — appendSwitch replaces, so applying them one by
  * one would silently drop all but the last. Other `--name[=value]` entries
  * pass through as their own switches. Flags already present on `argv` are not
- * re-applied (the `hermes desktop` launcher put them there). `defaultJsFlags` are
- * added last, each only when none of those sources sets that flag.
+ * re-applied (the `hermes desktop` launcher put them there).
  */
-export function planLaunchSwitches(
-  cfg: DesktopLaunchConfig,
-  argv: readonly string[] = [],
-  defaultJsFlags: readonly string[] = []
-): PlannedSwitch[] {
+export function planLaunchSwitches(cfg: DesktopLaunchConfig, argv: readonly string[] = []): PlannedSwitch[] {
   const jsFlagParts: string[] = []
   const others: PlannedSwitch[] = []
   const argvSwitches = new Set<string>()
@@ -239,11 +200,6 @@ export function planLaunchSwitches(
     jsFlagParts.push(`--max-old-space-size=${Math.floor(cfg.rendererMaxOldSpaceMb)}`)
   }
 
-  // V8 reads one or two leading dashes, and `_` and `-` in a flag name, alike.
-  const flagName = (flag: string) => flag.split('=')[0].replace(/^--?/, '').replaceAll('_', '-')
-  const chosen = new Set(jsFlagParts.map(flagName))
-  jsFlagParts.push(...defaultJsFlags.filter(flag => !chosen.has(flagName(flag))))
-
   const planned = [...others]
 
   if (jsFlagParts.length > 0) {
@@ -259,7 +215,7 @@ export function applyLaunchSwitches(
   cfg: DesktopLaunchConfig,
   argv: readonly string[]
 ): void {
-  for (const planned of planLaunchSwitches(cfg, argv, DEFAULT_JS_FLAGS)) {
+  for (const planned of planLaunchSwitches(cfg, argv)) {
     if (planned.value === undefined) {
       commandLine.appendSwitch(planned.name)
     } else {
@@ -267,7 +223,7 @@ export function applyLaunchSwitches(
     }
 
     console.log(
-      `[hermes] desktop launch switch: --${planned.name}${planned.value === undefined ? '' : `=${planned.value}`}`
+      `[hermes] desktop launch switch from config.yaml: --${planned.name}${planned.value === undefined ? '' : `=${planned.value}`}`
     )
   }
 }

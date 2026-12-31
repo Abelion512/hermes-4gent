@@ -1,7 +1,7 @@
 import { type RefObject, useCallback, useMemo, useRef, useState } from 'react'
 import { type GetTargetScrollTop, useStickToBottom } from 'use-stick-to-bottom'
 
-import { readThreadScrollResizeMetrics, threadScrollEndTolerance, threadScrollTranscriptHeight } from '@/store/thread-scroll'
+import { threadScrollEndTolerance } from '@/store/thread-scroll'
 
 import { threadScrollDistanceFromElement } from './use-thread-bottom-follow'
 
@@ -14,8 +14,6 @@ export function useReaderHold(
   resolve: GetTargetScrollTop,
   hasTranscriptTextSelection: (el: HTMLElement | null) => boolean
 ) {
-  /** The composer's space under the last message. It is not transcript, so it never counts as something new. */
-  const clearanceRef = useRef<HTMLDivElement>(null)
   const [reading, setReading] = useState(false)
   const history = useRef(historical)
   history.current = historical
@@ -26,7 +24,7 @@ export function useReaderHold(
       // Restored offsets, selections and timeline jumps stay put.
       set(value, readerScroll = false) {
         this.readerScroll = readerScroll
-        this.fold = undefined
+        this.fold = false
         if (this.active !== value) {
           this.active = value
           setReading(value)
@@ -68,29 +66,22 @@ export function useReaderHold(
     [hasTranscriptTextSelection, hold, scrollRef, scrollToBottom]
   )
 
-  const onFoldToggle = useFoldHold(hold, scrollRef, clearanceRef)
+  const onFoldToggle = useFoldHold(hold, scrollRef)
 
-  return { clearanceRef, hold, onFoldToggle, reading, stick, isAtBottom, scrollToBottomUnlessSelecting }
+  return { hold, onFoldToggle, reading, stick, isAtBottom, scrollToBottomUnlessSelecting }
 }
 
 /**
  * A reader who opens a "Worked for" line at the end of the chat reads down from it. Following the grown
  * bottom would scroll the line they pressed out of view, so the view holds, and lets go again when the
- * line leaves it at the end (it was closed, or its rows fit), or when `foldHoldIsOver`.
+ * line leaves it at the end (it was closed, or its rows fit).
  */
-function useFoldHold(
-  hold: ReaderHold,
-  scrollRef: RefObject<HTMLElement | null>,
-  clearanceRef: RefObject<HTMLElement | null>
-): (opening: boolean) => void {
+function useFoldHold(hold: ReaderHold, scrollRef: RefObject<HTMLElement | null>): (opening: boolean) => void {
   return useCallback(
-    (opening: boolean) => {
-      const scroller = scrollRef.current
-
-      if (opening && !hold.active && scroller) {
-        const height = threadScrollTranscriptHeight(readThreadScrollResizeMetrics(scroller, clearanceRef.current))
+    opening => {
+      if (opening && !hold.active) {
         hold.set(true, true)
-        hold.fold = { height, width: scroller.clientWidth }
+        hold.fold = true
       }
 
       requestAnimationFrame(() => {
@@ -101,30 +92,14 @@ function useFoldHold(
         }
       })
     },
-    [clearanceRef, hold, scrollRef]
-  )
-}
-
-/**
- * Whether no "Worked for" line is open any more and the transcript is no taller than before the hold. A page
- * re-read while a line is open can leave the view short of the end after that, though the reader never moved.
- * Anything new below makes it taller, and the view stays where the reader is. At another width the text wraps
- * again and the heights no longer compare, so the view stays then too, as it does beside a line still open.
- */
-export function foldHoldIsOver({ fold }: ReaderHold, scroller: HTMLElement, transcriptHeight: number): boolean {
-  return (
-    fold !== undefined &&
-    scroller.clientWidth === fold.width &&
-    transcriptHeight <= fold.height + threadScrollEndTolerance() &&
-    !scroller.querySelector('[data-slot="aui_turn-work-summary"] [aria-expanded="true"]')
+    [hold, scrollRef]
   )
 }
 
 export interface ReaderHold {
   active: boolean
-  /** Held by opening a "Worked for" line, not scrolled since: the reader's next send follows again.
-   *  `height` and `width` are the transcript's from before it. */
-  fold?: { height: number; width: number }
+  /** Held by opening a "Worked for" line, not scrolled since: the reader's next send follows again. */
+  fold?: boolean
   readerScroll?: boolean
   set(value: boolean, readerScroll?: boolean): void
 }

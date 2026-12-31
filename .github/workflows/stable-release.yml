@@ -107,7 +107,7 @@ jobs:
       win32-bundle-receipt-url: ${{ steps.admit.outputs.win32-bundle-receipt-url }}
       win32-bundle-receipt-sha256: ${{ steps.admit.outputs.win32-bundle-receipt-sha256 }}
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -232,7 +232,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -545,7 +545,7 @@ jobs:
       macos: ${{ steps.plan.outputs.macos }}
       baseline: ${{ steps.plan.outputs.baseline }}
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -583,7 +583,7 @@ jobs:
       macos: ${{ steps.plan.outputs.macos }}
       baseline: ${{ steps.plan.outputs.baseline }}
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -633,7 +633,7 @@ jobs:
       CLOUDFLARE_R2_BUCKET: ${{ vars.CLOUDFLARE_R2_BUCKET }}
       CLOUDFLARE_R2_PUBLIC_URL: ${{ vars.CLOUDFLARE_R2_PUBLIC_URL }}
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -659,7 +659,7 @@ jobs:
       windows: ${{ steps.plan.outputs.windows }}
       baseline: ${{ steps.plan.outputs.baseline }}
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -775,7 +775,7 @@ jobs:
     if: fromJSON(needs.admit.outputs.jobs)['bootstrap-version']
     runs-on: blacksmith-2vcpu-ubuntu-2404
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ needs.admit.outputs.commit }}
       - name: Stamp and verify the Cargo and Tauri release identity
@@ -821,7 +821,7 @@ jobs:
       contents: read
       actions: read
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
       - uses: ./.github/actions/setup-pm
@@ -844,7 +844,7 @@ jobs:
       - name: Upload the failure report
         if: ${{ !cancelled() }}
         continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: release-failure-report
           # A rerun's report replaces the earlier attempt's.
@@ -910,7 +910,7 @@ jobs:
     timeout-minutes: 15
     steps:
       # stable.complete reads the annotated claim tag, like complete's own checkout.
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -980,7 +980,7 @@ jobs:
       CLOUDFLARE_R2_BUCKET: ${{ vars.CLOUDFLARE_R2_BUCKET }}
       CLOUDFLARE_R2_PUBLIC_URL: ${{ vars.CLOUDFLARE_R2_PUBLIC_URL }}
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
           # Custody reads the canary tag object and its ancestry on the default branch.
@@ -1048,7 +1048,7 @@ jobs:
       CLOUDFLARE_R2_BUCKET: ${{ vars.CLOUDFLARE_R2_BUCKET }}
       CLOUDFLARE_R2_PUBLIC_URL: ${{ vars.CLOUDFLARE_R2_PUBLIC_URL }}
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -1091,7 +1091,7 @@ jobs:
       CLOUDFLARE_R2_BUCKET: ${{ vars.CLOUDFLARE_R2_BUCKET }}
       CLOUDFLARE_R2_PUBLIC_URL: ${{ vars.CLOUDFLARE_R2_PUBLIC_URL }}
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -1142,7 +1142,7 @@ jobs:
       CLOUDFLARE_R2_BUCKET: ${{ vars.CLOUDFLARE_R2_BUCKET }}
       CLOUDFLARE_R2_PUBLIC_URL: ${{ vars.CLOUDFLARE_R2_PUBLIC_URL }}
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -1182,7 +1182,7 @@ jobs:
       CLOUDFLARE_R2_BUCKET: ${{ vars.CLOUDFLARE_R2_BUCKET }}
       CLOUDFLARE_R2_PUBLIC_URL: ${{ vars.CLOUDFLARE_R2_PUBLIC_URL }}
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
       - uses: ./.github/actions/setup-pm
@@ -1201,7 +1201,7 @@ jobs:
     needs: [admit, acceptance, publish-docker, publish-bundles, publish-canary, publish-commit]
     runs-on: blacksmith-4vcpu-ubuntu-2404
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
       - uses: ./.github/actions/setup-pm
@@ -1235,7 +1235,7 @@ jobs:
       contents: write
       actions: read
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
@@ -1254,14 +1254,14 @@ jobs:
         if: >-
           ${{ !cancelled() && needs.admit.outputs.policy == 'canary'
           && needs.publish-docker.result == 'success' && needs.publish-canary.result == 'success' }}
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
         with:
           driver: docker  # no builder: imagetools then reads no registry config
       - name: Log in to Docker Hub for the canary aliases
         if: >-
           ${{ !cancelled() && needs.admit.outputs.policy == 'canary'
           && needs.publish-docker.result == 'success' && needs.publish-canary.result == 'success' }}
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -1332,12 +1332,12 @@ jobs:
       # stable/latest Docker aliases and the Store submission. A canary published in publish-canary.
       - name: Set up Docker Buildx for ordered alias promotion
         if: needs.admit.outputs.policy == 'stable'
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
         with:
           driver: docker  # no builder: imagetools then reads no registry config
       - name: Log in to Docker Hub for ordered alias promotion
         if: needs.admit.outputs.policy == 'stable'
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
@@ -1421,7 +1421,7 @@ jobs:
       CLOUDFLARE_R2_BUCKET: ${{ vars.CLOUDFLARE_R2_BUCKET }}
       CLOUDFLARE_R2_PUBLIC_URL: ${{ vars.CLOUDFLARE_R2_PUBLIC_URL }}
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -1462,7 +1462,7 @@ jobs:
       actions: read
       issues: write
     steps:
-      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+      - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
         with:
           ref: ${{ github.sha }}
           sparse-checkout: |
@@ -1476,48 +1476,3 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           COMPLETE_RESULT: ${{ needs.complete.result }}
         run: node tests/install/e2e-assets/red-tracker.mjs --run-id "$RUN_ID" --conclusion "$COMPLETE_RESULT"
-
-  notify-canary-discord:
-    name: Post the canary status to Discord
-    # One line in #hermes-agent per finished canary, green or red. Here rather than in
-    # canary-release.yml, which only dispatches this run and ends long before the build does.
-    # Reads the tag, not admit's policy: a canary refused at admission has no policy output and
-    # is still a failed build. A cancelled run posts nothing.
-    # At most one message per canary, the first verdict: a re-run of this run is a later attempt,
-    # and a retry or a nightly that resumes the claim is a later run with the same title.
-    needs: [admit, complete]
-    if: always() && !cancelled() && startsWith(inputs.tag, 'canary.') && github.run_attempt == 1
-    continue-on-error: true
-    runs-on: blacksmith-2vcpu-ubuntu-2404
-    timeout-minutes: 5
-    # Holds DISCORD_WEBHOOK_URL; the webhook itself decides the channel.
-    environment: trusted-automation
-    permissions:
-      actions: read # this canary's earlier runs
-    steps:
-      - name: Post the status line
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ github.run_id }}
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-          CANARY_TAG: ${{ inputs.tag }}
-          COMPLETE_RESULT: ${{ needs.complete.result }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          if [ "$COMPLETE_RESULT" = success ]; then status='✅ Canary checks succeeded'; else status='❌ Canary checks failed'; fi
-          line="$status: [$CANARY_TAG]($RUN_URL)"
-          echo "$line" >> "$GITHUB_STEP_SUMMARY"
-          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
-            echo "::warning::DISCORD_WEBHOOK_URL is not set in the trusted-automation environment; nothing was posted."
-            exit 0
-          fi
-          earlier="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/stable-release.yml/runs?branch=main&event=workflow_dispatch&per_page=100" \
-            --jq '[.workflow_runs[] | select(.display_title == "Canary release " + env.CANARY_TAG and .id < (env.RUN_ID | tonumber) and .conclusion != "cancelled")] | length')"
-          if [ "$earlier" != 0 ]; then
-            echo "::notice::An earlier run already reported $CANARY_TAG; nothing was posted."
-            exit 0
-          fi
-          # No --retry: after a timeout Discord may already have the message, and a retry would post it twice.
-          # flags 4 = SUPPRESS_EMBEDS: no link preview card under the line.
-          jq -n --arg content "$line" '{content: $content, flags: 4, allowed_mentions: {parse: []}}' |
-            curl -sS --fail --max-time 30 -o /dev/null -H 'Content-Type: application/json' --data-binary @- "$DISCORD_WEBHOOK_URL"

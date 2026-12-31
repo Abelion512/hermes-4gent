@@ -8,7 +8,6 @@
 import { type RefObject, useEffect } from 'react'
 
 import { isElementInHiddenPane } from '@/components/pane-shell/pane-visibility'
-import { noteAgentTouch } from '@/lib/preview-touch'
 
 import { type PreviewInputEvent, registerPreviewInput, toWebviewInputSpace } from './preview-input'
 import { type PreviewScriptRunner, registerPreviewScriptRunner } from './preview-script-runner'
@@ -38,21 +37,6 @@ function guestContentsId(guest: PreviewDriveGuest, getId: () => number, stop: Ab
 
       guest.addEventListener('dom-ready', onReady, { once: true, signal: stop })
     })
-  }
-}
-
-const active = new Map<PreviewDriveGuest, number>()
-
-/** True while an agent action, page read or plugin script runs in `guest`. */
-export const previewGuestActive = (guest: PreviewDriveGuest) => active.has(guest)
-
-function countActivity(guest: PreviewDriveGuest, change: 1 | -1) {
-  const count = (active.get(guest) ?? 0) + change
-
-  if (count > 0) {
-    active.set(guest, count)
-  } else {
-    active.delete(guest)
   }
 }
 
@@ -108,7 +92,6 @@ export async function withPreviewGuestActivity<T>(
 
   signal?.addEventListener('abort', abort, { once: true })
   releaseSignal?.addEventListener('abort', abort, { once: true })
-  countActivity(guest, 1)
 
   try {
     token = await Promise.race([acquisition, cancelled.promise])
@@ -118,7 +101,6 @@ export async function withPreviewGuestActivity<T>(
 
     return await Promise.race([operation(token), cancelled.promise])
   } finally {
-    countActivity(guest, -1)
     signal?.removeEventListener('abort', abort)
     releaseSignal?.removeEventListener('abort', abort)
 
@@ -147,17 +129,13 @@ export function runPreviewGuestScript(guest: PreviewDriveGuest, code: string, si
 /** First-party reads/crops are bounded; approved plugin scripts keep their own lifetime. */
 export async function withPreviewDeadline<T>(
   operation: (signal: AbortSignal) => Promise<T>,
-  lifetime?: AbortSignal,
-  // Match the page-read bridge's response deadline, without leaving an idle timer.
-  limitMs = 8_000
+  lifetime?: AbortSignal
 ): Promise<T> {
   lifetime?.throwIfAborted()
   const deadline = new AbortController()
   const signal = lifetime ? AbortSignal.any([lifetime, deadline.signal]) : deadline.signal
-  const timer = setTimeout(
-    () => deadline.abort(new DOMException('Preview operation timed out', 'TimeoutError')),
-    limitMs
-  )
+  // Match the page-read bridge's response deadline, without leaving an idle timer.
+  const timer = setTimeout(() => deadline.abort(new DOMException('Preview operation timed out', 'TimeoutError')), 8_000)
 
   try {
     return await operation(signal)
@@ -228,13 +206,9 @@ export function usePreviewDriveChannels(
 
         // Trusted input still reaches the guest while hidden. Focusing the
         // webview element would steal the host's composer focus even when inert.
-        if (!webview || isElementInHiddenPane(webview) || document.activeElement === webview) {
-          return false
+        if (webview && !isElementInHiddenPane(webview)) {
+          webview.focus?.()
         }
-
-        webview.focus?.()
-
-        return true
       },
       send: event => {
         const webview = webviewRef.current
@@ -246,7 +220,6 @@ export function usePreviewDriveChannels(
           throw new Error('preview webview cannot take input events')
         }
 
-        noteAgentTouch(tabId)
         // The guest keeps its own (per-host) zoom, which the act engine's CSS
         // measurements do not include — ask the webview, not the window.
         webview.sendInputEvent(toWebviewInputSpace(event, webview.getZoomFactor?.()))

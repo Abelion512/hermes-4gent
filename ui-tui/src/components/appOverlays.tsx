@@ -93,7 +93,6 @@ export function PromptZone({
       <PromptCell cols={cols} id="approval">
         <ApprovalPrompt
           cols={cols}
-          key={overlay.approval.requestId}
           onChoice={onApprovalChoice}
           onTell={onApprovalTell}
           onType={onApprovalType}
@@ -378,13 +377,7 @@ export function FloatingOverlays({
       id: 'skills-hub',
       render: width => (
         <FloatBox color={theme.color.border}>
-          <SkillsHub
-            gw={gw}
-            maxWidth={width}
-            onClose={() => patchOverlayState({ skillsHub: false })}
-            onReport={lines => patchOverlayState({ pager: { lines, offset: 0 }, skillsHub: false })}
-            t={theme}
-          />
+          <SkillsHub gw={gw} maxWidth={width} onClose={() => patchOverlayState({ skillsHub: false })} t={theme} />
         </FloatBox>
       )
     })

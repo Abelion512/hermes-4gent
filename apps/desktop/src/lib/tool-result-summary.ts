@@ -1,8 +1,6 @@
 // Heuristic JSON → human summary for tool results. Default view; technical
 // mode still gets the raw JSON section.
 
-import { clipUnits } from '@hermes/shared/text-clip'
-
 import { capitalize, normalize } from '@/lib/text'
 
 const WRAPPER_KEYS = ['data', 'result', 'output', 'response', 'payload'] as const
@@ -67,7 +65,7 @@ const pluralize = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'
 function clipInline(value: string, max = 180): string {
   const c = value.replace(/\s+/g, ' ').trim()
 
-  return c.length > max ? `${clipUnits(c, max - 1)}…` : c
+  return c.length > max ? `${c.slice(0, max - 1)}…` : c
 }
 
 function clipBlock(value: string, maxChars = 1800, maxLines = 18): string {
@@ -82,7 +80,7 @@ function clipBlock(value: string, maxChars = 1800, maxLines = 18): string {
   const clipped = lines.length > maxLines || text.length > maxChars
 
   if (text.length > maxChars) {
-    text = clipUnits(text, maxChars - 1).trimEnd()
+    text = text.slice(0, maxChars - 1).trimEnd()
   }
 
   return clipped && !text.endsWith('…') ? `${text}…` : text

@@ -272,17 +272,14 @@ class TelegramHeldInboundMixin:
                 try:
                     await self.handle_message(event)
                 except asyncio.CancelledError:
-                    accepted = getattr(event, "_gateway_accepted", None) is True
-                    self._rehold_from(events, idx + 1 if accepted else idx, "redispatch-cancelled")
+                    self._rehold_from(events, idx, "redispatch-cancelled")
                     raise
                 except Exception:
                     # Retryable failure: re-hold but do NOT reschedule now (a poison event would
-                    # tight-loop); the next mark_connected/live hold drains. An event the gateway
-                    # already accepted is not re-held: replaying it would deliver it twice.
+                    # tight-loop); the next mark_connected/live hold drains.
                     logger.exception(
                         "[Telegram] Failed to redispatch held inbound (%d chars); re-holding", len(getattr(event, "text", None) or ""))
-                    accepted = getattr(event, "_gateway_accepted", None) is True
-                    self._rehold_from(events, idx + 1 if accepted else idx, "redispatch-failed")
+                    self._rehold_from(events, idx, "redispatch-failed")
                     allow_followup_schedule = False
                     return
         finally:

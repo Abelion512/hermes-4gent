@@ -46,7 +46,6 @@ __all__ = [
     "OBLIGATION_FLOOD_MARKER",
     "OBLIGATION_MAX_ATTEMPTS",
     "OBLIGATION_MAX_ROWS",
-    "OBLIGATION_PEER_WAIT_ERROR",
     "OBLIGATION_RECONNECTED_MARKER",
     "OBLIGATION_RETENTION_SECONDS",
     "OBLIGATION_STALE_AFTER_SECONDS",
@@ -133,9 +132,6 @@ OBLIGATION_RECONNECTED_MARKER = ("♻️ Recovered reply — the messaging platf
 OBLIGATION_FLOOD_MARKER = ("♻️ Recovered reply — the messaging platform's rate limit refused the original, so part of "
                            "it may already have arrived above:\n\n")
 
-#: In the error of a send of which the platform took nothing and will take nothing until the peer writes again.
-OBLIGATION_PEER_WAIT_ERROR = "peer_must_write_first"
-
 _FLOOD_ERROR_PREFIX = "flood_control:"
 _FLOOD_RETRY_DEFAULT_SECONDS = 60.0
 _RAW_FLOOD_RE = re.compile(r"flood control exceeded.*?retry in\s+(\d+(?:\.\d+)?)", re.IGNORECASE)
@@ -165,11 +161,6 @@ def is_flood_error(error: Any) -> bool:
     """A flood refusal: the adapters' ``flood_control:<seconds>`` result, or the platform's own flood wording."""
     text = str(error or "").strip().lower()
     return text.startswith(_FLOOD_ERROR_PREFIX) or _raw_flood_wait(text) is not None
-
-
-def is_peer_wait(error: Any) -> bool:
-    """A refusal that only the peer's next message lifts (:data:`OBLIGATION_PEER_WAIT_ERROR`)."""
-    return OBLIGATION_PEER_WAIT_ERROR in str(error or "")
 
 
 def _flood_wait_seconds(error: Any) -> float:
@@ -460,7 +451,6 @@ class ClaimedObligation:
     adopted: bool = False
     not_before: Optional[float] = None
     routing_metadata: Optional[str] = None
-    held_since: Optional[float] = None  # creation time of an adopted row that waits for its peer to write
 
 
 @dataclass(frozen=True, slots=True)
@@ -483,9 +473,6 @@ class RetryCandidate:
     updated_at: float
     last_error: Optional[str]
     attempts: int
-    session_key: str
-    chat_id: str
-    created_at: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -497,7 +484,6 @@ class RetryDue:
     last_error: Optional[str]
     attempts: int
     not_before: float
-    drop: bool = False  # abandon it instead, under the same check
 
 
 @runtime_checkable
@@ -664,7 +650,7 @@ class CoordinationRepository(SubagentLedger, Protocol):
         ...
 
     def sweep_recoverable_obligations(self, *, now: Optional[float] = None, deliverable_platforms: Optional[frozenset[str]] = None, deliverable_targets: Optional[frozenset[tuple[str, str]]] = None, owner: OwnerStamp, dead_owners: frozenset[RecordedOwner]) -> tuple[ClaimedObligation, ...]:
-        """One write: the sweep loop, with ``dead_owners`` as the owner probe (a stamp not in the set counts as live); exhausted rows abandoned, a flood row inside its wait and any row waiting for its peer adopted, else a claim guarded on the previous owner."""
+        """One write: the sweep loop, with ``dead_owners`` as the owner probe (a stamp not in the set counts as live); exhausted rows abandoned, a flood row inside its wait adopted, else a claim guarded on the previous owner."""
         ...
 
     def sweep_failed_obligations_for_runtime(self, platform: str, *, now: Optional[float] = None, profile: Optional[str] = None, owner: OwnerStamp, due: Sequence[RetryDue]) -> tuple[ClaimedObligation, ...]:
@@ -749,6 +735,6 @@ class CoordinationRepository(SubagentLedger, Protocol):
         """One read: the ``failed`` rows on ``platform`` stamped exactly to ``owner`` with the expected profile (``'default'`` for None); ``owner.started_at`` None returns () without a read."""
         ...
 
-    def list_pending_obligation_sessions(self, *, turn_starts: Optional[Mapping[str, float]] = None) -> frozenset[str]:
-        """One non-creating read: distinct ``session_key`` values with obligations in ``pending``, ``attempting`` or ``failed``, or an empty set when the obligations table does not exist yet. A row waiting for its peer and older than its session's ``turn_starts`` time is left out: it does not answer that turn."""
+    def list_pending_obligation_sessions(self) -> frozenset[str]:
+        """One non-creating read: distinct ``session_key`` values with obligations in ``pending``, ``attempting`` or ``failed``, or an empty set when the obligations table does not exist yet."""
         ...

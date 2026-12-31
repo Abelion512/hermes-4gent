@@ -18,7 +18,6 @@ pwd = pytest.importorskip("pwd")
 grp = pytest.importorskip("grp")
 
 import hermes_cli.gateway as gateway_cli
-from tests.module_clock import install_tick_clock
 from hermes_cli.gateway_launchd import launchd_program_arguments
 from gateway import status
 from gateway.restart import (
@@ -1096,7 +1095,8 @@ class TestGatewaySystemServiceRouting:
         assert gateway_cli._systemd_restart_wait_timeout() == 155.0
 
     def test_wait_records_a_short_lived_failed_replacement(self, monkeypatch):
-        install_tick_clock(monkeypatch, gateway_cli, (0.0, 0.0, 2.0))
+        ticks = iter((0.0, 0.0, 2.0))
+        monkeypatch.setattr(gateway_cli.time, "monotonic", lambda: next(ticks))
         monkeypatch.setattr(gateway_cli.time, "sleep", lambda _seconds: None)
         monkeypatch.setattr(
             gateway_cli,

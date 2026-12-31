@@ -35,7 +35,6 @@ export function useTimelineReveal(options: TimelineRevealOptions) {
 
     const onReveal = (event: Event) => {
       const request = (event as CustomEvent<TimelineRevealRequest>).detail
-      request.accept?.()
       current?.abort()
       const controller = new AbortController()
       current = controller

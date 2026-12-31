@@ -58,39 +58,17 @@ export function onSessionRebound(listener: (ids: readonly string[], info: Sessio
   }
 }
 
-/** A structured refusal's `data.reason` when it is a string. Read off any object,
- *  not only a `JsonRpcGatewayError`: a frame bridged over IPC arrives as a plain
- *  object with the same fields. */
-export function sessionRefusalReason(error: unknown): string | undefined {
-  if (!error || typeof error !== 'object' || !('data' in error)) {
-    return undefined
-  }
-
-  const data = error.data
-
-  if (!data || typeof data !== 'object' || !('reason' in data)) {
-    return undefined
-  }
-
-  return typeof data.reason === 'string' ? data.reason : undefined
-}
-
-/** Refusal reasons terminal for a session binding. `not_found` is the runtime no
- *  longer holding the id; `receipt_missing` is an absent local receipt (a purged
- *  session), which no retry can restore — unlike the transient
- *  `storage_unavailable` the wire asks clients to retry (#176757). Kept apart
- *  from the foreground `not_found`-only verdict below so a background poll stops
- *  without widening what every by-id action treats as gone. */
-const GONE_REFUSAL_REASONS: Record<string, true> = { not_found: true, receipt_missing: true }
-
 /** The verdict a structured refusal's `data.reason` gives, or undefined when the
  *  error carries no string reason. The reason is authoritative over code and
  *  message: 4001 is shared by every authority refusal, and only `not_found`
- *  means the session is gone (`permission_denied`, `session_busy`, ... do not). */
+ *  means the session is gone (`permission_denied`, `session_busy`, ... do not).
+ *  Read off any object, not only a `JsonRpcGatewayError`: a frame bridged over
+ *  IPC arrives as a plain object with the same fields. */
 function notFoundRefusalVerdict(error: unknown): boolean | undefined {
-  const reason = sessionRefusalReason(error)
+  const data = error && typeof error === 'object' ? (error as { data?: unknown }).data : undefined
+  const reason = data && typeof data === 'object' ? (data as { reason?: unknown }).reason : undefined
 
-  return reason === undefined ? undefined : reason === 'not_found'
+  return typeof reason === 'string' ? reason === 'not_found' : undefined
 }
 
 /** Whether a foreground request (prompt recovery, by-id REST probes) failed
@@ -101,9 +79,7 @@ function notFoundRefusalVerdict(error: unknown): boolean | undefined {
  *  request's failure, not latch a runtime off) and stricter on code: a bare
  *  4001 without a reason is any validation refusal, not proof of absence. */
 export function isSessionNotFoundError(error: unknown): boolean {
-  return (
-    notFoundRefusalVerdict(error) ?? /session not found/i.test(error instanceof Error ? error.message : String(error))
-  )
+  return notFoundRefusalVerdict(error) ?? /session not found/i.test(error instanceof Error ? error.message : String(error))
 }
 
 /** A gone session is unrecoverable for THIS runtime id; a timeout or transport
@@ -111,18 +87,16 @@ export function isSessionNotFoundError(error: unknown): boolean {
  *  failure would silently freeze a healthy session.
  *
  *  Canonical authority errors share code 4001; their reason is authoritative.
- *  `not_found` and `receipt_missing` mean the binding is gone (the latter: the
- *  local receipt is absent, a purged session, so polling again can only repeat
- *  the refusal). Legacy errors without a reason retain the gateway's 4001
- *  contract. Codeless errors
+ *  Only reason `not_found` means the binding is gone. Legacy errors without a
+ *  reason retain the gateway's 4001 contract. Codeless errors
  *  (the frame's structure was lost across the IPC bridge or a wrapped rethrow)
  *  are accepted only with a bare "session not found" body — a tool or report
  *  string that merely mentions the phrase must not latch a live runtime. */
 export function isSessionGoneForBackgroundPolling(error: unknown): boolean {
-  const reason = sessionRefusalReason(error)
+  const refusal = notFoundRefusalVerdict(error)
 
-  if (reason !== undefined) {
-    return GONE_REFUSAL_REASONS[reason] === true
+  if (refusal !== undefined) {
+    return refusal
   }
 
   if (error instanceof JsonRpcGatewayError && typeof error.code === 'number') {

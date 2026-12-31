@@ -40,10 +40,8 @@ export function identityKit(naming: NamingKit): IdentityKit {
   const shifted = (was: PreviewActBinding, entry: PreviewElement): null | PreviewElementChange => {
     const off = !!entry.disabled
     const value = entry.value || ''
-    const options = entry.options || []
-    const swapped = was.options !== options.join('\n')
 
-    if (was.label === entry.label && was.value === value && was.off === off && !swapped) {
+    if (was.label === entry.label && was.value === value && was.off === off) {
       return null
     }
 
@@ -59,15 +57,6 @@ export function identityKit(naming: NamingKit): IdentityKit {
 
     if (was.off !== off) {
       moved.disabled = off
-    }
-
-    // One dropdown often refills another: a country chosen, its regions listed.
-    if (swapped) {
-      moved.options = options
-
-      if (entry.moreOptions) {
-        moved.moreOptions = entry.moreOptions
-      }
     }
 
     return moved
@@ -95,10 +84,8 @@ export function identityKit(naming: NamingKit): IdentityKit {
    *  bar on its own, and carrying coordinates through the book to buy a
    *  tie-break is not worth the measurement. */
   const affinity = (was: PreviewActBinding, now: PreviewActBinding): number => {
-    // A button is not a link, however alike the rest of it reads. And two
-    // components or frames can agree on every id, name and label, so across
-    // them nothing is evidence: a rebuilt component's controls are new ones.
-    if (was.role !== now.role || was.home !== now.home) {
+    // A button is not a link, however alike the rest of it reads.
+    if (was.role !== now.role) {
       return 0
     }
 
@@ -131,19 +118,11 @@ export function identityKit(naming: NamingKit): IdentityKit {
   const coin = (coined: Record<string, number>, role: string, name: string): string => {
     const named = naming.slug(name)
     const stem = naming.stemOf(role) + (named ? '-' + named : '')
-    let nth = coined[stem] || 0
-
-    // A name can end in a number itself: the second "Item" is not "Item 1".
-    while (nth && coined[stem + '-' + nth]) {
-      nth++
-    }
-
-    const ref = nth ? stem + '-' + nth : stem
+    const nth = coined[stem] || 0
 
     coined[stem] = nth + 1
-    coined[ref] = coined[ref] || 1
 
-    return ref
+    return nth ? stem + '-' + nth : stem
   }
 
   return { affinity, alike, coin, shifted }

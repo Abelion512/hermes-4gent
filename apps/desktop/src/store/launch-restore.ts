@@ -1,15 +1,14 @@
-import { atom, computed } from 'nanostores'
+import { atom } from 'nanostores'
 
 import { getLastFocusedChat } from './last-focused-chat'
-import { launchKeepsNewChat } from './left-on-new-chat'
 import { $activeGatewayProfile, normalizeProfileKey } from './profile'
 import { $remoteLaunchActive, $remoteLaunchPicture } from './remote-launch'
 import { savedResumeLastSession } from './resume-last-session'
-import { $activeSessionId, $freshDraftReady, $selectedStoredSessionId, getRememberedSessionId } from './session'
+import { getRememberedSessionId } from './session'
 import { isMainWindow, launchesOnThisMachine } from './windows'
 
 const reopensLastChat = (): boolean => {
-  if (!isMainWindow() || launchKeepsNewChat()) {
+  if (!isMainWindow()) {
     return false
   }
 
@@ -46,17 +45,3 @@ export function settleLaunchRestore(to: 'declined' | 'settled' = 'settled'): voi
     $launchRestore.set(to)
   }
 }
-
-/** The window still stands on the new chat it opened on: no chat has been open in it yet. */
-const $launchDraft = atom(launchesOnThisMachine())
-
-for (const store of [$freshDraftReady, $activeSessionId, $selectedStoredSessionId]) {
-  store.listen(value => value && $launchDraft.set(false))
-}
-
-/** The main tab shows a new chat. Its draft is ready only once the gateway has opened, but a launch
- *  that reopens no chat is on that new chat from its first frame. */
-export const $newChatShown = computed(
-  [$freshDraftReady, $launchDraft, $launchRestore],
-  (ready, launching, restore) => ready || (launching && restore === 'settled')
-)

@@ -1,5 +1,3 @@
-import { isAgentToolsOnlyConnection } from '@hermes/shared'
-
 import type { DesktopAgentRoster, DesktopConnectionKind, DesktopRegistryConnection } from '@/global'
 import { sortConnectionsForDisplay } from '@/lib/connection-display'
 import { agentDisplayName, qualifiedAgentLabel } from '@/lib/machine-label'
@@ -81,7 +79,7 @@ export function buildRestGroups({
   const groups: FleetGroup[] = []
 
   for (const connection of sortConnectionsForDisplay(connections)) {
-    if (connection.id === activeConnectionId || isAgentToolsOnlyConnection(connection)) {
+    if (connection.id === activeConnectionId) {
       continue
     }
 

@@ -68,11 +68,7 @@ def _configured_model_label(config: dict) -> str:
     model_cfg = config.get("model")
     if isinstance(model_cfg, dict):
         model_cfg = model_cfg.get("default") or model_cfg.get("name") or ""
-    if label := model_cfg.strip() if isinstance(model_cfg, str) else "":
-        return label
-    from hermes_cli.key_only_route import unset_model_route
-    default = unset_model_route(config)[1]
-    return f"{default} (default)" if default else "(not set)"
+    return (model_cfg.strip() if isinstance(model_cfg, str) else "") or "(not set)"
 
 
 def _effective_provider_label() -> str:

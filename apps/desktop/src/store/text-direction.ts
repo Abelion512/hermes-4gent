@@ -6,9 +6,8 @@ import { type Codec, persistentAtom } from '@/lib/persisted'
  * How chat prose and the composers pick their base direction.
  *
  * - `auto`: each block resolves its own direction from its first strong
- *   character (concrete `dir` computed from the block's React subtree plus the
- *   `unicode-bidi: plaintext` rules in styles.css). This is the shipped
- *   behavior.
+ *   character (the `unicode-bidi: plaintext` rules in styles.css). This is the
+ *   shipped behavior and adds no attribute to the DOM.
  * - `rtl` / `ltr`: the reader's explicit choice, for text whose first strong
  *   character does not reflect its language — an Arabic paragraph that opens
  *   with a Latin name, or an English one that opens with an Arabic quote. Code
@@ -43,10 +42,4 @@ export function forcedTextDirection(direction: TextDirection): 'ltr' | 'rtl' | u
 
 export function useForcedTextDirection(): 'ltr' | 'rtl' | undefined {
   return forcedTextDirection(useStore($textDirection))
-}
-
-/** The stored choice as an editable field's `dir`: Auto is the literal `auto`
- *  (the browser's first-strong resolution), not an absent attribute. */
-export function useEditorTextDirection(): TextDirection {
-  return useStore($textDirection)
 }

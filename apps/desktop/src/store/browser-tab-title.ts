@@ -19,7 +19,7 @@
 
 import { computed } from 'nanostores'
 
-import { $workspaceOwnerChats, $workspaceOwnerLabels, workspaceOwnerTitle } from '@/components/pane-shell/workspace-scope'
+import { $workspaceOwnerLabels, workspaceOwnerTitle } from '@/components/pane-shell/workspace-scope'
 import { agentNameWithMachine } from '@/lib/chat-agent-identity'
 import { hostHas } from '@/lib/host-capabilities'
 
@@ -56,7 +56,7 @@ export function browserTabTitle({ agent, caption, needsInput, unread, working }:
 }
 
 const $focusedCaption = computed(
-  [$focusedStoredSessionId, $sessions, $sessionTiles, $botChatScopes, $workspaceOwnerLabels, $workspaceOwnerChats],
+  [$focusedStoredSessionId, $sessions, $sessionTiles, $botChatScopes, $workspaceOwnerLabels],
   (focused, sessions, tiles, botChatScopes) => {
     if (!focused) {
       return ''
@@ -69,7 +69,7 @@ const $focusedCaption = computed(
     const title = row?.title?.trim() || scope?.workspaceTabTitle || ''
 
     // A tab captioned with its bot's name has nothing to add to the agent's.
-    return workspaceOwnerTitle(title, scope, focused) === title ? title : ''
+    return workspaceOwnerTitle(title, scope) === title ? title : ''
   }
 )
 

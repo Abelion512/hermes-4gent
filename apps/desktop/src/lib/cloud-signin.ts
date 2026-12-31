@@ -6,7 +6,6 @@ import {
   cloudSignInNoticeId,
   markCloudSignInRefused,
   onCloudSignInRefused,
-  setCloudSignInWording,
   takeCloudSignInRefusals
 } from '@/lib/cloud-signin-refusal'
 import { $notifications, dismissNotification, notify } from '@/store/notifications'
@@ -23,13 +22,6 @@ import { isAuxiliaryWindow } from '@/store/windows'
  */
 
 const copy = () => cloudMachinesCopy(getRuntimeI18nLocale())
-
-// The relay's `reason` (the portal's code) worded on its own; any other reads as scope.
-setCloudSignInWording(reason =>
-  reason === 'org_selection_required' || reason === 'portal_signin_required'
-    ? copy().errors[reason]
-    : copy().scopeRequiredHint
-)
 
 /** The sign-in prompt for a refused Nous login (one per machine; a repeat replaces it). Its button
  *  starts the sign-in and retires the prompt; the machine's next good answer retires it too. */

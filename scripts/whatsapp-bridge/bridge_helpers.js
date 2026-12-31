@@ -584,7 +584,6 @@ export async function extractBridgeEvent({
     quotedMediaUrls,
     quotedMediaType,
     hasQuotedMessage,
-    isForwarded: !!contextInfo?.isForwarded,
     botIds,
     readReceiptKey: {
       remoteJid: msg.key.remoteJid || chatId,

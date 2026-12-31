@@ -474,14 +474,7 @@ def _restore_db_pages(src: Path, dst: Path, before_publish: Optional[Callable[[]
     from hermes_cli.sqlite_safe_read import connect_tracked
 
     dst_conn: Optional[sqlite3.Connection] = None
-    widest_mode = 0o700  # of the restored file: a new one is owner-only, an existing one keeps its group bits
     try:
-        if dst.exists():
-            widest_mode = dst.stat().st_mode & 0o770
-        else:
-            # SQLite would create it with the umask's mode, and an interrupted restore would leave it that way.
-            # The resolved path: O_EXCL refuses a link, and SQLite creates the file a dangling link names.
-            os.close(os.open(os.path.realpath(dst), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
         dst_conn = connect_tracked(str(dst), tracking_path=dst)
         if before_publish is None:
             try:
@@ -500,10 +493,9 @@ def _restore_db_pages(src: Path, dst: Path, before_publish: Optional[Callable[[]
         finally:
             src_conn.close()
         dst_conn.close()
-        # Restore original file permissions from the snapshot, never wider than the live file's: snapshots
-        # written by older releases are 0644 and would open up a live 0600 database.
+        # Restore original file permissions from the snapshot
         try:
-            mode = src.stat().st_mode & widest_mode
+            mode = src.stat().st_mode
             dst.chmod(mode)
         except OSError as exc:
             # The data is restored; only the snapshot's file mode could not be carried over.
@@ -523,7 +515,7 @@ def _restore_db_pages(src: Path, dst: Path, before_publish: Optional[Callable[[]
                 dst_conn.close()
             except sqlite3.Error as close_exc:
                 logger.debug("Closing %s before the fallback restore failed: %s", dst, close_exc)
-        return _replace_db_file(src, dst, before_publish, widest_mode)
+        return _replace_db_file(src, dst, before_publish)
 
 
 class _PrePublishFailed(Exception):
@@ -557,7 +549,7 @@ def _backup_with_writers_held_off(src_conn: sqlite3.Connection, dst_conn: sqlite
     src_conn.backup(dst_conn, pages=1, progress=_progress)
 
 
-def _replace_db_file(src: Path, dst: Path, before_publish: Optional[Callable[[], None]], widest_mode: int) -> bool:
+def _replace_db_file(src: Path, dst: Path, before_publish: Optional[Callable[[], None]]) -> bool:
     """The unlink+move fallback of ``_restore_db_pages``; ``False`` (logged) when refused or failed."""
     from hermes_cli.sqlite_safe_read import (
         LiveConnectionError,
@@ -610,7 +602,7 @@ def _replace_db_file(src: Path, dst: Path, before_publish: Optional[Callable[[],
                 logger.error("Refusing unlink+move restore of %s: the staged copy did not verify (%s)",
                              dst, staged["message"])
                 return False
-            tmp.chmod(src.stat().st_mode & widest_mode)
+            tmp.chmod(src.stat().st_mode)
             if before_publish is not None:
                 try:
                     before_publish()

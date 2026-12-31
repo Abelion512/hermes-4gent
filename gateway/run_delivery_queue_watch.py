@@ -31,30 +31,26 @@ class DeliveryQueueWatch:
     def __init__(self, homes: Callable[[], Iterable[Optional[Path]]], drain: Callable[[], None]) -> None:
         self._homes = homes
         self.drain = drain
-        self._files = self._queue_files()
+        self._served: list = list(homes())
         self._seen = self._stamp()
 
     def refresh_homes(self) -> None:
         """Re-resolve the served profiles once per tick (a directory read under multiplex),
         not on every poll; a profile that appears mid-interval is drained by the tick itself."""
-        self._files = self._queue_files()
-
-    def _queue_files(self) -> tuple[Path, ...]:
-        """Each served profile's queue file and WAL. Resolving a home walks its path for links, so it happens here,
-        once per tick, and the one-second poll only stats the answers."""
-        from cron.delivery_queue import queue_path
-
-        return tuple(file for path in map(queue_path, self._homes())
-                     for file in (path, path.with_name(path.name + "-wal")))
+        self._served = list(self._homes())
 
     def _stamp(self) -> tuple:
+        from cron.delivery_queue import queue_path
+
         stamps = []
-        for file in self._files:
-            try:
-                info = os.stat(file)
-            except OSError:
-                continue
-            stamps.append((str(file), info.st_mtime_ns, info.st_size))
+        for home in self._served:
+            path = queue_path(home)
+            for candidate in (path, path.with_name(path.name + "-wal")):
+                try:
+                    info = os.stat(candidate)
+                except OSError:
+                    continue
+                stamps.append((str(candidate), info.st_mtime_ns, info.st_size))
         return tuple(stamps)
 
     def changed(self) -> bool:

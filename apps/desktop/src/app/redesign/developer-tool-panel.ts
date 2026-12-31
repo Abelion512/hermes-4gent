@@ -1,14 +1,13 @@
 import { atom, computed } from 'nanostores'
 
 import { togglePaneReveal } from '@/components/pane-shell'
-import { $shownOverlayPane } from '@/components/pane-shell/narrow-overlay-state'
+import { $narrowOverlayPaneIds } from '@/components/pane-shell/narrow-overlay-state'
 import {
   allPaneIds,
   group as createGroup,
   split as createSplit,
   findGroupOfPane,
   type GroupNode,
-  insertAtGroup,
   isOutsideChatRow,
   type LayoutNode,
   normalize,
@@ -16,7 +15,6 @@ import {
   rowHoldingChat,
   type SplitNode
 } from '@/components/pane-shell/tree/model'
-import { registerPresetSizeSource } from '@/components/pane-shell/tree/presets'
 import type { PaneSizing } from '@/components/pane-shell/tree/renderer/track-model'
 import {
   $activePresetId,
@@ -48,7 +46,6 @@ import { $routeCollapsedPanes } from '@/components/pane-shell/tree/store-route-c
 import { $workspaceMode, $workspaceOwnerKey } from '@/components/pane-shell/workspace-scope'
 import { registry } from '@/contrib/registry'
 import { Codecs, persistentAtom } from '@/lib/persisted'
-import { asPanelRestore } from '@/store/desktop-metrics-areas'
 import { $interfaceMode } from '@/store/interface-mode'
 import { $rightRailActiveTabId } from '@/store/layout'
 import { $chatOnboardingSolo } from '@/store/onboarding-intro'
@@ -82,7 +79,9 @@ const BUILT_IN_TOOLS = [OVERVIEW_PANE_ID, ...TOOLS]
 
 // The chat's overview, items, browser tabs, and tool-panel plugin panes share one side panel.
 export const isTool = (paneId: string) =>
-  BUILT_IN_TOOLS.includes(paneId) || paneId.startsWith(`${PREVIEW_TILE_PREFIX}:`) || isRegisteredToolPanelPane(paneId)
+  BUILT_IN_TOOLS.includes(paneId) ||
+  paneId.startsWith(`${PREVIEW_TILE_PREFIX}:`) ||
+  isRegisteredToolPanelPane(paneId)
 
 /** True when a layout zone is the consolidated right-hand side panel (never workspace or sessions). */
 export const isSidePanelZone = (panes: readonly string[]) =>
@@ -128,21 +127,11 @@ export function installDeveloperToolPanelWidth(root: HTMLElement = document.docu
     }
   })
 
-  // A saved deck keeps the dragged panel width as its first tool's override;
-  // applying it writes that override back, which `absorb` folds in again.
-  const stopPresetSizes = registerPresetSizeSource(tree => {
-    const width = $developerToolPanelWidth.get()
-    const tool = allPaneIds(tree).find(isTool)
-
-    return $portalShell.get() && width !== null && tool ? { [tool]: { width } } : {}
-  })
-
   return () => {
     stopWidth()
     stopStates()
     stopShell()
     stopReset()
-    stopPresetSizes()
   }
 }
 
@@ -180,11 +169,10 @@ function toolPanel(tree: LayoutNode): GroupNode | null {
 const panelDocked = () => $portalShell.get() && !$narrowViewport.get()
 
 /** Where a preview docks in the redesign: the side panel's own tabs (fronted one first), else a
- *  built-in tool standing in the tree, which the next gather turns into that panel. The same below
- *  wide, where the sheet shows it: a zone split off the chat there stood in the wide layout after.
- *  Null in classic, or before a tree exists. */
+ *  built-in tool standing in the tree, which the next gather turns into that panel. Null in
+ *  classic, below wide (where previews are sheets), or before a tree exists. */
 export function portalPreviewHostPane(): null | string {
-  if (!$portalShell.get()) {
+  if (!panelDocked()) {
     return null
   }
 
@@ -222,9 +210,7 @@ function replaceRowIn(node: LayoutNode, row: SplitNode, nextRow: SplitNode): Lay
     return nextRow
   }
 
-  return node.type === 'split'
-    ? { ...node, children: node.children.map(child => replaceRowIn(child, row, nextRow)) }
-    : node
+  return node.type === 'split' ? { ...node, children: node.children.map(child => replaceRowIn(child, row, nextRow)) } : node
 }
 
 /** Dock a block as ONE new column beside the ROW that holds the chat. The group-targeted
@@ -399,19 +385,6 @@ export function prepareDeveloperToolPanel(paneId: string): void {
   // nest `workspace` in a column, where a group-relative move would park the
   // panel inside the chat's column split.
   dockPanesInRootPanel(panes, paneId)
-}
-
-/** Below wide nothing is gathered, so a tool that left the layout (its tab's Close) is put back here, as
- *  a tab where a preview would dock. Adoption would split a zone for it. */
-export function dockMissingTool(paneId: string): void {
-  const tree = $portalShell.get() && $narrowViewport.get() ? $layoutTree.get() : null
-  const host = portalPreviewHostPane()
-  const zone = tree && host ? findGroupOfPane(tree, host) : null
-
-  if (tree && zone && !findGroupOfPane(tree, paneId)) {
-    $layoutTree.set(insertAtGroup(tree, zone.id, paneId, 'center'))
-    persistTree()
-  }
 }
 
 /** Hide the panel's tools, not a shell or a tab that would expose a sibling tool. Only the built-in
@@ -622,7 +595,9 @@ function showSidePanel(): void {
   // tab too; re-showing the side must bring it back rather than strand it mounted-but-hidden.
   const tree = $layoutTree.get()
   const panel = tree ? toolPanel(tree) : null
-  const pluginPanes = (panel?.panes ?? []).filter(id => isRegisteredToolPanelPane(id) && $hiddenTreePanes.get().has(id))
+  const pluginPanes = (panel?.panes ?? []).filter(
+    id => isRegisteredToolPanelPane(id) && $hiddenTreePanes.get().has(id)
+  )
 
   pluginPanes.forEach(restoreTreePane)
 
@@ -687,7 +662,7 @@ export function toggleDeveloperToolPanel(): boolean {
   const shown = shownTools()
 
   if (shown.length === 0) {
-    asPanelRestore(showSidePanel)
+    showSidePanel()
   } else {
     hideSidePanel(shown)
   }
@@ -697,14 +672,16 @@ export function toggleDeveloperToolPanel(): boolean {
 
 /** Whether the Portal Overview tab is currently visible in the right side panel (or narrow sheet). */
 export const $overviewPaneVisible = computed(
-  [$portalShell, $paneVisible(OVERVIEW_PANE_ID), $narrowViewport, $shownOverlayPane],
-  (portal, dockedVisible, narrow, shownPane) => portal && (narrow ? shownPane === OVERVIEW_PANE_ID : dockedVisible)
+  [$portalShell, $paneVisible(OVERVIEW_PANE_ID), $narrowViewport, $narrowOverlayPaneIds],
+  (portal, dockedVisible, narrow, overlays) =>
+    portal && (narrow ? overlays.has(OVERVIEW_PANE_ID) : dockedVisible)
 )
 
 /** Key of the contribution currently displayed in the open Overview pane, or null when Overview is
  *  closed or showing the built-in single-agent view. */
-export const $activeOverviewKey = computed([$overviewPaneVisible, $activeOverviewContribution], (open, active) =>
-  open ? (active?.key ?? null) : null
+export const $activeOverviewKey = computed(
+  [$overviewPaneVisible, $activeOverviewContribution],
+  (open, active) => (open ? (active?.key ?? null) : null)
 )
 
 /** Focus a main-area pane in the layout tree and point Overview's active-content tracker at it. */
@@ -735,7 +712,7 @@ export function toggleOverviewPane(targetPaneId?: string): boolean {
   }
 
   if ($narrowViewport.get()) {
-    const open = $shownOverlayPane.get() === OVERVIEW_PANE_ID
+    const open = $narrowOverlayPaneIds.get().has(OVERVIEW_PANE_ID)
 
     if (!open || switchingTarget) {
       openOverviewPane()

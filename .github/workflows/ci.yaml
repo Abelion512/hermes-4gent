@@ -44,7 +44,7 @@ on:
 
 permissions:
   contents: read
-  pull-requests: read # detect lists the PR's files; ci-review-comment.yml posts the PR comment
+  pull-requests: write # needed by lint (PR comment) + supply-chain review_status
 
 # cancel-in-progress applies to PR events and to manual dispatches on a non-main
 # branch: a re-dispatch on the same fix/debug branch replaces the stale run
@@ -94,7 +94,6 @@ jobs:
       rust: ${{ steps.gate-lanes.outputs.rust }}
       remote_backends: ${{ steps.gate-lanes.outputs.remote_backends }}
       catalog: ${{ steps.gate-lanes.outputs.catalog }}
-      plugin_catalog: ${{ steps.gate-lanes.outputs.plugin_catalog }}
       docker_meta: ${{ steps.gate-lanes.outputs.docker_meta }}
       e2e: ${{ steps.gate-lanes.outputs.e2e }}
       e2e_upgrade: ${{ steps.gate-lanes.outputs.e2e_upgrade }}
@@ -269,19 +268,6 @@ jobs:
     with:
       commit: ${{ inputs.commit }}
 
-  plugin-catalog-ci:
-    name: Plugin Catalog CI
-    needs: detect
-    # The admission checks for catalog entries. They run submitted plugin code, so
-    # they get a read-only token, not this workflow's. Required whenever detect
-    # selects them.
-    permissions:
-      contents: read
-    if: needs.detect.outputs.plugin_catalog == 'true'
-    uses: ./.github/workflows/plugin-catalog-ci.yml
-    with:
-      commit: ${{ inputs.commit }}
-
   remote-backends:
     name: Remote terminal backends
     needs: detect
@@ -416,7 +402,6 @@ jobs:
       - rust-tests
       - remote-backends
       - catalog-tests
-      - plugin-catalog-ci
       - bootstrap-installer
       - e2e-desktop-core
       - e2e-desktop-update
@@ -527,7 +512,7 @@ jobs:
         # Advisory report — artifact-service blips must not fail the job.
         continue-on-error: true
         timeout-minutes: 2
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         id: ci-timings-html
         with:
           path: ci-timings-report.html
@@ -551,7 +536,7 @@ jobs:
         if: always() && hashFiles('review-status.json') != ''
         continue-on-error: true
         timeout-minutes: 2
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: review-status-ci-timings
           path: review-status.json
@@ -587,7 +572,7 @@ jobs:
         if: always() && hashFiles('ci-budgets-status/review-status.json') != ''
         continue-on-error: true
         timeout-minutes: 2
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: review-status-ci-budgets
           path: ci-budgets-status/review-status.json

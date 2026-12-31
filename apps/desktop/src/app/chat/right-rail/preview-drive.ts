@@ -116,28 +116,8 @@ export async function wheelBy(input: PreviewInputHandle, down: number): Promise<
   }
 }
 
-/** Electron's names for the keys the DOM calls something else. It takes a name
- *  it does not know as text, so 'ArrowDown' used to type "Arr" into a field.
- *  Looked up in lower case: Electron ignores the case of a key's name. */
-const ELECTRON_KEYS = new Map([
-  ['arrowdown', 'Down'],
-  ['arrowleft', 'Left'],
-  ['arrowright', 'Right'],
-  ['arrowup', 'Up']
-])
-
-/** Electron's named keys that also enter a character, in any case. */
-const CHARACTER_KEY = /^(enter|return|space|plus|num(\d|dec|add|sub|mult|div))$/i
-
-/** Send one key the way a keyboard does: only a key that enters a character has
- *  a `char` phase. */
+/** Send one key the long way round, so a page watching any of the three sees it. */
 export async function pressKey(input: PreviewInputHandle, key: string): Promise<void> {
-  if ([...key].length > 1 && !CHARACTER_KEY.test(key)) {
-    await pressControlKey(input, ELECTRON_KEYS.get(key.toLowerCase()) ?? key)
-
-    return
-  }
-
   input.send({ keyCode: key, type: 'keyDown' })
   input.send({ keyCode: key, type: 'char' })
   input.send({ keyCode: key, type: 'keyUp' })
@@ -186,44 +166,14 @@ export async function clearCharsBack(input: PreviewInputHandle, count: number): 
   }
 }
 
-/** Break the line in a field that has lines, without the key press that sends a
- *  message in a chat box.
- *
- *  A text box takes the character alone, so the page sees a line break go in
- *  and no Enter key go down. A rich editor builds its own document from key
- *  presses, so it gets Shift+Enter, the one every chat editor keeps for a new
- *  line. The character carries Shift either way, for pages that still listen to
- *  `keypress`. */
-async function breakLine(input: PreviewInputHandle, field: 'rich' | 'text'): Promise<void> {
-  const modifiers = ['shift']
-
-  if (field === 'rich') {
-    input.send({ keyCode: 'Enter', modifiers, type: 'keyDown' })
-  }
-
-  input.send({ keyCode: field === 'rich' ? 'Enter' : '\r', modifiers, type: 'char' })
-
-  if (field === 'rich') {
-    input.send({ keyCode: 'Enter', modifiers, type: 'keyUp' })
-  }
-
-  await wait(KEY_MS)
-}
-
-/** Type `text` a character at a time into whatever currently has focus. `field`
- *  says what holds the text when it can hold more than one line.
+/** Type `text` a character at a time into whatever currently has focus.
  *
  *  Checks `signal` between characters. A timeout or interrupt aborts the
  *  signal while this loop is still queued; without the check those keystrokes
  *  keep landing after the tool has already given up. The character in flight
  *  has already been sent — the rest are not. Returns how many characters
  *  were actually sent before an abort. */
-export async function typeText(
-  input: PreviewInputHandle,
-  text: string,
-  signal?: AbortSignal,
-  field?: 'rich' | 'text'
-): Promise<number> {
+export async function typeText(input: PreviewInputHandle, text: string, signal?: AbortSignal): Promise<number> {
   let typed = 0
 
   for (const character of text) {
@@ -231,7 +181,7 @@ export async function typeText(
       return typed
     }
 
-    await (field && character === '\n' ? breakLine(input, field) : pressKey(input, character))
+    await pressKey(input, character)
     typed += 1
 
     if (signal?.aborted) {

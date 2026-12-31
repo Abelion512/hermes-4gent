@@ -2,8 +2,6 @@
 export interface UpdateWaitCopy {
   preflightHeading: (count: number) => string
   preflightBody: string
-  /** Windows app update: Hermes closes, waits up to 10 minutes for the work, then stops it. */
-  windowsAppBody: string
   preflightErrorHeading: string
   retryCheck: string
   updateWhenIdle: string
@@ -28,12 +26,5 @@ export interface UpdateWaitCopy {
   kindRoutine: string
   kindSubagent: string
   kindProcess: string
-  kindApi: string
-  kindDeferred: string
-  kindMutation: string
-  kindNotice: string
-  kindBackgroundPrompt: string
-  kindSideQuestion: string
-  kindPreviewRestart: string
   kindWork: string
 }

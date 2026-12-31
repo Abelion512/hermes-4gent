@@ -1,9 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 
 import * as submissions from '@/app/session/hooks/use-prompt-actions/prepared-submissions'
 import { captureSubmissionDestination } from '@/app/session/hooks/use-prompt-actions/submission-destination'
-import { noteListedSubmissions } from '@/store/admitted-submissions'
 
 import { PreparedImageRecovery } from './prepared-image-recovery'
 
@@ -14,8 +13,6 @@ vi.mock('@/app/session/hooks/use-prompt-actions/prepared-submissions', async ori
 
 const { listPreparedImageDrafts, preparedSubmissionKey, writePreparedSubmission } = submissions
 
-// The chat's owner answered: none of these sends arrived.
-beforeEach(() => noteListedSubmissions('original', []))
 afterEach(() => { localStorage.clear() })
 
 test('reopened composer offers exact image occurrence only for its original destination', async () => {

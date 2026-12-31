@@ -217,6 +217,7 @@ export const hu: Translations = {
 
   models: {
     modelsUsed: "Használt modellek",
+    estimatedCost: "Becsült költség",
     tokens: "tokenek",
     sessions: "munkamenetek",
     avgPerSession: "átlag/munkamenet",
@@ -797,12 +798,6 @@ export const hu: Translations = {
       "munkaterület útvonala (opcionális, üresen a felelősből származtatva)",
     logTruncated: "(az utolsó 100 KB látható — teljes napló: ",
     logAt: ")",
-  },
-  mcpSignIn: {
-    kept: (name: string) => `A korábbi bejelentkezés továbbra is használatban van: ${name}.`,
-    keep: "Megtartás",
-    signOut: "Kijelentkezés",
-    signedOut: (name: string) => `Kijelentkezve innen: ${name}.`,
   },
   channelsCatalog: {
     title: "Telepíthető",

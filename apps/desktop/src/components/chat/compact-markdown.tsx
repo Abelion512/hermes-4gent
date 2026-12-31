@@ -1,10 +1,8 @@
-import { externalUrlTarget } from '@hermes/shared'
 import type { ComponentProps, ElementType, FC } from 'react'
 import { memo } from 'react'
 import { Streamdown } from 'streamdown'
 
 import { ExternalLink } from '@/lib/external-link'
-import { hostHas } from '@/lib/host-capabilities'
 import { cn } from '@/lib/utils'
 
 // Compact markdown renderer for tool detail bodies. Same Streamdown pipeline
@@ -41,18 +39,20 @@ function tagged<T extends keyof typeof TAG_CLASSES>(Tag: T) {
   return Component
 }
 
-function MarkdownAnchor({ children, className, href }: ComponentProps<'a'>) {
-  const target = href ? externalUrlTarget(href) : null
-
-  if (target?.kind === 'web' || (target?.kind === 'file' && hostHas('nativeHostFiles'))) {
+function MarkdownAnchor({ children, className, href, ...rest }: ComponentProps<'a'>) {
+  if (!href || !/^https?:\/\//i.test(href)) {
     return (
-      <ExternalLink className={className} href={target.url}>
+      <a className={cn('ref', className)} href={href} {...rest}>
         {children}
-      </ExternalLink>
+      </a>
     )
   }
 
-  return <span>{children}</span>
+  return (
+    <ExternalLink className={className} href={href}>
+      {children}
+    </ExternalLink>
+  )
 }
 
 function MarkdownCode({ className, ...rest }: ComponentProps<'code'>) {

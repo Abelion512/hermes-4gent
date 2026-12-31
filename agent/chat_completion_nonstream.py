@@ -36,7 +36,6 @@ class _NonStreamRequest:
                 last_progress_ts=None,
                 retry_started_ts=None,
                 phase_aware=self.wd.idle_requires_progress,
-                killed=False,  # set before the socket closes, so the worker knows why its stream ended
             )
             if self.codex_token is not None
             else None
@@ -119,8 +118,6 @@ class _NonStreamRequest:
         and retire the codex token; the worker sees its own forced close via
         the cancel flags."""
         self.retired = True
-        if self.codex_watchdog_state is not None:
-            self.codex_watchdog_state.killed = True
         with h.contextlib.suppress(Exception):
             self.clients.close_once(reason)
         self._retire_codex_request_token()

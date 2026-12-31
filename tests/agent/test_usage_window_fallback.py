@@ -79,8 +79,10 @@ def _assert_route(hook_veto, switch):
     )
     agent._try_activate_fallback.return_value = True
     with (
-        patch("agent.turn_recovery._pool_may_recover_from_rate_limit", return_value=False),
+        patch("agent.conversation_loop._arm_fallback_restart", return_value="system"),
+        patch("agent.conversation_loop._ra") as ra,
     ):
+        ra.return_value._pool_may_recover_from_rate_limit.return_value = False
         verdict = route_classified_error(
             agent, exc, classified, TurnRetryState(), error_msg=str(exc), error_context={},
             recovered_with_pool=False, base_url=_NOUS_URL, model=_MODEL, messages=[],

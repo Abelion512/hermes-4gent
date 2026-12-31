@@ -1,6 +1,5 @@
 import { useEffect } from "react";
 import { api } from "@/lib/api";
-import { pollWhileVisible } from "@/lib/visible-poll";
 
 const POLL_MS = 3_000;
 
@@ -15,13 +14,27 @@ const POLL_MS = 3_000;
 export function usePlatformsSignaturePoll(loaded: string | null, reload: () => Promise<unknown>) {
   useEffect(() => {
     if (!loaded) return;
-    return pollWhileVisible(POLL_MS, [async (signal) => {
+    let stopped = false;
+    let inFlight = false;
+    const check = async () => {
+      if (stopped || inFlight || document.hidden) return;
+      inFlight = true;
       try {
         const { signature } = await api.getMessagingPlatformsSignature();
-        if (!signal.aborted && signature !== loaded) await reload();
+        if (!stopped && signature !== loaded) await reload();
       } catch {
         // A dropped poll is retried on the next tick; the page keeps what it shows.
+      } finally {
+        inFlight = false;
       }
-    }], { now: false });
+    };
+    const id = window.setInterval(() => void check(), POLL_MS);
+    const onVisible = () => void check();
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      stopped = true;
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [loaded, reload]);
 }

@@ -25,14 +25,14 @@ import {
   resolveDesktopCommand,
   submittedDesktopSlashName
 } from '@/lib/desktop-slash-commands'
-import { gatewayRefusalDetail, isMissingRpcMethod } from '@/lib/gateway-rpc'
+import { isMissingRpcMethod } from '@/lib/gateway-rpc'
 import { type GuardedModelSwitchResult, surfaceModelSwitchConfirm } from '@/lib/guarded-model-switch'
 import { isMissingPendingMemoryEndpoint } from '@/lib/pending-memory-endpoint'
 import { applyReasoningSlashResult, reasoningSlashParams } from '@/lib/reasoning-slash'
 import { setSessionYolo } from '@/lib/yolo-session'
 import { openCommandPalettePage } from '@/store/command-palette'
 import { markCompressDeferred } from '@/store/compaction'
-import type { ComposerAttachment } from '@/store/composer'
+import { type ComposerAttachment, setComposerDraft } from '@/store/composer'
 import { beginProfilePick } from '@/store/default-profile'
 import { noteCommittedDraftOwner } from '@/store/draft-url-sync'
 import { activeGatewayConnectionId } from '@/store/gateway'
@@ -63,13 +63,7 @@ import {
   setSessions,
   setYoloActive
 } from '@/store/session'
-import { $focusedStoredSessionId } from '@/store/session-focus'
-import { ambientGatewayOwnsEverySession, sessionOwnerIsKnown } from '@/store/session-owner-resolution'
-import {
-  isSessionOwnerRoute,
-  profileScopeForSessionOwner,
-  type SessionOwnerScope
-} from '@/store/session-request-router'
+import { isSessionOwnerRoute, profileScopeForSessionOwner } from '@/store/session-request-router'
 import { $sessionStates } from '@/store/session-states'
 import {
   applyWakeStartResult,
@@ -80,7 +74,6 @@ import {
   type WakeStatusResponse,
   type WakeStopResponse
 } from '@/store/wake-word'
-import type { SessionInfo } from '@/types/hermes'
 
 import type {
   BrowserManageResponse,
@@ -91,8 +84,6 @@ import type {
 } from '../../../types'
 import type { CreateBackendSessionForSend } from '../use-session-actions/create-overrides'
 import type { BranchTarget } from '../use-session-actions/options'
-import { rememberedOwnerForResume } from '../use-session-actions/remembered-owner'
-import { probeStoredSession } from '../use-session-actions/utils'
 
 import { remoteBrowserManageRefusal } from './browser-manage-refusal'
 import { adoptPreparedSubmission, preparedSubmissionKey } from './prepared-submissions'
@@ -102,7 +93,7 @@ import { desktopReadCommandHandlers } from './slash-desktop-commands'
 import { createSlashMessage, type SlashAttachmentSync } from './slash-message'
 import { sessionCommandHandlers } from './slash-session-commands'
 import { stopInterruptParams } from './stop-turn'
-import { captureSubmissionDestination, destinationAfterCreate } from './submission-destination'
+import { captureSubmissionDestination } from './submission-destination'
 import {
   type GatewayRequest,
   isSessionIdCandidate,
@@ -196,10 +187,9 @@ interface SlashCommandDeps {
     options?: { onProgress?: (state: string) => void; sessionId?: string }
   ) => Promise<{ ok: boolean; error?: string }>
   openMemoryGraph: () => void
-  /** Puts a saved chat in front, as picking it in the Chats window does. */
-  openPickedSession: (storedSessionId: string, session?: SessionInfo) => void
   refreshSessions: () => Promise<void>
   requestGateway: GatewayRequest
+  resumeStoredSession: (storedSessionId: string) => Promise<void> | void
   selectedStoredSessionIdRef: MutableRefObject<string | null>
   startFreshSessionDraft: (options?: { title?: string }) => void
   submitPromptText: (rawText: string, options?: SubmitTextOptions) => Promise<boolean>
@@ -262,23 +252,6 @@ function forwardableOptions(options: SlashCommandOptions | undefined): SubmitTex
   return rest
 }
 
-/**
- * Prove a late owner before a slash retry reads its journal entry, or a skill
- * kickoff journals it, under that owner. A retry that cannot prove its owner
- * refuses rather than re-running the command in the ambient scope; every other
- * command keeps its own refusal path (an exec path refuses through its routed
- * gateway and `/new` explains itself).
- */
-async function settleLateSlashOwner(resolve: () => Promise<void>, retrying: boolean): Promise<void> {
-  try {
-    await resolve()
-  } catch (err) {
-    if (retrying) {
-      throw err
-    }
-  }
-}
-
 type PreparedSlashMessage = Awaited<ReturnType<ReturnType<typeof createSlashMessage>>>
 
 /** A side RPC's (prompt.btw / prompt.background) params from its prepared message. */
@@ -297,10 +270,6 @@ const BUSY_KICKOFF_TEXT = {
   busy: 'session busy — stop the current reply first (Stop button or Esc), then send this command'
 } as const
 
-/** A refused command's line: the gateway's own sentence (where the command runs) when it sent one. */
-const slashErrorText = (err: unknown) =>
-  `error: ${gatewayRefusalDetail(err) || (err instanceof Error ? err.message : String(err))}`
-
 const isAttachedFork = (ctx: SlashActionCtx) => ctx.attachments?.length && ['review', 'refine'].includes(ctx.name)
 
 // The gateway resolves a quick alias itself (`/rv` -> `/review`); Desktop only sees the typed name. An
@@ -310,17 +279,13 @@ const mayAliasAttachedFork = (ctx: SlashActionCtx) => Boolean(ctx.attachments?.l
 
 const ATTACHMENTS_REFUSED = /does not take attachments/i
 
-function invocationFiles(
-  options: SlashCommandOptions | undefined,
-  syncAttachmentsForSubmit: SlashCommandDeps['syncAttachmentsForSubmit'],
-  copy: SlashCommandDeps['copy']
-) {
+function invocationFiles(options: SlashCommandOptions | undefined, syncAttachmentsForSubmit: SlashCommandDeps['syncAttachmentsForSubmit'], copy: SlashCommandDeps['copy']) {
   const invocationAttachments = options?.attachments?.length ? options.attachments : undefined
 
   // One invocation's attachment bookkeeping, shared with alias re-entry through this
   // closure. `consumed`: a kickoff submit/queue or a side RPC took them. `rejected`: a
   // kickoff submit refused, so the caller's rejected-send restore owns them.
-  // `returnText`: words handed back to the draft (see SessionCommandEnv.returnUnsent).
+  // `returnText`: an unsent side command's own words (see SessionCommandEnv.returnUnsent).
   const attachmentState: { consumed: boolean; prefill: boolean; rejected: boolean; returnText?: string } = {
     consumed: !invocationAttachments,
     prefill: false,
@@ -345,8 +310,7 @@ function invocationFiles(
     // The command already ran: only the attachments go back, never the text, so a restore
     // can't re-run its side effects. A rejected kickoff send returns false instead and the
     // caller's rejected-send restore owns them — never both.
-    const files =
-      invocationAttachments && !attachmentState.consumed && !attachmentState.rejected ? invocationAttachments : []
+    const files = invocationAttachments && !attachmentState.consumed && !attachmentState.rejected ? invocationAttachments : []
     const text = attachmentState.returnText
 
     if (files.length || text) {
@@ -358,6 +322,7 @@ function invocationFiles(
         notify({ kind: 'warning', title: copy.slashCommandIgnoredTitle, message: copy.slashCommandIgnoredBody })
       }
     }
+
   }
 
   return { invocationAttachments, attachmentState, markAttachmentsConsumed, prepareSlashMessage, finish, returnUnsent }
@@ -376,9 +341,9 @@ export function useSlashCommand(deps: SlashCommandDeps) {
     handleSkinCommand,
     handoffSession,
     openMemoryGraph,
-    openPickedSession,
     refreshSessions,
     requestGateway: ambientRequestGateway,
+    resumeStoredSession,
     selectedStoredSessionIdRef,
     startFreshSessionDraft,
     submitPromptText: ambientSubmitPromptText,
@@ -392,14 +357,8 @@ export function useSlashCommand(deps: SlashCommandDeps) {
     async (rawCommand: string, options?: SlashCommandOptions) => {
       // A tile submits through its own pipeline (its scope, its runtime); the main chat uses ours.
       const submitPromptText = options?.submitSlashPrompt ?? ambientSubmitPromptText
-      const {
-        invocationAttachments,
-        attachmentState,
-        markAttachmentsConsumed,
-        prepareSlashMessage,
-        finish,
-        returnUnsent
-      } = invocationFiles(options, syncAttachmentsForSubmit, copy)
+      const { invocationAttachments, attachmentState, markAttachmentsConsumed, prepareSlashMessage, finish, returnUnsent } =
+        invocationFiles(options, syncAttachmentsForSubmit, copy)
 
       const initialRuntimeId = options?.sessionId ?? activeSessionIdRef.current
       const initialSelectedId = selectedStoredSessionIdRef.current
@@ -413,53 +372,12 @@ export function useSlashCommand(deps: SlashCommandDeps) {
           ? ($sessionStates.get()[options.sessionId]?.storedSessionId ?? null)
           : (initialRoutedId ?? initialSelectedId))
 
-      let destination =
-        options?.destination ??
-        captureSubmissionDestination(initialStoredId ?? initialRuntimeId, ambientRequestGateway, undefined, {
-          ambient: true
-        })
+      const destination =
+        options?.destination ?? captureSubmissionDestination(initialStoredId ?? initialRuntimeId, ambientRequestGateway)
 
-      let requestGateway = destination.requestGateway
-
-      // `/new`, `/branch`, `/memory` and the owner-scoped read commands may run
-      // on an existing chat whose owner only the async probe can name. Adopt
-      // that proof into the destination the command uses (source/scope/request
-      // gateway included), exactly as submit does for a late lookup.
-      const needsLateOwner = () =>
-        !sessionOwnerIsKnown(destination.owner) && Boolean(destination.sessionId) && !ambientGatewayOwnsEverySession()
-
-      const adoptLateOwner = (owner: SessionOwnerScope): void => {
-        if (!sessionOwnerIsKnown(owner)) {
-          return
-        }
-
-        destination = captureSubmissionDestination(
-          destination.sessionId,
-          ambientRequestGateway,
-          { owner },
-          {
-            ambient: true
-          }
-        )
-        requestGateway = destination.requestGateway
-      }
-
-      const resolveLateOwner = async (method: string, runtimeId?: null | string): Promise<void> => {
-        if (!needsLateOwner()) {
-          return
-        }
-
-        adoptLateOwner(await destination.assertResolved(method, runtimeId))
-      }
+      const requestGateway = destination.requestGateway
 
       const retryOptions: SubmitTextOptions = { ...forwardableOptions(options), retryText: rawCommand }
-
-      // The retry journal entry and the skill kickoff both key on this
-      // destination, so a late owner must land before either is read or built.
-      await settleLateSlashOwner(
-        () => resolveLateOwner('slash.exec', initialRuntimeId),
-        Boolean(options?.submission_id)
-      )
 
       try {
         // An explicit retry of this exact invocation reuses its retained expansion; the same
@@ -515,22 +433,11 @@ export function useSlashCommand(deps: SlashCommandDeps) {
           // A command on a fresh draft mints the chat: hand the composer its new scope, so a
           // restore (unconsumed attachments, a rejected kickoff) and its exact-invocation retry
           // land on that chat instead of the abandoned draft bucket, which would re-run the command.
-          createSession: async () => {
-            const createdId = await createBackendSessionForSend(
+          createSession: () =>
+            createBackendSessionForSend(
               preview,
-              options?.onComposerScopeAssigned
-                ? { onComposerScopeAssigned: options.onComposerScopeAssigned }
-                : undefined
-            )
-
-            // As in submit.ts: the create may activate the new chat's profile, so follow its published owner.
-            if (createdId) {
-              destination = destinationAfterCreate(destination, createdId, ambientRequestGateway)
-              requestGateway = destination.requestGateway
-            }
-
-            return createdId
-          },
+              options?.onComposerScopeAssigned ? { onComposerScopeAssigned: options.onComposerScopeAssigned } : undefined
+            ),
           explicitRuntimeId: sessionHint,
           getRuntimeIdForStoredSession,
           requestGateway,
@@ -551,7 +458,7 @@ export function useSlashCommand(deps: SlashCommandDeps) {
         const sessionId = await ensureSessionId(ctx.sessionHint, ctx.command)
 
         if (!sessionId) {
-          notify({ askHermes: false, kind: 'error', title: copy.sessionUnavailable, message: copy.createSessionFailed })
+          notify({ kind: 'error', title: copy.sessionUnavailable, message: copy.createSessionFailed })
 
           return null
         }
@@ -634,8 +541,7 @@ export function useSlashCommand(deps: SlashCommandDeps) {
           const fork = await prepareSlashMessage(arg, sessionId, storedSessionId, requestGateway)
           const files = 'attachments' in fork ? fork.attachments : probe ? [] : undefined
           const result = await requestGateway<{ output?: string; attachments_used?: boolean }>('slash.exec', {
-            session_id: fork.session_id,
-            command: `${name} ${fork.text}`.trim(),
+            session_id: fork.session_id, command: `${name} ${fork.text}`.trim(),
             ...(files && { attachments: files })
           })
           if (result.attachments_used) {
@@ -649,7 +555,7 @@ export function useSlashCommand(deps: SlashCommandDeps) {
             return false
           }
 
-          renderSlashOutput(slashErrorText(error))
+          renderSlashOutput(`error: ${message}`)
         }
 
         return true
@@ -740,7 +646,7 @@ export function useSlashCommand(deps: SlashCommandDeps) {
           // the composer for editing instead of submitting it immediately.
           if (dispatch.type === 'prefill') {
             if (message) {
-              returnUnsent(message)
+              setComposerDraft(message)
             }
 
             // Nothing was sent: the attachments go back to the caller beside the draft.
@@ -895,7 +801,7 @@ export function useSlashCommand(deps: SlashCommandDeps) {
             return
           }
 
-          renderSlashOutput(slashErrorText(err))
+          renderSlashOutput(`error: ${dispatchMessage}`)
         }
       }
 
@@ -943,7 +849,7 @@ export function useSlashCommand(deps: SlashCommandDeps) {
             return
           }
 
-          renderSlashOutput(slashErrorText(err))
+          renderSlashOutput(`error: ${err instanceof Error ? err.message : String(err)}`)
         }
       }
 
@@ -952,52 +858,25 @@ export function useSlashCommand(deps: SlashCommandDeps) {
       // new branch in a dispatch ladder.
       const actionHandlers: Record<DesktopActionId, (ctx: SlashActionCtx) => Promise<void>> = {
         ...sessionCommandHandlers<SlashActionCtx>({
+          activeSessionIdRef,
           busyRef,
           attachments: invocationAttachments,
-          get destination() {
-            return destination
-          },
+          destination,
           onMessageAccepted: markAttachmentsConsumed,
           prepareSlashMessage,
           returnUnsent,
-          get requestGateway() {
-            return requestGateway
-          },
-          resolveOwner: (runtimeId?: null | string) => resolveLateOwner('slash.exec', runtimeId),
+          requestGateway,
           runExec,
           submitPromptText,
           updateSessionState,
           withSlashOutput
         }),
-        ...desktopReadCommandHandlers<SlashActionCtx>({
-          get owner() {
-            return destination.owner
-          },
-          get requestGateway() {
-            return requestGateway
-          },
-          updateSessionState,
-          // These read the owner through a getter, so the late proof must land
-          // before the handler body runs.
-          withSlashOutput: async ctx => {
-            await resolveLateOwner('slash.exec', ctx.sessionHint ?? initialRuntimeId).catch(() => undefined)
-
-            return withSlashOutput(ctx)
-          }
-        }),
+        ...desktopReadCommandHandlers<SlashActionCtx>({ requestGateway, updateSessionState, withSlashOutput }),
         // `/new <name>` titles the new chat, as in the CLI and TUI.
-        new: async ({ arg, sessionHint }) => {
+        new: async ({ arg }) => {
           // `/new` typed in a chat starts the next chat with that chat's agent,
           // like the sidebar's New chat on a viewed chat; only an ownerless
-          // composer (a blank draft) falls back to the generic default. Explain
-          // a refusal instead of silently opening the draft on the default
-          // machine; the rejection still lets the composer recover.
-          try {
-            await resolveLateOwner('slash.exec', sessionHint ?? initialRuntimeId)
-          } catch (err) {
-            notifyError(err, copy.sessionUnavailable)
-            throw err
-          }
+          // composer (a blank draft) falls back to the generic default.
           const owner = destination.owner
 
           if (isSessionOwnerRoute(owner) || (typeof owner === 'string' && owner)) {
@@ -1015,7 +894,6 @@ export function useSlashCommand(deps: SlashCommandDeps) {
         // `/branch` forks the tile's chat on the tile's machine and profile, not
         // the foreground's. Never mints a session: a bare draft has nothing to fork.
         branch: async ({ sessionHint }) => {
-          await resolveLateOwner('slash.exec', sessionHint ?? initialRuntimeId)
           await branchCurrentSession(
             sessionHint
               ? { owner: destination.owner, runtimeId: sessionHint, storedSessionId: initialStoredId }
@@ -1044,10 +922,7 @@ export function useSlashCommand(deps: SlashCommandDeps) {
               initialSessionId,
               storedSessionId,
               liveId =>
-                requestGateway(
-                  'session.interrupt',
-                  stopInterruptParams(liveId, [storedSessionId, initialSessionId], 'slash')
-                ),
+                requestGateway('session.interrupt', stopInterruptParams(liveId, [storedSessionId, initialSessionId], 'slash')),
               {
                 requestGateway,
                 onRecovered: recoveredId => {
@@ -1120,7 +995,7 @@ export function useSlashCommand(deps: SlashCommandDeps) {
               return
             }
 
-            renderSlashOutput(slashErrorText(err))
+            renderSlashOutput(`error: ${err instanceof Error ? err.message : String(err)}`)
           }
         },
         // /background (alias /bg) starts a detached background turn via the
@@ -1173,7 +1048,7 @@ export function useSlashCommand(deps: SlashCommandDeps) {
               return
             }
 
-            renderSlashOutput(slashErrorText(err))
+            renderSlashOutput(`error: ${err instanceof Error ? err.message : String(err)}`)
           }
         },
         // /compress (alias /compact) runs the gateway's dedicated
@@ -1368,7 +1243,7 @@ export function useSlashCommand(deps: SlashCommandDeps) {
               return
             }
 
-            renderSlashOutput(slashErrorText(err))
+            renderSlashOutput(`error: ${err instanceof Error ? err.message : String(err)}`)
           } finally {
             compressInFlightRef.current.delete(sessionId)
           }
@@ -1405,7 +1280,9 @@ export function useSlashCommand(deps: SlashCommandDeps) {
             applyReasoningSlashResult(result.value)
             // Typed while a reply streams: the owner applies the level from the next turn.
             renderSlashOutput(
-              result.status === 'deferred' ? translateNow('shell.modelMenu.pickDeferred', value) : `reasoning: ${value}`
+              result.status === 'deferred'
+                ? translateNow('shell.modelMenu.pickDeferred', value)
+                : `reasoning: ${value}`
             )
           } catch (err) {
             if (isMissingRpcMethod(err)) {
@@ -1414,7 +1291,7 @@ export function useSlashCommand(deps: SlashCommandDeps) {
               return
             }
 
-            renderSlashOutput(slashErrorText(err))
+            renderSlashOutput(`error: ${err instanceof Error ? err.message : String(err)}`)
           }
         },
         // /yolo maps to the status-bar YOLO control — a per-session approval
@@ -1501,7 +1378,7 @@ export function useSlashCommand(deps: SlashCommandDeps) {
 
             renderSlashOutput(renderWakeStatus(await status()))
           } catch (err) {
-            renderSlashOutput(slashErrorText(err))
+            renderSlashOutput(`error: ${err instanceof Error ? err.message : String(err)}`)
           }
         },
         // /handoff hands this session to a messaging platform. The platform is
@@ -1520,12 +1397,7 @@ export function useSlashCommand(deps: SlashCommandDeps) {
           const sid = sessionHint || activeSessionIdRef.current
 
           if (!sid) {
-            notify({
-              askHermes: false,
-              kind: 'error',
-              title: copy.sessionUnavailable,
-              message: copy.createSessionFailed
-            })
+            notify({ kind: 'error', title: copy.sessionUnavailable, message: copy.createSessionFailed })
 
             return
           }
@@ -1651,7 +1523,7 @@ export function useSlashCommand(deps: SlashCommandDeps) {
                 : translateNow('promptNotices.sessionCommands.titleCleared')
             )
           } catch (err) {
-            renderSlashOutput(slashErrorText(err))
+            renderSlashOutput(`error: ${err instanceof Error ? err.message : String(err)}`)
           }
         },
         help: async ctx => {
@@ -1668,7 +1540,7 @@ export function useSlashCommand(deps: SlashCommandDeps) {
 
             renderSlashOutput(renderCommandsCatalog(catalog, copy))
           } catch (err) {
-            renderSlashOutput(slashErrorText(err))
+            renderSlashOutput(`error: ${err instanceof Error ? err.message : String(err)}`)
           }
         },
         // /journey (aliases /learning, /memory-graph) opens the memory graph
@@ -1693,10 +1565,6 @@ export function useSlashCommand(deps: SlashCommandDeps) {
 
             return
           }
-
-          // Outside the dialog's try/catch: an owner that stays unresolved must
-          // refuse the command, not open another machine's local queue.
-          await resolveLateOwner('memory.pending', initialRuntimeId)
 
           const scope = profileScopeForSessionOwner(destination.owner)
 
@@ -1833,7 +1701,7 @@ export function useSlashCommand(deps: SlashCommandDeps) {
               renderSlashOutput('next browser tool call will use this CDP endpoint')
             }
           } catch (err) {
-            renderSlashOutput(slashErrorText(err))
+            renderSlashOutput(`error: ${err instanceof Error ? err.message : String(err)}`)
           }
         }
       }
@@ -1872,24 +1740,18 @@ export function useSlashCommand(deps: SlashCommandDeps) {
           sessions.find(session => (session.preview ?? '').toLowerCase().includes(lower))
 
         if (!match) {
-          const focused = $focusedStoredSessionId.get()
+          if (isSessionIdCandidate(query)) {
+            await resumeStoredSession(query)
 
-          // Opening an id nobody has would trade the current chat for a blank one, so look it up first.
-          const found = isSessionIdCandidate(query)
-            ? await probeStoredSession(query, rememberedOwnerForResume(query))
-            : undefined
-
-          if (!found || found.status === 'gone') {
-            notify({ kind: 'error', message: copy.resumeFailed })
-          } else if ($focusedStoredSessionId.get() === focused) {
-            // The lookup can be slow: a user who moved to another chat meanwhile stays there.
-            openPickedSession(query, found.status === 'found' ? found.session : undefined)
+            return
           }
+
+          notify({ kind: 'error', message: copy.resumeFailed })
 
           return
         }
 
-        openPickedSession(match.id, match)
+        await resumeStoredSession(match.id)
       }
 
       // The whole dispatcher: resolve the command's desktop surface, then act on
@@ -1909,7 +1771,8 @@ export function useSlashCommand(deps: SlashCommandDeps) {
           // messages) — so without this restore, any payload after a degenerate
           // slash (`/ text`, `/` + newline) is lost forever. Hand it back.
           if (typedCommand.replace(/^\/+/, '').trim()) {
-            returnUnsent(typedCommand)
+            setComposerDraft(typedCommand)
+            attachmentState.prefill = true
           }
 
           const sessionId = await ensureSessionId(sessionHint)
@@ -2002,9 +1865,9 @@ export function useSlashCommand(deps: SlashCommandDeps) {
       handleSkinCommand,
       handoffSession,
       openMemoryGraph,
-      openPickedSession,
       refreshSessions,
       ambientRequestGateway,
+      resumeStoredSession,
       selectedStoredSessionIdRef,
       startFreshSessionDraft,
       ambientSubmitPromptText,

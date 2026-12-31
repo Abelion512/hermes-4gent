@@ -1,8 +1,7 @@
-"""Shared ``/suggestions`` command logic for CLI, gateway and local sessions.
+"""Shared ``/suggestions`` command logic for CLI and gateway.
 
-Every surface calls ``handle_suggestions_command(args, origin=..., surface=...)`` and presents the
-returned text, so they cannot drift; ``surface`` decides whether the answer names the write forms
-at all (a local session refuses them, gateway/session_commands.py). Subcommands are in ``_USAGE``.
+Both surfaces call ``handle_suggestions_command(args, origin=...)`` and present the returned text,
+so the two surfaces can never drift. Subcommands are listed in ``_USAGE``.
 """
 
 from __future__ import annotations
@@ -12,22 +11,13 @@ from typing import Any, Dict, Optional
 
 logger = logging.getLogger(__name__)
 
-# Where the write forms run: `accept` and `catalog` schedule cron jobs that deliver to the chat
-# that sends them, which a local session (Desktop, Ink, ACP: its own slash.exec) is not.
-_MESSAGING_FORMS = "a messaging chat (Telegram, Discord, Slack, ...) or the classic CLI (`hermes --cli`)"
 
-
-def _fmt_pending(pending: list, surface: str) -> str:
+def _fmt_pending(pending: list) -> str:
     if not pending:
-        if surface == "local":
-            return ("No suggested automations right now.\n"
-                    f"Add or accept them from {_MESSAGING_FORMS}.")
         return ("No suggested automations right now.\n"
                 "Try `/suggestions catalog` to see the curated starter set, or "
                 "install a blueprint skill to get one.")
-    lines = ([f"Suggested automations — accept or dismiss them from {_MESSAGING_FORMS}:\n"]
-             if surface == "local" else
-             ["Suggested automations — `/suggestions accept N` or `dismiss N`:\n"])
+    lines = ["Suggested automations — `/suggestions accept N` or `dismiss N`:\n"]
     for i, s in enumerate(pending, 1):
         sched = (s.get("job_spec", {}) or {}).get("schedule", "?")
         lines.append(f"  {i}. {s.get('title', '(untitled)')}  [{sched}]  ({s.get('source', '?')})")
@@ -57,8 +47,6 @@ def _accept(store, rest: str, origin, surface: str) -> str:
         job = store.accept_suggestion(rest, origin=origin)
     except CronSchedulerRegistrationError as e:
         return e.user_message()
-    except store.SuggestionPromptRefused as e:
-        return f"Not scheduled. {e}"
     if job is None:
         return f"No pending suggestion matches '{rest}'. Run /suggestions to list them."
     sched = job.get("schedule_display") or (job.get("job_spec", {}) or {}).get("schedule", "")
@@ -95,7 +83,7 @@ def _clear(store, rest: str, origin, surface: str) -> str:
 
 
 _SUBCOMMANDS = {
-    "": lambda store, rest, origin, surface: _fmt_pending(store.list_pending(), surface),
+    "": lambda store, rest, origin, surface: _fmt_pending(store.list_pending()),
     "accept": _accept, "add": _accept, "schedule": _accept,
     "dismiss": _dismiss, "no": _dismiss, "reject": _dismiss,
     "catalog": _catalog, "clear": _clear}

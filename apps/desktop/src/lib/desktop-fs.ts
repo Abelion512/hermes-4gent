@@ -11,7 +11,6 @@ import type {
 import { translateNow } from '@/i18n'
 import { hostHas } from '@/lib/host-capabilities'
 import { isWindowsAbsolutePath } from '@/lib/path-compare'
-import { chatRunsElsewhere } from '@/lib/profile-override'
 import {
   $remoteFsRenameByKey,
   isRemoteFsRenameSupported,
@@ -57,14 +56,8 @@ export function desktopFsCacheKey(connection: HermesConnection | null = $connect
   return connectionCacheKey(connection)
 }
 
-export function isDesktopFsRemoteMode(scope?: DesktopFsSessionScope) {
-  const connectionId = scope && fsRoute(scope).owner.connectionId
-
-  return (
-    $connection.get()?.mode === 'remote' ||
-    !hostHas('nativeHostFiles') ||
-    Boolean(connectionId && connectionId !== LOCAL_CONNECTION_ID)
-  )
+export function isDesktopFsRemoteMode() {
+  return $connection.get()?.mode === 'remote' || !hostHas('nativeHostFiles')
 }
 
 /** Whether a request for `scope` goes to a gateway rather than this computer's disk: the window
@@ -102,12 +95,6 @@ export interface DesktopFsSessionScope {
   sessionId?: null | string
 }
 
-/** A Docker chat's file as the chat names it. The preview reads it on this disk, where another sandbox's copy
- *  can stand in for a lost one, so an edit goes to the chat's gateway: it refuses to change that copy. */
-export interface AgentFile extends DesktopFsSessionScope {
-  path: string
-}
-
 interface FsRoute {
   owner: { connectionId?: string; profile?: string }
   sessionId?: string
@@ -116,7 +103,7 @@ interface FsRoute {
 /** Where a gateway file request goes. A session id travels only with the profile (and
  *  connection) that owns it: a Bot or pooled chat's owner can differ from the window's. With
  *  no known owner the request names no session and goes to the window's profile. */
-export function fsRoute(scope?: DesktopFsSessionScope): FsRoute {
+function fsRoute(scope?: DesktopFsSessionScope): FsRoute {
   const sessionId = scope?.sessionId || undefined
   const explicitOwner = scope?.owner?.connectionId || scope?.owner?.profile ? scope.owner : null
   const owner = explicitOwner ?? (sessionId ? sessionFileOwnerScope(sessionId) : null)
@@ -135,12 +122,9 @@ export function desktopFsSessionOwner(scope?: DesktopFsSessionScope): { connecti
  *  local AND the owner route is too. A session owned by another registry connection keeps its files
  *  there, so its requests go through that connection even from a local-primary window. */
 function readsThisMachine(route: FsRoute): boolean {
-  return !isDesktopFsRemoteMode({ owner: route.owner })
-}
+  const connectionId = route.owner.connectionId
 
-/** `readsThisMachine`, plus the chat whose profile's own saved override sends it to another gateway. */
-async function usesThisDisk(route: FsRoute, scope?: DesktopFsSessionScope): Promise<boolean> {
-  return readsThisMachine(route) && !(await chatRunsElsewhere(scope))
+  return !isDesktopFsRemoteMode() && (!connectionId || connectionId === LOCAL_CONNECTION_ID)
 }
 
 /** Canonical key for the exact filesystem backend + profile that a read, write,
@@ -269,7 +253,7 @@ export async function readDesktopFileText(
   const fullHtml = options === true
   const full = fullHtml || Boolean(typeof options === 'object' && options?.full)
 
-  if (await usesThisDisk(route, scope)) {
+  if (readsThisMachine(route)) {
     const flags = typeof options === 'object' ? options : full ? { full: true } : undefined
     const result = flags ? await bridge().readFileText(path, flags) : await bridge().readFileText(path)
 
@@ -304,18 +288,16 @@ function textWriteFields(content: string, source?: TextFileSource) {
 // both modes. Stale-on-disk detection is the caller's job (re-read before save).
 // A gateway save names the session the file was read for, so it lands where that read did.
 // `source` is the read the text came from: with it, the file's own line endings are kept.
-// `agentFile` is the file's name and chat when `path` is only where this disk reads it.
 export async function writeDesktopFileText(
   path: string,
   content: string,
   scope?: DesktopFsSessionScope,
-  source?: TextFileSource,
-  agentFile?: AgentFile
+  source?: TextFileSource
 ): Promise<{ path: string }> {
   const desktop = bridge()
-  const route = fsRoute(agentFile ?? scope)
+  const route = fsRoute(scope)
 
-  if (!agentFile && (await usesThisDisk(route, scope))) {
+  if (readsThisMachine(route)) {
     if (!desktop.writeTextFile) {
       throw new Error('Saving is not available')
     }
@@ -325,11 +307,7 @@ export async function writeDesktopFileText(
 
   const result = await remoteFsApi<{ ok?: boolean; path?: string }>(
     '/api/fs/write-text',
-    {
-      ...textWriteFields(content, source),
-      path: agentFile?.path ?? path,
-      ...(route.sessionId ? { session_id: route.sessionId } : {})
-    },
+    { ...textWriteFields(content, source), path, ...(route.sessionId ? { session_id: route.sessionId } : {}) },
     route.owner
   )
 
@@ -347,7 +325,7 @@ export async function createRemoteDir(path: string, scope?: DesktopFsSessionScop
 export async function readDesktopFileDataUrl(path: string, scope?: DesktopFsSessionScope): Promise<string> {
   const route = fsRoute(scope)
 
-  if (await usesThisDisk(route, scope)) {
+  if (readsThisMachine(route)) {
     const result = await bridge().readFileDataUrl(path)
 
     if (isReadFileErrorResult(result)) {
@@ -393,25 +371,14 @@ export async function readDesktopFileDataUrlLocalFirst(path: string): Promise<st
   return readDesktopFileDataUrl(path)
 }
 
-/** Whether git for `scope` runs on this computer rather than through the gateway that owns it. */
-function gitRunsHere(scope?: DesktopFsSessionScope): boolean {
-  const explicitConnectionId = scope?.owner?.connectionId?.trim() || ''
+export async function desktopGitRoot(path: string): Promise<string | null> {
+  const desktop = bridge()
 
-  return explicitConnectionId
-    ? explicitConnectionId === LOCAL_CONNECTION_ID && hostHas('nativeHostFiles')
-    : !isDesktopFsRemoteMode()
-}
-
-export async function desktopGitRoot(path: string, scope?: DesktopFsSessionScope): Promise<string | null> {
-  if (gitRunsHere(scope)) {
-    const desktop = typeof window === 'undefined' ? undefined : window.hermesDesktop
-
-    return desktop?.gitRoot ? desktop.gitRoot(path) : null
+  if (!isDesktopFsRemoteMode()) {
+    return desktop.gitRoot ? desktop.gitRoot(path) : null
   }
 
-  const route = fsRoute(scope)
-
-  return (await remoteFsApi<{ root: string | null }>(fsPath('git-root', path), undefined, route.owner)).root
+  return (await remoteFsApi<{ root: string | null }>(fsPath('git-root', path))).root
 }
 
 export async function desktopDefaultCwd(scope?: DesktopFsSessionScope): Promise<{ branch: string; cwd: string } | null> {
@@ -552,17 +519,10 @@ export async function copyTextToClipboard(text: string): Promise<void> {
 
 // Working-tree-vs-HEAD diff for one file. Empty when unchanged / not a repo.
 // Remote gateway → backend git (/api/git/file-diff); local → Electron git.
-// `scope.owner` names the machine, as in `desktopGitRoot`.
-export async function desktopFileDiff(
-  repoRoot: string,
-  filePath: string,
-  scope?: DesktopFsSessionScope
-): Promise<string> {
-  if (!gitRunsHere(scope)) {
+export async function desktopFileDiff(repoRoot: string, filePath: string): Promise<string> {
+  if (isDesktopFsRemoteMode()) {
     const result = await remoteFsApi<{ diff: string }>(
-      `/api/git/file-diff?path=${encodeURIComponent(repoRoot)}&file=${encodeURIComponent(filePath)}`,
-      undefined,
-      fsRoute(scope).owner
+      `/api/git/file-diff?path=${encodeURIComponent(repoRoot)}&file=${encodeURIComponent(filePath)}`
     )
 
     return result.diff || ''

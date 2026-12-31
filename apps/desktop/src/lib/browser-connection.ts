@@ -1,4 +1,4 @@
-import { isAgentToolsOnlyConnection, LOCAL_CONNECTION_ID } from '@hermes/shared'
+import { LOCAL_CONNECTION_ID } from '@hermes/shared'
 
 import type {
   DesktopConnectionKind,
@@ -233,7 +233,7 @@ export function createBrowserConnectionBridge({
       return { agents: [], sources: [] }
     }
 
-    const rows = (await relays.gateways().catch(() => [])).filter(row => !isAgentToolsOnlyConnection(row))
+    const rows = await relays.gateways().catch(() => [])
 
     const read = await Promise.all(
       rows.map(async row => {

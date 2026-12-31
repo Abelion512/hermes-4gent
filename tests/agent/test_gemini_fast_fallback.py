@@ -8,7 +8,7 @@ immediately.
 """
 from unittest.mock import MagicMock
 
-from agent.turn_recovery import _pool_may_recover_from_rate_limit
+from run_agent import _pool_may_recover_from_rate_limit
 
 
 def _pool(entries: int = 2):

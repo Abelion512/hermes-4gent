@@ -3,21 +3,13 @@ import { type EditorState, type Extension, StateEffect, StateField } from '@code
 
 // CodeMirror drops which line break ended each line and joins the text with "\n". For a file that has
 // CRs, keep every line's own break beside the document, so an edit never rewrites lines it did not touch.
-export function keepLineEndings(text: string): {
-  extension: Extension
-  read: (state: EditorState) => string
-  /** Added after `extension`: a new editor starts on the breaks `state` has now, not on the file's first ones. */
-  resume: (state: EditorState) => Extension
-  /** Goes with an edit that turns the document into `next`: its lines get the breaks they have there. */
-  replaceWith: (next: string) => StateEffect<unknown>[]
-} {
+export function keepLineEndings(text: string): { extension: Extension; read: (state: EditorState) => string } {
   if (!text.includes('\r')) {
-    return { extension: [], read: state => state.doc.toString(), replaceWith: () => [], resume: () => [] }
+    return { extension: [], read: state => state.doc.toString() }
   }
 
   // Same split as CodeMirror's own, so entry N is the break after line N + 1.
-  const breaksOf = (value: string) => value.match(/\r\n?|\n/g) ?? []
-  const original = breaksOf(text)
+  const original = text.match(/\r\n?|\n/g) ?? []
   const count = (ending: string) => original.filter(value => value === ending).length
   const usual = ['\r\n', '\n', '\r'].reduce((best, ending) => (count(ending) > count(best) ? ending : best))
   const restore = StateEffect.define<readonly string[]>()
@@ -29,7 +21,7 @@ export function keepLineEndings(text: string): {
         return value
       }
 
-      // Undo/redo, or `replaceWith`. History lists a group's effects newest first: the last one is the state it returns to.
+      // Undo/redo. History lists a group's effects newest first: the last one is the state it returns to.
       const restored = tr.effects.findLast(effect => effect.is(restore))
 
       if (restored) {
@@ -67,12 +59,6 @@ export function keepLineEndings(text: string): {
       }
 
       return out
-    },
-    replaceWith: next => [restore.of(breaksOf(next))],
-    resume: state => {
-      const breaks = state.field(endings)
-
-      return endings.init(() => breaks)
     }
   }
 }

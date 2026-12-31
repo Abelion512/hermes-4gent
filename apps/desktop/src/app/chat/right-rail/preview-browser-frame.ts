@@ -19,8 +19,6 @@ export interface BrowserPreviewFrameOptions {
   navigationRef: RefObject<PreviewNavigationSurface | null>
   /** The frame reported a load failure for `url`. */
   onError: (url: string) => void
-  /** The frame finished loading `url`. */
-  onLoaded?: (url: string) => void
   setCurrentUrl: (url: string) => void
   setLoading: (loading: boolean) => void
   url: string
@@ -32,7 +30,6 @@ export function mountBrowserPreviewFrame({
   host,
   navigationRef,
   onError,
-  onLoaded,
   setCurrentUrl,
   setLoading,
   url
@@ -63,7 +60,6 @@ export function mountBrowserPreviewFrame({
   const onLoad = () => {
     setCurrentUrl(frame.src)
     setLoading(false)
-    onLoaded?.(frame.src)
   }
 
   const onFrameError = () => {

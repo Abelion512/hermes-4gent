@@ -3,8 +3,6 @@ import { useCallback, useMemo } from 'react'
 import { useI18n } from '@/i18n'
 import { selectDesktopPaths } from '@/lib/desktop-fs'
 import { displayPath } from '@/lib/display-path'
-import { notifyError } from '@/store/notifications'
-import type { GroupWorkspace } from '@/store/overview-contributions'
 
 import type { StatusbarMenuItem } from '../statusbar-controls'
 
@@ -12,8 +10,6 @@ interface FocusedTarget {
   focusedOnOtherGateway: boolean
   focusedRuntimeId: null | string
   primaryFocused: boolean
-  groupChatInFront: boolean
-  room?: GroupWorkspace
 }
 
 /**
@@ -29,42 +25,33 @@ export function useChangeWorkspaceItem(
   changeSessionCwd: (cwd: string, sessionId?: string) => Promise<void>,
   currentCwd: string,
   busy: boolean,
-  { focusedOnOtherGateway, focusedRuntimeId, groupChatInFront, primaryFocused, room }: FocusedTarget
+  { focusedOnOtherGateway, focusedRuntimeId, primaryFocused }: FocusedTarget
 ): StatusbarMenuItem {
-  const { t } = useI18n()
-  const title = t.rightSidebar.changeCwdTitle
+  const title = useI18n().t.rightSidebar.changeCwdTitle
   const targetId = primaryFocused ? undefined : focusedRuntimeId || null
 
   const changeWorkspace = useCallback(async () => {
-    const options = {
+    const [dir] = await selectDesktopPaths({
       defaultPath: currentCwd || undefined,
       directories: true,
       multiple: false,
       title
-    }
+    })
 
-    try {
-      const [dir] = await (room
-        ? selectDesktopPaths(options, { owner: { connectionId: room.connectionId, profile: room.profile } })
-        : selectDesktopPaths(options))
-
-      if (dir) {
-        await (room ? room.change(dir) : changeSessionCwd(dir, targetId ?? undefined))
-      }
-    } catch (error) {
-      notifyError(error, t.desktop.cwdChangeFailed)
+    if (dir) {
+      await changeSessionCwd(dir, targetId ?? undefined)
     }
-  }, [changeSessionCwd, currentCwd, room, t.desktop.cwdChangeFailed, targetId, title])
+  }, [changeSessionCwd, currentCwd, targetId, title])
 
   return useMemo(
     () => ({
       disabled: busy,
-      hidden: !groupChatInFront && (targetId === null || focusedOnOtherGateway),
+      hidden: targetId === null || focusedOnOtherGateway,
       id: 'change-workspace-path',
       label: title,
       onSelect: () => void changeWorkspace(),
       title: currentCwd ? displayPath(currentCwd) : undefined
     }),
-    [busy, changeWorkspace, currentCwd, focusedOnOtherGateway, groupChatInFront, targetId, title]
+    [busy, changeWorkspace, currentCwd, focusedOnOtherGateway, targetId, title]
   )
 }

@@ -1,10 +1,7 @@
 import { revealTreePane } from '@/components/pane-shell/tree/store'
-import { frontPane } from '@/store/fronted-chat'
 import type { NewChatWorkspaceTarget } from '@/store/session'
 
 export interface FreshSessionDraftOptions {
-  /** The user's own New chat: main gets the keyboard, even when it was already blank. */
-  byHand?: boolean
   /** The rail already owns this draft request; do not supersede its activation. */
   preserveProfileSwitch?: boolean
   preserveRoute?: boolean
@@ -18,9 +15,7 @@ export interface FreshSessionDraftOptions {
 }
 
 export function revealWorkspaceOnFreshDraft(options: FreshSessionDraftOptions): void {
-  if (options.byHand) {
-    frontPane('workspace')
-  } else if (options.revealWorkspace !== false) {
+  if (options.revealWorkspace !== false) {
     revealTreePane('workspace')
   }
 }

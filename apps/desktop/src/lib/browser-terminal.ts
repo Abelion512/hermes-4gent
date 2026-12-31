@@ -454,9 +454,7 @@ export function createBrowserTerminal(options: BrowserTerminalOptions): Terminal
     return true
   }
 
-  const pause = (event: Event) => {
-    // An unload that asks first may be cancelled; pagehide pauses if it goes ahead.
-    if (event.defaultPrevented) {return}
+  const pause = () => {
     paused = true
     terminals.forEach(state => {
       stopSocket(state)

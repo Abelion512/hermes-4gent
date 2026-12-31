@@ -230,6 +230,7 @@ TOOLSETS = {
     "hermes-email": _bundle("Email bot toolset - interact with Hermes via email (IMAP/SMTP)"),
     "hermes-mattermost": _bundle("Mattermost bot toolset - self-hosted team messaging (full access)"),
     "hermes-matrix": _bundle("Matrix bot toolset - decentralized encrypted messaging (full access)"),
+    "hermes-sms": _bundle("SMS bot toolset - interact with Hermes via SMS (Twilio)"),
     "hermes-webhook": _ts("Webhook toolset - receive and process external webhook events", _HERMES_WEBHOOK_SAFE_TOOLS),
     "hermes-gateway": _ts(
         "Gateway toolset - union of all messaging platform tools",
@@ -237,7 +238,7 @@ TOOLSETS = {
         includes=[
             "hermes-telegram", "hermes-discord", "hermes-whatsapp", "hermes-slack",
             "hermes-signal", "hermes-bluebubbles", "hermes-email",
-            "hermes-mattermost", "hermes-matrix",
+            "hermes-sms", "hermes-mattermost", "hermes-matrix",
             "hermes-webhook",
         ],
     ),
@@ -248,8 +249,7 @@ TOOLSETS = {
 # resolves to the core tools it carried; they stay out of TOOLSETS, ``hermes-gateway`` and every listing so no
 # surface advertises an adapter core no longer ships.
 RETIRED_CORE_BUNDLES = {"hermes-weixin": _bundle("Weixin toolset (retired; Weixin is the weixin plugin)"),
-                        "hermes-qqbot": _bundle("QQ Bot toolset (retired; QQ Bot is the qqbot plugin)"),
-                        "hermes-sms": _bundle("SMS toolset (retired; SMS is the sms plugin)")}
+                        "hermes-qqbot": _bundle("QQ Bot toolset (retired; QQ Bot is the qqbot plugin)")}
 
 # Toolset -> the session platforms it exists for, from the specs that carry ``platforms``.
 TOOLSET_SESSION_PLATFORMS = {name: spec["platforms"] for name, spec in TOOLSETS.items() if "platforms" in spec}

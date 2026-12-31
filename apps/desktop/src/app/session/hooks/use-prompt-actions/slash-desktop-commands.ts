@@ -1,19 +1,14 @@
-import { clipUnits } from '@hermes/shared/text-clip'
-
 import { runtimeTranslations } from '@/i18n/runtime'
 import { chatMessageText, toChatMessages } from '@/lib/chat-messages'
 import { isMissingRpcMethod } from '@/lib/gateway-rpc'
 import { openCommandPalette } from '@/store/command-palette'
-import { serverOwnsComposerQueue } from '@/store/composer-queue'
 import { $displayTimestamps, setDisplayTimestampsWindowOverride } from '@/store/display-timestamps'
 import { runExportProfileFlow, runImportProfileFlow } from '@/store/profile-share'
 import { $connection } from '@/store/session'
-import type { SessionOwnerScope } from '@/store/session-request-router'
 import type { SessionMessage } from '@/types/hermes'
 
 import type { ClientSessionState } from '../../../types'
 
-import { readHistoryRows, readLatestStoredRows, readWithLegacyResumeFallback } from './stored-history'
 import type { GatewayRequest } from './utils'
 
 // T11 (#134889): /rollback, /agents (/tasks), /config and /history on the session owner's existing
@@ -21,7 +16,7 @@ import type { GatewayRequest } from './utils'
 // `/config` / `/history` were marked terminal-only, so Desktop either dead-ended or never offered them.
 // Each verb here is the one Ink and the owner already serve: rollback.list|diff|restore,
 // subagent.list + process.list, config.get key=full (the presentation-only projection) and the
-// paginated REST transcript, with session.resume only where that read cannot finish (#173070).
+// session.resume transcript snapshot.
 
 interface SlashOutput {
   render: (text: string) => void
@@ -30,8 +25,6 @@ interface SlashOutput {
 }
 
 export interface DesktopReadCommandEnv<C extends { arg: string }> {
-  /** The session owner's route: the REST history reads go to its connection + profile. */
-  owner?: SessionOwnerScope
   requestGateway: GatewayRequest
   updateSessionState: (
     sessionId: string,
@@ -293,7 +286,7 @@ export function formatHistory(rows: SessionMessage[]): string {
       return []
     }
 
-    const clipped = text.length > HISTORY_PREVIEW ? `${clipUnits(text, HISTORY_PREVIEW)}…` : text
+    const clipped = text.length > HISTORY_PREVIEW ? `${text.slice(0, HISTORY_PREVIEW)}…` : text
 
     return [`${message.role === 'user' ? t.historyYou : t.historyHermes}: ${clipped}`]
   })
@@ -302,18 +295,7 @@ export function formatHistory(rows: SessionMessage[]): string {
 }
 
 export function desktopReadCommandHandlers<C extends { arg: string }>(env: DesktopReadCommandEnv<C>) {
-  const { updateSessionState } = env
-
-  // Read per call: withSlashOutput may create the chat, which moves the command to that chat's owner.
-  const requestGateway: GatewayRequest = (method, params, timeoutMs) => env.requestGateway(method, params, timeoutMs)
-
-  // A REST route the backend lacks falls back to the legacy sidecar's own resume snapshot, never on a
-  // canonical gateway (a bare resume there inlines the whole transcript).
-  const legacyFallback = (out: SlashOutput) => ({
-    canonical: serverOwnsComposerQueue(out.storedSessionId ?? out.sessionId),
-    requestGateway,
-    sessionId: out.sessionId
-  })
+  const { requestGateway, updateSessionState } = env
 
   const handlers = {
     rollback: async (ctx: C) => {
@@ -349,17 +331,14 @@ export function desktopReadCommandHandlers<C extends { arg: string }>(env: Deskt
         // session's transcript so the removed turns leave the screen. File-only restores keep it.
         if (restore?.success && restore.history_removed && !request.params.file_path) {
           try {
-            // The newest REST page, not a bare session.resume (full transcript inline, 4130 past the guard).
-            if (!out.storedSessionId) {
-              throw new Error('no stored session to reload')
+            const snapshot = await requestGateway<{ messages?: SessionMessage[] }>('session.resume', {
+              session_id: out.sessionId
+            })
+
+            if (Array.isArray(snapshot?.messages)) {
+              const messages = toChatMessages(snapshot.messages)
+              updateSessionState(out.sessionId, state => ({ ...state, messages }), out.storedSessionId)
             }
-
-            const storedId = out.storedSessionId
-
-            const messages = toChatMessages(
-              await readWithLegacyResumeFallback(() => readLatestStoredRows(storedId, env.owner), legacyFallback(out))
-            )
-            updateSessionState(out.sessionId, state => ({ ...state, messages }), out.storedSessionId)
           } catch {
             text += `\n${copy().reopenForRewind}`
           }
@@ -544,9 +523,11 @@ export function desktopReadCommandHandlers<C extends { arg: string }>(env: Deskt
       }
 
       try {
-        out.render(
-          formatHistory(await readHistoryRows(out.storedSessionId, env.owner, { requestGateway, sessionId: out.sessionId }))
-        )
+        const snapshot = await requestGateway<{ messages?: SessionMessage[] }>('session.resume', {
+          session_id: out.sessionId
+        })
+
+        out.render(formatHistory(Array.isArray(snapshot?.messages) ? snapshot.messages : []))
       } catch (err) {
         out.render(errorText(err))
       }

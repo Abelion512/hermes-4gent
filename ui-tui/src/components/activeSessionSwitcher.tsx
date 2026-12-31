@@ -2,7 +2,6 @@ import { Box, Text, useInput, useStdout } from '@hermes/ink'
 import type { SessionListResult, SessionListRow } from '@hermes/shared/gateway-events'
 import type { SessionActiveItem, SessionActiveListResponse, SessionCloseResponse } from '@hermes/shared/gateway-types'
 import { sessionScopedModelArg } from '@hermes/shared/slash-input'
-import { clipUnits } from '@hermes/shared/text-clip'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import type { GatewayClient } from '../gatewayClient.js'
@@ -276,7 +275,7 @@ export const draftTitleFromPrompt = (prompt: string, max = TITLE_MAX) => {
     return compact
   }
 
-  return `${clipUnits(compact, max - 1).trimEnd()}…`
+  return `${compact.slice(0, Math.max(0, max - 1)).trimEnd()}…`
 }
 
 function OrchestratorHintSegments({ segments, t }: OrchestratorHintTextProps) {
@@ -590,13 +589,8 @@ export function ActiveSessionSwitcher({
   const draftHasText = Boolean(draft.trim())
 
   useInput((ch, key) => {
-    // Esc in the nested model picker is the picker's own: it comes back here with the draft intact.
-    if (pickingModel) {
+    if (pickingModel || deletePending()) {
       return
-    }
-
-    if (deletePending()) {
-      return key.escape ? onCancel() : undefined
     }
 
     // Two-press history delete: once armed, only a second `d` deletes; any
@@ -667,7 +661,11 @@ export function ActiveSessionSwitcher({
 
     if (key.return) {
       if (newSelected) {
-        return onNew() // a typed prompt already returned above
+        if (!draftHasText) {
+          return onNew()
+        }
+
+        return
       }
 
       if (selectedKind === 'live' && items[sel - 1]) {

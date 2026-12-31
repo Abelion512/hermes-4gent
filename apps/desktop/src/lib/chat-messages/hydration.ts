@@ -40,15 +40,12 @@ import {
 } from './tool-parts'
 import type { ChatMessage, ChatMessagePart } from './types'
 
-// How each block and warning list appended by agent/context_references.py opens, up to
-// the reference it is about. A header line over anything else is the user's own text.
-const CONTEXT_FOOTER_RE =
-  /(?:^|\n)--- (?:Attached Context ---\s*\n(?:📄|🧾|📎|📁|🌐|📌) (\S.*?)(?: \(| — )|Context Warnings ---\s*\n- (\S.*?): )/gu
-const ATTACHED_CONTEXT_HEADER_RE = /(?:^|\n)--- Attached Context ---[ \t]*\r?\n/
+const ATTACHED_CONTEXT_MARKER_RE = /(?:^|\n)--- Attached Context ---\s*\n/
 // A background-process heartbeat wake persisted by a backend older than the
 // one that types those rows `display_kind=hidden`. It is model scaffolding,
 // not something the user wrote, so it never paints as a bubble.
 const LEGACY_HEARTBEAT_ROW_RE = /^\[Background process \S+ heartbeat #\d+ /
+const CONTEXT_WARNINGS_MARKER_RE = /(?:^|\n)--- Context Warnings ---[\s\S]*$/
 const CONTEXT_REF_RE = /@(file|folder|url|image|tool|terminal):(?:"[^"\n]+"|'[^'\n]+'|`[^`\n]+`|\S+)/g
 
 // Native ingress persists the image-routing hints followed by one placeholder
@@ -56,20 +53,13 @@ const CONTEXT_REF_RE = /@(file|folder|url|image|tool|terminal):(?:"[^"\n]+"|'[^'
 function persistedImageRefs(text: string) {
   const suffix = /\n\n((?:\[Image attached(?: at)?: [^\n]+\]\n)+)((?:\[screenshot\](?:\n|$))+)$/.exec(text)
 
-  if (!suffix) {
-    return extractImageRefs(text)
-  }
+  if (!suffix) { return extractImageRefs(text) }
   const paths = [...suffix[1].matchAll(/^\[Image attached(?: at)?: (.+)\]$/gm)].map(match => match[1])
 
-  if (paths.length !== suffix[2].split('[screenshot]').length - 1) {
-    return extractImageRefs(text)
-  }
+  if (paths.length !== suffix[2].split('[screenshot]').length - 1) { return extractImageRefs(text) }
   const extracted = extractImageRefs(text.slice(0, suffix.index))
 
-  return {
-    cleanedText: extracted.cleanedText,
-    refs: [...extracted.refs, ...paths.map(path => `@image:${formatRefValue(path)}`)]
-  }
+  return { cleanedText: extracted.cleanedText, refs: [...extracted.refs, ...paths.map(path => `@image:${formatRefValue(path)}`)] }
 }
 
 const MEDIA_LINE_RE = /^MEDIA:\s*(\S(?:.*\S)?)$/
@@ -109,9 +99,7 @@ function persistedMediaRefs(text: string) {
     const value = FILE_REF_LINE_RE.exec(line.trim())?.[1]
     const relative = value ? unwrapReferenceValue(value).replace(/\\/g, '/').replace(/^\.\//, '') : ''
 
-    return (
-      Boolean(relative) && !ABSOLUTE_MEDIA_PATH_RE.test(relative) && paths.some(path => path.endsWith(`/${relative}`))
-    )
+    return Boolean(relative) && !ABSOLUTE_MEDIA_PATH_RE.test(relative) && paths.some(path => path.endsWith(`/${relative}`))
   }
 
   const cleanedText = segments
@@ -215,36 +203,6 @@ function codexMessageItemText(message: SessionMessage): { commentary: string[]; 
   return { commentary, reply: replies.join('') }
 }
 
-/**
- * Where the generated footer of a stored prompt starts, or undefined when it has none. The headers are
- * plain text, so the user can quote them, and an attached file can contain them. A real footer follows
- * the reference it expands, which tells it from a quote; rows from older gateways lost those references,
- * so outside code the first footer counts either way. Inside code it must name one: that is a real
- * footer below a fence the user never closed.
- */
-function contextFooterStart(text: string): number | undefined {
-  const footers = [...text.matchAll(CONTEXT_FOOTER_RE)].map(match => {
-    const before = text.slice(0, match.index)
-    const ref = match[1] ?? match[2]
-
-    return {
-      index: match.index,
-      inCode: Boolean(splitFencedCode(before).at(-1)?.code),
-      expandsRef:
-        before.includes(ref) ||
-        (ref.startsWith('git ') && /@(?:diff|staged|git:)/.test(before)) ||
-        ref.startsWith('@ context injection ')
-    }
-  })
-
-  const footer =
-    footers.find(({ expandsRef, inCode }) => expandsRef && !inCode) ??
-    footers.find(({ inCode }) => !inCode) ??
-    footers.find(({ expandsRef }) => expandsRef)
-
-  return footer?.index
-}
-
 function displayContentForMessage(role: SessionMessage['role'], content: unknown): string {
   const rawText = textFromUnknown(content)
 
@@ -263,16 +221,14 @@ function displayContentForMessage(role: SessionMessage['role'], content: unknown
     return invocation
   }
 
-  const start = contextFooterStart(textContent)
-  const visibleText = textContent.slice(0, start).trim()
-  const footer = start === undefined ? '' : textContent.slice(start)
-  const header = ATTACHED_CONTEXT_HEADER_RE.exec(footer)
+  const marker = textContent.match(ATTACHED_CONTEXT_MARKER_RE)
 
-  if (!header) {
-    return visibleText
+  if (!marker || marker.index === undefined) {
+    return textContent.replace(CONTEXT_WARNINGS_MARKER_RE, '').trim()
   }
 
-  const attachedContext = footer.slice(header.index + header[0].length)
+  const visibleText = textContent.slice(0, marker.index).replace(CONTEXT_WARNINGS_MARKER_RE, '').trim()
+  const attachedContext = textContent.slice(marker.index + marker[0].length)
   const refs = [...new Set(Array.from(attachedContext.matchAll(CONTEXT_REF_RE)).map(match => match[0]))]
 
   // The prose keeps the `@file:` token the user typed, so it already chips in
@@ -342,7 +298,7 @@ function declaredPresentation(message: SessionMessage): 'notice' | 'user' | unde
 
 /** A row renders as a notice by its producer's declaration alone; an undeclared (older) row by its kind,
  *  exactly as before the declaration existed (a generic `internal_notification` stayed a user row). */
-export function isNoticeRow(message: SessionMessage | undefined): boolean {
+function isNoticeRow(message: SessionMessage | undefined): boolean {
   const declared = message && declaredPresentation(message)
 
   return declared ? declared === 'notice' : isMachineNotice(message?.display_kind)
@@ -498,7 +454,9 @@ function contentRefusedNotice(metadata: SessionMessage['display_metadata']): str
 // The spreadable contentRefused field for a hydrated row: present only on a
 // retained safety-refused turn, carrying its notice when the backend supplied
 // one. Extracted so toChatMessages keeps its complexity within the ratchet.
-function contentRefusedField(message: SessionMessage): { contentRefused: { notice?: string } } | Record<string, never> {
+function contentRefusedField(
+  message: SessionMessage
+): { contentRefused: { notice?: string } } | Record<string, never> {
   if (message.display_kind !== CONTENT_REFUSED_DISPLAY_KIND) {
     return {}
   }
@@ -530,8 +488,7 @@ function promptSubmission(message: SessionMessage): Pick<ChatMessage, 'submissio
 // `display_metadata.reply_to` (HADESK-838): the quote a user turn replied to, stored so the
 // header renders after reload and compaction even though the original may be gone.
 function replyToField(message: SessionMessage): Pick<ChatMessage, 'replyTo'> {
-  const replyTo =
-    message.role === 'user' ? parseReplyTo(parseDisplayMetadata(message.display_metadata)?.reply_to) : undefined
+  const replyTo = message.role === 'user' ? parseReplyTo(parseDisplayMetadata(message.display_metadata)?.reply_to) : undefined
 
   return replyTo ? { replyTo } : {}
 }
@@ -550,12 +507,6 @@ function messageUidField(message: SessionMessage): Pick<ChatMessage, 'messageUid
   }
 
   return {}
-}
-
-function runtimeFooterField(message: SessionMessage): Pick<ChatMessage, 'runtimeFooter'> {
-  const footer = message.role === 'assistant' && parseDisplayMetadata(message.display_metadata)?.runtime_footer
-
-  return typeof footer === 'string' && footer ? { runtimeFooter: footer } : {}
 }
 
 function messageInterrupted(metadata: SessionMessage['display_metadata']): boolean {
@@ -582,7 +533,6 @@ function foldIntoToolBubble(
 ): void {
   bubble.parts = [...bubble.parts, ...parts]
   bubble.durableComplete = durableComplete
-  Object.assign(bubble, runtimeFooterField(message))
 
   if (messageInterrupted(message.display_metadata)) {
     bubble.interrupted = true
@@ -644,10 +594,7 @@ function timelineDisplayContent(message: SessionMessage, content: string): strin
 // The collapsible result under a background notice: the producer's envelope parsed out,
 // or an internal notification's result without the text addressed to the model.
 // An internal notification's result is tool output: it renders verbatim (`log`), never as Markdown.
-function asyncResultField(
-  message: SessionMessage,
-  content: unknown
-): Pick<ChatMessage, 'asyncResult' | 'asyncResultKind'> {
+function asyncResultField(message: SessionMessage, content: unknown): Pick<ChatMessage, 'asyncResult' | 'asyncResultKind'> {
   if (declaredPresentation(message) === 'notice') {
     // The same text the title is parsed from; an empty body still marks the turn a notice started.
     return {
@@ -680,10 +627,6 @@ function stampSourceRow(parts: ChatMessagePart[], message: SessionMessage, rowId
     if (part.type === 'text') {
       part.sourceRowId = rowId
 
-      if (message.role === 'assistant' && message.message_uid) {
-        part.sourceMessageUid = message.message_uid
-      }
-
       if (archived) {
         part.sourceRowArchived = true
       }
@@ -693,18 +636,6 @@ function stampSourceRow(parts: ChatMessagePart[], message: SessionMessage, rowId
       }
     }
   }
-}
-
-/** A hidden row draws nothing: transcriptContent() drops its text; its reasoning and tool calls go here. */
-function dropHiddenRowParts(parts: ChatMessagePart[], message: SessionMessage): void {
-  if (message.display_kind === 'hidden') {
-    parts.length = 0
-  }
-}
-
-/** A hidden row's tool results are hidden with the rest of its turn. */
-function isHiddenToolRow(message: SessionMessage): boolean {
-  return message.role === 'tool' && message.display_kind === 'hidden'
 }
 
 export function toChatMessages(messages: SessionMessage[]): ChatMessage[] {
@@ -892,9 +823,7 @@ export function toChatMessages(messages: SessionMessage[]): ChatMessage[] {
   }
 
   // Keep the original index for tool parts and legacy rows with no durable identity.
-  const painted = messages.flatMap((message, index) =>
-    isPainted(message) && !isHiddenToolRow(message) ? [{ index, message }] : []
-  )
+  const painted = messages.flatMap((message, index) => (isPainted(message) ? [{ index, message }] : []))
 
   painted.forEach(({ message, index }) => {
     if (message.role === 'assistant') {
@@ -1008,12 +937,6 @@ export function toChatMessages(messages: SessionMessage[]): ChatMessage[] {
       )
     }
 
-    // A hidden row draws nothing — including the reasoning and tool calls stored
-    // with it (a muted notification turn, a background wake, a host that hides
-    // its prompt). transcriptContent() drops its text; drop the rest here so the
-    // transcript cannot end in a bare reasoning block.
-    dropHiddenRowParts(parts, message)
-
     stampSourceRow(parts, message, rowId)
 
     if (!parts.length && !extractedAttachmentRefs?.length) {
@@ -1090,9 +1013,7 @@ export function toChatMessages(messages: SessionMessage[]): ChatMessage[] {
 
     result.push({
       id:
-        foldedId ??
-        storedRendererId(message, displayRole) ??
-        `${message.timestamp || Date.now()}-${index}-${displayRole}`,
+        foldedId ?? storedRendererId(message, displayRole) ?? `${message.timestamp || Date.now()}-${index}-${displayRole}`,
       role: displayRole,
       parts,
       ...(message.role === 'assistant' && durableComplete !== undefined ? { durableComplete } : {}),
@@ -1106,7 +1027,6 @@ export function toChatMessages(messages: SessionMessage[]): ChatMessage[] {
       ...promptSubmission(message),
       ...replyToField(message),
       ...voiceAsideField(message),
-      ...runtimeFooterField(message),
       ...(pendingAbsorbedRows > 0 ? { serverRowSpan: pendingAbsorbedRows + 1 } : {}),
       ...(reactions.length ? { reactions } : {}),
       ...(message.role === 'assistant' && messageInterrupted(message.display_metadata) ? { interrupted: true } : {}),

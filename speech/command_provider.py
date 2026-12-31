@@ -60,9 +60,6 @@ def shell_quote_context(command_template: str, position: int) -> Optional[str]:
 _WINDOWS_CMD_UNSAFE_CHARS = frozenset('&|^<>%!"\r\n')
 
 
-_PLACEHOLDER_MARKER = re.compile(r"__HERMES_CMD_PLACEHOLDER_\d+__")
-
-
 def quote_command_placeholder(value: str, quote_context: Optional[str], os_name: Optional[str] = None) -> str:
     """Quote a placeholder value for its position in a shell command template.
 
@@ -93,19 +90,20 @@ def render_command_template(command_template: str, placeholders: dict[str, str],
     names = "|".join(re.escape(name) for name in placeholders)
     no_backslash = "" if (os_name or os.name) == "nt" else r"(?<!\\)"
     pattern = re.compile(rf"{no_backslash}(?<!\$)(?:\{{\{{(?P<double>{names})\}}\}}|\{{(?P<single>{names})\}})")
-    replacements: dict[str, str] = {}
+    replacements: list[tuple[str, str]] = []
 
     def replace_match(match: re.Match[str]) -> str:
         name = match.group("double") or match.group("single")
         token = f"__HERMES_CMD_PLACEHOLDER_{len(replacements)}__"
-        replacements[token] = quote_command_placeholder(
+        quoted = quote_command_placeholder(
             placeholders[name], shell_quote_context(command_template, match.start()), os_name)
+        replacements.append((token, quoted))
         return token
 
     rendered = pattern.sub(replace_match, command_template).replace("{{", "{").replace("}}", "}")
-    # One pass, so an inserted value is never scanned again: a value that spells another
-    # placeholder's marker would otherwise receive that value, escaped for different quotes.
-    return _PLACEHOLDER_MARKER.sub(lambda match: replacements.get(match.group(), match.group()), rendered)
+    for token, value in replacements:
+        rendered = rendered.replace(token, value)
+    return rendered
 
 
 def _signal_process_tree(psutil: Any, proc: subprocess.Popen, method: str) -> None:
@@ -133,13 +131,7 @@ def terminate_command_process_tree(proc: subprocess.Popen) -> None:
             # CREATE_NO_WINDOW: taskkill is a console-subprocess — the kill itself must not
             # flash a window on windowless hosts, same class of defect as the spawn above.
             from hermes_cli._subprocess_compat import windows_hide_flags
-            try:
-                from hermes_platform.resolver.windows_system import system_tool
-                taskkill = system_tool("taskkill")
-            except ImportError:  # partly updated install without the resolver: run it by name
-                taskkill = None
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], executable=taskkill,
-                           stdout=subprocess.DEVNULL,
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], stdout=subprocess.DEVNULL,
                            stderr=subprocess.DEVNULL, timeout=5, stdin=subprocess.DEVNULL,
                            creationflags=windows_hide_flags(), check=False)
         except Exception:

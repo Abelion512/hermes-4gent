@@ -78,7 +78,6 @@ export class LiveUtteranceHold {
    *  is for (the voice's words inside it are not part of the request), when, and its timer. */
   private heldDelegation: null | {
     id: string
-    handoffText?: string
     since: number
     timer: number
     utterance: number
@@ -242,7 +241,7 @@ export class LiveUtteranceHold {
 
   /** Hand a delegation to the hook now, or hold it while the user may still be finishing their
    *  request (a second one GPT-Live opens for the rest of it replaces the first). */
-  delegationCreated(id: string, handoffText?: string): void {
+  delegationCreated(id: string): void {
     this.releaseAsides()
     const now = Date.now()
     this.unclaimed = null
@@ -251,11 +250,10 @@ export class LiveUtteranceHold {
 
     if (held) {
       held.id = id
-      held.handoffText = handoffText
     } else if (now - this.lastUserAt < DELEGATION_SETTLE_MS) {
-      this.heldDelegation = { id, handoffText, since: now, timer: 0, utterance: this.utteranceId }
+      this.heldDelegation = { id, since: now, timer: 0, utterance: this.utteranceId }
     } else {
-      this.openDelegation(id, this.host.contextWindow(), handoffText)
+      this.openDelegation(id, this.host.contextWindow())
 
       return
     }
@@ -300,19 +298,19 @@ export class LiveUtteranceHold {
       }
 
       this.heldDelegation = null
-      this.openDelegation(held.id, requestContext(this.host.contextWindow(), held.utterance), held.handoffText)
+      this.openDelegation(held.id, requestContext(this.host.contextWindow(), held.utterance))
     }, Math.max(0, wait))
   }
 
   /** The delegation owns what the user just said: words after it are a new utterance. */
-  private openDelegation(id: string, context: LiveTranscriptFragment[], handoffText?: string): void {
+  private openDelegation(id: string, context: LiveTranscriptFragment[]): void {
     if (this.host.finalized()) {
       return
     }
 
     const utterance = this.utteranceId
     this.closeUtterance()
-    void this.host.onDelegation(id, context, { utterance, handoffText })
+    void this.host.onDelegation(id, context, { utterance })
   }
 
   /** End the open utterance: a delegation GPT-Live opened for it owns it (a correction said right

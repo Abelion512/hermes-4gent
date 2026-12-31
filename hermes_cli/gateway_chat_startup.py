@@ -25,10 +25,9 @@ def ensure_launch_provider(args) -> bool:
 
     run_bootstrap(announce=False)
     if _has_any_provider_configured():
-        from hermes_cli.key_only_route import adopt_and_tell
-        adopt_and_tell(args)
         return True
-    return _first_run_setup_guard(args)
+    _first_run_setup_guard(args)
+    return False
 
 
 def launch_gateway_chat(args) -> int:

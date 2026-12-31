@@ -6,7 +6,6 @@ import { setPetOverlayOpenAppHandler, setPetOverlayScaleHandler, setPetOverlaySu
 import { $sessions } from '@/store/session'
 import { $attentionSessionIds, $workingSessionIds } from '@/store/session-states'
 import { isAuxiliaryWindow } from '@/store/windows'
-import type { SessionInfo } from '@/types/hermes'
 
 import type { GatewayRequester } from '../types'
 
@@ -29,8 +28,8 @@ export function syncPetBusyFromSessions(): void {
 }
 
 interface PetBridgeParams {
-  openStoredSession: (sessionId: string, session: SessionInfo) => void
   requestGateway: GatewayRequester
+  resumeSession: (sessionId: string) => Promise<unknown> | unknown
   submitText: (text: string) => Promise<unknown> | unknown
 }
 
@@ -41,11 +40,11 @@ interface PetBridgeParams {
  * latest callbacks — re-registering on identity churn leaves a nulled-handler
  * window that can drop a submit. Primary window only.
  */
-export function usePetBridge({ openStoredSession, requestGateway, submitText }: PetBridgeParams): void {
+export function usePetBridge({ requestGateway, resumeSession, submitText }: PetBridgeParams): void {
   const submitTextRef = useRef(submitText)
   submitTextRef.current = submitText
-  const openStoredSessionRef = useRef(openStoredSession)
-  openStoredSessionRef.current = openStoredSession
+  const resumeSessionRef = useRef(resumeSession)
+  resumeSessionRef.current = resumeSession
   const requestGatewayRef = useRef(requestGateway)
   requestGatewayRef.current = requestGateway
 
@@ -64,7 +63,7 @@ export function usePetBridge({ openStoredSession, requestGateway, submitText }: 
       const recent = $sessions.get()[0]
 
       if (recent?.id) {
-        openStoredSessionRef.current(recent.id, recent)
+        void resumeSessionRef.current(recent.id)
       }
     })
 

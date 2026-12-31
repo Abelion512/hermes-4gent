@@ -131,8 +131,6 @@ interface ThreadSnapshot {
 interface TurnGateEntry {
   ids: readonly string[]
   readonly listeners: Set<Listener>
-  /** A notification was withheld because the thread no longer held any of `ids`. */
-  missed: boolean
 }
 
 interface ThreadDispatcher {
@@ -319,18 +317,8 @@ function getDispatcher(parent: AssistantClient): ThreadDispatcher {
       return
     }
 
-    // A chat switch replaces the whole transcript while the old turns are still mounted. Every
-    // selector under such a turn looks up a message that is gone, throws, and is caught again:
-    // thousands of errors for turns React is about to unmount. If a turn does survive (its message
-    // got a new id), `updateIds` delivers what it missed.
-    const present = nextSnapshot && new Set(nextSnapshot.messages.map(message => message.id))
-
     for (const entry of activeEntries) {
-      entry.missed = Boolean(present && entry.ids.length > 0 && !entry.ids.some(id => present.has(id)))
-
-      if (!entry.missed) {
-        notifyEntry(entry)
-      }
+      notifyEntry(entry)
     }
   }
 
@@ -381,11 +369,6 @@ function getDispatcher(parent: AssistantClient): ThreadDispatcher {
       }
 
       entry.ids = nextIds
-
-      if (entry.missed) {
-        entry.missed = false
-        notifyEntry(entry)
-      }
     }
   }
 
@@ -436,15 +419,14 @@ interface SettledTurnAuiGateProps {
  * when a notification only updates the running assistant's last text/reasoning
  * part without changing any prior message reference, only the turn owning that
  * tail message is notified. Every other notification (edits, new messages,
- * settlement, status/capability/metadata changes) broadcasts to every turn the
- * thread still holds.
+ * settlement, status/capability/metadata changes) broadcasts to all turns.
  */
 export function SettledTurnAuiGate({ children, ids }: SettledTurnAuiGateProps) {
   const parent = useAui()
   const entryRef = useRef<TurnGateEntry | null>(null)
 
   if (entryRef.current === null) {
-    entryRef.current = { ids, listeners: new Set(), missed: false }
+    entryRef.current = { ids, listeners: new Set() }
   }
 
   const gated = useMemo(() => {

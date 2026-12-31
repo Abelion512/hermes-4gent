@@ -17,7 +17,7 @@
  * imported binding named here would be renamed to something the injected
  * prelude never declared — and it would break in packaged builds only, staying
  * green in dev and in tests. So the core names nothing it does not receive:
- * `kit` carries the naming, visibility, identity and aiming helpers, and
+ * `kit` carries the naming, visibility, and identity helpers, and
  * `actEngineSource` is what assembles them into one injectable string.
  *
  * `actInPage` below is the ordinary in-process entry point. It is NOT
@@ -26,20 +26,10 @@
 
 import { secretKit } from '../preview-secret'
 
-import { aimKit } from './aim'
-import type { AimKit } from './aim'
-import { clickOnlyKit } from './click-only'
-import { dropdownKit } from './dropdown'
-import type { DropdownKit } from './dropdown'
 import { identityKit } from './identity'
 import type { IdentityKit } from './identity'
 import { namingKit } from './naming'
 import type { NamingKit } from './naming'
-import { sightKit } from './sight'
-import type { SightKit } from './sight'
-import { spotsKit } from './spots'
-import { targetsKit } from './targets'
-import type { TargetsKit } from './targets'
 import type {
   PreviewActAction,
   PreviewActBinding,
@@ -64,34 +54,17 @@ export type {
 
 /** Everything the core needs that it cannot define for itself. */
 export interface ActKit {
-  aim: AimKit
-  dropdown: DropdownKit
   identity: IdentityKit
   naming: NamingKit
-  sight: SightKit
-  targets: TargetsKit
   visibility: VisibilityKit
 }
 
 /** Assemble the kits for one document. Used in-process; the guest page gets
- *  the same factories through `actEngineSource`. */
+ *  the same three factories through `actEngineSource`. */
 export function buildActKit(doc: Document): ActKit {
-  const secrets = secretKit()
-  const naming = namingKit(doc, secrets)
-  const visibility = visibilityKit(doc, doc.defaultView, secrets, spotsKit)
+  const naming = namingKit(doc, secretKit())
 
-  const dropdown = dropdownKit(doc, secrets)
-  const targets = targetsKit(doc, secrets, visibility)
-
-  return {
-    aim: aimKit(doc, secrets, naming, visibility, targets),
-    dropdown,
-    identity: identityKit(naming),
-    naming,
-    sight: sightKit(doc, secrets, naming, visibility, dropdown, clickOnlyKit(naming, secrets, visibility), targets),
-    targets,
-    visibility
-  }
+  return { identity: identityKit(naming), naming, visibility: visibilityKit(doc, doc.defaultView) }
 }
 
 /** Run one action against `doc`, resolving refs through `holder`. */
@@ -107,16 +80,17 @@ export function actInPageCore(
   action: PreviewActAction,
   kit: ActKit
 ): PreviewActResult {
-  const { anchorOf, labelOf, stableOf } = kit.naming
+  const { anchorOf, labelOf, selectorFor, stableOf, valueOf } = kit.naming
   const { affinity, coin, shifted } = kit.identity
-  const { bring, live, place, visible } = kit.visibility
-
-  holder.live = live
-  holder.place = place
+  const { onScreen, visible } = kit.visibility
 
   // Declared inside, not at module scope: this body is stringified and eval'd
   // in the guest page, where a module-level constant is simply not defined.
   const maxElements = 120
+  // How many nodes the OVERLAY may draw, as opposed to how many the agent gets
+  // told about. Far higher, because an extra mark costs one rect read where an
+  // extra inventory row costs tokens on every single call.
+  const maxMarks = 600
   // How alike a remembered element and a fresh one have to be before the
   // handle moves across. Below it we mint a new handle instead: a re-render
   // costing the agent a re-read is a cheap mistake, and a handle silently
@@ -130,20 +104,88 @@ export function actInPageCore(
   const still = !!(win && win.matchMedia && win.matchMedia('(prefers-reduced-motion: reduce)').matches)
   const glide: ScrollBehavior = still ? 'auto' : 'smooth'
 
-  /** Bring a remembered element up to date with how it reads now, and answer
-   *  with what moved since the agent last heard about it. */
-  const refresh = (bound: PreviewActBinding, entry: PreviewElement) => {
-    const moved = shifted(bound, entry)
+  /** Walk the page and hand back what is interactable, in document order. The
+   *  handles are assigned afterwards, by `survey`. */
+  const sight = (max: number) => {
+    const nodes: Element[] = []
+    const field: Element[] = []
+    const elements: PreviewElement[] = []
 
-    bound.label = entry.label
-    bound.name = entry.label || entry.value || ''
-    bound.off = !!entry.disabled
-    bound.options = kit.dropdown.keyOf(entry.options)
-    // One it was told and that now fits a twin as well is still what it goes by.
-    bound.selector = entry.selector || bound.selector
-    bound.value = entry.value || ''
+    const candidates = doc.querySelectorAll(
+      'a[href], button, input:not([type="hidden"]), select, textarea, summary, label[for], ' +
+        '[role="button"], [role="link"], [role="checkbox"], [role="radio"], [role="tab"], ' +
+        '[role="menuitem"], [role="switch"], [role="option"], [role="combobox"], [role="searchbox"], ' +
+        '[role="textbox"], [contenteditable=""], [contenteditable="true"], [onclick], ' +
+        '[tabindex]:not([tabindex="-1"])'
+    )
 
-    return moved
+    for (const el of candidates) {
+      if (elements.length >= max && field.length >= maxMarks) {
+        break
+      }
+
+      if (!visible(el)) {
+        continue
+      }
+
+      // Drawable from here on. The two lists diverge deliberately: the field is
+      // what is on screen to be outlined, the inventory is what the agent can
+      // name and reach — which includes things below the fold it will scroll to.
+      if (field.length < maxMarks && onScreen(el)) {
+        field.push(el)
+      }
+
+      if (elements.length >= max) {
+        continue
+      }
+
+      const tag = el.tagName.toLowerCase()
+
+      const role =
+        el.getAttribute('role') || (tag === 'input' ? 'input:' + ((el as HTMLInputElement).type || 'text') : tag)
+
+      const label = labelOf(el)
+      const value = valueOf(el)
+
+      // A control with neither a label nor a value is not addressable in prose
+      // — the agent could not tell it apart from its unlabelled neighbours.
+      // It is also the one case a durable handle cannot be minted for, since
+      // there would be nothing to name it after and nothing to re-find it by,
+      // so dropping it here keeps every handle we DO mint anchorable.
+      if (!label && !value) {
+        continue
+      }
+
+      const entry: PreviewElement = {
+        label,
+        // Filled in by `survey`, which is what knows whether this element
+        // already has a handle.
+        ref: '',
+        role
+      }
+
+      const selector = selectorFor(el)
+
+      if (selector) {
+        entry.selector = selector
+      }
+
+      if ((el as HTMLInputElement).disabled) {
+        entry.disabled = true
+      }
+
+      if (value) {
+        entry.value = value
+      }
+
+      nodes.push(el)
+      elements.push(entry)
+    }
+
+    holder.nodes = nodes
+    holder.field = field
+
+    return { elements, nodes }
   }
 
   /** Look at the page and say what is there — or, once there is something to
@@ -165,11 +207,7 @@ export function actInPageCore(
 
     const book = holder.book || (holder.book = [])
     const coined = holder.coined || (holder.coined = {})
-    const seen = kit.sight.look(max)
-
-    holder.nodes = seen.nodes
-    holder.field = seen.field
-
+    const seen = sight(max)
     const claimed: Record<string, boolean> = {}
     const kept: PreviewActBinding[] = []
     const added: PreviewElement[] = []
@@ -195,7 +233,7 @@ export function actInPageCore(
         continue
       }
 
-      const moved = refresh(bound, entry)
+      const moved = shifted(bound, entry)
 
       entry.ref = bound.ref
       claimed[bound.ref] = true
@@ -207,6 +245,10 @@ export function actInPageCore(
         continue
       }
 
+      bound.label = entry.label
+      bound.name = entry.label || entry.value || ''
+      bound.off = !!entry.disabled
+      bound.value = entry.value || ''
       changed.push(moved)
     }
 
@@ -214,7 +256,7 @@ export function actInPageCore(
     // the node away and built a new one) or is genuinely new. The pool is only
     // the handles whose element is GONE, which is both the correct candidate
     // set and a small one.
-    const pool = book.filter(bound => !claimed[bound.ref] && !live(bound.el))
+    const pool = book.filter(bound => !claimed[bound.ref] && !doc.contains(bound.el))
 
     for (const i of waiting) {
       const entry = seen.elements[i]
@@ -222,15 +264,12 @@ export function actInPageCore(
 
       const now: PreviewActBinding = {
         el,
-        home: el.getRootNode(),
         label: entry.label,
         name: entry.label || entry.value || '',
         off: !!entry.disabled,
-        options: kit.dropdown.keyOf(entry.options),
         path: anchorOf(el),
         ref: '',
         role: entry.role,
-        selector: entry.selector,
         stable: stableOf(el),
         value: entry.value || ''
       }
@@ -255,19 +294,16 @@ export function actInPageCore(
 
       if (best) {
         // Same handle, new node. Reported as one word rather than a removal
-        // and an addition, because the agent's handle still works. Whatever
-        // reads differently on the new node is reported as a change too, such
-        // as the choices of a dropdown the page rebuilt.
-        const moved = refresh(best, entry)
-
-        if (moved) {
-          changed.push(moved)
-        }
-
+        // and an addition, because from the agent's side nothing happened —
+        // its handle still works and it has nothing to re-read.
         entry.ref = best.ref
         best.el = el
+        best.label = now.label
+        best.name = now.name
+        best.off = now.off
         best.path = now.path
         best.stable = now.stable
+        best.value = now.value
         claimed[best.ref] = true
         kept.push(best)
         rebound.push(best.ref)
@@ -293,7 +329,7 @@ export function actInPageCore(
         continue
       }
 
-      if (live(bound.el) && visible(bound.el)) {
+      if (doc.contains(bound.el) && visible(bound.el)) {
         kept.push(bound)
 
         continue
@@ -353,7 +389,7 @@ export function actInPageCore(
         return { error: 'Unknown element ' + ref + '. Call elements to get current refs.' }
       }
 
-      if (!live(bound.el)) {
+      if (!doc.contains(bound.el)) {
         return { error: ref + ' has been removed from the page since the last snapshot. Call elements again.' }
       }
 
@@ -366,7 +402,15 @@ export function actInPageCore(
       return { error: 'Pass a ref from elements, or a CSS selector.' }
     }
 
-    return kit.targets.pick(selector, holder)
+    let el: Element | null = null
+
+    try {
+      el = doc.querySelector(selector)
+    } catch {
+      return { error: 'Not a valid CSS selector: ' + selector }
+    }
+
+    return el ? { el } : { error: 'No element matches ' + selector + '.' }
   }
 
   const describe = (el: Element) => {
@@ -383,43 +427,11 @@ export function actInPageCore(
 
   const fail = (error: string) => answer({ error, success: false })
 
-  /** Where to point at `el`, for pointer events that read position: in its own
-   *  document's viewport, as they are dispatched there. */
+  /** Center of `el` in viewport coords, for pointer events that read position. */
   const pointAt = (el: Element) => {
-    const { own } = kit.aim.aimAt(el)
+    const rect = el.getBoundingClientRect()
 
-    return { clientX: own.x, clientY: own.y }
-  }
-
-  /** Press Enter in a control and submit the form it belongs to. */
-  const submitFrom = (el: HTMLElement) => {
-    // Synthetic KeyboardEvent — keyCode and which are read-only on
-    // constructed events (always 0) unless set via defineProperty.
-    // Many React input components (DeepSeek, ChatZhipu, Kimi) still
-    // check keyCode === 13 for Enter; 0 means the event never reaches
-    // the submit handler (#98048).
-    const enter = {
-      bubbles: true,
-      cancelable: true,
-      code: 'Enter',
-      composed: true,
-      key: 'Enter',
-      keyCode: 13,
-      which: 13
-    } as KeyboardEventInit
-
-    el.dispatchEvent(new KeyboardEvent('keydown', enter))
-    el.dispatchEvent(new KeyboardEvent('keyup', enter))
-
-    const form = (el as HTMLInputElement).form
-
-    if (form) {
-      if (form.requestSubmit) {
-        form.requestSubmit()
-      } else {
-        form.submit()
-      }
-    }
+    return { clientX: Math.round(rect.left + rect.width / 2), clientY: Math.round(rect.top + rect.height / 2) }
   }
 
   if (action.kind === 'elements') {
@@ -428,7 +440,7 @@ export function actInPageCore(
 
     return answer({
       ...looked,
-      note: kit.targets.missing(empty)
+      note: empty ? 'No interactive elements found — the page may still be loading.' : undefined
     })
   }
 
@@ -469,20 +481,20 @@ export function actInPageCore(
   // on screen and names it, so the overlay has something to draw while the real
   // verb is still a beat away.
   if (action.kind === 'locate') {
-    bring(el)
+    if (el.scrollIntoView) {
+      el.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'nearest' })
+    }
 
     if (action.focus) {
       el.focus()
     }
 
-    const spot = kit.aim.aimAt(el)
+    const spot = pointAt(el)
     const tag = el.tagName
 
     return answer({
       acted: 'looking at ' + describe(el),
-      // Reported, not refused: a key press needs no pointer.
-      blocked: spot.blocked,
-      point: { x: spot.x, y: spot.y },
+      point: { x: spot.clientX, y: spot.clientY },
       success: true,
       tag,
       // Real typing starts with a select-all to clear the field. On anything
@@ -496,13 +508,14 @@ export function actInPageCore(
   // plumbing for the click that follows, not something anyone asked to watch —
   // and every millisecond of it is time the caller spends waiting for the page
   // to stop moving before it can aim real input at a fixed coordinate.
-  bring(el)
+  if (el.scrollIntoView) {
+    el.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'nearest' })
+  }
 
   // Hovering a disabled control is allowed — a disabled button with a tooltip
   // explaining WHY is exactly the thing worth hovering.
   if (action.kind === 'hover') {
-    // `composed`, as for real input: listeners above a shadow root hear it.
-    const init = { bubbles: true, cancelable: true, composed: true, ...pointAt(el) }
+    const init = { bubbles: true, cancelable: true, ...pointAt(el) }
 
     if (typeof PointerEvent === 'function') {
       el.dispatchEvent(new PointerEvent('pointerover', init))
@@ -520,7 +533,7 @@ export function actInPageCore(
   }
 
   if (action.kind === 'click') {
-    const init = { bubbles: true, cancelable: true, composed: true, ...pointAt(el) }
+    const init = { bubbles: true, cancelable: true, ...pointAt(el) }
 
     // Frameworks bind to the pointer/mouse pair as often as to click itself, so
     // replay the whole sequence; el.click() then runs the native activation
@@ -540,16 +553,12 @@ export function actInPageCore(
 
   if (action.kind === 'type') {
     const text = action.text ?? ''
-    const name = describe(el)
-    let acted = 'typed into ' + name
 
     const editable = el.isContentEditable || (el.getAttribute('contenteditable') ?? 'false') !== 'false'
 
-    // Each branch focuses for itself: a dropdown first settles what may be said
-    // about it, since the page can react to the focus.
-    if (editable) {
-      el.focus()
+    el.focus()
 
+    if (editable) {
       // contenteditable rich-text editors (Lexical, ProseMirror, Draft —
       // used by DeepSeek, ChatZhipu, Kimi) ignore plain DOM writes because
       // their internal model never sees a `beforeinput`/`insertText`
@@ -557,18 +566,15 @@ export function actInPageCore(
       // real editing pipeline the frameworks subscribe to (#98048).
       // ExecCommand is still supported in Chromium webviews (Electron ≥ 33).
       try {
-        el.ownerDocument.execCommand('insertText', false, text.replace(/\r\n?/g, '\n'))
+        document.execCommand('insertText', false, text)
       } catch {
         // Fallback: direct textContent write + explicit InputEvent for
         // environments where execCommand fails (about:blank, some sandboxed
         // pages).
         el.textContent = text
-        const init = { data: text, inputType: 'insertText', bubbles: true, composed: true }
-        el.dispatchEvent(new InputEvent('input', init))
+        el.dispatchEvent(new InputEvent('input', { data: text, inputType: 'insertText', bubbles: true }))
       }
     } else if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
-      el.focus()
-
       // Assign through the prototype's setter: React (and anything else that
       // tracks the DOM value) shadows `value` with its own accessor and ignores
       // an input event whose value it thinks it already wrote, so a plain
@@ -582,30 +588,44 @@ export function actInPageCore(
         ;(el as HTMLInputElement).value = text
       }
     } else if (el.tagName === 'SELECT') {
-      const picked = kit.dropdown.choose(el, text)
-
-      if ('error' in picked) {
-        return fail(picked.error)
-      }
-
-      acted = 'chose ' + picked.chosen + ' in ' + name
+      return fail(describe(el) + ' is a dropdown — click it and click the option you want.')
     } else {
-      el.focus()
-
       return fail(describe(el) + ' is not a text field.')
     }
 
-    // A dropdown has already told the page, and only if the choice moved.
-    if (el.tagName !== 'SELECT') {
-      el.dispatchEvent(new InputEvent('input', { data: text, inputType: 'insertText', bubbles: true, composed: true }))
-      el.dispatchEvent(new Event('change', { bubbles: true }))
-    }
+    el.dispatchEvent(new InputEvent('input', { data: text, inputType: 'insertText', bubbles: true }))
+    el.dispatchEvent(new Event('change', { bubbles: true }))
 
     if (action.submit) {
-      submitFrom(el)
+      // Synthetic KeyboardEvent — keyCode and which are read-only on
+      // constructed events (always 0) unless set via defineProperty.
+      // Many React input components (DeepSeek, ChatZhipu, Kimi) still
+      // check keyCode === 13 for Enter; 0 means the event never reaches
+      // the submit handler (#98048).
+      const enter = {
+        bubbles: true,
+        cancelable: true,
+        code: 'Enter',
+        key: 'Enter',
+        keyCode: 13,
+        which: 13
+      } as KeyboardEventInit
+
+      el.dispatchEvent(new KeyboardEvent('keydown', enter))
+      el.dispatchEvent(new KeyboardEvent('keyup', enter))
+
+      const form = (el as HTMLInputElement).form
+
+      if (form) {
+        if (form.requestSubmit) {
+          form.requestSubmit()
+        } else {
+          form.submit()
+        }
+      }
     }
 
-    return answer({ acted: acted + (action.submit ? ' and submitted' : ''), success: true })
+    return answer({ acted: 'typed into ' + describe(el) + (action.submit ? ' and submitted' : ''), success: true })
   }
 
   if (action.kind === 'press') {
@@ -628,8 +648,7 @@ export function actInPageCore(
       )
     }
 
-    const code = key.length === 1 ? 'Key' + key.toUpperCase() : key
-    const init = { bubbles: true, cancelable: true, code, composed: true, key }
+    const init = { bubbles: true, cancelable: true, code: key.length === 1 ? 'Key' + key.toUpperCase() : key, key }
 
     el.focus()
     el.dispatchEvent(new KeyboardEvent('keydown', init))
@@ -643,27 +662,18 @@ export function actInPageCore(
 
 /** The engine as one injectable expression: `function (doc, holder, action)`.
  *
- *  The factories are stringified together so the core's `kit` is built
+ *  The five factories are stringified together so the core's `kit` is built
  *  inside the guest page, out of sources that travelled with it. This is the
  *  ONLY supported way to get the engine's source — taking `.toString()` of any
  *  one piece yields a function whose helpers are not defined, which fails at
  *  call time rather than at injection. */
 export function actEngineSource(): string {
   return `(function (doc, holder, action) {
-  var secrets = (${secretKit.toString()})();
-  var naming = (${namingKit.toString()})(doc, secrets);
-  var visibility = (${visibilityKit.toString()})(doc, doc.defaultView, secrets, ${spotsKit.toString()});
-  var dropdown = (${dropdownKit.toString()})(doc, secrets);
-  var clickOnly = (${clickOnlyKit.toString()})(naming, secrets, visibility);
-  var targets = (${targetsKit.toString()})(doc, secrets, visibility);
+  var naming = (${namingKit.toString()})(doc, (${secretKit.toString()})());
   var kit = {
-    aim: (${aimKit.toString()})(doc, secrets, naming, visibility, targets),
-    dropdown: dropdown,
     naming: naming,
     identity: (${identityKit.toString()})(naming),
-    sight: (${sightKit.toString()})(doc, secrets, naming, visibility, dropdown, clickOnly, targets),
-    targets: targets,
-    visibility: visibility
+    visibility: (${visibilityKit.toString()})(doc, doc.defaultView)
   };
   return (${actInPageCore.toString()})(doc, holder, action, kit);
 })`

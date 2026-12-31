@@ -4,105 +4,63 @@
 //
 // Mirrored by `PREVIEW_EXTERNAL_CHANNEL` in src/lib/preview-external.ts — the
 // renderer tsconfig cannot import from electron/.
-import type { PressKind } from './preview-guest-gesture'
-
 export const GUEST_EXTERNAL_CHANNEL = 'preview-open-external'
 
-export interface GuestPressEvent {
-  button?: number
-  composedPath(): unknown[]
-  isTrusted?: boolean
-  pointerType?: string
-  timeStamp: number
-  type: string
-}
-
-/** The address of the link an event landed on, through shadow roots; an SVG link keeps its own as an object. */
-function linkOf(event: { composedPath(): unknown[] }): string | undefined {
-  const link = event.composedPath().find(node => (node as { localName?: string }).localName === 'a') as
-    | undefined
-    | { baseURI: string; href?: string | { animVal: string } }
-
-  const href = link?.href
-
-  return typeof href === 'object' ? URL.parse(href.animVal, link!.baseURI)?.href : href
-}
-
-/**
- * Tell the main process which frame a real press landed in, when, and which link it was on. The
- * message names no frame: main reads that off the sender (preview-guest-gesture.ts). Window capture,
- * so it goes out before the page's own handlers can ask for a window.
- */
-export function installGuestPressReport(host: {
-  addEventListener(type: string, listener: (event: GuestPressEvent) => void, capture: boolean): void
-  report(kind: PressKind, at: number, link?: string): void
-}): void {
-  for (const type of ['pointerdown', 'keydown', 'click']) {
-    host.addEventListener(
-      type,
-      event => {
-        const touch = event.pointerType === 'touch'
-
-        // A finger going down may still be a scroll; its tap is the click.
-        if (event.isTrusted !== true || (event.button ?? 0) > 1 || (type !== 'keydown' && touch !== (type === 'click'))) {
-          return
-        }
-
-        // On today's clock: a page's `timeOrigin` is wrong once the machine has slept.
-        const at = Date.now() - (performance.now() - event.timeStamp)
-        host.report(type === 'keydown' ? 'key' : touch ? 'touch' : 'mouse', at, linkOf(event))
-      },
-      true
-    )
-  }
+interface GuestEventTarget {
+  closest(selector: string): { href: string } | null
 }
 
 export interface GuestClickEvent {
   button?: number
-  composedPath(): unknown[]
-  ctrlKey?: boolean
-  defaultPrevented?: boolean
   isTrusted?: boolean
-  metaKey?: boolean
-  preventDefault?: () => void
-  shiftKey?: boolean
+  target?: unknown
 }
 
 export interface GuestHandoffHost {
   addEventListener(type: 'click', listener: (event: GuestClickEvent) => void, capture?: boolean): void
   sendToHost(channel: string, ...args: unknown[]): void
-  /** Use up the press this click came from. False when the page already opened something with it. */
-  spendPress(): boolean
 }
 
 /**
- * Send a Ctrl/Cmd+Shift-clicked link to the host, for the system browser. Chromium reports that
- * click to the main process as a plain new tab, so preview-guest-popups.ts cannot tell the user
- * asked to leave; every other click is decided there. `host` is injected so tests can drive the
- * rules without Electron or a DOM.
+ * Wire the DOM-capture listener that forwards a clicked `_blank` anchor's
+ * absolute URL to the host. `host` is injected so the entry can pass the
+ * guest's `document` and `ipcRenderer`, and tests can drive the same rules
+ * without Electron or a DOM.
  *
- * `isTrusted` keeps this out of the gesture-less forced-navigation class (GHSA-9f4c-93c8-jc8g):
- * page script can `dispatchEvent` a click but cannot forge it.
+ * Only a trusted primary-button click qualifies. `isTrusted` is what keeps
+ * this bridge out of the gesture-less forced-navigation class
+ * (GHSA-9f4c-93c8-jc8g): page script can `dispatchEvent` a synthetic click
+ * on an anchor, but it cannot forge `isTrusted`.
  */
 export function installGuestExternalHandoff(host: GuestHandoffHost): void {
-  // Bubble phase: a page that handles the click itself keeps it.
-  host.addEventListener('click', event => {
-    const native = event.shiftKey === true && (event.ctrlKey === true || event.metaKey === true)
+  host.addEventListener(
+    'click',
+    event => {
+      if (event.isTrusted !== true || (event.button ?? 0) !== 0) {
+        return
+      }
 
-    if (event.isTrusted !== true || (event.button ?? 0) !== 0 || !native || event.defaultPrevented) {
-      return
-    }
+      const target = event.target as GuestEventTarget | null
 
-    const href = linkOf(event)
+      if (!target || typeof target.closest !== 'function') {
+        return
+      }
 
-    if (!href || !/^https?:/i.test(href)) {
-      return
-    }
+      // `closest` climbs through the click's own DOM, which this isolated
+      // preload world shares with the page: an inner `<span>` inside the
+      // anchor resolves to the enclosing `<a target="_blank">` the same way
+      // it would for page script.
+      const anchor = target.closest('a[target="_blank"]')
 
-    event.preventDefault?.()
+      if (!anchor || typeof anchor.href !== 'string' || anchor.href === '') {
+        return
+      }
 
-    if (host.spendPress()) {
-      host.sendToHost(GUEST_EXTERNAL_CHANNEL, href)
-    }
-  })
+      // `anchor.href` is the browser-resolved absolute URL, not the raw
+      // attribute, so relative and protocol-relative hrefs arrive fully
+      // qualified for the host's scheme admission check.
+      host.sendToHost(GUEST_EXTERNAL_CHANNEL, anchor.href)
+    },
+    true
+  )
 }

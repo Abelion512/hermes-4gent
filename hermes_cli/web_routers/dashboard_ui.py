@@ -335,8 +335,7 @@ async def post_agent_plugin_activate(request: Request):
             # No summary is also the answer for a deferred bundled platform; only a failed load errors.
             if activation is None and failed:
                 return {"ok": False, "error": "Plugin did not load in the backend"}
-        _invalidate_plugins_hub_cache()
-        return {"ok": True, "activation": activation}
+            return {"ok": True, "activation": activation}
 
     return await asyncio.to_thread(_run)
 

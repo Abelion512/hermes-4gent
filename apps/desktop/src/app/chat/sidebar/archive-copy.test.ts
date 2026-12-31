@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import { TEST_CATALOGS } from '@/i18n/catalogs.test-util'
+import { TRANSLATIONS } from '@/i18n/catalog'
 
 import { resolveSessionRowClick } from './session-row-gesture'
 
 describe('archived-session instructions', () => {
   it('advertises modifiers that archive rather than open a tab in every locale', () => {
-    for (const [locale, copy] of Object.entries(TEST_CATALOGS)) {
+    for (const [locale, copy] of Object.entries(TRANSLATIONS)) {
       const intro = copy.settings.sessions.archivedIntro
 
       const modifiers = {

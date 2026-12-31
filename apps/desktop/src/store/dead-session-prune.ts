@@ -4,9 +4,8 @@
  *
  * Pins (`hermes.desktop.pinnedSessions`), composer drafts
  * (`hermes:composer-drafts:v4`, mirrored to v3), queued prompts
- * (`hermes.desktop.composerQueue.v1`), interrupted sends
- * (`hermes:composer-outbox:v1:*`) and unsettled pending submissions
- * (`hermes.desktop.pendingSubmissions.v2:*`) are keyed by session id and re-asserted
+ * (`hermes.desktop.composerQueue.v1`) and interrupted sends
+ * (`hermes:composer-outbox:v1:*`) are keyed by session id and re-asserted
  * or probed at boot. When a session is removed from state.db (retention purge,
  * manual delete, another surface pruning it), those keys go stale: nothing
  * ever drops them, so every boot re-requests the dead ids and the gateway
@@ -27,14 +26,11 @@ import { clearSessionDraft, isFreshDraftScope, stashedDraftScopes } from '@/stor
 import { dropInterruptedSends, interruptedSendScopes } from '@/store/composer-outbox'
 import { $queuedPromptsBySession, clearQueuedPrompts } from '@/store/composer-queue'
 import { $pinnedSessionIds, dropPinnedSession } from '@/store/layout'
-import { dropPendingSubmissions, journaledPendingSessions } from '@/store/pending-submissions'
 import { $profiles, normalizeProfileKey } from '@/store/profile'
 import { $sessions } from '@/store/session'
-import { isSessionNotFoundError, sessionRefusalReason } from '@/store/session-gone-latch'
-import { isSessionOwnerRoute, profileScopeForSessionOwner } from '@/store/session-request-router'
-import { knownOwnerForSession } from '@/store/session-states'
+import { isSessionNotFoundError } from '@/store/session-gone-latch'
 
-import { forgetPinSyncState, unpinsAwaitingOwner } from './session-pin-sync'
+import { forgetPinSyncState } from './session-pin-sync'
 
 const SWEEP_CONCURRENCY = 4
 // After the first list payload, let boot settle (pin reconcile, resume probes)
@@ -64,15 +60,6 @@ let sweepTimer: ReturnType<typeof setTimeout> | undefined
 
 type Verdict = 'alive' | 'dead' | 'unknown'
 
-/** A probe refusal that proves the stored session is gone: `not_found`, or
- *  `receipt_missing` — the gateway's terminal answer for a purged local session
- *  whose receipt no longer exists (#176757). Every other refusal, the transient
- *  `storage_unavailable` included, stays inconclusive so a healthy chat is never
- *  pruned. */
-function probeSaysGone(error: unknown): boolean {
-  return isSessionNotFoundError(error) || sessionRefusalReason(error) === 'receipt_missing'
-}
-
 /**
  * A stored id is dead only if a by-id lookup 404s unscoped AND on every named
  * profile. The unscoped probe reads the gateway's launch profile, which need not
@@ -97,7 +84,7 @@ async function sessionVerdict(id: string): Promise<Verdict> {
 
     return 'alive'
   } catch (error) {
-    if (!probeSaysGone(error)) {
+    if (!isSessionNotFoundError(error)) {
       return 'unknown'
     }
   }
@@ -110,7 +97,7 @@ async function sessionVerdict(id: string): Promise<Verdict> {
 
       return 'alive'
     } catch (error) {
-      if (!probeSaysGone(error)) {
+      if (!isSessionNotFoundError(error)) {
         return 'unknown'
       }
     }
@@ -118,36 +105,6 @@ async function sessionVerdict(id: string): Promise<Verdict> {
 
   // A connection change can empty the list while a lookup is pending; those 404s prove nothing.
   return $profiles.get().length === 0 ? 'unknown' : 'dead'
-}
-
-/**
- * Whether the chat's own recorded owner route says it is gone. Pending-send records live in storage
- * every window and connection shares, and the probes above ask this window's active gateway, which
- * need not own the chat. So a record is erased only on a 404 from its exact (connection, profile)
- * owner; without an owner route in this window (hints load once and are bounded) it is kept.
- */
-async function pendingOwnerSaysGone(id: string): Promise<boolean> {
-  const owner = knownOwnerForSession(id)
-
-  if (!isSessionOwnerRoute(owner) || !owner.connectionId.trim()) {
-    return false
-  }
-
-  try {
-    await getSession(id, profileScopeForSessionOwner(owner))
-
-    return false
-  } catch (error) {
-    return probeSaysGone(error)
-  }
-}
-
-function addUncovered(candidates: Set<string>, covered: Set<string>, ids: Iterable<string>, skipFresh = false): void {
-  for (const id of ids) {
-    if (!covered.has(id) && !(skipFresh && isFreshDraftScope(id))) {
-      candidates.add(id)
-    }
-  }
 }
 
 /** Stored ids no loaded sidebar row covers — the only ids that can be dead. */
@@ -167,21 +124,30 @@ function collectCandidates(): string[] {
 
   const candidates = new Set<string>()
 
-  addUncovered(candidates, covered, $pinnedSessionIds.get())
-  // An unpin whose owner never loaded waits for its row; a chat gone on every profile never gets one.
-  addUncovered(candidates, covered, unpinsAwaitingOwner())
-  addUncovered(candidates, covered, stashedDraftScopes(), true)
+  for (const id of $pinnedSessionIds.get()) {
+    if (!covered.has(id)) {
+      candidates.add(id)
+    }
+  }
+
+  for (const scope of stashedDraftScopes()) {
+    if (!covered.has(scope) && !isFreshDraftScope(scope)) {
+      candidates.add(scope)
+    }
+  }
+
   // A new chat's queue is keyed by its fresh draft scope, never a session id (its first message
   // waits there while the profile's backend restarts).
-  addUncovered(candidates, covered, Object.keys($queuedPromptsBySession.get()), true)
-  // Fresh-chat keys are never session references (they expire with the outbox entry instead).
-  addUncovered(candidates, covered, interruptedSendScopes(), true)
+  for (const key of Object.keys($queuedPromptsBySession.get())) {
+    if (!covered.has(key) && !isFreshDraftScope(key)) {
+      candidates.add(key)
+    }
+  }
 
-  // An unsettled send is re-read from its owner on every gateway open; a settled one expires by itself.
-  // Only a chat whose exact owner this window knows can be proven gone (pendingOwnerSaysGone).
-  for (const session of journaledPendingSessions()) {
-    if (!covered.has(session) && !isFreshDraftScope(session) && isSessionOwnerRoute(knownOwnerForSession(session))) {
-      candidates.add(session)
+  // Fresh-chat keys are never session references (they expire with the outbox entry instead).
+  for (const scope of interruptedSendScopes()) {
+    if (!covered.has(scope) && !isFreshDraftScope(scope)) {
+      candidates.add(scope)
     }
   }
 
@@ -192,7 +158,7 @@ function collectCandidates(): string[] {
   })
 }
 
-function dropDeadId(id: string, ownerSaysGone: boolean): void {
+function dropDeadId(id: string): void {
   // Cheap re-verification before destructive drops: if a row for this id
   // appeared while the probe was in flight (a session resurrected or a slow
   // page landed), the id is no longer dead — keep every entry.
@@ -205,7 +171,7 @@ function dropDeadId(id: string, ownerSaysGone: boolean): void {
   // Forget the pin's sync bookkeeping BEFORE unpinning: the reconcile listener
   // fires synchronously on unpin, and with the id still tracked it would
   // re-PATCH the dead id (a fresh 404 on every boot — the noise we're removing).
-  if ($pinnedSessionIds.get().includes(id) || unpinsAwaitingOwner().includes(id)) {
+  if ($pinnedSessionIds.get().includes(id)) {
     forgetPinSyncState(id)
     dropPinnedSession(id)
   }
@@ -221,10 +187,6 @@ function dropDeadId(id: string, ownerSaysGone: boolean): void {
   }
 
   dropInterruptedSends(id)
-
-  if (ownerSaysGone) {
-    dropPendingSubmissions([id])
-  }
 }
 
 async function sweepOnce(requireLoaded = true): Promise<void> {
@@ -264,11 +226,7 @@ async function sweepOnce(requireLoaded = true): Promise<void> {
       if (verdict === 'alive') {
         alive.set(id, Date.now() + ALIVE_TTL_MS)
       } else if (verdict === 'dead') {
-        const ownerSaysGone = journaledPendingSessions().includes(id) && (await pendingOwnerSaysGone(id))
-
-        if (epoch === sweepEpoch) {
-          dropDeadId(id, ownerSaysGone)
-        }
+        dropDeadId(id)
       }
       // 'unknown' — neither cached nor dropped; a later sweep retries it.
     })

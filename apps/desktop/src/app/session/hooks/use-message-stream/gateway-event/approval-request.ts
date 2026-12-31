@@ -7,7 +7,6 @@ import {
   approvalNamesNothing,
   type ApprovalRequest,
   isScheduleApproval,
-  isSpendApproval,
   isTurnApproval,
   networkTarget,
   networkTargetName,
@@ -100,7 +99,7 @@ function approvalNotice(request: ApprovalRequest) {
   const access = accessTarget(request)
   const network = networkTarget(request)
 
-  if (request.kind === 'access' || request.kind === 'network' || isScheduleApproval(request) || isSpendApproval(request)) {
+  if (request.kind === 'access' || request.kind === 'network' || isScheduleApproval(request)) {
     const prefix = request.kind === 'schedule_edit' ? 'scheduleEditTitle' : `${request.kind}Title`
 
     return {

@@ -16,7 +16,6 @@ from hermes_cli import kanban_db as kb
 from hermes_cli import kanban_db_connect as kbc
 from hermes_cli import kanban_db_dispatch as kbd
 from hermes_cli import kanban_db_workspace as kbw
-from hermes_cli.kanban_constants import task_path_segment
 from hermes_cli.kanban_output import _err, _fmt_ts, _print_json
 
 
@@ -307,10 +306,7 @@ def _cmd_gc(args: argparse.Namespace) -> int:
                 continue
             if row["workspace_kind"] != "scratch":
                 continue
-            try:
-                path = Path(row["workspace_path"] or (scratch_root / task_path_segment(row["id"])))
-            except ValueError:
-                continue  # no recorded path, and the id does not name a directory on this board
+            path = Path(row["workspace_path"] or (scratch_root / row["id"]))
             # Same containment predicate as completion cleanup (#28818): strictly below a
             # managed root, never the root itself (which holds every task's scratch dir).
             # Cheap existence/symlink check first: most rows were already cleaned at

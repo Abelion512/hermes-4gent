@@ -1,7 +1,7 @@
 """Real hygiene turn admission, durable cooldown and notice sink in three modes."""
 import json
 import time
-from agent.compaction.context_compressor import ContextCompressor
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -13,13 +13,6 @@ from tests.gateway.test_session_hygiene import (  # the autouse fixture closes t
     _close_storage_handles,
     _make_cooldown_runner,
 )
-
-
-def _aborted_compressor(error: str) -> ContextCompressor:
-    """The built-in compressor after a summary failure aborted its attempt (nothing dropped)."""
-    compressor = ContextCompressor(model="gpt-4o", config_context_length=128_000, quiet_mode=True)
-    compressor._last_compress_aborted, compressor._last_summary_error = True, error
-    return compressor
 
 
 @pytest.mark.asyncio
@@ -35,7 +28,9 @@ async def test_aborted_hygiene_retains_cooldown_across_restart_and_final_result(
             self.session_id = kwargs["session_id"]
             self._session_db = kwargs.get("persistence")
             self._last_compaction_in_place = False
-            self.context_compressor = _aborted_compressor("fixture auxiliary failure")
+            self.context_compressor = SimpleNamespace(
+                bind_session_state=MagicMock(), _last_compress_aborted=True,
+                _last_summary_error="fixture auxiliary failure", _last_aux_model_failure_model=None)
             self.shutdown_memory_provider = MagicMock()
             self.close = MagicMock()
         def _compress_context(self, messages, *args, **kwargs):

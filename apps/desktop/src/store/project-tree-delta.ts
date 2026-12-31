@@ -26,6 +26,12 @@ function rowTokens(row: Pick<SessionInfo, 'input_tokens' | 'output_tokens'>): nu
   return finiteNum(row.input_tokens) + finiteNum(row.output_tokens)
 }
 
+function rowCostUsd(row: Pick<SessionInfo, 'actual_cost_usd' | 'estimated_cost_usd'>): number {
+  const actual = finiteNum(row.actual_cost_usd)
+
+  return actual || finiteNum(row.estimated_cost_usd)
+}
+
 function findCachedProjectRow(
   project: SidebarProjectTree,
   owner: { connectionId: null | string; profile: string },
@@ -58,7 +64,10 @@ function findCachedProjectRow(
 }
 
 function hasFiniteTotals(project: SidebarProjectTree): boolean {
-  return typeof project.totalTokens === 'number' && Number.isFinite(project.totalTokens)
+  return (
+    (typeof project.totalTokens === 'number' && Number.isFinite(project.totalTokens)) ||
+    (typeof project.totalCostUsd === 'number' && Number.isFinite(project.totalCostUsd))
+  )
 }
 
 function applyProjectTotalsDelta(
@@ -66,13 +75,18 @@ function applyProjectTotalsDelta(
   previousRow: SessionInfo | undefined,
   nextRow: SessionInfo | undefined,
   nextProjectCount?: number
-): { totalTokens?: number } {
-  const out: { totalTokens?: number } = {}
+): { totalCostUsd?: number; totalTokens?: number } {
+  const out: { totalCostUsd?: number; totalTokens?: number } = {}
   const hasTokens = typeof project.totalTokens === 'number' && Number.isFinite(project.totalTokens)
+  const hasCost = typeof project.totalCostUsd === 'number' && Number.isFinite(project.totalCostUsd)
 
   if (nextProjectCount === 0) {
     if (hasTokens) {
       out.totalTokens = 0
+    }
+
+    if (hasCost) {
+      out.totalCostUsd = 0
     }
 
     return out
@@ -85,6 +99,14 @@ function applyProjectTotalsDelta(
   if (hasTokens) {
     const nextTokens = nextRow ? rowTokens(nextRow) : 0
     out.totalTokens = Math.max(0, project.totalTokens! + (nextTokens - rowTokens(previousRow)))
+  }
+
+  if (hasCost) {
+    const nextCost = nextRow ? rowCostUsd(nextRow) : 0
+    out.totalCostUsd = Math.max(
+      0,
+      Number((project.totalCostUsd! + (nextCost - rowCostUsd(previousRow))).toFixed(8))
+    )
   }
 
   return out
@@ -115,15 +137,7 @@ function projectNodeMatchesOwner(
 }
 
 function mergePatchedRow(existing: SessionInfo, updated: SessionInfo): SessionInfo {
-  const merged: SessionInfo = {
-    ...existing,
-    ...updated,
-    ...(updated.is_running !== undefined
-      ? { is_running: Boolean(updated.is_running) }
-      : updated.ended_at != null && existing.is_running
-        ? { is_running: false }
-        : {})
-  }
+  const merged: SessionInfo = { ...existing, ...updated }
 
   if (!updated.preview?.trim() && existing.preview?.trim()) {
     merged.preview = existing.preview
@@ -271,7 +285,7 @@ function buildPatchedProjectNode(
     repos: SidebarProjectTree['repos']
     sessionIds: string[] | undefined
     shelfSessions: SessionInfo[] | undefined
-    totals: { totalTokens?: number }
+    totals: { totalCostUsd?: number; totalTokens?: number }
   }
 ): SidebarProjectTree {
   const next: SidebarProjectTree = { ...project, ...fields.totals, repos: fields.repos }

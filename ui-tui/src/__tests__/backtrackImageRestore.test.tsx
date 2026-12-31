@@ -16,10 +16,6 @@ import { stageImagePath } from '../lib/imageAttachments.js'
 vi.mock('../lib/imageAttachments.js', () => ({ stageClipboardImage: vi.fn(), stageImagePath: vi.fn() }))
 
 const flush = () => new Promise(resolve => setImmediate(resolve))
-// A redraw can take more than one turn of the event loop on a loaded host, so wait for the result.
-const WAIT = { timeout: 10_000 }
-// The test's own budget must cover that wait plus setup; vitest's default is 5 s.
-vi.setConfig({ testTimeout: 3 * WAIT.timeout })
 const staged = (name: string) => ({ mime: 'image/png', name: `${name}.png`, path: `/cache/${name}.png` })
 const stored = 'question\n\n[Image attached at: /cache/a.png]\n[Image attached at: /cache/b.png]'
 
@@ -32,7 +28,7 @@ beforeEach(() => {
   vi.stubEnv('HERMES_HOME', home)
   resetUiState()
   resetOverlayState()
-  patchUiState({ pasteCollapseLines: 5, sid: 'A' })
+  patchUiState({ sid: 'A' })
 })
 
 afterEach(() => {
@@ -67,22 +63,12 @@ async function editTwoImagePrompt() {
   }
 
   const stdout = Object.assign(new PassThrough(), { columns: 80, isTTY: false, rows: 24 })
-  const instance = renderSync(<Harness />, {
-    patchConsole: false,
-    stdin: new PassThrough() as any,
-    stdout: stdout as any
-  })
+  const instance = renderSync(<Harness />, { patchConsole: false, stdin: new PassThrough() as any, stdout: stdout as any })
 
   unmount = () => instance.unmount()
 
   openRewindPicker({
-    composer: {
-      appendPaste: (t: string) => composer.actions.appendPaste(t),
-      appendText: (t: string) => composer.actions.appendText(t),
-      attachImagePath: (p: string) => composer.actions.attachImagePath(p),
-      attachImagePaths: (p: string[], o?: any) => composer.actions.attachImagePaths(p, o),
-      setInput: (v: any) => composer.actions.setInput(v)
-    },
+    composer: { appendPaste: (t: string) => composer.actions.appendPaste(t), appendText: (t: string) => composer.actions.appendText(t), attachImagePath: (p: string) => composer.actions.attachImagePath(p), attachImagePaths: (p: string[], o?: any) => composer.actions.attachImagePaths(p, o), setInput: (v: any) => composer.actions.setInput(v) },
     gateway: { gw },
     guardedErr: () => {},
     sid: 'A',
@@ -100,8 +86,7 @@ async function editTwoImagePrompt() {
   return { composer: () => composer, releases, sys }
 }
 
-const calls = () =>
-  vi.mocked(stageImagePath).mock.calls.map(([path, , destination]) => ({ path, sid: destination.sid }))
+const calls = () => vi.mocked(stageImagePath).mock.calls.map(([path, , destination]) => ({ path, sid: destination.sid }))
 
 describe('restoring the images of an edited prompt', () => {
   it('attaches both images in order, the second only after the first landed', async () => {
@@ -162,7 +147,7 @@ describe('restoring the images of an edited prompt', () => {
 
     expect(calls()).toHaveLength(1)
     expect(composer().refs.tokensRef.current).toEqual([])
-    await vi.waitFor(() => expect(composer().state.input).toBe('question and more'), WAIT)
+    expect(composer().state.input).toBe('question and more')
     expect(sys).toHaveBeenCalledWith(expect.stringContaining('2 images'))
   })
 
@@ -183,7 +168,7 @@ describe('restoring the images of an edited prompt', () => {
     await pasted
     await flush()
 
-    await vi.waitFor(() => expect(composer().state.input).toMatch(/^\[\[ .*12 lines.* \]\]x$/s), WAIT)
+    expect(composer().state.input).toMatch(/^\[\[ .*12 lines.* \]\]x$/s)
   })
 
   it('typing on after Enter keeps the restore going: every image lands after the typed text', async () => {
@@ -203,10 +188,7 @@ describe('restoring the images of an edited prompt', () => {
       '/cache/a.png',
       '/cache/b.png'
     ])
-    await vi.waitFor(
-      () => expect(composer().state.input).toMatch(/^question more.*\[\[ Image 1 \]\].*!.*\[\[ Image 2 \]\]/s),
-      WAIT
-    )
+    expect(composer().state.input).toMatch(/^question more.*\[\[ Image 1 \]\].*!.*\[\[ Image 2 \]\]/s)
     expect(sys).not.toHaveBeenCalled()
   })
 })

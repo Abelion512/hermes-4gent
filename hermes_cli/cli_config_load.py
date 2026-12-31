@@ -122,7 +122,6 @@ def _mirror_config_to_env(config, user, file_has_terminal_config):
         TERMINAL_CWD_PLACEHOLDERS,
         apply_legacy_sudo_password,
         apply_terminal_env,
-        reapply_session_cwd_claim,
     )
 
     terminal = config["terminal"]
@@ -154,9 +153,7 @@ def _mirror_config_to_env(config, user, file_has_terminal_config):
     # shells, so `hermes chat` launched from a gateway terminal must still use its own cwd).
     if not _is_gateway:
         if resolved_backend == "local":
-            os.environ["TERMINAL_CWD"] = os.getcwd()
-            reapply_session_cwd_claim(os.environ)  # a mid-session reload keeps the folder the session chose
-            terminal["cwd"] = os.environ["TERMINAL_CWD"]
+            terminal["cwd"] = os.environ["TERMINAL_CWD"] = os.getcwd()
         elif str(terminal.get("cwd", "")).strip() in TERMINAL_CWD_PLACEHOLDERS:
             terminal.pop("cwd", None)
 

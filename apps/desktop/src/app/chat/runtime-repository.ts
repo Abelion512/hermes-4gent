@@ -6,8 +6,6 @@ import type { ChatMessage } from '@/lib/chat-messages'
 import { withUniqueToolCallIdsWithinMessage } from '@/lib/chat-messages'
 import { coalesceToolOnlyAssistants, createToolMergeCache, toRuntimeMessage } from '@/lib/chat-runtime'
 
-import { useSavedCommandDisplay } from './saved-command-display'
-
 // The exact fallback status ExportedMessageRepository.fromBranchableArray uses.
 // Normalization happens HERE, once per message, so the cached record below is
 // already the final ThreadMessage the runtime consumes.
@@ -26,11 +24,9 @@ const FALLBACK_STATUS = getAutoStatus(false, false, false, false, undefined)
  * cache miss keeps identity stable for settled turns, which is what lets the
  * runtime reconcile detect that only the tail moved.
  */
-export function useRuntimeMessageRepository(messages: ChatMessage[], historyScope?: string): ExportedMessageRepository {
+export function useRuntimeMessageRepository(messages: ChatMessage[]): ExportedMessageRepository {
   const cacheRef = useRef(new WeakMap<ChatMessage, ThreadMessage>())
   const toolMergeCacheRef = useRef(createToolMergeCache())
-  const folded = useMemo(() => coalesceToolOnlyAssistants(messages, toolMergeCacheRef.current), [messages])
-  const displayed = useSavedCommandDisplay(folded, historyScope)
 
   return useMemo(() => {
     const items: { message: ThreadMessage; parentId: string | null }[] = []
@@ -39,7 +35,7 @@ export function useRuntimeMessageRepository(messages: ChatMessage[], historyScop
     let visibleParentId: string | null = null
     let headId: string | null = null
 
-    for (const message of displayed) {
+    for (const message of coalesceToolOnlyAssistants(messages, toolMergeCacheRef.current)) {
       // A repeated id is a transcript bug upstream, but it must not reach the
       // repository: MessageRepository throws on the second link ("A message
       // with the same id already exists in the parent tree") and takes the
@@ -88,5 +84,5 @@ export function useRuntimeMessageRepository(messages: ChatMessage[], historyScop
     }
 
     return { headId, messages: items }
-  }, [displayed])
+  }, [messages])
 }

@@ -37,7 +37,6 @@ import urllib.parse
 from typing import Iterator, Mapping, Optional
 
 from hermes_cli._subprocess_compat import noninteractive_git_env, windows_hide_flags
-from hermes_cli.github_api import token_from_gh_output
 from hermes_platform.resolver.git import resolve_usable_git
 
 logger = logging.getLogger(__name__)
@@ -90,7 +89,7 @@ def _gh_cli_token() -> Optional[str]:
         return None
     if result.returncode != 0:
         return None
-    return token_from_gh_output(result.stdout)
+    return result.stdout.strip() or None
 
 
 def _github_token() -> Optional[str]:

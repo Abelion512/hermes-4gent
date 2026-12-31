@@ -11,7 +11,7 @@ import { queryAllVisible } from '@/components/pane-shell/pane-visibility'
 import { $activeTreeGroup, $hoveredTreeGroup } from '@/components/pane-shell/tree/store'
 import { switcherActive } from '@/store/session-switcher'
 
-import { isEditableTarget, isFocusWithin, OVERLAY_SURFACE, overlayIsOpen } from './combo'
+import { isEditableTarget, isFocusWithin, OVERLAY_SURFACE } from './combo'
 
 /** `composer.focus` defaults that need the surface/target gate. */
 export const isComposerFocusSoftCombo = (combo: string) => combo === '/' || combo === 'enter'
@@ -160,11 +160,12 @@ export function clarifyCardOwnsKey(event: KeyboardEvent): boolean {
  * `clarifyCardOwnsKey`, not here — it only owns its own shortcuts.
  */
 export function composerFocusBlockedBySurface(): boolean {
-  return surfaceOwnsKeys() || Boolean(document.querySelector(OVERLAY_SURFACE))
-}
-
-function surfaceOwnsKeys(): boolean {
-  return switcherActive() || $workspaceIsPage.get() || isFocusWithin('[data-terminal]')
+  return (
+    switcherActive() ||
+    $workspaceIsPage.get() ||
+    isFocusWithin('[data-terminal]') ||
+    Boolean(document.querySelector(OVERLAY_SURFACE))
+  )
 }
 
 /** Printable `event.key` for type-to-focus, or null (modifiers / non-printables / IME). */
@@ -190,9 +191,7 @@ export function composerFocusKeysAllowed(event: KeyboardEvent, combo: string): b
     event.defaultPrevented ||
     event.isComposing ||
     isEditableTarget(event.target) ||
-    // A letter typed while a dropdown menu fades out is the message's: the pick is made. Enter waits for the
-    // menu to be gone, so a doubled Enter does not reach past it.
-    (combo === 'enter' ? composerFocusBlockedBySurface() : surfaceOwnsKeys() || overlayIsOpen()) ||
+    composerFocusBlockedBySurface() ||
     clarifyCardOwnsKey(event)
   ) {
     return false

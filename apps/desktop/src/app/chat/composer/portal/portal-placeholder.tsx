@@ -10,8 +10,6 @@ import { $remoteLaunchActive } from '@/store/remote-launch'
 import { $gatewayState } from '@/store/session'
 import { usePortalShell } from '@/store/shell-variant'
 
-import { useStartingText } from '../hooks/use-starting-text'
-
 /** True when motion is off for this window: the OS preference OR the renderer's own pause switch. */
 export function animationsDisabled(): boolean {
   if (typeof document !== 'undefined' && document.documentElement.hasAttribute('data-renderer-animations-paused')) {
@@ -236,7 +234,6 @@ export const PortalCyclingPlaceholder = memo(function PortalCyclingPlaceholder({
 }: PortalCyclingPlaceholderProps) {
   const { t } = useI18n()
   const placeholder = useCyclingPlaceholder({ agent, scopeKey, stopped })
-  const startingText = useStartingText()
   const remoteActive = useStore($remoteLaunchActive)
   const gatewayState = useStore($gatewayState)
   const remoteLaunchActive = remoteActive && gatewayState !== 'open'
@@ -250,7 +247,7 @@ export const PortalCyclingPlaceholder = memo(function PortalCyclingPlaceholder({
     <PortalPlaceholder
       animated={false}
       leaving={null}
-      phrase={remoteLaunchActive ? t.shell.gatewayMenu.connecting : startingText}
+      phrase={remoteLaunchActive ? t.shell.gatewayMenu.connecting : t.composer.placeholderStarting}
     />
   ) : (
     <PortalPlaceholder {...placeholder} />

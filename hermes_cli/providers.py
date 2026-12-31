@@ -300,16 +300,10 @@ def _plugin_alias_owner(canonical: str) -> str:
     return owner.name
 
 
-def provider_identity(name: str) -> str:
-    """The provider id *name* resolves to, as :func:`get_provider` looks it up: static aliases, overlay
-    profiles and plugin-declared aliases (``or`` -> ``openrouter``). ``custom:<name>`` ids keep their own."""
-    return _plugin_alias_owner(normalize_provider(name))
-
-
 def get_provider(name: str, *, allow_network: bool = True) -> Optional[ProviderDef]:
     """Look up a built-in provider by id or alias: models.dev catalog merged with the Hermes overlay;
     Hermes-only overlay (nous, openai-codex, …); plugin provider profiles with a concrete endpoint."""
-    canonical = provider_identity(name)
+    canonical = _plugin_alias_owner(normalize_provider(name))
     from hermes_cli.left_core_migration import provider_left_core
     if provider_left_core(canonical):  # its plugin is not loaded: models.dev must not stand in for it
         return None

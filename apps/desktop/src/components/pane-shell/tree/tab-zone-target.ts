@@ -1,5 +1,3 @@
-import { enterPane } from '@/store/fronted-chat'
-
 import { $layoutEditMode } from '../edit-mode'
 
 import { findGroup, type GroupNode } from './model'
@@ -12,6 +10,7 @@ import {
   displayedPaneInGroup,
   isHideOnlyPane,
   isSessionStripPane,
+  noteActiveTreeGroup,
   shownPanesInGroup,
   tabTargetGroup,
   treeSideOfPane
@@ -61,7 +60,7 @@ function switchTreeTab(group: GroupNode, paneId: string): void {
   activateTreePane(group.id, paneId)
 
   if (hostsChat(group) && (!focused || hostsChat(focused) || $hoveredTreeGroup.get() === group.id)) {
-    enterPane(group.id, paneId)
+    noteActiveTreeGroup(group.id)
   }
 }
 

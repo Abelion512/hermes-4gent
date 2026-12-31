@@ -1,4 +1,3 @@
-import { scrollForReader } from '@/components/assistant-ui/thread/use-thread-resize-pin'
 import { prefersReducedMotion } from '@/hooks/use-media-query'
 import type { ReplyTarget } from '@/store/reply-target'
 
@@ -19,7 +18,9 @@ function targetElement(
     ? container
     : (container?.closest(THREAD_CONTENT_SELECTOR) ?? document)
   const byRow =
-    target.rowId !== undefined ? root.querySelector<HTMLElement>(`[data-reply-row-id="${target.rowId}"]`) : null
+    target.rowId !== undefined
+      ? root.querySelector<HTMLElement>(`[data-reply-row-id="${target.rowId}"]`)
+      : null
 
   if (byRow) {
     return byRow
@@ -35,11 +36,10 @@ function targetElement(
 /** Scroll the replied-to message into view and pulse it. False when it is not
  *  currently rendered (a compacted/history-only original). `container` is the
  *  clicked quote header (or its transcript): split panes pass it so the query
- *  never jumps to the same id in a sibling pane. `block` is where it lands. */
+ *  never jumps to the same id in a sibling pane. */
 export function jumpToReplyTarget(
   target: Pick<ReplyTarget, 'messageId' | 'rowId'>,
-  container?: Element | null,
-  block: ScrollLogicalPosition = 'center'
+  container?: Element | null
 ): boolean {
   const element = targetElement(target, container)
 
@@ -55,13 +55,7 @@ export function jumpToReplyTarget(
 
   window.clearTimeout(highlightTimer)
 
-  // A chat parked at the end would read this scroll as layout and pull back (#175897).
-  const smooth = !prefersReducedMotion()
-  scrollForReader(
-    element,
-    () => element.scrollIntoView?.({ behavior: smooth ? 'smooth' : 'auto', block }),
-    smooth ? 'any' : 'up'
-  )
+  element.scrollIntoView?.({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' })
   element.removeAttribute(HIGHLIGHT_ATTR)
   // Restart the CSS animation when the same node is jumped to twice.
   void element.offsetWidth

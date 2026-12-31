@@ -8,7 +8,6 @@
 // Native Desktop's preload hands the snapshot over synchronously. A browser
 // asks the server that serves it, bounded so an unreachable host never holds
 // the first paint for long (then it boots on its local cache).
-import { readBootConfig } from '@/i18n/boot-language'
 import { browserApi, browserBootstrap } from '@/lib/browser-transport'
 import { setBrowserUiPreferencesBootSnapshot } from '@/lib/browser-ui-preferences'
 
@@ -39,8 +38,6 @@ async function browserSnapshot(): Promise<null | UiPreferencesSnapshot> {
   if (!bootstrap) {
     return null
   }
-
-  readBootConfig(bootstrap)
 
   const read = browserApi<UiPreferencesSnapshot>(bootstrap, {
     path: '/api/ui-preferences',

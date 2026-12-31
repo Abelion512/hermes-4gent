@@ -48,14 +48,10 @@ def _owned_completion_texts(registry, owner: str) -> list[str]:
     """Take this owner's queued completion events off the queue (others go back) and render them."""
     from agent.completion_notices.awaiting import drained_for
     from agent.completion_notices.rendering import format_process_notification
-    from terminal_backends.process_owner import conversation_home, same_profile
-
-    home = conversation_home()
 
     def owns(evt) -> bool:
         return (isinstance(evt, dict) and evt.get("type", "completion") == "completion"
-                and str(evt.get("owner_task_id") or "") == owner
-                and same_profile(str(evt.get("owner_home") or ""), home))
+                and str(evt.get("owner_task_id") or "") == owner)
 
     texts = []
     with drained_for(registry, owns) as mine:
@@ -74,11 +70,9 @@ def _hold_owned_processes(registry, owner: str) -> None:
     """Reserve every notifying process this gate is about to wait on for the rest of the turn, so a
     gateway watcher never takes a completion the gate counted (one an earlier turn armed included)."""
     from gateway.session_finite import hold_for_finite_turn
-    from terminal_backends.process_owner import started_in_this_profile
 
     with registry._lock:
-        owned = [s for s in registry._running.values()
-                 if s.owner_task_id == owner and s.notify_on_complete and started_in_this_profile(s)]
+        owned = [s for s in registry._running.values() if s.owner_task_id == owner and s.notify_on_complete]
     for session in owned:
         hold_for_finite_turn(session)
 
@@ -108,11 +102,10 @@ def finite_completion_note(agent: Any, owner: Optional[str]) -> Optional[str]:
         return None
     from agent.completion_notices.awaiting import awaits_notification
     from agent.tool_executor import _run_with_activity_heartbeat
-    from terminal_backends.process_owner import conversation_home
     from terminal_backends.process_registry import process_registry
 
     _hold_owned_processes(process_registry, owner)
-    if not awaits_notification(process_registry, [owner], conversation_home()):
+    if not awaits_notification(process_registry, [owner]):
         return None
     agent._finite_completion_rounds = rounds + 1
     # Deliver already-queued completions immediately instead of blocking behind a slow running sibling.

@@ -9,12 +9,9 @@ not reset anything.
 from __future__ import annotations
 
 import json
-import threading
 from unittest.mock import patch
 
 import pytest
-
-from agent.compaction.host_defaults import CompactionHostDefaults
 
 SESSION_ID = "compaction-atof-session"
 SECRET = "TOPSECRET_TRANSCRIPT_TEXT"
@@ -27,7 +24,7 @@ class _TodoStore:
         return ""
 
 
-class _Agent(CompactionHostDefaults):
+class _Agent:
     def __init__(self, compressor):
         self.context_compressor = compressor
         self.session_id = SESSION_ID
@@ -36,18 +33,11 @@ class _Agent(CompactionHostDefaults):
         self.provider = "test-provider"
         self.tools = []
         self._compression_feasibility_checked = True
-        self._compression_feasibility_route = None
         self.compression_in_place = True
         self._memory_manager = None
         self._session_db = None
         self._todo_store = _TodoStore()
         self._cached_system_prompt = None
-        self.api_mode = "chat_completions"
-        # Always set on a real AIAgent (agent_init); the rest come from CompactionHostDefaults like AIAgent's.
-        self._hard_interrupt_requested = threading.Event()
-        self.compression_checkpoint_required = False
-        self._persist_disabled = False
-        self._persist_user_message_idx = None
 
     def _emit_status(self, _message):
         pass
@@ -61,7 +51,7 @@ class _Agent(CompactionHostDefaults):
     def _build_system_prompt(self, system_message):
         return system_message
 
-    def flush_memory_session(self, _messages):
+    def commit_memory_session(self, _messages):
         pass
 
 
@@ -125,8 +115,8 @@ def _run_turn_with_compaction(tmp_path, monkeypatch, summary):
         pytest.skip("NeMo Relay native binding is unavailable on this platform")
 
     from agent import relay_runtime
-    from agent.compaction.context_compressor import ContextCompressor
-    from agent.compaction.conversation_compression import compress_context
+    from agent.context_compressor import ContextCompressor
+    from agent.conversation_compression import compress_context
 
     hermes_home, atof_dir = tmp_path / "hermes-home", tmp_path / "atof"
     hermes_home.mkdir()
@@ -135,7 +125,7 @@ def _run_turn_with_compaction(tmp_path, monkeypatch, summary):
     monkeypatch.setenv(relay_runtime.RELAY_PLUGINS_CONFIG_ENV, str(_write_plugins_toml(tmp_path, atof_dir)))
     relay_runtime._reset_for_tests()
 
-    with patch("agent.compaction.context_compressor.get_model_context_length", return_value=100_000):
+    with patch("agent.context_compressor.get_model_context_length", return_value=100_000):
         compressor = ContextCompressor(
             model="test/main-model", provider="test-provider", threshold_percent=0.50, quiet_mode=True,
             config_context_length=100_000, abort_on_summary_failure=summary is ABORT,

@@ -24,8 +24,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { useNavigate } from 'react-router'
 
 import type { ProfileScope } from '@/api/client'
-import { CodeEditor, type CodeEditorApi } from '@/components/chat/code-editor'
-import { useDiscardQuestion } from '@/components/chat/discard-changes'
+import { CodeEditor } from '@/components/chat/code-editor'
 import { DiskChangedNotice } from '@/components/chat/disk-changed-notice'
 import { Button } from '@/components/ui/button'
 import { Codicon } from '@/components/ui/codicon'
@@ -76,7 +75,7 @@ import {
 } from '@/store/connections'
 import { $fleetRoster, refreshFleetRoster } from '@/store/fleet-roster'
 import { useMachineRowFactsOf } from '@/store/machine-status'
-import { notify, notifyError, readableError } from '@/store/notifications'
+import { notify, notifyError } from '@/store/notifications'
 import {
   $activeGatewayProfile,
   $profileColors,
@@ -810,17 +809,6 @@ function EditSoulDialog({
   const [missing, setMissing] = useState(false)
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
-  // A failed read must not leave an empty editor to save over the file.
-  const [loadError, setLoadError] = useState<null | string>(null)
-  const editorApi = useRef<CodeEditorApi | null>(null)
-
-  const { question, requestClose } = useDiscardQuestion({
-    active: profileName !== null,
-    editorApi,
-    isDirty: () => content !== original,
-    label: 'SOUL.md',
-    onDiscard: onClose
-  })
 
   useEffect(() => {
     if (!profileName) {
@@ -829,7 +817,6 @@ function EditSoulDialog({
 
     let cancelled = false
     setLoading(true)
-    setLoadError(null)
     setContent('')
     setOriginal('')
     setConflict(false)
@@ -843,11 +830,7 @@ function EditSoulDialog({
           setMissing(soul.exists === false)
         }
       })
-      .catch(err => {
-        if (!cancelled) {
-          setLoadError(readableError(err, p.failedLoadSoul).message)
-        }
-      })
+      .catch(err => !cancelled && notifyError(err, p.failedLoadSoul))
       .finally(() => !cancelled && setLoading(false))
 
     return () => void (cancelled = true)
@@ -880,7 +863,7 @@ function EditSoulDialog({
   }
 
   return (
-    <Dialog onOpenChange={open => !open && !saving && requestClose()} open={profileName !== null}>
+    <Dialog onOpenChange={open => !open && !saving && onClose()} open={profileName !== null}>
       <DialogContent className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>
@@ -899,36 +882,26 @@ function EditSoulDialog({
           />
         )}
         <div className="h-80">
-          {loadError !== null && (
-            <div className="flex items-start gap-2 text-xs text-destructive" role="alert">
-              <span className="min-w-0 flex-1 wrap-anywhere">{loadError}</span>
-              <Button onClick={() => setReload(value => value + 1)} size="xs" variant="ghost">
-                {t.common.retry}
-              </Button>
-            </div>
-          )}
-          {!loading && loadError === null && profileName && (
+          {!loading && profileName && (
             <CodeEditor
-              apiRef={editorApi}
               filePath="SOUL.md"
               framed
               initialValue={content}
               key={profileName}
-              onCancel={() => !saving && requestClose()}
+              onCancel={() => !saving && onClose()}
               onChange={setContent}
               onSave={() => void save()}
             />
           )}
         </div>
         <DialogFooter>
-          <Button disabled={saving} onClick={requestClose} type="button" variant="ghost">
+          <Button disabled={saving} onClick={onClose} type="button" variant="ghost">
             {t.common.cancel}
           </Button>
-          <Button disabled={saving || loading || loadError !== null} onClick={() => void save()}>
+          <Button disabled={saving || loading} onClick={() => void save()}>
             {saving ? p.saving : p.saveSoul}
           </Button>
         </DialogFooter>
-        {question}
       </DialogContent>
     </Dialog>
   )

@@ -86,9 +86,7 @@ def _gateway_files(m: Machine) -> list[Path]:
 def _user_write_access(m: Machine) -> dict[Path, str]:
     from tests.e2e.core.windows_update._tokens import FILE_READ_WRITE, standard_user_access
 
-    verdicts = standard_user_access(_gateway_files(m), FILE_READ_WRITE)
-    # The live gateway writes through short-lived temp files: one gone since the listing has no access to judge.
-    return {p: why for p, why in verdicts.items() if not (why and p.suffix == ".tmp" and not p.exists())}
+    return standard_user_access(_gateway_files(m), FILE_READ_WRITE)
 
 
 def _lock_held(m: Machine) -> bool:

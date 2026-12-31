@@ -34,8 +34,7 @@ vi.mock('./profile-scope', () => ({
   useSettingsRequestScope: (requested: unknown) => requested
 }))
 vi.mock('../hooks/use-on-profile-switch', () => ({ useOnProfileSwitch: () => {} }))
-vi.mock('@/store/projects', async importOriginal => ({
-  ...(await importOriginal<object>()),
+vi.mock('@/store/projects', () => ({
   $worktreeRefreshToken: atom(0),
   repoDiscoveryPolicyFromConfig: () => ({ enabled: true, roots: [], exclude_paths: [] }),
   repoDiscoveryPolicySignature: (policy: unknown) => JSON.stringify(policy),

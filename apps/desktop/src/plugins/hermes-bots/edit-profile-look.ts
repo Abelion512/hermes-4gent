@@ -12,10 +12,8 @@ export interface EditProfileLook {
  *  saveBotMeta patch; null when nothing changed. Untouched fields stay out of
  *  the patch: a form value seeded minutes ago is not an edit, and sending it
  *  would revert whatever another Desktop or the backend wrote since (a rename
- *  undone by a color change). `imagePicked`: the user chose artwork or a photo
- *  here. That is an edit even when the value looks unchanged, because the
- *  dialog can open before the agent's uploaded photo was read (#169254). */
-export function editedLook(opened: EditProfileLook, current: EditProfileLook, imagePicked = false): BotMeta | null {
+ *  undone by a color change). */
+export function editedLook(opened: EditProfileLook, current: EditProfileLook): BotMeta | null {
   const patch: BotMeta = {}
 
   if (current.shape !== opened.shape) {
@@ -26,7 +24,7 @@ export function editedLook(opened: EditProfileLook, current: EditProfileLook, im
     patch.color = current.color ?? undefined
   }
 
-  if (imagePicked || current.image !== opened.image) {
+  if (current.image !== opened.image) {
     patch.image = current.image
     patch.imageKind = current.image ? 'photo' : 'shape'
   }

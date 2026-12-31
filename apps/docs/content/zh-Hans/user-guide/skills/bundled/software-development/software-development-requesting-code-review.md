@@ -239,7 +239,7 @@ Fix each issue precisely. Describe what you changed and why.""",
 若验证通过：
 
 ```bash
-git add -- <files> && git commit -m "[verified] <description>" -- <files>
+git add -A && git commit -m "[verified] <description>"
 ```
 
 `[verified]` 前缀表示此变更已通过独立审查者批准。

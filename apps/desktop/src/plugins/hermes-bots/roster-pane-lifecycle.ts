@@ -1,7 +1,6 @@
 import { atom, host } from '@hermes/plugin-sdk'
 import { useEffect } from 'react'
 
-import { canonicalChatIds } from './canonical-chat'
 import { $lastRoster } from './data'
 import type { useRoster } from './data'
 import { displayName } from './labels'
@@ -40,7 +39,6 @@ export function publishRosterSnapshot({
   // roster so a rename follows and tiles restored at boot resolve.
   roster.forEach(bot => {
     host.setWorkspaceOwnerLabel?.(botWorkspaceOwnerKey(bot), displayName(bot, botRosterMeta(bot, allMeta)))
-    host.setWorkspaceOwnerChats?.(botWorkspaceOwnerKey(bot), canonicalChatIds(bot))
   })
 
   if (Array.isArray(data?.sources)) {

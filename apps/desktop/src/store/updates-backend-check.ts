@@ -2,25 +2,6 @@ import type { DesktopUpdateStatus } from '@/global'
 import { isReleaseNewer, parseVersion } from '@/lib/version-compare'
 import type { BackendUpdateCheckResponse } from '@/types/hermes'
 
-type UpdateSignal = { dateNewer: boolean; noSignal: boolean }
-
-/** What this answer gives us to compare: a readable version, or the release and build dates. */
-function updateSignal(res: BackendUpdateCheckResponse): UpdateSignal {
-  const versionKnown = parseVersion((res.current_version ?? '').trim()).valid
-  const dateNewer = !versionKnown && isReleaseNewer(res.release_date, res.build_date)
-
-  return { dateNewer, noSignal: !versionKnown && !dateNewer }
-}
-
-/** The tag an offer points at, or nothing when there is no offer to make. */
-function latestTagFor(res: BackendUpdateCheckResponse, signal: UpdateSignal): string | undefined {
-  if (signal.noSignal || !res.update_available || !res.source_version || res.rollback_to) {
-    return undefined
-  }
-
-  return `v${res.source_version}`
-}
-
 export function mapBackendCheck(res: BackendUpdateCheckResponse): DesktopUpdateStatus {
   // The producer's contract (web_routers/actions.py): behind is 0 = up to
   // date, -1 = update available but the count is unknown (shallow clone
@@ -45,8 +26,10 @@ export function mapBackendCheck(res: BackendUpdateCheckResponse): DesktopUpdateS
   // compared: then nothing may be claimed, so the offer is withdrawn and the
   // check is reported as failed - the mirror of "never call an unchecked machine
   // up to date". Everything else is untouched.
-  const signal = updateSignal(res)
-  const { dateNewer, noSignal } = signal
+  const version = (res.current_version ?? '').trim()
+  const versionKnown = parseVersion(version).valid
+  const dateNewer = !versionKnown && isReleaseNewer(res.release_date, res.build_date)
+  const noSignal = !versionKnown && !dateNewer
   // A check that could not run (`behind: null` from a git backend) and a machine
   // with nothing to compare are both failures to report, never "up to date".
   const checkFailed = res.can_apply && (res.behind === null || noSignal)
@@ -67,7 +50,10 @@ export function mapBackendCheck(res: BackendUpdateCheckResponse): DesktopUpdateS
     channel: res.channel?.trim() || undefined,
     channelSelectable: res.channel_selectable === true ? true : undefined,
     branch: res.branch?.trim() || undefined,
-    latestTag: latestTagFor(res, signal),
+    latestTag:
+      noSignal || !res.update_available || !res.source_version || res.rollback_to
+        ? undefined
+        : `v${res.source_version}`,
     targetSha: noSignal || !res.update_available ? undefined : `backend:${res.current_version}`,
     commits: res.commits,
     fetchedAt: Date.now()

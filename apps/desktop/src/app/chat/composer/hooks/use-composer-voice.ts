@@ -71,7 +71,6 @@ import { chatLiveHistory } from './use-voice-live-prewarm'
 import { useVoiceActionHost } from './use-voice-live-status'
 import { useVoiceRecorder } from './use-voice-recorder'
 import { useVoiceSpokenLineBinding } from './use-voice-spoken-line-binding'
-import { WAKE_CALL_QUIET_MS } from './wake-call-quiet'
 
 interface UseComposerVoiceArgs {
   busy: boolean
@@ -166,9 +165,6 @@ export function useComposerVoice({
 
   useStore($pendingVoiceReplyId)
   const [voiceConversationActive, setVoiceConversationActive] = useState(false)
-  // The wake phrase started the call (or is starting it), not the user's hand: a false detection
-  // has nobody there to end it. Every start by hand clears it.
-  const [wakeCall, setWakeCall] = useState(false)
   useEffect(() => (voiceConversationActive ? retainVoiceStreamPaint() : undefined), [voiceConversationActive])
   // Engine selection is latched at conversation START (a Settings change
   // applies to the next conversation, never mid-call).
@@ -388,9 +384,7 @@ export function useComposerVoice({
             ...(signIn && {
               action: {
                 label: t.composer.voiceEngineSignIn(signIn.account),
-                onClick: retainVoiceAction(voiceActionHost, held =>
-                  signInForLiveEngine(signIn.provider, held ?? undefined)
-                )
+                onClick: retainVoiceAction(voiceActionHost, held => signInForLiveEngine(signIn.provider, held ?? undefined))
               }
             })
           })
@@ -445,10 +439,7 @@ export function useComposerVoice({
   // call ended on.
   const callAgain = retainVoiceAction(
     voiceActionHost,
-    () => {
-      setWakeCall(false)
-      activateConversation()
-    },
+    () => activateConversation(),
     () => !callAgainBlockedRef.current,
     callOwnerRef.current ?? undefined
   )
@@ -475,9 +466,6 @@ export function useComposerVoice({
     // switch — the enabled=false prop + effect below drive conversation.end()
     // teardown (mic close, wake re-arm).
     onStopWord: () => setVoiceConversationActive(false),
-    // A call the wake phrase started ends itself when nobody speaks (wake-call-quiet.ts).
-    quietLimitMs: wakeCall ? WAKE_CALL_QUIET_MS : null,
-    onQuietEnd: () => setVoiceConversationActive(false),
     beginSpokenLine,
     // Said as the turn finished, its answer unheard: sent as an aside's follow-up (the user's words,
     // marked spoken; the backend's chained note tells that turn to give the unheard answer again).
@@ -634,7 +622,8 @@ export function useComposerVoice({
     // (voice_turn_route.VOICE_LIVE_ASIDE_NOTE: the voice already replied).
     onAside: onSteerHidden
       ? onCall(
-          (text: string) => sendSpokenAside(() => onSteerHidden(text.replace(/\s+/g, ' ').trim(), spokenAside('live'))),
+          (text: string) =>
+            sendSpokenAside(() => onSteerHidden(text.replace(/\s+/g, ' ').trim(), spokenAside('live'))),
           DROPPED_ASIDE
         )
       : undefined,
@@ -645,17 +634,10 @@ export function useComposerVoice({
     onInterrupt: onInterrupt && onCall(onInterrupt, undefined),
     onStartFailed: fallBackFromRefusedEngine,
     onStopWord: () => setVoiceConversationActive(false),
-    // A call the wake phrase started ends itself when nobody speaks (wake-call-quiet.ts).
-    quietLimitMs: wakeCall ? WAKE_CALL_QUIET_MS : null,
-    onQuietEnd: () => setVoiceConversationActive(false),
     // A live voice's steer_hermes, marked spoken: its correction row continues the voice turn (and is
     // where the redirected answer starts: live-voice-corrections.ts).
     onSteer: onSteer
-      ? onCall(
-          (text: string, steerMode: 'interrupt' | 'steer' = 'interrupt') =>
-            onSteer(text, steerMode, spokenAside('live')),
-          false
-        )
+      ? onCall((text: string, steerMode: 'interrupt' | 'steer' = 'interrupt') => onSteer(text, steerMode, spokenAside('live')), false)
       : undefined,
     beginSpokenLine,
     // Dispatched only while the composer still resolves to the call's agent: a dropped submit was
@@ -780,7 +762,6 @@ export function useComposerVoice({
       return
     }
 
-    setWakeCall(false)
     startCall()
   }, [conversation, disabled, startCall, voiceConversationActive])
 
@@ -802,11 +783,6 @@ export function useComposerVoice({
 
   useEffect(() => {
     if (target === 'main' && !disabled && takeVoiceConversationStart(voiceStartRequest) && !voiceConversationActive) {
-      // A start already waiting (a press during dictation or a status read) keeps its origin.
-      if (!handoffRef.current) {
-        setWakeCall(true)
-      }
-
       startCall()
     }
   }, [disabled, startCall, target, voiceConversationActive, voiceStartRequest])
@@ -907,10 +883,7 @@ export function useComposerVoice({
 
   // Explicit start/end for the on-screen conversation controls (the hotkey uses
   // the gated toggle above).
-  const startConversation = useCallback(() => {
-    setWakeCall(false)
-    startCall()
-  }, [startCall])
+  const startConversation = startCall
 
   const endConversation = useCallback(() => {
     handoffRef.current = null

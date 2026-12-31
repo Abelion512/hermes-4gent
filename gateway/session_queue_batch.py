@@ -11,7 +11,6 @@ from gateway import session_queue_hold
 from gateway.config import Platform
 from gateway.session_completion_notes import _NOTED_PRODUCERS, _producer
 from gateway.session_operator import check_local_input, is_viewer_input
-from gateway.session_private_reply import asked_privately, result_asker
 from gateway.session_viewer_close import watched
 from persistence.core.errors import AuthorityRefusal
 from session_rules.automation import automation_descriptor
@@ -34,7 +33,7 @@ def _viewer_key(row):
             cli.get('turn_author'), cli.get('clarify_batch'))
 
 
-def _native_key(live, row, authority):
+def _native_key(live, row):
     native = row['payload'].get('native_text_v1', {})
     if (not native or 'webhook_delivery' in native or 'media' in native or 'message_type' in native
             or row['payload']['text'].lstrip().startswith('/')):
@@ -46,12 +45,10 @@ def _native_key(live, row, authority):
     anchor = _reply_anchor_for_event(SimpleNamespace(source=live.source, **native['event']))
     context = {k: v for k, v in native.items() if k not in ('timestamp', 'event')}
     event = {k: v for k, v in native['event'].items() if k not in ('message_id', 'platform_update_id')}
-    # Rows an earlier version queued carry no private mark, so the verdict is part of the key as well.
-    private = asked_privately(authority.runner._adapter_for_source(live.source), row['payload'])
-    return row['principal_id'], anchor, context, event, private
+    return row['principal_id'], anchor, context, event
 
 
-def _kind(live, row, authority):
+def _kind(live, row):
     descriptor = automation_descriptor(row['payload'])
     if descriptor:
         if _producer(descriptor['identity']) not in _NOTED_PRODUCERS:
@@ -61,9 +58,9 @@ def _kind(live, row, authority):
         if (live.source.platform == Platform.LOCAL and not watched(live)
                 and not (descriptor.get('resumes_parent') or descriptor.get('wakes_parent'))):
             return None
-        return 'result', (row['principal_id'], descriptor.get('turn_author'), result_asker(row['payload']),
+        return 'result', (row['principal_id'], descriptor.get('turn_author'),
                           row['payload'].get('native_text_v1', {}).get('source'))
-    key = _viewer_key(row) if live.source.platform == Platform.LOCAL else _native_key(live, row, authority)
+    key = _viewer_key(row) if live.source.platform == Platform.LOCAL else _native_key(live, row)
     return ('prompt', key) if key is not None else None
 
 
@@ -90,7 +87,7 @@ async def ready_batch(authority, ref, live, pending):
     keys, batch = {}, []
     size = 0
     for row in queued:
-        kind = _kind(live, row, authority)
+        kind = _kind(live, row)
         if not kind or session_queue_hold.is_held(live, row['request_id']):
             break
         name, key = kind
@@ -251,17 +248,14 @@ async def claim_ready(authority, store, ref, live, prepared, batch):
             try:
                 authority._require_admission_open()
             except AuthorityRefusal:
-                from gateway.session_claim_return import return_unstamped
-                if await return_unstamped(authority, ref, live, claimed):
-                    raise
+                await authority._return_claim(store, claimed)
+                raise
             if session_queue_hold.is_held(live, claimed.request_id) or any(
                     session_queue_hold.is_held(live, r['request_id']) for r in batch):
                 await authority._return_claim(store, claimed)
                 # The Stop's hold may have published this row as started: show it queued (held).
                 authority._publish_pending(ref)
                 return 'held'
-            # A stop that was called off can claim the returned message again, under the same generation.
-            live.claim, live.returned_generation = claimed, None
         row = admission_row(claimed) if claimed else claimed
         if row and resumes and not batch:
             row['payload'] = prepared['payload']

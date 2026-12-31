@@ -4,7 +4,6 @@
 Type inference per cell (disable with --no-infer):
   int, float, bool ("true"/"false", case-insensitive), ISO date
   (YYYY-MM-DD) and ISO datetime; everything else stays a string.
-  A cell starting with "=" is stored as text, never as a formula.
 
 Styling applied by default (disable with --plain):
   bold header row with a light fill, frozen top row, autofilter over the
@@ -71,12 +70,11 @@ def main(argv=None):
     wb = Workbook()
     ws = wb.active
     ws.title = args.sheet_name
-    for r, row in enumerate(rows, 1):
-        for c, text in enumerate(row, 1):
-            cell = ws.cell(row=r, column=c,
-                           value=text if args.no_infer or r == 1 else infer(text))
-            if cell.data_type == "f":  # openpyxl reads a leading "=" as a formula
-                cell.data_type = "s"
+    for i, row in enumerate(rows):
+        if args.no_infer or i == 0:
+            ws.append(row)
+        else:
+            ws.append([infer(cell) for cell in row])
 
     if rows and not args.plain:
         header_font = Font(bold=True)

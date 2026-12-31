@@ -23,16 +23,13 @@ vi.mock('@openuidev/react-lang', async () => {
     // library reports a statement it could not resolve.
     Renderer: (props: { onError: (reported: Array<{ message?: string }>) => void; response: string }) => {
       rounds.responses.push(props.response)
-      // The stub reports once, on its first render: the effect depends on the callback it calls,
-      // so the callback is named here instead of reached through `props` inside the effect.
-      const { onError } = props
 
       useEffect(() => {
         if (rounds.errors === 0) {
           rounds.errors += 1
-          onError([{ message: 'Unknown component "Broken"' }])
+          props.onError([{ message: 'Unknown component "Broken"' }])
         }
-      }, [onError])
+      }, [])
 
       return createElement('div', { 'data-openui-stub': props.response })
     },

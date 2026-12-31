@@ -7,7 +7,8 @@ import { $userDevice, deviceDeclaration, registerDeviceDeclarer, setUserDeviceMo
 it('a revoke from another window outranks a late read or opt-in reply', async () => {
   const agent = { connectionId: 'box', profile: 'default' }
   const off: UserDeviceState = {
-    agents: { [userDeviceAgentKey(agent)]: 'off' },
+    agents: {},
+    defaultMode: 'off',
     descriptor: { device_id: 'device-1' } as UserDeviceState['descriptor']
   }
   const on: UserDeviceState = { ...off, agents: { [userDeviceAgentKey(agent)]: 'on' } }
@@ -30,9 +31,9 @@ it('a revoke from another window outranks a late read or opt-in reply', async ()
     }
   })
   try {
-    expect(await deviceDeclaration('box')).toMatchObject({ off_profiles: ['default'] })
+    expect(await deviceDeclaration('box')).toMatchObject({ mode: 'off' })
     await setUserDeviceMode(agent, 'on')
-    expect(await deviceDeclaration('box')).toMatchObject({ off_profiles: ['default'] })
+    expect(await deviceDeclaration('box')).toMatchObject({ mode: 'off' })
 
     // A downloaded tool reaches the gateway without a restart; an unchanged broadcast stays quiet.
     const declarer = { redeclareDevice: vi.fn() }

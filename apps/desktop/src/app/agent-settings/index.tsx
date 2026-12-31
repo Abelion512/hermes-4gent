@@ -6,16 +6,18 @@ import type { ReactNode } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router'
 
 import { $apiRequestScope } from '@/api/client'
+import { requestComposerFocus } from '@/app/chat/composer/focus'
 import { Button } from '@/components/ui/button'
 import { EmptyState } from '@/components/ui/empty-state'
 import { OverflowTip } from '@/components/ui/tooltip'
 import { useI18n } from '@/i18n'
 import { offerCloudSignInRefusal } from '@/lib/browser-transport'
 import { isBrowserHostedDesktop } from '@/lib/platform'
+import { openRosterBot } from '@/plugins/hermes-bots/roster-actions'
 import { $agentPlugins, $agentPluginsOwnerKey, $agentPluginsProfile } from '@/store/agent-plugins'
 import { $connectionsRegistry } from '@/store/connection-registry-state'
 import { $activeConnectionId, selectConnection } from '@/store/connections'
-import { $fleetRoster } from '@/store/fleet-roster'
+import { $fleetRoster, agentBackendProfile } from '@/store/fleet-roster'
 import { $activeGatewayProfile, $profiles, defaultAgentDisplayName, ensureGatewayProfile } from '@/store/profile'
 
 import { gatewayLabel } from '../chat/sidebar/gateway-group-model'
@@ -28,7 +30,6 @@ import { PROFILES_ROUTE } from '../routes'
 import { SettingsOwnerContext, settingsScopeLabel } from '../settings/profile-scope'
 import type { SettingsPageProps } from '../settings/types'
 
-import { openAgentChat } from './agent-chat'
 import { agentPageHref, type AgentPageRoute, agentPluginSettingsHref, agentSettingsPage } from './agent-page-route'
 import { AgentCollectionPage } from './collection-page'
 import { useAgentSettingsCopy } from './copy'
@@ -39,7 +40,12 @@ import type { AgentSettingsLabels } from './labels'
 import { agentMachine, rememberViewedAgent } from './landing'
 import { AgentOverview } from './overview'
 import { type AgentOverviewCopy, useAgentOverviewCopy } from './overview-copy'
-import { AskBeforeActingSheet, ConversationStyleSheet, ModelSheet, NameColorSheet } from './overview-sheets'
+import {
+  AskBeforeActingSheet,
+  ConversationStyleSheet,
+  ModelSheet,
+  NameColorSheet
+} from './overview-sheets'
 import type { EditorCopy } from './settings-copy'
 import { useAgentSettingsEditorCopy } from './settings-copy'
 import { AgentSettingsEditor, useAgentSettingsLabels } from './settings-editor'
@@ -184,6 +190,7 @@ function AgentSettingsContent({
   const params = new URLSearchParams(search)
   const profiles = useStore($profiles)
   const profile = profiles.find(item => item.name === owner.profile)
+  const roster = useStore($fleetRoster)
   const route = agentSettingsPage(params)
   const requestedPlugin = requestedPluginKey(route, params)
   const pluginTitle = useAgentPluginTitle(owner, requestedPlugin)
@@ -267,13 +274,24 @@ function AgentSettingsContent({
     void navigate(target ?? agentPageHref(owner, { kind: 'overview', choice: null }))
   }
 
+  const { connectionId } = owner
   const { gateway, machine } = useAgentMachine(owner)
 
   // The Agents destination reopens the agent this window last showed.
   useEffect(() => rememberViewedAgent(owner), [owner])
 
-  // The page stays until the chat is up: closing first put the last chat on screen, with the keyboard.
-  const openChat = () => void openAgentChat(owner, gateway, navigate)
+  function openChat() {
+    // Dismiss the management route before the canonical opener owns navigation.
+    props.onClose()
+    void openRosterBot({
+      name: owner.profile,
+      connectionId,
+      connectionLabel: gateway,
+      targetProfile: agentBackendProfile(owner, roster) ?? owner.profile,
+      sourceScoped: true
+    })
+    requestComposerFocus()
+  }
 
   const agentName = settingsScopeLabel(profile ?? { name: owner.profile })
   const subpage = pluginTitle ? { label: pluginTitle } : subpageLabel(route, copy, sectionLabels, editorCopy)

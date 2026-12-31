@@ -55,9 +55,6 @@ const statusFromLiveSession = (status?: string, running = false) => {
   return running || status === 'working' ? 'running…' : 'ready'
 }
 
-/** The status once a switch or /new failed and the view stays on its session, which may be mid-turn. */
-const keptViewStatus = () => statusFromLiveSession(undefined, getUiState().busy)
-
 /** Session-start notices, in their original order: credential, config, then the caller's message. */
 const reportNewSessionNotices = (info: null | SessionInfo, msg: string | undefined, sys: (text: string) => void) => {
   if (info?.credential_warning) {
@@ -234,10 +231,7 @@ export function useSessionLifecycle(opts: UseSessionLifecycleOptions) {
       // still gets a plain close, so the predecessor never stays open behind the switch.
       const linked = () =>
         gw
-          .request<SessionCloseResponse>('session.close', {
-            reset_to_session_id: resetToSessionId,
-            session_id: targetSid
-          })
+          .request<SessionCloseResponse>('session.close', { reset_to_session_id: resetToSessionId, session_id: targetSid })
           .then(raw => asRpcResult<SessionCloseResponse>(raw))
           .catch(() => null)
           .then(result => result ?? plain())
@@ -342,9 +336,7 @@ export function useSessionLifecycle(opts: UseSessionLifecycleOptions) {
   const closeForExit = useCallback(async () => {
     const open = [...canonicalSubscriptions.current.entries()]
 
-    await Promise.all(
-      open.map(([sessionId, subscriptionId]) => detachCanonical(sessionId, subscriptionId, 'tui_shutdown'))
-    )
+    await Promise.all(open.map(([sessionId, subscriptionId]) => detachCanonical(sessionId, subscriptionId, 'tui_shutdown')))
   }, [detachCanonical])
 
   // The Ink session switcher's `^d` close of a live row. On the legacy transport it is main's
@@ -521,7 +513,8 @@ export function useSessionLifecycle(opts: UseSessionLifecycleOptions) {
       try {
         const setup = await rpc<SetupStatusResponse>('setup.status', {})
 
-        const ready = setup?.provider_configured !== false || (gw.isCanonical && (await launchRouteServes(rpc)))
+        const ready =
+          setup?.provider_configured !== false || (gw.isCanonical && (await launchRouteServes(rpc)))
 
         if (flight !== attachmentFlight.current) {
           return null
@@ -552,7 +545,7 @@ export function useSessionLifecycle(opts: UseSessionLifecycleOptions) {
         }
 
         if (!r) {
-          patchUiState({ status: keptViewStatus() })
+          patchUiState({ status: 'ready' })
 
           return null
         }
@@ -693,7 +686,7 @@ export function useSessionLifecycle(opts: UseSessionLifecycleOptions) {
           if (!r) {
             sys(`error: ${t('session.common.invalidResponse', 'session.activate')}`)
 
-            return patchUiState({ status: keptViewStatus() })
+            return patchUiState({ status: 'ready' })
           }
 
           // Agent-less (lazy) activations answer with `_fallback_session_info`, which
@@ -737,7 +730,7 @@ export function useSessionLifecycle(opts: UseSessionLifecycleOptions) {
           }
 
           sys(`error: ${describeRpcError(e)}`)
-          patchUiState({ status: keptViewStatus() })
+          patchUiState({ status: 'ready' })
         })
         .finally(() => {
           // A failed or superseded attach releases what it held (no-op after a settled snapshot).
@@ -763,6 +756,8 @@ export function useSessionLifecycle(opts: UseSessionLifecycleOptions) {
       const flight = ++attachmentFlight.current
       pendingAttachments.current.add(flight)
       const current = captureDestination()
+      const previousSid = current.sid
+      const previousSubscription = previousSid ? canonicalSubscriptions.current.get(previousSid) : undefined
 
       const destination =
         current.sid === id || current.storedSid === id ? current : { ...current, sid: id, storedSid: id }
@@ -809,7 +804,7 @@ export function useSessionLifecycle(opts: UseSessionLifecycleOptions) {
               if (!r) {
                 sys(`error: ${t('session.common.invalidResponse', 'session.resume')}`)
 
-                return patchUiState({ status: keptViewStatus() })
+                return patchUiState({ status: 'ready' })
               }
 
               const storedSid = r.session_key || r.info?.stored_session_id || r.stored_session_id || r.resumed || id
@@ -820,17 +815,6 @@ export function useSessionLifecycle(opts: UseSessionLifecycleOptions) {
               // A successful resume authorizes the requested source → canonical
               // successor mapping; ordinary focus changes never migrate input.
               migratePendingInputs(destination, r.session_id, info?.stored_session_id)
-
-              // Whether the view we leave is mid-turn is decided here, at adoption, not when the row was
-              // picked: a turn can start while session.resume is in flight. A busy session keeps running
-              // in the background with this view's subscription (the owner asks its questions only while
-              // a viewer is attached); an idle one is closed as before. Read before resetSession and the
-              // patch below replace the view's sid and busy flag.
-              const previousSid = getUiState().sid
-              const switching = previousSid !== r.session_id
-              const closesPrevious = switching && !getUiState().busy
-              const previousSubscription = releasedOnLeave(previousSid, canonicalSubscriptions.current, switching)
-
               resetSession()
               setSessionStartedAt(r.started_at ? r.started_at * 1000 : Date.now())
 
@@ -865,11 +849,11 @@ export function useSessionLifecycle(opts: UseSessionLifecycleOptions) {
               cancelResumeScrollRef.current?.()
               cancelResumeScrollRef.current = scheduleResumeScrollToBottom(scrollRef)
 
-              if (closesPrevious) {
+              if (previousSid && previousSid !== r.session_id) {
                 void closeSession(previousSid)
               }
 
-              adoptAttachment(r, previousSid, previousSubscription, closesPrevious)
+              adoptAttachment(r, previousSid, previousSubscription, true)
             })
             .catch(async (e: Error) => {
               if (flight !== attachmentFlight.current) {
@@ -890,7 +874,7 @@ export function useSessionLifecycle(opts: UseSessionLifecycleOptions) {
                 return patchUiState({ status: t('session.status.setupRequired') })
               }
 
-              patchUiState({ status: keptViewStatus() })
+              patchUiState({ status: 'ready' })
             })
             .finally(() => gw.settleAttach?.(hold))
         })

@@ -1,9 +1,6 @@
 import { createElement } from 'react'
 
-import { findGroupOfPane } from '@/components/pane-shell/tree/model'
 import {
-  $layoutTree,
-  noteActiveTreeGroup,
   registerPaneCloser,
   removeTreePane,
   revealTreePane,
@@ -77,11 +74,6 @@ export function openPluginWorkspace(id: string, options: PluginWorkspaceOptions)
   }
 
   revealTreePane(paneId)
-
-  if (options.conversation) {
-    const tree = $layoutTree.get()
-    noteActiveTreeGroup((tree && findGroupOfPane(tree, paneId)?.id) ?? null)
-  }
 
   return close
 }

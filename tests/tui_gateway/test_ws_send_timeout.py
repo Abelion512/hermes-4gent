@@ -1,7 +1,8 @@
 """A stalled ``send_text`` must have a bounded lifetime (#106369).
 
-One sender awaits the socket for everything the connection carries. Without a deadline, one send
-parked by socket backpressure trapped every later event and RPC reply behind it on an apparently open connection, so reconnect recovery never started.
+``_safe_send_many`` awaits the socket while holding the connection-wide ``_send_lock``. Without a
+deadline, one send parked by socket backpressure trapped every later event and RPC reply behind the
+lock on an apparently open connection, so reconnect recovery never started.
 """
 
 from __future__ import annotations
@@ -43,7 +44,7 @@ def test_stalled_send_closes_socket_and_releases_queued_reply(monkeypatch):
         ws = _StalledWS()
         transport = WSTransport(ws, asyncio.get_running_loop(), peer="127.0.0.1:1")
         progress = asyncio.create_task(transport.write_async({"method": "event", "params": {"type": "tool.progress"}}))
-        await asyncio.sleep(0)  # progress is queued ahead of the reply
+        await asyncio.sleep(0)  # progress is now inside send_text, holding _send_lock
         reply = asyncio.create_task(transport.write_async({"id": "submit", "result": {"status": "streaming"}}))
         # The loop stays responsive; both sends must still terminate within the deadline (not the 2s cap).
         results = await asyncio.wait_for(asyncio.gather(progress, reply), timeout=2.0)

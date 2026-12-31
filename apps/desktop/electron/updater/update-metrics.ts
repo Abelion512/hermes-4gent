@@ -9,8 +9,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import { type UpdateFailureClass, updateFailureClass } from './update-failure'
-
 import type { UpdaterApplyResultWire } from './index'
 
 export type UpdateRunOutcome = 'success' | 'failed' | 'noop' | 'refused'
@@ -27,12 +25,8 @@ const PENDING_TTL_MS = 30 * 24 * 60 * 60 * 1000
 const FAILED_STAGE_BY_PROGRESS: Readonly<Record<string, UpdateFailedStage>> = {
   fetch: 'download',
   prepare: 'prepare',
-  restart: 'apply',
-  install: 'apply'
+  restart: 'apply'
 }
-
-// `restart` progress can come before Hermes has stopped, so this `onStep` marks the installer's turn.
-const INSTALL_STAGE = 'install'
 
 /** A run that has no `outcome` yet was handed to the installer; the next launch decides it. */
 export interface PendingUpdateRun {
@@ -41,11 +35,8 @@ export interface PendingUpdateRun {
   startedAt: number
   fromVersion: string
   fromCommitDate?: number
-  /** Last stage or step reached (`start` before the first), so a run the app never finished says how far it got. */
-  stage?: string
   outcome?: UpdateRunOutcome
   failedStage?: UpdateFailedStage
-  failureClass?: UpdateFailureClass
   durationMs?: number
 }
 
@@ -55,7 +46,6 @@ export interface UpdateRunReport {
   mechanism: string
   duration_ms: number
   failed_stage?: UpdateFailedStage
-  failure_class?: UpdateFailureClass
   from_commit_date?: number
 }
 
@@ -76,9 +66,8 @@ function settledOutcome(result: UpdaterApplyResultWire): UpdateRunOutcome | null
     return null
   }
 
-  // ok:false is a refusal (a discontinued build, or work that started during the
-  // download) and manual means "install it yourself": none attempted an install,
-  // so none is a failure.
+  // ok:false is the discontinued-build refusal and manual means "install it
+  // yourself": neither attempted an install, so neither is a failure.
   return !result.ok || result.manual === true ? 'refused' : 'noop'
 }
 
@@ -128,19 +117,14 @@ export class UpdateRunRecorder {
 
       return result
     } catch (error) {
-      this.finish('failed', updateFailureClass(error))
+      this.finish('failed')
       throw error
     }
   }
 
   noteProgress(stage: string): void {
-    if (!this.active || this.active.stage === stage || this.active.stage === INSTALL_STAGE) {
-      return
-    }
-
-    if (Object.hasOwn(FAILED_STAGE_BY_PROGRESS, stage)) {
+    if (this.active && Object.hasOwn(FAILED_STAGE_BY_PROGRESS, stage)) {
       this.active.stage = stage
-      this.write({ ...this.active.run, stage })
     }
   }
 
@@ -150,7 +134,6 @@ export class UpdateRunRecorder {
       mechanism,
       startedAt: this.now(),
       fromVersion: this.deps.appVersion(),
-      stage: 'start',
       ...(typeof fromCommitDate === 'number' ? { fromCommitDate } : {})
     }
 
@@ -159,7 +142,7 @@ export class UpdateRunRecorder {
     this.write(run)
   }
 
-  private finish(outcome: UpdateRunOutcome | null, failureClass: UpdateFailureClass = 'unknown'): void {
+  private finish(outcome: UpdateRunOutcome | null): void {
     const active = this.active
     this.active = null
 
@@ -177,7 +160,7 @@ export class UpdateRunRecorder {
       ...active.run,
       outcome,
       durationMs: this.now() - active.run.startedAt,
-      ...(outcome === 'failed' ? { failedStage: failedStageForProgress(active.stage), failureClass } : {})
+      ...(outcome === 'failed' ? { failedStage: failedStageForProgress(active.stage) } : {})
     })
     this.deps.onRecorded?.()
   }
@@ -253,23 +236,13 @@ export class UpdateRunRecorder {
   private report(run: PendingUpdateRun): UpdateRunReport {
     // A hand-off record is decided here: a new version means the installer finished.
     const outcome = run.outcome ?? (this.deps.appVersion() !== run.fromVersion ? 'success' : 'failed')
-    // Records from builds that saved no stage read as before: stage `apply`, class unknown.
-    const failedStage = run.outcome ? run.failedStage : run.stage ? failedStageForProgress(run.stage) : 'apply'
-
-    const failureClass: UpdateFailureClass | undefined =
-      run.outcome || !run.stage
-        ? run.failureClass
-        : run.stage === INSTALL_STAGE
-          ? 'install_not_applied'
-          : 'closed_before_install'
+    const failedStage = run.outcome ? run.failedStage : 'apply'
 
     return {
       outcome,
       mechanism: run.mechanism,
       duration_ms: run.durationMs ?? Math.max(0, this.now() - run.startedAt),
-      ...(outcome === 'failed'
-        ? { failed_stage: failedStage ?? 'other', failure_class: failureClass ?? 'unknown' }
-        : {}),
+      ...(outcome === 'failed' ? { failed_stage: failedStage ?? 'other' } : {}),
       ...(run.fromCommitDate !== undefined ? { from_commit_date: run.fromCommitDate } : {})
     }
   }

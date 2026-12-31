@@ -468,14 +468,12 @@ describe('useVirtualHistory offset cache reuse', () => {
       const adjustScrollTop = vi.spyOn(scroll, 'adjustScrollTop')
 
       await act(async () => {
-        // The top of row 6, far enough that row 0 unmounts in the resize render.
-        scroll.scrollTo(24)
+        scroll.scrollTo(5)
         instance.rerender(React.createElement(Harness, { columns: 80, expose, initialHeights, items }))
       })
 
       expect(adjustScrollTop).not.toHaveBeenCalled()
-      // Still the top of row 6, now that rows are 2 high.
-      expect(scroll.getScrollTop()).toBe(12)
+      expect(scroll.getScrollTop()).toBe(5)
       expect(scroll.isSticky()).toBe(false)
       expect(expose.current!.virtualHistory.start).toBeGreaterThan(0)
       expect(expose.current!.virtualHistory.offsets[1]).toBe(2)

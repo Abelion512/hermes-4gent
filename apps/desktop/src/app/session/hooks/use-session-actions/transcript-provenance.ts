@@ -3,10 +3,7 @@ import { type ChatMessage, QUESTION_CARD_TOOLS } from '@/lib/chat-messages'
 import type { ClientSessionState, PersistedDisplayTranscriptProvenance } from '../../../types'
 
 export type TranscriptProvenanceScope =
-  | string
-  | null
-  | undefined
-  | { connectionId?: string | null; profile?: string | null }
+  string | null | undefined | { connectionId?: string | null; profile?: string | null }
 
 export function createPersistedDisplayTranscriptProvenance({
   lineageRootId,
@@ -83,16 +80,7 @@ export interface TranscriptViewCutoff {
 // the hold releases (bounded by the REST window).
 export function transcriptRowContentKey(message: ChatMessage): string {
   return `${message.role}:${(message.parts ?? [])
-    .map(part => {
-      if (part.type === 'text') {
-        return `${part.type}:${part.text}`
-      }
-      if (part.type === 'tool-call') {
-        const { storedResultRowId: _row, startsResultPage: _start, ...content } = part
-        return JSON.stringify(content)
-      }
-      return JSON.stringify(part)
-    })
+    .map(part => (part.type === 'text' ? `${part.type}:${part.text}` : JSON.stringify(part)))
     .join('|')}`
 }
 

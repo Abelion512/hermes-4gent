@@ -69,7 +69,6 @@ SESSION_RECORD_DEFAULTS: dict[str, Any] = {
     "compression_ineffective_count": 0,
     "compression_recovery_deadline": None,
     "compression_overload_streak": 0,
-    "compression_count": 0,
     "profile_name": None,
     "transport_profile": None,
     "rewind_count": 0,

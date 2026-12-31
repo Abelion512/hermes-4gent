@@ -4,18 +4,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { useStdin, withInkSuspended } from '@hermes/ink'
-import type { ClipboardPasteResponse, ImageAttachResponse, InputDetectDropResponse } from '@hermes/shared/gateway-types'
-import { hasInterpolation } from '@hermes/shared/interpolation'
+import type {
+  ClipboardPasteResponse,
+  ImageAttachResponse,
+  InputDetectDropResponse
+} from '@hermes/shared/gateway-types'
 import { useStore } from '@nanostores/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import type { PasteEvent } from '../components/textInput.js'
-import {
-  COMMAND_PASTE_COLLAPSE_CHARS,
-  COMMAND_PASTE_COLLAPSE_LINES,
-  DEFAULT_PASTE_COLLAPSE_CHARS,
-  DEFAULT_PASTE_COLLAPSE_LINES
-} from '../config/limits.js'
 import { droppedTokens, imageToken, mediaToken, nextImageIndex } from '../domain/attachments.js'
 import { collapsePasteSpan, expandPasteChip, insideSpan, type PasteSpan, shiftSpan } from '../domain/pasteExpand.js'
 import { useCompletion } from '../hooks/useCompletion.js'
@@ -80,35 +77,10 @@ function insertAtCursor(value: string, cursor: number, text: string): { cursor: 
   }
 }
 
-/**
- * The text a paste inserts, '' when there is none. A terminal without bracketed paste delivers a paste
- * as raw reads (`partial`) that can end at any line break: more of it may follow, so that break is
- * content, not a trailing newline to drop.
- */
-function pasteContent(text: string, partial = false): string {
-  if (partial) {
-    return text
-  }
-
-  return /[^\n]/.test(text) ? stripTrailingPasteNewlines(text) : ''
-}
-
 /** Whether a paste crosses the configured line or character collapse threshold. */
-function shouldCollapsePaste(cleanedText: string, lineCount: number, partial = false): boolean {
-  let { pasteCollapseChars, pasteCollapseLines } = getUiState()
-
-  // Left as text, Enter would run it: a slash or shell command first, or `{!…}` anywhere (JSX has it),
-  // which a `partial` read can end inside.
-  if (/^\s*[/!]/.test(cleanedText) || (partial ? cleanedText.includes('{!') : hasInterpolation(cleanedText))) {
-    if (pasteCollapseLines === DEFAULT_PASTE_COLLAPSE_LINES) {
-      pasteCollapseLines = COMMAND_PASTE_COLLAPSE_LINES
-    }
-
-    if (pasteCollapseChars === DEFAULT_PASTE_COLLAPSE_CHARS) {
-      pasteCollapseChars = COMMAND_PASTE_COLLAPSE_CHARS
-    }
-  }
-
+function shouldCollapsePaste(cleanedText: string, lineCount: number): boolean {
+  const pasteCollapseLines = getUiState().pasteCollapseLines
+  const pasteCollapseChars = getUiState().pasteCollapseChars
   const linesHit = pasteCollapseLines > 0 && lineCount >= pasteCollapseLines
   const charsHit = pasteCollapseChars > 0 && cleanedText.length >= pasteCollapseChars
 
@@ -206,14 +178,11 @@ export function useComposerState({ gw, submitRef, sys }: UseComposerStateOptions
 
   const isFresh = useCallback((draft: DraftMark) => draft.revision === composerRevision.current, [])
 
-  const setInputBuf = useCallback<StateSetter<string[]>>(
-    next => {
-      bumpRevision()
-      inputBufRef.current = typeof next === 'function' ? next(inputBufRef.current) : next
-      setInputBufState(inputBufRef.current)
-    },
-    [bumpRevision]
-  )
+  const setInputBuf = useCallback<StateSetter<string[]>>(next => {
+    bumpRevision()
+    inputBufRef.current = typeof next === 'function' ? next(inputBufRef.current) : next
+    setInputBufState(inputBufRef.current)
+  }, [bumpRevision])
 
   const [tokens, setTokens] = useState<ComposerToken[]>([])
   // Tokens and the input line are read from keystroke handlers that run several
@@ -233,34 +202,31 @@ export function useComposerState({ gw, submitRef, sys }: UseComposerStateOptions
   }, [])
 
   const inputGeneration = useRef(0)
-  const setInput = useCallback(
-    (next: Parameters<StateSetter<string>>[0], fromBrowse = false) => {
-      const prev = inputRef.current
-      inputRef.current = typeof next === 'function' ? next(prev) : next
+  const setInput = useCallback((next: Parameters<StateSetter<string>>[0], fromBrowse = false) => {
+    const prev = inputRef.current
+    inputRef.current = typeof next === 'function' ? next(prev) : next
 
-      // A continuation moves the line into inputBuf; the draft is still live.
-      if (inputRef.current ? !inputRef.current.startsWith(prev) : !inputBufRef.current.length) {
-        draftLife.current++
+    // A continuation moves the line into inputBuf; the draft is still live.
+    if (inputRef.current ? !inputRef.current.startsWith(prev) : !inputBufRef.current.length) {
+      draftLife.current++
+    }
+
+    if (inputRef.current !== landingValue.current) {
+      if (!fromBrowse) {
+        inputGeneration.current++
       }
 
-      if (inputRef.current !== landingValue.current) {
-        if (!fromBrowse) {
-          inputGeneration.current++
-        }
+      bumpRevision()
+    }
 
-        bumpRevision()
-      }
+    landingValue.current = null
 
-      landingValue.current = null
+    if (pasteSpanRef.current) {
+      setPasteSpan(shiftSpan(prev, inputRef.current, pasteSpanRef.current))
+    }
 
-      if (pasteSpanRef.current) {
-        setPasteSpan(shiftSpan(prev, inputRef.current, pasteSpanRef.current))
-      }
-
-      setInputState(inputRef.current)
-    },
-    [bumpRevision, setPasteSpan]
-  )
+    setInputState(inputRef.current)
+  }, [bumpRevision, setPasteSpan])
 
   const setComposerTokens = useCallback<StateSetter<ComposerToken[]>>(next => {
     tokensRef.current = typeof next === 'function' ? next(tokensRef.current) : next
@@ -289,8 +255,8 @@ export function useComposerState({ gw, submitRef, sys }: UseComposerStateOptions
     takeQ
   } = useQueue(gw)
 
-  const { historyRef, historyIdx, setHistoryIdx, historyDraftRef, pushHistory } = useInputHistory(gw)
-  const { completions, compFor, compIdx, setCompIdx, compReplace } = useCompletion(input, isBlocked, gw)
+  const { historyRef, historyIdx, setHistoryIdx, historyDraftRef, pushHistory } = useInputHistory()
+  const { completions, compIdx, setCompIdx, compReplace } = useCompletion(input, isBlocked, gw)
 
   const clearIn = useCallback(() => {
     draftLife.current++
@@ -414,9 +380,7 @@ export function useComposerState({ gw, submitRef, sys }: UseComposerStateOptions
   const insertLanding = useCallback(
     (draft: DraftMark, value: string, cursor: number, text: string, spaced: boolean, token?: ComposerToken) => {
       const insert = (into: string, at: number) =>
-        spaced
-          ? insertAtCursor(into, at, text)
-          : { cursor: at + text.length, value: into.slice(0, at) + text + into.slice(at) }
+        spaced ? insertAtCursor(into, at, text) : { cursor: at + text.length, value: into.slice(0, at) + text + into.slice(at) }
 
       if (token) {
         unlanded.current.add(token)
@@ -446,7 +410,9 @@ export function useComposerState({ gw, submitRef, sys }: UseComposerStateOptions
         // are part of `cursor`.
         const at = Math.min(
           current.length,
-          landings.current.slice(draft.seen).reduce((pos, prior) => (prior.at <= pos ? pos + prior.len : pos), cursor)
+          landings.current
+            .slice(draft.seen)
+            .reduce((pos, prior) => (prior.at <= pos ? pos + prior.len : pos), cursor)
         )
 
         const next = insert(current, at)
@@ -517,11 +483,7 @@ export function useComposerState({ gw, submitRef, sys }: UseComposerStateOptions
       }
 
       const token: ComposerToken = {
-        kind: 'media',
-        label,
-        media: attached.kind,
-        path: attached.path,
-        ...(attached.mime ? { mime: attached.mime } : {})
+        kind: 'media', label, media: attached.kind, path: attached.path, ...(attached.mime ? { mime: attached.mime } : {})
       }
 
       setComposerTokens(prev => trimTokens([...prev, token]))
@@ -567,9 +529,7 @@ export function useComposerState({ gw, submitRef, sys }: UseComposerStateOptions
           for (const stale of staleAttachments.current.splice(0)) {
             if (
               isCurrentDestination(stale.destination) &&
-              tokensRef.current.some(
-                token => (token.kind === 'image' || token.kind === 'media') && token.path === stale.path
-              )
+              tokensRef.current.some(token => (token.kind === 'image' || token.kind === 'media') && token.path === stale.path)
             ) {
               continue
             }
@@ -631,19 +591,13 @@ export function useComposerState({ gw, submitRef, sys }: UseComposerStateOptions
   )
 
   const handleResolvedPaste = useCallback(
-    async ({
-      bracketed,
-      cursor,
-      partial,
-      text,
-      value
-    }: Omit<PasteEvent, 'hotkey'> & { partial?: boolean }): Promise<ComposerPasteResult | null> => {
+    async ({ bracketed, cursor, text, value }: Omit<PasteEvent, 'hotkey'>): Promise<ComposerPasteResult | null> => {
       const destination = captureDestination()
       const draft = captureDraft(value)
       const current = () => isCurrentDestination(destination) && isFresh(draft)
-      const cleanedText = pasteContent(text, partial)
+      const cleanedText = stripTrailingPasteNewlines(text)
 
-      if (!cleanedText) {
+      if (!cleanedText || !/[^\n]/.test(cleanedText)) {
         return bracketed ? pasteClipboardImage(value, cursor, true) : null
       }
 
@@ -659,23 +613,20 @@ export function useComposerState({ gw, submitRef, sys }: UseComposerStateOptions
                 draft,
                 gw.isCanonical
                   ? stageMediaPath(cleanedText, gw, destination)
-                  : gw.request<AttachedMediaResult & { path?: string }>('media.attach', {
-                      path: cleanedText,
-                      session_id: sid
-                    }),
+                  : gw.request<AttachedMediaResult & { path?: string }>('media.attach', { path: cleanedText, session_id: sid }),
                 attached => (attached ? attachMediaToken(draft, attached, value, cursor) : null)
               )
             : await resolveAttachment<ImageAttachResponse & { path?: string; mime?: string }>(
-                destination,
-                draft,
-                gw.isCanonical
-                  ? stageImagePath(cleanedText, gw, destination)
-                  : gw.request<ImageAttachResponse & { path?: string }>('image.attach', {
-                      path: cleanedText,
-                      session_id: sid
-                    }),
-                attached => (attached?.name ? attachImageToken(draft, attached, value, cursor) : null)
-              )
+            destination,
+            draft,
+            gw.isCanonical
+              ? stageImagePath(cleanedText, gw, destination)
+              : gw.request<ImageAttachResponse & { path?: string }>('image.attach', {
+                  path: cleanedText,
+                  session_id: sid
+                }),
+            attached => (attached?.name ? attachImageToken(draft, attached, value, cursor) : null)
+          )
 
           if (next) {
             return next
@@ -714,14 +665,14 @@ export function useComposerState({ gw, submitRef, sys }: UseComposerStateOptions
 
       // Inside an expanded paste the text joins it: a chip there would fold
       // into the outer paste as its label, not its content.
-      if (insideSpan(pasteSpanRef.current, cursor) || !shouldCollapsePaste(cleanedText, lineCount, partial)) {
+      if (insideSpan(pasteSpanRef.current, cursor) || !shouldCollapsePaste(cleanedText, lineCount)) {
         return insertLanding(draft, value, cursor, cleanedText, false)
       }
 
       const label = pasteTokenLabel(cleanedText, lineCount)
       const token: ComposerToken = { kind: 'paste', label, text: cleanedText }
       setComposerTokens(prev => trimTokens([...prev, token]))
-      const inserted = insertLanding(draft, value, cursor, label, !partial, token)
+      const inserted = insertLanding(draft, value, cursor, label, true, token)
 
       void gw
         .request<{ path?: string }>('paste.collapse', { text: cleanedText })
@@ -790,7 +741,7 @@ export function useComposerState({ gw, submitRef, sys }: UseComposerStateOptions
         })
       }
 
-      return handleResolvedPaste({ bracketed: !!bracketed, cursor, partial: !bracketed, text, value })
+      return handleResolvedPaste({ bracketed: !!bracketed, cursor, text, value })
     },
     [captureDraft, handleResolvedPaste, isFresh, pasteClipboardImage, querier]
   )
@@ -838,10 +789,10 @@ export function useComposerState({ gw, submitRef, sys }: UseComposerStateOptions
 
       // Unchanged since our last write or, following typing, the same draft only added to at the end.
       const current = () =>
-        isCurrentDestination(destination) && (isFresh(draft) || (followTyping && life === draftLife.current))
+        isCurrentDestination(destination) &&
+        (isFresh(draft) || (followTyping && life === draftLife.current))
 
-      const dropped = (count: number) =>
-        followTyping && isCurrentDestination(destination) && sys(t('canonical.queue.imagesNotRestored', count))
+      const dropped = (count: number) => followTyping && isCurrentDestination(destination) && sys(t('canonical.queue.imagesNotRestored', count))
 
       for (const [done, path] of paths.entries()) {
         if (!destination.sid || !path.trim()) {
@@ -860,56 +811,43 @@ export function useComposerState({ gw, submitRef, sys }: UseComposerStateOptions
               draft,
               (gw.isCanonical
                 ? stageMediaPath(path, gw, destination)
-                : gw.request<AttachedMediaResult & { path?: string }>('media.attach', {
-                    path,
-                    session_id: destination.sid
-                  })
+                : gw.request<AttachedMediaResult & { path?: string }>('media.attach', { path, session_id: destination.sid })
               ).catch((e: Error) => {
-                if (current()) {
-                  sys(`error: ${rpcErrorMessage(e)}`)
-                }
+                  if (current()) {
+                    sys(`error: ${rpcErrorMessage(e)}`)
+                  }
 
-                return null
-              }),
+                  return null
+                }),
               attached =>
                 attached
-                  ? attachMediaToken(
-                      captureDraft(inputRef.current),
-                      attached,
-                      inputRef.current,
-                      inputRef.current.length
-                    )
+                  ? attachMediaToken(captureDraft(inputRef.current), attached, inputRef.current, inputRef.current.length)
                   : null,
               current
             )
           : await resolveAttachment<ImageAttachResponse & { path?: string; mime?: string }>(
-              destination,
-              draft,
-              (gw.isCanonical
-                ? stageImagePath(path, gw, destination)
-                : gw.request<ImageAttachResponse & { path?: string }>('image.attach', {
-                    path,
-                    session_id: destination.sid
-                  })
-              ).catch((e: Error) => {
-                if (current()) {
-                  sys(`error: ${rpcErrorMessage(e)}`)
-                }
+          destination,
+          draft,
+          (gw.isCanonical
+            ? stageImagePath(path, gw, destination)
+            : gw.request<ImageAttachResponse & { path?: string }>('image.attach', {
+                path,
+                session_id: destination.sid
+              })
+          ).catch((e: Error) => {
+            if (current()) {
+              sys(`error: ${rpcErrorMessage(e)}`)
+            }
 
-                return null
-              }),
-              // At the live end: typing a followed restore kept, or a sibling paste that landed first.
-              attached =>
-                attached?.name
-                  ? attachImageToken(
-                      captureDraft(inputRef.current),
-                      attached,
-                      inputRef.current,
-                      inputRef.current.length
-                    )
-                  : null,
-              current
-            )
+            return null
+          }),
+          // At the live end: typing a followed restore kept, or a sibling paste that landed first.
+          attached =>
+            attached?.name
+              ? attachImageToken(captureDraft(inputRef.current), attached, inputRef.current, inputRef.current.length)
+              : null,
+          current
+        )
 
         // Re-placed after any paste that landed between the accept and here; null when edited away,
         // which loses this image even while the draft is still live.
@@ -934,11 +872,7 @@ export function useComposerState({ gw, submitRef, sys }: UseComposerStateOptions
     const destination = captureDestination()
 
     return () => {
-      if (
-        generation === inputGeneration.current &&
-        $pendingRewind.get() === pending &&
-        isCurrentDestination(destination)
-      ) {
+      if (generation === inputGeneration.current && $pendingRewind.get() === pending && isCurrentDestination(destination)) {
         submitRef.current(inputRef.current)
       }
     }
@@ -947,47 +881,42 @@ export function useComposerState({ gw, submitRef, sys }: UseComposerStateOptions
   // Hold Enter for a rewind restore, never for /image. A later edit invalidates
   // the send, but the restore's own token landings preserve the revision.
   const deferRestoreSubmit = useRef<null | ((value: string) => boolean)>(null)
-  const attachImagePaths = useCallback(
-    async (paths: readonly string[], options?: { followTyping?: boolean }) => {
-      if (!options?.followTyping) {
-        return void (await stagePaths(paths))
+  const attachImagePaths = useCallback(async (paths: readonly string[], options?: { followTyping?: boolean }) => {
+    if (!options?.followTyping) {
+      return void await stagePaths(paths)
+    }
+
+    const life = draftLife.current
+    const destination = captureDestination()
+    let resume: (() => void) | undefined
+    const defer = (value: string) => {
+      if (life !== draftLife.current || !isCurrentDestination(destination)) {
+        return false
       }
 
-      const life = draftLife.current
-      const destination = captureDestination()
-      let resume: (() => void) | undefined
-      const defer = (value: string) => {
-        if (life !== draftLife.current || !isCurrentDestination(destination)) {
-          return false
-        }
-
-        // Return can carry an IME commit not yet emitted by TextInput.
-        // Don't overwrite a chip that landed ahead of the input's render.
-        if (!inputRef.current.startsWith(value)) {
-          setInput(value)
-        }
-
-        resume = captureEnter()
-
-        return true
+      // Return can carry an IME commit not yet emitted by TextInput.
+      // Don't overwrite a chip that landed ahead of the input's render.
+      if (!inputRef.current.startsWith(value)) {
+        setInput(value)
       }
 
-      deferRestoreSubmit.current = defer
-      let restored
+      resume = captureEnter()
 
-      try {
-        restored = await stagePaths(paths, options)
-      } finally {
-        if (deferRestoreSubmit.current === defer) {
-          deferRestoreSubmit.current = null
-          if (restored) {
-            resume?.()
-          }
-        }
+      return true
+    }
+
+    deferRestoreSubmit.current = defer
+    let restored
+
+    try {
+      restored = await stagePaths(paths, options)
+    } finally {
+      if (deferRestoreSubmit.current === defer) {
+        deferRestoreSubmit.current = null
+        if (restored) { resume?.() }
       }
-    },
-    [captureEnter, setInput, stagePaths]
-  )
+    }
+  }, [captureEnter, setInput, stagePaths])
 
   // Text from outside the composer (backtrack browse) lands in arrival order: keys typed behind a
   // paste in the same terminal read wait for the paste to resolve.
@@ -1003,27 +932,24 @@ export function useComposerState({ gw, submitRef, sys }: UseComposerStateOptions
     return () => isCurrentDestination(destination) && epoch === draftEpoch.current
   }, [])
 
-  const afterPaste = useCallback(
-    (apply: () => void) => {
-      if (!pendingAppend.current) {
-        return apply()
+  const afterPaste = useCallback((apply: () => void) => {
+    if (!pendingAppend.current) {
+      return apply()
+    }
+
+    const live = liveDraft()
+    const tail = pendingAppend.current.then(() => {
+      if (pendingAppend.current === tail) {
+        pendingAppend.current = null
       }
 
-      const live = liveDraft()
-      const tail = pendingAppend.current.then(() => {
-        if (pendingAppend.current === tail) {
-          pendingAppend.current = null
-        }
+      if (live()) {
+        apply()
+      }
+    })
 
-        if (live()) {
-          apply()
-        }
-      })
-
-      pendingAppend.current = tail
-    },
-    [liveDraft]
-  )
+    pendingAppend.current = tail
+  }, [liveDraft])
 
   const appendText = useCallback(
     (text: string) => {
@@ -1246,7 +1172,6 @@ export function useComposerState({ gw, submitRef, sys }: UseComposerStateOptions
 
   const state = useMemo(
     () => ({
-      compFor,
       compIdx,
       compReplace,
       completions,
@@ -1258,19 +1183,7 @@ export function useComposerState({ gw, submitRef, sys }: UseComposerStateOptions
       queuedDisplay,
       tokens
     }),
-    [
-      compFor,
-      compIdx,
-      compReplace,
-      completions,
-      historyIdx,
-      input,
-      inputBuf,
-      pasteExpanded,
-      queueEditIdx,
-      queuedDisplay,
-      tokens
-    ]
+    [compIdx, compReplace, completions, historyIdx, input, inputBuf, pasteExpanded, queueEditIdx, queuedDisplay, tokens]
   )
 
   return {

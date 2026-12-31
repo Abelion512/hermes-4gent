@@ -330,7 +330,6 @@ function PortalOAuthPicker({
 function OAuthPicker({
   disconnecting,
   embedded = false,
-  onCheckAgain,
   onOpenKeys,
   onRemove,
   onTerminalDisconnect,
@@ -341,7 +340,6 @@ function OAuthPicker({
 }: {
   disconnecting: null | string
   embedded?: boolean
-  onCheckAgain: () => Promise<void>
   onOpenKeys: () => void
   onRemove: (provider: OAuthProvider, mode?: RemoveMode) => void
   onTerminalDisconnect: (provider: OAuthProvider) => void
@@ -369,11 +367,7 @@ function OAuthPicker({
   const expiredRows = ordered.filter(p => p.status?.expired === true).map(provider => (
     <ExpiredAccountRow key={provider.id} onSelect={select} provider={provider} />
   ))
-  // A failed check says nothing about the login, so it is never listed as signed out.
-  const uncheckedRows = ordered.filter(p => p.status?.check_failed === true).map(provider => (
-    <UncheckedAccountRow key={provider.id} onCheck={onCheckAgain} provider={provider} />
-  ))
-  const active = ordered.filter(p => p.status?.expired !== true && p.status?.check_failed !== true)
+  const active = ordered.filter(p => p.status?.expired !== true)
   const featured = active.find(p => p.id === FEATURED_ID && !isConnected(p)) ?? null
   const rest = featured ? active.filter(p => p.id !== FEATURED_ID) : active
   // Keep connected accounts grouped and always visible; only the unconnected
@@ -391,7 +385,7 @@ function OAuthPicker({
         connected={connected}
         disconnecting={disconnecting}
         embedded={embedded}
-        expiredRows={[...expiredRows, ...uncheckedRows]}
+        expiredRows={expiredRows}
         featured={featured}
         onOpenKeys={onOpenKeys}
         onRemove={onRemove}
@@ -429,7 +423,6 @@ function OAuthPicker({
           --local launch flag like every local-models surface. */}
       {$localModelsEnabled.get() && <LocalModelsProviderRow onClick={onWantLocalModels} />}
       {expiredRows}
-      {uncheckedRows}
       {connected.length > 0 && (
         <>
           <GroupLabel>{p.connected}</GroupLabel>
@@ -470,36 +463,6 @@ function OAuthPicker({
         </Button>
       )}
     </section>
-  )
-}
-
-function UncheckedAccountRow({ onCheck, provider }: { onCheck: () => Promise<void>; provider: OAuthProvider }) {
-  const { t } = useI18n()
-  const redesign = usePortalShell()
-  const [checking, setChecking] = useState(false)
-
-  const check = () => {
-    setChecking(true)
-    void onCheck()
-      .catch(error => notifyError(error, t.settings.providers.signInCheckFailed))
-      .finally(() => setChecking(false))
-  }
-
-  return (
-    <div className={redesign ? 'portal-provider-row' : 'px-3'}>
-      <div className="flex flex-wrap items-center justify-between gap-3 py-2.5">
-        <div className="min-w-0">
-          <div className="text-[length:var(--conversation-text-font-size)] font-semibold">{providerTitle(provider)}</div>
-          <p className="mt-1 text-xs font-medium text-ds-warning">{t.settings.providers.signInCheckFailed}</p>
-          {provider.status.error && (
-            <p className="mt-1 text-xs leading-5 wrap-anywhere text-muted-foreground">{provider.status.error}</p>
-          )}
-        </div>
-        <Button disabled={checking} onClick={check} size="sm" type="button" variant="outline">
-          {t.common.retry}
-        </Button>
-      </div>
-    </div>
   )
 }
 
@@ -1201,7 +1164,6 @@ export function ProvidersSettings({
       <OAuthPicker
         disconnecting={disconnecting}
         embedded={embedded}
-        onCheckAgain={oauth.refresh}
         onOpenKeys={() => onViewChange('keys')}
         onRemove={(provider, mode) => void handleRemoveAccount(provider, mode)}
         onTerminalDisconnect={provider => void handleTerminalDisconnect(provider)}

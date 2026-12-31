@@ -2,7 +2,6 @@ import { useStore } from '@nanostores/react'
 import { atom } from 'nanostores'
 import { lazy, Suspense } from 'react'
 
-import { togglePaneReveal } from '@/components/pane-shell'
 import { Codicon } from '@/components/ui/codicon'
 import {
   ContextMenuCheckboxItem,
@@ -37,7 +36,6 @@ import { $botSections, botSectionId, createBotSection, moveBotsToSection } from 
 import { refreshFleetRoster } from '@/store/fleet-roster'
 import { notify, notifyError } from '@/store/notifications'
 import { refreshProfiles } from '@/store/profile'
-import { noteUserSessionOpen } from '@/store/session-open-intent'
 
 import { useAgentRosterRow } from '../agent-sections'
 import { agentOwner, type SimplifiedAgent } from '../use-simplified-agents'
@@ -203,12 +201,7 @@ export function PortalBotAgentItems({ agent, kit }: { agent: SimplifiedAgent; ki
       </kit.Item>
       <AgentSectionSubmenu agent={agent} kit={kit} onNewSection={row => $portalSectionBot.set(row)} />
       <kit.Separator />
-      <kit.Item
-        onSelect={() => {
-          togglePaneReveal('sessions', 'close')
-          void openAgentScreen(owner.connectionId, owner.profile)
-        }}
-      >
+      <kit.Item onSelect={() => void openAgentScreen(owner.connectionId, owner.profile)}>
         <Monitor aria-hidden />
         <span>{b.screen.menu}</span>
       </kit.Item>
@@ -258,10 +251,7 @@ export function PortalBotAgentDialogs() {
         <LazyGroupDialog
           bot={grouping}
           onClose={() => $portalGroupBot.set(null)}
-          onCreated={(group, origin) => {
-            noteUserSessionOpen()
-            openGroupChat(group, origin)
-          }}
+          onCreated={(group, origin) => openGroupChat(group, origin)}
         />
       ) : null}
       {filing ? (

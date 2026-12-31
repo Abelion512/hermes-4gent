@@ -233,8 +233,7 @@ class LocalSubagents:
     def subagent_control(self, action, subagent_id, message=None):
         import json
         from agent.subagents.registry import _handle_control_action
-        return json.loads(_handle_control_action(action, subagent_id, message, getattr(self.cli, "agent", None),
-                                                 by="user"))
+        return json.loads(_handle_control_action(action, subagent_id, message, getattr(self.cli, "agent", None)))
 
 
 class _OpenedSession:

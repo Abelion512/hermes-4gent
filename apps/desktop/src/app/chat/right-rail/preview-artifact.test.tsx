@@ -60,17 +60,17 @@ describe('ArtifactPreview', () => {
     })
   })
 
-  it('renders svg as an image, so its script, <style> and ids never enter the app document', async () => {
+  it('strips scripts out of svg before it renders inline', async () => {
     const { artifactId } = register(
       'Logo',
       'svg',
-      '<svg xmlns="http://www.w3.org/2000/svg"><style>body{background:red}</style><script>alert(1)</script></svg>'
+      '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
     )
 
     await renderArtifact(artifactId)
 
-    expect((screen.getByAltText('Logo') as HTMLImageElement).src).toMatch(/^data:image\/svg\+xml/)
-    expect(window.document.querySelector('svg script, svg style')).toBeNull()
+    expect(document.querySelector('svg')).not.toBeNull()
+    expect(document.querySelector('svg script')).toBeNull()
   })
 
   it('offers only the source view for code, which has nothing to render', async () => {

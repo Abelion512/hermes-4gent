@@ -10,7 +10,6 @@ import type {
   SessionUndoResponse,
   SlashExecResponse
 } from '@hermes/shared/gateway-types'
-import { clipUnits } from '@hermes/shared/text-clip'
 
 import { DASHBOARD_TUI_MODE, NO_CONFIRM_DESTRUCTIVE } from '../../../config/env.js'
 import { dailyFortune, randomFortune } from '../../../content/fortunes.js'
@@ -434,8 +433,7 @@ export const coreCommands: SlashCommand[] = [
       }
 
       const all = ctx.local.getHistoryItems().filter(m => m.role === 'assistant')
-      // Bare /copy takes the latest real answer, past an interrupt marker or a failure card.
-      const target = arg ? all[Math.min(parseInt(arg, 10), all.length) - 1] : all.findLast(m => !m.noAnswer)
+      const target = all[arg ? Math.min(parseInt(arg, 10), all.length) - 1 : all.length - 1]
 
       if (!target) {
         return sys(t('slashCmd.core.copy.nothingToCopy'))
@@ -576,7 +574,7 @@ export const coreCommands: SlashCommand[] = [
               )
             : t('slashCmd.core.history.empty'))
 
-        const clipped = body.length > preview ? `${clipUnits(body, preview).trimEnd()}…` : body
+        const clipped = body.length > preview ? `${body.slice(0, preview).trimEnd()}…` : body
 
         return `[${tag}]\n${clipped}`
       })

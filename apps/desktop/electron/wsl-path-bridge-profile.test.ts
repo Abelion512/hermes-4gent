@@ -40,13 +40,8 @@ import {
 // Pin a registered distribution so these tests do not depend on the host's
 // WSL install; the no-WSL cases live in wsl-path-bridge-availability.test.ts.
 vi.mock('node:child_process', () => ({
-  execFile: (exe: string, args: string[], _options: unknown, done: (err: null, out: string) => void) => {
-    done(
-      null,
-      exe === 'reg.exe' ? `${args[1]}\\{distribution-guid}\n    DistributionName    REG_SZ    Ubuntu\n` : 'Ubuntu\n'
-    )
-    return {}
-  }
+  execFileSync: (exe: string, args: string[] = []) =>
+    exe === 'reg.exe' ? `${args[1]}\\{distribution-guid}\n    DistributionName    REG_SZ    Ubuntu\n` : 'Ubuntu\n'
 }))
 
 // ── helpers ──────────────────────────────────────────────────────────
@@ -67,7 +62,7 @@ afterEach(() => {
 // ── multi-profile regression (the gap) ────────────────────────────────
 
 describe('WSL bridge profile eligibility — multi-profile (no cross-profile bleed)', () => {
-  test('local primary + remote non-primary → non-primary OFF, primary ON', async () => {
+  test('local primary + remote non-primary → non-primary OFF, primary ON', () => {
     // Primary is a local backend (WSL on this Windows host). A second profile
     // points at a remote host whose POSIX paths the Windows host CANNOT open
     // via wsl.exe — bridging must be OFF for it.
@@ -76,20 +71,20 @@ describe('WSL bridge profile eligibility — multi-profile (no cross-profile ble
 
     // Non-primary remote is foregrounded — bridge must be OFF for it.
     setActiveGatewayProfile(PROFILE_REMOTE)
-    assert.equal(await isWslBridgeActive(), false)
-    assert.equal(await resolvePickerDefaultPath('/home/alex', 'Ubuntu', PROFILE_REMOTE), '/home/alex')
-    assert.equal(await resolveLocalReadPath('/home/alex/proj', undefined, PROFILE_REMOTE), '/home/alex/proj')
+    assert.equal(isWslBridgeActive(), false)
+    assert.equal(resolvePickerDefaultPath('/home/alex', 'Ubuntu', PROFILE_REMOTE), '/home/alex')
+    assert.equal(resolveLocalReadPath('/home/alex/proj', undefined, PROFILE_REMOTE), '/home/alex/proj')
 
     // Swap back to local primary — bridge must be ON again, no bleed.
     setActiveGatewayProfile(PROFILE_PRIMARY)
-    assert.equal(await isWslBridgeActive(), true)
+    assert.equal(isWslBridgeActive(), true)
     assert.equal(
-      await resolvePickerDefaultPath('/home/alex', 'Ubuntu', PROFILE_PRIMARY),
+      resolvePickerDefaultPath('/home/alex', 'Ubuntu', PROFILE_PRIMARY),
       '\\\\wsl.localhost\\Ubuntu\\home\\alex'
     )
   })
 
-  test('remote primary + local non-primary → non-primary ON, primary OFF', async () => {
+  test('remote primary + local non-primary → non-primary ON, primary OFF', () => {
     // Primary is remote (no local WSL paths). A second profile is local —
     // bridging should be ON for it because its paths CAN be opened locally.
     setWslBridgeProfileState(PROFILE_PRIMARY, false)
@@ -97,49 +92,49 @@ describe('WSL bridge profile eligibility — multi-profile (no cross-profile ble
 
     // Local non-primary foregrounded — bridge ON for it.
     setActiveGatewayProfile(PROFILE_LOCAL)
-    assert.equal(await isWslBridgeActive(), true)
+    assert.equal(isWslBridgeActive(), true)
     assert.equal(
-      await resolvePickerDefaultPath('/home/alex', 'Ubuntu', PROFILE_LOCAL),
+      resolvePickerDefaultPath('/home/alex', 'Ubuntu', PROFILE_LOCAL),
       '\\\\wsl.localhost\\Ubuntu\\home\\alex'
     )
 
     // Swap back to remote primary — bridge OFF for it, no bleed.
     setActiveGatewayProfile(PROFILE_PRIMARY)
-    assert.equal(await isWslBridgeActive(), false)
-    assert.equal(await resolvePickerDefaultPath('/home/alex', 'Ubuntu', PROFILE_PRIMARY), '/home/alex')
+    assert.equal(isWslBridgeActive(), false)
+    assert.equal(resolvePickerDefaultPath('/home/alex', 'Ubuntu', PROFILE_PRIMARY), '/home/alex')
   })
 })
 
 // ── profile-argument contract ────────────────────────────────────────
 
 describe('WSL bridge profile eligibility — selector argument contract', () => {
-  test("selector with explicit profile → that profile's bridge state", async () => {
+  test("selector with explicit profile → that profile's bridge state", () => {
     setWslBridgeProfileState(PROFILE_PRIMARY, true)
     setWslBridgeProfileState(PROFILE_REMOTE, false)
     setActiveGatewayProfile(PROFILE_PRIMARY)
 
     // Explicit profile wins over the live gateway.
-    assert.equal(await resolvePickerDefaultPath('/home/alex', 'Ubuntu', PROFILE_REMOTE), '/home/alex')
+    assert.equal(resolvePickerDefaultPath('/home/alex', 'Ubuntu', PROFILE_REMOTE), '/home/alex')
     assert.equal(
-      await resolvePickerDefaultPath('/home/alex', 'Ubuntu', PROFILE_PRIMARY),
+      resolvePickerDefaultPath('/home/alex', 'Ubuntu', PROFILE_PRIMARY),
       '\\\\wsl.localhost\\Ubuntu\\home\\alex'
     )
   })
 
-  test("selector with no profile → live gateway profile's bridge state", async () => {
+  test("selector with no profile → live gateway profile's bridge state", () => {
     setWslBridgeProfileState(PROFILE_PRIMARY, true)
     setWslBridgeProfileState(PROFILE_REMOTE, false)
     setActiveGatewayProfile(PROFILE_REMOTE)
 
     // No profile argument → fallback to active gateway profile (remote → OFF).
-    assert.equal(await resolvePickerDefaultPath('/home/alex', 'Ubuntu'), '/home/alex')
-    assert.equal(await resolveLocalReadPath('/home/alex/proj'), '/home/alex/proj')
+    assert.equal(resolvePickerDefaultPath('/home/alex', 'Ubuntu'), '/home/alex')
+    assert.equal(resolveLocalReadPath('/home/alex/proj'), '/home/alex/proj')
 
     setActiveGatewayProfile(PROFILE_PRIMARY)
-    assert.equal(await resolvePickerDefaultPath('/home/alex', 'Ubuntu'), '\\\\wsl.localhost\\Ubuntu\\home\\alex')
+    assert.equal(resolvePickerDefaultPath('/home/alex', 'Ubuntu'), '\\\\wsl.localhost\\Ubuntu\\home\\alex')
   })
 
-  test('selector with unknown profile → bridge ON (defaults to active for new profiles)', async () => {
+  test('selector with unknown profile → bridge ON (defaults to active for new profiles)', () => {
     // A profile that has never been seeded should default to the safe
     // "bridge ON" behaviour so a brand-new local profile isn't accidentally
     // disabled. The renderer seeds the state at boot; an unknown key here is
@@ -148,7 +143,7 @@ describe('WSL bridge profile eligibility — selector argument contract', () => 
     setActiveGatewayProfile(PROFILE_PRIMARY)
 
     assert.equal(
-      await resolvePickerDefaultPath('/home/alex', 'Ubuntu', 'unknown-profile'),
+      resolvePickerDefaultPath('/home/alex', 'Ubuntu', 'unknown-profile'),
       '\\\\wsl.localhost\\Ubuntu\\home\\alex'
     )
   })
@@ -157,7 +152,7 @@ describe('WSL bridge profile eligibility — selector argument contract', () => 
 // ── legacy back-compat: setWslBridgeActive targets the active profile ─
 
 describe('WSL bridge profile eligibility — legacy toggle targets active profile', () => {
-  test('setWslBridgeActive(false) flips the active profile, not a process-global', async () => {
+  test('setWslBridgeActive(false) flips the active profile, not a process-global', () => {
     setWslBridgeProfileState(PROFILE_PRIMARY, true)
     setWslBridgeProfileState(PROFILE_REMOTE, true)
     setActiveGatewayProfile(PROFILE_REMOTE)
@@ -165,15 +160,15 @@ describe('WSL bridge profile eligibility — legacy toggle targets active profil
     setWslBridgeActive(false)
 
     // Active profile (REMOTE) flipped to OFF; primary untouched.
-    assert.equal(await isWslBridgeActive(), false)
+    assert.equal(isWslBridgeActive(), false)
     assert.equal(
-      await resolvePickerDefaultPath('/home/alex', 'Ubuntu', PROFILE_PRIMARY),
+      resolvePickerDefaultPath('/home/alex', 'Ubuntu', PROFILE_PRIMARY),
       '\\\\wsl.localhost\\Ubuntu\\home\\alex'
     )
-    assert.equal(await resolvePickerDefaultPath('/home/alex', 'Ubuntu', PROFILE_REMOTE), '/home/alex')
+    assert.equal(resolvePickerDefaultPath('/home/alex', 'Ubuntu', PROFILE_REMOTE), '/home/alex')
   })
 
-  test('setWslBridgeActive(true) restores the active profile only', async () => {
+  test('setWslBridgeActive(true) restores the active profile only', () => {
     setWslBridgeProfileState(PROFILE_PRIMARY, true)
     setWslBridgeProfileState(PROFILE_REMOTE, false)
     setActiveGatewayProfile(PROFILE_REMOTE)
@@ -181,13 +176,13 @@ describe('WSL bridge profile eligibility — legacy toggle targets active profil
     setWslBridgeActive(true)
 
     // Active (REMOTE) restored; primary unchanged.
-    assert.equal(await isWslBridgeActive(), true)
+    assert.equal(isWslBridgeActive(), true)
     assert.equal(
-      await resolvePickerDefaultPath('/home/alex', 'Ubuntu', PROFILE_REMOTE),
+      resolvePickerDefaultPath('/home/alex', 'Ubuntu', PROFILE_REMOTE),
       '\\\\wsl.localhost\\Ubuntu\\home\\alex'
     )
     assert.equal(
-      await resolvePickerDefaultPath('/home/alex', 'Ubuntu', PROFILE_PRIMARY),
+      resolvePickerDefaultPath('/home/alex', 'Ubuntu', PROFILE_PRIMARY),
       '\\\\wsl.localhost\\Ubuntu\\home\\alex'
     )
   })

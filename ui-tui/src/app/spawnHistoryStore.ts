@@ -132,6 +132,7 @@ function normaliseSubagent(raw: unknown): SubagentProgress {
 
   return {
     apiCalls: n(o.apiCalls),
+    costUsd: n(o.costUsd),
     depth: typeof o.depth === 'number' ? o.depth : 0,
     durationSeconds: n(o.durationSeconds),
     filesRead: arr<string>(o.filesRead),

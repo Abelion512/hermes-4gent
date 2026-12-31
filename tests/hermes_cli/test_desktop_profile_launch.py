@@ -106,12 +106,11 @@ def _launch_command(tmp_path, monkeypatch, argv: list[str], *, active_profile: s
 
     calls: list[list[str]] = []
 
-    def _launch(cmd, **_kwargs):
+    def _run(cmd, **_kwargs):
         calls.append(list(cmd))
-        return 0
+        return subprocess.CompletedProcess(cmd, 0)
 
-    monkeypatch.setattr(subprocess, "run", lambda cmd, **_kwargs: subprocess.CompletedProcess(cmd, 0))  # host probes
-    monkeypatch.setattr(main_desktop, "run_attached", _launch)
+    monkeypatch.setattr(subprocess, "run", _run)
     with pytest.raises(SystemExit) as exc:
         cli_main.cmd_gui(_ns())
     assert exc.value.code == 0

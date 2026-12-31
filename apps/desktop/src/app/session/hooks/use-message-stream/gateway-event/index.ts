@@ -13,10 +13,10 @@ import { $gateway, activeGatewayConnectionId } from '@/store/gateway'
 import { $activeGatewayProfile, normalizeProfileKey } from '@/store/profile'
 import { notePromptSuggestionFrame } from '@/store/prompt-suggestion'
 import { replayPendingApproval } from '@/store/prompts'
-import { clearSessionProviderWait } from '@/store/provider-wait'
+import { setSessionProviderWait } from '@/store/provider-wait'
 import { isSessionGone } from '@/store/session-gone-latch'
 import { noteSessionEvent } from '@/store/session-states'
-import { closeSessionDraftingTool, setSessionDraftingTool } from '@/store/tool-drafting'
+import { setSessionDraftingTool } from '@/store/tool-drafting'
 
 import { handleDeferredPickEvent } from './deferred-pick'
 import { handleDesktopBridgeEvent } from './desktop-bridge'
@@ -53,27 +53,8 @@ const DRAFT_SUPERSEDING_EVENT_TYPES = new Set([
   'reasoning.delta',
   'thinking.delta',
   'tool.complete',
-  'tool.start',
-  'turn.finishing'
+  'tool.start'
 ])
-
-/** Two frames close a reply without adding to it: an empty `thinking.delta` clears the spinner, and a `message.delta`
- * with null text ends the text above the call. The call just written has yet to start, so its label holds a moment
- * longer instead of flashing "Continuing" before `tool.start`. Nothing says when a call is thrown away instead (cut
- * off, rejected, retried), so the wait for that start is bounded: `DRAFT_START_GRACE_MS`. */
-function closesReply(event: GatewayEvent, payload: GatewayEventPayload | undefined): boolean {
-  return (
-    (event.type === 'thinking.delta' && !payload?.text) || (event.type === 'message.delta' && payload?.text === null)
-  )
-}
-
-function retireDraft(sessionId: string, event: GatewayEvent, payload: GatewayEventPayload | undefined): void {
-  if (closesReply(event, payload)) {
-    closeSessionDraftingTool(sessionId)
-  } else if (DRAFT_SUPERSEDING_EVENT_TYPES.has(event.type)) {
-    setSessionDraftingTool(sessionId, '')
-  }
-}
 
 const COMPACTION_RESUME_EVENT_TYPES = new Set([
   'message.delta',
@@ -81,7 +62,6 @@ const COMPACTION_RESUME_EVENT_TYPES = new Set([
   'thinking.delta',
   'reasoning.delta',
   'reasoning.available',
-  'reasoning.started',
   'moa.reference',
   'moa.aggregating',
   'moa.progress',
@@ -99,11 +79,9 @@ const PROVIDER_WAIT_SUPERSEDING_EVENT_TYPES = new Set([
   'message.start',
   'reasoning.available',
   'reasoning.delta',
-  'reasoning.started',
   'tool.complete',
   'tool.generating',
-  'tool.start',
-  'turn.finishing'
+  'tool.start'
 ])
 
 // Ordered family handlers; each consumes its own event types and reports
@@ -307,12 +285,12 @@ export function useGatewayEventHandler(deps: GatewayEventDeps) {
         reconcileSessionCompacting(sessionId, 'resumed')
       }
 
-      if (sessionId) {
-        retireDraft(sessionId, event, payload)
+      if (sessionId && DRAFT_SUPERSEDING_EVENT_TYPES.has(event.type)) {
+        setSessionDraftingTool(sessionId, '')
       }
 
       if (sessionId && PROVIDER_WAIT_SUPERSEDING_EVENT_TYPES.has(event.type)) {
-        clearSessionProviderWait(sessionId)
+        setSessionProviderWait(sessionId, '')
       }
 
       // Before the family handlers: message.start/complete are consumed there, and the suggestion

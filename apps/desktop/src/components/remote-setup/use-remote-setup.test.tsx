@@ -11,7 +11,6 @@ import type { RemoteSetupHost } from './use-remote-setup'
 function probeResult(authMode: 'oauth' | 'token', label: string): DesktopConnectionProbeResult {
   return {
     authMode,
-    acceptsSessionToken: authMode === 'token',
     baseUrl: `https://${label}.example`,
     reachable: true,
     error: null,

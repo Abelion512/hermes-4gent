@@ -43,7 +43,7 @@ def count_cached(path):
         ws_f, ws_v = wb_f[name], wb_v[name]
         for row in ws_f.iter_rows():
             for cell in row:
-                if cell.data_type == "f" and isinstance(cell.value, str):
+                if isinstance(cell.value, str) and cell.value.startswith("="):
                     formulas += 1
                     if ws_v[cell.coordinate].value is not None:
                         cached += 1

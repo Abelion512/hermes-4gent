@@ -48,14 +48,13 @@ import { $backendUpdateApply, $updateOverlayOpen, openUpdateOverlayFor, startAct
 import { $usageStatsOfferPlace, clearUsageStatsOffer, openUsageStatsDetails } from '@/store/usage-stats-offer'
 import { $signUpRequired, startSignUp } from '@/store/visitor-access'
 
-import { machinesLabel, openMachinesSettings } from '../redesign/portal-update-row'
+import { openMachinesSettings } from '../redesign/portal-update-row'
 import { CRON_ROUTE, NEW_CHAT_ROUTE } from '../routes'
 import { latestRoutineResult, routineTitle } from '../routines/routine-model'
 import { useAgentLabel } from '../routines/routine-parts'
 import { refOf, selectRoutine } from '../routines/routines-store'
 import { TRANSFER_SETTINGS_HREF } from '../settings/backup-palette'
 import { useBillingApi } from '../settings/billing/api'
-import { useMachineVersionCopy } from '../settings/machine-version-copy'
 
 import { useDiscoveryCopy } from './discovery-copy'
 import { useFirstTimeCopy } from './first-time-copy'
@@ -325,21 +324,19 @@ function TrayCta({ cta, emphasis, onRun }: { cta: NonNullable<TrayCardData['cta'
 
 /** The waiting update (store/update-signal.ts), while nothing is installing it: the rail's update row
  *  carries the install itself. */
-const $pendingUpdate = computed($updateSignal, signal => (signal && signal.phase !== 'installing' ? signal : null))
+const $pendingUpdate = computed($updateSignal, signal =>
+  signal && signal.phase !== 'installing' ? { news: signal.news, target: signal.target } : null
+)
 
 function AppUpdateCard({ close, unseen }: TrayCardProps) {
   const copy = useDiscoveryCopy().updateItem
-  const { t } = useI18n()
-  const machineCopy = useMachineVersionCopy()
-  const update = useStore($pendingUpdate)
-  const machines = update?.target === 'machines' ? update.machines : null
 
   return (
     <TrayCard
       data={{
         category: 'update',
         cta: {
-          label: machines ? t.profiles.connectGateway : copy.action,
+          label: copy.action,
           run: () => {
             close()
             const target = $pendingUpdate.get()?.target
@@ -352,8 +349,8 @@ function AppUpdateCard({ close, unseen }: TrayCardProps) {
             }
           }
         },
-        headline: machines ? machineCopy.machineUpdates : copy.title,
-        summary: machines ? machinesLabel(machines, machineCopy) : copy.description
+        headline: copy.title,
+        summary: copy.description
       }}
       unseen={unseen}
     />

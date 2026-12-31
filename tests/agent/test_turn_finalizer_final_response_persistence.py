@@ -37,11 +37,8 @@ class FakeAgent:
         self._persist_user_message_override: Any = None
         self._persist_user_message_timestamp: float | None = None
 
-    def _handle_max_iterations(self, messages, api_call_count, **_turn):
+    def _handle_max_iterations(self, messages, api_call_count):
         raise AssertionError("not expected")
-
-    def _fire_turn_finishing(self):
-        pass
 
     def _emit_status(self, *_args, **_kwargs):
         pass

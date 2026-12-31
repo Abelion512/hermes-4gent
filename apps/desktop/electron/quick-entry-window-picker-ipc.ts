@@ -5,7 +5,6 @@ import { desktopCapturer, ipcMain, nativeImage, systemPreferences } from 'electr
 import type { BrowserWindow, IpcMainInvokeEvent, WebContents } from 'electron'
 
 import { createScreenshotCapture } from './command-screenshot-capture'
-import { captureSelectedWindow } from './quick-entry-capture-win32'
 import { createQuickEntryWindowPicker } from './quick-entry-window-picker'
 import { enumerateWindowsFrontToBack } from './window-below'
 import { readX11Windows } from './x11-windows'
@@ -17,17 +16,13 @@ const hasScreenPermission = () =>
 
 export function installQuickEntryWindowPicker(
   isQuickEntrySender: (sender: WebContents) => boolean,
-  writeImage: (png: Buffer) => Promise<string>,
-  log: (line: string) => void
+  writeImage: (png: Buffer) => Promise<string>
 ) {
-  const onFailure = (cause: string) => log(`[quick-entry] window not attached: ${cause}`)
-
   const picker = createQuickEntryWindowPicker({
-    capture: createScreenshotCapture(
-      process.platform === 'win32'
-        ? { captureWindow: captureSelectedWindow, hasScreenPermission, onFailure }
-        : { getSources: options => desktopCapturer.getSources(options), hasScreenPermission, onFailure }
-    ),
+    capture: createScreenshotCapture({
+      getSources: options => desktopCapturer.getSources(options),
+      hasScreenPermission
+    }),
     enumerate: async () => {
       if (!hasScreenPermission()) {
         return { reason: 'screen-permission' }
@@ -42,8 +37,7 @@ export function installQuickEntryWindowPicker(
     },
     preview: png => nativeImage.createFromBuffer(Buffer.from(png)).resize({ height: 96 }).toDataURL(),
     save: png => writeImage(Buffer.from(png)).catch(() => ''),
-    selfPid: process.pid,
-    onFailure
+    selfPid: process.pid
   })
 
   const handle = (name: string, callback: (owner: number, value: unknown) => unknown) =>

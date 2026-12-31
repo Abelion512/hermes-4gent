@@ -12,19 +12,8 @@ import { $connection } from '@/store/session'
 
 import { compactUrl } from './preview-console'
 import type { ConsoleEntry } from './preview-console-state'
-import type { DiskText } from './preview-disk-conflict'
 
 const FILE_RELOAD_DEBOUNCE_MS = 200
-
-/** Whether `usePreviewFileWatch` can report edits to this chat's files. Not for the Desktop app on a
- *  remote gateway, where a file can change unseen. */
-export function previewFileIsWatched(sessionId: string | undefined): boolean {
-  return Boolean(
-    (hostHas('serverBackedPreviewWatch') || !isDesktopFsRemoteMode({ sessionId })) &&
-      typeof window.hermesDesktop?.watchPreviewFile === 'function' &&
-      typeof window.hermesDesktop.onPreviewFileChanged === 'function'
-  )
-}
 
 /** Watch a file preview for on-disk edits (Electron native fs.watch on local gateways,
  *  or server-backed `/api/fs/stat` polling in the browser Webapp) and coalesce bursts. */
@@ -40,7 +29,12 @@ export function usePreviewFileWatch(
   useEffect(() => {
     const serverBacked = hostHas('serverBackedPreviewWatch')
 
-    if (target.kind !== 'file' || !previewFileIsWatched(sessionId) || !window.hermesDesktop) {
+    if (
+      target.kind !== 'file' ||
+      (!serverBacked && isDesktopFsRemoteMode()) ||
+      !window.hermesDesktop?.watchPreviewFile ||
+      !window.hermesDesktop?.onPreviewFileChanged
+    ) {
       return
     }
 
@@ -251,11 +245,10 @@ export function useLocalFileAutoRefresh(
   filePath: string,
   sessionId: string | undefined,
   editingRef: RefObject<boolean>,
-  savingRef: RefObject<boolean>,
   baselineRef: RefObject<string>,
-  onDiskChanged: (disk: DiskText) => void,
+  setConflict: (value: boolean) => void,
   setSelfReload: (updater: (n: number) => number) => void,
-  readText: (filePath: string, sessionId?: string) => Promise<NonNullable<DiskText>>
+  readText: (filePath: string, sessionId?: string) => Promise<{ binary?: boolean; text?: string }>
 ): void {
   useEffect(() => {
     if (autoReloadKey === 0) {
@@ -270,33 +263,20 @@ export function useLocalFileAutoRefresh(
 
     let active = true
 
-    // The editor stays open over its own saves, and each one brings this check. A save in flight compares
-    // the disk itself, and one that landed during the read makes what was read our own older text: read again.
-    const check = async (): Promise<void> => {
-      const baseline = baselineRef.current
-      const current = await readText(filePath, sessionId)
-
-      if (!active || !editingRef.current || savingRef.current || current.binary) {
-        return
-      }
-
-      if (baselineRef.current !== baseline) {
-        return check()
-      }
-
-      if ((current.text ?? '') !== baseline) {
-        onDiskChanged(current)
-      }
-    }
-
-    void check().catch(() => {
-      // Keep the editor and unsaved draft intact on transient read errors; Save still checks disk.
-    })
+    void readText(filePath, sessionId)
+      .then(current => {
+        if (active && editingRef.current && !current.binary && (current.text ?? '') !== baselineRef.current) {
+          setConflict(true)
+        }
+      })
+      .catch(() => {
+        // Keep the editor and unsaved draft intact on transient read errors; Save still checks disk.
+      })
 
     return () => {
       active = false
     }
-  }, [autoReloadKey, baselineRef, editingRef, filePath, onDiskChanged, readText, savingRef, sessionId, setSelfReload])
+  }, [autoReloadKey, baselineRef, editingRef, filePath, readText, sessionId, setConflict, setSelfReload])
 }
 
 export async function resolveBinaryPreviewDataUrl(

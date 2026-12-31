@@ -45,15 +45,6 @@ export interface CanonicalSession {
   id?: string
   /** Compression-lineage tip — the live session a durable id currently maps to. */
   resolved_id?: string
-  /** Every other id the chat was stored under: before a reset, or before an older version's compaction
-   *  moved it to a new session. A tab opened back then still names it by one. Absent on older gateways. */
-  earlier_ids?: string[]
-  /** Backend read state of the tip, shared by every client of this profile
-   *  (`last_read_at` watermark vs its newest message). Lets one device's read clear the
-   *  dot on the others and a reply that landed while closed paint here. Absent on older
-   *  gateways; `last_read_at` null = never tracked, 0 = marked unread. */
-  unread?: boolean
-  last_read_at?: null | number
   last_active?: number
   message_count?: number
   live_message_count?: ProfileSessionPreview['live_message_count']
@@ -401,16 +392,7 @@ export interface GatewaySource {
 export type AvatarShape = 'circle' | 'cloud' | 'drop' | 'hexagon' | 'pill' | 'squircle' | 'triangle'
 
 export type BlobKind =
-  | 'boxy'
-  | 'capsule'
-  | 'cloud'
-  | 'droplet'
-  | 'hexagon'
-  | 'nub'
-  | 'organic'
-  | 'round'
-  | 'sun'
-  | 'triangle'
+  'boxy' | 'capsule' | 'cloud' | 'droplet' | 'hexagon' | 'nub' | 'organic' | 'round' | 'sun' | 'triangle'
 
 export type FaceMood = 'idle' | 'think' | 'work'
 

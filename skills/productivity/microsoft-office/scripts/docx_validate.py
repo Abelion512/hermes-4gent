@@ -29,8 +29,6 @@ import zipfile
 
 from lxml import etree
 
-from docx_common import check_package
-
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 PR = "http://schemas.openxmlformats.org/package/2006/relationships"
@@ -149,14 +147,7 @@ def main() -> int:
         description="Health-check a .docx (not XSD schema validation).")
     ap.add_argument("path", help="the .docx file to check")
     args = ap.parse_args()
-    try:
-        check_package(args.path)
-    except ValueError as exc:
-        report = {"ok": False, "issues": [{"severity": "error",
-                                           "code": "package-limit",
-                                           "detail": str(exc)}]}
-    else:
-        report = validate(args.path)
+    report = validate(args.path)
     print(json.dumps(report, ensure_ascii=False))
     return 0 if report["ok"] else 1
 

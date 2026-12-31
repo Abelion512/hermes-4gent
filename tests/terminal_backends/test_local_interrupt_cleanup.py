@@ -563,16 +563,13 @@ def test_graceful_cleanup_fans_out_sigterm_with_shared_grace_and_no_threads(monk
         for _ in range(3)
     ]
     pgids: list[int] = []
-    with fg._live_foreground_cond:
-        before = {id(p) for _, p in fg._live_foreground.values()}
     try:
         for t in threads:
             t.start()
 
         def all_registered():
-            # The command text is not on the shell's argv (pkill -f self-match), so pick ours by newness.
             with fg._live_foreground_cond:
-                procs = [p for _, p in fg._live_foreground.values() if id(p) not in before]
+                procs = [p for _, p in fg._live_foreground.values() if marker in " ".join(map(str, p.args))]
                 return procs if len(procs) == 3 else []
 
         procs = wait_until(all_registered, timeout=20.0, what="3 commands registering")

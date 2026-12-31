@@ -26,8 +26,7 @@ export interface GatewayEventDeps {
     responseTransformed?: boolean,
     status?: string,
     responseReused?: boolean,
-    failureReason?: string,
-    runtimeFooter?: string
+    failureReason?: string
   ) => void
   failAssistantMessage: (
     sessionId: string,

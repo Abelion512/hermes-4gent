@@ -10,8 +10,7 @@ vi.mock('./right-rail/preview-console-store', () => ({
 }))
 
 import { registry } from '@/contrib/registry'
-import { noteBrowserPage } from '@/store/browser-pages'
-import { $previewTabs, closeRightRail, openPreview } from '@/store/preview'
+import { $previewTabs, closeRightRail, noteBrowserPage, openPreview } from '@/store/preview'
 import { $shellChoice } from '@/store/shell-variant'
 
 import { browserTabExternalUrl, browserTabLabel, watchPreviewTiles } from './preview-tile'

@@ -1,6 +1,5 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 
-import { useDiscardQuestion } from '@/components/chat/discard-changes'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import type { ProfileScope } from '@/hermes'
@@ -31,11 +30,8 @@ export function AddServerDialog({ controller, onOpenChange, open, profile }: Add
   const name = draft.name.trim()
   const nameTaken = name !== '' && name in controller.servers
 
-  // The JSON as `openRaw` made it: closing on just that loses nothing the user typed.
-  const starter = useRef<null | string>(null)
-
   const discardRawDraft = () => {
-    if (raw && controller.dirty) {
+    if (controller.dirty) {
       controller.resetDraft(controller.servers)
     }
   }
@@ -48,9 +44,7 @@ export function AddServerDialog({ controller, onOpenChange, open, profile }: Add
   }
 
   const openRaw = () => {
-    const untouched = !controller.dirty
-    const text = controller.addServer()
-    starter.current = untouched ? text : null
+    controller.addServer()
     setRaw(true)
   }
 
@@ -58,14 +52,6 @@ export function AddServerDialog({ controller, onOpenChange, open, profile }: Add
     discardRawDraft()
     setRaw(false)
   }
-
-  const { askFirst, question } = useDiscardQuestion({
-    active: open && raw,
-    editorApi: controller.editorApi,
-    isDirty: () => raw && controller.dirty && controller.draft !== starter.current,
-    label: 'mcp.json',
-    onDiscard: close
-  })
 
   const save = async () => {
     setSaving(true)
@@ -89,7 +75,7 @@ export function AddServerDialog({ controller, onOpenChange, open, profile }: Add
   }
 
   return (
-    <Dialog onOpenChange={next => (next ? onOpenChange(true) : askFirst(close))} open={open}>
+    <Dialog onOpenChange={next => (next ? onOpenChange(true) : close())} open={open}>
       <DialogContent
         bodyClassName="gap-0 overflow-hidden p-0"
         className={
@@ -114,7 +100,7 @@ export function AddServerDialog({ controller, onOpenChange, open, profile }: Add
 
         <footer className="flex shrink-0 items-center gap-2 border-t border-(--ui-stroke-tertiary) px-5 py-3">
           {raw ? (
-            <Button onClick={() => askFirst(leaveRaw)} size="sm" variant="outline">
+            <Button onClick={leaveRaw} size="sm" variant="outline">
               {t.common.back}
             </Button>
           ) : (
@@ -134,7 +120,6 @@ export function AddServerDialog({ controller, onOpenChange, open, profile }: Add
             </>
           )}
         </footer>
-        {question}
       </DialogContent>
     </Dialog>
   )

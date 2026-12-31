@@ -150,13 +150,14 @@ export async function renameSessionPreferringRpc(
   const requestedProfile = (profile ?? '').trim()
   const matchedRow = ownerLookupSessionRows().find(
     s =>
-      sessionMatchesStoredId(s, storedSessionId) && (!requestedProfile || (s.profile || 'default') === requestedProfile)
+      sessionMatchesStoredId(s, storedSessionId) &&
+      (!requestedProfile || (s.profile || 'default') === requestedProfile)
   )
   const resolvedProfile = requestedProfile || matchedRow?.profile || undefined
   const resolvedOwner = ownerRoute ?? (matchedRow ? sessionOwnerRouteFromRow(matchedRow) : undefined)
 
   const scope = $apiRequestScope.get()
-  const ambientOwner = matchesAmbientSessionOwner(resolvedOwner, { connectionId: ambientOwnerConnectionId(), profile: scope.profile }, resolvedProfile)
+  const ambientOwner = matchesAmbientSessionOwner(resolvedOwner, scope.profile, resolvedProfile)
 
   const runtimeId = ambientOwner
     ? resolveRuntimeIdForStored(storedSessionId)
@@ -339,11 +340,7 @@ function PortalMoveToProjectItems({
 
   const agentLabel = owner.profile
   const entry = agentPortalProjectsFor(allProjects, owner)
-  const backendSupportsProjectId = ownerSupportsProjectMembership(
-    owner,
-    session ? [session] : undefined,
-    backendSupport
-  )
+  const backendSupportsProjectId = ownerSupportsProjectMembership(owner, session ? [session] : undefined, backendSupport)
   const optimistic = optimisticMap[portalOptimisticKey(owner, sessionId)]
   const sessionProbe = {
     cwd: session?.cwd,
@@ -463,26 +460,20 @@ function PortalMoveToProjectItems({
     </>
   )
 }
-/** The machine and profile this window acts for. */
-interface AmbientScope {
-  connectionId: string | undefined
-  profile: string | null
-}
-
 /** Whether a row is the ambient owner. An untagged row rides the ambient CONNECTION, but only
  *  when its own profile names the ambient profile: a search-only hit served by another profile is
  *  a different backend profile, never this window's owner — treating it as ambient let Rename
  *  resolve a same-id runtime from the active profile's tile and retitle the wrong chat (HADESK-608). */
 function matchesAmbientSessionOwner(
   ownerRoute: SessionOwnerRoute | undefined,
-  scope: AmbientScope,
+  profile: string | null,
   rowProfile?: string | null
 ): boolean {
   if (ownerRoute) {
-    return ownerRoute.connectionId === scope.connectionId && ownerRoute.profile === (scope.profile || 'default')
+    return ownerRoute.connectionId === ambientOwnerConnectionId() && ownerRoute.profile === (profile || 'default')
   }
 
-  return !rowProfile || normalizeProfileKey(rowProfile) === normalizeProfileKey(scope.profile)
+  return !rowProfile || normalizeProfileKey(rowProfile) === normalizeProfileKey(profile)
 }
 
 /** The redesign's list spans every profile and machine, so a row's terminal and project moves are
@@ -492,9 +483,9 @@ function sessionActionScope(
   ownerRoute: SessionOwnerRoute | undefined,
   profile: string | undefined,
   ambientOnly: boolean,
-  scope: AmbientScope
+  scopeProfile: string | null
 ) {
-  const ambient = !ambientOnly || matchesAmbientSessionOwner(ownerRoute, scope, profile)
+  const ambient = !ambientOnly || matchesAmbientSessionOwner(ownerRoute, scopeProfile, profile)
 
   return {
     profile: ownerRoute ?? profile,
@@ -578,14 +569,11 @@ function useSessionActions({
 }: SessionActions) {
   const { t } = useI18n()
   const r = t.sidebar.row
-  // Two of these menus sit in every row and one in every tab, so each reads only what it shows:
-  // the whole scope and connection objects are republished by a chat switch that changes neither.
-  const scopeProfile = useStoreSelector($apiRequestScope, scope => scope.profile)
-  const scopeConnection = useStoreSelector($apiRequestScope, () => ambientOwnerConnectionId())
+  const scope = useStore($apiRequestScope)
   const ambientOnly = useStore($sessionListSpansProfiles)
   const portal = usePortalShell()
 
-  const actionScope = sessionActionScope(ownerRoute, profile, ambientOnly, { connectionId: scopeConnection, profile: scopeProfile })
+  const actionScope = sessionActionScope(ownerRoute, profile, ambientOnly, scope.profile)
   const [renameOpen, setRenameOpen] = useState(false)
   // The rename item opens a Dialog. When a menu closes, Radix restores focus to
   // its trigger — for a sidebar row that trigger is the row's own <button>, so
@@ -595,7 +583,7 @@ function useSessionActions({
   // action leaves the restore alone (it's the correct behavior for them). Mirrors
   // the project menu's appearance-popover guard.
   const suppressCloseFocusRef = useRef(false)
-  const isRemote = useStoreSelector($connection, connection => connection?.mode === 'remote')
+  const isRemote = useStore($connection)?.mode === 'remote'
   // The row's finished-unread dot is cleared by opening the session (main or
   // tile) — this menu item is the explicit escape hatch for the rest. Read as
   // this row's own flag, so a click elsewhere re-renders no row's menus.
@@ -748,13 +736,11 @@ function useSessionActions({
     })
   ]
 
-  // TAB — verbs that act on the strip (tabs only; a row isn't a tab). Built when the menu
-  // OPENS: every tab mounts this hook, and counting the strip's tabs in each one's render
-  // made a chat switch cost (tabs)² or worse (#157767).
-  const buildTabItems = (): ActionItemSpec[] => {
-    const closeTargets = surface === 'tab' && tabPaneId ? treeTabCloseTargets(tabPaneId) : null
+  // TAB — verbs that act on the strip (tabs only; a row isn't a tab).
+  const closeTargets = surface === 'tab' && tabPaneId ? treeTabCloseTargets(tabPaneId) : null
 
-    return surface === 'tab'
+  const tabItems: ActionItemSpec[] =
+    surface === 'tab'
       ? [
           ...(tabPaneId
             ? [
@@ -818,7 +804,6 @@ function useSessionActions({
             : [])
         ]
       : []
-  }
 
   // DANGER — put it away / destroy it (delete stays last, destructive-red).
   const dangerItems: ActionItemSpec[] = [
@@ -869,80 +854,76 @@ function useSessionActions({
     }
   ]
 
-  const renderItems = (kit: MenuKit) => {
-    const tabItems = buildTabItems()
-
-    return (
-      <>
-        {openItems.map(item => renderActionItem(kit, item))}
-        {openItems.length > 0 && <kit.Separator />}
-        {identityItems.map(item => renderActionItem(kit, item))}
-        <kit.Sub>
-          <kit.SubTrigger disabled={!sessionId}>
-            <Codicon name="symbol-color" size="0.875rem" />
-            <span>{t.sidebar.projects.menuAppearance}</span>
-          </kit.SubTrigger>
-          <kit.SubContent className="p-2">
-            <SessionColorSwatches sessionId={sessionId} />
-          </kit.SubContent>
-        </kit.Sub>
-        <CopyButton
-          appearance={kit.copyAppearance}
-          disabled={!sessionId}
-          errorMessage={r.copyIdFailed}
-          iconClassName="size-3.5 text-current"
-          key={r.copyId}
-          label={r.copyId}
-          onCopyError={err => notifyError(err, r.copyIdFailed)}
-          text={sessionId}
-        />
-        <kit.Separator />
-        {workItems.map(item => renderActionItem(kit, item))}
-        <kit.Sub>
-          <kit.SubTrigger disabled={!sessionId || (!portal && !actionScope.ambient)}>
-            <Codicon name="folder" size="0.875rem" />
-            <span>{t.sidebar.projects.moveToProject}</span>
-          </kit.SubTrigger>
-          <kit.SubContent>
-            {portal ? (
-              <PortalMoveToProjectItems
-                kit={kit}
-                ownerRoute={ownerRoute}
-                profile={profile}
-                sessionId={sessionId}
-                title={title}
-              />
-            ) : (
-              <MoveToProjectItems kit={kit} profile={profile} sessionId={sessionId} />
-            )}
-          </kit.SubContent>
-        </kit.Sub>
-        {tabItems.length > 0 && (
-          <>
-            <kit.Separator />
-            {tabItems.map(item => renderActionItem(kit, item))}
-          </>
-        )}
-        {extraItems?.(kit)}
-        <kit.Separator />
-        {dangerItems.map(item => renderActionItem(kit, item))}
-        {onHideTabBar && (
-          <>
-            <kit.Separator />
-            {renderActionItem(kit, {
-              disabled: false,
-              icon: 'eye-closed',
-              label: r.hideTabBar,
-              onSelect: () => {
-                triggerHaptic('selection')
-                onHideTabBar()
-              }
-            })}
-          </>
-        )}
-      </>
-    )
-  }
+  const renderItems = (kit: MenuKit) => (
+    <>
+      {openItems.map(item => renderActionItem(kit, item))}
+      {openItems.length > 0 && <kit.Separator />}
+      {identityItems.map(item => renderActionItem(kit, item))}
+      <kit.Sub>
+        <kit.SubTrigger disabled={!sessionId}>
+          <Codicon name="symbol-color" size="0.875rem" />
+          <span>{t.sidebar.projects.menuAppearance}</span>
+        </kit.SubTrigger>
+        <kit.SubContent className="p-2">
+          <SessionColorSwatches sessionId={sessionId} />
+        </kit.SubContent>
+      </kit.Sub>
+      <CopyButton
+        appearance={kit.copyAppearance}
+        disabled={!sessionId}
+        errorMessage={r.copyIdFailed}
+        iconClassName="size-3.5 text-current"
+        key={r.copyId}
+        label={r.copyId}
+        onCopyError={err => notifyError(err, r.copyIdFailed)}
+        text={sessionId}
+      />
+      <kit.Separator />
+      {workItems.map(item => renderActionItem(kit, item))}
+      <kit.Sub>
+        <kit.SubTrigger disabled={!sessionId || (!portal && !actionScope.ambient)}>
+          <Codicon name="folder" size="0.875rem" />
+          <span>{t.sidebar.projects.moveToProject}</span>
+        </kit.SubTrigger>
+        <kit.SubContent>
+          {portal ? (
+            <PortalMoveToProjectItems
+              kit={kit}
+              ownerRoute={ownerRoute}
+              profile={profile}
+              sessionId={sessionId}
+              title={title}
+            />
+          ) : (
+            <MoveToProjectItems kit={kit} profile={profile} sessionId={sessionId} />
+          )}
+        </kit.SubContent>
+      </kit.Sub>
+      {tabItems.length > 0 && (
+        <>
+          <kit.Separator />
+          {tabItems.map(item => renderActionItem(kit, item))}
+        </>
+      )}
+      {extraItems?.(kit)}
+      <kit.Separator />
+      {dangerItems.map(item => renderActionItem(kit, item))}
+      {onHideTabBar && (
+        <>
+          <kit.Separator />
+          {renderActionItem(kit, {
+            disabled: false,
+            icon: 'eye-closed',
+            label: r.hideTabBar,
+            onSelect: () => {
+              triggerHaptic('selection')
+              onHideTabBar()
+            }
+          })}
+        </>
+      )}
+    </>
+  )
 
   const renameDialog = renameable ? (
     <RenameSessionDialog
@@ -1085,9 +1066,7 @@ function RenameSessionDialog({
       // Same all-slices resolution as above: a messaging row's rename must
       // carry its owning bot profile, not the ambient gateway profile.
       const targetProfile =
-        (profile ?? '').trim() ||
-        ownerLookupSessionRows().find(s => sessionMatchesStoredId(s, sessionId))?.profile ||
-        undefined
+        (profile ?? '').trim() || ownerLookupSessionRows().find(s => sessionMatchesStoredId(s, sessionId))?.profile || undefined
 
       const result = await renameSessionPreferringRpc(sessionId, next, targetProfile, ownerRoute)
       const finalTitle = result.title || next || ''

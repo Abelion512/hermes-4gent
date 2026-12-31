@@ -1,7 +1,5 @@
 import { atom } from 'nanostores'
 
-import { programInTranscript } from '@/openui/lang-program'
-
 /** A message the composer is currently replying to. Held per chat scope: a
  *  pending reply is presentation state for ONE composer, never a global. */
 export interface ReplyTarget {
@@ -24,19 +22,8 @@ export interface ReplyToMetadata {
 
 const EXCERPT_LIMIT = 240
 
-/** What a quote says when the message is a program rather than prose: the reader
- *  asked to answer that answer, and its source is not the answer. */
-export const PROGRAM_EXCERPT = 'Tampilan interaktif'
-
-/** One-line quote for the bar, bubble header and model note. A program-bearing
- *  message quotes as its own label: `replyExcerpt` used to flatten the whole
- *  program into 240 characters of `root = Col([...])`, which is what the reader
- *  then saw above the composer. */
+/** One-line quote for the bar, bubble header and model note. */
 export function replyExcerpt(text: string): string {
-  if (programInTranscript(text)) {
-    return PROGRAM_EXCERPT
-  }
-
   const line = text.replace(/\s+/g, ' ').trim()
 
   return line.length > EXCERPT_LIMIT ? `${line.slice(0, EXCERPT_LIMIT - 1)}…` : line

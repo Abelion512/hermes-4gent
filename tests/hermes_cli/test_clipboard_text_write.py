@@ -27,8 +27,7 @@ def test_darwin_uses_pbcopy():
 
 
 @pytest.mark.platforms("linux")
-def test_linux_falls_through_backends_until_success(monkeypatch):
-    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+def test_linux_falls_through_backends_until_success():
     calls = []
 
     def fake_run(argv, **kwargs):
@@ -37,6 +36,8 @@ def test_linux_falls_through_backends_until_success(monkeypatch):
         return _completed(returncode=0 if argv[0] == "xsel" else 1)
 
     with patch.object(clip, "_is_wsl", return_value=False), \
+         patch.dict(clip.os.environ, {}, clear=False), \
+         patch.object(clip.os.environ, "get", lambda k, d=None: None), \
          patch.object(clip.subprocess, "run", side_effect=fake_run):
         assert clip.write_clipboard_text("x") is True
     assert calls == ["xclip", "xsel"]

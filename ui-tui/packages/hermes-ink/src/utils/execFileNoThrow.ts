@@ -106,10 +106,6 @@ export function execFileNoThrow(
       })
     }
 
-    // A helper killed (or gone) before reading all of its input raises EPIPE here, not on
-    // `child`. Unhandled, the TUI takes it for a dead terminal; the exit code reports it.
-    child.stdin?.on('error', () => {})
-
     if (options.input) {
       child.stdin?.write(options.input)
     }

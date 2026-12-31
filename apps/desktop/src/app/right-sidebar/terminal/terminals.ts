@@ -14,7 +14,6 @@ import { $focusedWorkspaceCwd } from '@/store/session-states'
 import { setTerminalTakeover } from '../store'
 
 import { seedAgentTerminalCommand } from './agent-terminal-stream'
-import { releaseTerminalFocus } from './focus-hold'
 import { forgetRemoteTerminalApi, terminalApiFor } from './remote-terminal-api'
 import type { TerminalGateway } from './terminal-gateway'
 
@@ -323,13 +322,7 @@ const $frontChatCwd = computed(
  *  tie to session/project state) and the gateway: an explicit one, else the one
  *  picked in Sessions now, so a failed first start can never retry elsewhere.
  *  Returns the id. */
-export function createTerminal(cwd?: string, gateway?: TerminalGateway): string {
-  releaseTerminalFocus()
-
-  return addTerminal(cwd, gateway)
-}
-
-function addTerminal(cwd: string = $frontChatCwd.get(), gateway?: TerminalGateway): string {
+export function createTerminal(cwd: string = $frontChatCwd.get(), gateway?: TerminalGateway): string {
   const id = newId()
   const owner = gateway ?? $defaultGateway.get()
   $terminals.set([...$terminals.get(), { id, title: 'Terminal', auto: true, cwd, kind: 'user', ...owner }])
@@ -342,9 +335,9 @@ function addTerminal(cwd: string = $frontChatCwd.get(), gateway?: TerminalGatewa
  *  changes: a later Sessions pick must not move a shell to another host. */
 export function adoptTerminalGateway(id: string, gateway: TerminalGateway): void {
   $terminals.set(
-    $terminals
-      .get()
-      .map(term => (term.id === id && term.kind === 'user' && !term.connectionId ? { ...term, ...gateway } : term))
+    $terminals.get().map(term =>
+      term.id === id && term.kind === 'user' && !term.connectionId ? { ...term, ...gateway } : term
+    )
   )
 }
 
@@ -390,8 +383,7 @@ export async function closeMachineTerminals(connectionId: string): Promise<void>
  *  tabs need a label too. */
 export const $terminalHostsMixed = computed(
   $terminals,
-  list =>
-    new Set(list.filter(term => term.kind === 'user' && term.connectionId).map(term => term.connectionId)).size > 1
+  list => new Set(list.filter(term => term.kind === 'user' && term.connectionId).map(term => term.connectionId)).size > 1
 )
 
 // Procs we've already surfaced a tab for — so closing an agent tab doesn't
@@ -423,7 +415,6 @@ export function ensureAgentTerminal(procId: string, title: string): string | nul
 /** Open + focus an agent process's tab (the status-stack link), recreating it if
  *  the user had closed it. Opens the pane. */
 export function openAgentTerminal(procId: string, title: string): void {
-  releaseTerminalFocus()
   surfacedProcs.add(procId)
   seedAgentTerminalCommand(procId, title)
   const id = findByProc(procId)?.id
@@ -432,10 +423,7 @@ export function openAgentTerminal(procId: string, title: string): void {
     $activeTerminalId.set(id)
   } else {
     const created = newId()
-    $terminals.set([
-      ...$terminals.get(),
-      { id: created, title: title || 'agent', auto: false, cwd: '', kind: 'agent', procId }
-    ])
+    $terminals.set([...$terminals.get(), { id: created, title: title || 'agent', auto: false, cwd: '', kind: 'agent', procId }])
     frontNewTerminal(created)
   }
 
@@ -447,13 +435,11 @@ export function openAgentTerminal(procId: string, title: string): void {
  *  second, unrelated user shell just because the pane became visible. */
 export function ensureTerminal(): void {
   if ($terminals.get().length === 0) {
-    addTerminal()
+    createTerminal()
   }
 }
 
 export function selectTerminal(id: string): void {
-  releaseTerminalFocus()
-
   if ($terminals.get().some(term => term.id === id)) {
     $activeTerminalId.set(id)
   }
@@ -527,7 +513,6 @@ $frontChatCwd.listen(followSessionCwd)
 
 /** Move the active tab by `direction` (+1 next / -1 prev), wrapping around. */
 export function cycleTerminal(direction: 1 | -1): void {
-  releaseTerminalFocus()
   const list = $terminals.get()
 
   if (list.length < 2) {
@@ -560,20 +545,13 @@ export function closeTerminal(id: string): void {
     return
   }
 
-  if (closingTerminals.has(id)) {
-    return
-  }
+  if (closingTerminals.has(id)) {return}
   closingTerminals.add(id)
   // Keep the tab and its resume handle until the server confirms termination.
-  void closeSaved(id)
-    .then(closed => {
-      if (!closed) {
-        throw new Error('Terminal close was not confirmed; retry closing this tab')
-      }
-      removeExitedTerminal(id)
-    })
-    .catch(error => notifyError(error, 'Could not close terminal'))
-    .finally(() => closingTerminals.delete(id))
+  void closeSaved(id).then(closed => {
+    if (!closed) {throw new Error('Terminal close was not confirmed; retry closing this tab')}
+    removeExitedTerminal(id)
+  }).catch(error => notifyError(error, 'Could not close terminal')).finally(() => closingTerminals.delete(id))
 }
 
 export function removeExitedTerminal(id: string): void {
@@ -589,14 +567,7 @@ export function removeExitedTerminal(id: string): void {
 
   if ($activeTerminalId.get() === id) {
     const slot = (next[index] ?? next[index - 1])?.id ?? null
-    $activeTerminalId.set(
-      closeTarget(
-        terminalOpener,
-        id,
-        next.map(term => term.id),
-        slot
-      )
-    )
+    $activeTerminalId.set(closeTarget(terminalOpener, id, next.map(term => term.id), slot))
   }
 
   if (!next.length) {
@@ -606,15 +577,11 @@ export function removeExitedTerminal(id: string): void {
 
 /** Close the read-only agent tab mirroring a background process. The agent
  *  drives this via the desktop-gated `close_terminal` tool → `terminal.close`.
- *  The process is NOT killed — only the view is dropped. The close is recorded
- *  BEFORE the lookup so it also sticks for a process that had no tab yet (a job
- *  that started while the pane was hidden): otherwise the next reveal would
- *  create the tab the agent already asked to close. `surfacedProcs` holds that
- *  drop until the status-stack row explicitly reopens the process on demand. */
+ *  The process is NOT killed — only the view is dropped; `surfacedProcs` keeps
+ *  it from auto-resurfacing, and the status-stack row can reopen it on demand.
+ *  No-op when no such tab exists. */
 export function closeAgentTerminalByProc(procId: string): boolean {
-  // Remember the close even when no tab exists (returns false below).
-  surfacedProcs.add(procId)
-  const term = findByProc(procId)
+  const term = $terminals.get().find(t => t.kind === 'agent' && t.procId === procId)
 
   if (!term) {
     return false
@@ -641,19 +608,16 @@ export function closeOtherTerminals(id: string): void {
   const keep = $terminals.get().find(term => term.id === id)
 
   if (keep) {
-    $terminals
-      .get()
-      .filter(term => term.id !== id)
-      .forEach(term => closeTerminal(term.id))
+    $terminals.get().filter(term => term.id !== id).forEach(term => closeTerminal(term.id))
     $activeTerminalId.set(keep.id)
   }
 }
 
 /** Server replay replaces renderer-only history once persistence is negotiated. */
 export function markTerminalPersistent(id: string): void {
-  $terminals.set(
-    $terminals.get().map(term => (term.id === id ? { ...term, persistent: true, reviveBuffer: undefined } : term))
-  )
+  $terminals.set($terminals.get().map(term =>
+    term.id === id ? { ...term, persistent: true, reviveBuffer: undefined } : term
+  ))
 }
 
 export function updateTerminalReviveBuffer(id: string, reviveBuffer: string): void {

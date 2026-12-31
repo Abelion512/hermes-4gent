@@ -21,11 +21,9 @@ class InMemoryStorageHealth:
     def storage_state(self) -> StorageState:
         return StorageState.OK
 
-    def initialized(self) -> bool:
-        return self._backend.scope_exists(self._backend.scope)
-
     def probe(self) -> StorageProbe:
-        if not self.initialized():
+        scope = self._backend.scope
+        if not self._backend.scope_exists(scope):
             return StorageProbe(status="ok", detail="not initialized")
         return StorageProbe(status="ok", detail=None)
 

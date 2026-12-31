@@ -320,9 +320,7 @@ def test_continuation_transient_lineage_failure_does_not_strand_child(remote, tm
 
     from contextlib import nullcontext
     monkeypatch.setattr(owner_identity, "durable_owner_id", _flaky_owner)
-    row = SimpleNamespace(model_config={})  # read up front for the rebuild's ``delegated_from``
-    store = SimpleNamespace(sessions=SimpleNamespace(get=lambda s: row))
-    monkeypatch.setattr(cont_mod, "_transcript_store", lambda p: nullcontext(store))
+    monkeypatch.setattr(cont_mod, "_transcript_store", lambda p: nullcontext(object()))
     monkeypatch.setattr(cont_mod, "_segment_tip", lambda db, s, orig: orig)
     monkeypatch.setattr(cont_mod, "_conversation", lambda db, s: history)
     monkeypatch.setattr("agent.subagents.spawn._oneshot_spawn_budget", lambda p, n: None)

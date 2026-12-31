@@ -165,7 +165,6 @@ export const arOverrides = {
   boot: arBoot.boot,
   notifications: arDiagnostics.notifications,
   remoteDisplayBanner: arBoot.remoteDisplayBanner,
-  previewDraft: arBoot.previewDraft,
   butterbar: arBoot.butterbar,
   promptNotices: arBoot.promptNotices,
   keepAwakeOffer: arBoot.keepAwakeOffer,

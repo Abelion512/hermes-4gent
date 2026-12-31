@@ -1,8 +1,8 @@
 // quick-entry-window-picker.ts — choose another app's window by name in Quick
 // Entry, capture exactly that window, and hand the image to one submit.
 //
-// Device-local: Quick Entry receives only the selected preview, never a
-// stream or native window ID. Every step is bound to the Quick Entry
+// Device-local: enumeration and pixels never leave main except as the one
+// image the user picked and saw. Every step is bound to the Quick Entry
 // renderer that asked (owner) and expires, and capture reuses
 // createScreenshotCapture, which matches the exact OS window id and never
 // falls back to a display or a similarly named window.
@@ -76,8 +76,6 @@ interface PickerDependencies {
   save(png: Uint8Array): Promise<string>
   selfPid: number
   now?: () => number
-  /** Which step refused a pick, for the log. Never a window title or contents. */
-  onFailure?(cause: string): void
 }
 
 // A listed choice stays pickable this long; a captured image waits this long
@@ -88,7 +86,7 @@ const ATTACHMENT_TTL_MS = 10 * 60_000
 export function createQuickEntryWindowPicker(deps: PickerDependencies) {
   const now = deps.now ?? Date.now
   const choices = new Map<string, { expires: number; label: string; owner: number; window: EnumeratedWindow }>()
-  const generations = new Map<number, AbortController>()
+  const generations = new Map<number, symbol>()
   const attachments = new Map<
     number,
     { id: string; expires: number; label: string; png: Uint8Array; timer: NodeJS.Timeout }
@@ -103,38 +101,26 @@ export function createQuickEntryWindowPicker(deps: PickerDependencies) {
   }
 
   // OS window IDs can be recycled between listing and capture (even on X11).
-  // Re-check both sides of the asynchronous capture, before exposing pixels.
+  // Re-check both sides of the asynchronous thumbnail read, before exposing pixels.
   const validate = async (expected: EnumeratedWindow): Promise<'screen-permission' | 'unavailable' | null> => {
     const windows = await deps.enumerate()
 
     if (!Array.isArray(windows)) {
-      deps.onFailure?.(`windows could not be listed: ${windows.reason}`)
-
       return windows.reason === 'screen-permission' ? windows.reason : 'unavailable'
     }
 
     const current = windows.find(w => w.id === expected.id)
 
-    if (!current) {
-      deps.onFailure?.('window no longer listed')
-
-      return 'unavailable'
-    }
-
-    const changed = [
-      (!hasIdentity(current) || current.pid !== expected.pid || current.x11ParentId !== expected.x11ParentId) && 'owner',
-      current.app !== expected.app && 'app',
-      current.title !== expected.title && 'title',
-      (current.bounds.width <= 0 || current.bounds.height <= 0) && 'size'
-    ].filter(Boolean)
-
-    if (changed.length) {
-      deps.onFailure?.(`window changed after it was listed: ${changed.join(', ')}`)
-
-      return 'unavailable'
-    }
-
-    return null
+    return current &&
+      hasIdentity(current) &&
+      current.pid === expected.pid &&
+      current.x11ParentId === expected.x11ParentId &&
+      current.app === expected.app &&
+      current.title === expected.title &&
+      current.bounds.width > 0 &&
+      current.bounds.height > 0
+      ? null
+      : 'unavailable'
   }
 
   const dropOwner = <T extends { owner: number }>(map: Map<string, T>, owner: number) => {
@@ -149,8 +135,7 @@ export function createQuickEntryWindowPicker(deps: PickerDependencies) {
     /** A fresh list replaces this owner's earlier one, so stale rows die with it. */
     async list(owner: number): Promise<QuickEntryWindowList> {
       dropOwner(choices, owner)
-      generations.get(owner)?.abort()
-      const generation = new AbortController()
+      const generation = Symbol()
       generations.set(owner, generation)
       const windows = await deps.enumerate()
 
@@ -209,12 +194,10 @@ export function createQuickEntryWindowPicker(deps: PickerDependencies) {
       const request = deps.capture.request(owner, { windowId, width: bounds.width, height: bounds.height })
 
       if (!request) {
-        deps.onFailure?.('another capture is still running')
-
         return { ok: false, reason: 'unavailable' }
       }
 
-      const shot = await deps.capture.take(owner, request, generation?.signal)
+      const shot = await deps.capture.take(owner, request)
 
       if (!shot.ok) {
         return shot
@@ -259,7 +242,6 @@ export function createQuickEntryWindowPicker(deps: PickerDependencies) {
     release,
 
     clear(owner: number) {
-      generations.get(owner)?.abort()
       generations.delete(owner)
       dropOwner(choices, owner)
       release(owner, attachments.get(owner)?.id)

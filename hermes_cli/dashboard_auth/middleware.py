@@ -19,7 +19,6 @@ from urllib.parse import quote
 
 from fastapi import Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
-from starlette._utils import get_route_path
 from starlette.concurrency import run_in_threadpool
 
 from hermes_cli import webapp_sign_in
@@ -104,8 +103,6 @@ _OTHER_PAGE_FETCH_SITES = frozenset({"same-site", "cross-site"})
 #: GET routes that run git with revisions taken from the query string: a cookie request to them
 #: that the browser says another page made is refused like a write.
 _OTHER_PAGE_REFUSED_READS = frozenset({"/api/git/review/list", "/api/git/review/diff", "/api/git/review/rev-parse"})
-#: The memory provider reads under this path follow the same rule.
-_OTHER_PAGE_REFUSED_READ_PREFIX = "/api/memory/providers/"
 
 
 def _own_origin_writes(request: Request) -> bool:
@@ -300,9 +297,7 @@ def _cookie_write_refusal(
     if not has_cookies:
         return None
     if request.method in _SAFE_METHODS:
-        path = get_route_path(request.scope)  # what the router matches
-        own_page_read = path in _OTHER_PAGE_REFUSED_READS or path.startswith(_OTHER_PAGE_REFUSED_READ_PREFIX)
-        if own_page_read and _browser_says_other_page(request):
+        if request.url.path in _OTHER_PAGE_REFUSED_READS and _browser_says_other_page(request):
             return JSONResponse(status_code=403, content={"detail": _OTHER_PAGE_WRITE_DETAIL})
         return None
     if own_origin and not cookie_origin_is_allowed(request):

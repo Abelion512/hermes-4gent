@@ -80,8 +80,8 @@ async def test_publish_encodes_once_for_replay_and_all_viewers(monkeypatch, view
     "action",
     ["detach", "reattach", "close", "overflow", "overflow-reattach", "overflow-detach"],
 )
-async def test_detach_discards_batch_waiting_behind_another_send(monkeypatch, action):
-    socket = _Socket("held")
+async def test_detach_discards_batch_waiting_for_send_lock(monkeypatch, action):
+    socket = _Socket()
     transport = WSTransport(socket, asyncio.get_running_loop())
     fanout = FanoutTransport(transport)
     other_session = FanoutTransport(transport)
@@ -93,14 +93,12 @@ async def test_detach_discards_batch_waiting_behind_another_send(monkeypatch, ac
         await send_many(lines, **kwargs)
 
     monkeypatch.setattr(transport, "_safe_send_many", observed_send)
-    # Keep another producer's buffered token right ahead of the captured batch.
+    # Keep another producer's buffered token in this exact captured send batch.
     monkeypatch.setattr(transport, "_arm_token_flush", lambda _delay: None)
     buffered = _event("buffered", "other-session")
     reply = {"jsonrpc": "2.0", "id": "private-reply", "result": {"ok": True}}
     notice = _event("resume-required")
-    held = asyncio.create_task(transport.write_async(_event("held")))
-    await asyncio.wait_for(socket.entered["held"].wait(), timeout=10)
-    entered.clear()
+    await transport._send_lock.acquire()
     try:
         assert transport.write(buffered)
         assert fanout.write(_event("stale"))
@@ -124,14 +122,13 @@ async def test_detach_discards_batch_waiting_behind_another_send(monkeypatch, ac
                 assert fanout.write(_event("fresh"))
         assert other_session.write(_event("other", "other-session"))
         response = asyncio.create_task(transport.write_async(reply))
-        socket.released["held"].set()
-        assert await asyncio.wait_for(held, timeout=10)
+        transport._send_lock.release()
         assert await asyncio.wait_for(response, timeout=10)
         await async_wait_until(
             lambda: _idle(fanout) and _idle(other_session),
             what="both fanout writers drained",
         )
-        expected = [_event("held"), buffered, reply, _event("other", "other-session")]
+        expected = [buffered, reply, _event("other", "other-session")]
         if action in {"reattach", "overflow-reattach"}:
             expected.append(_event("fresh"))
         if action == "overflow":
@@ -143,7 +140,8 @@ async def test_detach_discards_batch_waiting_behind_another_send(monkeypatch, ac
     finally:
         fanout.close()
         other_session.close()
-        socket.released["held"].set()
+        if transport._send_lock.locked():
+            transport._send_lock.release()
         transport.close()
         await async_wait_until(
             lambda: _idle(fanout) and _idle(other_session), what="fanout cleanup"

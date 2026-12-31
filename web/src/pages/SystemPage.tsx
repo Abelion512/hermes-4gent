@@ -61,6 +61,7 @@ import {
 import type {
   StatusResponse,
   MemoryStatus,
+  MemoryProviderInfo,
   CredentialPoolProvider,
   CheckpointsResponse,
   HooksResponse,
@@ -72,7 +73,6 @@ import type {
   DebugShareResponse,
   GatewayMigratePlan,
 } from "@/lib/api";
-import type { MemoryProviderInfo } from "@/lib/memory-provider-setup";
 import { apiErrorFromResponse, errorMessage } from "@/lib/api-error";
 
 function formatBytes(n: number): string {

@@ -1,7 +1,6 @@
 import { atom } from 'nanostores'
 
 import { releaseTypingFocus } from '@/components/ui/keyboard-first'
-import { openForTyping } from '@/lib/open-for-typing'
 
 /** Whether the global command palette (Cmd/Ctrl+K) is currently open. */
 export const $commandPaletteOpen = atom(false)
@@ -14,7 +13,7 @@ export const $commandPalettePage = atom<string | null>(null)
 export const $commandPaletteSeed = atom<string | null>(null)
 
 export function openCommandPalette(): void {
-  setOpen(true)
+  $commandPaletteOpen.set(true)
 }
 
 /** Open the palette directly on a nested page (`theme`, `pets`, …). */
@@ -25,7 +24,7 @@ export function openCommandPalettePage(page: string, seed?: string): void {
     $commandPaletteSeed.set(seed)
   }
 
-  setOpen(true)
+  $commandPaletteOpen.set(true)
 }
 
 // Closing hands the keyboard back to the composer — a hotkey-opened overlay
@@ -33,20 +32,17 @@ export function openCommandPalettePage(page: string, seed?: string): void {
 // Skipped when the palette action itself moved focus (navigating to a route,
 // opening a dialog): those surfaces claim focus after this runs.
 function setOpen(open: boolean): void {
-  if (open) {
-    openForTyping(() => $commandPaletteOpen.set(true))
-
-    return
-  }
-
   const wasOpen = $commandPaletteOpen.get()
 
-  $commandPaletteOpen.set(false)
-  $commandPalettePage.set(null)
-  $commandPaletteSeed.set(null)
+  $commandPaletteOpen.set(open)
 
-  if (wasOpen) {
-    releaseTypingFocus()
+  if (!open) {
+    $commandPalettePage.set(null)
+    $commandPaletteSeed.set(null)
+
+    if (wasOpen) {
+      releaseTypingFocus()
+    }
   }
 }
 

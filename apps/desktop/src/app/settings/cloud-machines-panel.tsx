@@ -15,7 +15,6 @@ import type { DesktopRegistryConnection } from '@/global'
 import { runCloudNousSignIn } from '@/lib/cloud-signin'
 import { Check, Cloud, Loader2, MoreHorizontal, RefreshCw } from '@/lib/icons'
 import { refreshConnectionsRegistry } from '@/store/connections'
-import { needsAccount } from '@/store/error-origin'
 import { refreshFleetRoster } from '@/store/fleet-roster'
 import { notifyError } from '@/store/notifications'
 import { usePortalShell } from '@/store/shell-variant'
@@ -31,7 +30,6 @@ import type {
 import { type CloudMachinesCopy, useCloudMachinesCopy } from './cloud-machines-copy'
 import {
   accountTeamName,
-  actionErrorCode,
   actionErrorMessage,
   cloudConnectionOrigins,
   cloudMachinesBridge,
@@ -48,9 +46,6 @@ import { SettingsCard, SettingsGroup } from './settings-card'
 
 /** The gateway's account `errorCode` for a sign-in without the Hermes Cloud scope. */
 const SCOPE_REQUIRED = 'cloud_scope_required'
-
-/** Refusals only the person's account can clear. */
-const ACCOUNT_CODES = new Set(['insufficient_balance', 'portal_signin_required'])
 
 /** A saved Cloud machine row queued for per-machine Disconnect confirmation. */
 export interface CloudDisconnectTarget {
@@ -390,13 +385,6 @@ function DisconnectMachineButton({
   )
 }
 
-/** The translated message drops the refusal's status: a payment or sign-in one is named here, from the original. */
-function notifyMachineError(err: unknown, copy: CloudMachinesCopy, title: string): void {
-  const refused = needsAccount(err) || ACCOUNT_CODES.has(actionErrorCode(err) ?? '')
-
-  notifyError(new Error(actionErrorMessage(err, copy)), title, refused ? { askHermes: false } : {})
-}
-
 function CloudMachineRow({ account, bridge, copy, machine, publish, self, use }: CloudMachineRowProps) {
   const [starting, setStarting] = useState(false)
   const [reconnecting, setReconnecting] = useState(false)
@@ -411,7 +399,7 @@ function CloudMachineRow({ account, bridge, copy, machine, publish, self, use }:
       await bridge.startMachine(account.id, machine.id)
       publish(await bridge.refresh(account.id))
     } catch (err) {
-      notifyMachineError(err, copy, copy.startFailed)
+      notifyError(new Error(actionErrorMessage(err, copy)), copy.startFailed)
     } finally {
       setStarting(false)
     }
@@ -425,7 +413,7 @@ function CloudMachineRow({ account, bridge, copy, machine, publish, self, use }:
       await refreshConnectionsRegistry().catch(() => undefined)
       void refreshFleetRoster({ force: true }).catch(() => undefined)
     } catch (err) {
-      notifyMachineError(err, copy, copy.reconnectFailed)
+      notifyError(new Error(actionErrorMessage(err, copy)), copy.reconnectFailed)
     } finally {
       setReconnecting(false)
     }

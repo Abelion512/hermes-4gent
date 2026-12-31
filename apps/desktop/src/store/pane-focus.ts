@@ -1,9 +1,7 @@
 import { setTerminalTakeover } from '@/app/right-sidebar/store'
-import { holdTerminalFocus } from '@/app/right-sidebar/terminal/focus-hold'
-import { withoutPaneOverlays } from '@/components/pane-shell'
 import { isLayoutNode, type LayoutNode } from '@/components/pane-shell/tree/model'
 import { applyLayoutPreset, LAYOUTS_AREA } from '@/components/pane-shell/tree/presets'
-import { isNarrowViewport, isPaneVisible, revealTreePane } from '@/components/pane-shell/tree/store'
+import { isPaneVisible, revealTreePane } from '@/components/pane-shell/tree/store'
 import { registry } from '@/contrib/registry'
 
 import { setFileBrowserOpen, setSidebarOpen } from './layout'
@@ -57,21 +55,19 @@ export function revealDesktopPane(pane: string, requester: null | string = null)
 
 /** The agent's focus_pane call, from the chat that made it. Only a chat on screen may move focus
  *  (a background turn never does): the main chat's session, or a split tile the user can see, in
- *  which case the pane opens for that tile (Review on its repo, shipping to its composer). In a narrow
- *  window it becomes a tab of the side sheet, which only the user opens. */
+ *  which case the pane opens for that tile (Review on its repo, shipping to its composer). */
 export function revealDesktopPaneForSession(pane: string, runtimeId: null | string, isActive: boolean): void {
-  const tile = !isActive && runtimeId ? storedSessionIdForRuntimeId(runtimeId) : null
+  if (isActive) {
+    revealDesktopPane(pane, 'main')
 
-  if (!isActive && !(tile && isPaneVisible(`${TILE_PANE_PREFIX}${tile}`))) {
     return
   }
 
-  // The terminal stays docked beside the chat there, and must not take the caret from the message.
-  if (pane === 'terminal' && isNarrowViewport()) {
-    holdTerminalFocus()
-  }
+  const tile = runtimeId ? storedSessionIdForRuntimeId(runtimeId) : null
 
-  withoutPaneOverlays(() => revealDesktopPane(pane, tile ? `tile:${tile}` : 'main'))
+  if (tile && isPaneVisible(`${TILE_PANE_PREFIX}${tile}`)) {
+    revealDesktopPane(pane, `tile:${tile}`)
+  }
 }
 
 // Elite is the terminal deck with the tools its card names open. The preset itself rests them, so the

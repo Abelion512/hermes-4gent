@@ -1,4 +1,3 @@
-import { getMessagingPlatforms } from '@/api/messaging'
 import { enableCatalogDesktopPlugin, enablePackageDesktopHalf } from '@/contrib/plugins-store'
 import { discoverRuntimePlugins } from '@/contrib/runtime-loader'
 import type { useI18n } from '@/i18n'
@@ -167,30 +166,7 @@ function installOutcome(m: InstallModalCopy, live: AgentPluginLiveNow, nextChat:
   ]
 }
 
-/** Where a missing key can be entered: a messaging platform's own sheet when the key belongs to one (Tools
- *  & Keys leaves messaging keys out of its list, so its deep link finds no card there), else that page's
- *  credential card. The catalog is read on click: an unreadable one keeps the keys page. */
-async function missingKeyPage(key: string, profile: string): Promise<string> {
-  const keysPage = `/settings?tab=keys&key=${encodeURIComponent(key)}`
-
-  try {
-    const { platforms } = await getMessagingPlatforms(profile)
-    const platform = platforms.find(entry => entry.env_vars.some(variable => variable.key === key))
-
-    return platform
-      ? `/connections?tab=messaging&platform=${encodeURIComponent(platform.id)}&agentProfile=${encodeURIComponent(profile)}`
-      : keysPage
-  } catch {
-    return keysPage
-  }
-}
-
-function notifyAgentFollowUps(
-  result: AgentPluginInstallResult,
-  name: string,
-  profile: string,
-  deps: InstallDeps
-): void {
+function notifyAgentFollowUps(result: AgentPluginInstallResult, name: string, deps: InstallDeps): void {
   const firstVar = result.missingEnv?.[0]
 
   if (firstVar) {
@@ -200,20 +176,7 @@ function notifyAgentFollowUps(
       // Deep-link straight to the credential card instead of leaving the user to hunt through Settings.
       action: {
         label: deps.copy.missingEnvAction,
-        onClick: async () => {
-          if (!deps.onMachine()) {
-            return
-          }
-
-          const route = window.location.hash
-          const destination = await missingKeyPage(firstVar, profile)
-
-          if (!deps.onMachine() || window.location.hash !== route) {
-            return
-          }
-
-          deps.navigate(destination)
-        }
+        onClick: () => deps.navigate(`/settings?tab=keys&key=${encodeURIComponent(firstVar)}`)
       }
     })
   }
@@ -258,7 +221,7 @@ async function installAgentHalf(plan: InstallPlan, deps: InstallDeps, report: Re
   report.successes.push(
     [deps.copy.agentSuccess(name), ...installOutcome(deps.copy, result.live, result.nextChat)].join(' · ')
   )
-  notifyAgentFollowUps(result, name, plan.profile, deps)
+  notifyAgentFollowUps(result, name, deps)
 
   return result
 }

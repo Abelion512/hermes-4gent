@@ -27,8 +27,6 @@ import pytest
 
 import hermes_cli.gateway as gw
 import hermes_cli.profiles
-from agent import deadline
-from tests.module_clock import install_tick_clock
 from hermes_cli.gateway import (
     _locate_launchd_gateway_service,
     _probe_launchd_domain_for_label,
@@ -665,8 +663,9 @@ class TestWaitForLaunchdServicePid:
         )
 
     def test_returns_false_when_pid_never_changes(self, monkeypatch):
-        install_tick_clock(monkeypatch, deadline, (float(i) for i in range(100)))
-        monkeypatch.setattr(deadline.time, "sleep", lambda _s: None)
+        clock = iter(float(i) for i in range(100))
+        monkeypatch.setattr(gw.time, "monotonic", lambda: next(clock))
+        monkeypatch.setattr(gw.time, "sleep", lambda _s: None)
         monkeypatch.setattr(
             gw,
             "_launchd_print_service_pid",

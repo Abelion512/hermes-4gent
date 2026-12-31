@@ -39,7 +39,6 @@ vi.mock('@/components/prompt-overlays', () => ({ PromptOverlays: () => null }))
 vi.mock('@/components/chat/vibe-hearts', () => ({ COMPOSER_HEART_CONFIG: {}, HeartField: () => null }))
 vi.mock('@/lib/model-options', () => ({
   currentModelCapabilities: () => undefined,
-  findCatalogProvider: () => undefined,
   modelOptionsQueryKey: (...parts: unknown[]) => ['model-options', ...parts],
   requestModelOptions: vi.fn(async () => ({ models: [] }))
 }))
@@ -104,24 +103,8 @@ describe('floating chat identity chip', () => {
   beforeEach(() => {
     setPortalPreferred(true)
     $profiles.set([
-      {
-        has_env: false,
-        is_default: true,
-        model: null,
-        name: 'default',
-        path: '/p/default',
-        provider: null,
-        skill_count: 0
-      },
-      {
-        has_env: false,
-        is_default: false,
-        model: null,
-        name: 'research',
-        path: '/p/research',
-        provider: null,
-        skill_count: 0
-      }
+      { has_env: false, is_default: true, model: null, name: 'default', path: '/p/default', provider: null, skill_count: 0 },
+      { has_env: false, is_default: false, model: null, name: 'research', path: '/p/research', provider: null, skill_count: 0 }
     ])
     $activeSessionId.set('runtime-regular')
     $awaitingResponse.set(false)
@@ -134,9 +117,7 @@ describe('floating chat identity chip', () => {
     $gatewayState.set('closed')
     $messages.set([assistantMessage('answer-1', 'Hello')])
     $selectedStoredSessionId.set('regular-chat')
-    $sessions.set([
-      { connection_id: 'local', id: 'regular-chat', message_count: 2, profile: 'research', title: 'Notes' } as never
-    ])
+    $sessions.set([{ connection_id: 'local', id: 'regular-chat', message_count: 2, profile: 'research', title: 'Notes' } as never])
   })
 
   afterEach(() => {

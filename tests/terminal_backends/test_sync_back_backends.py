@@ -1,11 +1,8 @@
 """Tests for backend-specific bulk download implementations and cleanup() wiring."""
 
 import asyncio
-import io
-import shlex
 import subprocess
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -36,35 +33,6 @@ def ssh_mock_env(monkeypatch):
 
 # ── Modal helpers ────────────────────────────────────────────────────
 
-class _ModalStdout:
-    """Pinned-style no-argument read.aio plus a real asynchronous byte iterator."""
-
-    def __init__(self, chunks):
-        self._chunks = list(chunks)
-        self.read = SimpleNamespace(aio=self._read)
-        self.aclose = SimpleNamespace(aio=self._aclose)
-        self._iterator = None
-        self.closed = False
-
-    async def _read(self):
-        return b""
-
-    def __aiter__(self):
-        self._iterator = self._iterate()
-        return self._iterator
-
-    async def _aclose(self):
-        if self._iterator is not None:
-            await self._iterator.aclose()
-
-    async def _iterate(self):
-        try:
-            for chunk in self._chunks:
-                yield chunk
-        finally:
-            self.closed = True
-
-
 def _make_mock_modal_env():
     """Create a minimal ModalEnvironment without calling __init__."""
     env = object.__new__(modal_env.ModalEnvironment)
@@ -75,7 +43,7 @@ def _make_mock_modal_env():
     env._sync_manager = None
     return env
 
-def _wire_modal_download(env, *, tar_bytes=b"fake-tar-data", exit_code=0, chunks=None):
+def _wire_modal_download(env, *, tar_bytes=b"fake-tar-data", exit_code=0):
     """Wire sandbox.exec.aio to return mock tar output for download tests.
 
     Returns the exec_calls list for assertion.
@@ -85,8 +53,9 @@ def _wire_modal_download(env, *, tar_bytes=b"fake-tar-data", exit_code=0, chunks
     async def mock_exec_fn(*args, **kwargs):
         exec_calls.append(args)
         proc = MagicMock()
-        proc.stdout = _ModalStdout((tar_bytes,) if chunks is None else chunks)
-        env._modal_stdout = proc.stdout
+        proc.stdout = MagicMock()
+        proc.stdout.read = MagicMock()
+        proc.stdout.read.aio = AsyncMock(return_value=tar_bytes)
         proc.wait = MagicMock()
         proc.wait.aio = AsyncMock(return_value=exit_code)
         return proc
@@ -116,79 +85,43 @@ def _make_mock_daytona_env():
     env._persistent = True
     env._task_id = "test"
     env._daytona = MagicMock()
-    env._sandbox.process.exec.return_value.result = "12"
-    def default_stream(_remote, *, cancel_event):
-        yield b"tar-content"
-
-    env._sandbox.fs.download_file_stream = default_stream
     return env
 
 # =====================================================================
 # SSH bulk download
 # =====================================================================
 
-_CAP = 1 << 20  # a cap the fixtures never reach
-
-
-def _fake_ssh_popen(remote_stdout: bytes = b"", returncode: int = 0, stderr: bytes = b""):
-    """``subprocess.Popen`` stand-in for the bulk-download ssh: *remote_stdout* is what the remote
-    side wrote (login-shell output first, then the begin line, then the archive)."""
-    calls = []
-
-    def popen(cmd, **kwargs):
-        calls.append(cmd)
-        kwargs["stderr"].write(stderr)
-        return SimpleNamespace(stdout=io.BytesIO(remote_stdout), wait=lambda timeout=None: returncode,
-                               kill=lambda: None)
-
-    return popen, calls
-
-
 class TestSSHBulkDownload:
     """Unit tests for _ssh_bulk_download."""
 
     def test_ssh_bulk_download_runs_tar_over_ssh(self, ssh_mock_env, tmp_path):
-        """The archive is tar cf - over SSH, and only what follows the begin line reaches the file:
-        a login shell that prints while starting (config.fish, .tcshrc) must not corrupt it."""
-        from terminal_backends.remote_common import EXEC_OUT_BEGIN
+        """subprocess.run command should include tar cf - over SSH."""
         dest = tmp_path / "backup.tar"
-        archive = b"\x00tar-bytes\nwith " + EXEC_OUT_BEGIN.encode() + b" inside\n\xff"
-        popen, calls = _fake_ssh_popen(b"fish says hi\n" + EXEC_OUT_BEGIN.encode() + b"\n" + archive)
 
-        with patch.object(subprocess, "Popen", popen):
-            ssh_mock_env._ssh_bulk_download(dest, _CAP)
+        with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as mock_run:
+            # open() will be called to write stdout; mock it to avoid actual file I/O
+            ssh_mock_env._ssh_bulk_download(dest)
 
-        assert dest.read_bytes() == archive
-        assert len(calls) == 1
-        cmd_str = " ".join(calls[0])
+        mock_run.assert_called_once()
+        cmd = mock_run.call_args[0][0]
+        cmd_str = " ".join(cmd)
         assert "tar cf -" in cmd_str
         assert "-C /" in cmd_str
         assert "home/testuser/.hermes" in cmd_str
         assert "ssh" in cmd_str
         assert "testuser@example.com" in cmd_str
 
-    def test_ssh_bulk_download_refuses_a_tree_over_the_cap(self, ssh_mock_env, tmp_path):
-        """The stream stops at the budget, and a tree that fills it raises instead of landing whole."""
-        from terminal_backends.file_sync import SyncBackLimitExceeded
-        dest = tmp_path / "backup.tar"
-        popen, calls = _fake_ssh_popen(b"x" * 4096)
-
-        with patch.object(subprocess, "Popen", popen):
-            with pytest.raises(SyncBackLimitExceeded):
-                ssh_mock_env._ssh_bulk_download(dest, 1024)
-
-        assert "head -c 1025" in " ".join(calls[0])
-
     def test_ssh_bulk_download_tolerates_only_socket_ignored_exit_2(self, ssh_mock_env, tmp_path):
         """Live sockets are excluded up front, and an rc=2 whose stderr is solely
         'socket ignored' lines (a socket not named *.sock) does not fail the transfer."""
         dest = tmp_path / "backup.tar"
-        popen, calls = _fake_ssh_popen(returncode=2, stderr=b"tar: home/testuser/.hermes/gateway.sock: socket ignored\n")
+        stderr = b"tar: home/testuser/.hermes/gateway.sock: socket ignored\n"
+        completed = subprocess.CompletedProcess([], 2, stderr=stderr)
 
-        with patch.object(subprocess, "Popen", popen):
-            ssh_mock_env._ssh_bulk_download(dest, _CAP)  # must not raise
+        with patch.object(subprocess, "run", return_value=completed) as mock_run:
+            ssh_mock_env._ssh_bulk_download(dest)  # must not raise
 
-        assert "--exclude=" in " ".join(calls[0]) and "*.sock" in " ".join(calls[0])  # quoted for the login shell
+        assert "--exclude='*.sock'" in " ".join(mock_run.call_args[0][0])
 
     def test_ssh_bulk_download_still_fails_on_every_other_status(self, ssh_mock_env, tmp_path):
         """rc=1; rc=2 with a real error beside the socket line, with no diagnostic at all, or
@@ -196,17 +129,16 @@ class TestSSHBulkDownload:
         from terminal_backends.environment import EnvironmentConnectionError
         dest = tmp_path / "backup.tar"
         failures = (
-            (1, b"tar: home/testuser/.hermes/state.db: file changed as we read it"),
-            (2, (b"tar: home/testuser/.hermes/gateway.sock: socket ignored\n"
-                 b"tar: home/testuser/.hermes/state.db: Cannot open: Permission denied\n")),
-            (2, b"\n"),
-            (2, b"tar: socket ignored dir/state.db: Cannot open: Permission denied\n"),
+            subprocess.CompletedProcess([], 1, stderr=b"tar: home/testuser/.hermes/state.db: file changed as we read it"),
+            subprocess.CompletedProcess([], 2, stderr=(b"tar: home/testuser/.hermes/gateway.sock: socket ignored\n"
+                                                      b"tar: home/testuser/.hermes/state.db: Cannot open: Permission denied\n")),
+            subprocess.CompletedProcess([], 2, stderr=b"\n"),
+            subprocess.CompletedProcess([], 2, stderr=b"tar: socket ignored dir/state.db: Cannot open: Permission denied\n"),
         )
-        for returncode, stderr in failures:
-            popen, _ = _fake_ssh_popen(returncode=returncode, stderr=stderr)
-            with patch.object(subprocess, "Popen", popen):
+        for completed in failures:
+            with patch.object(subprocess, "run", return_value=completed):
                 with pytest.raises(EnvironmentConnectionError):
-                    ssh_mock_env._ssh_bulk_download(dest, _CAP)
+                    ssh_mock_env._ssh_bulk_download(dest)
 
 class TestSSHCleanup:
     """Verify SSH cleanup() calls sync_back() before closing ControlMaster."""
@@ -258,43 +190,13 @@ class TestSSHCleanup:
 class TestModalBulkDownload:
     """Unit tests for _modal_bulk_download."""
 
-    def test_modal_bulk_download_streams_and_rejects_before_writing_overflow(self, tmp_path):
-        env = _make_mock_modal_env()
-        _wire_modal_download(env, chunks=[b"12", b"345", b"67890"])
-        dest = tmp_path / "backup.tar"
-
-        with pytest.raises(RuntimeError, match="exceeds the 4-byte cap"):
-            env._modal_bulk_download(dest, max_bytes=4)
-
-        assert dest.read_bytes() == b"12"
-        assert env._modal_stdout.closed
-
-    def test_modal_bulk_download_accepts_exact_cap_eof(self, tmp_path):
-        env = _make_mock_modal_env()
-        _wire_modal_download(env, chunks=[b"12", b"34"])
-        dest = tmp_path / "backup.tar"
-
-        env._modal_bulk_download(dest, max_bytes=4)
-
-        assert dest.read_bytes() == b"1234"
-        assert env._modal_stdout.closed
-
-    def test_modal_bulk_download_preserves_nonzero_exit_errors(self, tmp_path):
-        env = _make_mock_modal_env()
-        _wire_modal_download(env, tar_bytes=b"tar-content", exit_code=7)
-
-        with pytest.raises(RuntimeError, match="Modal bulk download failed \\(exit 7\\)"):
-            env._modal_bulk_download(tmp_path / "backup.tar", max_bytes=64)
-
-        assert env._modal_stdout.closed
-
     def test_modal_bulk_download_command(self, tmp_path):
         """exec should be called with tar cf - -C /root/.hermes ."""
         env = _make_mock_modal_env()
         exec_calls = _wire_modal_download(env, tar_bytes=b"tar-content")
         dest = tmp_path / "backup.tar"
 
-        env._modal_bulk_download(dest, max_bytes=64)
+        env._modal_bulk_download(dest)
 
         assert len(exec_calls) == 1
         args = exec_calls[0]
@@ -346,7 +248,7 @@ class TestDaytonaBulkDownload:
         env = _make_mock_daytona_env()
         dest = tmp_path / "backup.tar"
 
-        env._daytona_bulk_download(dest, max_bytes=64)
+        env._daytona_bulk_download(dest)
 
         # exec called twice: tar creation + rm cleanup
         assert env._sandbox.process.exec.call_count == 2
@@ -363,87 +265,12 @@ class TestDaytonaBulkDownload:
         assert "rm -f" in cleanup_cmd
         assert "/tmp/.hermes_sync." in cleanup_cmd
 
-        # The public streaming path receives the same PID-suffixed remote archive.
-        env._sandbox.fs.download_file.assert_not_called()
-        assert dest.read_bytes() == b"tar-content"
-
-    @pytest.mark.platforms("posix")
-    def test_daytona_bulk_download_preserves_archive_after_tar_warning(self, tmp_path):
-        """A nonzero tar status does not discard an archive the old SDK path downloaded."""
-        env = _make_mock_daytona_env()
-        remote_archive = tmp_path / "remote.tar"
-        fake_tar = tmp_path / "bin" / "tar"
-        fake_tar.parent.mkdir()
-        fake_tar.write_text(
-            "#!/bin/sh\nprintf 'archive bytes' > \"$2\"\n"
-            "printf '%s\\n' 'file changed as we read it' >&2\nexit 2\n"
-        )
-        fake_tar.chmod(0o755)
-
-        remote_tar = f"/tmp/.hermes_sync.{daytona_env.os.getpid()}.tar"
-
-        def exec_remote(command):
-            # Execute the real shell sequencing with only the remote paths/tools faked.
-            command = command.replace(shlex.quote(remote_tar), shlex.quote(str(remote_archive)))
-            completed = subprocess.run(
-                ["/bin/bash", "-c", command], capture_output=True, text=True, check=False,
-                env={"PATH": f"{fake_tar.parent}:/usr/bin:/bin"},
-            )
-            return SimpleNamespace(result=completed.stdout)
-
-        def stream(_remote, *, cancel_event):
-            yield remote_archive.read_bytes()
-
-        env._sandbox.process.exec = exec_remote
-        env._sandbox.fs.download_file_stream = stream
-
-        env._daytona_bulk_download(tmp_path / "backup.tar", max_bytes=64)
-
-        assert (tmp_path / "backup.tar").read_bytes() == b"archive bytes"
-
-    def test_daytona_stream_stops_before_overflow_despite_smaller_stat(self, tmp_path):
-        env = _make_mock_daytona_env()
-        env._sandbox.process.exec.return_value.result = "2"
-        cancellation = None
-        closed = []
-
-        def stream(_remote, *, cancel_event):
-            nonlocal cancellation
-            cancellation = cancel_event
-            try:
-                yield b"ab"
-                yield b"cde"
-                yield b"unreachable"
-            finally:
-                closed.append(True)
-
-        env._sandbox.fs.download_file_stream = stream
-
-        with pytest.raises(RuntimeError, match="exceeds the 4-byte cap"):
-            env._daytona_bulk_download(tmp_path / "backup.tar", max_bytes=4)
-
-        assert (tmp_path / "backup.tar").read_bytes() == b"ab"
-        assert cancellation.is_set()
-        assert closed == [True]
-
-    def test_daytona_stream_accepts_an_exact_cap_eof(self, tmp_path):
-        env = _make_mock_daytona_env()
-        env._sandbox.process.exec.return_value.result = "4"
-        closed = []
-
-        def stream(_remote, *, cancel_event):
-            try:
-                yield b"12"
-                yield b"34"
-            finally:
-                closed.append(True)
-            assert not cancel_event.is_set()
-
-        env._sandbox.fs.download_file_stream = stream
-        env._daytona_bulk_download(tmp_path / "backup.tar", max_bytes=4)
-
-        assert (tmp_path / "backup.tar").read_bytes() == b"1234"
-        assert closed == [True]
+        # download_file called once with the same PID-suffixed path
+        env._sandbox.fs.download_file.assert_called_once()
+        download_args = env._sandbox.fs.download_file.call_args[0]
+        assert download_args[0].startswith("/tmp/.hermes_sync.")
+        assert download_args[0].endswith(".tar")
+        assert download_args[1] == str(dest)
 
     def test_daytona_bulk_download_uses_remote_home(self, tmp_path):
         """The tar command should use the env's _remote_home."""
@@ -451,7 +278,7 @@ class TestDaytonaBulkDownload:
         env._remote_home = "/home/daytona"
         dest = tmp_path / "backup.tar"
 
-        env._daytona_bulk_download(dest, max_bytes=64)
+        env._daytona_bulk_download(dest)
 
         tar_cmd = env._sandbox.process.exec.call_args_list[0][0][0]
         assert "home/daytona/.hermes" in tar_cmd

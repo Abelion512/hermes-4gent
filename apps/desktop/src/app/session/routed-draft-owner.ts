@@ -26,12 +26,9 @@ import { $profileSwitchPending } from '@/store/profile-switch-state'
 import { exitProjectScope } from '@/store/project-scope'
 import { $activeSessionId, $freshDraftKey, $selectedStoredSessionId } from '@/store/session'
 
-/** `targetProfile`: the backend profile, when the connection names it differently (`SessionOwnerRoute`). */
-type DraftOwner = ParsedSessionRouteOwner & { targetProfile?: string }
-
 function matchesOwner(
   route: null | { connectionId: string; profile: string; targetProfile?: string },
-  owner: DraftOwner
+  owner: ParsedSessionRouteOwner
 ): boolean {
   if (!route) {
     return false
@@ -39,12 +36,11 @@ function matchesOwner(
 
   return (
     route.connectionId === owner.connectionId &&
-    normalizeProfileKey(route.targetProfile ?? route.profile) ===
-      normalizeProfileKey(owner.targetProfile ?? owner.profile)
+    normalizeProfileKey(route.targetProfile ?? route.profile) === normalizeProfileKey(owner.profile)
   )
 }
 
-export function isRoutedDraftOwnerActive(owner: DraftOwner): boolean {
+export function isRoutedDraftOwnerActive(owner: ParsedSessionRouteOwner): boolean {
   const pinned = $newChatRoute.get()
 
   return (
@@ -72,12 +68,15 @@ export interface AdoptRoutedNewChatOwnerOptions {
   preserveFailureRetry?: boolean
 }
 
-export function adoptRoutedNewChatOwner(owner: DraftOwner, options?: AdoptRoutedNewChatOwnerOptions): void {
+export function adoptRoutedNewChatOwner(
+  owner: ParsedSessionRouteOwner,
+  options?: AdoptRoutedNewChatOwnerOptions
+): void {
   const preserveFailureRetry = options?.preserveFailureRetry ?? false
   const commitPick = preserveFailureRetry ? null : beginProfilePick()
   const captured = preserveFailureRetry
     ? { connectionId: owner.connectionId.trim(), profile: normalizeProfileKey(owner.profile) }
-    : pinNewChatRoute({ connectionId: owner.connectionId, profile: owner.profile, targetProfile: owner.targetProfile })
+    : pinNewChatRoute({ connectionId: owner.connectionId, profile: owner.profile })
 
   if (!captured.connectionId) {
     return

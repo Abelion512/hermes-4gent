@@ -56,35 +56,14 @@ def content_digest(data: bytes) -> str:
     return hashlib.blake2b(data, digest_size=16).hexdigest()
 
 
-class NotRegularFileError(OSError):
-    """The path names a FIFO, socket or device, not a regular file."""
-
-
-def read_regular_bytes(path: str | Path) -> bytes:
-    """The bytes of ``path``, refusing (:class:`NotRegularFileError`) anything that is not a regular
-    file. Opened with ``O_NONBLOCK`` and judged by ``fstat`` on that descriptor, so a named pipe
-    returns at once instead of waiting for a writer, and a link to ``/dev/zero`` is refused before
-    a read that would never end. For files Hermes discovers by name in user-controlled trees
-    (``SKILL.md``, ``plugin.yaml``), where one such entry hung every listing and prompt build."""
-    with open(path, "rb", opener=lambda p, flags: os.open(p, flags | getattr(os, "O_NONBLOCK", 0))) as f:
-        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-            raise NotRegularFileError(errno.EINVAL, "not a regular file", str(path))
-        return f.read()
-
-
-def read_regular_text(path: str | Path, *, encoding: str = "utf-8-sig", errors: str = "strict") -> str:
-    """:func:`read_regular_bytes` as ``Path.read_text`` returns it: decoded (``utf-8-sig`` drops a
-    Notepad BOM) with CRLF and CR read as ``\\n``."""
-    return read_regular_bytes(path).decode(encoding, errors).replace("\r\n", "\n").replace("\r", "\n")
-
-
 def _file_digest(path: str | Path) -> str:
     """:func:`content_digest` of the file's bytes. A file that stats but cannot be read here
-    (permission, removed since the stat, a directory, a FIFO or device) gets ``<ErrorName>``,
-    which no hex digest matches: the key differs from any cached one, so the caller's own read runs
-    and meets the error in its normal recovery, as it did when the key was stat-only."""
+    (permission, removed since the stat, a directory) gets ``<ErrorName>``, which no hex digest
+    matches: the key differs from any cached one, so the caller's own read runs and meets the error
+    in its normal recovery, as it did when the key was stat-only and never opened the file."""
     try:
-        return content_digest(read_regular_bytes(path))
+        with open(path, "rb") as f:
+            return content_digest(f.read())
     except OSError as exc:
         return f"<{type(exc).__name__}>"
 
@@ -512,15 +491,12 @@ def atomic_write_text(path: str | Path, content: str, *, encoding: str = "utf-8"
 
 
 def atomic_write_bytes(path: str | Path, content: bytes, *, tmp_prefix: str = ".tmp_",
-                       mode: int | None = None, fsync_dir: bool = False, preserve_owner: bool = False,
-                       before_replace=None) -> None:
+                       mode: int | None = None, fsync_dir: bool = False, preserve_owner: bool = False) -> None:
     """Bytes variant of :func:`atomic_write_text` (encrypted blobs, key material). An existing
-    target's mode is kept unless *mode* is given; *preserve_owner* also carries its owner across.
-    *before_replace* is :func:`atomic_write_text`'s."""
+    target's mode is kept unless *mode* is given; *preserve_owner* also carries its owner across."""
     path = Path(path)
     _atomic_write(path, lambda f: f.write(content), prefix=tmp_prefix, binary=True, preserve_owner=preserve_owner,
-                  mode=mode if mode is not None else preserve_file_mode(path), fsync_dir=fsync_dir,
-                  before_replace=before_replace)
+                  mode=mode if mode is not None else preserve_file_mode(path), fsync_dir=fsync_dir)
 
 
 def _dump_json(data: Any, f, *, indent: int | None, ensure_ascii: bool, dump_kwargs: dict) -> None:
@@ -612,43 +588,24 @@ def _roundtrip_load(path: Path):
     return yaml_rt, data if isinstance(data, CommentedMap) else CommentedMap(data or {})
 
 
-def _is_block_collection(container, key) -> bool:
-    """Whether *container[key]* has entries of its own to file a comment on. An inline ``[a]``/``{a: 1}``
-    does not (the line would land inside the brackets), nor does an alias: its entries are the anchor's."""
-    value = container[key]
-    if not (isinstance(value, (dict, list)) and value and hasattr(value, "ca")) or value.fa.flow_style():
-        return False
-    at = (container.lc.data or {}).get(key)
-    return not (value.anchor.value and at and value.lc.line < at[0])
-
-
 def _entry_tail(container, key):
     """``(node, key, slot)`` of the comment that ends *container[key]*: its deepest last entry.
     ruamel stores the lines that follow an entry (blank lines, the next section's banner, the
     next key's description) in that same token, after the entry's own end-of-line comment."""
-    while _is_block_collection(container, key):
-        container = container[key]
-        key = next(reversed(container)) if isinstance(container, dict) else len(container) - 1
-        if container.ca.end:  # the lines after it are filed on the list itself
-            break
+    value = container[key]
+    while isinstance(value, (dict, list)) and value and hasattr(value, "ca"):
+        container, key = value, (next(reversed(value)) if isinstance(value, dict) else len(value) - 1)
+        value = container[key]
     return container, key, 2 if isinstance(container, dict) else 0
-
-
-def _comment_lines(tokens) -> str:
-    """The text of whole-line comment *tokens*, as written."""
-    return "".join(" " * token.column + token.value for token in tokens or ())
 
 
 def _take_following(container, key) -> str:
     """Detach and return the lines after *container[key]*; its own end-of-line comment stays."""
     node, k, slot = _entry_tail(container, key)
-    end = ""
-    if node is not container:  # a block list whose last item is inline keeps the lines after it on itself
-        end, node.ca.end = _comment_lines(node.ca.end), []
     slots = node.ca.items.get(k)
     token = slots[slot] if slots else None
     if token is None:
-        return end
+        return ""
     own, _, rest = token.value.partition("\n")
     if rest:
         if own.strip():
@@ -658,7 +615,7 @@ def _take_following(container, key) -> str:
             leaf = node[k]
             if hasattr(leaf, "ca") and leaf.ca.comment and leaf.ca.comment[0] is token:
                 leaf.ca.comment[0] = None
-    return rest + end
+    return rest
 
 
 def _give_following(container, key, rest: str) -> None:
@@ -669,9 +626,6 @@ def _give_following(container, key, rest: str) -> None:
     from ruamel.yaml.tokens import CommentToken
 
     node, k, slot = _entry_tail(container, key)
-    if node is not container and node.ca.end:
-        node.ca.end.append(CommentToken(rest, CommentMark(0), None))
-        return
     slots = node.ca.items.setdefault(k, [None, None, None, None])
     token = slots[slot]
     if token is None:
@@ -681,16 +635,14 @@ def _give_following(container, key, rest: str) -> None:
 
 
 def _rt_remove(container, key) -> str:
-    """Remove ``container[key]``; the lines around it move to the previous sibling, or to the next
-    sibling's pre-key comment slot when removing the first key. ruamel files the lines *above* a key
-    on the key itself when an inline, empty or null value precedes it."""
+    """Remove ``container[key]``; the lines that followed it move to the previous sibling,
+    or to the next sibling's pre-key comment slot when removing the first key."""
     rest = _take_following(container, key)
     keys = list(container) if isinstance(container, dict) else list(range(len(container)))
     idx = keys.index(key)
     del container[key]
     if isinstance(container, dict):
-        slots = container.ca.items.pop(key, None)
-        rest = _comment_lines(slots and slots[1]) + rest
+        container.ca.items.pop(key, None)
     if not rest:
         return ""
     if idx > 0:

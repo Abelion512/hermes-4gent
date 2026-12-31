@@ -20,7 +20,6 @@ import {
   Gateway,
   Info,
   Keyboard,
-  MessageCircle,
   Palette,
   Settings2,
   Users,
@@ -174,13 +173,6 @@ export function SettingsHome() {
           description: copy.rows.usage,
           icon: BarChart3,
           onSelect: () => openTab('usage')
-        },
-        {
-          id: 'chat',
-          label: t.settings.sections.chat,
-          description: copy.rows.chat,
-          icon: MessageCircle,
-          onSelect: () => openTab('config:chat')
         },
         {
           id: 'sessions',

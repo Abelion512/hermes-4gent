@@ -9,10 +9,7 @@ import { Codecs } from './persisted'
 const classic = (mode: InterfaceMode): LayoutScope => ({ mode, shell: 'classic' })
 const portal = (mode: InterfaceMode): LayoutScope => ({ mode, shell: 'portal' })
 
-beforeEach(() => {
-  window.localStorage.clear()
-  window.sessionStorage.clear()
-})
+beforeEach(() => window.localStorage.clear())
 afterEach(() => vi.unstubAllGlobals())
 
 const stored = () =>

@@ -1,7 +1,5 @@
 import type { Terminal } from '@xterm/xterm'
 
-import { mainScreenHistory } from './revive-snapshot'
-
 export interface ReviveHistory {
   isReplaying: () => boolean
   /** Settles once the restored history (if any) has been written. */
@@ -36,7 +34,7 @@ export function createReviveHistory(term: Terminal, reviveBuffer: string, isPers
 
     if (reviveBuffer && !isPersistent()) {
       replaying = true
-      term.write(mainScreenHistory(reviveBuffer))
+      term.write(reviveBuffer)
       term.write('\r\n', () => {
         replaying = false
         markHistoryReady()

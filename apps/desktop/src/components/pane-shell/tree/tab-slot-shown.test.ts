@@ -12,7 +12,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 describe('activateTreeTabSlot indexes shown panes only', () => {
   beforeEach(() => {
     window.localStorage.clear()
-    window.sessionStorage.clear()
     vi.resetModules()
   })
 

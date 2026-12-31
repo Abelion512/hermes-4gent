@@ -35,10 +35,8 @@ from hermes_cli.kanban_constants import (
     VALID_INITIAL_STATUSES,
     VALID_SORT_ORDERS,
     VALID_STATUSES,
-    task_path_segment,
 )
 from hermes_cli.kanban_db_project_link import board_project_link, lookup_project, project_from_source_task
-from hermes_cli.kanban_triage.hold import HELD_REASON, is_loop_parked, restore_loop_triage
 from tools.toolsets import get_toolset_names
 from utils import unlink_files_older_than
 
@@ -582,7 +580,7 @@ def attachments_root(board: Optional[str] = None) -> Path:
 
 def task_attachments_dir(task_id: str, board: Optional[str] = None) -> Path:
     """Return the per-task attachment directory ``<root>/<task_id>/``."""
-    return attachments_root(board=board) / task_path_segment(task_id)
+    return attachments_root(board=board) / task_id
 
 
 def worker_logs_dir(board: Optional[str] = None) -> Path:
@@ -1182,6 +1180,17 @@ def create_task(
     parents = tuple(p for p in parents if p)
     skills_list = _normalize_task_skills(skills)
 
+    # Idempotency check BEFORE the write txn (no lock held); a concurrent-create
+    # race may insert twice, the next lookup stabilises on the newest.
+    if idempotency_key:
+        row = conn.execute(
+            "SELECT id FROM tasks WHERE idempotency_key = ? "
+            "AND status != 'archived' "
+            "ORDER BY created_at DESC LIMIT 1", (idempotency_key,),
+        ).fetchone()
+        if row:
+            return row["id"]
+
     now = int(time.time())
 
     # Only persistent kinds inherit the board ``default_workdir``: a scratch
@@ -1198,17 +1207,6 @@ def create_task(
             # allow_nested: graph builders compose create_task under one outer
             # commit so the dispatcher never sees a half-built graph.
             with write_txn(conn, allow_nested=True):
-                # BEGIN IMMEDIATE serializes the lookup with competing inserts.
-                # RETURN merely commits (or releases the nested savepoint); no
-                # creation event or inherited state is written for a replay.
-                if idempotency_key:
-                    row = conn.execute(
-                        "SELECT id FROM tasks WHERE idempotency_key = ? "
-                        "AND status != 'archived' "
-                        "ORDER BY created_at DESC LIMIT 1", (idempotency_key,),
-                    ).fetchone()
-                    if row:
-                        return row["id"]
                 task_status, tenant = initial_task_state(conn, parents, initial_status, triage, tenant)
                 # Project worktree: fresh dir under the repo + deterministic
                 # branch, instead of the random ``wt/<id>`` worker fallback.
@@ -1604,8 +1602,9 @@ def task_graph_contexts(conn: sqlite3.Connection, task_ids: Iterable[str]) -> di
             f"WHERE l.{own} IN ({placeholders}) ORDER BY l.{own}, t.id", tuple(ordered_ids),
         ).fetchall():
             contexts[row["owner_id"]][bucket].append(
-                {"id": row["id"], "title": row["title"], "status": row["status"]})
-    return add_workspace_waits(conn, contexts)
+                {"id": row["id"], "title": row["title"], "status": row["status"]}
+            )
+    return contexts
 
 
 def task_graph_context(conn: sqlite3.Connection, task_id: str) -> dict:
@@ -1755,11 +1754,8 @@ def get_attachment(conn: sqlite3.Connection, attachment_id: int) -> Optional[Att
     return None if r is None else Attachment.from_row(r)
 
 
-def delete_attachment(conn: sqlite3.Connection, attachment_id: int,
-                      board: Optional[str] = None) -> Optional[Attachment]:
-    """Delete the row (source of truth) and best-effort its blob; None when no row matched. The blob
-    is unlinked only under *board*'s attachments root (``conn``'s board; None = the current one), as
-    download_attachment checks: a tampered/imported row must not make this delete any host file."""
+def delete_attachment(conn: sqlite3.Connection, attachment_id: int) -> Optional[Attachment]:
+    """Delete the row (source of truth) and best-effort its blob; None when no row matched."""
     with write_txn(conn):
         att = get_attachment(conn, attachment_id)
         if att is None:
@@ -1773,7 +1769,7 @@ def delete_attachment(conn: sqlite3.Connection, attachment_id: int,
     if not has_remaining_blob_reference:
         with contextlib.suppress(OSError):
             p = Path(att.stored_path)
-            if p.is_file() and p.resolve().is_relative_to(attachments_root(board=board).resolve()):
+            if p.is_file():
                 p.unlink()
     return att
 
@@ -2009,8 +2005,6 @@ def recompute_ready(conn: sqlite3.Connection, failure_limit: int | None = None) 
         for row in todo_rows:
             task_id = row["id"]
             cur_status = row["status"]
-            if restore_loop_triage(conn, task_id, cur_status):
-                continue
             if cur_status == "blocked" and _has_sticky_block(conn, task_id):
                 # Explicit human-intervention block; only ``unblock_task`` may exit it.
                 continue
@@ -2080,10 +2074,8 @@ def _claim_and_open_run(
     conn: sqlite3.Connection, task_id: str, source_status: str, lock: str, expires: int, now: int,
     *, event_extra: Optional[dict] = None, expect_assignee: Optional[str] = None,
 ) -> Optional[int]:
-    """CAS ``source_status -> running`` (and still ``expect_assignee``'s, when given), open a run row, emit
-    ``claimed``; None when the CAS lost or a running card works in this directory. Caller holds the txn."""
-    if refuse_busy_workspace_claim(conn, task_id):
-        return None
+    """CAS ``source_status -> running`` (and still ``expect_assignee``'s, when given), open a
+    run row, emit ``claimed``; None when the CAS lost. Caller holds the txn."""
     cur = conn.execute(
         f"""
         UPDATE tasks
@@ -2133,8 +2125,6 @@ def claim_task(
     lock = claimer or _claimer_id()
     expires = now + _resolve_claim_ttl_seconds(ttl_seconds)
     with write_txn(conn):
-        if restore_loop_triage(conn, task_id, "ready"):
-            return None
         # Single enforcement point: never ready -> running with an undone
         # parent, whichever writer set 'ready'. Demote to 'todo';
         # recompute_ready re-promotes when the parents finish.
@@ -2168,8 +2158,6 @@ def claim_review_task(
     lock = claimer or _claimer_id()
     expires = now + _resolve_claim_ttl_seconds(ttl_seconds)
     with write_txn(conn):
-        if restore_loop_triage(conn, task_id, "review"):
-            return None
         if not _parents_satisfied(conn, task_id):
             demoted = conn.execute(
                 "UPDATE tasks SET status = 'todo' "
@@ -2597,7 +2585,7 @@ def complete_task(
     conn: sqlite3.Connection, task_id: str, *, result: Optional[str] = None,
     summary: Optional[str] = None, metadata: Optional[dict] = None,
     created_cards: Optional[Iterable[str]] = None, expected_run_id: Optional[int] = None,
-    fire_lifecycle_hook: bool = True, force: bool = False, caller_cwd: Optional[str] = None, deliver_files: bool = True,
+    fire_lifecycle_hook: bool = True, force: bool = False,
 ) -> bool:
     """``running|ready|blocked|review -> done``; records ``result``.
 
@@ -2624,7 +2612,7 @@ def complete_task(
     verified_cards = _gate_created_cards(conn, task_id, created_cards, summary or result)
     _gate_empty_completion(conn, task_id, result=result, summary=summary)
     metadata = _merge_completion_prose_artifacts(
-        conn, task_id, metadata, summary=summary, result=result, caller_cwd=caller_cwd,
+        conn, task_id, metadata, summary=summary, result=result,
     )
     handoff_summary = summary if summary is not None else result
     acceptance = prepare_acceptance(conn, task_id, expected_run_id, metadata)
@@ -2686,7 +2674,7 @@ def complete_task(
             event_summary = _REVIEW_APPROVED_NOTE
         _append_event(
             conn, task_id, "completed",
-            _completed_event_payload(result, event_summary, verified_cards, metadata, deliver_files),
+            _completed_event_payload(result, event_summary, verified_cards, metadata),
             run_id=run_id,
         )
     _flag_phantom_prose_refs(conn, task_id, run_id, summary, result, verified_cards)
@@ -2792,7 +2780,7 @@ def _cleaned_artifact_paths(metadata: Any) -> list[str]:
 
 
 def _completed_event_payload(
-    result: Optional[str], event_summary: Optional[str], verified_cards: list[str], metadata: Any, deliver_files: bool,
+    result: Optional[str], event_summary: Optional[str], verified_cards: list[str], metadata: Any,
 ) -> dict:
     """``completed`` event payload: first summary line (400 chars) so gateway
     notifiers / dashboard WS render without a second round-trip; verified
@@ -2809,7 +2797,10 @@ def _completed_event_payload(
     }
     if verified_cards:
         payload["verified_cards"] = verified_cards
-    payload.update(_artifact_event_fields(metadata, deliver_files))
+    if isinstance(metadata, dict):
+        cleaned = _cleaned_artifact_paths(metadata)
+        if cleaned:
+            payload["artifacts"] = cleaned
     return payload
 
 
@@ -2834,12 +2825,11 @@ def _flag_phantom_prose_refs(
 
 def _merge_completion_prose_artifacts(
     conn: sqlite3.Connection, task_id: str, metadata: Optional[dict], *, summary: Optional[str],
-    result: Optional[str], caller_cwd: Optional[str] = None,
+    result: Optional[str],
 ) -> Optional[dict]:
     """Legacy workers named deliverables only by absolute path in prose; add
     those that exist under the scratch workspace to ``metadata["artifacts"]``
     before cleanup can erase them."""
-    metadata = _anchor_relative_artifacts(conn, task_id, metadata, caller_cwd)
     workspace = _scratch_workspace(conn, task_id)
     if workspace is None:
         return metadata
@@ -2891,8 +2881,8 @@ def _persist_scratch_completion_artifacts(
 
     attachment_dir = task_attachments_dir(task_id, board=board)
     persisted: list[str] = []
-    staged: list[str] = []  # the copies made here, never a path the caller declared
     used_destinations: set[Path] = set()
+    changed = False
 
     def _discard_copies() -> None:
         _discard_staged_copies(used_destinations, attachment_dir)
@@ -2940,12 +2930,14 @@ def _persist_scratch_completion_artifacts(
                 f"could not preserve declared scratch artifact {artifact}: {exc}"
             ) from exc
         used_destinations.add(dest)
-        staged.append(str(dest.resolve()))
-        persisted.append(staged[-1])
+        persisted.append(str(dest.resolve()))
+        changed = True
 
-    if staged:
+    if changed:
         metadata["artifacts"] = persisted
-        metadata["_staged_artifacts"] = staged
+        metadata["_staged_artifacts"] = [
+            path for path in persisted if path.startswith(str(attachment_dir.resolve()))
+        ]
 
 
 def _discard_staged_copies(copies: Iterable[Path], attachment_dir: Path) -> None:
@@ -3001,7 +2993,7 @@ def edit_task(
     conn: sqlite3.Connection, task_id: str, *, title: Optional[str] = None,
     body: Optional[str] = None, priority: Optional[int] = None,
     result: Optional[str] = None, summary: Optional[str] = None,
-    metadata: Optional[dict] = None, board: Optional[str] = None, deliver_files: bool = True,
+    metadata: Optional[dict] = None, board: Optional[str] = None,
 ) -> bool:
     """Edit task fields, optionally backfilling a completed task's result."""
     changed_fields = [
@@ -3065,7 +3057,7 @@ def edit_task(
                 conn, task_id, "edited",
                 {
                     "fields": ["result", "summary"] + (["metadata"] if metadata is not None else []),
-                    "result_len": len(result) if result else 0, **_artifact_event_fields(None, deliver_files),
+                    "result_len": len(result) if result else 0,
                     "summary": _first_line(handoff_summary, 400) or None,
                 },
                 run_id=run_id,
@@ -3212,7 +3204,6 @@ def request_review(
     conn: sqlite3.Connection, task_id: str, *, summary: Optional[str] = None,
     metadata: Optional[dict] = None, reviewer: Optional[str] = None,
     expected_run_id: Optional[int] = None, force: bool = False, with_reason: bool = False,
-    caller_cwd: Optional[str] = None, deliver_files: bool = True,
 ):
     """``running``/``ready`` -> ``review``; never touches block recurrence accounting.
 
@@ -3240,8 +3231,7 @@ def request_review(
     # Declared (metadata["artifacts"]) and prose-referenced files
     # must be durable BEFORE anything can clean the scratch workspace up: for a
     # review-bound card the reviewer's completion is the cleanup trigger.
-    metadata = _merge_completion_prose_artifacts(
-        conn, task_id, metadata, summary=summary, result=None, caller_cwd=caller_cwd)
+    metadata = _merge_completion_prose_artifacts(conn, task_id, metadata, summary=summary, result=None)
     now = int(time.time())
     # Staged copies live outside the txn: a rollback after staging must not
     # leave orphans that make the retry stage ``name_1.ext`` beside them.
@@ -3328,7 +3318,9 @@ def request_review(
                 "implementer": implementer,
                 "reviewer": reviewer,
             }
-            payload.update(_artifact_event_fields(metadata, deliver_files))
+            staged = _cleaned_artifact_paths(metadata)
+            if staged:
+                payload["artifacts"] = staged
             _append_event(conn, task_id, "review_requested", payload, run_id=run_id)
     except Exception:
         if staged_copies:
@@ -3506,27 +3498,18 @@ def _landing_status_after_parents(conn: sqlite3.Connection, task_id: str) -> str
     return "ready" if _parents_satisfied(conn, task_id) else "todo"
 
 
-def bulk_move_refusal(conn: sqlite3.Connection, task_id: str, status: str) -> Optional[str]:
-    """Why a move of many cards may not put this one in ``status``: a held card needs a decision of its own."""
-    if status not in ("triage", "todo", "ready") or _task_status(conn, task_id) in ("running", "done", "archived"):
-        return None
-    return HELD_REASON if is_loop_parked(conn, task_id) else None
-
-
-def unblock_task(conn: sqlite3.Connection, task_id: str, *, allow_loop_parked: bool = False) -> bool:
+def unblock_task(conn: sqlite3.Connection, task_id: str) -> bool:
     """``blocked``/``scheduled`` -> its resumable phase (parent re-gated; ``review``
-    when that is where it left off), closing any leaked run first. A card the loop
-    breaker parked (in ``triage``, or moved on by an older version) needs
-    ``allow_loop_parked``: pass it for a person."""
+    when that is where it left off), closing any leaked run first."""
     now = int(time.time())
     with write_txn(conn):
-        status = _task_status(conn, task_id)
-        held = status in ("triage", "blocked", "scheduled") and is_loop_parked(conn, task_id)
-        if (held and not allow_loop_parked) or (status not in ("blocked", "scheduled") and not held):
-            return False
-        resume_status = "ready" if status == "scheduled" else _resume_status_from_events(conn, task_id)
+        resume_status = (
+            _resume_status_from_events(conn, task_id)
+            if _task_status(conn, task_id) == "blocked"
+            else "ready"
+        )
         _reclaim_dangling_run(
-            conn, task_id, statuses=(status,), now=now,
+            conn, task_id, statuses=("blocked", "scheduled"), now=now,
             note="invariant recovery on unblock",
         )
         # Re-gate on parent completion before restoring the source phase.
@@ -3544,7 +3527,7 @@ def unblock_task(conn: sqlite3.Connection, task_id: str, *, allow_loop_parked: b
         cur = conn.execute(
             "UPDATE tasks SET status = ?, current_run_id = NULL, scheduled_until = NULL, "
             "consecutive_failures = 0, last_failure_error = NULL "
-            "WHERE id = ? AND status = ?", (new_status, task_id, status),
+            "WHERE id = ? AND status IN ('blocked', 'scheduled')", (new_status, task_id),
         )
         if cur.rowcount != 1:
             return False
@@ -3672,7 +3655,7 @@ def invalidate_descendants_for_parent_reopen(
                 conn, row["id"], "status",
                 {
                     "status": "todo", "reason": "ancestor_reopened", "parent": task_id,
-                    "previous_status": previous_status, "resume_status": resume_status, "automatic": True,
+                    "previous_status": previous_status, "resume_status": resume_status,
                 },
                 run_id=run_id,
             )
@@ -3688,6 +3671,63 @@ def invalidate_descendants_for_parent_reopen(
         for pid, claim_lock, started_at in terminations:
             _terminate_reclaimed_worker(pid, claim_lock, started_at=started_at)
     return {"invalidated": invalidated, "terminations": terminations}
+
+
+def specify_triage_task(
+    conn: sqlite3.Connection, task_id: str, *, title: Optional[str] = None,
+    body: Optional[str] = None, assignee: Optional[str] = None, author: Optional[str] = None,
+) -> bool:
+    """Update title/body/assignee (when given) and move ``triage -> todo`` in one
+    txn; False when not in triage. Lands in ``todo`` (not ``ready``) so parent
+    gating still applies; the audit comment is written only when a field changed.
+    """
+    if title is not None and not title.strip():
+        raise ValueError("title cannot be blank")
+    assignee = _canonical_assignee(assignee)
+    with write_txn(conn):
+        existing = conn.execute(
+            "SELECT title, body, assignee FROM tasks WHERE id = ? AND status = 'triage'",
+            (task_id,),
+        ).fetchone()
+        if existing is None:
+            return False
+        sets: list[str] = ["status = 'todo'"]
+        params: list[Any] = []
+        changed_fields: list[str] = []
+        if title is not None and title.strip() != (existing["title"] or ""):
+            sets.append("title = ?")
+            params.append(title.strip())
+            changed_fields.append("title")
+        if body is not None and (body or "") != (existing["body"] or ""):
+            sets.append("body = ?")
+            params.append(body)
+            changed_fields.append("body")
+        if assignee is not None and assignee != (existing["assignee"] or None):
+            sets.append("assignee = ?")
+            params.append(assignee)
+            changed_fields.append("assignee")
+        params.append(task_id)
+        cur = conn.execute(
+            f"UPDATE tasks SET {', '.join(sets)} "
+            f"WHERE id = ? AND status = 'triage'", tuple(params),
+        )
+        if cur.rowcount != 1:
+            return False
+        if changed_fields and author and author.strip():
+            # Not add_comment (own txn + 'commented' event); 'specified' below records it.
+            _insert_comment(
+                conn, task_id, author.strip(),
+                "Specified — updated " + ", ".join(changed_fields) + " and promoted to todo.",
+                int(time.time()),
+            )
+        _append_event(
+            conn, task_id, "specified",
+            {"changed_fields": changed_fields} if changed_fields else None,
+        )
+    # Own IMMEDIATE txn (outside the one above): a parent-free specified task
+    # flips to 'ready' now instead of idling until the next tick.
+    recompute_ready(conn)
+    return True
 
 
 def archive_task(conn: sqlite3.Connection, task_id: str, *, signal_fn=None) -> bool:
@@ -3905,9 +3945,33 @@ def gc_worker_logs(*, older_than_seconds: int = 30 * 24 * 3600, board: Optional[
 # --- Worker log accessor ---
 
 def worker_log_path(task_id: str, *, board: Optional[str] = None) -> Path:
-    """Worker log path (may not exist), always inside the logs dir: ``task_id`` must be a single path
-    component. The dispatcher passes ``board`` explicitly to avoid resolution ambiguity."""
-    return worker_logs_dir(board=board) / f"{task_path_segment(task_id)}.log"
+    """Worker log path (may not exist). The dispatcher always passes ``board``
+    explicitly to avoid resolution ambiguity."""
+    return worker_logs_dir(board=board) / f"{task_id}.log"
+
+
+def read_worker_log(
+    task_id: str, *, tail_bytes: Optional[int] = None, board: Optional[str] = None,
+) -> Optional[str]:
+    """Worker log text (last ``tail_bytes`` when set); None when the file is missing."""
+    path = worker_log_path(task_id, board=board)
+    if not path.exists():
+        return None
+    try:
+        if tail_bytes is None:
+            return path.read_text(encoding="utf-8-sig", errors="replace")
+        size = path.stat().st_size
+        with open(path, "rb") as f:
+            if size > tail_bytes:
+                f.seek(size - tail_bytes)
+                # Skip the partial first line unless the window has no newline
+                # at all (readline() would eat everything).
+                probe = f.tell()
+                if not f.readline().endswith(b"\n") and f.tell() >= size:
+                    f.seek(probe)
+            return f.read().decode("utf-8", errors="replace")
+    except OSError:
+        return None
 
 
 # --- Assignee enumeration (known profiles + per-profile board stats) ---
@@ -4051,13 +4115,12 @@ from hermes_cli.kanban_db_connect import (
     write_txn,
 )
 from hermes_cli.kanban_db_workspace import (
-    _anchor_relative_artifacts, _artifact_event_fields, _cleanup_workspace, _is_managed_scratch_path,
+    _cleanup_workspace,
+    _is_managed_scratch_path,
     _managed_scratch_path_info,
     _scratch_workspace,
-    add_workspace_waits, refuse_busy_workspace_claim,
 )
 from hermes_cli.kanban_db_schedule import schedule_task, wake_due_scheduled
-from hermes_cli.kanban_worker_log import read_worker_log
 from hermes_cli.kanban_db_dispatch import (
     DEFAULT_FAILURE_LIMIT,
     DEFAULT_RATE_LIMIT_COOLDOWN_SECONDS,

@@ -1,7 +1,6 @@
 import { randomUuid } from '@hermes/shared'
 
 import type { ComposerAttachment } from '@/store/composer'
-import { landedSends } from '@/store/composer-outbox-landed'
 import type { SessionOwnerScope } from '@/store/session-request-router'
 import { submissionJournal } from '@/store/submission-journal'
 
@@ -29,8 +28,6 @@ export interface PreparedSubmission {
   displayText?: string
   params: Record<string, unknown>
   legacyAttempted?: boolean
-  /** When it was first prepared (epoch ms); entries of earlier builds have none. */
-  at?: number
 }
 
 // Admitted entries whose durable removal failed (ENOSPC/EIO): journal key -> spent submission id.
@@ -199,7 +196,7 @@ export function preparedSubmissionKey(
   ])
 }
 
-async function listPreparedDrafts(target: string, scopeKey: string) {
+export async function listPreparedImageDrafts(target: string, scopeKey: string) {
   return Object.entries(await readJournal()).flatMap(([key, entry]) => {
     const [scope, session, text, , displayKind, fromQueue, submissionId] = JSON.parse(key)
 
@@ -208,27 +205,10 @@ async function listPreparedDrafts(target: string, scopeKey: string) {
     // (historical slash keys omit submissionId; the retained invocation is excluded).
     return scope === scopeKey && session === target && !displayKind && !fromQueue &&
       (!submissionId || submissionId === entry.id) && !String(text).trimStart().startsWith('/') &&
-      !entry.legacyAttempted
-      ? [{ key, id: entry.id, text: String(text), attachments: entry.attachments, at: entry.at }]
+      !entry.legacyAttempted && entry.attachments.some(attachment => attachment.kind === 'image')
+      ? [{ key, id: entry.id, text: String(text), attachments: entry.attachments }]
       : []
   })
-}
-
-/** The chat's image sends that never reached it. A send whose window closed (or whose connection
- *  dropped) before the gateway's answer came back keeps its entry even when it was delivered, so the
- *  chat itself is asked first, by submission id: every delivered entry is retired, the text-only
- *  ones no card shows included. */
-export async function listPreparedImageDrafts(target: string, scopeKey: string) {
-  const drafts = await listPreparedDrafts(target, scopeKey)
-  const sentAt = drafts.every(draft => draft.at) ? Math.min(...drafts.map(draft => draft.at!)) : undefined
-  const landed = await landedSends(target, drafts.map(draft => draft.id), sentAt)
-
-  for (const { key, id } of drafts.filter(draft => landed.has(draft.id))) {
-    // Retirement tombstones the id first: a failed removal is finished by a later read.
-    await removePreparedSubmission(key, id).catch(error => console.warn('[prepared-submission-retire]', error))
-  }
-
-  return drafts.filter(draft => !landed.has(draft.id) && draft.attachments.some(attachment => attachment.kind === 'image'))
 }
 
 export async function readPreparedSubmission(key: string): Promise<PreparedSubmission | undefined> {
@@ -368,9 +348,6 @@ export function journalPreparedSubmission(
   intent: () => string,
   entry: PreparedSubmission
 ): Promise<string> {
-  // A retried entry of an earlier build stays undated: it may have landed long before this retry.
-  if (!retainedKey) { entry.at ??= Date.now() }
-
   const journaled = (async () => {
     const key = retainedKey ?? (await preparedSubmissionSlot(intent()))
     await writePreparedSubmission(key, entry)

@@ -1,9 +1,11 @@
 import { BROWSER_NATIVE_DIAL, buildHermesWebSocketUrl, cloudSignInIpcFacts, normalizeBasePath } from '@hermes/shared'
 
+import { cloudMachinesCopy } from '@/app/settings/cloud-machines-copy'
 import type { HermesApiRequest } from '@/global'
+import { getRuntimeI18nLocale } from '@/i18n/runtime'
 import { ImportReplyLost, TransferTargetChanged } from '@/lib/agent-transfer'
 import { readWebappSession, webappSignInRequired } from '@/lib/browser-launch-session'
-import { announceCloudSignIn, cloudSignInWording } from '@/lib/cloud-signin-refusal'
+import { announceCloudSignIn } from '@/lib/cloud-signin-refusal'
 import { type BrowserHostGlobals, hasBrowserHostBootstrap } from '@/lib/platform'
 
 export interface BrowserBootstrap {
@@ -37,9 +39,7 @@ export class BrowserApiError extends Error {
 /**
  * The serving gateway's relay refused a Hermes Cloud machine because this Hermes's Nous login
  * cannot open it (409 `cloud_signin_required`): only a new Nous sign-in helps. Still an HTTP error
- * (callers that read a 409 keep reading it), worded for its cause instead of the raw body. The
- * app installs that wording: this module loads before the app (the Webapp's preferences read), so it
- * must not import the translations.
+ * (callers that read a 409 keep reading it), worded for its cause instead of the raw body.
  */
 export class CloudSignInRequiredError extends BrowserApiError {
   /** Offered to the user as the sign-in prompt (a request the user made); a background read is not. */
@@ -51,7 +51,10 @@ export class CloudSignInRequiredError extends BrowserApiError {
     body = ''
   ) {
     super(409, body)
-    this.message = cloudSignInWording(reason) ?? this.message
+    const copy = cloudMachinesCopy(getRuntimeI18nLocale())
+    // The relay's `reason` (the portal's code) worded on its own; any other reads as scope.
+    const known = reason === 'org_selection_required' || reason === 'portal_signin_required' ? reason : null
+    this.message = known ? copy.errors[known] : copy.scopeRequiredHint
     this.name = 'CloudSignInRequiredError'
   }
 }
@@ -420,9 +423,7 @@ export async function browserFetch(
       text = await response.text()
     } catch (error) {
       if (
-        response.status === 200 &&
-        !response.redirected &&
-        request.method === 'POST' &&
+        response.status === 200 && !response.redirected && request.method === 'POST' &&
         (request.path === '/api/ops/transfer/restore' || request.path === '/api/ops/import') &&
         new Headers(request.headers).has('X-Hermes-Transfer-Url') &&
         response.headers.get('content-type')?.startsWith('application/json')
@@ -534,10 +535,7 @@ export async function browserApi<T>(
   let body: BodyInit | undefined
 
   if (request.expectedTransferUrl !== undefined) {
-    if (
-      !request.connectionId ||
-      !bootstrap.basePath.endsWith(`/api/relay/${encodeURIComponent(request.connectionId)}`)
-    ) {
+    if (!request.connectionId || !bootstrap.basePath.endsWith(`/api/relay/${encodeURIComponent(request.connectionId)}`)) {
       throw new TransferTargetChanged()
     }
     headers.set('X-Hermes-Transfer-Url', request.expectedTransferUrl)

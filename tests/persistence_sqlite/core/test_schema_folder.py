@@ -1,6 +1,5 @@
 """The files a store's schema setup reads beside it (the column-parse cache, the v18 ``sessions.json`` backfill)
-come from the opened profile's folder, never from the ambient home. The probe that decides whether a store is behind
-reads no such file: it asks SCHEMA_SQL, so one profile's cache never judges another profile's store.
+come from the opened profile's folder, never from the ambient home; so do the maintenance tools' column probes.
 ``scripts/ci/check_backend_imports.py`` holds the list of the backend's remaining reads of the process or task home."""
 
 import hashlib
@@ -11,9 +10,8 @@ from pathlib import Path
 
 from hermes_constants import get_hermes_home
 from persistence.sqlite import _registry
-from persistence.sqlite._schema import apply_declared_schema
+from persistence.sqlite._schema import apply_declared_schema, schema_read_probe_statements
 from persistence.sqlite._schema_ddl import SCHEMA_SQL
-from persistence.sqlite.admin._reconcile import schema_drift_reason
 from tests.persistence_sqlite.conftest import store_for
 
 _SCHEMA_HASH = hashlib.sha256(SCHEMA_SQL.encode("utf-8")).hexdigest()
@@ -87,12 +85,4 @@ def test_the_raw_connection_reconciler_caches_in_the_folder_it_is_given(tmp_path
         conn.commit()
     assert {"store_probe", "ambient_probe"} & _columns(folder / "state.db", "state_meta") == {"store_probe"}
     assert ambient.read_bytes() == ambient_bytes
-
-
-def test_one_profiles_column_cache_never_makes_another_profiles_store_look_behind(backend, scope_a, scope_b):
-    for scope in (scope_a, scope_b):
-        backend.open(scope).ready()
-    _plant_cache(store_for(scope_a).parent, "profile_a_probe")
-
-    # In this order: the process's first look goes through the profile with the odd cache.
-    assert [schema_drift_reason(store_for(scope)) for scope in (scope_a, scope_b)] == [None, None]
+    assert any("state_meta" in statement for statement in schema_read_probe_statements(folder))

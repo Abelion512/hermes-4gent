@@ -1,10 +1,8 @@
 """Streamed tool-call delta assembly for the chat-completions stream (and Relay's accumulator)."""
 
-import json
 from typing import Optional
 
 from agent.reasoning_carriers import field
-from agent.repetition_guard import ToolArgsWhitespaceWatch
 
 
 class _ToolCallAccumulator:
@@ -13,10 +11,7 @@ class _ToolCallAccumulator:
     for every call in a parallel batch, distinguishing them only by id, so a new
     id at an already-seen raw index is redirected to a fresh slot."""
 
-    def __init__(self, *, abort_degenerate_args: bool = False):
-        # Live stream only (Relay's accumulator replays observed chunks and must not raise).
-        self._abort_degenerate_args = abort_degenerate_args
-        self._ws_watch: dict[int, ToolArgsWhitespaceWatch] = {}
+    def __init__(self):
         self.acc: dict = {}
         self._notified: set = set()
         self._last_id_at_idx: dict = {}      # raw_index -> last seen non-empty id
@@ -101,12 +96,8 @@ class _ToolCallAccumulator:
                 # Assignment, not +=: names arrive complete and some providers (MiniMax via
                 # NVIDIA NIM) resend the full name every chunk — += gives "read_fileread_file".
                 entry["function"]["name"] = tc_function.name
-            if args := getattr(tc_function, "arguments", None):
-                if not isinstance(args, str):  # some servers stream the decoded object, not JSON text
-                    args = json.dumps(args, ensure_ascii=False)
-                parts.append(args)
-                if self._abort_degenerate_args:
-                    self._ws_watch.setdefault(idx, ToolArgsWhitespaceWatch()).feed(args)
+            if getattr(tc_function, "arguments", None):
+                parts.append(tc_function.arguments)
             # Some gateways sign Gemini 3 calls inside ``function``.
             if isinstance(fn_sig := field(tc_function, "thought_signature"), str) and fn_sig:
                 entry["thought_signature"] = fn_sig

@@ -1,10 +1,8 @@
-import { gatewayFailureKind } from '@hermes/shared'
 import { useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useI18n } from '@/i18n'
-import { isMissingRpcMethod } from '@/lib/gateway-rpc'
 import { requestForOwnedSession } from '@/store/session-states'
 
 interface SubagentControlsProps {
@@ -14,18 +12,13 @@ interface SubagentControlsProps {
   setText: (text: string) => void
 }
 
-type SubagentAction = 'interrupt' | 'steer'
-
 export function SubagentControls({ sessionId, subagentId, text, setText }: SubagentControlsProps) {
   const { t } = useI18n()
   const [pending, setPending] = useState(false)
   const [feedback, setFeedback] = useState('')
   const [failed, setFailed] = useState(false)
-  // A missing method (-32601) makes that action unavailable. A refusal,
-  // timeout or unresolved owner is per-request: the control stays usable so the user can retry.
-  const [unsupported, setUnsupported] = useState<Partial<Record<SubagentAction, true>>>({})
 
-  const send = async (action: SubagentAction) => {
+  const send = async (action: 'steer' | 'interrupt') => {
     setPending(true)
     setFeedback('')
     setFailed(false)
@@ -51,15 +44,9 @@ export function SubagentControls({ sessionId, subagentId, text, setText }: Subag
       if (action === 'steer') {
         setText('')
       }
-    } catch (error) {
+    } catch {
       setFailed(true)
-
-      if (isMissingRpcMethod(error)) {
-        setUnsupported(previous => ({ ...previous, [action]: true }))
-        setFeedback(action === 'steer' ? t.agents.steerUnavailable : t.agents.stopUnavailable)
-      } else {
-        setFeedback(gatewayFailureKind(error) === 'no_reply' ? t.agents.requestUnconfirmed : t.agents.requestRejected)
-      }
+      setFeedback(t.agents.requestRejected)
     } finally {
       setPending(false)
     }
@@ -73,7 +60,7 @@ export function SubagentControls({ sessionId, subagentId, text, setText }: Subag
         event.preventDefault()
         event.stopPropagation()
 
-        if (text.trim() && !pending && !unsupported.steer) {
+        if (text.trim() && !pending) {
           void send('steer')
         }
       }}
@@ -86,16 +73,10 @@ export function SubagentControls({ sessionId, subagentId, text, setText }: Subag
           placeholder={t.agents.steerPlaceholder}
           value={text}
         />
-        <Button disabled={pending || !text.trim() || unsupported.steer} size="xs" type="submit" variant="secondary">
+        <Button disabled={pending || !text.trim()} size="xs" type="submit" variant="secondary">
           {t.agents.steer}
         </Button>
-        <Button
-          disabled={pending || unsupported.interrupt}
-          onClick={() => void send('interrupt')}
-          size="xs"
-          type="button"
-          variant="text"
-        >
+        <Button disabled={pending} onClick={() => void send('interrupt')} size="xs" type="button" variant="text">
           {t.statusStack.stop}
         </Button>
       </div>

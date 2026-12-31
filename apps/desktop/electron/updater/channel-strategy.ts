@@ -1,7 +1,7 @@
 import type { ChannelResolver, ChannelTarget } from './channel'
 import type { ChannelBuild } from './channel-protocol'
 
-import type { UpdaterApplyOptions, UpdaterApplyResultWire, UpdaterStatusWire, UpdaterStrategy } from './index'
+import type { UpdaterApplyResultWire, UpdaterStatusWire, UpdaterStrategy } from './index'
 
 export interface ChannelRetirementStatus {
   state: 'discontinued'
@@ -122,34 +122,16 @@ export class ChannelStrategy implements UpdaterStrategy {
     }
 
     this.selection = { kind: 'native', strategy, available: status.updateAvailable }
-    const { releaseTag } = target.manifest.request
 
     return {
       ...status,
       ...base,
       latestTag: `v${target.manifest.request.version}`,
-      ...(releaseTag ? { releaseTag } : {}),
       targetSha: target.manifest.request.commit
     }
   }
 
-  async activeWork(): Promise<readonly unknown[]> {
-    this.enter()
-
-    try {
-      if (!this.selection) {
-        await this.select()
-      }
-
-      const selected = this.selection
-
-      return selected?.kind === 'native' && selected.available ? ((await selected.strategy.activeWork?.()) ?? []) : []
-    } finally {
-      this.busy = false
-    }
-  }
-
-  async apply(opts?: UpdaterApplyOptions): Promise<UpdaterApplyResultWire> {
+  async apply(): Promise<UpdaterApplyResultWire> {
     this.enter()
 
     try {
@@ -164,7 +146,7 @@ export class ChannelStrategy implements UpdaterStrategy {
       }
 
       if (selected?.kind === 'native' && selected.available) {
-        return await selected.strategy.apply(opts)
+        return await selected.strategy.apply()
       }
 
       return { ok: true, mechanism: this.mechanism }

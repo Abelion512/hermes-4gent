@@ -28,10 +28,9 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 
 import { backendProfileArg } from './profile-id-guard'
-import { mountFreeEnv } from './relaunch-target'
 
 export async function launchExternalTerminal({ command, args }: { command: string; args: string[] }) {
-  const child = spawn(command, args, { detached: true, env: mountFreeEnv(process.env, command), stdio: 'ignore' })
+  const child = spawn(command, args, { detached: true, stdio: 'ignore' })
   // Reject on spawn failure without waiting for the user's terminal to exit.
   await once(child, 'spawn')
   child.unref()

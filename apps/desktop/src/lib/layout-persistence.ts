@@ -4,7 +4,6 @@ import type { InterfaceMode } from '@/store/interface-mode'
 
 import { type Codec, Codecs } from './persisted'
 import { readKey, writeKey } from './storage'
-import { readWindowKey, writeWindowKey } from './window-storage'
 
 interface LayoutEntry {
   capture(): void
@@ -84,8 +83,7 @@ function migrateLayoutScopes(initial: LayoutScope) {
 }
 
 /** Layout state switches as a unit: changing scope must not edit either tree while the other
- *  stores are still loading. Each scope reads and writes only its own keys. The tree holds the
- *  open tabs, so it is each window's own (window-storage.ts); the rest is the user's one choice. */
+ *  stores are still loading. Each scope reads and writes only its own keys. */
 export function createLayoutPersistence(initial: LayoutScope, persistent: boolean) {
   const entries: LayoutEntry[] = []
   const snapshots = new Set<string>()
@@ -107,8 +105,7 @@ export function createLayoutPersistence(initial: LayoutScope, persistent: boolea
 
       if (persistent && !held) {
         // Explicit empties keep migration retries from reviving cleared state.
-        const save = key === LAYOUT_KEYS.tree ? writeWindowKey : writeKey
-        save(keyFor(key), hasLegacyFallback(scope) ? (raw ?? 'null') : raw)
+        writeKey(keyFor(key), hasLegacyFallback(scope) ? (raw ?? 'null') : raw)
       }
     }
   }
@@ -127,8 +124,7 @@ export function createLayoutPersistence(initial: LayoutScope, persistent: boolea
       }
 
       const raw = persistent
-        ? ((key === LAYOUT_KEYS.tree ? readWindowKey : readKey)(keyFor(key)) ??
-          (hasLegacyFallback(scope) ? (legacy.get(key) ?? null) : null))
+        ? (readKey(keyFor(key)) ?? (hasLegacyFallback(scope) ? (legacy.get(key) ?? null) : null))
         : null
 
       if (raw !== null) {

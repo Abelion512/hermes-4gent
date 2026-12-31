@@ -51,12 +51,32 @@ function isBoundary(target: string, index: number): boolean {
   return prev === prev.toLowerCase() && cur !== cur.toLowerCase() && cur === cur.toUpperCase()
 }
 
-/** Score one alignment (`positions`, ascending) of the folded query in the folded target. */
-function scorePositions(target: string, lowerTarget: string, lowerQuery: string, positions: readonly number[]): number {
+/**
+ * Score a single query token against a target. Returns null when the token is
+ * not a subsequence of the target. An empty query scores 0 with no positions.
+ */
+export function fuzzyScore(target: string, query: string): FuzzyMatch | null {
+  if (!query) {
+    return { score: 0, positions: [] }
+  }
+
+  const lowerTarget = searchFold(target)
+  const lowerQuery = searchFold(query)
+
+  const positions: number[] = []
   let score = 0
   let prevIndex = -1
+  let searchFrom = 0
 
-  for (const idx of positions) {
+  for (const ch of lowerQuery) {
+    const idx = lowerTarget.indexOf(ch, searchFrom)
+
+    if (idx < 0) {
+      return null
+    }
+
+    positions.push(idx)
+
     // Base point for the matched character.
     score += 1
 
@@ -79,6 +99,7 @@ function scorePositions(target: string, lowerTarget: string, lowerQuery: string,
     }
 
     prevIndex = idx
+    searchFrom = idx + 1
   }
 
   // Prefix bonus: the query matched a contiguous prefix of the target.
@@ -93,70 +114,9 @@ function scorePositions(target: string, lowerTarget: string, lowerQuery: string,
 
   // Slightly prefer shorter targets when scores are otherwise close, so a
   // query that fully prefixes a short id beats the same prefix on a long one.
-  return score - lowerTarget.length * 0.01
-}
+  score -= lowerTarget.length * 0.01
 
-/** Each query character at its first occurrence from `start` on; null when one is missing. */
-function alignFrom(lowerTarget: string, lowerQuery: string, start: number): number[] | null {
-  const positions: number[] = []
-  let searchFrom = start
-
-  for (const ch of lowerQuery) {
-    const idx = lowerTarget.indexOf(ch, searchFrom)
-
-    if (idx < 0) {
-      return null
-    }
-
-    positions.push(idx)
-    searchFrom = idx + ch.length
-  }
-
-  return positions
-}
-
-/**
- * Score a single query token against a target. Returns null when the token is
- * not a subsequence of the target. An empty query scores 0 with no positions.
- */
-export function fuzzyScore(target: string, query: string): FuzzyMatch | null {
-  if (!query) {
-    return { score: 0, positions: [] }
-  }
-
-  const lowerTarget = searchFold(target)
-  const lowerQuery = searchFold(query)
-  const greedy = alignFrom(lowerTarget, lowerQuery, 0)
-
-  if (!greedy) {
-    return null
-  }
-
-  let best: FuzzyMatch = { score: scorePositions(target, lowerTarget, lowerQuery, greedy), positions: greedy }
-
-  // The greedy leftmost alignment can scatter the query over an earlier,
-  // unrelated part of the target: in `anthropic/claude-opus-5.5`, `opus` and
-  // `opus55` take o/p from `anthropic` and u from `claude`, ranking the real
-  // hit below `claude-sonnet-5.5`. Also align from every occurrence of the
-  // query's leading run of letters or digits (`opus` for `opus55`), else of the
-  // whole query, and keep the best. Every contiguous occurrence starts there.
-  const anchor = /^(?:[a-z]{2,}|[0-9]{2,})/.exec(lowerQuery)?.[0] ?? lowerQuery
-
-  for (let start = lowerTarget.indexOf(anchor); start >= 0; start = lowerTarget.indexOf(anchor, start + 1)) {
-    const positions = alignFrom(lowerTarget, lowerQuery, start)
-
-    if (!positions) {
-      break
-    }
-
-    const score = scorePositions(target, lowerTarget, lowerQuery, positions)
-
-    if (score > best.score) {
-      best = { score, positions }
-    }
-  }
-
-  return best
+  return { score, positions }
 }
 
 /**

@@ -32,7 +32,6 @@ import {
   waitForManagedUpdateOperations
 } from './managed-ssh-update'
 import { createBootstrapCoordinator } from './ssh-bootstrap-coordinator'
-import { decodePowerShellCommand } from './windows-remote-lifecycle'
 
 const CORRELATION = '12345678-1234-4678-9234-567812345678'
 const exec = promisify(execCallback)
@@ -430,7 +429,7 @@ test('Windows managed launcher starts a hidden child and leaves exit 75 to the e
     CORRELATION
   )
 
-  const outer = decodePowerShellCommand(command)
+  const outer = Buffer.from(command.split(' ').at(-1) || '', 'base64').toString('utf16le')
   const wrapperBase64 = outer.match(/"-EncodedCommand",'([^']+)'/)?.[1]
 
   assert.match(outer, /Start-Process/)

@@ -1,5 +1,3 @@
-import { errorMessageOf, GatewayReauthRequiredError, isGatewayReauthRequired } from '@hermes/shared'
-
 /** Shared budget for any renderer await that rides out a primary backend
  * cold boot (initial getConnection(), the registry restore's descriptor
  * wait). Matches the main-process spawn budget
@@ -60,14 +58,6 @@ export function isTimeoutError(error: unknown): error is TimeoutError {
   return error instanceof TimeoutError
 }
 
-/** A gateway re-auth crosses preload as a plain object. Every connection lookup is bounded here, so
- * this is where it becomes an Error again (the history read does the same): callers print `error.message`. */
-export function gatewayReauthAsError(error: unknown): unknown {
-  return isGatewayReauthRequired(error) && !(error instanceof Error)
-    ? new GatewayReauthRequiredError(errorMessageOf(error))
-    : error
-}
-
 /** Settle with `promise`, or reject with a TimeoutError after `ms`.
  * `onTimeout` runs synchronously before the rejection is published so callers
  * can revoke ownership of work that would otherwise keep running unowned. If
@@ -100,7 +90,7 @@ export function withTimeout<T>(
       },
       err => {
         clearTimeout(timer)
-        reject(gatewayReauthAsError(err))
+        reject(err)
       }
     )
   })
@@ -228,7 +218,7 @@ export function withPausableTimeout<T>(
 
         settled = true
         cleanup()
-        reject(gatewayReauthAsError(err))
+        reject(err)
       }
     )
   })

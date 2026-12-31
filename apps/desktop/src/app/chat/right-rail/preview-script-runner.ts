@@ -20,8 +20,6 @@ import { activePreviewTabFor } from './preview-active-tab'
 /** Runs JS source in the pane's guest page, resolving its completion value. */
 export interface PreviewScriptRunner {
   (code: string, signal?: AbortSignal): Promise<unknown>
-  /** When the action this runner serves has to be answered (epoch ms). */
-  until?: number
   /** Keep the same guest awake between a driven action's script/input trips. */
   withActivity?: <T>(operation: () => Promise<T>, signal?: AbortSignal) => Promise<T>
 }
@@ -34,8 +32,6 @@ export interface ActivePreviewScriptRunner {
 
 interface RegisteredRunner {
   generation: number
-  /** The address being loaded, while `ready` is false. */
-  loading?: string
   ready: boolean
   runner: PreviewScriptRunner
 }
@@ -70,11 +66,10 @@ export function activePreviewScriptRunner(owner?: PreviewOwner): PreviewScriptRu
 }
 
 /** Retire bindings to the current guest document before its replacement loads. */
-export function invalidatePreviewScriptRunner(tabId: string, loading?: string): void {
+export function invalidatePreviewScriptRunner(tabId: string): void {
   const registration = runners.get(tabId)
 
   if (registration) {
-    registration.loading = loading
     registration.ready = false
     registration.generation = ++nextDocumentGeneration
   }
@@ -98,31 +93,21 @@ export function watchPreviewDocumentLifecycle(target: EventTarget, tabId: string
   }
 
   const onStartNavigation = (event: Event) => {
-    const detail = event as Event & { isInPlace?: boolean; isMainFrame?: boolean; url?: string }
+    const detail = event as Event & { isInPlace?: boolean; isMainFrame?: boolean }
 
     if (detail.isMainFrame === true && detail.isInPlace !== true) {
-      invalidatePreviewScriptRunner(tabId, detail.url)
+      invalidatePreviewScriptRunner(tabId)
     }
   }
 
   const onReady = () => markPreviewDocumentReady(tabId)
 
-  // A download asks for an address and never replaces the page: loading stops
-  // with the old document still there.
-  const onStop = () => {
-    if (previewDocumentOf(tabId)?.ready === false) {
-      markPreviewDocumentReady(tabId)
-    }
-  }
-
   target.addEventListener('did-start-navigation', onStartNavigation)
   target.addEventListener('dom-ready', onReady)
-  target.addEventListener('did-stop-loading', onStop)
 
   return () => {
     target.removeEventListener('did-start-navigation', onStartNavigation)
     target.removeEventListener('dom-ready', onReady)
-    target.removeEventListener('did-stop-loading', onStop)
   }
 }
 
@@ -131,12 +116,6 @@ export function previewScriptRunnerFor(tabId: string): ActivePreviewScriptRunner
   const registration = runners.get(tabId)
 
   return registration?.ready ? { generation: registration.generation, runner: registration.runner, tabId } : null
-}
-
-/** Which document `tabId` is on, loading ones included, so an action can tell
- *  that its click replaced the page. */
-export function previewDocumentOf(tabId: string): Pick<RegisteredRunner, 'generation' | 'loading' | 'ready'> | null {
-  return runners.get(tabId) ?? null
 }
 
 /** The page an agent tool for `owner` acts on, paired with its exact live document. */

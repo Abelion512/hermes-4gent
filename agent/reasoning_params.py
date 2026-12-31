@@ -157,9 +157,8 @@ class ReasoningParamsMixin:
         profile = self._reasoning_endpoint_profile()
         if profile is None:
             return None
-        from agent.codex_persistent_turn import request_reasoning
         from agent.provider_route_hooks import ask_profile
-        return ask_profile(profile, "reasoning_payload", None, self.model, request_reasoning(self)[0],
+        return ask_profile(profile, "reasoning_payload", None, self.model, self.reasoning_config,
                            base_url=str(base_url), scope=self)
 
     def _build_assistant_message(self, assistant_message, finish_reason: str) -> dict:

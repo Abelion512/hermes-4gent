@@ -1,11 +1,6 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-
 import { describe, expect, it } from 'vitest'
 
 import {
-  clearLinuxGpuBootMarker,
   createLinuxGpuBootWindow,
   decideLinuxGpuLaunch,
   disableGpuSwitchNeededForReason,
@@ -14,7 +9,6 @@ import {
   linuxGpuFallbackReasonForDeath,
   linuxGpuMarkerAfterSuccessfulBoot,
   parseLinuxGpuMarker,
-  readLinuxGpuMarker,
   shouldEngageSilentGpuRetryFallback,
   shouldRelaunchForLinuxGpuCrash
 } from './linux-gpu-fallback'
@@ -28,20 +22,6 @@ const LINUX = {
   remoteDisplayReason: null as string | null,
   nvidiaFallbackActive: false
 }
-
-it.each([
-  ['linux', { state: 'ok' }],
-  ['darwin', null]
-] as const)('a deliberate exit on %s leaves the marker %j', (platform, marker) => {
-  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'gpu-marker-'))
-
-  try {
-    clearLinuxGpuBootMarker(userData, false, platform)
-    expect(readLinuxGpuMarker(userData)).toEqual(marker)
-  } finally {
-    fs.rmSync(userData, { force: true, recursive: true })
-  }
-})
 
 describe('parseLinuxGpuMarker', () => {
   it('accepts a well-formed fallback marker', () => {

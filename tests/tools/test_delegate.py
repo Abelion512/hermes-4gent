@@ -1656,17 +1656,17 @@ class TestOrchestratorRoleSchema(unittest.TestCase):
             if role_arg is not _SENTINEL:
                 kwargs["role"] = role_arg
             delegate_task(**kwargs)
-            return MockAgent.call_args.kwargs["child_identity"]  # bound at construction
+            return mock_child
 
     def test_role_is_depth_derived_not_caller_declared(self):
         """With max_spawn_depth=2 (mocked), a depth-1 child has depth budget
         left, so it becomes an orchestrator automatically — no role arg
         needed, and a passed legacy role arg is ignored either way."""
-        identity = self._run_with_mock_child(_SENTINEL)
-        self.assertEqual((identity.role, identity.depth), ("orchestrator", 1))
+        child = self._run_with_mock_child(_SENTINEL)
+        self.assertEqual(child._delegate_role, "orchestrator")
         # Legacy explicit role='leaf' does not override the depth derivation.
-        identity = self._run_with_mock_child("leaf")
-        self.assertEqual(identity.role, "orchestrator")
+        child = self._run_with_mock_child("leaf")
+        self.assertEqual(child._delegate_role, "orchestrator")
 
 
     def test_schema_omits_acp_transport_fields(self):
@@ -1728,7 +1728,7 @@ class TestOrchestratorRoleBehavior(unittest.TestCase):
             delegate_task(goal="test", role="orchestrator", parent_agent=parent)
             kwargs = MockAgent.call_args[1]
             self.assertIn("delegation", kwargs["enabled_toolsets"])
-            self.assertEqual(kwargs["child_identity"].role, "orchestrator")
+            self.assertEqual(mock_child._delegate_role, "orchestrator")
 
     @patch("agent.subagents.routes._resolve_delegation_credentials")
     @patch("agent.subagents.config._load_config",
@@ -1750,7 +1750,7 @@ class TestOrchestratorRoleBehavior(unittest.TestCase):
             delegate_task(goal="test", role="orchestrator", parent_agent=parent)
             kwargs = MockAgent.call_args[1]
             self.assertNotIn("delegation", kwargs["enabled_toolsets"])
-            self.assertEqual(kwargs["child_identity"].role, "leaf")
+            self.assertEqual(mock_child._delegate_role, "leaf")
 
 
     # ── Role-aware system prompt ────────────────────────────────────────

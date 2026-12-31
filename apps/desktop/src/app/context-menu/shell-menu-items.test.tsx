@@ -1,10 +1,9 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { DROPDOWN_KIT } from '@/components/ui/actions-menu'
 import { DropdownMenu, DropdownMenuContent } from '@/components/ui/dropdown-menu'
-import { $freshSessionRequest } from '@/store/profile'
 import { $updateStatus } from '@/store/updates'
 
 import { ShellMenuItems } from './shell-menu-items'
@@ -34,16 +33,5 @@ describe('ShellMenuItems update row (#165407)', () => {
 
     expect(screen.getByText('Settings')).toBeTruthy()
     expect(screen.queryByText('Update Hermes')).toBeNull()
-  })
-})
-
-describe('ShellMenuItems new chat (#170923)', () => {
-  it('asks for a fresh chat even when the new-chat route is already open behind a plugin tab', () => {
-    const before = $freshSessionRequest.get()
-
-    mountShellMenu()
-    fireEvent.click(screen.getByText('New session'))
-
-    expect($freshSessionRequest.get()).toBe(before + 1)
   })
 })

@@ -51,12 +51,11 @@ def _frame(kind="schedule"):
                                          "kind": kind}}
 
 
-@pytest.mark.parametrize("kind", ["schedule", "spend"])
-def test_an_unwatched_workers_job_card_is_withdrawn_by_the_owner_at_receipt(kind):
+def test_an_unwatched_workers_job_card_is_withdrawn_by_the_owner_at_receipt():
     """Review gap on e1e6ee1f: a worker cannot see admission, so a teammate-bot turn's job card parked for the
     approval timeout. The owner withdraws it at once: never an allow, never a user deny, never a card."""
     authority, live, worker, registered, controls = _owner()
-    assert _prompt_frame(authority, SimpleNamespace(session_id="s"), _BOT_ROW, worker, _frame(kind))
+    assert _prompt_frame(authority, SimpleNamespace(session_id="s"), _BOT_ROW, worker, _frame())
     assert registered == [] and live.controls.remote_responders == {}
     assert controls == [{"type": "approval", "prompt_id": "p1", "value": UNWATCHED_WITHDRAW}]
 

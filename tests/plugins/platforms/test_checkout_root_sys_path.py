@@ -22,6 +22,7 @@ MODULES = [
     "plugins.platforms.whatsapp.adapter",
     "plugins.platforms.discord.adapter",
     "plugins.platforms.slack.adapter",
+    "plugins.platforms.raft.adapter",
     "gateway.platforms.base",
     "cron.scheduler",
     "tools.cronjob_tools",

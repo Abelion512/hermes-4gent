@@ -11,7 +11,6 @@ import { app, ipcMain } from 'electron'
 import nodePty from 'node-pty'
 
 import { resolveTerminalConnection, resolveTerminalConnectionForSender } from './connection-apply'
-import { mountFreeEnv } from './relaunch-target'
 import { ensureSpawnHelperExecutable } from './spawn-helper-perms'
 import { buildInteractiveSshArgs } from './ssh-connection'
 import {
@@ -20,7 +19,6 @@ import {
   type TerminalGatewayOwner,
   type TerminalGatewayTarget
 } from './terminal-gateway-target'
-import { stripTerminalIdentity } from './terminal-identity-env'
 import { createTerminalOutputGate } from './terminal-output-gate'
 import { applyWindowsMsysBashEnvDefaults } from './windows-msys-bash-env'
 import { buildWindowsInteractiveCommand } from './windows-remote-lifecycle'
@@ -170,8 +168,8 @@ export function registerTerminalIpc({
     }
   }
 
-  function terminalShellEnv(command: string) {
-    const env = { ...mountFreeEnv(process.env, command) }
+  function terminalShellEnv() {
+    const env = { ...process.env }
 
     // Electron is commonly launched through `pnpm run dev`; do not leak the
     // package manager's settings into a user's interactive shell (nvm/proto warn
@@ -190,8 +188,6 @@ export function registerTerminalIpc({
     delete env.NO_COLOR
     delete env.FORCE_COLOR
     delete env.COLORFGBG
-
-    stripTerminalIdentity(env)
 
     env.COLORTERM = 'truecolor'
     env.LC_CTYPE = terminalLcCtype(env)
@@ -400,9 +396,9 @@ export function registerTerminalIpc({
       ? nodePty.spawn(
           sshBinary(),
           buildInteractiveSshArgs(sshTarget.ssh, String(payload?.cwd || '').trim(), undefined, remoteCommand),
-          { cols, cwd: app.getPath('home'), env: terminalShellEnv(command), name: 'xterm-256color', rows }
+          { cols, cwd: app.getPath('home'), env: terminalShellEnv(), name: 'xterm-256color', rows }
         )
-      : nodePty.spawn(command, args, { cols, cwd, env: terminalShellEnv(command), name: 'xterm-256color', rows })
+      : nodePty.spawn(command, args, { cols, cwd, env: terminalShellEnv(), name: 'xterm-256color', rows })
 
     const send = (suffix, payload) => {
       if (event.sender.isDestroyed()) {

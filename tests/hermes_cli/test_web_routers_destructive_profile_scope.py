@@ -350,11 +350,11 @@ def readiness_only_in_beta(homes, monkeypatch):
     from hermes_cli import web_server_memory
     from hermes_cli.config import get_hermes_home
 
-    def _status(name):
+    def _statuses():
         ready = get_hermes_home().resolve() == homes["worker_beta"].resolve()
-        return {"name": name, "status": "ready" if ready else "not_configured"}
+        return [{"name": "mem0", "status": "ready" if ready else "not_configured"}]
 
-    monkeypatch.setattr(web_server_memory, "_named_memory_provider_status", _status)
+    monkeypatch.setattr(web_server_memory, "_discover_memory_provider_statuses", _statuses)
 
 
 @pytest.mark.parametrize("call", [

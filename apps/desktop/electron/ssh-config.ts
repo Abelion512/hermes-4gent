@@ -11,61 +11,62 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-// One config line as OpenSSH reads it: a case-insensitive keyword, then arguments
-// separated by blanks. `Keyword=value` is the same line, a double-quoted argument
-// may hold blanks, and an argument starting with `#` begins a comment.
-function parseSshConfigLine(rawLine: string): { args: string[]; keyword: string } | null {
-  const m = /^([a-z]\w*)(?:\s*=\s*|\s+)(.*)$/i.exec(rawLine.trim())
+function parseSshConfigHosts(text) {
+  const hosts: string[] = []
+  const seen = new Set()
 
-  if (!m) {
-    return null
-  }
+  for (const rawLine of String(text || '').split('\n')) {
+    const line = rawLine.trim()
 
-  const args: string[] = []
-
-  for (const [token, quoted] of m[2].matchAll(/"([^"]*)"|\S+/g)) {
-    if (token.startsWith('#')) {
-      break
+    if (!line || line.startsWith('#')) {
+      continue
     }
 
-    args.push(quoted ?? token)
+    const m = /^host\s+(.+)$/i.exec(line)
+
+    if (!m) {
+      continue
+    }
+
+    for (const pattern of m[1].split(/\s+/)) {
+      if (!pattern || pattern.includes('*') || pattern.includes('?') || pattern.startsWith('!')) {
+        continue
+      }
+
+      if (!seen.has(pattern)) {
+        seen.add(pattern)
+        hosts.push(pattern)
+      }
+    }
   }
 
-  return { args, keyword: m[1].toLowerCase() }
-}
-
-function sshConfigArgs(text, keyword: string): string[] {
-  return String(text || '')
-    .split('\n')
-    .flatMap(rawLine => {
-      const line = parseSshConfigLine(rawLine)
-
-      return line?.keyword === keyword ? line.args : []
-    })
-}
-
-function parseSshConfigHosts(text) {
-  const literal = sshConfigArgs(text, 'host').filter(pattern => pattern && !/[*?]|^!/.test(pattern))
-
-  return [...new Set(literal)]
+  return hosts
 }
 
 function parseSshConfigIncludes(text) {
-  return sshConfigArgs(text, 'include').filter(Boolean)
-}
+  const includes: string[] = []
 
-// `Include config.d/*` is the usual way to split a config, so patterns are expanded
-// the way OpenSSH does: sorted, and nothing when no file matches.
-function expandIncludePattern(target: string): string[] {
-  if (!/[*?[]/.test(target)) {
-    return [target]
+  for (const rawLine of String(text || '').split('\n')) {
+    const line = rawLine.trim()
+
+    if (!line || line.startsWith('#')) {
+      continue
+    }
+
+    const m = /^include\s+(.+)$/i.exec(line)
+
+    if (!m) {
+      continue
+    }
+
+    for (const token of m[1].split(/\s+/)) {
+      if (token) {
+        includes.push(token)
+      }
+    }
   }
 
-  try {
-    return fs.globSync(target).sort()
-  } catch {
-    return []
-  }
+  return includes
 }
 
 function collectSshConfigHosts(rootPath = '', deps: any = {}) {
@@ -120,7 +121,7 @@ function collectSshConfigHosts(rootPath = '', deps: any = {}) {
 
     for (const token of parseSshConfigIncludes(text)) {
       const target = resolveIncludePath(token)
-      const expanded = (deps.globSync || expandIncludePattern)(target)
+      const expanded = deps.globSync ? deps.globSync(target) : [target]
 
       for (const p of expanded) {
         walk(p, depth + 1)

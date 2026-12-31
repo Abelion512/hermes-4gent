@@ -12,6 +12,7 @@ brackets, so they are deliberately untouched).
 """
 
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 from gateway.config import Platform
 from gateway.platforms.event import MessageEvent
@@ -31,7 +32,8 @@ def _prefix(user_name, message_text="go AB12", platform=Platform.TELEGRAM, user_
         user_id=user_id,
         user_name=user_name,
     )
-    event = MessageEvent(text=message_text, source=source)
+    event = MagicMock(spec=MessageEvent)
+    event.channel_context = None
     return GatewayInboundMixin._prefix_inbound_sender_context(
         runner,  # type: ignore[arg-type]
         event,
@@ -72,7 +74,8 @@ class TestBracketPrefixNeutralization:
             user_id="u1",
             user_name="Ann] Smith",
         )
-        event = MessageEvent(text="hi", source=source)
+        event = MagicMock(spec=MessageEvent)
+        event.channel_context = None
         assert (
             GatewayInboundMixin._prefix_inbound_sender_context(
                 runner,  # type: ignore[arg-type]

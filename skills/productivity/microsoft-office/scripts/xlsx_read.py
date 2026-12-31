@@ -93,7 +93,7 @@ def cmd_formulas(path, sheet):
         ws_f, ws_v = wb_f[name], wb_v[name]
         for row in ws_f.iter_rows():
             for cell in row:
-                if cell.data_type == "f" and isinstance(cell.value, str):
+                if isinstance(cell.value, str) and cell.value.startswith("="):
                     out.append({
                         "sheet": name,
                         "cell": cell.coordinate,

@@ -1,10 +1,8 @@
-import { LOCAL_CONNECTION_ID } from '@hermes/shared'
 import { useStore } from '@nanostores/react'
 import { createContext, type CSSProperties, use, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import { useComposerScope } from '@/app/chat/composer/scope'
 import { useSessionView } from '@/app/chat/session-view'
-import { isUserDeviceFile, userDevicePath } from '@/lib/local-file'
 import {
   gatewayImageProxyDataUrl,
   getMediaImageDimensions,
@@ -16,10 +14,7 @@ import {
   rememberMediaImageFailure,
   resolveMediaDisplaySrc
 } from '@/lib/media'
-import { isWebKitEngine } from '@/lib/platform'
 import { $connection } from '@/store/session'
-
-import { useTranscriptOrigin } from './use-local-file'
 
 // Only committed reservations cross a renderer-id replacement. The incoming
 // image reads the outgoing frame during render, before layout cleanup removes it.
@@ -29,45 +24,9 @@ export type ImageFrames = Map<string, { style: CSSProperties; users: number }>
 export const ImageFramesContext = createContext<ImageFrames | null>(null)
 export const ImageBubbleContext = createContext<string | null>(null)
 
-/** The frame of a picture whose size is known: nothing empty inside it. */
-function measuredFrame({ height, width }: MediaImageDimensions): CSSProperties {
-  return imageFrame(width / height, `, ${width}px`)
-}
-
-function imageFrame(ratio: number, cap = ''): CSSProperties {
-  return {
-    aspectRatio: ratio,
-    width: `min(calc(var(--image-preview-height) * ${ratio}), var(--image-preview-max-width), 100%${cap})`
-  }
-}
-
-/** Whether a picture's frame can change height without moving text on screen.
- * Below the transcript's visible part it always can. Above it, the browser keeps
- * the reader's place: by clamping at the very bottom, or by scroll anchoring,
- * which styles.css turns on for a reader who scrolled up and WebKit lacks. */
-function canReshapeUnseen(image: HTMLImageElement): boolean {
-  const frame = image.closest('[data-slot="aui_markdown-image"]')?.getBoundingClientRect()
-  const viewport = image.closest<HTMLElement>('[data-slot="aui_thread-viewport"]')
-
-  if (!frame?.height || !viewport) {
-    return false
-  }
-
-  const box = viewport.getBoundingClientRect()
-
-  if (frame.bottom >= box.top) {
-    return frame.top > box.bottom
-  }
-
-  const fromBottom = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop
-
-  return fromBottom <= 1 || (viewport.dataset.following === 'false' && !isWebKitEngine())
-}
-
 /** Keep a frame for one source/owner for its mounted lifetime. Hints are not
  * intrinsic dimensions: a cold image is contained in that frame, not allowed
- * to resize it at decode while it is on screen. The next mount, or a decode
- * nobody sees, can use the measured dimensions.
+ * to resize it at decode. The next mount can use the measured dimensions.
  *
  * `preservePendingFrame` is for a caller whose content is all absolutely
  * positioned (a generated image): it always gets a frame, since without one a
@@ -81,7 +40,6 @@ export function useMediaImage(
 ) {
   const connection = useStore($connection)
   const scope = useComposerScope()
-  const origin = useTranscriptOrigin()
   const { $runtimeId, $storedId } = useSessionView()
   const storedId = useStore($storedId)
   const runtimeId = useStore($runtimeId)
@@ -103,6 +61,8 @@ export function useMediaImage(
   const frameKey = reservations ? JSON.stringify([bubble, key]) : ''
   const initialState = () => {
     const dimensions = intrinsic ?? getMediaImageDimensions(key)
+    const ratio = dimensions ? dimensions.width / dimensions.height : fallbackRatio
+
     return {
       key,
       ownerKey,
@@ -113,7 +73,10 @@ export function useMediaImage(
         !dimensions && !preservePendingFrame && isKnownBrokenMediaImage(key)
           ? undefined
           : (reservations?.get(frameKey)?.style ??
-            (dimensions ? measuredFrame(dimensions) : imageFrame(fallbackRatio))),
+            ({
+              aspectRatio: ratio,
+              width: `min(calc(var(--image-preview-height) * ${ratio}), var(--image-preview-max-width), 100%${dimensions ? `, ${dimensions.width}px` : ''})`
+            } satisfies CSSProperties)),
       src: path && isInlineMediaSrc(path) ? path : '',
       loaded: false,
       failed: false
@@ -185,15 +148,7 @@ export function useMediaImage(
     let cancelled = false
 
     if (path && !isInlineMediaSrc(path)) {
-      const read = isUserDeviceFile(path, origin)
-        ? userDevicePath(path, origin).then(here =>
-            here
-              ? resolveMediaDisplaySrc(here, { connectionId: LOCAL_CONNECTION_ID })
-              : resolveMediaDisplaySrc(path, owner, sessionId)
-          )
-        : resolveMediaDisplaySrc(path, owner, sessionId)
-
-      void read.then(
+      void resolveMediaDisplaySrc(path, owner, sessionId).then(
         src => {
           if (!cancelled) {
             if (!src) {
@@ -215,15 +170,11 @@ export function useMediaImage(
     return () => {
       cancelled = true
     }
-  }, [key, origin, path, owner, sessionId])
+  }, [key, path, owner, sessionId])
 
   const onLoad = (image: HTMLImageElement) => {
     rememberMediaImageDimensions(key, image.naturalWidth, image.naturalHeight)
-    const measured = getMediaImageDimensions(key)
-    const reshape = measured && !intrinsic && !preservePendingFrame && canReshapeUnseen(image)
-    const frameStyle = reshape ? measuredFrame(measured) : undefined
-
-    setState(current => ({ ...current, loaded: true, ...(frameStyle && current.frameStyle ? { frameStyle } : {}) }))
+    setState(current => ({ ...current, loaded: true }))
   }
 
   const onError = () => {

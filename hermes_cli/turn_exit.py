@@ -3,8 +3,6 @@
 Worker identity is supplied by the caller, not inferred from a daemon's environment.
 """
 
-from agent.turn_failure_copy import classify_turn_outcome
-
 # Provider walls do not spend a Kanban task's retry budget.
 TRANSIENT_PROVIDER_REASONS = frozenset({
     "rate_limit", "upstream_rate_limit", "billing", "overloaded", "server_error", "timeout",
@@ -29,10 +27,9 @@ def turn_exit_code(
             from hermes_cli.kanban_db import KANBAN_TERMINAL_PROVIDER_EXIT_CODE
             return KANBAN_TERMINAL_PROVIDER_EXIT_CODE
         return 1
-    outcome = classify_turn_outcome(result)
-    if outcome == "interrupted":
+    if result.get("interrupted"):
         return 130
-    if outcome == "complete":
+    if not (result.get("failed") or result.get("partial") or result.get("completed") is False):
         return 0
     if kanban_worker:
         reason = result.get("failure_reason")

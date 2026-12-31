@@ -324,12 +324,7 @@ export function useDesktopMetrics({
         findActive = next.active
       }),
       // Bot Mode is the `bots` workspace (components/pane-shell/workspace-scope.ts).
-      // The redesign has no Bot Mode to close: the scope only leaves `bots` when a new chat starts.
-      $workspaceMode.listen(mode => {
-        if (mode === 'bots' || !$portalShell.get()) {
-          trackArea('bot_mode', mode === 'bots')
-        }
-      }),
+      $workspaceMode.listen(mode => trackArea('bot_mode', mode === 'bots')),
       $gatewaySwitching.listen(switching => switching && cancelPendingBackendDrop()),
       $profiles.listen(() => setDesktopBotCount(botCount())),
       $profilesByConnection.listen(() => setDesktopBotCount(botCount())),

@@ -92,6 +92,7 @@ def _build(agent, **overrides):
         summarize_user_message_for_log=lambda s: s,
         set_session_context=lambda _sid: None,
         set_current_write_origin=lambda _o: None,
+        ra=lambda: types.SimpleNamespace(_set_interrupt=lambda *a, **k: None),
     )
     kwargs.update(overrides)
     return build_turn_context(**kwargs)
@@ -145,7 +146,7 @@ def test_builtin_compressor_default_sub_threshold_path_unchanged(tmp_path):
     sub-threshold behavior at all: no compress call, no status emission,
     no blocking flag.
     """
-    from agent.compaction.context_compressor import ContextCompressor
+    from agent.context_compressor import ContextCompressor
     from agent.context_engine import ContextEngine
 
     # The default really is False (the dead-code premise of #20316).
@@ -154,7 +155,7 @@ def test_builtin_compressor_default_sub_threshold_path_unchanged(tmp_path):
     ) is False
 
     with patch(
-        "agent.compaction.context_compressor.get_model_context_length", return_value=1_000_000
+        "agent.context_compressor.get_model_context_length", return_value=1_000_000
     ):
         compressor = ContextCompressor(
             model="test/model",

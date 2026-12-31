@@ -127,7 +127,7 @@ describe('executeFileRename and inline rename lifecycle', () => {
   })
 
   it('reclassifies previewKind and prepares remote HTML dataUrl without disturbing pooled gateways or POSIX backslash siblings', async () => {
-    const { previewDraft, setPreviewDraft } = await import('./preview-edit')
+    const { setPreviewDirty } = await import('./preview-edit')
     const { $sessions } = await import('./session')
     const { retargetPreviewTabsForRename } = await import('./preview')
 
@@ -340,7 +340,7 @@ describe('executeFileRename and inline rename lifecycle', () => {
         }
       }
     ])
-    setPreviewDraft('file:/work/draft.txt', { baseline: 'a', draft: 'b', scope: '' })
+    setPreviewDirty('file:///work/draft.txt', true)
     try {
       const pending = retargetPreviewTabsForRename('/work/draft.txt', '/work/draft.html', {
         connectionId: 'gw-a',
@@ -354,9 +354,8 @@ describe('executeFileRename and inline rename lifecycle', () => {
         renderMode: 'source',
         transient: true
       })
-      expect(previewDraft('file:/work/draft.txt')?.draft).toBe('b')
     } finally {
-      setPreviewDraft('file:/work/draft.txt', null)
+      setPreviewDirty('file:///work/draft.txt', false)
       $activeSessionId.set(null)
       $sessions.set([])
     }

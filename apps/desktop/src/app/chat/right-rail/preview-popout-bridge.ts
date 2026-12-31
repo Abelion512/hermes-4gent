@@ -37,9 +37,6 @@ const ACT_TIMEOUT_MS = 20_000
 const READ_TIMEOUT_MS = 8_000
 const VAULT_TIMEOUT_MS = 20_000
 
-/** How long a chat with no page waits for one that is just opening. */
-const NO_PAGE_WAIT_MS = 2_000
-
 /** How often a waiting call looks for its page in this window. */
 const PAGE_POLL_MS = 25
 
@@ -251,11 +248,7 @@ async function askPopoutUntilHere<T>(
   }, PAGE_POLL_MS)
 
   try {
-    // With no page at all, wait only for one that is still opening: the backend
-    // would give up first and report a missing app instead of the missing page.
-    const wait = request.tabIds?.length === 0 ? NO_PAGE_WAIT_MS : timeoutMs
-
-    return await askPopout(request, wait, pick, here.signal)
+    return await askPopout(request, timeoutMs, pick, here.signal)
   } finally {
     window.clearInterval(watch)
   }

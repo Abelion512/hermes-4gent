@@ -38,11 +38,8 @@ const TERMINAL_UNAVAILABLE_KEYS = {
 let appTearingDown = false
 
 if (typeof window !== 'undefined') {
-  const markTearingDown = (event: Event) => {
-    // An unload that asks first may be cancelled; pagehide marks it if it goes ahead.
-    if (!event.defaultPrevented) {
-      appTearingDown = true
-    }
+  const markTearingDown = () => {
+    appTearingDown = true
   }
 
   window.addEventListener('pagehide', markTearingDown)

@@ -12,7 +12,6 @@ import { $projectTree } from '@/store/project-tree'
 import { $gatewayState } from '@/store/session'
 
 const refreshProjectTree = vi.hoisted(() => vi.fn(async () => undefined))
-const refreshProjects = vi.hoisted(() => vi.fn(async () => undefined))
 const scanAndRecordRepos = vi.hoisted(() => vi.fn(async () => undefined))
 
 vi.mock('@/store/projects', async importOriginal => {
@@ -21,7 +20,6 @@ vi.mock('@/store/projects', async importOriginal => {
   return {
     ...actual,
     refreshProjectTree,
-    refreshProjects,
     scanAndRecordRepos
   }
 })
@@ -38,7 +36,6 @@ describe('PortalSidebar repo discovery warm-up', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     refreshProjectTree.mockClear()
-    refreshProjects.mockClear()
     scanAndRecordRepos.mockClear()
     $projectTree.set([])
     $activeGatewayProfile.set('default')
@@ -86,9 +83,6 @@ describe('PortalSidebar repo discovery warm-up', () => {
     })
 
     expect(refreshProjectTree).toHaveBeenCalledTimes(1)
-    // Row colors resolve through `$projects`, which only the classic sidebar used to
-    // warm: without this the launch renders a project's chats without their dots.
-    expect(refreshProjects).toHaveBeenCalledTimes(1)
     expect(scanAndRecordRepos).toHaveBeenCalledTimes(1)
 
     // Even when $projectTree already holds items from the previous profile,
@@ -103,7 +97,6 @@ describe('PortalSidebar repo discovery warm-up', () => {
     })
 
     expect(refreshProjectTree).toHaveBeenCalledTimes(2)
-    expect(refreshProjects).toHaveBeenCalledTimes(2)
     expect(scanAndRecordRepos).toHaveBeenCalledTimes(2)
   })
 })

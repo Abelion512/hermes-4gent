@@ -159,9 +159,6 @@ function filenameExtToken(path: string | undefined): string {
 const SHIKI_LANGUAGE_BY_EXTENSION: Record<string, string> = {
   astro: 'astro',
   bash: 'bash',
-  bash_aliases: 'bash',
-  bash_profile: 'bash',
-  bashrc: 'bash',
   c: 'c',
   cc: 'cpp',
   cfg: 'ini',
@@ -173,8 +170,6 @@ const SHIKI_LANGUAGE_BY_EXTENSION: Record<string, string> = {
   cxx: 'cpp',
   dart: 'dart',
   dockerfile: 'docker',
-  env: 'dotenv',
-  envrc: 'bash',
   ex: 'elixir',
   exs: 'elixir',
   fish: 'fish',
@@ -231,39 +226,17 @@ const SHIKI_LANGUAGE_BY_EXTENSION: Record<string, string> = {
   yaml: 'yaml',
   yml: 'yaml',
   zig: 'zig',
-  zprofile: 'bash',
-  zsh: 'bash',
-  zshenv: 'bash',
-  zshrc: 'bash'
+  zsh: 'bash'
 }
-
-// `.env.local`, `.env.production`, `.env-sample`: the last dot-segment names the
-// variant, not the format, so match the dotenv prefix on a word boundary
-// (`.environment` and `.envoy` stay plain). A known extension still wins
-// (`.env.json` is JSON).
-const DOTENV_NAME_RE = /^\.env(?:$|[^a-z0-9])/i
 
 export function shikiLanguageForFilename(path: string | undefined): string {
-  const known = SHIKI_LANGUAGE_BY_EXTENSION[filenameExtToken(path)]
-
-  if (known) {
-    return known
-  }
-
-  const base = (path || '').replace(/\\/g, '/').split('/').pop() || ''
-
-  if (DOTENV_NAME_RE.test(base)) {
-    return 'dotenv'
-  }
-
-  // A bare dotfile (`.envrc`) names its format after the dot; `csh` has no dot to drop.
-  return (base.startsWith('.') && SHIKI_LANGUAGE_BY_EXTENSION[base.slice(1).toLowerCase()]) || ''
+  return SHIKI_LANGUAGE_BY_EXTENSION[filenameExtToken(path)] || ''
 }
 
-/** Prose files (`.txt`, Markdown, anything without a grammar) and env files soft-wrap in the
+/** Prose files (`.txt`, Markdown, anything without a grammar) soft-wrap in the
  *  file preview and its editor; code keeps its line shape and scrolls sideways. */
 export function wrapsLongLines(language: string): boolean {
-  return ['', 'dotenv', 'markdown', 'mdx', 'text'].includes(language)
+  return ['', 'markdown', 'mdx', 'text'].includes(language)
 }
 
 const PROSE_LINE_START_RE = /^[A-Za-z0-9"'`*-]/

@@ -63,7 +63,6 @@ function mount() {
       getRouteToken: () => 'race-route',
       handleSkinCommand: () => '',
       openMemoryGraph: () => undefined,
-      openPickedSession: () => undefined,
       refreshSessions: noop,
       requestGateway,
       resumeStoredSession: noop,

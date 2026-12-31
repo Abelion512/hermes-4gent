@@ -1,15 +1,11 @@
-import { app, BrowserWindow, ipcMain, webContents } from 'electron'
+import { BrowserWindow, ipcMain, webContents } from 'electron'
 
 import { notePreviewNavClaim } from './browser-nav-gestures'
-import { acceptPreviewCertificate, watchPreviewGuestCertificates } from './preview-guest-certificates'
-import { readPreviewGuestFrame } from './preview-guest-frames'
 import { notePreviewGuestHidden } from './preview-guest-offscreen'
-import { answerPreviewSignIn, watchPreviewGuestSignIn } from './preview-guest-sign-in'
 import {
   beginPreviewGuestActivity,
   endPreviewGuestActivity,
-  executePreviewGuestScript,
-  isPreviewGuestSession
+  executePreviewGuestScript
 } from './preview-guest-throttle'
 
 export function registerPreviewGuestIpc(holdWindow: (owner: BrowserWindow) => () => void): void {
@@ -37,8 +33,10 @@ export function registerPreviewGuestIpc(holdWindow: (owner: BrowserWindow) => ()
       throw new Error('Preview owner window is unavailable')
     }
 
-    return beginPreviewGuestActivity(event.sender, webContents.fromId(webContentsId as number) ?? undefined, () =>
-      holdWindow(owner)
+    return beginPreviewGuestActivity(
+      event.sender,
+      webContents.fromId(webContentsId as number) ?? undefined,
+      () => holdWindow(owner)
     )
   })
 
@@ -55,28 +53,4 @@ export function registerPreviewGuestIpc(holdWindow: (owner: BrowserWindow) => ()
 
     return executePreviewGuestScript(event.sender, token as number, code)
   })
-
-  app.on('web-contents-created', (_event, contents) => {
-    if (contents.getType() === 'webview' && isPreviewGuestSession(contents.session)) {
-      watchPreviewGuestSignIn(contents)
-      watchPreviewGuestCertificates(contents)
-    }
-  })
-
-  ipcMain.handle('hermes:preview-sign-in:answer', (event, webContentsId: unknown, id: unknown, credentials) =>
-    answerPreviewSignIn(
-      event.sender,
-      webContents.fromId(Number(webContentsId)) ?? undefined,
-      id,
-      credentials ? { password: String(credentials.password), username: String(credentials.username) } : null
-    )
-  )
-
-  ipcMain.handle('hermes:preview-certificate:accept', (event, webContentsId: unknown) =>
-    acceptPreviewCertificate(event.sender, webContents.fromId(Number(webContentsId)) ?? undefined)
-  )
-
-  ipcMain.handle('hermes:preview-guest-frame:read', (event, webContentsId: unknown, steps: unknown, code: unknown) =>
-    readPreviewGuestFrame(event.sender, webContents.fromId(Number(webContentsId)) ?? undefined, steps, code)
-  )
 }

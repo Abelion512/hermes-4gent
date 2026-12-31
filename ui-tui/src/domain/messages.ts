@@ -53,24 +53,6 @@ const TIMELINE_EVENTS: Record<string, TimelineEventText> = {
   process_complete: backgroundFinished
 }
 
-/** The rows Hermes wrote rather than the user: a timeline event's dim ◈ marker, or a delivered background
- * result (a cron report, a hook or Kanban wake) as its title and text. Null for a message. */
-const noticeRows = (row: TranscriptRow, text: string): Msg[] | null => {
-  const { display_kind, display_metadata: meta } = row
-
-  if (display_kind && Object.hasOwn(TIMELINE_EVENTS, display_kind)) {
-    return [{ kind: 'event', role: 'system', text: TIMELINE_EVENTS[display_kind]!(row, text) }]
-  }
-
-  if (display_kind !== 'internal_notification' || meta?.presentation !== 'notice') {
-    return null
-  }
-
-  const title = typeof meta.display_text === 'string' ? meta.display_text.trim() : ''
-
-  return [...(title ? [{ kind: 'event', role: 'system', text: title } as Msg] : []), { role: 'system', text }]
-}
-
 /** A resumed user row's durable message row (backtrack browsing finds its prompt by it). */
 const storedRowId = (role: string, rowId: unknown): Pick<Msg, 'rowId'> =>
   role === 'user' && Number.isSafeInteger(rowId) && (rowId as number) > 0 ? { rowId: rowId as number } : {}
@@ -96,9 +78,6 @@ const pushToolRow = (out: Msg[], pending: string[], { content, context, name }: 
 
 // A stored user turn shows its audio/video hints as [audio: name] / [video: name] labels.
 const storedRowText = (role: string, text: string) => (role === 'user' ? labelMediaNotes(text) : text)
-
-// A resumed failed-turn boundary row is failure copy, not an answer: /copy skips it.
-const noAnswerMark = (displayKind: unknown): Partial<Msg> => (displayKind === 'failed_turn' ? { noAnswer: true } : {})
 
 export const toTranscriptMessages = (rows: unknown): Msg[] => {
   if (!Array.isArray(rows)) {
@@ -128,28 +107,24 @@ export const toTranscriptMessages = (rows: unknown): Msg[] => {
       continue
     }
 
-    // Hidden compaction handoffs are skipped entirely.
+    // Display-only timeline events: render as dim ◈ markers instead of
+    // opaque user messages. Hidden compaction handoffs are skipped entirely.
     if (display_kind === 'hidden') {
       continue
     }
 
-    const notice = noticeRows(row as TranscriptRow, text)
+    const timelineEvent =
+      display_kind && Object.hasOwn(TIMELINE_EVENTS, display_kind) ? TIMELINE_EVENTS[display_kind] : undefined
 
-    if (notice) {
-      out.push(...notice)
+    if (timelineEvent) {
+      out.push({ kind: 'event', role: 'system', text: timelineEvent(row as TranscriptRow, text) })
       pending = []
 
       continue
     }
 
     if (role === 'assistant') {
-      out.push({
-        role,
-        text,
-        ...(createdAt !== undefined && { createdAt }),
-        ...(pending.length && { tools: pending }),
-        ...noAnswerMark(display_kind)
-      })
+      out.push({ role, text, ...(createdAt !== undefined && { createdAt }), ...(pending.length && { tools: pending }) })
       pending = []
     } else if (role === 'user' || role === 'system') {
       out.push({ role, text: storedRowText(role, text), ...(createdAt !== undefined && { createdAt }), ...storedRowId(role, row_id) })

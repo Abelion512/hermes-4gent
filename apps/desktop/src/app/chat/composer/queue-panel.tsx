@@ -214,7 +214,8 @@ interface EntryActionsArgs {
 }
 
 /** Per-row trailing actions: discard for a lost row, else edit/steer/send for a local one. A
- *  server row gets only the verbs its owner serves for it: the owner orders its own FIFO. */
+ *  server row gets only the edit/steer its owner serves, never send-next: reordering it would
+ *  break the owner's one FIFO. */
 function renderEntryActions({
   busy,
   c,
@@ -274,7 +275,7 @@ function renderEntryActions({
           </Button>
         </Tip>
       )}
-      {(!entry.serverStatus || entry.serverControls?.includes('send_next')) && (
+      {!entry.serverStatus && (
         <Tip label={busy ? c.queueSendNext : c.queueSend}>
           <Button
             aria-label={busy ? c.queueSendNext : c.queueSend}

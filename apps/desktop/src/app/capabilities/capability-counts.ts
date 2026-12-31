@@ -22,7 +22,6 @@ import { useSettingsGatewayRequest } from '../settings/settings-owner-request'
 import { joinLocalServers } from './connectors/data/join'
 import { useProviderApps } from './connectors/data/provider-apps'
 import { useConnectorsListQuery, usePluginServers } from './connectors/data/queries'
-import { isConnectorReason } from './connectors/data/rpc'
 import { deriveCards } from './connectors/derive'
 import { isConnectedCard } from './connectors/redesign/taxonomy'
 import type { HostedConnectorInput, LocalServerInput } from './connectors/types'
@@ -53,10 +52,7 @@ export function useConnectorsCount(scope: ProfileScope, enabled = true, provider
     providers.refetch()
   }
 
-  // Signed out is an answer, not a failed read: the count is then the local connections alone.
-  const signedOut = list.isError && isConnectorReason(list.error, 'NEEDS_NOUS_AUTH')
-
-  if ((!list.data && list.isError && !signedOut) || (!config.data && config.isError) || providers.failed) {
+  if ((!list.data && list.isError) || (!config.data && config.isError) || providers.failed) {
     return { failed: true, retry }
   }
 
@@ -65,7 +61,7 @@ export function useConnectorsCount(scope: ProfileScope, enabled = true, provider
   }
 
   const hosted: HostedConnectorInput[] =
-    signedOut || !list.data || list.data.available === false
+    !list.data || list.data.available === false
       ? []
       : list.data.connectors.map((row, index) => ({
           connected: row.connected,

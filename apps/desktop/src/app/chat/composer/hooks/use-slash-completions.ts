@@ -3,7 +3,7 @@ import { useStore } from '@nanostores/react'
 import { useCallback, useEffect, useMemo } from 'react'
 
 import type { HermesGateway } from '@/hermes'
-import { $appLocaleVersion, translateNow, useI18n } from '@/i18n'
+import { translateNow, useI18n } from '@/i18n'
 import { sessionTitle } from '@/lib/chat-runtime'
 import {
   type CommandsCatalogLike,
@@ -126,9 +126,6 @@ export function useSlashCompletions(options: {
   const { locale } = useI18n()
   const enabled = Boolean(gateway)
   const epoch = useStore($slashCompletionsEpoch)
-  // A bundled catalog or redesign overlay lands after the first paint and bumps this: the cached
-  // backend response is still current, only the descriptions rendered from it are not.
-  const localeVersion = useStore($appLocaleVersion)
 
   const sessionParams = useMemo(
     () => (sessionId ? { session_id: sessionId } : profile ? { profile } : {}),
@@ -369,13 +366,7 @@ export function useSlashCompletions(options: {
     [skinThemes, keysFor]
   )
 
-  const live = useLiveCompletionAdapter({
-    enabled,
-    epoch: `${epoch}:${locale}:${localeVersion}`,
-    fetcher,
-    isCached,
-    toItem
-  })
+  const live = useLiveCompletionAdapter({ enabled, epoch: `${epoch}:${locale}`, fetcher, isCached, toItem })
   // Slash commands come after setup: none in the onboarding chat until its run ends.
   const off = useStore(useMemo(() => onboardingChatStore(sessionId ?? null), [sessionId]))
   const setupGuide = useStore($setupGuideOnboarding)

@@ -11,14 +11,11 @@ router = APIRouter(prefix="/api/memory/providers")
 
 
 def _resolve_flow(provider: str):
-    """Return a provider's ``oauth_flow`` module (bundled or user-dir copy). 404 when it has
-    none, 503 with the way back when ``plugins.disabled`` lists the provider."""
+    """Return a provider's ``oauth_flow`` module (bundled or user-dir copy), or raise 404."""
     if not provider.isidentifier():
         raise HTTPException(status_code=404, detail=f"unknown memory provider {provider!r}")
-    from plugins.memory import import_provider_module, parked_provider_notice
+    from plugins.memory import import_provider_module
 
-    if notice := parked_provider_notice(provider):  # in plugins.disabled: name the way back instead of a flow
-        raise HTTPException(status_code=503, detail=notice)
     try:
         return import_provider_module(provider, "oauth_flow")
     except ImportError:

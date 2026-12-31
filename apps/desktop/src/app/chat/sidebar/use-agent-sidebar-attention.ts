@@ -4,13 +4,12 @@ import { useMemo } from 'react'
 
 import { jobDeliveryFailed, jobLastRunFailed } from '@/app/cron/job-state'
 import { jobRunInFlight } from '@/app/cron/run-control'
-import { $routineJobs } from '@/app/routines/routine-dismissal'
 import type { ClientSessionState } from '@/app/types'
 import type { CronJob, SessionInfo } from '@/hermes'
 import { stableRecord } from '@/lib/stable-array'
 import { agentSidebarKey } from '@/store/agent-sidebar-preferences'
 import { $clarifyRequests } from '@/store/clarify'
-import { getCronJobsSnapshotScope } from '@/store/cron'
+import { $cronJobs, getCronJobsSnapshotScope } from '@/store/cron'
 import {
   $approvalRequests,
   $secretRequests,
@@ -367,7 +366,7 @@ function collectScheduleAttention(jobs: CronJob[], claim: ClaimAttention): void 
       continue
     }
 
-    if (!job.failure_dismissed && (jobLastRunFailed(job) || jobDeliveryFailed(job))) {
+    if (jobLastRunFailed(job) || jobDeliveryFailed(job)) {
       const since = job.last_run_at ? Date.parse(job.last_run_at) : NaN
       claim(owner, { kind: 'failed', ...(Number.isFinite(since) ? { since } : {}) })
     }
@@ -387,7 +386,7 @@ export function useAgentSidebarAttention(
   const dots = useStore($sessionDotStateById)
   const approvals = useStore($approvalRequests)
   const inputs = useStore($pendingInputs)
-  const jobs = useStore($routineJobs)
+  const jobs = useStore($cronJobs)
   const markers = useStore($unreadFinishedMarkers)
   const unreadGuard = useStore($unreadWriteGuard)
 

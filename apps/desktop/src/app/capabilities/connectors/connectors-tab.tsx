@@ -33,8 +33,7 @@ import {
   EMPTY_CONNECTORS_FILTER,
   forgetAbandoned,
   hostedCardKey,
-  localServerName,
-  showSwitching
+  localServerName
 } from './derive'
 import { DisconnectConfirm, type Disconnecting } from './disconnect-confirm'
 import { HostedConnectorDialog, type PendingRename } from './hosted-dialog'
@@ -115,8 +114,8 @@ export function ConnectorsTab({
   const lastKnownServers = useMemo(() => seedLocalServers(profile), [profile])
 
   const servers = useMemo(
-    () => showSwitching([...(mcp.configLoading ? lastKnownServers : local), ...pluginServers], mcp.switching),
-    [lastKnownServers, local, mcp.configLoading, mcp.switching, pluginServers]
+    () => [...(mcp.configLoading ? lastKnownServers : local), ...pluginServers],
+    [lastKnownServers, local, mcp.configLoading, pluginServers]
   )
 
   useEffect(() => {

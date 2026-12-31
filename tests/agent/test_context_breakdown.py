@@ -2,16 +2,7 @@
 
 from unittest.mock import MagicMock, patch
 
-from agent.compaction.context_compressor import ContextCompressor
-from agent.compaction.ui.display import compute_session_context_breakdown
-
-
-def _compressor(context_length: int, last_prompt_tokens: int = 0, last_real_prompt_tokens: int = 0):
-    """The built-in compressor with this window and ledger (the meter reads real engines only)."""
-    compressor = ContextCompressor(model="openai/gpt-5.4", config_context_length=context_length, quiet_mode=True)
-    compressor.context_length = context_length
-    compressor.last_prompt_tokens, compressor.last_real_prompt_tokens = last_prompt_tokens, last_real_prompt_tokens
-    return compressor
+from agent.compaction.context_breakdown import compute_session_context_breakdown
 
 def _make_agent(
     *,
@@ -32,7 +23,10 @@ def _make_agent(
     agent._memory_store = None
     agent._memory_enabled = True
     agent._user_profile_enabled = True
-    agent.context_compressor = _compressor(context_length, last_prompt_tokens)
+    agent.context_compressor = MagicMock(
+        context_length=context_length,
+        last_prompt_tokens=last_prompt_tokens,
+    )
     return agent, {"stable": stable, "context": context, "volatile": volatile}
 
 def test_breakdown_includes_major_categories():
@@ -56,8 +50,8 @@ def test_breakdown_includes_major_categories():
 def test_context_used_never_exceeds_model_window():
     """Regression for #109760: anchor + appended-delta estimate can overshoot the window
     (355.8k / 262.1k); one prompt can never be larger than the model's context."""
-    from agent.compaction.ui.display import context_usage_fields
-    from agent.compaction.context_accounting import capture_usage_anchor
+    from agent.compaction.context_breakdown import context_usage_fields
+    from agent.compaction.usage_anchor import capture_usage_anchor
 
     history = [{"role": "user", "content": "start"}, {"role": "assistant", "content": "ok"}]
     agent, parts = _make_agent(context_length=262_144)
@@ -71,7 +65,8 @@ def test_context_used_never_exceeds_model_window():
     assert data["context_used"] <= data["context_max"]
     assert data["context_percent"] == 100
 
-    seeded = context_usage_fields(_compressor(262_144, 400_000, 150_000))
+    seeded = context_usage_fields(MagicMock(context_length=262_144, last_prompt_tokens=400_000,
+                                            last_real_prompt_tokens=150_000))
     assert seeded["context_used"] <= seeded["context_max"]
 
 def test_empty_transcript_still_reports_the_conversation_category():
@@ -100,7 +95,7 @@ def test_empty_transcript_still_reports_the_conversation_category():
 
 # ── /context renderers (pure functions over the payload) ────────────────────
 
-from agent.compaction.ui.display import (
+from agent.compaction.context_breakdown import (
     render_context_breakdown_lines,
     render_context_grid,
 )

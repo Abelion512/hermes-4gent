@@ -75,22 +75,12 @@ export function resolveExpectHistory(
   return true
 }
 
-/** Every stored id that names this bot's forever-chat: the durable registry
- *  row, the compression-lineage tip, and the ids it was stored under before. */
-export function canonicalChatIds(bot: null | RosterRow | undefined): string[] {
-  const canonical = bot?.canonical_session
-
-  return [
-    ...new Set([canonical?.id, canonical?.resolved_id, ...(canonical?.earlier_ids ?? [])].filter(Boolean).map(String))
-  ]
-}
-
 /** Is the chat on screen the given bot's forever-chat?
  *
  *  Identity comes off the roster's `canonical_session`, resolved server-side
- *  by title, and matches ANY id the chat goes by — a compacted Bot Chat is on
- *  screen under its tip id while the registry still names it by the root, and
- *  a tab opened before an older version split the chat names an earlier one.
+ *  by title, and matches EITHER the durable registry row or the
+ *  compression-lineage tip — a compacted Bot Chat is on screen under its tip
+ *  id while the registry still names it by the root.
  *
  *  Takes the STORED id. The runtime id belongs to a different id space and
  *  matches neither, which is how the `/new` guard that calls this went dead. */
@@ -98,7 +88,13 @@ export function isCanonicalChatOnScreen(
   bot: null | RosterRow | undefined,
   storedSessionId: null | string | undefined
 ): boolean {
-  return Boolean(storedSessionId) && canonicalChatIds(bot).includes(String(storedSessionId))
+  const canonical = bot?.canonical_session
+
+  if (!storedSessionId || !canonical) {
+    return false
+  }
+
+  return [canonical.id, canonical.resolved_id].filter(Boolean).map(String).includes(String(storedSessionId))
 }
 
 interface OpenStoredBotChatOptions {
@@ -112,17 +108,15 @@ interface OpenStoredBotChatOptions {
    *  always replaced the first; ⌘-click / "Open in new tab" on a bot row
    *  pass `tab` so two Bot Chats can stay open side by side. */
   intent?: BotChatOpenIntent
-  watch?: OpenWatch
 }
 
-export type OpenWatch = Awaited<ReturnType<typeof host.prepareUserOpen>>
 export type BotChatOpenIntent = 'in-place' | 'tab'
 
 async function openStoredBotChat(
   owner: RosterRow | string,
   storedId: string,
   summary: CanonicalChatRow,
-  { background = false, intent = 'in-place', watch }: OpenStoredBotChatOptions = {}
+  { background = false, intent = 'in-place' }: OpenStoredBotChatOptions = {}
 ): Promise<string> {
   if (!storedId || typeof host.openSession !== 'function') {
     throw new Error('This Hermes Desktop version cannot open stored sessions')
@@ -185,8 +179,7 @@ async function openStoredBotChat(
     workspaceMode: 'bots',
     workspaceOwnerKey: ownerKey,
     retryHydrationTimeoutOnce: true,
-    tabTitle: CANONICAL_CHAT_TITLE,
-    watch
+    tabTitle: CANONICAL_CHAT_TITLE
   })
 
   return storedId
@@ -290,9 +283,6 @@ function errorAndCause(error: unknown): unknown[] {
 // sentence; an IPC rejection wraps it, so it is matched out of the message.
 const CLOUD_NOT_RUNNING = /This Hermes Cloud machine is [a-z]+\. Start it in Hermes Cloud, then try again\./
 
-// Main's refusal of a dial to an SSH machine whose update is running (shared/src/machine-updating.ts).
-const MACHINE_UPDATING = /Hermes on “([^”]+)” is being updated\./
-
 function cloudMachineNotRunningReason(error: unknown): null | string {
   const message = error instanceof Error ? error.message : typeof error === 'string' ? error : ''
 
@@ -365,14 +355,6 @@ export function notifyBotOpenFailure(
   // A stopped Cloud machine says so, whatever step met it: no retry reaches it.
   const notRunning = errorAndCause(error).map(cloudMachineNotRunningReason).find(Boolean) ?? null
   const reason = notRunning ?? (explain ? botOpenReason(error, bot, name, step) : null)
-  const updating = detail?.match(MACHINE_UPDATING)?.[1]
-
-  // Not a failure, and nothing to fix in the gateway settings: it opens again once the update ends.
-  if (updating) {
-    host.notify?.({ kind: 'info', title: b.openChatFailedTitle(name), message: b.openReasonUpdating(updating) })
-
-    return
-  }
 
   if (botModeGatewayNeedsUpdate(error)) {
     const connectionLabel = bot.connectionLabel || bot.connectionId || 'Hermes'
@@ -567,7 +549,6 @@ interface CreateCanonicalChatOptions {
   intent?: BotChatOpenIntent
   kickoff?: boolean
   openingStillCurrent?: (() => boolean) | null
-  watch?: OpenWatch
 }
 
 interface OpenCanonicalChatOptions {
@@ -583,8 +564,6 @@ interface OpenCanonicalChatOptions {
   /** See OpenStoredBotChatOptions.intent. Only honored for an EXISTING Bot
    *  Chat; a freshly minted one always lands in main. */
   intent?: BotChatOpenIntent
-  /** What `host.prepareUserOpen` returned for this click. */
-  watch?: OpenWatch
 }
 
 /** The self-introduction a brand-new bot is born with (#91827).
@@ -704,7 +683,7 @@ export async function createCanonicalChat(
 
 function ensureCanonicalChat(
   owner: RosterRow | string,
-  { intent = 'in-place', kickoff = false, openingStillCurrent = null, watch }: CreateCanonicalChatOptions = {}
+  { intent = 'in-place', kickoff = false, openingStillCurrent = null }: CreateCanonicalChatOptions = {}
 ): Promise<CanonicalChatOpen | null> {
   const { bot, name, key, route } = botOwner(owner)
   const inflight = canonicalCreations.get(key)
@@ -724,8 +703,7 @@ function ensureCanonicalChat(
       keepAllProfilesScope: route ? true : false,
       workspaceMode: 'bots',
       workspaceOwnerKey: botWorkspaceOwnerKey(bot),
-      tabTitle: CANONICAL_CHAT_TITLE,
-      watch
+      tabTitle: CANONICAL_CHAT_TITLE
     })
 
   if (inflight) {
@@ -758,7 +736,7 @@ function ensureCanonicalChat(
     const openedId = String(row.resolved_id || row.id)
 
     if (typeof host.openSession === 'function' && canNavigate()) {
-      await openStoredBotChat(owner, openedId, row, { intent, watch })
+      await openStoredBotChat(owner, openedId, row, { intent })
     }
 
     return { openedId, registryId: String(row.id) }
@@ -948,7 +926,7 @@ async function mountFreshCanonical(
  *  bot's chat opens without re-homing Desktop's chrome. */
 export async function openBotCanonicalChat(
   owner: RosterRow | string,
-  { background = false, openingStillCurrent = null, intent = 'in-place', watch }: OpenCanonicalChatOptions = {}
+  { background = false, openingStillCurrent = null, intent = 'in-place' }: OpenCanonicalChatOptions = {}
 ): Promise<CanonicalChatOpen | null> {
   const existing = await findExistingCanonicalChat(owner)
 
@@ -958,7 +936,7 @@ export async function openBotCanonicalChat(
     }
 
     const openedId = existing.resolved_id || existing.id
-    await openStoredBotChat(owner, openedId, existing, { background, intent, watch })
+    await openStoredBotChat(owner, openedId, existing, { background, intent })
 
     // Both identities matter downstream: the durable registry row names the
     // chat; the resolved lineage tip is what actually takes session focus.
@@ -980,7 +958,7 @@ export async function openBotCanonicalChat(
   // A row that turns up during creation (a racing writer, a title conflict)
   // is an existing chat: it keeps the caller's tab intent and reports the
   // tip it actually opened.
-  return ensureCanonicalChat(owner, { intent, openingStillCurrent, watch })
+  return ensureCanonicalChat(owner, { intent, openingStillCurrent })
 }
 
 export async function prepareBotSource(bot: RosterRow) {

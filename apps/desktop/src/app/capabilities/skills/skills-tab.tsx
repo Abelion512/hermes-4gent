@@ -1,8 +1,7 @@
-import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { ArchiveSkillConfirmDialog } from '@/app/learning/archive-skill-confirm-dialog'
 import { CodeEditor, type CodeEditorApi } from '@/components/chat/code-editor'
-import { useDiscardQuestion } from '@/components/chat/discard-changes'
 import { Button } from '@/components/ui/button'
 import { Loader } from '@/components/ui/loader'
 import { editLearningNode, getLearningNode, type ProfileScope, profileScopeKey, setSkillEnabled } from '@/hermes'
@@ -72,7 +71,7 @@ function ScopedSkillsTab({
   const saving = useRef(false)
   const [busy, setBusy] = useState(false)
   const [editorLoading, setEditorLoading] = useState(false)
-  const [skillEditor, setSkillEditor] = useState<null | { name: string; original: string }>(null)
+  const [skillEditor, setSkillEditor] = useState<null | { name: string }>(null)
   const [skillDraft, setSkillDraft] = useState('')
   const [skillSaving, setSkillSaving] = useState(false)
   const [archiveTarget, setArchiveTarget] = useState<null | string>(null)
@@ -233,7 +232,7 @@ function ScopedSkillsTab({
         expandSkillPaneIfCollapsed()
       }
 
-      setSkillEditor({ name, original: node.content })
+      setSkillEditor({ name })
       setSkillDraft(node.content)
     } catch (err) {
       if (mounted.current && request === editorRequest.current) {
@@ -256,14 +255,6 @@ function ScopedSkillsTab({
     setEditorLoading(false)
     setSkillEditor(null)
   }, [])
-
-  const { askFirst, question, requestClose } = useDiscardQuestion({
-    active: skillEditor !== null,
-    editorApi,
-    isDirty: () => skillEditor !== null && skillDraft !== skillEditor.original,
-    label: `${skillEditor?.name}/SKILL.md`,
-    onDiscard: closeSkillEditor
-  })
 
   const saveSkillEdit = async () => {
     if (!skillEditor || saving.current) {
@@ -356,17 +347,11 @@ function ScopedSkillsTab({
             return false
           }
 
-          requestClose()
+          closeSkillEditor()
 
           return true
         }}
         onDetailExit={closeSkillEditor}
-        onDetailLeave={leave =>
-          askFirst(() => {
-            closeSkillEditor()
-            leave()
-          })
-        }
         onDrilldownChange={onDrilldownChange}
         onQueryChange={onQueryChange}
         profile={profile}
@@ -378,10 +363,9 @@ function ScopedSkillsTab({
               draft={skillDraft}
               mode="pane"
               name={skill.name}
-              onCancel={requestClose}
+              onCancel={closeSkillEditor}
               onChange={setSkillDraft}
               onSave={() => void saveSkillEdit()}
-              question={question}
               saving={skillSaving}
             />
           ) : null
@@ -423,10 +407,9 @@ function ScopedSkillsTab({
                 draft={skillDraft}
                 mode="inline"
                 name={skill.name}
-                onCancel={requestClose}
+                onCancel={closeSkillEditor}
                 onChange={setSkillDraft}
                 onSave={() => void saveSkillEdit()}
-                question={question}
                 saving={skillSaving}
               />
             ) : null
@@ -516,8 +499,6 @@ interface SkillEditorProps {
   onCancel: () => void
   onChange: (value: string) => void
   onSave: () => void
-  /** Rendered inside the editor so it stacks above the detail dialog around it. */
-  question: ReactNode
   saving: boolean
 }
 
@@ -530,7 +511,6 @@ function SkillEditor({
   onCancel,
   onChange,
   onSave,
-  question,
   saving
 }: SkillEditorProps) {
   const { t } = useI18n()
@@ -563,7 +543,6 @@ function SkillEditor({
         title={<span className="text-[0.68rem] font-normal text-muted-foreground/60">{title}</span>}
       >
         {editor}
-        {question}
       </DetailPane>
     )
   }
@@ -578,7 +557,6 @@ function SkillEditor({
         {saveButton}
       </div>
       <div className="h-[min(20rem,40vh)] min-h-48">{editor}</div>
-      {question}
     </section>
   )
 }

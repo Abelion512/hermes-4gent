@@ -1,7 +1,6 @@
 import { translateNow } from '@/i18n'
 import { summarizeShellCommand } from '@/lib/summarize-command'
 import { firstStringField } from '@/lib/text'
-import { externalServiceIdentity, resolveEffectiveToolNames } from '@/lib/tool-service-logo'
 
 import {
   compactPreview,
@@ -10,7 +9,6 @@ import {
   hostnameOf,
   isFileEditTool,
   parseMaybeObject,
-  toolCallBlocked,
   toolCallFailed
 } from './fallback-model'
 import { skillActivityTitle } from './skill-activity'
@@ -34,17 +32,7 @@ export function isToolCallPart<T extends { type: string }>(part: T): part is Ext
 }
 
 type RunCategory =
-  | 'analyze'
-  | 'blocked'
-  | 'browse'
-  | 'delegate'
-  | 'edit'
-  | 'explore'
-  | 'interact'
-  | 'other'
-  | 'read'
-  | 'run'
-  | 'search'
+  'analyze' | 'browse' | 'delegate' | 'edit' | 'explore' | 'interact' | 'other' | 'read' | 'run' | 'search'
 
 // Clause order is fixed so the same run always reads the same way, whichever
 // category happens to be live.
@@ -57,23 +45,12 @@ const CATEGORY_ORDER: readonly RunCategory[] = [
   'interact',
   'analyze',
   'run',
-  'blocked',
   'delegate',
   'other'
 ]
 
 const CATEGORY_COPY: Record<RunCategory, { noun: [string, string]; past: string; present: string }> = {
   analyze: { noun: ['image', 'images'], past: 'Analyzed', present: 'Analyzing' },
-  // A refused command never ran, so it is never counted under "Ran".
-  blocked: {
-    noun: ['command', 'commands'],
-    get past() {
-      return translateNow('assistant.tool.actions.blocked')
-    },
-    get present() {
-      return translateNow('assistant.tool.actions.blocked')
-    }
-  },
   browse: { noun: ['page', 'pages'], past: 'Opened', present: 'Opening' },
   delegate: { noun: ['task', 'tasks'], past: 'Delegated', present: 'Delegating' },
   edit: { noun: ['file', 'files'], past: 'Edited', present: 'Editing' },
@@ -110,12 +87,6 @@ function toolCategory(toolName: string): RunCategory {
   return TOOL_CATEGORY[toolName] ?? (toolName.startsWith('browser_') ? 'interact' : 'other')
 }
 
-function callCategory(tool: ToolCallLike): RunCategory {
-  const category = toolCategory(tool.toolName)
-
-  return category === 'run' && toolCallBlocked(tool) ? 'blocked' : category
-}
-
 /**
  * How many things one call acted on. One call is one thing everywhere except
  * `web_extract`, which takes up to five URLs — counting its calls would report
@@ -135,35 +106,25 @@ function isPending(tool: ToolCallLike): boolean {
   return tool.result === undefined && tool.completedAt === undefined
 }
 
-const DRAFTING_KEY: Record<RunCategory, string> = {
-  analyze: 'other',
-  blocked: 'command',
-  browse: 'page',
-  delegate: 'delegate',
-  edit: 'edit',
-  explore: 'lookup',
-  interact: 'browser',
-  other: 'other',
-  read: 'page',
-  run: 'command',
-  search: 'search'
-}
-
 /**
- * How a call reads while the model is still writing it — "Writing command…".
- * Nothing runs yet, so this never borrows the live verb ("Running"): that one
- * belongs to the tool's own row, which appears when the tool starts.
+ * How a tool reads while it is happening — "Editing", "Exploring". Shared with
+ * the status line that covers the gap before a tool starts, so the same run is
+ * described in the same words from the moment the model drafts it.
  */
-export function toolDraftingLabel(toolName: string): string {
-  return translateNow(`assistant.tool.drafting.${DRAFTING_KEY[toolCategory(toolName)]}`)
+export function toolPresentVerb(toolName: string): string {
+  if (toolName === 'skill_view') {
+    return translateNow('assistant.tool.skillActivity.loading')
+  }
+
+  return CATEGORY_COPY[toolCategory(toolName)].present
 }
 
 /** The thing a tool acted on, as the header should name it. */
 function toolTarget(tool: ToolCallLike): string {
   const args = parseMaybeObject(tool.args)
-  const category = callCategory(tool)
+  const category = toolCategory(tool.toolName)
 
-  if (category === 'run' || category === 'blocked') {
+  if (category === 'run') {
     return summarizeShellCommand(firstStringField(args, ['command', 'code']))
   }
 
@@ -234,12 +195,10 @@ export function summarizeToolRun(tools: readonly ToolCallLike[], live: boolean):
   // pending. The most recent call covers these, and it's the one the ticker is
   // showing anyway.
   const narrating = live ? (tools.find(isPending) ?? tools.at(-1)) : undefined
-  const liveCategory = narrating ? callCategory(narrating) : null
+  const liveCategory = narrating ? toolCategory(narrating.toolName) : null
 
   const byCategory = new Map<RunCategory, ToolCallLike[]>()
   const skillClauses: string[] = []
-  const integrationServices = new Map<string, string>()
-  const liveServices = new Set<string>()
 
   for (const tool of tools) {
     const skill = skillActivityTitle(tool, live)
@@ -250,26 +209,7 @@ export function summarizeToolRun(tools: readonly ToolCallLike[], live: boolean):
       continue
     }
 
-    const effectiveNames = resolveEffectiveToolNames(tool.toolName, tool.args)
-    const identities = effectiveNames
-      .map(name => externalServiceIdentity(name))
-      .filter((item): item is NonNullable<typeof item> => item !== null)
-
-    if (identities.length > 0) {
-      for (const identity of identities) {
-        if (!integrationServices.has(identity.key)) {
-          integrationServices.set(identity.key, identity.title)
-        }
-
-        if (live && tool === narrating) {
-          liveServices.add(identity.key)
-        }
-      }
-
-      continue
-    }
-
-    const category = callCategory(tool)
+    const category = toolCategory(tool.toolName)
     const group = byCategory.get(category)
 
     if (group) {
@@ -279,9 +219,6 @@ export function summarizeToolRun(tools: readonly ToolCallLike[], live: boolean):
     }
   }
 
-  const integrationClauses = [...integrationServices.entries()].map(([key, title]) =>
-    translateNow(liveServices.has(key) ? 'assistant.tool.usingIntegration' : 'assistant.tool.usedIntegration', title)
-  )
   const clauses = CATEGORY_ORDER.flatMap(category => {
     const group = byCategory.get(category)
 
@@ -294,7 +231,5 @@ export function summarizeToolRun(tools: readonly ToolCallLike[], live: boolean):
     clauses.push(translateNow('assistant.tool.failedCalls', failed))
   }
 
-  return [...integrationClauses, ...skillClauses, ...clauses]
-    .map((text, index) => (index === 0 ? text : lowerFirst(text)))
-    .join(', ')
+  return [...skillClauses, ...clauses].map((text, index) => (index === 0 ? text : lowerFirst(text))).join(', ')
 }

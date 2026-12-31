@@ -160,9 +160,7 @@
   gap: 0.5rem;
 }
 .agent-settings-instructions-section {
-  display: flex;
-  flex: 1 0 auto;
-  flex-direction: column;
+  display: grid;
   gap: 0.75rem;
 }
 .agent-settings-instructions-section > header h3 {
@@ -204,10 +202,8 @@
 .agent-settings-instructions {
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
-  /* Fills the height the page has left; a short window keeps 322px and scrolls the page instead. */
-  flex: 1 0 20.125rem;
+  height: 20.125rem;
   min-width: 0;
-  min-height: 0;
   border: 0;
   border-radius: var(--portal-radius-settings-card);
   background: var(--ui-bg-card);

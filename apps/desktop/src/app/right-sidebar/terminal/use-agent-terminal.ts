@@ -16,7 +16,6 @@ import {
 } from './agent-terminal-stream'
 import { makeTerminalReader, registerTerminalReader } from './buffer'
 import { mirrorSelection, terminalClipboardIntent } from './clipboard'
-import { terminalFocusHeld } from './focus-hold'
 import { terminalLinkHandler, terminalWebLinksAddon } from './links'
 import { isMacPlatform, resolveSurfaceColor, terminalTheme } from './selection'
 import { registerTerminalContextMenu } from './terminal-context-menu'
@@ -290,9 +289,7 @@ export function useAgentTerminal({ active, id, procId }: { active: boolean; id: 
       // Take focus on activation (parity with the user terminal) so the active
       // agent tab holds focus and ⌘W's isFocusWithin('[data-terminal]') routes
       // the close to this tab rather than to a preview.
-      if (!terminalFocusHeld()) {
-        term?.focus()
-      }
+      term?.focus()
     })
 
     return () => cancelAnimationFrame(frame)

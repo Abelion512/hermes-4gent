@@ -145,19 +145,9 @@ const DEFAULT_VALUES: Record<'mac' | 'windows', Record<Appearance, TranslucencyV
 /**
  * The untouched values for an appearance on this platform. Linux never reaches
  * here — translucency is unsupported there, so nothing resolves.
- *
- * The default tint is a glass tint. Without a glass material (Windows before
- * 11 22H2) the window runs Clear, where the same number would fade the whole
- * window, text included, so nobody's untouched window starts see-through.
  */
-export function defaultTranslucencyValues(
-  appearance: Appearance,
-  isWindows: boolean,
-  glassSupported = true
-): TranslucencyValues {
-  const values = DEFAULT_VALUES[isWindows ? 'windows' : 'mac'][appearance]
-
-  return glassSupported ? values : { ...values, intensity: TRANSLUCENCY_MIN }
+export function defaultTranslucencyValues(appearance: Appearance, isWindows: boolean): TranslucencyValues {
+  return DEFAULT_VALUES[isWindows ? 'windows' : 'mac'][appearance]
 }
 
 /**
@@ -297,7 +287,7 @@ export function defaultTranslucencyState(
   isWindows: boolean
 ): TranslucencyState {
   return {
-    ...defaultTranslucencyValues(appearance, isWindows, glassSupported),
+    ...defaultTranslucencyValues(appearance, isWindows),
     mode: normalizeMode(undefined, glassSupported)
   }
 }
@@ -360,10 +350,9 @@ export function normalizeBook(payload: unknown, glassSupported: boolean): Transl
 export function resolveTranslucency(
   book: TranslucencyBook,
   appearance: Appearance,
-  isWindows: boolean,
-  glassSupported = true
+  isWindows: boolean
 ): TranslucencyState {
-  const fallback = defaultTranslucencyValues(appearance, isWindows, glassSupported)
+  const fallback = defaultTranslucencyValues(appearance, isWindows)
   const slot = book[appearance]
 
   return {

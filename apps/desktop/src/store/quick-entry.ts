@@ -17,9 +17,6 @@
 
 import { atom } from 'nanostores'
 
-import { translateNow } from '@/i18n'
-import { notifyError } from '@/store/notifications'
-
 export interface QuickEntryState {
   enabled: boolean
   /** null before the first read; the settings row shows a skeleton until then. */
@@ -109,9 +106,8 @@ export async function saveQuickEntrySettings(patch: { enabled?: boolean; shortcu
 
   try {
     applyStatus(await setSettings(patch))
-  } catch (error) {
+  } catch {
     $quickEntry.set(previous)
-    notifyError(error, translateNow('sharedMetrics.saveFailed'))
   }
 }
 
@@ -231,11 +227,8 @@ export type QuickComposerEvent =
   | { type: 'window'; window: null | QuickEntryWindowAttachment }
 
 export function isQuickEntryUnconfirmed(result: QuickEntrySubmitResult) {
-  return (
-    result.code === 'timeout' ||
-    result.code === 'delivery-unknown' ||
+  return result.code === 'timeout' || result.code === 'delivery-unknown' ||
     (result.retryable === false && (result.code === 'submit-failed' || result.code === 'submit-identity-mismatch'))
-  )
 }
 
 /**
@@ -292,15 +285,11 @@ export const initialQuickComposerState: QuickComposerState = {
 // while hidden, the next summon must still show the text and spent-image hint.
 // A normal dismissal clears both the draft and error, so it cannot resurrect one.
 function ownsDraft(state: QuickComposerState) {
-  return (
-    state.submitting || state.unknownSubmitId !== null || (state.error !== null && state.draft !== '' && !state.window)
-  )
+  return state.submitting || state.unknownSubmitId !== null || (state.error !== null && state.draft !== '' && !state.window)
 }
 
 export function quickTargetAvailable(target: string, sessions: QuickEntrySessionOption[]) {
-  return (
-    target === QUICK_TARGET_CURRENT || target === QUICK_TARGET_NEW || sessions.some(session => session.id === target)
-  )
+  return target === QUICK_TARGET_CURRENT || target === QUICK_TARGET_NEW || sessions.some(session => session.id === target)
 }
 
 export function quickComposerReducer(state: QuickComposerState, event: QuickComposerEvent): QuickComposerTransition {

@@ -30,7 +30,6 @@ import {
   StatusbarItemView,
   StatusbarVisibilityRows
 } from '@/app/shell/statusbar-controls'
-import { SystemVitalsChips, useBarDragScroll, useBarWheelScroll } from '@/app/shell/system-vitals-statusbar'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu'
 import { Tip, TipKeybindLabel } from '@/components/ui/tooltip'
 import { $browserShortViewport, $virtualKeyboardOpen } from '@/lib/browser-viewport'
@@ -353,13 +352,6 @@ export function PortalStatusBarItems(props: { contributed: ReadonlySet<string>; 
     }
   }
 
-  // The whole strip is one scroller: the wheel turns it and a mouse drag pans it
-  // (system-vitals-statusbar.tsx).
-  const bar = useRef<HTMLDivElement | null>(null)
-
-  useBarWheelScroll(bar)
-  useBarDragScroll(bar)
-
   const shown = statusBarItems(props.items, props.contributed, hiddenIds, order)
   const sortable = shown.filter(item => !isTrailing(item))
   const sortableIds = sortable.map(item => item.id)
@@ -403,18 +395,17 @@ export function PortalStatusBarItems(props: { contributed: ReadonlySet<string>; 
   // A wheel over the strip scrolls it sideways: the bar's items can outgrow a narrow window, and a
   // plain wheel is the only horizontal gesture a mouse has there. Registered non-passively, so a
   // wheel that actually moves the strip cannot also scroll the page behind it.
+  const stripRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
-    const strip = bar.current
+    const strip = stripRef.current
 
     if (!strip) {
       return
     }
 
     const onWheel = (event: WheelEvent) => {
-      const scroller = strip.closest('[data-slot=portal-status-bar]') ?? strip
-
-      if (scroller.scrollWidth <= scroller.clientWidth) {
+      if (strip.scrollWidth <= strip.clientWidth) {
         return
       }
 
@@ -424,11 +415,11 @@ export function PortalStatusBarItems(props: { contributed: ReadonlySet<string>; 
         return
       }
 
-      const before = scroller.scrollLeft
+      const before = strip.scrollLeft
 
-      scroller.scrollLeft = before + delta
+      strip.scrollLeft = before + delta
 
-      if (scroller.scrollLeft !== before) {
+      if (strip.scrollLeft !== before) {
         event.preventDefault()
       }
     }
@@ -439,8 +430,7 @@ export function PortalStatusBarItems(props: { contributed: ReadonlySet<string>; 
   }, [])
 
   const chips = (
-    <div data-slot="portal-status-bar-items" ref={bar}>
-      <SystemVitalsChips />
+    <div data-slot="portal-status-bar-items" ref={stripRef}>
       <DndContext
         accessibility={{ screenReaderInstructions: { draggable: copy.reorderInstructions } }}
         collisionDetection={closestCenter}

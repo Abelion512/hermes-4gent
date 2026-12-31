@@ -12,8 +12,6 @@ import { $landingMoment, $starterIdeas } from '@/store/starter-ideas'
 
 import { pickPlaceholder } from '../composer-utils'
 
-import { useStartingText } from './use-starting-text'
-
 interface UseComposerPlaceholderOptions {
   disabled: boolean
   /** The composer's profile; the active gateway profile when absent. */
@@ -79,7 +77,6 @@ export function useComposerPlaceholder({
   sessionCreated: (scope: string) => void
 } {
   const { t } = useI18n()
-  const startingText = useStartingText()
   const redesign = usePortalShell()
   const activeProfile = useStore($activeGatewayProfile)
   const transition = useStore($backendTransitions)[transitionProfileKey(profile || activeProfile)] ?? null
@@ -143,7 +140,7 @@ export function useComposerPlaceholder({
     : disabled
       ? reconnecting
         ? t.composer.placeholderReconnecting
-        : startingText
+        : t.composer.placeholderStarting
       : (newcomerPlaceholder ?? restingPlaceholder)
 
   return { placeholder, sessionCreated: created => (createdScopeRef.current = created) }

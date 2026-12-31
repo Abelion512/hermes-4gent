@@ -15,13 +15,6 @@ import ntpath
 import os
 
 
-# Tools below the system directory's top level, relative to it. Every other name is ``<name>.exe``.
-_SUBPATHS = {
-    "powershell": ("WindowsPowerShell", "v1.0", "powershell.exe"),
-    "wmic": ("wbem", "WMIC.exe"),
-}
-
-
 @functools.cache
 def _system_directory() -> str:
     import ctypes
@@ -34,7 +27,7 @@ def _system_directory() -> str:
 
 
 def system_tool(name: str) -> str:
-    """``name`` as the absolute path of the copy in the Windows system directory.
+    """``name`` (a tool at the system directory's top level) as the absolute path of that copy.
 
     Off Windows the name comes back unchanged (POSIX ``exec`` never searches the cwd). The path is
     returned whether or not the file exists: a missing tool fails the spawn with
@@ -42,5 +35,4 @@ def system_tool(name: str) -> str:
     """
     if os.name != "nt":  # the host itself, like core._known_dir_variants: kernel32 is only here
         return name
-    stem = name.lower().removesuffix(".exe")
-    return ntpath.join(_system_directory(), *_SUBPATHS.get(stem, (f"{stem}.exe",)))
+    return ntpath.join(_system_directory(), name.lower().removesuffix(".exe") + ".exe")

@@ -12,7 +12,6 @@
     "../line",
     "../simplex",
     "../ntfy",
-    "../sms",
     "../irc",
     "../open-webui",
     "../relay",

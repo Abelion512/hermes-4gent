@@ -3,15 +3,7 @@ import './compact-controls-sheet.css'
 import { DEFAULT_REASONING_EFFORT } from '@hermes/shared'
 import { useStore } from '@nanostores/react'
 import { atom } from 'nanostores'
-import {
-  type MouseEvent,
-  type MutableRefObject,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState
-} from 'react'
+import { type MouseEvent, type MutableRefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { useSessionView } from '@/app/chat/session-view'
 import { $widthClass } from '@/app/redesign/breakpoints'
@@ -35,7 +27,7 @@ import { $signUpRequired } from '@/store/visitor-access'
 import { useComposerCodingRow } from './coding-status'
 import { useComposerModelPillLabel } from './contrib'
 import { GHOST_ICON_BTN } from './control-classes'
-import { focusEditorWithCaret, onComposerModelMenuRequest } from './focus'
+import { onComposerModelMenuRequest } from './focus'
 import { ModelPill } from './model-pill'
 import { ReasoningPill } from './reasoning-pill'
 import { RICH_INPUT_SLOT } from './rich-editor'
@@ -85,13 +77,17 @@ function captureActiveEditorSelection(): (() => void) | null {
       return
     }
 
-    // A draft repainted behind the sheet replaced the saved nodes: then the caret goes to its end.
-    focusEditorWithCaret(editor)
+    editor.focus({ preventScroll: true })
 
     if (savedRange && editor.contains(savedRange.anchorNode) && editor.contains(savedRange.focusNode)) {
       window
         .getSelection()
-        ?.setBaseAndExtent(savedRange.anchorNode, savedRange.anchorOffset, savedRange.focusNode, savedRange.focusOffset)
+        ?.setBaseAndExtent(
+          savedRange.anchorNode,
+          savedRange.anchorOffset,
+          savedRange.focusNode,
+          savedRange.focusOffset
+        )
     }
   }
 }
@@ -239,7 +235,6 @@ function resolveModelSummaryLabel({
 
   return formatModelPillLabel(currentModel, {
     fastMode,
-    listed: model.listedModels,
     requireCapabilities: !runtimeId,
     serviceTier,
     supportsFast: model.supportsFast,
@@ -411,7 +406,9 @@ export function ComposerCompactControlsTrigger({
             role="img"
           />
         )}
-        {summary.effortLabel && <span className="shrink-0 text-(--ui-text-tertiary)">· {summary.effortLabel}</span>}
+        {summary.effortLabel && (
+          <span className="shrink-0 text-(--ui-text-tertiary)">· {summary.effortLabel}</span>
+        )}
         {summary.projectLabel && (
           <span className="min-w-0 shrink truncate text-(--ui-text-tertiary)">· {summary.projectLabel}</span>
         )}
@@ -623,7 +620,9 @@ export function ComposerCompactControlsSheet({
             className="flex items-center justify-between gap-3 border-b border-(--ui-stroke-tertiary) py-1"
             data-slot="composer-controls-row"
           >
-            <span className="shrink-0 text-xs font-medium text-(--ui-text-secondary)">{t.settings.sections.model}</span>
+            <span className="shrink-0 text-xs font-medium text-(--ui-text-secondary)">
+              {t.settings.sections.model}
+            </span>
             <ModelPill disabled={disabled} model={model} />
           </div>
 

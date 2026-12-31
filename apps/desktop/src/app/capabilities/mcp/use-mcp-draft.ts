@@ -9,10 +9,7 @@ import { parseServersDoc, scanServerBlocks, type ServerBlock, STARTER_ENTRY, uni
 
 export interface McpDraft {
   activeBlock: null | ServerBlock
-  /** Adds a starter server to the draft; the text it made, or null when the draft cannot be written. */
-  addServer: () => null | string
-  /** The document as last loaded or saved, before the user's edits. */
-  baseline: string
+  addServer: () => void
   blocks: ServerBlock[]
   cursor: number
   dirty: boolean
@@ -37,11 +34,8 @@ export interface UseMcpDraftOptions {
   writable: boolean
 }
 
-const EMPTY_DOC = wrapDoc({})
-
 export function useMcpDraft({ config, names, profilePending, servers, writable }: UseMcpDraftOptions): McpDraft {
   const [draft, setDraftText] = useState('')
-  const [baseline, setBaseline] = useState(EMPTY_DOC)
   const [dirty, setDirty] = useState(false)
   const [docVersion, setDocVersion] = useState(0)
 
@@ -67,7 +61,6 @@ export function useMcpDraft({ config, names, profilePending, servers, writable }
 
   const resetDraft = (entries: McpServers) => {
     setDraftText(wrapDoc(entries))
-    setBaseline(wrapDoc(entries))
     setDirty(false)
     setDocVersion(version => version + 1)
   }
@@ -75,7 +68,6 @@ export function useMcpDraft({ config, names, profilePending, servers, writable }
   const patchDraft = (mutate: (doc: McpServers) => McpServers) => {
     try {
       setDraftText(wrapDoc(mutate(parseServersDoc(draft))))
-      setBaseline(wrapDoc(mutate(parseServersDoc(baseline))))
       setDocVersion(version => version + 1)
       // eslint-disable-next-line no-empty
     } catch {}
@@ -129,7 +121,7 @@ export function useMcpDraft({ config, names, profilePending, servers, writable }
 
   const addServer = () => {
     if (!writable) {
-      return null
+      return
     }
 
     const base = draftBase()
@@ -140,8 +132,6 @@ export function useMcpDraft({ config, names, profilePending, servers, writable }
     setDirty(true)
     setDocVersion(version => version + 1)
     focusKeyIn(nextDraft, key)
-
-    return nextDraft
   }
 
   const importServers = (entries: McpImportEntry[]) => {
@@ -173,7 +163,6 @@ export function useMcpDraft({ config, names, profilePending, servers, writable }
     setCursor(0)
     setDirty(false)
     setDraftText('')
-    setBaseline(EMPTY_DOC)
     setDocVersion(version => version + 1)
   }
 
@@ -185,7 +174,6 @@ export function useMcpDraft({ config, names, profilePending, servers, writable }
   return {
     activeBlock,
     addServer,
-    baseline,
     blocks,
     cursor,
     dirty,

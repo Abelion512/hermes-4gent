@@ -10,8 +10,6 @@ from pathlib import Path
 from typing import Any, Dict, Mapping, Optional
 
 from hermes_constants import display_hermes_home
-from utils.files import read_regular_text
-from utils.path_safety import validate_within_dir
 from agent.prompt_cache_boundary import register_stable_prefix
 from agent.skill_preprocessing import load_skills_config as _load_skills_config, preprocess_skill_content
 from agent.skill_utils import AMBIGUOUS_SKILL_PREFIX, can_read_skills
@@ -294,8 +292,6 @@ def _supporting_files(loaded_skill: dict[str, Any], skill_dir: Path | None) -> l
     supporting = [Path(entry).as_posix() for entries in linked if isinstance(entries, list) for entry in entries]
     if not supporting and skill_dir:
         for subdir in ("references", "templates", "scripts", "assets"):
-            if validate_within_dir(skill_dir / subdir, skill_dir):
-                continue  # linked out of the skill: its file names are not this skill's
             files = sorted((skill_dir / subdir).rglob("*"))
             # as_posix so listed paths match the footer's examples (scripts/foo.js)
             # on every OS — str(relative_to) emits backslashes on Windows.
@@ -455,7 +451,7 @@ def _scan_skill_md(
     from tools.skills_tool import _parse_frontmatter
     if any(part in _SCAN_SKIP_PARTS for part in skill_md.parts):
         return None
-    frontmatter, body = _parse_frontmatter(read_regular_text(skill_md))
+    frontmatter, body = _parse_frontmatter(skill_md.read_text(encoding='utf-8-sig'))
     description = frontmatter.get('description', '') or next(
         (line.strip()[:80] for line in body.strip().split('\n') if line.strip() and not line.strip().startswith('#')),
         '',
@@ -837,7 +833,7 @@ def _scan_plugin_skill_commands(manager, metadata: list, tag: tuple) -> dict[str
         if skill_md is None or not skill_md.is_file():
             continue
         try:
-            parsed, _ = _parse_frontmatter(read_regular_text(skill_md, errors="replace"))
+            parsed, _ = _parse_frontmatter(skill_md.read_text(encoding="utf-8-sig", errors="replace"))
         except OSError:
             continue
         # Offer from the file we will actually load, not registration-time hints.

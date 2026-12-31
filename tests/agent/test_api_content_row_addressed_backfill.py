@@ -25,8 +25,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from agent.session_persistence import SessionPersistenceMixin
-from agent.memory_context import compose_user_api_content
-from agent.turn_context import _stamp_api_content_sidecar
+from agent.turn_context import _stamp_api_content_sidecar, compose_user_api_content
 from persistence.conversation.messages import NewMessage
 from persistence_assembly import open_persistence, profile_scope
 from tests.fixtures.storage_read import conversation, transcript_rows

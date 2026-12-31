@@ -32,9 +32,6 @@ export interface ToolMediaFile {
    *  streaming route for audio/video, a data URL for anything else (size-capped
    *  by the host's file reader). */
   resolveUrl: () => Promise<string>
-  /** Shows the file in Explorer / Finder. Null when it is not on this computer (always in the
-   *  Webapp): draw your button only when set. */
-  showInFolder: (() => Promise<void>) | null
 }
 
 /** Props handed to a tool media renderer's `render`. */
@@ -130,12 +127,12 @@ function canonicalText(text: string, windows: boolean): string {
   return windows ? slashed.toLowerCase() : slashed
 }
 
-export interface PathNeedle {
+interface PathNeedle {
   needles: string[]
   windows: boolean
 }
 
-export function pathNeedle(path: string): PathNeedle {
+function pathNeedle(path: string): PathNeedle {
   const bare = canonicalText(path, false)
   const windows = WINDOWS_PATH.test(bare)
   const decoded = decodeURIComponentSafe(bare)
@@ -178,7 +175,7 @@ function toolCallsOf(message: MessageLike): ToolCallLike[] {
 
 /** A call that failed produced nothing. A reloaded transcript marks every
  *  stored result as a success, so the payload's own verdict counts too. */
-export function callFailed(call: ToolCallLike): boolean {
+function callFailed(call: ToolCallLike): boolean {
   if (call.isError) {
     return true
   }
@@ -223,21 +220,6 @@ function canonicalLeaves(owner: object, value: unknown, windows: boolean): strin
   }
 
   return leaves
-}
-
-/** Whether a call's arguments or result name the file. `leaf`: match a bare file name, also as the
- *  last part of a longer path. */
-export function callNamesPath(call: ToolCallLike, target: PathNeedle, leaf = false): boolean {
-  const named = (text: string) =>
-    target.needles.some(needle => namesWholePath(leaf ? text.replace(/[\\/]/g, ' ') : text, needle))
-
-  // `effectiveToolCall` rebuilds a bridged call, so the cache keys on its own values, not on the call.
-  return [call.args, call.result].some(value =>
-    (value && typeof value === 'object'
-      ? canonicalLeaves(value, value, target.windows)
-      : textLeaves(value).map(text => canonicalText(text, target.windows))
-    ).some(named)
-  )
 }
 
 type Mention = 'user' | ToolCallLike | null
