@@ -5,14 +5,13 @@ The shape is copied from the picture the owner points at as the reference (the P
 three elements removed at his instruction: the giant verdict title, the ALL-CAPS section labels, and
 the three-box risk meter. What is left, top to bottom:
 
-    repo and PR number  ->  verdict badge with a 0-5 score  ->  one line saying what changed
+    PR number  ->  verdict badge in the top-right corner, one line of title on the left
     ->  two panels side by side (cross on the left, check on the right, arrow between), holding a
         real crop when the PR has a surface, or the real value that changed when it has none
-    ->  one line of impact  ->  one line of evidence  ->  commit footer
+    ->  the risk meter: three boxes, the active one filled  ->  one line of evidence  ->  the commit SHA
 
 Nothing else goes in the image. The sentences that explain the change belong in the PR body; a list
-of points, a risk meter or a made-up flow diagram inside the image is prose the image exists to
-replace.
+of points or a made-up flow diagram inside the image is prose the image exists to replace.
 
     python scripts/ci/pr_infographic.py --schema
     python scripts/ci/pr_infographic.py --facts pr-80.json --out pr-80.png
@@ -51,30 +50,36 @@ META_SIZE = 20
 BADGE_SIZE = 22
 CHANGED_SIZE = 34
 LABEL_SIZE = 20
-IMPACT_SIZE = 28
 EVIDENCE_SIZE = 22
 FOOTER_SIZE = 19
+METER_HEIGHT = 46
+METER_GAP = 12
+METER_SIZE = 22
+METER_LABEL_SIZE = 18
 
 VERDICTS = ("MERGE", "JANGAN MERGE")
+RISK_LEVELS = ("rendah", "sedang", "tinggi")
 MAX_LABEL_WORDS = 6
 MAX_CHANGED_WORDS = 8
-MAX_IMPACT_WORDS = 18
 MAX_VALUE_WORDS = 5
 MAX_VALUE_TOTAL_CHARS = 64
 VALUE_SIZE = 30
 
 # Fields the body owns. Accepting one of these would put the explanation back inside the image.
-BODY_ONLY_KEYS = ("summary", "points", "findings", "risk", "before_merge", "flow", "diagram")
+BODY_ONLY_KEYS = ("summary", "points", "findings", "before_merge", "flow", "diagram", "impact")
+
+# Fields the picture does not carry. The PR lives in its repo, so the repo name repeats what the
+# reader already knows; a 0-5 score is a number with nothing behind it in the image. Refusing both
+# keeps them from creeping back in.
+DROPPED_KEYS = ("repo", "score")
 
 VIRGIL = Path(__file__).with_name("assets") / "Virgil.ttf"
 
 SCHEMA = {
-    "repo": "Abelion512/hermes-4gent",
     "number": 25,
     "verdict": "MERGE",
-    "score": 4,
     "changed": "worker peta ikut ter-emit",
-    "impact": "Dampaknya rendah. Setiap PR dapat ringkasan bergambar.",
+    "risk": "rendah",
     "evidence": "7 tes lulus · 0 gagal · head 8811c2d",
     "before": {"label": "peta kosong", "image": "/tmp/before.png"},
     "after": {"label": "peta tergambar", "image": "/tmp/after.png"},
@@ -138,11 +143,20 @@ def _panel(facts: dict, key: str) -> dict | None:
         raise SystemExit(f"pr_infographic: '{key}' carries exactly one of image (a real crop) or value "
                          "(the real value that changed), never both and never neither")
     if value:
-        return {"label": label, "image": None, "value": _one_line(value, f"{key}.value", most=MAX_VALUE_WORDS)}
+        return {"label": label, "image": None, "value": _one_line(value, f"{key}.value", most=MAX_VALUE_WORDS),
+                "crop": None}
     path = Path(str(image))
     if not path.is_file():
         raise SystemExit(f"pr_infographic: '{key}.image' not found: {image}")
-    return {"label": label, "image": path, "value": ""}
+    box = panel.get("crop")
+    if box is not None:
+        if (not isinstance(box, list) or len(box) != 4
+                or not all(isinstance(value, int) and not isinstance(value, bool) for value in box)
+                or box[2] <= box[0] or box[3] <= box[1]):
+            raise SystemExit(f"pr_infographic: '{key}.crop' is four whole numbers [x0, y0, x1, y1] "
+                             "inside the source picture")
+        box = tuple(box)
+    return {"label": label, "image": path, "value": "", "crop": box}
 
 
 def check_facts(facts: dict) -> dict:
@@ -152,14 +166,19 @@ def check_facts(facts: dict) -> dict:
     for key in BODY_ONLY_KEYS:
         if key in facts:
             raise SystemExit(f"pr_infographic: '{key}' belongs in the PR body, not in the image")
+    for key in DROPPED_KEYS:
+        if key in facts:
+            raise SystemExit(f"pr_infographic: '{key}' is not in the image: the PR lives in its repo, and "
+                             "the verdict is a decision, not a score")
 
     verdict = " ".join(str(facts.get("verdict", "")).split()).upper()
     if verdict not in VERDICTS:
         raise SystemExit(f"pr_infographic: 'verdict' is exactly one of {VERDICTS}; there is no third value")
 
-    score = facts.get("score")
-    if isinstance(score, bool) or not isinstance(score, int) or not 0 <= score <= 5:
-        raise SystemExit("pr_infographic: 'score' is a whole number from 0 to 5")
+    risk = " ".join(str(facts.get("risk", "")).split()).lower()
+    if risk not in RISK_LEVELS:
+        raise SystemExit(f"pr_infographic: 'risk' is one of {RISK_LEVELS}; the meter reads it, the "
+                         "body does not repeat it")
 
     before = _panel(facts, "before")
     after = _panel(facts, "after")
@@ -172,12 +191,10 @@ def check_facts(facts: dict) -> dict:
                          "characters, so each one still reads at a glance")
 
     return {
-        "repo": str(facts.get("repo", "")).strip(),
         "number": str(facts.get("number", "")).strip(),
         "verdict": verdict,
-        "score": score,
         "changed": _one_line(facts.get("changed"), "changed", most=MAX_CHANGED_WORDS),
-        "impact": _one_line(facts.get("impact"), "impact", most=MAX_IMPACT_WORDS),
+        "risk": risk,
         "evidence": _one_line(facts.get("evidence"), "evidence", most=12),
         "before": before,
         "after": after,
@@ -185,9 +202,15 @@ def check_facts(facts: dict) -> dict:
     }
 
 
-def _crop(source: Path, width: int, height: int) -> Image.Image:
-    """The crop, centre-fitted to the frame: the app itself, never a drawing of it."""
+def _crop(source: Path, width: int, height: int, box: tuple[int, int, int, int] | None = None) -> Image.Image:
+    """The crop, centre-fitted to the frame: the app itself, never a drawing of it.
+
+    ``box`` picks the part of the source that matters (the row of cards, not the whole phone screen);
+    it is still the real picture, only framed.
+    """
     picture = Image.open(source).convert("RGB")
+    if box:
+        picture = picture.crop(box)
     scale = max(width / picture.width, height / picture.height)
     fitted = picture.resize((max(width, int(picture.width * scale)), max(height, int(picture.height * scale))),
                             Image.LANCZOS)
@@ -229,16 +252,12 @@ def render(facts: dict) -> Image.Image:
     ops: list[tuple] = []
     y = MARGIN
 
-    meta = " · ".join(part for part in (checked["repo"],
-                                        f"PR #{checked['number']}" if checked["number"] else "") if part)
-    if meta:
-        ops.append(("text", MARGIN, y, meta, _font(META_SIZE), MUTED))
-        y += META_SIZE + 26
-
     badge_font = _font(BADGE_SIZE, bold=True)
-    badge_text = f"{checked['verdict']} · {checked['score']}/5"
+    badge_text = checked["verdict"]
     badge_w = badge_font.getlength(badge_text) + 52
-    ops.append(("badge", MARGIN, y, badge_text, badge_w, 40, badge_font))
+    ops.append(("badge", WIDTH - MARGIN - badge_w, y, badge_text, badge_w, 40, badge_font))
+    if checked["number"]:
+        ops.append(("text", MARGIN, y + 10, f"PR #{checked['number']}", _font(META_SIZE), MUTED))
     y += 40 + 30
 
     for line in _wrap(checked["changed"], _font(CHANGED_SIZE, bold=True), COLUMN):
@@ -265,20 +284,21 @@ def render(facts: dict) -> Image.Image:
         ops.append(("rule", y))
         y += RULE_GAP
 
-    for line in _wrap(checked["impact"], _font(IMPACT_SIZE), COLUMN):
-        ops.append(("text", MARGIN, y, line, _font(IMPACT_SIZE), INK))
-        y += IMPACT_SIZE + 8
-    y += 18
+    ops.append(("text", MARGIN, y, "risiko", _font(METER_LABEL_SIZE), MUTED))
+    y += METER_LABEL_SIZE + 10
+    meter_w = (COLUMN - 2 * METER_GAP) // 3
+    for index, level in enumerate(RISK_LEVELS):
+        ops.append(("meter", MARGIN + index * (meter_w + METER_GAP), y, meter_w, METER_HEIGHT, level,
+                    level == checked["risk"]))
+    y += METER_HEIGHT + RULE_GAP
     ops.append(("rule", y))
     y += RULE_GAP
 
     ops.append(("text", MARGIN, y, checked["evidence"], _font(EVIDENCE_SIZE), INK))
     y += EVIDENCE_SIZE + 26
 
-    footer = " · ".join(part for part in (checked["repo"],
-                                          f"commit {checked['commit']}" if checked["commit"] else "") if part)
-    if footer:
-        ops.append(("text", MARGIN, y, footer, _font(FOOTER_SIZE), MUTED))
+    if checked["commit"]:
+        ops.append(("text", MARGIN, y, checked["commit"], _font(FOOTER_SIZE), MUTED))
         y += FOOTER_SIZE
 
     height = y + MARGIN // 2
@@ -295,13 +315,24 @@ def render(facts: dict) -> Image.Image:
             _, x, top, text, width, height_px, font = op
             draw.rounded_rectangle([x, top, x + width, top + height_px], radius=9, fill=ACCENT)
             draw.text((x + 26, top + (height_px - font.size) / 2 - 4), text, font=font, fill=PAPER)
+        elif kind == "meter":
+            _, x, top, width, height_px, level, active = op
+            font = _font(METER_SIZE, bold=True)
+            if active:
+                draw.rounded_rectangle([x, top, x + width, top + height_px], radius=8, fill=ACCENT)
+                fill = PAPER
+            else:
+                draw.rounded_rectangle([x, top, x + width, top + height_px], radius=8, outline=RULE, width=2)
+                fill = MUTED
+            draw.text((x + (width - font.getlength(level)) / 2, top + (height_px - font.size) / 2 - 4),
+                      level, font=font, fill=fill)
         elif kind == "mark":
             _mark(draw, op[1], op[2], op[3], op[4])
         elif kind == "panel":
             _, x, top, width, height_px, panel = op
             draw.rectangle([x, top, x + width - 1, top + height_px - 1], fill=PAPER, outline=INK, width=2)
             if panel["image"]:
-                image.paste(_crop(panel["image"], width - 8, height_px - 8), (x + 4, top + 4))
+                image.paste(_crop(panel["image"], width - 8, height_px - 8, panel["crop"]), (x + 4, top + 4))
             else:
                 _value(draw, x, top, width, height_px, panel["value"])
         elif kind == "arrow":

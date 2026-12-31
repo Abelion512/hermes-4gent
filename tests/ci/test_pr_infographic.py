@@ -2,8 +2,8 @@
 """What the PR infographic generator refuses, and that it writes the picture it promises.
 
 The image is the thing the owner reads instead of the diff, so a fact file that would render a
-plausible but wrong picture is rejected rather than drawn: a third verdict, a score outside 0-5, a
-list of points (that is body text), or a before panel without its after.
+plausible but wrong picture is rejected rather than drawn: a third verdict, a score or repo label the
+picture does not carry, a list of points (that is body text), or a before panel without its after.
 """
 
 from __future__ import annotations
@@ -21,12 +21,10 @@ from PIL import Image
 from scripts.ci.pr_infographic import check_facts, main, render
 
 BASE = {
-    "repo": "Abelion512/hermes-4gent",
     "number": 84,
     "verdict": "MERGE",
-    "score": 4,
     "changed": "tautan update ikut repo checkout",
-    "impact": "Dampaknya rendah. Hanya tautan dan asal changelog yang berubah.",
+    "risk": "rendah",
     "evidence": "32 tes lulus · 0 gagal · head b45d5f9",
     "commit": "b45d5f9",
 }
@@ -58,13 +56,14 @@ def test_both_verdicts_are_accepted() -> None:
         assert check_facts(_facts(verdict=verdict))["verdict"] == verdict
 
 
-def test_score_must_be_a_whole_number_from_0_to_5() -> None:
-    for score in (-1, 6, 4.5, "4", None, True):
-        _refuses(_facts(score=score), "whole number from 0 to 5")
+def test_a_score_and_a_repo_label_are_refused() -> None:
+    """The badge is the verdict alone; the repo name repeats the PR's own home."""
+    for key in ("repo", "score"):
+        _refuses(_facts(**{key: 4}), "is not in the image")
 
 
-def test_points_and_risk_belong_in_the_body() -> None:
-    for key in ("summary", "points", "findings", "risk", "before_merge", "flow"):
+def test_points_belong_in_the_body() -> None:
+    for key in ("summary", "points", "findings", "before_merge", "flow", "impact"):
         _refuses(_facts(**{key: ["apa saja"]}), "belongs in the PR body")
 
 
@@ -102,6 +101,18 @@ def test_crops_and_values_are_not_mixed() -> None:
                         after={"label": "sesudah", "value": "origin checkout"}), "both panels are crops")
 
 
+def test_a_crop_box_frames_a_real_picture() -> None:
+    """The frame picks the part that matters; it never replaces the picture."""
+    with tempfile.TemporaryDirectory() as folder:
+        crop = Path(folder) / "crop.png"
+        Image.new("RGB", (400, 900), "#202020").save(crop)
+        facts = _facts(before={"label": "sebelum", "image": str(crop), "crop": [0, 300, 400, 700]},
+                       after={"label": "sesudah", "image": str(crop), "crop": [0, 300, 400, 700]})
+        assert render(facts).width == 1200
+        _refuses(_facts(before={"label": "sebelum", "image": str(crop), "crop": [0, 300, 400]},
+                        after={"label": "sesudah", "image": str(crop)}), "four whole numbers")
+
+
 def test_a_panel_without_a_real_crop_is_refused() -> None:
     with tempfile.TemporaryDirectory() as folder:
         missing = str(Path(folder) / "gone.png")
@@ -111,7 +122,14 @@ def test_a_panel_without_a_real_crop_is_refused() -> None:
 
 def test_labels_stay_short() -> None:
     _refuses(_facts(changed="satu dua tiga empat lima enam tujuh delapan sembilan"), "at most 8 words")
-    _refuses(_facts(impact=" ".join(["kata"] * 19)), "at most 18 words")
+
+
+def test_the_risk_meter_takes_one_of_three_levels() -> None:
+    """The meter is the impact line: one of three levels, never a sentence repeated from the body."""
+    for level in ("rendah", "sedang", "tinggi"):
+        assert check_facts(_facts(risk=level))["risk"] == level
+    for level in ("low", "butuh", "", None, "sangat rendah"):
+        _refuses(_facts(risk=level), "one of ('rendah', 'sedang', 'tinggi')")
 
 
 def test_render_without_panels_is_a_png_as_wide_as_the_reference() -> None:

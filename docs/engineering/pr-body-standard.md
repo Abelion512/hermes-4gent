@@ -1,83 +1,84 @@
 # Standar body PR
 
-Body PR di repo ini adalah salinan struktur body PR rujukan: `NousResearch/hermes-agent#180716`
-(tknium1). Bukan tafsiran, bukan versi yang lebih rapi. Urutan bagian, panjang tiap bagian, dan
-tempat gambarnya sama; yang berbeda hanya bahasanya (Indonesia) dan isi faktanya (PR kita).
+Body PR di repo ini mengikuti body PR #84 di repo ini. Urutan bagiannya disalin dari
+`NousResearch/hermes-agent#180716` (teknium1); panjang dan cara menulisnya disalin dari #84, bukan dari
+versi panjang rujukan. Yang berbeda dari #84 hanya bahasanya kalau PR-nya bukan bahasa Indonesia, dan
+isi faktanya.
 
-Ringkasan aturannya untuk agent ada di `.github/AGENTS.md`. Angka gambar ada di
-`pr-infographic-reference.md`.
+Contoh hidupnya body PR #84, disalin utuh di `pr-infographic-reference.md`. Ringkasan aturannya untuk
+agent ada di `.github/AGENTS.md`. Angka gambar ada di `pr-infographic-reference.md`.
 
 ## Urutan bagian
 
-| # | Bagian | Isi | Panjang di rujukan |
+| # | Bagian | Isi | Panjang di body kita |
 |---|---|---|---|
-| 1 | `**Singkatnya:**` | satu paragraf bahasa biasa: apa yang berubah bagi orang yang memakainya | 3-5 baris |
-| 2 | `## Yang berubah` | daftar kalimat penuh, path berkas disebut di dalam kalimat | 3-6 poin, tiap poin 2-4 baris |
-| 3 | `## Sebelum dan sesudah` | tabel keadaan sebelum/sesudah, lalu satu paragraf cara memverifikasinya | tabel 5-15 baris + 1 paragraf |
-| 4 | `## Kredit dan kerja terkait` | penulis bagian sebelumnya, PR bertumpuk, PR yang harus mendarat lebih dulu | 1-2 paragraf |
-| 5 | `## Yang tidak tercakup` | batas jujur: yang tidak ditangani, yang belum diuji, yang sengaja ditinggal | 5-10 poin |
-| 6 | `## Tes` | perintah, jumlah lulus/gagal, head commit, nama check CI | 1-3 baris |
+| 1 | `**Singkatnya:**` | keadaan lama, keadaan baru, siapa yang tidak terpengaruh | 2 baris |
+| 2 | `## Yang berubah` | daftar satu baris per perubahan, path disebut di dalam barisnya | 3-5 poin |
+| 3 | `## Sebelum dan sesudah` | tabel keadaan sebelum/sesudah, tanpa paragraf pengantar | tabel 5-8 baris |
+| 4 | `## Kredit dan kerja terkait` | penulis bagian sebelumnya, PR yang harus mendarat lebih dulu | 1-2 baris |
+| 5 | `## Yang tidak tercakup` | batas jujur: yang belum diuji, yang sengaja ditinggal | 3-4 poin |
+| 6 | `## Tes` | perintah, jumlah lulus/gagal, head commit | 1-2 baris |
 | 7 | `## Infografis` | gambar hasil generator, satu baris gambar | 1 gambar |
 
 Tidak ada bagian `Files`, tidak ada `How to Test`, tidak ada `Checklist`. Di rujukan, path berkas
 menyatu di bagian **Yang berubah** dan langkah pengujian menyatu di bagian **Tes**.
 
+## Aturan panjang
+
+- Tiap bagian maksimal 2 baris kalimat prosa. Bukan paragraf.
+- Kalau isinya lebih panjang dari itu, ubah jadi daftar: satu baris per poin.
+- Satu kalimat satu ide. Tanpa anak kalimat berlapis, tanpa kalimat sambung yang menjelaskan kalimat
+  sebelumnya.
+- Total body di bawah 40 baris, termasuk judul bagian dan tabel.
+
 ## Cara menulis tiap bagian
 
-**Singkatnya.** Satu paragraf, dimulai dari yang dialami orang, bukan dari nama berkas. Kalimat
-pertama menyebut keadaan lama dan keadaan baru dalam satu tarikan. Istilah teknis boleh, tapi bukan
-kalimat pertama.
+**Singkatnya.** Dua baris. Kalimat pertama: keadaan lama dan keadaan baru. Kalimat kedua: siapa yang
+tidak terpengaruh.
 
-**Yang berubah.** Kalimat penuh, bukan potongan kata. Satu poin untuk satu perubahan, bukan satu poin
-untuk satu berkas: satu perubahan yang menyentuh tiga berkas tetap satu poin, dan ketiga path-nya
-disebut di dalam kalimat itu.
+**Yang berubah.** Daftar, satu baris per poin. Satu poin satu perubahan, bukan satu berkas. Path
+disebut di dalam barisnya.
 
-**Sebelum dan sesudah.** Tabel dengan tiga kolom: hal yang dibandingkan, keadaan di `main`, keadaan di
-PR ini. Isinya keadaan, bukan ringkasan. Di bawah tabel, satu paragraf yang menyebut bagaimana tabel
-itu dihasilkan (perintah apa, di lingkungan apa, siapa yang menjawab prompt). Untuk PR yang punya
-permukaan, tabel potongan layar nyata menyusul sesudah paragraf itu: kolom kiri `main`, kolom kanan
-PR ini, potongan asli tanpa digambar ulang.
+**Sebelum dan sesudah.** Tabel tiga kolom: hal, keadaan di `main`, keadaan di PR ini. Isinya keadaan,
+bukan ringkasan. Tanpa paragraf pengantar.
 
-**Kredit dan kerja terkait.** Kalau ada bagian yang ditulis orang lain lebih dulu, sebut namanya dan
-PR asalnya. Kalau PR ini bertumpuk di atas PR lain, atau akan bentrok dengan PR lain, sebut nomornya
-dan apa yang harus terjadi lebih dulu. Kalau tidak ada, tulis "tidak ada".
+**Kredit dan kerja terkait.** Satu atau dua baris: siapa menulis apa lebih dulu, PR mana yang harus
+mendarat dulu. Kalau tidak ada, tulis tidak ada.
 
-**Yang tidak tercakup.** Daftar batas. Yang paling berguna justru yang membuat pembaca berhenti
-menebak: kasus yang sengaja tidak ditangani, jalur yang belum diuji, hal yang harus dikerjakan PR
-lain. Jangan diisi pujian atau rencana.
+**Yang tidak tercakup.** Daftar batas, satu baris per poin: yang belum diuji, yang sengaja ditinggal,
+yang jadi PR lain.
 
-**Tes.** Perintah yang benar-benar dijalankan, jumlah lulus dan gagal, dan head commit-nya. Check CI
-disebut namanya. Yang tidak dijalankan ditulis sebagai tidak dijalankan, bukan dihilangkan.
+**Tes.** Perintah yang benar-benar dijalankan, jumlah lulus dan gagal, head commit. Yang tidak
+dijalankan ditulis sebagai tidak dijalankan.
 
 **Infografis.** Satu gambar, hasil `scripts/ci/pr_infographic.py`, diunggah ke body sebagai lampiran
 GitHub. Bentuknya di `pr-infographic-reference.md`.
 
 ## Aturan gambar
 
-Gambar memuat lima hal, tidak lebih: baris repo dan nomor PR, badge verdict dengan skor 0-5, satu
-baris apa yang berubah, panel sebelum/sesudah dari potongan nyata (kalau ada potongan), satu baris
-dampak, satu baris bukti, dan kaki commit.
+Gambar memuat, berurutan dari atas: badge verdict di pojok kanan atas dengan `PR #nomor` kecil di
+kiri atas, judul satu baris, panel sebelum/sesudah, meter risiko tiga kotak, satu baris bukti angka,
+dan SHA commit di kaki. Nama repo tidak ditulis lagi di gambar: PR-nya memang di repo itu.
 
 Yang tidak boleh ada di gambar:
 
 - judul raksasa di atas segalanya;
 - label bagian huruf besar semua (`APA YANG BERUBAH`, `KENA KE SIAPA`, `RISIKO`, `BUKTI`);
-- meter risiko tiga kotak;
+- baris kalimat dampak. Dampak dibaca dari meter risiko, jadi tidak ada "Dampaknya rendah ..." di
+  gambar; levelnya satu dari `rendah`, `sedang`, `tinggi`, dan yang aktif terisi penuh;
 - daftar poin kalimat. Poin penjelasan adalah isi body bagian **Yang berubah**;
 - diagram alur kerja generik (`PR dibuka -> fakta ditulis -> PNG dibuat`). Itu bukan isi PR.
 
-Verdict hanya `MERGE` atau `JANGAN MERGE`, plus skor 0-5. `BUTUH`, `BUTUH SIAP REVIEW`, dan nilai
-ketiga lainnya ditolak generator.
+Verdict hanya `MERGE` atau `JANGAN MERGE`, tanpa skor. `BUTUH`, `BUTUH SIAP REVIEW`, dan nilai ketiga
+lainnya ditolak generator, begitu juga field `score` dan `repo`.
 
 ```
 python scripts/ci/pr_infographic.py --schema                      # bentuk berkas fakta
 python scripts/ci/pr_infographic.py --facts pr-84.json --out pr-84.png
 ```
 
-Skor mengikuti arti yang sama dengan rujukan: 5 untuk siap merge dengan check hijau dan tanpa temuan,
-4 untuk temuan kecil yang tidak menghalangi, 3 untuk masalah implementasi, 2 untuk bug berarti, 0-1
-untuk masalah kritis. Skor adalah fakta yang ditulis di berkas fakta, bukan angka yang dihitung
-gambar.
+Angka 0-5 dari rujukan tidak dipakai: verdict sudah menyatakan keputusan, dan angka itu tidak menambah
+apa pun yang bisa dibaca pembaca. Kalau CI belum hijau, itu masuk body bagian **Tes**, bukan gambar.
 
 Panel sebelum/sesudah berisi keadaan nyata, dan bentuknya tergantung PR-nya:
 
