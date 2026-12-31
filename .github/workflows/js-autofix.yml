@@ -64,6 +64,10 @@ jobs:
     # No permissions override → inherits workflow-level contents: read.
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+        with:
+          # Two commits: the parent lets us list the files this push changed,
+          # which is the only thing the auto-fix is allowed to touch.
+          fetch-depth: 2
 
       - name: Set up locked Node and pnpm
         id: node
@@ -86,6 +90,8 @@ jobs:
       - name: Produce patch
         id: produce-patch
         run: |
+          set -euo pipefail
+
           # Exclude every file that the dep-version-gate ruleset guards
           # (package manifests, eslint configs, workflow files). A patch
           # that contains one of these files makes the bot PR wait for a
@@ -101,20 +107,44 @@ jobs:
             ':(exclude,glob)**/.oxfmtrc.json'
             ':(exclude,glob).github/**'
           )
-          if git diff --quiet -- . "${EXCLUDES[@]}"; then
+          # Scope the patch to the files THIS push changed. `pnpm run fix`
+          # still fixes the whole tree (it is the only supported entry point),
+          # but only the push's own files go into the patch, so the bot PR
+          # never carries unrelated fixes that fight with main or block
+          # auto-merge.
+          BEFORE='${{ github.event.before }}'
+          ZERO='0000000000000000000000000000000000000000'
+          if [ -n "$BEFORE" ] && [ "$BEFORE" != "$ZERO" ] && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            mapfile -t TARGETS < <(git diff --name-only "$BEFORE" "${{ github.sha }}" -- . "${EXCLUDES[@]}")
+            if [ "${#TARGETS[@]}" -eq 0 ]; then
+              echo "This push changed no auto-fixable file. Nothing to do."
+              echo "has-fixes=false" >> "$GITHUB_OUTPUT"
+              : > js-fix.patch
+              exit 0
+            fi
+            echo "This push changed ${#TARGETS[@]} auto-fixable file(s)."
+            SCOPE=("${TARGETS[@]}")
+          else
+            # Manual run, first push, or a rewritten parent: no usable range,
+            # so fall back to the whole tree as before.
+            echo "No usable push range; scoping to the whole tree."
+            SCOPE=(.)
+          fi
+
+          if git diff --quiet -- "${SCOPE[@]}" "${EXCLUDES[@]}"; then
             echo "No fixes needed."
             echo "has-fixes=false" >> "$GITHUB_OUTPUT"
             # Empty patch signals "nothing to do" to apply-patch.
             : > js-fix.patch
           else
-            git diff -- . "${EXCLUDES[@]}" > js-fix.patch
+            git diff -- "${SCOPE[@]}" "${EXCLUDES[@]}" > js-fix.patch
             echo "has-fixes=true" >> "$GITHUB_OUTPUT"
             echo "Patch size: $(wc -c < js-fix.patch) bytes"
 
             # Reject patches that touch anything outside JS/TS/JSON sources.
             # `pnpm run fix` should only ever modify those; anything else means
             # oxlint/oxfmt or a plugin went rogue and we refuse to ship it.
-            BAD=$(git diff --name-only -- . "${EXCLUDES[@]}" | grep -vE '\.(js|cjs|mjs|ts|tsx|json)$' || true)
+            BAD=$(git diff --name-only -- "${SCOPE[@]}" "${EXCLUDES[@]}" | grep -vE '\.(js|cjs|mjs|ts|tsx|json)$' || true)
             if [ -n "$BAD" ]; then
               echo "::error::Refusing to upload patch — touches disallowed files:"
               echo "$BAD"
