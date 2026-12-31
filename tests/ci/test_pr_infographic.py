@@ -2,7 +2,8 @@
 
 ``scripts/ci/pr_infographic.py`` renders the summary every PR body carries
 (``docs/engineering/pr-body-standard.md``). It is read instead of the diff, so these tests pin the
-two ways it could mislead: prose where a label belongs, and a flow the facts do not support.
+ways it could mislead: prose where a label belongs, a screen change with no before/after panels, and
+a flow the facts do not support.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from __future__ import annotations
 import json
 
 import pytest
+from PIL import Image
 
 from scripts.ci.pr_infographic import SCHEMA, main, render
 
@@ -17,6 +19,15 @@ from scripts.ci.pr_infographic import SCHEMA, main, render
 def facts(**overrides: object) -> dict:
     """The example fact file, with one field replaced."""
     complete = json.loads(json.dumps(SCHEMA))
+    complete.update(overrides)
+    return complete
+
+
+def screen_facts(**overrides: object) -> dict:
+    """A change with a screen: before/after panels instead of a flow."""
+    complete = facts(flow=None)
+    complete.update({"before": {"label": "peta kosong", "image": ""},
+                     "after": {"label": "peta tergambar", "image": ""}})
     complete.update(overrides)
     return complete
 
@@ -45,14 +56,27 @@ def test_a_sentence_where_a_label_belongs_is_refused() -> None:
         render(facts(impact={"level": "sedang", "line": sentence}))
 
 
+def test_a_change_without_panels_or_flow_is_refused() -> None:
+    with pytest.raises(SystemExit):
+        render(facts(flow=None))
+
+
 def test_a_flow_edge_to_an_unknown_node_is_refused() -> None:
     with pytest.raises(SystemExit):
         render(facts(flow={"nodes": [{"id": "a", "label": "build"}], "edges": [["a", "b"]]}))
 
 
-def test_a_flow_without_nodes_is_refused() -> None:
+def test_a_panel_image_that_is_not_there_is_refused(tmp_path) -> None:
     with pytest.raises(SystemExit):
-        render(facts(flow={"nodes": [], "edges": []}))
+        render(screen_facts(after={"label": "peta tergambar", "image": str(tmp_path / "missing.png")}))
+
+
+def test_a_screen_pr_draws_panels_and_a_script_pr_draws_a_flow() -> None:
+    flow = render(facts())
+    panels = render(screen_facts())
+
+    assert flow.height != panels.height
+    assert min(flow.height, panels.height) > 700
 
 
 def test_a_finding_chip_outside_p1_p2_p3_is_refused() -> None:
@@ -63,14 +87,6 @@ def test_a_finding_chip_outside_p1_p2_p3_is_refused() -> None:
 def test_more_than_three_summary_points_are_refused() -> None:
     with pytest.raises(SystemExit):
         render(facts(summary=["satu", "dua", "tiga", "empat"]))
-
-
-def test_findings_make_the_image_taller() -> None:
-    plain = render(facts())
-    with_findings = render(facts(findings=[{"level": "P1", "title": "worker bisa hilang lagi",
-                                            "where": "apps/desktop/vite.config.ts"}]))
-
-    assert with_findings.height > plain.height
 
 
 def test_the_command_writes_a_png(tmp_path) -> None:

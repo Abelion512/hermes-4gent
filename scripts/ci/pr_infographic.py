@@ -46,6 +46,8 @@ MAX_LABEL_WORDS = 6
 MAX_NODE_WORDS = 4
 NODE_HEIGHT = 66
 LEVEL_GAP = 54
+PANEL_HEIGHT = 340
+PANEL_GAP = 110
 
 META_SIZE = 20
 BADGE_SIZE = 22
@@ -123,6 +125,22 @@ def _label(source: dict, key: str, *, most: int = MAX_LABEL_WORDS, required: boo
     return label
 
 
+def _panel(facts: dict, key: str) -> dict | None:
+    panel = facts.get(key)
+    if panel is None:
+        return None
+    if not isinstance(panel, dict):
+        raise SystemExit(f"pr_infographic: '{key}' must be an object with a label")
+    label = _label(panel, "label")
+    image = panel.get("image") or ""
+    if image:
+        path = Path(image)
+        if not path.is_file():
+            raise SystemExit(f"pr_infographic: '{key}.image' not found: {image}")
+        return {"label": label, "image": path}
+    return {"label": label, "image": None}
+
+
 def check_facts(facts: dict) -> dict:
     if not isinstance(facts, dict):
         raise SystemExit("pr_infographic: the facts file must hold one JSON object")
@@ -136,11 +154,19 @@ def check_facts(facts: dict) -> dict:
     level = " ".join(str(impact.get("level", "")).split()).lower()
     if level not in IMPACT_LEVELS:
         raise SystemExit(f"pr_infographic: 'impact.level' is one of {IMPACT_LEVELS}")
+    panels = {key: _panel(facts, key) for key in ("before", "after")}
+    has_panels = bool(panels["before"] and panels["after"])
     flow = facts.get("flow")
+    if not has_panels and not isinstance(flow, dict):
+        raise SystemExit("pr_infographic: give 'before' and 'after' panels when the change has a screen, "
+                         "or a 'flow' when it has none")
     if not isinstance(flow, dict):
-        raise SystemExit("pr_infographic: 'flow' needs nodes and edges")
+        flow = {"nodes": [], "edges": []}
     nodes = flow.get("nodes")
-    if not isinstance(nodes, list) or not nodes:
+    if has_panels:
+        # A change with a screen is shown with its screen: the flowchart is for PRs that have none.
+        nodes = []
+    elif not isinstance(nodes, list) or not nodes:
         raise SystemExit("pr_infographic: 'flow.nodes' needs at least one node")
     cleaned_nodes = []
     for node in nodes:
@@ -148,7 +174,7 @@ def check_facts(facts: dict) -> dict:
             raise SystemExit("pr_infographic: every flow node needs an id and a label")
         cleaned_nodes.append({"id": str(node["id"]), "label": _label(node, "label", most=MAX_NODE_WORDS)})
     ids = {node["id"] for node in cleaned_nodes}
-    edges = flow.get("edges") or []
+    edges = flow.get("edges") or [] if nodes else []
     cleaned_edges = []
     for edge in edges:
         if not isinstance(edge, list) or len(edge) != 2 or edge[0] not in ids or edge[1] not in ids:
@@ -180,6 +206,8 @@ def check_facts(facts: dict) -> dict:
         "summary": [_label({"point": point}, "point") for point in summary],
         "nodes": cleaned_nodes,
         "edges": cleaned_edges,
+        "before": panels["before"],
+        "after": panels["after"],
         "commit": str(facts.get("commit", "")).strip(),
     }
 
@@ -250,12 +278,27 @@ def _build(facts: dict) -> tuple[list[tuple], int]:
             y += LINE_SIZE + 6
     y += 16
 
-    ops.append(("rule", MARGIN, y))
-    y += 18
-    ops.append(("text", MARGIN, y, "ALUR SESUDAH PR", _font(LABEL_SIZE, bold=True), MUTED))
-    y += LABEL_SIZE + 16
+    if checked["before"] and checked["after"]:
+        width = (COLUMN - PANEL_GAP) // 2
+        top = y + LABEL_SIZE + 16
+        for index, (panel, kind, x) in enumerate(zip((checked["before"], checked["after"]),
+                                                     ("cross", "check"),
+                                                     (MARGIN, MARGIN + width + PANEL_GAP))):
+            ops.append(("mark", x, y, 20, kind))
+            ops.append(("text", x + 30, y - 3, panel["label"], _font(LABEL_SIZE, bold=True), INK))
+            ops.append(("panel", x, top, width, PANEL_HEIGHT, panel["image"]))
+            if index == 0:
+                mid = top + PANEL_HEIGHT // 2
+                ops.append(("arrow", x + width + 14, mid, x + width + PANEL_GAP - 14, mid))
+        y = top + PANEL_HEIGHT + 34
+
     labels = {node["id"]: node["label"] for node in checked["nodes"]}
-    rows = _levels(checked["nodes"], checked["edges"])
+    rows = _levels(checked["nodes"], checked["edges"]) if checked["nodes"] else []
+    if rows:
+        ops.append(("rule", MARGIN, y))
+        y += 18
+        ops.append(("text", MARGIN, y, "ALUR SESUDAH PR", _font(LABEL_SIZE, bold=True), MUTED))
+        y += LABEL_SIZE + 16
     positions: dict[str, tuple[int, int, int]] = {}
     for row in rows:
         widths = [max(_font(NODE_SIZE).getlength(label) + 52, 320) for label in (labels[i] for i in row)]
@@ -335,6 +378,27 @@ def _sketch_arrow(draw: ImageDraw.ImageDraw, start: tuple[int, int], end: tuple[
                   fill=INK, width=3)
 
 
+def _mark(draw: ImageDraw.ImageDraw, x: int, y: int, size: int, kind: str) -> None:
+    """A drawn cross (before) or check (after), in the same hand as the boxes."""
+    if kind == "cross":
+        draw.line([(x, y), (x + size, y + size)], fill=MUTED, width=4)
+        draw.line([(x + size, y), (x, y + size)], fill=MUTED, width=4)
+        return
+    draw.line([(x, y + size * 0.6), (x + size * 0.38, y + size)], fill=INK, width=5)
+    draw.line([(x + size * 0.38, y + size), (x + size, y)], fill=INK, width=5)
+
+
+def _panel_image(source: Path, width: int, height: int) -> Image.Image:
+    """The crop, centre-fitted to the frame: the app itself, never a drawing of it."""
+    picture = Image.open(source).convert("RGB")
+    scale = max(width / picture.width, height / picture.height)
+    fitted = picture.resize((max(width, int(picture.width * scale)), max(height, int(picture.height * scale))),
+                            Image.LANCZOS)
+    left = (fitted.width - width) // 2
+    top = (fitted.height - height) // 2
+    return fitted.crop((left, top, left + width, top + height))
+
+
 def render(facts: dict) -> Image.Image:
     ops, height = _build(facts)
     image = Image.new("RGB", (WIDTH, height), PAPER)
@@ -366,6 +430,20 @@ def render(facts: dict) -> Image.Image:
         elif kind == "arrow":
             _, x1, y1, x2, y2 = op
             _sketch_arrow(draw, (x1, y1 + 6), (x2, y2 - 4), f"arrow{x1}{y1}{x2}{y2}")
+        elif kind == "mark":
+            _mark(draw, op[1], op[2], op[3], op[4])
+        elif kind == "panel":
+            _, x, y, width, height_px, source = op
+            if source:
+                image.paste(_panel_image(source, width - 10, height_px - 10), (x + 5, y + 5))
+            else:
+                draw.rectangle([x + 5, y + 5, x + width - 5, y + height_px - 5], fill="#F4F4F4")
+                _mark(draw, x + width // 2 - 30, y + height_px // 2 - 52, 60, "cross")
+                note = _font(17)
+                caption = "digambar, bukan tangkapan layar"
+                draw.text((x + (width - note.getlength(caption)) / 2, y + height_px - 36), caption,
+                          font=note, fill=MUTED)
+            _sketch_box(draw, (x, y, x + width, y + height_px), f"panel{x}{y}", width=3, radius=10)
     return image
 
 

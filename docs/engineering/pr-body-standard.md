@@ -9,11 +9,19 @@ short form of this page where the author actually works.
 |---|---|---|
 | `## Infografis
 
-Every PR body carries the generator's output. It is the summary the owner reads instead of the diff,
-so it has a fixed shape: a verdict badge, one bold impact line, one line saying what has to happen
-before merge, numbered findings with a P1/P2/P3 chip (only when there are findings), three short
-summary points, a FLOWCHART of how the change makes something flow afterwards, and the last commit
-reviewed.
+Every PR body carries the generator's output: the summary the owner reads instead of the diff. The
+order is fixed — verdict badge, one bold impact line, one line saying what has to happen before
+merge, three short summary points, then the visual, then the commit reviewed.
+
+The visual depends on the PR:
+
+- **A change with a screen** (map, dialog, theme, panel, animation) gets large SEBELUM / SESUDAH
+  panels holding real crops of the app. This is the main content, not a supplement. A before panel
+  with no real crop says inside it that it is drawn, and never passes for a screenshot.
+- **A change with no screen** (script, CI, data, docs, configuration) gets a FLOWCHART instead:
+  boxes and arrows, top to bottom, from the flow this PR actually changes. When the diff does not
+  show the flow, the top node says so ("alur tidak terbaca dari diff"): a made-up pipeline is worse
+  than an honest gap.
 
 ```
 python scripts/ci/pr_infographic.py --schema > fakta.json
@@ -22,23 +30,17 @@ python scripts/ci/pr_infographic.py --facts fakta.json --out pr-<number>.png
 
 The verdict is `MERGE` or `JANGAN MERGE`, nothing else: what is still missing is the `before_merge`
 line, not a longer verdict. Every string is a short label — six words for a label, four for a flow
-node — and the generator refuses a sentence, a flow edge that joins an unknown node, a finding chip
-outside P1/P2/P3, and more than three summary points.
-
-The flow comes from the change this PR actually makes, node by node, edge by edge. When the diff
-does not show the flow, the top node says so ("alur tidak terbaca dari diff"): a made-up pipeline is
-worse than an honest gap.
+node — and the generator refuses a sentence, a PR with neither panels nor a flow, a flow edge that
+joins an unknown node, a finding chip outside P1/P2/P3, and more than three summary points.
 
 Rules for how it looks:
 
+- Excalidraw hand: the bundled Virgil face (`scripts/ci/assets/`, SIL OFL) and sketch-drawn frames
+  and arrows. Never a system font, so every machine renders the same image.
 - Black and white. One accent colour, spent on the verdict badge.
 - No gradients, shadows, stacked borders, decorative icons or emoji.
 - Bahasa Indonesia in business words: say what a person sees, not the name of the variable.
 - Short lines that read on a phone screen; numbers only from the PR itself.
-
-A change that has a shape of its own (a map, a dialog, a theme) may also carry SEBELUM / SESUDAH
-panels holding real crops of the app; a panel without a real crop says inside it that it is drawn,
-never passing for a screenshot.
 
 The image lives in the PR body, uploaded there (GitHub's own attachment URL). It is never committed:
 `scripts/ci/check_infographic_images.py` fails the build on a tracked infographic image.
