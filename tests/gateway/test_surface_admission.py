@@ -107,7 +107,7 @@ async def test_voice_turn_is_admitted_and_scoped_to_its_own_turn(tmp_path, monke
      {'name': 'hermes-desktop', 'version': '2.1.0', 'kind': 'desktop'}),
     ({'name': 'a-watch', 'kind': 'watch'}, {'name': 'a-watch'}),  # a kind this owner does not know
 ])
-def test_the_owner_stamped_client_is_committed_restored_and_never_a_note(client, committed):
+def test_the_owner_stamped_client_is_committed_restored_and_other_kinds_add_no_note(client, committed):
     from gateway.session_surface import admit_surface, restore_surface, submit_surface_fields, surface_note
     assert admit_surface({'client': client}) == {'surface_v1': {'client': committed}}
     assert admit_surface({'surface': 'hud', 'client': client})['surface_v1'] == {'surface': 'hud', 'client': committed}
@@ -115,6 +115,43 @@ def test_the_owner_stamped_client_is_committed_restored_and_never_a_note(client,
     assert surface_note({'client': committed}) == ''
     # The wire forwarder never carries it: only the owner stamps a turn.
     assert submit_surface_fields({'text': 'x', 'client': client}) == {}
+
+
+@pytest.mark.parametrize('client', [
+    {'name': 'hermes-mobile', 'version': '1.1.2', 'kind': 'mobile'},
+    {'name': 'hermes-mobile', 'kind': 'mobile'},
+])
+def test_a_mobile_client_asks_for_a_plain_markdown_reply(client):
+    """The phone has no interface renderer: its turns carry the note that keeps answers Markdown."""
+    from gateway.session_surface import MOBILE_REPLY_NOTE, admit_surface, surface_note
+    committed = admit_surface({'client': client})['surface_v1']
+    assert surface_note(committed) == MOBILE_REPLY_NOTE
+    # A drawing surface (Desktop/Webapp/TUI), an older label without a kind and an unknown kind stay bare.
+    for other in ({'name': 'hermes-desktop', 'kind': 'desktop'}, {'name': 'hermes-webapp', 'kind': 'webapp'},
+                  {'name': 'hermes-tui', 'kind': 'tui'}, {'name': 'a-watch'}, {'name': 'a-watch', 'kind': 'watch'}):
+        assert surface_note(admit_surface({'client': other})['surface_v1']) == ''
+
+
+def test_a_mobile_client_keeps_a_special_surface_note_and_spoken_turns_their_own_format():
+    from gateway.session_surface import MOBILE_REPLY_NOTE, admit_surface, surface_note
+    from speech.voice.live_policy import VOICE_LIVE_TURN_NOTE
+    mobile = {'name': 'hermes-mobile', 'kind': 'mobile'}
+    live = admit_surface({'surface': 'voice-live', 'voice_context': 'User: hi', 'client': mobile})['surface_v1']
+    note = surface_note(live)
+    assert note.startswith(VOICE_LIVE_TURN_NOTE) and MOBILE_REPLY_NOTE not in note
+    spoken = admit_surface({'voice_turn': True, 'client': mobile})['surface_v1']
+    assert surface_note(spoken) == ''
+
+
+def test_a_mobile_admission_reaches_the_turn_note():
+    from gateway.session_surface import MOBILE_REPLY_NOTE, admit_surface, arm_surface_turn, surface_turn_scope
+    agent = SimpleNamespace(platform=None, valid_tool_names=set())
+    with surface_turn_scope(admit_surface({'client': {'name': 'hermes-mobile', 'kind': 'mobile'}})['surface_v1']):
+        arm_surface_turn(agent)
+    assert agent._gateway_turn_context_notes == MOBILE_REPLY_NOTE
+    with surface_turn_scope(admit_surface({'client': {'name': 'hermes-desktop', 'kind': 'desktop'}})['surface_v1']):
+        arm_surface_turn(agent)
+    assert agent._gateway_turn_context_notes == ''
 
 
 def test_hud_origin_belongs_to_a_live_voice_turn_and_survives_the_worker_frame():

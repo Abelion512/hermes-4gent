@@ -44,8 +44,9 @@ and survives a restart. `session.info` returns it as `client` (absent when none 
 plugins read it through `hermes_cli.plugin_session.session_client()` and the `client` /
 `client_version` keys of prompt-section session info. It is attribution only: `source` still
 picks the session policy (send `source: "tui"` for terminal-client behaviour), and no toolset,
-approval, permission, prompt text or telemetry reads `client`. Hermes does not verify the name,
-so any client can claim any name: never grant anything based on it.
+approval, permission or telemetry reads `client`; prompt text reads only `kind: "mobile"`, to add
+the note that asks for a plain-Markdown reply (Hermes Mobile has no interface renderer). Hermes
+does not verify the name, so any client can claim any name: never grant anything based on it.
 
 The same label also names the connection, not just one session: after its
 `client.capabilities {server_requests: true}` call, a client sends

@@ -4,7 +4,8 @@ A third-party client names itself (``{"name": "my-client", "version": "1.2.0", "
 a viewer or a plugin can tell which client created the session. ``kind`` says what sort of client it is;
 one outside ``CLIENT_KINDS`` is not an error (a newer client may name a sort this owner does not know):
 the label is kept and read without it. It is a self-declared label, never an
-authentication: no policy, permission, toolset, approval, prompt or telemetry path reads it.
+authentication: no policy, permission, toolset, approval or telemetry path reads it. The one
+prompt note it selects is the mobile reply format (``kind: mobile`` in ``gateway/session_surface.py``).
 
 It rides the frozen creation request (``LocalSessionPolicy.request_json``) as sent, so it needs no new
 column, receipt key or policy field: an older owner restores the session unchanged, and it is part of
