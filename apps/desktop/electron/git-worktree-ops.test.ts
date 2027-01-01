@@ -106,7 +106,13 @@ test('addWorktree: a missing folder or a repo git refuses keeps its real error, 
   fs.writeFileSync(path.join(orphan, '.git'), `gitdir: ${path.join(dir, 'moved')}/.git/worktrees/orphan\n`)
 
   try {
-    await assert.rejects(addWorktree(orphan, { name: 'wt' }, 'git'), /fatal: not a git repository: /)
+    // Two git versions word this differently for the same broken `.git` file: older ones say
+    // "not a git repository", newer ones "gitfile does not point to a valid repository". Either
+    // way it is git's own refusal, which is what this test is about.
+    await assert.rejects(
+      addWorktree(orphan, { name: 'wt' }, 'git'),
+      /fatal: (?:not a git repository|gitfile does not point to a valid repository): /
+    )
     await assert.rejects(addWorktree(path.join(dir, 'deleted'), { name: 'wt' }, 'git'), /ENOENT/)
     // Git's own switch for "this repository belongs to somebody else"; a machine
     // config that trusts every folder (safe.directory=*) would turn it off.
