@@ -110,6 +110,10 @@ export function ComposerControls({
   const showQueueButton = queueButtonVisible(busy, busyAction, hasComposerPayload, cardWaiting)
   const sendLabel = composerSendLabel(busy && !cardWaiting, busyAction, c)
   const foldedVoice = redesigned || hudMode || foldVoice
+  // One entry point, not two: the primary button is the voice button exactly in the classic,
+  // idle, empty-draft row, so the menu's start item is offered only in the folded layouts where
+  // that slot holds send instead. A folded classic row used to show both.
+  const primaryIsVoice = !redesigned && !busy && !hasComposerPayload
 
   const voiceControls = (
     <VoiceMenu
@@ -117,7 +121,7 @@ export function ComposerControls({
       disabled={disabled}
       onStartConversation={conversation.onStart}
       onToggleAutoSpeak={onToggleAutoSpeak}
-      showStartConversation={foldedVoice}
+      showStartConversation={foldedVoice && !primaryIsVoice}
     />
   )
 

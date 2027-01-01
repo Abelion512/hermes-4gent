@@ -210,6 +210,49 @@ describe('redesigned composer footer', () => {
   })
 })
 
+describe('the classic row and the voice menu', () => {
+  const conversationWith = (onStart: () => void) => ({
+    active: false,
+    levelStore: atom(0),
+    muted: false,
+    onEnd: vi.fn(),
+    onStart,
+    onStopTurn: vi.fn(),
+    onToggleMute: vi.fn(),
+    status: 'idle' as const
+  })
+
+  it('keeps one entry point in a folded row: the primary button starts the conversation', () => {
+    const onStart = vi.fn()
+    renderControls({
+      canSubmit: false,
+      conversation: conversationWith(onStart),
+      foldVoice: true,
+      hasComposerPayload: false
+    })
+
+    // The menu no longer repeats what the primary button already does.
+    expect(screen.queryByRole('menuitem', { name: 'Start voice conversation' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Start voice conversation' }))
+    expect(onStart).toHaveBeenCalledTimes(1)
+  })
+
+  it('offers Talk in the menu once the draft is filled and that slot holds Send', () => {
+    const onStart = vi.fn()
+    renderControls({
+      canSubmit: true,
+      conversation: conversationWith(onStart),
+      foldVoice: true,
+      hasComposerPayload: true
+    })
+
+    expect(screen.queryByRole('button', { name: 'Start voice conversation' })).toBeNull()
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Voice' }), { button: 0, ctrlKey: false })
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Start voice conversation' }))
+    expect(onStart).toHaveBeenCalledTimes(1)
+  })
+})
+
 describe('wake-word ear visibility', () => {
   afterEach(() => {
     resetWakeWordState()
