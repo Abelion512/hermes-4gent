@@ -250,12 +250,6 @@ def _draw_rule(draw: ImageDraw.ImageDraw, image: Image.Image, op: tuple) -> None
     draw.line([(MARGIN, op[1]), (WIDTH - MARGIN, op[1])], fill=RULE, width=1)
 
 
-def _draw_badge(draw: ImageDraw.ImageDraw, image: Image.Image, op: tuple) -> None:
-    _, x, top, text, width, height_px, font = op
-    draw.rounded_rectangle([x, top, x + width, top + height_px], radius=9, fill=ACCENT)
-    draw.text((x + 26, top + (height_px - font.size) / 2 - 4), text, font=font, fill=PAPER)
-
-
 def _draw_meter(draw: ImageDraw.ImageDraw, image: Image.Image, op: tuple) -> None:
     _, x, top, width, height_px, level, active = op
     font = _font(METER_SIZE, bold=True)
@@ -291,7 +285,6 @@ def _draw_arrow(draw: ImageDraw.ImageDraw, image: Image.Image, op: tuple) -> Non
 _OP_DRAWERS = {
     "text": _draw_text,
     "rule": _draw_rule,
-    "badge": _draw_badge,
     "meter": _draw_meter,
     "mark": _draw_mark,
     "panel": _draw_panel,
