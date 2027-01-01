@@ -4268,8 +4268,6 @@ export const en: Translations = {
     changeLogFaster: 'Faster',
     changeLogImproved: 'Improved',
     changeLogOther: 'Other improvements',
-    changeLogFallbackLabel: 'In this update',
-    changeLogFallbackItem: 'Improvements and fixes',
     wait: enUpdateWait,
     applyStatus: {
       preparing: 'Updating backend…',
@@ -5052,6 +5050,7 @@ export const en: Translations = {
       replyTargetUser: 'You',
       replyTargetAgent: 'Hermes',
       cancelReply: 'Cancel reply',
+      programExcerpt: 'Interactive view',
       dismissError: 'Dismiss error',
       responseContinuing: 'Continuing…',
       responseStopped: 'Response stopped',

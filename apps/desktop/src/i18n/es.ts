@@ -4841,8 +4841,6 @@ export const esOverrides = {
     changeLogFaster: 'Más rápido',
     changeLogImproved: 'Mejorado',
     changeLogOther: 'Otras mejoras',
-    changeLogFallbackLabel: 'En esta actualización',
-    changeLogFallbackItem: 'Mejoras y correcciones',
     wait: esUpdateWait,
     applyStatus: {
       preparing: 'Actualizando backend…',
@@ -5547,6 +5545,7 @@ export const esOverrides = {
       replyTargetUser: 'Tú',
       replyTargetAgent: 'Hermes',
       cancelReply: 'Cancelar respuesta',
+      programExcerpt: 'Vista interactiva',
       dismissError: 'Descartar error',
       responseContinuing: 'Continuando…',
       responseStopped: 'Respuesta detenida',
