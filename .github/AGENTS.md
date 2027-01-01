@@ -11,10 +11,11 @@ Berlaku untuk setiap agent yang membuka atau menyunting pull request di repo ini
   per poin kalau lebih panjang. Total body di bawah 40 baris.
 - Gambar infografis wajib ada di setiap body, hasil `scripts/ci/pr_infographic.py`, teksnya Bahasa
   Indonesia, diunggah ke body dan tidak pernah di-commit.
-- Verdict di gambar hanya **MERGE** atau **JANGAN MERGE**, tanpa skor. Tidak ada nilai ketiga.
-- Urutan gambar: badge verdict di pojok kanan atas, judul satu baris di kiri atas, panel
+- Gambar tidak memuat verdict sama sekali: tidak ada badge, tidak ada skor, tidak ada nilai ketiga.
+  Verdict hanya ada di komentar Stronsium di thread PR, jadi gambar tidak menghitungnya sendiri.
+- Urutan gambar: SHA pendek head PR di pojok kanan atas, judul satu baris di kiri atas, panel
   sebelum/sesudah, meter risiko tiga kotak (rendah/sedang/tinggi, yang aktif terisi penuh), satu baris
-  bukti angka, SHA commit di kaki. Nama repo tidak diulang di gambar.
+  bukti angka. Nama repo tidak diulang di gambar, dan SHA tidak diulang di kaki.
 - Dilarang di dalam gambar: judul raksasa, label huruf besar semua, daftar poin kalimat. Penjelasan
   kalimat masuk body bagian **Yang berubah**. Dampak dibaca dari meter, jadi tidak ada baris
   "Dampaknya rendah ..." di gambar.

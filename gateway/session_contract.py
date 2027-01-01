@@ -85,6 +85,9 @@ class PendingAdmission(AdmissionReceipt):
     # Who sent it, so a viewer that did not can show where a turn came from: the label the submitting
     # connection announced (``client.capabilities``; attribution only, it grants nothing), and whether
     # the gateway admitted it for an automation (a background-process result, a plugin or bot wake).
+    # The label also picks the one prompt note it may carry: ``kind: mobile`` asks for a plain Markdown
+    # reply (``gateway/session_surface.py``), which is why the connection's own label, not the wire's,
+    # is what the turn reads.
     client: dict | None = None
     automation: bool = False
     # ``hidden`` for model-facing text no client may show as a user bubble (``session_display``).

@@ -4,7 +4,7 @@
 // aloud must read only the current (tail) reply, with a separate
 // full-response copy that keeps the whole-tool-turn semantic the grouping
 // change (3bdd4cc5fd) delivered for background continuations.
-import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { toChatMessages } from '@/lib/chat-messages'
@@ -69,7 +69,9 @@ it('Copy full response reads every assistant text segment in the group', async (
 
   await waitFor(() => expect(container.textContent).toContain('The deployment is verified.'))
   const actions = container.querySelector('[data-slot="aui_msg-actions"]') as HTMLElement
-  fireEvent.click(within(actions).getByRole('button', { name: /copy full response/i }))
+  // Copy full response is one item of the turn's actions menu, whose trigger is hover-only.
+  fireEvent.keyDown(within(actions).getAllByLabelText('More actions')[0]!, { key: 'Enter' })
+  fireEvent.click(await screen.findByRole('menuitem', { name: /copy full response/i }))
 
   await waitFor(() =>
     expect(clipboard.writeText).toHaveBeenLastCalledWith('Checking the deployment.\n\nThe deployment is verified.')
@@ -100,7 +102,9 @@ it.each(['desktop', 'touch'])(
     const surfaceActions = actions.querySelector(`.aui-message-actions-${surface}`) as HTMLElement
     fireEvent.click(within(surfaceActions).getByRole('button', { name: /^copy$/i }))
     await waitFor(() => expect(clipboard.writeText).toHaveBeenLastCalledWith('Hello there.'))
-    // The two scopes are identical on a solo reply, so only the default Copy exists.
-    expect(within(actions).queryByRole('button', { name: /copy full response/i })).toBeNull()
+    // The two scopes are identical on a solo reply, so the actions menu offers no full-response copy.
+    fireEvent.pointerDown(within(surfaceActions).getByLabelText('More actions'), { button: 0, pointerType: 'touch' })
+    await screen.findByRole('menuitem', { name: /read aloud/i })
+    expect(screen.queryByRole('menuitem', { name: /copy full response/i })).toBeNull()
   }
 )

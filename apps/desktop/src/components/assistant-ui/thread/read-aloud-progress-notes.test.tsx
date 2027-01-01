@@ -2,7 +2,7 @@
 // Read aloud still took every text part of the bubble, so it read the notes out before the answer.
 // A plain click reads the answer whether or not the line is open; Shift-click reads everything.
 import { AssistantRuntimeProvider, type ThreadMessage, useExternalStoreRuntime } from '@assistant-ui/react'
-import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { type GatewayFrame, playFrames } from '@/app/session/hooks/use-message-stream/test-harness'
@@ -11,6 +11,7 @@ import { coalesceToolOnlyAssistants, createToolMergeCache, toRuntimeMessage } fr
 import { playSpeechText } from '@/lib/voice-playback'
 import { $showToolActivity } from '@/store/tool-activity'
 import { $toolDisclosureStates } from '@/store/tool-view'
+import { setVoicePlaybackState } from '@/store/voice-playback'
 import type { SessionMessage } from '@/types/hermes'
 
 import { stubThreadEnvironment, stubThreadViewportSize } from '../test-utils'
@@ -85,18 +86,34 @@ function renderChat(messages: ChatMessage[]) {
   const draw = (next: ChatMessage[]) => coalesceToolOnlyAssistants(next, cache).map(toRuntimeMessage)
   const view = render(<Chat messages={draw(messages)} running={false} />)
 
-  const button = async (name: RegExp) => {
-    const bar = await waitFor(() => {
-      const last = [...view.container.querySelectorAll<HTMLElement>('[data-slot="aui_msg-actions"]')].at(-1)
-      expect(last).toBeDefined()
+  const actionsBar = async () => {
+    const last = await waitFor(() => {
+      const bar = [...view.container.querySelectorAll<HTMLElement>('[data-slot="aui_msg-actions"]')].at(-1)
+      expect(bar).toBeDefined()
 
-      return last!
+      return bar!
     })
 
-    return within(bar).getByRole('button', { name })
+    return last
+  }
+
+  const button = async (name: RegExp) => within(await actionsBar()).getByRole('button', { name })
+
+  const readAloudRow = async () => {
+    fireEvent.keyDown(within(await actionsBar()).getByLabelText(/more actions/i), { key: 'Enter' })
+
+    return await waitFor(() => {
+      const item = screen
+        .queryAllByRole('menuitem')
+        .find(candidate => /read aloud/i.test(candidate.textContent ?? ''))
+      expect(item).toBeDefined()
+
+      return item!
+    })
   }
 
   return {
+    bar: actionsBar,
     copy: async () => {
       fireEvent.click(await button(/^copy$/i))
       await waitFor(() => expect(writeText).toHaveBeenCalledOnce())
@@ -105,9 +122,11 @@ function renderChat(messages: ChatMessage[]) {
     },
     line: () => view.container.querySelector<HTMLElement>('[data-slot="aui_turn-work-summary"] button[aria-expanded]'),
     show: (next: ChatMessage[], running: boolean) => view.rerender(<Chat messages={draw(next)} running={running} />),
+    row: readAloudRow,
     speak: async (shiftKey = false) => {
       vi.mocked(playSpeechText).mockClear()
-      fireEvent.click(await button(/^read aloud/i), { shiftKey })
+      // The row reads the shift from the key that chose it: Radix dispatches its own select event.
+      fireEvent.keyDown(await readAloudRow(), { key: 'Enter', shiftKey })
       await waitFor(() => expect(playSpeechText).toHaveBeenCalledOnce())
 
       return bare(vi.mocked(playSpeechText).mock.calls[0]![0])
@@ -175,4 +194,50 @@ it('a follow-up turn that comes and goes leaves the answer the only thing read',
   await waitFor(() => expect(chat.line()).not.toBeNull())
 
   expect(await chat.speak()).toBe(bare(ANSWER))
+})
+
+it('takes the Shift from the pointer that chose the read-aloud row', async () => {
+  // The desktop path is Shift+click, not Shift+Enter: the row records the shift on pointerdown and
+  // Radix selects it on click. Both halves have to agree, or the click reads the wrong scope.
+  const chat = renderChat(stored())
+  const row = await chat.row()
+  fireEvent.pointerDown(row, { shiftKey: true })
+  fireEvent.click(row)
+
+  await waitFor(() => expect(vi.mocked(playSpeechText)).toHaveBeenCalledOnce())
+  expect(bare(vi.mocked(playSpeechText).mock.calls[0]![0])).toBe(bare(NOTE, ANSWER))
+})
+
+it('keeps the ⋯ menu while read aloud runs, and marks the state on the bar', async () => {
+  // The bar used to grow a second stop control while playback ran. It shows state now: the wave and
+  // the progress line are aria-hidden markers, the menu stays where it is, and the composer's
+  // playback strip keeps the one stop. Preparing disables the row instead of offering a second press.
+  const chat = renderChat(stored())
+
+  await chat.speak()
+
+  const messageId = vi.mocked(playSpeechText).mock.calls[0]![1]!.messageId as string
+  const play = (status: 'idle' | 'preparing' | 'speaking') =>
+    act(() => setVoicePlaybackState({ audioElement: null, messageId, sequence: 1, source: 'read-aloud', status }))
+
+  play('speaking')
+  await waitFor(async () => expect((await chat.bar()).querySelector('[data-slot="aui_read-aloud-wave"]')).not.toBeNull())
+  expect(within(await chat.bar()).getByLabelText(/more actions/i)).toBeDefined()
+  expect(within(await chat.bar()).queryByRole('button', { name: /stop/i })).toBeNull()
+
+  play('preparing')
+  await waitFor(async () =>
+    expect((await chat.bar()).querySelector('[data-slot="aui_read-aloud-progress"]')?.getAttribute('data-state')).toBe(
+      'preparing'
+    )
+  )
+  expect((await chat.bar()).querySelector('[data-slot="aui_read-aloud-wave"]')).toBeNull()
+
+  const row = await chat.row()
+
+  expect(row.getAttribute('aria-disabled') ?? row.getAttribute('data-disabled')).not.toBeNull()
+
+  play('idle')
+  await waitFor(async () => expect((await chat.bar()).querySelector('[data-slot="aui_read-aloud-progress"]')).toBeNull())
+  expect(within(await chat.bar()).getByLabelText(/more actions/i)).toBeDefined()
 })

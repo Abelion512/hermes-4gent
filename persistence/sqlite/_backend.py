@@ -72,6 +72,7 @@ CAPABILITY_ATTRIBUTES: tuple[str, ...] = (
     "state_meta",
     "profile_identity",
     "routing",
+    "feedback",
     "hosted_rooms",
     "hosted_room_peers",
     "hosted_room_replicas",
