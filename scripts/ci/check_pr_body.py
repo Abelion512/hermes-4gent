@@ -303,9 +303,9 @@ def check(body: str, template: str, head: str = "", changed: list[str] | None = 
         if name == INFOGRAPHIC:
             if not has_picture(found[name]):
                 problems.append(
-                    "section Infographic carries no picture: render one with "
-                    "`python scripts/ci/pr_infographic.py --facts <facts>.json --out pr-<n>.png` "
-                    "and paste the attachment URL into the body"
+                    "section Infographic carries no picture: render a poster following "
+                    "`docs/skills/pr-poster/SKILL.md`, commit it under `docs/pr-evidence/`, "
+                    "and add its image link to this section"
                 )
             continue
         if is_empty(found[name]):
