@@ -45,12 +45,24 @@ export type OpenUiChatSurfaceProps = {
   onAction?: (event: { humanFriendlyMessage?: string; params?: Record<string, unknown>; type: string }) => boolean
 }
 
+/** Why a load failed, as a line that is never empty: an empty reason reads as "no reason". */
+function describeLoadFailure(error: unknown): string {
+  const text = error instanceof Error ? `${error.name}: ${error.message}`.trim() : String(error ?? '').trim()
+
+  return text === '' || text === ':' || text === 'Error:' ? 'the drawing library did not load' : text
+}
+
 export function OpenUiChatSurface({ fallback, kind, lang, onAction, sessionId }: OpenUiChatSurfaceProps): ReactNode {
   const [parts, setParts] = useState<Parts | null>(null)
   const [failed, setFailed] = useState(false)
   const [errors, setErrors] = useState<string[]>([])
   const [dropped, setDropped] = useState<string[]>([])
   const [refused, setRefused] = useState(false)
+  // A chunk that failed to load is fetched again once: `loadGalleryParts` forgets a rejection, so
+  // the second call is a real attempt rather than the same rejected promise. Under a loaded CI
+  // machine the first import can lose its race with the shard's timeout, and a card that gave up on
+  // one slow import stayed a fallback for the life of the mount.
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     let alive = true
@@ -62,22 +74,29 @@ export function OpenUiChatSurface({ fallback, kind, lang, onAction, sessionId }:
         }
       },
       (error: unknown) => {
-        if (alive) {
-          setFailed(true)
-          // The reason belongs in the DOM. Without it a card that could not load looks exactly like
-          // one the library rejected, and a failed run leaves nothing to diagnose.
-          setErrors(previous => [
-            ...previous,
-            error instanceof Error ? `${error.name}: ${error.message}` : String(error)
-          ])
+        if (!alive) {
+          return
         }
+
+        // One retry first: the reason from a failure the retry may fix is noise, so it is recorded
+        // only when the second attempt fails too.
+        if (attempt < 1) {
+          setAttempt(current => current + 1)
+
+          return
+        }
+
+        // The reason belongs in the DOM. Without it a card that could not load looks exactly like
+        // one the library rejected, and a failed run leaves nothing to diagnose.
+        setErrors(previous => [...previous, describeLoadFailure(error)])
+        setFailed(true)
       }
     )
 
     return () => {
       alive = false
     }
-  }, [])
+  }, [attempt])
 
   // A refused statement costs its own line, not the card: what is left is drawn
   // again. Only when nothing is left (or the chunk never arrived) does the
