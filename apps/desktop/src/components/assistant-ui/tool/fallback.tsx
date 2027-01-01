@@ -660,6 +660,83 @@ function rowActions(shows: readonly boolean[], edited: ToolPart, dismiss: ReactN
   )
 }
 
+type ToolRowHeaderProps = {
+  copy: ToolStatusCopy
+  diffStats: null | { added: number; removed: number }
+  innerToolName: string
+  isFileEdit: boolean
+  isPending: boolean
+  legendary: boolean
+  primaryTarget: null | string
+  serviceSubject: Parameters<typeof ToolGlyph>[0]['serviceSubject']
+  toolCallArgs: Parameters<typeof UserDeviceBadge>[0]['args']
+  toolName: string
+  view: ToolView
+}
+
+/** The row's single line: glyph, title, target, outcome, and the settled metadata beside them. */
+function ToolRowHeader({
+  copy,
+  diffStats,
+  innerToolName,
+  isFileEdit,
+  isPending,
+  legendary,
+  primaryTarget,
+  serviceSubject,
+  toolCallArgs,
+  toolName,
+  view
+}: ToolRowHeaderProps) {
+  const showDiffStats = !isPending && Boolean(diffStats && (diffStats.added > 0 || diffStats.removed > 0))
+  const memoryMetaClass = legendary ? 'tool-memory-legendary-meta' : undefined
+
+  return (
+    <span className="flex min-w-0 items-center gap-1.5" title={isFileEdit && view.subtitle ? view.subtitle : undefined}>
+      <ToolGlyph
+        copy={copy}
+        filePath={isFileEdit ? view.subtitle : undefined}
+        icon={view.icon}
+        label={view.outcomeLabel}
+        legendary={legendary}
+        serviceSubject={serviceSubject}
+        status={leadingStatus(isPending, view.status)}
+      />
+      <ToolTitle
+        isPending={isPending}
+        legendary={legendary}
+        status={view.status}
+        title={view.title}
+        titleAction={view.titleAction}
+      />
+      <ToolTargetHint target={primaryTarget} title={view.title} />
+      <ToolOutcomeLabel isPending={isPending} label={view.outcomeLabel} />
+      {!isPending && view.countLabel && (
+        <span className={cn(SCAFFOLD_META_CLASS, memoryMetaClass)} data-slot="tool-meta">
+          {view.countLabel}
+        </span>
+      )}
+      {/* Diff line counts keep the diff palette; they are not success / danger statuses. */}
+      {showDiffStats && diffStats && (
+        <span className="flex shrink-0 items-center gap-1 font-mono text-[length:calc(0.625rem*var(--conversation-meta-scale,1))] tabular-nums">
+          {diffStats.added > 0 && (
+            <span className="text-emerald-600 dark:text-emerald-400">+{diffStats.added}</span>
+          )}
+          {diffStats.removed > 0 && (
+            <span className="text-rose-600 dark:text-rose-400">−{diffStats.removed}</span>
+          )}
+        </span>
+      )}
+      {!isFileEdit && !isPending && view.durationLabel && (
+        <span className={cn(SCAFFOLD_META_CLASS, memoryMetaClass)} data-slot="tool-duration">
+          {view.durationLabel}
+        </span>
+      )}
+      <UserDeviceBadge args={toolCallArgs} innerToolName={innerToolName} toolName={toolName} />
+    </span>
+  )
+}
+
 function ToolEntry({ part }: ToolEntryProps) {
   const { t } = useI18n()
   const copy = t.assistant.tool
@@ -867,11 +944,9 @@ function ToolEntry({ part }: ToolEntryProps) {
     [isFileEdit, view.inlineDiff]
   )
 
-  const showDiffStats = !isPending && Boolean(diffStats && (diffStats.added > 0 || diffStats.removed > 0))
 
   // Landed memory write gets gold→purple chrome instead of the plain scaffold grey.
   const memoryLegendary = !isPending && part.toolName === 'memory' && view.status === 'success'
-  const memoryMetaClass = memoryLegendary ? 'tool-memory-legendary-meta' : undefined
 
   // The header trailing slot only carries the live duration timer while the
   // tool is running. The copy control used to live here too, but an
@@ -968,51 +1043,19 @@ function ToolEntry({ part }: ToolEntryProps) {
           toggleRef={toggleRef}
           trailing={trailing}
         >
-          <span
-            className="flex min-w-0 items-center gap-1.5"
-            title={isFileEdit && view.subtitle ? view.subtitle : undefined}
-          >
-            <ToolGlyph
-              copy={copy}
-              filePath={isFileEdit ? view.subtitle : undefined}
-              icon={view.icon}
-              label={view.outcomeLabel}
-              legendary={memoryLegendary}
-              serviceSubject={serviceSubject}
-              status={leadingStatus(isPending, view.status)}
-            />
-            <ToolTitle
-              isPending={isPending}
-              legendary={memoryLegendary}
-              status={view.status}
-              title={view.title}
-              titleAction={view.titleAction}
-            />
-            <ToolTargetHint target={primaryTarget} title={view.title} />
-            <ToolOutcomeLabel isPending={isPending} label={view.outcomeLabel} />
-            {!isPending && view.countLabel && (
-              <span className={cn(SCAFFOLD_META_CLASS, memoryMetaClass)} data-slot="tool-meta">
-                {view.countLabel}
-              </span>
-            )}
-            {/* Diff line counts keep the diff palette; they are not success / danger statuses. */}
-            {showDiffStats && diffStats && (
-              <span className="flex shrink-0 items-center gap-1 font-mono text-[length:calc(0.625rem*var(--conversation-meta-scale,1))] tabular-nums">
-                {diffStats.added > 0 && (
-                  <span className="text-emerald-600 dark:text-emerald-400">+{diffStats.added}</span>
-                )}
-                {diffStats.removed > 0 && (
-                  <span className="text-rose-600 dark:text-rose-400">−{diffStats.removed}</span>
-                )}
-              </span>
-            )}
-            {!isFileEdit && !isPending && view.durationLabel && (
-              <span className={cn(SCAFFOLD_META_CLASS, memoryMetaClass)} data-slot="tool-duration">
-                {view.durationLabel}
-              </span>
-            )}
-            <UserDeviceBadge args={stablePart.args} innerToolName={innerToolName} toolName={toolName} />
-          </span>
+          <ToolRowHeader
+            copy={copy}
+            diffStats={diffStats}
+            innerToolName={innerToolName}
+            isFileEdit={isFileEdit}
+            isPending={isPending}
+            legendary={memoryLegendary}
+            primaryTarget={primaryTarget}
+            serviceSubject={serviceSubject}
+            toolCallArgs={stablePart.args}
+            toolName={toolName}
+            view={view}
+          />
         </DisclosureRow>
       </div>
       <ToolDrawerBody focusRef={toggleRef} open={open}>
