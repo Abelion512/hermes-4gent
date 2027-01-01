@@ -4864,8 +4864,6 @@ export const deOverrides = {
     changeLogFaster: 'Schneller',
     changeLogImproved: 'Verbessert',
     changeLogOther: 'Weitere Verbesserungen',
-    changeLogFallbackLabel: 'In diesem Update',
-    changeLogFallbackItem: 'Verbesserungen und Fehlerbehebungen',
     wait: deUpdateWait,
     applyStatus: {
       preparing: 'Aktualisiert Backend…',
