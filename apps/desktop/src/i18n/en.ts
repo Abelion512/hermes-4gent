@@ -4276,8 +4276,6 @@ export const en: Translations = {
     changeLogFaster: 'Faster',
     changeLogImproved: 'Improved',
     changeLogOther: 'Other improvements',
-    changeLogFallbackLabel: 'In this update',
-    changeLogFallbackItem: 'Improvements and fixes',
     wait: enUpdateWait,
     applyStatus: {
       preparing: 'Updating backend…',

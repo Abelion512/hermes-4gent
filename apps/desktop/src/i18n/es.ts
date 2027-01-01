@@ -4849,8 +4849,6 @@ export const esOverrides = {
     changeLogFaster: 'Más rápido',
     changeLogImproved: 'Mejorado',
     changeLogOther: 'Otras mejoras',
-    changeLogFallbackLabel: 'En esta actualización',
-    changeLogFallbackItem: 'Mejoras y correcciones',
     wait: esUpdateWait,
     applyStatus: {
       preparing: 'Actualizando backend…',

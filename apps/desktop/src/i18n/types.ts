@@ -3673,8 +3673,6 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     changeLogFaster: string
     changeLogImproved: string
     changeLogOther: string
-    changeLogFallbackLabel: string
-    changeLogFallbackItem: string
     wait: UpdateWaitCopy
     applyStatus: {
       preparing: string

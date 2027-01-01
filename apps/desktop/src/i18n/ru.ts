@@ -3592,8 +3592,6 @@ export const ruOverrides = {
     changeLogFaster: 'Быстродействие',
     changeLogImproved: 'Улучшения',
     changeLogOther: 'Другие улучшения',
-    changeLogFallbackLabel: 'В этом обновлении',
-    changeLogFallbackItem: 'Улучшения и исправления',
     wait: ruUpdateWait,
     applyStatus: {
       preparing: 'Обновляем бэкенд…',

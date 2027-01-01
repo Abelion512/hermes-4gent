@@ -4206,8 +4206,6 @@ export const zhOverrides = {
     changeLogFaster: '更快',
     changeLogImproved: '改进',
     changeLogOther: '其他改进',
-    changeLogFallbackLabel: '本次更新',
-    changeLogFallbackItem: '改进与修复',
     wait: zhUpdateWait,
     applyStatus: {
       preparing: '正在更新后端…',

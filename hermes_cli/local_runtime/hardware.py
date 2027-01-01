@@ -619,10 +619,14 @@ def _sensor_celsius(path: Path) -> float | None:
 
 
 def _hwmon_attr(path: Path, attr: str) -> str | None:
-    """One hwmon text attribute, stripped, or None when the chip does not publish it."""
+    """One hwmon text attribute, stripped, or None when the chip does not publish it.
+
+    A label the driver writes as raw bytes rather than UTF-8 (`\xe9`, a vendor string) is not a
+    reason to lose the reading: the sensor still answers, it just answers without a name.
+    """
     try:
         return (path / attr).read_text(encoding='utf-8-sig').strip()
-    except OSError:
+    except (OSError, ValueError):
         return None
 
 
