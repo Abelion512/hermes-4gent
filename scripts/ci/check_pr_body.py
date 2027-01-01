@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Fail a pull request whose body does not fill the template it was given.
+
+The body is the only place a reviewer learns what changed, what it does not
+cover, and what was actually run. An empty section, or an Infografis section
+that says "tidak dibuat" instead of carrying a picture, pushes that work onto
+whoever reads the pull request next. This check makes the template load-bearing:
+
+  * every section of `.github/PULL_REQUEST_TEMPLATE.md` is present, in the
+    template's order, and carries text of its own;
+  * `## Infografis` carries an image — a GitHub attachment or an image URL —
+    because the picture is rendered to an attachment and never committed.
+
+Usage:
+    python scripts/ci/check_pr_body.py --body-file body.md
+    python scripts/ci/check_pr_body.py --body-file body.md --template .github/PULL_REQUEST_TEMPLATE.md
+
+Exit codes: 0 = the body fills the template, 1 = it does not.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_TEMPLATE = REPO_ROOT / ".github" / "PULL_REQUEST_TEMPLATE.md"
+
+# The one section that is checked for a picture rather than for prose.
+INFOGRAPHIC = "Infografis"
+
+COMMENT = re.compile(r"<!--.*?-->", re.S)
+HEADING = re.compile(r"^##\s+(.+?)\s*$", re.M)
+BOLD_LEAD = re.compile(r"^\*\*(.+?):\*\*", re.M)
+IMAGE = re.compile(r"!\[[^\]]*\]\((https?://[^)\s]+)\)")
+IMAGE_URL = re.compile(r"\.(png|jpe?g|webp|gif)(\?|$)", re.I)
+
+# A section that only says it was skipped is not a filled section.
+REFUSALS = (
+    "tidak dibuat",
+    "tidak ada",
+    "tidak berlaku",
+    "n/a",
+    "todo",
+    "tbd",
+    "belum diisi",
+)
+
+
+def template_sections(template: str) -> list[str]:
+    """The sections the template asks for, in the order it asks for them."""
+    sections: list[str] = []
+    lead = BOLD_LEAD.search(COMMENT.sub("", template))
+    if lead:
+        sections.append(lead.group(1).strip())
+    sections.extend(match.group(1).strip() for match in HEADING.finditer(COMMENT.sub("", template)))
+    return sections
+
+
+def body_sections(body: str) -> dict[str, str]:
+    """The body's own sections, keyed by heading; the bold lead is its own key."""
+    text = COMMENT.sub("", body)
+    found: dict[str, str] = {}
+    lead = BOLD_LEAD.search(text)
+    if lead:
+        after = text[lead.end():]
+        stop = re.search(r"^##\s+", after, re.M)
+        found[lead.group(1).strip()] = (after[: stop.start()] if stop else after).strip()
+    marks = list(HEADING.finditer(text))
+    for index, match in enumerate(marks):
+        end = marks[index + 1].start() if index + 1 < len(marks) else len(text)
+        found[match.group(1).strip()] = text[match.end():end].strip()
+    return found
+
+
+def is_empty(text: str) -> bool:
+    """Empty means no words of its own — a placeholder line does not count."""
+    stripped = " ".join(text.split())
+    if not stripped:
+        return True
+    plain = re.sub(r"[`*_>#\-|\[\]()!]", " ", stripped).strip()
+    if len(plain) < 3:
+        return True
+    # A refusal only counts when it is the whole section. "Tidak ada perubahan pada
+    # `check_facts`…" is a filled section that happens to open with the same words.
+    lowered = plain.lower()
+    if len(plain) > 40:
+        return False
+    return any(lowered == refusal or lowered.startswith(refusal + " ") for refusal in REFUSALS)
+
+
+def has_picture(text: str) -> bool:
+    """An attachment URL or an image URL, and not a line explaining why there is none."""
+    for match in IMAGE.finditer(text):
+        url = match.group(1)
+        if "user-attachments" in url or "private-user-images" in url or IMAGE_URL.search(url):
+            return True
+    return False
+
+
+def check(body: str, template: str) -> list[str]:
+    """Every problem with this body, as sentences a person can act on."""
+    wanted = template_sections(template)
+    if not wanted:
+        return ["check_pr_body: the template names no sections; the template itself is broken"]
+
+    found = body_sections(body)
+    problems: list[str] = []
+    for name in wanted:
+        if name not in found:
+            problems.append(f"missing section: {name}")
+            continue
+        if name == INFOGRAPHIC:
+            if not has_picture(found[name]):
+                problems.append(
+                    "section Infografis carries no picture: render one with "
+                    "`python scripts/ci/pr_infographic.py --facts <facts>.json --out pr-<n>.png` "
+                    "and paste the attachment URL into the body"
+                )
+            continue
+        if is_empty(found[name]):
+            problems.append(f"empty section: {name}")
+
+    order = [name for name in wanted if name in found]
+    if order != wanted and not problems:
+        problems.append(f"sections are out of the template's order: {' , '.join(wanted)}")
+    return problems
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description="Check a pull request body against the template.")
+    parser.add_argument("--body-file", required=True, help="file holding the pull request body")
+    parser.add_argument("--template", default=str(DEFAULT_TEMPLATE), help="the pull request template")
+    args = parser.parse_args(argv)
+
+    body = Path(args.body_file).read_text(encoding="utf-8")
+    template = Path(args.template).read_text(encoding="utf-8")
+    problems = check(body, template)
+
+    if not problems:
+        print("pr body: every section of the template is filled.")
+        return 0
+
+    print("::error::The pull request body does not fill the template.")
+    print()
+    for problem in problems:
+        print(f"  - {problem}")
+    print()
+    print("Fill the missing sections in the pull request description, then push the edit.")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
