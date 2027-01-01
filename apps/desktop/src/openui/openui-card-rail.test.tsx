@@ -14,49 +14,63 @@ import { CardRowRails } from './openui-card-rail'
  * nothing, is the same bug the rail was written to fix, so both are asserted
  * rather than assumed.
  *
- * jsdom lays nothing out, so the row's three geometry numbers are mocked on the
- * prototype and only for the row element. Everything else — the query, the
- * measurement, the click, the re-measure on scroll — is the component's own
- * code path.
+ * jsdom lays nothing out, so the row's three geometry numbers are defined on the
+ * row element itself and never on `Element.prototype`. The ui project runs every
+ * file in one worker with `isolate: false` in shuffled order, so a prototype
+ * patch outlives the file that set it: with `scrollLeft` stubbed to answer zero
+ * for anything but the row, whichever file ran next read a strip that never
+ * moved. `tab-strip-follow.test.tsx` was that file, and this is why it is not.
  */
 const row = { clientWidth: 440, scrollLeft: 0, scrollWidth: 692 }
+let scrollBy: ReturnType<typeof vi.fn>
 
-function isRow(element: HTMLElement): boolean {
-  return element.classList.contains('openui-intelligent-grid')
+function measureRow(element: HTMLElement): void {
+  Object.defineProperties(element, {
+    clientWidth: { configurable: true, get: () => row.clientWidth },
+    scrollWidth: { configurable: true, get: () => row.scrollWidth },
+    scrollLeft: {
+      configurable: true,
+      get: () => row.scrollLeft,
+      set: (value: number) => {
+        row.scrollLeft = value
+      }
+    },
+    // The row moves by the same amount the browser would move it, so the second
+    // measurement sees a row that has actually travelled.
+    scrollBy: {
+      configurable: true,
+      value: (options?: ScrollToOptions) => {
+        scrollBy(options)
+        row.scrollLeft += options?.left ?? 0
+      }
+    }
+  })
+}
+
+/** The card row, measured on mount — before `CardRowRails` reads it. */
+function Row() {
+  return (
+    <div
+      className="openui-intelligent-grid"
+      data-testid="row"
+      ref={element => {
+        if (element) {
+          measureRow(element)
+        }
+      }}
+    />
+  )
 }
 
 beforeEach(() => {
   row.clientWidth = 440
   row.scrollLeft = 0
   row.scrollWidth = 692
-
-  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockImplementation(function (this: Element) {
-    return isRow(this as HTMLElement) ? row.clientWidth : 0
-  })
-  vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) {
-    return isRow(this as HTMLElement) ? row.scrollWidth : 0
-  })
-  vi.spyOn(Element.prototype, 'scrollLeft', 'get').mockImplementation(function (this: Element) {
-    return isRow(this as HTMLElement) ? row.scrollLeft : 0
-  })
-  vi.spyOn(Element.prototype, 'scrollLeft', 'set').mockImplementation(function (this: Element, value: number) {
-    if (isRow(this as HTMLElement)) {
-      row.scrollLeft = value
-    }
-  })
-  // The row moves by the same amount the browser would move it, so the second
-  // measurement sees a row that has actually travelled.
-  Element.prototype.scrollBy = vi.fn(function (this: Element, options?: ScrollToOptions) {
-    if (isRow(this as HTMLElement)) {
-      row.scrollLeft += options?.left ?? 0
-    }
-  }) as unknown as typeof Element.prototype.scrollBy
+  scrollBy = vi.fn()
 })
 
 afterEach(() => {
   cleanup()
-  vi.restoreAllMocks()
-  delete (Element.prototype as { scrollBy?: unknown }).scrollBy
 })
 
 function Harness() {
@@ -64,7 +78,7 @@ function Harness() {
 
   return (
     <div ref={container}>
-      <div className="openui-intelligent-grid" data-testid="row" />
+      <Row />
       <CardRowRails containerRef={container} />
     </div>
   )
@@ -82,7 +96,7 @@ function ThreadHarness({ timeline }: { timeline: boolean }) {
     <div data-slot="thread">
       {timeline ? <div data-slot="thread-timeline" /> : null}
       <div ref={container}>
-        <div className="openui-intelligent-grid" data-testid="row" />
+        <Row />
         <CardRowRails containerRef={container} />
       </div>
     </div>
@@ -139,8 +153,6 @@ describe('CardRowRails', () => {
   it('scrolls the row by most of its width when the forward chevron is clicked', async () => {
     render(<Harness />)
 
-    const scrollBy = Element.prototype.scrollBy as unknown as ReturnType<typeof vi.fn>
-
     screen.getByLabelText('Scroll cards right').click()
 
     // 65% of the 440px row, floored at 120px.
@@ -169,8 +181,6 @@ describe('CardRowRails', () => {
 
     render(<Harness />)
 
-    const scrollBy = Element.prototype.scrollBy as unknown as ReturnType<typeof vi.fn>
-
     await waitFor(() => {
       expect(screen.getByLabelText('Scroll cards left')).toBeTruthy()
     })
@@ -182,5 +192,18 @@ describe('CardRowRails', () => {
     await waitFor(() => {
       expect(screen.getByLabelText('Scroll cards right')).toBeTruthy()
     })
+  })
+
+  // The ui project shares one worker across files (`isolate: false`), so a patch
+  // left on a DOM prototype outlives this file. This is the assertion that keeps
+  // the row's geometry on the row: a later file writes an offset and reads it back.
+  it('leaves the DOM prototypes untouched for the next file in the worker', () => {
+    const { container } = render(<div />)
+    const element = container.firstElementChild as HTMLDivElement
+
+    element.scrollLeft = 120
+
+    expect(element.scrollLeft).toBe(120)
+    expect(typeof Element.prototype.scrollBy).toBe('function')
   })
 })
