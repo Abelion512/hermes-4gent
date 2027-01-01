@@ -179,5 +179,4 @@ describe('mapBackendCheck', () => {
       expect(updateNotesUrl({ kind: 'prs' }, status)).toBe('https://github.com/NousResearch/hermes-agent/commits/main')
     }
   })
-
 })
