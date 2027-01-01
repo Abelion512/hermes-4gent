@@ -24,6 +24,7 @@ import { type ComponentType, createElement, type ReactNode, useEffect, useRef, u
 
 import { loadGalleryParts } from './intelligent-ui-surface'
 import { unescapeLangStrings } from './lang-escapes'
+import { messageOf } from './message-of'
 import { CardRowRails } from './openui-card-rail'
 
 type Parts = Awaited<ReturnType<typeof loadGalleryParts>>
@@ -43,13 +44,6 @@ export type OpenUiChatSurfaceProps = {
    * its tool call that way, instead of sending the answer as a new turn.
    */
   onAction?: (event: { humanFriendlyMessage?: string; params?: Record<string, unknown>; type: string }) => boolean
-}
-
-/** The words an action carries back to the assistant. */
-function messageOf(event: { humanFriendlyMessage?: string; params?: Record<string, unknown> }): string {
-  const message = event.params?.message
-
-  return typeof message === 'string' && message.trim() ? message : (event.humanFriendlyMessage ?? '')
 }
 
 export function OpenUiChatSurface({ fallback, kind, lang, onAction, sessionId }: OpenUiChatSurfaceProps): ReactNode {
