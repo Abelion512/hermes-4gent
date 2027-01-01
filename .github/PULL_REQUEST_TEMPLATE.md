@@ -24,7 +24,7 @@ fungsi.
 
 ## Before and after
 
-| Bagian | base | PR ini |
+| Bagian | base | this PR |
 |---|---|---|
 | nama berkas, komponen, selector, atau perintah | nilai sebelum | nilai sesudah |
 
@@ -32,7 +32,7 @@ Potret keadaan sebelum dan sesudah, opsional: wajib diisi kalau perubahan ini ke
 halaman, keluaran terminal). Kalau tidak ada yang kelihatan, tulis `tidak ada` beserta satu alasan
 singkat.
 
-| base | PR ini |
+| base | this PR |
 |---|---|
 | potret keadaan sebelum | potret keadaan sesudah |
 
