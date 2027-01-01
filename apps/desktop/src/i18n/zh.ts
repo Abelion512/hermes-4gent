@@ -182,6 +182,15 @@ export const zhOverrides = {
     revealMissing: '该文件夹不在这台电脑上'
   },
 
+  backendDown: {
+    title: 'Hermes 已停止',
+    body: 'Hermes 的后台服务已停止响应。重新启动即可继续工作；正在运行的任务也随之停止。',
+    autoFailed: '自动重启未能恢复。',
+    restarting: '正在重启 Hermes…',
+    restart: '重启 Hermes',
+    dismiss: '暂不'
+  },
+
   boot: {
     ready: 'Hermes 桌面版已就绪',
     loadingDesktopHeadline: '正在加载桌面应用…',

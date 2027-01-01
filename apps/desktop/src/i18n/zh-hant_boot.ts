@@ -209,6 +209,8 @@ export const zhHantBoot = {
     changeLogFaster: '更快',
     changeLogImproved: '改進',
     changeLogOther: '其他改進',
+    changeLogFallbackLabel: '本次更新',
+    changeLogFallbackItem: '改進與修復',
     wait: zhHantUpdateWait,
     applyStatus: {
       preparing: '正在更新後端…',
