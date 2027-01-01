@@ -29,8 +29,7 @@ import { sendButtonDisabled } from './paused-reply'
 import { ReasoningPill } from './reasoning-pill'
 import { StartVoiceButton } from './start-voice-button'
 import { useTouchSendTap } from './touch-send-tap'
-import type { ChatBarState, VoiceStatus } from './types'
-import { VoiceFan } from './voice-fan'
+import type { ChatBarState } from './types'
 import { VoiceMenu } from './voice-menu'
 import { VoiceSpeechFailureNotice } from './voice-speech-failure-notice'
 import { ComposerWorkspaceControls } from './workspace-controls'
@@ -75,8 +74,6 @@ export function ComposerControls({
   redesigned = false,
   sendWhileDisabled,
   state,
-  voiceStatus,
-  onDictate,
   onQueue,
   onSteer,
   onToggleAutoSpeak
@@ -98,8 +95,6 @@ export function ComposerControls({
   /** Send stays usable while `disabled`: a send now is held in the queue (a reply paused for its continuation). */
   sendWhileDisabled?: boolean
   state: ChatBarState
-  voiceStatus: VoiceStatus
-  onDictate: () => void
   onQueue: () => void
   onSteer?: () => void
   onToggleAutoSpeak: () => void
@@ -114,34 +109,18 @@ export function ComposerControls({
 
   const showQueueButton = queueButtonVisible(busy, busyAction, hasComposerPayload, cardWaiting)
   const sendLabel = composerSendLabel(busy && !cardWaiting, busyAction, c)
-
-  // The HUD is a Spotlight bar a few hundred pixels wide, so the four separate
-  // voice toggles fold into one menu there and leave the row to the input. A
-  // narrow tile hits the same wall from the other direction and folds for the
-  // same reason — same controls, same state, different budget. Below that
-  // even the menu goes: at `minimal` the row is the send button and nothing
-  // else, which is the one thing that must survive every width.
   const foldedVoice = redesigned || hudMode || foldVoice
+  // One entry point, not two: the primary button is the voice button exactly in the classic,
+  // idle, empty-draft row, so the menu's start item is offered only in the folded layouts where
+  // that slot holds send instead. A folded classic row used to show both.
 
-  const voiceControls = foldedVoice ? (
+  const voiceControls = (
     <VoiceMenu
       autoSpeak={autoSpeak}
       disabled={disabled}
-      onDictate={onDictate}
       onStartConversation={conversation.onStart}
       onToggleAutoSpeak={onToggleAutoSpeak}
-      state={state}
-      voiceStatus={voiceStatus}
-    />
-  ) : (
-    // One mic in the row; hovering it fans the other voice toggles out of it.
-    <VoiceFan
-      autoSpeak={autoSpeak}
-      disabled={disabled}
-      onDictate={onDictate}
-      onToggleAutoSpeak={onToggleAutoSpeak}
-      state={state}
-      voiceStatus={voiceStatus}
+      showStartConversation={menuShowsStart(foldedVoice, redesigned, busy, hasComposerPayload)}
     />
   )
 
@@ -222,6 +201,26 @@ interface ComposerPrimaryActionProps {
   sendWhileDisabled?: boolean
 }
 
+/**
+ * The primary slot is the voice button exactly in the classic, idle, empty-draft row.
+ *
+ * Kept as a function so both the bar and the menu read one answer, and so neither of
+ * them spends its own branch budget on the question.
+ */
+function primarySlotIsVoice(redesigned: boolean, busy: boolean, hasComposerPayload: boolean): boolean {
+  return !redesigned && !busy && !hasComposerPayload
+}
+
+/** One entry point, not two: the menu offers start only where the primary slot is send. */
+function menuShowsStart(
+  folded: boolean,
+  redesigned: boolean,
+  busy: boolean,
+  hasComposerPayload: boolean
+): boolean {
+  return folded && !primarySlotIsVoice(redesigned, busy, hasComposerPayload)
+}
+
 /** Empty classic drafts start voice; an active turn stops only with no payload. */
 function ComposerPrimaryAction({
   busy,
@@ -239,7 +238,7 @@ function ComposerPrimaryAction({
     recordAction(showStop ? 'composer.cancel' : 'composer.send', 'click')
   )
 
-  if (!redesigned && !busy && !hasComposerPayload) {
+  if (primarySlotIsVoice(redesigned, busy, hasComposerPayload)) {
     return <StartVoiceButton disabled={disabled} label={t.composer.startVoice} onStart={onStartConversation} />
   }
 
