@@ -63,8 +63,14 @@ describe('rail host scope', () => {
   it('hides a card row’s scrollbar only inside a host that renders the rails', () => {
     const hiding = rowRules(css).filter(rule => /overflow-x\s*:\s*auto/.test(rule.declarations))
 
-    // The rule has to exist: without it a three-card row squeezes to 3×0px on a
-    // narrow window instead of scrolling, which is the bug the floor was for.
+    // The rule has to exist: it is what keeps the scrollbar out of the row's own
+    // box. The floor in the same block is what stops a three-card row squeezing to
+    // 3×0px on a narrow window; this rule only hides the bar that floor makes
+    // scroll, so the cards stay the only boxes on screen.
+    //
+    // Read as source on purpose: jsdom has no layout engine, so no computed style
+    // can tell whether a bar is drawn. What the rule does is asserted on behaviour
+    // in `openui-card-rail.test.tsx`, where the rails appear and scroll.
     expect(hiding.length).toBeGreaterThan(0)
     for (const rule of hiding) {
       expect(rule.selector).toContain('[data-openui-rail-host]')
