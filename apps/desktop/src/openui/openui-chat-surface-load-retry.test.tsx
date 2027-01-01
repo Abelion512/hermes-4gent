@@ -54,8 +54,8 @@ vi.mock('./intelligent-ui-surface', async () => {
   }
 })
 
-const draw = () =>
-  render(
+const draw = () => {
+  const view = render(
     <OpenUiChatSurface
       fallback={<span>fallback text</span>}
       kind="message-assistant"
@@ -64,6 +64,9 @@ const draw = () =>
       sessionId={null}
     />
   )
+
+  return view.container
+}
 
 afterEach(() => {
   cleanup()
@@ -77,10 +80,10 @@ describe('a card whose drawing chunk fails to load', () => {
   it('fetches it again, and draws the library instead of the fallback', async () => {
     load.failCount = 1
 
-    draw()
+    const container = draw()
 
     await waitFor(() => {
-      expect(document.querySelector('[data-stub="drawn"]')).not.toBeNull()
+      expect(container.querySelector('[data-stub="drawn"]')).not.toBeNull()
     })
     expect(load.calls).toBe(2)
     expect(screen.queryByText('fallback text')).toBeNull()
@@ -89,13 +92,13 @@ describe('a card whose drawing chunk fails to load', () => {
   it('gives up after the second failure and leaves a reason a reader can act on', async () => {
     load.failCount = 2
 
-    draw()
+    const container = draw()
 
     await waitFor(() => {
-      expect(document.querySelector('[data-openui="unavailable"]')).not.toBeNull()
+      expect(container.querySelector('[data-openui="unavailable"]')).not.toBeNull()
     })
 
-    const card = document.querySelector('[data-openui="unavailable"]') as HTMLElement
+    const card = container.querySelector('[data-openui="unavailable"]') as HTMLElement
 
     expect(load.calls).toBe(2)
     expect(card.getAttribute('data-openui-error')).toContain('the chunk did not arrive')
@@ -107,10 +110,10 @@ describe('a card whose drawing chunk never arrives', () => {
   it('abandons the hung import, drops the cache and draws on the second attempt', async () => {
     load.hangCount = 1
 
-    draw()
+    const container = draw()
 
     await waitFor(() => {
-      expect(document.querySelector('[data-stub="drawn"]')).not.toBeNull()
+      expect(container.querySelector('[data-stub="drawn"]')).not.toBeNull()
     })
     expect(load.calls).toBe(2)
     // The cache has to be dropped on this path too: the hung promise is what every later card would
@@ -122,13 +125,13 @@ describe('a card whose drawing chunk never arrives', () => {
   it('stops waiting after the retry and says the load ran out of time', async () => {
     load.hangCount = 2
 
-    draw()
+    const container = draw()
 
     await waitFor(() => {
-      expect(document.querySelector('[data-openui="unavailable"]')).not.toBeNull()
+      expect(container.querySelector('[data-openui="unavailable"]')).not.toBeNull()
     })
 
-    const card = document.querySelector('[data-openui="unavailable"]') as HTMLElement
+    const card = container.querySelector('[data-openui="unavailable"]') as HTMLElement
 
     expect(load.calls).toBe(2)
     expect(card.getAttribute('data-openui-error')).toContain('did not load within')
