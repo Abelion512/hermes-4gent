@@ -164,6 +164,13 @@ COMMAND_REGISTRY: list[CommandDef] = [
                args_hint="[focus instructions]"),
     CommandDef("review", "Spawn an independent subagent to review the work just discussed (PR, code, docs)", "Session",
                args_hint="[review instructions]"),
+    # Judging one rendered answer (docs/adr/0003-ui-feedback-command.md). Listed here so the composer
+    # offers it and completes its subcommands; the command itself is captured in prompt.submit before
+    # the turn, so no surface's slash handler runs it and the terminal has none to offer. The row lives
+    # in the gateway's state.db, which is why this is not a CLI command.
+    CommandDef("ui", "Feedback on an Intelligent UI answer", "Session",
+               gateway_only=True, args_hint="[ok | bad <tag> [n] [- catatan] | undo | stats | list]",
+               subcommands=("ok", "bad", "undo", "stats", "list"), argument_mode="mixed"),
     CommandDef("loop", "Re-run a prompt on a recurring interval in this session", "Session",
                args_hint="[interval] <prompt> [--times N] [--forever] [--later] [--until <condition>]"
                          " | status | pause | resume | stop",

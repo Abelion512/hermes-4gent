@@ -30,6 +30,7 @@ import { type GuardedModelSwitchResult, surfaceModelSwitchConfirm } from '@/lib/
 import { isMissingPendingMemoryEndpoint } from '@/lib/pending-memory-endpoint'
 import { applyReasoningSlashResult, reasoningSlashParams } from '@/lib/reasoning-slash'
 import { setSessionYolo } from '@/lib/yolo-session'
+import { clearReplyTarget, replyTargetFor, replyToWire } from '@/store/reply-target'
 import { openCommandPalettePage } from '@/store/command-palette'
 import { markCompressDeferred } from '@/store/compaction'
 import type { ComposerAttachment } from '@/store/composer'
@@ -309,6 +310,10 @@ const isAttachedFork = (ctx: SlashActionCtx) => ctx.attachments?.length && ['rev
 const mayAliasAttachedFork = (ctx: SlashActionCtx) => Boolean(ctx.attachments?.length && ctx.userCommand)
 
 const ATTACHMENTS_REFUSED = /does not take attachments/i
+
+// One line, one slot, gone: `/ui` answers a judgement with a toast (docs/ui-feedback/UIUX.md §3), and
+// the conversation's height must not change because someone gave feedback.
+const FEEDBACK_TOAST_MS = 1500
 
 function invocationFiles(
   options: SlashCommandOptions | undefined,
@@ -653,6 +658,46 @@ export function useSlashCommand(deps: SlashCommandDeps) {
         }
 
         return true
+      }
+
+      /** `/ui`: the typed line is a prompt, not a command the desktop can run. It goes to
+       *  `prompt.submit`, which captures it before the turn (ADR-0003) and answers one line; that
+       *  line is a toast, not a transcript row, so the conversation never grows because someone
+       *  judged an answer. Nothing else in the pipeline runs: no bubble, no model call. */
+      async function runPrompt(ctx: SlashActionCtx): Promise<void> {
+        const resolved = await withSlashOutput(ctx)
+
+        if (!resolved) {
+          return
+        }
+
+        const { sessionId, storedSessionId } = resolved
+        // The reply target is what the command judges; without one the gateway falls back to the
+        // session's last answer, so an absent target is not an error.
+        const replyTo = replyTargetFor(sessionId) ?? replyTargetFor(storedSessionId)
+
+        try {
+          const result = await requestGateway<{ ui_feedback?: { text?: string } }>('prompt.submit', {
+            session_id: sessionId,
+            text: ctx.command,
+            ...(replyTo ? { reply_to: replyToWire(replyTo) } : {})
+          })
+          const line = result?.ui_feedback?.text?.trim()
+
+          if (!line) {
+            resolved.render(`/${ctx.name}: no output`)
+
+            return
+          }
+
+          notify({ durationMs: FEEDBACK_TOAST_MS, kind: 'info', message: line })
+
+          if (replyTo) {
+            clearReplyTarget(sessionId)
+          }
+        } catch (error) {
+          resolved.render(slashErrorText(error))
+        }
       }
 
       async function runExec(ctx: SlashActionCtx): Promise<void> {
@@ -1976,6 +2021,9 @@ export function useSlashCommand(deps: SlashCommandDeps) {
 
           case 'rpc':
             return runRpc(surface, ctx)
+
+          case 'prompt':
+            return runPrompt(ctx)
 
           default:
             // exec spec, or an unknown skill / quick command the backend owns.
