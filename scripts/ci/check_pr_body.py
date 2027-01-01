@@ -328,7 +328,7 @@ def main(argv: list[str]) -> int:
 
     body = Path(args.body_file).read_text(encoding="utf-8-sig")
     template = Path(args.template).read_text(encoding="utf-8-sig")
-    changed = (args.changed_files.read_text(encoding="utf-8").splitlines()
+    changed = (args.changed_files.read_text(encoding="utf-8-sig").splitlines()
                if args.changed_files else None)
     problems = check(body, template, args.head_sha, changed)
 

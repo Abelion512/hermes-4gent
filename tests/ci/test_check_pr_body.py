@@ -141,3 +141,16 @@ def test_an_attachment_url_is_not_read_as_a_commit_id() -> None:
     body = _with_head_line(BODY)
     assert cpb.dead_image_problems(body) == []
     assert cpb.check(body, TEMPLATE, HEAD) == []
+
+def test_a_changed_files_list_saved_with_a_byte_order_mark_is_read_whole(tmp_path) -> None:
+    """An editor that writes a BOM must not turn the first path into a different one."""
+    path = "apps/desktop/src/components/assistant-ui/assistant-message.tsx"
+    body = _with_head_line(BODY).replace("| `assistant-message.tsx` |", f"| `{path}` |")
+    (tmp_path / "body.md").write_text(body, encoding="utf-8")
+    (tmp_path / "template.md").write_text(TEMPLATE, encoding="utf-8")
+    (tmp_path / "changed.txt").write_text(f"\ufeff{path}\nscripts/ci/check_pr_body.py\n",
+                                          encoding="utf-8")
+    assert cpb.main(["--body-file", str(tmp_path / "body.md"),
+                     "--template", str(tmp_path / "template.md"),
+                     "--changed-files", str(tmp_path / "changed.txt"),
+                     "--head-sha", HEAD]) == 0
