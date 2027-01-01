@@ -31,16 +31,17 @@ DEFAULT_TEMPLATE = REPO_ROOT / ".github" / "PULL_REQUEST_TEMPLATE.md"
 # The one section that is checked for a picture rather than for prose.
 INFOGRAPHIC = "Infografis"
 
-COMMENT = re.compile(r"<!--.*?-->", re.S)
-HEADING = re.compile(r"^##\s+(.+?)\s*$", re.M)
-BOLD_LEAD = re.compile(r"^\*\*(.+?):\*\*", re.M)
+COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
+HEADING = re.compile(r"^##\s+(.+?)\s*$", re.MULTILINE)
+BOLD_LEAD = re.compile(r"^\*\*(.+?):\*\*", re.MULTILINE)
 IMAGE = re.compile(r"!\[[^\]]*\]\((https?://[^)\s]+)\)")
-IMAGE_URL = re.compile(r"\.(png|jpe?g|webp|gif)(\?|$)", re.I)
+IMAGE_URL = re.compile(r"\.(png|jpe?g|webp|gif)(\?|$)", re.IGNORECASE)
 
 # A section that only says it was skipped is not a filled section.
+# "tidak ada" is not here on purpose: the template tells the author to write it in
+# "Kredit dan kerja terkait" when there is nothing to credit.
 REFUSALS = (
     "tidak dibuat",
-    "tidak ada",
     "tidak berlaku",
     "n/a",
     "todo",
@@ -66,7 +67,7 @@ def body_sections(body: str) -> dict[str, str]:
     lead = BOLD_LEAD.search(text)
     if lead:
         after = text[lead.end():]
-        stop = re.search(r"^##\s+", after, re.M)
+        stop = re.search(r"^##\s+", after, re.MULTILINE)
         found[lead.group(1).strip()] = (after[: stop.start()] if stop else after).strip()
     marks = list(HEADING.finditer(text))
     for index, match in enumerate(marks):
@@ -123,9 +124,11 @@ def check(body: str, template: str) -> list[str]:
         if is_empty(found[name]):
             problems.append(f"empty section: {name}")
 
-    order = [name for name in wanted if name in found]
-    if order != wanted and not problems:
-        problems.append(f"sections are out of the template's order: {' , '.join(wanted)}")
+    # The body's own order, against the template's. `found` keeps insertion order,
+    # so this compares what the author wrote, not what the loop above asked for.
+    present = [name for name in found if name in wanted]
+    if all(name in found for name in wanted) and present != wanted:
+        problems.append(f"sections are out of the template's order: {', '.join(wanted)}")
     return problems
 
 
@@ -135,8 +138,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--template", default=str(DEFAULT_TEMPLATE), help="the pull request template")
     args = parser.parse_args(argv)
 
-    body = Path(args.body_file).read_text(encoding="utf-8")
-    template = Path(args.template).read_text(encoding="utf-8")
+    body = Path(args.body_file).read_text(encoding="utf-8-sig")
+    template = Path(args.template).read_text(encoding="utf-8-sig")
     problems = check(body, template)
 
     if not problems:

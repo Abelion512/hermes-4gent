@@ -290,9 +290,11 @@ language, so a setup change is still tested against all five scans. These gates
 fail open like the lanes: an empty diff, a push, a dispatch, or a compare API
 that returned nothing selects every language.
 
-Two workflows deliberately carry no gate. `plugin-catalog-review-relay.yml` is
+Three workflows deliberately carry no gate. `plugin-catalog-review-relay.yml` is
 the `workflow_run` trigger for the trusted-tier status: skipping it would leave
 that status unposted. `label-rerun.yml` fires on a label, not on a diff.
+`pr-body.yml` reads the pull request body, not the diff, so there is nothing for
+a gate to select: every pull request has a body to check.
 
 ### Windows and macOS lanes: `NON_LINUX_OS_LANES`
 
