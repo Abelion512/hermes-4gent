@@ -22,7 +22,7 @@ import { CardRowRails } from './openui-card-rail'
  * moved. `tab-strip-follow.test.tsx` was that file, and this is why it is not.
  */
 const row = { clientWidth: 440, scrollLeft: 0, scrollWidth: 692 }
-let scrollBy: ReturnType<typeof vi.fn>
+let scrollBy = vi.fn<(options?: ScrollToOptions) => void>()
 
 function measureRow(element: HTMLElement): void {
   Object.defineProperties(element, {
@@ -66,7 +66,7 @@ beforeEach(() => {
   row.clientWidth = 440
   row.scrollLeft = 0
   row.scrollWidth = 692
-  scrollBy = vi.fn()
+  scrollBy.mockReset()
 })
 
 afterEach(() => {
