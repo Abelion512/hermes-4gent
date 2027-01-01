@@ -61,14 +61,12 @@ a temp `HERMES_HOME`; mocks are not proof. Desktop UI changes show before/after 
 **Reviewing:** block on what an ordinary user will plausibly hit AND be hurt by (broken feature, lost
 work, leaked secret, unapproved spend, regression). Contrived races and style are not blockers.
 
-**Security:** `SECURITY.md` is the scope authority. A §3.1 finding goes private (GitHub Security
-Advisories or security@nousresearch.com), never into a public issue, PR, commit or comment; §3.2
-hardening is ordinary public work. Name the §2 boundary crossed, with a repro on `main`.
+**Security:** `SECURITY.md` is the scope authority; a §3.1 finding goes private (advisory or
+security@nousresearch.com), never public, and names the §2 boundary with a repro on `main`. §3.2 is
+ordinary public work.
 
-**Footprint ladder** (take the highest rung that solves it): extend existing code → CLI command +
-skill → service-gated tool (`check_fn` answers reachability/opt-in, never per-session surface) →
-plugin (it can bundle an MCP server) → new core tool (fundamental, broadly useful, unreachable
-otherwise).
+**Footprint ladder:** take the highest rung that solves it (extend code → CLI command + skill →
+service-gated tool → plugin → core tool); the rungs and their reasons are in the canonical guide.
 
 ## Development Environment
 
