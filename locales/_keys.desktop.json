@@ -478,6 +478,7 @@
     "assistant.thread.pinPrompts",
     "assistant.thread.preparingAudio",
     "assistant.thread.processingPrompt",
+    "assistant.thread.programExcerpt",
     "assistant.thread.react",
     "assistant.thread.readAloud",
     "assistant.thread.readAloudFailed",
