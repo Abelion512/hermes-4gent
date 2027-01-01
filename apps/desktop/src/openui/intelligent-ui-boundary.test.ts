@@ -37,18 +37,14 @@ const HERMES_IMPORT = /from\s+['"]@\/(app|components|lib)\//
 const LIBRARY_ELEMENT = /\.(openui-intelligent-[a-z-]+)\b/
 
 /**
- * The one exception, named.
+ * No exceptions today.
  *
- * The Card paints itself from `--_openui-intelligent-card-background` and
- * `--_openui-intelligent-card-border`, declared by the library's theme layer on the
- * wrapper we already target. Its stylesheet loads after ours, so an equal-specificity
- * declaration of those variables loses and the card keeps the package's canvas fill and
- * 8% hairline, while the reference app draws a 4% ink fill with a transparent border.
- * The narrow fix is one rule aimed at the card's own class; `tokens.canvas` and
- * `tokens.border` are untouched for every other component. A second exception has to be
- * added here by name, with its reason, rather than by loosening the check.
+ * The card rule that was excepted here moved out with the card's fill, which is #56's
+ * now: this file styles a row through `data-iui-rail-row`, an attribute of ours, and
+ * names no library element. A future exception is added here by name, with its reason,
+ * rather than by loosening the check.
  */
-const LIBRARY_ELEMENT_EXCEPTIONS = [/\[class\*='openui-intelligent-theme'\] \.openui-intelligent-card \{/]
+const LIBRARY_ELEMENT_EXCEPTIONS: RegExp[] = []
 
 /**
  * Where the port stands today, file by file. Each entry is a surface still drawn
@@ -155,8 +151,9 @@ describe('the boundary guard itself', () => {
 
   it('reports CSS that styles a library element', () => {
     expect(cssOffenders('.openui-intelligent-card {\n  color: red;\n}')).toHaveLength(1)
-    // The named exception is the card's own rule under the theme wrapper, and only that rule.
-    expect(cssOffenders("[class*='openui-intelligent-theme'] .openui-intelligent-card {")).toHaveLength(0)
+    // No exceptions today: the card's fill rule left with #56, so the guard reports that
+    // rule wherever it is written, theme wrapper or not.
+    expect(cssOffenders("[class*='openui-intelligent-theme'] .openui-intelligent-card {")).toHaveLength(1)
     // Our own namespace is not the library's: styling it is not reaching past the theme.
     expect(cssOffenders('.iui-map-pin {\n  color: red;\n}')).toHaveLength(0)
     expect(cssOffenders('.iui-product-title {')).toHaveLength(0)
