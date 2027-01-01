@@ -113,7 +113,6 @@ export function ComposerControls({
   // One entry point, not two: the primary button is the voice button exactly in the classic,
   // idle, empty-draft row, so the menu's start item is offered only in the folded layouts where
   // that slot holds send instead. A folded classic row used to show both.
-  const primaryIsVoice = !redesigned && !busy && !hasComposerPayload
 
   const voiceControls = (
     <VoiceMenu
@@ -121,7 +120,7 @@ export function ComposerControls({
       disabled={disabled}
       onStartConversation={conversation.onStart}
       onToggleAutoSpeak={onToggleAutoSpeak}
-      showStartConversation={foldedVoice && !primaryIsVoice}
+      showStartConversation={menuShowsStart(foldedVoice, redesigned, busy, hasComposerPayload)}
     />
   )
 
@@ -202,6 +201,26 @@ interface ComposerPrimaryActionProps {
   sendWhileDisabled?: boolean
 }
 
+/**
+ * The primary slot is the voice button exactly in the classic, idle, empty-draft row.
+ *
+ * Kept as a function so both the bar and the menu read one answer, and so neither of
+ * them spends its own branch budget on the question.
+ */
+function primarySlotIsVoice(redesigned: boolean, busy: boolean, hasComposerPayload: boolean): boolean {
+  return !redesigned && !busy && !hasComposerPayload
+}
+
+/** One entry point, not two: the menu offers start only where the primary slot is send. */
+function menuShowsStart(
+  folded: boolean,
+  redesigned: boolean,
+  busy: boolean,
+  hasComposerPayload: boolean
+): boolean {
+  return folded && !primarySlotIsVoice(redesigned, busy, hasComposerPayload)
+}
+
 /** Empty classic drafts start voice; an active turn stops only with no payload. */
 function ComposerPrimaryAction({
   busy,
@@ -219,7 +238,7 @@ function ComposerPrimaryAction({
     recordAction(showStop ? 'composer.cancel' : 'composer.send', 'click')
   )
 
-  if (!redesigned && !busy && !hasComposerPayload) {
+  if (primarySlotIsVoice(redesigned, busy, hasComposerPayload)) {
     return <StartVoiceButton disabled={disabled} label={t.composer.startVoice} onStart={onStartConversation} />
   }
 
