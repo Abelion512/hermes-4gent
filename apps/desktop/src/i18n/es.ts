@@ -450,6 +450,14 @@ export const esOverrides = {
       'Esa ruta no está en este equipo: está en la máquina del backend. Usa “Mostrar en el árbol de archivos”.'
   },
   boot: esBoot.boot,
+  backendDown: {
+    title: 'Hermes se detuvo',
+    body: 'El servicio en segundo plano de Hermes dejó de responder. Reinícialo para seguir trabajando; lo que estaba en marcha se detuvo con él.',
+    autoFailed: 'El reinicio automático no lo recuperó.',
+    restarting: 'Reiniciando Hermes…',
+    restart: 'Reiniciar Hermes',
+    dismiss: 'Ahora no'
+  },
   notifications: {
     region: 'Notificaciones',
     hide: 'Ocultar',
