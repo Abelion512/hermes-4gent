@@ -287,12 +287,20 @@ describe('merged hover timestamps and touch actions', () => {
   })
 
   it('mounts the touch More menu only while the pointer is coarse', async () => {
-    render(<Harness />)
+    const { container } = render(<Harness />)
     await screen.findByText('done')
-    expect(screen.queryByRole('button', { name: 'More actions' })).toBeNull()
+
+    // The desktop lane has its own trigger; the touch cluster must stay unmounted until the pointer is coarse.
+    const touchMenu = () => container.querySelector('.aui-message-actions-touch button[aria-label="More actions"]')
+
+    expect(touchMenu()).toBeNull()
+    expect(screen.getAllByRole('button', { name: 'More actions' })).toHaveLength(1)
 
     act(() => $touchPointer.set(true))
-    expect(screen.getByRole('button', { name: 'More actions' })).toBeTruthy()
+
+    expect(touchMenu()).toBeTruthy()
+    // One menu root at a time, so the touch lane never doubles the desktop trigger.
+    expect(screen.getAllByRole('button', { name: 'More actions' })).toHaveLength(1)
   })
 
   it.each([true, false])('keeps the touch Stop/Restore action correct while running=%s', async isRunning => {
@@ -322,28 +330,54 @@ describe('merged hover timestamps and touch actions', () => {
 })
 
 describe('AssistantMessage branch button visibility (bug #2 fix)', () => {
+  // Refresh is one item of the turn's one actions menu on both lanes, so the probe opens that menu.
+  const openRefreshItem = async (surface: 'desktop' | 'touch') => {
+    const trigger = window.document.querySelector<HTMLElement>(
+      `.aui-message-actions-${surface} button[aria-label="More actions"]`
+    )!
+
+    if (surface === 'touch') {
+      fireEvent.pointerDown(trigger, { button: 0, pointerType: 'touch' })
+    } else {
+      trigger.focus()
+      fireEvent.keyDown(trigger, { key: 'Enter' })
+    }
+
+    return screen.findByRole('menuitem', { name: 'Refresh' })
+  }
+
   it('reloads once from either desktop or touch Refresh', async () => {
-    $touchPointer.set(true)
     const onReload = vi.fn(async () => {})
     render(<Harness onReload={onReload} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Refresh' }))
+    await screen.findByText('done')
+
+    fireEvent.click(await openRefreshItem('desktop'))
     await waitFor(() => expect(onReload).toHaveBeenCalledTimes(1))
     onReload.mockClear()
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'More actions' }), { button: 0, pointerType: 'touch' })
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Refresh' }))
+    fireEvent.keyDown(window.document.body, { key: 'Escape' })
+
+    act(() => $touchPointer.set(true))
+    fireEvent.click(await openRefreshItem('touch'))
     await waitFor(() => expect(onReload).toHaveBeenCalledTimes(1))
   })
 
   it.each([{ isRunning: true }, { isDisabled: true }])('guards both Refresh surfaces with %j', async state => {
-    $touchPointer.set(true)
     const onReload = vi.fn(async () => {})
     render(<Harness onReload={onReload} {...state} />)
-    expect((await screen.findByRole('button', { name: 'Refresh' })).hasAttribute('disabled')).toBe(true)
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'More actions' }), { button: 0, pointerType: 'touch' })
-    const refresh = await screen.findByRole('menuitem', { name: 'Refresh' })
-    expect(refresh.getAttribute('aria-disabled')).toBe('true')
-    fireEvent.click(refresh)
-    expect(onReload).not.toHaveBeenCalled()
+    await screen.findByText('done')
+
+    for (const surface of ['desktop', 'touch'] as const) {
+      if (surface === 'touch') {
+        act(() => $touchPointer.set(true))
+      }
+
+      const refresh = await openRefreshItem(surface)
+
+      expect(refresh.getAttribute('aria-disabled')).toBe('true')
+      fireEvent.click(refresh)
+      expect(onReload).not.toHaveBeenCalled()
+      fireEvent.keyDown(window.document.body, { key: 'Escape' })
+    }
   })
 
   it('offers no re-run on a reply to a delivered result, and keeps it on the reply to the next prompt', async () => {
@@ -354,14 +388,14 @@ describe('AssistantMessage branch button visibility (bug #2 fix)', () => {
 
     const view = render(<Harness before={delivered} onReload={onReload} />)
 
-    expect((await screen.findByRole('button', { name: 'Refresh' })).hasAttribute('disabled')).toBe(true)
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'More actions' }), { button: 0, pointerType: 'touch' })
-    expect((await screen.findByRole('menuitem', { name: 'Refresh' })).getAttribute('aria-disabled')).toBe('true')
+    await screen.findAllByText('done')
+    expect((await openRefreshItem('touch')).getAttribute('aria-disabled')).toBe('true')
     view.unmount()
 
     render(<Harness before={[...delivered, next]} onReload={onReload} />)
-    const enabled = (await screen.findAllByRole('button', { name: 'Refresh' })).at(-1)!
-    expect(enabled.hasAttribute('disabled')).toBe(false)
+    await screen.findAllByText('done')
+    const enabled = await openRefreshItem('touch')
+    expect(enabled.getAttribute('aria-disabled')).not.toBe('true')
     fireEvent.click(enabled)
     await waitFor(() => expect(onReload).toHaveBeenCalledTimes(1))
   })
