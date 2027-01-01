@@ -185,7 +185,10 @@ describe('a card the library says nothing about', () => {
 
 describe('a card the library refuses', () => {
   it('says rejected, not unavailable, and keeps the reason', async () => {
-    stub.report = [{ message: 'unknown component Card' }]
+    // The library names the refused component in quotes, and the surface can only drop the
+    // statement that names it: a report about a component this program does not contain is
+    // deliberately ignored, so the report names one it really has.
+    stub.report = [{ message: 'unknown component "Text" at line 1' }]
 
     const container = draw()
 
@@ -195,7 +198,7 @@ describe('a card the library refuses', () => {
 
     const card = container.querySelector('[data-openui="rejected"]') as HTMLElement
 
-    expect(card.getAttribute('data-openui-error')).toContain('unknown component Card')
+    expect(card.getAttribute('data-openui-error')).toContain('unknown component "Text"')
     expect(container.querySelector('[data-openui="unavailable"]')).toBeNull()
     expect(screen.getByText('fallback text')).toBeTruthy()
   })

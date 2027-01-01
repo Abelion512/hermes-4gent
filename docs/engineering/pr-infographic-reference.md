@@ -23,15 +23,14 @@ Diukur dari piksel gambar rujukan, bukan dari ingatan.
 | garis pemisah bagian | 1 px, `#D9D9D9` |
 | latar | `#FFFFFF` |
 | teks utama | `#111111` |
-| teks meta dan kaki | `#767676` |
-| satu warna aksen | `#0B57D0`, hanya untuk badge verdict |
+| teks meta | `#767676` |
+| satu warna aksen | `#0B57D0`, hanya untuk SHA head di pojok kanan atas |
 | teks nomor PR | 20 px |
-| badge verdict | 22 px tebal, putih di atas aksen, tinggi 40 px, sudut 9 px, di pojok kanan atas |
+| SHA head | 20 px, `#767676`, di pojok kanan atas |
 | baris apa yang berubah | 34 px tebal |
 | label panel | 20 px tebal |
 | meter risiko | tiga kotak, tinggi 46 px, jarak 12 px, sudut 8 px, label 22 px, kata `risiko` 18 px |
 | baris bukti | 22 px |
-| kaki commit | 19 px |
 | tanda silang (kiri) | 20 px, `#767676`, tebal 4 px |
 | tanda centang (kanan) | 20 px, `#111111`, tebal 5 px |
 | panah antar panel | garis 3 px, kepala segitiga 16x16 px |
@@ -39,8 +38,8 @@ Diukur dari piksel gambar rujukan, bukan dari ingatan.
 
 ## Urutan dari atas ke bawah
 
-1. Badge verdict di pojok kanan atas — `MERGE` atau `JANGAN MERGE`, tanpa skor.
-2. `PR #nomor` — 20 px, abu-abu, di kiri atas sebaris dengan badge.
+1. SHA pendek head PR di pojok kanan atas — tujuh karakter, tanpa badge dan tanpa verdict.
+2. `PR #nomor` — 20 px, abu-abu, di kiri atas sebaris dengan SHA.
 3. Satu baris apa yang berubah — 34 px tebal, judul.
 4. Panel sebelum/sesudah: label pendek bertanda silang di kiri, bertanda centang di kanan, dua
    kotak bersebelahan, panah di antaranya. Isinya potongan layar nyata untuk PR yang punya
@@ -49,19 +48,18 @@ Diukur dari piksel gambar rujukan, bukan dari ingatan.
    lainnya garis tepi saja, dengan satu kata kecil `risiko` di atasnya. Baris kalimat dampak tidak
    dipakai; dampak dibaca dari meter.
 6. Satu baris bukti — 22 px.
-7. Kaki: SHA commit saja — 19 px, abu-abu. Nama repo tidak diulang; PR-nya memang di repo itu.
 
 ## Yang dibuang dari rujukan, atas permintaan pemilik
 
 | Ada di rujukan | Sekarang |
 |---|---|
-| judul raksasa `BUTUH SIAP REVIEW` setinggi 90 px | badge kecil `MERGE` di pojok kanan atas |
+| judul raksasa `BUTUH SIAP REVIEW` setinggi 90 px | SHA head kecil di pojok kanan atas |
 | label huruf besar semua: `APA YANG BERUBAH`, `KENA KE SIAPA`, `RISIKO`, `BUKTI` | dihapus; isinya jadi kalimat biasa |
 | meter risiko tiga kotak (rendah/sedang/tinggi) | dipakai lagi: yang aktif terisi penuh, tanpa label huruf besar |
 | kotak kosong bertanda silang sebagai pengganti gambar | panel berisi potongan nyata, atau nilai yang benar-benar berubah kalau PR tidak punya layar |
 
 Yang tetap dipertahankan dari rujukan: urutan bagian, margin 76 px, dua panel bersebelahan dengan
-tanda silang dan centang, panah di antaranya, meter risiko tiga kotak, satu warna aksen, kaki commit,
+tanda silang dan centang, panah di antaranya, meter risiko tiga kotak, satu warna aksen, SHA head,
 dan font Virgil.
 
 ## Padanan bagian body rujukan dan template kita
@@ -86,7 +84,7 @@ berchip P1/P2/P3, ringkasan, dan diagram mermaid. Aturan pemilik menang di empat
 
 | Elemen Greptile | Di gambar kita |
 |---|---|
-| skor keyakinan 0-5 | dibuang: angka tanpa arti bagi pembaca, verdict sudah menyatakan keputusan |
+| skor keyakinan 0-5 | dibuang: angka tanpa arti bagi pembaca, keputusan ada di komentar Stronsium |
 | baris dampak | diganti meter risiko tiga kotak |
 | daftar temuan P1/P2/P3 | tidak masuk gambar; temuan adalah isi body dan komentar review |
 | diagram mermaid (alur kerja) | diganti panel sebelum/sesudah dari potongan nyata |

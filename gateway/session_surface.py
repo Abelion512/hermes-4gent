@@ -6,13 +6,16 @@ row and reaches the model as a note on the user message (api_content sidecar), s
 persisted user row stays the words the user typed and the frozen system prefix is untouched.
 
 ``client`` is the label the submitting connection announced (``client.capabilities``), stamped by
-the owner, never sent on ``prompt.submit``. It is attribution only: no note, route or permission
-reads it, so a client-only commit reaches the model exactly as no surface does.
+the owner, never sent on ``prompt.submit``. One client fact is read by a note: ``kind: mobile``
+draws plain Markdown only, so its turns carry ``MOBILE_REPLY_NOTE`` and the model is asked not to
+answer with an interface program (an Intelligent UI / OpenUI Lang answer meant for the Desktop or
+Webapp renderer would reach the phone as raw program text). Otherwise the label is attribution
+only: no route, policy or permission reads it.
 """
 import asyncio
 from contextlib import contextmanager
 
-from gateway.session_client import client_problem, normalized_client
+from gateway.session_client import client_kind, client_problem, normalized_client
 from gateway.session_context import _surface_turn
 from persistence.authority.vocabulary import REPLY_SURFACES
 from persistence.core.errors import AuthorityRefusal
@@ -90,10 +93,31 @@ def _voice_live_note(committed, valid_tool_names, deferred_tool_names):
 
 _SURFACE_NOTES = {'hud': _hud_note, 'voice-live': _voice_live_note}
 
+# What a Hermes Mobile turn is told: the phone draws plain Markdown and has no Intelligent UI
+# renderer, so an interface program (OpenUI Lang, ::intelligentui) meant for Desktop/Webapp
+# would arrive there as raw text. Earlier interface answers in the transcript are not a format
+# to continue on this surface.
+MOBILE_REPLY_NOTE = (
+    "[Note: this message came from Hermes Mobile, which draws plain Markdown only. Answer in "
+    "Markdown (paragraphs, lists, tables); do not answer with an OpenUI Lang program, an "
+    "::intelligentui card or another interface directive, even when earlier answers in this "
+    "conversation were written that way. Those were drawn on another surface, and the phone "
+    "has only their text.]"
+)
+
+
+def _mobile_note(committed):
+    """Hermes Mobile turns answer in Markdown; a spoken turn (``voice_turn``) keeps its own format."""
+    client = committed.get('client') or {}
+    if committed.get('voice_turn') or client_kind(client) != 'mobile':
+        return ''
+    return MOBILE_REPLY_NOTE
+
 
 def surface_note(committed, valid_tool_names=None, deferred_tool_names=frozenset()):
     """The model-bound note for a committed surface (``""`` for the plain app window): barge-in
-    first, then the HUD read-the-window-below prior or the spoken-delegation contract."""
+    first, then the HUD read-the-window-below prior or the spoken-delegation contract. A turn
+    from Hermes Mobile with no special surface note carries the Markdown-only fallback note."""
     notes = []
     if committed.get('interrupted'):
         from speech.synthesis.streaming import SPEECH_INTERRUPTED_NOTE
@@ -101,6 +125,8 @@ def surface_note(committed, valid_tool_names=None, deferred_tool_names=frozenset
     render = _SURFACE_NOTES.get(committed.get('surface'))
     if render is not None:
         notes.append(render(committed, valid_tool_names, deferred_tool_names))
+    else:
+        notes.append(_mobile_note(committed))
     return '\n\n'.join(note for note in notes if note)
 
 
