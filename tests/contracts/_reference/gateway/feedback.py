@@ -172,6 +172,7 @@ class InMemoryFeedbackRepository:
                 status=row["status"],
                 ref=row["ref"],
                 owner=row["owner"],
+                updated_ts=row["updated_ts"],
             )
             for _, row in mine[:limit]
         )

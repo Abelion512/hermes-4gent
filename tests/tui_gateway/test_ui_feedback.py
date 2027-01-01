@@ -295,6 +295,40 @@ def test_undo_says_when_the_newest_row_is_already_claimed():
     assert body == {"action": "undo", "removed": False, "text": "baris terakhir sudah in progress"}
 
 
+def test_undo_names_the_rows_own_status_not_in_progress():
+    """A closed row is not "in progress": the line says what the row actually is."""
+
+    class Closed(RicherFeedback):
+        def undo_last(self, session_id):
+            return False
+
+    for status in ("fixed", "wontfix"):
+        feedback = Closed(rows=[FeedbackEntry(ts=1767000000.0, session_id="s1", message_id="m1", answer_index=1,
+                                              verdict="bad", tag="layout", model="m-a", status=status,
+                                              ref="#114", owner="agen-ui")])
+        body = _body("/ui undo", "s1", {}, {"history": []}, db_opener=opener(feedback))
+
+        assert body == {"action": "undo", "removed": False, "text": f"baris terakhir sudah {status}"}
+
+
+def test_list_says_when_a_closed_row_closed():
+    """The closed row carries the moment it closed; an open row does not grow that column."""
+    feedback = RicherFeedback(rows=[
+        FeedbackEntry(ts=1767000120.0, session_id="s1", message_id="m3", answer_index=4, verdict="bad",
+                      tag="lambat", model="m-a", status="fixed", ref="#261", owner="agen-ui",
+                      updated_ts=1767003720.0),
+        FeedbackEntry(ts=1767000180.0, session_id="s1", message_id="m4", answer_index=5, verdict="bad",
+                      tag="gambar", model="m-a", status="queued"),
+    ])
+    body = _body("/ui list", "s1", {}, {"history": []}, db_opener=opener(feedback))
+
+    closed, open_row = body["lines"]
+    from tui_gateway.ui_feedback import _stamp
+
+    assert closed.endswith(f"bad/lambat · – · fixed · #261 · – · ditutup {_stamp(1767003720.0)}")
+    assert "ditutup" not in open_row
+
+
 def test_undo_still_says_when_there_is_nothing_to_take_back():
     class Empty(RicherFeedback):
         def undo_last(self, session_id):

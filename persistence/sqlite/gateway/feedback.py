@@ -49,7 +49,8 @@ _TAGS = (
     " GROUP BY tag ORDER BY 2 DESC, tag ASC LIMIT ?"
 )
 _RECENT = (
-    "SELECT ts, session_id, message_id, answer_index, verdict, tag, model, target_index, note, status, ref, owner"
+    "SELECT ts, session_id, message_id, answer_index, verdict, tag, model, target_index, note, status, ref,"
+    " owner, updated_ts"
     " FROM ui_feedback WHERE session_id = ? ORDER BY ts DESC, id DESC LIMIT ?"
 )
 # One statement per legal move, so the row cannot be claimed and closed by a racing second caller:
@@ -199,9 +200,10 @@ class SQLiteFeedbackRepository:
                 status=str(status) if status in FEEDBACK_STATUSES else FEEDBACK_INITIAL_STATUS,
                 ref=None if ref is None else str(ref),
                 owner=None if owner is None else str(owner),
+                updated_ts=None if updated_ts is None else float(updated_ts),
             )
             for (ts, row_session, message_id, answer_index, verdict, tag, model, target_index, note, status, ref,
-                 owner) in rows
+                 owner, updated_ts) in rows
         )
 
 

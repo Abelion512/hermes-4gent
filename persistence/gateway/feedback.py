@@ -48,6 +48,7 @@ class FeedbackEntry:
     status: str = FEEDBACK_INITIAL_STATUS
     ref: Optional[str] = None
     owner: Optional[str] = None
+    updated_ts: Optional[float] = None
 
 
 @dataclass(frozen=True, slots=True)

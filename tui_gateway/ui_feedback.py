@@ -201,12 +201,23 @@ def _record(feedback: Any, session_id: str, target: dict[str, Any], command: UiF
     )
 
 
+# How a status is said out loud: the stored value, except the one the reader already knows by name.
+_STATUS_WORDS = {"in_progress": "in progress"}
+# The status a row is written with, and the two that close it. The store owns these values; the
+# command only needs their names to say a row's own state back to the reader.
+_INITIAL_STATUS = "queued"
+_CLOSED_STATUSES = ("fixed", "wontfix")
+
+
 def _undo(feedback: Any, session_id: str) -> str:
     """The undo's one line: removed, nothing there, or the newest row is already someone's."""
     if feedback.undo_last(session_id):
         return "feedback terakhir dihapus"
-    if feedback.recent(session_id, limit=1):
-        return "baris terakhir sudah in progress"
+    newest = feedback.recent(session_id, limit=1)
+    if newest:
+        # The row's own status, not a guess: a closed row is not "in progress".
+        status = getattr(newest[0], "status", None) or _INITIAL_STATUS
+        return f"baris terakhir sudah {_STATUS_WORDS.get(status, status)}"
     return "belum ada feedback"
 
 
@@ -244,8 +255,12 @@ def _list_lines(feedback: Any, session_id: str) -> list[str]:
         who = getattr(row, "ref", None) or getattr(row, "owner", None) or EMPTY_FIELD
         note = getattr(row, "note", None) or EMPTY_FIELD
         status = getattr(row, "status", None) or "queued"
+        # A closed row says when it closed: the moment it was claimed or answered is what
+        # tells a reader whether the note above still describes the build in front of them.
+        closed = getattr(row, "updated_ts", None)
+        shut = f" · ditutup {_stamp(closed)}" if closed and status in _CLOSED_STATUSES else ""
         lines.append(
-            f"{_stamp(row.ts)} · {row.verdict}{tag} · {target} · {status} · {who} · {note}"
+            f"{_stamp(row.ts)} · {row.verdict}{tag} · {target} · {status} · {who} · {note}{shut}"
         )
     return lines
 
