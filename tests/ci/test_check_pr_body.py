@@ -113,6 +113,19 @@ def test_the_template_lists_the_reference_sections_in_order() -> None:
     assert cpb.REQUIRED_SECTIONS == {REFERENCE_ORDER[0], REFERENCE_ORDER[-1]}
 
 
+PORTRAIT = """
+| base | PR ini |
+|---|---|
+| potret keadaan sebelum | potret keadaan sesudah |
+"""
+
+
+def test_an_empty_portrait_table_is_not_refused() -> None:
+    """The portraits are optional: a body that leaves the two columns empty is still a full body."""
+    body = BODY.replace("\n## Tests", PORTRAIT + "\n## Tests", 1)
+    assert cpb.check(body, TEMPLATE) == []
+
+
 def test_a_table_with_a_header_and_no_row_is_refused() -> None:
     body = BODY.replace("| `assistant-message.tsx` | dua `ActionsMenu` | satu `moreMenu` |\n", "")
     assert any("a header and no row" in p for p in cpb.check(body, TEMPLATE))
