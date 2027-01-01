@@ -4864,8 +4864,6 @@ export const deOverrides = {
     changeLogFaster: 'Schneller',
     changeLogImproved: 'Verbessert',
     changeLogOther: 'Weitere Verbesserungen',
-    changeLogFallbackLabel: 'In diesem Update',
-    changeLogFallbackItem: 'Verbesserungen und Fehlerbehebungen',
     wait: deUpdateWait,
     applyStatus: {
       preparing: 'Aktualisiert Backend…',
@@ -5577,6 +5575,7 @@ export const deOverrides = {
       replyTargetUser: 'Du',
       replyTargetAgent: 'Hermes',
       cancelReply: 'Antwort abbrechen',
+      programExcerpt: 'Interaktive Ansicht',
       dismissError: 'Fehler schließen',
       responseContinuing: 'Wird fortgesetzt…',
       responseStopped: 'Antwort gestoppt',

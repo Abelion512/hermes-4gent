@@ -1,0 +1,3 @@
+Virgil.ttf is the handwriting face of Excalidraw, converted from Virgil.woff2
+at https://github.com/excalidraw/virgil (SIL Open Font License 1.1).
+Source of the licence text: https://scripts.sil.org/OFL
