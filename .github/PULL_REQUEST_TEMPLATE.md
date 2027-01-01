@@ -1,76 +1,51 @@
-## What does this PR do?
+<!--
+  Body standar. Dua bagian wajib: paragraf "Singkatnya" dan gambar di "Infografis". Sisanya dipakai
+  sesuai besar perubahan — body yang mengisi semua bagian untuk perubahan tiga baris lebih sulit
+  dibaca daripada body yang mengisi yang perlu. Bagian yang ada tetap diperiksa: tidak boleh kosong,
+  dan tabelnya harus berisi baris data.
 
-<!-- Describe the change clearly. What problem does it solve? Why is this approach the right one? -->
+  Bahasanya bahasa biasa, bukan jargon. Pembaca body ini orang yang memakai produknya, bukan yang
+  menulis kodenya. Nama berkas, selector, dan nama fungsi boleh muncul di tabel sebagai rujukan; di
+  kalimat penjelas, yang ditulis adalah apa yang berubah buat orangnya.
+-->
 
+**Singkatnya:** Apa yang pembaca lihat sebelum dan sesudah perubahan ini, untuk siapa, dan apa yang
+sengaja tidak berubah. Bahasa biasa: apa yang berubah buat orang yang memakainya, bukan nama fungsi.
 
+| Bagian | base | PR ini |
+|---|---|---|
+| nama berkas, komponen, selector, atau perintah | nilai sebelum | nilai sesudah |
 
-## Related Issue
+## Yang berubah
 
-<!-- Link the issue this PR addresses. If no issue exists, consider creating one first. -->
+- Satu baris per perubahan, dalam bahasa biasa: apa yang sekarang berbeda buat orang yang memakai.
+  Nama berkas boleh disebut di ujung baris sebagai rujukan, bukan sebagai isi kalimatnya.
 
-Fixes #
+## Sebab
 
-## Type of Change
+- Kalau akar masalahnya tidak kelihatan dari diff, tulis di sini dalam bahasa biasa: apa yang salah
+  buat pemakainya, dan kenapa perbaikan yang ini yang dipilih.
 
-<!-- Check the one that applies. -->
+## Tangkapan layar
 
-- [ ] 🐛 Bug fix (non-breaking change that fixes an issue)
-- [ ] ✨ New feature (non-breaking change that adds functionality)
-- [ ] 🔒 Security fix (undisclosed vulnerabilities in [SECURITY.md](https://github.com/NousResearch/hermes-agent/blob/main/SECURITY.md) §3.1 scope go to [Security Advisories](https://github.com/NousResearch/hermes-agent/security/advisories/new) first, not a public PR)
-- [ ] 📝 Documentation update
-- [ ] ✅ Tests (adding or improving test coverage)
-- [ ] ♻️ Refactor (no behavior change)
-- [ ] 🎯 New skill (bundled or hub)
+Gambar keadaan sebelum dan sesudah untuk perubahan yang terlihat. Perubahan yang tidak punya
+permukaan (skrip, CI, data, dokumen) menulis `tidak ada` beserta alasannya.
 
-## Changes Made
+## Tes
 
-<!-- List the specific changes. Include file paths for code changes. -->
+- Apa yang dibuktikan tes ini, dalam bahasa biasa. Nama berkas tes boleh disebut sekali di kurung.
+  Jangan menulis nama fungsi tesnya sebagai penjelas.
 
-- 
+## Keputusan
 
-## How to Test
+- Pilihan yang diambil di PR ini dan alasannya, satu baris per keputusan, bahasa biasa.
 
-<!-- Steps to verify this change works. For bugs: reproduction steps + proof that the fix works. -->
+## Yang tidak tercakup
 
-1. 
-2. 
-3. 
+- Batas yang jujur: apa yang tidak dijalankan, apa yang tidak diubah, apa yang bergantung pada hal
+  lain.
 
-## Checklist
+## Infografis
 
-<!-- Complete these before requesting review. -->
-
-### Code
-
-- [ ] I've read the [Contributing Guide](https://github.com/NousResearch/hermes-agent/blob/main/CONTRIBUTING.md)
-- [ ] My commit messages follow [Conventional Commits](https://www.conventionalcommits.org/) (`fix(scope):`, `feat(scope):`, etc.)
-- [ ] I searched for [existing PRs](https://github.com/NousResearch/hermes-agent/pulls) to make sure this isn't a duplicate
-- [ ] My PR contains **only** changes related to this fix/feature (no unrelated commits)
-- [ ] I've run `just test` on the tests for the code I changed, and they pass
-- [ ] `just check` passes (the blocking lint and code-health checks CI runs)
-- [ ] I've added tests for my changes (required for bug fixes, strongly encouraged for features)
-- [ ] I've tested on my platform: <!-- e.g. Ubuntu 24.04, macOS 15.2, Windows 11 -->
-
-### Documentation & Housekeeping
-
-<!-- Check all that apply. It's OK to check "N/A" if a category doesn't apply to your change. -->
-
-- [ ] I've updated relevant documentation (README, `docs/`, docstrings) — or N/A
-- [ ] I've updated `cli-config.yaml.example` if I added/changed config keys — or N/A
-- [ ] I've updated `CONTRIBUTING.md` or `AGENTS.md` if I changed architecture or workflows — or N/A
-- [ ] I've considered cross-platform impact (Windows, macOS) per the [compatibility guide](https://github.com/NousResearch/hermes-agent/blob/main/CONTRIBUTING.md#cross-platform-compatibility) — or N/A
-- [ ] I've updated tool descriptions/schemas if I changed tool behavior — or N/A
-
-## For New Skills
-
-<!-- Only fill this out if you're adding a skill. Delete this section otherwise. -->
-
-- [ ] This skill is **broadly useful** to most users (if bundled) — see [Contributing Guide](https://github.com/NousResearch/hermes-agent/blob/main/CONTRIBUTING.md#should-the-skill-be-bundled)
-- [ ] SKILL.md follows the [standard format](https://github.com/NousResearch/hermes-agent/blob/main/CONTRIBUTING.md#skillmd-format) (frontmatter, trigger conditions, steps, pitfalls)
-- [ ] No external dependencies that aren't already available (prefer stdlib, curl, existing Hermes tools)
-- [ ] I've tested the skill end-to-end: `hermes --toolsets skills -q "Use the X skill to do Y"`
-
-## Screenshots / Logs
-
-<!-- If applicable, add screenshots or log output showing the fix/feature in action. -->
-
+Satu gambar, hasil `scripts/ci/pr_infographic.py`, diunggah ke body sebagai lampiran GitHub. Di
+bawahnya satu baris: `digambar untuk head <sha-pendek>`.

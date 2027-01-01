@@ -571,6 +571,7 @@ async def _build_update_check_payload(*, force: bool, profile: Optional[str]) ->
             branch=status.get("branch"),
             source_version=status.get("sourceVersion"),
             ahead_of_release=status.get("aheadOfRelease"),
+            repository=status.get("repository"),
         )
         if behind == 0 and status.get("held"):
             payload.update(

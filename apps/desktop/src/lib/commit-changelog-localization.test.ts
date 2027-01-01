@@ -13,15 +13,13 @@ describe('changelog display copy', () => {
     expect(partial).toEqual(defaults.map(group => ({ ...group, label: group.id === 'new' ? labels.new : group.label })))
   })
 
-  it('uses caller fallback copy only when no user-facing commits remain', () => {
-    const fallback = { label: '本次更新', item: '改进与修复' }
-
+  it('builds no rows when no user-facing commit remains, whatever copy the caller localizes', () => {
     for (const commits of [undefined, [], [{ summary: 'chore: internal' }]]) {
-      expect(buildCommitChangelog(commits, { fallback })).toEqual([
-        { id: 'other', label: fallback.label, items: [fallback.item] }
-      ])
+      expect(buildCommitChangelog(commits, { labels: { other: '其他改进' } })).toEqual([])
     }
 
-    expect(buildCommitChangelog([{ summary: 'fix: real change' }], { fallback })[0].items).toEqual(['Real change'])
+    expect(buildCommitChangelog([{ summary: 'fix: real change' }], { labels: { other: '其他改进' } })[0].items).toEqual(
+      ['Real change']
+    )
   })
 })
