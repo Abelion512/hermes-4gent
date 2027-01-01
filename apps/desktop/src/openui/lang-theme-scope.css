@@ -25,40 +25,31 @@
   --openui-intelligent-space-group: 10px;
 }
 
-[data-openui-rail-host] [class*='openui-intelligent-theme'] [data-iui-rail-row]:has(> :nth-child(3):last-child) {
-  /* A floor, not a squeeze: three cards keep a readable width and the row
-     scrolls instead, with the chevrons `openui-card-rail.tsx` draws over it.
-     Keyed on `data-iui-rail-row`, which `CardRowRails` puts on every row it
-     manages: this directory may not style a library element
-     (`intelligent-ui-boundary.test.ts`), and that attribute is ours. Gated on the
-     rail host too: a host without `CardRowRails` (the gallery) would otherwise
-     scroll with the scrollbar hidden and nothing to click. */
-  grid-template-columns: repeat(3, minmax(220px, 1fr)) !important;
-  overflow-x: auto;
-  overflow-y: hidden;
-  overscroll-behavior-x: contain;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
+/* A phone keeps one column per card set: #56 owns that rule at `max-width: 640px`, and
+   this floor would out-specify it, so the floor only applies where three cards fit. */
+@media (min-width: 641px) {
+  [data-openui-rail-host] [class*='openui-intelligent-theme'] [data-iui-rail-row]:has(> :nth-child(3):last-child) {
+    /* A floor, not a squeeze: three cards keep a readable width and the row
+       scrolls instead, with the chevrons `openui-card-rail.tsx` draws over it.
+       Keyed on `data-iui-rail-row`, which `CardRowRails` puts on every row it
+       manages: this directory may not style a library element
+       (`intelligent-ui-boundary.test.ts`), and that attribute is ours. Gated on the
+       rail host too: a host without `CardRowRails` (the gallery) would otherwise
+       scroll with the scrollbar hidden and nothing to click. */
+    grid-template-columns: repeat(3, minmax(220px, 1fr)) !important;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  [data-openui-rail-host]
+    [class*='openui-intelligent-theme']
+    [data-iui-rail-row]:has(> :nth-child(3):last-child)::-webkit-scrollbar {
+    display: none;
+  }
 }
 
-[data-openui-rail-host]
-  [class*='openui-intelligent-theme']
-  [data-iui-rail-row]:has(> :nth-child(3):last-child)::-webkit-scrollbar {
-  display: none;
-}
-
-/*
- * The card is a surface, not a box.
- *
- * The library sets `--_openui-intelligent-card-background` on the card element
- * itself (its own generated class), to a 4% tint of the surface colour. On the
- * app's dark background that tint reads as a raised panel around every card, and
- * the reference app draws none. The property has to be cleared on the element that
- * declares it — clearing it on the theme wrapper above changes nothing, because the
- * card's own class wins. Measured on the running app: the card goes from
- * color(srgb 0.98 0.98 0.98 / 0.04) to rgba(0, 0, 0, 0), and its 14px corners stay.
- */
-[class*='openui-intelligent-theme'] .openui-intelligent-card {
-  --_openui-intelligent-card-background: transparent;
-  --_openui-intelligent-card-border: transparent;
-}
+/* The card's own fill belongs to #56 (`lang-theme-scope.css` there); this PR draws the
+   row's rails and does not touch the card surface. */
