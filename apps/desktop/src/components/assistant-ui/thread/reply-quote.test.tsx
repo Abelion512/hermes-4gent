@@ -55,6 +55,7 @@ describe('reply / quote-reply (HADESK-838)', () => {
   it('sets a per-chat pending reply from a user message action', async () => {
     render(<Harness messages={[userMessage('user-1', 'first question')]} />)
 
+    // A user message keeps its own Reply action beside the bubble.
     fireEvent.click(await screen.findByRole('button', { name: 'Reply' }))
 
     await waitFor(() =>
@@ -119,7 +120,10 @@ describe('reply / quote-reply (HADESK-838)', () => {
   it('offers Reply alongside the assistant actions', async () => {
     render(<Harness messages={[assistantMessage()]} />)
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Reply' }))
+    // Reply is one item of the turn's actions menu now. The trigger is hover-only, so it is found by
+    // its label rather than through the accessibility tree.
+    fireEvent.keyDown(screen.getAllByLabelText('More actions')[0]!, { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Reply' }))
 
     await waitFor(() => expect(replyTargetFor('chat-1')).toMatchObject({ author: 'assistant' }))
   })
