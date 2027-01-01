@@ -1,4 +1,8 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { $shellChoice } from '@/store/shell-variant'
@@ -34,6 +38,14 @@ function launches(mode: ArtworkMode, count: number): Artwork[] {
 
   return seen
 }
+
+// The stylesheet is read as text on purpose, and only for the one thing a DOM cannot show:
+// which selectors exist. jsdom has no cascade, so no computed style here can tell whether an
+// artwork selector is scoped to `[data-artwork-theme]`; the behaviour side (the marker is set on
+// the root for a built-in theme and not for a user skin) is asserted in `custom-skin.test.tsx`.
+// `new URL(..., import.meta.url)` is not a file: URL under vitest's transform, so resolve the
+// stylesheet from this file's own directory instead.
+const artworkCss = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'portal-artwork.css'), 'utf8')
 
 describe('the launch rotation', () => {
   it('walks every dark artwork in Figma order, then starts over', () => {
@@ -234,6 +246,33 @@ describe('installArtworkAttributes', () => {
     expect(root.dataset.artworkDark).toBe('none')
     disposeFresh()
     freshShell.set(null)
+  })
+})
+
+describe('artwork theme selectors', () => {
+  it('maps every shipped artwork through the built-in theme marker and leaves user skins outside it', () => {
+    const selectors = [...artworkCss.matchAll(/([^{}]+)\{/g)].map(match => match[1])
+
+    for (const artwork of ARTWORKS) {
+      expect(
+        selectors.some(
+          selector =>
+            selector.includes(`[data-artwork-dark='${artwork}']`) && selector.includes('[data-artwork-theme]')
+        )
+      ).toBe(true)
+    }
+
+    for (const artwork of artworksFor('light')) {
+      expect(
+        selectors.some(
+          selector =>
+            selector.includes(`[data-artwork-light='${artwork}']`) && selector.includes('[data-artwork-theme]')
+        )
+      ).toBe(true)
+    }
+
+    expect(artworkCss).toContain('[data-custom-skin]:not([data-artwork-theme])')
+    expect(artworkCss).not.toContain(':not([data-custom-skin])')
   })
 })
 

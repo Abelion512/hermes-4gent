@@ -37,16 +37,13 @@ const HERMES_IMPORT = /from\s+['"]@\/(app|components|lib)\//
 const LIBRARY_ELEMENT = /\.(openui-intelligent-[a-z-]+)\b/
 
 /**
- * The one exception, named.
+ * The exceptions, named, each with its reason.
  *
- * The Card paints itself from `--_openui-intelligent-card-background` and
- * `--_openui-intelligent-card-border`, declared by the library's theme layer on the
- * wrapper we already target. Its stylesheet loads after ours, so an equal-specificity
- * declaration of those variables loses and the card keeps the package's canvas fill and
- * 8% hairline, while the reference app draws a 4% ink fill with a transparent border.
- * The narrow fix is one rule aimed at the card's own class; `tokens.canvas` and
- * `tokens.border` are untouched for every other component. A second exception has to be
- * added here by name, with its reason, rather than by loosening the check.
+ * Five rules reach a library element from here, and every one of them exists because the
+ * library's own default cannot be reached through the theme: the card's fill, a three-card
+ * row's columns, the row's shared card height, the reserved photo box, and phone body
+ * weight. A sixth exception is added here by name, with its reason, rather than by
+ * loosening the check.
  */
 const LIBRARY_ELEMENT_EXCEPTIONS = [
   /^\s*\[class\*='openui-intelligent-theme'\] \.openui-intelligent-card \{$/,
@@ -168,7 +165,8 @@ describe('the boundary guard itself', () => {
 
   it('reports CSS that styles a library element', () => {
     expect(cssOffenders('.openui-intelligent-card {\n  color: red;\n}')).toHaveLength(1)
-    // The named exception is the card's own rule under the theme wrapper, and only that rule.
+    // The card's own rule under the theme wrapper is the one named exception: #56 carries the
+    // card's fill, so that rule is expected here and every other library rule is not.
     expect(cssOffenders("[class*='openui-intelligent-theme'] .openui-intelligent-card {")).toHaveLength(0)
     // Our own namespace is not the library's: styling it is not reaching past the theme.
     expect(cssOffenders('.iui-map-pin {\n  color: red;\n}')).toHaveLength(0)

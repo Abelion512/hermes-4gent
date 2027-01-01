@@ -18,17 +18,25 @@
  */
 import './lang-theme-scope.css'
 
-import { createElement, type ReactNode, useEffect, useState } from 'react'
+import { createElement, type ReactNode, useEffect, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { ErrorIcon } from '@/components/ui/error-state'
 
-import { looksLikeProgram, programAttempt, programInTranscript, programText, renderableProgram } from './lang-program'
+import {
+  looksLikeProgram,
+  programAttempt,
+  programCandidate,
+  programInTranscript,
+  programText,
+  renderableProgram
+} from './lang-program'
 import { messageOf } from './message-of'
+import { CardRowRails } from './openui-card-rail'
 
 // Read in `markdown-text.tsx` to decide how a message is drawn; re-exported here
 // so the transcript keeps importing them from the surface that draws them.
-export { looksLikeProgram, programAttempt, programInTranscript, programText }
+export { looksLikeProgram, programAttempt, programCandidate, programInTranscript, programText }
 
 type Parts = {
   Renderer: any
@@ -254,6 +262,7 @@ export function OpenUiLangSurface({
     return () => observer.disconnect()
   }, [])
 
+  const rootRef = useRef<HTMLDivElement | null>(null)
   const detail = failureDetail(errors)
   // A program still arriving is allowed to be incomplete; only a settled answer
   // is judged, so a stream never flashes an error row over words that are
@@ -334,7 +343,15 @@ export function OpenUiLangSurface({
   // box of its own, so a program's own primitives are the only boxes on screen.
   return createElement(
     'div',
-    { className, 'data-openui-lang': 'ready' },
+    {
+      className,
+      'data-openui-lang': 'ready',
+      // The rails below are what makes a three-card row scrollable by pointer;
+      // `lang-theme-scope.css` only gives such a row its 220px floor here.
+      'data-openui-rail-host': '',
+      ref: rootRef,
+      style: { position: 'relative' }
+    },
     createElement(
       loaded.ThemeProvider,
       {
@@ -359,6 +376,7 @@ export function OpenUiLangSurface({
           },
           'Jawaban tidak terkirim: chat pemilik kartu tidak tersedia.'
         )
-      : null
+      : null,
+    createElement(CardRowRails, { containerRef: rootRef })
   )
 }

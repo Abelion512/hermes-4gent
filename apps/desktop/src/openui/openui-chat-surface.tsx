@@ -20,11 +20,12 @@
  *    count OpenUI cards against baseline ones without guessing.
  */
 import { host } from '@hermes/plugin-sdk'
-import { type ComponentType, createElement, type ReactNode, useEffect, useState } from 'react'
+import { type ComponentType, createElement, type ReactNode, useEffect, useRef, useState } from 'react'
 
 import { loadGalleryParts, resetGalleryParts } from './intelligent-ui-surface'
 import { unescapeLangStrings } from './lang-escapes'
 import { messageOf } from './message-of'
+import { CardRowRails } from './openui-card-rail'
 
 type Parts = Awaited<ReturnType<typeof loadGalleryParts>>
 
@@ -94,6 +95,7 @@ export function OpenUiChatSurface({
   const [errors, setErrors] = useState<string[]>([])
   const [dropped, setDropped] = useState<string[]>([])
   const [refused, setRefused] = useState(false)
+  const rootRef = useRef<HTMLDivElement | null>(null)
   // A chunk that failed to load is fetched again once: `loadGalleryParts` forgets a rejection, so
   // the second call is a real attempt rather than the same rejected promise. Under a loaded CI
   // machine the first import can lose its race with the shard's timeout, and a card that gave up on
@@ -191,7 +193,16 @@ export function OpenUiChatSurface({
 
   return createElement(
     'div',
-    { className: 'hermes-openui-chat', 'data-openui': 'card', 'data-openui-kind': kind },
+    {
+      className: 'hermes-openui-chat',
+      'data-openui': 'card',
+      'data-openui-kind': kind,
+      // Paired with `CardRowRails` at the end of this subtree; the CSS that gives
+      // a three-card row its floor and hides its scrollbar only applies here.
+      'data-openui-rail-host': '',
+      ref: rootRef,
+      style: { position: 'relative' }
+    },
     // The theme wrapper is what keeps the library's own palette and the app's text
     // colour from mixing: without it the card is a white panel of pale grey words.
     createElement(
@@ -212,9 +223,23 @@ export function OpenUiChatSurface({
           }
 
           setErrors(messages)
-          // One statement per round, from the end: a component the library refuses
-          // costs its own line and the rest of the card still draws.
-          setDropped(current => (current.length + 1 < kept.length ? [...current, kept[kept.length - 1 - current.length]] : current))
+
+          // One statement per round: a component the library refuses costs its own
+          // line and the rest of the card still draws. The line to drop is the one
+          // that names the refused component; a report that names nothing in this
+          // program is not one of its statements, so every line stays and the card
+          // is not traded for prose over a refusal that belongs elsewhere.
+          const named = messages.map(message => /component "([^"]+)"/.exec(message)?.[1]).find(Boolean)
+          // Matched as a component call, not a substring: `Card` must not claim a `CardRow(` line.
+          const escaped = named?.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') ?? ''
+          const call = named ? new RegExp(`(^|[^\\w])${escaped}\\s*\\(`) : null
+          const index = call ? kept.findIndex(line => call.test(line)) : -1
+
+          if (index < 0) {
+            return
+          }
+
+          setDropped(current => (current.includes(kept[index]) ? current : [...current, kept[index]]))
 
           if (kept.length <= 1) {
             setRejected(true)
@@ -233,6 +258,7 @@ export function OpenUiChatSurface({
           { 'data-openui': 'refused', style: { font: '12px ui-sans-serif, system-ui', margin: '4px 0 0' } },
           'Jawaban tidak terkirim: chat pemilik kartu tidak tersedia.'
         )
-      : null
+      : null,
+    createElement(CardRowRails, { containerRef: rootRef })
   )
 }

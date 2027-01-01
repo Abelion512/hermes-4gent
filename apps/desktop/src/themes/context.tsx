@@ -47,6 +47,7 @@ import { $chatFontFamily, chosenChatFontFamily, resolveChatFontFamily } from './
 import { harmonize, normalizeHex, readableInk } from './color'
 import {
   BUILTIN_THEME_LIST,
+  BUILTIN_THEMES,
   DEFAULT_TYPOGRAPHY,
   defaultSkinName,
   nousTheme,
@@ -427,6 +428,19 @@ function holdTransitionsThroughSwitch(root: HTMLElement, skin: string, mode: 'da
   })
 }
 
+// Built-in themes can use the shipped artwork set; user-installed, backend and contributed skins keep
+// owning their canvas, even though they share the same custom-skin surface tokens. A retinted copy of a
+// built-in (`accentOf`) is not one of those: only the accent moved, so the copy keeps the artwork of the
+// canvas it came from. Its own function so the theme painter stays under the complexity cap.
+function markArtworkTheme(root: HTMLElement, theme: DesktopTheme, skinName: string) {
+  const artworkThemeName = theme.accentOf ?? skinName
+  if (Object.prototype.hasOwnProperty.call(BUILTIN_THEMES, artworkThemeName)) {
+    root.dataset.artworkTheme = artworkThemeName
+  } else {
+    delete root.dataset.artworkTheme
+  }
+}
+
 function applyTheme(theme: DesktopTheme, mode: 'light' | 'dark', chatFontFamily = $chatFontFamily.get()) {
   if (typeof document === 'undefined') {
     return
@@ -456,6 +470,8 @@ function applyTheme(theme: DesktopTheme, mode: 'light' | 'dark', chatFontFamily 
   } else {
     delete root.dataset.customSkin
   }
+
+  markArtworkTheme(root, theme, skinName)
 
   root.classList.toggle('dark', isDark)
 

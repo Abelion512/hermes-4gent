@@ -20,7 +20,6 @@ import { type ComposerScope, useComposerScope } from '../scope'
 import { PortalPrimaryActions } from './portal-actions'
 import { PortalAttachMenu } from './portal-attach-menu'
 import { PortalDictationTranscript } from './portal-dictation-transcript'
-import { PortalMicButton } from './portal-mic-button'
 import { PortalLiveWords } from './portal-mic-waveform'
 import { PortalMoreMenu } from './portal-more-menu'
 import { PortalCyclingPlaceholder } from './portal-placeholder'
@@ -129,7 +128,6 @@ export function PortalComposer(props: PortalComposerProps) {
     hideModelPill = false,
     input,
     model,
-    onDictate,
     onInsertText,
     onOpenUrlDialog,
     onPickFiles,
@@ -281,19 +279,10 @@ export function PortalComposer(props: PortalComposerProps) {
               <ReasoningPill disabled={disabled} model={model} />
             </div>
           )}
-          {/* Mic · `…` · primary move as one unit: when the lane wraps, the model pill keeps a line
+          {/* Voice options and primary actions move as one unit: when the lane wraps, the model pill keeps a line
               of its own instead of stranding Send under it. */}
           <div className="portal-composer-actions">
             <div className="portal-composer-voice" data-slot="portal-composer-voice">
-              <PortalMicButton
-                disabled={disabled}
-                levelStore={dictation.activity.levelStore}
-                onDictate={() => {
-                  setTouched(true)
-                  onDictate()
-                }}
-                status={dictation.status}
-              />
               <PortalVoiceOptionsMenu
                 autoSpeak={autoSpeak}
                 disabled={disabled}

@@ -128,3 +128,51 @@
     line-height: 26px;
   }
 }
+
+/* The floor applies at every width, phones included: without it the library's inline
+   three-column template squeezes each card to a third of the transcript column, which is
+   the bug this rule exists for. A phone gets its single column back from the media query
+   at the bottom of this file, which overrides the floor there rather than the floor
+   disappearing first. */
+[data-openui-rail-host] [class*='openui-intelligent-theme'] [data-iui-rail-row]:has(> :nth-child(3):last-child) {
+  /* A floor, not a squeeze: three cards keep a readable width and the row
+       scrolls instead, with the chevrons `openui-card-rail.tsx` draws over it.
+       Keyed on `data-iui-rail-row`, which `CardRowRails` puts on every row it
+       manages: this directory may not style a library element
+       (`intelligent-ui-boundary.test.ts`), and that attribute is ours. Gated on the
+       rail host too: a host without `CardRowRails` (the gallery) would otherwise
+       scroll with the scrollbar hidden and nothing to click. */
+  grid-template-columns: repeat(3, minmax(220px, 1fr)) !important;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+[data-openui-rail-host]
+  [class*='openui-intelligent-theme']
+  [data-iui-rail-row]:has(> :nth-child(3):last-child)::-webkit-scrollbar {
+  display: none;
+}
+
+/* The card's own fill belongs to #56 (`lang-theme-scope.css` there); this PR draws the
+   row's rails and does not touch the card surface. */
+
+/*
+ * A phone keeps one column per card set.
+ *
+ * The floor above is (0,4,0) and carries `!important`, and #56's phone rule is (0,3,0)
+ * in its own `@media (max-width: 640px)`. A media query adds no specificity, so once
+ * both land the floor would win on a phone and hold three cards at 220px each: 660px
+ * minimum in a 360px column. The same selector, at the same specificity, written later
+ * and inside the same query, is what hands the phone its single column back. The
+ * `!important` stays because it is fighting the library's inline grid template.
+ */
+@media (max-width: 640px) {
+  [data-openui-rail-host]
+    [class*='openui-intelligent-theme']
+    [data-iui-rail-row]:has(> :nth-child(3):last-child) {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+}

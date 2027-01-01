@@ -38,7 +38,7 @@ interface PortalVoiceOptionsMenuProps {
 }
 
 /**
- * The split `▾` beside the mic: wake word and read-aloud toggles, then the way to the agent's
+ * Voice settings in the composer: wake word and read-aloud toggles, then a link to the agent's
  * Voice settings. The engine picker and its missing-key banner live THERE now, not in this tray —
  * a quick toggle should not become a configuration surface.
  */
