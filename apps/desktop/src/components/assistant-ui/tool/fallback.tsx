@@ -663,7 +663,7 @@ function rowActions(shows: readonly boolean[], edited: ToolPart, dismiss: ReactN
 type ToolRowHeaderProps = {
   copy: ToolStatusCopy
   diffStats: null | { added: number; removed: number }
-  innerToolName: string
+  innerToolName: string | undefined
   isFileEdit: boolean
   isPending: boolean
   legendary: boolean
