@@ -44,3 +44,24 @@ def test_content_below_threshold_does_not_trigger():
     assert _should_run_preflight_estimate(
         messages, PROTECT_FIRST_N, PROTECT_LAST_N, THRESHOLD_TOKENS
     ) is False
+
+
+def test_a_measured_request_over_the_threshold_triggers_the_gate():
+    """A short transcript whose real request is already over the threshold.
+
+    The rough estimate omits the system prompt and tool schemas, so a delegated child with 19
+    messages and a measured 38K prompt sits far under a 12K threshold by that estimate alone and
+    never reached the preflight: the schema-retry turn that followed was sent uncompacted.
+    """
+    messages = [_msg("hi")] * 5
+    assert _should_run_preflight_estimate(
+        messages, PROTECT_FIRST_N, PROTECT_LAST_N, THRESHOLD_TOKENS, THRESHOLD_TOKENS
+    ) is True
+
+
+def test_a_measured_request_below_the_threshold_does_not_trigger():
+    """The measured count only opens the gate at the threshold, never under it."""
+    messages = [_msg("hi")] * 5
+    assert _should_run_preflight_estimate(
+        messages, PROTECT_FIRST_N, PROTECT_LAST_N, THRESHOLD_TOKENS, THRESHOLD_TOKENS - 1
+    ) is False

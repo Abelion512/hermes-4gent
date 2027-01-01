@@ -556,6 +556,10 @@ def _preflight_compression(
     plan = route_plan_for_agent(agent, compressor=_compressor)
     if _tc._review_fork_first_request_pending(agent) or not _tc._should_run_preflight_estimate(
         out.messages, plan.protect_first_n, plan.protect_last_n, plan.threshold_tokens,
+        # The provider's own count for the last request: the rough estimate above omits the system
+        # prompt and tool schemas, so on a short transcript it can sit far under a request the
+        # provider has already measured over the threshold.
+        int(getattr(_compressor, "last_real_prompt_tokens", 0) or 0),
     ):
         return
 
