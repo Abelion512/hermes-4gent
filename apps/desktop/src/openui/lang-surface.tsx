@@ -136,12 +136,25 @@ function LangFailure({
 }
 
 /** Light or dark, as the app itself is drawn right now. */
-function readThemeMode(): 'light' | 'dark' {
+export function readThemeMode(): 'light' | 'dark' {
   if (typeof document === 'undefined') {
     return 'light'
   }
 
   const root = document.documentElement
+
+  // The app declares its own mode on <html> (`data-hermes-mode`), and that is
+  // the only declaration this surface can trust: the theme provider paints a
+  // `data-theme` of its own inside the scope it wraps, so looking for a
+  // `[data-theme]` here reads back the value this component just wrote and the
+  // transcript can never leave the mode it started in. On a phone whose app is
+  // dark that left near-black text on a dark page.
+  const appMode = (root.dataset.hermesMode ?? '').toLowerCase()
+
+  if (appMode === 'dark' || appMode === 'light') {
+    return appMode
+  }
+
   const declared = (root.dataset.theme ?? root.dataset.colorScheme ?? '').toLowerCase()
 
   if (declared.includes('dark')) {
@@ -149,6 +162,10 @@ function readThemeMode(): 'light' | 'dark' {
   }
 
   if (root.classList.contains('dark') || root.classList.contains('theme-dark')) {
+    return 'dark'
+  }
+
+  if (typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches) {
     return 'dark'
   }
 
@@ -240,7 +257,7 @@ export function OpenUiLangSurface({
     }
 
     const observer = new MutationObserver(() => setMode(readThemeMode()))
-    observer.observe(document.documentElement, { attributeFilter: ['class', 'data-theme'], attributes: true })
+    observer.observe(document.documentElement, { attributeFilter: ['class', 'data-theme', 'data-hermes-mode'], attributes: true })
 
     return () => observer.disconnect()
   }, [])

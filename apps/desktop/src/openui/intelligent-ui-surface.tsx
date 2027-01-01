@@ -130,16 +130,6 @@ type GalleryParts = {
 
 let parts: Promise<GalleryParts> | null = null
 
-/**
- * The pieces a caller needs to draw one program: the renderer, the extended
- * library, the action runner, and the theme wrapper.
- *
- * `ThemeProvider` is part of the bundle on purpose. Drawn without it the
- * library's components fall back to their light palette while the text inherits
- * the app's dark one, which is a card of pale grey words on a white panel — the
- * first chat cards did exactly that. The wrapper carries the font the demo
- * draws in and nothing else: colours, radii and spacing stay the library's own.
- */
 /** Forget a load that never settled, so the next caller starts a fresh import.
  *
  * `loadGalleryParts` drops its own cache when the import rejects, but an import that never settles
@@ -151,6 +141,16 @@ export function resetGalleryParts(): void {
   parts = null
 }
 
+/**
+ * The pieces a caller needs to draw one program: the renderer, the extended
+ * library, the action runner, and the theme wrapper.
+ *
+ * `ThemeProvider` is part of the bundle on purpose. Drawn without it the
+ * library's components fall back to their light palette while the text inherits
+ * the app's dark one, which is a card of pale grey words on a white panel — the
+ * first chat cards did exactly that. The wrapper carries the font the demo
+ * draws in and nothing else: colours, radii and spacing stay the library's own.
+ */
 export function loadGalleryParts() {
   // A failed chunk is not a permanent verdict. The cache is dropped when the import rejects so the
   // next caller tries again; caching the rejection is what made one bad load turn every later card

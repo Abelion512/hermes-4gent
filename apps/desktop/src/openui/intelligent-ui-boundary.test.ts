@@ -37,14 +37,28 @@ const HERMES_IMPORT = /from\s+['"]@\/(app|components|lib)\//
 const LIBRARY_ELEMENT = /\.(openui-intelligent-[a-z-]+)\b/
 
 /**
- * No exceptions today.
+ * The exceptions, named, each with its reason.
  *
- * The card rule that was excepted here moved out with the card's fill, which is #56's
- * now: this file styles a row through `data-iui-rail-row`, an attribute of ours, and
- * names no library element. A future exception is added here by name, with its reason,
- * rather than by loosening the check.
+ * Five rules reach a library element from here, and every one of them exists because the
+ * library's own default cannot be reached through the theme: the card's fill, a three-card
+ * row's columns, the row's shared card height, the reserved photo box, and phone body
+ * weight. A sixth exception is added here by name, with its reason, rather than by
+ * loosening the check.
  */
-const LIBRARY_ELEMENT_EXCEPTIONS: RegExp[] = []
+const LIBRARY_ELEMENT_EXCEPTIONS = [
+  /^\s*\[class\*='openui-intelligent-theme'\] \.openui-intelligent-card \{$/,
+  // A set of exactly three cards is pinned to three columns: the library aims its inline template at
+  // three and the transcript column resolves that to two, leaving an empty slot in the first row.
+  /^\s*\[class\*='openui-intelligent-theme'\] \.openui-intelligent-grid:has\(> :nth-child\(3\):last-child\) \{$/,
+  // Every card in a row is as tall as the tallest one, and the height lives on the card.
+  /^\s*\[class\*='openui-intelligent-theme'\] \.openui-intelligent-grid > \.openui-intelligent-card \{$/,
+  // A set where only some cards carry a photo reserves the photo box in the ones that do not, so the
+  // row keeps one rhythm; the box is drawn by the card itself.
+  /^\s*> \.openui-intelligent-card:not\(:has\(\.iui-image\)\)::before \{$/,
+  // Phone body copy reads at regular weight on a 26px line; the library draws it at 500, which is the
+  // weight this rule has to reach, and the text block is where the size lives.
+  /^\s*\[class\*='openui-intelligent-theme'\] \.openui-intelligent-text \{$/
+]
 
 /**
  * Where the port stands today, file by file. Each entry is a surface still drawn
@@ -151,9 +165,9 @@ describe('the boundary guard itself', () => {
 
   it('reports CSS that styles a library element', () => {
     expect(cssOffenders('.openui-intelligent-card {\n  color: red;\n}')).toHaveLength(1)
-    // No exceptions today: the card's fill rule left with #56, so the guard reports that
-    // rule wherever it is written, theme wrapper or not.
-    expect(cssOffenders("[class*='openui-intelligent-theme'] .openui-intelligent-card {")).toHaveLength(1)
+    // The card's own rule under the theme wrapper is the one named exception: #56 carries the
+    // card's fill, so that rule is expected here and every other library rule is not.
+    expect(cssOffenders("[class*='openui-intelligent-theme'] .openui-intelligent-card {")).toHaveLength(0)
     // Our own namespace is not the library's: styling it is not reaching past the theme.
     expect(cssOffenders('.iui-map-pin {\n  color: red;\n}')).toHaveLength(0)
     expect(cssOffenders('.iui-product-title {')).toHaveLength(0)

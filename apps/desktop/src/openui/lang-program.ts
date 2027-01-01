@@ -205,5 +205,54 @@ export function programCandidate(text: string): boolean {
 
 /** The program as the renderer reads it: its own string escapes resolved. */
 export function renderableProgram(text: string): string {
-  return unescapeLangStrings(programText(text))
+  return badgeRowAsTextLine(unescapeLangStrings(programText(text), { keepQuoteEscapes: true }))
+}
+/**
+ * A row of badges is one line of dim text, not a row of pills.
+ *
+ * The model likes to open an answer with `Row([Badge("1 komponen", null, "bot"),
+ * Badge("1 paradigma", "purple", "sparkles")])`. On a phone that is a wall of
+ * pills with icons, which reads as decoration and takes three lines. The labels
+ * are the only part that carries meaning, so they are drawn as one muted line
+ * separated by a middle dot, and no icon is asked for at all.
+ *
+ * One row per line: a `Row([...])` written across several lines is left as the library draws it.
+ * A label that is not a string literal leaves the whole row alone, so no label is ever dropped.
+ */
+const BADGE_ROW = /^(\s*\$?[A-Za-z_][\w$]*\s*=\s*)Row\(\s*\[([\s\S]*?)\]\s*(?:,[^)]*)?\)\s*$/
+
+export function badgeRowAsTextLine(program: string): string {
+  return program
+    .split('\n')
+    .map(line => {
+      const row = BADGE_ROW.exec(line)
+
+      if (!row) {
+        return line
+      }
+
+      const items = row[2]
+
+      // Every item has to be a badge: a mixed row is a layout, not a set of labels.
+      if (!/^(?:\s*Badge\([^)]*\)\s*,?\s*)+$/.test(items)) {
+        return line
+      }
+
+      // Every label has to be a literal. A dynamic one (`Badge(@Count($n) + " komponen")`) cannot be
+      // folded into a text line without evaluating it, and dropping just that badge would delete a
+      // label the model asked for: the row stays as it is and the library draws it.
+      // The first argument is read as a whole string literal when it is one, so a label that
+      // contains a comma (`Badge("a, b", …)`) is not cut in half by the argument separator.
+      const labels = [...items.matchAll(/Badge\(\s*("(?:[^"\\]|\\.)*"(?=\s*[,)])|[^,)]*)/g)].map(match =>
+        /^"((?:[^"\\]|\\.)*)"$/.exec(match[1].trim())
+      )
+      const literals = labels.flatMap(label => (label ? [label[1]] : []))
+
+      if (labels.length < 2 || literals.length !== labels.length) {
+        return line
+      }
+
+      return `${row[1]}Text("${literals.join(' \u00b7 ')}", "sm", "muted")`
+    })
+    .join('\n')
 }

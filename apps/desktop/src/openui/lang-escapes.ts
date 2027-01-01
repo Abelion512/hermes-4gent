@@ -14,9 +14,21 @@
 const ESCAPES: Record<string, string> = {
   '"': '"',
   '\\': '\\',
+  '/': '/',
   n: '\n',
   r: '\r',
   t: '\t'
+}
+
+/** The four hex digits a `\u` escape carries, and the two an `\x` escape carries. */
+const HEX4 = /^[0-9a-fA-F]{4}$/
+const HEX2 = /^[0-9a-fA-F]{2}$/
+
+/** The character a `\u` or `\x` escape stands for, or null when it is not one. */
+function hexEscape(program: string, index: number, digits: number): string | null {
+  const hex = program.slice(index, index + digits)
+
+  return (digits === 4 ? HEX4 : HEX2).test(hex) ? String.fromCharCode(parseInt(hex, 16)) : null
 }
 
 export function unescapeLangStrings(program: string, options: { keepQuoteEscapes?: boolean } = {}): string {
@@ -38,14 +50,37 @@ export function unescapeLangStrings(program: string, options: { keepQuoteEscapes
     if (char === '\\') {
       const next = program[index + 1]
 
-      // A quote or a backslash escape has to survive when the text goes back to the parser. Unescaped,
-      // `Text("say \"hi\"")` reaches the parser as `Text("say "hi"")`: the string ends early, the rest of
-      // the line is garbage, and a card the reader was sent disappears. Callers that only display the
-      // text keep the old behaviour, which is why this is an option and not a change of the default.
-      if (options.keepQuoteEscapes && (next === '"' || next === '\\')) {
+      // A quote escape has to survive when the text is going back to the parser: unescaping it
+      // here handed the renderer `Badge("say "hi"")`, an invalid string whose content after the
+      // quote was lost. Callers that only display the text keep the old behaviour.
+      if ((next === '"' || next === '\\') && options.keepQuoteEscapes) {
         out += char + next
         index += 1
         continue
+      }
+
+      // A program is JSON-shaped, so it may spell a character it cannot type: `\u00e9` for `é`,
+      // `\x41` for `A`. Left as written, the reader saw the escape instead of the character.
+      // `\u` is read as one UTF-16 code unit at a time, so a surrogate pair written as two
+      // escapes still comes out as the one character.
+      if (next === 'u' || next === 'x') {
+        const digits = next === 'u' ? 4 : 2
+        const decoded = hexEscape(program, index + 2, digits)
+
+        if (decoded !== null) {
+          // The same rule as `\"` above: when the text goes back to the parser, an escape that
+          // stands for a quote or a backslash has to stay an escape. Decoded, it ends the string it
+          // sits in (`Text("a\u0022b")` became `Text("a"b")`, an invalid program) or escapes the
+          // character after it (`\u005C` plus `n` became a newline the model never wrote).
+          if (options.keepQuoteEscapes && (decoded === '"' || decoded === '\\')) {
+            out += program.slice(index, index + digits + 2)
+          } else {
+            out += decoded
+          }
+
+          index += digits + 1
+          continue
+        }
       }
 
       const replacement = next === undefined ? undefined : ESCAPES[next]
