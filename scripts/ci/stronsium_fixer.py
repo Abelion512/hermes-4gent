@@ -13,6 +13,10 @@ finding as a ``repository_dispatch``. Three locks hold it in place:
 It never merges and never force-pushes: the push names the head branch it resolved from the API,
 with an explicit refspec and no ``--force``.
 
+It writes to the pull request only when it pushed: a fix that landed is news the reviewer needs, and
+a run that could not produce one is a job-log and run-summary line, never a comment. The owner reads
+his pull requests for review findings, so a fixer that gave up must not add to that list.
+
 Two subcommands, so the workflow can verify before it checks anything out:
 ``verify``  check the signature, resolve the pull request, write the head branch for the checkout;
 ``fix``     ask the model for a patch, guard it, apply it, commit it, push it.
@@ -505,10 +509,10 @@ def apply_and_push(finding: Finding, diff: str) -> str:
     return head
 
 
-# What the pull request is told when the fixer stops. The owner reads his PRs in business Indonesian
+# What the run summary says when the fixer stops. The owner reads the summary in business Indonesian
 # and does not want raw variable names there, so the technical cause stays in the job log and the
-# comment carries one verdict line plus who has to act. Rules he gave for PR comments: verdict first,
-# no jargon, no vague sign-off, name the actor.
+# summary carries one verdict line plus who has to act. Rules he gave for his written notes: verdict
+# first, no jargon, no vague sign-off, name the actor.
 PLAIN_REASONS = (
     ("FIXER_API_KEY", "kunci model belum ada di repo", "pemilik repo memasang kunci model di Settings, Secrets and variables, Actions"),
     ("FIXER_MODEL", "nama model belum diatur di repo", "pemilik repo mengisi nama model di Settings, Secrets and variables, Actions"),
@@ -548,16 +552,20 @@ def refusal_body(reason: str) -> str:
     return verdict if who == "tidak ada yang perlu dilakukan" else f"{verdict}\n\nYang perlu: {who}."
 
 
-def comment(finding: Finding, body: str, token: str) -> None:
-    """Say what happened on the pull request, so a refusal is visible without opening Actions.
+def summary(finding: Finding, body: str) -> None:
+    """Say why the fixer stopped in the run, not on the pull request.
 
-    A comment that cannot be posted never hides the reason: the refusal is already on stderr, and
-    this run's job log is the record that outlives it.
+    A refusal is a fact about this run, not a review finding: the pull request is where findings and
+    fixes belong, and a comment every time the model produced no usable patch buried the real ones.
+    The job log and the run summary carry it, and both are what a person opens when a fix was
+    expected and did not arrive.
     """
-    try:
-        api(f"/repos/{finding.repo}/issues/{finding.pr}/comments", token, "POST", {"body": body})
-    except Refusal as exc:
-        print(f"::warning::could not comment on #{finding.pr}: {exc}")
+    line = f"#{finding.pr}: {body}".replace("\n", " ")
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if path:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(f"- {line}\n")
+    print(f"refused #{finding.pr}: {body}")
 
 
 def main(argv: list[str]) -> int:
@@ -589,7 +597,7 @@ def main(argv: list[str]) -> int:
         if "no failing check" in str(exc):
             print(f"nothing to fix: {exc}")
             return 0
-        comment(finding, refusal_body(str(exc)), token)
+        summary(finding, refusal_body(str(exc)))
         print(f"::error::stronsium fixer refused: {exc}")
         return 1
     print(f"pushed {head} to {finding.head_ref}")
