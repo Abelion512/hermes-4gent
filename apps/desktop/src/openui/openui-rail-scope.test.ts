@@ -1,7 +1,12 @@
+// @vitest-environment jsdom
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
-import { describe, expect, it } from 'vitest'
+import { cleanup, render } from '@testing-library/react'
+import { createElement } from 'react'
+import { afterEach, describe, expect, it } from 'vitest'
+
+import { CardRowRails } from './openui-card-rail'
 
 /**
  * A row that scrolls with the scrollbar hidden needs something to click.
@@ -40,6 +45,11 @@ function rowRules(css: string): Array<{ selector: string; declarations: string }
   return rules
 }
 
+afterEach(() => {
+  cleanup()
+  document.body.innerHTML = ''
+})
+
 describe('rail host scope', () => {
   const css = read('lang-theme-scope.css')
 
@@ -71,10 +81,18 @@ describe('rail host scope', () => {
   })
 
   it('marks every row it manages, so the rules have something to match', () => {
-    const source = read('openui-card-rail.tsx')
+    // The attribute is what the CSS keys on, and the row only gets it while the component runs:
+    // reading the source would pass even if `setAttribute` were never called during a render.
+    const container = document.createElement('div')
 
-    expect(source).toContain("const ROW_ATTR = 'data-iui-rail-row'")
-    expect(source).toContain('el.setAttribute(ROW_ATTR, ')
+    container.innerHTML = '<div class="openui-intelligent-grid"><div>a card</div></div>'
+    document.body.append(container)
+
+    const row = container.querySelector('.openui-intelligent-grid')
+
+    render(createElement(CardRowRails, { containerRef: { current: container } }))
+
+    expect(row?.hasAttribute('data-iui-rail-row')).toBe(true)
   })
 
   it('declares the host attribute exactly on the surfaces that render CardRowRails', () => {

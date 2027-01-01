@@ -10,7 +10,7 @@
  * tab strip uses (`components/ui/pane-tab.tsx`), and only while the row can
  * still move.
  */
-import { Fragment, type RefObject, useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 const ROW = '.openui-intelligent-grid'
 /** Set on every card row this component manages. The CSS that gives a three-card row
@@ -134,14 +134,19 @@ export function CardRowRails({ containerRef }: { containerRef: RefObject<HTMLDiv
     }
   }, [])
 
+  // The first measure runs before the browser paints. It is what puts `data-iui-rail-row` on the rows
+  // and gives a three-card row its floor, so the frame the reader sees is already the settled one:
+  // measured after paint, the row sat at its natural width for one frame and then jumped to 220px.
+  useLayoutEffect(() => {
+    measure()
+  }, [measure])
+
   useEffect(() => {
     const container = containerRef.current
 
     if (!container) {
       return
     }
-
-    measure()
 
     const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null
     resize?.observe(container)
