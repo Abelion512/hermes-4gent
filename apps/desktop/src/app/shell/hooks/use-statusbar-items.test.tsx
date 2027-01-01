@@ -253,10 +253,9 @@ describe('statusbar update channel vocabulary', () => {
         nodeVersion: '22',
         platform: 'linux'
       })
-      $updateStatus.set({
+      // The backend row counts behind from the backend check, not the client one.
+      $backendUpdateStatus.set({
         behind: 3,
-        channel: 'main',
-        latestTag: null,
         supported: true,
         updateAvailable: true
       })
