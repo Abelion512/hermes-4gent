@@ -66,7 +66,8 @@ describe('a row of badges draws as one line of dim text', () => {
     const program = 'root = Col([badges])\nbadges = Row([Badge("a", null, "bot"), Badge("b", null, "sparkles")])'
 
     expect(renderableProgram(program)).not.toContain('Badge(')
-
+  })
+})
 
 /**
  * The five programs below are the shapes Gemini 3.1 Flash Lite answered with on
