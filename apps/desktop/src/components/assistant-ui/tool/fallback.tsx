@@ -674,7 +674,6 @@ type ToolRowHeaderProps = {
   view: ToolView
 }
 
-/** The row's single line: glyph, title, target, outcome, and the settled metadata beside them. */
 function ToolRowHeader({
   copy,
   diffStats,
@@ -690,7 +689,6 @@ function ToolRowHeader({
 }: ToolRowHeaderProps) {
   const showDiffStats = !isPending && Boolean(diffStats && (diffStats.added > 0 || diffStats.removed > 0))
   const memoryMetaClass = legendary ? 'tool-memory-legendary-meta' : undefined
-
   return (
     <span className="flex min-w-0 items-center gap-1.5" title={isFileEdit && view.subtitle ? view.subtitle : undefined}>
       <ToolGlyph
@@ -716,7 +714,6 @@ function ToolRowHeader({
           {view.countLabel}
         </span>
       )}
-      {/* Diff line counts keep the diff palette; they are not success / danger statuses. */}
       {showDiffStats && diffStats && (
         <span className="flex shrink-0 items-center gap-1 font-mono text-[length:calc(0.625rem*var(--conversation-meta-scale,1))] tabular-nums">
           {diffStats.added > 0 && (
