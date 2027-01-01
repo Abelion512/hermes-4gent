@@ -20,7 +20,13 @@ import type { InstallStamp } from '../install-stamp'
 import type { ChannelRetirementStatus } from './channel-strategy'
 
 export type UpdaterMechanism =
-  'app-installer' | 'electron-updater' | 'external' | 'microsoft-store' | 'windows-handoff' | 'posix-handoff' | 'manual'
+  | 'app-installer'
+  | 'electron-updater'
+  | 'external'
+  | 'microsoft-store'
+  | 'windows-handoff'
+  | 'posix-handoff'
+  | 'manual'
 
 /** The facts the mechanism dispatch keys on. Pure data — injectable for tests. */
 export interface MechanismFacts {
@@ -74,6 +80,8 @@ export interface UpdaterStatusWire {
   latestTag?: string | null
   /** GitHub release tag for patch-notes lookup when distinct from native latestTag (e.g. MSIX quad or vX.Y.Z+canary.*). */
   releaseTag?: string | null
+  /** The checkout's GitHub origin (`owner/repo`) when this install is a fork; absent on packaged installs. */
+  repository?: string
   targetSha?: string
   commits?: { sha: string; summary: string; author: string; at: number }[]
   dirty?: boolean

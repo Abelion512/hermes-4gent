@@ -6,7 +6,8 @@ import {
   latestMergedPrTitles,
   updateNotesSource,
   updateNotesUrl,
-  updateReleaseTag
+  updateReleaseTag,
+  updateRepository
 } from './update-notes'
 
 const jsonResponse = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status })
@@ -486,5 +487,63 @@ describe('update notes', () => {
     expect(extractReleaseHighlights('**Release Date**: December 18, 2026\n\nActual release summary.\n')).toEqual([
       'Actual release summary'
     ])
+  })
+})
+
+describe('the notes follow the repository the running install updates from', () => {
+  const fork = 'Abelion512/hermes-4gent'
+  const forkSite = `https://github.com/${fork}`
+  const forkApi = `https://api.github.com/repos/${fork}`
+  const upstreamSite = 'https://github.com/NousResearch/hermes-agent'
+
+  it('links a fork install to the fork for releases, compares, and commit lists', () => {
+    const stable = { channel: 'stable', releaseTag: 'v1.0.7', repository: fork }
+    expect(updateNotesUrl(updateNotesSource(stable)!, stable)).toBe(`${forkSite}/releases/tag/v1.0.7`)
+
+    const latest = { channel: 'stable', repository: fork }
+    expect(updateNotesUrl(updateNotesSource(latest)!, latest)).toBe(`${forkSite}/releases/latest`)
+
+    const compare = { branch: 'main', currentSha: 'aaaaaaa1', repository: fork, targetSha: 'bbbbbbb2' }
+    expect(updateNotesUrl(updateNotesSource(compare)!, compare)).toBe(`${forkSite}/compare/aaaaaaa1...bbbbbbb2`)
+
+    const merges = { channel: 'canary', latestTag: 'v1.0.6', repository: fork }
+    expect(updateNotesUrl(updateNotesSource(merges)!, merges)).toBe(`${forkSite}/commits/main`)
+  })
+
+  it('keeps a packaged install — no repository on the status — on upstream', () => {
+    const stable = { channel: 'stable', releaseTag: 'v1.0.7' }
+    expect(updateNotesUrl(updateNotesSource(stable)!, stable)).toBe(`${upstreamSite}/releases/tag/v1.0.7`)
+    expect(updateRepository(undefined)).toBe('NousResearch/hermes-agent')
+    expect(updateRepository('')).toBe('NousResearch/hermes-agent')
+    expect(updateRepository('Abelion512')).toBe('NousResearch/hermes-agent')
+    expect(updateRepository('https://github.com/Abelion512/hermes-4gent')).toBe('NousResearch/hermes-agent')
+    expect(updateRepository(' Abelion512/hermes-4gent ')).toBe(fork)
+  })
+
+  it("reads a fork install's merged PRs from the fork, never from upstream", async () => {
+    const fetchMock = vi.fn(async (_url: string) =>
+      jsonResponse([{ merged_at: '2026-12-18T02:00:00Z', merge_commit_sha: 'aaaaaaa1', title: 'fix: fork change' }])
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(fetchItems({ kind: 'prs' }, { branch: 'main', repository: fork })).resolves.toEqual([
+      'fix: fork change'
+    ])
+
+    const urls = fetchMock.mock.calls.map(call => String(call[0]))
+    expect(urls).toEqual([`${forkApi}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100`])
+    expect(urls.some(url => url.includes('NousResearch'))).toBe(false)
+  })
+
+  it("reads a fork install's release notes from the fork", async () => {
+    const fetchMock = vi.fn(async (_url: string) =>
+      jsonResponse({ body: '## Highlights\n- **Fork release notes** — Only in the fork.' })
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(
+      fetchItems({ kind: 'release', tag: 'v1.0.7' }, { channel: 'stable', repository: fork })
+    ).resolves.toEqual(['Fork release notes'])
+    expect(String(fetchMock.mock.calls[0][0])).toBe(`${forkApi}/releases/tags/v1.0.7`)
   })
 })

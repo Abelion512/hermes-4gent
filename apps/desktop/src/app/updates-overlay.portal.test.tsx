@@ -173,7 +173,7 @@ it('renders parsed release notes, version, and release notes link for an App Ins
   expect(rows[0].textContent).toContain('Desktop: Hermes tells you when a restart is needed')
   expect(rows[1].textContent).toContain('02')
   expect(rows[1].textContent).toContain('Faster startup on Windows')
-  expect(dialog.textContent).not.toContain(en.updates.changeLogFallbackItem)
+  expect(dialog.textContent).not.toContain('Improvements and fixes')
   expect(within(dialog).getByText(en.updates.availableBodyRelease('v9.9.1'))).toBeTruthy()
   const link = within(dialog).getByRole('link', { name: en.updates.releaseNotes })
   expect(link.getAttribute('href')).toBe('https://github.com/NousResearch/hermes-agent/releases/tag/v9.9.1')
@@ -184,7 +184,7 @@ it('renders parsed release notes, version, and release notes link for an App Ins
   )
 })
 
-it('falls back to the generic update item when fetching App Installer release notes fails', async () => {
+it('shows no change rows, and says why, when fetching App Installer release notes fails', async () => {
   const fetchMock = vi.fn(async () => new Response(JSON.stringify({ message: 'error' }), { status: 500 }))
   vi.stubGlobal('fetch', fetchMock)
 
@@ -208,10 +208,11 @@ it('falls back to the generic update item when fetching App Installer release no
   })
 
   const dialog = screen.getByRole('dialog')
-  const rows = await within(dialog).findAllByRole('listitem')
-  expect(rows).toHaveLength(1)
-  expect(rows[0].textContent).toContain('01')
-  expect(rows[0].textContent).toContain(en.updates.changeLogFallbackItem)
+  // No commits and no notes means no rows: the dialog explains the absence
+  // instead of manufacturing an "Improvements and fixes" row to fill the card.
+  expect(within(dialog).queryAllByRole('listitem')).toHaveLength(0)
+  expect(dialog.textContent).not.toContain('Improvements and fixes')
+  expect(within(dialog).getByText(en.updates.availableBodyRelease('v9.9.2'))).toBeTruthy()
   expect(fetchMock).toHaveBeenCalledTimes(1)
 })
 
@@ -250,7 +251,7 @@ it('fetches latest release notes for an untagged Microsoft Store update and fail
   const rows = await within(dialog).findAllByRole('listitem')
   expect(rows).toHaveLength(1)
   expect(rows[0].textContent).toContain('Store-safe release notes')
-  expect(dialog.textContent).not.toContain(en.updates.changeLogFallbackItem)
+  expect(dialog.textContent).not.toContain('Improvements and fixes')
   expect(within(dialog).getByText(en.updates.availableBodyAppInstaller)).toBeTruthy()
   const link = within(dialog).getByRole('link', { name: en.updates.releaseNotes })
   expect(link.getAttribute('href')).toBe('https://github.com/NousResearch/hermes-agent/releases/latest')
@@ -267,10 +268,8 @@ it('fetches latest release notes for an untagged Microsoft Store update and fail
 
   await openStore()
   const retryDialog = screen.getByRole('dialog')
-  const retryRows = await within(retryDialog).findAllByRole('listitem')
-  expect(retryRows).toHaveLength(1)
-  expect(retryRows[0].textContent).toContain('01')
-  expect(retryRows[0].textContent).toContain(en.updates.changeLogFallbackItem)
+  expect(within(retryDialog).queryAllByRole('listitem')).toHaveLength(0)
+  expect(retryDialog.textContent).not.toContain('Improvements and fixes')
   expect(within(retryDialog).getByText(en.updates.availableBodyAppInstaller)).toBeTruthy()
   expect(fetchMock).toHaveBeenCalledTimes(2)
 })
@@ -326,13 +325,14 @@ describe('canary update notes', () => {
 
   async function read(): Promise<{ link: null | string; rows: (null | string)[] }> {
     const dialog = screen.getByRole('dialog')
-    const rows = await within(dialog).findAllByRole('listitem')
+    const rows = within(dialog).queryAllByRole('listitem')
     const link = within(dialog).queryByRole('link', { name: en.updates.releaseNotes })
 
     return { link: link?.getAttribute('href') ?? null, rows: rows.map(row => row.textContent) }
   }
 
-  const generic = [`${en.updates.changeLogFallbackItem}01`]
+  // No notes and no commits is an empty card, not a placeholder row.
+  const generic: string[] = []
   const tag = 'canary.20261218T030303Z-v1.0.0'
 
   it.each([

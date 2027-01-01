@@ -789,13 +789,14 @@ export const UserMessage: FC<{
       startReplyToMessage({
         author: 'user',
         messageId,
+        programLabel: copy.programExcerpt,
         readOnly,
         rowId: rootRowId,
         scopeKey: scope.sessionKey,
         target: scope.target,
         text: messageText
       }),
-    [messageId, messageText, readOnly, rootRowId, scope.sessionKey, scope.target]
+    [copy.programExcerpt, messageId, messageText, readOnly, rootRowId, scope.sessionKey, scope.target]
   )
   const { canReply, contentAttrs, onReply } = replyGate(readOnly, scope.sessionKey, messageText, startReply)
 
