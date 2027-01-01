@@ -14,15 +14,15 @@ import {
   DEFAULT_HEIGHT,
   fitView,
   FRAME_PADDING,
+  mapHeight,
+  type MapPlace,
   MAX_HEIGHT,
   MIN_HEIGHT,
-  mapHeight,
   pinName,
   pinNumber,
   pinText,
   placesOf,
-  selectedLabel,
-  type MapPlace
+  selectedLabel
 } from './intelligent-ui-map-helpers'
 
 // Resolved from this file, not from the working directory: vitest runs from apps/desktop.
