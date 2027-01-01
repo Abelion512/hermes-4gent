@@ -22,7 +22,7 @@
  * go above its number, and removing offenders is always allowed. Lower these when the
  * port lands; never raise one to make a red run green.
  */
-import { readFileSync, readdirSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 import { describe, expect, it } from 'vitest'
