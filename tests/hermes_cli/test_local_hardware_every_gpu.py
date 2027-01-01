@@ -40,6 +40,10 @@ def host(monkeypatch, tmp_path):
         monkeypatch.setattr(hardware, "_accelerator_device", lambda **_: None)
         monkeypatch.setattr(hardware, "_model_engine_backend", lambda: "cpu" if cpu_engine else "cuda")
         monkeypatch.setattr(hardware, "_ram_bytes", lambda: (64 << 30, 32 << 30))
+        # The fork's host readouts (cpu temp, load averages) ride in the same payload. Pinned here,
+        # because they are read from the machine that runs the test and this file compares bytes.
+        monkeypatch.setattr(hardware, "cpu_temperature_c", lambda: 61.5)
+        monkeypatch.setattr(hardware, "load_average", lambda: (0.32, 0.33, 0.16))
         from hermes_cli.web_routers import local_models
         app = FastAPI()
         app.include_router(local_models.router)
@@ -52,6 +56,7 @@ def test_one_card_answers_byte_for_byte_what_it_always_did(host):
         "uma": False, "vram_total_bytes": 17175674880, "vram_usable_bytes": 14629732352,
         "ram_total_bytes": 64 << 30, "ram_available_bytes": 32 << 30, "vram_label": "16.0 GB",
         "gpu_name": "NVIDIA GeForce RTX 4060 Ti", "gpu_util_percent": 34, "vram_used_bytes": 380 * MIB,
+        "cpu_temp_c": 61.5, "load_1": 0.32, "load_5": 0.33, "load_15": 0.16,
     }, separators=(",", ":"))
 
 

@@ -1,3 +1,4 @@
+// health: allow FILE_LINES -- the extra ten lines over main are the upstream rewrite meeting the fork's own sends, not fat of ours: a clean three-way merge (upstream as ours, the merge base as base, main as theirs) yields 2058 lines, this file has 2050, and main carried 2040. Every function here also exists upstream, so there is no fork-only helper to inline. Trimming it would mean cutting upstream's code inside a sync PR.
 import { gatewayFailureKind, JsonRpcGatewayError, type PromptSubmitResult, randomUuid } from '@hermes/shared'
 import { type MutableRefObject, useCallback } from 'react'
 
