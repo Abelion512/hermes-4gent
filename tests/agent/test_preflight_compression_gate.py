@@ -65,3 +65,48 @@ def test_a_measured_request_below_the_threshold_does_not_trigger():
     assert _should_run_preflight_estimate(
         messages, PROTECT_FIRST_N, PROTECT_LAST_N, THRESHOLD_TOKENS, THRESHOLD_TOKENS - 1
     ) is False
+
+
+def test_the_preflight_gate_is_handed_the_compressors_measured_prompt(monkeypatch):
+    """The gate's own tests above prove the signal; this proves the caller wires it.
+
+    `_preflight_compression` is where a turn decides to pay for the estimate, and the value it passes
+    comes from the compressor. Renaming that field, or reading it from somewhere else, would leave the
+    gate above green and the turn uncompacted again — the shape this fix exists for.
+    """
+    from types import SimpleNamespace
+
+    from agent.compaction.route_plan import route_plan_for_agent
+    from agent.compaction.turn import preflight_flow as flow
+    from agent import turn_context as _tc
+
+    class Compressor:
+        last_real_prompt_tokens = 37_985
+
+    agent = SimpleNamespace(
+        compression_enabled=True,
+        context_compressor=Compressor(),
+        _turn_received_provider_response=True,
+        _turn_preflight_display_snapshot=None,
+    )
+    out = SimpleNamespace(messages=[{"role": "user", "content": "hi"}], active_system_prompt="")
+    handed: list[int] = []
+
+    monkeypatch.setattr(
+        "agent.compaction.route_plan.route_plan_for_agent",
+        lambda agent, compressor=None: SimpleNamespace(
+            protect_first_n=3, protect_last_n=20, threshold_tokens=12_000, strategy="sync"
+        ),
+    )
+    monkeypatch.setattr(_tc, "_review_fork_first_request_pending", lambda agent: False)
+
+    def gate(messages, protect_first_n, protect_last_n, threshold_tokens, measured=0):
+        handed.append(measured)
+        return False  # stop before the estimate: this test is about the wiring, not the pass
+
+    monkeypatch.setattr(_tc, "_should_run_preflight_estimate", gate)
+
+    flow._preflight_compression(agent, out, None, "hi", "task-1")
+
+    assert handed == [37_985]
+    assert route_plan_for_agent  # imported above so a rename of the module path fails here, not silently
