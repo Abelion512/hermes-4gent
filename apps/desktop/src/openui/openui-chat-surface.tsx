@@ -223,9 +223,20 @@ export function OpenUiChatSurface({
           }
 
           setErrors(messages)
-          // One statement per round, from the end: a component the library refuses
-          // costs its own line and the rest of the card still draws.
-          setDropped(current => (current.length + 1 < kept.length ? [...current, kept[kept.length - 1 - current.length]] : current))
+
+          // One statement per round: a component the library refuses costs its own
+          // line and the rest of the card still draws. The line to drop is the one
+          // that names the refused component; a report that names nothing in this
+          // program is not one of its statements, so every line stays and the card
+          // is not traded for prose over a refusal that belongs elsewhere.
+          const named = messages.map(message => /component "([^"]+)"/.exec(message)?.[1]).find(Boolean)
+          const index = named ? kept.findIndex(line => line.includes(named)) : -1
+
+          if (index < 0) {
+            return
+          }
+
+          setDropped(current => (current.includes(kept[index]) ? current : [...current, kept[index]]))
 
           if (kept.length <= 1) {
             setRejected(true)
