@@ -1,74 +1,46 @@
-# Body PR
+# Pull request body
 
-Body PR di repo ini mengikuti bentuk body PR teknium1 di `NousResearch/hermes-agent`. Urutannya
-tetap; bagian yang dipakai menyesuaikan besar perubahan.
+Use `.github/PULL_REQUEST_TEMPLATE.md` as the current body structure. The checker is
+`scripts/ci/check_pr_body.py`. Use `docs/skills/pr-poster/SKILL.md` as the sole current infographic
+specification and visual reference.
 
-Template: `.github/PULL_REQUEST_TEMPLATE.md`. Gate: `scripts/ci/check_pr_body.py`. Poster:
-`docs/skills/pr-poster/SKILL.md` (masuk lewat PR #100).
+## Section order
 
-## Urutan bagian
+`In plain words` must be first and `Infographic` must be last. The other sections are optional;
+include only those that add useful context and preserve this order.
 
-Dua bagian wajib: `In plain words` di awal dan `Infographic` di akhir. Sisanya katalog: pakai yang
-perlu, hapus yang tidak, dan yang dipakai harus muncul dalam urutan ini.
+| # | Section | Required | What belongs here |
+|---|---|---|---|
+| 1 | `**In plain words:**` | Yes | What changed for readers, who is affected, and what stays the same |
+| 2 | `## Fixes #N / Part of #N` | No | The issue closed or related to this PR |
+| 3 | `## Cause` | No | Root cause not apparent from the diff and why this fix was chosen |
+| 4 | `## What changed` | No | One plain-language line per change, with paths only as references |
+| 5 | `## Before and after` | No | A comparison table; include it for visible changes |
+| 6 | `## Evidence / live repro` | No | Reproducible steps, command output, or logs from a system actually run |
+| 7 | `## Screenshots` | No | Screenshots for visible changes |
+| 8 | `## Tests` | No | What the tests prove, with a test file named once if useful |
+| 9 | `## Decision` | No | Design choices and reasons |
+| 10 | `## Review` | No | Relevant reviewers and findings addressed |
+| 11 | `## Credit` | No | Work from others used or dependencies on another PR |
+| 12 | `## Not covered` | No | Honest limits and what remains untested or unchanged |
+| 13 | `## How it works` | No | A short flow explanation not apparent from the diff |
+| 14 | `## Related` | No | Related PRs, issues, or documents |
+| 15 | `## Infographic` | Yes | One body-attached image that follows the poster skill and its required head line |
 
-Angka frekuensi diambil dari 1.600 body PR teknium1.
+A short PR may contain only `In plain words` and `Infographic`. Remove unused sections instead of
+leaving empty headings or placeholders. Write all new body prose, tables, and captions in English;
+retain the exact required `digambar untuk head <short-sha>` line under the body-attached image. Upload
+one poster directly in the GitHub PR body and use its returned attachment URL; never commit the poster
+binary.
 
-| # | Bagian | Wajib | Frekuensi | Isi |
-|---|---|---|---|---|
-| 1 | `**In plain words:**` | ya | 97% | keadaan sebelum dan sesudah, untuk siapa, apa yang sengaja tidak berubah |
-| 2 | `## Fixes #N / Part of #N` | tidak | kecil | nomor issue yang ditutup atau disinggung |
-| 3 | `## Cause` | tidak | 49% | akar masalah yang tidak kelihatan dari diff, dan kenapa perbaikan ini |
-| 4 | `## What changed` | tidak | 50% | satu baris per perubahan, path disebut di ujung barisnya |
-| 5 | `## Before and after` | tidak | 21% | tabel keadaan sebelum vs sesudah; potret dua kolom `base` dan `this PR`, opsional, wajib kalau ada yang kelihatan berubah |
-| 6 | `## Evidence / live repro` | tidak | 39% | keluaran perintah, potongan log, langkah reproduksi |
-| 7 | `## Screenshots` | tidak | 8,8% | potret layar untuk perubahan yang terlihat |
-| 8 | `## Tests` | tidak | 39% | apa yang dibuktikan tes, nama berkas tes sekali di kurung |
-| 9 | `## Decision` | tidak | 34% | pilihan desain yang diambil dan alasannya |
-| 10 | `## Review` | tidak | 21% | siapa yang perlu melihat, temuan yang sudah ditutup |
-| 11 | `## Credit` | tidak | 16% | kerja orang lain yang dipakai, atau PR yang harus mendarat dulu |
-| 12 | `## Not covered` | tidak | 73% | batas jujur: yang belum diuji, yang sengaja ditinggal |
-| 13 | `## How it works` | tidak | 3,4% | alur perubahan kalau tidak kelihatan dari diff |
-| 14 | `## Related` | tidak | 2,3% | PR, issue, atau dokumen lain yang berhubungan |
-| 15 | `## Infographic` | ya | 97% | gambar poster sebagai lampiran, plus baris `digambar untuk head <sha-pendek>` |
+## Style
 
-Body yang cuma berisi `In plain words` dan `Infographic` sah: perubahan tiga baris tidak perlu
-mengisi katalog.
+Keep each section concise, with one idea per sentence. Replace long prose with short bullets. Use
+plain language; paths, commands, SHAs, and check names may retain their literal form. The template
+is authoritative for the current section order and fill-in prompts.
 
-## Bagian legacy
+## Historical notes
 
-Blok `Legacy sections` di template menyebut bagian yang pernah ada dan tidak dipakai lagi, supaya
-agent mengenalinya di PR lama. Gate tidak memeriksa blok itu, dan PR baru tidak memakainya.
-
-- **Summary** — dipakai sampai Oktober 2026, 0 sejak itu.
-- **Checklist** — 8 dari 1.600 body (0,5%), era template lama.
-
-## Referensi bentuk
-
-| PR | Yang diambil |
-|---|---|
-| https://github.com/NousResearch/hermes-agent/pull/181339 | urutan penuh dengan tabel nilai nyata di Before and after |
-| https://github.com/NousResearch/hermes-agent/pull/181471 | Decision sebagai bagian sendiri sebelum Infographic |
-| https://github.com/NousResearch/hermes-agent/pull/181460 | Screenshots sebagai bagian sendiri, potret keadaan sebelum dan sesudah |
-| https://github.com/NousResearch/hermes-agent/pull/181438 | batas jujur di bagian Not covered |
-| https://github.com/NousResearch/hermes-agent/pull/181436 | Cause yang menjelaskan akar masalah, bukan mengulang diff |
-| https://github.com/NousResearch/hermes-agent/pull/181354 | satu paragraf siapa yang kena di dalam In plain words |
-| https://github.com/NousResearch/hermes-agent/pull/181353 | potret keadaan `main` dan keadaan head |
-
-## Bahasa dan panjang
-
-- Judul bagian tetap Inggris seperti rujukannya. Isi tiap bagian Bahasa Indonesia penuh; yang tetap
-  Inggris hanya path, perintah, SHA, dan nama check.
-- Tiap bagian maksimal 2 baris prosa, satu kalimat satu ide. Lebih dari itu, ubah jadi daftar satu
-  baris per poin.
-- Total body di bawah 40 baris.
-
-## Larangan
-
-- `In plain words` atau `Infographic` hilang dari body.
-- Bagian yang dipakai tapi hanya berisi "tidak dibuat", "TBD", atau "n/a".
-- Tabel tanpa baris data, tabel berisi placeholder saja, atau tabel yang masih memakai baris contoh
-  dari template. Tabel potret `base` / `this PR` dikecualikan: boleh kosong.
-- Bagian yang urutannya tidak sesuai katalog.
-- `Fixes #` tanpa nomor issue.
-- Gambar tanpa baris `digambar untuk head <sha-pendek>`, atau baris itu menunjuk commit selain head
-  PR-nya.
+The statistics and upstream examples in the former body guide were observations about a sample, not
+requirements for a PR body. The obsolete infographic rules live in historical documents under
+`docs/engineering/`; they do not override `docs/skills/pr-poster/SKILL.md`.

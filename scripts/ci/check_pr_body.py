@@ -303,9 +303,9 @@ def check(body: str, template: str, head: str = "", changed: list[str] | None = 
         if name == INFOGRAPHIC:
             if not has_picture(found[name]):
                 problems.append(
-                    "section Infographic carries no picture: render one with "
-                    "`python scripts/ci/pr_infographic.py --facts <facts>.json --out pr-<n>.png` "
-                    "and paste the attachment URL into the body"
+                    "section Infographic carries no picture: make a poster following "
+                    "`docs/skills/pr-poster/SKILL.md`, upload it as an attachment in this body, "
+                    "and put its image link in this section"
                 )
             continue
         if is_empty(found[name]):
@@ -371,7 +371,7 @@ def main(argv: list[str]) -> int:
 
     body = Path(args.body_file).read_text(encoding="utf-8-sig")
     template = Path(args.template).read_text(encoding="utf-8-sig")
-    changed = (args.changed_files.read_text(encoding="utf-8").splitlines()
+    changed = (args.changed_files.read_text(encoding="utf-8-sig").splitlines()
                if args.changed_files else None)
     problems = check(body, template, args.head_sha, changed)
 
