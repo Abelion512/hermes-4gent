@@ -151,8 +151,9 @@ describe('the boundary guard itself', () => {
 
   it('reports CSS that styles a library element', () => {
     expect(cssOffenders('.openui-intelligent-card {\n  color: red;\n}')).toHaveLength(1)
-    // The named exception is the card's own rule under the theme wrapper, and only that rule.
-    expect(cssOffenders("[class*='openui-intelligent-theme'] .openui-intelligent-card {")).toHaveLength(0)
+    // No exceptions today: the card's fill rule left with #56, so the guard reports that
+    // rule wherever it is written, theme wrapper or not.
+    expect(cssOffenders("[class*='openui-intelligent-theme'] .openui-intelligent-card {")).toHaveLength(1)
     // Our own namespace is not the library's: styling it is not reaching past the theme.
     expect(cssOffenders('.iui-map-pin {\n  color: red;\n}')).toHaveLength(0)
     expect(cssOffenders('.iui-product-title {')).toHaveLength(0)

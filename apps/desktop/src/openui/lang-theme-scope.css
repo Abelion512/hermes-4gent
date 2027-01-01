@@ -27,8 +27,9 @@
 
 /* The floor applies at every width, phones included: without it the library's inline
    three-column template squeezes each card to a third of the transcript column, which is
-   the bug this rule exists for. #56 carries the phone one-column rule; when it lands, that
-   rule has to win here rather than the floor disappearing first. */
+   the bug this rule exists for. A phone gets its single column back from the media query
+   at the bottom of this file, which overrides the floor there rather than the floor
+   disappearing first. */
 [data-openui-rail-host] [class*='openui-intelligent-theme'] [data-iui-rail-row]:has(> :nth-child(3):last-child) {
   /* A floor, not a squeeze: three cards keep a readable width and the row
        scrolls instead, with the chevrons `openui-card-rail.tsx` draws over it.
