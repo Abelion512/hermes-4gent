@@ -86,6 +86,21 @@ describe('rail host scope', () => {
     }
   })
 
+  it('gives a phone one column, written after the floor that would otherwise win', () => {
+    // jsdom has no layout and does not evaluate media queries, so this pins the two things the
+    // cascade needs instead of a computed column count: the phone rule exists, it uses the same
+    // selector as the floor, and it comes later in the file. Equal specificity and `!important`
+    // on both sides mean order is the only thing that decides, and #56's (0,3,0) phone rule
+    // loses to the (0,4,0) floor no matter what its own media query says.
+    const css = read('lang-theme-scope.css')
+    const phone = css.slice(css.indexOf('@media (max-width: 640px)'))
+
+    expect(css.indexOf('minmax(220px, 1fr)')).toBeGreaterThan(-1)
+    expect(phone).toContain('[data-iui-rail-row]')
+    expect(phone).toContain('minmax(0, 1fr) !important')
+    expect(css.indexOf('minmax(220px, 1fr)')).toBeLessThan(css.indexOf('minmax(0, 1fr)'))
+  })
+
   it('marks every row it manages, so the rules have something to match', () => {
     // The attribute is what the CSS keys on, and the row only gets it while the component runs:
     // reading the source would pass even if `setAttribute` were never called during a render.

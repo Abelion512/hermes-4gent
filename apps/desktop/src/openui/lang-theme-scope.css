@@ -53,3 +53,21 @@
 
 /* The card's own fill belongs to #56 (`lang-theme-scope.css` there); this PR draws the
    row's rails and does not touch the card surface. */
+
+/*
+ * A phone keeps one column per card set.
+ *
+ * The floor above is (0,4,0) and carries `!important`, and #56's phone rule is (0,3,0)
+ * in its own `@media (max-width: 640px)`. A media query adds no specificity, so once
+ * both land the floor would win on a phone and hold three cards at 220px each: 660px
+ * minimum in a 360px column. The same selector, at the same specificity, written later
+ * and inside the same query, is what hands the phone its single column back. The
+ * `!important` stays because it is fighting the library's inline grid template.
+ */
+@media (max-width: 640px) {
+  [data-openui-rail-host]
+    [class*='openui-intelligent-theme']
+    [data-iui-rail-row]:has(> :nth-child(3):last-child) {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+}
