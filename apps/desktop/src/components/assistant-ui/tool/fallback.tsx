@@ -990,7 +990,7 @@ function ToolEntry({ part }: ToolEntryProps) {
   // and Badge every answer is written in). A row with something to open — a diff,
   // terminal output, search hits, a payload — keeps the native disclosure: its body
   // is native content and the card has nowhere to put it yet.
-  if (visualToolRow && !hasExpandableContent) {
+  if (visualToolRow && !hasExpandableContent && visualToolLang !== null) {
     // The card has nowhere to put the row's dismiss control, so it sits beside it —
     // the native row offers the same action, and a settled row the reader can close
     // in one mode must be closable in the other.
