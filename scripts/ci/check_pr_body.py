@@ -40,8 +40,13 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_TEMPLATE = REPO_ROOT / ".github" / "PULL_REQUEST_TEMPLATE.md"
 
-# The one section that is checked for a picture rather than for prose.
+# The two sections every body carries: the plain-words lead first, the picture last. Everything else
+# in the template is a catalogue the body picks from, so the order below is fixed but the presence of
+# a section is not.
+LEAD = "In plain words"
 INFOGRAPHIC = "Infographic"
+# The block of sections the template keeps only so an agent recognises them in an old pull request.
+LEGACY_PREFIX = "Legacy sections"
 
 COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 HEADING = re.compile(r"^##\s+(.+?)\s*$", re.MULTILINE)
@@ -76,11 +81,10 @@ URL = re.compile(r"https?://\S+")
 ATTACHMENT_HOSTS = ("github.com/user-attachments/", "private-user-images.githubusercontent.com/",
                     "objects.githubusercontent.com/")
 
-# The two sections every reference pull request carries: the plain-words lead, and the picture. The
-# rest of the template is offered, not demanded — a body scales its detail to the change, and a
-# section that must always be there ends up filled with "tidak ada" on every pull request. A section
-# that IS there is still checked for text, and a table for data.
-REQUIRED_SECTIONS = frozenset({"In plain words", "Infographic"})
+# A body scales its detail to the change, so only the lead and the picture are demanded: a section
+# that must always be there ends up filled with "tidak ada" on every pull request. A section that IS
+# there is still checked for text, a table for data, and every section for its place in the order.
+REQUIRED_SECTIONS = frozenset({LEAD, INFOGRAPHIC})
 
 # The portraits of "Before and after": two columns, base and PR ini. They are optional — a change
 # with no surface to show says so in one line — so a body that leaves them empty is not refused, and
@@ -132,12 +136,21 @@ def template_example_rows(template: str) -> set[tuple[str, ...]]:
 
 
 def template_sections(template: str) -> list[str]:
-    """The sections the template asks for, in the order it asks for them."""
+    """The sections the template offers, in the order it offers them.
+
+    The catalogue stops at the legacy block: those sections are named so an old pull request is
+    recognised, not so a new body can use them.
+    """
+    text = COMMENT.sub("", template)
     sections: list[str] = []
-    lead = BOLD_LEAD.search(COMMENT.sub("", template))
+    lead = BOLD_LEAD.search(text)
     if lead:
         sections.append(lead.group(1).strip())
-    sections.extend(match.group(1).strip() for match in HEADING.finditer(COMMENT.sub("", template)))
+    for match in HEADING.finditer(text):
+        name = match.group(1).strip()
+        if name.startswith(LEGACY_PREFIX):
+            break
+        sections.append(name)
     return sections
 
 
@@ -157,8 +170,11 @@ def body_sections(body: str) -> dict[str, str]:
                        (after[: stop.start()] if stop else after).strip()))
     marks = list(HEADING.finditer(text))
     for index, match in enumerate(marks):
+        name = match.group(1).strip()
+        if name.startswith(LEGACY_PREFIX):
+            continue  # the legacy block is a note to the author, not a section of this body
         end = marks[index + 1].start() if index + 1 < len(marks) else len(text)
-        blocks.append((match.start(), match.group(1).strip(), text[match.end():end].strip()))
+        blocks.append((match.start(), name, text[match.end():end].strip()))
     return {name: written for _, name, written in sorted(blocks)}
 
 
