@@ -108,21 +108,28 @@ def test_a_table_that_keeps_the_template_example_row_is_refused() -> None:
 HEAD = "9d37d005d3d088c5e9051b34486332b332c08f1a"
 
 
-def test_a_body_that_names_the_head_passes() -> None:
-    body = BODY.replace("- Stop tetap di strip composer.", "- Stop tetap di strip composer, head `9d37d005`.")
-    assert cpb.check(body, TEMPLATE, HEAD) == []
+HEAD = "9d37d005d3d088c5e9051b34486332b332c08f1a"
+HEAD_LINE = "digambar untuk head `9d37d005`"
 
 
-def test_a_body_that_names_another_commit_is_refused() -> None:
+def _with_head_line(body: str, line: str = HEAD_LINE) -> str:
+    return body.replace("## Infografis\n", f"## Infografis\n\n{line}\n", 1)
+
+
+def test_a_body_that_says_which_head_the_picture_is_for_passes() -> None:
+    assert cpb.check(_with_head_line(BODY), TEMPLATE, HEAD) == []
+
+
+def test_a_body_that_says_another_commit_is_refused() -> None:
     """The picture is evidence for one commit: a body that names another one shows the wrong image."""
-    body = BODY.replace("- Stop tetap di strip composer.", "- Stop tetap di strip composer, head `98fa5f3c`.")
+    body = _with_head_line(BODY, "digambar untuk head `98fa5f3c`")
     problems = cpb.check(body, TEMPLATE, HEAD)
-    assert any("names 98fa5f3c, not this head (9d37d005)" in p for p in problems), problems
+    assert any("drawn for 98fa5f3c, not this head (9d37d005)" in p for p in problems), problems
 
 
-def test_a_body_that_names_no_commit_is_refused() -> None:
+def test_a_body_that_does_not_say_which_head_is_refused() -> None:
     problems = cpb.check(BODY, TEMPLATE, HEAD)
-    assert any("does not name this head (9d37d005)" in p for p in problems), problems
+    assert any("does not say which commit the picture was drawn for" in p for p in problems), problems
 
 
 def test_the_head_check_is_off_when_no_head_is_given() -> None:
@@ -131,8 +138,6 @@ def test_the_head_check_is_off_when_no_head_is_given() -> None:
 
 
 def test_an_attachment_url_is_not_read_as_a_commit_id() -> None:
-    """The attachment UUID reads as hex; it is a URL, not the commit the picture was rendered for."""
-    body = BODY.replace("- Stop tetap di strip composer.", "- Stop tetap di strip composer, head `9d37d005`.")
+    body = _with_head_line(BODY)
     assert cpb.dead_image_problems(body) == []
     assert cpb.check(body, TEMPLATE, HEAD) == []
-

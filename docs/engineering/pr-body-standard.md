@@ -67,10 +67,13 @@ Isinya bukti nyata, bukan ringkasan:
 - PR tes, CI, dokumen, atau backend: potret bukti jalannya tes — terminal yang menunjukkan tes lulus,
   atau aplikasi yang menjalankan perilaku yang diuji. Bukan tabel nilai, bukan tulisan.
 
+Di bawah gambar ada satu baris: `digambar untuk head <sha-pendek>`. SHA tidak dicetak di dalam gambar
+(PR rujukan tidak satu pun mencetaknya); yang menyebut commit adalah body, dan gate yang membacanya.
+
 Gate menolak tiga hal: bagian gambar yang kosong atau hanya tulisan, URL gambar yang mati (404/410),
-dan body yang menyebut SHA selain head saat itu. Yang terakhir itu yang menahan merge: gambar adalah
-bukti untuk satu commit, jadi begitu ada push baru, gambarnya harus dibuat ulang untuk head baru
-sebelum PR-nya bisa masuk.
+dan baris `digambar untuk head` yang menunjuk commit selain head saat itu. Yang terakhir itu yang
+menahan merge: gambar adalah bukti untuk satu commit, jadi begitu ada push baru, gambarnya dibuat ulang
+untuk head baru dan barisnya ikut diperbarui sebelum PR-nya bisa masuk.
 
 ## Aturan gambar
 

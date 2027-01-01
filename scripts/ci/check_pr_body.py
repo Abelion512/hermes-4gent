@@ -12,7 +12,8 @@ whoever reads the pull request next. This check makes the template load-bearing:
     optional section is fine, an empty one is not;
   * a table carries at least one row of real values: a header alone, rows of
     placeholders, and the template's own example row all say nothing;
-  * `## Infografis` carries an image — a GitHub attachment or an image URL —
+  * `## Infografis` is present in every pull request and carries an image — a
+    GitHub attachment or an image URL —
     because the picture is rendered to an attachment and never committed, and
     a URL that answers 404 is not a picture;
   * the body names the commit the picture was rendered for, and that commit is
@@ -48,6 +49,27 @@ BOLD_LEAD = re.compile(r"^\*\*(.+?):\*\*", re.MULTILINE)
 IMAGE = re.compile(r"!\[[^\]]*\]\((https?://[^)\s]+)\)")
 IMAGE_URL = re.compile(r"\.(png|jpe?g|webp|gif)(\?|$)", re.IGNORECASE)
 SHA_TOKEN = re.compile(r"\b[0-9a-f]{7,40}\b", re.IGNORECASE)
+# The one line the picture cannot carry itself: which commit it is evidence for.
+RENDERED_FOR = re.compile(r"digambar untuk head\s+`?([0-9a-f]{7,40})`?", re.IGNORECASE)
+# A path a body names in a table. Only tables are read: prose refers to files it does not change.
+PATH_TOKEN = re.compile(r"[A-Za-z0-9_.@/-]*[A-Za-z0-9_-]\.[A-Za-z0-9]{1,6}\b")
+
+URL = re.compile(r"\.(png|jpe?g|webp|gif)(\?|$)", re.IGNORECASE)
+SHA_TOKEN = re.compile(r"\b[0-9a-f]{7,40}\b", re.IGNORECASE)
+# The one line the picture cannot carry itself: which commit it is evidence for.
+RENDERED_FOR = re.compile(r"digambar untuk head\s+`?([0-9a-f]{7,40})`?", re.IGNORECASE)
+# A path a body names in a table. Only tables are read: prose refers to files it does not change.
+PATH_TOKEN = re.compile(r"[A-Za-z0-9_.@/-]*[A-Za-z0-9_-]\.[A-Za-z0-9]{1,6}\b")
+
+# A change a reader can look at. Only these owe a screenshot inside the infographic; a test, script,
+# doc or backend change still owes the picture, but its content is the change itself.
+VISIBLE_SUFFIXES = (".tsx", ".jsx", ".css", ".scss", ".sass", ".less", ".html",
+                    ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp")
+
+
+def needs_picture(changed: list[str]) -> bool:
+    """Whether this pull request changes something that can be looked at on a screen."""
+    return any(path.strip().lower().endswith(VISIBLE_SUFFIXES) for path in changed if path.strip())
 URL = re.compile(r"https?://\S+")
 # GitHub serves an attachment to the browser that holds the session, so an unauthenticated HEAD
 # answers 404 on a picture that is really there. Those are checked by shape, not by asking.
@@ -155,22 +177,19 @@ def has_picture(text: str) -> bool:
     return False
 
 
-def sha_problems(body: str, head: str) -> list[str]:
-    """The picture is evidence for one commit. A body that names another one shows the wrong image."""
+def render_head_problems(text: str, head: str) -> list[str]:
+    """The picture is evidence for one commit, and the body says which one on the line under it."""
     if not head:
         return []
     head = head.strip().lower()
-    # An attachment URL carries a UUID that reads as a commit id; the words are what name a commit.
-    text = URL.sub(" ", COMMENT.sub("", body))
-    tokens = {match.group(0).lower() for match in SHA_TOKEN.finditer(text)}
-    if any(len(token) >= 7 and head.startswith(token) for token in tokens):
+    named = [match.group(1).lower() for match in RENDERED_FOR.finditer(COMMENT.sub("", text))]
+    if not named:
+        return ["section Infografis does not say which commit the picture was drawn for: add the "
+                f"line `digambar untuk head {head[:8]}` under it"]
+    if any(len(token) >= 7 and head.startswith(token) for token in named):
         return []
-    named = sorted(token for token in tokens if len(token) >= 7)
-    if named:
-        return [f"the body names {named[0]}, not this head ({head[:8]}): the infographic is rendered "
-                f"for one commit, so render it for {head[:8]} and update the body"]
-    return [f"the body does not name this head ({head[:8]}): put the commit the infographic was "
-            "rendered for in the body, next to the picture"]
+    return [f"section Infografis says the picture was drawn for {named[0]}, not this head "
+            f"({head[:8]}): draw it again for {head[:8]} and update that line"]
 
 
 def dead_image_problems(text: str, timeout: int = 8) -> list[str]:
@@ -196,7 +215,30 @@ def dead_image_problems(text: str, timeout: int = 8) -> list[str]:
     return problems
 
 
-def check(body: str, template: str, head: str = "") -> list[str]:
+def table_path_problems(sections: dict[str, str], changed: list[str]) -> list[str]:
+    """A table that names a file this pull request does not change is describing some other change."""
+    if not changed:
+        return []
+    known = [path.strip() for path in changed if path.strip()]
+    problems: list[str] = []
+    for name, text in sections.items():
+        for line in text.splitlines():
+            if not TABLE_ROW.match(line):
+                continue
+            for cell in line.split("|"):
+                for token in PATH_TOKEN.findall(cell):
+                    token = token.strip("`*_ ")
+                    if "/" not in token and not token.startswith(("apps/", "scripts/", "docs/", "tests/")):
+                        if not any(path.endswith("/" + token) or path == token for path in known):
+                            problems.append(f"section {name} names {token}, which this pull request "
+                                            "does not change")
+                    elif not any(path == token or path.endswith("/" + token) for path in known):
+                        problems.append(f"section {name} names {token}, which this pull request "
+                                        "does not change")
+    return sorted(set(problems))
+
+
+def check(body: str, template: str, head: str = "", changed: list[str] | None = None) -> list[str]:
     """Every problem with this body, as sentences a person can act on."""
     wanted = template_sections(template)
     if not wanted:
@@ -234,9 +276,11 @@ def check(body: str, template: str, head: str = "") -> list[str]:
             problems.append(f"the body has to end with {wanted[-1]}, not {present[-1]}")
 
     problems.extend(table_problems(found, template_example_rows(template)))
-    problems.extend(sha_problems(body, head))
     if INFOGRAPHIC in found:
+        problems.extend(render_head_problems(found[INFOGRAPHIC], head))
         problems.extend(dead_image_problems(found[INFOGRAPHIC]))
+    if changed is not None:
+        problems.extend(table_path_problems(found, changed))
     return problems
 
 
@@ -276,13 +320,17 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Check a pull request body against the template.")
     parser.add_argument("--body-file", required=True, help="file holding the pull request body")
     parser.add_argument("--template", default=str(DEFAULT_TEMPLATE), help="the pull request template")
+    parser.add_argument("--changed-files", type=Path,
+                        help="file listing the paths this pull request changes, one per line")
     parser.add_argument("--head-sha", default="",
                         help="the head commit this body is being pushed with; the body has to name it")
     args = parser.parse_args(argv)
 
     body = Path(args.body_file).read_text(encoding="utf-8-sig")
     template = Path(args.template).read_text(encoding="utf-8-sig")
-    problems = check(body, template, args.head_sha)
+    changed = (args.changed_files.read_text(encoding="utf-8").splitlines()
+               if args.changed_files else None)
+    problems = check(body, template, args.head_sha, changed)
 
     if not problems:
         print("pr body: every section of the template is filled.")
