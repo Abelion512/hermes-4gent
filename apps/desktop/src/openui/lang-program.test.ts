@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { looksLikeProgram, programAttempt, programInTranscript } from './lang-program'
+import { looksLikeProgram, programAttempt, programInTranscript, programText } from './lang-program'
 
 /**
  * The five programs below are the shapes Gemini 3.1 Flash Lite answered with on
@@ -134,5 +134,50 @@ describe('programInTranscript', () => {
   it('leaves prose alone, including prose that quotes a program further down', () => {
     expect(programInTranscript(PROSE)).toBe(false)
     expect(programInTranscript(`Begini bentuknya:\n\n${PROGRAM}`)).toBe(false)
+  })
+})
+
+describe('a program the model never finished writing', () => {
+  /** The model hit its token limit: the opening fence is there, the closing one is not. */
+  const TRUNCATED = '```openui\nroot = Col([\n  Title("Jadwal Harian", "xl"),\n  Text("Berikut jadwalmu besok'
+
+  it('reads a fenced program with no closing fence as a program', () => {
+    // The reader used to get this as raw source inside a code block: the strict
+    // check refused a message that was not only a fence, and the attempt check
+    // refused one that did not open with `root =`.
+    expect(looksLikeProgram(TRUNCATED)).toBe(true)
+    expect(programInTranscript(TRUNCATED)).toBe(true)
+  })
+
+  it('reads a fenced program the model labelled with another language', () => {
+    const tagged = '```js\nroot = Col([Title("a", "md")])\n```'
+
+    expect(looksLikeProgram(tagged)).toBe(true)
+  })
+
+  it('keeps prose that merely ends inside a fence as prose', () => {
+    expect(looksLikeProgram(`Penjelasan singkat.\n\n${TRUNCATED}`)).toBe(false)
+    expect(programInTranscript(`Penjelasan singkat.\n\n${TRUNCATED}`)).toBe(false)
+  })
+
+  it('does not read a truncated program that is not one', () => {
+    expect(looksLikeProgram("```python\nprint('halo')")).toBe(false)
+  })
+})
+
+describe('a message with no text at all', () => {
+  it('answers without throwing', () => {
+    for (const empty of ['', '   ', '\n\n']) {
+      expect(looksLikeProgram(empty)).toBe(false)
+      expect(programAttempt(empty)).toBe(false)
+      expect(programInTranscript(empty)).toBe(false)
+      expect(programText(empty)).toBe('')
+    }
+  })
+})
+
+describe('a fenced program written with CRLF line endings', () => {
+  it('reads as a program', () => {
+    expect(looksLikeProgram('```openui\r\nroot = Col([Title("a", "md")])\r\n```\r\n')).toBe(true)
   })
 })

@@ -24,10 +24,39 @@
 import { unescapeLangStrings } from './lang-escapes'
 
 /** Strip a fence the model wrapped the program in, if it wrapped one. */
-export function programText(text: string): string {
-  const fenced = /```(?:openui|openui-lang|oui)?\s*\n([\s\S]*?)```/i.exec(text)
+/** The fence the model wrapped the program in, if it wrapped one. */
+const CLOSED_FENCE = /```(?:openui|openui-lang|oui)?\s*\r?\n([\s\S]*?)```/i
 
-  return (fenced?.[1] ?? text).trim()
+/** An opening fence with no closing fence: the model was cut off mid-program. */
+const OPEN_FENCE = /^```[^\n]*\r?\n([\s\S]*)$/
+
+export function programText(text: string): string {
+  if (!text) {
+    return ''
+  }
+
+  const fenced = CLOSED_FENCE.exec(text)
+
+  if (fenced?.[1] !== undefined) {
+    return fenced[1].trim()
+  }
+
+  // A program cut off before its closing fence (the model hit its token limit, or
+  // the stream was cancelled) still starts with the model's opening fence. Without
+  // this the reader got the half-written program as raw source in a code block:
+  // the strict check saw a message that was not only a fence, and the attempt check
+  // saw a message that did not open with `root =`.
+  const opened = OPEN_FENCE.exec(text.trim())
+
+  return (opened?.[1] ?? text).trim()
+}
+
+/** Everything in the message that is not inside a fence, closed or not. */
+function outsideFences(text: string): string {
+  const closed = text.replace(/```[\s\S]*?```/g, '')
+  const opened = /```[\s\S]*$/.exec(closed)
+
+  return opened === null ? closed : closed.slice(0, opened.index)
 }
 
 /** The opening of a statement: `name = ` or `$name = `. */
@@ -50,6 +79,10 @@ const ROOT_OPENS_THE_MESSAGE = /^(?:\/\/[^\n]*\n\s*)*root\s*=\s*[A-Z][A-Za-z0-9]
  * OpenUI Lang), because it does not open with the program's entry point.
  */
 export function programAttempt(text: string): boolean {
+  if (!text) {
+    return false
+  }
+
   return ROOT_OPENS_THE_MESSAGE.test(text.trim())
 }
 
@@ -113,6 +146,10 @@ function everyLineIsAStatement(body: string): boolean {
  * above it — which is what the model writes, including a multi-line data array.
  */
 export function looksLikeProgram(text: string): boolean {
+  if (!text) {
+    return false
+  }
+
   const body = programText(text)
 
   if (!ROOT_CALL.test(body)) {
@@ -120,7 +157,7 @@ export function looksLikeProgram(text: string): boolean {
   }
 
   if (/```/.test(text)) {
-    return text.replace(/```[\s\S]*?```/g, '').trim().length === 0
+    return outsideFences(text).trim().length === 0
   }
 
   return everyLineIsAStatement(body)
