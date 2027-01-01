@@ -21,6 +21,7 @@ import {
 } from 'react'
 import { defaultRemarkPlugins, useIsCodeFenceIncomplete } from 'streamdown'
 
+import { useSessionView } from '@/app/chat/session-view'
 import { ExpandableBlock } from '@/components/chat/expandable-block'
 import {
   MediaPlaybackAttachment,
@@ -68,6 +69,7 @@ import { sessionRefFromMarkdownHref } from '@/lib/session-refs'
 import { TOOL_MEDIA_RENDERER_AREA } from '@/lib/tool-media-renderers'
 import { remarkTranscriptDirectives } from '@/lib/transcript-directives'
 import { cn } from '@/lib/utils'
+import { langStateKey, readLangState, writeLangState } from '@/openui/lang-state'
 import { OpenUiLangSurface, programCandidate, programInTranscript } from '@/openui/lang-surface'
 import { useForcedTextDirection } from '@/store/text-direction'
 import { $uiMode } from '@/store/ui-mode'
@@ -779,6 +781,8 @@ interface MarkdownCodeBlockProps extends SyntaxHighlighterProps {
 function MarkdownCodeBlock({ artifacts, previewOnly, ...props }: MarkdownCodeBlockProps) {
   const streaming = useContext(MarkdownStreamingContext)
   const uiMode = useStore($uiMode)
+  // A program in this message hands its answer to the chat that owns it.
+  const sessionId = useStore(useSessionView().$runtimeId)
   // An ```openui fence is a program, not code: in Visual mode the chat draws it
   // with the model's own library instead of showing its source. While the fence
   // is still arriving it stays code, so a half-written program never flashes as
@@ -802,7 +806,15 @@ function MarkdownCodeBlock({ artifacts, previewOnly, ...props }: MarkdownCodeBlo
   }
 
   if (!streaming && isProgramFence) {
-    return <OpenUiLangSurface fallback={<SyntaxHighlighter {...props} defer={streaming} />} lang={props.code} />
+    return (
+      <OpenUiLangSurface
+        fallback={<SyntaxHighlighter {...props} defer={streaming} />}
+        initialState={readLangState(langStateKey(sessionId, props.code))}
+        lang={props.code}
+        onStateUpdate={next => writeLangState(langStateKey(sessionId, props.code), next)}
+        sessionId={sessionId}
+      />
+    )
   }
   const artifact = artifacts ? detectArtifact(props.language, props.code) : null
 
@@ -862,6 +874,8 @@ function MarkdownTextSurface({
 
   const isStreaming = status.type === 'running'
   const uiMode = useStore($uiMode)
+  // A program in this message hands its answer to the chat that owns it.
+  const sessionId = useStore(useSessionView().$runtimeId)
 
   const components = useMemo(
     () =>
@@ -1085,7 +1099,10 @@ function MarkdownTextSurface({
       <OpenUiLangSurface
         className={containerClassName}
         fallback={<pre className="overflow-x-auto text-xs whitespace-pre-wrap">{text}</pre>}
+        initialState={readLangState(langStateKey(sessionId, text))}
         lang={text}
+        onStateUpdate={next => writeLangState(langStateKey(sessionId, text), next)}
+        sessionId={sessionId}
         streaming={isStreaming}
       />
     )
