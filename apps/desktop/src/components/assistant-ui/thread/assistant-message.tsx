@@ -1683,6 +1683,28 @@ const MoreActionsMenu: FC<{
   )
 }
 
+/** Whether read aloud owns the bar right now, either half of it. */
+const readAloudIsBusy = (readAloud: ReadAloudActionState) => readAloud.isPreparing || readAloud.isSpeaking
+
+/**
+ * The two markers the bar adds while read aloud runs: a progress line across the message and a
+ * wave. Both are aria-hidden and neither is a control, so the composer's strip stays the one stop.
+ */
+const ReadAloudMarkers: FC<{ preparing: boolean; speaking: boolean }> = ({ preparing, speaking }) =>
+  preparing || speaking ? (
+    <>
+      <span aria-hidden="true" data-slot="aui_read-aloud-progress" data-state={speaking ? 'speaking' : 'preparing'} />
+      {speaking && (
+        <span aria-hidden="true" data-slot="aui_read-aloud-wave">
+          <span />
+          <span />
+          <span />
+          <span />
+        </span>
+      )}
+    </>
+  ) : null
+
 const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
   durationS,
   fullResponseAvailable,
@@ -1795,7 +1817,7 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
   // one stop control, and duplicating it here would give the screen two ways to stop. So the
   // bar keeps its normal ⋯ menu and adds two markers while playback runs — a wave that is
   // aria-hidden and not clickable, and a thin progress line across the message.
-  const readAloudBusy = readAloud.isPreparing || readAloud.isSpeaking
+  const readAloudBusy = readAloudIsBusy(readAloud)
 
   return (
     <div className="relative flex w-full shrink-0 items-center justify-end gap-1.5">
@@ -1827,21 +1849,7 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
         data-slot="aui_msg-actions"
         style={readAloudBusy ? { opacity: 1, pointerEvents: 'auto' } : undefined}
       >
-        {readAloudBusy && (
-          <span
-            aria-hidden="true"
-            data-slot="aui_read-aloud-progress"
-            data-state={readAloud.isSpeaking ? 'speaking' : 'preparing'}
-          />
-        )}
-        {readAloud.isSpeaking && (
-          <span aria-hidden="true" data-slot="aui_read-aloud-wave">
-            <span />
-            <span />
-            <span />
-            <span />
-          </span>
-        )}
+        <ReadAloudMarkers preparing={readAloud.isPreparing} speaking={readAloud.isSpeaking} />
         <div className="aui-message-actions-desktop flex items-center justify-end gap-1.5">
           <MessageHoverTime className="mr-1 px-0.5" />
           {copyButton}
