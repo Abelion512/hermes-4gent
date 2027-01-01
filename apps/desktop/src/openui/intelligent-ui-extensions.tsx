@@ -307,7 +307,7 @@ function ProductSource({ title, source, image, radius: radiusProp }: ProductSour
   // same card a new picture, that picture gets its own chance to load.
   const picture = image && failedImage !== image ? image : null
   const note = source
-    ? `${site ? `From ${site}` : 'From the source'}${picture ? '' : ' · photo not available'}`
+    ? `${site ? `From ${site}` : 'From the source'}${picture ? '' : ' · no verified photo'}`
     : 'No source yet'
 
   return (
