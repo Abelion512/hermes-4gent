@@ -71,65 +71,13 @@ yang jadi PR lain.
 **Tes.** Perintah yang benar-benar dijalankan, jumlah lulus dan gagal, head commit. Yang tidak
 dijalankan ditulis sebagai tidak dijalankan.
 
-**Infografis.** Satu gambar, diunggah ke body sebagai lampiran GitHub, dan body menyebut SHA head
-yang digambar. Bentuknya di `pr-infographic-reference.md`.
+**Infografis.** Satu gambar, diunggah ke body sebagai lampiran GitHub. Di bawahnya satu baris:
+`digambar untuk head <sha-pendek>`, supaya jelas gambar itu bukti untuk commit yang mana.
 
-Isinya bukti nyata, bukan ringkasan:
-- PR yang punya permukaan: potret aplikasi yang benar-benar berjalan, sebelum dan sesudah.
-- PR tes, CI, dokumen, atau backend: potret bukti jalannya tes — terminal yang menunjukkan tes lulus,
-  atau aplikasi yang menjalankan perilaku yang diuji. Bukan tabel nilai, bukan tulisan.
-
-Di bawah gambar ada satu baris: `digambar untuk head <sha-pendek>`. SHA tidak dicetak di dalam gambar
-(PR rujukan tidak satu pun mencetaknya); yang menyebut commit adalah body, dan gate yang membacanya.
-
-Gate menolak tiga hal: bagian gambar yang kosong atau hanya tulisan, URL gambar yang mati (404/410),
+Gate menolak tiga hal: bagian gambar yang kosong atau tanpa gambar, URL gambar yang mati (404/410),
 dan baris `digambar untuk head` yang menunjuk commit selain head saat itu. Yang terakhir itu yang
 menahan merge: gambar adalah bukti untuk satu commit, jadi begitu ada push baru, gambarnya dibuat ulang
 untuk head baru dan barisnya ikut diperbarui sebelum PR-nya bisa masuk.
 
-## Aturan gambar
+Bentuk gambarnya tidak diatur di sini.
 
-Gambar memuat, berurutan dari atas: SHA pendek head PR di pojok kanan atas dengan `PR #nomor` kecil
-di kiri atas, judul satu baris, panel sebelum/sesudah, meter risiko tiga kotak, dan satu baris bukti
-angka. Nama repo tidak ditulis lagi di gambar: PR-nya memang di repo itu, dan SHA tidak diulang di
-kaki.
-
-Yang tidak boleh ada di gambar:
-
-- judul raksasa di atas segalanya;
-- label bagian huruf besar semua (`APA YANG BERUBAH`, `KENA KE SIAPA`, `RISIKO`, `BUKTI`);
-- baris kalimat dampak. Dampak dibaca dari meter risiko, jadi tidak ada "Dampaknya rendah ..." di
-  gambar; levelnya satu dari `rendah`, `sedang`, `tinggi`, dan yang aktif terisi penuh;
-- daftar poin kalimat. Poin penjelasan adalah isi body bagian **Yang berubah**;
-- diagram alur kerja generik (`PR dibuka -> fakta ditulis -> PNG dibuat`). Itu bukan isi PR.
-
-Gambar tidak memuat verdict: tidak ada badge, tidak ada skor. Verdict hanya ada di komentar Stronsium
-di thread PR, jadi gambar tidak menghitungnya sendiri. Field `verdict`, `score`, dan `repo` ditolak
-generator kalau ada di berkas fakta.
-
-```
-python scripts/ci/pr_infographic.py --schema                      # bentuk berkas fakta
-python scripts/ci/pr_infographic.py --facts pr-84.json --out pr-84.png
-```
-
-Angka 0-5 dari rujukan tidak dipakai: angka itu tidak menambah apa pun yang bisa dibaca pembaca, dan
-keputusannya sudah ada di komentar Stronsium. Kalau CI belum hijau, itu masuk body bagian **Tes**, bukan gambar.
-
-Panel sebelum/sesudah berisi keadaan nyata, dan bentuknya tergantung PR-nya:
-
-- **PR yang punya permukaan** memakai tangkapan layar aplikasi yang benar-benar berjalan, atau
-  potongan body PR sebelum dan sesudah.
-- **PR yang tidak punya layar** (skrip, CI, data, dokumen) memakai nilai yang benar-benar berubah,
-  ditulis besar di dalam panel: `NousResearch/hermes-agent` di kiri, `origin checkout` di kanan.
-  Ini keputusan pemilik: gambar tanpa panel jatuh kembali jadi teks, dan teks itulah yang gambar ini
-  gantikan.
-- **Tidak pernah** gambar ulang, mock, kotak kosong bertanda silang, atau tangkapan layar yang
-  direkayasa.
-
-Satu panel membawa satu isi: `image` untuk potongan, `value` untuk nilai, tidak keduanya. Dua panel
-dalam satu gambar harus sejenis. Nilai dibatasi lima kata dan 64 karakter untuk kedua panel, supaya
-masih terbaca sekali lihat.
-
-Gambar tidak pernah di-commit: `scripts/ci/check_infographic_images.py` menggagalkan build kalau ada
-gambar infografis yang terlacak git. Satu-satunya gambar di repo adalah gambar rujukan di
-`docs/engineering/assets/`, yang bukan keluaran PR mana pun.
