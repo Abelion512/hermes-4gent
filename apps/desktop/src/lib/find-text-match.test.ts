@@ -46,7 +46,7 @@ describe('block boundaries', () => {
 // belongs in its own advisory job, not in a unit test that blocks merge.
 describe('matching cost on long colored blocks', () => {
   it('hasUnmarkedMatch finds the one unmarked token in a fully wrapped block', () => {
-    const root = plant(`<code>${'<mark class="find-hit">a</mark>'.repeat(20_000)}<mark class="other">b</mark></code>`)
+    const root = plant(`<code>${'<mark class="find-hit">a</mark>'.repeat(20_000)}<span>a</span></code>`)
 
     expect(hasUnmarkedMatch(root, 'a')).toBe(true)
   })
