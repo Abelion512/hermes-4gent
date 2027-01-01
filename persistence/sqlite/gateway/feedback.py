@@ -46,7 +46,7 @@ _RECENT = (
 class SQLiteFeedbackRepository:
     """``/ui feedback`` rows: one insert, one undo, two reads."""
 
-    def __init__(self, store: "SQLiteStore") -> None:
+    def __init__(self, store: SQLiteStore) -> None:
         self._store = store
 
     def _holder(self) -> Any:
