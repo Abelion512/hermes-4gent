@@ -56,9 +56,10 @@ GitHub. Bentuknya di `pr-infographic-reference.md`.
 
 ## Aturan gambar
 
-Gambar memuat, berurutan dari atas: badge verdict di pojok kanan atas dengan `PR #nomor` kecil di
-kiri atas, judul satu baris, panel sebelum/sesudah, meter risiko tiga kotak, satu baris bukti angka,
-dan SHA commit di kaki. Nama repo tidak ditulis lagi di gambar: PR-nya memang di repo itu.
+Gambar memuat, berurutan dari atas: SHA pendek head PR di pojok kanan atas dengan `PR #nomor` kecil
+di kiri atas, judul satu baris, panel sebelum/sesudah, meter risiko tiga kotak, dan satu baris bukti
+angka. Nama repo tidak ditulis lagi di gambar: PR-nya memang di repo itu, dan SHA tidak diulang di
+kaki.
 
 Yang tidak boleh ada di gambar:
 
@@ -69,16 +70,17 @@ Yang tidak boleh ada di gambar:
 - daftar poin kalimat. Poin penjelasan adalah isi body bagian **Yang berubah**;
 - diagram alur kerja generik (`PR dibuka -> fakta ditulis -> PNG dibuat`). Itu bukan isi PR.
 
-Verdict hanya `MERGE` atau `JANGAN MERGE`, tanpa skor. `BUTUH`, `BUTUH SIAP REVIEW`, dan nilai ketiga
-lainnya ditolak generator, begitu juga field `score` dan `repo`.
+Gambar tidak memuat verdict: tidak ada badge, tidak ada skor. Verdict hanya ada di komentar Stronsium
+di thread PR, jadi gambar tidak menghitungnya sendiri. Field `verdict`, `score`, dan `repo` ditolak
+generator kalau ada di berkas fakta.
 
 ```
 python scripts/ci/pr_infographic.py --schema                      # bentuk berkas fakta
 python scripts/ci/pr_infographic.py --facts pr-84.json --out pr-84.png
 ```
 
-Angka 0-5 dari rujukan tidak dipakai: verdict sudah menyatakan keputusan, dan angka itu tidak menambah
-apa pun yang bisa dibaca pembaca. Kalau CI belum hijau, itu masuk body bagian **Tes**, bukan gambar.
+Angka 0-5 dari rujukan tidak dipakai: angka itu tidak menambah apa pun yang bisa dibaca pembaca, dan
+keputusannya sudah ada di komentar Stronsium. Kalau CI belum hijau, itu masuk body bagian **Tes**, bukan gambar.
 
 Panel sebelum/sesudah berisi keadaan nyata, dan bentuknya tergantung PR-nya:
 
