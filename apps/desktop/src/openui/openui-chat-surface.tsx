@@ -24,6 +24,7 @@ import { type ComponentType, createElement, type ReactNode, useEffect, useState 
 
 import { loadGalleryParts } from './intelligent-ui-surface'
 import { unescapeLangStrings } from './lang-escapes'
+import { messageOf } from './message-of'
 
 type Parts = Awaited<ReturnType<typeof loadGalleryParts>>
 
@@ -44,13 +45,6 @@ export type OpenUiChatSurfaceProps = {
   onAction?: (event: { humanFriendlyMessage?: string; params?: Record<string, unknown>; type: string }) => boolean
 }
 
-/** The words an action carries back to the assistant. */
-function messageOf(event: { humanFriendlyMessage?: string; params?: Record<string, unknown> }): string {
-  const message = event.params?.message
-
-  return typeof message === 'string' && message.trim() ? message : (event.humanFriendlyMessage ?? '')
-}
-
 export function OpenUiChatSurface({ fallback, kind, lang, onAction, sessionId }: OpenUiChatSurfaceProps): ReactNode {
   const [parts, setParts] = useState<Parts | null>(null)
   const [failed, setFailed] = useState(false)
@@ -67,9 +61,15 @@ export function OpenUiChatSurface({ fallback, kind, lang, onAction, sessionId }:
           setParts(next)
         }
       },
-      () => {
+      (error: unknown) => {
         if (alive) {
           setFailed(true)
+          // The reason belongs in the DOM. Without it a card that could not load looks exactly like
+          // one the library rejected, and a failed run leaves nothing to diagnose.
+          setErrors(previous => [
+            ...previous,
+            error instanceof Error ? `${error.name}: ${error.message}` : String(error)
+          ])
         }
       }
     )
