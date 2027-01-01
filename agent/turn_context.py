@@ -609,7 +609,7 @@ def _compression_warrants_another_preflight_pass(
 
 def _should_run_preflight_estimate(
     messages: list[dict[str, Any]], protect_first_n: int, protect_last_n: int, threshold_tokens: int,
-    last_real_prompt_tokens: float = 0,
+    last_real_prompt_tokens: Optional[float] = 0,
 ) -> bool:
     """Cheap gate for the (expensive) full preflight estimate: message count exceeds the
     protected ranges, a rough char-based estimate crosses the threshold (few-but-huge case), or the
