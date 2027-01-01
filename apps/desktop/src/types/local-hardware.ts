@@ -8,6 +8,9 @@ export interface LocalHardware {
   gpu_name: string | null
   gpu_util_percent: number | null
   vram_used_bytes: number | null
+  /** Host readouts a newer backend answers with; absent means the host cannot say. */
+  cpu_temp_c?: number | null
+  load_1?: number | null
   /** Every card, sent only by a host with several; the flat fields above are the first card's. */
   gpus?: LocalGpu[]
 }

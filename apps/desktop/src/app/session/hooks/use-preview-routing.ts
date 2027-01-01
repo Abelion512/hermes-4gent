@@ -153,28 +153,7 @@ export function usePreviewRouting({ baseHandleGatewayEvent, currentCwd, requestG
                 ownerConnectionId
               )
             }
-
-            const trimmedLabel = typeof label === 'string' ? label.trim() : ''
-            // The agent's loopback is the GATEWAY's loopback. Give the pane a
-            // URL this machine can load, keeping the original as the label so
-            // the user still sees the address the agent named.
-            const url = resolved.kind === 'url' ? await reachablePreviewUrl(resolved.url) : resolved.url
-            const reached = url === resolved.url ? resolved : { ...resolved, label: resolved.label || target, url }
-
-            const runtimeOwner = event.session_id ? runtimeSessionOwner(event.session_id) : undefined
-            const ownerConnectionId =
-              runtimeOwner && typeof runtimeOwner === 'object' ? runtimeOwner.connectionId : undefined
-
-            openAgentPreview(
-              renderedHtmlTarget(trimmedLabel ? { ...reached, label: trimmedLabel } : reached),
-              previewOwnerForEvent(event.session_id),
-              // The runtime that ran the tool, should its stored id lag.
-              event.session_id || undefined,
-              // Its profile: another profile's pinned Browser is not its to navigate.
-              event.session_id ? previewScopeForRuntime(event.session_id) : undefined,
-              ownerConnectionId
-            )
-          })
+          )
         }
 
         return
@@ -199,11 +178,12 @@ export function usePreviewRouting({ baseHandleGatewayEvent, currentCwd, requestG
           return
         }
 
-        void resolveEventTarget(target, event.session_id, currentCwd).then(async resolved => {
-          const candidates = [target]
+        void resolveEventTarget(target, event.session_id, currentCwd).then(
+          async resolved => {
+            const candidates = [target]
 
-          if (resolved) {
-            candidates.push(resolved.source, resolved.url)
+            if (resolved) {
+              candidates.push(resolved.source, resolved.url)
 
               if (resolved.kind === 'url') {
                 candidates.push(await reachablePreviewUrl(resolved.url, event.session_id))
@@ -212,9 +192,7 @@ export function usePreviewRouting({ baseHandleGatewayEvent, currentCwd, requestG
 
             void closeAgentPreview(owner, candidates)
           }
-
-          closeAgentPreview(owner, candidates)
-        })
+        )
 
         return
       }

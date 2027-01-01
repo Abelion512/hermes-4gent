@@ -3968,7 +3968,6 @@ export const en: Translations = {
     stopAnnouncement: 'Stopped',
     hermesListening: agent => `${agent} is listening…`,
     hermesTalking: agent => `${agent} is talking…`,
-    hermesMuted: agent => `${agent} is muted`,
     announceListening: agent => `${agent} is listening`,
     announceTalking: agent => `${agent} is talking`,
     micMuted: 'Your microphone is muted',
