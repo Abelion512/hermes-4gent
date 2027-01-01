@@ -59,6 +59,10 @@ API = "https://api.github.com"
 # per-commit cap would let the loop spin forever.
 WORKFLOW_NAME = "Stronsium fixer"
 ATTEMPT_TRAILER = "Stronsium-Fixer-Attempt:"
+# The trailer is only text: anyone can copy it into a commit. The fixer's own push also writes
+# this committer, so a commit counts as ours only when both agree.
+FIXER_COMMITTER_EMAIL = "stronsium@users.noreply.github.com"
+ATTEMPT_TRAILER_RE = re.compile(r"^Stronsium-Fixer-Attempt:\s*(\d+)\s*$", re.MULTILINE)
 MAX_ATTEMPTS_PER_PR = 2
 ATTEMPT_WINDOW_SECONDS = 6 * 3600
 
@@ -334,8 +338,15 @@ def is_own_fix(repo: str, pr_number: int, head_sha: str, token: str) -> bool:
     if not head_sha:
         return False
     commit = api(f"/repos/{repo}/commits/{head_sha}", token)
-    message = str((commit.get("commit") or {}).get("message") or "")
-    return ATTEMPT_TRAILER in message and f"{ATTEMPT_TRAILER} {pr_number}" in message
+    inner = commit.get("commit") or {}
+    message = str(inner.get("message") or "")
+    attempts = {match.group(1) for match in ATTEMPT_TRAILER_RE.finditer(message)}
+    if str(pr_number) not in attempts:
+        return False
+    # The trailer names the pull request; the committer says who wrote the commit. A copied trailer,
+    # or the author's own commit on the same branch, must never be reverted by this fixer.
+    committer = inner.get("committer") or {}
+    return str(committer.get("email") or "").strip().lower() == FIXER_COMMITTER_EMAIL
 
 
 def revert_own_fix(finding: Finding) -> str:
@@ -343,7 +354,7 @@ def revert_own_fix(finding: Finding) -> str:
     head = git("rev-parse", "HEAD").strip()
     if head != finding.head_sha:
         raise Refusal("the head moved since the red check, so the revert is not ours to make")
-    git("-c", "user.name=stronsium[bot]", "-c", "user.email=stronsium@users.noreply.github.com",
+    git("-c", "user.name=stronsium[bot]", "-c", f"user.email={FIXER_COMMITTER_EMAIL}",
         "revert", "--no-edit", finding.head_sha)
     reverted = git("rev-parse", "HEAD").strip()
     git("push", "origin", f"HEAD:refs/heads/{finding.head_ref}")
@@ -545,7 +556,7 @@ def apply_and_push(finding: Finding, diff: str) -> str:
     changed = git("diff", "--name-only").split()
     guard(diff, finding.path)  # the same rules again, against what git actually staged
     git("add", "--", *changed)
-    git("-c", "user.name=stronsium[bot]", "-c", "user.email=stronsium@users.noreply.github.com", "commit", "-m", f"fix: address the finding in #{finding.pr}\n\nStronsium fixer: {finding.body.splitlines()[0][:200] if finding.body else '(no text)'}\n\n{ATTEMPT_TRAILER} {finding.pr}")
+    git("-c", "user.name=stronsium[bot]", "-c", f"user.email={FIXER_COMMITTER_EMAIL}", "commit", "-m", f"fix: address the finding in #{finding.pr}\n\nStronsium fixer: {finding.body.splitlines()[0][:200] if finding.body else '(no text)'}\n\n{ATTEMPT_TRAILER} {finding.pr}")
     head = git("rev-parse", "HEAD").strip()
     git("push", "origin", f"HEAD:refs/heads/{finding.head_ref}")
     return head
