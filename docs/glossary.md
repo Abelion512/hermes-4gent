@@ -18,7 +18,7 @@ One of the two drawing paths, `default` or `visual`. A lane is a display decisio
 The program format the model writes and the renderer parses (`@openuidev/react-lang` with `@openuidev/intelligent-ui-library`). "OpenUI" is the framework. "OpenUI Lang" is the language. Neither is the product name.
 
 ## `/ui`
-A designed but unimplemented feedback command for the visual lane: `/ui ok`, `/ui bad gambar|layout|kosong|lambat|link`, `/ui undo`, `/ui stats`, `/ui list`. It records a judgement about an answer in `state.db` and never becomes a message. It is not a command that asks the model for a card, and it is not a reply-menu entry. See `docs/adr/0003-ui-feedback-command.md`.
+A feedback command for the visual lane: `/ui ok`, `/ui bad gambar|layout|kosong|lambat|link [n] [- catatan]`, `/ui undo`, `/ui stats`, `/ui list`. It records a judgement about one answer in `state.db`: which rendered item (`n`), the reader's note, and the work the row owes (`queued`, `in_progress`, `fixed`, `wontfix`, with an owner and a ref) — and never becomes a message. It is not a command that asks the model for a card, and it is not a reply-menu entry. Code: `tui_gateway/ui_feedback.py` and `persistence/gateway/feedback.py`; see `docs/adr/0003-ui-feedback-command.md`.
 
 ## surface
 One place where an answer is drawn: the transcript answer area, a popup, a toast, a diagnostics panel. "Surface" never means the sidebar, the composer, or settings, which are out of scope.

@@ -41,7 +41,7 @@ Feedback sent as a reply attaches to the message being replied to, not to the la
 - The capture point has to sit before the model call, which means the gateway pipeline, not the frontend.
 - Two options for the desktop are open and the choice is Abelion's: capture inside `prompt.submit` (covers every client, server-side) or add a desktop command row and an action handler (keeps the desktop pattern, needs a copy per client).
 - The messaging path needs its own handler if `/ui` should work there.
-- No code exists yet. This ADR records the design, not a shipped feature.
+- Code exists: `tui_gateway/ui_feedback.py` (the command), `persistence/gateway/feedback.py` and `persistence/sqlite/gateway/feedback.py` (the rows), and the `/ui` entry in `hermes_cli/commands.py` plus `apps/desktop/src/lib/desktop-slash-commands.ts` (discovery). The half this ADR's PRD named (which item, a note, a status with an owner) landed in a follow-up PR into `feat/openui-lang-chat`, not on `main`.
 
 ## Source
 

@@ -32,11 +32,11 @@ Each pit stop is a small, provable step. A later pit stop does not start until t
 | P1 | OpenUI Lang answers drawn in the transcript, with the generated library prompt | done on `feat/openui-lang-chat` |
 | P2 | An answer never arrives empty when the mode changes | PR #41, open |
 | P3 | Programs read by bracket depth, map rebuilt on the 9160 tree | PR #42, open as a draft |
-| P4 | `/ui` feedback channel and its tables in `state.db` | designed, no code |
+| P4 | `/ui` feedback channel and its tables in `state.db` | built: `ok`, `bad <tag> [n] [- catatan]`, `undo`, `stats`, `list`, with status/owner/ref and the composer entry (PR into `feat/openui-lang-chat`) |
 | P5 | Settings › Diagnostics › UI feedback page | designed, no code |
 
 ## What is deliberately held
 
 - Merging anything. Every PR in this area stays open until Abelion says otherwise.
-- The feedback channel. It waits on two unanswered questions about where the gateway pipeline captures a command, and whether the send path carries the quoted message id (`docs/sdd/intelligent-ui.md` §3.5).
+- The Settings › Diagnostics › UI feedback page. The rows it would show exist and are readable through `/ui list`; the page itself has no code.
 - Any surface outside the chat area: sidebar, composer, settings, TUI.

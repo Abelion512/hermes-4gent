@@ -15,7 +15,7 @@ Read this before touching anything under `apps/desktop/src/openui/`.
 | Intelligent UI surface from the package | exists | `intelligent-ui-surface.tsx` | Lazy: `loadIntelligentUiSurface` reaches the package, so a flag-off app never downloads it |
 | `::ui` chat card as a Lang program | exists | `openui-chat.ts`, `openui-chat-surface.tsx` | Reads the directive's attributes and writes the library program |
 | Appearance "Chat mode" setting | exists | `apps/desktop/src/store/ui-mode.ts`, `app/settings/appearance-settings.tsx` | `default` \| `visual`, persisted under `hermes.desktop.ui-mode.v1` |
-| Feedback channel `/ui` | planned, no code | see §3 | Designed 2026-12-27 23:48 |
+| Feedback channel `/ui` | exists | `tui_gateway/ui_feedback.py`, captured in `prompt.submit`; see §3 | Designed 2026-12-27 23:48, extended with the item index, the note and the status |
 | Diagnostics page for feedback | planned, no code | Settings › Diagnostics › UI feedback | Same tables as `/ui` |
 
 ## 2. Renderer contract
@@ -59,7 +59,7 @@ No path may render nothing. That is the rule PR #41 fixes at the source: the han
 
 Interaction inside a program stays local: a slider or a checkbox changes the program's own state, no model call. Only three things leave the program: `@ToAssistant` (starts a turn), `@OpenUrl` (opens a link), and `CopyToClipboard`.
 
-## 3. Feedback channel: `/ui` (planned, no code yet)
+## 3. Feedback channel: `/ui`
 
 Design decided 2026-12-27 23:48, amended 2026-12-28: it is a channel for judging the rendered answer, not a command that produces UI, and it must work from a reply.
 
@@ -69,9 +69,11 @@ Design decided 2026-12-27 23:48, amended 2026-12-28: it is a channel for judging
 |---|---|
 | `/ui ok` | Records `verdict = ok` for the assistant answer being judged |
 | `/ui bad gambar` \| `layout` \| `kosong` \| `lambat` \| `link` | Records `verdict = bad` plus that tag |
+| `/ui bad <tag> <n>` | The same, and `target_index = n` names the `n`th rendered item (1-based) |
+| `/ui bad <tag> <n> - <note>` | The same, and `note` holds the reader's words after the first `" - "` (500 characters, then it is cut and the reply says so) |
 | `/ui undo` | Deletes the last feedback row |
 | `/ui stats` | 7 day summary: per model ok/bad counts, bad ratio, top three tags |
-| `/ui list` | The last 10 answers: session title, model, verdict, tag |
+| `/ui list` | The last 10 rows: when, `verdict/tag`, `#n`, status, owner or ref, note |
 
 Capture happens in the message pipeline before the model is called, so a `/ui` command never becomes a message in the transcript and never reaches the model.
 
@@ -91,7 +93,12 @@ ui_feedback(
   verdict TEXT,          -- 'ok' | 'bad'
   tag TEXT NULL,         -- gambar | layout | kosong | lambat | link, NULL for ok
   model TEXT,
-  note TEXT NULL
+  note TEXT NULL,
+  target_index INTEGER NULL,   -- the nth rendered item of that answer, 1-based
+  status TEXT NOT NULL DEFAULT 'queued',  -- queued | in_progress | fixed | wontfix
+  ref TEXT NULL,               -- PR number, PR URL or commit sha that fixed it
+  owner TEXT NULL,             -- the agent that claimed it
+  updated_ts REAL NULL         -- the last status change
 )
 
 ui_answer_metrics(
@@ -105,6 +112,8 @@ ui_answer_metrics(
   ts REAL
 )
 ```
+
+The four status columns are added by the reconciler on the next writable open, so a store written before them upgrades in place (`tests/persistence_sqlite/gateway/test_ui_feedback_columns.py`). A row is written `queued`; `FeedbackRepository.update_status` is the lane agent's verb (`in_progress` with an owner, `fixed` with a ref, `wontfix` with the reason in the ref, and a release back to `queued` by its owner). The reader's command never moves a row past `queued`, and `/ui undo` only takes back a row nobody has claimed.
 
 `ui_answer_metrics` is written by the pipeline when an answer finishes, not by a command. One row per answer, upsert on `(session_id, message_id)`. Automatic metrics keep working even if nobody ever types `/ui`.
 
@@ -153,9 +162,15 @@ So a `/ui` captured inside `prompt.submit` can read `params["reply_to"]["message
 - **Treat a missing `reply_to` as "the last answer", not as an error.** The desktop retries without the field when a backend refuses it (`utils.ts:998-1028`); both ends are the same build today, so it does not bite yet.
 - **The messaging side uses different names:** `MessageEvent.reply_to_message_id`, `reply_to_text`, `reply_to_author_id`, `reply_to_author_name`, `reply_to_is_own_message` (`gateway/platforms/event.py:136-140`, returned by `reply_context()` at line 346).
 
-### 3.7 Registration, once the capture point is chosen
+### 3.7 Registration
 
-A `CommandDef` in `hermes_cli/commands.py` (`COMMAND_REGISTRY`) so the command appears in help and autocomplete, a handler in the gateway slash mixin (`gateway/slash_commands.py`) if it is to work from a messaging platform, and, if the desktop owns it, a row in `DESKTOP_COMMAND_SPECS` (`apps/desktop/src/lib/desktop-slash-commands.ts`) with an `actionHandlers` entry in `slash.ts`.
+The capture point chosen in §3.5 is `prompt.submit`, so the composer has to be able to offer the command without exec'ing it:
+
+- `CommandDef("ui", …)` in `hermes_cli/commands.py` gives the command its description and its five subcommands, which is what the popover and `complete.slash` read. `scripts/dump_desktop_slash_registry.py` regenerates the desktop's offline copy.
+- A row in `DESKTOP_COMMAND_SPECS` (`apps/desktop/src/lib/desktop-slash-commands.ts`) with the `prompt` surface, which is the pass-through this spec asks for: the typed line goes to `prompt.submit` and only its one-line reply comes back.
+- The `prompt` case in `slash.ts` posts it with the composer's reply target and shows the reply as a toast, so no bubble and no system line enter the transcript.
+
+No gateway slash handler exists, and none is needed on the desktop path: a messaging surface would need its own (§3.5).
 
 ## 4. File map
 
