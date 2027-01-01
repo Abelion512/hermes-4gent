@@ -477,9 +477,13 @@ CREATE TABLE IF NOT EXISTS gateway_heartbeats (
 );
 
 -- `/ui` feedback for the Intelligent UI transcript surface (ADR-0003). One row per
--- judgement a reader sends with `/ui ok` / `/ui bad <tag>`; the command is consumed in
--- prompt.submit and never becomes a message. `message_id` is the message the command
--- replied to, NULL when it judged the session's last answer (then `answer_index` says which).
+-- judgement a reader sends with `/ui ok` / `/ui bad <tag> [n] [- <note>]`; the command is consumed
+-- in prompt.submit and never becomes a message. `message_id` is the message the command replied to,
+-- NULL when it judged the session's last answer (then `answer_index` says which). `target_index` is
+-- the 1-based rendered item of that answer the reader named (the 3rd of 5 images), NULL when they
+-- named none. `status`/`owner`/`ref`/`updated_ts` are the work the row owes: `queued` on write, then
+-- `in_progress` with an owner, then `fixed` with the PR or commit in `ref` (or `wontfix` with the
+-- reason there). Only the lane agent moves a row past `queued`.
 CREATE TABLE IF NOT EXISTS ui_feedback (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts REAL NOT NULL,
@@ -489,10 +493,17 @@ CREATE TABLE IF NOT EXISTS ui_feedback (
     verdict TEXT NOT NULL,
     tag TEXT,
     model TEXT,
-    note TEXT
+    note TEXT,
+    target_index INTEGER,
+    status TEXT NOT NULL DEFAULT 'queued',
+    ref TEXT,
+    owner TEXT,
+    updated_ts REAL
 );
 
 CREATE INDEX IF NOT EXISTS idx_ui_feedback_session_ts ON ui_feedback (session_id, ts DESC);
+-- idx_ui_feedback_status is created in DEFERRED_INDEX_SQL: it names a column the reconciler adds
+-- to an older store, and SCHEMA_SQL runs before that reconciliation.
 
 -- Per-answer rendering metrics, written by the pipeline when an answer finishes (not by a
 -- command), one row per answer, upsert on (session_id, message_id).
@@ -715,6 +726,8 @@ CREATE INDEX IF NOT EXISTS idx_messages_session_active
 CREATE INDEX IF NOT EXISTS idx_messages_display_page
     ON messages(session_id, display_order, active DESC, id DESC)
     WHERE active = 1 OR compacted = 1;
+CREATE INDEX IF NOT EXISTS idx_ui_feedback_status
+    ON ui_feedback(status, ts DESC);
 CREATE INDEX IF NOT EXISTS idx_messages_display_backfill
     ON messages(session_id) WHERE (display_order IS NULL OR display_identity IS NULL)
     AND (active = 1 OR compacted = 1);
