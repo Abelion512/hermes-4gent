@@ -535,6 +535,7 @@ def _preflight_compression(
     (see ``_should_run_preflight_estimate`` for the OR semantics). The trigger, the protected rows
     and whether Hermes compacts this route at all come from the route plan."""
     from agent import turn_context as _tc
+    from agent.compaction.host_views import last_real_prompt_tokens as _last_real_prompt_tokens
     from agent.compaction.route_plan import route_plan_for_agent
 
     agent._turn_received_provider_response = False
@@ -558,9 +559,9 @@ def _preflight_compression(
         out.messages, plan.protect_first_n, plan.protect_last_n, plan.threshold_tokens,
         # The provider's own count for the last request: the rough estimate above omits the system
         # prompt and tool schemas, so on a short transcript it can sit far under a request the
-        # provider has already measured over the threshold. A declared field of the engine contract
-        # (`CompactionEngine.last_real_prompt_tokens`), read directly rather than probed.
-        _compressor.last_real_prompt_tokens,
+        # provider has already measured over the threshold. Read through the engine view, which
+        # answers None for an engine that keeps no ledger of its own.
+        _last_real_prompt_tokens(_compressor),
     ):
         return
 

@@ -15,6 +15,7 @@ import time
 import uuid
 from contextlib import suppress
 from dataclasses import dataclass, field
+from numbers import Real
 from typing import Any, Dict, List, Optional, Tuple
 
 from agent.compaction.conversation_compression import recover_rotated_compression_session
@@ -608,7 +609,7 @@ def _compression_warrants_another_preflight_pass(
 
 def _should_run_preflight_estimate(
     messages: list[dict[str, Any]], protect_first_n: int, protect_last_n: int, threshold_tokens: int,
-    last_real_prompt_tokens: int = 0,
+    last_real_prompt_tokens: float = 0,
 ) -> bool:
     """Cheap gate for the (expensive) full preflight estimate: message count exceeds the
     protected ranges, a rough char-based estimate crosses the threshold (few-but-huge case), or the
@@ -617,7 +618,8 @@ def _should_run_preflight_estimate(
     transcript shorter than the protected ranges plus one can sit over the threshold on its system
     prompt and tool schemas alone: a delegated child with 19 messages and 38K real prompt tokens
     never reached the preflight at all, so the retry turn that follows was never compacted."""
-    measured = last_real_prompt_tokens if isinstance(last_real_prompt_tokens, int) else 0
+    measured = last_real_prompt_tokens if isinstance(last_real_prompt_tokens, Real) and not isinstance(
+        last_real_prompt_tokens, bool) else 0
     return (
         len(messages) > protect_first_n + protect_last_n + 1
         or estimate_messages_tokens_rough(messages) >= threshold_tokens
