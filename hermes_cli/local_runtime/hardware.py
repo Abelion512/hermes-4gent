@@ -614,7 +614,7 @@ def _sensor_celsius(path: Path) -> float | None:
     except (OSError, ValueError):
         return None
     # hwmon and thermal_zone both report millidegrees; a few drivers report degrees.
-    celsius = raw / 1000.0 if abs(raw) > 1000 else raw
+    celsius = raw / 1000.0 if abs(raw) >= 1000 else raw
     return celsius if _THERMAL_MIN_C <= celsius <= _THERMAL_MAX_C else None
 
 

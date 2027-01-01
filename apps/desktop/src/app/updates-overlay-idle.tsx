@@ -481,8 +481,7 @@ export function UpdatesOverlayIdleView({
       faster: u.changeLogFaster,
       improved: u.changeLogImproved,
       other: u.changeLogOther
-    },
-    fallback: { label: u.changeLogFallbackLabel, item: u.changeLogFallbackItem }
+    }
   })
 
   // Notes are their own summary and link onward, so the commit count tail would mismatch them.
