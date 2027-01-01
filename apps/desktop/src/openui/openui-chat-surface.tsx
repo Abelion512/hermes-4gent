@@ -63,9 +63,15 @@ export function OpenUiChatSurface({ fallback, kind, lang, onAction, sessionId }:
           setParts(next)
         }
       },
-      () => {
+      (error: unknown) => {
         if (alive) {
           setFailed(true)
+          // The reason belongs in the DOM. Without it a card that could not load looks exactly like
+          // one the library rejected, and a failed run leaves nothing to diagnose.
+          setErrors(previous => [
+            ...previous,
+            error instanceof Error ? `${error.name}: ${error.message}` : String(error)
+          ])
         }
       }
     )
