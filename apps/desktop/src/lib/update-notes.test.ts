@@ -512,9 +512,7 @@ describe('the notes follow the repository the running install updates from', () 
 
   it('keeps a packaged install — no repository on the status — on upstream', () => {
     const stable = { channel: 'stable', releaseTag: 'v1.0.7' }
-    expect(updateNotesUrl(updateNotesSource(stable)!, stable)).toBe(
-      `${upstreamSite}/releases/tag/v1.0.7`
-    )
+    expect(updateNotesUrl(updateNotesSource(stable)!, stable)).toBe(`${upstreamSite}/releases/tag/v1.0.7`)
     expect(updateRepository(undefined)).toBe('NousResearch/hermes-agent')
     expect(updateRepository('')).toBe('NousResearch/hermes-agent')
     expect(updateRepository('Abelion512')).toBe('NousResearch/hermes-agent')
@@ -522,11 +520,9 @@ describe('the notes follow the repository the running install updates from', () 
     expect(updateRepository(' Abelion512/hermes-4gent ')).toBe(fork)
   })
 
-  it('reads a fork install\'s merged PRs from the fork, never from upstream', async () => {
+  it("reads a fork install's merged PRs from the fork, never from upstream", async () => {
     const fetchMock = vi.fn(async (_url: string) =>
-      jsonResponse([
-        { merged_at: '2026-12-18T02:00:00Z', merge_commit_sha: 'aaaaaaa1', title: 'fix: fork change' }
-      ])
+      jsonResponse([{ merged_at: '2026-12-18T02:00:00Z', merge_commit_sha: 'aaaaaaa1', title: 'fix: fork change' }])
     )
     vi.stubGlobal('fetch', fetchMock)
 
@@ -539,7 +535,7 @@ describe('the notes follow the repository the running install updates from', () 
     expect(urls.some(url => url.includes('NousResearch'))).toBe(false)
   })
 
-  it('reads a fork install\'s release notes from the fork', async () => {
+  it("reads a fork install's release notes from the fork", async () => {
     const fetchMock = vi.fn(async (_url: string) =>
       jsonResponse({ body: '## Highlights\n- **Fork release notes** — Only in the fork.' })
     )

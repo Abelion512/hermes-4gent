@@ -394,9 +394,9 @@ function recentPulls(repository: string): Promise<readonly PullRow[]> {
   }
 
   // Recently updated closed PRs hold the newest merges; one request, no auth.
-  const rows = getJson(`${apiBase(repository)}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100`).then(
-    (json): readonly PullRow[] => (Array.isArray(json) ? json : [])
-  )
+  const rows = getJson(
+    `${apiBase(repository)}/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100`
+  ).then((json): readonly PullRow[] => (Array.isArray(json) ? json : []))
   const entry = { at: Date.now(), rows }
 
   pulls.set(repository, entry)
@@ -413,9 +413,7 @@ function recentPulls(repository: string): Promise<readonly PullRow[]> {
 async function readRelease(repository: string, tag: null | string): Promise<null | string[]> {
   try {
     const release = await getJson(
-      tag
-        ? `${apiBase(repository)}/releases/tags/${encodeURIComponent(tag)}`
-        : `${apiBase(repository)}/releases/latest`
+      tag ? `${apiBase(repository)}/releases/tags/${encodeURIComponent(tag)}` : `${apiBase(repository)}/releases/latest`
     )
 
     return extractReleaseHighlights(String((release as { body?: unknown })?.body ?? ''))
