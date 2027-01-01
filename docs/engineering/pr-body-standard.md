@@ -8,6 +8,18 @@ isi faktanya.
 Contoh hidupnya body PR #84, disalin utuh di `pr-infographic-reference.md`. Ringkasan aturannya untuk
 agent ada di `.github/AGENTS.md`. Angka gambar ada di `pr-infographic-reference.md`.
 
+## Bahasa
+
+Body ditulis untuk orang yang memakai produknya, bukan yang menulis kodenya.
+
+- Kalimat penjelas — **Singkatnya**, **Yang berubah**, **Sebab**, **Keputusan**, dan baris akibat di
+  infografis — memakai bahasa biasa: apa yang sekarang berbeda buat orangnya.
+- Nama berkas, selector, nama fungsi, dan angka boleh muncul di tabel sebagai rujukan. Itu data,
+  bukan penjelasan.
+- **Tes** menulis apa yang dibuktikan, bukan nama fungsi tesnya. Nama berkas tes boleh disebut sekali
+  di dalam kurung.
+- Jargon yang tidak bisa dihindari dijelaskan dalam tujuh kata di tempatnya, bukan di catatan kaki.
+
 ## Urutan bagian
 
 Dua bagian wajib di setiap PR: paragraf pembuka `**Singkatnya:**` di awal dan `## Infografis` di
