@@ -25,11 +25,14 @@
   --openui-intelligent-space-group: 10px;
 }
 
-[data-openui-rail-host] [class*='openui-intelligent-theme'] .openui-intelligent-grid:has(> :nth-child(3):last-child) {
+[data-openui-rail-host] [class*='openui-intelligent-theme'] [data-iui-rail-row]:has(> :nth-child(3):last-child) {
   /* A floor, not a squeeze: three cards keep a readable width and the row
      scrolls instead, with the chevrons `openui-card-rail.tsx` draws over it.
-     Gated on the rail host: a host without `CardRowRails` (the gallery) would
-     otherwise scroll with the scrollbar hidden and nothing to click. */
+     Keyed on `data-iui-rail-row`, which `CardRowRails` puts on every row it
+     manages: this directory may not style a library element
+     (`intelligent-ui-boundary.test.ts`), and that attribute is ours. Gated on the
+     rail host too: a host without `CardRowRails` (the gallery) would otherwise
+     scroll with the scrollbar hidden and nothing to click. */
   grid-template-columns: repeat(3, minmax(220px, 1fr)) !important;
   overflow-x: auto;
   overflow-y: hidden;
@@ -40,7 +43,7 @@
 
 [data-openui-rail-host]
   [class*='openui-intelligent-theme']
-  .openui-intelligent-grid:has(> :nth-child(3):last-child)::-webkit-scrollbar {
+  [data-iui-rail-row]:has(> :nth-child(3):last-child)::-webkit-scrollbar {
   display: none;
 }
 

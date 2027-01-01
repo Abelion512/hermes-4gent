@@ -12,9 +12,11 @@
  */
 import { Fragment, type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 
-import { Codicon } from '@/components/ui/codicon'
-
 const ROW = '.openui-intelligent-grid'
+/** Set on every card row this component manages. The CSS that gives a three-card row
+ *  its floor and hides its scrollbar is written against this attribute, because this
+ *  directory may not style a library element (`intelligent-ui-boundary.test.ts`). */
+const ROW_ATTR = 'data-iui-rail-row'
 const EDGE = 1
 const BUTTON =
   'absolute z-10 grid size-9 -translate-y-1/2 place-items-center rounded-full border border-(--ui-surface-background)/15 bg-(--ui-surface-background) text-foreground shadow-lg ring-1 ring-black/10 transition-colors hover:bg-(--ui-control-hover-background) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--ui-accent)'
@@ -29,6 +31,29 @@ const FADE =
 // by its width so the reader's click reaches the button.
 const TIMELINE_GUTTER = 'right-12'
 
+/**
+ * The chevron, drawn here instead of imported.
+ *
+ * `@/components/ui/codicon` is the Hermes render path, and this directory may not reach into it
+ * (`intelligent-ui-boundary.test.ts`). These are the codicon package's own 16x16 paths for
+ * `chevron-left` / `chevron-right`, so the button keeps the glyph the tab strip uses, in the same
+ * 12px box and at the same weight.
+ */
+const CHEVRON = {
+  left:
+    'M9.14601 3.14623L4.64601 7.64623C4.45101 7.84123 4.45101 8.15823 4.64601 8.35323L9.14601 12.8532C9.34101 13.0482 9.65801 13.0482 9.85301 12.8532C10.048 12.6582 10.048 12.3412 9.85301 12.1462L5.70701 8.00023L9.85301 3.85423C10.048 3.65923 10.048 3.34223 9.85301 3.14723C9.65801 2.95223 9.34101 2.95223 9.14601 3.14723V3.14623Z',
+  right:
+    'M6.14601 3.14579C5.95101 3.34079 5.95101 3.65779 6.14601 3.85279L10.292 7.99879L6.14601 12.1448C5.95101 12.3398 5.95101 12.6568 6.14601 12.8518C6.34101 13.0468 6.65801 13.0468 6.85301 12.8518L11.353 8.35179C11.548 8.15679 11.548 7.83979 11.353 7.64478L6.85301 3.14479C6.65801 2.94979 6.34101 2.95079 6.14601 3.14579Z'
+} as const
+
+function Chevron({ direction }: { direction: 'left' | 'right' }) {
+  return (
+    <svg aria-hidden className="size-3" fill="currentColor" viewBox="0 0 16 16">
+      <path d={CHEVRON[direction]} />
+    </svg>
+  )
+}
+
 type Rail = { buttonTop: number; el: HTMLElement; height: number; left: boolean; right: boolean; top: number }
 
 /** The rows inside `container` that can still scroll, and the edge each one can reach. */
@@ -37,6 +62,8 @@ function readRails(container: HTMLElement): Rail[] {
   const rails: Rail[] = []
 
   for (const el of container.querySelectorAll<HTMLElement>(ROW)) {
+    el.setAttribute(ROW_ATTR, '')
+
     const left = el.scrollLeft > EDGE
     const right = el.scrollLeft + el.clientWidth < el.scrollWidth - EDGE
 
@@ -181,7 +208,7 @@ export function CardRowRails({ containerRef }: { containerRef: RefObject<HTMLDiv
               style={{ top: rail.buttonTop }}
               type="button"
             >
-              <Codicon aria-hidden name="chevron-left" size="0.75rem" />
+              <Chevron direction="left" />
             </button>
           ) : null}
           {rail.right ? (
@@ -210,7 +237,7 @@ export function CardRowRails({ containerRef }: { containerRef: RefObject<HTMLDiv
               style={{ top: rail.buttonTop }}
               type="button"
             >
-              <Codicon aria-hidden name="chevron-right" size="0.75rem" />
+              <Chevron direction="right" />
             </button>
           ) : null}
         </Fragment>

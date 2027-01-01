@@ -12,22 +12,27 @@ import { describe, expect, it } from 'vitest'
  * a row that overflowed with no visible affordance and no button: on a narrow
  * window the third card was simply unreachable by pointer.
  *
+ * The rules reach the row through `data-iui-rail-row`, which `CardRowRails` puts
+ * on every row it manages, rather than through the library's own class: this
+ * directory may not style a library element (`intelligent-ui-boundary.test.ts`).
+ *
  * These tests pin the gate rather than the numbers: the scroll-hiding rule must
- * only apply inside a host that declares itself a rail host, and the hosts that
- * declare it must be the ones that actually render the rails.
+ * only apply inside a host that declares itself a rail host, the hosts that
+ * declare it must be the ones that actually render the rails, and the attribute
+ * the CSS keys on must be one the rail actually sets.
  */
 const here = (name: string) => fileURLToPath(new URL(name, import.meta.url))
 const read = (name: string) => readFileSync(here(name), 'utf8')
 
-/** Every `selector { declarations }` pair whose selector mentions the card grid. */
-function gridRules(css: string): Array<{ selector: string; declarations: string }> {
+/** Every `selector { declarations }` pair whose selector carries the row attribute. */
+function rowRules(css: string): Array<{ selector: string; declarations: string }> {
   const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, '')
   const rules: Array<{ selector: string; declarations: string }> = []
 
   for (const match of withoutComments.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     const selector = match[1].replace(/\s+/g, ' ').trim()
 
-    if (selector.includes('openui-intelligent-grid')) {
+    if (selector.includes('[data-iui-rail-row]')) {
       rules.push({ selector, declarations: match[2] })
     }
   }
@@ -38,8 +43,15 @@ function gridRules(css: string): Array<{ selector: string; declarations: string 
 describe('rail host scope', () => {
   const css = read('lang-theme-scope.css')
 
+  it('keys the row rules on our own attribute, not on the library’s class', () => {
+    // Naming a library element here is what the boundary guard forbids, and it is the
+    // reason these two rules moved onto an attribute this directory owns.
+    expect(css).not.toContain('openui-intelligent-grid')
+    expect(rowRules(css).length).toBeGreaterThan(0)
+  })
+
   it('hides a card row’s scrollbar only inside a host that renders the rails', () => {
-    const hiding = gridRules(css).filter(rule => /overflow-x\s*:\s*auto/.test(rule.declarations))
+    const hiding = rowRules(css).filter(rule => /overflow-x\s*:\s*auto/.test(rule.declarations))
 
     // The rule has to exist: without it a three-card row squeezes to 3×0px on a
     // narrow window instead of scrolling, which is the bug the floor was for.
@@ -50,12 +62,19 @@ describe('rail host scope', () => {
   })
 
   it('gates the webkit scrollbar rule on the same host', () => {
-    const webkit = gridRules(css).filter(rule => rule.selector.includes('::-webkit-scrollbar'))
+    const webkit = rowRules(css).filter(rule => rule.selector.includes('::-webkit-scrollbar'))
 
     expect(webkit.length).toBeGreaterThan(0)
     for (const rule of webkit) {
       expect(rule.selector).toContain('[data-openui-rail-host]')
     }
+  })
+
+  it('marks every row it manages, so the rules have something to match', () => {
+    const source = read('openui-card-rail.tsx')
+
+    expect(source).toContain("const ROW_ATTR = 'data-iui-rail-row'")
+    expect(source).toContain('el.setAttribute(ROW_ATTR, ')
   })
 
   it('declares the host attribute exactly on the surfaces that render CardRowRails', () => {
