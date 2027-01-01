@@ -23,7 +23,7 @@ const BUTTON =
 // A soft edge that says the row continues past the visible cards, so the reader
 // sees there is more before hunting for the button.
 const FADE =
-  'pointer-events-none absolute z-10 w-10 bg-gradient-to-l from-(--ui-chat-surface-background) to-transparent'
+  'pointer-events-none absolute right-0 z-10 w-10 bg-gradient-to-l from-(--ui-chat-surface-background) to-transparent'
 // The thread's timeline is a 3rem strip pinned over the transcript's right edge, in
 // its own layer above the transcript. A forward chevron drawn at the row's edge lands
 // inside that strip, so the strip takes the click and the chevron never fires. The
