@@ -19,7 +19,7 @@ const ESCAPES: Record<string, string> = {
   t: '\t'
 }
 
-export function unescapeLangStrings(program: string): string {
+export function unescapeLangStrings(program: string, options: { keepQuoteEscapes?: boolean } = {}): string {
   let out = ''
   let inString = false
 
@@ -37,6 +37,17 @@ export function unescapeLangStrings(program: string): string {
 
     if (char === '\\') {
       const next = program[index + 1]
+
+      // A quote or a backslash escape has to survive when the text goes back to the parser. Unescaped,
+      // `Text("say \"hi\"")` reaches the parser as `Text("say "hi"")`: the string ends early, the rest of
+      // the line is garbage, and a card the reader was sent disappears. Callers that only display the
+      // text keep the old behaviour, which is why this is an option and not a change of the default.
+      if (options.keepQuoteEscapes && (next === '"' || next === '\\')) {
+        out += char + next
+        index += 1
+        continue
+      }
+
       const replacement = next === undefined ? undefined : ESCAPES[next]
 
       if (replacement !== undefined) {
