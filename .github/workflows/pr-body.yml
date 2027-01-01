@@ -1,7 +1,9 @@
 # A pull request body is the only place a reviewer learns what changed, what the
 # change does not cover, and what was actually run. This check makes the template
-# load-bearing: every section present, none empty, and the Infografis section
-# carrying a picture instead of a note saying there is none.
+# load-bearing: the lead is present, every section that is there is filled, and a
+# pull request with something to look at carries a picture instead of a note saying
+# there is none. The file list decides whether a picture is owed at all: a test,
+# script, doc or backend change has nothing to show.
 name: PR body
 
 on:
@@ -21,6 +23,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The changed-file list is read against the base branch, which a depth-1 clone does not have.
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -28,5 +33,7 @@ jobs:
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
         run: printf '%s' "$PR_BODY" > "$RUNNER_TEMP/body.md"
+      - name: Note which files this pull request changes
+        run: git diff --name-only "origin/${{ github.base_ref }}...HEAD" > "$RUNNER_TEMP/changed.txt"
       - name: Check the body against .github/PULL_REQUEST_TEMPLATE.md
-        run: python scripts/ci/check_pr_body.py --body-file "$RUNNER_TEMP/body.md"
+        run: python scripts/ci/check_pr_body.py --body-file "$RUNNER_TEMP/body.md" --changed-files "$RUNNER_TEMP/changed.txt"

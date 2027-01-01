@@ -10,8 +10,9 @@ agent ada di `.github/AGENTS.md`. Angka gambar ada di `pr-infographic-reference.
 
 ## Urutan bagian
 
-Hanya dua yang wajib: paragraf pembuka `**Singkatnya:**` di awal dan `## Infografis` di akhir. Bagian
-lain dipakai sesuai besar perubahan; yang ada tetap diperiksa isinya.
+Paragraf pembuka `**Singkatnya:**` selalu wajib. `## Infografis` wajib hanya kalau PR-nya punya
+sesuatu yang bisa dilihat: berkas UI, CSS, komponen, atau gambar. PR tes, skrip, dokumen, dan backend
+tidak berutang gambar. Bagian lain dipakai sesuai besar perubahan; yang ada tetap diperiksa isinya.
 
 | # | Bagian | Wajib | Isi |
 |---|---|---|---|
@@ -22,7 +23,7 @@ lain dipakai sesuai besar perubahan; yang ada tetap diperiksa isinya.
 | 5 | `## Tes` | tidak | perintah, jumlah lulus/gagal, head commit |
 | 6 | `## Keputusan` | tidak | pilihan yang diambil di PR ini dan alasannya |
 | 7 | `## Yang tidak tercakup` | tidak | batas jujur: yang belum diuji, yang sengaja ditinggal |
-| 8 | `## Infografis` | ya | gambar hasil generator, satu baris gambar |
+| 8 | `## Infografis` | hanya kalau ada yang bisa dilihat | gambar hasil generator, satu baris gambar |
 
 Body yang masih memakai template lama tetap lolos: `## Sebelum dan sesudah` dan `## Kredit dan kerja
 terkait` boleh ada, dan isinya diperiksa seperti bagian lain. Yang tidak boleh: tabel yang isinya
@@ -60,7 +61,9 @@ yang jadi PR lain.
 dijalankan ditulis sebagai tidak dijalankan.
 
 **Infografis.** Satu gambar, hasil `scripts/ci/pr_infographic.py`, diunggah ke body sebagai lampiran
-GitHub. Bentuknya di `pr-infographic-reference.md`.
+GitHub. Bentuknya di `pr-infographic-reference.md`. Kalau PR-nya tidak mengubah apa pun yang bisa
+dilihat, bagian ini tidak dipasang. Kalau dipasang, isinya harus gambar: bagian yang dipasang tapi
+kosong ditolak gate, karena gambar kosong menyita perhatian tanpa memberi kabar.
 
 ## Aturan gambar
 

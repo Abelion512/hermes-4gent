@@ -104,3 +104,28 @@ def test_a_table_that_keeps_the_template_example_row_is_refused() -> None:
     body = BODY.replace("| `assistant-message.tsx` | dua `ActionsMenu` | satu `moreMenu` |",
                         "| ... | ... | ... |")
     assert any("keeps the template's example row" in p for p in cpb.check(body, TEMPLATE))
+
+def test_a_test_only_change_does_not_owe_a_picture() -> None:
+    """A test, a script or a doc has nothing to show: the picture would be a box with a sentence."""
+    body = BODY.replace(f"\n## Infografis\n{PICTURE}\n", "\n")
+    assert cpb.check(body, TEMPLATE, ["apps/desktop/src/lib/find-text-match.test.ts"]) == []
+
+
+def test_a_ui_change_owes_a_picture() -> None:
+    body = BODY.replace(f"\n## Infografis\n{PICTURE}\n", "\n")
+    for changed in ("apps/desktop/src/components/assistant-ui/thread/assistant-message.tsx",
+                    "apps/desktop/src/styles.css"):
+        assert "missing section: Infografis" in cpb.check(body, TEMPLATE, [changed])
+
+
+def test_without_a_file_list_every_body_owes_a_picture() -> None:
+    body = BODY.replace(f"\n## Infografis\n{PICTURE}\n", "\n")
+    assert "missing section: Infografis" in cpb.check(body, TEMPLATE)
+
+
+def test_a_picture_section_that_is_present_still_has_to_carry_one() -> None:
+    """Optional does not mean empty: a section that is there says something or it is not there."""
+    body = BODY.replace(PICTURE, "tidak ada")
+    assert any("carries no picture" in p for p in cpb.check(body, TEMPLATE,
+                                                            ["apps/desktop/src/lib/x.test.ts"]))
+

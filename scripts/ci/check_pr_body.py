@@ -7,7 +7,11 @@ that says "tidak dibuat" instead of carrying a picture, pushes that work onto
 whoever reads the pull request next. This check makes the template load-bearing:
 
   * the body opens with the template's bold lead and ends with
-    `## Infografis`; the sections between them are the body's to choose;
+    `## Infografis` when it carries one; the sections between them are the
+    body's to choose;
+  * `## Infografis` is owed only by a pull request with something to look at —
+    a screen, a style, a component, a picture. A test, script, doc or backend
+    change has nothing to show, and a picture with nothing in it is refused;
   * every section the body does carry holds text of its own — a missing
     optional section is fine, an empty one is not;
   * a table carries at least one row of real values: a header alone, rows of
@@ -45,7 +49,18 @@ IMAGE_URL = re.compile(r"\.(png|jpe?g|webp|gif)(\?|$)", re.IGNORECASE)
 # rest of the template is offered, not demanded — a body scales its detail to the change, and a
 # section that must always be there ends up filled with "tidak ada" on every pull request. A section
 # that IS there is still checked for text, and a table for data.
-REQUIRED_SECTIONS = frozenset({"Singkatnya", "Infografis"})
+REQUIRED_SECTIONS = frozenset({"Singkatnya"})
+
+# A pull request owes a picture when it changes something a reader can look at. Everything else — a
+# test, a script, a document, a backend change — has nothing to show, and a picture of nothing is
+# worse than no picture: it takes the reader's eye and tells them there is nothing to see.
+VISIBLE_SUFFIXES = (".tsx", ".jsx", ".css", ".scss", ".sass", ".less", ".html",
+                    ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp")
+
+
+def needs_picture(changed: list[str]) -> bool:
+    """Whether this pull request changes something that can be looked at."""
+    return any(path.strip().lower().endswith(VISIBLE_SUFFIXES) for path in changed if path.strip())
 
 # A table is the one place a body states what changed per thing, before and after. A table with a
 # header and no row, or rows whose cells are all a placeholder, says nothing and reads as filled.
@@ -142,7 +157,7 @@ def has_picture(text: str) -> bool:
     return False
 
 
-def check(body: str, template: str) -> list[str]:
+def check(body: str, template: str, changed: list[str] | None = None) -> list[str]:
     """Every problem with this body, as sentences a person can act on."""
     wanted = template_sections(template)
     if not wanted:
@@ -152,7 +167,9 @@ def check(body: str, template: str) -> list[str]:
     problems: list[str] = []
     for name in wanted:
         if name not in found:
-            if name in REQUIRED_SECTIONS:
+            owed = name in REQUIRED_SECTIONS or (name == INFOGRAPHIC
+                                                 and (changed is None or needs_picture(changed)))
+            if owed:
                 problems.append(f"missing section: {name}")
             continue
         if name == INFOGRAPHIC:
@@ -176,8 +193,8 @@ def check(body: str, template: str) -> list[str]:
     if present:
         if present[0] != wanted[0]:
             problems.append(f"the body has to open with {wanted[0]}, not {present[0]}")
-        if present[-1] != wanted[-1]:
-            problems.append(f"the body has to end with {wanted[-1]}, not {present[-1]}")
+        if INFOGRAPHIC in found and present[-1] != INFOGRAPHIC:
+            problems.append(f"the body has to end with {INFOGRAPHIC}, not {present[-1]}")
 
     problems.extend(table_problems(found, template_example_rows(template)))
     return problems
@@ -219,11 +236,16 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Check a pull request body against the template.")
     parser.add_argument("--body-file", required=True, help="file holding the pull request body")
     parser.add_argument("--template", default=str(DEFAULT_TEMPLATE), help="the pull request template")
+    parser.add_argument("--changed-files", type=Path,
+                        help="file listing the paths this pull request changes, one per line; "
+                             "without it every pull request is treated as if it owes a picture")
     args = parser.parse_args(argv)
 
     body = Path(args.body_file).read_text(encoding="utf-8-sig")
     template = Path(args.template).read_text(encoding="utf-8-sig")
-    problems = check(body, template)
+    changed = (args.changed_files.read_text(encoding="utf-8").splitlines()
+               if args.changed_files else None)
+    problems = check(body, template, changed)
 
     if not problems:
         print("pr body: every section of the template is filled.")
