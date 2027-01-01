@@ -1,52 +1,44 @@
-<!-- Urutan bagian di bawah ini disalin dari body PR rujukan (teknium1, NousResearch/hermes-agent
-     #180716): Singkatnya, Yang berubah, Sebelum dan sesudah, Kredit dan kerja terkait, Yang tidak
-     tercakup, Tes, Infografis. Jangan menambah, membuang, atau menukar urutannya.
-     Aturan panjangnya: docs/engineering/pr-body-standard.md
-     Bentuk gambarnya: docs/engineering/pr-infographic-reference.md -->
+<!--
+  Body standar. Urutannya tetap, dan gate `Body fills the template` menolak body yang melewatkan
+  salah satu bagian wajib, mengosongkannya, atau menulis tabel tanpa baris data.
+  "Kredit dan kerja terkait" opsional: tulis kalau ada kerja sebelumnya yang jadi dasar PR ini.
+-->
 
-**Singkatnya:** <!-- Satu paragraf, bahasa biasa: apa yang berubah bagi orang yang memakai ini,
-sebelum dan sesudahnya. Sebut istilah teknisnya kalau memang perlu, tapi jangan mulai dari situ. -->
+**Singkatnya:** Apa yang pembaca lihat sebelum dan sesudah perubahan ini, untuk siapa, dan apa yang
+sengaja tidak berubah. Kalau ada pengukuran, sebutkan di mana diukur dan dengan apa.
 
-
+| Bagian | base | PR ini |
+|---|---|---|
+| nama berkas, komponen, selector, atau perintah | nilai sebelum | nilai sesudah |
 
 ## Yang berubah
 
-<!-- Kalimat penuh, bukan potongan. Sebut path berkasnya di dalam kalimat itu. Satu poin untuk satu
-     perubahan, bukan satu poin untuk satu berkas. -->
+- Satu baris per perubahan: nama berkas atau komponen, apa yang berubah, dan sebabnya kalau tidak
+  kelihatan dari diff.
 
--
+## Tangkapan layar
 
-## Sebelum dan sesudah
-
-<!-- Tabel keadaan, bukan ringkasan: satu baris untuk satu hal yang berubah. Untuk PR yang punya
-     permukaan, tambahkan tabel potongan layar nyata sesudah tabel ini.
-     PR tanpa permukaan: tulis apa yang dibandingkan dan dengan cara apa. -->
-
-| Hal | Sebelum | Sesudah |
-|---|---|---|
-|  |  |  |
-
-## Kredit dan kerja terkait
-
-<!-- Siapa yang menulis bagian ini lebih dulu, PR lain yang bertumpuk, PR yang harus mendarat lebih
-     dulu atau belakangan. Tulis "tidak ada" kalau memang tidak ada. -->
-
-## Yang tidak tercakup
-
-<!-- Batas jujur: apa yang tidak ditangani PR ini, apa yang belum diuji, apa yang sengaja
-     ditinggal. Daftar ini yang membuat pembaca tidak perlu menebak. -->
-
--
+Gambar keadaan sebelum dan sesudah untuk perubahan yang terlihat. Perubahan yang tidak punya
+permukaan (skrip, CI, data, dokumen) menulis `tidak ada` beserta alasannya.
 
 ## Tes
 
-<!-- Perintah yang benar-benar dijalankan, jumlah lulus/gagal, dan head commit-nya. Check CI yang
-     berjalan di commit ini disebut namanya. Yang tidak dijalankan ditulis sebagai tidak dijalankan. -->
+- Tes baru: nama berkas dan perilaku yang dikuncinya, termasuk kasus yang gagal tanpa perubahan ini.
+- Tes yang disesuaikan, dan jumlah yang lulus kalau dijalankan.
+
+## Keputusan
+
+- Pilihan yang diambil di PR ini dan alasannya, satu baris per keputusan.
+
+## Yang tidak tercakup
+
+- Batas yang jujur: apa yang tidak dijalankan, apa yang tidak diubah, apa yang bergantung pada hal
+  lain.
+
+## Kredit dan kerja terkait
+
+tidak ada
 
 ## Infografis
 
-<!-- Hasil generator, diunggah ke body (URL lampiran GitHub), tidak pernah di-commit.
-     python scripts/ci/pr_infographic.py --schema
-     python scripts/ci/pr_infographic.py --facts fakta.json --out pr-<nomor>.png -->
-
-![Infografis PR #<nomor>](<url-lampiran-github>)
+Satu gambar, hasil `scripts/ci/pr_infographic.py`, diunggah ke body sebagai lampiran GitHub.

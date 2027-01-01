@@ -12,19 +12,26 @@ import check_pr_body as cpb
 
 TEMPLATE = """**Singkatnya:** apa yang berubah, untuk siapa.
 
+| Bagian | base | PR ini |
+|---|---|---|
+| ... | ... | ... |
+
 ## Yang berubah
 ...
 
-## Sebelum dan sesudah
+## Tangkapan layar
 ...
 
-## Kredit dan kerja terkait
+## Tes
+...
+
+## Keputusan
 ...
 
 ## Yang tidak tercakup
 ...
 
-## Tes
+## Kredit dan kerja terkait
 ...
 
 ## Infografis
@@ -34,56 +41,71 @@ TEMPLATE = """**Singkatnya:** apa yang berubah, untuk siapa.
 PICTURE = ("![infografis](https://github.com/user-attachments/assets/"
            "00000000-0000-0000-0000-000000000000)")
 
-BODY = f"""**Singkatnya:** satu berkas CI, tanpa perubahan perilaku.
+BODY = f"""**Singkatnya:** satu menu untuk dua jalur, tanpa perubahan perilaku lain.
+
+| Bagian | base | PR ini |
+|---|---|---|
+| `assistant-message.tsx` | dua `ActionsMenu` | satu `moreMenu` |
 
 ## Yang berubah
-- `scripts/ci/check_pr_body.py` baru
+- `assistant-message.tsx`: menu disatukan.
 
-## Sebelum dan sesudah
-tabel keadaan
-
-## Kredit dan kerja terkait
+## Tangkapan layar
 tidak ada
 
-## Yang tidak tercakup
-tidak menyentuh UI
-
 ## Tes
-`python tests/ci/test_check_pr_body.py`: 5 lulus, 0 gagal
+- `read-aloud-progress-notes.test.tsx`: state playback.
+
+## Keputusan
+- Stop tetap di strip composer.
+
+## Yang tidak tercakup
+- HUD tidak dijalankan manual.
 
 ## Infografis
 {PICTURE}
 """
 
 
-def test_a_full_body_passes_and_tidak_ada_is_allowed() -> None:
-    """The template tells the author to write `tidak ada`, so the check must not refuse it."""
+def test_a_full_reference_body_passes_without_the_optional_credit_section() -> None:
+    """The reference shape leaves credit out when there is nothing to credit."""
     assert cpb.check(BODY, TEMPLATE) == []
 
 
+def test_the_credit_section_is_checked_when_it_is_there() -> None:
+    body = BODY.replace("## Yang tidak tercakup", "## Kredit dan kerja terkait\ntidak dibuat\n\n## Yang tidak tercakup")
+    assert "empty section: Kredit dan kerja terkait" in cpb.check(body, TEMPLATE)
+
+
 def test_a_missing_section_is_named() -> None:
-    body = BODY.replace("## Tes\n`python tests/ci/test_check_pr_body.py`: 5 lulus, 0 gagal\n", "")
-    problems = cpb.check(body, TEMPLATE)
-    assert "missing section: Tes" in problems, problems
+    body = BODY.replace("## Tes\n- `read-aloud-progress-notes.test.tsx`: state playback.\n", "")
+    assert "missing section: Tes" in cpb.check(body, TEMPLATE)
 
 
 def test_an_empty_section_is_named() -> None:
-    body = BODY.replace("tidak menyentuh UI", "tidak dibuat")
-    problems = cpb.check(body, TEMPLATE)
-    assert "empty section: Yang tidak tercakup" in problems, problems
+    body = BODY.replace("- HUD tidak dijalankan manual.", "tidak dibuat")
+    assert "empty section: Yang tidak tercakup" in cpb.check(body, TEMPLATE)
 
 
 def test_sections_out_of_the_template_order_are_refused() -> None:
-    """Swapping two sections keeps every one of them present, so only the order can catch it."""
     swapped = BODY.replace(
-        "## Yang berubah\n- `scripts/ci/check_pr_body.py` baru\n\n## Sebelum dan sesudah\ntabel keadaan\n",
-        "## Sebelum dan sesudah\ntabel keadaan\n\n## Yang berubah\n- `scripts/ci/check_pr_body.py` baru\n",
+        "## Yang berubah\n- `assistant-message.tsx`: menu disatukan.\n\n## Tangkapan layar\ntidak ada\n",
+        "## Tangkapan layar\ntidak ada\n\n## Yang berubah\n- `assistant-message.tsx`: menu disatukan.\n",
     )
-    problems = cpb.check(swapped, TEMPLATE)
-    assert any(problem.startswith("sections are out of the template's order") for problem in problems), problems
+    assert any(p.startswith("sections are out of the template's order") for p in cpb.check(swapped, TEMPLATE))
+
+
+def test_a_table_with_a_header_and_no_row_is_refused() -> None:
+    body = BODY.replace("| `assistant-message.tsx` | dua `ActionsMenu` | satu `moreMenu` |\n", "")
+    assert any("a header and no row" in p for p in cpb.check(body, TEMPLATE))
+
+
+def test_a_table_of_placeholders_is_refused() -> None:
+    body = BODY.replace("| `assistant-message.tsx` | dua `ActionsMenu` | satu `moreMenu` |",
+                        "| — | — | — |")
+    assert any("only placeholders" in p for p in cpb.check(body, TEMPLATE))
 
 
 def test_an_infographic_without_a_picture_is_refused() -> None:
     body = BODY.replace(PICTURE, "tidak dibuat")
-    problems = cpb.check(body, TEMPLATE)
-    assert any("carries no picture" in problem for problem in problems), problems
+    assert any("carries no picture" in p for p in cpb.check(body, TEMPLATE))

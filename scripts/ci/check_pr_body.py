@@ -37,6 +37,17 @@ BOLD_LEAD = re.compile(r"^\*\*(.+?):\*\*", re.MULTILINE)
 IMAGE = re.compile(r"!\[[^\]]*\]\((https?://[^)\s]+)\)")
 IMAGE_URL = re.compile(r"\.(png|jpe?g|webp|gif)(\?|$)", re.IGNORECASE)
 
+# Sections the template asks for but that a pull request may honestly omit: nothing in this repo
+# credits earlier work most of the time, and a section that must always be there ends up filled with
+# "tidak ada" on every pull request. Skipped when absent, still checked for text when present.
+OPTIONAL_SECTIONS = frozenset({"Kredit dan kerja terkait"})
+
+# A table is the one place a body states what changed per thing, before and after. A table with a
+# header and no row, or rows whose cells are all a placeholder, says nothing and reads as filled.
+TABLE_ROW = re.compile(r"^\s*\|(.+)\|\s*$")
+TABLE_RULE = re.compile(r"^\s*\|[-: |]+\|\s*$")
+PLACEHOLDER_CELL = frozenset({"", "-", "--", "—", "–", "n/a", "tidak ada", "tbd"})
+
 # A section that only says it was skipped is not a filled section.
 # "tidak ada" is not here on purpose: the template tells the author to write it in
 # "Kredit dan kerja terkait" when there is nothing to credit.
@@ -111,7 +122,8 @@ def check(body: str, template: str) -> list[str]:
     problems: list[str] = []
     for name in wanted:
         if name not in found:
-            problems.append(f"missing section: {name}")
+            if name not in OPTIONAL_SECTIONS:
+                problems.append(f"missing section: {name}")
             continue
         if name == INFOGRAPHIC:
             if not has_picture(found[name]):
@@ -127,8 +139,38 @@ def check(body: str, template: str) -> list[str]:
     # The body's own order, against the template's. `found` keeps insertion order,
     # so this compares what the author wrote, not what the loop above asked for.
     present = [name for name in found if name in wanted]
-    if all(name in found for name in wanted) and present != wanted:
-        problems.append(f"sections are out of the template's order: {', '.join(wanted)}")
+    required = [name for name in wanted if name not in OPTIONAL_SECTIONS]
+    if all(name in found for name in required) and [n for n in present if n in required] != required:
+        problems.append(f"sections are out of the template's order: {', '.join(required)}")
+
+    problems.extend(table_problems(found))
+    return problems
+
+
+def table_problems(sections: dict[str, str]) -> list[str]:
+    """A table that only has a header, or only placeholder cells, states nothing."""
+    problems: list[str] = []
+    for name, text in sections.items():
+        rows: list[list[str]] = []
+        seen_rule = False
+        for line in text.splitlines():
+            if TABLE_RULE.match(line):
+                seen_rule = True
+                continue
+            match = TABLE_ROW.match(line)
+            if match:
+                rows.append([cell.strip().strip('*_`') for cell in match.group(1).split("|")])
+        if not rows:
+            continue
+        header, data = rows[0], rows[1:]
+        if not seen_rule:
+            problems.append(f"section {name} has a table with no header rule (| --- |) under the first row")
+            continue
+        if not data:
+            problems.append(f"section {name} has a table with a header and no row")
+            continue
+        if all(all(cell.lower() in PLACEHOLDER_CELL for cell in row) for row in data):
+            problems.append(f"section {name} has a table whose rows carry no value, only placeholders")
     return problems
 
 
