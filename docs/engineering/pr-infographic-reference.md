@@ -1,4 +1,7 @@
-# Rujukan poster infografis PR
+# Historical research only. This document records upstream samples and does not define
+# requirements for this repository's posters. Follow `docs/skills/pr-poster/SKILL.md`.
+
+# Rujukan poster infografis PR (arsip)
 
 Gambar di body PR menyalin poster teknium1 di `NousResearch/hermes-agent`, bukan render generator kita.
 Dokumen ini ditulis ulang 1 Jan 2027 dari 34 PR yang saya buka pikselnya, bukan dari judul bagian.
