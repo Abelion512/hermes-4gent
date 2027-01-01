@@ -1,0 +1,104 @@
+# The poster on every pull request
+
+One picture per pull request, in `## Infografis`. Its job: a person who never opens the diff
+sees what changed, in five seconds.
+
+The poster is not evidence. Real screenshots stay in `## Tangkapan layar`, and the poster never
+claims anything the screenshots or the tests do not back.
+
+## When this applies
+
+Every pull request, including ones with no visible surface. A script or CI change still gets a
+poster; its subject is the state that changed, not a fake screen.
+
+## Step 1: three facts, taken from the diff
+
+1. What changes for the person using it.
+2. Who is unaffected.
+3. One state that can be compared: before, then after.
+
+All three come from this pull request's own diff and tests, and they are already in the body
+before anything is drawn. A number is used only when the number means something to a reader who
+does not read code. Line counts are not impact.
+
+## Step 2: the brief, three lines
+
+- **Claim:** the title, one human sentence, at most 8 words.
+- **Scene:** one object or place that can be drawn: a gate, a lamp, an engine, a frame, a door.
+- **State:** what differs between the two panels.
+
+## Step 3: the rules
+
+- Title in human language, at most 8 words, naming the consequence. Never a file or function name.
+- One drawn scene, not a box holding text.
+- Before and after must differ in one glance: same crop, same position, same framing, exactly one
+  thing different between the panels.
+- One palette: paper-toned background, ink text, one accent colour.
+- 1024x1024.
+- The text must be readable. The title is the only text unless a label carries the change.
+- No wordmark, no repository name in the picture.
+
+## Step 4: forbidden
+
+PR number, SHA, badges, risk meters, file lists, function names, line counts, empty boxes holding
+two or three words, and one template reused for every pull request.
+
+## Step 5: one render
+
+Draw once. Do not produce variants.
+
+Check the text from pixel crops, not from the whole image: the title, every label, every caption.
+A picture whose text is broken is reported as broken and never pasted into a body.
+
+At most one retry, and only when the brief was wrong, not when the model drifted.
+
+## Proven prompt
+
+This is the prompt behind the poster on PR #63, which the repository owner approved. Replace the
+quoted title and the scene sentences; keep the frame.
+
+```
+Flat editorial poster illustration, square 1024x1024. Warm paper background (#f2ece1), all line work and type in dark ink (#2b2b28), exactly one accent color: muted terracotta (#b4593a). Visible paper grain, hand-printed editorial feel. No gradients, no glow, no neon, no 3D gloss.
+
+Top of the poster: a title in a clean humanist serif, set on two lines, spelled exactly: "The version tag is gone from the bar". The title fills the top quarter.
+
+Below the title: two large panels side by side, divided by one thin vertical rule. Both panels are exactly the same size and the same crop. Each panel shows the bottom half of the same small app window standing on the same plain desk surface: a rounded window body with three faint horizontal text lines inside, and a thin dark strip running along its base like a low shelf, with one small round indicator at the right end of that strip.
+
+Left panel: a small paper tag hangs from the thin base strip on a short string, and the tag is printed with exactly: "v0.21.7".
+
+Right panel: the identical window, the identical base strip, and no tag at all. The string and the tag are simply absent, leaving the same clean strip.
+
+The two panels must differ in exactly one thing: the hanging tag. Same window shape, same text lines, same strip, same indicator, same desk, same shadows, same colors in both panels. No cross, no arrow, no replacement object, no extra mark in the right panel.
+
+Add no other words anywhere: no version numbers other than v0.21.7, no PR numbers, no hashes, no badges, no wordmark, no logo, no risk meters, no caption.
+```
+
+Notes from that render:
+
+- The model returns 1254x1254 even when asked for 1024. Resize to 1024x1024 before use.
+- The panels drift a few pixels. What matters is that only one thing differs.
+- Ask for one vertical rule between the panels, or the render comes back with two.
+
+## Step 6: QC before pasting
+
+Six questions, every answer yes.
+
+1. Can I say what changed after five seconds?
+2. Is there a drawn object or scene, rather than a box of text?
+3. Is there one comparable state, before and after?
+4. Zero PR numbers, SHAs, badges, risk meters, file lists?
+5. Zero function names and file names?
+6. Could this poster go on another pull request unchanged? If yes, it is a template: reject it.
+
+## Where it goes
+
+Uploaded into `## Infografis` as a body attachment, never committed to the tree, with one line
+under it naming the short head SHA it was drawn for.
+
+## Limits
+
+Image generation is metered. One pull request, one render; a second render is a retry, not a habit.
+When the quota runs out, report which pull requests are still waiting instead of drawing something
+weaker.
+
+Background: `docs/engineering/pr-infographic-spec.md` and `docs/engineering/pr-infographic-reference.md`.
