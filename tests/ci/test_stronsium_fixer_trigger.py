@@ -10,15 +10,23 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import yaml
+from ruamel.yaml import YAML
 
 from scripts.ci import stronsium_fixer
 
 WORKFLOW = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "stronsium-fixer.yml"
 
+# The condition the job carries, written out in full. Compared whole rather than clause by clause:
+# a version that joined the two halves with `||` would still contain every clause, and would let a
+# green run on a pull request through.
+CONDITION = (
+    "github.event_name == 'repository_dispatch' || "
+    "(github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'failure')"
+)
+
 
 def _workflow() -> dict:
-    return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    return YAML(typ="safe").load(WORKFLOW.read_text(encoding="utf-8"))
 
 
 def test_a_successful_run_on_main_is_not_a_finding() -> None:
@@ -63,17 +71,14 @@ def test_an_unrelated_event_is_not_a_finding() -> None:
 def test_the_job_skips_everything_but_a_red_pull_request_run_or_a_dispatch() -> None:
     condition = " ".join(str(_workflow()["jobs"]["fix"]["if"]).split())
 
-    assert "github.event_name == 'repository_dispatch'" in condition
-    assert "github.event.workflow_run.event == 'pull_request'" in condition
-    assert "github.event.workflow_run.conclusion == 'failure'" in condition
-    # Joined with `||` and `&&`: a dispatch runs, everything else needs both halves.
-    assert "||" in condition and "&&" in condition
+    assert condition == CONDITION
 
 
 def test_the_later_steps_run_only_when_a_head_was_resolved() -> None:
     steps = _workflow()["jobs"]["fix"]["steps"]
     gated = [step for step in steps if str(step.get("if") or "").strip() == "steps.verify.outputs.head_ref != ''"]
 
-    names = {str(step.get("name")) for step in gated}
+    names = sorted(str(step.get("name")) for step in gated)
 
-    assert names == {"Check out the pull request head", "Fix, commit and push"}
+    # A list, not a set: two steps that happen to share a name must not collapse into one entry.
+    assert names == ["Check out the pull request head", "Fix, commit and push"]
