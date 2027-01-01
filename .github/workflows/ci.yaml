@@ -60,8 +60,11 @@ permissions:
 # parked in a group blocks every later run in that group, and a run waiting for
 # a runner label that no longer exists parks indefinitely; only a different
 # group name escapes it. Bump the suffix if main's group ever wedges again.
+# v2 (2026-01-01): the 2026-12-29 run for PR #26 parked on a Blacksmith label that no runner
+# serves any more and held `ci-26`, so every later pull_request run for that PR sat pending with
+# no jobs. The new prefix frees every run still waiting behind a parked group.
 concurrency:
-  group: ci-${{ inputs.release == true && github.run_id || (github.event_name == 'pull_request' && github.event.pull_request.number || (github.ref == 'refs/heads/main' && 'main-v2' || github.ref)) }}
+  group: ci-v2-${{ inputs.release == true && github.run_id || (github.event_name == 'pull_request' && github.event.pull_request.number || (github.ref == 'refs/heads/main' && 'main-v2' || github.ref)) }}
   cancel-in-progress: ${{ inputs.release != true && github.event_name != 'push' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main')) }}
 
 jobs:

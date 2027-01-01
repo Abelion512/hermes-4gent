@@ -1,20 +1,68 @@
 import type { ThreadMessage } from '@assistant-ui/react'
-import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { toChatMessages } from '@/lib/chat-messages'
 import { toRuntimeMessage } from '@/lib/chat-runtime'
+import { playSpeechText } from '@/lib/voice-playback'
 import type { SessionMessage } from '@/types/hermes'
 
 import { stubThreadEnvironment, ThreadRuntime } from '../test-utils'
 
 import { Thread } from '.'
 
+// The read-aloud row ends in a speech call; the row's own choice of text is what these tests
+// assert, so the playback itself is replaced.
+vi.mock('@/lib/voice-playback', async importOriginal => {
+  const actual = await importOriginal<Record<string, unknown>>()
+
+  return { ...actual, playSpeechText: vi.fn(async () => {}) }
+})
+
 beforeEach(stubThreadEnvironment)
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
 })
+
+// The turn's actions menu: the trigger is hover-only (outside the accessibility tree), so it is found
+// by its label, and the menu renders in a portal, so its rows are found through `screen`. It is always
+// opened by one Enter, and every pick has to leave the menu closed: reading a row out of a menu that is
+// still open would stop testing that one Enter opens one.
+const openTurnMenu = async (name: RegExp) => {
+  fireEvent.keyDown(screen.getAllByLabelText('More actions')[0]!, { key: 'Enter' })
+
+  const item = await waitFor(() => {
+    const found = screen.queryAllByRole('menuitem').find(candidate => name.test(candidate.textContent ?? ''))
+    expect(found).toBeDefined()
+
+    return found!
+  })
+
+  return item
+}
+
+const menuIsClosed = () =>
+  waitFor(() => expect(screen.queryAllByRole('menuitem')).toHaveLength(0))
+
+// A Radix item selects on Enter and closes the menu itself.
+const pickItem = async (name: RegExp) => {
+  fireEvent.keyDown(await openTurnMenu(name), { key: 'Enter' })
+  await menuIsClosed()
+}
+
+// Copy full response is a Radix item that keeps the menu open on purpose, so its row can show
+// "Copied": its onSelect calls preventDefault, and Radix cancels the close. Escape closes the menu from
+// that row, and the closed state is asserted like every other pick.
+const pickCopyFull = async (name: RegExp) => {
+  // The row is taken before the press: the pick renames it to "Copied", so looking it up afterwards
+  // would race the clipboard promise.
+  const row = await openTurnMenu(name)
+
+  fireEvent.click(row)
+  fireEvent.keyDown(row, { key: 'Escape' })
+  await menuIsClosed()
+}
 
 it('keeps background continuations in one response with one action bar and the original message identities', async () => {
   const content = '[IMPORTANT: Background process proc_example completed normally (exit code 0).\nOutput:\nVerified.]'
@@ -63,11 +111,12 @@ it('keeps background continuations in one response with one action bar and the o
     // response-copy-scope.test.tsx.
     fireEvent.click(within(actions).getAllByRole('button', { name: /^copy$/i })[0]!)
     await waitFor(() => expect(clipboard.writeText).toHaveBeenLastCalledWith('The deployment is verified.'))
-    fireEvent.click(within(actions).getByRole('button', { name: /copy full response/i }))
+    // Copy full response and Branch sit behind the turn's one actions menu.
+    await pickCopyFull(/copy full response/i)
     await waitFor(() =>
       expect(clipboard.writeText).toHaveBeenLastCalledWith('Checking the deployment.\n\nThe deployment is verified.')
     )
-    fireEvent.click(within(actions).getByRole('button', { name: /branch/i }))
+    await pickItem(/branch/i)
     expect(branch).toHaveBeenLastCalledWith(messages[3]!.id)
 
     const pending: ThreadMessage[] = [
@@ -155,4 +204,76 @@ it('reuses cached group signatures for settled turns while a later reply streams
   } finally {
     stringifySpy.mockRestore()
   }
+})
+
+it('reads the whole response only when Shift chose the read-aloud row', async () => {
+  const speech = vi.mocked(playSpeechText)
+  const stored = [
+    { role: 'user', content: 'Verify it.', timestamp: 1 },
+    { role: 'assistant', content: 'Checking the deployment.', timestamp: 2 },
+    {
+      role: 'user',
+      content: '[IMPORTANT: Background process proc_example completed normally (exit code 0).\nOutput:\nVerified.]',
+      timestamp: 3,
+      display_kind: 'process_complete',
+      display_metadata: { display_text: 'Background Process Finished: verify' }
+    },
+    { role: 'assistant', content: 'The deployment is verified.', timestamp: 4 }
+  ] as SessionMessage[]
+
+  render(
+    <ThreadRuntime messages={toChatMessages(stored).map(toRuntimeMessage)}>
+      <Thread />
+    </ThreadRuntime>
+  )
+
+  // Radix dispatches its own select event, so the row has to read the shift from the key that
+  // chose it. Without that, Shift+Enter on the row reads the tail reply instead of the response.
+  const openReadAloud = () => openTurnMenu(/read aloud/i)
+
+  fireEvent.keyDown(await openReadAloud(), { key: 'Enter' })
+  await waitFor(() => expect(speech).toHaveBeenLastCalledWith('The deployment is verified.', expect.anything()))
+  await menuIsClosed()
+
+  fireEvent.keyDown(await openReadAloud(), { key: 'Enter', shiftKey: true })
+  await waitFor(() =>
+    expect(speech).toHaveBeenLastCalledWith(
+      'Checking the deployment.\n\nThe deployment is verified.',
+      expect.anything()
+    )
+  )
+  await menuIsClosed()
+})
+
+it('forgets a Shift press that never chose the read-aloud row', async () => {
+  const speech = vi.mocked(playSpeechText)
+  const stored = [
+    { role: 'user', content: 'Verify it.', timestamp: 1 },
+    { role: 'assistant', content: 'Checking the deployment.', timestamp: 2 },
+    {
+      role: 'user',
+      content: '[IMPORTANT: Background process proc_example completed normally (exit code 0).\nOutput:\nVerified.]',
+      timestamp: 3,
+      display_kind: 'process_complete',
+      display_metadata: { display_text: 'Background Process Finished: verify' }
+    },
+    { role: 'assistant', content: 'The deployment is verified.', timestamp: 4 }
+  ] as SessionMessage[]
+
+  render(
+    <ThreadRuntime messages={toChatMessages(stored).map(toRuntimeMessage)}>
+      <Thread />
+    </ThreadRuntime>
+  )
+
+  const openReadAloud = () => openTurnMenu(/read aloud/i)
+
+  // Shift down on the row, then the pointer leaves it: nothing is selected, so the flag must
+  // not survive the press. The next plain Enter reads the tail reply, not the whole group.
+  const item = await openReadAloud()
+  fireEvent.keyDown(item, { key: 'Shift', shiftKey: true })
+  fireEvent.pointerLeave(item)
+  fireEvent.keyDown(item, { key: 'Enter' })
+  await waitFor(() => expect(speech).toHaveBeenLastCalledWith('The deployment is verified.', expect.anything()))
+  await menuIsClosed()
 })

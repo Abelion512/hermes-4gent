@@ -93,12 +93,10 @@ import { triggerHaptic } from '@/lib/haptics'
 import {
   AudioLines,
   CheckCircle2,
-  GitForkIcon,
   Loader2Icon,
   MoreHorizontal,
   RefreshCwIcon,
   SmilePlusIcon,
-  VolumeXIcon,
   XIcon
 } from '@/lib/icons'
 import { extractPreviewTargets } from '@/lib/preview-targets'
@@ -1596,6 +1594,117 @@ function useReadAloudAction({
   }
 }
 
+/**
+ * The ⋯ menu: reply, branch, copy-full, read aloud and refresh.
+ *
+ * A component of its own because the bar around it has a code-health cap on branches, and every
+ * conditional the menu renders was one of them. The read-aloud row lives here, and Radix
+ * dispatches its own select event, so the shift that chose the row is read from the key or pointer
+ * that got there: default reads the current reply, Shift the whole response group.
+ */
+const MoreActionsMenu: FC<{
+  branchInNewChat?: () => void
+  canReply: boolean
+  copy: { branchNewChat: string; copyFullResponse: string; moreActions: string; refresh: string; reply: string }
+  fullResponseAvailable: boolean
+  getFullResponseText: () => string
+  readAloud: ReadAloudActionState
+  reload: () => void
+  reloadDisabled: boolean
+  startReply: () => void
+}> = ({
+  branchInNewChat,
+  canReply,
+  copy,
+  fullResponseAvailable,
+  getFullResponseText,
+  readAloud,
+  reload,
+  reloadDisabled,
+  startReply
+}) => {
+  const readAloudShift = useRef(false)
+  const captureReadAloudShift = (event: { shiftKey?: boolean }) => {
+    readAloudShift.current = Boolean(event.shiftKey)
+  }
+  // A Shift press that ends anywhere but this row selects nothing, so the flag has to die with the
+  // press. Otherwise the next activation that never touches this row — typeahead on "r", a bare
+  // Enter — reads the whole response group instead of the tail reply.
+  const forgetReadAloudShift = () => {
+    readAloudShift.current = false
+  }
+
+  return (
+    <ActionsMenu
+      ariaLabel={copy.moreActions}
+      items={kit => (
+        <>
+          {canReply && renderActionItem(kit, { icon: 'reply', key: 'reply', label: copy.reply, onSelect: startReply })}
+          {branchInNewChat &&
+            renderActionItem(kit, {
+              icon: 'git-branch',
+              key: 'branch',
+              label: copy.branchNewChat,
+              onSelect: branchInNewChat
+            })}
+          {fullResponseAvailable && (
+            <CopyButton appearance={kit.copyAppearance} label={copy.copyFullResponse} text={getFullResponseText} />
+          )}
+          {renderActionItem(kit, {
+            iconNode: <AudioLines className="size-3.5" />,
+            key: 'read-aloud',
+            label: readAloud.menuLabel,
+            onKeyDown: captureReadAloudShift,
+            onPointerCancel: forgetReadAloudShift,
+            onPointerDown: captureReadAloudShift,
+            onPointerLeave: forgetReadAloudShift,
+            onSelect: () => {
+              const shiftKey = readAloudShift.current
+
+              readAloudShift.current = false
+              readAloud.onActivate({ shiftKey })
+            },
+            disabled: readAloud.disabled
+          })}
+          {renderActionItem(kit, {
+            iconNode: <RefreshCwIcon className="size-3.5" />,
+            key: 'refresh',
+            label: copy.refresh,
+            disabled: reloadDisabled,
+            onSelect: reload
+          })}
+        </>
+      )}
+    >
+      <Button aria-label={copy.moreActions} size="icon" type="button" variant="ghost">
+        <MoreHorizontal className="size-3.5" />
+      </Button>
+    </ActionsMenu>
+  )
+}
+
+/** Whether read aloud owns the bar right now, either half of it. */
+const readAloudIsBusy = (readAloud: ReadAloudActionState) => readAloud.isPreparing || readAloud.isSpeaking
+
+/**
+ * The two markers the bar adds while read aloud runs: a progress line across the message and a
+ * wave. Both are aria-hidden and neither is a control, so the composer's strip stays the one stop.
+ */
+const ReadAloudMarkers: FC<{ preparing: boolean; speaking: boolean }> = ({ preparing, speaking }) =>
+  preparing || speaking ? (
+    <>
+      <span aria-hidden="true" data-slot="aui_read-aloud-progress" data-state={speaking ? 'speaking' : 'preparing'} />
+      {speaking && (
+        <span aria-hidden="true" data-slot="aui_read-aloud-wave">
+          <span />
+          <span />
+          <span />
+          <span />
+        </span>
+      )}
+    </>
+  ) : null
+
 const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
   durationS,
   fullResponseAvailable,
@@ -1688,6 +1797,29 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
     />
   )
 
+  // One menu, shared by the desktop hover row and the touch lane: reply, branch,
+  // copy-full, read aloud and refresh live behind it. The bar itself keeps only
+  // the reaction slot, copy and this trigger so an idle turn stays clean.
+  const moreMenu = (
+    <MoreActionsMenu
+      branchInNewChat={branchInNewChat}
+      canReply={canReply}
+      copy={copy}
+      fullResponseAvailable={fullResponseAvailable}
+      getFullResponseText={getFullResponseText}
+      readAloud={readAloud}
+      reload={reload}
+      reloadDisabled={reloadDisabled}
+      startReply={startReply}
+    />
+  )
+
+  // Read aloud shows up in this bar as STATE only: the composer's playback strip owns the
+  // one stop control, and duplicating it here would give the screen two ways to stop. So the
+  // bar keeps its normal ⋯ menu and adds two markers while playback runs — a wave that is
+  // aria-hidden and not clickable, and a thin progress line across the message.
+  const readAloudBusy = readAloudIsBusy(readAloud)
+
   return (
     <div className="relative flex w-full shrink-0 items-center justify-end gap-1.5">
       {durationS !== undefined && (
@@ -1700,7 +1832,7 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
         </span>
       )}
       <ActionBarPrimitive.Root
-        className={
+        className={cn(
           // NOTE: intentionally NOT `hideWhenRunning`. That prop unmounts the
           // bar while the thread streams, which collapses every completed
           // assistant message's footer by this bar's height and shifts the
@@ -1709,77 +1841,29 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
           // hover), so keeping it mounted reserves stable layout height with
           // no visual change during streaming. The footer carries the hover
           // state (response-hover.ts), not a `group` on the whole turn.
-          'relative flex flex-row items-center justify-end gap-1.5 py-1.5 opacity-0 pointer-events-none in-data-response-hover:pointer-events-auto in-data-response-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100'
-        }
+          'relative flex flex-row items-center justify-end gap-1.5 py-1.5 opacity-0 pointer-events-none in-data-response-hover:pointer-events-auto in-data-response-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100',
+          // The progress line is drawn on this root, so while read aloud runs it has to span
+          // the message width instead of shrinking to the button cluster.
+          readAloudBusy && 'w-full'
+        )}
+        data-read-aloud={readAloudBusy ? 'active' : undefined}
         data-slot="aui_msg-actions"
+        style={readAloudBusy ? { opacity: 1, pointerEvents: 'auto' } : undefined}
       >
+        <ReadAloudMarkers preparing={readAloud.isPreparing} speaking={readAloud.isSpeaking} />
         <div className="aui-message-actions-desktop flex items-center justify-end gap-1.5">
-          {canReply && (
-            <TooltipIconButton onClick={startReply} tooltip={copy.reply}>
-              <Codicon name="reply" size="0.875rem" />
-            </TooltipIconButton>
-          )}
           <MessageHoverTime className="mr-1 px-0.5" />
-          {branchInNewChat && (
-            <TooltipIconButton onClick={branchInNewChat} tooltip={copy.branchNewChat}>
-              <GitForkIcon className="size-3.5" />
-            </TooltipIconButton>
-          )}
           {copyButton}
-          {fullResponseAvailable && (
-            <CopyButton appearance="icon" buttonSize="icon" label={copy.copyFullResponse} text={getFullResponseText} />
-          )}
-          <ReadAloudButton action={readAloud} />
-          <TooltipIconButton disabled={reloadDisabled} onClick={reload} tooltip={copy.refresh}>
-            <RefreshCwIcon className="size-3.5" />
-          </TooltipIconButton>
+          {/* One menu root at a time: the touch lane mounts its own below. */}
+          {!touch && moreMenu}
         </div>
-        {/* Mounted only on touch: each Radix menu root adds a document key
+        {/* Mounted only on touch: Copy stays one tap there, everything else is
+            behind the ⋯ menu. Each Radix menu root adds a document key
             listener, and the CSS already hides this cluster everywhere else. */}
         {touch && (
           <div className="aui-message-actions-touch items-center justify-end gap-1">
             {copyButton}
-            <ActionsMenu
-              ariaLabel={copy.moreActions}
-              items={kit => (
-                <>
-                  {canReply &&
-                    renderActionItem(kit, { icon: 'reply', key: 'reply', label: copy.reply, onSelect: startReply })}
-                  {branchInNewChat &&
-                    renderActionItem(kit, {
-                      icon: 'git-branch',
-                      key: 'branch',
-                      label: copy.branchNewChat,
-                      onSelect: branchInNewChat
-                    })}
-                  {fullResponseAvailable && (
-                    <CopyButton
-                      appearance={kit.copyAppearance}
-                      label={copy.copyFullResponse}
-                      text={getFullResponseText}
-                    />
-                  )}
-                  {renderActionItem(kit, {
-                    iconNode: <AudioLines className="size-3.5" />,
-                    key: 'read-aloud',
-                    label: readAloud.menuLabel,
-                    onSelect: () => readAloud.onActivate(),
-                    disabled: readAloud.disabled
-                  })}
-                  {renderActionItem(kit, {
-                    iconNode: <RefreshCwIcon className="size-3.5" />,
-                    key: 'refresh',
-                    label: copy.refresh,
-                    disabled: reloadDisabled,
-                    onSelect: reload
-                  })}
-                </>
-              )}
-            >
-              <Button aria-label={copy.moreActions} size="icon" type="button" variant="ghost">
-                <MoreHorizontal className="size-3.5" />
-              </Button>
-            </ActionsMenu>
+            {moreMenu}
           </div>
         )}
       </ActionBarPrimitive.Root>
@@ -1820,16 +1904,6 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
         </ReactionPicker>
       )}
     </div>
-  )
-}
-
-const ReadAloudButton: FC<{ action: ReadAloudActionState }> = ({ action }) => {
-  const Icon = action.isPreparing ? Loader2Icon : action.isSpeaking ? VolumeXIcon : AudioLines
-
-  return (
-    <TooltipIconButton disabled={action.disabled} onClick={action.onActivate} tooltip={action.tooltip}>
-      <Icon className={cn('size-3.5', action.isPreparing && 'animate-spin')} />
-    </TooltipIconButton>
   )
 }
 
