@@ -4,7 +4,8 @@ A third-party client names itself (``{"name": "my-client", "version": "1.2.0", "
 a viewer or a plugin can tell which client created the session. ``kind`` says what sort of client it is;
 one outside ``CLIENT_KINDS`` is not an error (a newer client may name a sort this owner does not know):
 the label is kept and read without it. It is a self-declared label, never an
-authentication: no policy, permission, toolset, approval, prompt or telemetry path reads it.
+authentication: no policy, permission, toolset, approval or telemetry path reads it. The one
+prompt note it selects is the mobile reply format (``kind: mobile`` in ``gateway/session_surface.py``).
 
 It rides the frozen creation request (``LocalSessionPolicy.request_json``) as sent, so it needs no new
 column, receipt key or policy field: an older owner restores the session unchanged, and it is part of
@@ -34,9 +35,17 @@ def client_problem(value) -> str | None:
 
 
 def client_kind(value) -> str | None:
-    """The kind *value* (a valid label) names when this owner knows it, else ``None``."""
+    """The kind *value* (a valid label) names when this owner knows it, else ``None``.
+
+    ``value`` is stored JSON, not a validated argument: a row written by an owner that predates
+    the label, or one edited by hand, can hold anything. A label that is not an object, or a
+    ``kind`` that is not a string, names no kind rather than raising — the caller is drawing a
+    turn's prompt note, and a malformed stored label must not fail the turn.
+    """
+    if not isinstance(value, dict):
+        return None
     kind = value.get('kind')
-    return kind if kind in CLIENT_KINDS else None
+    return kind if isinstance(kind, str) and kind in CLIENT_KINDS else None
 
 
 def normalized_client(value) -> dict:
