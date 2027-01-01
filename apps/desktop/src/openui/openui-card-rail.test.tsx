@@ -204,6 +204,10 @@ describe('CardRowRails', () => {
     element.scrollLeft = 120
 
     expect(element.scrollLeft).toBe(120)
-    expect(typeof Element.prototype.scrollBy).toBe('function')
+    // jsdom has no `scrollBy` on Element and `vitest.setup.ts` only fills
+    // `scrollTo`, so a plain `typeof` check reads `undefined` on a clean run and
+    // `function` once this file's own stub is left behind. What the guard has to
+    // say is that nothing was added to the prototype at all.
+    expect(Object.prototype.hasOwnProperty.call(Element.prototype, 'scrollBy')).toBe(false)
   })
 })
