@@ -55,8 +55,8 @@ import { tailReply } from '@/components/assistant-ui/thread/turn-activity'
 import { FoldedMessageMark, noteFolded, TurnWorkFoldContext } from '@/components/assistant-ui/thread/turn-work-fold'
 import { useMessageReactions, useTapbackDoubleClick } from '@/components/assistant-ui/thread/use-message-reactions'
 import { AGENT_MESSAGE_RE } from '@/components/assistant-ui/thread/user-message'
-import { cardAnswerText, VisualCopy } from '@/components/assistant-ui/thread/visual-copy'
 import { startReplyToMessage } from '@/components/assistant-ui/thread/user-reply-header'
+import { cardAnswerText, VisualCopy } from '@/components/assistant-ui/thread/visual-copy'
 import { isApprovalActivity, isCurrentTurnMessage } from '@/components/assistant-ui/tool/approval-activity'
 import { CronUndoOnReply } from '@/components/assistant-ui/tool/cron-undo'
 import { ToolDrawerAutoRetract } from '@/components/assistant-ui/tool/tool-step'
@@ -1706,6 +1706,50 @@ const ReadAloudMarkers: FC<{ preparing: boolean; speaking: boolean }> = ({ prepa
     </>
   ) : null
 
+/** One answer, one copy control.
+ *
+ * Visual draws a labelled copy beside the bar, in the words the library's own code block
+ * uses ("Copy", then "Copied"), and the hover glyph stands down so a reply never offers
+ * two different copies. What it copies is the card the reader is looking at, not the
+ * program that drew it. Default keeps the glyph and nothing beside it.
+ *
+ * Returned as parts rather than branched in the bar: the bar is at the repo's complexity
+ * cap, and every conditional added to it is one the health check counts.
+ */
+function answerCopyParts(args: {
+  copyLabel: string
+  getMessageText: () => string
+  messageId: string
+  onCopied: () => void
+  visual: boolean
+}): { beside: ReactNode; inBar: ReactNode } {
+  if (!args.visual) {
+    return {
+      beside: null,
+      inBar: (
+        <CopyButton
+          appearance="icon"
+          buttonSize="icon"
+          label={args.copyLabel}
+          onCopied={args.onCopied}
+          text={args.getMessageText}
+        />
+      )
+    }
+  }
+
+  return {
+    beside: (
+      <VisualCopy
+        label={args.copyLabel}
+        onCopied={args.onCopied}
+        text={() => cardAnswerText(args.messageId, args.getMessageText())}
+      />
+    ),
+    inBar: null
+  }
+}
+
 const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
   durationS,
   fullResponseAvailable,
@@ -1788,28 +1832,14 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
       }
     : undefined
 
-  const copyButton = (
-    <CopyButton
-      appearance="icon"
-      buttonSize="icon"
-      label={copy.copy}
-      onCopied={() => recordAction(DESKTOP_BUTTON_ACTIONS.messageCopy, 'click')}
-      text={getMessageText}
-    />
-  )
-
-  // Visual draws the answer's copy as a labelled control beside the bar, in the same
-  // words the library's own code block uses ("Copy", then "Copied"). What it copies is
-  // the card the reader is looking at, not the program that drew it, so the glyph copy
-  // stands down here: one answer never offers two different copies.
   const visual = useStore($uiMode) === 'visual'
-  const visualCopy = visual ? (
-    <VisualCopy
-      label={t.common.copy}
-      onCopied={() => recordAction(DESKTOP_BUTTON_ACTIONS.messageCopy, 'click')}
-      text={() => cardAnswerText(messageId, getMessageText())}
-    />
-  ) : null
+  const answerCopy = answerCopyParts({
+    copyLabel: copy.copy,
+    getMessageText,
+    messageId,
+    onCopied: () => recordAction(DESKTOP_BUTTON_ACTIONS.messageCopy, 'click'),
+    visual
+  })
 
   // One menu, shared by the desktop hover row and the touch lane: reply, branch,
   // copy-full, read aloud and refresh live behind it. The bar itself keeps only
@@ -1845,7 +1875,7 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
           ⏱ {formatElapsed(durationS)}
         </span>
       )}
-      {visualCopy}
+      {answerCopy.beside}
       <ActionBarPrimitive.Root
         className={cn(
           // NOTE: intentionally NOT `hideWhenRunning`. That prop unmounts the
@@ -1868,7 +1898,7 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
         <ReadAloudMarkers preparing={readAloud.isPreparing} speaking={readAloud.isSpeaking} />
         <div className="aui-message-actions-desktop flex items-center justify-end gap-1.5">
           <MessageHoverTime className="mr-1 px-0.5" />
-          {visual ? null : copyButton}
+          {answerCopy.inBar}
           {/* One menu root at a time: the touch lane mounts its own below. */}
           {!touch && moreMenu}
         </div>
@@ -1877,7 +1907,7 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
             listener, and the CSS already hides this cluster everywhere else. */}
         {touch && (
           <div className="aui-message-actions-touch items-center justify-end gap-1">
-            {visual ? null : copyButton}
+            {answerCopy.inBar}
             {moreMenu}
           </div>
         )}

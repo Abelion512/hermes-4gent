@@ -105,14 +105,28 @@ describe('VisualCopy', () => {
   })
 
   it("copies the card's visible words, not the program that drew it", () => {
-    const host = document.createElement('div')
+    const host = globalThis.document.createElement('div')
 
     host.setAttribute('data-message-id', 'm-1')
     host.innerHTML =
       '<div data-openui="card"><h3>Kopi Braga</h3><p>Buka 07.00</p><button type="button">Kirim pilihan</button></div>'
-    document.body.append(host)
+    globalThis.document.body.append(host)
 
     expect(cardAnswerText('m-1', 'root = Col([Title("Kopi Braga")])')).toBe('Kopi Braga Buka 07.00')
+
+    host.remove()
+  })
+
+  it('keeps two lines apart when the card writes them in separate elements', () => {
+    const host = globalThis.document.createElement('div')
+
+    host.setAttribute('data-message-id', 'm-2')
+    // No whitespace between the elements: the card's lines are laid out, not typed.
+    host.innerHTML =
+      '<div data-openui="card"><div><span>Baris satu</span></div><div><span>Baris dua</span></div></div>'
+    globalThis.document.body.append(host)
+
+    expect(cardAnswerText('m-2', 'fallback')).toBe('Baris satu Baris dua')
 
     host.remove()
   })

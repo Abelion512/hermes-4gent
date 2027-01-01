@@ -58,28 +58,53 @@ export function VisualCopy({ className, label, onCopied, text }: VisualCopyProps
   )
 }
 
+/** The card's lines, in document order, one entry per text node. */
+function collectLines(node: Node, lines: string[]): void {
+  if (node.nodeType === Node.TEXT_NODE) {
+    const text = node.textContent?.trim()
+
+    if (text) {
+      lines.push(text)
+    }
+
+    return
+  }
+
+  if (!(node instanceof HTMLElement) || node.tagName === 'SCRIPT' || node.tagName === 'STYLE') {
+    return
+  }
+
+  if (node.tagName === 'BUTTON' || node.getAttribute('role') === 'button') {
+    return
+  }
+
+  for (const child of Array.from(node.childNodes)) {
+    collectLines(child, lines)
+  }
+}
+
 /** The card's visible words for the message `messageId`, or `fallback` when that
- *  message carries no card. Buttons go: their labels are controls, not answer. */
+ *  message carries no card. Read node by node and joined with a space: the card's
+ *  lines are separate elements with no whitespace between them in the DOM, so
+ *  `textContent` alone welds them together ("Kopi BragaBuka 07.00"). Buttons go:
+ *  their labels are controls, not answer. */
 export function cardAnswerText(messageId: string, fallback: string): string {
   if (typeof document === 'undefined') {
     return fallback
   }
 
   const quoted = messageId.replace(/["\\]/g, '\\$&')
-  const root = document.querySelector(`[data-message-id="${quoted}"]`)
-  const card = root?.querySelector('[data-openui="card"]')
+  const card = document.querySelector(`[data-message-id="${quoted}"]`)?.querySelector('[data-openui="card"]')
 
   if (!card) {
     return fallback
   }
 
-  const readable = card.cloneNode(true) as HTMLElement
+  const lines: string[] = []
 
-  for (const control of Array.from(readable.querySelectorAll('button, [role="button"], script, style'))) {
-    control.remove()
-  }
+  collectLines(card, lines)
 
-  const text = (readable.textContent ?? '').replace(/\s+/g, ' ').trim()
+  const text = lines.join(' ').replace(/\s+/g, ' ').trim()
 
   return text || fallback
 }
