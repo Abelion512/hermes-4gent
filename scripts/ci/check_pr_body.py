@@ -82,6 +82,11 @@ ATTACHMENT_HOSTS = ("github.com/user-attachments/", "private-user-images.githubu
 # that IS there is still checked for text, and a table for data.
 REQUIRED_SECTIONS = frozenset({"In plain words", "Infographic"})
 
+# The portraits of "Before and after": two columns, base and PR ini. They are optional — a change
+# with no surface to show says so in one line — so a body that leaves them empty is not refused, and
+# this table is skipped by the checks below.
+PORTRAIT_HEADER = ("base", "pr ini")
+
 # A table is the one place a body states what changed per thing, before and after. A table with a
 # header and no row, or rows whose cells are all a placeholder, says nothing and reads as filled.
 TABLE_ROW = re.compile(r"^\s*\|(.+)\|\s*$")
@@ -313,6 +318,8 @@ def table_problems(sections: dict[str, str],
         if not rows:
             continue
         header, data = rows[0], rows[1:]
+        if tuple(_cell(cell) for cell in header) == PORTRAIT_HEADER:
+            continue  # the optional portraits, empty or filled
         if not seen_rule:
             problems.append(f"section {name} has a table with no header rule (| --- |) under the first row")
             continue
