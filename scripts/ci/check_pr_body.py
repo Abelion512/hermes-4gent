@@ -6,8 +6,8 @@ cover, and what was actually run. An empty section, or an Infographic section
 that says "tidak dibuat" instead of carrying a picture, pushes that work onto
 whoever reads the pull request next. This check makes the template load-bearing:
 
-  * the body opens with the template's bold lead and ends with
-    `## Infographic`; the sections it does carry keep the template's order;
+  * the body is not empty and carries `## Infographic`;
+  * the sections it does carry keep the template's order — the lead first, the picture last;
   * every section the body does carry holds text of its own — a missing
     optional section is fine, an empty one is not;
   * a table carries at least one row of real values: a header alone, rows of
@@ -47,6 +47,8 @@ LEAD = "In plain words"
 INFOGRAPHIC = "Infographic"
 # The block of sections the template keeps only so an agent recognises them in an old pull request.
 LEGACY_PREFIX = "Legacy sections"
+# The picture under its older name: a body written against the previous template keeps it.
+OLD_INFOGRAPHIC = "Infografis"
 
 COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 HEADING = re.compile(r"^##\s+(.+?)\s*$", re.MULTILINE)
@@ -81,10 +83,12 @@ URL = re.compile(r"https?://\S+")
 ATTACHMENT_HOSTS = ("github.com/user-attachments/", "private-user-images.githubusercontent.com/",
                     "objects.githubusercontent.com/")
 
-# A body scales its detail to the change, so only the lead and the picture are demanded: a section
-# that must always be there ends up filled with "tidak ada" on every pull request. A section that IS
-# there is still checked for text, a table for data, and every section for its place in the order.
-REQUIRED_SECTIONS = frozenset({LEAD, INFOGRAPHIC})
+# A body scales its detail to the change, so only the picture is demanded, plus the body being
+# non-empty: a section that must always be there ends up filled with "tidak ada" on every pull
+# request. Section names are not demanded either — a body written against the older template keeps
+# its own names and still passes, because only the sections the template knows are ordered. A
+# section that IS there is still checked for text, a table for data, and its place in the order.
+REQUIRED_SECTIONS = frozenset({INFOGRAPHIC})
 
 # The portraits of "Before and after": two columns, base and PR ini. They are optional — a change
 # with no surface to show says so in one line — so a body that leaves them empty is not refused, and
@@ -286,7 +290,11 @@ def check(body: str, template: str, head: str = "", changed: list[str] | None = 
         return ["check_pr_body: the template names no sections; the template itself is broken"]
 
     found = body_sections(body)
+    if INFOGRAPHIC not in found and OLD_INFOGRAPHIC in found:
+        found[INFOGRAPHIC] = found.pop(OLD_INFOGRAPHIC)  # the same section, under its older name
     problems: list[str] = []
+    if not found or is_empty(body):
+        return ["the pull request body is empty: write what changed, and add the Infographic section"]
     for name in wanted:
         if name not in found:
             if name in REQUIRED_SECTIONS:
