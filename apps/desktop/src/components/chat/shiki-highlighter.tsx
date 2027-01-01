@@ -265,12 +265,12 @@ export const SyntaxHighlighter: FC<HermesSyntaxHighlighterProps> = ({
           // with its words, as the library's own code block does, so a fence
           // reads as something the reader can take away.
           visual
-            ? 'h-6 gap-1 px-2 text-xs text-muted-foreground opacity-100 hover:text-foreground'
+            ? 'size-6 justify-center gap-0 p-0 text-muted-foreground opacity-100 transition hover:text-foreground data-[copy-status=copied]:scale-110'
             : 'opacity-0 transition-opacity group-hover/code:opacity-100 focus-visible:opacity-100'
         )}
         iconClassName="size-3"
         label={t.assistant.tool.copyCode}
-        showLabel={visual}
+        showLabel={false}
         text={() => copyableCodeText(content)}
       />
       <CodeCardBody className="[&_pre]:px-3 [&_pre]:py-2.5">

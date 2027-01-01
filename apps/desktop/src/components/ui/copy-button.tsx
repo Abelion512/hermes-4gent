@@ -178,6 +178,7 @@ export function CopyButton({
             'inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-[0.75rem] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-40',
             className
           )}
+          data-copy-status={status}
           disabled={disabled}
           onClick={event => void copy(event)}
           type="button"

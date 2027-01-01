@@ -3,10 +3,12 @@
  *
  * Two surfaces ask for it: the answer's footer, and every code block the
  * transcript draws while Appearance is Visual. Both are the app's one copy
- * primitive — `CopyButton` — wearing the words the Intelligent UI library's own
- * `Code` block uses: "Copy" at rest, "Copied" for a moment after a copy. A
- * reader who copies an answer and a reader who copies a fence therefore get the
- * same confirmation in the same words, which is the whole point of the surface.
+ * primitive — `CopyButton` — wearing the same words in its tooltip and its
+ * accessible name: "Copy" at rest, "Copied" for a moment after a copy. A reader
+ * who copies an answer and a reader who copies a fence therefore get the same
+ * confirmation in the same words, which is the whole point of the surface. The
+ * button itself stays a glyph: one control per surface, no permanent label
+ * taking a line of the answer it copies.
  *
  * Nothing here writes to the clipboard itself. `CopyButton` already owns the one
  * path (Electron IPC → Clipboard API → selection copy), its failure state and
@@ -47,12 +49,16 @@ export function VisualCopy({ className, label, onCopied, text }: VisualCopyProps
       appearance="inline"
       className={cn(
         VISUAL_COPY_CLASS,
-        'h-6 gap-1 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent/60 hover:text-foreground',
+        // One glyph, not a word: the answer already says everything it has to say, and a permanent
+        // label on every message spends the reader's attention on the control instead. The words
+        // live in the tooltip and the accessible name, and the glyph turns into a check while the
+        // confirmation lasts, then back.
+        'size-6 justify-center gap-0 rounded-md p-0 text-muted-foreground transition hover:bg-accent/60 hover:text-foreground data-[copy-status=copied]:scale-110 data-[copy-status=copied]:text-foreground data-[copy-status=error]:text-destructive',
         className
       )}
       label={label ?? t.common.copy}
       onCopied={onCopied}
-      showLabel
+      showLabel={false}
       text={text}
     />
   )

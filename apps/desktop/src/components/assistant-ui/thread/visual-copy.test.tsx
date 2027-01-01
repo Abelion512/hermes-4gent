@@ -1,8 +1,9 @@
-// The Visual transcript's copy surface: one labelled control on the answer and
-// one on every code fence, both saying "Copy" and then "Copied". What matters
-// here is what reaches the clipboard and what the reader is told about it —
-// a copy control that writes the wrong text, or that confirms without copying,
-// is worse than no control at all.
+// The Visual transcript's copy surface: one glyph control on the answer and one
+// on every code fence, both named "Copy" and answering "Copied" for a moment
+// after a copy. The words live in the tooltip and the accessible name, never as
+// a permanent label; what matters here is what reaches the clipboard and what
+// the reader is told about it — a copy control that writes the wrong text, or
+// that confirms without copying, is worse than no control at all.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -48,12 +49,13 @@ describe('VisualCopy', () => {
     const button = screen.getByRole('button', { name: 'Copy' })
 
     expect(button.className).toContain(VISUAL_COPY_CLASS)
-    expect(button.textContent).toContain('Copy')
+    // A glyph, not a word: the label lives in the accessible name and the tooltip.
+    expect(button.textContent).toBe('')
 
     fireEvent.click(button)
 
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('sudah dikirim, paketnya sampai sore'))
-    await waitFor(() => expect(button.textContent).toContain('Copied'))
+    await waitFor(() => expect(button.getAttribute('aria-label')).toBe('Copied'))
     // The confirmation is also the accessible name, so a screen reader hears it.
     expect(button.getAttribute('aria-label')).toBe('Copied')
   })
@@ -69,13 +71,13 @@ describe('VisualCopy', () => {
     await act(async () => {
       fireEvent.click(button)
     })
-    expect(button.textContent).toContain('Copied')
+    expect(button.getAttribute('aria-label')).toBe('Copied')
 
     act(() => {
       vi.advanceTimersByTime(1_600)
     })
-    expect(button.textContent).toContain('Copy')
     expect(button.getAttribute('aria-label')).toBe('Copy')
+    expect(button.textContent).toBe('')
   })
 
   it('reads the text at click time, so a streaming answer copies what is on screen', async () => {
@@ -146,8 +148,8 @@ describe('VisualCopy', () => {
 
     fireEvent.click(button)
 
-    await waitFor(() => expect(button.textContent).toContain('Failed'))
-    expect(button.textContent).not.toContain('Copied')
+    await waitFor(() => expect(button.getAttribute('aria-label')).toBe('Copy failed'))
+    expect(button.getAttribute('aria-label')).not.toBe('Copied')
   })
 })
 
@@ -169,7 +171,7 @@ function renderThread() {
 }
 
 describe('the answer copy in the Visual transcript', () => {
-  it('is a labelled control that copies the answer and confirms it', async () => {
+  it('is one glyph control that copies the answer and confirms it', async () => {
     $uiMode.set('visual')
     const { clipboard, container } = renderThread()
 
@@ -183,12 +185,13 @@ describe('the answer copy in the Visual transcript', () => {
       return control as HTMLElement
     })
 
-    expect(copy.textContent).toContain('Copy')
+    expect(copy.getAttribute('aria-label')).toBe('Copy')
+    expect(copy.textContent).toBe('')
 
     fireEvent.click(copy)
 
     await waitFor(() => expect(clipboard.writeText).toHaveBeenLastCalledWith('The deployment is verified.'))
-    await waitFor(() => expect(copy.textContent).toContain('Copied'))
+    await waitFor(() => expect(copy.getAttribute('aria-label')).toBe('Copied'))
   })
 
   it('stands the icon copy down in Visual, so one answer never offers two copies', async () => {

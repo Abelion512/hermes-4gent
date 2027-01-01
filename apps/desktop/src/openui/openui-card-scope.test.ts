@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
-const css = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), 'lang-theme-scope.css'), 'utf8')
+const css = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), 'lang-card-set.css'), 'utf8')
 
 /** The selectors of every rule in the stylesheet, without their declarations. */
 const selectors = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{/g)].map(match => match[1].trim())

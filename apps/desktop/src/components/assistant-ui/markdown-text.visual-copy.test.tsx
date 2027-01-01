@@ -1,7 +1,7 @@
-// A code fence in Visual mode carries its copy control in view, with its words:
-// "Copy code" at rest, "Copied" after a copy. Default keeps the quiet glyph that
-// only appears on hover, so the two modes stay honestly different rather than
-// one of them silently restyling the other.
+// A code fence in Visual mode carries its copy control in view: one glyph, named
+// "Copy code", answering "Copied" after a copy. Default keeps the same glyph but
+// only on hover, so the two modes stay honestly different rather than one of
+// them silently restyling the other.
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -33,7 +33,7 @@ afterEach(() => {
 })
 
 describe('a code fence copy control', () => {
-  it('shows its words in Visual and copies the fence without the markdown', async () => {
+  it('keeps one glyph in view in Visual and copies the fence without the markdown', async () => {
     $uiMode.set('visual')
     const { writeText } = stubClipboard()
 
@@ -41,12 +41,14 @@ describe('a code fence copy control', () => {
 
     const button = await screen.findByRole('button', { name: 'Copy code' })
 
-    await waitFor(() => expect(button.textContent).toContain('Copy code'))
+    // In view, but still a glyph: the words are the accessible name and the tooltip.
+    expect(button.textContent).toBe('')
+    expect(button.getAttribute('aria-label')).toBe('Copy code')
 
     fireEvent.click(button)
 
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(CODE))
-    await waitFor(() => expect(button.textContent).toContain('Copied'))
+    await waitFor(() => expect(button.getAttribute('aria-label')).toBe('Copied'))
   })
 
   it('stays a bare glyph in Default', async () => {
