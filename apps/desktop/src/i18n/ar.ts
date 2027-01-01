@@ -40,6 +40,14 @@ export const arOverrides = {
     labels: 'التصنيفات'
   },
   simplifiedAgents: simplifiedAgentsCopy['ar'],
+  backendDown: {
+    title: 'توقف Hermes',
+    body: 'توقف خدمة Hermes في الخلفية عن الاستجابة. أعد تشغيله لمتابعة العمل؛ وكل ما كان يعمل توقف معه.',
+    autoFailed: 'لم تعده إعادة التشغيل التلقائية.',
+    restarting: 'جارٍ إعادة تشغيل Hermes…',
+    restart: 'إعادة تشغيل Hermes',
+    dismiss: 'ليس الآن'
+  },
   gatewayGroupOpen: {
     opening: 'جارٍ فتح محادثة المجموعة…',
     lookupFailed: "تعذّر العثور على هذه المجموعة على البوابة. حاول مجددًا.",

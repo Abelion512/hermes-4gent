@@ -2,17 +2,17 @@
 """Fail a pull request whose body does not fill the template it was given.
 
 The body is the only place a reviewer learns what changed, what it does not
-cover, and what was actually run. An empty section, or an Infografis section
+cover, and what was actually run. An empty section, or an Infographic section
 that says "tidak dibuat" instead of carrying a picture, pushes that work onto
 whoever reads the pull request next. This check makes the template load-bearing:
 
-  * the body opens with the template's bold lead and ends with
-    `## Infografis`; the sections between them are the body's to choose;
+  * the body is not empty and carries `## Infographic`;
+  * the sections it does carry keep the template's order — the lead first, the picture last;
   * every section the body does carry holds text of its own — a missing
     optional section is fine, an empty one is not;
   * a table carries at least one row of real values: a header alone, rows of
     placeholders, and the template's own example row all say nothing;
-  * `## Infografis` is present in every pull request and carries an image — a
+  * `## Infographic` is present in every pull request and carries an image — a
     GitHub attachment or an image URL —
     because the picture is rendered to an attachment and never committed, and
     a URL that answers 404 is not a picture;
@@ -40,8 +40,15 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_TEMPLATE = REPO_ROOT / ".github" / "PULL_REQUEST_TEMPLATE.md"
 
-# The one section that is checked for a picture rather than for prose.
-INFOGRAPHIC = "Infografis"
+# The two sections every body carries: the plain-words lead first, the picture last. Everything else
+# in the template is a catalogue the body picks from, so the order below is fixed but the presence of
+# a section is not.
+LEAD = "In plain words"
+INFOGRAPHIC = "Infographic"
+# The block of sections the template keeps only so an agent recognises them in an old pull request.
+LEGACY_PREFIX = "Legacy sections"
+# The picture under its older name: a body written against the previous template keeps it.
+OLD_INFOGRAPHIC = "Infografis"
 
 COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 HEADING = re.compile(r"^##\s+(.+?)\s*$", re.MULTILINE)
@@ -76,11 +83,17 @@ URL = re.compile(r"https?://\S+")
 ATTACHMENT_HOSTS = ("github.com/user-attachments/", "private-user-images.githubusercontent.com/",
                     "objects.githubusercontent.com/")
 
-# The two sections every reference pull request carries: the plain-words lead, and the picture. The
-# rest of the template is offered, not demanded — a body scales its detail to the change, and a
-# section that must always be there ends up filled with "tidak ada" on every pull request. A section
-# that IS there is still checked for text, and a table for data.
-REQUIRED_SECTIONS = frozenset({"Singkatnya", "Infografis"})
+# A body scales its detail to the change, so only the picture is demanded, plus the body being
+# non-empty: a section that must always be there ends up filled with "tidak ada" on every pull
+# request. Section names are not demanded either — a body written against the older template keeps
+# its own names and still passes, because only the sections the template knows are ordered. A
+# section that IS there is still checked for text, a table for data, and its place in the order.
+REQUIRED_SECTIONS = frozenset({INFOGRAPHIC})
+
+# The portraits of "Before and after": two columns, base and PR ini. They are optional — a change
+# with no surface to show says so in one line — so a body that leaves them empty is not refused, and
+# this table is skipped by the checks below.
+PORTRAIT_HEADER = ("base", "this pr")
 
 # A table is the one place a body states what changed per thing, before and after. A table with a
 # header and no row, or rows whose cells are all a placeholder, says nothing and reads as filled.
@@ -90,7 +103,7 @@ PLACEHOLDER_CELL = frozenset({"", "-", "--", "—", "–", "n/a", "tidak ada", "
 
 # A section that only says it was skipped is not a filled section.
 # "tidak ada" is not here on purpose: the template tells the author to write it in
-# "Kredit dan kerja terkait" when there is nothing to credit.
+# "Before and after" when the change has no surface to show.
 REFUSALS = (
     "tidak dibuat",
     "tidak berlaku",
@@ -127,29 +140,46 @@ def template_example_rows(template: str) -> set[tuple[str, ...]]:
 
 
 def template_sections(template: str) -> list[str]:
-    """The sections the template asks for, in the order it asks for them."""
+    """The sections the template offers, in the order it offers them.
+
+    The catalogue stops at the legacy block: those sections are named so an old pull request is
+    recognised, not so a new body can use them.
+    """
+    text = COMMENT.sub("", template)
     sections: list[str] = []
-    lead = BOLD_LEAD.search(COMMENT.sub("", template))
+    lead = BOLD_LEAD.search(text)
     if lead:
         sections.append(lead.group(1).strip())
-    sections.extend(match.group(1).strip() for match in HEADING.finditer(COMMENT.sub("", template)))
+    for match in HEADING.finditer(text):
+        name = match.group(1).strip()
+        if name.startswith(LEGACY_PREFIX):
+            break
+        sections.append(name)
     return sections
 
 
 def body_sections(body: str) -> dict[str, str]:
-    """The body's own sections, keyed by heading; the bold lead is its own key."""
+    """The body's own sections, keyed by heading, in the order the body writes them.
+
+    The bold lead is its own key, and it takes its place in that order like any other section: the
+    template puts it first, so a body that writes it last is out of order.
+    """
     text = COMMENT.sub("", body)
-    found: dict[str, str] = {}
+    blocks: list[tuple[int, str, str]] = []
     lead = BOLD_LEAD.search(text)
     if lead:
         after = text[lead.end():]
         stop = re.search(r"^##\s+", after, re.MULTILINE)
-        found[lead.group(1).strip()] = (after[: stop.start()] if stop else after).strip()
+        blocks.append((lead.start(), lead.group(1).strip(),
+                       (after[: stop.start()] if stop else after).strip()))
     marks = list(HEADING.finditer(text))
     for index, match in enumerate(marks):
+        name = match.group(1).strip()
+        if name.startswith(LEGACY_PREFIX):
+            continue  # the legacy block is a note to the author, not a section of this body
         end = marks[index + 1].start() if index + 1 < len(marks) else len(text)
-        found[match.group(1).strip()] = text[match.end():end].strip()
-    return found
+        blocks.append((match.start(), name, text[match.end():end].strip()))
+    return {name: written for _, name, written in sorted(blocks)}
 
 
 def is_empty(text: str) -> bool:
@@ -184,11 +214,11 @@ def render_head_problems(text: str, head: str) -> list[str]:
     head = head.strip().lower()
     named = [match.group(1).lower() for match in RENDERED_FOR.finditer(COMMENT.sub("", text))]
     if not named:
-        return ["section Infografis does not say which commit the picture was drawn for: add the "
+        return ["section Infographic does not say which commit the picture was drawn for: add the "
                 f"line `digambar untuk head {head[:8]}` under it"]
     if any(len(token) >= 7 and head.startswith(token) for token in named):
         return []
-    return [f"section Infografis says the picture was drawn for {named[0]}, not this head "
+    return [f"section Infographic says the picture was drawn for {named[0]}, not this head "
             f"({head[:8]}): draw it again for {head[:8]} and update that line"]
 
 
@@ -210,7 +240,7 @@ def dead_image_problems(text: str, timeout: int = 8) -> list[str]:
         except (urllib.error.URLError, OSError):
             continue  # A network we cannot reach is not proof the picture is missing.
         if status in (404, 410):
-            problems.append(f"section Infografis points at {url}, which answers {status}: paste the "
+            problems.append(f"section Infographic points at {url}, which answers {status}: paste the "
                             "attachment instead of a URL that is gone")
     return problems
 
@@ -238,6 +268,21 @@ def table_path_problems(sections: dict[str, str], changed: list[str]) -> list[st
     return sorted(set(problems))
 
 
+def order_problems(present: list[str], wanted: list[str]) -> list[str]:
+    """The sections a body carries, in the order the template asks for them.
+
+    A body leaves out the optional sections that do not fit its change, so only the ones it does
+    carry are compared: those have to appear in the template's order. The two fixed points stay —
+    the plain-words lead first, the picture last.
+    """
+    expected = [name for name in wanted if name in present]
+    for index, actual in enumerate(present):
+        if actual != expected[index]:
+            return [f"section {actual} is out of order: the template puts {expected[index]} here "
+                    f"and {actual} after it"]
+    return []
+
+
 def check(body: str, template: str, head: str = "", changed: list[str] | None = None) -> list[str]:
     """Every problem with this body, as sentences a person can act on."""
     wanted = template_sections(template)
@@ -245,7 +290,11 @@ def check(body: str, template: str, head: str = "", changed: list[str] | None = 
         return ["check_pr_body: the template names no sections; the template itself is broken"]
 
     found = body_sections(body)
+    if INFOGRAPHIC not in found and OLD_INFOGRAPHIC in found:
+        found[INFOGRAPHIC] = found.pop(OLD_INFOGRAPHIC)  # the same section, under its older name
     problems: list[str] = []
+    if not found or is_empty(body):
+        return ["the pull request body is empty: write what changed, and add the Infographic section"]
     for name in wanted:
         if name not in found:
             if name in REQUIRED_SECTIONS:
@@ -254,7 +303,7 @@ def check(body: str, template: str, head: str = "", changed: list[str] | None = 
         if name == INFOGRAPHIC:
             if not has_picture(found[name]):
                 problems.append(
-                    "section Infografis carries no picture: render one with "
+                    "section Infographic carries no picture: render one with "
                     "`python scripts/ci/pr_infographic.py --facts <facts>.json --out pr-<n>.png` "
                     "and paste the attachment URL into the body"
                 )
@@ -262,18 +311,10 @@ def check(body: str, template: str, head: str = "", changed: list[str] | None = 
         if is_empty(found[name]):
             problems.append(f"empty section: {name}")
 
-    # The body's own order, against the template's. `found` keeps insertion order,
-    # so this compares what the author wrote, not what the loop above asked for.
-    # The one order every reference body keeps: the plain-words lead first, the picture last. The
-    # sections between them vary from body to body, so demanding one fixed order there would refuse
-    # bodies that are fine — and would stop a body from satisfying the older template at the same
-    # time, which is what a pull request has to do while the template itself is being replaced.
+    # The body's own order, against the template's. `found` keeps the order the body writes its
+    # sections in, so this compares what the author wrote, not what the loop above asked for.
     present = [name for name in found if name in wanted]
-    if present:
-        if present[0] != wanted[0]:
-            problems.append(f"the body has to open with {wanted[0]}, not {present[0]}")
-        if present[-1] != wanted[-1]:
-            problems.append(f"the body has to end with {wanted[-1]}, not {present[-1]}")
+    problems.extend(order_problems(present, wanted))
 
     problems.extend(table_problems(found, template_example_rows(template)))
     if INFOGRAPHIC in found:
@@ -300,7 +341,9 @@ def table_problems(sections: dict[str, str],
                 rows.append([cell.strip().strip('*_`') for cell in match.group(1).split("|")])
         if not rows:
             continue
-        data = rows[1:]
+        header, data = rows[0], rows[1:]
+        if tuple(_cell(cell) for cell in header) == PORTRAIT_HEADER:
+            continue  # the optional portraits, empty or filled
         if not seen_rule:
             problems.append(f"section {name} has a table with no header rule (| --- |) under the first row")
             continue

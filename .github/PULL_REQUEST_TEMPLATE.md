@@ -1,51 +1,96 @@
 <!--
-  Body standar. Dua bagian wajib: paragraf "Singkatnya" dan gambar di "Infografis". Sisanya dipakai
-  sesuai besar perubahan — body yang mengisi semua bagian untuk perubahan tiga baris lebih sulit
-  dibaca daripada body yang mengisi yang perlu. Bagian yang ada tetap diperiksa: tidak boleh kosong,
-  dan tabelnya harus berisi baris data.
+  Body standar. Dua bagian wajib: paragraf "In plain words" di awal, dan gambar di "Infographic" di
+  akhir. Semua bagian lain opsional: pakai yang perlu untuk perubahan ini, dan bagian yang dipakai
+  harus terisi.
 
-  Bahasanya bahasa biasa, bukan jargon. Pembaca body ini orang yang memakai produknya, bukan yang
-  menulis kodenya. Nama berkas, selector, dan nama fungsi boleh muncul di tabel sebagai rujukan; di
-  kalimat penjelas, yang ditulis adalah apa yang berubah buat orangnya.
+  Urutan di bawah ini urutan tetap. Bagian yang tidak dipakai dihapus, bukan dikosongkan. Judul bagian
+  tetap Inggris; isi tiap bagian Bahasa Indonesia penuh, kecuali path, perintah, SHA, dan nama check.
+
+  Daftar ini katalog lengkap dari body PR rujukan, jadi agent tahu bagian mana yang tersedia dan di
+  mana letaknya. Frekuensi pemakaian tiap bagian dan contohnya ada di docs/engineering/pr-body.md.
 -->
 
-**Singkatnya:** Apa yang pembaca lihat sebelum dan sesudah perubahan ini, untuk siapa, dan apa yang
-sengaja tidak berubah. Bahasa biasa: apa yang berubah buat orang yang memakainya, bukan nama fungsi.
+**In plain words:** Apa yang pembaca lihat sebelum dan sesudah perubahan ini, untuk siapa, dan apa
+yang sengaja tidak berubah. Bahasa biasa: apa yang berubah buat orang yang memakainya, bukan nama
+fungsi.
 
-| Bagian | base | PR ini |
-|---|---|---|
-| nama berkas, komponen, selector, atau perintah | nilai sebelum | nilai sesudah |
+## Fixes #N / Part of #N
 
-## Yang berubah
+- Nomor issue yang ditutup atau disinggung PR ini. Hapus bagian ini kalau tidak ada issue-nya.
+
+## Cause
+
+- Akar masalah yang tidak kelihatan dari diff: apa yang salah buat pemakainya, dan kenapa perbaikan
+  yang ini yang dipilih.
+
+## What changed
 
 - Satu baris per perubahan, dalam bahasa biasa: apa yang sekarang berbeda buat orang yang memakai.
   Nama berkas boleh disebut di ujung baris sebagai rujukan, bukan sebagai isi kalimatnya.
 
-## Sebab
+## Before and after
 
-- Kalau akar masalahnya tidak kelihatan dari diff, tulis di sini dalam bahasa biasa: apa yang salah
-  buat pemakainya, dan kenapa perbaikan yang ini yang dipilih.
+| Bagian | base | this PR |
+|---|---|---|
+| nama berkas, komponen, selector, atau perintah | nilai sebelum | nilai sesudah |
 
-## Tangkapan layar
+Potret keadaan sebelum dan sesudah, opsional: wajib diisi kalau perubahan ini kelihatan (UI, template,
+halaman, keluaran terminal). Kalau tidak ada yang kelihatan, tulis `tidak ada` beserta satu alasan
+singkat.
 
-Gambar keadaan sebelum dan sesudah untuk perubahan yang terlihat. Perubahan yang tidak punya
-permukaan (skrip, CI, data, dokumen) menulis `tidak ada` beserta alasannya.
+| base | this PR |
+|---|---|
+| potret keadaan sebelum | potret keadaan sesudah |
 
-## Tes
+## Evidence / live repro
+
+- Bukti dari sistem yang benar-benar dijalankan: keluaran perintah, potongan log, atau langkah
+  reproduksi yang bisa diulang pembaca.
+
+## Screenshots
+
+- Potret layar untuk perubahan yang terlihat. Kalau tidak ada yang bisa dipotret, tulis `tidak ada`
+  beserta alasannya.
+
+## Tests
 
 - Apa yang dibuktikan tes ini, dalam bahasa biasa. Nama berkas tes boleh disebut sekali di kurung.
   Jangan menulis nama fungsi tesnya sebagai penjelas.
 
-## Keputusan
+## Decision
 
-- Pilihan yang diambil di PR ini dan alasannya, satu baris per keputusan, bahasa biasa.
+- Pilihan desain yang diambil di PR ini dan alasannya, satu baris per keputusan, bahasa biasa.
 
-## Yang tidak tercakup
+## Review
+
+- Catatan review yang relevan: siapa yang perlu melihat, temuan yang sudah ditutup dan bagaimana.
+
+## Credit
+
+- Kerja orang lain yang dipakai di PR ini, atau PR lain yang harus mendarat lebih dulu.
+
+## Not covered
 
 - Batas yang jujur: apa yang tidak dijalankan, apa yang tidak diubah, apa yang bergantung pada hal
   lain.
 
-## Infografis
+## How it works
+
+- Alur perubahan ini dalam beberapa baris, kalau tidak kelihatan dari diff.
+
+## Related
+
+- PR, issue, atau dokumen lain yang berhubungan dengan perubahan ini.
+
+## Infographic
 
 Satu gambar, hasil `scripts/ci/pr_infographic.py`, diunggah ke body sebagai lampiran GitHub. Di
 bawahnya satu baris: `digambar untuk head <sha-pendek>`.
+
+## Legacy sections (jangan dipakai)
+
+Bagian di bawah ini pernah ada di template lama. Jangan dipakai untuk PR baru; ditulis di sini hanya
+supaya agent tahu asalnya kalau menemukannya di PR lama. Gate tidak memeriksa blok ini.
+
+- **Summary** — dipakai sampai Oktober 2026, 0 sejak itu.
+- **Checklist** — 8 dari 1.600 body (0,5%), era template lama.

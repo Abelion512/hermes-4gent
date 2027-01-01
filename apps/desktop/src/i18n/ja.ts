@@ -174,6 +174,14 @@ export const jaOverrides = {
 
   boot: jaBoot.boot,
 
+  backendDown: {
+    title: 'Hermes が停止しました',
+    body: 'Hermes のバックグラウンドサービスが応答しなくなりました。作業を続けるには再起動してください。実行中だったものは一緒に停止しました。',
+    autoFailed: '自動再起動では復旧しませんでした。',
+    restarting: 'Hermes を再起動しています…',
+    restart: 'Hermes を再起動',
+    dismiss: '後で'
+  },
   notifications: {
     region: '通知',
     hide: '非表示',

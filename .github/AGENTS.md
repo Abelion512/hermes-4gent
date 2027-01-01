@@ -1,11 +1,13 @@
-# Aturan body PR dan gambar infografis
+# Aturan body PR
+
+Setiap PR dari akun `Abelion512` dan `belbelion` wajib memakai struktur body di
+`.github/PULL_REQUEST_TEMPLATE.md`; body yang tidak mengikuti urutan bagiannya dianggap belum siap
+merge, dan `scripts/ci/check_pr_body.py` yang menahannya di CI. Urutan bagian, referensi bentuk dari
+tujuh PR teknium1, dan larangannya ada di `docs/engineering/pr-body.md`.
+
 
 Berlaku untuk setiap agent yang membuka atau menyunting pull request di repo ini. Baca sebelum kerja.
 
-- Body PR memakai urutan bagian yang disalin dari body PR rujukan, panjangnya dari body PR #84 (disalin
-  utuh di `docs/engineering/pr-infographic-reference.md`): **Singkatnya**, **Yang berubah**,
-  **Sebelum dan sesudah**, **Kredit dan kerja terkait**, **Yang tidak tercakup**, **Tes**,
-  **Infografis**. Tidak menambah bagian, tidak membuang bagian, tidak menukar urutan.
 - Teks body Bahasa Indonesia penuh. Yang tetap Inggris hanya path, perintah, SHA, nama check.
 - Body ringkas: tiap bagian maksimal 2 baris prosa, satu kalimat satu ide, ubah jadi daftar satu baris
   per poin kalau lebih panjang. Total body di bawah 40 baris.
