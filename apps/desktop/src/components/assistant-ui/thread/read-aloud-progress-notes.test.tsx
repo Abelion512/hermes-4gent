@@ -10,6 +10,7 @@ import { type ChatMessage, toChatMessages } from '@/lib/chat-messages'
 import { coalesceToolOnlyAssistants, createToolMergeCache, toRuntimeMessage } from '@/lib/chat-runtime'
 import { playSpeechText } from '@/lib/voice-playback'
 import { $showToolActivity } from '@/store/tool-activity'
+import { setVoicePlaybackState } from '@/store/voice-playback'
 import { $toolDisclosureStates } from '@/store/tool-view'
 import type { SessionMessage } from '@/types/hermes'
 
@@ -204,4 +205,37 @@ it('takes the Shift from the pointer that chose the read-aloud row', async () =>
 
   await waitFor(() => expect(vi.mocked(playSpeechText)).toHaveBeenCalledOnce())
   expect(bare(vi.mocked(playSpeechText).mock.calls[0]![0])).toBe(bare(NOTE, ANSWER))
+})
+
+it('keeps the ⋯ menu while read aloud runs, and marks the state on the bar', async () => {
+  // The bar used to grow a second stop control while playback ran. It shows state now: the wave and
+  // the progress line are aria-hidden markers, the menu stays where it is, and the composer's
+  // playback strip keeps the one stop. Preparing disables the row instead of offering a second press.
+  const chat = renderChat(stored())
+
+  await chat.speak()
+
+  const messageId = vi.mocked(playSpeechText).mock.calls[0]![1]!.messageId as string
+  const bar = () => [...document.querySelectorAll<HTMLElement>('[data-slot="aui_msg-actions"]')].at(-1)!
+  const play = (status: 'idle' | 'preparing' | 'speaking') =>
+    act(() => setVoicePlaybackState({ audioElement: null, messageId, sequence: 1, source: 'read-aloud', status }))
+
+  play('speaking')
+  await waitFor(() => expect(bar().querySelector('[data-slot="aui_read-aloud-wave"]')).not.toBeNull())
+  expect(within(bar()).getByLabelText(/more actions/i)).toBeDefined()
+  expect(within(bar()).queryByRole('button', { name: /stop/i })).toBeNull()
+
+  play('preparing')
+  await waitFor(() =>
+    expect(bar().querySelector('[data-slot="aui_read-aloud-progress"]')?.getAttribute('data-state')).toBe('preparing')
+  )
+  expect(bar().querySelector('[data-slot="aui_read-aloud-wave"]')).toBeNull()
+
+  const row = await chat.row()
+
+  expect(row.getAttribute('aria-disabled') ?? row.getAttribute('data-disabled')).not.toBeNull()
+
+  play('idle')
+  await waitFor(() => expect(bar().querySelector('[data-slot="aui_read-aloud-progress"]')).toBeNull())
+  expect(within(bar()).getByLabelText(/more actions/i)).toBeDefined()
 })

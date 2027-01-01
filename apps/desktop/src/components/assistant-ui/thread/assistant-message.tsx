@@ -1594,6 +1594,95 @@ function useReadAloudAction({
   }
 }
 
+/**
+ * The ⋯ menu: reply, branch, copy-full, read aloud and refresh.
+ *
+ * A component of its own because the bar around it has a code-health cap on branches, and every
+ * conditional the menu renders was one of them. The read-aloud row lives here, and Radix
+ * dispatches its own select event, so the shift that chose the row is read from the key or pointer
+ * that got there: default reads the current reply, Shift the whole response group.
+ */
+const MoreActionsMenu: FC<{
+  branchInNewChat?: () => void
+  canReply: boolean
+  copy: { branchNewChat: string; copyFullResponse: string; moreActions: string; refresh: string; reply: string }
+  fullResponseAvailable: boolean
+  getFullResponseText: () => string
+  readAloud: ReadAloudActionState
+  reload: () => void
+  reloadDisabled: boolean
+  startReply: () => void
+}> = ({
+  branchInNewChat,
+  canReply,
+  copy,
+  fullResponseAvailable,
+  getFullResponseText,
+  readAloud,
+  reload,
+  reloadDisabled,
+  startReply
+}) => {
+  const readAloudShift = useRef(false)
+  const captureReadAloudShift = (event: { shiftKey?: boolean }) => {
+    readAloudShift.current = Boolean(event.shiftKey)
+  }
+  // A Shift press that ends anywhere but this row selects nothing, so the flag has to die with the
+  // press. Otherwise the next activation that never touches this row — typeahead on "r", a bare
+  // Enter — reads the whole response group instead of the tail reply.
+  const forgetReadAloudShift = () => {
+    readAloudShift.current = false
+  }
+
+  return (
+    <ActionsMenu
+      ariaLabel={copy.moreActions}
+      items={kit => (
+        <>
+          {canReply && renderActionItem(kit, { icon: 'reply', key: 'reply', label: copy.reply, onSelect: startReply })}
+          {branchInNewChat &&
+            renderActionItem(kit, {
+              icon: 'git-branch',
+              key: 'branch',
+              label: copy.branchNewChat,
+              onSelect: branchInNewChat
+            })}
+          {fullResponseAvailable && (
+            <CopyButton appearance={kit.copyAppearance} label={copy.copyFullResponse} text={getFullResponseText} />
+          )}
+          {renderActionItem(kit, {
+            iconNode: <AudioLines className="size-3.5" />,
+            key: 'read-aloud',
+            label: readAloud.menuLabel,
+            onKeyDown: captureReadAloudShift,
+            onPointerCancel: forgetReadAloudShift,
+            onPointerDown: captureReadAloudShift,
+            onPointerLeave: forgetReadAloudShift,
+            onSelect: () => {
+              const shiftKey = readAloudShift.current
+
+              readAloudShift.current = false
+              readAloud.onActivate({ shiftKey })
+            },
+            disabled: readAloud.disabled
+          })}
+          {renderActionItem(kit, {
+            iconNode: <RefreshCwIcon className="size-3.5" />,
+            key: 'refresh',
+            label: copy.refresh,
+            disabled: reloadDisabled,
+            onSelect: reload
+          })}
+        </>
+      )}
+    >
+      <Button aria-label={copy.moreActions} size="icon" type="button" variant="ghost">
+        <MoreHorizontal className="size-3.5" />
+      </Button>
+    </ActionsMenu>
+  )
+}
+
 const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
   durationS,
   fullResponseAvailable,
@@ -1688,66 +1777,18 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
   // One menu, shared by the desktop hover row and the touch lane: reply, branch,
   // copy-full, read aloud and refresh live behind it. The bar itself keeps only
   // the reaction slot, copy and this trigger so an idle turn stays clean.
-  // The read-aloud row lives in the menu now, and Radix dispatches its own select event, so the
-  // shift that chose the row has to be read from the key or pointer that got there. Default reads
-  // the current reply; Shift reads the whole response group.
-  const readAloudShift = useRef(false)
-  const captureReadAloudShift = (event: { shiftKey?: boolean }) => {
-    readAloudShift.current = Boolean(event.shiftKey)
-  }
-  // A Shift press that ends anywhere but this row selects nothing, so the flag has to die with
-  // the press. Otherwise the next activation that never touches this row — typeahead on "r", a
-  // bare Enter — reads the whole response group instead of the tail reply.
-  const forgetReadAloudShift = () => {
-    readAloudShift.current = false
-  }
-
   const moreMenu = (
-    <ActionsMenu
-      ariaLabel={copy.moreActions}
-      items={kit => (
-        <>
-          {canReply && renderActionItem(kit, { icon: 'reply', key: 'reply', label: copy.reply, onSelect: startReply })}
-          {branchInNewChat &&
-            renderActionItem(kit, {
-              icon: 'git-branch',
-              key: 'branch',
-              label: copy.branchNewChat,
-              onSelect: branchInNewChat
-            })}
-          {fullResponseAvailable && (
-            <CopyButton appearance={kit.copyAppearance} label={copy.copyFullResponse} text={getFullResponseText} />
-          )}
-          {renderActionItem(kit, {
-            iconNode: <AudioLines className="size-3.5" />,
-            key: 'read-aloud',
-            label: readAloud.menuLabel,
-            onKeyDown: captureReadAloudShift,
-            onPointerCancel: forgetReadAloudShift,
-            onPointerDown: captureReadAloudShift,
-            onPointerLeave: forgetReadAloudShift,
-            onSelect: () => {
-              const shiftKey = readAloudShift.current
-
-              readAloudShift.current = false
-              readAloud.onActivate({ shiftKey })
-            },
-            disabled: readAloud.disabled
-          })}
-          {renderActionItem(kit, {
-            iconNode: <RefreshCwIcon className="size-3.5" />,
-            key: 'refresh',
-            label: copy.refresh,
-            disabled: reloadDisabled,
-            onSelect: reload
-          })}
-        </>
-      )}
-    >
-      <Button aria-label={copy.moreActions} size="icon" type="button" variant="ghost">
-        <MoreHorizontal className="size-3.5" />
-      </Button>
-    </ActionsMenu>
+    <MoreActionsMenu
+      branchInNewChat={branchInNewChat}
+      canReply={canReply}
+      copy={copy}
+      fullResponseAvailable={fullResponseAvailable}
+      getFullResponseText={getFullResponseText}
+      readAloud={readAloud}
+      reload={reload}
+      reloadDisabled={reloadDisabled}
+      startReply={startReply}
+    />
   )
 
   // Read aloud shows up in this bar as STATE only: the composer's playback strip owns the
