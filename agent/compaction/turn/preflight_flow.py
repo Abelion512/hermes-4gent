@@ -558,8 +558,9 @@ def _preflight_compression(
         out.messages, plan.protect_first_n, plan.protect_last_n, plan.threshold_tokens,
         # The provider's own count for the last request: the rough estimate above omits the system
         # prompt and tool schemas, so on a short transcript it can sit far under a request the
-        # provider has already measured over the threshold.
-        int(getattr(_compressor, "last_real_prompt_tokens", 0) or 0),
+        # provider has already measured over the threshold. A declared field of the engine contract
+        # (`CompactionEngine.last_real_prompt_tokens`), read directly rather than probed.
+        _compressor.last_real_prompt_tokens,
     ):
         return
 
