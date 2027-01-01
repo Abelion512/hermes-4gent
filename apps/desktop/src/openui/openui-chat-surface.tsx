@@ -22,7 +22,7 @@
 import { host } from '@hermes/plugin-sdk'
 import { type ComponentType, createElement, type ReactNode, useEffect, useState } from 'react'
 
-import { loadGalleryParts } from './intelligent-ui-surface'
+import { loadGalleryParts, resetGalleryParts } from './intelligent-ui-surface'
 import { unescapeLangStrings } from './lang-escapes'
 import { messageOf } from './message-of'
 
@@ -43,7 +43,33 @@ export type OpenUiChatSurfaceProps = {
    * its tool call that way, instead of sending the answer as a new turn.
    */
   onAction?: (event: { humanFriendlyMessage?: string; params?: Record<string, unknown>; type: string }) => boolean
+  /**
+   * How long one attempt to load the drawing chunk may take. An import that never settles is
+   * abandoned at this point and retried once; the host can raise it on a slow link.
+   */
+  loadTimeoutMs?: number
 }
+
+/** One attempt at the drawing chunk: the import, or a failure once the deadline passes. */
+function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`the drawing library did not load within ${ms}ms`)), ms)
+
+    work.then(
+      value => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      error => {
+        clearTimeout(timer)
+        reject(error)
+      }
+    )
+  })
+}
+
+/** One attempt's budget. A local chunk normally arrives in well under a second. */
+const DEFAULT_LOAD_TIMEOUT_MS = 5000
 
 /** Why a load failed, as a line that is never empty: an empty reason reads as "no reason". */
 function describeLoadFailure(error: unknown): string {
@@ -52,7 +78,14 @@ function describeLoadFailure(error: unknown): string {
   return text === '' || text === ':' || text === 'Error:' ? 'the drawing library did not load' : text
 }
 
-export function OpenUiChatSurface({ fallback, kind, lang, onAction, sessionId }: OpenUiChatSurfaceProps): ReactNode {
+export function OpenUiChatSurface({
+  fallback,
+  kind,
+  lang,
+  loadTimeoutMs = DEFAULT_LOAD_TIMEOUT_MS,
+  onAction,
+  sessionId
+}: OpenUiChatSurfaceProps): ReactNode {
   const [parts, setParts] = useState<Parts | null>(null)
   const [failed, setFailed] = useState(false)
   const [errors, setErrors] = useState<string[]>([])
@@ -67,7 +100,7 @@ export function OpenUiChatSurface({ fallback, kind, lang, onAction, sessionId }:
   useEffect(() => {
     let alive = true
 
-    void loadGalleryParts().then(
+    void withDeadline(loadGalleryParts(), loadTimeoutMs).then(
       next => {
         if (alive) {
           setParts(next)
@@ -77,6 +110,10 @@ export function OpenUiChatSurface({ fallback, kind, lang, onAction, sessionId }:
         if (!alive) {
           return
         }
+
+        // Drop the cache on both failures, not only on a rejection: an import that never settled is
+        // still the promise every later caller would wait on, so a retry without this waits forever.
+        resetGalleryParts()
 
         // One retry first: the reason from a failure the retry may fix is noise, so it is recorded
         // only when the second attempt fails too.
@@ -96,7 +133,7 @@ export function OpenUiChatSurface({ fallback, kind, lang, onAction, sessionId }:
     return () => {
       alive = false
     }
-  }, [attempt])
+  }, [attempt, loadTimeoutMs])
 
   // A refused statement costs its own line, not the card: what is left is drawn
   // again. Only when nothing is left (or the chunk never arrived) does the
