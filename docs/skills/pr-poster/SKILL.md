@@ -36,7 +36,55 @@ does not read code. Line counts are not impact.
 - One palette: paper-toned background, ink text, one accent colour.
 - 1024x1024.
 - The text must be readable. The title is the only text unless a label carries the change.
+- Two-panel posters carry the words `BEFORE` and `NOW` under the panels, one under each half.
 - No wordmark, no repository name in the picture.
+
+## Labels under the panels
+
+Every two-panel poster carries `BEFORE` and `NOW`, one under each half, in the bottom margin. Never
+on top of a panel, never inside it.
+
+- All capitals, letterspaced, serif, the same ink as the title.
+- The cheap way, and the one used today: do not re-render the picture. Append 78 px of paper to the
+  bottom of the canvas, sampled from a corner pixel, then draw the two labels centred on each half
+  (x at 25% and 75% of the width).
+- The file ends up 1024x1102 instead of 1024x1024. That is expected and accepted.
+- A poster that is not a before/after pair carries no labels; it holds one comparable state inside
+  the picture instead.
+
+```python
+from PIL import Image, ImageDraw, ImageFont
+
+POSTER = "/downloads/poster.png"
+OUT = "/downloads/poster-labelled.png"
+LABELS = ("BEFORE", "NOW")
+TRACKING = 8
+BAND = 78
+
+im = Image.open(POSTER).convert("RGB")
+w, h = im.size
+paper = im.getpixel((4, 4))      # the paper tone, read from the corner rather than guessed
+ink = (43, 43, 40)               # the same ink as the title
+
+canvas = Image.new("RGB", (w, h + BAND), paper)
+canvas.paste(im, (0, 0))
+draw = ImageDraw.Draw(canvas)
+font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf", 30)
+
+
+def draw_tracked(draw, text, font, xy, fill, tracking):
+    x, y = xy
+    for ch in text:
+        draw.text((x, y), ch, font=font, fill=fill)
+        x += draw.textlength(ch, font=font) + tracking
+
+
+for label, cx in zip(LABELS, (w * 0.25, w * 0.75)):
+    width = sum(draw.textlength(c, font=font) for c in label) + TRACKING * (len(label) - 1)
+    draw_tracked(draw, label, font, (cx - width / 2, h + 24), ink, TRACKING)
+
+canvas.save(OUT)
+```
 
 ## Step 4: forbidden
 
