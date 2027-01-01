@@ -148,6 +148,12 @@ export function CardRowRails({ containerRef }: { containerRef: RefObject<HTMLDiv
       return
     }
 
+    // Measured again here, after the refs and the first paint are certainly done: the layout pass
+    // above is the one that keeps the floor off the first frame, and this one is what makes the
+    // chevrons appear when the container was not attached yet at layout time (a ref the parent
+    // attaches in the same commit, a test harness that renders the row beside the rails).
+    measure()
+
     const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null
     resize?.observe(container)
 
