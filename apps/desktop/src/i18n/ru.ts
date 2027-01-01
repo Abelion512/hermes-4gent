@@ -4245,6 +4245,7 @@ export const ruOverrides = {
       replyTargetUser: 'Вы',
       replyTargetAgent: 'Hermes',
       cancelReply: 'Отменить ответ',
+      programExcerpt: 'Интерактивный вид',
       dismissError: 'Скрыть ошибку',
       ...ruErrorCard,
       filesChanged: count => `${count} ${RU_PLURAL(count, 'файл изменён', 'файла изменено', 'файлов изменено')}`,

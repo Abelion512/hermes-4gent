@@ -5575,6 +5575,7 @@ export const deOverrides = {
       replyTargetUser: 'Du',
       replyTargetAgent: 'Hermes',
       cancelReply: 'Antwort abbrechen',
+      programExcerpt: 'Interaktive Ansicht',
       dismissError: 'Fehler schließen',
       responseContinuing: 'Wird fortgesetzt…',
       responseStopped: 'Antwort gestoppt',

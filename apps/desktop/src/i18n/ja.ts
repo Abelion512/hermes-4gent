@@ -4059,6 +4059,7 @@ export const jaOverrides = {
       replyTargetUser: 'あなた',
       replyTargetAgent: 'Hermes',
       cancelReply: '返信をキャンセル',
+      programExcerpt: 'インタラクティブ表示',
       dismissError: 'エラーを閉じる',
       errorGenericProvider: 'AI サービス',
       ...jaErrorCard,

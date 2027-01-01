@@ -5545,6 +5545,7 @@ export const esOverrides = {
       replyTargetUser: 'Tú',
       replyTargetAgent: 'Hermes',
       cancelReply: 'Cancelar respuesta',
+      programExcerpt: 'Vista interactiva',
       dismissError: 'Descartar error',
       responseContinuing: 'Continuando…',
       responseStopped: 'Respuesta detenida',
