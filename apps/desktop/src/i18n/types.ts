@@ -3665,8 +3665,6 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     changeLogFaster: string
     changeLogImproved: string
     changeLogOther: string
-    changeLogFallbackLabel: string
-    changeLogFallbackItem: string
     wait: UpdateWaitCopy
     applyStatus: {
       preparing: string
@@ -4487,6 +4485,9 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
       replyTargetUser: string
       replyTargetAgent: string
       cancelReply: string
+      /** What a quote says when the replied-to message is a program rather than prose: the
+       *  reader asked to answer that answer, and its source is not the answer. */
+      programExcerpt: string
       dismissError: string
       /** A reply paused for an automatic continuation (store/paused-replies.ts). */
       responseContinuing: string

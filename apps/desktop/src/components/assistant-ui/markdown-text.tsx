@@ -68,6 +68,7 @@ import { sessionRefFromMarkdownHref } from '@/lib/session-refs'
 import { TOOL_MEDIA_RENDERER_AREA } from '@/lib/tool-media-renderers'
 import { remarkTranscriptDirectives } from '@/lib/transcript-directives'
 import { cn } from '@/lib/utils'
+import { langStateKey, readLangState, writeLangState } from '@/openui/lang-state'
 import { OpenUiLangSurface, programInTranscript } from '@/openui/lang-surface'
 import { useForcedTextDirection } from '@/store/text-direction'
 import { $uiMode } from '@/store/ui-mode'
@@ -807,7 +808,9 @@ function MarkdownCodeBlock({ artifacts, previewOnly, ...props }: MarkdownCodeBlo
     return (
       <OpenUiLangSurface
         fallback={<SyntaxHighlighter {...props} defer={streaming} />}
+        initialState={readLangState(langStateKey(sessionId, props.code))}
         lang={props.code}
+        onStateUpdate={next => writeLangState(langStateKey(sessionId, props.code), next)}
         sessionId={sessionId}
       />
     )
@@ -1075,7 +1078,9 @@ function MarkdownTextSurface({
       <OpenUiLangSurface
         className={containerClassName}
         fallback={<pre className="overflow-x-auto text-xs whitespace-pre-wrap">{text}</pre>}
+        initialState={readLangState(langStateKey(sessionId, text))}
         lang={text}
+        onStateUpdate={next => writeLangState(langStateKey(sessionId, text), next)}
         sessionId={sessionId}
         streaming={isStreaming}
       />

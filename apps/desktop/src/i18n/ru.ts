@@ -3584,8 +3584,6 @@ export const ruOverrides = {
     changeLogFaster: 'Быстродействие',
     changeLogImproved: 'Улучшения',
     changeLogOther: 'Другие улучшения',
-    changeLogFallbackLabel: 'В этом обновлении',
-    changeLogFallbackItem: 'Улучшения и исправления',
     wait: ruUpdateWait,
     applyStatus: {
       preparing: 'Обновляем бэкенд…',
@@ -4247,6 +4245,7 @@ export const ruOverrides = {
       replyTargetUser: 'Вы',
       replyTargetAgent: 'Hermes',
       cancelReply: 'Отменить ответ',
+      programExcerpt: 'Интерактивный вид',
       dismissError: 'Скрыть ошибку',
       ...ruErrorCard,
       filesChanged: count => `${count} ${RU_PLURAL(count, 'файл изменён', 'файла изменено', 'файлов изменено')}`,

@@ -30,6 +30,7 @@ import {
 
 import { type SourceChannelName, type SourceUpdate, sourceUpdateEnvironment } from './checkout-source'
 import { type MarkerHelperOp, type MarkerHelperVerdict, readHandoffProtocol, runMarkerHelper } from './marker-helper'
+import { resolveCheckoutRepository } from './repository-remote'
 
 import type { UpdaterApplyResultWire, UpdaterMechanism, UpdaterStatusWire, UpdaterStrategy } from './index'
 
@@ -347,6 +348,15 @@ export function createCheckoutStrategy(deps: CheckoutStrategyDeps): CheckoutStra
     }
 
     status.mechanism = mechanism
+
+    // Display data only: the notes link follows the checkout this install runs,
+    // so a fork's updates link to the fork. Absent for a packaged install or a
+    // non-GitHub origin, and the renderer then keeps upstream.
+    const repository: string | null = resolveCheckoutRepository(root)
+
+    if (repository) {
+      status.repository = repository
+    }
 
     // Display data only (#122727): the statusbar and command palette read
     // currentSha, but a probe-less checkout never supplied it. The install
