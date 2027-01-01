@@ -221,6 +221,26 @@ describe('statusbar update channel vocabulary', () => {
     // The item exists and carries the version; only the suffix is gone.
     expect(backend?.label).toBe('backend vgit.abc1234')
   })
+
+  it('strips only a trailing .dirty, not one in the middle of the version', () => {
+    act(() => {
+      $connection.set({ mode: 'remote' } as never)
+      $desktopVersion.set({
+        appVersion: '0.21.7',
+        backendVersion: 'git.abc1234.dirty.1',
+        electronVersion: '37',
+        hermesRoot: '/h',
+        nodeVersion: '22',
+        platform: 'linux'
+      })
+    })
+
+    const backend = renderStatusbarItems().statusbarItems.find(
+      item => item.id === 'version-backend'
+    )
+
+    expect(backend?.label).toBe('backend vgit.abc1234.dirty.1')
+  })
 })
 
 describe('statusbar workspace menu — "Open containing folder"', () => {

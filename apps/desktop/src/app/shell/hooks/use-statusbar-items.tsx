@@ -132,7 +132,7 @@ function versionItem(
     hidden: status.unknown || hidden,
     icon: applying ? <Loader2 className="size-3 animate-spin" /> : <Hash className="size-3" />,
     id: `version-${target}`,
-    label: status.label.replace('.dirty', ''),
+    label: status.label.replace(/\.dirty$/, ''),
     // Update state is not a preference: hiding it is how a user misses that
     // they are behind. Listed in the menu, but locked on.
     lockedVisible: true,
