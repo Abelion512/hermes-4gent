@@ -251,8 +251,6 @@ export const arBoot = {
     changeLogFaster: 'أسرع',
     changeLogImproved: 'تحسينات',
     changeLogOther: 'تحسينات أخرى',
-    changeLogFallbackLabel: 'في هذا التحديث',
-    changeLogFallbackItem: 'تحسينات وإصلاحات',
     wait: arUpdateWait,
     applyStatus: {
       preparing: 'جار تحديث الواجهة الخلفية...',
