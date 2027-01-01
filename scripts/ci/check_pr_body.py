@@ -300,7 +300,7 @@ def table_problems(sections: dict[str, str],
                 rows.append([cell.strip().strip('*_`') for cell in match.group(1).split("|")])
         if not rows:
             continue
-        header, data = rows[0], rows[1:]
+        data = rows[1:]
         if not seen_rule:
             problems.append(f"section {name} has a table with no header rule (| --- |) under the first row")
             continue
