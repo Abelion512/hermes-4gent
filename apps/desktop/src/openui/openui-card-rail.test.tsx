@@ -168,17 +168,20 @@ describe('CardRowRails', () => {
 
     const forward = await screen.findByLabelText('Scroll cards right 1')
     act(() => forward.focus())
+    // eslint-disable-next-line no-restricted-globals -- the chevron focus hand-off is only observable on the live document
     expect(document.activeElement).toBe(forward)
 
     // The first row now fits. A child change is what the rails' own observer listens for.
     first.scrollWidth = 400
     act(() => {
+      // eslint-disable-next-line no-restricted-globals -- the rails observe a real DOM child, so the node has to come from the live document
       container.current?.appendChild(document.createElement('i'))
     })
 
     const backward = await screen.findByLabelText('Scroll cards left')
     await waitFor(() => expect(backward).toBeTruthy())
 
+    // eslint-disable-next-line no-restricted-globals -- the chevron focus hand-off is only observable on the live document
     expect(document.activeElement).not.toBe(backward)
   })
 
