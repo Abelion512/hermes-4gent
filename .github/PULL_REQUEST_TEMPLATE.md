@@ -1,7 +1,8 @@
 <!--
-  Body standar. Urutannya tetap, dan gate `Body fills the template` menolak body yang melewatkan
-  salah satu bagian wajib, mengosongkannya, atau menulis tabel tanpa baris data.
-  "Kredit dan kerja terkait" opsional: tulis kalau ada kerja sebelumnya yang jadi dasar PR ini.
+  Body standar. Dua bagian wajib: paragraf "Singkatnya" dan gambar di "Infografis". Sisanya dipakai
+  sesuai besar perubahan — body yang mengisi semua bagian untuk perubahan tiga baris lebih sulit
+  dibaca daripada body yang mengisi yang perlu. Bagian yang ada tetap diperiksa: tidak boleh kosong,
+  dan tabelnya harus berisi baris data.
 -->
 
 **Singkatnya:** Apa yang pembaca lihat sebelum dan sesudah perubahan ini, untuk siapa, dan apa yang
@@ -15,6 +16,11 @@ sengaja tidak berubah. Kalau ada pengukuran, sebutkan di mana diukur dan dengan 
 
 - Satu baris per perubahan: nama berkas atau komponen, apa yang berubah, dan sebabnya kalau tidak
   kelihatan dari diff.
+
+## Sebab
+
+- Kalau akar masalahnya tidak kelihatan dari diff, tulis di sini: apa yang salah, dan kenapa
+  perbaikannya yang ini.
 
 ## Tangkapan layar
 
@@ -34,10 +40,6 @@ permukaan (skrip, CI, data, dokumen) menulis `tidak ada` beserta alasannya.
 
 - Batas yang jujur: apa yang tidak dijalankan, apa yang tidak diubah, apa yang bergantung pada hal
   lain.
-
-## Kredit dan kerja terkait
-
-tidak ada
 
 ## Infografis
 

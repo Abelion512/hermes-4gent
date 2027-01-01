@@ -37,10 +37,11 @@ BOLD_LEAD = re.compile(r"^\*\*(.+?):\*\*", re.MULTILINE)
 IMAGE = re.compile(r"!\[[^\]]*\]\((https?://[^)\s]+)\)")
 IMAGE_URL = re.compile(r"\.(png|jpe?g|webp|gif)(\?|$)", re.IGNORECASE)
 
-# Sections the template asks for but that a pull request may honestly omit: nothing in this repo
-# credits earlier work most of the time, and a section that must always be there ends up filled with
-# "tidak ada" on every pull request. Skipped when absent, still checked for text when present.
-OPTIONAL_SECTIONS = frozenset({"Kredit dan kerja terkait"})
+# The two sections every reference pull request carries: the plain-words lead, and the picture. The
+# rest of the template is offered, not demanded — a body scales its detail to the change, and a
+# section that must always be there ends up filled with "tidak ada" on every pull request. A section
+# that IS there is still checked for text, and a table for data.
+REQUIRED_SECTIONS = frozenset({"Singkatnya", "Infografis"})
 
 # A table is the one place a body states what changed per thing, before and after. A table with a
 # header and no row, or rows whose cells are all a placeholder, says nothing and reads as filled.
@@ -122,7 +123,7 @@ def check(body: str, template: str) -> list[str]:
     problems: list[str] = []
     for name in wanted:
         if name not in found:
-            if name not in OPTIONAL_SECTIONS:
+            if name in REQUIRED_SECTIONS:
                 problems.append(f"missing section: {name}")
             continue
         if name == INFOGRAPHIC:
@@ -138,10 +139,12 @@ def check(body: str, template: str) -> list[str]:
 
     # The body's own order, against the template's. `found` keeps insertion order,
     # so this compares what the author wrote, not what the loop above asked for.
+    # Order is judged over the sections the body actually has, against the order the template gives
+    # them: including "Tes" above "Yang berubah" is out of order whether or not a section is missing.
     present = [name for name in found if name in wanted]
-    required = [name for name in wanted if name not in OPTIONAL_SECTIONS]
-    if all(name in found for name in required) and [n for n in present if n in required] != required:
-        problems.append(f"sections are out of the template's order: {', '.join(required)}")
+    in_template_order = [name for name in wanted if name in found]
+    if present != in_template_order:
+        problems.append(f"sections are out of the template's order: {', '.join(in_template_order)}")
 
     problems.extend(table_problems(found))
     return problems
