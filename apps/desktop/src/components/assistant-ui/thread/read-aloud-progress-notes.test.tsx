@@ -113,6 +113,7 @@ function renderChat(messages: ChatMessage[]) {
   }
 
   return {
+    bar: actionsBar,
     copy: async () => {
       fireEvent.click(await button(/^copy$/i))
       await waitFor(() => expect(writeText).toHaveBeenCalledOnce())
@@ -216,26 +217,27 @@ it('keeps the ⋯ menu while read aloud runs, and marks the state on the bar', a
   await chat.speak()
 
   const messageId = vi.mocked(playSpeechText).mock.calls[0]![1]!.messageId as string
-  const bar = () => [...document.querySelectorAll<HTMLElement>('[data-slot="aui_msg-actions"]')].at(-1)!
   const play = (status: 'idle' | 'preparing' | 'speaking') =>
     act(() => setVoicePlaybackState({ audioElement: null, messageId, sequence: 1, source: 'read-aloud', status }))
 
   play('speaking')
-  await waitFor(() => expect(bar().querySelector('[data-slot="aui_read-aloud-wave"]')).not.toBeNull())
-  expect(within(bar()).getByLabelText(/more actions/i)).toBeDefined()
-  expect(within(bar()).queryByRole('button', { name: /stop/i })).toBeNull()
+  await waitFor(async () => expect((await chat.bar()).querySelector('[data-slot="aui_read-aloud-wave"]')).not.toBeNull())
+  expect(within(await chat.bar()).getByLabelText(/more actions/i)).toBeDefined()
+  expect(within(await chat.bar()).queryByRole('button', { name: /stop/i })).toBeNull()
 
   play('preparing')
-  await waitFor(() =>
-    expect(bar().querySelector('[data-slot="aui_read-aloud-progress"]')?.getAttribute('data-state')).toBe('preparing')
+  await waitFor(async () =>
+    expect((await chat.bar()).querySelector('[data-slot="aui_read-aloud-progress"]')?.getAttribute('data-state')).toBe(
+      'preparing'
+    )
   )
-  expect(bar().querySelector('[data-slot="aui_read-aloud-wave"]')).toBeNull()
+  expect((await chat.bar()).querySelector('[data-slot="aui_read-aloud-wave"]')).toBeNull()
 
   const row = await chat.row()
 
   expect(row.getAttribute('aria-disabled') ?? row.getAttribute('data-disabled')).not.toBeNull()
 
   play('idle')
-  await waitFor(() => expect(bar().querySelector('[data-slot="aui_read-aloud-progress"]')).toBeNull())
-  expect(within(bar()).getByLabelText(/more actions/i)).toBeDefined()
+  await waitFor(async () => expect((await chat.bar()).querySelector('[data-slot="aui_read-aloud-progress"]')).toBeNull())
+  expect(within(await chat.bar()).getByLabelText(/more actions/i)).toBeDefined()
 })
