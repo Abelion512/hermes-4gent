@@ -87,7 +87,10 @@ export function OpenUiChatSurface({
   sessionId
 }: OpenUiChatSurfaceProps): ReactNode {
   const [parts, setParts] = useState<Parts | null>(null)
-  const [failed, setFailed] = useState(false)
+  // Two failures, kept apart: the drawing chunk never arrived (`unavailable`), or the library
+  // refused the program (`rejected`). They are different things to a reader and to a bug report.
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [rejected, setRejected] = useState(false)
   const [errors, setErrors] = useState<string[]>([])
   const [dropped, setDropped] = useState<string[]>([])
   const [refused, setRefused] = useState(false)
@@ -126,7 +129,7 @@ export function OpenUiChatSurface({
         // The reason belongs in the DOM. Without it a card that could not load looks exactly like
         // one the library rejected, and a failed run leaves nothing to diagnose.
         setErrors(previous => [...previous, describeLoadFailure(error)])
-        setFailed(true)
+        setLoadFailed(true)
       }
     )
 
@@ -143,11 +146,11 @@ export function OpenUiChatSurface({
     .filter(line => line.trim() !== '')
     .filter(line => !dropped.includes(line))
 
-  if (failed || kept.length === 0) {
+  if (loadFailed || rejected || kept.length === 0) {
     return createElement(
       'div',
       {
-        'data-openui': failed ? 'unavailable' : 'rejected',
+        'data-openui': loadFailed ? 'unavailable' : 'rejected',
         'data-openui-kind': kind,
         'data-openui-error': errors.join(' | ')
       },
@@ -199,7 +202,14 @@ export function OpenUiChatSurface({
         library: parts.library,
         onAction: handleAction,
         onError: (reported: Array<{ message?: string }>) => {
-          const messages = reported.map(entry => entry.message ?? String(entry))
+          const messages = reported.map(entry => entry.message ?? String(entry)).filter(message => message.trim() !== '')
+
+          // A report with nothing in it is not a refusal. The library calls this with an empty list
+          // while it settles, and treating that as fatal turned a card that was still drawing into a
+          // fallback whose reason was the empty string — the failure that took the ui shard down.
+          if (messages.length === 0) {
+            return
+          }
 
           setErrors(messages)
           // One statement per round, from the end: a component the library refuses
@@ -207,7 +217,7 @@ export function OpenUiChatSurface({
           setDropped(current => (current.length + 1 < kept.length ? [...current, kept[kept.length - 1 - current.length]] : current))
 
           if (kept.length <= 1) {
-            setFailed(true)
+            setRejected(true)
           }
         },
         // Escapes the program wrote inside its strings are characters by now, so a

@@ -20,13 +20,29 @@ import { OpenUiChatSurface } from './openui-chat-surface'
  */
 const load = vi.hoisted(() => ({ calls: 0, failCount: 0, hangCount: 0, resets: 0 }))
 
+/** What the stubbed renderer reports through `onError`, or null to report nothing. */
+const stub = vi.hoisted(() => ({ report: null as Array<{ message?: string }> | null }))
+
 vi.mock('@hermes/plugin-sdk', () => ({ host: { composer: { submit: vi.fn(() => true) } } }))
 
 vi.mock('./intelligent-ui-surface', async () => {
   const React = await import('react')
 
   const parts = {
-    Renderer: (props: { response?: string }) => React.createElement('div', { 'data-stub': 'drawn' }, props.response),
+    Renderer: (props: { onError?: (reported: Array<{ message?: string }>) => void; response?: string }) => {
+      // Reported once per mount: `onError` is a new function on every render, so an effect that
+      // fired on each of them would report, re-render, and report again.
+      const reported = React.useRef(false)
+
+      React.useEffect(() => {
+        if (stub.report && !reported.current) {
+          reported.current = true
+          props.onError?.(stub.report)
+        }
+      }, [props])
+
+      return React.createElement('div', { 'data-stub': 'drawn' }, props.response)
+    },
     ThemeProvider: (props: { children?: unknown }) => React.createElement('div', null, props.children as never),
     library: {},
     onAction: () => undefined,
@@ -74,6 +90,7 @@ afterEach(() => {
   load.failCount = 0
   load.hangCount = 0
   load.resets = 0
+  stub.report = null
 })
 
 describe('a card whose drawing chunk fails to load', () => {
@@ -135,6 +152,51 @@ describe('a card whose drawing chunk never arrives', () => {
 
     expect(load.calls).toBe(2)
     expect(card.getAttribute('data-openui-error')).toContain('did not load within')
+    expect(screen.getByText('fallback text')).toBeTruthy()
+  })
+})
+
+describe('a card the library says nothing about', () => {
+  it('keeps drawing when the report is empty', async () => {
+    // The library calls `onError` with an empty list while it settles. Treating that as a refusal
+    // turned a card that was still drawing into a fallback whose reason was the empty string.
+    stub.report = []
+
+    const container = draw()
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-stub="drawn"]')).not.toBeNull()
+    })
+    expect(container.querySelector('[data-openui="unavailable"]')).toBeNull()
+    expect(container.querySelector('[data-openui="rejected"]')).toBeNull()
+  })
+
+  it('keeps drawing when the report carries only an empty message', async () => {
+    stub.report = [{ message: '   ' }]
+
+    const container = draw()
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-stub="drawn"]')).not.toBeNull()
+    })
+    expect(container.querySelector('[data-openui="rejected"]')).toBeNull()
+  })
+})
+
+describe('a card the library refuses', () => {
+  it('says rejected, not unavailable, and keeps the reason', async () => {
+    stub.report = [{ message: 'unknown component Card' }]
+
+    const container = draw()
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-openui="rejected"]')).not.toBeNull()
+    })
+
+    const card = container.querySelector('[data-openui="rejected"]') as HTMLElement
+
+    expect(card.getAttribute('data-openui-error')).toContain('unknown component Card')
+    expect(container.querySelector('[data-openui="unavailable"]')).toBeNull()
     expect(screen.getByText('fallback text')).toBeTruthy()
   })
 })
