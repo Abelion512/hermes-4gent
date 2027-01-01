@@ -143,6 +143,17 @@ Six questions, every answer yes.
 Uploaded into `## Infografis` as a body attachment, never committed to the tree, with one line
 under it naming the short head SHA it was drawn for.
 
+## File size when the poster is committed
+
+A poster kept in `docs/pr-evidence/` is a binary in the tree, and the repository guards fail any binary
+over 500 KiB.
+
+- A 1024x1102 render comes back at 1.6-2 MB, so compress it before the commit, not after CI turns red.
+- The proven command: `pngquant --quality=55-80 --speed 1 --strip --force --output out.png in.png`.
+  Measured on 1 Jan 2027: 2,016,258 bytes in, 444,623 bytes out, and the labels stay sharp.
+- Hard limit: 512000 bytes per file. Check the size before the commit.
+- Do not lower the resolution and do not switch to JPEG; the picture has to look the same.
+
 ## Limits
 
 Image generation is metered. One pull request, one render; a second render is a retry, not a habit.
