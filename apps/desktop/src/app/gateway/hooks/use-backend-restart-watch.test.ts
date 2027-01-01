@@ -56,10 +56,7 @@ vi.mock('@/store/backend-restart-watch', async () => {
   }
 })
 
-const failed = (): [unknown, string] => [
-  expect.any(Error),
-  'commandCenter.gatewayRestartFailed'
-]
+const failed = (): [unknown, string] => [expect.any(Error), 'commandCenter.gatewayRestartFailed']
 
 beforeEach(() => {
   mocks.step.mockReset()
