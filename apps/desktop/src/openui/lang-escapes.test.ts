@@ -58,3 +58,37 @@ describe('an escape that spells a character the program cannot type', () => {
     expect(unescapeLangStrings('root = Text("C:\\Users")')).toBe('root = Text("C:\\Users")')
   })
 })
+
+describe('a unicode or hex escape that stands for a quote or a backslash', () => {
+  const parser = { keepQuoteEscapes: true }
+
+  it('stays an escape when the text goes back to the parser', () => {
+    // Decoded, `Text("a\u0022b")` became `Text("a"b")`: the string ended at the quote and the
+    // program no longer parsed. `\u005C` is worse — it escapes whatever follows it.
+    expect(unescapeLangStrings('root = Text("a\\u0022b")', parser)).toBe('root = Text("a\\u0022b")')
+    expect(unescapeLangStrings('root = Text("a\\u005Cb")', parser)).toBe('root = Text("a\\u005Cb")')
+    expect(unescapeLangStrings('root = Text("a\\u005cb")', parser)).toBe('root = Text("a\\u005cb")')
+    expect(unescapeLangStrings('root = Text("a\\x22b")', parser)).toBe('root = Text("a\\x22b")')
+    expect(unescapeLangStrings('root = Text("a\\x5Cb")', parser)).toBe('root = Text("a\\x5Cb")')
+  })
+
+  it('keeps every other escape decoded around it', () => {
+    expect(unescapeLangStrings('root = Text("a\\u00e9b\\u0022c")', parser)).toBe('root = Text("aéb\\u0022c")')
+  })
+
+  it('decodes them for a caller that only displays the text', () => {
+    expect(unescapeLangStrings('root = Text("a\\u0022b")')).toBe('root = Text("a"b")')
+    expect(unescapeLangStrings('root = Text("a\\u005Cb")')).toBe('root = Text("a\\b")')
+  })
+})
+
+describe('an escaped backslash that goes back to the parser', () => {
+  it('stays escaped, so it cannot escape the character after it', () => {
+    expect(unescapeLangStrings('root = Text("a\\\\b")', { keepQuoteEscapes: true })).toBe('root = Text("a\\\\b")')
+    expect(unescapeLangStrings('root = Text("a\\\\nb")', { keepQuoteEscapes: true })).toBe('root = Text("a\\\\nb")')
+  })
+
+  it('is decoded for a caller that only displays the text', () => {
+    expect(unescapeLangStrings('root = Text("a\\\\b")')).toBe('root = Text("a\\b")')
+  })
+})

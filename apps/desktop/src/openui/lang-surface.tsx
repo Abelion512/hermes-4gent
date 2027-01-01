@@ -24,6 +24,7 @@ import { Button } from '@/components/ui/button'
 import { ErrorIcon } from '@/components/ui/error-state'
 
 import { looksLikeProgram, programAttempt, programInTranscript, programText, renderableProgram } from './lang-program'
+import { messageOf } from './message-of'
 
 // Read in `markdown-text.tsx` to decide how a message is drawn; re-exported here
 // so the transcript keeps importing them from the surface that draws them.
@@ -172,6 +173,8 @@ export type OpenUiLangSurfaceProps = {
   streaming?: boolean
   /** What the reader gets when the renderer cannot draw the program. */
   fallback: ReactNode
+  /** The chat that owns this message: a program's hand-off is addressed to it and to nothing else. */
+  sessionId?: null | string
   /** A step the program asked the host to take. */
   onStep?: (step: { type: string; params: Record<string, unknown> }) => void
   /** Saved with the message so a form comes back filled. */
@@ -189,6 +192,7 @@ export function OpenUiLangSurface({
   onErrors,
   onStateUpdate,
   onStep,
+  sessionId = null,
   streaming = false
 }: OpenUiLangSurfaceProps): ReactNode {
   const [loaded, setLoaded] = useState<Parts | null>(null)
@@ -196,6 +200,7 @@ export function OpenUiLangSurface({
   const [errors, setErrors] = useState<LangError[]>([])
   const [retrying, setRetrying] = useState(false)
   const [attempt, setAttempt] = useState(0)
+  const [refused, setRefused] = useState(false)
   const [mode, setMode] = useState<'light' | 'dark'>(readThemeMode)
 
   useEffect(() => {
@@ -293,6 +298,23 @@ export function OpenUiLangSurface({
         return
       }
 
+      // A hand-off is a message for the chat that owns the card, not a step for the
+      // transcript to route: the submit names the owning session, the same
+      // fail-closed route the answer cards use, and a refusal is said on screen
+      // instead of swallowed.
+      if (event.type === 'continue_conversation') {
+        const text = messageOf(event)
+
+        // The host is read when a hand-off actually happens, not when this module
+        // loads: the SDK is large, and every importer of the transcript would
+        // otherwise pay for it, tests included.
+        if (text.trim()) {
+          void import('@hermes/plugin-sdk').then(({ host }) => {
+            setRefused(!host.composer.submit(sessionId, text))
+          })
+        }
+      }
+
       onStep?.({ type: event.type, params: event.params ?? {} })
     },
     onError: (reported: LangError[]) => {
@@ -326,6 +348,17 @@ export function OpenUiLangSurface({
         mode
       },
       createElement('div', { 'data-openui-scope': '', style: { display: 'contents' } }, renderer)
-    )
+    ),
+    refused
+      ? createElement(
+          'p',
+          {
+            'data-openui-lang': 'refused',
+            role: 'status',
+            style: { color: 'var(--ui-text-tertiary, inherit)', fontSize: '0.8125rem', margin: '4px 0' }
+          },
+          'Jawaban tidak terkirim: chat pemilik kartu tidak tersedia.'
+        )
+      : null
   )
 }

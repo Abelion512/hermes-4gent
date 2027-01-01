@@ -141,6 +141,9 @@ let parts: Promise<GalleryParts> | null = null
  * draws in and nothing else: colours, radii and spacing stay the library's own.
  */
 export function loadGalleryParts() {
+  // A failed chunk is not a permanent verdict. The cache is dropped when the import rejects so the
+  // next caller tries again; caching the rejection is what made one bad load turn every later card
+  // in the same module instance into "unavailable".
   parts ??= (async () => {
     const [{ Renderer }, { ThemeProvider, library }, { extendIntelligentUiLibrary, runLibraryAction }] =
       await Promise.all([
@@ -163,7 +166,11 @@ export function loadGalleryParts() {
       },
       theme
     }
-  })()
+  })().catch((error: unknown) => {
+    parts = null
+
+    throw error
+  })
 
   return parts
 }

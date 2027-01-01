@@ -53,7 +53,7 @@ export function unescapeLangStrings(program: string, options: { keepQuoteEscapes
       // A quote escape has to survive when the text is going back to the parser: unescaping it
       // here handed the renderer `Badge("say "hi"")`, an invalid string whose content after the
       // quote was lost. Callers that only display the text keep the old behaviour.
-      if (next === '"' && options.keepQuoteEscapes) {
+      if ((next === '"' || next === '\\') && options.keepQuoteEscapes) {
         out += char + next
         index += 1
         continue
@@ -64,11 +64,21 @@ export function unescapeLangStrings(program: string, options: { keepQuoteEscapes
       // `\u` is read as one UTF-16 code unit at a time, so a surrogate pair written as two
       // escapes still comes out as the one character.
       if (next === 'u' || next === 'x') {
-        const decoded = hexEscape(program, index + 2, next === 'u' ? 4 : 2)
+        const digits = next === 'u' ? 4 : 2
+        const decoded = hexEscape(program, index + 2, digits)
 
         if (decoded !== null) {
-          out += decoded
-          index += next === 'u' ? 5 : 3
+          // The same rule as `\"` above: when the text goes back to the parser, an escape that
+          // stands for a quote or a backslash has to stay an escape. Decoded, it ends the string it
+          // sits in (`Text("a\u0022b")` became `Text("a"b")`, an invalid program) or escapes the
+          // character after it (`\u005C` plus `n` became a newline the model never wrote).
+          if (options.keepQuoteEscapes && (decoded === '"' || decoded === '\\')) {
+            out += program.slice(index, index + digits + 2)
+          } else {
+            out += decoded
+          }
+
+          index += digits + 1
           continue
         }
       }
