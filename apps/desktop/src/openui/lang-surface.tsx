@@ -18,17 +18,25 @@
  */
 import './lang-theme-scope.css'
 
-import { createElement, type ReactNode, useEffect, useState } from 'react'
+import { createElement, type ReactNode, useEffect, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { ErrorIcon } from '@/components/ui/error-state'
 
-import { looksLikeProgram, programAttempt, programInTranscript, programText, renderableProgram } from './lang-program'
+import {
+  looksLikeProgram,
+  programAttempt,
+  programCandidate,
+  programInTranscript,
+  programText,
+  renderableProgram
+} from './lang-program'
 import { messageOf } from './message-of'
+import { CardRowRails } from './openui-card-rail'
 
 // Read in `markdown-text.tsx` to decide how a message is drawn; re-exported here
 // so the transcript keeps importing them from the surface that draws them.
-export { looksLikeProgram, programAttempt, programInTranscript, programText }
+export { looksLikeProgram, programAttempt, programCandidate, programInTranscript, programText }
 
 type Parts = {
   Renderer: any
@@ -128,12 +136,25 @@ function LangFailure({
 }
 
 /** Light or dark, as the app itself is drawn right now. */
-function readThemeMode(): 'light' | 'dark' {
+export function readThemeMode(): 'light' | 'dark' {
   if (typeof document === 'undefined') {
     return 'light'
   }
 
   const root = document.documentElement
+
+  // The app declares its own mode on <html> (`data-hermes-mode`), and that is
+  // the only declaration this surface can trust: the theme provider paints a
+  // `data-theme` of its own inside the scope it wraps, so looking for a
+  // `[data-theme]` here reads back the value this component just wrote and the
+  // transcript can never leave the mode it started in. On a phone whose app is
+  // dark that left near-black text on a dark page.
+  const appMode = (root.dataset.hermesMode ?? '').toLowerCase()
+
+  if (appMode === 'dark' || appMode === 'light') {
+    return appMode
+  }
+
   const declared = (root.dataset.theme ?? root.dataset.colorScheme ?? '').toLowerCase()
 
   if (declared.includes('dark')) {
@@ -141,6 +162,10 @@ function readThemeMode(): 'light' | 'dark' {
   }
 
   if (root.classList.contains('dark') || root.classList.contains('theme-dark')) {
+    return 'dark'
+  }
+
+  if (typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches) {
     return 'dark'
   }
 
@@ -232,11 +257,12 @@ export function OpenUiLangSurface({
     }
 
     const observer = new MutationObserver(() => setMode(readThemeMode()))
-    observer.observe(document.documentElement, { attributeFilter: ['class', 'data-theme'], attributes: true })
+    observer.observe(document.documentElement, { attributeFilter: ['class', 'data-theme', 'data-hermes-mode'], attributes: true })
 
     return () => observer.disconnect()
   }, [])
 
+  const rootRef = useRef<HTMLDivElement | null>(null)
   const detail = failureDetail(errors)
   // A program still arriving is allowed to be incomplete; only a settled answer
   // is judged, so a stream never flashes an error row over words that are
@@ -317,7 +343,15 @@ export function OpenUiLangSurface({
   // box of its own, so a program's own primitives are the only boxes on screen.
   return createElement(
     'div',
-    { className, 'data-openui-lang': 'ready' },
+    {
+      className,
+      'data-openui-lang': 'ready',
+      // The rails below are what makes a three-card row scrollable by pointer;
+      // `lang-theme-scope.css` only gives such a row its 220px floor here.
+      'data-openui-rail-host': '',
+      ref: rootRef,
+      style: { position: 'relative' }
+    },
     createElement(
       loaded.ThemeProvider,
       {
@@ -342,6 +376,7 @@ export function OpenUiLangSurface({
           },
           'Jawaban tidak terkirim: chat pemilik kartu tidak tersedia.'
         )
-      : null
+      : null,
+    createElement(CardRowRails, { containerRef: rootRef })
   )
 }

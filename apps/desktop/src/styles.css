@@ -4670,6 +4670,18 @@ html[data-hermes-desktop-host='browser'] [data-remote-screen-cursor] {
   background: none;
   color: var(--err-ink);
 }
+/* Phone gutters match the reference apps: 16px each side, not the 28 the
+   transcript column carried (16 margin + 12 padding), so the answer keeps
+   the width it should have on a 360-390 screen. */
+@media (max-width: 640px) {
+  [class*='max-w-(--composer-width)'] {
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+    padding-left: 16px !important;
+    padding-right: 16px !important;
+  }
+}
+
 
 /* Read aloud in the turn action bar. The trigger carries the state (spinner while
    preparing, one stop button while speaking) and these two markers ride along in

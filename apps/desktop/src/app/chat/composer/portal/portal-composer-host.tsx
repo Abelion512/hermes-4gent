@@ -34,7 +34,6 @@ interface PortalComposerHostProps {
     wordsStore: ReadableAtom<string>
   }
   conversationActive: boolean
-  dictate: () => void
   disabled: boolean
   editorRef: RefObject<HTMLDivElement | null>
   guidedChat: boolean
@@ -84,14 +83,16 @@ export function PortalComposerHost(props: PortalComposerHostProps) {
         onStart: props.onStartConversation,
         onStopTurn: props.conversation.stopTurn,
         onToggleMute: props.conversation.toggleMute,
-        status: props.conversation.status,
+        // The dictation status drives this block: a recorder that is running is
+        // the same state the spoken conversation calls `listening`, and the two
+        // other values (`idle`, `transcribing`) are shared names.
+        status: props.voiceStatus === 'recording' ? 'listening' : props.voiceStatus,
         wordsStore: props.conversation.wordsStore
       }}
       dictation={{
         activity: props.voiceActivityState,
         cancel: props.cancelDictation,
         status: props.voiceStatus,
-        stop: props.dictate,
         stopAndSend: props.stopAndSend
       }}
       disabled={props.disabled}
@@ -100,7 +101,6 @@ export function PortalComposerHost(props: PortalComposerHostProps) {
       hideModelPill={props.guidedChat}
       input={props.input}
       model={props.model}
-      onDictate={props.dictate}
       onInsertText={props.onInsertText}
       onOpenUrlDialog={props.onOpenUrlDialog}
       onPickFiles={props.onPickFiles}

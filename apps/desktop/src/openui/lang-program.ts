@@ -24,10 +24,39 @@
 import { unescapeLangStrings } from './lang-escapes'
 
 /** Strip a fence the model wrapped the program in, if it wrapped one. */
-export function programText(text: string): string {
-  const fenced = /```(?:openui|openui-lang|oui)?\s*\n([\s\S]*?)```/i.exec(text)
+/** The fence the model wrapped the program in, if it wrapped one. */
+const CLOSED_FENCE = /```(?:openui|openui-lang|oui)?\s*\r?\n([\s\S]*?)```/i
 
-  return (fenced?.[1] ?? text).trim()
+/** An opening fence with no closing fence: the model was cut off mid-program. */
+const OPEN_FENCE = /^```[^\n]*\r?\n([\s\S]*)$/
+
+export function programText(text: string): string {
+  if (!text) {
+    return ''
+  }
+
+  const fenced = CLOSED_FENCE.exec(text)
+
+  if (fenced?.[1] !== undefined) {
+    return fenced[1].trim()
+  }
+
+  // A program cut off before its closing fence (the model hit its token limit, or
+  // the stream was cancelled) still starts with the model's opening fence. Without
+  // this the reader got the half-written program as raw source in a code block:
+  // the strict check saw a message that was not only a fence, and the attempt check
+  // saw a message that did not open with `root =`.
+  const opened = OPEN_FENCE.exec(text.trim())
+
+  return (opened?.[1] ?? text).trim()
+}
+
+/** Everything in the message that is not inside a fence, closed or not. */
+function outsideFences(text: string): string {
+  const closed = text.replace(/```[\s\S]*?```/g, '')
+  const opened = /```[\s\S]*$/.exec(closed)
+
+  return opened === null ? closed : closed.slice(0, opened.index)
 }
 
 /** The opening of a statement: `name = ` or `$name = `. */
@@ -50,6 +79,10 @@ const ROOT_OPENS_THE_MESSAGE = /^(?:\/\/[^\n]*\n\s*)*root\s*=\s*[A-Z][A-Za-z0-9]
  * OpenUI Lang), because it does not open with the program's entry point.
  */
 export function programAttempt(text: string): boolean {
+  if (!text) {
+    return false
+  }
+
   return ROOT_OPENS_THE_MESSAGE.test(text.trim())
 }
 
@@ -82,6 +115,12 @@ function everyLineIsAStatement(body: string): boolean {
         }
         continue
       }
+      if (char === '/' && rawLine[index + 1] === '/') {
+        // A comment runs to the end of its line, so a bracket inside it is prose.
+        // Counting it left the scanner inside a statement it never entered, and the
+        // prose lines after the comment then read as that statement's continuation.
+        break
+      }
       if (char === '"' || char === "'") {
         quote = char
         continue
@@ -107,6 +146,10 @@ function everyLineIsAStatement(body: string): boolean {
  * above it — which is what the model writes, including a multi-line data array.
  */
 export function looksLikeProgram(text: string): boolean {
+  if (!text) {
+    return false
+  }
+
   const body = programText(text)
 
   if (!ROOT_CALL.test(body)) {
@@ -114,7 +157,7 @@ export function looksLikeProgram(text: string): boolean {
   }
 
   if (/```/.test(text)) {
-    return text.replace(/```[\s\S]*?```/g, '').trim().length === 0
+    return outsideFences(text).trim().length === 0
   }
 
   return everyLineIsAStatement(body)
@@ -134,7 +177,82 @@ export function programInTranscript(text: string): boolean {
   return looksLikeProgram(text) || programAttempt(text)
 }
 
+/** Whether a message is still plausibly a program while it is arriving.
+ *
+ * `looksLikeProgram` needs the entry point, so a stream that opens with
+ * `$cups = 2`, a comment, or a data array before `root = Col(` reads as prose for
+ * as long as that prefix lasts: the reader sees the model's source and then a
+ * card. This answers the weaker question the transcript asks while a turn runs —
+ * every line so far opens a statement, is a comment, or continues the one above —
+ * so the prefix waits behind the same mark the program itself waits behind.
+ *
+ * Deliberately not used to draw anything: only a settled message that passes
+ * `looksLikeProgram` becomes a surface.
+ */
+export function programCandidate(text: string): boolean {
+  if (text.includes('```')) {
+    return false
+  }
+
+  const body = text.trim()
+
+  if (body === '') {
+    return false
+  }
+
+  return everyLineIsAStatement(body)
+}
+
 /** The program as the renderer reads it: its own string escapes resolved. */
 export function renderableProgram(text: string): string {
-  return unescapeLangStrings(programText(text))
+  return badgeRowAsTextLine(unescapeLangStrings(programText(text), { keepQuoteEscapes: true }))
+}
+/**
+ * A row of badges is one line of dim text, not a row of pills.
+ *
+ * The model likes to open an answer with `Row([Badge("1 komponen", null, "bot"),
+ * Badge("1 paradigma", "purple", "sparkles")])`. On a phone that is a wall of
+ * pills with icons, which reads as decoration and takes three lines. The labels
+ * are the only part that carries meaning, so they are drawn as one muted line
+ * separated by a middle dot, and no icon is asked for at all.
+ *
+ * One row per line: a `Row([...])` written across several lines is left as the library draws it.
+ * A label that is not a string literal leaves the whole row alone, so no label is ever dropped.
+ */
+const BADGE_ROW = /^(\s*\$?[A-Za-z_][\w$]*\s*=\s*)Row\(\s*\[([\s\S]*?)\]\s*(?:,[^)]*)?\)\s*$/
+
+export function badgeRowAsTextLine(program: string): string {
+  return program
+    .split('\n')
+    .map(line => {
+      const row = BADGE_ROW.exec(line)
+
+      if (!row) {
+        return line
+      }
+
+      const items = row[2]
+
+      // Every item has to be a badge: a mixed row is a layout, not a set of labels.
+      if (!/^(?:\s*Badge\([^)]*\)\s*,?\s*)+$/.test(items)) {
+        return line
+      }
+
+      // Every label has to be a literal. A dynamic one (`Badge(@Count($n) + " komponen")`) cannot be
+      // folded into a text line without evaluating it, and dropping just that badge would delete a
+      // label the model asked for: the row stays as it is and the library draws it.
+      // The first argument is read as a whole string literal when it is one, so a label that
+      // contains a comma (`Badge("a, b", …)`) is not cut in half by the argument separator.
+      const labels = [...items.matchAll(/Badge\(\s*("(?:[^"\\]|\\.)*"(?=\s*[,)])|[^,)]*)/g)].map(match =>
+        /^"((?:[^"\\]|\\.)*)"$/.exec(match[1].trim())
+      )
+      const literals = labels.flatMap(label => (label ? [label[1]] : []))
+
+      if (labels.length < 2 || literals.length !== labels.length) {
+        return line
+      }
+
+      return `${row[1]}Text("${literals.join(' \u00b7 ')}", "sm", "muted")`
+    })
+    .join('\n')
 }

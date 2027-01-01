@@ -259,6 +259,14 @@ export const zhOverrides = {
     }
   },
 
+  backendDown: {
+    title: 'Hermes 已停止',
+    body: 'Hermes 的后台服务已停止响应。重新启动即可继续工作；正在运行的任务也随之停止。',
+    autoFailed: '自动重启未能恢复。',
+    restarting: '正在重启 Hermes…',
+    restart: '重启 Hermes',
+    dismiss: '暂不'
+  },
   notifications: {
     region: '通知',
     hide: '隐藏',

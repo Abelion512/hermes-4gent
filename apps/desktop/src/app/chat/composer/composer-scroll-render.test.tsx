@@ -91,7 +91,6 @@ const portalProps: Omit<PortalComposerProps, 'scopeKey'> = {
     activity: { elapsedSeconds: 0, levelStore: atom(0), status: 'idle' },
     cancel: vi.fn(),
     status: 'idle',
-    stop: vi.fn(),
     stopAndSend: vi.fn()
   },
   disabled: false,
@@ -99,7 +98,6 @@ const portalProps: Omit<PortalComposerProps, 'scopeKey'> = {
   hasComposerPayload: false,
   input: <div contentEditable data-slot="composer-rich-input" role="textbox" />,
   model: { canSwitch: false, model: 'm', provider: 'p' },
-  onDictate: vi.fn(),
   onInsertText: vi.fn(),
   onOpenUrlDialog: vi.fn(),
   onQueue: vi.fn(),

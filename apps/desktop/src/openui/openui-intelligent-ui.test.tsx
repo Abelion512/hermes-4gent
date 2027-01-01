@@ -163,6 +163,24 @@ describe('Intelligent UI in the transcript', () => {
     expect(visual).toContain('@Format')
   })
 
+  it('overrides the platform HTML widget recipe in visual mode only', async () => {
+    const { OPENUI_LANG_EMISSION_NOTE } = await import('@/openui/lang-emission')
+
+    expect(OPENUI_LANG_EMISSION_NOTE).toContain('openui-lang')
+    expect(OPENUI_LANG_EMISSION_NOTE).toContain('::preview')
+    expect(OPENUI_LANG_EMISSION_NOTE).toContain('Do not write an HTML file')
+
+    setUiMode('default')
+    // In default mode the draft keeps the user's words and adds the plain-text
+    // instruction instead of the Lang note, so the answer cannot arrive as a
+    // program the default renderer cannot draw.
+    const plain = openUiLangEmissionDraft({ text: 'bikin chart penjualan' } as never).text
+
+    expect(plain.startsWith('bikin chart penjualan')).toBe(true)
+    expect(plain).toContain('Do not answer with an openui-lang program')
+    expect(plain).not.toContain('::preview')
+  })
+
 
   it('draws a prose-only answer with no container of ours', async () => {
     setUiMode('visual')

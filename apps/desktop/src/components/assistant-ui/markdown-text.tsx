@@ -34,6 +34,7 @@ import { chunkByLines, SyntaxHighlighter } from '@/components/chat/shiki-highlig
 import { ShowInFolder } from '@/components/chat/show-in-folder'
 import { ZoomableImage } from '@/components/chat/zoomable-image'
 import { ErrorBoundary } from '@/components/error-boundary'
+import { GlyphSpinner } from '@/components/ui/glyph-spinner'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useContributions } from '@/contrib'
 import { useMediaImage } from '@/hooks/use-media-image'
@@ -69,7 +70,7 @@ import { TOOL_MEDIA_RENDERER_AREA } from '@/lib/tool-media-renderers'
 import { remarkTranscriptDirectives } from '@/lib/transcript-directives'
 import { cn } from '@/lib/utils'
 import { langStateKey, readLangState, writeLangState } from '@/openui/lang-state'
-import { OpenUiLangSurface, programInTranscript } from '@/openui/lang-surface'
+import { OpenUiLangSurface, programCandidate, programInTranscript } from '@/openui/lang-surface'
 import { useForcedTextDirection } from '@/store/text-direction'
 import { $uiMode } from '@/store/ui-mode'
 
@@ -1060,7 +1061,14 @@ function MarkdownTextSurface({
   // Appearance -> Visual: the message itself is the program (see
   // openui/lang-emission.ts). A message that is not a program stays prose, so
   // old answers read the same in both modes.
-  if (programInTranscript(text) && uiMode !== 'visual') {
+  const program = programInTranscript(text)
+  // A program still arriving: `$cups = 2` and comments before `root = Col(` are
+  // the program's own source too, and they are not a program yet, so the strict
+  // check above cannot see them. They wait behind the same mark rather than
+  // flash as markdown and turn into a card a token later.
+  const programArriving = isStreaming && !program && programCandidate(text)
+
+  if (program && uiMode !== 'visual') {
     // A message that is only a program has no prose to keep, but it still has to
     // read in Default mode: the program follows as plain text instead of an
     // empty answer.
@@ -1071,7 +1079,20 @@ function MarkdownTextSurface({
     )
   }
 
-  if (uiMode === 'visual' && programInTranscript(text)) {
+  if (uiMode === 'visual' && (program || programArriving)) {
+    // A program is rebuilt from the whole message on every token, so drawing it
+    // mid-stream parses half a program again and again and paints a card that
+    // grows statement by statement. Same rule a fenced program in a prose answer
+    // already follows: the card appears once the turn settles, and until then
+    // the reader gets a quiet "still coming" mark, never the source.
+    if (isStreaming) {
+      return (
+        <div className="flex items-center py-1" data-openui-waiting="">
+          <GlyphSpinner className="text-[0.75rem] text-(--ui-text-quaternary)" />
+        </div>
+      )
+    }
+
     // No card, no panel, no frame of ours: the answer is the interface the
     // model wrote, and the only boxes on screen are the primitives it chose.
     return (

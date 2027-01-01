@@ -26,7 +26,6 @@ export interface PortalComposerProps {
   /** The visible editor and its directive state, built by ChatBar. */
   input: ReactNode
   model: ChatBarState['model']
-  onDictate: () => void
   onInsertText: (text: string) => void
   onOpenUrlDialog: () => void
   onPickFiles?: () => void
@@ -69,8 +68,6 @@ export interface PortalConversation {
 export interface PortalDictation {
   activity: VoiceActivityState
   cancel: () => void
-  /** Stop and transcribe into the draft. */
-  stop: () => void
   status: VoiceStatus
   stopAndSend: () => void
 }

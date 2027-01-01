@@ -54,6 +54,8 @@ import { toolResultRecord } from '@/lib/tool-result-metadata'
 import { toolInputEntries, type ToolInputEntry, toolPrimaryTarget, toolServiceSubject } from '@/lib/tool-service-logo'
 import { type EnterAnimationRef, useEnterAnimation } from '@/lib/use-enter-animation'
 import { cn } from '@/lib/utils'
+import { ToolCallCard, useVisualToolCalls } from '@/openui/tool-call-card'
+import { toolCallDetail, toolCallLang } from '@/openui/tool-call-program'
 import { recordPreviewArtifact } from '@/store/preview-status'
 import { sessionCommandApprovalPending } from '@/store/prompts'
 import { usePortalShell } from '@/store/shell-variant'
@@ -593,6 +595,55 @@ function useRowOutputPreview(
   return useToolOutputPreview(recordView ? { result: part.result } : part)
 }
 
+/**
+ * The detail, code and search decisions for one row, taken out of `ToolEntry` so the row's own
+ * function stays inside the complexity ratchet. Pure: same inputs, same flags, no hooks — the
+ * render below reads them in exactly the order it did before.
+ */
+/** Which parts of a row are painted: the same four flags, computed off the row's own inputs so
+ *  `ToolEntry` keeps its length and complexity where the ratchet expects them. */
+function rowPaintFlags(args: {
+  disclosureOpen: boolean
+  hideCodeDiffs: boolean
+  isFileEdit: boolean
+  toolViewMode: ToolViewMode
+  view: ToolView
+}): { open: boolean; showInlineDiff: boolean; showPayload: boolean; summaryOnly: boolean } {
+  const { disclosureOpen, hideCodeDiffs, isFileEdit, toolViewMode, view } = args
+  const summaryOnly = hideCodeDiffs && isFileEdit && view.status !== 'error'
+
+  return {
+    open: disclosureOpen && !summaryOnly,
+    showInlineDiff: Boolean(view.inlineDiff) && !hideCodeDiffs,
+    showPayload: toolViewMode === 'technical' && !(hideCodeDiffs && isFileEdit),
+    summaryOnly
+  }
+}
+
+function rowDetailPlan(args: {
+  detailMatchesTitle: boolean
+  detailSections: { body: string; summary: string }
+  hideCodeDiffs: boolean
+  toolName: string
+  view: ToolView
+}): { renderDetailAsCode: boolean; searchResultsLabel: string; showDetail: boolean } {
+  const { detailMatchesTitle, detailSections, hideCodeDiffs, toolName, view } = args
+
+  const showDetail =
+    (!view.inlineDiff || (hideCodeDiffs && view.status === 'error')) &&
+    (Boolean(view.stdout || view.stderr) ||
+      (view.status === 'error' && Boolean(detailSections.summary || detailSections.body)) ||
+      (view.status === 'notice' && Boolean(view.detail)) ||
+      (view.status !== 'error' && Boolean(view.detail) && !detailMatchesTitle))
+
+  const renderDetailAsCode =
+    view.status !== 'error' && (toolName === 'terminal' || toolName === 'execute_code' || toolName === 'read_file')
+
+  const searchResultsLabel = toolName === 'web_search' ? 'Search results' : view.detailLabel
+
+  return { renderDetailAsCode, searchResultsLabel, showDetail }
+}
+
 /** The controls at the right of a tool row. Only a finished file edit whose row is open looks its file up
  *  on disk (`shows`: all three hold): a long chat holds many closed rows. */
 function rowActions(shows: readonly boolean[], edited: ToolPart, dismiss: ReactNode): ReactNode {
@@ -606,6 +657,80 @@ function rowActions(shows: readonly boolean[], edited: ToolPart, dismiss: ReactN
     </>
   ) : (
     dismiss
+  )
+}
+
+type ToolRowHeaderProps = {
+  copy: ToolStatusCopy
+  diffStats: null | { added: number; removed: number }
+  innerToolName: string | undefined
+  isFileEdit: boolean
+  isPending: boolean
+  legendary: boolean
+  primaryTarget: null | string
+  serviceSubject: Parameters<typeof ToolGlyph>[0]['serviceSubject']
+  toolCallArgs: Parameters<typeof UserDeviceBadge>[0]['args']
+  toolName: string
+  view: ToolView
+}
+
+function ToolRowHeader({
+  copy,
+  diffStats,
+  innerToolName,
+  isFileEdit,
+  isPending,
+  legendary,
+  primaryTarget,
+  serviceSubject,
+  toolCallArgs,
+  toolName,
+  view
+}: ToolRowHeaderProps) {
+  const showDiffStats = !isPending && Boolean(diffStats && (diffStats.added > 0 || diffStats.removed > 0))
+  const memoryMetaClass = legendary ? 'tool-memory-legendary-meta' : undefined
+  return (
+    <span className="flex min-w-0 items-center gap-1.5" title={isFileEdit && view.subtitle ? view.subtitle : undefined}>
+      <ToolGlyph
+        copy={copy}
+        filePath={isFileEdit ? view.subtitle : undefined}
+        icon={view.icon}
+        label={view.outcomeLabel}
+        legendary={legendary}
+        serviceSubject={serviceSubject}
+        status={leadingStatus(isPending, view.status)}
+      />
+      <ToolTitle
+        isPending={isPending}
+        legendary={legendary}
+        status={view.status}
+        title={view.title}
+        titleAction={view.titleAction}
+      />
+      <ToolTargetHint target={primaryTarget} title={view.title} />
+      <ToolOutcomeLabel isPending={isPending} label={view.outcomeLabel} />
+      {!isPending && view.countLabel && (
+        <span className={cn(SCAFFOLD_META_CLASS, memoryMetaClass)} data-slot="tool-meta">
+          {view.countLabel}
+        </span>
+      )}
+      {showDiffStats && diffStats && (
+        <span className="flex shrink-0 items-center gap-1 font-mono text-[length:calc(0.625rem*var(--conversation-meta-scale,1))] tabular-nums">
+          {diffStats.added > 0 && (
+            <span className="text-emerald-600 dark:text-emerald-400">+{diffStats.added}</span>
+          )}
+          {diffStats.removed > 0 && (
+            <span className="text-rose-600 dark:text-rose-400">−{diffStats.removed}</span>
+          )}
+        </span>
+      )}
+      {!isFileEdit && !isPending && view.durationLabel && (
+        <span className={cn(SCAFFOLD_META_CLASS, memoryMetaClass)} data-slot="tool-duration">
+          {view.durationLabel}
+        </span>
+      )}
+      <UserDeviceBadge args={toolCallArgs} innerToolName={innerToolName} toolName={toolName} />
+    </span>
   )
 }
 
@@ -730,10 +855,13 @@ function ToolEntry({ part }: ToolEntryProps) {
 
   // Keep counts and saved disclosure intent, but never mount code while hidden.
   // Failed edits still expose their explanation.
-  const summaryOnly = hideCodeDiffs && isFileEdit && view.status !== 'error'
-  const open = disclosureOpen && !summaryOnly
-  const showInlineDiff = Boolean(view.inlineDiff) && !hideCodeDiffs
-  const showPayload = toolViewMode === 'technical' && !(hideCodeDiffs && isFileEdit)
+  const { open, showInlineDiff, showPayload, summaryOnly } = rowPaintFlags({
+    disclosureOpen,
+    hideCodeDiffs,
+    isFileEdit,
+    toolViewMode,
+    view
+  })
 
   // Surface a previewable artifact (HTML file / localhost URL) as a compact link
   // in the composer status stack rather than a bulky inline card. Uses the same
@@ -769,26 +897,21 @@ function ToolEntry({ part }: ToolEntryProps) {
   // subtitle hid the only place that output appears.
   const detailMatchesTitle = useMemo(() => looksRedundant(view.title, view.detail), [view.title, view.detail])
 
-  const showDetail =
-    (!view.inlineDiff || (hideCodeDiffs && view.status === 'error')) &&
-    (Boolean(view.stdout || view.stderr) ||
-      (view.status === 'error' && Boolean(detailSections.summary || detailSections.body)) ||
-      (view.status === 'notice' && Boolean(view.detail)) ||
-      (view.status !== 'error' && Boolean(view.detail) && !detailMatchesTitle))
-
-  const renderDetailAsCode =
-    view.status !== 'error' &&
-    (part.toolName === 'terminal' || part.toolName === 'execute_code' || part.toolName === 'read_file')
+  const { renderDetailAsCode, searchResultsLabel, showDetail } = rowDetailPlan({
+    detailMatchesTitle,
+    detailSections,
+    hideCodeDiffs,
+    toolName: part.toolName,
+    view
+  })
 
   const hasSearchHits = Boolean(view.searchHits?.length)
-  const searchResultsLabel = part.toolName === 'web_search' ? 'Search results' : view.detailLabel
   const { hasInputSection, inputEntries, primaryTarget } = useServiceInputInfo(
     serviceSubject,
     showPayload,
     isFileEdit,
     stablePart.args
   )
-
   const hasExpandableContent = hasExpandableToolContent({
     hasInputSection,
     hasSearchHits,
@@ -818,11 +941,9 @@ function ToolEntry({ part }: ToolEntryProps) {
     [isFileEdit, view.inlineDiff]
   )
 
-  const showDiffStats = !isPending && Boolean(diffStats && (diffStats.added > 0 || diffStats.removed > 0))
 
   // Landed memory write gets gold→purple chrome instead of the plain scaffold grey.
   const memoryLegendary = !isPending && part.toolName === 'memory' && view.status === 'success'
-  const memoryMetaClass = memoryLegendary ? 'tool-memory-legendary-meta' : undefined
 
   // The header trailing slot only carries the live duration timer while the
   // tool is running. The copy control used to live here too, but an
@@ -841,12 +962,47 @@ function ToolEntry({ part }: ToolEntryProps) {
   // It goes in the in-flow `action` slot (not `trailing`) so it can't overlap
   // the disclosure caret's hit-target — see the comment above `trailing`.
   const hidesUndrawnEdit = useHidesUndrawnEdit(isFileEdit && !isPending, view)
+
+  // The card's data, derived from the same view the native row draws, so the two
+  // modes can never disagree about a call's title, state or length.
+  const visualToolRow = useVisualToolCalls()
+  const workCopy = t.assistant.thread.work
+  const visualToolLang = useMemo(
+    () =>
+      toolCallLang({
+        detail: toolCallDetail(args),
+        meta: view.countLabel ?? view.durationLabel ?? '',
+        state: isPending ? 'running' : view.status === 'error' ? 'error' : 'done',
+        stateLabel: isPending ? workCopy.checking : view.status === 'error' ? workCopy.failed : workCopy.complete,
+        title: view.title
+      }),
+    [args, isPending, view.countLabel, view.durationLabel, view.status, view.title, workCopy]
+  )
   const dismissAction = canDismiss ? (
     <ToolDismissButton disclosureId={disclosureId} label={statusCopy.dismiss} open={open} />
   ) : undefined
 
   if (dismissed || hidesUndrawnEdit) {
     return null
+  }
+
+  // Visual mode draws a settled row as the library's own card (the same Card, Row
+  // and Badge every answer is written in). A row with something to open — a diff,
+  // terminal output, search hits, a payload — keeps the native disclosure: its body
+  // is native content and the card has nowhere to put it yet.
+  if (visualToolRow && !hasExpandableContent && visualToolLang !== null) {
+    // The card has nowhere to put the row's dismiss control, so it sits beside it —
+    // the native row offers the same action, and a settled row the reader can close
+    // in one mode must be closable in the other.
+    return (
+      <div className="group/disclosure-row flex items-center gap-1" data-slot="tool-block" data-tool-row="">
+        <ToolCallCard
+          fallback={<span className={SCAFFOLD_LABEL_CLASS}>{view.title}</span>}
+          lang={visualToolLang}
+        />
+        {dismissAction}
+      </div>
+    )
   }
 
   return (
@@ -884,51 +1040,19 @@ function ToolEntry({ part }: ToolEntryProps) {
           toggleRef={toggleRef}
           trailing={trailing}
         >
-          <span
-            className="flex min-w-0 items-center gap-1.5"
-            title={isFileEdit && view.subtitle ? view.subtitle : undefined}
-          >
-            <ToolGlyph
-              copy={copy}
-              filePath={isFileEdit ? view.subtitle : undefined}
-              icon={view.icon}
-              label={view.outcomeLabel}
-              legendary={memoryLegendary}
-              serviceSubject={serviceSubject}
-              status={leadingStatus(isPending, view.status)}
-            />
-            <ToolTitle
-              isPending={isPending}
-              legendary={memoryLegendary}
-              status={view.status}
-              title={view.title}
-              titleAction={view.titleAction}
-            />
-            <ToolTargetHint target={primaryTarget} title={view.title} />
-            <ToolOutcomeLabel isPending={isPending} label={view.outcomeLabel} />
-            {!isPending && view.countLabel && (
-              <span className={cn(SCAFFOLD_META_CLASS, memoryMetaClass)} data-slot="tool-meta">
-                {view.countLabel}
-              </span>
-            )}
-            {/* Diff line counts keep the diff palette; they are not success / danger statuses. */}
-            {showDiffStats && diffStats && (
-              <span className="flex shrink-0 items-center gap-1 font-mono text-[length:calc(0.625rem*var(--conversation-meta-scale,1))] tabular-nums">
-                {diffStats.added > 0 && (
-                  <span className="text-emerald-600 dark:text-emerald-400">+{diffStats.added}</span>
-                )}
-                {diffStats.removed > 0 && (
-                  <span className="text-rose-600 dark:text-rose-400">−{diffStats.removed}</span>
-                )}
-              </span>
-            )}
-            {!isFileEdit && !isPending && view.durationLabel && (
-              <span className={cn(SCAFFOLD_META_CLASS, memoryMetaClass)} data-slot="tool-duration">
-                {view.durationLabel}
-              </span>
-            )}
-            <UserDeviceBadge args={stablePart.args} innerToolName={innerToolName} toolName={toolName} />
-          </span>
+          <ToolRowHeader
+            copy={copy}
+            diffStats={diffStats}
+            innerToolName={innerToolName}
+            isFileEdit={isFileEdit}
+            isPending={isPending}
+            legendary={memoryLegendary}
+            primaryTarget={primaryTarget}
+            serviceSubject={serviceSubject}
+            toolCallArgs={stablePart.args}
+            toolName={toolName}
+            view={view}
+          />
         </DisclosureRow>
       </div>
       <ToolDrawerBody focusRef={toggleRef} open={open}>
