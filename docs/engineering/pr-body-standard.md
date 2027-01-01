@@ -79,5 +79,52 @@ dan baris `digambar untuk head` yang menunjuk commit selain head saat itu. Yang 
 menahan merge: gambar adalah bukti untuk satu commit, jadi begitu ada push baru, gambarnya dibuat ulang
 untuk head baru dan barisnya ikut diperbarui sebelum PR-nya bisa masuk.
 
-Bentuk gambarnya tidak diatur di sini.
+## Aturan gambar
+
+Gambar memuat, berurutan dari atas: pita judul yang menyatakan masalahnya, pita akibat satu baris,
+grid panel (baris atas `sebelum` dan `sesudah`, baris bawah dua fakta dari diff), bilah keterangan di
+bawah tiap panel, dan kaki berisi `PR #nomor` serta SHA pendek head. Angkanya di
+`pr-infographic-reference.md`.
+
+Yang tidak boleh ada di gambar:
+
+- judul dari judul PR. Judulnya masalahnya: `MENU AKSI DUA, PERILAKU BEDA`, bukan `fix: menu aksi jadi satu`;
+- meter risiko, skor, badge, atau verdict. Verdict hanya ada di komentar Stronsium di thread PR;
+- ruang kosong yang menganggur. Tinggi kanvas mengikuti isi, jadi tidak ada separuh bidang kosong;
+- panel berisi ikon hiasan atau kotak kosong bertanda silang. Panel tanpa potret nyata dan tanpa fakta
+  dari diff ditolak generator;
+- daftar poin kalimat dan diagram alur generik. Itu isi body, bukan gambar.
+
+Setiap panel membawa potret nyata untuk PR yang punya permukaan, atau satu fakta pendek dari diff
+untuk PR tes, CI, dokumen, dan backend. Keduanya tidak boleh dicampur dalam satu panel.
+
+```
+python scripts/ci/pr_infographic.py --schema                      # bentuk berkas fakta
+python scripts/ci/pr_infographic.py --facts pr-80.json --out pr-80.png
+```
+
+Angka 0-5 dari rujukan tidak dipakai: angka itu tidak menambah apa pun yang bisa dibaca pembaca, dan
+keputusannya sudah ada di komentar Stronsium. Kalau CI belum hijau, itu masuk body bagian **Tes**, bukan gambar.
+
+Panel sebelum/sesudah berisi keadaan nyata, dan bentuknya tergantung PR-nya:
+
+- **PR yang punya permukaan** memakai tangkapan layar aplikasi yang benar-benar berjalan, atau
+  potongan body PR sebelum dan sesudah.
+- **PR yang tidak punya layar** (skrip, CI, data, dokumen) memakai nilai yang benar-benar berubah,
+  ditulis besar di dalam panel: `NousResearch/hermes-agent` di kiri, `origin checkout` di kanan.
+  Ini keputusan pemilik: gambar tanpa panel jatuh kembali jadi teks, dan teks itulah yang gambar ini
+  gantikan.
+- **Tidak pernah** gambar ulang, mock, kotak kosong bertanda silang, atau tangkapan layar yang
+  direkayasa.
+
+Satu panel membawa satu isi: `image` untuk potongan, `value` untuk nilai, tidak keduanya. Dua panel
+dalam satu gambar harus sejenis. Nilai dibatasi enam kata, tanpa batas karakter, supaya masih
+terbaca sekali lihat. Keterangan panel dibatasi sembilan kata: kalau tidak muat dua baris, hurufnya
+turun satu tingkat lebih dulu, lalu dipotong di kata dengan elipsis, tidak pernah dibuang diam-diam.
+Crop wajib berada di dalam gambar sumber; crop di luar gambar ditolak dengan pesan yang menyebut
+ukuran sumbernya.
+
+Gambar tidak pernah di-commit: `scripts/ci/check_infographic_images.py` menggagalkan build kalau ada
+gambar infografis yang terlacak git. Satu-satunya gambar di repo adalah gambar rujukan di
+`docs/engineering/assets/`, yang bukan keluaran PR mana pun.
 
