@@ -84,6 +84,19 @@ function Harness() {
   )
 }
 
+/** Two overflowing rows in one host: the case where one pair of names was not enough. */
+function TwoRowHarness() {
+  const container = createRef<HTMLDivElement>()
+
+  return (
+    <div ref={container}>
+      <Row />
+      <Row />
+      <CardRowRails containerRef={container} />
+    </div>
+  )
+}
+
 function railButtons(): HTMLElement[] {
   return screen.queryAllByLabelText(/^Scroll cards/)
 }
@@ -104,6 +117,20 @@ function ThreadHarness({ timeline }: { timeline: boolean }) {
 }
 
 describe('CardRowRails', () => {
+  it('names each row’s chevrons apart when one host holds two rows', () => {
+    render(<TwoRowHarness />)
+
+    // Both rows overflow at their start, so each has its own forward chevron. A single row keeps
+    // the bare name; two rows would otherwise hand a screen reader the same label twice.
+    expect(screen.getByLabelText('Scroll cards right 1')).toBeTruthy()
+    expect(screen.getByLabelText('Scroll cards right 2')).toBeTruthy()
+    expect(screen.queryByLabelText('Scroll cards right')).toBeNull()
+
+    // The buttons carry the row they belong to, which is what keeps their refs and focus apart.
+    expect(screen.getByLabelText('Scroll cards right 1').getAttribute('data-rail-index')).toBe('0')
+    expect(screen.getByLabelText('Scroll cards right 2').getAttribute('data-rail-index')).toBe('1')
+  })
+
   it('offers only a forward chevron on a row that overflows at its start', () => {
     render(<Harness />)
 

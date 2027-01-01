@@ -90,22 +90,42 @@ export function CardRowRails({ containerRef }: { containerRef: RefObject<HTMLDiv
   const measure = useCallback(() => {
     const container = containerRef.current
     const next = container ? readRails(container) : []
-    const side = focusedSide.current
+    // The side that vanished hands its focus to the other one, row by row. Done here, in the
+    // measure that decides which chevrons exist, so it runs in the same commit that unmounts the
+    // button.
+    for (const [key, side] of Object.entries(focused.current)) {
+      const index = Number(key)
+      const rail = next[index]
 
-    // The side that vanished hands its focus to the other one. Done here, in the measure that
-    // decides which chevrons exist, so it runs in the same commit that unmounts the button.
-    if (side && (next.some(rail => (side === 'left' ? rail.left : rail.right)) === false)) {
+      if (!side) {
+        continue
+      }
+
+      if (!rail) {
+        // That row is gone; its state goes with it rather than leaking to the row that took
+        // its index.
+        delete focused.current[index]
+
+        continue
+      }
+
+      if (side === 'left' ? rail.left : rail.right) {
+        continue
+      }
+
       const otherSide = side === 'left' ? 'right' : 'left'
 
-      if (next.some(rail => (otherSide === 'left' ? rail.left : rail.right))) {
-        focusedSide.current = otherSide
+      if (otherSide === 'left' ? rail.left : rail.right) {
+        focused.current[index] = otherSide
         // The button that takes focus does not exist until React has committed the new set, so
         // the focus lands on the next frame rather than inside this callback.
         requestAnimationFrame(() => {
-          const el = otherSide === 'left' ? leftRef.current : rightRef.current
+          const el = buttons.current[index]?.[otherSide]
 
           el?.focus()
         })
+      } else {
+        delete focused.current[index]
       }
     }
 
@@ -181,9 +201,18 @@ export function CardRowRails({ containerRef }: { containerRef: RefObject<HTMLDiv
   // The chevrons swap as the row reaches its ends, and a button that unmounts takes the reader's
   // keyboard focus with it: focus the right chevron, reach the end, and focus is on <body> with the
   // backward chevron right there. The side that vanished hands its focus to the other one.
-  const leftRef = useRef<HTMLButtonElement | null>(null)
-  const rightRef = useRef<HTMLButtonElement | null>(null)
-  const focusedSide = useRef<'left' | 'right' | null>(null)
+  //
+  // One host can hold several rows, so the buttons and the focused side are kept per row index.
+  // Shared, two overflowing rows fought over the same two refs and the same side: the refs pointed
+  // at whichever row rendered last, and reaching the end of one row moved focus into another.
+  const buttons = useRef<Record<number, { left?: HTMLButtonElement | null; right?: HTMLButtonElement | null }>>({})
+  const focused = useRef<Record<number, 'left' | 'right' | undefined>>({})
+
+  // A host with two overflowing rows used to hand both pairs the same two names, so a screen
+  // reader heard `Scroll cards right` twice with no way to tell which row a button moved. The
+  // label names its row only when there is more than one, so a single row keeps the old name.
+  const label = (side: 'left' | 'right', index: number) =>
+    rails.length > 1 ? `Scroll cards ${side} ${index + 1}` : `Scroll cards ${side}`
 
   const scroll = (el: HTMLElement, direction: -1 | 1) => {
     const step = Math.max(120, Math.round(el.clientWidth * 0.65)) * direction
@@ -203,19 +232,22 @@ export function CardRowRails({ containerRef }: { containerRef: RefObject<HTMLDiv
         <Fragment key={index}>
           {rail.left ? (
             <button
-              aria-label="Scroll cards left"
+              aria-label={label('left', index)}
               className={`${BUTTON} left-0`}
+              data-rail-index={index}
               data-slot="openui-card-rail-left"
               onBlur={() => {
-                if (focusedSide.current === 'left') {
-                  focusedSide.current = null
+                if (focused.current[index] === 'left') {
+                  delete focused.current[index]
                 }
               }}
               onClick={() => scroll(rail.el, -1)}
               onFocus={() => {
-                focusedSide.current = 'left'
+                focused.current[index] = 'left'
               }}
-              ref={leftRef}
+              ref={element => {
+                buttons.current[index] = { ...(buttons.current[index] ?? {}), left: element }
+              }}
               style={{ top: rail.buttonTop }}
               type="button"
             >
@@ -232,19 +264,22 @@ export function CardRowRails({ containerRef }: { containerRef: RefObject<HTMLDiv
           ) : null}
           {rail.right ? (
             <button
-              aria-label="Scroll cards right"
+              aria-label={label('right', index)}
               className={`${BUTTON} ${gutter ? TIMELINE_GUTTER : 'right-0'}`}
+              data-rail-index={index}
               data-slot="openui-card-rail-right"
               onBlur={() => {
-                if (focusedSide.current === 'right') {
-                  focusedSide.current = null
+                if (focused.current[index] === 'right') {
+                  delete focused.current[index]
                 }
               }}
               onClick={() => scroll(rail.el, 1)}
               onFocus={() => {
-                focusedSide.current = 'right'
+                focused.current[index] = 'right'
               }}
-              ref={rightRef}
+              ref={element => {
+                buttons.current[index] = { ...(buttons.current[index] ?? {}), right: element }
+              }}
               style={{ top: rail.buttonTop }}
               type="button"
             >
