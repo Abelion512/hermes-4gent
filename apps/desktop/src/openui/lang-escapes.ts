@@ -14,9 +14,21 @@
 const ESCAPES: Record<string, string> = {
   '"': '"',
   '\\': '\\',
+  '/': '/',
   n: '\n',
   r: '\r',
   t: '\t'
+}
+
+/** The four hex digits a `\u` escape carries, and the two an `\x` escape carries. */
+const HEX4 = /^[0-9a-fA-F]{4}$/
+const HEX2 = /^[0-9a-fA-F]{2}$/
+
+/** The character a `\u` or `\x` escape stands for, or null when it is not one. */
+function hexEscape(program: string, index: number, digits: number): string | null {
+  const hex = program.slice(index, index + digits)
+
+  return (digits === 4 ? HEX4 : HEX2).test(hex) ? String.fromCharCode(parseInt(hex, 16)) : null
 }
 
 export function unescapeLangStrings(program: string, options: { keepQuoteEscapes?: boolean } = {}): string {
@@ -45,6 +57,20 @@ export function unescapeLangStrings(program: string, options: { keepQuoteEscapes
         out += char + next
         index += 1
         continue
+      }
+
+      // A program is JSON-shaped, so it may spell a character it cannot type: `\u00e9` for `é`,
+      // `\x41` for `A`. Left as written, the reader saw the escape instead of the character.
+      // `\u` is read as one UTF-16 code unit at a time, so a surrogate pair written as two
+      // escapes still comes out as the one character.
+      if (next === 'u' || next === 'x') {
+        const decoded = hexEscape(program, index + 2, next === 'u' ? 4 : 2)
+
+        if (decoded !== null) {
+          out += decoded
+          index += next === 'u' ? 5 : 3
+          continue
+        }
       }
 
       const replacement = next === undefined ? undefined : ESCAPES[next]
