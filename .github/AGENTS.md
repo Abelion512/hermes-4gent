@@ -12,13 +12,15 @@ Use the template's descriptions and `docs/engineering/pr-body.md` for the body s
 
 Post a review on the pull request instead of one comment on the conversation: the findings belong
 on the lines they are about. Each finding is an inline review comment carrying a `suggestion` block
-whenever the fix is a code edit, so the author applies it in one click. A finding that cannot sit on
-a line (a missing test, a design objection, a duplicate pull request) goes in the review's summary
-comment, and that comment says why it could not be inline.
+whenever the fix is a code edit, so the author applies it in one click. A missing test goes on the
+changed line it covers, or on the test file that should hold it. A finding that truly has no line (a
+design objection, a duplicate pull request, a concern that spans several files) goes in the review's
+summary comment, and that comment says why it could not be inline.
 
-Open with the verdict in one or two lines: ready to merge or not, and the main blocker when it is
-not. Then one line per finding, saying what is wrong and what it costs the reader or the user. Name
-each finding; a count of them ("2 P2 findings") tells the author nothing.
+Open with a verdict on the findings themselves, in one or two lines: how many need fixing, or that
+there are none. Whether the pull request is ready to merge is not the reviewer's verdict; the
+`stronsium` bot owns it. Then one line per finding, saying what is wrong and what it costs the
+reader or the user. Name each finding; a count of them ("2 P2 findings") tells the author nothing.
 
 Write review comments in Indonesian. Keep code, suggested diffs and code comments in English.
 
