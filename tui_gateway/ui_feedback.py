@@ -104,69 +104,51 @@ def _history_message_id(message: dict[str, Any]) -> Optional[str]:
     return None
 
 
-def _holder(db: Any) -> Any:
-    holder = getattr(db, "holder", None)
-    return holder() if callable(holder) else None
-
-
 def _confirm(action: str, tag: Optional[str]) -> str:
     return f"feedback sent · {action}/{tag}" if tag else f"feedback sent · {action}"
 
 
-def _record(holder, session_id: str, target: dict[str, Any], verdict: str,
+def _record(feedback: Any, session_id: str, target: dict[str, Any], verdict: str,
             tag: Optional[str], model: Optional[str]) -> None:
-    holder._write_sql(
-        "INSERT INTO ui_feedback (ts, session_id, message_id, answer_index, verdict, tag, model, note)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, NULL)",
-        (time.time(), session_id, target.get("message_id"), target.get("answer_index"),
-         verdict, tag, model))
+    feedback.record(
+        session_id,
+        verdict=verdict,
+        tag=tag,
+        message_id=target.get("message_id"),
+        answer_index=target.get("answer_index"),
+        model=model,
+    )
 
 
-def _undo(holder, session_id: str) -> bool:
-    return holder._write_rowcount(
-        "DELETE FROM ui_feedback WHERE id = ("
-        " SELECT id FROM ui_feedback WHERE session_id = ? ORDER BY ts DESC, id DESC LIMIT 1)",
-        (session_id,)) > 0
+def _undo(feedback: Any, session_id: str) -> bool:
+    return feedback.undo_last(session_id)
 
 
-def _stats_lines(holder, session_id: str) -> list[str]:
+def _stats_lines(feedback: Any, session_id: str) -> list[str]:
     cutoff = time.time() - STATS_WINDOW_S
-    rows = holder._read_all(
-        "SELECT model, verdict, COUNT(*) FROM ui_feedback"
-        " WHERE session_id = ? AND ts >= ? GROUP BY model, verdict",
-        (session_id, cutoff))
-    per_model: dict[str, dict[str, int]] = {}
-    for model, verdict, count in rows:
-        key = model or "unknown"
-        per_model.setdefault(key, {"ok": 0, "bad": 0})[verdict] = int(count)
-    tag_rows = holder._read_all(
-        "SELECT tag, COUNT(*) FROM ui_feedback"
-        " WHERE session_id = ? AND ts >= ? AND verdict = 'bad' AND tag IS NOT NULL"
-        " GROUP BY tag ORDER BY 2 DESC, tag ASC LIMIT 3",
-        (session_id, cutoff))
-    if not per_model:
+    tally = feedback.tally(session_id, since=cutoff)
+    if not tally:
         return ["belum ada feedback dalam 7 hari"]
     lines = []
-    for model, counts in sorted(per_model.items()):
-        total = counts["ok"] + counts["bad"]
-        ratio = (counts["bad"] / total * 100) if total else 0.0
-        lines.append(f"{model}: ok {counts['ok']} · bad {counts['bad']} · bad {ratio:.0f}%")
-    if tag_rows:
-        lines.append("tag terbanyak: " + ", ".join(f"{tag} {int(count)}" for tag, count in tag_rows))
+    for row in tally:
+        total = row.ok + row.bad
+        ratio = (row.bad / total * 100) if total else 0.0
+        lines.append(f"{row.model}: ok {row.ok} · bad {row.bad} · bad {ratio:.0f}%")
+    tags = feedback.top_tags(session_id, since=cutoff, limit=3)
+    if tags:
+        lines.append("tag terbanyak: " + ", ".join(f"{tag} {count}" for tag, count in tags))
     return lines
 
 
-def _list_lines(holder, session_id: str) -> list[str]:
-    rows = holder._read_all(
-        "SELECT ts, verdict, tag, model FROM ui_feedback"
-        " WHERE session_id = ? ORDER BY ts DESC, id DESC LIMIT ?",
-        (session_id, LIST_LIMIT))
+def _list_lines(feedback: Any, session_id: str) -> list[str]:
+    rows = feedback.recent(session_id, limit=LIST_LIMIT)
     if not rows:
         return ["belum ada feedback di sesi ini"]
     lines = []
-    for ts, verdict, tag, model in rows:
-        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(ts)))
-        lines.append(f"{when} · {verdict}{('/' + tag) if tag else ''} · {model or 'unknown'}")
+    for row in rows:
+        when = time.strftime("%Y-%m-%d %H:%M", time.localtime(float(row.ts)))
+        tag = ("/" + row.tag) if row.tag else ""
+        lines.append(f"{when} · {row.verdict}{tag} · {row.model or 'unknown'}")
     return lines
 
 
@@ -198,25 +180,25 @@ def ui_feedback_body(text: Any, sid: str, params: Any, session: Any, *,
         from tui_gateway.session_workdir import _session_db  # rebound onto server.py's globals
         db_opener = _session_db
     with db_opener(session or {}) as db:
-        holder = _holder(db)
-        if holder is None:
+        feedback = getattr(db, "feedback", None)
+        if feedback is None:
             logger.warning("prompt.submit: /ui feedback has no state.db handle")
             return {"action": action, "text": "state.db tidak tersedia"}
         try:
             if action in ("ok", "bad"):
                 if target is None:  # resolved above; narrowed here for the type checker
                     return {"action": action, "text": NO_ANSWER_TEXT}
-                _record(holder, sid, target, action, tag, model)
+                _record(feedback, sid, target, action, tag, model)
                 body = {"action": action, "tag": tag, "text": _confirm(action, tag)}
             elif action == "undo":
-                removed = _undo(holder, sid)
+                removed = _undo(feedback, sid)
                 body = {"action": "undo", "removed": removed,
                         "text": "feedback terakhir dihapus" if removed else "belum ada feedback"}
             elif action == "stats":
-                lines = _stats_lines(holder, sid)
+                lines = _stats_lines(feedback, sid)
                 body = {"action": "stats", "lines": lines, "text": lines[0]}
             else:
-                lines = _list_lines(holder, sid)
+                lines = _list_lines(feedback, sid)
                 body = {"action": "list", "lines": lines, "text": lines[0]}
         except Exception:
             logger.warning("prompt.submit: /ui feedback write failed", exc_info=True)
