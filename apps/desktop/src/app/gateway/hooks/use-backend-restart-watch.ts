@@ -2,7 +2,11 @@ import { useStore } from '@nanostores/react'
 import { useEffect } from 'react'
 
 import { translateNow } from '@/i18n'
-import { $backendRestartWatch, dismissBackendRestartPrompt, stepBackendRestartWatch } from '@/store/backend-restart-watch'
+import {
+  $backendRestartWatch,
+  dismissBackendRestartPrompt,
+  stepBackendRestartWatch
+} from '@/store/backend-restart-watch'
 import { $activeGatewayRoute, gatewayRouteState } from '@/store/gateway'
 import { notifyError } from '@/store/notifications'
 import { $connection } from '@/store/session'

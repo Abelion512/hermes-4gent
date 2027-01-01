@@ -1,10 +1,6 @@
 import { atom } from 'nanostores'
 
-import {
-  AUTO_RESTART_ATTEMPT_LIMIT,
-  BACKEND_DOWN_SETTLE_MS,
-  backendRestartAction
-} from '@/lib/backend-restart-policy'
+import { AUTO_RESTART_ATTEMPT_LIMIT, BACKEND_DOWN_SETTLE_MS, backendRestartAction } from '@/lib/backend-restart-policy'
 
 /**
  * The state machine behind the backend-down popup.
@@ -83,8 +79,7 @@ export function stepBackendRestartWatch(
   }
 
   if (input.connected) {
-    const atRest =
-      state.downSince === null && state.attempts === 0 && !state.promptOpen && !state.dismissed
+    const atRest = state.downSince === null && state.attempts === 0 && !state.promptOpen && !state.dismissed
 
     return { state: atRest ? state : initialBackendRestartWatch, action: 'none' }
   }

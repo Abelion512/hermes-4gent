@@ -459,7 +459,7 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     restarting: string
     restart: string
     dismiss: string
-  },
+  }
   notifications: {
     region: string
     hide: string
