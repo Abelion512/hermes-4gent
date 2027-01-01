@@ -251,6 +251,24 @@ describe('the classic row and the voice menu', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Start voice conversation' }))
     expect(onStart).toHaveBeenCalledTimes(1)
   })
+
+  it('offers Talk in the menu on a busy turn with an empty draft, and it starts the conversation', () => {
+    const onStart = vi.fn()
+    renderControls({
+      busy: true,
+      canSubmit: false,
+      conversation: conversationWith(onStart),
+      foldVoice: true,
+      hasComposerPayload: false
+    })
+
+    // An empty draft puts voice on the primary button, but a running turn takes that
+    // slot for Stop: the menu is the only way left to start talking, so it has to work.
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Voice' }), { button: 0, ctrlKey: false })
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Start voice conversation' }))
+
+    expect(onStart).toHaveBeenCalledTimes(1)
+  })
 })
 
 describe('wake-word ear visibility', () => {
