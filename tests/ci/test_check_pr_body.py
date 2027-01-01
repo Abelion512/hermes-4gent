@@ -12,29 +12,56 @@ import check_pr_body as cpb
 
 TEMPLATE = """**In plain words:** apa yang berubah, untuk siapa.
 
+## Cause
+...
+
 ## What changed
 ...
 
 ## Before and after
 
-| Bagian | base | PR ini |
+| Bagian | base | this PR |
 |---|---|---|
 | ... | ... | ... |
 
-## Cause
+| base | this PR |
+|---|---|
+| ... | ... |
+
+## Evidence / live repro
+...
+
+## Screenshots
 ...
 
 ## Tests
 ...
 
-## Limits
+## Decision
 ...
 
-## Decision
+## Review
+...
+
+## Credit
+...
+
+## Not covered
+...
+
+## How it works
+...
+
+## Related
 ...
 
 ## Infographic
 ...
+
+## Legacy sections (jangan dipakai)
+
+- **Summary** — tidak dipakai lagi.
+- **Checklist** — tidak dipakai lagi.
 """
 
 PICTURE = ("![infografis](https://github.com/user-attachments/assets/"
@@ -48,7 +75,7 @@ BODY = f"""**In plain words:** satu menu untuk dua jalur, tanpa perubahan perila
 
 ## Before and after
 
-| Bagian | base | PR ini |
+| Bagian | base | this PR |
 |---|---|---|
 | `assistant-message.tsx` | dua `ActionsMenu` | satu `moreMenu` |
 
@@ -66,8 +93,9 @@ BODY = f"""**In plain words:** satu menu untuk dua jalur, tanpa perubahan perila
 """
 
 # The order the reference pull requests keep, and the two sections every body carries.
-REFERENCE_ORDER = ["In plain words", "What changed", "Before and after", "Cause", "Tests",
-                   "Limits", "Decision", "Infographic"]
+REFERENCE_ORDER = ["In plain words", "Fixes #N / Part of #N", "Cause", "What changed",
+                   "Before and after", "Evidence / live repro", "Screenshots", "Tests", "Decision",
+                   "Review", "Credit", "Not covered", "How it works", "Related", "Infographic"]
 
 
 def test_a_body_that_carries_only_the_two_required_sections_passes() -> None:
@@ -75,9 +103,39 @@ def test_a_body_that_carries_only_the_two_required_sections_passes() -> None:
     assert cpb.check(BODY, TEMPLATE) == []
 
 
-def test_a_body_without_the_lead_is_refused() -> None:
-    body = BODY.replace("**In plain words:** satu menu untuk dua jalur, tanpa perubahan perilaku lain.\n\n", "")
-    assert "missing section: In plain words" in cpb.check(body, TEMPLATE)
+def test_a_body_of_only_the_lead_and_the_picture_passes() -> None:
+    """A three-line change owes nothing more than the lead and the picture."""
+    body = f"**In plain words:** satu baris saja.\n\n## Infographic\n\n{PICTURE}\n"
+    assert cpb.check(body, TEMPLATE) == []
+
+
+def test_a_legacy_heading_in_a_body_is_ignored() -> None:
+    """The legacy block is a note to the author: a body that repeats it is neither filled nor refused."""
+    body = BODY.replace("\n## Infographic", "\n## Legacy sections (jangan dipakai)\n\n- Summary\n\n## Infographic", 1)
+    assert cpb.check(body, TEMPLATE) == []
+
+
+def test_a_body_written_against_the_old_template_still_passes() -> None:
+    """The gate does not demand the new names: an open pull request keeps its own sections."""
+    body = f"""**Singkatnya:** satu menu untuk dua jalur.
+
+## Yang berubah
+
+- `assistant-message.tsx`: menu disatukan.
+
+## Tes
+
+- `read-aloud-progress-notes.test.tsx`: state playback.
+
+## Infografis
+
+{PICTURE}
+"""
+    assert cpb.check(body, TEMPLATE) == []
+
+
+def test_an_empty_body_is_refused() -> None:
+    assert any("body is empty" in p for p in cpb.check("", TEMPLATE))
 
 
 def test_a_section_that_is_there_but_empty_is_refused() -> None:
@@ -99,8 +157,8 @@ def test_a_body_that_swaps_two_sections_is_refused() -> None:
         "## Tests\n\n- `read-aloud-progress-notes.test.tsx`: state playback.\n",
         "",
     ).replace(
-        "## Before and after",
-        "## Tests\n\n- `read-aloud-progress-notes.test.tsx`: state playback.\n\n## Before and after",
+        "## What changed",
+        "## Tests\n\n- `read-aloud-progress-notes.test.tsx`: state playback.\n\n## What changed",
         1,
     )
     assert any("section Tests is out of order" in p for p in cpb.check(body, TEMPLATE))
@@ -110,7 +168,15 @@ def test_the_template_lists_the_reference_sections_in_order() -> None:
     """The gate reads the template: a template that drifts from the reference order fails here."""
     template = (REPO / ".github" / "PULL_REQUEST_TEMPLATE.md").read_text(encoding="utf-8")
     assert cpb.template_sections(template) == REFERENCE_ORDER
-    assert cpb.REQUIRED_SECTIONS == {REFERENCE_ORDER[0], REFERENCE_ORDER[-1]}
+    assert cpb.REQUIRED_SECTIONS == {REFERENCE_ORDER[-1]}
+
+
+def test_the_template_keeps_the_legacy_block_out_of_the_catalogue() -> None:
+    """Summary and Checklist are named for old pull requests; they are not sections a body may use."""
+    template = (REPO / ".github" / "PULL_REQUEST_TEMPLATE.md").read_text(encoding="utf-8")
+    assert "## Legacy sections" in template
+    assert "Summary" not in cpb.template_sections(template)
+    assert "Checklist" not in cpb.template_sections(template)
 
 
 PORTRAIT = """
