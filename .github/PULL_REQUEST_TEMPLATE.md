@@ -84,8 +84,8 @@ singkat.
 
 ## Infographic
 
-Satu gambar, hasil `scripts/ci/pr_infographic.py`, diunggah ke body sebagai lampiran GitHub. Di
-bawahnya satu baris: `digambar untuk head <sha-pendek>`.
+One image following `docs/skills/pr-poster/SKILL.md`, linked from its committed file under
+`docs/pr-evidence/<PR>/`. Under it, one line: `digambar untuk head <sha-pendek>`.
 
 ## Legacy sections (jangan dipakai)
 
