@@ -307,18 +307,22 @@ def render(facts: dict) -> Image.Image:
     image = Image.new("RGB", (WIDTH, height), PAPER)
     draw = ImageDraw.Draw(image)
 
-    # The header band: the problem, then what it costs the reader.
+    # The header band: the problem, then what it costs the reader. The impact band keeps the paper
+    # tone of the sheet and carries one small blue rule instead of a filled block of colour: a full
+    # field of orange across the top is hard on the eyes at this size, and the owner said so twice.
     draw.rectangle([0, 0, WIDTH - 1, header_h], fill="#F7E9C6")
     y = 28
     for line in title_lines:
         draw.text((MARGIN, y), line, font=title_font, fill=INK)
         y += TITLE_SIZE + 8
     y += 18
-    draw.rectangle([0, y - 10, WIDTH - 1, y - 10 + len(impact_lines) * (IMPACT_SIZE + 6) + 20],
-                   fill="#E4572E")
+    band_top = y - 10
+    band_bottom = band_top + len(impact_lines) * (IMPACT_SIZE + 6) + 20
+    draw.rectangle([0, band_top, WIDTH - 1, band_bottom], fill=PAPER)
+    draw.rectangle([MARGIN, band_top, MARGIN + 6, band_bottom], fill="#2F6F9F")
     y += 4
     for line in impact_lines:
-        draw.text((MARGIN, y), line, font=impact_font, fill="#FFFFFF")
+        draw.text((MARGIN + 22, y), line, font=impact_font, fill=INK)
         y += IMPACT_SIZE + 6
 
     # The grid: before and now on the top row, the facts under them.
