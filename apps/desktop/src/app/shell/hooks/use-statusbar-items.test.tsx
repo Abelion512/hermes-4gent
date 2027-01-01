@@ -241,6 +241,33 @@ describe('statusbar update channel vocabulary', () => {
 
     expect(backend?.label).toBe('backend vgit.abc1234.dirty.1')
   })
+
+  it('keeps .dirty out of the label when an update hint follows it', () => {
+    act(() => {
+      $connection.set({ mode: 'remote' } as never)
+      $desktopVersion.set({
+        appVersion: '0.21.7',
+        backendVersion: 'git.abc1234.dirty',
+        electronVersion: '37',
+        hermesRoot: '/h',
+        nodeVersion: '22',
+        platform: 'linux'
+      })
+      $updateStatus.set({
+        behind: 3,
+        channel: 'main',
+        latestTag: null,
+        supported: true,
+        updateAvailable: true
+      })
+    })
+
+    const backend = renderStatusbarItems().statusbarItems.find(
+      item => item.id === 'version-backend'
+    )
+
+    expect(backend?.label).toBe('backend vgit.abc1234 (+3)')
+  })
 })
 
 describe('statusbar workspace menu — "Open containing folder"', () => {

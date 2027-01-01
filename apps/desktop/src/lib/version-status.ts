@@ -123,14 +123,20 @@ function baseLabel(
   sha: null | string,
   copy: VersionStatusCopy
 ): string {
+  // A local build marks itself `.dirty`. The marker is noise in every label that
+  // names the version, and the update hint sits after the version, so it is
+  // stripped here once for every reader instead of at each call site.
+  const clean = (value: null | string) => (value ? value.replace(/\.dirty$/, '') : null)
+  const name = clean(version)
+
   // A client with no version still identifies itself by sha; a backend can't.
-  const named = version ?? (client ? sha : null) ?? copy.unknown
+  const named = name ?? (client ? clean(sha) : null) ?? copy.unknown
 
   if (!client) {
-    return version ? copy.backendLabel(version) : (copy.backend ?? copy.backendLabel(named))
+    return name ? copy.backendLabel(name) : (copy.backend ?? copy.backendLabel(named))
   }
 
-  return remote ? copy.clientLabel(named) : (version && `v${version}`) || named
+  return remote ? copy.clientLabel(named) : (name && `v${name}`) || named
 }
 
 function availableHint(
