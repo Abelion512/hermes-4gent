@@ -71,9 +71,10 @@ VALUE_SIZE = 30
 BODY_ONLY_KEYS = ("summary", "points", "findings", "before_merge", "flow", "diagram", "impact")
 
 # Fields the picture does not carry. The PR lives in its repo, so the repo name repeats what the
-# reader already knows; a 0-5 score is a number with nothing behind it in the image. Refusing both
-# keeps them from creeping back in.
-DROPPED_KEYS = ("repo", "score")
+# reader already knows; a 0-5 score is a number with nothing behind it in the image. A verdict is
+# Stronsium's comment in the thread, and the picture carries no badge to put it in. Refusing all
+# three keeps them from creeping back in.
+DROPPED_KEYS = ("verdict", "repo", "score")
 
 VIRGIL = Path(__file__).with_name("assets") / "Virgil.ttf"
 
