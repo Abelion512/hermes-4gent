@@ -80,6 +80,10 @@ class Finding:
     line: int
     head_ref: str
     base_ref: str
+    head_sha: str = ""
+    # True when the red check is on a commit this fixer pushed for this pull request: the run must
+    # undo its own patch instead of asking the model for another one on top of a broken tree.
+    own_fix: bool = False
 
 
 def env(name: str) -> str:
@@ -305,14 +309,52 @@ def resolve_from_run(run: dict, token: str) -> Finding:
     head_sha = str(run.get("head_sha") or "")
     if head_sha and str(head.get("sha") or "") != head_sha:
         raise Refusal("the run is not about the current head, so that red may already be gone")
-    used = attempts_used(repo, pr_number, token)
-    if used >= MAX_ATTEMPTS_PER_PR:
-        raise Refusal(f"already {used} automatic fixes on #{pr_number} in the last {ATTEMPT_WINDOW_SECONDS // 3600}h")
+    # Ours before the budget: a second attempt that went red is not another attempt, it is a patch
+    # to take back, and the attempt cap must not stop the fixer from cleaning up after itself.
+    own = is_own_fix(repo, pr_number, head_sha, token)
+    if not own:
+        used = attempts_used(repo, pr_number, token)
+        if used >= MAX_ATTEMPTS_PER_PR:
+            raise Refusal(f"already {used} automatic fixes on #{pr_number} in the last {ATTEMPT_WINDOW_SECONDS // 3600}h")
     body = failing_checks(repo, head_sha, token)
     target = pick_target(repo, pr_number, body, token)
     if not target:
         body = f"{body}\n\nChanged source files, as patches:\n{changed_context(repo, pr_number, token)}"
-    return Finding(repo, pr_number, "workflow_run", "", body, target, 0, head_ref, str(base.get("ref", "")))
+    return Finding(repo, pr_number, "workflow_run", "", body, target, 0, head_ref, str(base.get("ref", "")),
+                   head_sha, own)
+
+
+def is_own_fix(repo: str, pr_number: int, head_sha: str, token: str) -> bool:
+    """Whether *head_sha* is a commit this fixer pushed for *pr_number*.
+
+    The trailer is written by the fixer itself, so a commit carrying it for this pull request is one
+    of its own attempts. Anything else — the author's own commit, another bot's — is not ours to
+    revert, and the fixer leaves it alone.
+    """
+    if not head_sha:
+        return False
+    commit = api(f"/repos/{repo}/commits/{head_sha}", token)
+    message = str((commit.get("commit") or {}).get("message") or "")
+    return ATTEMPT_TRAILER in message and f"{ATTEMPT_TRAILER} {pr_number}" in message
+
+
+def revert_own_fix(finding: Finding) -> str:
+    """Undo a patch that turned the pull request red: a branch is never left worse than we found it."""
+    head = git("rev-parse", "HEAD").strip()
+    if head != finding.head_sha:
+        raise Refusal("the head moved since the red check, so the revert is not ours to make")
+    git("-c", "user.name=stronsium[bot]", "-c", "user.email=stronsium@users.noreply.github.com",
+        "revert", "--no-edit", finding.head_sha)
+    reverted = git("rev-parse", "HEAD").strip()
+    git("push", "origin", f"HEAD:refs/heads/{finding.head_ref}")
+    return reverted
+
+
+def revert_note(finding: Finding) -> str:
+    """The one line the pull request gets when the fixer took its own patch back."""
+    return (f"Fixer mengembalikan commit `{finding.head_sha[:9]}`: check-nya merah setelah patch itu, "
+            "jadi branch kembali ke keadaan sebelum patch.\n\n"
+            "Yang perlu: penulis PR menangani temuannya sendiri.")
 
 
 def allowed_path(path: str, target: str) -> bool:
@@ -552,6 +594,19 @@ def refusal_body(reason: str) -> str:
     return verdict if who == "tidak ada yang perlu dilakukan" else f"{verdict}\n\nYang perlu: {who}."
 
 
+def comment(finding: Finding, body: str, token: str) -> None:
+    """Say the one thing a reviewer has to know: the fixer pushed a patch and took it back.
+
+    Only a revert is commented. A run that could not produce a patch is a job-log line (see
+    ``summary``), because a comment for every failed attempt buried the findings it was meant to
+    surface.
+    """
+    try:
+        api(f"/repos/{finding.repo}/issues/{finding.pr}/comments", token, "POST", {"body": body})
+    except Refusal as exc:
+        print(f"::warning::could not comment on #{finding.pr}: {exc}")
+
+
 def summary(finding: Finding, body: str) -> None:
     """Say why the fixer stopped in the run, not on the pull request.
 
@@ -590,6 +645,11 @@ def main(argv: list[str]) -> int:
             os.close(fd)
         return 0
     try:
+        if finding.own_fix:
+            reverted = revert_own_fix(finding)
+            comment(finding, revert_note(finding), token)
+            print(f"reverted {reverted} on {finding.head_ref}: its checks went red after the fix")
+            return 0
         diff = extract_diff(ask_model(prompt_for(finding)))
         guard(diff, finding.path)
         head = apply_and_push(finding, diff)
