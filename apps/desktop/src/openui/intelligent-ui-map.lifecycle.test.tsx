@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, render, waitFor } from '@testing-library/react'
-import { createElement } from 'react'
+import { createElement, type FC } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { MapView } from './intelligent-ui-map'
@@ -124,7 +124,10 @@ vi.mock('@openuidev/react-lang', async () => {
   }
 })
 
-type Component = (props: { props: Record<string, unknown>; statementId?: string }) => unknown
+type CardProps = { props: Record<string, unknown>; statementId?: string }
+
+/** The card's component, as React sees it: the library hands it a bag of props. */
+type Component = FC<CardProps>
 
 const place = (label: string, lat: number, lng: number) => ({ props: { label, lat, lng }, type: 'element' })
 
