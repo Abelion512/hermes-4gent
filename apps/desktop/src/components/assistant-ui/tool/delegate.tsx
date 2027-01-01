@@ -148,8 +148,29 @@ export const DelegateTool: FC<Pick<ToolPart, 'args' | 'result' | 'toolCallId'>> 
 
   // Visual mode draws the fan-out as one library card: a row per child, its goal
   // in the user's own words and its state as a badge. Native keeps the task list.
+  //
+  // The count and the progress line are built outside the card because they are
+  // also the words the card falls back to when the library's chunk is missing or
+  // the program fails: a call that delegated work must never read as a call that
+  // did nothing.
+  const progress = useMemo(() => delegateProgress(rows), [rows])
+  // The one progress line says the same things the native line says: how many
+  // children still wait and how many were cancelled are part of the answer, and
+  // dropping them made a stalled or cancelled fan-out read as work in flight.
+  const progressLine = useMemo(
+    () =>
+      [
+        progress.running > 0 ? copy.delegateRunning(progress.running) : '',
+        progress.waiting > 0 ? copy.delegateWaiting(progress.waiting) : '',
+        progress.cancelled > 0 ? copy.delegateCancelled(progress.cancelled) : ''
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    [copy, progress]
+  )
+  const title = copy.delegateDone(progress.done, progress.total)
+
   const lang = useMemo(() => {
-    const progress = delegateProgress(rows)
     const stateOf = (status: WorkTaskRowModel['status']): ToolCallState =>
       status === 'complete' ? 'done' : status === 'failed' ? 'error' : 'running'
     const labelOf = (status: WorkTaskRowModel['status']): string =>
@@ -161,24 +182,12 @@ export const DelegateTool: FC<Pick<ToolPart, 'args' | 'result' | 'toolCallId'>> 
             ? work.dispatched
             : work.checking
 
-    // The card's one progress line says the same things the native line says:
-    // how many children still wait and how many were cancelled are part of the
-    // answer, and dropping them made a stalled or cancelled fan-out read as work
-    // in flight.
-    const progressLine = [
-      progress.running > 0 ? copy.delegateRunning(progress.running) : '',
-      progress.waiting > 0 ? copy.delegateWaiting(progress.waiting) : '',
-      progress.cancelled > 0 ? copy.delegateCancelled(progress.cancelled) : ''
-    ]
-      .filter(Boolean)
-      .join(' · ')
-
     return delegateLang({
       progress: progressLine,
       rows: tasks.map(task => ({ goal: task.goal, state: stateOf(task.status), stateLabel: labelOf(task.status) })),
-      title: copy.delegateDone(progress.done, progress.total)
+      title
     })
-  }, [copy, rows, tasks, work])
+  }, [progressLine, tasks, title, work])
 
   if (tasks.length === 0) {
     return null
@@ -187,7 +196,7 @@ export const DelegateTool: FC<Pick<ToolPart, 'args' | 'result' | 'toolCallId'>> 
   if (visual) {
     return (
       <div data-delegate-card="" data-slot="tool-block">
-        <ToolCallCard fallback={null} lang={lang} />
+        <ToolCallCard fallback={progressLine ? `${title} · ${progressLine}` : title} lang={lang} />
       </div>
     )
   }
