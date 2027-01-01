@@ -5,10 +5,10 @@ The shape is copied from the picture the owner points at as the reference (the P
 three elements removed at his instruction: the giant verdict title, the ALL-CAPS section labels, and
 the three-box risk meter. What is left, top to bottom:
 
-    PR number  ->  verdict badge in the top-right corner, one line of title on the left
+    PR number  ->  the head's short SHA in the top-right corner, one line of title on the left
     ->  two panels side by side (cross on the left, check on the right, arrow between), holding a
         real crop when the PR has a surface, or the real value that changed when it has none
-    ->  the risk meter: three boxes, the active one filled  ->  one line of evidence  ->  the commit SHA
+    ->  the risk meter: three boxes, the active one filled  ->  one line of evidence
 
 Nothing else goes in the image. The sentences that explain the change belong in the PR body; a list
 of points or a made-up flow diagram inside the image is prose the image exists to replace.
@@ -47,17 +47,14 @@ PANEL_GAP = COLUMN - 2 * PANEL_W
 RULE_GAP = 22
 
 META_SIZE = 20
-BADGE_SIZE = 22
 CHANGED_SIZE = 34
 LABEL_SIZE = 20
 EVIDENCE_SIZE = 22
-FOOTER_SIZE = 19
 METER_HEIGHT = 46
 METER_GAP = 12
 METER_SIZE = 22
 METER_LABEL_SIZE = 18
 
-VERDICTS = ("MERGE", "JANGAN MERGE")
 RISK_LEVELS = ("rendah", "sedang", "tinggi")
 MAX_LABEL_WORDS = 6
 MAX_CHANGED_WORDS = 8
@@ -77,7 +74,6 @@ VIRGIL = Path(__file__).with_name("assets") / "Virgil.ttf"
 
 SCHEMA = {
     "number": 25,
-    "verdict": "MERGE",
     "changed": "worker peta ikut ter-emit",
     "risk": "rendah",
     "evidence": "7 tes lulus · 0 gagal · head 8811c2d",
@@ -171,10 +167,6 @@ def check_facts(facts: dict) -> dict:
             raise SystemExit(f"pr_infographic: '{key}' is not in the image: the PR lives in its repo, and "
                              "the verdict is a decision, not a score")
 
-    verdict = " ".join(str(facts.get("verdict", "")).split()).upper()
-    if verdict not in VERDICTS:
-        raise SystemExit(f"pr_infographic: 'verdict' is exactly one of {VERDICTS}; there is no third value")
-
     risk = " ".join(str(facts.get("risk", "")).split()).lower()
     if risk not in RISK_LEVELS:
         raise SystemExit(f"pr_infographic: 'risk' is one of {RISK_LEVELS}; the meter reads it, the "
@@ -193,7 +185,6 @@ def check_facts(facts: dict) -> dict:
 
     return {
         "number": str(facts.get("number", "")).strip(),
-        "verdict": verdict,
         "changed": _one_line(facts.get("changed"), "changed", most=MAX_CHANGED_WORDS),
         "risk": risk,
         "evidence": _one_line(facts.get("evidence"), "evidence", most=12),
@@ -310,10 +301,10 @@ def render(facts: dict) -> Image.Image:
     ops: list[tuple] = []
     y = MARGIN
 
-    badge_font = _font(BADGE_SIZE, bold=True)
-    badge_text = checked["verdict"]
-    badge_w = badge_font.getlength(badge_text) + 52
-    ops.append(("badge", WIDTH - MARGIN - badge_w, y, badge_text, badge_w, 40, badge_font))
+    if checked["commit"]:
+        sha_font = _font(META_SIZE)
+        ops.append(("text", WIDTH - MARGIN - sha_font.getlength(checked["commit"]), y + 10,
+                    checked["commit"], sha_font, MUTED))
     if checked["number"]:
         ops.append(("text", MARGIN, y + 10, f"PR #{checked['number']}", _font(META_SIZE), MUTED))
     y += 40 + 30
@@ -354,10 +345,6 @@ def render(facts: dict) -> Image.Image:
 
     ops.append(("text", MARGIN, y, checked["evidence"], _font(EVIDENCE_SIZE), INK))
     y += EVIDENCE_SIZE + 26
-
-    if checked["commit"]:
-        ops.append(("text", MARGIN, y, checked["commit"], _font(FOOTER_SIZE), MUTED))
-        y += FOOTER_SIZE
 
     height = y + MARGIN // 2
     image = Image.new("RGB", (WIDTH, height), PAPER)
