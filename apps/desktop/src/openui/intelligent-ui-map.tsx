@@ -243,7 +243,9 @@ export const MapView = defineComponent({
 
         return
       }
-      let observer: ResizeObserver | null = null
+      // Held on an object: a plain `let` reads as `null` to the type checker after the try,
+      // because the assignment lives inside it.
+      const teardown: { observer: ResizeObserver | null } = { observer: null }
 
       try {
         created.addControl(new lib.AttributionControl({ compact: true }), 'bottom-left')
@@ -282,6 +284,7 @@ export const MapView = defineComponent({
             setSizeKey(previous => (previous === next ? previous : next))
           }
         })
+        teardown.observer = observer
         observer.observe(node)
         created.on('move', draw)
         created.on('zoom', draw)
@@ -298,7 +301,7 @@ export const MapView = defineComponent({
       } catch (error) {
         // A map that exists but cannot finish setup must not leak: undo what was built
         // and say so on the card, the same way a failed constructor does.
-        observer?.disconnect()
+        teardown.observer?.disconnect()
         pins.current.forEach(entry => entry.marker.remove())
         pins.current.clear()
         created.remove()
@@ -313,7 +316,7 @@ export const MapView = defineComponent({
 
       return () => {
         alive = false
-        observer?.disconnect()
+        teardown.observer?.disconnect()
         pinsNow.forEach(entry => entry.marker.remove())
         pinsNow.clear()
         created.remove()
