@@ -7,17 +7,18 @@ that says "tidak dibuat" instead of carrying a picture, pushes that work onto
 whoever reads the pull request next. This check makes the template load-bearing:
 
   * the body opens with the template's bold lead and ends with
-    `## Infografis` when it carries one; the sections between them are the
-    body's to choose;
-  * `## Infografis` is owed only by a pull request with something to look at —
-    a screen, a style, a component, a picture. A test, script, doc or backend
-    change has nothing to show, and a picture with nothing in it is refused;
+    `## Infografis`; the sections between them are the body's to choose;
   * every section the body does carry holds text of its own — a missing
     optional section is fine, an empty one is not;
   * a table carries at least one row of real values: a header alone, rows of
     placeholders, and the template's own example row all say nothing;
   * `## Infografis` carries an image — a GitHub attachment or an image URL —
-    because the picture is rendered to an attachment and never committed.
+    because the picture is rendered to an attachment and never committed, and
+    a URL that answers 404 is not a picture;
+  * the body names the commit the picture was rendered for, and that commit is
+    the head being pushed. The picture is one commit's evidence; a body that
+    names another one is showing the wrong image, so this check fails and, being
+    a required check, holds the merge until the body is re-rendered.
 
 Usage:
     python scripts/ci/check_pr_body.py --body-file body.md
@@ -29,6 +30,8 @@ Exit codes: 0 = the body fills the template, 1 = it does not.
 from __future__ import annotations
 
 import argparse
+import urllib.error
+import urllib.request
 import re
 import sys
 from pathlib import Path
@@ -44,23 +47,18 @@ HEADING = re.compile(r"^##\s+(.+?)\s*$", re.MULTILINE)
 BOLD_LEAD = re.compile(r"^\*\*(.+?):\*\*", re.MULTILINE)
 IMAGE = re.compile(r"!\[[^\]]*\]\((https?://[^)\s]+)\)")
 IMAGE_URL = re.compile(r"\.(png|jpe?g|webp|gif)(\?|$)", re.IGNORECASE)
+SHA_TOKEN = re.compile(r"\b[0-9a-f]{7,40}\b", re.IGNORECASE)
+URL = re.compile(r"https?://\S+")
+# GitHub serves an attachment to the browser that holds the session, so an unauthenticated HEAD
+# answers 404 on a picture that is really there. Those are checked by shape, not by asking.
+ATTACHMENT_HOSTS = ("github.com/user-attachments/", "private-user-images.githubusercontent.com/",
+                    "objects.githubusercontent.com/")
 
 # The two sections every reference pull request carries: the plain-words lead, and the picture. The
 # rest of the template is offered, not demanded — a body scales its detail to the change, and a
 # section that must always be there ends up filled with "tidak ada" on every pull request. A section
 # that IS there is still checked for text, and a table for data.
-REQUIRED_SECTIONS = frozenset({"Singkatnya"})
-
-# A pull request owes a picture when it changes something a reader can look at. Everything else — a
-# test, a script, a document, a backend change — has nothing to show, and a picture of nothing is
-# worse than no picture: it takes the reader's eye and tells them there is nothing to see.
-VISIBLE_SUFFIXES = (".tsx", ".jsx", ".css", ".scss", ".sass", ".less", ".html",
-                    ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp")
-
-
-def needs_picture(changed: list[str]) -> bool:
-    """Whether this pull request changes something that can be looked at."""
-    return any(path.strip().lower().endswith(VISIBLE_SUFFIXES) for path in changed if path.strip())
+REQUIRED_SECTIONS = frozenset({"Singkatnya", "Infografis"})
 
 # A table is the one place a body states what changed per thing, before and after. A table with a
 # header and no row, or rows whose cells are all a placeholder, says nothing and reads as filled.
@@ -157,7 +155,48 @@ def has_picture(text: str) -> bool:
     return False
 
 
-def check(body: str, template: str, changed: list[str] | None = None) -> list[str]:
+def sha_problems(body: str, head: str) -> list[str]:
+    """The picture is evidence for one commit. A body that names another one shows the wrong image."""
+    if not head:
+        return []
+    head = head.strip().lower()
+    # An attachment URL carries a UUID that reads as a commit id; the words are what name a commit.
+    text = URL.sub(" ", COMMENT.sub("", body))
+    tokens = {match.group(0).lower() for match in SHA_TOKEN.finditer(text)}
+    if any(len(token) >= 7 and head.startswith(token) for token in tokens):
+        return []
+    named = sorted(token for token in tokens if len(token) >= 7)
+    if named:
+        return [f"the body names {named[0]}, not this head ({head[:8]}): the infographic is rendered "
+                f"for one commit, so render it for {head[:8]} and update the body"]
+    return [f"the body does not name this head ({head[:8]}): put the commit the infographic was "
+            "rendered for in the body, next to the picture"]
+
+
+def dead_image_problems(text: str, timeout: int = 8) -> list[str]:
+    """An image URL that answers 404 is not a picture: the reader gets a broken frame."""
+    problems: list[str] = []
+    for match in IMAGE.finditer(text):
+        url = match.group(1)
+        if any(host in url for host in ATTACHMENT_HOSTS):
+            continue
+        if not IMAGE_URL.search(url):
+            continue
+        request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "instinct-pr-body"})
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                status = response.status
+        except urllib.error.HTTPError as error:
+            status = error.code
+        except (urllib.error.URLError, OSError):
+            continue  # A network we cannot reach is not proof the picture is missing.
+        if status in (404, 410):
+            problems.append(f"section Infografis points at {url}, which answers {status}: paste the "
+                            "attachment instead of a URL that is gone")
+    return problems
+
+
+def check(body: str, template: str, head: str = "") -> list[str]:
     """Every problem with this body, as sentences a person can act on."""
     wanted = template_sections(template)
     if not wanted:
@@ -167,9 +206,7 @@ def check(body: str, template: str, changed: list[str] | None = None) -> list[st
     problems: list[str] = []
     for name in wanted:
         if name not in found:
-            owed = name in REQUIRED_SECTIONS or (name == INFOGRAPHIC
-                                                 and (changed is None or needs_picture(changed)))
-            if owed:
+            if name in REQUIRED_SECTIONS:
                 problems.append(f"missing section: {name}")
             continue
         if name == INFOGRAPHIC:
@@ -193,10 +230,13 @@ def check(body: str, template: str, changed: list[str] | None = None) -> list[st
     if present:
         if present[0] != wanted[0]:
             problems.append(f"the body has to open with {wanted[0]}, not {present[0]}")
-        if INFOGRAPHIC in found and present[-1] != INFOGRAPHIC:
-            problems.append(f"the body has to end with {INFOGRAPHIC}, not {present[-1]}")
+        if present[-1] != wanted[-1]:
+            problems.append(f"the body has to end with {wanted[-1]}, not {present[-1]}")
 
     problems.extend(table_problems(found, template_example_rows(template)))
+    problems.extend(sha_problems(body, head))
+    if INFOGRAPHIC in found:
+        problems.extend(dead_image_problems(found[INFOGRAPHIC]))
     return problems
 
 
@@ -236,16 +276,13 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Check a pull request body against the template.")
     parser.add_argument("--body-file", required=True, help="file holding the pull request body")
     parser.add_argument("--template", default=str(DEFAULT_TEMPLATE), help="the pull request template")
-    parser.add_argument("--changed-files", type=Path,
-                        help="file listing the paths this pull request changes, one per line; "
-                             "without it every pull request is treated as if it owes a picture")
+    parser.add_argument("--head-sha", default="",
+                        help="the head commit this body is being pushed with; the body has to name it")
     args = parser.parse_args(argv)
 
     body = Path(args.body_file).read_text(encoding="utf-8-sig")
     template = Path(args.template).read_text(encoding="utf-8-sig")
-    changed = (args.changed_files.read_text(encoding="utf-8").splitlines()
-               if args.changed_files else None)
-    problems = check(body, template, changed)
+    problems = check(body, template, args.head_sha)
 
     if not problems:
         print("pr body: every section of the template is filled.")

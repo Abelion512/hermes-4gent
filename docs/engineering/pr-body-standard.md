@@ -10,9 +10,8 @@ agent ada di `.github/AGENTS.md`. Angka gambar ada di `pr-infographic-reference.
 
 ## Urutan bagian
 
-Paragraf pembuka `**Singkatnya:**` selalu wajib. `## Infografis` wajib hanya kalau PR-nya punya
-sesuatu yang bisa dilihat: berkas UI, CSS, komponen, atau gambar. PR tes, skrip, dokumen, dan backend
-tidak berutang gambar. Bagian lain dipakai sesuai besar perubahan; yang ada tetap diperiksa isinya.
+Dua bagian wajib di setiap PR: paragraf pembuka `**Singkatnya:**` di awal dan `## Infografis` di
+akhir. Bagian lain dipakai sesuai besar perubahan; yang ada tetap diperiksa isinya.
 
 | # | Bagian | Wajib | Isi |
 |---|---|---|---|
@@ -23,7 +22,7 @@ tidak berutang gambar. Bagian lain dipakai sesuai besar perubahan; yang ada teta
 | 5 | `## Tes` | tidak | perintah, jumlah lulus/gagal, head commit |
 | 6 | `## Keputusan` | tidak | pilihan yang diambil di PR ini dan alasannya |
 | 7 | `## Yang tidak tercakup` | tidak | batas jujur: yang belum diuji, yang sengaja ditinggal |
-| 8 | `## Infografis` | hanya kalau ada yang bisa dilihat | gambar hasil generator, satu baris gambar |
+| 8 | `## Infografis` | ya | gambar nyata plus SHA head yang digambarnya |
 
 Body yang masih memakai template lama tetap lolos: `## Sebelum dan sesudah` dan `## Kredit dan kerja
 terkait` boleh ada, dan isinya diperiksa seperti bagian lain. Yang tidak boleh: tabel yang isinya
@@ -60,10 +59,18 @@ yang jadi PR lain.
 **Tes.** Perintah yang benar-benar dijalankan, jumlah lulus dan gagal, head commit. Yang tidak
 dijalankan ditulis sebagai tidak dijalankan.
 
-**Infografis.** Satu gambar, hasil `scripts/ci/pr_infographic.py`, diunggah ke body sebagai lampiran
-GitHub. Bentuknya di `pr-infographic-reference.md`. Kalau PR-nya tidak mengubah apa pun yang bisa
-dilihat, bagian ini tidak dipasang. Kalau dipasang, isinya harus gambar: bagian yang dipasang tapi
-kosong ditolak gate, karena gambar kosong menyita perhatian tanpa memberi kabar.
+**Infografis.** Satu gambar, diunggah ke body sebagai lampiran GitHub, dan body menyebut SHA head
+yang digambar. Bentuknya di `pr-infographic-reference.md`.
+
+Isinya bukti nyata, bukan ringkasan:
+- PR yang punya permukaan: potret aplikasi yang benar-benar berjalan, sebelum dan sesudah.
+- PR tes, CI, dokumen, atau backend: potret bukti jalannya tes — terminal yang menunjukkan tes lulus,
+  atau aplikasi yang menjalankan perilaku yang diuji. Bukan tabel nilai, bukan tulisan.
+
+Gate menolak tiga hal: bagian gambar yang kosong atau hanya tulisan, URL gambar yang mati (404/410),
+dan body yang menyebut SHA selain head saat itu. Yang terakhir itu yang menahan merge: gambar adalah
+bukti untuk satu commit, jadi begitu ada push baru, gambarnya harus dibuat ulang untuk head baru
+sebelum PR-nya bisa masuk.
 
 ## Aturan gambar
 
