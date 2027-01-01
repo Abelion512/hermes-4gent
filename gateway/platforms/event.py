@@ -250,6 +250,12 @@ class MessageEvent:
     # ``(chat id, request id)`` an earlier build keyed this webhook delivery's receipt by (its unsigned
     # id header), set by the webhook adapter; only a lookup key (``webhook_ingress._pre_upgrade_retry``).
     _webhook_pre_upgrade_key: Optional[tuple[str, str]] = field(default=None, init=False, repr=False, compare=False)
+    # A signed-content alias of the same delivery: ``(chat id, request id, "signed_content")``.
+    # Process-local lookup identity, never an ingress-envelope field.
+    _webhook_alias_keys: Optional[tuple[tuple[str, str, str], ...]] = field(
+        default=None, init=False, repr=False, compare=False)
+    # Canonical ``(chat id, request id)`` of the shared agency lock for equivalent signature families.
+    _webhook_replay_lock: Optional[tuple[str, str]] = field(default=None, init=False, repr=False, compare=False)
     # When this process received the event (``timestamp`` may be the platform's clock). ``/mute``
     # judges a message by when it arrived, not when a text batch flushed it (``gateway.chat_mute``).
     # Init fields (keyword-only) so a ``dataclasses.replace`` copy (plugin rewrite, envelope) keeps it.

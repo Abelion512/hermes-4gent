@@ -39,6 +39,7 @@ export function mapBackendCheck(res: BackendUpdateCheckResponse): DesktopUpdateS
     branch: res.branch?.trim() || undefined,
     latestTag: res.update_available && res.source_version && !res.rollback_to ? `v${res.source_version}` : undefined,
     targetSha: res.update_available ? `backend:${res.current_version}` : undefined,
+    repository: res.repository?.trim() || undefined,
     commits: res.commits,
     fetchedAt: Date.now()
   }

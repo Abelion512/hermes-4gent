@@ -12,15 +12,11 @@ on:
       - 'website/**'
       - 'skills/**'
       - 'optional-skills/**'
-      # Catalog entry/removal merges must republish /docs/api/{plugin,agent}-catalog.json —
-      # installed clients fetch them for live catalog refresh.
+      # Catalog entry/removal merges must republish /docs/api/plugin-catalog.json —
+      # installed clients fetch it for live catalog refresh.
       - 'plugin-catalog/**'
       # Same for the revoked skills list (/docs/api/revoked-skills.json).
       - 'hermes_cli/data/revoked-skills.json'
-      - 'agent-catalog/**'
-      - 'scripts/validate_agent_catalog.py'
-      - 'scripts/agent_catalog_manifest.py'
-      - 'apps/shared/src/catalog-curation.json'
       - '.github/workflows/deploy-site.yml'
   workflow_dispatch:
     inputs:
@@ -48,7 +44,7 @@ jobs:
     if: github.repository == 'NousResearch/hermes-agent' && github.event_name == 'push'
     permissions:
       contents: read
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
@@ -87,7 +83,7 @@ jobs:
     # a skills-index PR that doesn't touch apps/docs/** paths and so
     # doesn't auto-deploy via the deploy-docs path.
     if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - name: Trigger Vercel Deploy
@@ -99,7 +95,7 @@ jobs:
   # waits, a push's own deploy only delays it, so a burst of pushes would keep the site hours behind.
   superseded:
     if: github.repository == 'NousResearch/hermes-agent' && github.event_name == 'push'
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     permissions:
       actions: read
     timeout-minutes: 5
@@ -135,7 +131,7 @@ jobs:
       actions: read
       pages: write
       id-token: write
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment:
       name: github-pages
@@ -257,8 +253,7 @@ jobs:
         with:
           command: just docs-install
 
-      # Use this checkout for agent admission (including plugin pins and removals), not the renderer.
-      - name: Admit agents and prepare validated catalog feeds
+      - name: Prepare and validate catalog feeds
         working-directory: apps/docs
         run: node scripts/prepare-catalogs.mjs --input-dir .cache/catalog-inputs
 
@@ -270,8 +265,7 @@ jobs:
           pages="$RUNNER_TEMP/pages/apps/docs"
           mkdir -p "$RUNNER_TEMP/pages"
           git archive "$renderer" apps/docs | tar -x -C "$RUNNER_TEMP/pages"
-          # Include the validated agent-art/ directory alongside the catalog JSON.
-          cp -R apps/docs/.cache/catalogs/. "$pages/public/api/"
+          cp apps/docs/.cache/catalogs/*.json "$pages/public/api/"
           cp apps/docs/public/oauth/client-metadata.json "$pages/public/oauth/"
           (
             cd "$pages"
@@ -421,7 +415,7 @@ jobs:
     needs: deploy-docs
     # Without a status function, a skipped `superseded` (every dispatch) would skip this job too.
     if: ${{ !cancelled() && needs.deploy-docs.result == 'success' && github.repository == 'NousResearch/hermes-agent' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     environment: release-signing
     permissions:
       contents: read

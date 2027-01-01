@@ -19,7 +19,8 @@ from hermes_constants import socket_safe_tmpdir
 from terminal_backends.environment import BaseEnvironment, EnvironmentConnectionError
 from terminal_backends.environment_output import _popen_bash
 from terminal_backends.file_sync import (
-    FileSyncManager, iter_sync_files, quoted_mkdir_command, quoted_rm_command, unique_parent_dirs)
+    FileSyncManager, SyncBackLimitExceeded, iter_sync_files, quoted_mkdir_command, quoted_rm_command,
+    unique_parent_dirs)
 from terminal_backends.remote_common import (
     client_env_with, copy_after_begin_marker, exec_group_kill_script, launch_remote_kill, load_hermes_env_vars,
     posix_exec_command, prepend_unset, record_exec_group, resolve_passthrough_env, run_capture, ssh_connect_timeout,
@@ -211,7 +212,8 @@ class SSHEnvironment(BaseEnvironment):
             self._sync_manager = FileSyncManager(
                 get_files_fn=lambda: iter_sync_files(f"{self._remote_home}/.hermes"),
                 upload_fn=self._scp_upload, delete_fn=self._ssh_delete,
-                bulk_upload_fn=self._ssh_bulk_upload, bulk_download_fn=self._ssh_bulk_download)
+                bulk_upload_fn=self._ssh_bulk_upload, bulk_download_fn=self._ssh_bulk_download,
+                budget_download_fn=self._ssh_bulk_download)
             self._sync_manager.sync(force=True)
         self.init_session()
 
@@ -394,8 +396,8 @@ class SSHEnvironment(BaseEnvironment):
                                   f"File sync over SSH to {self.host}", what="the connection")
         logger.debug("SSH: bulk-uploaded %d file(s) via tar pipe", len(files))
 
-    def _ssh_bulk_download(self, dest: Path) -> None:
-        """Download remote .hermes/ as a tar archive."""
+    def _ssh_bulk_download(self, dest: Path, max_bytes: int) -> None:
+        """Download remote .hermes/ as a tar archive through a bounded stream."""
         # Tar from / with the full path so archive entries keep absolute paths
         # (home/user/.hermes/skills/f.py), matching _pushed_hashes keys.
         rel_base = f"{self._remote_home}/.hermes".lstrip("/")
@@ -403,8 +405,11 @@ class SSHEnvironment(BaseEnvironment):
         # "socket ignored" and some builds exit 2, which failed every sync-back and left a
         # multi-GB temp tar behind on each retry. Exclude them up front.
         # frame="begin": the archive starts after the begin line, so login-shell output never lands in it.
+        # `head -c max+1` stops the transfer at the byte budget; the extra byte only tells
+        # "at the cap" from "over it", so an oversized tree is refused instead of streamed whole.
         ssh_cmd = self._build_ssh_command() + [posix_exec_command(
-            f"tar cf - --exclude='*.sock' -C / {shlex.quote(rel_base)}", frame="begin")]
+            f"tar cf - --exclude='*.sock' -C / {shlex.quote(rel_base)} | head -c {max_bytes + 1}",
+            frame="begin")]
         with open(dest, "wb") as f, tempfile.TemporaryFile() as err:
             proc = subprocess.Popen(ssh_cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err)
             stdout = proc.stdout
@@ -426,6 +431,10 @@ class SSHEnvironment(BaseEnvironment):
                 raise subprocess.TimeoutExpired(ssh_cmd, 120)
             err.seek(0)
             stderr_raw = err.read()
+        # The cap is checked before the status: a truncated stream kills tar with SIGPIPE, so an
+        # oversized tree would otherwise report as a generic failure instead of the limit.
+        if dest.stat().st_size > max_bytes:
+            raise SyncBackLimitExceeded(f"SSH bulk download exceeds the {max_bytes}-byte cap")
         if returncode != 0:
             stderr = stderr_raw.decode(errors="replace").strip()
             # A socket not named *.sock is the only rc=2 we knowingly accept, and only when

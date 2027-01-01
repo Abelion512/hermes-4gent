@@ -26,7 +26,7 @@ const EDGE = '--sticky-prompt-edge'
 // composer, suppress the fade curtain so it never blacks out the narrow live strip.
 const MIN_EDGE_VISIBLE_PX = 144
 
-function findActivePrompt(visible: ReadonlySet<HTMLElement>, viewportTop: number, scale: number) {
+function findActivePrompt(visible: Iterable<HTMLElement>, viewportTop: number, scale: number) {
   let activePrompt: HTMLElement | null = null
   let exclusionBottom = viewportTop
   let atRest = false
@@ -103,6 +103,20 @@ function collectClippedElements(
     // Keep the IO target itself unmasked; clipping it would change its
     // intersection and oscillate between hiding and revealing the group.
     for (const child of group.children) {
+      if (child instanceof HTMLElement) {
+        collect(child)
+      }
+    }
+  }
+
+  // The turn the active prompt stands in is walked even when the intersection set does not
+  // name it (a stale or never-delivered entry). Its prompt is stuck in the viewport, so the
+  // turn IS on screen — measuring it cannot wake a skipped row — and it is the one turn whose
+  // reply the prompt is standing in front of. One subtree, never the transcript.
+  const ownGroup = activePrompt.closest<HTMLElement>(GROUP)
+
+  if (ownGroup && !visible.has(ownGroup)) {
+    for (const child of ownGroup.children) {
       if (child instanceof HTMLElement) {
         collect(child)
       }
@@ -222,7 +236,20 @@ function observeStickyPromptClip(viewport: HTMLElement, content: HTMLElement, ed
     // are not, under the web app's own UI scale. One factor converts between them.
     const scale = browserUiScale(viewport, viewportRect)
     const viewportTop = viewportRect.top
-    const { activePrompt, atRest, exclusionBottom } = findActivePrompt(visible, viewportTop, scale)
+    let { activePrompt, atRest, exclusionBottom } = findActivePrompt(visible, viewportTop, scale)
+
+    // Nothing in the set matched. `visible` is fed by IntersectionObserver, and an entry can
+    // arrive late or never (a row's node replaced by a commit, a backfill landing, an observation
+    // made while the viewport was masked). An empty result is not harmless: writeClipPlan REMOVES
+    // every clip it no longer sees, so a transparent prompt starts showing the reply behind it.
+    // One reconcile — the same outer-box pass a rows change already runs, and the only measurement
+    // this file allows — heals the set and retries once. Paid only on a frame that would otherwise
+    // clip nothing at all.
+    if (!activePrompt) {
+      syncGroups(viewportRect)
+      ;({ activePrompt, atRest, exclusionBottom } = findActivePrompt(visible, viewportTop, scale))
+    }
+
     const { hasStraddlingClip, next } = activePrompt
       ? collectClippedElements(visible, activePrompt, exclusionBottom, scale)
       : { hasStraddlingClip: false, next: new Map<HTMLElement, number>() }

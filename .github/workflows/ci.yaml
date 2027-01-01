@@ -55,10 +55,17 @@ permissions:
 # rerun cannot kill this child mid-flight.
 # Release (workflow_call with inputs.release) never cancels and never gets
 # cancelled: its group is github.run_id. PRs collapse per-PR; pushes use the
-# ref as before.
+# ref as before, except main.
+# Main runs get the ``main-v2`` group instead of ``ci-refs/heads/main``. A run
+# parked in a group blocks every later run in that group, and a run waiting for
+# a runner label that no longer exists parks indefinitely; only a different
+# group name escapes it. Bump the suffix if main's group ever wedges again.
+# v2 (2026-01-01): the 2026-12-29 run for PR #26 parked on a Blacksmith label that no runner
+# serves any more and held `ci-26`, so every later pull_request run for that PR sat pending with
+# no jobs. The new prefix frees every run still waiting behind a parked group.
 concurrency:
-  group: ci-${{ inputs.release == true && github.run_id || (github.event_name == 'pull_request' && github.event.pull_request.number || github.ref) }}
-  cancel-in-progress: ${{ inputs.release != true && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main')) }}
+  group: ci-v2-${{ inputs.release == true && github.run_id || (github.event_name == 'pull_request' && github.event.pull_request.number || (github.ref == 'refs/heads/main' && 'main-v2' || github.ref)) }}
+  cancel-in-progress: ${{ inputs.release != true && github.event_name != 'push' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/') && github.ref != 'refs/heads/main')) }}
 
 jobs:
   # ─────────────────────────────────────────────────────────────────────
@@ -73,7 +80,7 @@ jobs:
   # ─────────────────────────────────────────────────────────────────────
   detect:
     name: Detect affected areas
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 3
     outputs:
       python: ${{ steps.gate-lanes.outputs.python }}
@@ -91,7 +98,6 @@ jobs:
       remote_backends: ${{ steps.gate-lanes.outputs.remote_backends }}
       catalog: ${{ steps.gate-lanes.outputs.catalog }}
       plugin_catalog: ${{ steps.gate-lanes.outputs.plugin_catalog }}
-      agent_catalog: ${{ steps.gate-lanes.outputs.agent_catalog }}
       docker_meta: ${{ steps.gate-lanes.outputs.docker_meta }}
       e2e: ${{ steps.gate-lanes.outputs.e2e }}
       e2e_upgrade: ${{ steps.gate-lanes.outputs.e2e_upgrade }}
@@ -279,17 +285,6 @@ jobs:
     with:
       commit: ${{ inputs.commit }}
 
-  agent-catalog-ci:
-    name: Agent Catalog CI
-    needs: detect
-    # The same for agent-catalog entries. A submitted package is read, never run.
-    permissions:
-      contents: read
-    if: needs.detect.outputs.agent_catalog == 'true'
-    uses: ./.github/workflows/agent-catalog-ci.yml
-    with:
-      commit: ${{ inputs.commit }}
-
   remote-backends:
     name: Remote terminal backends
     needs: detect
@@ -425,7 +420,6 @@ jobs:
       - remote-backends
       - catalog-tests
       - plugin-catalog-ci
-      - agent-catalog-ci
       - bootstrap-installer
       - e2e-desktop-core
       - e2e-desktop-update
@@ -445,7 +439,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
       needs-json: ${{ steps.evaluate.outputs.needs-json }}
@@ -475,11 +469,15 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           RELEASE: ${{ inputs.release }}
           EVENT_NAME: ${{ github.event_name }}
+          OS_LANES: ${{ vars.NON_LINUX_OS_LANES }}
           GH_TOKEN: ${{ github.token }}
         run: |
           args=()
           if [ "$RELEASE" = true ]; then args+=(--release);
           elif [ "$EVENT_NAME" = pull_request ]; then args+=(--allow-superseded); fi
+          # tests-os carries only the Windows and macOS lanes; with the switch off it is
+          # skipped by design and must not be required just because a python lane was selected.
+          if [ "$OS_LANES" != true ]; then args+=(--os-lanes-off); fi
           printf '%s' "$NEEDS" | python3 scripts/ci/required_results.py "${args[@]}"
 
       # ───────────────────────────────────────────────────────────────────
@@ -532,7 +530,7 @@ jobs:
         # Advisory report — artifact-service blips must not fail the job.
         continue-on-error: true
         timeout-minutes: 2
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         id: ci-timings-html
         with:
           path: ci-timings-report.html
@@ -556,7 +554,7 @@ jobs:
         if: always() && hashFiles('review-status.json') != ''
         continue-on-error: true
         timeout-minutes: 2
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: review-status-ci-timings
           path: review-status.json
@@ -592,7 +590,7 @@ jobs:
         if: always() && hashFiles('ci-budgets-status/review-status.json') != ''
         continue-on-error: true
         timeout-minutes: 2
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: review-status-ci-budgets
           path: ci-budgets-status/review-status.json

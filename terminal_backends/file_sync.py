@@ -36,6 +36,11 @@ from utils import mtime_is_racy
 
 logger = logging.getLogger(__name__)
 
+
+class SyncBackLimitExceeded(RuntimeError):
+    """A remote sync-back exceeded a fixed host memory, disk, or inode budget."""
+
+
 # Tests patch these module-level aliases instead of ``time.sleep`` /
 # ``time.monotonic``: patching attributes on the shared ``time`` module object
 # leaks into unrelated threads when tests share a process and inflates retry
@@ -53,7 +58,8 @@ _RACY_SYNC_KEY = (-1, -1, -1, -1)
 # Transport callbacks provided by each backend
 UploadFn = Callable[[str, str], None]  # (host_path, remote_path) -> raises on failure
 BulkUploadFn = Callable[[list[tuple[str, str]]], None]  # [(host_path, remote_path), ...] -> raises on failure
-BulkDownloadFn = Callable[[Path], None]  # (dest_tar_path) -> writes tar archive, raises on failure
+BulkDownloadFn = Callable[..., None]  # legacy (dest) callback; never probed for another signature
+BudgetDownloadFn = Callable[[Path, int], None]  # explicitly budget-aware (dest, max_bytes)
 DeleteFn = Callable[[list[str]], None]  # (remote_paths) -> raises on failure
 
 
@@ -74,6 +80,7 @@ GetFilesFn = Callable[[], list[SyncEntry]]
 _SYNC_BACK_MAX_RETRIES = 3
 _SYNC_BACK_BACKOFF = (2, 4, 8)  # seconds between retries
 _SYNC_BACK_MAX_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB — refuse to extract larger tars
+_SYNC_BACK_MAX_MEMBERS = 100_000
 _SYNC_BACK_MAX_BYTES_KEY = "sync_back_max_bytes"  # config.yaml terminal.<key>
 _SYNC_BACK_TEMP_PREFIX = "hermes-sync-back-"
 # A sync-back temp entry (the downloaded tar or the extraction staging dir) is only leaked by
@@ -148,24 +155,55 @@ def _cleanup_stale_sync_back_temp(temp_dir: Path | None = None) -> int:
     return removed
 
 
-def _extractable_members(tar: tarfile.TarFile) -> list[tarfile.TarInfo]:
-    """The regular-file and directory members of a sync-back tar, plus hard links to a regular-file
-    member accepted earlier (how ``tar`` stores a second name of a hard-linked file). Symlinks, other
-    hard links, devices and FIFOs are never extracted: a link in staging would make the hash and copy
-    read the file it points at, so the ``data`` filter's link checks are not the only thing keeping
-    host files out of the copy. With no symlink extracted, a kept hard link can only name a staged file."""
+def _extractable_members(
+    tar: tarfile.TarFile,
+    *,
+    staging: Path,
+    should_extract: Callable[[str], bool],
+    max_bytes: int,
+    max_members: int,
+) -> list[tarfile.TarInfo]:
+    """Select useful regular files, directories and eligible hard links within fixed budgets.
+
+    Iterate only up to the member cap instead of ``getmembers()`` materializing an unbounded list.
+    The mapping rule runs before extraction, but a mapped hard link retains its earlier regular
+    source member even when that source has no host destination of its own. Cumulative bytes are
+    checked after hard-link source selection, without counting hard-link data twice.
+    """
     members: list[tarfile.TarInfo] = []
+    selected: list[bool] = []
+    regular_indexes: dict[str, int] = {}
     regular_names: set[str] = set()
-    for member in tar.getmembers():
-        if member.isfile():
-            regular_names.add(member.name)
-        elif not (member.isdir() or (member.islnk() and member.linkname in regular_names)):
+    skipped = 0
+    count = 0
+    for original in tar:
+        count += 1
+        if count > max_members:
+            raise SyncBackLimitExceeded(f"sync-back tar has more than {max_members} members (cap {max_members})")
+        if original.isfile():
+            regular_names.add(original.name)
+        elif not (original.isdir() or (original.islnk() and original.linkname in regular_names)):
+            skipped += 1
             continue
+        member = tarfile.data_filter(original, str(staging))
+        remote_path = "/" + member.name.lstrip("/")
         members.append(member)
-    skipped = len(tar.getmembers()) - len(members)
+        selected.append(should_extract(remote_path))
+        index = len(members) - 1
+        if member.isfile():
+            regular_indexes[original.name] = index
+        elif member.islnk() and selected[index]:
+            target_index = regular_indexes[original.linkname]
+            selected[target_index] = True
+
+    selected_members = [member for member, keep in zip(members, selected) if keep]
+    total_bytes = sum(member.size for member in selected_members if member.isfile())
+    if total_bytes > max_bytes:
+        raise SyncBackLimitExceeded(
+            f"sync-back tar declares {total_bytes} bytes for extraction (cap {max_bytes})")
     if skipped:
         logger.warning("sync_back: not extracting %d link or special tar member(s)", skipped)
-    return members
+    return selected_members
 
 
 def iter_sync_files(container_base: str = "/root/.hermes") -> list[SyncEntry]:
@@ -251,11 +289,15 @@ class FileSyncManager:
         delete_fn: DeleteFn,
         sync_interval: float = _SYNC_INTERVAL_SECONDS,
         bulk_upload_fn: BulkUploadFn | None = None,
-        bulk_download_fn: BulkDownloadFn | None = None):
+        bulk_download_fn: BulkDownloadFn | None = None,
+        budget_download_fn: BudgetDownloadFn | None = None):
         self._get_files_fn = get_files_fn
         self._upload_fn = upload_fn
         self._bulk_upload_fn = bulk_upload_fn
         self._bulk_download_fn = bulk_download_fn
+        # Separate capability rather than guessing a callable's signature or retrying a
+        # callable after an internal TypeError. The original bulk_download_fn path stays (dest).
+        self._budget_download_fn = budget_download_fn
         self._delete_fn = delete_fn
         # The owning profile's home, recorded now because sync_back usually runs from the
         # inactive-env reaper thread, which has no profile scope: unbound, get_hermes_home()
@@ -400,7 +442,7 @@ class FileSyncManager:
 
     def _sync_back_transaction(self, hermes_home: Path | None = None) -> None:
         """Execute sync-back (with retries) against a stable snapshot of manager state."""
-        if self._bulk_download_fn is None:
+        if self._bulk_download_fn is None and self._budget_download_fn is None:
             return
 
         # Nothing was ever committed (initial push failed or never ran): skip
@@ -471,10 +513,11 @@ class FileSyncManager:
             lock_fd.close()
 
     def _sync_back_impl(self) -> None:
-        """Download, diff, and apply remote changes to host."""
-        if self._bulk_download_fn is None:
-            raise RuntimeError("_sync_back_impl called without bulk_download_fn")
+        """Download, diff, and apply remote changes to host within fixed transfer/extraction budgets."""
+        if self._bulk_download_fn is None and self._budget_download_fn is None:
+            raise RuntimeError("_sync_back_impl called without a download function")
 
+        max_bytes = _sync_back_max_bytes()
         # Cache file mapping once to avoid O(n*m) from repeated iteration
         try:
             file_mapping = self._current_files()
@@ -484,56 +527,107 @@ class FileSyncManager:
         # A hard kill bypasses the finally below. Reclaim only old entries carrying our
         # prefix before allocating another full-tree download.
         _cleanup_stale_sync_back_temp()
+        if max_bytes < 0:
+            logger.warning("sync_back: negative byte cap %d — skipping download", max_bytes)
+            return
 
         # mkstemp + close: NamedTemporaryFile keeps an exclusive handle on Windows, so the
         # backend's open(dest, "wb") / write_bytes on the same path raised PermissionError.
         fd, tar_path = tempfile.mkstemp(prefix=_sync_back_temp_prefix(), suffix=".tar")
         os.close(fd)
         try:
-            self._bulk_download_fn(Path(tar_path))
-
-            # A misbehaving sandbox could produce an arbitrarily large tar.
             try:
-                tar_size = os.path.getsize(tar_path)
-            except OSError:
-                tar_size = 0
-            max_bytes = _sync_back_max_bytes()
-            if tar_size > max_bytes:
-                logger.warning(
-                    "sync_back: remote tar is %d bytes (cap %d, override with terminal.%s) — skipping extraction",
-                    tar_size, max_bytes, _SYNC_BACK_MAX_BYTES_KEY)
-                return
-
-            with tempfile.TemporaryDirectory(prefix=_sync_back_temp_prefix()) as staging:
-                with tarfile.open(tar_path) as tar:
-                    tar.extractall(staging, members=_extractable_members(tar), filter="data")
-
-                upload_only = self._upload_only_host_paths | _credential_host_paths()
-                # Directories holding a mapped, writable host file: the only places a write may land.
-                mapped_dirs = frozenset(Path(entry.host_path).parent for entry in file_mapping
-                                        if not self._is_upload_only_host_path(entry.host_path, upload_only))
-                applied = 0
-                for dirpath, _dirnames, filenames in os.walk(staging):
-                    for fname in filenames:
-                        staged_file = os.path.join(dirpath, fname)
-                        # Hash and copy follow links: only a regular file's own bytes may reach the host.
-                        if not stat.S_ISREG(os.lstat(staged_file).st_mode):
-                            logger.debug("sync_back: skipping %s (not a regular file)", staged_file)
-                            continue
-                        # Remote keys are POSIX; relpath uses host separators (backslashes on Windows).
-                        remote_path = "/" + Path(os.path.relpath(staged_file, staging)).as_posix()
-                        applied += self._apply_staged_file(staged_file, remote_path, file_mapping, upload_only,
-                                                           mapped_dirs)
-
-                if applied:
-                    logger.info("sync_back: applied %d changed file(s)", applied)
+                if self._budget_download_fn is not None:
+                    self._budget_download_fn(Path(tar_path), max_bytes)
                 else:
-                    logger.debug("sync_back: no remote changes detected")
+                    # The pre-existing callback contract is one argument; it is never
+                    # invoked with a cap it did not declare through budget_download_fn.
+                    legacy_download = self._bulk_download_fn
+                    if legacy_download is None:
+                        raise RuntimeError("_sync_back_impl has no legacy download function")
+                    legacy_download(Path(tar_path))
+
+                # Transport caps are early; this also covers path-only SDK downloaders.
+                try:
+                    tar_size = os.path.getsize(tar_path)
+                except OSError:
+                    tar_size = 0
+                if tar_size > max_bytes:
+                    logger.warning(
+                        "sync_back: remote tar is %d bytes (cap %d, override with terminal.%s) — skipping extraction",
+                        tar_size, max_bytes, _SYNC_BACK_MAX_BYTES_KEY)
+                    return
+
+                with tempfile.TemporaryDirectory(prefix=_sync_back_temp_prefix()) as staging:
+                    upload_only = self._upload_only_host_paths | _credential_host_paths()
+                    # Directories holding a mapped, writable host file: the only places a write may land.
+                    mapped_dirs = frozenset(Path(entry.host_path).parent for entry in file_mapping
+                                            if not self._is_upload_only_host_path(entry.host_path, upload_only))
+
+                    def should_extract(remote_path: str) -> bool:
+                        return self._sync_back_destination(
+                            remote_path, file_mapping, upload_only, mapped_dirs) is not None
+
+                    with tarfile.open(tar_path) as tar:
+                        members = _extractable_members(
+                            tar,
+                            staging=Path(staging),
+                            should_extract=should_extract,
+                            max_bytes=max_bytes,
+                            max_members=_SYNC_BACK_MAX_MEMBERS,
+                        )
+                        tar.extractall(staging, members=members, filter="data")
+
+                    applied = 0
+                    for dirpath, _dirnames, filenames in os.walk(staging):
+                        for fname in filenames:
+                            staged_file = os.path.join(dirpath, fname)
+                            # Hash and copy follow links: only a regular file's own bytes may reach the host.
+                            if not stat.S_ISREG(os.lstat(staged_file).st_mode):
+                                logger.debug("sync_back: skipping %s (not a regular file)", staged_file)
+                                continue
+                            # Remote keys are POSIX; relpath uses host separators (backslashes on Windows).
+                            remote_path = "/" + Path(os.path.relpath(staged_file, staging)).as_posix()
+                            applied += self._apply_staged_file(staged_file, remote_path, file_mapping, upload_only,
+                                                               mapped_dirs)
+
+                    if applied:
+                        logger.info("sync_back: applied %d changed file(s)", applied)
+                    else:
+                        logger.debug("sync_back: no remote changes detected")
+            except SyncBackLimitExceeded as exc:
+                logger.warning("sync_back: %s — skipping extraction", exc)
         finally:
             try:
                 os.unlink(tar_path)
             except OSError:
                 pass
+
+    def _sync_back_destination(
+        self, remote_path: str, file_mapping: list[SyncEntry], upload_only_host_paths: set[str],
+        mapped_dirs: frozenset[Path],
+    ) -> SyncEntry | None:
+        """Resolve and authorize one remote path before its member is extracted or copied."""
+        destination = (self._resolve_host_path(remote_path, file_mapping)
+                       or self._infer_host_path(remote_path, file_mapping, upload_only_host_paths=upload_only_host_paths))
+        if destination is None:
+            logger.debug("sync_back: skipping %s (no host mapping)", remote_path)
+            return None
+        if _is_pruned_skill_path(destination.skill_path):
+            logger.debug("sync_back: skipping %s (a skill tree the upload prunes)", remote_path)
+            return None
+        if self._is_upload_only_host_path(destination.host_path, upload_only_host_paths):
+            logger.debug("sync_back: skipping upload-only credential file %s", remote_path)
+            return None
+        if not self._stays_in_mapped_dir(destination.host_path, mapped_dirs):
+            logger.warning("sync_back: skipping %s (host path %s leaves its mapped directory)",
+                           remote_path, destination.host_path)
+            return None
+        if os.path.isdir(destination.host_path):
+            # copy2 would write a child named after the staged file inside it, a path never checked.
+            logger.warning("sync_back: skipping %s (host path %s is a directory)", remote_path, destination.host_path)
+            return None
+        return destination
 
     def _apply_staged_file(
         self, staged_file: str, remote_path: str, file_mapping: list[SyncEntry], upload_only_host_paths: set[str],
@@ -546,28 +640,11 @@ class FileSyncManager:
         if pushed_hash is not None and _sha256_file(staged_file) == pushed_hash:
             return 0  # unchanged from push
 
-        destination = (self._resolve_host_path(remote_path, file_mapping)
-                       or self._infer_host_path(remote_path, file_mapping, upload_only_host_paths=upload_only_host_paths))
+        destination = self._sync_back_destination(
+            remote_path, file_mapping, upload_only_host_paths, mapped_dirs)
         if destination is None:
-            logger.debug("sync_back: skipping %s (no host mapping)", remote_path)
             return 0
         host_path = destination.host_path
-
-        if _is_pruned_skill_path(destination.skill_path):
-            logger.debug("sync_back: skipping %s (a skill tree the upload prunes)", remote_path)
-            return 0
-
-        if self._is_upload_only_host_path(host_path, upload_only_host_paths):
-            logger.debug("sync_back: skipping upload-only credential file %s", remote_path)
-            return 0
-
-        if not self._stays_in_mapped_dir(host_path, mapped_dirs):
-            logger.warning("sync_back: skipping %s (host path %s leaves its mapped directory)", remote_path, host_path)
-            return 0
-        if os.path.isdir(host_path):
-            # copy2 would write a child named after the staged file inside it, a path never checked.
-            logger.warning("sync_back: skipping %s (host path %s is a directory)", remote_path, host_path)
-            return 0
 
         if pushed_hash is not None and os.path.exists(host_path) and _sha256_file(host_path) != pushed_hash:
             logger.warning(

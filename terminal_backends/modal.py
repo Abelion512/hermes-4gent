@@ -20,7 +20,8 @@ from hermes_constants import get_hermes_home, hermes_home_key
 from terminal_backends.environment import BaseEnvironment, _update_json_store
 from terminal_backends.environment_output import _ThreadedProcessHandle
 from terminal_backends.file_sync import (
-    FileSyncManager, iter_sync_files, quoted_mkdir_command, quoted_rm_command, unique_parent_dirs)
+    FileSyncManager, SyncBackLimitExceeded, iter_sync_files, quoted_mkdir_command, quoted_rm_command,
+    unique_parent_dirs)
 from terminal_backends.remote_common import bash_argv, ensure_lazy_dep
 from utils import read_json_or_empty
 
@@ -337,7 +338,8 @@ class ModalEnvironment(BaseEnvironment):
         self._sync_manager = FileSyncManager(
             get_files_fn=lambda: iter_sync_files("/root/.hermes"),
             upload_fn=self._modal_upload, delete_fn=self._modal_delete,
-            bulk_upload_fn=self._modal_bulk_upload, bulk_download_fn=self._modal_bulk_download)
+            bulk_upload_fn=self._modal_bulk_upload,
+            bulk_download_fn=self._modal_bulk_download, budget_download_fn=self._modal_bulk_download)
         self._sync_manager.sync(force=True)
         self.init_session()
 
@@ -375,11 +377,36 @@ class ModalEnvironment(BaseEnvironment):
         cmd = f"{quoted_mkdir_command(unique_parent_dirs(files))} && base64 -d | tar xzf - -C /"
         self._exec(cmd, stdin=payload, timeout=120, fail_label="bulk upload")
 
-    def _modal_bulk_download(self, dest: Path) -> None:
-        """Download remote .hermes/ as a tar archive (sandboxes run as root, so /root/.hermes)."""
-        # --exclude: live sockets cannot be archived ("socket ignored") and must not fail the download.
-        data = self._exec("tar cf - --exclude='*.sock' -C / root/.hermes", timeout=120, fail_label="bulk download", capture=True)
-        dest.write_bytes(data.encode() if isinstance(data, str) else data)
+    def _modal_bulk_download(self, dest: Path, max_bytes: int) -> None:
+        """Stream remote .hermes through Modal's public async iterator within a byte budget."""
+        async def _run():
+            # head bounds the remote stream too; pipefail retains tar's real failure status.
+            command = (f"set -o pipefail; tar cf - --exclude='*.sock' -C / root/.hermes | "
+                       f"head -c {max_bytes + 1}")
+            sandbox: Any = self._sandbox  # the file-sync hook is registered after sandbox creation
+            proc = await sandbox.exec.aio("bash", "-c", command)
+            received = 0
+            with dest.open("wb") as output:
+                try:
+                    async for chunk in proc.stdout:
+                        if isinstance(chunk, str):
+                            chunk = chunk.encode()
+                        received += len(chunk)
+                        if received > max_bytes:
+                            # Retain only prior, within-cap chunks; close before waiting below.
+                            break
+                        output.write(chunk)
+                finally:
+                    # modal==1.7.0 _StreamReader exposes cancellation through its public impl.
+                    await proc.stdout.aclose.aio()
+            exit_code = await proc.wait.aio()
+            if received > max_bytes:
+                raise SyncBackLimitExceeded(f"Modal bulk download exceeds the {max_bytes}-byte cap")
+            if exit_code != 0:
+                # Match _exec(capture=True, fail_label=...): captured transfers never add stderr.
+                raise RuntimeError(f"Modal bulk download failed (exit {exit_code})")
+        # Same worker deadline and timeout as the old _exec(..., timeout=120, capture=True) path.
+        return self._worker.run_coroutine(_run(), timeout=120)
 
     def _modal_delete(self, remote_paths: list[str]) -> None:
         self._exec(quoted_rm_command(remote_paths), timeout=15)

@@ -64,7 +64,12 @@ import {
 import { openProvisionalChat, useProvisionalChats } from './provisional-chats'
 import { openAgentBotChat } from './simplified-bot-chat-row'
 import { sessionOwnerKey, sessionRowKey, useAmbientOwnerConnectionId } from './simplified-session-identity'
-import { ambiguousSessionIds, onePinnedRowPerChat, searchHitsWithoutCopies, simplifiedPins } from './simplified-session-model'
+import {
+  ambiguousSessionIds,
+  onePinnedRowPerChat,
+  searchHitsWithoutCopies,
+  simplifiedPins
+} from './simplified-session-model'
 import { useIaSearchMetrics } from './use-ia-search-metrics'
 import { useSidebarTurnActivity } from './use-sidebar-turn-activity'
 import {

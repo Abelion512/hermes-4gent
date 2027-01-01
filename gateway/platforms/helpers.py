@@ -318,8 +318,8 @@ def sender_may_see_activity(adapter: Any, event: Any) -> bool:
     ``_handle_message`` authorizes, so on a platform where strangers can reach the bot — Signal
     linked as a secondary device on the owner's own number — ``sendTyping`` went to an unauthorized
     contact as the owner, and only then was the message dropped (#149024). Internal events are
-    admitted without an allowlist, and a missing runner or a raising verdict keeps the activity:
-    this probe must never be the reason a conversation loses its status bubble."""
+    admitted without an allowlist, and a missing runner keeps the activity because there is no
+    verdict to probe. A raising verdict withholds it: an error cannot prove this sender is allowed."""
     if not isinstance(event, MessageEvent) or getattr(event, "internal", False):
         return True
     runner = getattr(adapter, "gateway_runner", None)
@@ -342,8 +342,8 @@ def sender_may_see_activity(adapter: Any, event: Any) -> bool:
             # A /mute'd chat sees no typing or 👀 either: its message will be dropped too.
             verdict = bool(check(source)) and not (callable(muted) and muted(event) is True)
     except Exception:
-        logger.debug("Activity authorization probe failed; keeping typing/reactions", exc_info=True)
-        verdict = True
+        logger.debug("Activity authorization probe failed; withholding typing/reactions", exc_info=True)
+        verdict = False
     event._activity_authorized = verdict
     return verdict
 

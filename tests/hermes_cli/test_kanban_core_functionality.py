@@ -11,7 +11,9 @@ parity across every registered verb.
 from __future__ import annotations
 
 import os
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -53,6 +55,73 @@ def kanban_home(tmp_path, monkeypatch):
 # Idempotency key
 # ---------------------------------------------------------------------------
 
+
+def test_idempotency_key_returns_existing_task(kanban_home):
+    with kbc.connect() as conn:
+        first = kb.create_task(conn, title="first", idempotency_key="repeat")
+        second = kb.create_task(conn, title="second attempt", idempotency_key="repeat")
+
+        assert second == first
+        assert kb.get_task(conn, first).title == "first"
+        assert not conn.in_transaction
+        assert conn.execute(
+            "SELECT COUNT(*) FROM task_events WHERE task_id = ? AND kind = 'created'", (first,),
+        ).fetchone()[0] == 1
+
+
+def test_idempotency_key_ignored_for_archived(kanban_home):
+    with kbc.connect() as conn:
+        first = kb.create_task(conn, title="first", idempotency_key="repeat")
+        assert kb.archive_task(conn, first)
+        second = kb.create_task(conn, title="second", idempotency_key="repeat")
+
+        assert second != first
+        assert kb.get_task(conn, second).title == "second"
+
+
+def test_concurrent_idempotent_create_runs_inheritance_and_created_event_once(kanban_home, monkeypatch):
+    with kbc.connect() as conn:
+        creator = kb.create_task(conn, title="creator", session_id="origin-session")
+        kbn.add_notify_sub(conn, task_id=creator, platform="telegram", chat_id="chat-1")
+
+    rendezvous = threading.Barrier(2)
+    id_lock = threading.Lock()
+    task_ids = iter(("t_race_a", "t_race_b"))
+
+    def deterministic_id():
+        with id_lock:
+            task_id = next(task_ids)
+        # Both callers have finished create_task's unlocked idempotency read on
+        # the base, and both are about to contend for the real write lock.
+        rendezvous.wait(timeout=10)
+        return task_id
+
+    monkeypatch.setattr(kb, "_new_task_id", deterministic_id)
+
+    def create_child(_index):
+        with kbc.connect() as conn:
+            return kb.create_task(
+                conn,
+                title="child",
+                idempotency_key="concurrent-repeat",
+                creator_task_id=creator,
+            )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        returned = list(pool.map(create_child, range(2)))
+
+    assert len(set(returned)) == 1
+    with kbc.connect() as conn:
+        rows = conn.execute(
+            "SELECT id FROM tasks WHERE idempotency_key = 'concurrent-repeat'",
+        ).fetchall()
+        assert len(rows) == 1
+        task_id = rows[0]["id"]
+        assert kb.get_task(conn, task_id).session_id == "origin-session"
+        assert len(kbn.list_notify_subs(conn, task_id)) == 1
+        assert conn.execute(
+            "SELECT COUNT(*) FROM task_events WHERE task_id = ? AND kind = 'created'", (task_id,),
+        ).fetchone()[0] == 1
 
 
 # ---------------------------------------------------------------------------

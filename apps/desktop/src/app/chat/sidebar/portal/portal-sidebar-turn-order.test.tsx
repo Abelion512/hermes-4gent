@@ -265,14 +265,15 @@ it.each([false, true])('lists a new project chat first when the project hears of
   setPortalProjectSessionsLoaded(owner, project, older, ids, ids.length)
   const { titles } = mount()
 
-  act(() => {
-    patchPortalProjectSessionRow(owner, created)
-    $sessionStates.set({ new: { ...createClientSessionState('new'), busy } })
-  })
-  expect(titles()).toEqual(['new', ...ids])
-  act(() => $sessions.set([created, ...older]))
-  expect(titles()).toEqual(['new', ...ids])
-})
+    act(() => {
+      patchPortalProjectSessionRow(owner, created)
+      $sessionStates.set({ new: { ...createClientSessionState('new'), busy } })
+    })
+    expect(titles()).toEqual(['new', ...ids])
+    act(() => $sessions.set([created, ...older]))
+    expect(titles()).toEqual(['new', ...ids])
+  }
+)
 
 it('keeps a project question in place when a tool delta brings a paged chat into recents', async () => {
   const project = 'p_work'
@@ -525,11 +526,7 @@ it('keeps Pinned Updated order stable when a merged running row is cloned from H
 
   // A full refresh supplies `fourth` without `is_running` and a newer tool-write timestamp, so
   // `mergeSidebarCandidateRows` clones it to retain `is_running: true`.
-  act(() =>
-    $sessions.set(
-      $sessions.get().map(row => (row.id === 'fourth' ? { ...row, last_active: now + 5 } : row))
-    )
-  )
+  act(() => $sessions.set($sessions.get().map(row => (row.id === 'fourth' ? { ...row, last_active: now + 5 } : row))))
   expect(pinnedTitles()).toEqual(['second', 'fourth'])
 
   act(() => $sessionStates.set({ ...$sessionStates.get(), fourth: createClientSessionState('fourth') }))

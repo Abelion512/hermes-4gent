@@ -1115,7 +1115,7 @@ blocks'; an override under a media query (a width class, a coarse pointer) is no
 | `--portal-status-bar-height` | `1.25rem` | ″ |  |
 | `--portal-status-bar-gap` | `0.5625rem` | ″ |  |
 | `--portal-status-bar-floor` | `0.75rem` | ″ |  |
-| `--portal-status-bar-open-inset` | `2.5rem` | ″ |  |
+| `--portal-status-bar-open-inset` | `calc(var(--portal-status-bar-height) + var(--portal-status-bar-floor) + 0.5rem)` | ″ | The floor gap the frame leaves the open bar: the bar's own height plus the floor it stands on, so a page's last row is never under the chips. |
 | `--portal-status-bar-corner` | `0.4375rem` | ″ |  |
 | `--portal-status-bar-glyph` | `0.8125rem` | ″ |  |
 | `--portal-welcome-glyph` | `1rem` | ″ | The first-time splash's glyph (Onboarding 18695:17165): 16 on a place's row. |

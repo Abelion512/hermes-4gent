@@ -334,7 +334,7 @@ class TestConcurrency:
                 sync_back_transport_started.wait(timeout=1.0)
                 release_upload.set()
 
-        def bulk_download(destination):
+        def bulk_download(destination, max_bytes=None):
             if not release_upload.is_set():
                 overlap_detected.set()
             sync_back_transport_started.set()
@@ -396,7 +396,7 @@ class TestSyncBackSecurity:
             lambda container_base="/root/.hermes": [],
         )
 
-        def bulk_download(dest: Path) -> None:
+        def bulk_download(dest: Path, max_bytes: int | None = None) -> None:
             with tarfile.open(dest, "w") as tar:
                 for name, data in {
                     "root/.hermes/credentials/token.json": b"remote-token",

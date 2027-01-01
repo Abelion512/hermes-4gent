@@ -182,13 +182,31 @@ async def test_adapter_without_a_runner_keeps_typing():
 
 
 @pytest.mark.asyncio
-async def test_authorization_probe_error_keeps_typing():
-    """Fail open: a broken verdict must not be the reason a conversation loses its indicator."""
+async def test_authorization_probe_error_suppresses_typing():
+    """An unproved sender stays silent when the authorization verdict cannot be read."""
     adapter = _adapter(runner=_StubRunner(raises=OSError("config backend unavailable")))
 
     await _drive_turn(adapter, _event())
 
-    assert adapter._keep_typing.await_count == 1
+    assert adapter._keep_typing.await_count == 0
+
+
+@pytest.mark.asyncio
+async def test_probe_and_handler_errors_emit_no_preadmission_activity():
+    """The full turn path emits no typing, reaction, or generic failure notice without a verdict."""
+    adapter = _failing_adapter(_StubRunner(raises=OSError("authorization backend failed")))
+    adapter.on_processing_start = AsyncMock()
+    adapter.on_processing_complete = AsyncMock()
+    adapter.stop_typing = AsyncMock()
+
+    await _drive_turn(adapter, _event())
+
+    assert adapter._message_handler.await_count == 1
+    assert adapter._keep_typing.await_count == 0
+    assert adapter.on_processing_start.await_count == 0
+    assert adapter.on_processing_complete.await_count == 0
+    assert adapter.stop_typing.await_count == 0
+    assert adapter.sent == []
 
 
 class _ReactingAdapter(_StubAdapter):

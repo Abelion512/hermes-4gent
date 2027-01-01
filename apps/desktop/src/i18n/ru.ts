@@ -141,6 +141,15 @@ export const ruOverrides = {
     revealMissing: 'Этой папки нет на этом компьютере'
   },
   boot: ruBoot.boot,
+
+  backendDown: {
+    title: 'Hermes остановился',
+    body: 'Фоновый сервис Hermes перестал отвечать. Перезапустите его, чтобы продолжить работу; всё, что выполнялось, остановилось вместе с ним.',
+    autoFailed: 'Автоматический перезапуск не помог.',
+    restarting: 'Перезапуск Hermes…',
+    restart: 'Перезапустить Hermes',
+    dismiss: 'Не сейчас'
+  },
   notifications: {
     region: 'Уведомления',
     providerAuth: {
@@ -3860,6 +3869,11 @@ export const ruOverrides = {
       updateFailed: mode => `Режим подтверждения остаётся «${mode}»`
     },
     statusbar: {
+      systemVitals: {
+        ram: 'RAM',
+        temp: 'TEMP',
+        load: 'LOAD'
+      },
       unknown: 'неизвестно',
       restart: 'перезапуск',
       update: 'обновление',

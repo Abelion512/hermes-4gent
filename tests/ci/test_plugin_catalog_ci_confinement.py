@@ -29,7 +29,8 @@ REPO_URL = "https://fixture.invalid/repo"
 def _step(name_prefix: str) -> str:
     data = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     for job in data["jobs"].values():
-        for step in job["steps"]:
+        # The workflow's `changes` gate calls a reusable workflow and has no steps.
+        for step in job.get("steps") or []:
             if step.get("name", "").startswith(name_prefix):
                 # The workflow expands ${{ github.base_ref }} before bash sees it.
                 return step["run"].replace("${{ github.base_ref }}", "main")

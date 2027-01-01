@@ -16,10 +16,15 @@ on:
 
 permissions: {}
 
+# One run per pull request: a newer commit cancels the run the previous commit started.
+concurrency:
+  group: plugin-catalog-review-relay-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   relay:
     name: Relay to the trusted-tier gate
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
       - run: echo "relayed"

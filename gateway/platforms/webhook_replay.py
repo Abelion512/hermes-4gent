@@ -75,19 +75,28 @@ def _read(path: Path) -> dict[str, float]:
     return receipts
 
 
-def claim(home: Path, route: str, delivery_id: str, now: float, ttl: float) -> Receipt:
-    """Record a receipt for this route's delivery unless a fresh one already exists.
+def claim(home: Path, route: str, delivery_id: str, now: float, ttl: float, *,
+          aliases=()) -> Receipt:
+    """Record one delivery and its authenticated aliases unless any already has a fresh receipt.
+
+    Aliases are alternate replay identities for the SAME authenticated bytes (for example Standard's
+    signed message id and the digest a body-only scheme would give its exact signed string). The whole
+    set is checked and written under one lock and one atomic file replacement, so an overlapping
+    relabeled delivery cannot slip between two individual claims.
 
     Raises ``OSError`` (``LedgerUnavailable`` for an unreadable ledger) when the receipt cannot be
     read or persisted, so the caller refuses (retryable) rather than firing an effect a restart
     could repeat."""
     path = Path(home) / LEDGER_FILENAME
-    key = _key(route, delivery_id)
+    delivery_ids = tuple(dict.fromkeys((delivery_id, *aliases)))
     with _lock:
         receipts = {k: t for k, t in _read(path).items() if now - t < ttl}
-        if key in receipts:
-            return Receipt(fresh=False, at=receipts[key])
-        receipts[key] = now
+        for candidate in delivery_ids:
+            key = _key(route, candidate)
+            if key in receipts:
+                return Receipt(fresh=False, at=receipts[key])
+        for candidate in delivery_ids:
+            receipts[_key(route, candidate)] = now
         if len(receipts) > MAX_RECEIPTS:
             receipts = dict(sorted(receipts.items(), key=lambda kv: kv[1])[-MAX_RECEIPTS:])
         atomic_json_write(path, receipts, indent=None, mode=0o600)

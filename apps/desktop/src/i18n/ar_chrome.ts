@@ -547,6 +547,11 @@ export const arChrome = {
       updateFailed: mode => `يبقى وضع الموافقة على ${mode}`
     },
     statusbar: {
+      systemVitals: {
+        ram: 'RAM',
+        temp: 'TEMP',
+        load: 'LOAD'
+      },
       unknown: 'غير معروف',
       moreProjects: 'مشاريع أخرى',
       restart: 'إعادة تشغيل',

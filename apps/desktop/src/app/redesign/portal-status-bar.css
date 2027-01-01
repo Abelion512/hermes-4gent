@@ -78,9 +78,16 @@
   min-width: 0;
   height: 100%;
   align-items: center;
-  justify-content: flex-end;
+  /* The row starts at the bar's own start: a chip prepended to it is the first thing the bar
+     shows, and the overflow it causes is what the wheel and the drag reach. */
+  justify-content: flex-start;
   gap: var(--portal-status-bar-gap);
-  overflow-x: clip;
+  /* The bar turns as one row: the wheel, a pointer drag and a finger pan it, and no engine
+     draws a scrollbar over the artwork. */
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
 
 /* Every item sits in its own box on the bar (portal-status-bar.tsx): the box is what a drag moves
@@ -94,6 +101,15 @@
   touch-action: none;
 }
 
+/* On touch the strip pans instead: a finger dragging the bar sideways scrolls it, with the browser's
+   own momentum (the overflow above). A mouse or a pen keeps the chip drag — dnd-kit's reorder. */
+@media (hover: none), (pointer: coarse) {
+  :root[data-shell='portal'] [data-slot='portal-status-bar-chip'] {
+    touch-action: pan-x;
+  }
+}
+
+/* Inset: the strip is a scroll container and clips on x, so an outset ring would lose its sides. */
 /* A render contribution that draws nothing this time (the kanban count with no running or ready
    task) still gets its box. The box gives the row's gap back, so the gap does not show twice, and is
    no keyboard stop. Not `display: none`: a move measures every box, and one measured at 0,0 throws
@@ -145,10 +161,11 @@
   color: var(--portal-status-attention);
 }
 
-/* The workspace is the one chip that gives way when the window is narrow, wherever it was moved. */
+/* The workspace chip keeps its width like every other chip: the strip scrolls to it now, so nothing
+   has to give way — a chip squeezed to nothing is a chip you cannot scroll to. */
 :root[data-shell='portal'] [data-slot='portal-status-bar-chip'][data-status-item='workspace-cwd'],
 :root[data-shell='portal'] [data-slot='portal-status-bar-chip'][data-status-item='workspace-cwd'] > * {
-  flex: 0 1 auto;
+  flex: none;
   min-width: 0;
 }
 
@@ -226,3 +243,17 @@
   background: var(--portal-raw-ink-4);
   color: var(--ui-text-primary);
 }
+
+:root[data-shell='portal'] [data-slot='portal-status-bar-items']::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* 12px, read from the token so the design-token guard stays clean. */
+:root[data-shell=portal] [data-slot=portal-status-bar] { font-size: var(--portal-type-meta-size); }
+
+/* Overflow scrolls sideways instead of clipping, no visible scrollbar. */
+:root[data-shell="portal"] [data-slot="portal-status-bar"] { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; -ms-overflow-style: none; overscroll-behavior-x: contain; }
+:root[data-shell="portal"] [data-slot="portal-status-bar"]::-webkit-scrollbar { display: none; }
+:root[data-shell="portal"] [data-slot="portal-status-bar"] > * { flex: 0 0 auto; }

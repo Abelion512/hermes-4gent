@@ -438,6 +438,11 @@ export const zhHantChrome = {
       updateFailed: mode => `核准模式仍為${mode}`
     },
     statusbar: {
+      systemVitals: {
+        ram: 'RAM',
+        temp: 'TEMP',
+        load: 'LOAD'
+      },
       unknown: '未知',
       moreProjects: '更多專案',
       restart: '重新啟動',

@@ -39,6 +39,7 @@ minimumReleaseAgeExclude:
   - pele@1.13.0  # the desktop diagram swap was parity-checked on it (math labels need 1.8.0+)
   - cross-spawn@7.1.2  # GHSA-ghv9-86vm-4v8m (critical) + GHSA-m6qr-m48x-3xhh fixed in 7.1.0, GHSA-w3gc-668g-rf8f in 7.1.1; 7.1.2 fixes 7.1.0's Windows batch-file regression
   - tar@7.5.24  # GHSA-ph3c-p786-j4rp (high, non-finite PAX size); the other tar advisories need 8.x
+  - ws@8.23.4  # GHSA-8862-65x6-997w + GHSA-25qv-j4h4-x525 (DoS, fixed in 8.23.4) on top of GHSA-rx28-c24h-x234 + GHSA-w7p6-25gg-jppr (fixed in 8.23.2): no older release carries the 8.23.4 fixes
   - '@nous-research/ui@0.19.2'  # 0.19.1 without the licensed font files (Collapse, Rules, Mondwest, Neuebit); same code
 
 overrides:

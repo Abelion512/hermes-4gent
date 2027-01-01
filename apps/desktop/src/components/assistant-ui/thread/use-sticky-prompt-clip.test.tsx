@@ -20,7 +20,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('clips only visible covered siblings, follows resize, and releases styles and observers on hide', () => {
+it('clips the visible covered siblings, follows resize, and releases styles and observers on hide', () => {
   const viewport = window.document.createElement('div')
   const content = window.document.createElement('div')
   viewport.append(content)
@@ -153,6 +153,96 @@ it('clips only visible covered siblings, follows resize, and releases styles and
   rerender({ ...options, paneVisible: false })
   expect(visible.reply.style.getPropertyValue('--sticky-prompt-clip')).toBe('')
   expect(disconnect).toHaveBeenCalledTimes(2)
+})
+
+it('clips the prompt\'s own turn even when the intersection set never named it', () => {
+  const viewport = window.document.createElement('div')
+  const content = window.document.createElement('div')
+  viewport.append(content)
+  vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(rect(0, 500))
+
+  // One turn whose prompt is pinned over its own reply, with a card at the top of that reply —
+  // the shape a transparent prompt shows through when the clip goes missing.
+  const group = window.document.createElement('div')
+  group.dataset.slot = 'aui_message-group'
+  const prompt = window.document.createElement('div')
+  prompt.dataset.slot = 'aui_user-message-root'
+  prompt.style.top = '5px'
+  const reply = window.document.createElement('div')
+  reply.dataset.slot = 'aui_assistant-message-root'
+  const card = window.document.createElement('div')
+  reply.append(card)
+  group.append(prompt, reply)
+  content.append(group)
+
+  vi.spyOn(group, 'getBoundingClientRect').mockReturnValue(rect(0, 900))
+  const promptRect = vi.spyOn(prompt, 'getBoundingClientRect').mockReturnValue(rect(5, 60))
+  vi.spyOn(reply, 'getBoundingClientRect').mockReturnValue(rect(-10, 900))
+
+  let resize: ResizeObserverCallback
+  let frame: FrameRequestCallback | undefined
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+      constructor(_callback: IntersectionObserverCallback) {}
+    }
+  )
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        resize = callback
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  )
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    frame = callback
+
+    return 1
+  })
+  vi.stubGlobal('cancelAnimationFrame', () => {
+    frame = undefined
+  })
+
+  const flush = () =>
+    act(() => {
+      const run = frame
+      frame = undefined
+      run?.(0)
+    })
+
+  renderHook(() =>
+    useStickyPromptClip({
+      contentRef: { current: content },
+      paneVisible: true,
+      rows: 'initial',
+      scrollRef: { current: viewport }
+    })
+  )
+
+  // NO intersection entry is ever delivered for this group: the set stays empty, exactly as it
+  // does when an entry arrives late or never. The prompt is still stuck over its own reply, so
+  // the clip has to be written anyway — otherwise writeClipPlan removes every clip and the card
+  // below shows through the transparent bubble.
+  act(() => resize([], {} as ResizeObserver))
+  flush()
+  expect(promptRect).toHaveBeenCalled()
+  expect(reply.style.getPropertyValue('--sticky-prompt-clip')).toBe('75')
+  expect(reply.hasAttribute('data-sticky-prompt-clip')).toBe(true)
+  expect(prompt.hasAttribute('data-sticky-prompt-clip')).toBe(false)
+  expect(reply.contains(card)).toBe(true)
+
+  // The prompt scrolls away: the clip is released again, with the set still empty.
+  promptRect.mockReturnValue(rect(400, 60))
+  void act(() => viewport.dispatchEvent(new Event('scroll')))
+  flush()
+  expect(reply.hasAttribute('data-sticky-prompt-clip')).toBe(false)
 })
 
 it('publishes the edge of a prompt at rest, and withdraws it while the prompt is pushed out', () => {

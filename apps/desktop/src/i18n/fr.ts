@@ -449,6 +449,15 @@ export const frOverrides = {
       "Ce chemin n'est pas sur cet ordinateur : il se trouve sur la machine du backend. Utilisez « Afficher dans l'arborescence »."
   },
   boot: frBoot.boot,
+
+  backendDown: {
+    title: 'Hermes s’est arrêté',
+    body: 'Le service en arrière-plan d’Hermes ne répond plus. Redémarrez-le pour continuer ; tout ce qui tournait s’est arrêté avec lui.',
+    autoFailed: 'Le redémarrage automatique ne l’a pas rétabli.',
+    restarting: 'Redémarrage d’Hermes…',
+    restart: 'Redémarrer Hermes',
+    dismiss: 'Pas maintenant'
+  },
   notifications: {
     region: 'Notifications',
     providerAuth: {
@@ -5184,6 +5193,11 @@ export const frOverrides = {
       updateFailed: mode => `Le mode d'approbation reste ${mode}`
     },
     statusbar: {
+      systemVitals: {
+        ram: 'RAM',
+        temp: 'TEMP',
+        load: 'LOAD'
+      },
       unknown: 'inconnu',
       restart: 'redémarrage',
       update: 'mise à jour',

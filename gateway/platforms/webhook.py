@@ -124,6 +124,45 @@ def _delivery_id(family: Optional[str], headers, body: bytes) -> str:
     return rule(headers, body) if rule else _header_delivery_id(headers)
 
 
+def _standard_signed_content(headers, body: bytes) -> bytes:
+    msg_id = headers.get("svix-id") or headers.get("webhook-id")
+    timestamp = headers.get("svix-timestamp") or headers.get("webhook-timestamp")
+    return msg_id.encode() + b"." + timestamp.encode() + b"." + body
+
+
+def _standard_message_ids_in_body(body: bytes) -> tuple[str, ...]:
+    """Every ``id.timestamp.`` prefix a Linear body could have inherited from Standard/Svix.
+
+    A message id may itself contain dots, so each split whose timestamp is an integer is a lookup
+    candidate. These are only aliases: the normal body digest remains the Linear primary identity.
+    """
+    candidates = []
+    dot = body.find(b".")
+    while dot > 0:
+        next_dot = body.find(b".", dot + 1)
+        if next_dot < 0:
+            break
+        try:
+            int(body[dot + 1:next_dot])
+            msg_id = body[:dot].decode()
+        except (ValueError, UnicodeDecodeError):
+            pass
+        else:
+            if msg_id:
+                candidates.append(msg_id)
+        dot = next_dot
+    return tuple(dict.fromkeys(candidates))
+
+
+def _cross_family_aliases(family: Optional[str], headers, body: bytes) -> tuple[str, ...]:
+    """Authenticated aliases by which another signature family may have received these exact bytes."""
+    if family == "standard":
+        return (_signed_content_id(_standard_signed_content(headers, body)),)
+    if family == "linear":
+        return _standard_message_ids_in_body(body)
+    return ()
+
+
 # Families whose identity in this build is a ``sha256:`` digest, never the raw header an earlier build
 # keyed them by: the ones a pre-upgrade lookup serves. Standard Webhooks / Svix kept their signed message
 # id as the key; only a row an overriding id header keyed differs, and it is not looked up.
@@ -289,6 +328,7 @@ class WebhookAdapter(BasePlatformAdapter):
         # Idempotency is scoped to the authenticated route and routed profile: provider delivery
         # IDs are not globally unique across unrelated webhook endpoints.
         self._seen_deliveries: dict[_WebhookDeliveryIdentity, float] = {}
+        self._delivery_aliases: dict[_WebhookDeliveryIdentity, tuple[str, ...]] = {}
         self._idempotency_ttl: int = 3600  # 1 hour
         self._seen_deliveries_next_prune_at: float = 0.0
         self._replay_claim_lock = asyncio.Lock()  # serializes non-durable claims: memory follows disk
@@ -444,6 +484,7 @@ class WebhookAdapter(BasePlatformAdapter):
         cutoff = now - self._idempotency_ttl
         for k in [k for k, t in self._seen_deliveries.items() if t < cutoff]:
             self._seen_deliveries.pop(k, None)
+            self._delivery_aliases.pop(k, None)
         self._seen_deliveries_next_prune_at = now + min(60.0, max(1.0, self._idempotency_ttl / 10))
 
     def _record_rate_limit_hit(self, route_name: str, now: float) -> bool:
@@ -470,27 +511,35 @@ class WebhookAdapter(BasePlatformAdapter):
         if len(self._seen_deliveries) > max(self._rate_limit * 2, 128):
             self._prune_seen_deliveries(now)
 
-    async def _claim_non_durable_delivery(self, identity: _WebhookDeliveryIdentity, home, now: float
-                                          ) -> Optional[_WebResponse]:
+    async def _claim_non_durable_delivery(self, identity: _WebhookDeliveryIdentity, home, now: float,
+                                          aliases=()) -> Optional[_WebResponse]:
         """None when this delivery may act; else the duplicate (or retryable storage-failure) reply.
 
-        The in-memory id is recorded only after the receipt is on disk, under one claim lock: an
+        The in-memory ids are recorded only after their receipts are on disk, under one claim lock: an
         overlapping retry waits for the first claim instead of reading a half-made one, so it is
-        never answered ``duplicate`` for a delivery whose receipt then failed (and that never ran)."""
+        never answered ``duplicate`` for a delivery whose receipt then failed (and that never ran).
+        Signed-content aliases are claimed in the same ledger transaction as the primary id."""
         assert web is not None  # aiohttp is required for the adapter to serve requests at all
         duplicate = web.json_response({"status": "duplicate", "delivery_id": identity.delivery_id}, status=200)
+        aliases = tuple(aliases)
+        delivery_ids = tuple(dict.fromkeys((identity.delivery_id, *aliases)))
+        identities = tuple(_WebhookDeliveryIdentity.from_parts(identity.profile, identity.route, delivery_id)
+                           for delivery_id in delivery_ids)
         async with self._replay_claim_lock:
-            if self._delivery_seen(identity, now):
+            if any(self._delivery_seen(candidate, now) for candidate in identities):
                 logger.info("[webhook] Skipping duplicate delivery %s on route %s", identity.delivery_id,
                             identity.route)
                 return duplicate
             try:
-                receipt = await asyncio.to_thread(webhook_replay.claim, home, identity.route, identity.delivery_id,
-                                                  now, self._idempotency_ttl)
+                receipt = await asyncio.to_thread(
+                    webhook_replay.claim, home, identity.route, identity.delivery_id,
+                    now, self._idempotency_ttl, **({"aliases": aliases} if aliases else {}))
             except OSError:
                 logger.exception("[webhook] Could not persist the replay receipt for route %s", identity.route)
                 return _json_error("Replay receipt unavailable; retry this delivery", 503)
-            self._remember_delivery(identity, receipt.at, now)
+            for candidate in identities:
+                self._remember_delivery(candidate, receipt.at, now)
+            self._delivery_aliases[identity] = tuple(aliases)
         if not receipt.fresh:
             logger.info("[webhook] Skipping delivery %s on route %s: receipt from before a restart",
                         identity.delivery_id, identity.route)
@@ -503,11 +552,16 @@ class WebhookAdapter(BasePlatformAdapter):
         with self._profile_scope(profile):
             home = get_hermes_home()
         async with self._replay_claim_lock:
+            expanded = []
+            for released in delivery_ids:
+                identity = _WebhookDeliveryIdentity.from_parts(profile, route_name, released)
+                expanded.append((released, *self._delivery_aliases.pop(identity, ())))
+            expanded_ids = tuple(dict.fromkeys(delivery_id for group in expanded for delivery_id in group))
             try:
-                await asyncio.to_thread(webhook_replay.release, home, route_name, tuple(delivery_ids))
+                await asyncio.to_thread(webhook_replay.release, home, route_name, expanded_ids)
             except OSError:
                 logger.exception("[webhook] Could not release replay receipts on route %s", route_name)
-            for released in delivery_ids:
+            for released in expanded_ids:
                 self._seen_deliveries.pop(_WebhookDeliveryIdentity.from_parts(profile, route_name, released), None)
 
     async def get_chat_info(self, chat_id: str) -> dict[str, Any]:
@@ -838,6 +892,10 @@ class WebhookAdapter(BasePlatformAdapter):
         mcp_delivery_id = mcp_event_delivery_id(route_config, payload)  # ty: ignore[invalid-argument-type]
         # An MCP event's own id was its key on earlier builds too: no pre-upgrade lookup for it.
         pre_upgrade_id = None if mcp_delivery_id else _pre_upgrade_delivery_id(family, headers)
+        delivery_aliases = () if mcp_delivery_id else _cross_family_aliases(family, headers, raw_body)
+        agency_delivery_id = None
+        if not mcp_delivery_id and family in {"standard", "linear"}:
+            agency_delivery_id = delivery_aliases[0] if family == "standard" else delivery_id
         delivery_id = mcp_delivery_id or delivery_id
         event_type = (headers.get("X-GitHub-Event", "") or headers.get("X-GitLab-Event", "")
                       or payload.get("event_type", "") or payload.get("type", "") or "unknown")
@@ -885,7 +943,9 @@ class WebhookAdapter(BasePlatformAdapter):
         # cannot re-arm it) is their replay defence.
         non_durable = bool(deliver_only or route_config.get("cron_job")
                            or isinstance(coalesce, dict))
-        if non_durable and (refused := await self._claim_non_durable_delivery(delivery_identity, receipt_home, now)):
+        if non_durable and (refused := await self._claim_non_durable_delivery(
+                delivery_identity, receipt_home, now,
+                aliases=delivery_aliases if family == "standard" else ())):
             return refused
         if route_config is not None and route_config.get("cron_job"):
             if isinstance(route_config.get("batch"), dict):
@@ -901,20 +961,23 @@ class WebhookAdapter(BasePlatformAdapter):
             return web.json_response({"status": "coalesced", "route": route_name, "event": event_type,
                                       "delivery_id": delivery_id}, status=202)
         resp = await self._dispatch_agent_run(request, route_config, route_name, profile, payload, prompt, event_type,
-                                              delivery_id, now, pre_upgrade_id=pre_upgrade_id)
+                                              delivery_id, now, pre_upgrade_id=pre_upgrade_id,
+                                              delivery_aliases=delivery_aliases, agency_delivery_id=agency_delivery_id)
         if non_durable and resp.status == 503:
             await self._release_deliveries(profile, route_name, (delivery_id,))
         return resp
 
     async def _dispatch_agent_run(self, request, route_config: dict, route_name: str, profile, payload: Any, prompt: str,
                             event_type: str, delivery_id: str, now: float,
-                            pre_upgrade_id: Optional[str] = None) -> web.Response:  # ty: ignore[missing-union-attribute]
+                            pre_upgrade_id: Optional[str] = None, delivery_aliases=(),
+                            agency_delivery_id: Optional[str] = None) -> web.Response:  # ty: ignore[missing-union-attribute]
         """Acknowledge only after the authority commits the immutable delivery."""
         logger.info("[webhook] %s event=%s route=%s prompt_len=%d delivery=%s", request.method, event_type, route_name,
                     len(prompt), delivery_id)
         outcome = await self._admit_agent_run(payload, prompt, delivery_id, now, route_config=route_config,
                                               route_name=route_name, profile=profile, event_type=event_type,
-                                              pre_upgrade_id=pre_upgrade_id)
+                                              pre_upgrade_id=pre_upgrade_id, delivery_aliases=delivery_aliases,
+                                              agency_delivery_id=agency_delivery_id)
         if outcome is None:
             return _json_error("Admission unavailable; retry this delivery", 503)
         if outcome == "duplicate":
@@ -956,10 +1019,13 @@ class WebhookAdapter(BasePlatformAdapter):
 
     async def _admit_agent_run(self, payload: Any, prompt: str, delivery_id: str, now: float, *, route_config: dict,
                                route_name: str, profile, event_type: str,
-                               pre_upgrade_id: Optional[str] = None) -> Optional[str]:
+                               pre_upgrade_id: Optional[str] = None, delivery_aliases=(),
+                               agency_delivery_id: Optional[str] = None) -> Optional[str]:
         """Record delivery info and admit the run through the durable producer (shared by the immediate
         and coalesced paths). ``"accepted"`` / ``"duplicate"``, or None when admission failed.
-        *pre_upgrade_id* (``_pre_upgrade_delivery_id``) finds a receipt an earlier build committed."""
+        *pre_upgrade_id* (``_pre_upgrade_delivery_id``) finds a receipt an earlier build committed.
+        *delivery_aliases* are signed-content identities another family may have committed;
+        *agency_delivery_id* is the canonical replay lock shared by those families."""
         # (profile, route, delivery_id) in the session key → concurrent webhooks get independent runs.
         identity = _WebhookDeliveryIdentity.from_parts(profile, route_name, delivery_id)
         session_chat_id = identity.session_chat_id
@@ -981,7 +1047,16 @@ class WebhookAdapter(BasePlatformAdapter):
         event.set_webhook_delivery_platforms(route_config.get("deliver", "log"))
         if pre_upgrade_id:
             event._webhook_pre_upgrade_key = (
-                _WebhookDeliveryIdentity.from_parts(profile, route_name, pre_upgrade_id).session_chat_id, pre_upgrade_id)
+                _WebhookDeliveryIdentity.from_parts(profile, route_name, pre_upgrade_id).session_chat_id,
+                pre_upgrade_id)
+        if delivery_aliases:
+            # Legacy and signed keys deliberately have different field types and conflict rules.
+            event._webhook_alias_keys = tuple(dict.fromkeys((
+                _WebhookDeliveryIdentity.from_parts(profile, route_name, alias).session_chat_id,
+                alias, "signed_content") for alias in delivery_aliases))
+        if agency_delivery_id:
+            canonical = _WebhookDeliveryIdentity.from_parts(profile, route_name, agency_delivery_id)
+            event._webhook_replay_lock = (canonical.session_chat_id, agency_delivery_id)
         from gateway.platforms.webhook_ingress import admit_producer
         try:
             receipt = await admit_producer(self, event)

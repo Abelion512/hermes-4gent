@@ -448,6 +448,15 @@ export const deOverrides = {
       'Dieser Pfad befindet sich nicht auf diesem Computer, sondern auf dem Backend-Rechner. Verwenden Sie „Im Dateibaum anzeigen“.'
   },
   boot: deBoot.boot,
+
+  backendDown: {
+    title: 'Hermes wurde beendet',
+    body: 'Der Hintergrunddienst von Hermes antwortet nicht mehr. Starte ihn neu, um weiterzuarbeiten; alles, was lief, wurde mit ihm beendet.',
+    autoFailed: 'Der automatische Neustart hat ihn nicht zurückgebracht.',
+    restarting: 'Hermes wird neu gestartet…',
+    restart: 'Hermes neu starten',
+    dismiss: 'Jetzt nicht'
+  },
   notifications: {
     region: 'Benachrichtigungen',
     providerAuth: {
@@ -5176,6 +5185,11 @@ export const deOverrides = {
       updateFailed: mode => `Der Genehmigungsmodus bleibt ${mode}`
     },
     statusbar: {
+      systemVitals: {
+        ram: 'RAM',
+        temp: 'TEMP',
+        load: 'LOAD'
+      },
       unknown: 'unbekannt',
       restart: 'Neustart',
       update: 'Update',

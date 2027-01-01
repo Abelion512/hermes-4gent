@@ -414,8 +414,10 @@ export function GroupClarifyCard({ entry, members }: GroupClarifyCardProps) {
   const { t } = useI18n()
 
   const approvalLabels: Record<string, string> = {
-    once: b.canonical.allowOnce, deny: b.canonical.deny,
-    session: t.assistant.approval.allowSession, always: t.assistant.approval.alwaysAllow
+    once: b.canonical.allowOnce,
+    deny: b.canonical.deny,
+    session: t.assistant.approval.allowSession,
+    always: t.assistant.approval.alwaysAllow
   }
 
   const { group } = entry

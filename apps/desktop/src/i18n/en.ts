@@ -406,6 +406,15 @@ export const en: Translations = {
 
   boot: enBoot.boot,
 
+  backendDown: {
+    title: 'Hermes stopped',
+    body: "Hermes' background service stopped answering. Restart it to keep working; anything that was running stopped with it.",
+    autoFailed: 'Automatic restart did not bring it back.',
+    restarting: 'Restarting Hermes\u2026',
+    restart: 'Restart Hermes',
+    dismiss: 'Not now'
+  },
+
   notifications: {
     region: 'Notifications',
     providerAuth: {
@@ -3959,6 +3968,7 @@ export const en: Translations = {
     stopAnnouncement: 'Stopped',
     hermesListening: agent => `${agent} is listening…`,
     hermesTalking: agent => `${agent} is talking…`,
+    hermesMuted: agent => `${agent} is muted`,
     announceListening: agent => `${agent} is listening`,
     announceTalking: agent => `${agent} is talking`,
     micMuted: 'Your microphone is muted',
@@ -4650,6 +4660,11 @@ export const en: Translations = {
       updateFailed: mode => `Approval mode remains ${mode}`
     },
     statusbar: {
+      systemVitals: {
+        ram: 'RAM',
+        temp: 'TEMP',
+        load: 'LOAD'
+      },
       unknown: 'unknown',
       restart: 'restart',
       update: 'update',
