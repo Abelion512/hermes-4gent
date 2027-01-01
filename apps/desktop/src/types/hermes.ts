@@ -1788,6 +1788,7 @@ export interface BackendUpdateCheckResponse {
   channel_selectable?: boolean
   update_command: string | null
   message: string | null
+  repository?: string | null
   commits?: BackendUpdateCommit[]
 }
 
