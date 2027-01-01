@@ -29,16 +29,30 @@ does not read code. Line counts are not impact.
 
 ## Step 3: the rules
 
-- Title in human language, at most 8 words, naming the consequence. Never a file or function name.
-- One drawn scene, not a box holding text.
+- Title in a bold serif, one fixed type size for all posters, sentence case, at most two lines and 8 words, naming the consequence in human language. Never a file or function name.
+- One drawn scene carrying exactly one visual metaphor per poster, not a box holding text.
 - Before and after must differ in one glance: same crop, same position, same framing, exactly one
   thing different between the panels.
-- One palette: paper-toned background, ink text, one accent colour.
+- Use one fixed palette: paper background `#f2ece1`, ink text and linework `#2b2b28`, and exactly one terracotta accent `#b4593a`.
 - 1024x1024.
 - The text must be readable. The title is the only text unless a label carries the change.
 - Two-panel posters carry the words `BEFORE` and `NOW` under the panels, one under each half.
 - No wordmark, no repository name in the picture.
 
+## Reference output
+
+Use the approved poster at [`reference.png`](reference.png) as the visual target. It must match one-to-one even if a different agent or model renders it. If a renderer cannot meet any measurement below, do not render; report the limit instead.
+
+![Approved reference poster](reference.png)
+
+Measurements are from `reference.png`. Coordinates are zero-based from the top-left; box widths and heights use half-open bounds. Ink bounds use pixels whose RGB channels are all below 95.
+
+- Finished canvas: 1024 x 1102 px. The existing 1024 x 1024 rule is the base art before the existing 78 px label band.
+- Title: bold serif, one fixed size for every poster, 98 px cap height (capital `T` bounds x=52..137, y=63..160). Sentence case, at most two lines. Visible baseline rows: y=161 and y=294. Overall title ink bounds x=52..981, giving 52 px left and 42 px right margins; line 1 bounds x=52..976, y=58..184; line 2 bounds x=55..981, y=185..322.
+- Visible panel bounds: left x=25, y=364, w=471, h=623; right x=529, y=364, w=469, h=623. Keep the existing identical-crop rule for the before/after content.
+- Center divider: 2 px dark core at x=511..512, y=364..986.
+- `BEFORE` and `NOW` label baselines: y=1074; centers x=256 and x=768.
+- The exact `reference.png` source is exempt from the 512,000-byte limit for generated evidence posters in `docs/pr-evidence`. Keep the source uncompressed and unresized so its measurements remain exact.
 ## Labels under the panels
 
 Every two-panel poster carries `BEFORE` and `NOW`, one under each half, in the bottom margin. Never
