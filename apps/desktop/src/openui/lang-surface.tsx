@@ -16,6 +16,7 @@
  * the library rejects both name what failed, keep the program's own words under
  * the notice, and offer one retry that really tries again.
  */
+import './lang-theme-card-set.css'
 import './lang-theme-scope.css'
 
 import { createElement, type ReactNode, useEffect, useRef, useState } from 'react'

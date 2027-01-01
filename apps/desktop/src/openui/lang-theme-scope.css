@@ -41,69 +41,6 @@
   );
   --_openui-intelligent-card-border: transparent;
 }
-
-/*
- * The Card is the one library element painted from a class of its own.
- *
- * The two variables above are declared by the library's theme layer on the same
- * wrapper we target, and its stylesheet loads after ours, so an equal-specificity
- * declaration loses and the card keeps the package's canvas fill and 8% hairline.
- * The reference app draws a 4% ink fill with a transparent border, so one rule is
- * aimed at the card's class, plus the two that place the grid's card and its image
- * marker — and at nothing else: `tokens.canvas` and `tokens.border` stay untouched
- * for every other component. openui-card-scope.test.ts holds this to exactly those
- * three selectors, so a fourth rule aimed at the card has to be added there too.
- */
-[class*='openui-intelligent-theme'] .openui-intelligent-card {
-  background: light-dark(
-    color-mix(in srgb, oklch(0.097 0 0) 4%, transparent),
-    color-mix(in srgb, oklch(0.985 0 0) 6%, transparent)
-  );
-  border-color: transparent;
-}
-
-/*
- * Card sets: one row, equal cards, equal image space.
- *
- * The library lays a set out with an inline `grid-template-columns` aimed at
- * three columns; inside the transcript column that resolves to two, so a
- * three-item set leaves an empty slot in its first row. A set of exactly three
- * is pinned to three equal columns; every other count keeps the library's rule.
- */
-[class*='openui-intelligent-theme'] .openui-intelligent-grid:has(> :nth-child(3):last-child) {
-  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
-}
-
-/* Every card in a row is as tall as the tallest one. */
-[class*='openui-intelligent-theme'] .openui-intelligent-grid > .openui-intelligent-card {
-  height: 100%;
-}
-
-/*
- * A set where only some cards carry a photo: the photo box is reserved in the
- * cards that have none, so the row keeps one rhythm and no card grows taller
- * than its neighbours. Text-only sets are left alone.
- */
-[class*='openui-intelligent-theme']
-  .openui-intelligent-grid:has(.iui-image)
-  > .openui-intelligent-card:not(:has(.iui-image))::before {
-  content: '';
-  display: block;
-  width: 100%;
-  aspect-ratio: 3 / 2;
-  border-radius: 12px;
-  background: color-mix(in srgb, currentColor 6%, transparent);
-}
-/*
- * A phone gets one full-width column. Three cards in a 360px column squeeze
- * every line down to a word or two, so the set is unreadable; the three-column
- * pin above is for a viewport that can hold three cards side by side.
- */
-@media (max-width: 640px) {
-  [class*='openui-intelligent-theme'] .openui-intelligent-grid:has(> :nth-child(3):last-child) {
-    grid-template-columns: minmax(0, 1fr) !important;
-  }
-}
 /*
  * The visual transcript lays itself out at its content's width, which on a
  * phone is wider than the column it sits in, so an answer's text runs off the
@@ -156,8 +93,8 @@
   display: none;
 }
 
-/* The card's own fill belongs to #56 (`lang-theme-scope.css` there); this PR draws the
-   row's rails and does not touch the card surface. */
+/* The card's own fill and the card-set rules belong to #56 (`lang-theme-card-set.css`);
+   this file draws the row's rails and does not touch the card surface. */
 
 /*
  * A phone keeps one column per card set.

@@ -165,7 +165,7 @@ A `CommandDef` in `hermes_cli/commands.py` (`COMMAND_REGISTRY`) so the command a
 | Directive claims and precedence | `openui/openui-native.tsx`, `app/contrib/controller.tsx` |
 | Library registration | `openui/lang-library.tsx`, `openui/intelligent-ui-gallery-programs.ts` |
 | Program reading | `openui/lang-program.ts`, `openui/lang-escapes.ts` |
-| Drawing a program | `openui/lang-surface.tsx`, `openui/lang-theme.ts`, `openui/lang-theme-scope.css` |
+| Drawing a program | `openui/lang-surface.tsx`, `openui/lang-theme.ts`, `openui/lang-theme-scope.css`, `openui/lang-theme-card-set.css` |
 | Map | `openui/intelligent-ui-map.tsx`, `openui/intelligent-ui-map-helpers.ts`, `openui/intelligent-ui-map.css` |
 | Package surface | `openui/intelligent-ui-surface.tsx`, `openui/intelligent-ui-extensions.tsx` |
 | `::ui` card program | `openui/openui-chat.ts`, `openui/openui-chat-surface.tsx` |
