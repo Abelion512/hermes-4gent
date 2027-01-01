@@ -102,12 +102,41 @@ async def test_voice_turn_is_admitted_and_scoped_to_its_own_turn(tmp_path, monke
     assert 'surface_v1' not in rows['typed'].payload and 'bad' not in rows
     assert seen == [('spoken', True, ''), ('typed', False, '')]
 
+@pytest.mark.asyncio
+async def test_a_mobile_connection_stamps_its_own_label_and_the_turn_gets_the_markdown_note(tmp_path, monkeypatch):
+    """The note rides the label the connection announced, not a hand-built committed row: a mobile
+    connection's submit is stamped by the owner and reaches the model with the Markdown-only note,
+    which is the path that would silently stop working if the connection stopped sending it."""
+    from gateway.session_controls import AuthorityConnection
+    from gateway.session_surface import MOBILE_REPLY_NOTE, surface_turn_note
+
+    seen = []
+    async def answer(event):
+        seen.append((event.text, surface_turn_note(SimpleNamespace(valid_tool_names=set()))))
+        return 'ok'
+    authority = await _authority(tmp_path, monkeypatch, answer)
+    label = {'name': 'hermes-mobile', 'version': '1.1.2', 'kind': 'mobile'}
+    connection = AuthorityConnection(authority, SimpleNamespace(client_identity=label), {'user_id': 'owner'})
+    try:
+        await connection.dispatch({'id': 1, 'method': 'session.resume', 'params': {'session_id': 's'}})
+        reply = await connection.dispatch({'id': 2, 'method': 'prompt.submit', 'params': {
+            'session_id': 's', 'submission_id': 'phone', 'text': 'kopi di Braga?'}})
+        assert reply['result']['status'] == 'queued', reply
+        await authority.sessions['s'].task
+    finally:
+        await connection.close()
+
+    rows = {row.request_id: row for row in authority.persistence.admissions.list(session_id='s', pending_only=False)}
+    assert rows['phone'].payload['surface_v1'] == {'client': label}, 'the owner stamps the connection label'
+    assert seen == [('kopi di Braga?', MOBILE_REPLY_NOTE)]
+
+
 @pytest.mark.parametrize('client, committed', [
     ({'name': 'hermes-desktop', 'version': '2.1.0', 'kind': 'desktop'},
      {'name': 'hermes-desktop', 'version': '2.1.0', 'kind': 'desktop'}),
     ({'name': 'a-watch', 'kind': 'watch'}, {'name': 'a-watch'}),  # a kind this owner does not know
 ])
-def test_the_owner_stamped_client_is_committed_restored_and_never_a_note(client, committed):
+def test_the_owner_stamped_client_is_committed_restored_and_other_kinds_add_no_note(client, committed):
     from gateway.session_surface import admit_surface, restore_surface, submit_surface_fields, surface_note
     assert admit_surface({'client': client}) == {'surface_v1': {'client': committed}}
     assert admit_surface({'surface': 'hud', 'client': client})['surface_v1'] == {'surface': 'hud', 'client': committed}
@@ -115,6 +144,43 @@ def test_the_owner_stamped_client_is_committed_restored_and_never_a_note(client,
     assert surface_note({'client': committed}) == ''
     # The wire forwarder never carries it: only the owner stamps a turn.
     assert submit_surface_fields({'text': 'x', 'client': client}) == {}
+
+
+@pytest.mark.parametrize('client', [
+    {'name': 'hermes-mobile', 'version': '1.1.2', 'kind': 'mobile'},
+    {'name': 'hermes-mobile', 'kind': 'mobile'},
+])
+def test_a_mobile_client_asks_for_a_plain_markdown_reply(client):
+    """The phone has no interface renderer: its turns carry the note that keeps answers Markdown."""
+    from gateway.session_surface import MOBILE_REPLY_NOTE, admit_surface, surface_note
+    committed = admit_surface({'client': client})['surface_v1']
+    assert surface_note(committed) == MOBILE_REPLY_NOTE
+    # A drawing surface (Desktop/Webapp/TUI), an older label without a kind and an unknown kind stay bare.
+    for other in ({'name': 'hermes-desktop', 'kind': 'desktop'}, {'name': 'hermes-webapp', 'kind': 'webapp'},
+                  {'name': 'hermes-tui', 'kind': 'tui'}, {'name': 'a-watch'}, {'name': 'a-watch', 'kind': 'watch'}):
+        assert surface_note(admit_surface({'client': other})['surface_v1']) == ''
+
+
+def test_a_mobile_client_keeps_a_special_surface_note_and_spoken_turns_their_own_format():
+    from gateway.session_surface import MOBILE_REPLY_NOTE, admit_surface, surface_note
+    from speech.voice.live_policy import VOICE_LIVE_TURN_NOTE
+    mobile = {'name': 'hermes-mobile', 'kind': 'mobile'}
+    live = admit_surface({'surface': 'voice-live', 'voice_context': 'User: hi', 'client': mobile})['surface_v1']
+    note = surface_note(live)
+    assert note.startswith(VOICE_LIVE_TURN_NOTE) and MOBILE_REPLY_NOTE not in note
+    spoken = admit_surface({'voice_turn': True, 'client': mobile})['surface_v1']
+    assert surface_note(spoken) == ''
+
+
+def test_a_mobile_admission_reaches_the_turn_note():
+    from gateway.session_surface import MOBILE_REPLY_NOTE, admit_surface, arm_surface_turn, surface_turn_scope
+    agent = SimpleNamespace(platform=None, valid_tool_names=set())
+    with surface_turn_scope(admit_surface({'client': {'name': 'hermes-mobile', 'kind': 'mobile'}})['surface_v1']):
+        arm_surface_turn(agent)
+    assert agent._gateway_turn_context_notes == MOBILE_REPLY_NOTE
+    with surface_turn_scope(admit_surface({'client': {'name': 'hermes-desktop', 'kind': 'desktop'}})['surface_v1']):
+        arm_surface_turn(agent)
+    assert agent._gateway_turn_context_notes == ''
 
 
 def test_hud_origin_belongs_to_a_live_voice_turn_and_survives_the_worker_frame():
@@ -289,3 +355,17 @@ def test_managed_worker_turn_carries_the_committed_surface_to_the_model(tmp_path
     assert turns['plain'] == ('main-model', 'PLAIN_TURN'), 'the following typed turn carries no surface'
     # The voice route rewrites only its own request's model identity; main-model turns share one prefix.
     assert len({r['messages'][0]['content'] for r in model.requests if r['model'] == 'main-model'}) == 1
+
+
+@pytest.mark.parametrize('label', ['mobile', None, ['mobile'], {'kind': ['mobile']}, {'kind': 5}, {}])
+def test_a_malformed_stored_label_names_no_kind(label):
+    """The label is stored JSON, not a validated argument: a row written before the label existed, or
+    one edited by hand, must answer "no kind" instead of raising inside the turn's prompt note."""
+    from gateway.session_client import client_kind
+    assert client_kind(label) is None
+
+
+def test_a_malformed_committed_label_adds_no_note():
+    from gateway.session_surface import surface_note
+    for label in ('mobile', ['mobile'], {'kind': ['mobile']}, {'kind': 5}):
+        assert surface_note({'client': label}) == ''

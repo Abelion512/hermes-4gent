@@ -52,8 +52,8 @@ def test_a_main_run_never_queues_behind_a_stuck_main_run():
     ``ci-refs/heads/main`` wedged for hours once (a run waiting on a runner
     label that no longer exists); every later main run queued behind it.
     """
-    assert _group("push", "refs/heads/main") == "ci-main-v2"
-    assert _group("workflow_dispatch", "refs/heads/main") == "ci-main-v2"
-    assert _group("push", "refs/heads/fix/some-branch") == "ci-refs/heads/fix/some-branch"
-    assert _group("pull_request", "refs/pull/7/merge") == "ci-7"
-    assert _group("workflow_call", "refs/heads/main", release=True) == "ci-1"
+    assert _group("push", "refs/heads/main") == "ci-v2-main-v2"
+    assert _group("workflow_dispatch", "refs/heads/main") == "ci-v2-main-v2"
+    assert _group("push", "refs/heads/fix/some-branch") == "ci-v2-refs/heads/fix/some-branch"
+    assert _group("pull_request", "refs/pull/7/merge") == "ci-v2-7"
+    assert _group("workflow_call", "refs/heads/main", release=True) == "ci-v2-1"

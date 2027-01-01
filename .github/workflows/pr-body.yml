@@ -1,0 +1,36 @@
+# A pull request body is the only place a reviewer learns what changed, what the
+# change does not cover, and what was actually run. This check makes the template
+# load-bearing: every section present, none empty, and the Infografis section
+# carrying a picture instead of a note saying there is none. It also pins the body
+# to the head being pushed: the picture is evidence for one commit, so a body that
+# names another one fails here and holds the merge.
+name: PR body
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-body-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  template:
+    name: Body fills the template
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Write the pull request body to a file
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: printf '%s' "$PR_BODY" > "$RUNNER_TEMP/body.md"
+      - name: Check the body against .github/PULL_REQUEST_TEMPLATE.md
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python scripts/ci/check_pr_body.py --body-file "$RUNNER_TEMP/body.md" --head-sha "$PR_HEAD_SHA"

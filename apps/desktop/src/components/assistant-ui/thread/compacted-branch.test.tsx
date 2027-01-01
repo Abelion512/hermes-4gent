@@ -1,4 +1,4 @@
-import { cleanup, render, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 import { toChatMessages, transcriptTipSession } from '@/lib/chat-messages'
@@ -37,10 +37,24 @@ it('offers no Branch on a reply made only of compaction-archived rows', async ()
 
   await waitFor(() => expect(container.textContent).toContain('Active answer'))
 
-  const branchable = [...container.querySelectorAll('[data-role="assistant"]')].map(reply => ({
-    branch: !!reply.querySelector('button[aria-label="Branch in new chat"]'),
-    text: reply.querySelector('[data-slot="aui_assistant-message-content"]')?.textContent?.trim()
-  }))
+  // Branch in new chat is one item of the turn's actions menu, so the probe opens that menu.
+  const branchable = [...container.querySelectorAll('[data-role="assistant"]')].map(reply => {
+    const trigger = reply.querySelector<HTMLElement>('button[aria-label="More actions"]')
+
+    if (trigger) {
+      trigger.focus()
+      fireEvent.keyDown(trigger, { key: 'Enter' })
+    }
+
+    const branch = screen.queryAllByRole('menuitem').some(item => /branch in new chat/i.test(item.textContent ?? ''))
+
+    fireEvent.keyDown(window.document.body, { key: 'Escape' })
+
+    return {
+      branch,
+      text: reply.querySelector('[data-slot="aui_assistant-message-content"]')?.textContent?.trim()
+    }
+  })
 
   expect(branchable).toEqual([
     { branch: false, text: 'Archived answer' },
@@ -72,10 +86,24 @@ it('offers no Branch on a reply from an ancestor segment of a rotated chat', asy
 
   await waitFor(() => expect(container.textContent).toContain('Kept answer'))
 
-  const branchable = [...container.querySelectorAll('[data-role="assistant"]')].map(reply => ({
-    branch: !!reply.querySelector('button[aria-label="Branch in new chat"]'),
-    text: reply.querySelector('[data-slot="aui_assistant-message-content"]')?.textContent?.trim()
-  }))
+  // Branch in new chat is one item of the turn's actions menu, so the probe opens that menu.
+  const branchable = [...container.querySelectorAll('[data-role="assistant"]')].map(reply => {
+    const trigger = reply.querySelector<HTMLElement>('button[aria-label="More actions"]')
+
+    if (trigger) {
+      trigger.focus()
+      fireEvent.keyDown(trigger, { key: 'Enter' })
+    }
+
+    const branch = screen.queryAllByRole('menuitem').some(item => /branch in new chat/i.test(item.textContent ?? ''))
+
+    fireEvent.keyDown(window.document.body, { key: 'Escape' })
+
+    return {
+      branch,
+      text: reply.querySelector('[data-slot="aui_assistant-message-content"]')?.textContent?.trim()
+    }
+  })
 
   expect(transcriptTipSession(messages)).toBe('seg-2')
   expect(branchable).toEqual([

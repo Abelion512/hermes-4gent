@@ -2,8 +2,8 @@
 """What the PR infographic generator refuses, and that it writes the picture it promises.
 
 The image is the thing the owner reads instead of the diff, so a fact file that would render a
-plausible but wrong picture is rejected rather than drawn: a third verdict, a score or repo label the
-picture does not carry, a list of points (that is body text), or a before panel without its after.
+plausible but wrong picture is rejected rather than drawn: a verdict, a score or repo label the picture
+does not carry, a list of points (that is body text), or a before panel without its after.
 """
 
 from __future__ import annotations
@@ -22,7 +22,6 @@ from scripts.ci.pr_infographic import check_facts, main, render
 
 BASE = {
     "number": 84,
-    "verdict": "MERGE",
     "changed": "tautan update ikut repo checkout",
     "risk": "rendah",
     "evidence": "32 tes lulus · 0 gagal · head b45d5f9",
@@ -45,19 +44,14 @@ def _refuses(facts: dict, needle: str) -> None:
     raise AssertionError(f"accepted a fact file it should refuse: {needle}")
 
 
-def test_third_verdict_is_refused() -> None:
-    """'BUTUH SIAP REVIEW' was the old third value; the verdict is a decision, not a status."""
-    for verdict in ("BUTUH", "BUTUH SIAP REVIEW", "NEEDS REVIEW", ""):
-        _refuses(_facts(verdict=verdict), "no third value")
-
-
-def test_both_verdicts_are_accepted() -> None:
-    for verdict in ("MERGE", "JANGAN MERGE"):
-        assert check_facts(_facts(verdict=verdict))["verdict"] == verdict
+def test_a_verdict_in_the_facts_is_refused() -> None:
+    """The verdict is Stronsium's comment in the thread, not the picture: the image carries no badge."""
+    for verdict in ("MERGE", "JANGAN MERGE", "BUTUH SIAP REVIEW", ""):
+        _refuses(_facts(verdict=verdict), "is not in the image")
 
 
 def test_a_score_and_a_repo_label_are_refused() -> None:
-    """The badge is the verdict alone; the repo name repeats the PR's own home."""
+    """The image carries no badge; the repo name repeats the PR's own home."""
     for key in ("repo", "score"):
         _refuses(_facts(**{key: 4}), "is not in the image")
 
