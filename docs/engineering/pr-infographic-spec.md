@@ -1,4 +1,7 @@
-# Spesifikasi poster infografis PR
+# Historical only. This document is not an active poster specification. Follow
+# `docs/skills/pr-poster/SKILL.md` for all current poster rules and measurements.
+
+# Spesifikasi poster infografis PR (arsip, tidak berlaku)
 
 Poster adalah satu gambar per PR di bagian `## Infografis`. Fungsinya membuat orang paham apa yang
 berubah dalam sekali lihat, tanpa membaca diff dan tanpa membuka aplikasi.

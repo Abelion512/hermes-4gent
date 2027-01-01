@@ -1,17 +1,9 @@
-# Aturan body PR
+# Pull request guidance
 
-Setiap PR dari akun `Abelion512` dan `belbelion` wajib memakai struktur body di
-`.github/PULL_REQUEST_TEMPLATE.md`; body yang tidak mengikuti urutan bagiannya dianggap belum siap
-merge, dan `scripts/ci/check_pr_body.py` yang menahannya di CI. Urutan bagian, referensi bentuk dari
-tujuh PR teknium1, dan larangannya ada di `docs/engineering/pr-body.md`.
+Every pull request opened or edited by any agent in this repository must follow the current `.github/PULL_REQUEST_TEMPLATE.md`. Read it before drafting the body. Keep every section written for a new pull request in English, including prose, tables, and image captions. The required headings are `In plain words` first and `Infographic` last; use only the other sections that add useful information and keep their listed order. The body checker is `scripts/ci/check_pr_body.py`.
 
+Every PR must include one infographic made according to `docs/skills/pr-poster/SKILL.md`. That skill is the sole current poster specification and includes the measured geometry and canonical reference image. Reject a poster made from another source or one that misses the measured specification; do not substitute another infographic or copy the old renderer's output. The old generator and its test were removed. Do not recreate them or add a competing spec.
 
-Berlaku untuk setiap agent yang membuka atau menyunting pull request di repo ini. Baca sebelum kerja.
+Commit the documentation changes only. Every PR poster must be uploaded as an image attachment in the GitHub PR body, then linked in `## Infographic`; never commit the poster binary. Do not open a PR until the poster is attached and passes the skill's checks. Put exactly `digambar untuk head <short-sha>` under the image, matching the PR head. Preserve that required Indonesian line; all other new body prose and captions are English.
 
-- Teks body Bahasa Indonesia penuh. Yang tetap Inggris hanya path, perintah, SHA, nama check.
-- Body ringkas: tiap bagian maksimal 2 baris prosa, satu kalimat satu ide, ubah jadi daftar satu baris
-  per poin kalau lebih panjang. Total body di bawah 40 baris.
-- Gambar infografis wajib ada di setiap body dan harus mengikuti satu sumber aturan: `docs/skills/pr-poster/SKILL.md`. Poster yang tidak lolos pemeriksaan terhadap ukuran dan geometri di skill itu ditolak, bukan dipakai.
-- Teks poster berbahasa Indonesia dan tidak memuat verdict. Verdict hanya ada di komentar Stronsium di thread PR.
-- Simpan gambar di `docs/pr-evidence/<PR>/<what it shows>.png`, tautkan di body, lalu tulis satu baris di bawahnya: `digambar untuk head <sha-pendek>`. Jangan unggahnya sebagai lampiran atau membuat salinan aturan render yang bersaing.
-- Aturan poster lama di `docs/engineering/pr-infographic-reference.md` sudah digantikan oleh skill poster.
+Use the template's descriptions and `docs/engineering/pr-body.md` for the body structure. Historical infographic research in `docs/engineering/pr-infographic-reference.md` and `docs/engineering/pr-infographic-spec.md` is not an active standard; follow the poster skill instead. Do not change the `#101` infographic gate as part of poster work.

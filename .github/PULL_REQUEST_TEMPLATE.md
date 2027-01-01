@@ -1,96 +1,91 @@
 <!--
-  Body standar. Dua bagian wajib: paragraf "In plain words" di awal, dan gambar di "Infographic" di
-  akhir. Semua bagian lain opsional: pakai yang perlu untuk perubahan ini, dan bagian yang dipakai
-  harus terisi.
+  Standard PR body. The opening "In plain words" paragraph and closing infographic are required.
+  Every other section is optional: keep only sections that add useful information, and fill them in.
 
-  Urutan di bawah ini urutan tetap. Bagian yang tidak dipakai dihapus, bukan dikosongkan. Judul bagian
-  tetap Inggris; isi tiap bagian Bahasa Indonesia penuh, kecuali path, perintah, SHA, dan nama check.
+  Keep the section order below. Remove unused sections instead of leaving them empty. Write all new
+  PR body prose, tables, and captions in English, including inside the required sections.
 
-  Daftar ini katalog lengkap dari body PR rujukan, jadi agent tahu bagian mana yang tersedia dan di
-  mana letaknya. Frekuensi pemakaian tiap bagian dan contohnya ada di docs/engineering/pr-body.md.
+  This is the complete section catalog. Frequency and examples are documented in
+  docs/engineering/pr-body.md. The infographic specification is solely
+  docs/skills/pr-poster/SKILL.md.
 -->
 
-**In plain words:** Apa yang pembaca lihat sebelum dan sesudah perubahan ini, untuk siapa, dan apa
-yang sengaja tidak berubah. Bahasa biasa: apa yang berubah buat orang yang memakainya, bukan nama
-fungsi.
+**In plain words:** What readers see before and after this change, who it affects, and what stays the
+same. Use everyday language, not function names.
 
 ## Fixes #N / Part of #N
 
-- Nomor issue yang ditutup atau disinggung PR ini. Hapus bagian ini kalau tidak ada issue-nya.
+- Issue this PR closes or relates to. Remove this section if there is no issue.
 
 ## Cause
 
-- Akar masalah yang tidak kelihatan dari diff: apa yang salah buat pemakainya, dan kenapa perbaikan
-  yang ini yang dipilih.
+- The root cause that is not clear from the diff: what was wrong for users and why this fix was chosen.
 
 ## What changed
 
-- Satu baris per perubahan, dalam bahasa biasa: apa yang sekarang berbeda buat orang yang memakai.
-  Nama berkas boleh disebut di ujung baris sebagai rujukan, bukan sebagai isi kalimatnya.
+- One line per change, in everyday language. A file name may appear at the end as a reference, not as
+  the explanation.
 
 ## Before and after
 
-| Bagian | base | this PR |
+| Area | base | this PR |
 |---|---|---|
-| nama berkas, komponen, selector, atau perintah | nilai sebelum | nilai sesudah |
+| file, component, selector, or command | previous value | new value |
 
-Potret keadaan sebelum dan sesudah, opsional: wajib diisi kalau perubahan ini kelihatan (UI, template,
-halaman, keluaran terminal). Kalau tidak ada yang kelihatan, tulis `tidak ada` beserta satu alasan
-singkat.
+Compare the visible state before and after. Required when the change is visible (UI, template, page,
+terminal output). If nothing is visible, remove this section or explain briefly why there is no
+visible change.
 
 | base | this PR |
 |---|---|
-| potret keadaan sebelum | potret keadaan sesudah |
+| previous state | new state |
 
 ## Evidence / live repro
 
-- Bukti dari sistem yang benar-benar dijalankan: keluaran perintah, potongan log, atau langkah
-  reproduksi yang bisa diulang pembaca.
+- Evidence from a system that was actually run: command output, a log excerpt, or steps another reader
+  can repeat.
 
 ## Screenshots
 
-- Potret layar untuk perubahan yang terlihat. Kalau tidak ada yang bisa dipotret, tulis `tidak ada`
-  beserta alasannya.
+- Screenshots of visible changes. Remove this section if there is nothing to capture.
 
 ## Tests
 
-- Apa yang dibuktikan tes ini, dalam bahasa biasa. Nama berkas tes boleh disebut sekali di kurung.
-  Jangan menulis nama fungsi tesnya sebagai penjelas.
+- What the tests prove, in everyday language. A test file may be named once in parentheses. Do not
+  use a test function name as the explanation.
 
 ## Decision
 
-- Pilihan desain yang diambil di PR ini dan alasannya, satu baris per keputusan, bahasa biasa.
+- A design choice made in this PR and why, one line per choice.
 
 ## Review
 
-- Catatan review yang relevan: siapa yang perlu melihat, temuan yang sudah ditutup dan bagaimana.
+- Relevant review notes: who should look, what findings were closed, and how.
 
 ## Credit
 
-- Kerja orang lain yang dipakai di PR ini, atau PR lain yang harus mendarat lebih dulu.
+- Work from others used in this PR, or another PR that must land first.
 
 ## Not covered
 
-- Batas yang jujur: apa yang tidak dijalankan, apa yang tidak diubah, apa yang bergantung pada hal
-  lain.
+- Honest limits: what was not run, what was left unchanged, and what still depends on something else.
 
 ## How it works
 
-- Alur perubahan ini dalam beberapa baris, kalau tidak kelihatan dari diff.
+- A short explanation of the flow when it is not clear from the diff.
 
 ## Related
 
-- PR, issue, atau dokumen lain yang berhubungan dengan perubahan ini.
+- Related PRs, issues, or documents.
 
 ## Infographic
 
-One image following `docs/skills/pr-poster/SKILL.md`, linked from its committed file under
-`docs/pr-evidence/<PR>/`. Under it, one line: `digambar untuk head <sha-pendek>`.
+One image following `docs/skills/pr-poster/SKILL.md`, uploaded as an attachment in the PR body. Link the uploaded image here. Under it, include exactly one line: `digambar untuk head <short-sha>`. Do not commit the poster image to the repository.
 
-## Legacy sections (jangan dipakai)
+## Legacy sections (do not use)
 
-Bagian di bawah ini pernah ada di template lama. Jangan dipakai untuk PR baru; ditulis di sini hanya
-supaya agent tahu asalnya kalau menemukannya di PR lama. Gate tidak memeriksa blok ini.
+These sections appeared in an older template. They are listed only to help agents recognize them in
+older PRs. The gate does not check this block.
 
-- **Summary** — dipakai sampai Oktober 2026, 0 sejak itu.
-- **Checklist** — 8 dari 1.600 body (0,5%), era template lama.
+- **Summary**: used through October 2026; unused since then.
+- **Checklist**: 8 of 1,600 bodies (0.5%), from the older template.
