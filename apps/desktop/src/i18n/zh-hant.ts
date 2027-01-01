@@ -63,6 +63,14 @@ export const zhHantOverrides = {
       'composer.dictate': '開始 / 停止語音聽寫'
     }
   },
+  backendDown: {
+    title: 'Hermes 已停止',
+    body: 'Hermes 的背景服務已停止回應。重新啟動即可繼續工作；正在執行的任務也隨之停止。',
+    autoFailed: '自動重新啟動未能恢復。',
+    restarting: '正在重新啟動 Hermes…',
+    restart: '重新啟動 Hermes',
+    dismiss: '暫不'
+  },
   gatewayGroupOpen: {
     opening: '正在開啟群組聊天…',
     lookupFailed: '無法在閘道上查找此群組，請重試。',
