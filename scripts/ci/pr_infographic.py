@@ -1,117 +1,128 @@
 #!/usr/bin/env python3
-"""Render the one image every PR body carries: the PR as a picture, not as prose.
+"""Render the one image every PR body carries: the pull request as a picture, not as prose.
 
-The shape is copied from the picture the owner points at as the reference (the PR #25 render), with
-three elements removed at his instruction: the giant verdict title, the ALL-CAPS section labels, and
-the three-box risk meter. What is left, top to bottom:
+The shape is the one the reference pull requests use, read off their pixels:
 
-    PR number  ->  the head's short SHA in the top-right corner, one line of title on the left
-    ->  two panels side by side (cross on the left, check on the right, arrow between), holding a
-        real crop when the PR has a surface, or the real value that changed when it has none
-    ->  the risk meter: three boxes, the active one filled  ->  one line of evidence
+    a band across the top carrying the problem in plain words and, under it, what that costs the
+    reader  ->  a grid of panels, BEFORE on the left and NOW on the right, with two more panels
+    under them holding the facts the diff actually establishes  ->  a caption bar inside every
+    panel saying what changed  ->  the head's short SHA, small, in the footer.
 
-Nothing else goes in the image. The sentences that explain the change belong in the PR body; a list
-of points or a made-up flow diagram inside the image is prose the image exists to replace.
+What the picture refuses to do, because a picture that lies is worse than no picture:
 
-Every word in the picture comes from the pull request's own facts: the commit subjects, the files it
-changes, and the values that differ before and after in the diff — a function name, a config key, a
-count. A panel that cannot be filled from those facts stays empty; an invented sentence is worse than
-no panel, because the picture would then claim something the diff does not say.
+  * a panel is a real crop of the app or a fact the diff establishes. A panel with neither is
+    refused, never filled with an icon or a decoration;
+  * every word comes from the pull request's own facts. A sentence the diff does not support is
+    refused rather than drawn;
+  * the bundled face is the only font, so a character it cannot draw is written out as words or
+    the render is refused, never left as a hole;
+  * the sheet is as tall as its content: no half-empty canvas, no risk meter to fill the space.
 
     python scripts/ci/pr_infographic.py --schema
     python scripts/ci/pr_infographic.py --facts pr-80.json --out pr-80.png
 
 Needs Pillow (a core dependency, see ``pyproject.toml``) and the bundled Virgil face, so every
-machine renders the same image. ``PR_INFOGRAPHIC_ACCENT`` sets the single accent colour, default blue.
+machine renders the same image.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
 WIDTH = 1200
-MARGIN = 76
+MARGIN = 48
+GAP = 22
 COLUMN = WIDTH - 2 * MARGIN
 
-PAPER = "#FFFFFF"
+PAPER = "#F4F1EA"
 INK = "#111111"
-MUTED = "#767676"
-RULE = "#D9D9D9"
-ACCENT = os.environ.get("PR_INFOGRAPHIC_ACCENT", "#0B57D0")
+MUTED = "#5A5A5A"
+RULE = "#1A1A1A"
 
-# Measured off the reference picture: docs/engineering/pr-infographic-reference.md.
-PANEL_W = 464
-PANEL_H = 214
-PANEL_GAP = COLUMN - 2 * PANEL_W
-RULE_GAP = 22
+# One colour per panel, so the border between two panels reads at a glance. The caption bar takes
+# the same colour, darkened, and the words on it stay black: the reference sets its captions that way.
+PANEL_COLOURS = ("#0F7C6E", "#E4572E", "#E8A317", "#2F6F9F")
+CAPTION_COLOURS = ("#F2D7A0", "#F6D5B8", "#F7E3A1", "#CBDCEA")
 
-META_SIZE = 20
-CHANGED_SIZE = 34
-LABEL_SIZE = 20
-EVIDENCE_SIZE = 22
-METER_HEIGHT = 46
-METER_GAP = 12
-METER_SIZE = 22
-METER_LABEL_SIZE = 18
+TITLE_SIZE = 54
+IMPACT_SIZE = 30
+CAPTION_SIZE = 26
+VALUE_SIZE = 40
+FOOTER_SIZE = 20
 
-RISK_LEVELS = ("rendah", "sedang", "tinggi")
-MAX_LABEL_WORDS = 6
-MAX_CHANGED_WORDS = 8
-MAX_VALUE_WORDS = 5
-MAX_VALUE_TOTAL_CHARS = 64
-VALUE_SIZE = 30
+PANEL_H = 300
+CAPTION_H = 74
+MAX_TITLE_WORDS = 8
+MAX_IMPACT_WORDS = 14
+MAX_CAPTION_WORDS = 9
+MAX_VALUE_WORDS = 6
 
-# Fields the body owns. Accepting one of these would put the explanation back inside the image.
-BODY_ONLY_KEYS = ("summary", "points", "findings", "before_merge", "flow", "diagram", "impact")
+# Fields the body owns. Accepting one would put the explanation back inside the image.
+BODY_ONLY_KEYS = ("summary", "points", "findings", "before_merge", "flow", "diagram", "impact_notes")
+# Fields the picture does not carry any more.
+DROPPED_KEYS = ("verdict", "repo", "score", "risk")
 
-# Fields the picture does not carry. The PR lives in its repo, so the repo name repeats what the
-# reader already knows; a 0-5 score is a number with nothing behind it in the image. A verdict is
-# Stronsium's comment in the thread, and the picture carries no badge to put it in. Refusing all
-# three keeps them from creeping back in.
-DROPPED_KEYS = ("verdict", "repo", "score")
+# Characters the bundled face has no glyph for, written out as the word a reader would say.
+SUBSTITUTIONS = {
+    "\u22ef": "tiga titik",  # ⋯
+    "\u2192": "panah",  # →
+    "\u2190": "panah",  # ←
+}
 
 VIRGIL = Path(__file__).with_name("assets") / "Virgil.ttf"
 
 SCHEMA = {
-    "number": 25,
-    "changed": "worker peta ikut ter-emit",
-    "risk": "rendah",
-    "evidence": "7 tes lulus · 0 gagal · head 8811c2d",
-    "before": {"label": "peta kosong", "image": "docs/engineering/assets/pr-infographic-example.png"},
-    "after": {"label": "peta tergambar", "image": "docs/engineering/assets/pr-infographic-example.png"},
-    "commit": "8811c2d",
+    "number": 47,
+    "title": "MENU AKSI DUA, PERILAKU BEDA",
+    "impact": "satu menu, dan tombolnya tetap ada saat read aloud jalan",
+    "commit": "e9dd6301",
+    "panels": [
+        {"caption": "sebelum: menu hilang saat playback", "image": "docs/engineering/assets/before.png"},
+        {"caption": "sesudah: menu tetap ada", "image": "docs/engineering/assets/after.png"},
+        {"caption": "check hijau di head ini", "value": "41 hijau, 0 merah"},
+        {"caption": "tes baru mengunci keadaan itu", "value": "read-aloud-progress:211"},
+    ],
 }
 
-_fonts: dict[tuple[int, bool], ImageFont.FreeTypeFont] = {}
+_fonts: dict[int, ImageFont.FreeTypeFont] = {}
 
 
-def _font(size: int, *, bold: bool = False) -> ImageFont.FreeTypeFont:
-    """Virgil, the Excalidraw handwriting face shipped with the script: one face, sizes for hierarchy.
-
-    Not a system font: a machine without DejaVu or Arial would otherwise render a different image
-    than the one the owner approved.
-    """
-    key = (size, bold)
-    if key not in _fonts:
+def _font(size: int) -> ImageFont.FreeTypeFont:
+    if size not in _fonts:
         if not VIRGIL.is_file():
             raise SystemExit(f"pr_infographic: the bundled font is missing: {VIRGIL}")
-        _fonts[key] = ImageFont.truetype(str(VIRGIL), size)
-    return _fonts[key]
+        _fonts[size] = ImageFont.truetype(str(VIRGIL), size)
+    return _fonts[size]
 
 
-def _one_line(value: object, key: str, *, most: int) -> str:
+def _plain(text: str) -> str:
+    for character, words in SUBSTITUTIONS.items():
+        text = text.replace(character, words)
+    return text
+
+
+def _words(value: object, key: str, *, most: int) -> str:
     if not isinstance(value, str) or not value.strip():
         raise SystemExit(f"pr_infographic: '{key}' is required")
-    text = " ".join(value.split())
+    text = " ".join(_plain(value).split())
     if len(text.split()) > most:
         raise SystemExit(f"pr_infographic: '{key}' takes at most {most} words: {text!r}")
     return text
+
+
+def _unsupported(text: str) -> list[str]:
+    missing: list[str] = []
+    for character in text:
+        if character.isspace() or character in missing:
+            continue
+        if _font(24).getmask(character).getbbox() is None:
+            missing.append(character)
+    return missing
 
 
 def _wrap(text: str, font: ImageFont.FreeTypeFont, width: int) -> list[str]:
@@ -131,34 +142,45 @@ def _wrap(text: str, font: ImageFont.FreeTypeFont, width: int) -> list[str]:
     return lines
 
 
-def _panel(facts: dict, key: str) -> dict | None:
-    """One side of the before/after pair: a real crop, or the value that changed when there is no screen."""
-    panel = facts.get(key)
-    if panel is None:
-        return None
+def _panel(facts: dict, index: int) -> dict:
+    """One panel: a real crop, or the fact the diff establishes. Never an empty box."""
+    panels = facts.get("panels")
+    if not isinstance(panels, list) or not panels:
+        raise SystemExit("pr_infographic: 'panels' is required: two before/after and up to two facts")
+    if len(panels) > 4:
+        raise SystemExit("pr_infographic: 'panels' takes at most four: before, now, and two facts")
+    panel = panels[index]
     if not isinstance(panel, dict):
-        raise SystemExit(f"pr_infographic: '{key}' must be an object with a label and an image or a value")
-    label = _one_line(panel.get("label"), f"{key}.label", most=MAX_LABEL_WORDS)
-    image = panel.get("image")
-    value = panel.get("value")
+        raise SystemExit(f"pr_infographic: 'panels[{index}]' must be an object")
+    caption = _words(panel.get("caption"), f"panels[{index}].caption", most=MAX_CAPTION_WORDS)
+    image, value = panel.get("image"), panel.get("value")
     if bool(image) == bool(value):
-        raise SystemExit(f"pr_infographic: '{key}' carries exactly one of image (a real crop) or value "
-                         "(the real value that changed), never both and never neither")
+        raise SystemExit(f"pr_infographic: 'panels[{index}]' carries exactly one of image (a real "
+                         "crop) or value (the fact the diff establishes), never both and never "
+                         "neither: a panel is never filled with an icon")
     if value:
-        return {"label": label, "image": None, "value": _one_line(value, f"{key}.value", most=MAX_VALUE_WORDS),
-                "crop": None}
+        return {"caption": caption, "image": None, "value": _words(value, f"panels[{index}].value",
+                                                                  most=MAX_VALUE_WORDS), "crop": None}
     path = Path(str(image))
     if not path.is_file():
-        raise SystemExit(f"pr_infographic: '{key}.image' not found: {image}")
+        raise SystemExit(f"pr_infographic: 'panels[{index}].image' not found: {image}")
     box = panel.get("crop")
     if box is not None:
         if (not isinstance(box, list) or len(box) != 4
-                or not all(isinstance(value, int) and not isinstance(value, bool) for value in box)
+                or not all(isinstance(n, int) and not isinstance(n, bool) for n in box)
                 or box[2] <= box[0] or box[3] <= box[1]):
-            raise SystemExit(f"pr_infographic: '{key}.crop' is four whole numbers [x0, y0, x1, y1] "
-                             "inside the source picture")
+            raise SystemExit(f"pr_infographic: 'panels[{index}].crop' is four whole numbers "
+                             "[x0, y0, x1, y1] inside the source picture")
         box = tuple(box)
-    return {"label": label, "image": path, "value": "", "crop": box}
+        # Pillow pads an out-of-range crop with black, so a typo would render a plausible picture
+        # with a black band in it. The box has to sit inside the source, or the render stops here.
+        with Image.open(path) as source:
+            source_width, source_height = source.size
+        if box[0] < 0 or box[1] < 0 or box[2] > source_width or box[3] > source_height:
+            raise SystemExit(f"pr_infographic: 'panels[{index}].crop' {list(box)} is outside the "
+                             f"source picture {path.name} ({source_width}x{source_height}); give a "
+                             "box that fits inside it")
+    return {"caption": caption, "image": path, "value": "", "crop": box}
 
 
 def check_facts(facts: dict) -> dict:
@@ -170,187 +192,153 @@ def check_facts(facts: dict) -> dict:
             raise SystemExit(f"pr_infographic: '{key}' belongs in the PR body, not in the image")
     for key in DROPPED_KEYS:
         if key in facts:
-            raise SystemExit(f"pr_infographic: '{key}' is not in the image: the PR lives in its repo, and "
-                             "the verdict is a decision, not a score")
+            raise SystemExit(f"pr_infographic: '{key}' is not in the image: the picture carries the "
+                             "problem, the panels and the commit, nothing else")
 
-    risk = " ".join(str(facts.get("risk", "")).split()).lower()
-    if risk not in RISK_LEVELS:
-        raise SystemExit(f"pr_infographic: 'risk' is one of {RISK_LEVELS}; the meter reads it, the "
-                         "body does not repeat it")
-
-    before = _panel(facts, "before")
-    after = _panel(facts, "after")
-    if (before is None) != (after is None):
-        raise SystemExit("pr_infographic: 'before' and 'after' come together, or not at all")
-    if before and after and bool(before["image"]) != bool(after["image"]):
-        raise SystemExit("pr_infographic: both panels are crops, or both are values")
-    if (before and after and not before["image"]
-            and len(before["value"] or "") + len(after["value"] or "") > MAX_VALUE_TOTAL_CHARS):
-        raise SystemExit(f"pr_infographic: the two panel values together take at most {MAX_VALUE_TOTAL_CHARS} "
-                         "characters, so each one still reads at a glance")
-
-    return {
+    count = len(facts.get("panels") or [])
+    if count not in (2, 3, 4):
+        raise SystemExit("pr_infographic: 'panels' takes two (before and now), three, or four")
+    headline: dict[str, str] = {
         "number": str(facts.get("number", "")).strip(),
-        "changed": _one_line(facts.get("changed"), "changed", most=MAX_CHANGED_WORDS),
-        "risk": risk,
-        "evidence": _one_line(facts.get("evidence"), "evidence", most=12),
-        "before": before,
-        "after": after,
+        "title": _words(facts.get("title"), "title", most=MAX_TITLE_WORDS),
+        "impact": _words(facts.get("impact"), "impact", most=MAX_IMPACT_WORDS),
         "commit": str(facts.get("commit", "")).strip(),
     }
+    for key in ("title", "impact", "commit"):
+        missing = _unsupported(headline[key])
+        if missing:
+            raise SystemExit(f"pr_infographic: '{key}' carries {''.join(missing)!r}, which the "
+                             "bundled face cannot draw; write it as words")
+    checked = {**headline, "panels": [_panel(facts, index) for index in range(count)]}
+    for index, panel in enumerate(checked["panels"]):
+        for key in ("caption", "value"):
+            missing = _unsupported(panel[key])
+            if missing:
+                raise SystemExit(f"pr_infographic: 'panels[{index}].{key}' carries "
+                                 f"{''.join(missing)!r}, which the bundled face cannot draw")
+    return checked
 
 
-def _crop(source: Path, width: int, height: int, box: tuple[int, int, int, int] | None = None) -> Image.Image:
-    """The crop, centre-fitted to the frame: the app itself, never a drawing of it.
-
-    ``box`` picks the part of the source that matters (the row of cards, not the whole phone screen);
-    it is still the real picture, only framed.
-    """
+def _cover(source: Path, width: int, height: int, box: tuple[int, int, int, int] | None) -> Image.Image:
+    """The crop, centre-fitted to the frame: the app itself, never a drawing of it."""
     picture = Image.open(source).convert("RGB")
     if box:
         picture = picture.crop(box)
     scale = max(width / picture.width, height / picture.height)
-    fitted = picture.resize((max(width, int(picture.width * scale)), max(height, int(picture.height * scale))),
-                            Image.LANCZOS)
+    fitted = picture.resize((max(width, int(picture.width * scale)),
+                             max(height, int(picture.height * scale))), Image.LANCZOS)
     left = (fitted.width - width) // 2
     top = (fitted.height - height) // 2
     return fitted.crop((left, top, left + width, top + height))
 
 
-def _mark(draw: ImageDraw.ImageDraw, x: int, y: int, size: int, kind: str) -> None:
-    """The cross over the before crop and the check over the after crop, as in the reference."""
-    if kind == "cross":
-        draw.line([(x, y), (x + size, y + size)], fill=MUTED, width=4)
-        draw.line([(x + size, y), (x, y + size)], fill=MUTED, width=4)
-        return
-    draw.line([(x, y + size * 0.6), (x + size * 0.38, y + size)], fill=INK, width=5)
-    draw.line([(x + size * 0.38, y + size), (x + size, y)], fill=INK, width=5)
-
-
-def _value(draw: ImageDraw.ImageDraw, x: int, top: int, width: int, height: int, value: str) -> None:
-    """The real value that changed, set large in the panel: for a change with no screen to crop."""
+def _fit_value(text: str, width: int) -> tuple[ImageFont.FreeTypeFont, list[str]]:
+    """The fact, set as large as the panel allows: a long one shrinks instead of overflowing."""
     size = VALUE_SIZE
-    while size > 16:
-        font = _font(size, bold=True)
-        if max((font.getlength(line) for line in _wrap(value, font, width - 48)), default=0) <= width - 48:
-            break
+    while size > 22:
+        font = _font(size)
+        if all(font.getlength(word) <= width for word in text.split()):
+            return font, _wrap(text, font, width)
         size -= 2
-    font = _font(size, bold=True)
-    lines = _wrap(value, font, width - 48)
-    line_height = size + 8
-    start = top + (height - line_height * len(lines)) / 2
-    for index, line in enumerate(lines):
-        draw.text((x + (width - font.getlength(line)) / 2, start + index * line_height), line, font=font, fill=INK)
+    font = _font(size)
+    return font, _wrap(text, font, width)
 
 
-def _draw_text(draw: ImageDraw.ImageDraw, image: Image.Image, op: tuple) -> None:
-    draw.text((op[1], op[2]), op[3], font=op[4], fill=op[5])
+def _caption_lines(text: str, width: int) -> tuple[ImageFont.FreeTypeFont, list[str]]:
+    """The caption in at most two lines: shrink one step first, then cut on a word and say so.
+
+    A caption that does not fit is a fact file to fix, not a sentence to lose. The last line ends
+    with "..." so a reader sees where the words stop, and no line is ever cut mid-word.
+    """
+    for size in (CAPTION_SIZE, CAPTION_SIZE - 4):
+        font = _font(size)
+        lines = _wrap(text, font, width)
+        if len(lines) <= 2:
+            return font, lines
+    font = _font(CAPTION_SIZE - 4)
+    kept: list[str] = []
+    for word in text.split():
+        candidate = " ".join([*kept, word, "..."])
+        if len(_wrap(candidate, font, width)) > 2:
+            break
+        kept.append(word)
+    if not kept:
+        kept = text.split()[:1]
+    return font, _wrap(" ".join([*kept, "..."]), font, width)[:2]
 
 
-def _draw_rule(draw: ImageDraw.ImageDraw, image: Image.Image, op: tuple) -> None:
-    draw.line([(MARGIN, op[1]), (WIDTH - MARGIN, op[1])], fill=RULE, width=1)
-
-
-def _draw_meter(draw: ImageDraw.ImageDraw, image: Image.Image, op: tuple) -> None:
-    _, x, top, width, height_px, level, active = op
-    font = _font(METER_SIZE, bold=True)
-    if active:
-        draw.rounded_rectangle([x, top, x + width, top + height_px], radius=8, fill=ACCENT)
-        fill = PAPER
-    else:
-        draw.rounded_rectangle([x, top, x + width, top + height_px], radius=8, outline=RULE, width=2)
-        fill = MUTED
-    draw.text((x + (width - font.getlength(level)) / 2, top + (height_px - font.size) / 2 - 4),
-              level, font=font, fill=fill)
-
-
-def _draw_mark(draw: ImageDraw.ImageDraw, image: Image.Image, op: tuple) -> None:
-    _mark(draw, op[1], op[2], op[3], op[4])
-
-
-def _draw_panel(draw: ImageDraw.ImageDraw, image: Image.Image, op: tuple) -> None:
-    _, x, top, width, height_px, panel = op
-    draw.rectangle([x, top, x + width - 1, top + height_px - 1], fill=PAPER, outline=INK, width=2)
+def _draw_panel(draw: ImageDraw.ImageDraw, image: Image.Image, x: int, top: int, width: int,
+                panel: dict, colour: str, caption_colour: str) -> None:
+    draw.rectangle([x, top, x + width - 1, top + PANEL_H + CAPTION_H - 1], fill=colour)
     if panel["image"]:
-        image.paste(_crop(panel["image"], width - 8, height_px - 8, panel["crop"]), (x + 4, top + 4))
+        image.paste(_cover(panel["image"], width, PANEL_H, panel["crop"]), (x, top))
     else:
-        _value(draw, x, top, width, height_px, panel["value"])
-
-
-def _draw_arrow(draw: ImageDraw.ImageDraw, image: Image.Image, op: tuple) -> None:
-    _, x1, mid_y, x2, _ = op
-    draw.line([(x1, mid_y), (x2 - 12, mid_y)], fill=INK, width=3)
-    draw.polygon([(x2, mid_y), (x2 - 16, mid_y - 8), (x2 - 16, mid_y + 8)], fill=INK)
-
-
-_OP_DRAWERS = {
-    "text": _draw_text,
-    "rule": _draw_rule,
-    "meter": _draw_meter,
-    "mark": _draw_mark,
-    "panel": _draw_panel,
-    "arrow": _draw_arrow,
-}
+        font, lines = _fit_value(panel["value"], width - 48)
+        line_height = font.size + 10
+        start = top + (PANEL_H - line_height * len(lines)) / 2
+        for index, line in enumerate(lines):
+            draw.text((x + (width - font.getlength(line)) / 2, start + index * line_height), line,
+                      font=font, fill="#FFFFFF")
+    draw.rectangle([x, top + PANEL_H, x + width - 1, top + PANEL_H + CAPTION_H - 1],
+                   fill=caption_colour)
+    font, lines = _caption_lines(panel["caption"], width - 40)
+    line_height = font.size + 6
+    start = top + PANEL_H + (CAPTION_H - line_height * len(lines)) / 2
+    for index, line in enumerate(lines):
+        draw.text((x + 20, start + index * line_height), line, font=font, fill=INK)
 
 
 def render(facts: dict) -> Image.Image:
     checked = check_facts(facts)
+    panels = checked["panels"]
+    rows = 2 if len(panels) > 2 else 1
+    panel_w = (COLUMN - GAP) // 2
+    block_h = PANEL_H + CAPTION_H
 
-    # Pass one: lay out, collecting what to draw and how tall the sheet ends up.
-    ops: list[tuple] = []
-    y = MARGIN
+    title_font = _font(TITLE_SIZE)
+    impact_font = _font(IMPACT_SIZE)
+    title_lines = _wrap(checked["title"].upper(), title_font, COLUMN)
+    impact_lines = _wrap(checked["impact"], impact_font, COLUMN)
 
-    if checked["commit"]:
-        sha_font = _font(META_SIZE)
-        ops.append(("text", WIDTH - MARGIN - sha_font.getlength(checked["commit"]), y + 10,
-                    checked["commit"], sha_font, MUTED))
-    if checked["number"]:
-        ops.append(("text", MARGIN, y + 10, f"PR #{checked['number']}", _font(META_SIZE), MUTED))
-    y += 40 + 30
+    header_h = 28 + len(title_lines) * (TITLE_SIZE + 8) + 18 + len(impact_lines) * (IMPACT_SIZE + 6) + 26
+    footer_h = 46
+    height = MARGIN + header_h + GAP + rows * block_h + (GAP if rows > 1 else 0) + footer_h + MARGIN // 2
 
-    for line in _wrap(checked["changed"], _font(CHANGED_SIZE, bold=True), COLUMN):
-        ops.append(("text", MARGIN, y, line, _font(CHANGED_SIZE, bold=True), INK))
-        y += CHANGED_SIZE + 10
-    y += 18
-    ops.append(("rule", y))
-    y += RULE_GAP
-
-    if checked["before"] and checked["after"]:
-        label_y = y
-        ops.append(("mark", MARGIN, label_y + 2, 20, "cross"))
-        ops.append(("text", MARGIN + 30, label_y - 2, checked["before"]["label"], _font(LABEL_SIZE, bold=True), INK))
-        right_x = MARGIN + PANEL_W + PANEL_GAP
-        ops.append(("mark", right_x, label_y + 2, 20, "check"))
-        ops.append(("text", right_x + 30, label_y - 2, checked["after"]["label"],
-                    _font(LABEL_SIZE, bold=True), INK))
-        y += LABEL_SIZE + 18
-        ops.append(("panel", MARGIN, y, PANEL_W, PANEL_H, checked["before"]))
-        ops.append(("panel", right_x, y, PANEL_W, PANEL_H, checked["after"]))
-        mid = y + PANEL_H // 2
-        ops.append(("arrow", MARGIN + PANEL_W + 18, mid, right_x - 18, mid))
-        y += PANEL_H + RULE_GAP
-        ops.append(("rule", y))
-        y += RULE_GAP
-
-    ops.append(("text", MARGIN, y, "risiko", _font(METER_LABEL_SIZE), MUTED))
-    y += METER_LABEL_SIZE + 10
-    meter_w = (COLUMN - 2 * METER_GAP) // 3
-    for index, level in enumerate(RISK_LEVELS):
-        ops.append(("meter", MARGIN + index * (meter_w + METER_GAP), y, meter_w, METER_HEIGHT, level,
-                    level == checked["risk"]))
-    y += METER_HEIGHT + RULE_GAP
-    ops.append(("rule", y))
-    y += RULE_GAP
-
-    ops.append(("text", MARGIN, y, checked["evidence"], _font(EVIDENCE_SIZE), INK))
-    y += EVIDENCE_SIZE + 26
-
-    height = y + MARGIN // 2
     image = Image.new("RGB", (WIDTH, height), PAPER)
     draw = ImageDraw.Draw(image)
 
-    for op in ops:
-        _OP_DRAWERS[op[0]](draw, image, op)
+    # The header band: the problem, then what it costs the reader.
+    draw.rectangle([0, 0, WIDTH - 1, header_h], fill="#F7E9C6")
+    y = 28
+    for line in title_lines:
+        draw.text((MARGIN, y), line, font=title_font, fill=INK)
+        y += TITLE_SIZE + 8
+    y += 18
+    draw.rectangle([0, y - 10, WIDTH - 1, y - 10 + len(impact_lines) * (IMPACT_SIZE + 6) + 20],
+                   fill="#E4572E")
+    y += 4
+    for line in impact_lines:
+        draw.text((MARGIN, y), line, font=impact_font, fill="#FFFFFF")
+        y += IMPACT_SIZE + 6
+
+    # The grid: before and now on the top row, the facts under them.
+    top = MARGIN + header_h + GAP
+    for index, panel in enumerate(panels):
+        row, column = divmod(index, 2)
+        x = MARGIN + column * (panel_w + GAP)
+        panel_top = top + row * (block_h + GAP)
+        _draw_panel(draw, image, x, panel_top, panel_w, panel, PANEL_COLOURS[index % len(PANEL_COLOURS)],
+                    CAPTION_COLOURS[index % len(CAPTION_COLOURS)])
+
+    # The footer: which commit this picture is evidence for.
+    footer_y = top + rows * block_h + (GAP if rows > 1 else 0) + 16
+    draw.line([(MARGIN, footer_y), (WIDTH - MARGIN, footer_y)], fill=RULE, width=2)
+    footer_font = _font(FOOTER_SIZE)
+    label = f"PR #{checked['number']}" if checked["number"] else "PR"
+    draw.text((MARGIN, footer_y + 12), label, font=footer_font, fill=MUTED)
+    if checked["commit"]:
+        draw.text((WIDTH - MARGIN - footer_font.getlength(checked["commit"]), footer_y + 12),
+                  checked["commit"], font=footer_font, fill=MUTED)
     return image
 
 
