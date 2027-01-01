@@ -243,61 +243,77 @@ export const MapView = defineComponent({
 
         return
       }
-      created.addControl(new lib.AttributionControl({ compact: true }), 'bottom-left')
-      // Zoom in and zoom out, the reference app's own pair, bottom right.
-      created.addControl(new lib.NavigationControl({ showCompass: false }), 'bottom-right')
-      instance.current = created
+      let observer: ResizeObserver | null = null
 
-      const draw = () => {
-        if (!alive) {
-          return
-        }
-        const shown = visiblePlaces.current
+      try {
+        created.addControl(new lib.AttributionControl({ compact: true }), 'bottom-left')
+        // Zoom in and zoom out, the reference app's own pair, bottom right.
+        created.addControl(new lib.NavigationControl({ showCompass: false }), 'bottom-right')
+        instance.current = created
 
-        return setRoute(routeOn.current && shown.length > 1 ? projectRoute(created, shown) : '')
+        const draw = () => {
+          if (!alive) {
+            return
+          }
+          const shown = visiblePlaces.current
+
+          return setRoute(routeOn.current && shown.length > 1 ? projectRoute(created, shown) : '')
+        }
+        redraw.current = draw
+        // `style.load` fires once the style is parsed, which does not need a rendered
+        // frame; `load` waits for the first one. A card that is still unmeasured when
+        // the map is created never renders a frame, so waiting only for `load` left the
+        // map dead: no pins, no camera, no tiles. Either event is enough to draw.
+        const markReady = () => {
+          if (alive) {
+            setReady(true)
+            draw()
+          }
+        }
+        created.on('style.load', markReady)
+        created.on('load', markReady)
+        // maplibre does not watch its container: the reference app re-measures on every
+        // size change, and a map built at zero size has to be told when it grows.
+        const observer = new ResizeObserver(entries => {
+          created.resize()
+          const box = entries[0]?.contentRect
+          const next = `${Math.round(box?.width ?? 0)}x${Math.round(box?.height ?? 0)}`
+          if (alive) {
+            setSizeKey(previous => (previous === next ? previous : next))
+          }
+        })
+        observer.observe(node)
+        created.on('move', draw)
+        created.on('zoom', draw)
+        created.on('sourcedata', event => {
+          if (alive && event.sourceId === 'tiles' && created.isSourceLoaded('tiles')) {
+            setBasemap('tiles')
+          }
+        })
+        created.on('error', () => {
+          if (alive) {
+            setBasemap('background')
+          }
+        })
+      } catch (error) {
+        // A map that exists but cannot finish setup must not leak: undo what was built
+        // and say so on the card, the same way a failed constructor does.
+        observer?.disconnect()
+        pins.current.forEach(entry => entry.marker.remove())
+        pins.current.clear()
+        created.remove()
+        instance.current = null
+        redraw.current = null
+        setFailure(error instanceof Error ? `${error.name}: ${error.message}` : String(error))
+
+        return
       }
-      redraw.current = draw
-      // `style.load` fires once the style is parsed, which does not need a rendered
-      // frame; `load` waits for the first one. A card that is still unmeasured when
-      // the map is created never renders a frame, so waiting only for `load` left the
-      // map dead: no pins, no camera, no tiles. Either event is enough to draw.
-      const markReady = () => {
-        if (alive) {
-          setReady(true)
-          draw()
-        }
-      }
-      created.on('style.load', markReady)
-      created.on('load', markReady)
-      // maplibre does not watch its container: the reference app re-measures on every
-      // size change, and a map built at zero size has to be told when it grows.
-      const observer = new ResizeObserver(entries => {
-        created.resize()
-        const box = entries[0]?.contentRect
-        const next = `${Math.round(box?.width ?? 0)}x${Math.round(box?.height ?? 0)}`
-        if (alive) {
-          setSizeKey(previous => (previous === next ? previous : next))
-        }
-      })
-      observer.observe(node)
-      created.on('move', draw)
-      created.on('zoom', draw)
-      created.on('sourcedata', event => {
-        if (alive && event.sourceId === 'tiles' && created.isSourceLoaded('tiles')) {
-          setBasemap('tiles')
-        }
-      })
-      created.on('error', () => {
-        if (alive) {
-          setBasemap('background')
-        }
-      })
 
       const pinsNow = pins.current
 
       return () => {
         alive = false
-        observer.disconnect()
+        observer?.disconnect()
         pinsNow.forEach(entry => entry.marker.remove())
         pinsNow.clear()
         created.remove()
