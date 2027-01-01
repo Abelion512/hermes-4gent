@@ -85,7 +85,7 @@ REQUIRED_SECTIONS = frozenset({"In plain words", "Infographic"})
 # The portraits of "Before and after": two columns, base and PR ini. They are optional — a change
 # with no surface to show says so in one line — so a body that leaves them empty is not refused, and
 # this table is skipped by the checks below.
-PORTRAIT_HEADER = ("base", "pr ini")
+PORTRAIT_HEADER = ("base", "this pr")
 
 # A table is the one place a body states what changed per thing, before and after. A table with a
 # header and no row, or rows whose cells are all a placeholder, says nothing and reads as filled.
