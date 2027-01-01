@@ -10,7 +10,7 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { type DelegateRow, delegateProgress } from './delegate-model'
+import { delegateProgress, type DelegateRow } from './delegate-model'
 import { workTaskStatus } from './work-task'
 
 const row = (status: DelegateRow['status']): DelegateRow => ({
