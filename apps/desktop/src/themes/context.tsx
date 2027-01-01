@@ -429,8 +429,9 @@ function holdTransitionsThroughSwitch(root: HTMLElement, skin: string, mode: 'da
 }
 
 // Built-in themes can use the shipped artwork set; user-installed, backend and contributed skins keep
-// owning their canvas, even though they share the same custom-skin surface tokens. Its own function so
-// the theme painter stays under the complexity cap.
+// owning their canvas, even though they share the same custom-skin surface tokens. A retinted copy of a
+// built-in (`accentOf`) is not one of those: only the accent moved, so the copy keeps the artwork of the
+// canvas it came from. Its own function so the theme painter stays under the complexity cap.
 function markArtworkTheme(root: HTMLElement, theme: DesktopTheme, skinName: string) {
   const artworkThemeName = theme.accentOf ?? skinName
   if (Object.prototype.hasOwnProperty.call(BUILTIN_THEMES, artworkThemeName)) {

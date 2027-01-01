@@ -86,6 +86,20 @@ it('enables the shipped artwork map for every built-in theme, but not for user t
   removeUserTheme(userTheme.name)
 })
 
+it('keeps a built-in theme’s artwork on an accent-retinted copy of it', () => {
+  $shellChoice.set(true)
+  mount()
+
+  const copy = { ...BUILTIN_THEMES.nous, accentOf: 'nous', name: 'nous-accent-artwork-test' }
+  installUserTheme(copy)
+  act(() => seen?.setTheme(copy.name))
+
+  // Only the accent moved: the copy is still drawn on nous's canvas, so it keeps nous's artwork.
+  expect(window.document.documentElement.dataset.artworkTheme).toBe('nous')
+
+  removeUserTheme(copy.name)
+})
+
 it('follows a highlight preview and restores the committed skin on clear', () => {
   mount()
 
