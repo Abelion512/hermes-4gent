@@ -61,9 +61,15 @@ export function OpenUiChatSurface({ fallback, kind, lang, onAction, sessionId }:
           setParts(next)
         }
       },
-      () => {
+      (error: unknown) => {
         if (alive) {
           setFailed(true)
+          // The reason belongs in the DOM. Without it a card that could not load looks exactly like
+          // one the library rejected, and a failed run leaves nothing to diagnose.
+          setErrors(previous => [
+            ...previous,
+            error instanceof Error ? `${error.name}: ${error.message}` : String(error)
+          ])
         }
       }
     )
@@ -150,7 +156,9 @@ export function OpenUiChatSurface({ fallback, kind, lang, onAction, sessionId }:
         },
         // Escapes the program wrote inside its strings are characters by now, so a
         // `\n` in a reference program is a line break instead of two visible letters.
-        response: unescapeLangStrings(kept.join('\n'))
+        // The quote and backslash escapes stay as written: this text goes back to the parser, and an
+        // unescaped quote ends the string it sits in (`Markdown("say "hi"")` is not a program).
+        response: unescapeLangStrings(kept.join('\n'), { keepQuoteEscapes: true })
       })
     ),
     refused
