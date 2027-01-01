@@ -31,8 +31,10 @@ vi.mock('@openuidev/react-lang', async () => {
 
   return {
     Renderer: (props: {
+      initialState?: Record<string, unknown>
       onAction?: (event: { params?: Record<string, unknown>; type: string }) => void
       onError?: (errors: { message: string }[]) => void
+      onStateUpdate?: (state: Record<string, unknown>) => void
       response: string
     }) => {
       stub.renders += 1
@@ -47,8 +49,17 @@ vi.mock('@openuidev/react-lang', async () => {
       // button carries `@ToAssistant`.
       return React.createElement(
         'div',
-        { 'data-stub': 'drawn' },
+        { 'data-stub': 'drawn', 'data-stub-initial': JSON.stringify(props.initialState ?? null) },
         props.response,
+        React.createElement(
+          'button',
+          {
+            'data-stub-state': '',
+            onClick: () => props.onStateUpdate?.({ tab: 2 }),
+            type: 'button'
+          },
+          'state'
+        ),
         React.createElement(
           'button',
           {
@@ -158,6 +169,30 @@ describe('failureDetail', () => {
 
   it('says nothing when the library gave no words', () => {
     expect(failureDetail([])).toBe('')
+  })
+})
+
+describe('the state a program keeps across a remount', () => {
+  it('hands the renderer the saved values and reports every change', async () => {
+    const onStateUpdate = vi.fn()
+
+    const { baseElement } = render(
+      <OpenUiLangSurface
+        fallback={<p>kata asli</p>}
+        initialState={{ tab: 1 }}
+        lang={PROGRAM}
+        onStateUpdate={onStateUpdate}
+      />
+    )
+
+    await screen.findByText('handoff')
+
+    // The card mounts with what the reader left behind, not with the program's defaults.
+    expect(baseElement.querySelector('[data-stub]')?.getAttribute('data-stub-initial')).toBe('{"tab":1}')
+
+    fireEvent.click(screen.getByText('state'))
+
+    expect(onStateUpdate).toHaveBeenCalledWith({ tab: 2 })
   })
 })
 

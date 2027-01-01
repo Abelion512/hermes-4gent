@@ -95,6 +95,20 @@ describe('a card whose program the library refuses', () => {
     expect(lastResponse().split('\n')).toHaveLength(PROGRAM.split('\n').length - 1)
   })
 
+  it('hands the parser an escaped quote instead of a broken string', async () => {
+    // A card whose text carries a quote arrives escaped, the way the program wrote it. Unescaping it
+    // here used to hand the parser `Markdown("He said "hello" on the call")`: a string that ends at the
+    // second quote, and a program the library refuses. The card is what the reader was sent, so the
+    // escape has to survive the trip.
+    const quoted = 'root = Markdown("He said \\"hello\\" on the call")'
+    const { container } = draw(quoted)
+
+    await waitFor(() => expect(container.querySelector('[data-openui="card"]')).not.toBeNull())
+
+    expect(lastResponse()).toBe(quoted)
+    expect(lastResponse()).toContain('\\"hello\\"')
+  })
+
   it('falls back to the prose only when nothing is left to draw', async () => {
     const { container } = draw('Broken(:::')
 

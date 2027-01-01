@@ -58,6 +58,7 @@ export function replyGate(
 export function startReplyToMessage({
   author,
   messageId,
+  programLabel,
   readOnly,
   rowId,
   scopeKey,
@@ -66,6 +67,8 @@ export function startReplyToMessage({
 }: {
   author: ReplyTarget['author']
   messageId: string
+  /** The locale's words for a program quote (`assistant.thread.programExcerpt`). */
+  programLabel?: string
   readOnly: boolean
   rowId: number | undefined
   scopeKey: null | string | undefined
@@ -76,7 +79,7 @@ export function startReplyToMessage({
     return false
   }
 
-  const excerpt = replyExcerpt(text)
+  const excerpt = replyExcerpt(text, programLabel)
 
   if (!excerpt) {
     return false
