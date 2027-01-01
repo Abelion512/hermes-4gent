@@ -13,6 +13,11 @@ the three-box risk meter. What is left, top to bottom:
 Nothing else goes in the image. The sentences that explain the change belong in the PR body; a list
 of points or a made-up flow diagram inside the image is prose the image exists to replace.
 
+Every word in the picture comes from the pull request's own facts: the commit subjects, the files it
+changes, and the values that differ before and after in the diff — a function name, a config key, a
+count. A panel that cannot be filled from those facts stays empty; an invented sentence is worse than
+no panel, because the picture would then claim something the diff does not say.
+
     python scripts/ci/pr_infographic.py --schema
     python scripts/ci/pr_infographic.py --facts pr-80.json --out pr-80.png
 
