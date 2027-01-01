@@ -23,13 +23,20 @@ import { createElement, type ReactNode, useEffect, useRef, useState } from 'reac
 import { Button } from '@/components/ui/button'
 import { ErrorIcon } from '@/components/ui/error-state'
 
-import { looksLikeProgram, programAttempt, programInTranscript, programText, renderableProgram } from './lang-program'
+import {
+  looksLikeProgram,
+  programAttempt,
+  programCandidate,
+  programInTranscript,
+  programText,
+  renderableProgram
+} from './lang-program'
 import { messageOf } from './message-of'
 import { CardRowRails } from './openui-card-rail'
 
 // Read in `markdown-text.tsx` to decide how a message is drawn; re-exported here
 // so the transcript keeps importing them from the surface that draws them.
-export { looksLikeProgram, programAttempt, programInTranscript, programText }
+export { looksLikeProgram, programAttempt, programCandidate, programInTranscript, programText }
 
 type Parts = {
   Renderer: any

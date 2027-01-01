@@ -177,6 +177,32 @@ export function programInTranscript(text: string): boolean {
   return looksLikeProgram(text) || programAttempt(text)
 }
 
+/** Whether a message is still plausibly a program while it is arriving.
+ *
+ * `looksLikeProgram` needs the entry point, so a stream that opens with
+ * `$cups = 2`, a comment, or a data array before `root = Col(` reads as prose for
+ * as long as that prefix lasts: the reader sees the model's source and then a
+ * card. This answers the weaker question the transcript asks while a turn runs —
+ * every line so far opens a statement, is a comment, or continues the one above —
+ * so the prefix waits behind the same mark the program itself waits behind.
+ *
+ * Deliberately not used to draw anything: only a settled message that passes
+ * `looksLikeProgram` becomes a surface.
+ */
+export function programCandidate(text: string): boolean {
+  if (text.includes('```')) {
+    return false
+  }
+
+  const body = text.trim()
+
+  if (body === '') {
+    return false
+  }
+
+  return everyLineIsAStatement(body)
+}
+
 /** The program as the renderer reads it: its own string escapes resolved. */
 export function renderableProgram(text: string): string {
   return unescapeLangStrings(programText(text))
