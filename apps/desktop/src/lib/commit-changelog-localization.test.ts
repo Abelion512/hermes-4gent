@@ -18,8 +18,8 @@ describe('changelog display copy', () => {
       expect(buildCommitChangelog(commits, { labels: { other: '其他改进' } })).toEqual([])
     }
 
-    expect(buildCommitChangelog([{ summary: 'fix: real change' }], { labels: { other: '其他改进' } })[0].items).toEqual([
-      'Real change'
-    ])
+    expect(buildCommitChangelog([{ summary: 'fix: real change' }], { labels: { other: '其他改进' } })[0].items).toEqual(
+      ['Real change']
+    )
   })
 })

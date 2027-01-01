@@ -6,12 +6,7 @@ import type { DesktopUpdateStatus } from '@/global'
 import { I18nProvider } from '@/i18n/context'
 import { en } from '@/i18n/en'
 import { $shellChoice } from '@/store/shell-variant'
-import {
-  $desktopVersion,
-  $updateOverlayOpen,
-  $updateOverlayTarget,
-  $updateStatus
-} from '@/store/updates'
+import { $desktopVersion, $updateOverlayOpen, $updateOverlayTarget, $updateStatus } from '@/store/updates'
 
 import { UpdatesOverlay } from './updates-overlay'
 
