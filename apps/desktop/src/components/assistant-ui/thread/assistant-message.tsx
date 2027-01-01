@@ -1696,6 +1696,7 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
     startReplyToMessage({
       author: 'assistant',
       messageId,
+      programLabel: copy.programExcerpt,
       readOnly,
       rowId: replyRowId,
       scopeKey: scope.sessionKey,
