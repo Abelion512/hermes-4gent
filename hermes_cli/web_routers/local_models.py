@@ -651,6 +651,17 @@ def local_models_hardware(profile: Optional[str] = None):
     # The CPU engine's budget is system RAM: the card's memory reading would be set against it.
     if not budget.cpu_engine:
         out.update(_quiet(_nvidia_smi_facts, {}))
+    # The statusbar's host block reads these beside RAM. Each is the machine's own source,
+    # and a host without one reports null rather than a made-up number. A sensor that answers
+    # with something unexpected is garnish too: it must not take the hardware payload down
+    # with it, because the bar's RAM and VRAM readings come from the same response.
+    load = _quiet(hardware.load_average, None)
+    out.update({
+        "cpu_temp_c": _quiet(hardware.cpu_temperature_c, None),
+        "load_1": load[0] if load else None,
+        "load_5": load[1] if load else None,
+        "load_15": load[2] if load else None,
+    })
     return out
 
 
