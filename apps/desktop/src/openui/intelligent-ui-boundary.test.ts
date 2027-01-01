@@ -61,7 +61,6 @@ const LIBRARY_ELEMENT_EXCEPTIONS = [
   // Phone body copy reads at regular weight on a 26px line; the library draws it at 500, which is the
   // weight this rule has to reach, and the text block is where the size lives.
   /^\[class\*='openui-intelligent-theme'\] \.openui-intelligent-text \{$/
-] \.openui-intelligent-text \{/
 ]
 
 /**
