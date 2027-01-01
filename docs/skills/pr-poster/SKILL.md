@@ -140,13 +140,22 @@ Six questions, every answer yes.
 
 ## Where it goes
 
-Uploaded into `## Infografis` as a body attachment, never committed to the tree, with one line
-under it naming the short head SHA it was drawn for.
+Committed to `docs/pr-evidence/<pr number>/<what it shows>.png`, and referenced from `## Infografis`
+by its raw URL at the commit that added it. Under the picture goes one line naming the head that
+contains the file and, when they differ, the head the picture was drawn for:
 
-## File size when the poster is committed
+```
+digambar untuk head `<sha that contains the file>` (kode yang digambar sama dengan `<sha drawn>`;
+commit sesudahnya hanya menambah berkas gambarnya).
+```
 
-A poster kept in `docs/pr-evidence/` is a binary in the tree, and the repository guards fail any binary
-over 500 KiB.
+One poster per pull request, and the file is named for what the picture shows, not for the run. A
+body attachment is not the route: it leaves the picture outside the tree, where the next person
+cannot re-check or replace it.
+
+## File size
+
+A poster in the tree is a binary, and the repository guards fail any binary over 500 KiB.
 
 - A 1024x1102 render comes back at 1.6-2 MB, so compress it before the commit, not after CI turns red.
 - The proven command: `pngquant --quality=55-80 --speed 1 --strip --force --output out.png in.png`.
