@@ -39,6 +39,10 @@ function launches(mode: ArtworkMode, count: number): Artwork[] {
   return seen
 }
 
+// The stylesheet is read as text on purpose, and only for the one thing a DOM cannot show:
+// which selectors exist. jsdom has no cascade, so no computed style here can tell whether an
+// artwork selector is scoped to `[data-artwork-theme]`; the behaviour side (the marker is set on
+// the root for a built-in theme and not for a user skin) is asserted in `custom-skin.test.tsx`.
 // `new URL(..., import.meta.url)` is not a file: URL under vitest's transform, so resolve the
 // stylesheet from this file's own directory instead.
 const artworkCss = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'portal-artwork.css'), 'utf8')
