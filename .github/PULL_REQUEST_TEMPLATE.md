@@ -28,9 +28,13 @@ fungsi.
 |---|---|---|
 | nama berkas, komponen, selector, atau perintah | nilai sebelum | nilai sesudah |
 
-Perubahan yang punya permukaan (layar, halaman, komponen) menambahkan potret keadaan `main` dan
-potret head di bawah tabel. Perubahan yang tidak punya permukaan (skrip, CI, data, dokumen) menulis
-`tidak ada` beserta alasannya.
+Potret keadaan sebelum dan sesudah, opsional: wajib diisi kalau perubahan ini kelihatan (UI, template,
+halaman, keluaran terminal). Kalau tidak ada yang kelihatan, tulis `tidak ada` beserta satu alasan
+singkat.
+
+| base | PR ini |
+|---|---|
+| potret keadaan sebelum | potret keadaan sesudah |
 
 ## Cause
 
