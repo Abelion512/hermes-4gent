@@ -1,21 +1,27 @@
 <!--
-  Body standar. Dua bagian wajib: paragraf "In plain words" dan gambar di "Infographic". Sisanya
-  dipakai sesuai besar perubahan — body yang mengisi semua bagian untuk perubahan tiga baris lebih
-  sulit dibaca daripada body yang mengisi yang perlu. Bagian yang ada tetap diperiksa: tidak boleh
-  kosong, dan tabelnya harus berisi baris data.
+  Body standar. Dua bagian wajib: paragraf "In plain words" di awal, dan gambar di "Infographic" di
+  akhir. Semua bagian lain opsional: pakai yang perlu untuk perubahan ini, dan bagian yang dipakai
+  harus terisi.
 
-  Urutan dan nama bagiannya disalin dari body PR teknium1 di NousResearch/hermes-agent (#181339,
-  #181471, #181460, #181438, #181436, #181354, #181353). Judul bagian tetap Inggris seperti
-  rujukannya; isi tiap bagian Bahasa Indonesia penuh.
+  Urutan di bawah ini urutan tetap. Bagian yang tidak dipakai dihapus, bukan dikosongkan. Judul bagian
+  tetap Inggris; isi tiap bagian Bahasa Indonesia penuh, kecuali path, perintah, SHA, dan nama check.
 
-  Bahasanya bahasa biasa, bukan jargon. Pembaca body ini orang yang memakai produknya, bukan yang
-  menulis kodenya. Nama berkas, selector, dan nama fungsi boleh muncul di tabel sebagai rujukan; di
-  kalimat penjelas, yang ditulis adalah apa yang berubah buat orangnya.
+  Daftar ini katalog lengkap dari body PR rujukan, jadi agent tahu bagian mana yang tersedia dan di
+  mana letaknya. Frekuensi pemakaian tiap bagian dan contohnya ada di docs/engineering/pr-body.md.
 -->
 
 **In plain words:** Apa yang pembaca lihat sebelum dan sesudah perubahan ini, untuk siapa, dan apa
 yang sengaja tidak berubah. Bahasa biasa: apa yang berubah buat orang yang memakainya, bukan nama
 fungsi.
+
+## Fixes #N / Part of #N
+
+- Nomor issue yang ditutup atau disinggung PR ini. Hapus bagian ini kalau tidak ada issue-nya.
+
+## Cause
+
+- Akar masalah yang tidak kelihatan dari diff: apa yang salah buat pemakainya, dan kenapa perbaikan
+  yang ini yang dipilih.
 
 ## What changed
 
@@ -36,26 +42,55 @@ singkat.
 |---|---|
 | potret keadaan sebelum | potret keadaan sesudah |
 
-## Cause
+## Evidence / live repro
 
-- Kalau akar masalahnya tidak kelihatan dari diff, tulis di sini dalam bahasa biasa: apa yang salah
-  buat pemakainya, dan kenapa perbaikan yang ini yang dipilih.
+- Bukti dari sistem yang benar-benar dijalankan: keluaran perintah, potongan log, atau langkah
+  reproduksi yang bisa diulang pembaca.
+
+## Screenshots
+
+- Potret layar untuk perubahan yang terlihat. Kalau tidak ada yang bisa dipotret, tulis `tidak ada`
+  beserta alasannya.
 
 ## Tests
 
 - Apa yang dibuktikan tes ini, dalam bahasa biasa. Nama berkas tes boleh disebut sekali di kurung.
   Jangan menulis nama fungsi tesnya sebagai penjelas.
 
-## Limits
+## Decision
+
+- Pilihan desain yang diambil di PR ini dan alasannya, satu baris per keputusan, bahasa biasa.
+
+## Review
+
+- Catatan review yang relevan: siapa yang perlu melihat, temuan yang sudah ditutup dan bagaimana.
+
+## Credit
+
+- Kerja orang lain yang dipakai di PR ini, atau PR lain yang harus mendarat lebih dulu.
+
+## Not covered
 
 - Batas yang jujur: apa yang tidak dijalankan, apa yang tidak diubah, apa yang bergantung pada hal
   lain.
 
-## Decision
+## How it works
 
-- Pilihan yang diambil di PR ini dan alasannya, satu baris per keputusan, bahasa biasa.
+- Alur perubahan ini dalam beberapa baris, kalau tidak kelihatan dari diff.
+
+## Related
+
+- PR, issue, atau dokumen lain yang berhubungan dengan perubahan ini.
 
 ## Infographic
 
 Satu gambar, hasil `scripts/ci/pr_infographic.py`, diunggah ke body sebagai lampiran GitHub. Di
 bawahnya satu baris: `digambar untuk head <sha-pendek>`.
+
+## Legacy sections (jangan dipakai)
+
+Bagian di bawah ini pernah ada di template lama. Jangan dipakai untuk PR baru; ditulis di sini hanya
+supaya agent tahu asalnya kalau menemukannya di PR lama. Gate tidak memeriksa blok ini.
+
+- **Summary** — dipakai sampai Oktober 2026, 0 sejak itu.
+- **Checklist** — 8 dari 1.600 body (0,5%), era template lama.
