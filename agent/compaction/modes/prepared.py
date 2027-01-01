@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- the size is upstream's, not this merge's: the file is byte-identical to NousResearch/hermes-agent at b3458f44a3 (1210 lines) and the fork's main carried 1180 only because it stopped before that rewrite. Splitting upstream's module inside a sync PR would conflict on the split at every later sync, which is the opposite of what the sync is for.
 """Prepared compaction (``compression.prepare_ahead``, default on).
 
 When the provider-reported prompt size comes within ``PREPARE_BAND_RATIO`` of the compaction trigger, the turn loop

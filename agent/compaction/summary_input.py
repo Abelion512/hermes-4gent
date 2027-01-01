@@ -1,3 +1,4 @@
+# health: allow FILE_LINES -- the size is upstream's, not this merge's: the file is byte-identical to NousResearch/hermes-agent at b3458f44a3 (513 lines) and the fork's main carried 468 before that rewrite. Splitting upstream's module inside a sync PR would conflict on the split at every later sync.
 """Summarizer input for context compression: pre-LLM skips, bounded sampling and typed messages.
 
 Three steps prepare what the summary model sees, in call order:
