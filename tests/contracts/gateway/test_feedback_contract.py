@@ -50,6 +50,17 @@ def test_undo_removes_the_newest_row_of_that_session_only(backend, scope_a):
     assert store.feedback.undo_last("s-1") is False
 
 
+def test_undo_follows_the_write_order_not_the_clock(backend, scope_a):
+    store = backend.open(scope_a)
+
+    # A clock that steps back between two verdicts must not decide which one undo takes.
+    _record(store, "s-1", "ok", now=300.0)
+    _record(store, "s-1", "bad", tag="gambar", now=100.0)
+
+    assert store.feedback.undo_last("s-1") is True
+    assert [row.verdict for row in store.feedback.recent("s-1", limit=10)] == ["ok"]
+
+
 def test_stats_counts_per_model_inside_the_window(backend, scope_a):
     store = backend.open(scope_a)
 

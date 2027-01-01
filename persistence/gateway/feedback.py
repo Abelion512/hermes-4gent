@@ -66,7 +66,7 @@ class FeedbackRepository(Protocol):
         ...
 
     def undo_last(self, session_id: str) -> bool:
-        """Remove the newest row of *session_id*; ``False`` when the session has none."""
+        """Remove the last row written for *session_id*, whatever its timestamp says; ``False`` when the session has none."""
         ...
 
     def tally(self, session_id: str, *, since: float) -> tuple[ModelFeedback, ...]:

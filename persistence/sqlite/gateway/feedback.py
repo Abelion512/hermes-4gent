@@ -22,9 +22,11 @@ _INSERT = (
     "INSERT INTO ui_feedback (ts, session_id, message_id, answer_index, verdict, tag, model, note)"
     " VALUES (?, ?, ?, ?, ?, ?, ?, NULL)"
 )
+# The row's own id, not its timestamp: ``/ui undo`` takes back the verdict the reader just
+# gave, and a clock that steps backwards between two verdicts must not make it take the other one.
 _UNDO = (
     "DELETE FROM ui_feedback WHERE id = ("
-    " SELECT id FROM ui_feedback WHERE session_id = ? ORDER BY ts DESC, id DESC LIMIT 1)"
+    " SELECT id FROM ui_feedback WHERE session_id = ? ORDER BY id DESC LIMIT 1)"
 )
 _TALLY = (
     "SELECT model, verdict, COUNT(*) FROM ui_feedback"

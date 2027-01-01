@@ -25,6 +25,7 @@ from ..gateway.hosted_rooms import (
     HostedRoomReplicaRepository,
     HostedRoomRepository,
 )
+from ..gateway.feedback import FeedbackRepository
 from ..gateway.routing import RoutingRepository
 from ..housekeeping.maintenance import SessionMaintenance
 from ..housekeeping.profile_identity import ProfileIdentityRepository
@@ -59,6 +60,7 @@ class PersistenceStore(Protocol):
     bindings: SessionBindingRepository
     coordination: CoordinationRepository
     routing: RoutingRepository
+    feedback: FeedbackRepository
     hosted_rooms: HostedRoomRepository
     hosted_room_peers: HostedRoomPeerRepository
     hosted_room_replicas: HostedRoomReplicaRepository
