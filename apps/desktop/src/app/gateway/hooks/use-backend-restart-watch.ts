@@ -1,14 +1,30 @@
 import { useStore } from '@nanostores/react'
 import { useEffect } from 'react'
 
+import { translateNow } from '@/i18n'
 import { $backendRestartWatch, dismissBackendRestartPrompt, stepBackendRestartWatch } from '@/store/backend-restart-watch'
 import { $activeGatewayRoute, gatewayRouteState } from '@/store/gateway'
+import { notifyError } from '@/store/notifications'
 import { $connection } from '@/store/session'
 import { $workingSessionIds } from '@/store/session-states'
 import { $gatewayRestarting, runGatewayRestart } from '@/store/system-actions'
 
 /** How often the watch re-reads the connection. Cheap: atom reads and one subtraction. */
 const TICK_MS = 1_000
+
+/**
+ * Start a restart and make sure a failure is seen.
+ *
+ * `runGatewayRestart` already notifies the failures it catches itself, but anything thrown before
+ * its own try block (capturing the target, the shared-gateway confirm) would reject this promise
+ * with nobody listening. Reporting it the same way keeps the popup honest: the user always learns
+ * that the restart did not happen.
+ */
+function restartNow(): void {
+  void runGatewayRestart().catch((error: unknown) => {
+    notifyError(error, translateNow('commandCenter.gatewayRestartFailed'))
+  })
+}
 
 export interface BackendRestartWatch {
   /** Draw the popup. */
@@ -50,7 +66,7 @@ export function useBackendRestartWatch(): BackendRestartWatch {
       }
 
       if (next.action === 'restart') {
-        void runGatewayRestart().catch(() => undefined)
+        restartNow()
       }
     }
 
@@ -64,9 +80,7 @@ export function useBackendRestartWatch(): BackendRestartWatch {
     open: state.promptOpen,
     attempts: state.attempts,
     restarting,
-    restart: () => {
-      void runGatewayRestart().catch(() => undefined)
-    },
+    restart: restartNow,
     dismiss: () => {
       $backendRestartWatch.set(dismissBackendRestartPrompt($backendRestartWatch.get()))
     }
