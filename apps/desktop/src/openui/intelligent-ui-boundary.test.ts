@@ -57,7 +57,7 @@ const LIBRARY_ELEMENT_EXCEPTIONS = [/\[class\*='openui-intelligent-theme'\] \.op
 const IMPORT_BASELINE: Record<string, number> = {
   'intelligent-ui-extensions.tsx': 1,
   'lang-emission.ts': 1,
-  'lang-surface.tsx': 1,
+  'lang-surface.tsx': 2,
   'openui-emission.ts': 1,
   'openui-native.tsx': 1
 }
@@ -72,17 +72,29 @@ function cssOffenders(text: string): string[] {
   })
 }
 
-/** The first import of the Hermes render path in a file, if it has one. */
+/**
+ * Every import of the Hermes render path in a file.
+ *
+ * All of them, not the first: a file that already imports one thing from `@/components`
+ * may not import a second for free, and counting only the first line hid that.
+ */
 function importOffenders(name: string, text: string): string[] {
-  const line = text.split('\n').find(entry => HERMES_IMPORT.test(entry))
-
-  return line ? [`${name}: ${line.trim()}`] : []
+  return text
+    .split('\n')
+    .filter(entry => HERMES_IMPORT.test(entry))
+    .map(entry => `${name}: ${entry.trim()}`)
 }
 
-/** Every `className` that comes from a Hermes stylesheet. */
+/**
+ * Every `className` that comes from a Hermes stylesheet.
+ *
+ * The three shapes a class name is written in: a plain string, a template literal, and
+ * an expression. The expression branch is the one that used to be missed, so
+ * `className={styles.card}` and `className={cx('hermes-panel')}` passed unseen.
+ */
 function classOffenders(name: string, text: string): string[] {
-  return Array.from(text.matchAll(/className=(?:"([^"]*)"|\{`([^`]*)`\})/g))
-    .map(match => match[1] ?? match[2] ?? '')
+  return Array.from(text.matchAll(/className=(?:"([^"]*)"|\{`([^`]*)`\}|\{([^}]*)\})/g))
+    .map(match => match[1] ?? match[2] ?? match[3] ?? '')
     .filter(value => /hermes-|\bstyles\./.test(value))
     .map(value => `${name}: ${value.slice(0, 80)}`)
 }
@@ -135,6 +147,10 @@ describe('the boundary guard itself', () => {
   it('reports an import of the Hermes render path', () => {
     expect(importOffenders('example.tsx', "import { Button } from '@/components/ui/button'")).toHaveLength(1)
     expect(importOffenders('example.tsx', "import { helper } from './local-helper'")).toHaveLength(0)
+    // Every line, not just the first: a second import into the same file is a second reach.
+    expect(
+      importOffenders('example.tsx', "import { Button } from '@/components/ui/button'\nimport { Icon } from '@/components/ui/icon'")
+    ).toHaveLength(2)
   })
 
   it('reports CSS that styles a library element', () => {
@@ -149,6 +165,8 @@ describe('the boundary guard itself', () => {
   it('reports a Hermes class name on an element', () => {
     expect(classOffenders('example.tsx', 'className="hermes-card"')).toHaveLength(1)
     expect(classOffenders('example.tsx', 'className={`${styles.card}`}')).toHaveLength(1)
+    expect(classOffenders('example.tsx', 'className={styles.card}')).toHaveLength(1)
+    expect(classOffenders('example.tsx', "className={cx('hermes-panel')}")).toHaveLength(1)
     expect(classOffenders('example.tsx', 'className="openui-intelligent-card"')).toHaveLength(0)
   })
 })
