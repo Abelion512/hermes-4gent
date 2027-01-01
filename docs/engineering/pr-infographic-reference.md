@@ -3,8 +3,9 @@
 Gambar di body PR menyalin poster teknium1 di `NousResearch/hermes-agent`, bukan render generator kita.
 Dokumen ini ditulis ulang 1 Jan 2027 dari 34 PR yang saya buka pikselnya, bukan dari judul bagian.
 
-- Bahan: 34 PR teknium1, 91 berkas media (37 PNG poster, 49 PNG screenshot, 5 MP4 contoh video).
-- Diunduh ke `/downloads/prs/<nomor-pr>/`; nama berkas aslinya dipertahankan.
+- Bahan: 34 PR teknium1, 101 berkas media (96 gambar, 5 MP4 contoh video).
+- Sumbernya body PR, komentar issue, dan komentar review tiap PR di upstream. URL media dan tipenya
+  dibaca dari API; ukuran gambar dibaca dari header PNG-nya.
 - Yang diukur: kanvas, pita judul, pita angka, warna latar. Yang tidak bisa dipisahkan dari ilustrasi
   tidak saya tulis sebagai angka.
 
@@ -12,50 +13,61 @@ Dokumen ini ditulis ulang 1 Jan 2027 dari 34 PR yang saya buka pikselnya, bukan 
 
 | Sifat | Nilai | Bukti |
 |---|---|---|
-| Kanvas poster | 1024 x 1024 px | 34 dari 34 PR |
-| Jumlah poster per PR | 1 | 34 PR; pengecualian PR rilis model: 181405 (4), 181406 (3), 181407 (4) |
-| Bukan poster | 1024x576, 576x1024, 1536x2720 | 181405, 181406: isinya contoh keluaran model, bukan poster PR |
-| Screenshot nyata | 49 berkas di 11 PR | 181342 (10), 181410 (8), 181438 (7), 181364 (6), 181346 (4), 181334 (3), 181354 (3), 181340 (2), 181349 (2), 181352 (2), 181363 (2) |
-| PR poster saja, tanpa screenshot | 23 dari 34 | sisa |
+| Kanvas poster | 1024 x 1024 px | 34 poster, tepat satu di tiap 34 PR |
+| Jumlah poster per PR | 1 | 34 dari 34 PR, tanpa pengecualian |
+| Gambar non-poster | 62 berkas | sebaran di bawah |
+| MP4 contoh video | 5 berkas | 181406 (2), 181407 (3) |
+| PR yang hanya punya poster | 15 dari 34 | 19 PR sisanya punya gambar non-poster |
+
+Sebaran gambar non-poster per PR: 181342 (10), 181410 (9), 181438 (7), 181364 (6), 181346 (4),
+181405 (4), 181334 (3), 181352 (3), 181354 (3), 181340 (2), 181349 (2), 181363 (2), 181336 (1),
+181337 (1), 181338 (1), 181404 (1), 181406 (1), 181407 (1), 181418 (1). Total 62. Empat di 181405
+dan satu masing-masing di 181406 dan 181407 adalah contoh keluaran model, ukurannya bukan 1024x1024.
 
 Screenshot selalu pasangan `main` dan `head`, jendela yang sama, satu bagian kecil yang berubah.
-Contoh 181349: `main-end.png` dan `head-end.png`, 1356x847, satu baris berubah dari
-`/end - error…` jadi `/end · Session closed for today`.
+Contoh 181349: `main-end.png` dan `head-end.png`, dua-duanya 1440x900 (ukuran piksel di header PNG),
+satu baris berubah dari `/end · error…` jadi `/end · Session closed for today`. Dua gambarnya saya buka
+dan periksa sendiri; isinya memang begitu.
 
 ## 2. Angka hasil ukur (sampel yang bisa dipisahkan dari ilustrasi)
 
-Diukur dengan profil baris pada crop x=40..984, ambang 2% lebar kolom.
+Diukur dari berkas poster 1024x1024: latar diambil dari warna terbanyak di area dalam (16 px dari
+tepi), dan sebuah baris dianggap berisi kalau 2% lebar gambar beda lebih dari 60 (jumlah selisih RGB)
+dari latar.
 
 | PR | Yang diukur | Nilai |
 |---|---|---|
-| 181335 | pita judul dua baris | mulai y=76, baris 1 setinggi 54 px, baris 2 setinggi 35 px |
-| 181388 | judul + kicker | kicker y=4..14 (11 px), judul y=34..100 (67 px) |
-| 181427 | judul | y=25..99 (75 px, termasuk subjudul satu baris) |
-| 181436 | judul | y=44..81 (38 px) |
-| 181353 | judul | y=0..69 (70 px), baris kedua y=88..169 (82 px) |
-| 181418 | blok judul tiga baris | tiga pita 272 px, 307 px, 30 px; blok berakhir di y=584 |
-| 181427 | latar | krem `#f9e8c6`, bingkai di y=0..8 |
-| 181436 | latar | krem `#f1e3d0` |
+| 181335 | dua baris judul | y=75..129 (55 px) dan y=135..187 (53 px) |
+| 181388 | kicker + judul | kicker y=4..14 (11 px), judul y=33..111 (79 px) |
+| 181427 | judul | y=24..99 (76 px, termasuk subjudul satu baris) |
+| 181436 | judul | y=42..90 (49 px) |
+| 181353 | judul dua baris | y=0..73 (74 px), baris kedua y=88..192 (105 px) |
+| 181418 | blok judul | dua pita 272 px dan 307 px, blok berakhir di y=584 |
+| 181427 | latar | krem `#f9e7c5`, bingkai di y=0..8 |
+| 181436 | latar | krem `#f0e2d0` |
 | 181335 | latar | putih `#fefefe` |
-| 181418 | latar | hitam `#060606` |
-| 181363 | latar | biru `#001a77` |
+| 181418 | latar | hitam `#000000` |
+| 181363 | latar | biru `#001975` |
 
-Kesimpulan angka: **tidak ada satu ukuran judul.** Tinggi huruf judul di enam poster yang terukur
-38, 54, 67, 70, 75, dan 272-307 px. Rentangnya tujuh kali. Jadi "satu ukuran judul untuk semua poster"
-bukan sifat rujukan ini; itu sifat template.
+Kesimpulan angka: **tidak ada satu ukuran judul.** Pita judul di lima poster terukur 49, 55, 74, 76,
+dan 79 px, dan satu poster memakai blok dua pita 272 dan 307 px. Rentangnya lebih dari enam kali.
+Jadi "satu ukuran judul untuk semua poster" bukan sifat rujukan ini; itu sifat template.
 
 ## 3. Struktur yang berulang di 34 poster
 
 Urutan dari atas ke bawah, dengan jumlah poster yang memakainya:
 
-1. **Judul satu klaim** (34/34). Kalimat bahasa manusia tentang akibatnya, bukan judul PR.
+1. **Judul satu klaim** (34/34, diperiksa sebagai lembar kontak 34 poster). Kalimat bahasa manusia
+   tentang akibatnya, bukan judul PR.
    Contoh: "Linux updates no longer fetch the whole app again for every changed part" (181335),
    "Your linked device shows as used once a day" (181338), "A sidebar that tells the truth" (181342).
-2. **Panel gambar** (34/34). Dua panel sebelum/sesudah (27 poster) atau grid 2x2 (181341, 181410,
-   181427, 181428). Tiap panel berisi gambar benda atau adegan, bukan kotak berisi teks.
+2. **Panel gambar** (34/34, diperiksa dengan cara yang sama). Dua panel sebelum/sesudah (27 poster)
+   atau grid 2x2 (181341, 181410, 181427, 181428). Tiap panel berisi gambar benda atau adegan, bukan
+   kotak berisi teks.
 3. **Satu angka dampak**, kalau perubahannya punya angka (11 poster yang saya hitung: 181334, 181335, 181337, 181339, 181363, 181364, 181388, 181406, 181407, 181436, 181437). 3.895,5 MB -> 141,6 MB
    (181335), 1.436 -> 0 (181363), 26 of 26 (181364), 75 s -> 5 s (181437).
-4. **Wordmark** "Nous Research" di kaki (34/34).
+4. **Wordmark** di kaki: sebagian poster punya wordmark "Nous Research" di kakinya, jumlah pastinya
+   belum dihitung; tanpa OCR tidak terbukti.
 5. **Tidak ada**: nomor PR, SHA, badge verdict, meter risiko, daftar berkas, tabel, skor (0/34).
 
 ## 4. Daftar gaya yang saya temukan

@@ -91,10 +91,12 @@ dua menu terpisah; sekarang satu komponen; 9 berkas, 499 baris. Brief: judul "Du
 metafora dua laci yang berbeda isi lalu jadi satu laci dengan dua tarikan; angka "2 menu -> 1 menu".
 Genre: kartu label.
 
-**PR #60, chevron baris kartu.** Fakta: tombol prev/next muncul di baris kartu yang tidak bisa digeser;
-sekarang hanya muncul kalau barisnya memang bisa digeser. Brief: judul "Panah yang tidak membawa ke
-mana-mana"; metafora pintu dengan pegangan yang tidak tersambung ke ruang apa pun, lalu pintu yang
-benar-benar terbuka; angka "3 panah -> 1 panah". Genre: sticker.
+**PR #60, chevron baris kartu.** Fakta: di base tidak ada panah di baris kartu, jadi kartu yang terpotong
+tidak bisa dicapai; PR ini menambah panah prev/next yang hanya muncul di sisi yang masih ada isinya, dan
+tidak muncul di baris yang muat. Bukti: diff menambah `openui-card-rail.tsx` 258 baris dan menghapus 0
+baris. Brief: judul "Panah yang tidak membawa ke mana-mana" (kalau mau lebih tepat: "Kartu yang tadinya
+tidak bisa dicapai"); metafora pintu yang sebelumnya tidak punya pegangan, sekarang punya pegangan yang
+benar-benar membuka; angka "0 panah -> 1 panah". Genre: sticker.
 
 ## 8. Batas dan yang belum diputuskan
 
