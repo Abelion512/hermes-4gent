@@ -1,9 +1,9 @@
 # The poster on every pull request
 
-One picture per pull request, in `## Infografis`. Its job: a person who never opens the diff
+One picture per pull request, attached in `## Infographic`. Its job: a person who never opens the diff
 sees what changed, in five seconds.
 
-The poster is not evidence. Real screenshots stay in `## Tangkapan layar`, and the poster never
+The poster is not evidence. Real screenshots stay in `## Screenshots`, and the poster never
 claims anything the screenshots or the tests do not back.
 
 ## When this applies
@@ -29,16 +29,38 @@ does not read code. Line counts are not impact.
 
 ## Step 3: the rules
 
-- Title in human language, at most 8 words, naming the consequence. Never a file or function name.
-- One drawn scene, not a box holding text.
+- Title in a bold serif, set in one fixed size across posters, sentence case, at most two lines. Keep it
+  large and close to the left edge, following the measured title bounds below. Name the human
+  consequence, never a file or function.
+- Use finely grained warm paper for the background, not a flat fill. Give drawn objects visible depth
+  with soft gradients and gentle shadows, not flat line art.
+- Keep the palette to paper `#f2ece1`, ink `#2b2b28`, and one strong terracotta accent `#b4593a`.
+  Other tones may appear as muted shading, but no second vivid accent is allowed.
+- One drawn scene carrying exactly one visual metaphor per poster, not a box holding text.
 - Before and after must differ in one glance: same crop, same position, same framing, exactly one
   thing different between the panels.
-- One palette: paper-toned background, ink text, one accent colour.
-- 1024x1024.
-- The text must be readable. The title is the only text unless a label carries the change.
-- Two-panel posters carry the words `BEFORE` and `NOW` under the panels, one under each half.
-- No wordmark, no repository name in the picture.
+- Base art is 1024x1024. Two-panel posters carry `BEFORE` and `NOW` beneath their respective panels.
+- Text is limited to the title, those two required panel labels, and words that belong to the metaphor
+  itself (for example, a version tag). No wordmark, numeric line, PR number, or SHA in the image.
 
+## Reference output
+
+A conformance render must be generated from the written skill and test-specific scene brief only; do
+not supply a visual reference image to the generator. Compare the finished output against the
+measured target below. Position measurements must be within 2 px, and line thickness within 1 px;
+paper grain and soft dimensional shading must also be present. A flat, line-art render fails even
+when its coordinates match. If it fails, revise the written instructions before treating the spec as
+conformant.
+
+The target measurements use zero-based coordinates from the top-left. Box widths and heights use
+half-open bounds. Ink bounds use pixels whose RGB channels are all below 95.
+
+- Finished canvas: 1024 x 1102 px. The existing 1024 x 1024 rule is the base art before the existing 78 px label band.
+- Title: bold serif, one fixed size for every poster, 98 px cap height (capital `T` bounds x=52..137, y=63..160). Sentence case, at most two lines. Visible baseline rows: y=161 and y=294. Overall title ink bounds x=52..981, giving 52 px left and 42 px right margins; line 1 bounds x=52..976, y=58..184; line 2 bounds x=55..981, y=185..322.
+- Visible panel bounds: left x=25, y=364, w=471, h=623; right x=529, y=364, w=469, h=623. Keep the existing identical-crop rule for the before/after content.
+- Center divider: 2 px dark core at x=511..512, y=364..986.
+- `BEFORE` and `NOW` label baselines: y=1074; centers x=256 and x=768.
+These measurements define the target; keep them unchanged unless verified evidence shows the written spec is wrong.
 ## Labels under the panels
 
 Every two-panel poster carries `BEFORE` and `NOW`, one under each half, in the bottom margin. Never
@@ -91,43 +113,40 @@ canvas.save(OUT)
 PR number, SHA, badges, risk meters, file lists, function names, line counts, empty boxes holding
 two or three words, and one template reused for every pull request.
 
-## Step 5: one render
+## Step 5: one scene render and one composition pass
 
-Draw once. Do not produce variants.
+Generate one scene-only artwork for this PR. The generator is not the layout engine: do not ask it to
+place the title, labels, divider, panel coordinates, or final canvas. Any lettering it creates is
+never used. After the render, crop the left and right scene areas using the same source dimensions,
+then place them in the measured panel boxes without changing their framing. Use the numeric geometry
+in this skill to compose the 1024 x 1102 output and draw the title, divider, and labels separately.
 
-Check the text from pixel crops, not from the whole image: the title, every label, every caption.
-A picture whose text is broken is reported as broken and never pasted into a body.
+For a conformance render, build the image from the written skill and a test-specific scene brief
+only. Do not supply a visual reference image to the generator. Measure the composed output against
+the target geometry above. Keep the composition rules and coordinates unchanged unless measurements
+prove the written spec is wrong; do not adjust coordinates to excuse model drift.
 
-At most one retry, and only when the brief was wrong, not when the model drifted.
+Check the title and both labels from pixel crops. If any text is broken, report it and do not use the
+image. One render is the rule; at most one retry is allowed only when the scene brief was wrong, not
+when the generator drifted.
 
-## Proven prompt
+## Scene prompt example
 
-This is the prompt behind the poster on PR #63, which the repository owner approved. Replace the
-quoted title and the scene sentences; keep the frame.
+Use this as a starting point for scene artwork only. Replace the scene description with one that
+explains the PR's own change. Do not ask the generator to render any text or layout.
 
 ```
-Flat editorial poster illustration, square 1024x1024. Warm paper background (#f2ece1), all line work and type in dark ink (#2b2b28), exactly one accent color: muted terracotta (#b4593a). Visible paper grain, hand-printed editorial feel. No gradients, no glow, no neon, no 3D gloss.
-
-Top of the poster: a title in a clean humanist serif, set on two lines, spelled exactly: "The version tag is gone from the bar". The title fills the top quarter.
-
-Below the title: two large panels side by side, divided by one thin vertical rule. Both panels are exactly the same size and the same crop. Each panel shows the bottom half of the same small app window standing on the same plain desk surface: a rounded window body with three faint horizontal text lines inside, and a thin dark strip running along its base like a low shelf, with one small round indicator at the right end of that strip.
-
-Left panel: a small paper tag hangs from the thin base strip on a short string, and the tag is printed with exactly: "v0.21.7".
-
-Right panel: the identical window, the identical base strip, and no tag at all. The string and the tag are simply absent, leaving the same clean strip.
-
-The two panels must differ in exactly one thing: the hanging tag. Same window shape, same text lines, same strip, same indicator, same desk, same shadows, same colors in both panels. No cross, no arrow, no replacement object, no extra mark in the right panel.
-
-Add no other words anywhere: no version numbers other than v0.21.7, no PR numbers, no hashes, no badges, no wordmark, no logo, no risk meters, no caption.
+Textured editorial artwork for two side-by-side poster panels. Fine paper grain, softly shaded
+objects, gentle gradients and shadows, with a hand-printed feel. Keep warm paper and dark ink tones
+with one vivid terracotta accent. Show the same simple scene in both panels with identical framing
+and lighting. Change exactly one meaningful detail between left and right. No text, letters, logos,
+badges, numbers, borders, or layout marks. Do not draw a title, labels, divider, margins, or frame.
 ```
 
-Notes from that render:
+The #63 poster established this textured, softly shaded style. Compare only after generation. Keep
+any lettering and layout from the generator out of the final poster.
 
-- The model returns 1254x1254 even when asked for 1024. Resize to 1024x1024 before use.
-- The panels drift a few pixels. What matters is that only one thing differs.
-- Ask for one vertical rule between the panels, or the render comes back with two.
-
-## Step 6: QC before pasting
+## Step 6: QC before attaching
 
 Six questions, every answer yes.
 
@@ -140,28 +159,17 @@ Six questions, every answer yes.
 
 ## Where it goes
 
-Committed to `docs/pr-evidence/<pr number>/<what it shows>.png`, and referenced from `## Infografis`
-by its raw URL at the commit that added it. Under the picture goes one line naming the head that
-contains the file and, when they differ, the head the picture was drawn for:
+Upload exactly one poster as an image attachment in the GitHub PR body. Link the returned attachment URL under `## Infographic`, then put exactly one line below it:
 
 ```
-digambar untuk head `<sha that contains the file>` (kode yang digambar sama dengan `<sha drawn>`;
-commit sesudahnya hanya menambah berkas gambarnya).
+digambar untuk head `<short sha of the PR head>`
 ```
 
-One poster per pull request, and the file is named for what the picture shows, not for the run. A
-body attachment is not the route: it leaves the picture outside the tree, where the next person
-cannot re-check or replace it.
+The line must match the PR head for which the poster was drawn. If later commits change the head, update the line only if the poster still depicts that head; otherwise redraw and attach a conforming poster. The poster stays out of git history; do not add a copy in the repository.
 
 ## File size
 
-A poster in the tree is a binary, and the repository guards fail any binary over 500 KiB.
-
-- A 1024x1102 render comes back at 1.6-2 MB, so compress it before the commit, not after CI turns red.
-- The proven command: `pngquant --quality=55-80 --speed 1 --strip --force --output out.png in.png`.
-  Measured on 1 Jan 2027: 2,016,258 bytes in, 444,623 bytes out, and the labels stay sharp.
-- Hard limit: 512000 bytes per file. Check the size before the commit.
-- Do not lower the resolution and do not switch to JPEG; the picture has to look the same.
+Keep the attached poster at the measured 1024 x 1102 resolution. Check the image after upload to confirm it renders clearly and its dimensions remain intact. Do not lower the resolution or switch to JPEG; the picture has to look the same.
 
 ## Limits
 
