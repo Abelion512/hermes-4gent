@@ -143,3 +143,30 @@ def test_picked_model_runs_the_quickstart_job_and_reports_how_it_ended(monkeypat
         assert "✓ Tiny is ready" in out and "Default model set to: Tiny" in out
     else:
         assert "✗ disk full" in out and "Default model set to" not in out
+
+def test_hardware_payload_survives_a_temperature_sensor_that_throws(monkeypatch):
+    """The statusbar reads RAM and VRAM from this one payload: a garnish sensor must not take it down."""
+    from hermes_cli.web_routers import local_models as lm
+
+    class Budget:
+        uma = False
+        total_device_bytes = 8_000_000_000
+        usable_vram_bytes = 6_000_000_000
+        cpu_engine = True
+
+    monkeypatch.setattr(lm.hardware, "probe_budget", lambda: Budget())
+    monkeypatch.setattr(lm.hardware, "_ram_bytes", lambda: (16_000_000_000, 9_000_000_000))
+    monkeypatch.setattr(lm.hardware, "load_average", lambda: (0.5, 0.4, 0.3))
+
+    def no_sensor():
+        raise RuntimeError("this host has no temperature sensor")
+
+    monkeypatch.setattr(lm.hardware, "cpu_temperature_c", no_sensor)
+
+    out = lm.local_models_hardware(profile=None)
+
+    assert out["cpu_temp_c"] is None
+    assert out["ram_total_bytes"] == 16_000_000_000
+    assert out["ram_available_bytes"] == 9_000_000_000
+    assert out["vram_usable_bytes"] == 6_000_000_000
+    assert out["load_1"] == 0.5
