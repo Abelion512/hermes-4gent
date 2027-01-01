@@ -49,18 +49,18 @@ const LIBRARY_ELEMENT = /\.(openui-intelligent-[a-z-]+)\b/
  * added here by name, with its reason, rather than by loosening the check.
  */
 const LIBRARY_ELEMENT_EXCEPTIONS = [
-  /^\[class\*='openui-intelligent-theme'\] \.openui-intelligent-card \{$/,
+  /^\s*\[class\*='openui-intelligent-theme'\] \.openui-intelligent-card \{$/,
   // A set of exactly three cards is pinned to three columns: the library aims its inline template at
   // three and the transcript column resolves that to two, leaving an empty slot in the first row.
-  /^\[class\*='openui-intelligent-theme'\] \.openui-intelligent-grid:has\(> :nth-child\(3\):last-child\) \{$/,
+  /^\s*\[class\*='openui-intelligent-theme'\] \.openui-intelligent-grid:has\(> :nth-child\(3\):last-child\) \{$/,
   // Every card in a row is as tall as the tallest one, and the height lives on the card.
-  /^\[class\*='openui-intelligent-theme'\] \.openui-intelligent-grid > \.openui-intelligent-card \{$/,
+  /^\s*\[class\*='openui-intelligent-theme'\] \.openui-intelligent-grid > \.openui-intelligent-card \{$/,
   // A set where only some cards carry a photo reserves the photo box in the ones that do not, so the
   // row keeps one rhythm; the box is drawn by the card itself.
-  /^> \.openui-intelligent-card:not\(:has\(\.iui-image\)\)::before \{$/,
+  /^\s*> \.openui-intelligent-card:not\(:has\(\.iui-image\)\)::before \{$/,
   // Phone body copy reads at regular weight on a 26px line; the library draws it at 500, which is the
   // weight this rule has to reach, and the text block is where the size lives.
-  /^\[class\*='openui-intelligent-theme'\] \.openui-intelligent-text \{$/
+  /^\s*\[class\*='openui-intelligent-theme'\] \.openui-intelligent-text \{$/
 ]
 
 /**
