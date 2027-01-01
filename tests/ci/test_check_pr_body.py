@@ -76,12 +76,12 @@ def test_a_section_that_is_there_but_empty_is_refused() -> None:
     assert "empty section: Keputusan" in cpb.check(body, TEMPLATE)
 
 
-def test_sections_out_of_the_template_order_are_refused() -> None:
-    swapped = BODY.replace(
-        "## Yang berubah\n- `assistant-message.tsx`: menu disatukan.\n\n## Tes\n- `read-aloud-progress-notes.test.tsx`: state playback.\n",
-        "## Tes\n- `read-aloud-progress-notes.test.tsx`: state playback.\n\n## Yang berubah\n- `assistant-message.tsx`: menu disatukan.\n",
-    )
-    assert any(p.startswith("sections are out of the template's order") for p in cpb.check(swapped, TEMPLATE))
+def test_a_body_that_does_not_end_with_the_infographic_is_refused() -> None:
+    moved = BODY.replace(
+        f"\n## Infografis\n{PICTURE}\n",
+        "\n",
+    ).replace("**Singkatnya:**", f"## Infografis\n{PICTURE}\n\n**Singkatnya:**", 1)
+    assert any("has to end with Infografis" in p for p in cpb.check(moved, TEMPLATE))
 
 
 def test_a_table_with_a_header_and_no_row_is_refused() -> None:

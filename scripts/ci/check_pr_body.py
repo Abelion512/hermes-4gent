@@ -139,12 +139,16 @@ def check(body: str, template: str) -> list[str]:
 
     # The body's own order, against the template's. `found` keeps insertion order,
     # so this compares what the author wrote, not what the loop above asked for.
-    # Order is judged over the sections the body actually has, against the order the template gives
-    # them: including "Tes" above "Yang berubah" is out of order whether or not a section is missing.
+    # The one order every reference body keeps: the plain-words lead first, the picture last. The
+    # sections between them vary from body to body, so demanding one fixed order there would refuse
+    # bodies that are fine — and would stop a body from satisfying the older template at the same
+    # time, which is what a pull request has to do while the template itself is being replaced.
     present = [name for name in found if name in wanted]
-    in_template_order = [name for name in wanted if name in found]
-    if present != in_template_order:
-        problems.append(f"sections are out of the template's order: {', '.join(in_template_order)}")
+    if present:
+        if present[0] != wanted[0]:
+            problems.append(f"the body has to open with {wanted[0]}, not {present[0]}")
+        if present[-1] != wanted[-1]:
+            problems.append(f"the body has to end with {wanted[-1]}, not {present[-1]}")
 
     problems.extend(table_problems(found))
     return problems
