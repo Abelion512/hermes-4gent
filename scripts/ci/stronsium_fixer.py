@@ -37,6 +37,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from typing import Any
 
 TTL_SECONDS = 600  # the Worker signs a 10-minute window; an older payload is a replay
 MAX_FILES = 3
@@ -634,12 +635,45 @@ def summary(finding: Finding, body: str) -> None:
     print(f"refused #{finding.pr}: {body}")
 
 
+def should_run(event_name: str, run: dict[str, Any] | None) -> tuple[bool, str]:
+    """Whether this event carries a finding at all.
+
+    A ``repository_dispatch`` is the App naming a pull request, so it is always a finding. A
+    ``workflow_run`` is CI finishing, and CI finishes for every push, green or red: only a red run
+    on a pull request is a finding. Everything else is skipped with its reason, so a green main
+    never turns into a failed fixer run.
+    """
+    if event_name == "repository_dispatch":
+        return True, "the App named a pull request"
+
+    if event_name != "workflow_run":
+        return False, f"{event_name or 'no event'} carries no finding"
+
+    run = run or {}
+    event = str(run.get("event") or "unknown")
+
+    if event != "pull_request":
+        return False, f"the run is a {event} run, not a pull request"
+
+    conclusion = str(run.get("conclusion") or "unknown")
+
+    if conclusion != "failure":
+        return False, f"the run concluded {conclusion}, not a failure"
+
+    return True, "a pull request's CI run failed"
+
+
 def main(argv: list[str]) -> int:
     if len(argv) < 2 or argv[1] not in {"verify", "fix"}:
         print("usage: stronsium_fixer.py verify|fix", file=sys.stderr)
         return 2
     token = env("GITHUB_TOKEN")
-    if os.environ.get("EVENT_NAME", "").strip() == "workflow_run":
+    event_name = os.environ.get("EVENT_NAME", "").strip()
+    proceed, why = should_run(event_name, run_payload() if event_name == "workflow_run" else None)
+    if not proceed:
+        print(f"nothing to fix: {why}")
+        return 0
+    if event_name == "workflow_run":
         finding = resolve_from_run(run_payload(), token)
     else:
         data = payload()
