@@ -397,7 +397,15 @@ export const MapView = defineComponent({
         data-map-pins={places.length}
         data-map-ready={ready ? 'true' : 'false'}
         data-map-route={route ? `drawn:${route.split(' ').length}` : '?'}
-        style={{ minHeight: `${height}px` }}
+        style={{
+          position: 'relative',
+          width: '100%',
+          minHeight: `${height}px`,
+          // The map's corner comes from the radius token the app already declares
+          // for this layer (`lang-theme-scope.css`), never from a fixed value.
+          borderRadius: 'var(--openui-intelligent-radius-xl, 12px)',
+          overflow: 'hidden'
+        }}
       >
         <div
           aria-label="Map"

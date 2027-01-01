@@ -74,6 +74,18 @@ export function useVisualTranscriptTheme(active: boolean): VisualTranscriptTheme
   return active ? loaded : null
 }
 
+/**
+ * Visual reads at the reference app's column width (728px, measured on
+ * openui.com/demo/intelligent-ui) instead of the composer's width, and stays
+ * centred. The shell's `--composer-width` is untouched: this is the chat area's
+ * own reading measure, and only in Visual.
+ *
+ * `width` is 100% on purpose: the transcript is a flex item that otherwise
+ * shrink-fits its widest child, which pulled a narrow program's column down to
+ * 233px instead of the 728px measure.
+ */
+const VISUAL_COLUMN = { marginInline: 'auto', maxWidth: 728, width: '100%' } as const
+
 export function VisualTranscript({ active, children }: VisualTranscriptProps): ReactNode {
   const loaded = useVisualTranscriptTheme(active)
 
@@ -83,7 +95,7 @@ export function VisualTranscript({ active, children }: VisualTranscriptProps): R
 
   if (!loaded) {
     return (
-      <div data-theme={intelligentUiMode()} data-visual-transcript="loading">
+      <div data-theme={intelligentUiMode()} data-visual-transcript="loading" style={VISUAL_COLUMN}>
         {children}
       </div>
     )
@@ -91,7 +103,7 @@ export function VisualTranscript({ active, children }: VisualTranscriptProps): R
 
   return (
     <loaded.ThemeProvider theme={loaded.theme}>
-      <div data-theme={loaded.mode} data-visual-transcript="true">
+      <div data-theme={loaded.mode} data-visual-transcript="true" style={VISUAL_COLUMN}>
         {children}
       </div>
     </loaded.ThemeProvider>
