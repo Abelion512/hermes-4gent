@@ -156,7 +156,9 @@ export function OpenUiChatSurface({ fallback, kind, lang, onAction, sessionId }:
         },
         // Escapes the program wrote inside its strings are characters by now, so a
         // `\n` in a reference program is a line break instead of two visible letters.
-        response: unescapeLangStrings(kept.join('\n'))
+        // The quote and backslash escapes stay as written: this text goes back to the parser, and an
+        // unescaped quote ends the string it sits in (`Markdown("say "hi"")` is not a program).
+        response: unescapeLangStrings(kept.join('\n'), { keepQuoteEscapes: true })
       })
     ),
     refused
