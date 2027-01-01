@@ -12,7 +12,7 @@ Template: `.github/PULL_REQUEST_TEMPLATE.md`. Gate: `scripts/ci/check_pr_body.py
 |---|---|---|---|
 | 1 | `**In plain words:**` | ya | keadaan sebelum dan sesudah, untuk siapa, apa yang sengaja tidak berubah |
 | 2 | `## What changed` | tidak | satu baris per perubahan, path disebut di ujung barisnya |
-| 3 | `## Before and after` | tidak | tabel keadaan sebelum vs sesudah; potret dua kolom `base` dan `PR ini`, opsional, wajib kalau ada yang kelihatan berubah |
+| 3 | `## Before and after` | tidak | tabel keadaan sebelum vs sesudah; potret dua kolom `base` dan `this PR`, opsional, wajib kalau ada yang kelihatan berubah |
 | 4 | `## Cause` | tidak | akar masalah yang tidak kelihatan dari diff, dan kenapa perbaikan ini yang dipilih |
 | 5 | `## Tests` | tidak | apa yang dibuktikan tes, nama berkas tes sekali di kurung, head yang diuji |
 | 6 | `## Limits` | tidak | batas jujur: yang belum diuji, yang sengaja ditinggal, yang bergantung pada hal lain |
