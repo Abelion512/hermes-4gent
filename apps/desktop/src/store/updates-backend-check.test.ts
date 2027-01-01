@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { deriveUpdateStatus } from '@/components/update-status'
 import { en } from '@/i18n/en'
+import { updateNotesUrl } from '@/lib/update-notes'
 import type { BackendUpdateCheckResponse } from '@/types/hermes'
 
 import { mapBackendCheck } from './updates-backend-check'
@@ -270,5 +271,23 @@ describe('mapBackendCheck', () => {
     expect(older.updateAvailable).toBe(false)
     expect(newer.updateAvailable).toBe(true)
     expect(same.updateAvailable).toBe(false)
+  })
+
+  it('carries a trimmed repository through to the update link', () => {
+    const status = mapBackendCheck(
+      response({ branch: 'main', behind: 1, update_available: true, repository: ' Abelion512/hermes-4gent ' })
+    )
+
+    expect(status.repository).toBe('Abelion512/hermes-4gent')
+    expect(updateNotesUrl({ kind: 'prs' }, status)).toBe('https://github.com/Abelion512/hermes-4gent/commits/main')
+  })
+
+  it('defaults empty or absent repository values to upstream for the update link', () => {
+    for (const repository of [undefined, null, '', '   ']) {
+      const status = mapBackendCheck(response({ branch: 'main', behind: 1, update_available: true, repository }))
+
+      expect(status.repository).toBeUndefined()
+      expect(updateNotesUrl({ kind: 'prs' }, status)).toBe('https://github.com/NousResearch/hermes-agent/commits/main')
+    }
   })
 })
