@@ -55,6 +55,7 @@ import { tailReply } from '@/components/assistant-ui/thread/turn-activity'
 import { FoldedMessageMark, noteFolded, TurnWorkFoldContext } from '@/components/assistant-ui/thread/turn-work-fold'
 import { useMessageReactions, useTapbackDoubleClick } from '@/components/assistant-ui/thread/use-message-reactions'
 import { AGENT_MESSAGE_RE } from '@/components/assistant-ui/thread/user-message'
+import { cardAnswerText, VisualCopy } from '@/components/assistant-ui/thread/visual-copy'
 import { startReplyToMessage } from '@/components/assistant-ui/thread/user-reply-header'
 import { isApprovalActivity, isCurrentTurnMessage } from '@/components/assistant-ui/tool/approval-activity'
 import { CronUndoOnReply } from '@/components/assistant-ui/tool/cron-undo'
@@ -1797,6 +1798,19 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
     />
   )
 
+  // Visual draws the answer's copy as a labelled control beside the bar, in the same
+  // words the library's own code block uses ("Copy", then "Copied"). What it copies is
+  // the card the reader is looking at, not the program that drew it, so the glyph copy
+  // stands down here: one answer never offers two different copies.
+  const visual = useStore($uiMode) === 'visual'
+  const visualCopy = visual ? (
+    <VisualCopy
+      label={t.common.copy}
+      onCopied={() => recordAction(DESKTOP_BUTTON_ACTIONS.messageCopy, 'click')}
+      text={() => cardAnswerText(messageId, getMessageText())}
+    />
+  ) : null
+
   // One menu, shared by the desktop hover row and the touch lane: reply, branch,
   // copy-full, read aloud and refresh live behind it. The bar itself keeps only
   // the reaction slot, copy and this trigger so an idle turn stays clean.
@@ -1831,6 +1845,7 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
           ⏱ {formatElapsed(durationS)}
         </span>
       )}
+      {visualCopy}
       <ActionBarPrimitive.Root
         className={cn(
           // NOTE: intentionally NOT `hideWhenRunning`. That prop unmounts the
@@ -1853,7 +1868,7 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
         <ReadAloudMarkers preparing={readAloud.isPreparing} speaking={readAloud.isSpeaking} />
         <div className="aui-message-actions-desktop flex items-center justify-end gap-1.5">
           <MessageHoverTime className="mr-1 px-0.5" />
-          {copyButton}
+          {visual ? null : copyButton}
           {/* One menu root at a time: the touch lane mounts its own below. */}
           {!touch && moreMenu}
         </div>
@@ -1862,7 +1877,7 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
             listener, and the CSS already hides this cluster everywhere else. */}
         {touch && (
           <div className="aui-message-actions-touch items-center justify-end gap-1">
-            {copyButton}
+            {visual ? null : copyButton}
             {moreMenu}
           </div>
         )}

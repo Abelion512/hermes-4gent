@@ -14,7 +14,7 @@ import type { SessionMessage } from '@/types/hermes'
 
 import { stubThreadEnvironment, ThreadRuntime } from '../test-utils'
 
-import { VISUAL_COPY_CLASS, VisualCopy } from './visual-copy'
+import { cardAnswerText, VISUAL_COPY_CLASS, VisualCopy } from './visual-copy'
 
 import { Thread } from '.'
 
@@ -90,11 +90,10 @@ describe('VisualCopy', () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('kedua'))
   })
 
-  // The footer's contract: what is copied is the message's own text, so a
-  // program the transcript draws as a card still copies as the source the model
-  // wrote. The payload is read at click time, which is also why a filled-in form
-  // field cannot leak into it: a fill is view state, not message text.
-  it('copies a drawn program as its source, not the card the reader sees', async () => {
+  // The primitive copies exactly what it is handed, and reads it at click time so a
+  // streaming answer copies what is on screen now. What the app hands it for a drawn
+  // answer is the card's own words; `cardAnswerText` below owns that rule.
+  it('copies the text it is handed, read at click time', async () => {
     const { writeText } = stubClipboard()
     const program = 'root = Col([Title("Kopi Braga", "md"), TextField("nama", { label: "Nama" })])'
 
@@ -103,6 +102,23 @@ describe('VisualCopy', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Copy' }))
 
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(program))
+  })
+
+  it("copies the card's visible words, not the program that drew it", () => {
+    const host = document.createElement('div')
+
+    host.setAttribute('data-message-id', 'm-1')
+    host.innerHTML =
+      '<div data-openui="card"><h3>Kopi Braga</h3><p>Buka 07.00</p><button type="button">Kirim pilihan</button></div>'
+    document.body.append(host)
+
+    expect(cardAnswerText('m-1', 'root = Col([Title("Kopi Braga")])')).toBe('Kopi Braga Buka 07.00')
+
+    host.remove()
+  })
+
+  it('falls back to the message text when the message carries no card', () => {
+    expect(cardAnswerText('no-such-message', 'dua baris')).toBe('dua baris')
   })
 
   it('does not claim a copy when the clipboard refused one', async () => {

@@ -15,13 +15,13 @@
  *
  * ## What Copy copies
  *
- * The message's own text — `messageContentText` of the live content — read when
- * the reader clicks, not when the footer rendered. An answer the transcript
- * draws as an OpenUI Lang program therefore copies as the program's source, the
- * way the model wrote it, not as the labels the card happens to show: the source
- * is what a reader can paste somewhere else, and the card's values are only what
- * that source already says. A form field the reader filled in never changes it,
- * because the fill is view state and not message text.
+ * The words the reader can see, read when they click, not when the footer
+ * rendered. An answer the transcript draws as an OpenUI Lang card copies as the
+ * card's own text, not as the program that drew it: `root = Card(title: "Halo")`
+ * pasted into a message says nothing to the person reading it, while the card's
+ * "Halo" is the answer they were shown. The card's controls are dropped on the
+ * way out — a button's label is not part of the answer. A message with no card
+ * copies its own text.
  */
 import { CopyButton } from '@/components/ui/copy-button'
 import { useI18n } from '@/i18n'
@@ -56,4 +56,30 @@ export function VisualCopy({ className, label, onCopied, text }: VisualCopyProps
       text={text}
     />
   )
+}
+
+/** The card's visible words for the message `messageId`, or `fallback` when that
+ *  message carries no card. Buttons go: their labels are controls, not answer. */
+export function cardAnswerText(messageId: string, fallback: string): string {
+  if (typeof document === 'undefined') {
+    return fallback
+  }
+
+  const quoted = messageId.replace(/["\\]/g, '\\$&')
+  const root = document.querySelector(`[data-message-id="${quoted}"]`)
+  const card = root?.querySelector('[data-openui="card"]')
+
+  if (!card) {
+    return fallback
+  }
+
+  const readable = card.cloneNode(true) as HTMLElement
+
+  for (const control of Array.from(readable.querySelectorAll('button, [role="button"], script, style'))) {
+    control.remove()
+  }
+
+  const text = (readable.textContent ?? '').replace(/\s+/g, ' ').trim()
+
+  return text || fallback
 }
