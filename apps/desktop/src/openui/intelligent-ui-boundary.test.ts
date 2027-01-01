@@ -49,16 +49,19 @@ const LIBRARY_ELEMENT = /\.(openui-intelligent-[a-z-]+)\b/
  * added here by name, with its reason, rather than by loosening the check.
  */
 const LIBRARY_ELEMENT_EXCEPTIONS = [
-  /\[class\*='openui-intelligent-theme'\] \.openui-intelligent-card \{/,
-  // The phone layout in `lang-theme-scope.css`: a three-card row keeps its gutter, its card
-  // border and its one-line badge row, and the quiet text scale, from rules aimed at the grid,
-  // the card and the text block. The library owns those elements and their class is the only
-  // handle on them — there is no attribute of ours to hang these on — so each rule is named here
-  // rather than the check being loosened.
-  /\[class\*='openui-intelligent-theme'\] \.openui-intelligent-grid:has\(> :nth-child\(3\):last-child\) \{/,
-  /\[class\*='openui-intelligent-theme'\] \.openui-intelligent-grid > \.openui-intelligent-card \{/,
-  /> \.openui-intelligent-card:not\(:has\(\.iui-image\)\)::before \{/,
-  /\[class\*='openui-intelligent-theme'\] \.openui-intelligent-text \{/
+  /^\[class\*='openui-intelligent-theme'\] \.openui-intelligent-card \{$/,
+  // A set of exactly three cards is pinned to three columns: the library aims its inline template at
+  // three and the transcript column resolves that to two, leaving an empty slot in the first row.
+  /^\[class\*='openui-intelligent-theme'\] \.openui-intelligent-grid:has\(> :nth-child\(3\):last-child\) \{$/,
+  // Every card in a row is as tall as the tallest one, and the height lives on the card.
+  /^\[class\*='openui-intelligent-theme'\] \.openui-intelligent-grid > \.openui-intelligent-card \{$/,
+  // A set where only some cards carry a photo reserves the photo box in the ones that do not, so the
+  // row keeps one rhythm; the box is drawn by the card itself.
+  /^> \.openui-intelligent-card:not\(:has\(\.iui-image\)\)::before \{$/,
+  // Phone body copy reads at regular weight on a 26px line; the library draws it at 500, which is the
+  // weight this rule has to reach, and the text block is where the size lives.
+  /^\[class\*='openui-intelligent-theme'\] \.openui-intelligent-text \{$/
+] \.openui-intelligent-text \{/
 ]
 
 /**
