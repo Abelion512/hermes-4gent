@@ -3384,8 +3384,6 @@ export const jaOverrides = {
     changeLogFaster: '高速化',
     changeLogImproved: '改善',
     changeLogOther: 'その他の改善',
-    changeLogFallbackLabel: '今回の更新',
-    changeLogFallbackItem: '改善と修正',
     wait: jaUpdateWait,
     applyStatus: {
       preparing: 'バックエンドを更新しています…',
@@ -4061,6 +4059,7 @@ export const jaOverrides = {
       replyTargetUser: 'あなた',
       replyTargetAgent: 'Hermes',
       cancelReply: '返信をキャンセル',
+      programExcerpt: 'インタラクティブ表示',
       dismissError: 'エラーを閉じる',
       errorGenericProvider: 'AI サービス',
       ...jaErrorCard,

@@ -88,7 +88,7 @@ describe('SearchImage', () => {
     expect(fetch).not.toHaveBeenCalled()
     expect(container.querySelector('.iui-product-shot img')).toBeNull()
     expect(container.querySelector('.iui-product-shot-glyph')).not.toBeNull()
-    expect(getByText('From tokopedia.com · photo not available')).not.toBeNull()
+    expect(getByText('From tokopedia.com · no verified photo')).not.toBeNull()
     expect(getByText('Open source')).not.toBeNull()
   })
 
@@ -111,7 +111,7 @@ describe('SearchImage', () => {
     fireEvent.error(container.querySelector('.iui-product-shot img') as Element)
 
     expect(container.querySelector('.iui-product-shot img')).toBeNull()
-    expect(getByText('From tokopedia.com · photo not available')).not.toBeNull()
+    expect(getByText('From tokopedia.com · no verified photo')).not.toBeNull()
   })
 
 
