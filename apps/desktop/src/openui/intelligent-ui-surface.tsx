@@ -140,7 +140,21 @@ let parts: Promise<GalleryParts> | null = null
  * first chat cards did exactly that. The wrapper carries the font the demo
  * draws in and nothing else: colours, radii and spacing stay the library's own.
  */
+/** Forget a load that never settled, so the next caller starts a fresh import.
+ *
+ * `loadGalleryParts` drops its own cache when the import rejects, but an import that never settles
+ * leaves the pending promise in place and every later card waits on the same hung load. A caller
+ * that gave up on a deadline calls this first, so its retry is a new attempt rather than the same
+ * promise it already stopped waiting for.
+ */
+export function resetGalleryParts(): void {
+  parts = null
+}
+
 export function loadGalleryParts() {
+  // A failed chunk is not a permanent verdict. The cache is dropped when the import rejects so the
+  // next caller tries again; caching the rejection is what made one bad load turn every later card
+  // in the same module instance into "unavailable".
   parts ??= (async () => {
     const [{ Renderer }, { ThemeProvider, library }, { extendIntelligentUiLibrary, runLibraryAction }] =
       await Promise.all([
@@ -163,7 +177,11 @@ export function loadGalleryParts() {
       },
       theme
     }
-  })()
+  })().catch((error: unknown) => {
+    parts = null
+
+    throw error
+  })
 
   return parts
 }

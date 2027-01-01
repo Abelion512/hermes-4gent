@@ -9,12 +9,16 @@ describe('VisualMessage', () => {
       <VisualMessage fallback={<span>fallback text</span>} role="assistant" sessionId={null} text="Sudah dikirim." />
     )
 
+    // The surface draws a loading placeholder until the library chunk arrives, so wait for the
+    // drawing itself; a bare [data-openui] matches that placeholder and raced the assertion below.
     await waitFor(() => {
-      expect(container.querySelector('[data-openui]')).not.toBeNull()
+      expect(container.querySelector('[data-openui]:not([data-openui="loading"])')).not.toBeNull()
     })
     expect(await screen.findByText('Sudah dikirim.')).toBeTruthy()
     // The library drew it: its own markdown block, not our fallback.
-    expect(container.querySelector('.openui-intelligent-markdown')).not.toBeNull()
+    await waitFor(() => {
+      expect(container.querySelector('.openui-intelligent-markdown')).not.toBeNull()
+    })
     expect(screen.queryByText('fallback text')).toBeNull()
   })
 
