@@ -25,30 +25,30 @@
   --openui-intelligent-space-group: 10px;
 }
 
-/* A phone keeps one column per card set: #56 owns that rule at `max-width: 640px`, and
-   this floor would out-specify it, so the floor only applies where three cards fit. */
-@media (min-width: 641px) {
-  [data-openui-rail-host] [class*='openui-intelligent-theme'] [data-iui-rail-row]:has(> :nth-child(3):last-child) {
-    /* A floor, not a squeeze: three cards keep a readable width and the row
+/* The floor applies at every width, phones included: without it the library's inline
+   three-column template squeezes each card to a third of the transcript column, which is
+   the bug this rule exists for. #56 carries the phone one-column rule; when it lands, that
+   rule has to win here rather than the floor disappearing first. */
+[data-openui-rail-host] [class*='openui-intelligent-theme'] [data-iui-rail-row]:has(> :nth-child(3):last-child) {
+  /* A floor, not a squeeze: three cards keep a readable width and the row
        scrolls instead, with the chevrons `openui-card-rail.tsx` draws over it.
        Keyed on `data-iui-rail-row`, which `CardRowRails` puts on every row it
        manages: this directory may not style a library element
        (`intelligent-ui-boundary.test.ts`), and that attribute is ours. Gated on the
        rail host too: a host without `CardRowRails` (the gallery) would otherwise
        scroll with the scrollbar hidden and nothing to click. */
-    grid-template-columns: repeat(3, minmax(220px, 1fr)) !important;
-    overflow-x: auto;
-    overflow-y: hidden;
-    overscroll-behavior-x: contain;
-    scrollbar-width: none;
-    -ms-overflow-style: none;
-  }
+  grid-template-columns: repeat(3, minmax(220px, 1fr)) !important;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
 
-  [data-openui-rail-host]
-    [class*='openui-intelligent-theme']
-    [data-iui-rail-row]:has(> :nth-child(3):last-child)::-webkit-scrollbar {
-    display: none;
-  }
+[data-openui-rail-host]
+  [class*='openui-intelligent-theme']
+  [data-iui-rail-row]:has(> :nth-child(3):last-child)::-webkit-scrollbar {
+  display: none;
 }
 
 /* The card's own fill belongs to #56 (`lang-theme-scope.css` there); this PR draws the

@@ -230,7 +230,10 @@ export function OpenUiChatSurface({
           // program is not one of its statements, so every line stays and the card
           // is not traded for prose over a refusal that belongs elsewhere.
           const named = messages.map(message => /component "([^"]+)"/.exec(message)?.[1]).find(Boolean)
-          const index = named ? kept.findIndex(line => line.includes(named)) : -1
+          // Matched as a component call, not a substring: `Card` must not claim a `CardRow(` line.
+          const escaped = named?.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') ?? ''
+          const call = named ? new RegExp(`(^|[^\\w])${escaped}\\s*\\(`) : null
+          const index = call ? kept.findIndex(line => call.test(line)) : -1
 
           if (index < 0) {
             return
