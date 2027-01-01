@@ -6,8 +6,12 @@ cover, and what was actually run. An empty section, or an Infografis section
 that says "tidak dibuat" instead of carrying a picture, pushes that work onto
 whoever reads the pull request next. This check makes the template load-bearing:
 
-  * every section of `.github/PULL_REQUEST_TEMPLATE.md` is present, in the
-    template's order, and carries text of its own;
+  * the body opens with the template's bold lead and ends with
+    `## Infografis`; the sections between them are the body's to choose;
+  * every section the body does carry holds text of its own — a missing
+    optional section is fine, an empty one is not;
+  * a table carries at least one row of real values: a header alone, rows of
+    placeholders, and the template's own example row all say nothing;
   * `## Infografis` carries an image — a GitHub attachment or an image URL —
     because the picture is rendered to an attachment and never committed.
 
@@ -60,6 +64,31 @@ REFUSALS = (
     "tbd",
     "belum diisi",
 )
+
+
+def _cell(raw: str) -> str:
+    """One table cell, normalised the way both the body and the template are compared."""
+    return " ".join(raw.strip().strip("*_`").split()).casefold()
+
+
+def template_example_rows(template: str) -> set[tuple[str, ...]]:
+    """The example rows the template prints for its author, normalised.
+
+    A body that keeps one of these has a table that looks filled and says nothing: the row is the
+    template's own illustration, not a fact about the change.
+    """
+    rows: set[tuple[str, ...]] = set()
+    for line in COMMENT.sub("", template).splitlines():
+        if TABLE_RULE.match(line):
+            continue
+        match = TABLE_ROW.match(line)
+        if not match:
+            continue
+        cells = tuple(_cell(cell) for cell in match.group(1).split("|"))
+        if all(cell in PLACEHOLDER_CELL for cell in cells):
+            continue
+        rows.add(cells)
+    return rows
 
 
 def template_sections(template: str) -> list[str]:
@@ -150,12 +179,13 @@ def check(body: str, template: str) -> list[str]:
         if present[-1] != wanted[-1]:
             problems.append(f"the body has to end with {wanted[-1]}, not {present[-1]}")
 
-    problems.extend(table_problems(found))
+    problems.extend(table_problems(found, template_example_rows(template)))
     return problems
 
 
-def table_problems(sections: dict[str, str]) -> list[str]:
-    """A table that only has a header, or only placeholder cells, states nothing."""
+def table_problems(sections: dict[str, str],
+                   example_rows: set[tuple[str, ...]] = frozenset()) -> list[str]:
+    """A table that only has a header, placeholder cells or the template's example says nothing."""
     problems: list[str] = []
     for name, text in sections.items():
         rows: list[list[str]] = []
@@ -178,6 +208,10 @@ def table_problems(sections: dict[str, str]) -> list[str]:
             continue
         if all(all(cell.lower() in PLACEHOLDER_CELL for cell in row) for row in data):
             problems.append(f"section {name} has a table whose rows carry no value, only placeholders")
+            continue
+        if any(tuple(_cell(cell) for cell in row) in example_rows for row in data):
+            problems.append(f"section {name} keeps the template's example row: it describes the "
+                            "template, not this change")
     return problems
 
 

@@ -98,3 +98,9 @@ def test_a_table_of_placeholders_is_refused() -> None:
 def test_an_infographic_without_a_picture_is_refused() -> None:
     body = BODY.replace(PICTURE, "tidak dibuat")
     assert any("carries no picture" in p for p in cpb.check(body, TEMPLATE))
+
+def test_a_table_that_keeps_the_template_example_row_is_refused() -> None:
+    """The example row is the template's illustration; left in place it says nothing about the change."""
+    body = BODY.replace("| `assistant-message.tsx` | dua `ActionsMenu` | satu `moreMenu` |",
+                        "| ... | ... | ... |")
+    assert any("keeps the template's example row" in p for p in cpb.check(body, TEMPLATE))

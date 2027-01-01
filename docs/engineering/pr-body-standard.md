@@ -10,15 +10,23 @@ agent ada di `.github/AGENTS.md`. Angka gambar ada di `pr-infographic-reference.
 
 ## Urutan bagian
 
-| # | Bagian | Isi | Panjang di body kita |
+Hanya dua yang wajib: paragraf pembuka `**Singkatnya:**` di awal dan `## Infografis` di akhir. Bagian
+lain dipakai sesuai besar perubahan; yang ada tetap diperiksa isinya.
+
+| # | Bagian | Wajib | Isi |
 |---|---|---|---|
-| 1 | `**Singkatnya:**` | keadaan lama, keadaan baru, siapa yang tidak terpengaruh | 2 baris |
-| 2 | `## Yang berubah` | daftar satu baris per perubahan, path disebut di dalam barisnya | 3-5 poin |
-| 3 | `## Sebelum dan sesudah` | tabel keadaan sebelum/sesudah, tanpa paragraf pengantar | tabel 5-8 baris |
-| 4 | `## Kredit dan kerja terkait` | penulis bagian sebelumnya, PR yang harus mendarat lebih dulu | 1-2 baris |
-| 5 | `## Yang tidak tercakup` | batas jujur: yang belum diuji, yang sengaja ditinggal | 3-4 poin |
-| 6 | `## Tes` | perintah, jumlah lulus/gagal, head commit | 1-2 baris |
-| 7 | `## Infografis` | gambar hasil generator, satu baris gambar | 1 gambar |
+| 1 | `**Singkatnya:**` | ya | keadaan lama, keadaan baru, siapa yang tidak terpengaruh, plus tabel ringkas |
+| 2 | `## Yang berubah` | tidak | satu baris per perubahan, path disebut di dalam barisnya |
+| 3 | `## Sebab` | tidak | akar masalah yang tidak kelihatan dari diff |
+| 4 | `## Tangkapan layar` | tidak | potret sebelum/sesudah, atau `tidak ada` beserta alasannya |
+| 5 | `## Tes` | tidak | perintah, jumlah lulus/gagal, head commit |
+| 6 | `## Keputusan` | tidak | pilihan yang diambil di PR ini dan alasannya |
+| 7 | `## Yang tidak tercakup` | tidak | batas jujur: yang belum diuji, yang sengaja ditinggal |
+| 8 | `## Infografis` | ya | gambar hasil generator, satu baris gambar |
+
+Body yang masih memakai template lama tetap lolos: `## Sebelum dan sesudah` dan `## Kredit dan kerja
+terkait` boleh ada, dan isinya diperiksa seperti bagian lain. Yang tidak boleh: tabel yang isinya
+masih baris contoh template, karena baris itu menjelaskan template, bukan perubahannya.
 
 Tidak ada bagian `Files`, tidak ada `How to Test`, tidak ada `Checklist`. Di rujukan, path berkas
 menyatu di bagian **Yang berubah** dan langkah pengujian menyatu di bagian **Tes**.
