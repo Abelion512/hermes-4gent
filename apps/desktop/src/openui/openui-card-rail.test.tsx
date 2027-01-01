@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { createRef } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -97,6 +97,38 @@ function TwoRowHarness() {
   )
 }
 
+/** A row with its own geometry, so one row can stop overflowing while another still does. */
+function SizedRow({ geometry }: { geometry: { clientWidth: number; scrollLeft: number; scrollWidth: number } }) {
+  return (
+    <div
+      className="openui-intelligent-grid"
+      ref={element => {
+        if (!element) {
+          return
+        }
+
+        Object.defineProperties(element, {
+          clientWidth: { configurable: true, get: () => geometry.clientWidth },
+          scrollBy: {
+            configurable: true,
+            value: (options?: ScrollToOptions) => {
+              geometry.scrollLeft += options?.left ?? 0
+            }
+          },
+          scrollLeft: {
+            configurable: true,
+            get: () => geometry.scrollLeft,
+            set: (value: number) => {
+              geometry.scrollLeft = value
+            }
+          },
+          scrollWidth: { configurable: true, get: () => geometry.scrollWidth }
+        })
+      }}
+    />
+  )
+}
+
 function railButtons(): HTMLElement[] {
   return screen.queryAllByLabelText(/^Scroll cards/)
 }
@@ -117,6 +149,39 @@ function ThreadHarness({ timeline }: { timeline: boolean }) {
 }
 
 describe('CardRowRails', () => {
+  it('keeps the focused side with its own row when an earlier row stops overflowing', async () => {
+    // The first row overflows at its start, the second sits at its right end, so the second row's
+    // only chevron is the backward one. When the first row stops overflowing it leaves the set and
+    // the second row takes its place at index 0: state kept by position would hand the first row's
+    // focus to the second row's backward chevron, which is the bug this holds shut.
+    const first = { clientWidth: 440, scrollLeft: 0, scrollWidth: 692 }
+    const second = { clientWidth: 440, scrollLeft: 252, scrollWidth: 692 }
+    const container = createRef<HTMLDivElement>()
+
+    render(
+      <div ref={container}>
+        <SizedRow geometry={first} />
+        <SizedRow geometry={second} />
+        <CardRowRails containerRef={container} />
+      </div>
+    )
+
+    const forward = await screen.findByLabelText('Scroll cards right 1')
+    act(() => forward.focus())
+    expect(document.activeElement).toBe(forward)
+
+    // The first row now fits. A child change is what the rails' own observer listens for.
+    first.scrollWidth = 400
+    act(() => {
+      container.current?.appendChild(document.createElement('i'))
+    })
+
+    const backward = await screen.findByLabelText('Scroll cards left')
+    await waitFor(() => expect(backward).toBeTruthy())
+
+    expect(document.activeElement).not.toBe(backward)
+  })
+
   it('names each row’s chevrons apart when one host holds two rows', () => {
     render(<TwoRowHarness />)
 
