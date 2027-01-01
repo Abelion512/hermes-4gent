@@ -22,7 +22,7 @@
 import { host } from '@hermes/plugin-sdk'
 import { type ComponentType, createElement, type ReactNode, useEffect, useState } from 'react'
 
-import { loadGalleryParts } from './intelligent-ui-surface'
+import { loadGalleryParts, resetGalleryParts } from './intelligent-ui-surface'
 import { unescapeLangStrings } from './lang-escapes'
 import { messageOf } from './message-of'
 
@@ -43,41 +43,100 @@ export type OpenUiChatSurfaceProps = {
    * its tool call that way, instead of sending the answer as a new turn.
    */
   onAction?: (event: { humanFriendlyMessage?: string; params?: Record<string, unknown>; type: string }) => boolean
+  /**
+   * How long one attempt to load the drawing chunk may take. An import that never settles is
+   * abandoned at this point and retried once; the host can raise it on a slow link.
+   */
+  loadTimeoutMs?: number
 }
 
-export function OpenUiChatSurface({ fallback, kind, lang, onAction, sessionId }: OpenUiChatSurfaceProps): ReactNode {
+/** One attempt at the drawing chunk: the import, or a failure once the deadline passes. */
+function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`the drawing library did not load within ${ms}ms`)), ms)
+
+    work.then(
+      value => {
+        clearTimeout(timer)
+        resolve(value)
+      },
+      error => {
+        clearTimeout(timer)
+        reject(error)
+      }
+    )
+  })
+}
+
+/** One attempt's budget. A local chunk normally arrives in well under a second. */
+const DEFAULT_LOAD_TIMEOUT_MS = 5000
+
+/** Why a load failed, as a line that is never empty: an empty reason reads as "no reason". */
+function describeLoadFailure(error: unknown): string {
+  const text = error instanceof Error ? `${error.name}: ${error.message}`.trim() : String(error ?? '').trim()
+
+  return text === '' || text === ':' || text === 'Error:' ? 'the drawing library did not load' : text
+}
+
+export function OpenUiChatSurface({
+  fallback,
+  kind,
+  lang,
+  loadTimeoutMs = DEFAULT_LOAD_TIMEOUT_MS,
+  onAction,
+  sessionId
+}: OpenUiChatSurfaceProps): ReactNode {
   const [parts, setParts] = useState<Parts | null>(null)
-  const [failed, setFailed] = useState(false)
+  // Two failures, kept apart: the drawing chunk never arrived (`unavailable`), or the library
+  // refused the program (`rejected`). They are different things to a reader and to a bug report.
+  const [loadFailed, setLoadFailed] = useState(false)
+  const [rejected, setRejected] = useState(false)
   const [errors, setErrors] = useState<string[]>([])
   const [dropped, setDropped] = useState<string[]>([])
   const [refused, setRefused] = useState(false)
+  // A chunk that failed to load is fetched again once: `loadGalleryParts` forgets a rejection, so
+  // the second call is a real attempt rather than the same rejected promise. Under a loaded CI
+  // machine the first import can lose its race with the shard's timeout, and a card that gave up on
+  // one slow import stayed a fallback for the life of the mount.
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     let alive = true
 
-    void loadGalleryParts().then(
+    void withDeadline(loadGalleryParts(), loadTimeoutMs).then(
       next => {
         if (alive) {
           setParts(next)
         }
       },
       (error: unknown) => {
-        if (alive) {
-          setFailed(true)
-          // The reason belongs in the DOM. Without it a card that could not load looks exactly like
-          // one the library rejected, and a failed run leaves nothing to diagnose.
-          setErrors(previous => [
-            ...previous,
-            error instanceof Error ? `${error.name}: ${error.message}` : String(error)
-          ])
+        if (!alive) {
+          return
         }
+
+        // Drop the cache on both failures, not only on a rejection: an import that never settled is
+        // still the promise every later caller would wait on, so a retry without this waits forever.
+        resetGalleryParts()
+
+        // One retry first: the reason from a failure the retry may fix is noise, so it is recorded
+        // only when the second attempt fails too.
+        if (attempt < 1) {
+          setAttempt(current => current + 1)
+
+          return
+        }
+
+        // The reason belongs in the DOM. Without it a card that could not load looks exactly like
+        // one the library rejected, and a failed run leaves nothing to diagnose.
+        setErrors(previous => [...previous, describeLoadFailure(error)])
+        setLoadFailed(true)
       }
     )
 
     return () => {
       alive = false
     }
-  }, [])
+  }, [attempt, loadTimeoutMs])
 
   // A refused statement costs its own line, not the card: what is left is drawn
   // again. Only when nothing is left (or the chunk never arrived) does the
@@ -87,11 +146,11 @@ export function OpenUiChatSurface({ fallback, kind, lang, onAction, sessionId }:
     .filter(line => line.trim() !== '')
     .filter(line => !dropped.includes(line))
 
-  if (failed || kept.length === 0) {
+  if (loadFailed || rejected || kept.length === 0) {
     return createElement(
       'div',
       {
-        'data-openui': failed ? 'unavailable' : 'rejected',
+        'data-openui': loadFailed ? 'unavailable' : 'rejected',
         'data-openui-kind': kind,
         'data-openui-error': errors.join(' | ')
       },
@@ -143,7 +202,14 @@ export function OpenUiChatSurface({ fallback, kind, lang, onAction, sessionId }:
         library: parts.library,
         onAction: handleAction,
         onError: (reported: Array<{ message?: string }>) => {
-          const messages = reported.map(entry => entry.message ?? String(entry))
+          const messages = reported.map(entry => entry.message ?? String(entry)).filter(message => message.trim() !== '')
+
+          // A report with nothing in it is not a refusal. The library calls this with an empty list
+          // while it settles, and treating that as fatal turned a card that was still drawing into a
+          // fallback whose reason was the empty string — the failure that took the ui shard down.
+          if (messages.length === 0) {
+            return
+          }
 
           setErrors(messages)
           // One statement per round, from the end: a component the library refuses
@@ -151,7 +217,7 @@ export function OpenUiChatSurface({ fallback, kind, lang, onAction, sessionId }:
           setDropped(current => (current.length + 1 < kept.length ? [...current, kept[kept.length - 1 - current.length]] : current))
 
           if (kept.length <= 1) {
-            setFailed(true)
+            setRejected(true)
           }
         },
         // Escapes the program wrote inside its strings are characters by now, so a
