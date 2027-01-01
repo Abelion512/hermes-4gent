@@ -35,9 +35,17 @@ def client_problem(value) -> str | None:
 
 
 def client_kind(value) -> str | None:
-    """The kind *value* (a valid label) names when this owner knows it, else ``None``."""
+    """The kind *value* (a valid label) names when this owner knows it, else ``None``.
+
+    ``value`` is stored JSON, not a validated argument: a row written by an owner that predates
+    the label, or one edited by hand, can hold anything. A label that is not an object, or a
+    ``kind`` that is not a string, names no kind rather than raising — the caller is drawing a
+    turn's prompt note, and a malformed stored label must not fail the turn.
+    """
+    if not isinstance(value, dict):
+        return None
     kind = value.get('kind')
-    return kind if kind in CLIENT_KINDS else None
+    return kind if isinstance(kind, str) and kind in CLIENT_KINDS else None
 
 
 def normalized_client(value) -> dict:

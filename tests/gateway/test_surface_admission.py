@@ -355,3 +355,17 @@ def test_managed_worker_turn_carries_the_committed_surface_to_the_model(tmp_path
     assert turns['plain'] == ('main-model', 'PLAIN_TURN'), 'the following typed turn carries no surface'
     # The voice route rewrites only its own request's model identity; main-model turns share one prefix.
     assert len({r['messages'][0]['content'] for r in model.requests if r['model'] == 'main-model'}) == 1
+
+
+@pytest.mark.parametrize('label', ['mobile', None, ['mobile'], {'kind': ['mobile']}, {'kind': 5}, {}])
+def test_a_malformed_stored_label_names_no_kind(label):
+    """The label is stored JSON, not a validated argument: a row written before the label existed, or
+    one edited by hand, must answer "no kind" instead of raising inside the turn's prompt note."""
+    from gateway.session_client import client_kind
+    assert client_kind(label) is None
+
+
+def test_a_malformed_committed_label_adds_no_note():
+    from gateway.session_surface import surface_note
+    for label in ('mobile', ['mobile'], {'kind': ['mobile']}, {'kind': 5}):
+        assert surface_note({'client': label}) == ''
