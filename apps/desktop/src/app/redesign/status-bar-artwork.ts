@@ -43,23 +43,50 @@ export function artworkRect(art: ArtworkGeometry, viewport: Size, unit: number, 
 
 /** The part of the image a surface covers, in image pixels, or null when the surface misses the art. */
 export function sampleBox(surface: Rect, art: Rect, image: Size): Rect | null {
+  const finite = [
+    surface.left,
+    surface.top,
+    surface.width,
+    surface.height,
+    art.left,
+    art.top,
+    art.width,
+    art.height,
+    image.width,
+    image.height
+  ]
+
+  if (finite.some(value => !Number.isFinite(value)) || art.width <= 0 || art.height <= 0 || image.width <= 0 || image.height <= 0) {
+    return null
+  }
+
   const left = Math.max(surface.left, art.left)
   const top = Math.max(surface.top, art.top)
   const right = Math.min(surface.left + surface.width, art.left + art.width)
   const bottom = Math.min(surface.top + surface.height, art.top + art.height)
 
-  if (right <= left || bottom <= top || art.width <= 0 || art.height <= 0) {
+  if (right <= left || bottom <= top) {
     return null
   }
 
   const scaleX = image.width / art.width
   const scaleY = image.height / art.height
+  const clampEdge = (value: number, limit: number): number =>
+    value < 0 ? 0 : value > limit ? limit : value
+  const boxLeft = clampEdge((left - art.left) * scaleX, image.width)
+  const boxTop = clampEdge((top - art.top) * scaleY, image.height)
+  const boxRight = clampEdge((right - art.left) * scaleX, image.width)
+  const boxBottom = clampEdge((bottom - art.top) * scaleY, image.height)
+
+  if (boxRight <= boxLeft || boxBottom <= boxTop) {
+    return null
+  }
 
   return {
-    left: (left - art.left) * scaleX,
-    top: (top - art.top) * scaleY,
-    width: (right - left) * scaleX,
-    height: (bottom - top) * scaleY
+    left: boxLeft,
+    top: boxTop,
+    width: boxRight - boxLeft,
+    height: boxBottom - boxTop
   }
 }
 
@@ -74,27 +101,53 @@ export function samplePixels(
   columns: number,
   rows: number
 ): Rgb[] | null {
+  if (!Number.isFinite(columns) || !Number.isFinite(rows) || columns < 1 || rows < 1) {
+    return null
+  }
+
+  const width = Math.floor(columns)
+  const height = Math.floor(rows)
+  const sourceFinite =
+    Number.isFinite(source.left) &&
+    Number.isFinite(source.top) &&
+    Number.isFinite(source.width) &&
+    Number.isFinite(source.height)
+
+  if (!sourceFinite || source.width <= 0 || source.height <= 0) {
+    return null
+  }
+
   if (typeof document === 'undefined') {
     return null
   }
 
-  const canvas = document.createElement('canvas')
-  canvas.width = columns
-  canvas.height = rows
+  try {
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
 
-  const context = canvas.getContext('2d', { willReadFrequently: true })
-  if (!context) {
+    const context = canvas.getContext('2d', { willReadFrequently: true })
+    if (!context) {
+      return null
+    }
+
+    context.drawImage(image, source.left, source.top, source.width, source.height, 0, 0, width, height)
+
+    const { data } = context.getImageData(0, 0, width, height)
+    if (!data || data.length < width * height * 4) {
+      return null
+    }
+
+    const pixels: Rgb[] = []
+
+    for (let index = 0; index < width * height * 4; index += 4) {
+      pixels.push({ r: data[index], g: data[index + 1], b: data[index + 2] })
+    }
+
+    return pixels
+  } catch {
+    // A tainted canvas, a broken image or a lost context all read as "cannot sample": the caller
+    // then clears the adaptation instead of applying a guess.
     return null
   }
-
-  context.drawImage(image, source.left, source.top, source.width, source.height, 0, 0, columns, rows)
-
-  const { data } = context.getImageData(0, 0, columns, rows)
-  const pixels: Rgb[] = []
-
-  for (let index = 0; index < data.length; index += 4) {
-    pixels.push({ r: data[index], g: data[index + 1], b: data[index + 2] })
-  }
-
-  return pixels
 }
