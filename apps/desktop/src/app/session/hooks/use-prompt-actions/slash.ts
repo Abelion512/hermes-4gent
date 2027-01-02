@@ -308,10 +308,6 @@ const mayAliasAttachedFork = (ctx: SlashActionCtx) => Boolean(ctx.attachments?.l
 
 const ATTACHMENTS_REFUSED = /does not take attachments/i
 
-// One line, one slot, gone: `/ui` answers a judgement with a toast (docs/ui-feedback/UIUX.md §3), and
-// the conversation's height must not change because someone gave feedback.
-const FEEDBACK_TOAST_MS = 1500
-
 export function useSlashCommand(deps: SlashCommandDeps) {
   const {
     activeSessionIdRef,
@@ -492,7 +488,13 @@ export function useSlashCommand(deps: SlashCommandDeps) {
       // build-renderSlashOutput boilerplate every exec-style handler repeats.
       const withSlashOutput = async (
         ctx: SlashActionCtx
-      ): Promise<{ render: (text: string) => void; sessionId: string; storedSessionId: string | null } | null> => {
+      ): Promise<{
+        appendCommand: (text: string) => void
+        render: (text: string) => void
+        renderPlain: (text: string) => void
+        sessionId: string
+        storedSessionId: string | null
+      } | null> => {
         // A slash on a fresh draft creates the backend session; seed the
         // sidebar preview with the typed command so the row doesn't sit as
         // "Untitled session" (auto-title only fires after a full exchange,
@@ -529,7 +531,15 @@ export function useSlashCommand(deps: SlashCommandDeps) {
             storedSessionId
           )
 
-        return { render, sessionId, storedSessionId }
+        // A judgement (`/ui`) is a line in the transcript: the command the reader typed becomes their
+        // own row, and `renderPlain` puts the gateway's one-line answer under it without the mono
+        // header `render` adds, which would repeat the command token the row already carries.
+        const appendCommand = (text: string) =>
+          appendSessionTextMessage(sessionId, 'user', text, storedSessionId)
+        const renderPlain = (text: string) =>
+          appendSessionTextMessage(sessionId, 'system', text, storedSessionId)
+
+        return { appendCommand, render, renderPlain, sessionId, storedSessionId }
       }
 
       // `exec` commands (and unknown skill / quick commands the backend owns)
@@ -605,9 +615,9 @@ export function useSlashCommand(deps: SlashCommandDeps) {
       }
 
       /** `/ui`: the typed line is a prompt, not a command the desktop can run. It goes to
-       *  `prompt.submit`, which captures it before the turn (ADR-0003) and answers one line; that
-       *  line is a toast, not a transcript row, so the conversation never grows because someone
-       *  judged an answer. Nothing else in the pipeline runs: no bubble, no model call. */
+       *  `prompt.submit`, which captures it before the turn (ADR-0003) and answers one line. The
+       *  judgement then lands in the transcript as two rows: the command as the reader's own line,
+       *  and the answer under it. Nothing else in the pipeline runs: no model call, no turn. */
       async function runPrompt(ctx: SlashActionCtx): Promise<void> {
         const resolved = await withSlashOutput(ctx)
 
@@ -634,7 +644,8 @@ export function useSlashCommand(deps: SlashCommandDeps) {
             return
           }
 
-          notify({ durationMs: FEEDBACK_TOAST_MS, kind: 'info', message: line })
+          resolved.appendCommand(ctx.command)
+          resolved.renderPlain(line)
 
           if (replyTo) {
             clearReplyTarget(sessionId)
