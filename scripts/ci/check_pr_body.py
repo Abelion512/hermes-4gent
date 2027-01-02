@@ -31,11 +31,14 @@ Exit codes: 0 = the body fills the template, 1 = it does not.
 from __future__ import annotations
 
 import argparse
-import urllib.error
-import urllib.request
+import codecs
+import http.client
 import re
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_TEMPLATE = REPO_ROOT / ".github" / "PULL_REQUEST_TEMPLATE.md"
@@ -55,18 +58,17 @@ HEADING = re.compile(r"^##\s+(.+?)\s*$", re.MULTILINE)
 BOLD_LEAD = re.compile(r"^\*\*(.+?):\*\*", re.MULTILINE)
 IMAGE = re.compile(r"!\[[^\]]*\]\((https?://[^)\s]+)\)")
 IMAGE_URL = re.compile(r"\.(png|jpe?g|webp|gif)(\?|$)", re.IGNORECASE)
-SHA_TOKEN = re.compile(r"\b[0-9a-f]{7,40}\b", re.IGNORECASE)
 # The one line the picture cannot carry itself: which commit it is evidence for.
 RENDERED_FOR = re.compile(r"digambar untuk head\s+`?([0-9a-f]{7,40})`?", re.IGNORECASE)
-# A path a body names in a table. Only tables are read: prose refers to files it does not change.
-PATH_TOKEN = re.compile(r"[A-Za-z0-9_.@/-]*[A-Za-z0-9_-]\.[A-Za-z0-9]{1,6}\b")
-
-URL = re.compile(r"\.(png|jpe?g|webp|gif)(\?|$)", re.IGNORECASE)
-SHA_TOKEN = re.compile(r"\b[0-9a-f]{7,40}\b", re.IGNORECASE)
-# The one line the picture cannot carry itself: which commit it is evidence for.
-RENDERED_FOR = re.compile(r"digambar untuk head\s+`?([0-9a-f]{7,40})`?", re.IGNORECASE)
-# A path a body names in a table. Only tables are read: prose refers to files it does not change.
-PATH_TOKEN = re.compile(r"[A-Za-z0-9_.@/-]*[A-Za-z0-9_-]\.[A-Za-z0-9]{1,6}\b")
+URL = re.compile(r"https?://\S+")
+# A fence opens a Markdown code block; headings and tables inside it are sample text, not the body.
+FENCE = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})(.*)$")
+# Candidates in a table cell, split before any path shape is tested. A path token is validated by
+# _path_token, never by a regex star that backtracks over a whole paragraph of cell text.
+CELL_TOKEN = re.compile(r"[\s`*\[\]()<>,;:|]+|'|\"")
+VERSION = re.compile(r"[vV]?\d+(?:\.\d+)+")
+PATH_CHARS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._@-")
+MAX_IMAGE_CHECKS = 20
 
 # A change a reader can look at. Only these owe a screenshot inside the infographic; a test, script,
 # doc or backend change still owes the picture, but its content is the change itself.
@@ -77,11 +79,9 @@ VISIBLE_SUFFIXES = (".tsx", ".jsx", ".css", ".scss", ".sass", ".less", ".html",
 def needs_picture(changed: list[str]) -> bool:
     """Whether this pull request changes something that can be looked at on a screen."""
     return any(path.strip().lower().endswith(VISIBLE_SUFFIXES) for path in changed if path.strip())
-URL = re.compile(r"https?://\S+")
 # GitHub serves an attachment to the browser that holds the session, so an unauthenticated HEAD
 # answers 404 on a picture that is really there. Those are checked by shape, not by asking.
-ATTACHMENT_HOSTS = ("github.com/user-attachments/", "private-user-images.githubusercontent.com/",
-                    "objects.githubusercontent.com/")
+ATTACHMENT_HOSTS = ("private-user-images.githubusercontent.com", "objects.githubusercontent.com")
 
 # A body scales its detail to the change, so only the picture is demanded, plus the body being
 # non-empty: a section that must always be there ends up filled with "tidak ada" on every pull
@@ -119,6 +119,118 @@ def _cell(raw: str) -> str:
     return " ".join(raw.strip().strip("*_`").split()).casefold()
 
 
+def _mask_line(line: str) -> str:
+    """Keep the line's length and newline, but hide its Markdown so it reads as prose, not structure."""
+    body = line.rstrip("\r\n")
+    return "x" * len(body) + line[len(body):]
+
+
+def mask_code_fences(text: str) -> str:
+    """A fenced code block holds sample Markdown, not sections or tables of this body.
+
+    Each line of the block (delimiters included) becomes x's so the block still counts as text in
+    its section while its `##` headings, `|` tables and images are not read as the body's own.
+    A fence that is never closed follows Markdown's rule and hides the rest of the document.
+    """
+    out: list[str] = []
+    opener: str | None = None
+    for line in text.splitlines(keepends=True):
+        bare = line.rstrip("\r\n")
+        match = FENCE.match(bare)
+        if opener is None:
+            if match and not (match.group(1)[0] == "`" and "`" in match.group(2)):
+                opener = match.group(1)
+                out.append(_mask_line(line))
+            else:
+                out.append(line)
+            continue
+        if (match and match.group(1)[0] == opener[0] and len(match.group(1)) >= len(opener)
+                and not match.group(2).strip()):
+            opener = None
+        out.append(_mask_line(line))
+    return "".join(out)
+
+
+def _parse_text(text: str) -> str:
+    """What the checker reads: hidden HTML comments gone, fenced code masked to plain text."""
+    return mask_code_fences(COMMENT.sub("", text))
+
+
+def _is_attachment_url(url: str) -> bool:
+    """Whether GitHub serves this picture only to a signed-in browser, so HEAD cannot prove it dead."""
+    try:
+        parts = urlsplit(url)
+        host = (parts.hostname or "").lower()
+        path = parts.path
+    except ValueError:
+        return False
+    if host in ATTACHMENT_HOSTS:
+        return True
+    return host == "github.com" and path.startswith("/user-attachments/")
+
+
+def read_text(path: Path) -> str:
+    """Read a text file whatever byte order mark its editor wrote, never failing on bad bytes.
+
+    Git and editors on Windows write UTF-8 with a BOM, PowerShell writes UTF-16, and a damaged
+    byte in a pull request body must not stop the check with a traceback.
+    """
+    data = Path(path).read_bytes()
+    if data.startswith((codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE)):
+        return data.decode("utf-32", errors="replace")
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return data.decode("utf-16", errors="replace")
+    if data.startswith(codecs.BOM_UTF8):
+        return data.decode("utf-8-sig", errors="replace")
+    return data.decode("utf-8", errors="replace")
+
+
+def normalize_paths(paths: list[str]) -> list[str]:
+    """The changed paths as repository paths: no BOM, no Windows separators, no leading ./."""
+    normalized: list[str] = []
+    for raw in paths:
+        path = raw.strip().strip("\ufeff")
+        if len(path) >= 2 and path[0] == path[-1] and path[0] in "\"'":
+            path = path[1:-1].strip()
+        path = path.replace("\\", "/")
+        while path.startswith("./"):
+            path = path[2:]
+        if path:
+            normalized.append(path)
+    return normalized
+
+
+def _path_token(candidate: str) -> str | None:
+    """The candidate as a file path, or None when it is prose, a URL, a version or an abbreviation."""
+    token = candidate.strip("`*\"' \t").replace("\\", "/").rstrip(".,;:!?")
+    if not token or len(token) > 512 or "://" in token:
+        return None
+    if any(char not in PATH_CHARS for char in token):
+        return None
+    base, dot, extension = token.rpartition(".")
+    if not dot or not base or not extension:
+        return None
+    if len(extension) > 8 or not extension.isalnum():
+        return None
+    if not (base[-1].isalnum() or base[-1] in "_-"):
+        return None
+    if VERSION.fullmatch(token):
+        return None  # 1.2.3, v2.0.1: a release, not a file
+    if len(base) == 1 and len(extension) == 1 and base.isalpha() and extension.isalpha():
+        return None  # e.g, i.e: an abbreviation, not a file
+    return token
+
+
+def _cell_tokens(cell: str) -> list[str]:
+    """Every path-shaped word in a table cell, with URLs removed before words are split."""
+    tokens: list[str] = []
+    for candidate in CELL_TOKEN.split(URL.sub(" ", cell)):
+        token = _path_token(candidate)
+        if token is not None:
+            tokens.append(token)
+    return tokens
+
+
 def template_example_rows(template: str) -> set[tuple[str, ...]]:
     """The example rows the template prints for its author, normalised.
 
@@ -126,7 +238,7 @@ def template_example_rows(template: str) -> set[tuple[str, ...]]:
     template's own illustration, not a fact about the change.
     """
     rows: set[tuple[str, ...]] = set()
-    for line in COMMENT.sub("", template).splitlines():
+    for line in _parse_text(template).splitlines():
         if TABLE_RULE.match(line):
             continue
         match = TABLE_ROW.match(line)
@@ -145,7 +257,7 @@ def template_sections(template: str) -> list[str]:
     The catalogue stops at the legacy block: those sections are named so an old pull request is
     recognised, not so a new body can use them.
     """
-    text = COMMENT.sub("", template)
+    text = _parse_text(template)
     sections: list[str] = []
     lead = BOLD_LEAD.search(text)
     if lead:
@@ -164,7 +276,7 @@ def body_sections(body: str) -> dict[str, str]:
     The bold lead is its own key, and it takes its place in that order like any other section: the
     template puts it first, so a body that writes it last is out of order.
     """
-    text = COMMENT.sub("", body)
+    text = _parse_text(body)
     blocks: list[tuple[int, str, str]] = []
     lead = BOLD_LEAD.search(text)
     if lead:
@@ -180,6 +292,26 @@ def body_sections(body: str) -> dict[str, str]:
         end = marks[index + 1].start() if index + 1 < len(marks) else len(text)
         blocks.append((match.start(), name, text[match.end():end].strip()))
     return {name: written for _, name, written in sorted(blocks)}
+
+
+def duplicate_section_problems(body: str) -> list[str]:
+    """A heading written twice gives the body two answers to one question; name it once."""
+    text = _parse_text(body)
+    names: list[str] = []
+    lead = BOLD_LEAD.search(text)
+    if lead:
+        names.append(lead.group(1).strip())
+    for match in HEADING.finditer(text):
+        name = match.group(1).strip()
+        if not name.startswith(LEGACY_PREFIX):
+            names.append(name)
+    seen: set[str] = set()
+    duplicates: list[str] = []
+    for name in names:
+        if name in seen and name not in duplicates:
+            duplicates.append(name)
+        seen.add(name)
+    return [f"duplicate section: {name}" for name in duplicates]
 
 
 def is_empty(text: str) -> bool:
@@ -200,19 +332,19 @@ def is_empty(text: str) -> bool:
 
 def has_picture(text: str) -> bool:
     """An attachment URL or an image URL, and not a line explaining why there is none."""
-    for match in IMAGE.finditer(text):
+    for match in IMAGE.finditer(_parse_text(text)):
         url = match.group(1)
-        if "user-attachments" in url or "private-user-images" in url or IMAGE_URL.search(url):
+        if _is_attachment_url(url) or IMAGE_URL.search(url):
             return True
     return False
 
 
 def render_head_problems(text: str, head: str) -> list[str]:
     """The picture is evidence for one commit, and the body says which one on the line under it."""
+    head = (head or "").strip().lower()
     if not head:
         return []
-    head = head.strip().lower()
-    named = [match.group(1).lower() for match in RENDERED_FOR.finditer(COMMENT.sub("", text))]
+    named = [match.group(1).lower() for match in RENDERED_FOR.finditer(_parse_text(text))]
     if not named:
         return ["section Infographic does not say which commit the picture was drawn for: add the "
                 f"line `digambar untuk head {head[:8]}` under it"]
@@ -223,22 +355,35 @@ def render_head_problems(text: str, head: str) -> list[str]:
 
 
 def dead_image_problems(text: str, timeout: int = 8) -> list[str]:
-    """An image URL that answers 404 is not a picture: the reader gets a broken frame."""
+    """An image URL that answers 404 is not a picture: the reader gets a broken frame.
+
+    Each distinct URL is asked once, at most MAX_IMAGE_CHECKS are asked, and a request that fails
+    for any reason other than a 404/410 is not proof the picture is missing.
+    """
     problems: list[str] = []
-    for match in IMAGE.finditer(text):
+    seen: set[str] = set()
+    checked = 0
+    for match in IMAGE.finditer(_parse_text(text)):
         url = match.group(1)
-        if any(host in url for host in ATTACHMENT_HOSTS):
+        if url in seen:
+            continue
+        seen.add(url)
+        if _is_attachment_url(url):
             continue
         if not IMAGE_URL.search(url):
             continue
-        request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "instinct-pr-body"})
+        if checked >= MAX_IMAGE_CHECKS:
+            continue
+        checked += 1
         try:
+            request = urllib.request.Request(url, method="HEAD",
+                                             headers={"User-Agent": "instinct-pr-body"})
             with urllib.request.urlopen(request, timeout=timeout) as response:
                 status = response.status
         except urllib.error.HTTPError as error:
             status = error.code
-        except (urllib.error.URLError, OSError):
-            continue  # A network we cannot reach is not proof the picture is missing.
+        except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
+            continue  # A URL we cannot request, or a network we cannot reach, proves nothing.
         if status in (404, 410):
             problems.append(f"section Infographic points at {url}, which answers {status}: paste the "
                             "attachment instead of a URL that is gone")
@@ -247,25 +392,31 @@ def dead_image_problems(text: str, timeout: int = 8) -> list[str]:
 
 def table_path_problems(sections: dict[str, str], changed: list[str]) -> list[str]:
     """A table that names a file this pull request does not change is describing some other change."""
-    if not changed:
+    known = normalize_paths(changed)
+    if not known:
         return []
-    known = [path.strip() for path in changed if path.strip()]
-    problems: list[str] = []
+    exact = set(known)
+    basenames = {path.rsplit("/", 1)[-1] for path in known}
+    suffixes: set[str] = set()
+    for path in known:
+        parts = path.split("/")
+        for index in range(1, len(parts)):
+            suffixes.add("/".join(parts[index:]))
+    problems: set[str] = set()
     for name, text in sections.items():
         for line in text.splitlines():
             if not TABLE_ROW.match(line):
                 continue
             for cell in line.split("|"):
-                for token in PATH_TOKEN.findall(cell):
-                    token = token.strip("`*_ ")
-                    if "/" not in token and not token.startswith(("apps/", "scripts/", "docs/", "tests/")):
-                        if not any(path.endswith("/" + token) or path == token for path in known):
-                            problems.append(f"section {name} names {token}, which this pull request "
-                                            "does not change")
-                    elif not any(path == token or path.endswith("/" + token) for path in known):
-                        problems.append(f"section {name} names {token}, which this pull request "
-                                        "does not change")
-    return sorted(set(problems))
+                for token in _cell_tokens(cell):
+                    if "/" in token:
+                        found = token in exact or token in suffixes
+                    else:
+                        found = token in basenames or token in exact
+                    if not found:
+                        problems.add(f"section {name} names {token}, which this pull request "
+                                     "does not change")
+    return sorted(problems)
 
 
 def order_problems(present: list[str], wanted: list[str]) -> list[str]:
@@ -277,8 +428,9 @@ def order_problems(present: list[str], wanted: list[str]) -> list[str]:
     """
     expected = [name for name in wanted if name in present]
     for index, actual in enumerate(present):
-        if actual != expected[index]:
-            return [f"section {actual} is out of order: the template puts {expected[index]} here "
+        if index >= len(expected) or actual != expected[index]:
+            here = expected[index] if index < len(expected) else "no section"
+            return [f"section {actual} is out of order: the template puts {here} here "
                     f"and {actual} after it"]
     return []
 
@@ -293,8 +445,9 @@ def check(body: str, template: str, head: str = "", changed: list[str] | None = 
     if INFOGRAPHIC not in found and OLD_INFOGRAPHIC in found:
         found[INFOGRAPHIC] = found.pop(OLD_INFOGRAPHIC)  # the same section, under its older name
     problems: list[str] = []
-    if not found or is_empty(body):
+    if not found or is_empty(_parse_text(body)):
         return ["the pull request body is empty: write what changed, and add the Infographic section"]
+    problems.extend(duplicate_section_problems(body))
     for name in wanted:
         if name not in found:
             if name in REQUIRED_SECTIONS:
@@ -369,10 +522,23 @@ def main(argv: list[str]) -> int:
                         help="the head commit this body is being pushed with; the body has to name it")
     args = parser.parse_args(argv)
 
-    body = Path(args.body_file).read_text(encoding="utf-8-sig")
-    template = Path(args.template).read_text(encoding="utf-8-sig")
-    changed = (args.changed_files.read_text(encoding="utf-8-sig").splitlines()
-               if args.changed_files else None)
+    try:
+        body = read_text(Path(args.body_file))
+    except (OSError, ValueError) as error:
+        print(f"::error::check_pr_body: cannot read --body-file {args.body_file}: {error}")
+        return 1
+    try:
+        template = read_text(Path(args.template))
+    except (OSError, ValueError) as error:
+        print(f"::error::check_pr_body: cannot read --template {args.template}: {error}")
+        return 1
+    changed: list[str] | None = None
+    if args.changed_files:
+        try:
+            changed = read_text(args.changed_files).splitlines()
+        except (OSError, ValueError) as error:
+            print(f"::error::check_pr_body: cannot read --changed-files {args.changed_files}: {error}")
+            return 1
     problems = check(body, template, args.head_sha, changed)
 
     if not problems:
