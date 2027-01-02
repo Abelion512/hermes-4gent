@@ -56,7 +56,7 @@ _RECENT = (
 # One statement per legal move, so the row cannot be claimed and closed by a racing second caller:
 # the guard is in the WHERE clause and ``rowcount`` says whether this caller won.
 _STATUS_UPDATE = (
-    "UPDATE ui_feedback SET status = ?, owner = ?, ref = ?, updated_ts = ?"
+    "UPDATE ui_feedback SET status = ?, owner = {owner_set}, ref = ?, updated_ts = ?"
     " WHERE id = (SELECT id FROM ui_feedback WHERE session_id = ?{which} ORDER BY id DESC LIMIT 1)"
     " AND status IN ({allowed}){owned}"
 )
@@ -135,16 +135,23 @@ class SQLiteFeedbackRepository:
             raise ValueError("a fixed row needs a ref (PR number, PR URL or commit sha)")
         if status == "wontfix" and not ref:
             raise ValueError("a wontfix row needs the reason in ref")
+        if status == FEEDBACK_INITIAL_STATUS and not owner:
+            # A release is matched against the claim it undoes; without an owner there is nothing to
+            # match, and the statement would answer "no such row" instead of saying what is missing.
+            raise ValueError("releasing a claim needs the owner that claimed it")
         allowed = _MOVE_FROM[status]
         owned = ""
-        # A release hands the row back unowned; every other move records whoever holds it now.
-        stored_owner = None if status == FEEDBACK_INITIAL_STATUS else owner
+        # A release hands the row back unowned; every other move records whoever holds it now, and a
+        # close that names nobody keeps the owner the row already had instead of erasing the claim.
+        release = status == FEEDBACK_INITIAL_STATUS
+        stored_owner = None if release else owner
         params: list[Any] = [status, stored_owner, ref, time.time() if now is None else float(now)]
         if status == FEEDBACK_INITIAL_STATUS:
             # Releasing a claim is the claimant's own move, never a third party's.
             owned = " AND owner = ?"
         params.append(session_id)
         sql = _STATUS_UPDATE.format(
+            owner_set="?" if release else "COALESCE(?, owner)",
             which=" AND id = ?" if row_id is not None else "",
             allowed=", ".join("?" for _ in allowed),
             owned=owned,
