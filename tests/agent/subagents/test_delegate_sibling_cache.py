@@ -54,9 +54,12 @@ def test_schema_correction_turn_carries_the_contract_even_after_a_compaction():
     schema = {"type": "object", "properties": {"count": {"type": "integer"}}, "required": ["count"]}
     (home / "big.txt").write_text("filler line for the transcript\n" * 400)
     # The provider's reported prompt size drives compaction, so the fake reports a real one.
+    # The prepared pass runs on a background thread: whether its summary is ready, and smaller than
+    # the turns it would replace, when the trigger fires is a race with the turn itself. Pin it off so
+    # the test measures the compaction the retry depends on, not the scheduler.
     with FakeLLMServer([], prompt_tokens_fn=lambda body: len(json.dumps(body)) // 4) as srv:
         write_hermes_home(home, srv.base_url, extra_config=OFFLINE_CONFIG + NO_BACKGROUND_REVIEW
-                          + "compression:\n  threshold_tokens: 12000\n")
+                          + "compression:\n  threshold_tokens: 12000\n  prepare_ahead: false\n")
         srv.push(*[ToolCall("read_file", {"path": str(home / "big.txt"), "offset": 1 + i}) for i in range(10)],
                  Text("there are three"), Text('{"count": 3}'))
         db = open_persistence(profile_scope(home=home))
