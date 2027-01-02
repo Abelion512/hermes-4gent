@@ -408,6 +408,30 @@ export const emberTheme: DesktopTheme = {
   }
 }
 
+/**
+ * Paper Warm — the user's own warm-cream palette, promoted from an installed
+ * user theme. Every surface is a paper tone with no near-white; the ink is a
+ * near-black warm neutral and the accent is terracotta. Light plates print on
+ * this cream, which is why the artwork reads as an engraving on paper here.
+ */
+export const paperWarmTheme: DesktopTheme = {
+  name: 'paper-warm',
+  label: 'Paper Warm',
+  description: 'Warm cream paper with terracotta accents, no near-white surfaces',
+  ...THEME_PRESET_PALETTES['paper-warm']
+}
+
+/**
+ * Paper Gray — the same discipline in a dimmed grey paper, with a terracotta
+ * light accent and a blue dark accent.
+ */
+export const paperGrayTheme: DesktopTheme = {
+  name: 'paper-gray',
+  label: 'Paper Gray',
+  description: 'Dimmed gray paper with a terracotta light accent and a blue dark accent',
+  ...THEME_PRESET_PALETTES['paper-gray']
+}
+
 /** Clean grayscale. Matches the CLI mono skin and dashboard mono theme. */
 export const monoTheme: DesktopTheme = {
   name: 'mono',
@@ -524,6 +548,8 @@ export const BUILTIN_THEMES: Record<string, DesktopTheme> = {
   midnight: midnightTheme,
   ember: emberTheme,
   mono: monoTheme,
+  'paper-warm': paperWarmTheme,
+  'paper-gray': paperGrayTheme,
   noir: noirTheme,
   slate: slateTheme,
   cyberpunk: cyberpunkTheme
