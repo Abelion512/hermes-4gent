@@ -17,7 +17,6 @@
    top and bottom, a taller one the sides, a larger one scales it all up. A wide window shifts the
    figure artworks right by Figma's docked-sidebar amount (03 · Workspace/Session). */
 :root[data-shell='portal'] {
-  --portal-artwork-ground-paper: #efe4cf;
   --artwork-unit: max(calc(100vw / 1280), calc(100vh / 880));
   --artwork-docked: 0;
   --artwork-shift: 0;
