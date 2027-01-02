@@ -40,6 +40,10 @@ NOTE_MAX_CHARS = 500
 NOTE_TRUNCATED_TEXT = "catatan dipotong"
 # The separator the note starts at: space, hyphen, space. A note may hold dashes of its own.
 NOTE_SEPARATOR = " - "
+# ``/ui list`` is one line per row, so a note is folded onto that line and cut with an ellipsis: a note
+# that arrived on several lines, or one long enough to push the rows under it out of view, would stop
+# being a column and start being a paragraph (UIUX §4).
+NOTE_LIST_MAX_CHARS = 80
 # ``/ui list`` prints a missing field as this, never as an empty column.
 EMPTY_FIELD = "–"
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des")
@@ -92,7 +96,9 @@ def parse_ui_feedback(text: Any) -> Optional[UiFeedbackCommand]:
     index: Optional[int] = None
     extra = parts[2:]
     if extra:
-        if len(extra) > 1 or not extra[0].isdigit():
+        # ``isdecimal()``, not ``isdigit()``: "³".isdigit() is true and int("³") raises, so a superscript
+        # index would escape the handler as an RPC error instead of answering the usage line.
+        if len(extra) > 1 or not extra[0].isdecimal():
             return UiFeedbackCommand("help")
         index = int(extra[0])
         if index < 1:
@@ -253,7 +259,7 @@ def _list_lines(feedback: Any, session_id: str) -> list[str]:
         target = f"#{row.target_index}" if getattr(row, "target_index", None) else EMPTY_FIELD
         # The proof a row is closed (its ref) outranks the name of whoever holds it.
         who = getattr(row, "ref", None) or getattr(row, "owner", None) or EMPTY_FIELD
-        note = getattr(row, "note", None) or EMPTY_FIELD
+        note = _list_note(getattr(row, "note", None))
         status = getattr(row, "status", None) or "queued"
         # A closed row says when it closed: the moment it was claimed or answered is what
         # tells a reader whether the note above still describes the build in front of them.
@@ -263,6 +269,18 @@ def _list_lines(feedback: Any, session_id: str) -> list[str]:
             f"{_stamp(row.ts)} · {row.verdict}{tag} · {target} · {status} · {who} · {note}{shut}"
         )
     return lines
+
+
+def _list_note(note: Any) -> str:
+    """One row's note as one line: whitespace folded, and cut with an ellipsis past the cap."""
+    if note is None:
+        return EMPTY_FIELD
+    text = " ".join(str(note).split())
+    if not text:
+        return EMPTY_FIELD
+    if len(text) > NOTE_LIST_MAX_CHARS:
+        return text[: NOTE_LIST_MAX_CHARS - 1].rstrip() + "…"
+    return text
 
 
 def _stamp(ts: Any) -> str:
@@ -345,32 +363,39 @@ def ui_feedback_body(text: Any, sid: str, params: Any, session: Any, *,
     if db_opener is None:
         from tui_gateway.session_workdir import _session_db  # rebound onto server.py's globals
         db_opener = _session_db
-    with db_opener(session or {}) as db:
-        feedback = getattr(db, "feedback", None)
-        if feedback is None:
-            logger.warning("prompt.submit: /ui feedback has no state.db handle")
-            return {"action": action, "text": "state.db tidak tersedia"}
-        try:
-            if action in ("ok", "bad"):
-                if target is None:  # resolved above; narrowed here for the type checker
-                    return {"action": action, "text": NO_ANSWER_TEXT}
-                _record(feedback, sid, target, command, model)
-                body = {"action": action, "tag": command.tag, "text": _confirm(command)}
-                if command.target_index is not None:
-                    body["target_index"] = command.target_index
-                if command.note:
-                    body["note"] = command.note
-            elif action == "undo":
-                text_line = _undo(feedback, sid)
-                body = {"action": "undo", "removed": text_line == "feedback terakhir dihapus",
-                        "text": text_line}
-            elif action == "stats":
-                lines = _stats_lines(feedback, sid)
-                body = {"action": "stats", "lines": lines, "text": lines[0]}
-            else:
-                lines = _list_lines(feedback, sid)
-                body = {"action": "list", "lines": lines, "text": lines[0]}
-        except Exception:
-            logger.warning("prompt.submit: /ui feedback write failed", exc_info=True)
-            return {"action": action, "text": "feedback gagal disimpan"}
+    try:
+        with db_opener(session or {}) as db:
+            feedback = getattr(db, "feedback", None)
+            if feedback is None:
+                logger.warning("prompt.submit: /ui feedback has no state.db handle")
+                return {"action": action, "text": "state.db tidak tersedia"}
+            try:
+                if action in ("ok", "bad"):
+                    if target is None:  # resolved above; narrowed here for the type checker
+                        return {"action": action, "text": NO_ANSWER_TEXT}
+                    _record(feedback, sid, target, command, model)
+                    body = {"action": action, "tag": command.tag, "text": _confirm(command)}
+                    if command.target_index is not None:
+                        body["target_index"] = command.target_index
+                    if command.note:
+                        body["note"] = command.note
+                elif action == "undo":
+                    text_line = _undo(feedback, sid)
+                    body = {"action": "undo", "removed": text_line == "feedback terakhir dihapus",
+                            "text": text_line}
+                elif action == "stats":
+                    lines = _stats_lines(feedback, sid)
+                    body = {"action": "stats", "lines": lines, "text": lines[0]}
+                else:
+                    lines = _list_lines(feedback, sid)
+                    body = {"action": "list", "lines": lines, "text": lines[0]}
+            except Exception:
+                logger.warning("prompt.submit: /ui feedback write failed", exc_info=True)
+                return {"action": action, "text": "feedback gagal disimpan"}
+    except Exception:
+        # A store that will not open is not a write that failed: the reader is told the store is gone
+        # instead of losing the whole submit call to an exception nobody sees.
+        logger.warning("prompt.submit: /ui feedback could not open state.db", exc_info=True)
+        return {"action": action, "text": "state.db tidak tersedia"}
+
     return body
