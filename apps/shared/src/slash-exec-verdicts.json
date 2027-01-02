@@ -95,6 +95,7 @@
   "/toolsets": true,
   "/topic": false,
   "/ts": false,
+  "/ui": false,
   "/undo": false,
   "/update": false,
   "/usage": true,
