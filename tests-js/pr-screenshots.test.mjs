@@ -1010,7 +1010,7 @@ describe('runScreenshots lifecycle', () => {
         fetchCalls.push(target)
         return { ok: true, json: async () => [{ type: 'other' }, { type: 'page', webSocketDebuggerUrl: 'ws://fake' }] }
       },
-      mkdtemp: (base) => {
+      mkdtemp: (_base) => {
         const directory = mkdtempSync(join(root, 'profile-'))
         profiles.push(directory)
         return directory
@@ -1064,7 +1064,7 @@ describe('runScreenshots lifecycle', () => {
         if (call === 3) return { ok: true, json: async () => [{ type: 'worker' }] }
         return { ok: true, json: async () => [{ type: 'page', webSocketDebuggerUrl: 'ws://fake' }] }
       },
-      mkdtemp: (base) => mkdtempSync(join(root, 'profile-')),
+      mkdtemp: (_base) => mkdtempSync(join(root, 'profile-')),
       WebSocketImpl: makeIntegrationSocketClass(),
       sleep: async () => {},
       log: () => {}
@@ -1112,7 +1112,7 @@ describe('runScreenshots lifecycle', () => {
         queueMicrotask(() => child.emit('error', Object.assign(new Error('spawn ENOENT'), { code: 'ENOENT' })))
         return child
       },
-      mkdtemp: (base) => mkdtempSync(join(root, 'profile-')),
+      mkdtemp: (_base) => mkdtempSync(join(root, 'profile-')),
       WebSocketImpl: makeIntegrationSocketClass(),
       sleep: async () => {},
       log: () => {}
@@ -1138,7 +1138,7 @@ describe('runScreenshots lifecycle', () => {
         })
         return child
       },
-      mkdtemp: (base) => mkdtempSync(join(root, 'profile-')),
+      mkdtemp: (_base) => mkdtempSync(join(root, 'profile-')),
       WebSocketImpl: makeIntegrationSocketClass(),
       sleep: async () => {},
       log: () => {}
@@ -1160,7 +1160,7 @@ describe('runScreenshots lifecycle', () => {
         fetches += 1
         return { ok: true, json: async () => [{ type: 'worker' }] }
       },
-      mkdtemp: (base) => mkdtempSync(join(root, 'profile-')),
+      mkdtemp: (_base) => mkdtempSync(join(root, 'profile-')),
       WebSocketImpl: makeIntegrationSocketClass(),
       startupTimeoutMs: 40,
       sleep: () => new Promise((resolveSleep) => setTimeout(resolveSleep, 5)),
@@ -1205,7 +1205,7 @@ describe('runScreenshots lifecycle', () => {
       findChromeImpl: () => '/usr/bin/chrome',
       spawnProcess,
       fetchImpl: async () => ({ ok: true, json: async () => [{ type: 'page', webSocketDebuggerUrl: 'ws://fake' }] }),
-      mkdtemp: (base) => mkdtempSync(join(root, 'profile-')),
+      mkdtemp: (_base) => mkdtempSync(join(root, 'profile-')),
       WebSocketImpl: SilentCaptureSocket,
       sleep: async () => {},
       log: () => {}
@@ -1225,7 +1225,7 @@ describe('runScreenshots lifecycle', () => {
       findChromeImpl: () => '/usr/bin/chrome',
       spawnProcess,
       fetchImpl: async () => ({ ok: true, json: async () => [{ type: 'page', webSocketDebuggerUrl: 'ws://fake' }] }),
-      mkdtemp: (base) => mkdtempSync(join(root, 'profile-')),
+      mkdtemp: (_base) => mkdtempSync(join(root, 'profile-')),
       WebSocketImpl: makeIntegrationSocketClass(),
       writeFile: (path, data) => {
         if (String(path).endsWith('report.json')) throw new Error('disk full')
@@ -1246,7 +1246,7 @@ describe('runScreenshots lifecycle', () => {
       findChromeImpl: () => '/usr/bin/chrome',
       spawnProcess,
       fetchImpl: async () => ({ ok: true, json: async () => [{ type: 'page', webSocketDebuggerUrl: 'ws://fake' }] }),
-      mkdtemp: (base) => mkdtempSync(join(root, 'profile-')),
+      mkdtemp: (_base) => mkdtempSync(join(root, 'profile-')),
       removeProfile: () => {
         throw new Error('busy')
       },
