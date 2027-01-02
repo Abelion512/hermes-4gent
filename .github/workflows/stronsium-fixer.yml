@@ -50,6 +50,13 @@ jobs:
     name: Fix finding
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # Skip, never fail, on the completions that carry no finding. CI finishes for every push: a run
+    # on ``main`` has no pull request to push to, and a green run has nothing to fix. Both used to
+    # start the fixer and end as a red run on a healthy ``main``. The fixer's own ``should_run``
+    # holds the same rule, so the two cannot drift silently.
+    if: >-
+      github.event_name == 'repository_dispatch' ||
+      (github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'failure')
     permissions:
       contents: write      # push the pull request's own head branch, and read the patch's file
       pull-requests: write # the one comment that says why it stopped
@@ -75,6 +82,8 @@ jobs:
         run: python3 .stronsium/trusted/scripts/ci/stronsium_fixer.py verify
 
       - name: Check out the pull request head
+        # A skip in `verify` writes no head, and there is nothing to check out or fix.
+        if: steps.verify.outputs.head_ref != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.verify.outputs.head_ref }}
@@ -85,6 +94,7 @@ jobs:
           persist-credentials: true
 
       - name: Fix, commit and push
+        if: steps.verify.outputs.head_ref != ''
         working-directory: work
         env:
           PAYLOAD: ${{ toJSON(github.event.client_payload) }}

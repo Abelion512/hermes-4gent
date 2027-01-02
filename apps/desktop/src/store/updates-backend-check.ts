@@ -21,6 +21,11 @@ function latestTagFor(res: BackendUpdateCheckResponse, signal: UpdateSignal): st
   return `v${res.source_version}`
 }
 
+/** The repository the update link should name, or nothing so it falls back to upstream. */
+function repositoryFor(res: BackendUpdateCheckResponse): string | undefined {
+  return res.repository?.trim() || undefined
+}
+
 export function mapBackendCheck(res: BackendUpdateCheckResponse): DesktopUpdateStatus {
   // The producer's contract (web_routers/actions.py): behind is 0 = up to
   // date, -1 = update available but the count is unknown (shallow clone
@@ -69,6 +74,7 @@ export function mapBackendCheck(res: BackendUpdateCheckResponse): DesktopUpdateS
     branch: res.branch?.trim() || undefined,
     latestTag: latestTagFor(res, signal),
     targetSha: noSignal || !res.update_available ? undefined : `backend:${res.current_version}`,
+    repository: repositoryFor(res),
     commits: res.commits,
     fetchedAt: Date.now()
   }
