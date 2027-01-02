@@ -190,7 +190,6 @@ def test_a_normal_message_is_not_a_command():
 
 # ─── target index, note, status and owner ────────────────────────────────────────────────────────
 
-from persistence.gateway.feedback import FeedbackEntry
 from tui_gateway.ui_feedback import (
     NOTE_MAX_CHARS,
     parse_ui_feedback,
