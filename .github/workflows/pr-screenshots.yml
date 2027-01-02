@@ -1,0 +1,159 @@
+name: PR screenshots
+
+# Full-page screenshots of the browser-hosted Desktop, taken from the app
+# actually running: this builds the webapp bundle from a chosen commit, starts
+# the gateway that serves it, drives the installed Chrome through the DevTools
+# protocol at a 1440x900 viewport, and uploads the PNGs as an artifact.
+#
+# Manual only (workflow_dispatch). It is not wired into push, pull_request or
+# the required checks: it exists to attach visual evidence to a pull request,
+# one run per commit under review.
+#
+#   gh workflow run pr-screenshots.yml -f pr=114 -f ref=3c05a76b9e51
+#
+# The browser harness that already ships with the repo
+# (apps/desktop/scripts/smoke-browser-host.mjs) runs first and its result stays
+# in the log; the capture step is scripts/ci/pr_screenshots.mjs.
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number the screenshots are for.
+        type: string
+        required: true
+      ref:
+        description: Commit, branch or tag to build and screenshot.
+        type: string
+        required: true
+      cases:
+        description: Optional path to a JSON file of screenshot cases (name, script, settle).
+        type: string
+        default: ''
+      settle:
+        description: Milliseconds to wait after navigation before capturing.
+        type: string
+        default: '9000'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-screenshots-${{ inputs.pr }}
+  cancel-in-progress: true
+
+jobs:
+  screenshots:
+    name: Screenshots for PR ${{ inputs.pr }} at ${{ inputs.ref }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout the commit under review
+        uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8  # v1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Name the run by the commit it captures
+        id: head
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "short=${sha:0:8}" >> "$GITHUB_OUTPUT"
+          echo "name=pr${{ inputs.pr }}-${sha:0:8}" >> "$GITHUB_OUTPUT"
+          echo "head $sha (${sha:0:8}) for PR ${{ inputs.pr }}: $(git log -1 --pretty=%s)"
+
+      - name: Prepare the locked toolchain
+        id: pm
+        uses: ./.github/actions/setup-pm
+        with:
+          toolchain: all
+          extras: '[]'
+          test-environment: 'false'
+
+      - name: Install JavaScript dependencies
+        uses: ./.github/actions/retry
+        with:
+          command: just js-install
+
+      - name: Build the webapp bundle
+        env:
+          HERMES_WEB_BUILD_LIGHT: '1'
+        run: pnpm --filter desktop build:webapp
+
+      - name: Confirm the bundle exists
+        run: |
+          set -euo pipefail
+          ls -la apps/desktop/dist-webapp | head -20
+          test -f apps/desktop/dist-webapp/index.html
+
+      - name: Start the gateway that serves the webapp
+        run: |
+          set -euo pipefail
+          HERMES="${{ steps.pm.outputs.venv }}/bin/hermes"
+          if [ ! -x "$HERMES" ]; then HERMES=$(command -v hermes || true); fi
+          test -n "$HERMES" || { echo "::error::no hermes entry point"; exit 1; }
+          # The webapp mount is off by default (webapp.enabled: false). Turn it on
+          # in the profile the gateway reads, then start the gateway.
+          "${{ steps.pm.outputs.venv }}/bin/python" - <<'PYCFG'
+          import os
+          import pathlib
+
+          import yaml
+
+          home = pathlib.Path(os.environ.get("HERMES_HOME") or (pathlib.Path.home() / ".hermes"))
+          home.mkdir(parents=True, exist_ok=True)
+          path = home / "config.yaml"
+          config = yaml.safe_load(path.read_text()) if path.exists() else {}
+          config = config or {}
+          webapp = config.setdefault("webapp", {})
+          webapp["enabled"] = True
+          webapp.setdefault("host", "127.0.0.1")
+          webapp.setdefault("port", 9120)
+          path.write_text(yaml.safe_dump(config, sort_keys=False))
+          print("webapp.enabled =", webapp["enabled"], "in", path)
+          PYCFG
+          nohup "$HERMES" serve > /tmp/gateway.log 2>&1 &
+          echo $! > /tmp/gateway.pid
+          for i in $(seq 1 90); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9120/webapp/ || true)
+            echo "gateway probe $i: $code"
+            if [ "$code" = "302" ] || [ "$code" = "200" ]; then break; fi
+            sleep 2
+          done
+          code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9120/webapp/ || true)
+          if [ "$code" != "302" ] && [ "$code" != "200" ]; then
+            echo "::error::gateway never served the webapp (last code $code)"
+            tail -60 /tmp/gateway.log || true
+            exit 1
+          fi
+
+      - name: Run the repo browser-host harness
+        continue-on-error: true
+        run: node apps/desktop/scripts/smoke-browser-host.mjs http://127.0.0.1:9120/
+
+      - name: Capture full-page screenshots
+        env:
+          SHOTS_NAME: ${{ steps.head.outputs.name }}
+          INPUT_CASES: ${{ inputs.cases }}
+          INPUT_SETTLE: ${{ inputs.settle }}
+        run: |
+          set -euo pipefail
+          mkdir -p "shots/$SHOTS_NAME"
+          args=(--url http://127.0.0.1:9120/webapp/ --out "shots/$SHOTS_NAME" --prefix "${SHOTS_NAME}-" --settle "$INPUT_SETTLE")
+          if [ -n "$INPUT_CASES" ]; then args+=(--cases "$INPUT_CASES"); fi
+          node scripts/ci/pr_screenshots.mjs "${args[@]}"
+
+      - name: Gateway log
+        if: always()
+        run: tail -80 /tmp/gateway.log || true
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots-${{ steps.head.outputs.name }}
+          path: shots/
+          if-no-files-found: warn
+          retention-days: 14
