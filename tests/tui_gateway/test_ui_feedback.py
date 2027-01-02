@@ -180,8 +180,8 @@ def test_a_normal_message_is_not_a_command():
 
 # ─── target index, note, status and owner ────────────────────────────────────────────────────────
 
-from persistence.gateway.feedback import FeedbackEntry  # noqa: E402
-from tui_gateway.ui_feedback import (  # noqa: E402
+from persistence.gateway.feedback import FeedbackEntry
+from tui_gateway.ui_feedback import (
     NOTE_MAX_CHARS,
     parse_ui_feedback,
     ui_feedback_body as _body,
