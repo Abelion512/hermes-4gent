@@ -24,6 +24,14 @@
   --artwork-over-blend: normal;
   --artwork-over-pos: 0 0;
   --artwork-image-blend: normal;
+  /* A root with no artwork attribute yet, or one named by a build this sheet does not know, keeps a
+     valid paint stack: --artwork-paint reads the image and geometry below, and an undefined var()
+     would drop the whole background and leave the canvas with no ground at all. */
+  --artwork-image: linear-gradient(transparent);
+  --artwork-x: 0;
+  --artwork-y: 0;
+  --artwork-w: 1280;
+  --artwork-h: 880;
   /* A second pass of the same plate, screened over the first: dark engravings of light ink sit
      within a few levels of a dark ground, so one pass is invisible on a dim screen. Empty unless a
      rule below fills it. */
@@ -216,7 +224,7 @@
 
 /* Dark plates are drawn, then veiled by the stage. Figma's veil is 85% black, which leaves the
    engraving within ~3 levels of the ground and gone on a dim screen. Under an artwork the two stage
-   veils keep their recipe and drop to 61%, the point where the plate separates from the surface
+   veils keep their recipe and drop to 68%, the point where the plate separates from the surface
    again, and no further: text and controls keep their contrast over it (measured 16.3:1 on the
    brightest highlight, see the PR). */
 :root.dark[data-shell='portal']:not([data-custom-skin]):is(
@@ -241,7 +249,7 @@
 
 /* A theme other than the Portal palette brings its own canvas, and its stage veil is that canvas at
    92%, which leaves the plate almost nothing to show through. Under an artwork the veil keeps the
-   theme's own tone at 15%: measured on Paper Warm and Paper Gray, the plate separates from the
+   theme's own tone at 10%: measured on Paper Warm and Paper Gray, the plate separates from the
    surface by 40 levels at full brightness (8 at 20%), and text over it stays above 7:1. */
 :root[data-shell='portal']:not(.dark):not([data-custom-skin]) {
   --portal-surface-stage-veil: color-mix(in srgb, var(--theme-background-seed) 10%, transparent);
@@ -367,7 +375,7 @@
 /* The seven artworks the Brand page drew only in dark carry a light plate of their own: the same
    subject printed as a muted ink-blue engraving on off-white paper (assets/artwork-*-light.avif).
    Each is laid as the onboarding's 2048 square — a 1280 square at y -205, grown 5px past the bezel —
-   and veiled back toward the light ground, so the shell reads as paper rather than as a picture. */
+   and veiled back 6% toward the light ground, so the shell reads as paper rather than as a picture. */
 :root[data-shell='portal']:not(.dark):not([data-custom-skin]):is(
     [data-artwork-light='cathedral'],
     [data-artwork-light='forest'],
@@ -418,7 +426,7 @@
 }
 
 /* Light Wing keeps its own plate: the wing file is already an ink engraving on paper, so light draws
-   the same asset at Wing's geometry, veiled back like the plates above. */
+   the same asset at Wing's geometry, veiled back 18%. */
 :root[data-shell='portal']:not(.dark):not([data-custom-skin])[data-artwork-light='wing'] {
   --artwork-image: url('../../assets/artwork-wing.avif');
   --artwork-image-blend: multiply;

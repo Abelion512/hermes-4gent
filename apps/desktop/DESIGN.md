@@ -688,12 +688,11 @@ Wing (the RGB wing), Karborn and Vanilla (the engraved wing as a trace); light r
 The Brand page only drew light versions of Ascend and Vanilla, so seven of the others carry a light
 plate of their own (`assets/artwork-*-light.avif`): the same subject printed as a muted ink-blue
 engraving on off-white paper, laid as the onboarding's 2048 square and veiled back toward the light
-ground. Wing needs none: its plate is already an ink engraving on paper, and light draws that file. `app/redesign/artwork.ts` picks the next one
-in that order on every launch (per device, in
+ground. Wing needs none: its plate is already an ink engraving on paper, and light draws that file.
+`app/redesign/artwork.ts` picks the next one in that order on every launch (per device, in
 localStorage), so two launches in a row never repeat; every window of one launch shares the pick
 through the main process's launch id (`hermesDesktop.launchId`), and in a browser each page load
-is a launch. A theme switch keeps the same artwork when the other theme draws it, else the next
-one it does. The pick is mirrored onto `<html data-artwork-dark/-light>` before the first paint;
+is a launch. A theme switch keeps the same artwork, since every theme draws the whole set. The pick is mirrored onto `<html data-artwork-dark/-light>` before the first paint;
 classic and the popped-out Browser get none, and the transparent HUD has no canvas to show its on.
 
 `app/redesign/portal-artwork.css` holds the art: Figma's geometry in frame pixels (the 1270×870
