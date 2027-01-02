@@ -43,7 +43,7 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-it('/ui goes to prompt.submit and answers one line, never through slash.exec', async () => {
+it('/ui goes to prompt.submit and answers as a line in the transcript, never through slash.exec', async () => {
   const calls: string[] = []
   const requestGateway = vi.fn(async (method: string) => {
     calls.push(method)
@@ -57,7 +57,7 @@ it('/ui goes to prompt.submit and answers one line, never through slash.exec', a
   const handle = await openHarness(requestGateway)
 
   await act(async () => {
-    await handle.submitText('/ui bad gambar 3')
+    await handle.submitText('/ui bad gambar 3 - foto ketiga blur')
   })
 
   // The gateway captures the command inside prompt.submit; the desktop never execs it.
@@ -65,6 +65,18 @@ it('/ui goes to prompt.submit and answers one line, never through slash.exec', a
   expect(calls).not.toContain('slash.exec')
   expect(calls).not.toContain('command.dispatch')
 
-  // The reply is a toast, so the judgement adds no transcript row and no bubble.
-  expect($notifications.get().map(entry => entry.message)).toContain('feedback sent · bad/gambar · #3')
+  // The judgement is a line in the transcript now: the command the reader typed as their own row,
+  // and the gateway's one-line answer under it. No mono header repeats the command token.
+  const rows = handle.state().messages
+  expect(rows.at(-2)).toMatchObject({
+    role: 'user',
+    parts: [{ type: 'text', text: '/ui bad gambar 3 - foto ketiga blur' }]
+  })
+  expect(rows.at(-1)).toMatchObject({
+    role: 'system',
+    parts: [{ type: 'text', text: 'feedback sent · bad/gambar · #3' }]
+  })
+
+  // One line, one place: the answer is not also stamped into the toast slot.
+  expect($notifications.get().map(entry => entry.message)).not.toContain('feedback sent · bad/gambar · #3')
 })
