@@ -1,37 +1,33 @@
-# Status bar contrast, measured from the artwork assets
+# Status bar contrast: the model, and what the app has to confirm
 
-> **This is an offline model, not an app measurement.** It is what the maths in
-> `status-bar-contrast.ts` says the bar should read, computed from the shipped artwork files and the
-> token values the CSS declares. A render of the running app at head `530dbe88` showed no change at
-> all (the bar moved and the scrim stayed at 0) because the hook never reached the plan; the four
-> defects behind that are fixed, and the real numbers have to be measured again in the app before
-> anything here is quoted as the result.
+> **This is an offline model, not an app measurement.** It is what `status-bar-contrast.ts` computes
+> from the artwork files the app ships and the token values the CSS declares. The render is the
+> arbiter: a render at head `530dbe88` showed the bar unadapted, the four defects behind that are
+> fixed, and the numbers below still have to be confirmed by a render at this head.
 
-Every number below comes from the artwork files the app ships (`apps/desktop/src/assets/`),
-the geometry `portal-artwork.css` paints them with, and the maths in `status-bar-contrast.ts`.
-Window 1440x900, the bar's band is the 20px strip 13px above the window's bottom edge
-(`--portal-status-bar-height` 1.25rem, bottom inset 0.375rem + corner 0.4375rem).
+The backdrop is modelled as the artwork pixel over the shell's ground, then the chip's own fill
+(`--portal-status-chip-fill`), then the bar's resting opacity (`--portal-status-bar-rest-opacity`,
+0.95). Leaving the stage veil out is deliberate: the bar is fixed to the window, above the painter
+that lays that veil inside the workspace, and under-reading the backdrop can only adapt the bar
+harder than needed, never less.
 
-The backdrop under the bar is modelled as the chip's own translucent fill
-(`--portal-status-chip-fill`: white 5% over black 60% over the brand tint at 20% in dark,
-white 60% in light) over the artwork pixel, with the bar's resting opacity 0.95 applied
-to both the fill and the ink. Contrast is WCAG 2.2; the 20% column scales both luminances
-by 0.2, which is what a display at 20% brightness emits.
+Contrast is WCAG 2.2 with both luminances scaled by the display's brightness: the plan is computed
+at 20%, so it holds at every brightness above it.
 
 | artwork | mode | before, full | before, 20% | after, full | after, 20% | adaptation |
 |---|---|---|---|---|---|---|
-| angel | dark | 9.41 | 3.83 | 16.86 | 4.50 | scrim 0.875 |
-| ascend | dark | 16.07 | 4.45 | 16.84 | 4.50 | scrim 0.425 |
-| cathedral | dark | 15.86 | 4.44 | 16.84 | 4.50 | scrim 0.485 |
-| forest | dark | 8.79 | 3.74 | 16.87 | 4.50 | scrim 0.955 |
-| karborn | dark | 15.93 | 4.44 | 16.84 | 4.50 | scrim 0.48 |
-| lattice | dark | 16.31 | 4.47 | 16.85 | 4.50 | scrim 0.345 |
-| sword | dark | 6.25 | 3.27 | 16.88 | 4.50 | scrim 0.97 |
-| throne | dark | 7.48 | 3.53 | 16.84 | 4.50 | scrim 0.96 |
-| vanilla | dark | 16.89 | 4.50 | 16.89 | 4.50 | none needed |
-| wing | dark | 16.89 | 4.50 | 16.89 | 4.50 | none needed |
-| ascend | light | 6.38 | 2.22 | 16.47 | 4.51 | scrim 0.905 |
-| vanilla | light | 6.28 | 2.20 | 16.45 | 4.51 | scrim 0.905 |
+| angel | dark | 8.42 | 3.61 | 16.86 | 4.50 | scrim 0.995, bar opaque |
+| ascend | dark | 14.54 | 4.10 | 16.84 | 4.50 | scrim 0.935, bar opaque |
+| cathedral | dark | 14.37 | 4.09 | 16.84 | 4.50 | scrim 0.95, bar opaque |
+| forest | dark | 7.87 | 3.53 | 16.86 | 4.50 | scrim 0.995, bar opaque |
+| karborn | dark | 14.45 | 4.10 | 16.84 | 4.50 | scrim 0.945, bar opaque |
+| lattice | dark | 14.75 | 4.10 | 16.84 | 4.50 | scrim 0.91, bar opaque |
+| sword | dark | 5.57 | 3.10 | 16.84 | 4.50 | scrim 0.995, bar opaque |
+| throne | dark | 6.68 | 3.34 | 16.85 | 4.50 | scrim 0.995, bar opaque |
+| vanilla | dark | 15.26 | 4.12 | 16.89 | 4.50 | none needed, bar opaque |
+| wing | dark | 15.26 | 4.12 | 16.89 | 4.50 | none needed, bar opaque |
+| ascend | light | 5.86 | 2.09 | 16.43 | 4.50 | scrim 0.925, bar opaque |
+| vanilla | light | 5.76 | 2.07 | 16.45 | 4.51 | scrim 0.905, bar opaque |
 
-Worst case at 20% brightness: **2.20:1 before, 4.50:1 after**. 
-10 of 12 artwork/mode pairs sit under 4.5:1 at 20% brightness before the change.
+Worst case at 20% brightness: **2.07:1 before, 4.50:1 after**.
+12 of 12 artwork/mode pairs sit under 4.5:1 at 20% brightness before the change.

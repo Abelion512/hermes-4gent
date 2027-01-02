@@ -193,11 +193,15 @@ export function dimmedContrast(a: Rgb, b: Rgb, brightness = DIMMEST_BRIGHTNESS):
 }
 
 export interface ContrastRequest {
-  /** The colours the bar is actually read against, sampled under it (already composited). */
+  /** The artwork behind the bar, as painted (after its veil): what the bar sits on. */
   readonly backdrops: readonly Rgb[]
   /** The ink the bar draws with today. */
   readonly ink: Rgb
-  /** Scrim colours the surface may use, smallest change first: the app's own surfaces. */
+  /** The chip's own fill, painted over the backdrop. Omitted when the surface paints nothing. */
+  readonly fill?: Rgba
+  /** The surface's resting opacity: at 0.95 the art still shows through the whole bar. */
+  readonly opacity?: number
+  /** Scrim colours the surface may use: the app's own surfaces. */
   readonly scrims: readonly Rgb[]
   readonly target?: number
   /** The dimmest display the plan has to hold on; 1 plans for a full-brightness display only. */
@@ -210,6 +214,8 @@ export interface ContrastPlan {
   readonly ink: Rgb
   readonly scrim: Rgb | null
   readonly alpha: number
+  /** The opacity the surface has to paint at for this plan: the smallest that clears the target. */
+  readonly opacity: number
   /** The worst contrast ratio over the sampled backdrops after the plan. */
   readonly worst: number
   /** Whether the plan clears the target everywhere. False only when no option could. */
@@ -218,8 +224,45 @@ export interface ContrastPlan {
   readonly cost: number
 }
 
-const worstRatio = (backdrops: readonly Rgb[], ink: Rgb, brightness: number): number =>
-  backdrops.reduce((worst, backdrop) => Math.min(worst, dimmedContrast(ink, backdrop, brightness)), Infinity)
+/** What the surface paints at `scrim`/`alpha` over the art, before its own opacity. */
+function painted(art: Rgb, fill: Rgba | undefined, scrim: Rgb | null, alpha: number): Rgb {
+  const base = scrim ? over({ ...scrim, a: alpha }, art) : art
+
+  return fill ? over(fill, base) : base
+}
+
+/**
+ * A surface that is not fully opaque shows the art through everything it paints, ink included: at
+ * 0.95 both the chip and its text are 5% art. Ignoring that read the bar as more contrasty than it
+ * is, which is how a light-mode bar at 4.49:1 passed a model that called it 4.63:1.
+ */
+function shown(colour: Rgb, art: Rgb, opacity: number): Rgb {
+  const alpha = clamp(opacity, 0, 1)
+
+  return {
+    r: colour.r * alpha + art.r * (1 - alpha),
+    g: colour.g * alpha + art.g * (1 - alpha),
+    b: colour.b * alpha + art.b * (1 - alpha)
+  }
+}
+
+const worstRatio = (request: ContrastRequest, ink: Rgb, scrim: Rgb | null, alpha: number): number => {
+  const brightness = request.brightness ?? 1
+  const opacity = request.opacity ?? 1
+
+  return request.backdrops.reduce(
+    (worst, art) =>
+      Math.min(
+        worst,
+        dimmedContrast(
+          shown(ink, art, opacity),
+          shown(painted(art, request.fill, scrim, alpha), art, opacity),
+          brightness
+        )
+      ),
+    Infinity
+  )
+}
 
 const meanDistance = (pairs: readonly (readonly [Rgb, Rgb])[]): number =>
   pairs.length === 0
@@ -233,22 +276,13 @@ const meanDistance = (pairs: readonly (readonly [Rgb, Rgb])[]): number =>
       }, 0) / pairs.length
 
 /** The smallest opacity at which `scrim` over every backdrop clears the target for `ink`. */
-export function scrimAlpha(
-  backdrops: readonly Rgb[],
-  ink: Rgb,
-  scrim: Rgb,
-  target: number,
-  brightness = 1
-): number | null {
+export function scrimAlpha(request: ContrastRequest, scrim: Rgb, target: number): number | null {
   // The predicate is not monotone in alpha (a scrim can walk the backdrop into the ink), so the
   // search walks the range instead of bisecting: 1/200 steps is finer than an 8-bit display shows.
   for (let step = 1; step <= 200; step += 1) {
     const alpha = step / 200
-    const clear = backdrops.every(
-      backdrop => dimmedContrast(ink, over({ ...scrim, a: alpha }, backdrop), brightness) >= target
-    )
 
-    if (clear) {
+    if (worstRatio(request, request.ink, scrim, alpha) >= target) {
       return alpha
     }
   }
@@ -263,69 +297,92 @@ export function scrimAlpha(
  */
 export function planContrast(request: ContrastRequest): ContrastPlan {
   const target = request.target ?? CONTRAST_TARGET
-  const brightness = request.brightness ?? 1
-  const backdrops = request.backdrops
-
+  const resting = request.opacity ?? 1
   const unchanged: ContrastPlan = {
     kind: 'none',
     ink: request.ink,
     scrim: null,
     alpha: 0,
-    worst: worstRatio(backdrops, request.ink, brightness),
+    opacity: resting,
+    worst: worstRatio(request, request.ink, null, 0),
     met: true,
     cost: 0
   }
 
-  if (backdrops.length === 0 || unchanged.worst >= target) {
+  if (request.backdrops.length === 0 || unchanged.worst >= target) {
     return unchanged
   }
 
   const candidates: ContrastPlan[] = []
 
-  for (const ink of [request.ink, WHITE, NEAR_BLACK]) {
-    const worst = worstRatio(backdrops, ink, brightness)
+  // A surface that stays translucent cannot reach the floor over some backdrops at all: at 0.95 the
+  // art still holds 5% of every pixel the bar paints, which caps the ratio. Painting it opaque is the
+  // one change that removes the cap, so it is offered as a step of its own, and only used when the
+  // smaller steps fall short.
+  for (const opacity of resting < 1 ? [resting, 1] : [resting]) {
+    const surface = { ...request, opacity }
+    const before = request.backdrops.map(art =>
+      shown(painted(art, request.fill, null, 0), art, opacity)
+    )
+    const opacityCost = meanDistance(
+      request.backdrops.map(art => [shown(painted(art, request.fill, null, 0), art, resting), shown(painted(art, request.fill, null, 0), art, opacity)] as const)
+    )
 
-    if (worst >= target) {
+    for (const ink of [request.ink, WHITE, NEAR_BLACK]) {
+      const worst = worstRatio(surface, ink, null, 0)
+
+      if (worst >= target) {
+        candidates.push({
+          kind: ink === request.ink ? 'none' : 'ink',
+          ink,
+          scrim: null,
+          alpha: 0,
+          opacity,
+          worst,
+          met: true,
+          cost:
+            opacityCost +
+            meanDistance(
+              request.backdrops.map(art => [shown(request.ink, art, opacity), shown(ink, art, opacity)] as const)
+            )
+        })
+      }
+    }
+
+    for (const scrim of request.scrims) {
+      const alpha = scrimAlpha(surface, scrim, target)
+
+      if (alpha === null) {
+        continue
+      }
+
       candidates.push({
-        kind: ink === request.ink ? 'none' : 'ink',
-        ink,
-        scrim: null,
-        alpha: 0,
-        worst,
+        kind: 'scrim',
+        ink: request.ink,
+        scrim,
+        alpha,
+        opacity,
+        worst: worstRatio(surface, request.ink, scrim, alpha),
         met: true,
-        cost: meanDistance(backdrops.map(backdrop => [request.ink, ink] as const))
+        cost:
+          opacityCost +
+          meanDistance(
+            request.backdrops.map(
+              art =>
+                [
+                  before[request.backdrops.indexOf(art)],
+                  shown(painted(art, request.fill, scrim, alpha), art, opacity)
+                ] as const
+            )
+          )
       })
     }
-  }
-
-  for (const scrim of request.scrims) {
-    const alpha = scrimAlpha(backdrops, request.ink, scrim, target, brightness)
-
-    if (alpha === null) {
-      continue
-    }
-
-    candidates.push({
-      kind: 'scrim',
-      ink: request.ink,
-      scrim,
-      alpha,
-      worst: worstRatio(
-        backdrops.map(backdrop => over({ ...scrim, a: alpha }, backdrop)),
-        request.ink,
-        brightness
-      ),
-      met: true,
-      cost: meanDistance(
-        backdrops.map(backdrop => [backdrop, over({ ...scrim, a: alpha }, backdrop)] as const)
-      )
-    })
   }
 
   if (candidates.length === 0) {
     // Nothing cleared the target: hand back the least-bad option and say it did not.
     const best = [WHITE, NEAR_BLACK]
-      .map(ink => ({ ink, worst: worstRatio(backdrops, ink, brightness) }))
+      .map(ink => ({ ink, worst: worstRatio(request, ink, null, 0) }))
       .sort((a, b) => b.worst - a.worst)[0]
 
     return {
@@ -333,9 +390,10 @@ export function planContrast(request: ContrastRequest): ContrastPlan {
       ink: best.ink,
       scrim: null,
       alpha: 0,
+      opacity: resting,
       worst: best.worst,
       met: false,
-      cost: meanDistance(backdrops.map(backdrop => [request.ink, best.ink] as const))
+      cost: meanDistance(request.backdrops.map(art => [shown(request.ink, art, resting), shown(best.ink, art, resting)] as const))
     }
   }
 

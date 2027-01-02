@@ -119,6 +119,45 @@ describe('the plan the bar follows', () => {
     expect(plan.worst).toBeGreaterThanOrEqual(CONTRAST_TARGET)
   })
 
+  it('counts the art that shows through a bar that is not fully opaque', () => {
+    // The light-mode bar: near-black ink on a white 60% chip, over a light artwork whose own pixels
+    // are dark, at 0.95 opacity. Read as fully opaque it clears 4.5:1; read as the screen shows it,
+    // the 5% of art that comes through both the chip and the ink pulls it under.
+    const request = {
+      backdrops: [{ r: 6, g: 10, b: 40 }],
+      ink: INK_BLACK,
+      fill: { r: 255, g: 255, b: 255, a: 0.6 },
+      scrims: [{ r: 247, g: 249, b: 253 }],
+      brightness: 0.2
+    }
+
+    const opaque = planContrast({ ...request, opacity: 1 })
+    const translucent = planContrast({ ...request, opacity: 0.95 })
+
+    expect(opaque.kind).toBe('none')
+    expect(translucent.met).toBe(true)
+    expect(translucent.worst).toBeGreaterThanOrEqual(CONTRAST_TARGET)
+    expect(translucent.kind).not.toBe('none')
+  })
+
+  it('paints the surface opaque when staying translucent caps the ratio', () => {
+    // The bar rests at 0.95, so 5% of the art sits in every pixel it paints, ink included. Over a
+    // dark artwork in light mode that cap keeps the ratio under 4.5:1 whatever the scrim does; the
+    // plan's last step is to stop being translucent, and it takes it only when it has to.
+    const plan = planContrast({
+      backdrops: [{ r: 6, g: 10, b: 40 }],
+      ink: INK_BLACK,
+      fill: { r: 255, g: 255, b: 255, a: 0.6 },
+      scrims: [{ r: 247, g: 249, b: 253 }],
+      opacity: 0.95,
+      brightness: 0.2
+    })
+
+    expect(plan.opacity).toBe(1)
+    expect(plan.met).toBe(true)
+    expect(plan.worst).toBeGreaterThanOrEqual(CONTRAST_TARGET)
+  })
+
   it('says so when nothing can clear the floor, rather than pretending', () => {
     const plan = planContrast({
       backdrops: [{ r: 0, g: 0, b: 0 }, { r: 255, g: 255, b: 255 }],
@@ -132,7 +171,9 @@ describe('the plan the bar follows', () => {
   })
 
   it('solves the smallest scrim opacity, and gives up when none reaches the target', () => {
-    expect(scrimAlpha(BRIGHT_ART, WHITE_INK, { r: 13, g: 13, b: 14 }, CONTRAST_TARGET, 0.2)).toBeCloseTo(0.97, 2)
-    expect(scrimAlpha(BRIGHT_ART, WHITE_INK, { r: 255, g: 255, b: 255 }, CONTRAST_TARGET, 0.2)).toBeNull()
+    const request = { backdrops: BRIGHT_ART, ink: WHITE_INK, scrims: [], brightness: 0.2 }
+
+    expect(scrimAlpha(request, { r: 13, g: 13, b: 14 }, CONTRAST_TARGET)).toBeCloseTo(0.97, 2)
+    expect(scrimAlpha(request, { r: 255, g: 255, b: 255 }, CONTRAST_TARGET)).toBeNull()
   })
 })
