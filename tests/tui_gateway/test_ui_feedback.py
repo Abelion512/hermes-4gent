@@ -387,3 +387,53 @@ def test_ui_with_nothing_staged_still_answers():
                             db_opener=opener(feedback))
     assert body["action"] == "list"
     assert feedback.calls == [("recent", "s1")]
+
+
+# ─── what a command does with input the grammar does not expect ──────────────────────────────────
+
+def test_a_superscript_index_answers_usage_instead_of_raising():
+    """``"³".isdigit()`` is true while ``int("³")`` raises: the index must be a decimal number."""
+    feedback = RicherFeedback()
+    body = _body("/ui bad gambar ³", "s1", {}, {"history": []}, db_opener=opener(feedback))
+
+    assert body == {"action": "help", "text": USAGE_TEXT}
+    assert feedback.records == []
+
+
+def test_a_note_that_arrived_on_several_lines_stays_one_row():
+    """``/ui list`` is one line per row; a note's own newlines must not draw a second row."""
+    feedback = RicherFeedback(rows=[
+        FeedbackEntry(ts=1767000000.0, session_id="s1", message_id="m1", answer_index=1, verdict="bad",
+                      tag="layout", model="m-a", note="baris satu\nbaris dua"),
+    ])
+    body = _body("/ui list", "s1", {}, {"history": []}, db_opener=opener(feedback))
+
+    (line,) = body["lines"]
+    assert "\n" not in line
+    assert line.endswith("baris satu baris dua")
+
+
+def test_a_note_too_long_for_a_row_is_cut_with_an_ellipsis():
+    feedback = RicherFeedback(rows=[
+        FeedbackEntry(ts=1767000000.0, session_id="s1", message_id="m1", answer_index=1, verdict="bad",
+                      tag="layout", model="m-a", note="x" * NOTE_MAX_CHARS),
+    ])
+    body = _body("/ui list", "s1", {}, {"history": []}, db_opener=opener(feedback))
+
+    (line,) = body["lines"]
+    shown = line.rsplit(" · ", 1)[-1]
+    assert shown.endswith("…")
+    assert len(shown) <= 80
+
+
+def test_a_store_that_will_not_open_answers_instead_of_raising():
+    """The submit call is not lost to a store that cannot be opened: the reader is told, in one line."""
+
+    @contextlib.contextmanager
+    def broken(_session):
+        raise RuntimeError("state.db tidak bisa dibuka")
+        yield  # pragma: no cover
+
+    body = _body("/ui list", "s1", {}, {"history": []}, db_opener=broken)
+
+    assert body == {"action": "list", "text": "state.db tidak tersedia"}
