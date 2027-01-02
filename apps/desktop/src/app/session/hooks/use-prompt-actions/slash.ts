@@ -100,6 +100,7 @@ import { adoptPreparedSubmission, preparedSubmissionKey } from './prepared-submi
 import { queueKickoffIfSessionBusy } from './queue-if-busy'
 import { resolveTargetSessionId } from './resolve-target-session'
 import { desktopReadCommandHandlers } from './slash-desktop-commands'
+import { invocationFiles } from './slash-invocation-files'
 import { createSlashMessage, type SlashAttachmentSync } from './slash-message'
 import { sessionCommandHandlers } from './slash-session-commands'
 import { stopInterruptParams } from './stop-turn'
@@ -289,10 +290,6 @@ const sideRpcParams = ({ attachments, session_id, text }: PreparedSlashMessage) 
   ...(attachments?.length ? { attachments } : {})
 })
 
-const missingAttachmentSync = (async () => {
-  throw new Error('slash attachments cannot be staged: no attachment sync was provided')
-}) as unknown as SlashAttachmentSync
-
 const BUSY_KICKOFF_TEXT = {
   queued: 'session busy — message queued to send when the current turn finishes',
   busy: 'session busy — stop the current reply first (Stop button or Esc), then send this command'
@@ -314,59 +311,6 @@ const ATTACHMENTS_REFUSED = /does not take attachments/i
 // One line, one slot, gone: `/ui` answers a judgement with a toast (docs/ui-feedback/UIUX.md §3), and
 // the conversation's height must not change because someone gave feedback.
 const FEEDBACK_TOAST_MS = 1500
-
-function invocationFiles(
-  options: SlashCommandOptions | undefined,
-  syncAttachmentsForSubmit: SlashCommandDeps['syncAttachmentsForSubmit'],
-  copy: SlashCommandDeps['copy']
-) {
-  const invocationAttachments = options?.attachments?.length ? options.attachments : undefined
-
-  // One invocation's attachment bookkeeping, shared with alias re-entry through this
-  // closure. `consumed`: a kickoff submit/queue or a side RPC took them. `rejected`: a
-  // kickoff submit refused, so the caller's rejected-send restore owns them.
-  // `returnText`: words handed back to the draft (see SessionCommandEnv.returnUnsent).
-  const attachmentState: { consumed: boolean; prefill: boolean; rejected: boolean; returnText?: string } = {
-    consumed: !invocationAttachments,
-    prefill: false,
-    rejected: false
-  }
-
-  const markAttachmentsConsumed = () => {
-    attachmentState.consumed = true
-  }
-
-  const returnUnsent = (text: string) => {
-    attachmentState.returnText = text
-    attachmentState.prefill = true
-  }
-
-  const prepareSlashMessage = createSlashMessage(
-    invocationAttachments,
-    options?.syncSlashAttachments ?? syncAttachmentsForSubmit ?? missingAttachmentSync
-  )
-
-  const finish = () => {
-    // The command already ran: only the attachments go back, never the text, so a restore
-    // can't re-run its side effects. A rejected kickoff send returns false instead and the
-    // caller's rejected-send restore owns them — never both.
-    const files =
-      invocationAttachments && !attachmentState.consumed && !attachmentState.rejected ? invocationAttachments : []
-    const text = attachmentState.returnText
-
-    if (files.length || text) {
-      if (options?.onAttachmentsUnconsumed) {
-        options.onAttachmentsUnconsumed(files, { prefill: attachmentState.prefill, ...(text && { text }) })
-      } else if (text && !files.length) {
-        notify({ kind: 'warning', title: copy.slashCommandIgnoredTitle, message: text })
-      } else {
-        notify({ kind: 'warning', title: copy.slashCommandIgnoredTitle, message: copy.slashCommandIgnoredBody })
-      }
-    }
-  }
-
-  return { invocationAttachments, attachmentState, markAttachmentsConsumed, prepareSlashMessage, finish, returnUnsent }
-}
 
 export function useSlashCommand(deps: SlashCommandDeps) {
   const {
