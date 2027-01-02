@@ -36,8 +36,6 @@ interface ArtworkReading {
   docked: number
   shift: number
   url: string
-  veil: Rgb | null
-  veilAlpha: number
   ground: Rgb
 }
 
@@ -93,7 +91,6 @@ function readArtwork(root: HTMLElement, surface: Element): SurfaceReading | null
     return null
   }
 
-  const veil = colourToken(root, '--artwork-veil')
   const ground = colourToken(root, '--portal-surface-canvas')
 
   if (!ground) {
@@ -106,15 +103,13 @@ function readArtwork(root: HTMLElement, surface: Element): SurfaceReading | null
     docked: numberVar(style, '--artwork-docked'),
     shift: numberVar(style, '--artwork-shift'),
     url: match[2],
-    veil: veil?.colour ?? null,
-    veilAlpha: veil?.alpha ?? 0,
     ground: ground.colour,
     rect: surface.getBoundingClientRect()
   }
 }
 
-/** The artwork behind the surface, as painted: the image pixel under its veil. */
-function artworkBackdrops(art: ArtworkReading, image: HTMLImageElement): Rgb[] | null {
+/** The artwork behind the surface, as the screen paints it under the surface's box. */
+function artworkBackdrops(art: SurfaceReading, image: HTMLImageElement): Rgb[] | null {
   const rect = art.rect
   const viewport = { width: window.innerWidth, height: window.innerHeight }
   const painted = artworkRect(art.geometry, viewport, art.unit, art.docked, art.shift)

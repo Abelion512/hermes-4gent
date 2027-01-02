@@ -120,9 +120,10 @@ describe('the plan the bar follows', () => {
   })
 
   it('counts the art that shows through a bar that is not fully opaque', () => {
-    // The light-mode bar: near-black ink on a white 60% chip, over a light artwork whose own pixels
-    // are dark, at 0.95 opacity. Read as fully opaque it clears 4.5:1; read as the screen shows it,
-    // the 5% of art that comes through both the chip and the ink pulls it under.
+    // The light-mode bar: near-black ink on a white 60% chip over a dark artwork at 20%. The chip is
+    // 60% white, not a white card, so even a fully opaque bar leaves the art under its own alpha in
+    // the pixel and the plan has to paint a scrim. At the bar's resting 0.95 the art also comes
+    // through the surface itself, and the plan pays for that on top.
     const request = {
       backdrops: [{ r: 6, g: 10, b: 40 }],
       ink: INK_BLACK,
@@ -134,10 +135,12 @@ describe('the plan the bar follows', () => {
     const opaque = planContrast({ ...request, opacity: 1 })
     const translucent = planContrast({ ...request, opacity: 0.95 })
 
-    expect(opaque.kind).toBe('none')
+    expect(opaque.kind).toBe('scrim')
+    expect(opaque.met).toBe(true)
     expect(translucent.met).toBe(true)
     expect(translucent.worst).toBeGreaterThanOrEqual(CONTRAST_TARGET)
-    expect(translucent.kind).not.toBe('none')
+    // The resting opacity is not free: the plan has to spend more to reach the same floor.
+    expect(translucent.cost).toBeGreaterThan(opaque.cost)
   })
 
   it('paints the surface opaque when staying translucent caps the ratio', () => {
