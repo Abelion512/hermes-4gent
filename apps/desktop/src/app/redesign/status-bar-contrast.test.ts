@@ -1,0 +1,115 @@
+import { describe, expect, it } from 'vitest'
+
+import {
+  CONTRAST_TARGET,
+  contrastRatio,
+  dimmedContrast,
+  over,
+  parseColour,
+  planContrast,
+  relativeLuminance,
+  scrimAlpha
+} from './status-bar-contrast'
+
+const WHITE_INK = { r: 244, g: 244, b: 245 }
+const DARK_ART = [
+  { r: 20, g: 22, b: 26 },
+  { r: 34, g: 36, b: 40 }
+]
+const BRIGHT_ART = [{ r: 200, g: 205, b: 210 }]
+const INK_BLACK = { r: 17, g: 17, b: 17 }
+
+describe('the contrast maths the bar plans with', () => {
+  it('reads white on black as the 21:1 WCAG bounds', () => {
+    expect(contrastRatio({ r: 255, g: 255, b: 255 }, { r: 0, g: 0, b: 0 })).toBeCloseTo(21, 6)
+    expect(relativeLuminance({ r: 255, g: 255, b: 255 })).toBeCloseTo(1, 6)
+    expect(relativeLuminance({ r: 0, g: 0, b: 0 })).toBeCloseTo(0, 6)
+  })
+
+  it('is symmetric and reads a colour against itself as 1:1', () => {
+    const a = { r: 13, g: 13, b: 14 }
+    const b = { r: 244, g: 244, b: 245 }
+
+    expect(contrastRatio(a, b)).toBeCloseTo(contrastRatio(b, a), 9)
+    expect(contrastRatio(a, a)).toBeCloseTo(1, 9)
+  })
+
+  it('pulls a dimmed pair toward 1:1, which is why the plan is computed at 20% brightness', () => {
+    // A display at 20% emits a fifth of the light; WCAG's +0.05 floor does not scale with it.
+    expect(dimmedContrast({ r: 255, g: 255, b: 255 }, { r: 0, g: 0, b: 0 }, 0.2)).toBeCloseTo(5, 6)
+    expect(dimmedContrast(WHITE_INK, BRIGHT_ART[0], 0.2)).toBeLessThan(
+      contrastRatio(WHITE_INK, BRIGHT_ART[0])
+    )
+  })
+
+  it('composites a translucent chip over the art the way the browser does', () => {
+    expect(over({ r: 255, g: 255, b: 255, a: 0.5 }, { r: 0, g: 0, b: 0 })).toEqual({
+      r: 127.5,
+      g: 127.5,
+      b: 127.5
+    })
+  })
+
+  it('reads the colours getComputedStyle hands over', () => {
+    expect(parseColour('rgb(23 23 26)')).toEqual({ r: 23, g: 23, b: 26, a: 1 })
+    expect(parseColour('rgba(1, 2, 3, 0.4)')).toEqual({ r: 1, g: 2, b: 3, a: 0.4 })
+    expect(parseColour('#0d0d0e')).toEqual({ r: 13, g: 13, b: 14, a: 1 })
+    expect(parseColour('color-mix(in srgb, white 5%, black)')).toBeNull()
+  })
+})
+
+describe('the plan the bar follows', () => {
+  it('leaves the bar alone when it already reads', () => {
+    const plan = planContrast({ backdrops: DARK_ART, ink: WHITE_INK, scrims: [], brightness: 1 })
+
+    expect(plan.kind).toBe('none')
+    expect(plan.alpha).toBe(0)
+    expect(plan.cost).toBe(0)
+    expect(plan.worst).toBeGreaterThanOrEqual(CONTRAST_TARGET)
+  })
+
+  it('keeps the 4.5:1 floor on dark art at 20% brightness', () => {
+    const plan = planContrast({
+      backdrops: DARK_ART,
+      ink: WHITE_INK,
+      scrims: [{ r: 13, g: 13, b: 14 }],
+      brightness: 0.2
+    })
+
+    expect(plan.met).toBe(true)
+    expect(plan.worst).toBeGreaterThanOrEqual(CONTRAST_TARGET)
+    expect(plan.kind).toBe('ink')
+    expect(plan.ink).toEqual({ r: 255, g: 255, b: 255 })
+  })
+
+  it('scrims a bright artwork instead of washing the readout out', () => {
+    const plan = planContrast({
+      backdrops: BRIGHT_ART,
+      ink: WHITE_INK,
+      scrims: [{ r: 13, g: 13, b: 14 }],
+      brightness: 0.2
+    })
+
+    expect(plan.kind).toBe('scrim')
+    expect(plan.alpha).toBeCloseTo(0.97, 2)
+    expect(plan.met).toBe(true)
+    expect(plan.worst).toBeGreaterThanOrEqual(CONTRAST_TARGET)
+  })
+
+  it('says so when nothing can clear the floor, rather than pretending', () => {
+    const plan = planContrast({
+      backdrops: [{ r: 0, g: 0, b: 0 }, { r: 255, g: 255, b: 255 }],
+      ink: WHITE_INK,
+      scrims: [],
+      brightness: 1
+    })
+
+    expect(plan.met).toBe(false)
+    expect(plan.ink).toEqual(INK_BLACK)
+  })
+
+  it('solves the smallest scrim opacity, and gives up when none reaches the target', () => {
+    expect(scrimAlpha(BRIGHT_ART, WHITE_INK, { r: 13, g: 13, b: 14 }, CONTRAST_TARGET, 0.2)).toBeCloseTo(0.97, 2)
+    expect(scrimAlpha(BRIGHT_ART, WHITE_INK, { r: 255, g: 255, b: 255 }, CONTRAST_TARGET, 0.2)).toBeNull()
+  })
+})
