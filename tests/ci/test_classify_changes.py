@@ -935,7 +935,9 @@ def test_catalog_lane_runs_every_test_that_reads_the_shipped_catalog():
         "tests/docs_site/test_extract_plugins.py",
     ):
         assert must in files
-    assert not any(f.startswith("tests/e2e/") for f in files)
+    # The suites the shard runner excludes keep to their own workflows: a Docker image
+    # build cannot fit this lane's per-file cap, and over-selection is not free there.
+    assert not any(f.startswith(("tests/e2e/", "tests/integration/", "tests/docker/")) for f in files)
     text = (_REPO / ".github/workflows/catalog-tests.yml").read_text(encoding="utf-8-sig")
     assert "scripts/ci/catalog_test_files.py" in text and "scripts/run_tests.sh" in text
 
