@@ -7,7 +7,7 @@ the hard rules that apply everywhere, and what to do when context is lost. Read 
 
 **Never give up on the right solution.**
 
-How it's done: `docs/skills/`. Fork sync: `docs/skills/fork-sync/`. Body PR: `.github/AGENTS.md`.
+How it's done: `docs/skills/`. Fork sync: `docs/skills/fork-sync/`. PR body and review comments: `.github/AGENTS.md`.
 
 A change to the stock system prompt or `tools[]` fails `tests/ci/test_prompt_surface.py` until
 `scripts/ci/prompt_surface.py render` is committed with it, and that snapshot
