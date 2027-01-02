@@ -721,6 +721,35 @@ export function getSession(id: string, profile?: ProfileScope): Promise<SessionI
 // this GET to the remote backend (which serves its own state.db); for a local
 // profile the primary opens that profile's state.db via ?profile=. Omit for
 // the current/default profile.
+/**
+ * Draw the `/ui` verdicts the session carries back into its transcript.
+ *
+ * A verdict is a display row, not a stored message: the gateway keeps it in `state.db` and sends it beside
+ * the page, so a reload rebuilds the row the live command drew and the model is never sent it. Rows land in
+ * timestamp order among the page's own messages, which is where the reader saw them.
+ */
+function withFeedbackRows(response: SessionMessagesResponse): SessionMessagesResponse {
+  const rows = response.feedback_rows ?? []
+
+  if (rows.length === 0) {
+    return response
+  }
+
+  const messages = [...response.messages]
+
+  for (const row of rows) {
+    const at = messages.findIndex(message => typeof message.timestamp === 'number' && message.timestamp > row.ts)
+
+    messages.splice(at === -1 ? messages.length : at, 0, {
+      role: 'system',
+      content: `slash:${row.command}\n${row.answer.text}`,
+      timestamp: row.ts
+    })
+  }
+
+  return { ...response, messages }
+}
+
 export function getSessionMessages(
   id: string,
   profile?: ProfileScope,
@@ -778,9 +807,11 @@ export function getSessionMessages(
     ...sessionScope,
     path: `/api/sessions/${encodeURIComponent(id)}/messages${suffix}`,
     ...(options.passive ? { passive: true } : {})
-  }).catch(error => {
-    throw gatewayReauthAsError(error)
   })
+    .then(withFeedbackRows)
+    .catch(error => {
+      throw gatewayReauthAsError(error)
+    })
 }
 
 /**
